@@ -34,8 +34,8 @@ unless MEW's window and webview come up showing the week:
   direct needs no cargo install. The script then reads the real page: the bundled origin
   (`tauri://localhost`), the Tauri bridge, the title, a non-empty `#root`, no full-page error
   fallback, the boot curtain lifted, and the week page's Focus / Week switch with its dial or grid.
-  Last, it reads the display's pixels inside the window, so a window that is one flat colour fails
-  as blank. Every unmet check is printed by name, then the tail of the app's log.
+  Last, it reads the display's pixels inside the window until they show more than one flat colour,
+  so a window that never paints fails as blank. Every unmet check is printed by name, then the tail of the app's log.
 - [`desktop/scripts/launch-smoke.sh`](../desktop/scripts/launch-smoke.sh) is the container half. It
   is the one command, locally (Docker required) and in CI:
 

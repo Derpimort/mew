@@ -9,7 +9,7 @@
 #   --out      where the screenshot, the JSON report and the app's log land (default ./launch-smoke)
 #   --image    the container to launch in (default ubuntu:26.04, what ubuntu-latest builds on);
 #              match it to the system the .deb was built on
-#   --timeout  seconds to wait for the app's webview, and again for MEW to render (default 60)
+#   --timeout  seconds to wait for each stage: the webview, MEW rendering, the paint (default 60)
 #
 # Linux / WebKitGTK only: it says nothing about Windows (WebView2) or macOS (WKWebView).
 # The --in-container mode is the container's half; it installs packages system-wide, so it

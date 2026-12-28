@@ -24,9 +24,9 @@
 //     are the landmarks the e2e and shoot harnesses already wait on (app/e2e/helpers.ts,
 //     app/scripts/lib/harness.mjs); a redesign that moves one is a one-line change here,
 //     and the failure names the selector it did not find;
-//   - the window is on the X display and painted: the screen pixels inside the window's
-//     rect are not one flat colour. That reads the display server, not the DOM, so a window
-//     whose page exists but never paints fails too.
+//   - the window is on the X display and painted: within the timeout, the screen pixels
+//     inside the window's rect stop being one flat colour. That reads the display server, not
+//     the DOM, so a window whose page exists but never paints fails too.
 //
 // WHAT IT CANNOT TELL YOU: anything about Windows (WebView2) or macOS (WKWebView). Those are
 // different webviews with different failure modes; this runs WebKitGTK on Linux only.
@@ -401,27 +401,42 @@ async function main() {
         `✓ webview: MEW is showing at ${secs()}s — ${snap.href}, "${snap.title}", ` +
           `the week page with its Focus / Week switch and the ${snap.stage === 'focus' ? 'Focus dial' : 'Week grid'}`
       )
-      await sleep(1000) // let the boot curtain's wipe finish before reading the screen
     }
 
     // 3. on screen: the X display really has the window painted where GTK says it is. Read on a
     //    failure too, where it is the second, independent witness to the same blank window.
+    //    Polled, not read once: the display trails the DOM. WebKit composites in software under
+    //    Xvfb, and on a busy machine the screen still showed the boot curtain's flat #060708 a
+    //    full second after the DOM said the week was up (2 of 5 local runs, with the
+    //    screenshot taken moments later fully painted). A window that is really blank stays
+    //    blank for the whole budget, so polling costs the negative case time, never its verdict.
     const rect = await wd(base, 'GET', `/session/${session}/window/rect`)
     report.rect = rect
-    const dump = spawnSync('xwd', ['-root', '-silent', '-display', x.display], {
-      maxBuffer: 64 * 1024 * 1024,
-    })
-    if (dump.status !== 0) throw new Error(`on screen: xwd failed: ${String(dump.stderr).trim()}`)
-    const stats = paintStats(parseXwd(dump.stdout), rect)
-    report.paint = stats
-    const paint = judgePaint(stats, rect)
+    const paintDeadline = Date.now() + (dom.length ? 0 : o.timeout * 1000)
+    let stats
+    let paint
+    let reads = 0
+    for (;;) {
+      const dump = spawnSync('xwd', ['-root', '-silent', '-display', x.display], {
+        maxBuffer: 64 * 1024 * 1024,
+      })
+      if (dump.status !== 0) throw new Error(`on screen: xwd failed: ${String(dump.stderr).trim()}`)
+      reads++
+      stats = paintStats(parseXwd(dump.stdout), rect)
+      paint = judgePaint(stats, rect)
+      if (paint.length === 0 || Date.now() >= paintDeadline) break
+      await sleep(500)
+    }
+    report.paint = { ...stats, reads }
     if (paint.length) {
       failures.push(...paint)
-      for (const p of paint) console.log(`✗ on screen: ${p}`)
+      const over = dom.length ? 'read once, after the DOM check timed out' : `read ${reads}x over ${o.timeout}s`
+      for (const p of paint) console.log(`✗ on screen: ${p} (${over})`)
     } else {
       console.log(
-        `✓ on screen: the ${rect.width}x${rect.height} window at +${rect.x}+${rect.y} is painted — ` +
-          `${stats.colours} colours, the most common (${stats.dominant}) covers ${(stats.dominantShare * 100).toFixed(0)}%`
+        `✓ on screen: the ${rect.width}x${rect.height} window at +${rect.x}+${rect.y} is painted at ${secs()}s ` +
+          `(screen read ${reads}x) — ${stats.colours} colours, the most common (${stats.dominant}) covers ` +
+          `${(stats.dominantShare * 100).toFixed(0)}%`
       )
     }
   } catch (e) {
