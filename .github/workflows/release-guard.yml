@@ -39,6 +39,7 @@ jobs:
       - run: node --test desktop/scripts/__tests__/check-release-version.test.mjs
       - run: node desktop/scripts/check-changelog.mjs CHANGELOG.md
       - run: node --test desktop/scripts/__tests__/check-changelog.test.mjs
+      - run: node --test desktop/scripts/__tests__/launch-smoke.test.mjs
       # the promotion closing-block guard (#192). The SCRIPT has a subject only on a
       # promotion PR — closingIssuesReferences is empty for any base but the default
       # branch — so it runs from the runbook at promotion time; its cases are pure and
@@ -61,11 +62,6 @@ jobs:
       # --issues map of issue creation dates, which means network and a token; the tests
       # are pure and need neither.
       - run: node --test desktop/scripts/__tests__/check-citation-dates.test.mjs
-
-      # the Linux launch smoke (desktop/scripts/launch-smoke.mjs): the launch needs a built
-      # .deb, a display and a WebDriver, so it runs in desktop.yml's dry-run; its verdicts
-      # (DOM, screen dump, paint) are pure and their cases run here.
-      - run: node --test desktop/scripts/__tests__/launch-smoke.test.mjs
 
       # AND THE REASON THIS STEP EXISTS IS THAT THE ONE ABOVE WAS MISSING FOR A DAY.
       # check-citation-dates.test.mjs shipped in #214 and ran in no gate at all, because

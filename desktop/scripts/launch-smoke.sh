@@ -70,7 +70,7 @@ fi
 export DEBIAN_FRONTEND=noninteractive
 apt_log=/tmp/launch-smoke-apt.log
 apt_get() {
-  apt-get "$@" >>"$apt_log" 2>&1 || {
+  apt-get -o Acquire::Retries=3 "$@" >>"$apt_log" 2>&1 || {
     echo "launch smoke: apt-get $* failed:" >&2
     tail -n 30 "$apt_log" >&2
     exit 1
