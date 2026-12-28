@@ -1,0 +1,96 @@
+#!/usr/bin/env bash
+# Linux launch smoke for a built MEW .deb, in a clean container: install the .deb with only the
+# dependencies it declares, add the test tools (WebKitWebDriver, Xvfb, xwd, node), and run
+# launch-smoke.mjs against the binary the .deb's own menu entry launches. CI's dry-run runs
+# exactly this command, so a local pass and a CI pass are the same check in the same image.
+#
+#   desktop/scripts/launch-smoke.sh --docker <MEW_x.y.z_amd64.deb> [--out <dir>] [--image <image>] [--timeout <s>]
+#
+#   --out      where the screenshot, the JSON report and the app's log land (default ./launch-smoke)
+#   --image    the container to launch in (default ubuntu:24.04, what ubuntu-latest builds on);
+#              match it to the system the .deb was built on
+#   --timeout  seconds to wait for the app's webview, and again for MEW to render (default 60)
+#
+# Linux / WebKitGTK only: it says nothing about Windows (WebView2) or macOS (WKWebView).
+# The --in-container mode is the container's half; it installs packages system-wide, so it
+# refuses to run anywhere but inside the container this script starts.
+set -euo pipefail
+
+usage() {
+  sed -n '7,12p' "$0" | sed 's/^# \{0,1\}//'
+  exit "${1:-2}"
+}
+
+mode=""
+deb=""
+out="launch-smoke"
+image="ubuntu:24.04"
+timeout=60
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --docker | --in-container)
+      mode="${1#--}"
+      deb="${2:-}"
+      shift 2 || usage
+      ;;
+    --out) out="${2:-}"; shift 2 || usage ;;
+    --image) image="${2:-}"; shift 2 || usage ;;
+    --timeout) timeout="${2:-}"; shift 2 || usage ;;
+    -h | --help) usage 0 ;;
+    *) echo "launch smoke: unexpected argument: $1 (exactly one .deb, after --docker)" >&2; usage ;;
+  esac
+done
+[ -n "$mode" ] && [ -n "$deb" ] || usage
+[ -f "$deb" ] || { echo "launch smoke: no such .deb: $deb" >&2; exit 2; }
+
+if [ "$mode" = docker ]; then
+  command -v docker >/dev/null || { echo "launch smoke: docker is not on PATH" >&2; exit 2; }
+  here=$(cd "$(dirname "$0")" && pwd)
+  deb_abs="$(cd "$(dirname "$deb")" && pwd)/$(basename "$deb")"
+  mkdir -p "$out"
+  out_abs=$(cd "$out" && pwd)
+  echo "launch smoke: $(basename "$deb") in a clean $image container"
+  status=0
+  docker run --rm --init \
+    -e MEW_SMOKE_IN_CONTAINER=1 -e HOST_UID="$(id -u)" -e HOST_GID="$(id -g)" \
+    -v "$deb_abs:/smoke/app.deb:ro" \
+    -v "$here:/smoke/scripts:ro" \
+    -v "$out_abs:/smoke/out" \
+    "$image" bash /smoke/scripts/launch-smoke.sh --in-container /smoke/app.deb --out /smoke/out --timeout "$timeout" \
+    || status=$?
+  echo "launch smoke: screenshot, report and log in $out_abs"
+  exit "$status"
+fi
+
+# ── inside the container ──────────────────────────────────────────────────────────────────
+[ "${MEW_SMOKE_IN_CONTAINER:-}" = 1 ] || {
+  echo "launch smoke: --in-container installs packages system-wide; use --docker" >&2
+  exit 2
+}
+export DEBIAN_FRONTEND=noninteractive
+apt_log=/tmp/launch-smoke-apt.log
+apt_get() {
+  apt-get "$@" >>"$apt_log" 2>&1 || {
+    echo "launch smoke: apt-get $* failed:" >&2
+    tail -n 30 "$apt_log" >&2
+    exit 1
+  }
+}
+apt_get update
+# the .deb first and alone, so its declared Depends are all that stands behind the launch
+apt_get install -y --no-install-recommends "$deb"
+pkg=$(dpkg-deb -f "$deb" Package)
+apt_get install -y --no-install-recommends webkit2gtk-driver xvfb x11-apps nodejs
+
+# launch what the app menu launches: the Exec of the .desktop entry the package installed
+entry=$(dpkg -L "$pkg" | grep -E '^/usr/share/applications/[^/]+\.desktop$' | head -n 1 || true)
+[ -n "$entry" ] || { echo "launch smoke: package $pkg installed no .desktop entry" >&2; exit 1; }
+exec_cmd=$(sed -n 's/^Exec=//p' "$entry" | head -n 1 | awk '{print $1}')
+app=$(command -v "$exec_cmd" || true)
+[ -n "$app" ] || { echo "launch smoke: $entry runs '$exec_cmd', which is not on PATH" >&2; exit 1; }
+echo "launch smoke: $pkg $(dpkg-query -W -f '${Version}' "$pkg") installed; $entry runs $app"
+
+status=0
+node "$(dirname "$0")/launch-smoke.mjs" --app "$app" --out "$out" --timeout "$timeout" || status=$?
+[ -z "${HOST_UID:-}" ] || chown -R "$HOST_UID:${HOST_GID:-$HOST_UID}" "$out" 2>/dev/null || true
+exit "$status"

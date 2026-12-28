@@ -9,7 +9,7 @@ on:
     paths: ['desktop/**', 'app/**', '.github/workflows/desktop.yml']
   push:
     tags: ['v*']
-  workflow_dispatch: # dry-run: full matrix build, installers kept as 7-day artifacts, no release
+  workflow_dispatch: # dry-run: full matrix build, installers kept as 7-day artifacts, the Linux .deb launch-smoked, no release
 
 env:
   APT_DEPS: libwebkit2gtk-4.1-dev libgtk-3-dev libdbus-1-dev libssl-dev librsvg2-dev libayatana-appindicator3-dev libxdo-dev pkg-config
@@ -199,7 +199,8 @@ jobs:
 
   # tag v* → installers + updater manifest on a GitHub Release
   # workflow_dispatch → same build, nothing published (release dry-run);
-  #   its installers are kept as workflow artifacts for 7 days
+  #   its installers are kept as workflow artifacts for 7 days, and the
+  #   Linux .deb is launched and checked (the launch smoke)
   release:
     if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
     strategy:
@@ -306,6 +307,30 @@ jobs:
           if-no-files-found: error
           retention-days: 7
           compression-level: 0 # installers are already compressed
+      # Dry-run only, Linux only: a build is not a run. Install the .deb just built into a
+      # clean container (only its declared dependencies) and launch it; fail unless MEW's
+      # window and webview come up showing the week (desktop/scripts/launch-smoke.mjs reads
+      # the real webview's DOM over WebDriver, then the pixels on the display). It runs after
+      # the upload above so a failing build's installers are still there to try by hand.
+      # It proves nothing about Windows (WebView2) or macOS (WKWebView), and it does not
+      # gate the tag path; see .github/RELEASES.md. The container matches this runner's
+      # Ubuntu, the system the .deb was built against.
+      - name: Launch smoke (Linux .deb in a clean container)
+        id: smoke
+        if: runner.os == 'Linux' && github.event_name == 'workflow_dispatch'
+        timeout-minutes: 15
+        run: |
+          image="ubuntu:$(. /etc/os-release && echo "$VERSION_ID")"
+          bash desktop/scripts/launch-smoke.sh --docker desktop/src-tauri/target/release/bundle/deb/*.deb --out launch-smoke --image "$image"
+      # what the smoke saw, pass or fail: the screenshot, the DOM it read, the app's log
+      - name: Keep the launch smoke's screenshot and log
+        if: ${{ !cancelled() && steps.smoke.outcome != 'skipped' }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: ${{ steps.dryrun.outputs.name }}-launch-smoke
+          path: launch-smoke/
+          if-no-files-found: warn
+          retention-days: 7
 
   # flip the shared draft to a published release once all platforms have
   # uploaded — these are real builds, so they go live (no manual publish step).

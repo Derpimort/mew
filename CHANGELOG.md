@@ -61,6 +61,12 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   format MEW never ships, so that reader is no longer built in at all. The shell's Tauri core also
   takes its 2.11.6 patch, which closes a high-severity advisory in Tauri's own access checks on
   calls from the webview (GHSA-w28w-mhc8-qvjv).
+- A trial build now opens the Linux app it made instead of stopping at the installer. The `.deb` is
+  installed into a clean Ubuntu container with nothing but the libraries it declares, launched, and
+  read from inside its own webview: the run fails unless the window comes up showing MEW's week, and
+  it names what it did not find — an empty page, a boot screen that never lifts, the error fallback,
+  or a window that never paints. The same check runs locally with one command. It covers Linux
+  only; the Windows and macOS installers are still tried by hand.
 
 ## [2026.9.0] — 2026-09-18
 

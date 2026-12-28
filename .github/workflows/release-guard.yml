@@ -62,6 +62,11 @@ jobs:
       # are pure and need neither.
       - run: node --test desktop/scripts/__tests__/check-citation-dates.test.mjs
 
+      # the Linux launch smoke (desktop/scripts/launch-smoke.mjs): the launch needs a built
+      # .deb, a display and a WebDriver, so it runs in desktop.yml's dry-run; its verdicts
+      # (DOM, screen dump, paint) are pure and their cases run here.
+      - run: node --test desktop/scripts/__tests__/launch-smoke.test.mjs
+
       # AND THE REASON THIS STEP EXISTS IS THAT THE ONE ABOVE WAS MISSING FOR A DAY.
       # check-citation-dates.test.mjs shipped in #214 and ran in no gate at all, because
       # the steps here are named one by one and nobody added the fifth. That is the same
