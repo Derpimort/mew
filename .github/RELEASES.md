@@ -289,6 +289,17 @@ the missing `Closes #N` lines in the **promotion PR's** own squash body instead;
    The `awk` slices out just that version's block (everything between its `## [version]` heading
    and the next `## [`), which is exactly the GitHub Release body.
 
+   **2026.12.0 carries 2026.9.0 as well.** 2026.9.0 reached `main` on 2026-09-18 (`36f1736`) and
+   was never tagged or published, so its notes have never been a release body. The `v2026.12.0`
+   body is the `[2026.12.0]` section followed by the whole `[2026.9.0]` section, its heading
+   included. The two sit next to each other in the file, so one slice from the `[2026.12.0]`
+   heading down to `[0.7.0]` takes both:
+   ```sh
+   awk '/^## \[2026.12.0\]/{f=1;next} /^## \[0.7.0\]/{f=0} f' CHANGELOG.md \
+     | gh release edit v2026.12.0 --repo Derpimort/mew --notes-file -
+   ```
+   Releases after 2026.12.0 go back to their own section alone.
+
 ## Automation hook (future)
 
 The manual paste above is the contract; the natural next step is to do it in CI. After the
