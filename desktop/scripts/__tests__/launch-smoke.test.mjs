@@ -13,7 +13,7 @@ import { judgeDom, judgePaint, LANDMARKS, paintStats, parseXwd, probe, PAINT_FLO
 const SCRIPT = join(dirname(fileURLToPath(import.meta.url)), '..', 'launch-smoke.mjs')
 const REPO = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..')
 
-/** what probe() returned from the 2026.10.0 .deb once MEW was up (first run, so the tour is open) */
+/** what probe() returned from a release .deb (Tauri 2.13.1) once MEW was up (first run, so the tour is open) */
 const SHOWING = {
   href: 'tauri://localhost',
   title: 'MEW — My Entire Week',
@@ -279,7 +279,7 @@ test('judgePaint: one flat colour is blank, MEW-like variety is painted, off-scr
   const flat = { pixels: 1296000, colours: 1, dominant: '#060708', dominantShare: 1 }
   const [m] = judgePaint(flat, rect)
   assert.match(m, /window \(1440x900\+80\+50\) is on the display but blank: 100\.0% of its pixels are #060708, 1 colour/)
-  // the real 2026.10.0 window, as measured
+  // a real painted MEW window, as measured
   assert.deepEqual(judgePaint({ pixels: 1296000, colours: 12810, dominant: '#030304', dominantShare: 0.296 }, rect), [])
   // a flat page with antialiased edges is still blank
   assert.equal(judgePaint({ pixels: 1296000, colours: 40, dominant: '#ffffff', dominantShare: 0.97 }, rect).length, 1)

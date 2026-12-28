@@ -226,7 +226,7 @@ export function paintStats(img, rect) {
   }
 }
 
-/** Measured on the 2026.10.0 .deb under Xvfb: the painted 1440x900 window held 12,810 colours,
+/** Measured on a release .deb under Xvfb: the painted 1440x900 window held 12,810 colours,
     the most common (#030304, the backdrop) on 29.6% of its pixels; the bare display beside it
     is 1 colour on 100%. These floors sit far from both ends, so neither a theme change nor a
     calmer first screen trips them, while a blank or unpainted window — one flat colour plus at
