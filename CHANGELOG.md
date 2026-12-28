@@ -22,17 +22,26 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
 
 ## [Unreleased]
 
+## [2026.10.0] — 2026-12-28
+
 ### Under the hood
 - The release notes now hold their own links together: every version in this file has to carry its
-  compare link at the bottom, the Unreleased link has to point at the newest release, and no version
-  may be listed twice. Publishing a version is a three-part hand edit and only two parts were ever
-  checked, so the third could be missed and the new version would read as plain text among links
-  while every gate stayed green.
+  compare link at the bottom, the Unreleased link has to point at the newest release, no version may
+  be listed twice, and a version heading the check cannot read is named rather than quietly skipped.
+  Publishing a version is a three-part hand edit and only two parts were ever checked, so the third
+  could be missed and the new version would read as plain text among links while every gate stayed
+  green.
 - The release procedure now checks the one step that closes the issues. The promotion's description
   carries the list un-fenced, which is what GitHub actually reads, and a guard reads the link set
   back from GitHub while the pull request is still open — so a fenced or short block is caught
   before the merge instead of leaving shipped work looking unfinished. Clearing the pre-filled
   squash box is still welcome and no longer the thing the release depends on.
+- Two rules MEW already followed are now held by tests rather than by care. Every action the model
+  can take is checked to read every detail it was handed — including where one action builds the
+  work for another, where nothing was slipping through but nothing was holding it shut either. And
+  the rule for choosing between two blocks that share a name is pinned from both sides: when the
+  time you name matches nothing, the question is about the soonest day instead of offering the
+  same clock twice, and two blocks on the same day stay a real question rather than a silent pick.
 
 ## [2026.9.0] — 2026-09-18
 
@@ -742,7 +751,8 @@ intelligence layer that earns its keep every morning.
   release build (#144).
 - "Update later" no longer silently restores a backup; the retime `startMin` is now `const` (#138).
 
-[Unreleased]: https://github.com/Derpimort/mew/compare/v2026.9.0...HEAD
+[Unreleased]: https://github.com/Derpimort/mew/compare/v2026.10.0...HEAD
+[2026.10.0]: https://github.com/Derpimort/mew/compare/v2026.9.0...v2026.10.0
 [2026.9.0]: https://github.com/Derpimort/mew/compare/v0.7.0...v2026.9.0
 [0.7.0]: https://github.com/Derpimort/mew/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/Derpimort/mew/compare/v0.5.0...v0.6.0
