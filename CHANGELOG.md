@@ -22,7 +22,10 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
 
 ## [Unreleased]
 
-## [2026.10.0] — 2026-12-28
+## [2026.12.0] — 2026-12-28
+
+**The first published release since 0.7.0.** Everything under 2026.9.0 below ships in it for the
+first time — 2026.9.0 reached main on 2026-09-18 and was never published on its own.
 
 ### Under the hood
 - Eight planned app dependency updates land together: Dexie 4.4.6, globals 17.11.0, lint-staged 17.4.1,
@@ -775,9 +778,9 @@ intelligence layer that earns its keep every morning.
   release build (#144).
 - "Update later" no longer silently restores a backup; the retime `startMin` is now `const` (#138).
 
-[Unreleased]: https://github.com/Derpimort/mew/compare/v2026.10.0...HEAD
-[2026.10.0]: https://github.com/Derpimort/mew/compare/v2026.9.0...v2026.10.0
-[2026.9.0]: https://github.com/Derpimort/mew/compare/v0.7.0...v2026.9.0
+[Unreleased]: https://github.com/Derpimort/mew/compare/v2026.12.0...HEAD
+[2026.12.0]: https://github.com/Derpimort/mew/compare/36f1736...v2026.12.0
+[2026.9.0]: https://github.com/Derpimort/mew/compare/v0.7.0...36f1736
 [0.7.0]: https://github.com/Derpimort/mew/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/Derpimort/mew/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/Derpimort/mew/compare/v0.4.0...v0.5.0
