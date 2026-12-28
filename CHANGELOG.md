@@ -27,11 +27,13 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
 ### Under the hood
 - The app's dependencies are clear of every known security advisory again. Twenty-nine had built up
   against ten packages, and the scan that stands in front of a release was failing on them. Each
-  package moved to the lowest version that clears it, with nothing pinned by hand. Only one of them
-  is in the app you run: the validation library behind model calls, which loads only when a model
-  call runs. Its fix makes that part about 22 KB larger, so its size ceiling moved from 620 to
-  640 KB; what a first visit downloads is unchanged. The rest are build, test and lint tooling, plus
-  a network client the app never bundles.
+  package moved to the lowest version that clears it. Two small helpers in the lint tooling that
+  came along are held at slightly older releases, because their newest ones were less than a week
+  old; the two pins lift once those have aged. Only one of the ten is in the app you run: the
+  validation library behind model calls, which loads only when a model call runs. Its fix makes
+  that part about 22 KB larger, so its size ceiling moved from 620 to 640 KB; what a first visit
+  downloads is unchanged. The rest are build, test and lint tooling, plus a network client the app
+  never bundles.
 - The release notes now hold their own links together: every version in this file has to carry its
   compare link at the bottom, the Unreleased link has to point at the newest release, no version may
   be listed twice, and a version heading the check cannot read is named rather than quietly skipped.
