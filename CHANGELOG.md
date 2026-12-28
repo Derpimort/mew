@@ -25,6 +25,9 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
 ## [2026.10.0] — 2026-12-28
 
 ### Under the hood
+- Eight planned app dependency updates land together: Dexie 4.4.6, globals 17.11.0, lint-staged 17.4.1,
+  lucide-react 1.34.0, Vite 8.3.7, the Vite React plugin 6.1.1 and Zustand 5.0.15, with TypeScript ESLint
+  already at 8.73.0 from the security sweep.
 - The app's dependencies are clear of every known security advisory again. Twenty-nine had built up
   against ten packages, and the scan that stands in front of a release was failing on them. Each
   package moved to the lowest version that clears it. Two small helpers in the lint tooling that
