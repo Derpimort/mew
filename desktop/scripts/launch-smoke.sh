@@ -7,7 +7,7 @@
 #   desktop/scripts/launch-smoke.sh --docker <MEW_x.y.z_amd64.deb> [--out <dir>] [--image <image>] [--timeout <s>]
 #
 #   --out      where the screenshot, the JSON report and the app's log land (default ./launch-smoke)
-#   --image    the container to launch in (default ubuntu:24.04, what ubuntu-latest builds on);
+#   --image    the container to launch in (default ubuntu:26.04, what ubuntu-latest builds on);
 #              match it to the system the .deb was built on
 #   --timeout  seconds to wait for the app's webview, and again for MEW to render (default 60)
 #
@@ -24,7 +24,7 @@ usage() {
 mode=""
 deb=""
 out="launch-smoke"
-image="ubuntu:24.04"
+image="ubuntu:26.04"
 timeout=60
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -80,7 +80,10 @@ apt_get update
 # the .deb first and alone, so its declared Depends are all that stands behind the launch
 apt_get install -y --no-install-recommends "$deb"
 pkg=$(dpkg-deb -f "$deb" Package)
-apt_get install -y --no-install-recommends webkit2gtk-driver xvfb x11-apps nodejs
+# WebKitWebDriver's package was renamed in Ubuntu 26.04 (webkit2gtk-driver → webkitgtk-webdriver)
+driver=webkitgtk-webdriver
+grep -q 'Candidate: [0-9]' <<<"$(apt-cache policy "$driver")" || driver=webkit2gtk-driver
+apt_get install -y --no-install-recommends "$driver" xvfb x11-apps nodejs
 
 # launch what the app menu launches: the Exec of the .desktop entry the package installed
 entry=$(dpkg -L "$pkg" | grep -E '^/usr/share/applications/[^/]+\.desktop$' | head -n 1 || true)

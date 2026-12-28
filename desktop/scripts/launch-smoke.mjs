@@ -6,8 +6,9 @@
 // HOW IT SEES INSIDE THE APP. Tauri's WebKitGTK runtime turns on WebKit's automation for the
 // app's first webview when TAURI_WEBVIEW_AUTOMATION=true (read at runtime in release builds
 // too: tauri-runtime-wry 2.11.4 and 2.14.0, i.e. Tauri 2.11 and 2.13, carry the same line).
-// WebKitWebDriver (Debian/Ubuntu package webkit2gtk-driver) then launches the binary and
-// attaches to THAT webview — wry hands over the app's own webview, it never makes a new one.
+// WebKitWebDriver (Ubuntu package webkitgtk-webdriver; webkit2gtk-driver before 26.04) then
+// launches the binary and attaches to THAT webview — wry hands over the app's own webview, it
+// never makes a new one.
 // That is all tauri-driver does on Linux (set that variable, start WebKitWebDriver, rename
 // one capability), so this script talks W3C WebDriver to WebKitWebDriver directly and needs
 // no cargo install. Nothing here is tied to a Tauri version: the check is a running binary
@@ -308,7 +309,7 @@ async function main() {
   }
   const missing = ['WebKitWebDriver', 'Xvfb', 'xwd'].filter((b) => !onPath(b))
   if (missing.length) {
-    console.error(`launch smoke: not on PATH: ${missing.join(', ')} (packages webkit2gtk-driver, xvfb, x11-apps)`)
+    console.error(`launch smoke: not on PATH: ${missing.join(', ')} (packages webkitgtk-webdriver or webkit2gtk-driver, xvfb, x11-apps)`)
     process.exit(2)
   }
 
