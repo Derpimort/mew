@@ -42,6 +42,10 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   the rule for choosing between two blocks that share a name is pinned from both sides: when the
   time you name matches nothing, the question is about the soonest day instead of offering the
   same clock twice, and two blocks on the same day stay a real question rather than a silent pick.
+- A trial build of the desktop app now keeps its installers. A manual run of the desktop workflow
+  offers the Windows, macOS and Linux installers for download for a week, each named for its
+  platform and version, so a release candidate can be installed and tried before it is tagged. A
+  tagged release builds and publishes exactly as before.
 - The Rust libraries bundled into the desktop app are clear of every known RustSec vulnerability
   again: eighteen across eight libraries, among them the TLS stack the app checks for updates over.
   Six of them sat in an archive reader the Windows updater only uses for a zip-wrapped installer

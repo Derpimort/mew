@@ -8,6 +8,10 @@ How MEW ships, and how a release entry becomes a GitHub Release.
   `v*` drives [`.github/workflows/desktop.yml`](workflows/desktop.yml): each platform in the
   matrix (Linux, Windows, macOS) builds its installer and an updater manifest into a shared **draft**
   release, then the `publish` job flips that draft live once every platform's assets are in.
+  A manual run is the **dry-run** — same matrix, nothing published — and it keeps each platform's
+  installers for 7 days as an artifact named `mew-<version>-<os>-<arch>`, so a release candidate
+  can be installed before any tag: `gh workflow run desktop.yml --ref <rc branch>`, then
+  `gh run download <run id> --name mew-<version>-windows-x64` (or `-linux-x64`, `-macos-arm64`).
 - **Web** (`app/dist`) ships from the same tree, dockerized and deployed separately — the
   multi-stage image runs tests and typecheck inside the build, then serves the static bundle on
   unprivileged nginx with a strict CSP. See the `Makefile` (`make image` / `make up` /
