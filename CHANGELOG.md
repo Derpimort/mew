@@ -25,6 +25,9 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
 ## [2026.10.0] — 2026-12-28
 
 ### Under the hood
+- Eight planned app dependency updates land together: Dexie 4.4.6, globals 17.11.0, lint-staged 17.4.1,
+  lucide-react 1.34.0, Vite 8.3.7, the Vite React plugin 6.1.1 and Zustand 5.0.15, with TypeScript ESLint
+  already at 8.73.0 from the security sweep.
 - The app's dependencies are clear of every known security advisory again. Twenty-nine had built up
   against ten packages, and the scan that stands in front of a release was failing on them. Each
   package moved to the lowest version that clears it. Two small helpers in the lint tooling that
@@ -61,6 +64,8 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   format MEW never ships, so that reader is no longer built in at all. The shell's Tauri core also
   takes its 2.11.6 patch, which closes a high-severity advisory in Tauri's own access checks on
   calls from the webview (GHSA-w28w-mhc8-qvjv).
+- The desktop shell and installer builder move to Tauri 2.13.1, bringing the latest tray and window
+  fixes plus corrected per-machine MSI registry handling.
 - A trial build now opens the Linux app it made instead of stopping at the installer. The `.deb` is
   installed into a clean Ubuntu container with nothing but the libraries it declares, launched, and
   read from inside its own webview: the run fails unless the window comes up showing MEW's week, and
