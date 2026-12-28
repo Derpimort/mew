@@ -6,42 +6,22 @@
 # scan reports "No issues found" only because each item was looked at — never because the
 # gate was loosened. A real vulnerability is never listed here; it gets bumped instead
 # (rustls RUSTSEC-2026-0285 → 0.23.45, anyhow → 1.0.103, event-listener → 5.4.2 in the
-# same change). Re-check this list on every tauri bump: all of it is the tauri 2.11 Linux
-# GTK stack (gtk/glib 0.18) and tauri-utils' urlpattern.
+# same change). Re-check this list on every tauri bump: it now covers only the Linux zbus 5
+# stack whose maintained replacement is blocked by tauri-plugin-opener.
 # No CI job reads this file — it shapes manual `osv-scanner` runs on Cargo.lock only;
 # audit.yml's `cargo audit` is the gate that blocks.
 
 [[IgnoredVulns]]
-id = "RUSTSEC-2024-0429"
-ignoreUntil = 2026-12-31
-reason = "glib 0.18.5 — 'unsound' (VariantStrIter), informational in RustSec, while its GHSA alias GHSA-wrw7-89jp-8q8g carries CVSS 6.9 in OSV (the alias is covered by this entry). Pinned by tauri 2.11's GTK stack (gtk 0.18 → atk/gdk/webkit2gtk 0.18); the fix is glib 0.20, unreachable until tauri moves its gtk-rs line. MEW never calls glib::VariantStrIter — an accepted Linux-GTK-stack risk, not a claim that it is harmless."
+id = "RUSTSEC-2026-0371"
+ignoreUntil = 2027-03-31
+reason = "zbus_names 4.3.5 — unmaintained standalone crate, informational only. Linux chain: zbus_names ← zbus 5.19.1 ← tauri-plugin-opener 2.5.5; it also appears through notify-rust 4.18.0 ← tauri-plugin-notification 2.4.0. The maintained replacement is zbus 6's names module. notify-rust 4.19.1 already uses zbus 6, but every opener release through 2.7.3 still requires zbus ^5.9, so opener's upstream zbus 6 migration is the blocker."
 
 [[IgnoredVulns]]
-id = "RUSTSEC-2024-0370"
-ignoreUntil = 2026-12-31
-reason = "proc-macro-error 1.0.4 — unmaintained. Compile-time only: pulled by glib-macros 0.18.5 and gtk3-macros (proc-macro crates) via the tauri 2.11 GTK stack; no runtime code. Leaves with glib 0.20."
+id = "RUSTSEC-2026-0370"
+ignoreUntil = 2027-03-31
+reason = "zvariant 5.15.1 — unmaintained standalone crate, informational only. Linux chain: zvariant ← zbus 5.19.1 ← tauri-plugin-opener 2.5.5; it also appears through notify-rust 4.18.0 ← tauri-plugin-notification 2.4.0. The maintained replacement is zbus 6's wire module. notify-rust 4.19.1 already uses zbus 6, but every opener release through 2.7.3 still requires zbus ^5.9, so opener's upstream zbus 6 migration is the blocker."
 
 [[IgnoredVulns]]
-id = "RUSTSEC-2025-0081"
-ignoreUntil = 2026-12-31
-reason = "unic-char-property 0.9.0 — unmaintained. Pulled by urlpattern 0.3.0 ← tauri-utils 2.9.3, which ships in the app binary (capability / URL-pattern matching at runtime, not only at build time). Fix lands upstream when tauri-utils replaces urlpattern's unic-* with icu."
-
-[[IgnoredVulns]]
-id = "RUSTSEC-2025-0075"
-ignoreUntil = 2026-12-31
-reason = "unic-char-range 0.9.0 — unmaintained; same urlpattern ← tauri-utils 2.9.3 chain as RUSTSEC-2025-0081."
-
-[[IgnoredVulns]]
-id = "RUSTSEC-2025-0080"
-ignoreUntil = 2026-12-31
-reason = "unic-common 0.9.0 — unmaintained; same urlpattern ← tauri-utils 2.9.3 chain as RUSTSEC-2025-0081."
-
-[[IgnoredVulns]]
-id = "RUSTSEC-2025-0100"
-ignoreUntil = 2026-12-31
-reason = "unic-ucd-ident 0.9.0 — unmaintained; same urlpattern ← tauri-utils 2.9.3 chain as RUSTSEC-2025-0081."
-
-[[IgnoredVulns]]
-id = "RUSTSEC-2025-0098"
-ignoreUntil = 2026-12-31
-reason = "unic-ucd-version 0.9.0 — unmaintained; same urlpattern ← tauri-utils 2.9.3 chain as RUSTSEC-2025-0081."
+id = "RUSTSEC-2026-0372"
+ignoreUntil = 2027-03-31
+reason = "zvariant_derive 5.15.1 — unmaintained standalone proc-macro crate, informational only. Linux chain: zvariant_derive ← zvariant 5.15.1 ← zbus 5.19.1 ← tauri-plugin-opener 2.5.5; the zbus path also appears through notify-rust 4.18.0 ← tauri-plugin-notification 2.4.0. The maintained replacement is zbus 6's derive macros. notify-rust 4.19.1 already uses zbus 6, but every opener release through 2.7.3 still requires zbus ^5.9, so opener's upstream zbus 6 migration is the blocker."

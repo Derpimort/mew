@@ -64,6 +64,8 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   format MEW never ships, so that reader is no longer built in at all. The shell's Tauri core also
   takes its 2.11.6 patch, which closes a high-severity advisory in Tauri's own access checks on
   calls from the webview (GHSA-w28w-mhc8-qvjv).
+- The desktop shell and installer builder move to Tauri 2.13.1, bringing the latest tray and window
+  fixes plus corrected per-machine MSI registry handling.
 
 ## [2026.9.0] — 2026-09-18
 
