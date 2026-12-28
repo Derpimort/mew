@@ -325,6 +325,7 @@ the missing `Closes #N` lines in the **promotion PR's** own squash body instead;
    ```
    The tag triggers the `release` matrix (installers + updater manifest into a draft) and the
    live model-contract `smoke` job.
+   **Never tag `v2026.9.0`:** its build has a high Tauri advisory, so 2026.12.0 ships in its place.
 4. **Set the GitHub Release description.** CI names the release `MEW vYYYY.M.PATCH`. Paste that
    version's `CHANGELOG.md` section as the release body so users see the same story everywhere:
    ```sh
@@ -334,6 +335,21 @@ the missing `Closes #N` lines in the **promotion PR's** own squash body instead;
    ```
    The `awk` slices out just that version's block (everything between its `## [version]` heading
    and the next `## [`), which is exactly the GitHub Release body.
+
+   **2026.12.0 carries 2026.9.0 as well.** 2026.9.0 reached `main` on 2026-09-18 (`36f1736`) and
+   was never tagged or published, so its notes have never been a release body. The `v2026.12.0`
+   body is the `[2026.12.0]` section followed by the whole `[2026.9.0]` section, its heading
+   included. The two sit next to each other in the file, so one slice from the `[2026.12.0]`
+   heading down to `[0.7.0]` takes both. Run it only **after the `publish` job has finished**:
+   that job sets the notes from the `[2026.12.0]` section alone (`desktop.yml`, *Set release
+   notes from CHANGELOG.md*) and would overwrite an earlier edit, so the "against the draft,
+   before" option above does not apply to this release:
+   ```sh
+   # only once `publish` has finished: never against the draft
+   awk '/^## \[2026.12.0\]/{f=1;next} /^## \[0.7.0\]/{f=0} f' CHANGELOG.md \
+     | gh release edit v2026.12.0 --repo Derpimort/mew --notes-file -
+   ```
+   Releases after 2026.12.0 go back to their own section alone.
 
 ## Automation hook (future)
 
