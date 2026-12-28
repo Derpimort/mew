@@ -42,6 +42,11 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   the rule for choosing between two blocks that share a name is pinned from both sides: when the
   time you name matches nothing, the question is about the soonest day instead of offering the
   same clock twice, and two blocks on the same day stay a real question rather than a silent pick.
+- The Rust libraries bundled into the desktop app are clear of every known RustSec vulnerability
+  again: eighteen across eight libraries, among them the TLS stack the app checks for updates over
+  and the archive reader inside the Windows updater. The fixed archive reader comes only with the
+  newer self-update plugin, which needs Tauri 2.12, so the shell's core moves from 2.11 to 2.12
+  with it.
 
 ## [2026.9.0] — 2026-09-18
 
