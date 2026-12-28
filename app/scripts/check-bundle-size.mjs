@@ -56,7 +56,12 @@ export const BUDGETS = {
   // grew the chunk 550→600 KB, spread across the providers — still lazy, first load
   // unchanged (~772 KB). Per-provider lazy loading is its own follow-up, not a
   // security bump's job.
-  ai: 620 * KB,
+  // 620→640 for v2026.10 (2026-12-28): the zod security fix (4.4.3→4.6.6 for
+  // GHSA-mrhx-c7xc-m3w5; no release below 4.6.6 carries it) grew the chunk
+  // 599.7→621.9 KB. That is zod's own code, bundled here because the AI SDK is its
+  // only importer. Still lazy: main, vendor and first load are unchanged (399 / 403 /
+  // 802 KB). 640 leaves ~18 KB of headroom, about what the last raise left.
+  ai: 640 * KB,
   // any other lazy chunk (dynamic import())
   lazy: 300 * KB,
   // what a first visit actually downloads: the entry chunk + everything it

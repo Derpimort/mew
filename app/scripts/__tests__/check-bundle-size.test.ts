@@ -87,7 +87,7 @@ describe('bundle-size budget policy', () => {
     const eager = [
       { file: 'a.js', name: 'index', isEntry: true, bytes: 200 * KB }, // main (eager app) < 440
       { file: 'b.js', name: 'vendor', isEntry: false, bytes: 450 * KB }, // < 460 vendor
-      { file: 'c.js', name: 'ai', isEntry: false, bytes: 540 * KB }, // < 620 ai
+      { file: 'c.js', name: 'ai', isEntry: false, bytes: 540 * KB }, // < 640 ai
     ]
     const allEager = new Set(['a.js', 'b.js', 'c.js'])
     // 200 + 450 + 540 = 1190KB, still under 1200
