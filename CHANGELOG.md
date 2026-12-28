@@ -30,11 +30,13 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   already at 8.73.0 from the security sweep.
 - The app's dependencies are clear of every known security advisory again. Twenty-nine had built up
   against ten packages, and the scan that stands in front of a release was failing on them. Each
-  package moved to the lowest version that clears it, with nothing pinned by hand. Only one of them
-  is in the app you run: the validation library behind model calls, which loads only when a model
-  call runs. Its fix makes that part about 22 KB larger, so its size ceiling moved from 620 to
-  640 KB; what a first visit downloads is unchanged. The rest are build, test and lint tooling, plus
-  a network client the app never bundles.
+  package moved to the lowest version that clears it. Two small helpers in the lint tooling that
+  came along are held at slightly older releases, because their newest ones were less than a week
+  old; the two pins lift once those have aged. Only one of the ten is in the app you run: the
+  validation library behind model calls, which loads only when a model call runs. Its fix makes
+  that part about 22 KB larger, so its size ceiling moved from 620 to 640 KB; what a first visit
+  downloads is unchanged. The rest are build, test and lint tooling, plus a network client the app
+  never bundles.
 - The release notes now hold their own links together: every version in this file has to carry its
   compare link at the bottom, the Unreleased link has to point at the newest release, no version may
   be listed twice, and a version heading the check cannot read is named rather than quietly skipped.
@@ -52,6 +54,16 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   the rule for choosing between two blocks that share a name is pinned from both sides: when the
   time you name matches nothing, the question is about the soonest day instead of offering the
   same clock twice, and two blocks on the same day stay a real question rather than a silent pick.
+- A trial build of the desktop app now keeps its installers. A manual run of the desktop workflow
+  offers the Windows, macOS and Linux installers for download for a week, each named for its
+  platform and version, so a release candidate can be installed and tried before it is tagged. A
+  tagged release builds and publishes exactly as before.
+- The Rust libraries bundled into the desktop app are clear of every known RustSec vulnerability
+  again: eighteen across eight libraries, among them the TLS stack the app checks for updates over.
+  Six of them sat in an archive reader the Windows updater only uses for a zip-wrapped installer
+  format MEW never ships, so that reader is no longer built in at all. The shell's Tauri core also
+  takes its 2.11.6 patch, which closes a high-severity advisory in Tauri's own access checks on
+  calls from the webview (GHSA-w28w-mhc8-qvjv).
 
 ## [2026.9.0] — 2026-09-18
 

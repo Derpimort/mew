@@ -77,5 +77,11 @@
     "vite": "^8.3.7",
     "vitest": "^4.1.12"
   },
-  "packageManager": "pnpm@9.15.9"
+  "packageManager": "pnpm@9.15.9",
+  "pnpm": {
+    "overrides": {
+      "@isaacs/nonrecursive-glob-match": "1.1.9",
+      "hookified@3": "3.3.0"
+    }
+  }
 }
