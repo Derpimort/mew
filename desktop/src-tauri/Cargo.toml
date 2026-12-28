@@ -26,7 +26,11 @@ tauri-plugin-opener = "2"
 tauri-plugin-oauth = "2"
 # phase 4 (self-update): GitHub Releases latest.json, staged install —
 # the human picks the restart moment; dialog ships for native fallbacks
-tauri-plugin-updater = "2"
+# default features minus `zip`: that feature only unpacks v1Compatible
+# `.zip`-wrapped Windows installers and `.tar.gz` AppImages, which MEW never
+# builds, and it is the one route by which the `zip` crate enters the
+# lockfile. Add it back if bundle.createUpdaterArtifacts becomes "v1Compatible".
+tauri-plugin-updater = { version = "2", default-features = false, features = ["rustls-tls", "system-proxy"] }
 tauri-plugin-dialog = "2"
 # native OS notifications for start-by/drift/end-of-day nudges (#168) — the
 # webview mirrors the newest nudge through window.__TAURI__.notification;

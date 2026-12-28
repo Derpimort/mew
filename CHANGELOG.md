@@ -46,6 +46,12 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   offers the Windows, macOS and Linux installers for download for a week, each named for its
   platform and version, so a release candidate can be installed and tried before it is tagged. A
   tagged release builds and publishes exactly as before.
+- The Rust libraries bundled into the desktop app are clear of every known RustSec vulnerability
+  again: eighteen across eight libraries, among them the TLS stack the app checks for updates over.
+  Six of them sat in an archive reader the Windows updater only uses for a zip-wrapped installer
+  format MEW never ships, so that reader is no longer built in at all. The shell's Tauri core also
+  takes its 2.11.6 patch, which closes a high-severity advisory in Tauri's own access checks on
+  calls from the webview (GHSA-w28w-mhc8-qvjv).
 
 ## [2026.9.0] — 2026-09-18
 
