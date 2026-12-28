@@ -6,17 +6,37 @@
 # scan reports "No issues found" only because each item was looked at — never because the
 # gate was loosened. A real vulnerability is never listed here; it gets bumped instead
 # (rustls RUSTSEC-2026-0285 → 0.23.45, anyhow → 1.0.103, event-listener → 5.4.2 in the
-# same change). Re-check this list on every tauri bump: the remaining entries are the
-# tauri 2.12 Linux GTK stack (gtk/glib 0.18).
+# same change). Re-check this list on every tauri bump: it covers the Tauri 2.12
+# GTK stack plus its chrono and Linux zbus 5 transitive dependencies.
 # No CI job reads this file — it shapes manual `osv-scanner` runs on Cargo.lock only;
 # audit.yml's `cargo audit` is the gate that blocks.
 
 [[IgnoredVulns]]
 id = "RUSTSEC-2024-0429"
-ignoreUntil = 2026-12-31
+ignoreUntil = 2027-03-31
 reason = "glib 0.18.5 — 'unsound' (VariantStrIter), informational in RustSec, while its GHSA alias GHSA-wrw7-89jp-8q8g carries CVSS 6.9 in OSV (the alias is covered by this entry). Pinned by tauri 2.12's GTK stack (gtk 0.18 → atk/gdk/webkit2gtk 0.18); the fix is glib 0.20, unreachable until tauri moves its gtk-rs line. MEW never calls glib::VariantStrIter — an accepted Linux-GTK-stack risk, not a claim that it is harmless."
 
 [[IgnoredVulns]]
 id = "RUSTSEC-2024-0370"
-ignoreUntil = 2026-12-31
-reason = "proc-macro-error 1.0.4 — unmaintained. Compile-time only: pulled by glib-macros 0.18.5 and gtk3-macros (proc-macro crates) via the tauri 2.12 GTK stack; no runtime code. Leaves with glib 0.20."
+ignoreUntil = 2027-03-31
+reason = "proc-macro-error 1.0.4 — unmaintained. Compile-time only: pulled by glib-macros 0.18.5 and gtk3-macros 0.18.2 (proc-macro crates) via the tauri 2.12 GTK stack; no runtime code. Leaves with glib 0.20."
+
+[[IgnoredVulns]]
+id = "RUSTSEC-2026-0543"
+ignoreUntil = 2027-03-31
+reason = "chrono 0.4.45 — unmaintained, informational only. Lockfile chain: chrono ← serde_with 3.21.0 ← tauri-utils 2.10.4 ← tauri 2.12.7. The advisory covers every chrono version and names jiff/time as maintained replacements, so no version bump inside the Tauri 2.12 stack clears it; removal needs an upstream date-time-crate migration."
+
+[[IgnoredVulns]]
+id = "RUSTSEC-2026-0371"
+ignoreUntil = 2027-03-31
+reason = "zbus_names 4.3.5 — unmaintained standalone crate, informational only. Linux chain: zbus_names ← zbus 5.19.1 ← notify-rust 4.18.0 ← tauri-plugin-notification 2.4.0, and zbus 5.19.1 ← tauri-plugin-opener 2.5.5. The maintained replacement is zbus 6's names module; the latest Tauri 2.12-compatible notification 2.8.1 and opener 2.7.2 still require zbus 5, so clearing this needs the upstream zbus 6 migration."
+
+[[IgnoredVulns]]
+id = "RUSTSEC-2026-0370"
+ignoreUntil = 2027-03-31
+reason = "zvariant 5.15.1 — unmaintained standalone crate, informational only. Linux chain: zvariant ← zbus 5.19.1 ← notify-rust 4.18.0 ← tauri-plugin-notification 2.4.0, and zbus 5.19.1 ← tauri-plugin-opener 2.5.5. The maintained replacement is zbus 6's wire module; the latest Tauri 2.12-compatible notification 2.8.1 and opener 2.7.2 still require zbus 5, so clearing this needs the upstream zbus 6 migration."
+
+[[IgnoredVulns]]
+id = "RUSTSEC-2026-0372"
+ignoreUntil = 2027-03-31
+reason = "zvariant_derive 5.15.1 — unmaintained standalone proc-macro crate, informational only. Linux chain: zvariant_derive ← zvariant 5.15.1 ← zbus 5.19.1 ← notify-rust 4.18.0 ← tauri-plugin-notification 2.4.0, and zbus 5.19.1 ← tauri-plugin-opener 2.5.5. The maintained replacement is zbus 6's derive macros; the latest Tauri 2.12-compatible notification 2.8.1 and opener 2.7.2 still require zbus 5, so clearing this needs the upstream zbus 6 migration."
