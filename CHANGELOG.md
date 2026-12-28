@@ -43,10 +43,11 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   time you name matches nothing, the question is about the soonest day instead of offering the
   same clock twice, and two blocks on the same day stay a real question rather than a silent pick.
 - The Rust libraries bundled into the desktop app are clear of every known RustSec vulnerability
-  again: eighteen across eight libraries, among them the TLS stack the app checks for updates over
-  and the archive reader inside the Windows updater. The fixed archive reader comes only with the
-  newer self-update plugin, which needs Tauri 2.12, so the shell's core moves from 2.11 to 2.12
-  with it.
+  again: eighteen across eight libraries, among them the TLS stack the app checks for updates over.
+  Six of them sat in an archive reader the Windows updater only uses for a zip-wrapped installer
+  format MEW never ships, so that reader is no longer built in at all. The shell's Tauri core also
+  takes its 2.11.6 patch, which closes a high-severity advisory in Tauri's own access checks on
+  calls from the webview (GHSA-w28w-mhc8-qvjv).
 
 ## [2026.9.0] — 2026-09-18
 
