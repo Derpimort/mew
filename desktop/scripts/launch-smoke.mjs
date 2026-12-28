@@ -18,18 +18,29 @@
 //   - a WebDriver session: the app started and gave the driver its webview;
 //   - the webview is on the bundled app (tauri://localhost), inside the shell
 //     (window.__TAURI_INTERNALS__), titled MEW;
-//   - #root is not empty (the app's script mounted — a missing entry chunk fails here),
-//     the full-page error fallback is not showing, the boot curtain has lifted, and the week
-//     page is up: its Focus / Week switch and either the Focus dial or the Week grid. These
-//     are the landmarks the e2e and shoot harnesses already wait on (app/e2e/helpers.ts,
-//     app/scripts/lib/harness.mjs); a redesign that moves one is a one-line change here,
-//     and the failure names the selector it did not find;
+//   - #root is not empty (the app's script mounted — a missing entry chunk fails here);
+//     MEW's stylesheet applied (the app root resolves the --bg design token and paints a
+//     background — an unstyled MEW still has every landmark, and black-on-white text clears
+//     the paint floor, so only the page can tell); no error fallback (.err-boundary) is
+//     showing anywhere, panel or full page; the boot curtain has lifted; and the week page is
+//     up: its Focus / Week switch and either the Focus dial or the Week grid;
+//   - WHERE THOSE SELECTORS ARE SHARED, AND WHERE THEY ARE NOT. [aria-label="MEW loading"] is
+//     what app/e2e/helpers.ts waits on; .nx-stage is what app/scripts/lib/harness.mjs and most
+//     shoot proofs wait on; .seg2 buttons are clicked by five e2e specs and five proofs. So a
+//     rename of those breaks an earlier gate too. .nxs1 is used by one proof (shoot-allday),
+//     and .err-boundary / .err-head / --bg by this check alone — and a renamed fallback class
+//     would not fail here, it would quietly stop being checked. The test file therefore reads
+//     the app source and fails when any selector this probe relies on is gone from where it
+//     lives (LANDMARKS below); release-guard runs it on every PR that touches CHANGELOG.md;
 //   - the window is on the X display and painted: within the timeout, the screen pixels
 //     inside the window's rect stop being one flat colour. That reads the display server, not
 //     the DOM, so a window whose page exists but never paints fails too.
 //
 // WHAT IT CANNOT TELL YOU: anything about Windows (WebView2) or macOS (WKWebView). Those are
-// different webviews with different failure modes; this runs WebKitGTK on Linux only.
+// different webviews with different failure modes; this runs WebKitGTK on Linux only. Nor, on
+// Linux, anything that needs a desktop session: the container has no session bus, so the tray,
+// native notifications and the global shortcut are not exercised, and the gbrain sidecar's
+// health is not asserted. What it proves is the window, the webview and the week page.
 //
 // Usage (the wrapper launch-smoke.sh installs the .deb and the tools in a clean container):
 //   node desktop/scripts/launch-smoke.mjs --app <binary> [--out <dir>] [--timeout <seconds>]
@@ -37,7 +48,9 @@
 // Writes to --out (default ./launch-smoke): launch-smoke.png (what the webview painted),
 // launch-smoke.json (the last DOM snapshot, window rect and paint stats),
 // launch-smoke.log (WebKitWebDriver's and the app's own stderr) and launch-smoke.xvfb.log.
-// Exit 0 = MEW came up, 1 = it did not (each unmet check named), 2 = bad usage or a missing tool.
+// Exit 0 = MEW came up, 1 = it did not (each unmet check named), 2 = bad usage or a missing tool,
+// 3 = could not test: the harness itself failed (Xvfb, WebKitWebDriver, xwd), so nothing was
+// proven either way about the app. A gate can tell "the app is broken" from "re-run".
 
 import { spawn, spawnSync } from 'node:child_process'
 import { accessSync, constants, mkdirSync, openSync, readFileSync, writeFileSync } from 'node:fs'
@@ -52,18 +65,49 @@ const BUNDLED_ORIGIN = /^(tauri:\/\/localhost|https?:\/\/tauri\.localhost)(\/|$)
     self-contained: no closures, nothing from this module. It only reads the page. */
 export function probe() {
   const root = document.getElementById('root')
-  const crash = document.querySelector('.err-full')
+  const app = root ? root.firstElementChild : null
+  const css = app ? getComputedStyle(app) : null
   return {
     href: location.href,
     title: document.title,
     shell: '__TAURI_INTERNALS__' in window,
     root: root ? root.childElementCount : null,
-    crash: crash ? crash.textContent.replace(/\s+/g, ' ').trim().slice(0, 160) : null,
+    // what MEW's stylesheet gives the element it mounts: the design token and a painted background
+    token: css ? css.getPropertyValue('--bg').trim() : null,
+    background: css ? css.backgroundColor : null,
+    sheets: Array.from(document.styleSheets).filter((sh) => {
+      try {
+        return sh.cssRules.length > 0
+      } catch {
+        return false
+      }
+    }).length,
+    fallbacks: Array.from(document.querySelectorAll('.err-boundary')).map((e) => {
+      const head = e.querySelector('.err-head')
+      const text = (head ? head.textContent : e.textContent).replace(/\s+/g, ' ').trim().slice(0, 120)
+      return e.classList.contains('err-full') ? `${text} (full page)` : text
+    }),
     booting: !!document.querySelector('[aria-label="MEW loading"]'),
     switcher: Array.from(document.querySelectorAll('.seg2 button')).map((b) => b.textContent.trim()),
     stage: document.querySelector('.nx-stage') ? 'focus' : document.querySelector('.nxs1') ? 'week' : null,
   }
 }
+
+/** Every selector or token probe() relies on, and the app source it must still be found in.
+    The cases read these files: a rename there fails release-guard instead of silently turning
+    a check here into one that can never fire. Paths are relative to the repo root. */
+export const LANDMARKS = [
+  { needle: 'id="root"', file: 'app/index.html', why: '#root, where MEW mounts' },
+  { needle: 'MEW — My Entire Week', file: 'app/index.html', why: 'the title the probe expects to start with MEW' },
+  { needle: '--bg:', file: 'app/src/ui/tokens.css', why: 'the design token that proves the stylesheet applied' },
+  { needle: "'err-boundary'", file: 'app/src/ui/components/ErrorBoundary.tsx', why: 'every error fallback' },
+  { needle: '"err-head"', file: 'app/src/ui/components/ErrorBoundary.tsx', why: 'the fallback\'s heading, quoted in the failure' },
+  { needle: "' err-full'", file: 'app/src/ui/components/ErrorBoundary.tsx', why: 'the full-page fallback, named as such' },
+  { needle: 'ariaLabel="MEW loading"', file: 'app/src/App.tsx', why: 'the boot curtain' },
+  { needle: '"seg2"', file: 'app/src/ui/pages/MainPage.tsx', why: 'the Focus / Week switch' },
+  { needle: '"nx-stage"', file: 'app/src/ui/components/FocusOrbit.tsx', why: 'the Focus dial' },
+  { needle: '"nxs1"', file: 'app/src/ui/components/WeekColumns.tsx', why: 'the Week grid' },
+]
 
 /** Pure: every way this DOM snapshot falls short of "MEW is showing", most fundamental first.
     An empty list means the webview is showing the app's week page. */
@@ -84,7 +128,16 @@ export function judgeDom(s) {
   } else if (s.root === 0) {
     out.push('#root is empty: the app\'s script never mounted, so the webview is blank')
   }
-  if (s.crash) out.push(`MEW's full-page error fallback (.err-full) is showing: "${s.crash}"`)
+  if (s.root > 0 && (!s.token || /^(transparent|rgba\(0, 0, 0, 0\))$/.test(String(s.background)))) {
+    out.push(
+      `MEW's stylesheet did not apply: the app root has ${s.token ? `--bg ${s.token}` : 'no --bg design token'} ` +
+        `and a ${s.background || 'missing'} background (${s.sheets ?? 0} stylesheet(s) loaded), so the page is unstyled`
+    )
+  }
+  const fb = Array.isArray(s.fallbacks) ? s.fallbacks : []
+  if (fb.length) {
+    out.push(`an error fallback (.err-boundary) is showing in place of part of MEW: ${fb.map((f) => `"${f}"`).join(', ')}`)
+  }
   if (s.booting) {
     out.push('the boot curtain ([aria-label="MEW loading"]) never lifted: the week did not finish loading')
   }
@@ -193,6 +246,9 @@ export function judgePaint(stats, rect, floor = PAINT_FLOOR) {
   }
   return []
 }
+
+/** The harness failed, not (provably) the app: exit 3 instead of 1. */
+class Untestable extends Error {}
 
 // ── the run ────────────────────────────────────────────────────────────────────────────────
 
@@ -320,6 +376,7 @@ async function main() {
   const xvfbLogFd = openSync(join(out, 'launch-smoke.xvfb.log'), 'w')
   const report = { app, startedAt: new Date().toISOString() }
   const failures = []
+  const untestable = []
   const kids = []
   let base = null
   let session = null
@@ -344,9 +401,13 @@ async function main() {
 
   console.log(`launch smoke: ${app}`)
   try {
-    const x = await startXvfb(xvfbLogFd)
+    const x = await startXvfb(xvfbLogFd).catch((e) => {
+      throw new Untestable(`could not test: no X display (${e.message})`)
+    })
     kids.push({ proc: x.proc })
-    const port = await freePort()
+    const port = await freePort().catch((e) => {
+      throw new Untestable(`could not test: no free port for WebKitWebDriver (${e.message})`)
+    })
     const driver = spawn('WebKitWebDriver', [`--port=${port}`], {
       stdio: ['ignore', logFd, logFd],
       detached: true,
@@ -357,7 +418,7 @@ async function main() {
     for (let i = 0; ; i++) {
       const up = await wd(base, 'GET', '/status', null, 2_000).catch(() => null)
       if (up && up.ready !== false) break
-      if (i > 50) throw new Error('WebKitWebDriver never answered /status')
+      if (i > 50) throw new Untestable('could not test: WebKitWebDriver never answered /status')
       await sleep(200)
     }
 
@@ -410,7 +471,9 @@ async function main() {
     //    full second after the DOM said the week was up (2 of 5 local runs, with the
     //    screenshot taken moments later fully painted). A window that is really blank stays
     //    blank for the whole budget, so polling costs the negative case time, never its verdict.
-    const rect = await wd(base, 'GET', `/session/${session}/window/rect`)
+    const rect = await wd(base, 'GET', `/session/${session}/window/rect`).catch((e) => {
+      throw new Untestable(`could not test: the window rect could not be read (${e.message})`)
+    })
     report.rect = rect
     const paintDeadline = Date.now() + (dom.length ? 0 : o.timeout * 1000)
     let stats
@@ -420,9 +483,15 @@ async function main() {
       const dump = spawnSync('xwd', ['-root', '-silent', '-display', x.display], {
         maxBuffer: 64 * 1024 * 1024,
       })
-      if (dump.status !== 0) throw new Error(`on screen: xwd failed: ${String(dump.stderr).trim()}`)
+      if (dump.status !== 0) throw new Untestable(`could not test: xwd failed: ${String(dump.stderr).trim()}`)
       reads++
-      stats = paintStats(parseXwd(dump.stdout), rect)
+      let img
+      try {
+        img = parseXwd(dump.stdout)
+      } catch (e) {
+        throw new Untestable(`could not test: the screen dump could not be read (${e.message})`)
+      }
+      stats = paintStats(img, rect)
       paint = judgePaint(stats, rect)
       if (paint.length === 0 || Date.now() >= paintDeadline) break
       await sleep(500)
@@ -440,7 +509,8 @@ async function main() {
       )
     }
   } catch (e) {
-    failures.push(e.message)
+    if (e instanceof Untestable) untestable.push(e.message)
+    else failures.push(e.message)
     console.log(`✗ ${e.message}`)
   }
 
@@ -454,12 +524,18 @@ async function main() {
   }
   await cleanup()
   report.failures = failures
+  report.untestable = untestable
   writeFileSync(join(out, 'launch-smoke.json'), JSON.stringify(report, null, 2) + '\n')
 
   if (failures.length) {
     console.log(`\nFAIL — MEW did not come up (${failures.length} unmet). The last of launch-smoke.log (driver + app stderr):`)
     console.log(tail(logFile).replace(/^/gm, '  | '))
     process.exit(1)
+  }
+  if (untestable.length) {
+    console.log(`\nCOULD NOT TEST — the harness failed before it could judge MEW (exit 3; re-run). The last of launch-smoke.log:`)
+    console.log(tail(logFile).replace(/^/gm, '  | '))
+    process.exit(3)
   }
   console.log(`PASS — MEW launched and showed its week in ${secs()}s (Linux / WebKitGTK only).`)
 }

@@ -5,11 +5,13 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
+import { readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { judgeDom, judgePaint, paintStats, parseXwd, probe, PAINT_FLOOR } from '../launch-smoke.mjs'
+import { judgeDom, judgePaint, LANDMARKS, paintStats, parseXwd, probe, PAINT_FLOOR } from '../launch-smoke.mjs'
 
 const SCRIPT = join(dirname(fileURLToPath(import.meta.url)), '..', 'launch-smoke.mjs')
+const REPO = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..')
 
 /** what probe() returned from the 2026.10.0 .deb once MEW was up (first run, so the tour is open) */
 const SHOWING = {
@@ -17,14 +19,20 @@ const SHOWING = {
   title: 'MEW — My Entire Week',
   shell: true,
   root: 1,
-  crash: null,
+  token: '#060708',
+  background: 'rgb(6, 7, 8)',
+  sheets: 1,
+  fallbacks: [],
   booting: false,
   switcher: ['Focus', 'Week'],
   stage: 'focus',
 }
 
 /** the same app with its entry script gone: index.html loads, its CSS too, nothing mounts */
-const BLANK = { ...SHOWING, root: 0, switcher: [], stage: null }
+const BLANK = { ...SHOWING, root: 0, token: null, background: null, switcher: [], stage: null }
+
+/** the same app with its stylesheet gone: every landmark renders, as plain black-on-white HTML */
+const UNSTYLED = { ...SHOWING, token: '', background: 'rgba(0, 0, 0, 0)', sheets: 0 }
 
 test('judgeDom: the week page inside the shell is MEW showing', () => {
   assert.deepEqual(judgeDom(SHOWING), [])
@@ -36,6 +44,18 @@ test('judgeDom: a blank webview fails, and says #root is empty before anything d
   assert.match(v[0], /#root is empty: the app's script never mounted, so the webview is blank/)
   assert.ok(v.some((m) => /Focus \/ Week switch \(\.seg2\)/.test(m)))
   assert.ok(v.some((m) => /\.nx-stage.*\.nxs1/.test(m)))
+  assert.ok(!v.some((m) => /stylesheet/.test(m)), 'an empty #root says nothing about the CSS')
+})
+
+test('judgeDom: MEW without its stylesheet fails, though every landmark is there', () => {
+  const v = judgeDom(UNSTYLED)
+  assert.equal(v.length, 1)
+  assert.match(v[0], /MEW's stylesheet did not apply: the app root has no --bg design token and a rgba\(0, 0, 0, 0\) background \(0 stylesheet\(s\) loaded\), so the page is unstyled/)
+  // a token that resolves on an element painting nothing is still not MEW's stylesheet at work
+  assert.match(judgeDom({ ...SHOWING, background: 'transparent' })[0], /--bg #060708 and a transparent background/)
+  assert.match(judgeDom({ ...SHOWING, token: '' })[0], /no --bg design token/)
+  // the light theme is styled too
+  assert.deepEqual(judgeDom({ ...SHOWING, token: '#fdfbf6', background: 'rgb(253, 251, 246)' }), [])
 })
 
 test('judgeDom: still behind the boot curtain is not showing', () => {
@@ -43,9 +63,13 @@ test('judgeDom: still behind the boot curtain is not showing', () => {
   assert.match(v[0], /boot curtain \(\[aria-label="MEW loading"\]\) never lifted/)
 })
 
-test('judgeDom: the full-page error fallback is named, with what it says', () => {
-  const v = judgeDom({ ...SHOWING, crash: 'mew hit a snag', switcher: [], stage: null })
-  assert.match(v[0], /error fallback \(\.err-full\) is showing: "mew hit a snag"/)
+test('judgeDom: any error fallback fails, a panel as much as the full page, each named', () => {
+  // the week up, the switch and the dial there, and one panel in its fallback: not MEW showing
+  const panel = judgeDom({ ...SHOWING, fallbacks: ['the tour hit a snag'] })
+  assert.deepEqual(panel, ['an error fallback (.err-boundary) is showing in place of part of MEW: "the tour hit a snag"'])
+  const full = judgeDom({ ...SHOWING, fallbacks: ['mew hit a snag (full page)'], switcher: [], stage: null })
+  assert.match(full[0], /"mew hit a snag \(full page\)"/)
+  assert.match(judgeDom({ ...SHOWING, fallbacks: ['the stage hit a snag', 'the session hit a snag'] })[0], /"the stage hit a snag", "the session hit a snag"/)
 })
 
 test('judgeDom: a page that is not the bundled app, or not in the shell, or not MEW', () => {
@@ -67,19 +91,36 @@ test('judgeDom: half a switch is no switch, and no snapshot is a failure, not a 
 /** A minimal page for probe(), which reads only these globals. */
 function withPage(page, fn) {
   const saved = {}
-  for (const k of ['document', 'location', 'window']) {
+  for (const k of ['document', 'location', 'window', 'getComputedStyle']) {
     saved[k] = Object.getOwnPropertyDescriptor(globalThis, k)
   }
   const el = (text = '') => ({ textContent: text })
-  const sel = new Map(Object.entries(page.selectors))
+  const sel = new Map(Object.entries(page.selectors ?? {}))
+  const app = page.root > 0 ? { style: page.style ?? { '--bg': ' #060708', backgroundColor: 'rgb(6, 7, 8)' } } : null
+  const fallback = ({ head, full }) => ({
+    textContent: `❯_ ${head} nothing was lost ↻ reload`,
+    querySelector: (q) => (q === '.err-head' ? el(`  ${head} `) : null),
+    classList: { contains: (c) => c === 'err-full' && !!full },
+  })
   Object.defineProperty(globalThis, 'document', {
     configurable: true,
     value: {
       title: page.title,
-      getElementById: (id) => (id === 'root' && page.root !== null ? { childElementCount: page.root } : null),
+      styleSheets: page.sheets ?? [{ cssRules: [1, 2] }],
+      getElementById: (id) =>
+        id === 'root' && page.root !== null ? { childElementCount: page.root, firstElementChild: app } : null,
       querySelector: (q) => (sel.has(q) ? el(sel.get(q)) : null),
-      querySelectorAll: (q) => (q === '.seg2 button' ? page.buttons.map((b) => el(` ${b} `)) : []),
+      querySelectorAll: (q) =>
+        q === '.seg2 button'
+          ? page.buttons.map((b) => el(` ${b} `))
+          : q === '.err-boundary'
+            ? (page.fallbacks ?? []).map(fallback)
+            : [],
     },
+  })
+  Object.defineProperty(globalThis, 'getComputedStyle', {
+    configurable: true,
+    value: (e) => ({ getPropertyValue: (k) => e.style[k] ?? '', backgroundColor: e.style.backgroundColor }),
   })
   Object.defineProperty(globalThis, 'location', { configurable: true, value: { href: page.href } })
   Object.defineProperty(globalThis, 'window', {
@@ -96,39 +137,62 @@ function withPage(page, fn) {
   }
 }
 
+const PAGE = { href: 'tauri://localhost', title: 'MEW — My Entire Week', shell: true, root: 1 }
+
 test('probe → judgeDom: what the probe reads is what the verdict checks', () => {
-  const up = withPage(
-    {
-      href: 'tauri://localhost',
-      title: 'MEW — My Entire Week',
-      shell: true,
-      root: 1,
-      buttons: ['Focus', 'Week'],
-      selectors: { '.nx-stage': '' },
-    },
-    probe
-  )
+  const up = withPage({ ...PAGE, buttons: ['Focus', 'Week'], selectors: { '.nx-stage': '' } }, probe)
   assert.deepEqual(up, SHOWING)
   assert.deepEqual(judgeDom(up), [])
 
-  const blank = withPage(
-    { href: 'tauri://localhost', title: 'MEW — My Entire Week', shell: true, root: 0, buttons: [], selectors: {} },
-    probe
-  )
+  const blank = withPage({ ...PAGE, root: 0, buttons: [] }, probe)
   assert.deepEqual(blank, BLANK)
 
-  const crashed = withPage(
+  // a sheet whose rules cannot be read (cross-origin) counts as not loaded, never throws
+  const unstyled = withPage(
     {
-      href: 'tauri://localhost',
-      title: 'MEW — My Entire Week',
-      shell: true,
-      root: 1,
-      buttons: [],
-      selectors: { '.err-full': '\n  mew hit a snag \n  reload  ' },
+      ...PAGE,
+      buttons: ['Focus', 'Week'],
+      selectors: { '.nx-stage': '' },
+      style: { backgroundColor: 'rgba(0, 0, 0, 0)' },
+      sheets: [
+        {
+          get cssRules() {
+            throw new Error('SecurityError')
+          },
+        },
+      ],
     },
     probe
   )
-  assert.equal(crashed.crash, 'mew hit a snag reload')
+  assert.deepEqual(unstyled, UNSTYLED)
+
+  const panels = withPage(
+    {
+      ...PAGE,
+      buttons: ['Focus', 'Week'],
+      selectors: { '.nx-stage': '' },
+      fallbacks: [{ head: 'the tour hit a snag' }, { head: 'mew hit a snag', full: true }],
+    },
+    probe
+  )
+  assert.deepEqual(panels.fallbacks, ['the tour hit a snag', 'mew hit a snag (full page)'])
+})
+
+test('every selector the probe relies on is still where the app renders it', () => {
+  // a renamed fallback class would not fail the smoke, it would quietly stop being checked;
+  // this is the tripwire, and it names the landmark and the file it went missing from
+  assert.ok(LANDMARKS.length >= 10)
+  for (const { needle, file, why } of LANDMARKS) {
+    const text = readFileSync(join(REPO, file), 'utf8')
+    assert.ok(text.includes(needle), `${file} no longer contains ${needle} (${why}): update probe() and LANDMARKS together`)
+  }
+  // and every selector probe() queries is one LANDMARKS guards
+  const queried = [...probe.toString().matchAll(/'(\.[a-z0-9-]+)/g)]
+  assert.ok(queried.length >= 5, `found only ${queried.length} class selectors in probe(): the scan itself is broken`)
+  for (const q of queried) {
+    const cls = q[1].slice(1)
+    assert.ok(LANDMARKS.some((l) => l.needle.includes(cls)), `probe() queries .${cls}, which LANDMARKS does not guard`)
+  }
 })
 
 /** Build an XWD v7 ZPixmap dump the way xwd lays one out (X11/XWDFile.h). */

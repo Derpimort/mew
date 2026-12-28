@@ -69,9 +69,10 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
 - A trial build now opens the Linux app it made instead of stopping at the installer. The `.deb` is
   installed into a clean Ubuntu container with nothing but the libraries it declares, launched, and
   read from inside its own webview: the run fails unless the window comes up showing MEW's week, and
-  it names what it did not find — an empty page, a boot screen that never lifts, the error fallback,
-  or a window that never paints. The same check runs locally with one command. It covers Linux
-  only; the Windows and macOS installers are still tried by hand.
+  it names what it did not find — an empty page, a page without its styles, a boot screen that never
+  lifts, any panel showing its error fallback, or a window that never paints. The same check runs
+  locally with one command. It covers Linux only; the Windows and macOS installers are still tried
+  by hand.
 
 ## [2026.9.0] — 2026-09-18
 

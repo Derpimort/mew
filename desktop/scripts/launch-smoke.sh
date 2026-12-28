@@ -11,6 +11,9 @@
 #              match it to the system the .deb was built on
 #   --timeout  seconds to wait for each stage: the webview, MEW rendering, the paint (default 60)
 #
+# Exit 0 = MEW came up; 1 = it did not, or the .deb is broken; 2 = bad usage; 3 = could not test
+# (apt, docker, Xvfb or WebKitWebDriver failed), so re-run rather than blame the app.
+#
 # Linux / WebKitGTK only: it says nothing about Windows (WebView2) or macOS (WKWebView).
 # The --in-container mode is the container's half; it installs packages system-wide, so it
 # refuses to run anywhere but inside the container this script starts.
@@ -58,6 +61,7 @@ if [ "$mode" = docker ]; then
     -v "$out_abs:/smoke/out" \
     "$image" bash /smoke/scripts/launch-smoke.sh --in-container /smoke/app.deb --out /smoke/out --timeout "$timeout" \
     || status=$?
+  [ "$status" -ne 125 ] || status=3 # docker itself failed (daemon, image pull): nothing was tested
   echo "launch smoke: screenshot, report and log in $out_abs"
   exit "$status"
 fi
@@ -69,21 +73,21 @@ fi
 }
 export DEBIAN_FRONTEND=noninteractive
 apt_log=/tmp/launch-smoke-apt.log
+# apt_get <exit code on failure> <apt-get args…>: 3 where the harness could not get its tools
+# (nothing was proven about the app), 1 where the .deb itself would not install
 apt_get() {
+  local code=$1
+  shift
   apt-get -o Acquire::Retries=3 "$@" >>"$apt_log" 2>&1 || {
     echo "launch smoke: apt-get $* failed:" >&2
     tail -n 30 "$apt_log" >&2
-    exit 1
+    exit "$code"
   }
 }
-apt_get update
+apt_get 3 update
 # the .deb first and alone, so its declared Depends are all that stands behind the launch
-apt_get install -y --no-install-recommends "$deb"
+apt_get 1 install -y --no-install-recommends "$deb"
 pkg=$(dpkg-deb -f "$deb" Package)
-# WebKitWebDriver's package was renamed in Ubuntu 26.04 (webkit2gtk-driver → webkitgtk-webdriver)
-driver=webkitgtk-webdriver
-grep -q 'Candidate: [0-9]' <<<"$(apt-cache policy "$driver")" || driver=webkit2gtk-driver
-apt_get install -y --no-install-recommends "$driver" xvfb x11-apps nodejs
 
 # launch what the app menu launches: the Exec of the .desktop entry the package installed
 entry=$(dpkg -L "$pkg" | grep -E '^/usr/share/applications/[^/]+\.desktop$' | head -n 1 || true)
@@ -91,7 +95,20 @@ entry=$(dpkg -L "$pkg" | grep -E '^/usr/share/applications/[^/]+\.desktop$' | he
 exec_cmd=$(sed -n 's/^Exec=//p' "$entry" | head -n 1 | awk '{print $1}')
 app=$(command -v "$exec_cmd" || true)
 [ -n "$app" ] || { echo "launch smoke: $entry runs '$exec_cmd', which is not on PATH" >&2; exit 1; }
-echo "launch smoke: $pkg $(dpkg-query -W -f '${Version}' "$pkg") installed; $entry runs $app"
+
+# before the test tools arrive (they could supply a library the .deb forgot to declare): every
+# library the binary links must already resolve. dlopen'd plugins are beyond ldd's sight.
+unresolved=$({ ldd "$app" 2>/dev/null || true; } | awk '/not found/ {print $1}' | sort -u | tr '\n' ' ')
+[ -z "$unresolved" ] || {
+  echo "launch smoke: $app links libraries its .deb does not pull in: $unresolved" >&2
+  exit 1
+}
+
+# WebKitWebDriver's package was renamed in Ubuntu 26.04 (webkit2gtk-driver → webkitgtk-webdriver)
+driver=webkitgtk-webdriver
+grep -q 'Candidate: [0-9]' <<<"$(apt-cache policy "$driver")" || driver=webkit2gtk-driver
+apt_get 3 install -y --no-install-recommends "$driver" xvfb x11-apps nodejs
+echo "launch smoke: $pkg $(dpkg-query -W -f '${Version}' "$pkg") installed alone, every linked library resolved; $entry runs $app"
 
 status=0
 node "$(dirname "$0")/launch-smoke.mjs" --app "$app" --out "$out" --timeout "$timeout" || status=$?

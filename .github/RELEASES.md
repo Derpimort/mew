@@ -32,10 +32,20 @@ unless MEW's window and webview come up showing the week:
   `WebKitWebDriver` with `TAURI_WEBVIEW_AUTOMATION=true`. That makes Tauri hand the app's own
   webview to WebDriver, in release builds too. On Linux that is all `tauri-driver` does, so going
   direct needs no cargo install. The script then reads the real page: the bundled origin
-  (`tauri://localhost`), the Tauri bridge, the title, a non-empty `#root`, no full-page error
-  fallback, the boot curtain lifted, and the week page's Focus / Week switch with its dial or grid.
-  Last, it reads the display's pixels inside the window until they show more than one flat colour,
-  so a window that never paints fails as blank. Every unmet check is printed by name, then the tail of the app's log.
+  (`tauri://localhost`), the Tauri bridge, the title, a non-empty `#root`, MEW's stylesheet applied
+  (the app root resolves the `--bg` token and paints a background), no error fallback anywhere
+  (any `.err-boundary`, a panel as much as the full page), the boot curtain lifted, and the week
+  page's Focus / Week switch with its dial or grid. Last, it reads the display's pixels inside the
+  window until they show more than one flat colour, so a window that never paints fails as blank.
+  Every unmet check is printed by name, then the tail of the app's log. Exit 1 means MEW did not
+  come up (or the `.deb` would not install); exit 3 means the harness could not test (apt, Docker,
+  Xvfb or the driver failed), so re-run rather than blame the app.
+- Some of the selectors it reads are shared with other gates (`[aria-label="MEW loading"]` with
+  the e2e boot helper, `.nx-stage` with the shoot harness, `.seg2` with five e2e specs) and some
+  are its own (`.err-boundary`, `.err-head`, the `--bg` token; `.nxs1` is shared with one proof
+  only). A renamed fallback class would not fail the smoke; it would quietly stop being checked.
+  So its cases read the app source and fail, naming the file, when any selector it relies on is
+  gone. They run in `release-guard`, which fires on every PR that touches `CHANGELOG.md`.
 - [`desktop/scripts/launch-smoke.sh`](../desktop/scripts/launch-smoke.sh) is the container half. It
   is the one command, locally (Docker required) and in CI:
 
@@ -51,8 +61,11 @@ unless MEW's window and webview come up showing the week:
 
 **What it does not prove.** It covers Linux and WebKitGTK only. It says nothing about Windows
 (WebView2) or macOS (WKWebView). Those are different webviews with different ways to fail, so a
-green smoke does not replace opening the Windows and macOS installers by hand. It runs on a dry-run
-only and does not gate the tag path; whether it should is the owner's call.
+green smoke does not replace opening the Windows and macOS installers by hand. Nor does it test
+anything that needs a desktop session: the container has no session bus, so the tray, native
+notifications and the global shortcut are not exercised, and the `gbrain` sidecar's health is not
+asserted. It runs on a dry-run only and does not gate the tag path; whether it should is the
+owner's call.
 
 ## Versioning: CalVer (since 2026.9.0)
 
