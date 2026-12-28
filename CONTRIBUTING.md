@@ -133,9 +133,10 @@ to release. Same green-everywhere bar — just measured at the right moment.
 
 The build is **code-split** so the heavy dependency families load lazily and
 never bloat first paint: `react`/`zustand`/`dexie` → a `vendor` chunk,
-`three`/`@react-three/fiber` → a lazy `three` chunk (only the WebGL companion
-needs it), `ai`/`@ai-sdk/*` → a lazy `ai` chunk (only a model call needs it).
-The split lives in `app/vite.config.ts` (`build.rolldownOptions.output`).
+`ai`/`@ai-sdk/*` → a lazy `ai` chunk (only a model call needs it).
+The split lives in `app/vite.config.ts` (`build.rolldownOptions.output`). No build
+emits a `three` chunk today: three.js was removed with the ambient WebGL animations,
+and its budget stays as a backstop only.
 
 Two checks guard it:
 
@@ -154,8 +155,8 @@ Two checks guard it:
 - **main (the eager app) < 440 KB** — first paint depends on it; keep it tightest.
   It's **one sum**: the entry chunk plus every chunk the entry statically imports
   outside the named families (`vendor`, `three`, `ai`). Rolldown hoists shared eager
-  code out of the entry into sibling chunks (`Button`, `rules`, `primitives` today),
-  so the entry file alone reads ~117 KB while the eager app is ~381 KB. Those siblings
+  code out of the entry into sibling chunks (`Button`, `rules`, `rolldown-runtime` today),
+  so the entry file alone reads ~99 KB while the eager app is ~399 KB. Those siblings
   are rated `main`, not `lazy` (#80). Re-set 340 → 440 KB for v2026.09: the gate
   used to cap only the entry file, so the eager app grew unmeasured from v0.6's 309 KB
   to ~381 KB on the RC and ~401 KB with the queue behind it. 440 keeps v0.6's ~10%
@@ -164,12 +165,12 @@ Two checks guard it:
 - **vendor chunk < 460 KB** — react, react-dom, zustand, dexie, lucide + the motion family
   (motion 12.41+ ships a non-dissolvable re-export shim, so framer-motion/motion-dom ride here).
 - **lazy chunks < 300 KB** by default. The known-heavy lazy families have their own
-  larger ceilings (`three`, `ai`) — all the hard budgets live in the `BUDGETS` map
-  at the top of `app/scripts/check-bundle-size.mjs`; everything else holds the
-  300 KB line.
+  larger ceilings (`ai`; `three` keeps one as a backstop, with no such chunk built
+  today) — all the hard budgets live in the `BUDGETS` map at the top of
+  `app/scripts/check-bundle-size.mjs`; everything else holds the 300 KB line.
 - **first-load JS < 1.2 MB** — the entry chunk plus everything it statically imports
-  (the eager app + vendor), i.e. what a first visit actually downloads. `three` and
-  `ai` are lazy and excluded. The script also caps the grand total of all chunks so
+  (the eager app + vendor), i.e. what a first visit actually downloads. `ai` is
+  lazy and excluded. The script also caps the grand total of all chunks so
   nothing grows unbounded.
 
 A PR that grows a chunk past its budget fails the check with a clear message.

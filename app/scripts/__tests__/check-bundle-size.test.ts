@@ -134,7 +134,7 @@ describe('bundle-size budget policy', () => {
 
 /* #80: the entry chunk no longer holds the eager app on its own. Rolldown hoists
    shared eager code into sibling chunks the entry statically imports (Button,
-   rules, primitives on the RC), so `main` sums the entry with those siblings. The
+   rules, rolldown-runtime today), so `main` sums the entry with those siblings. The
    fixture mirrors that shape: a small entry file and a big shared sibling. */
 describe('main is the eager app: the entry plus its static non-vendor chunks (#80)', () => {
   const manifest = (button: 'static' | 'dynamic') => ({
