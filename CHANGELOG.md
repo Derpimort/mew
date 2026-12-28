@@ -47,6 +47,7 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   and the archive reader inside the Windows updater. The fixed archive reader comes only with the
   newer self-update plugin, which needs Tauri 2.12, so the shell's core moves from 2.11 to 2.12
   with it.
+- The desktop installer builder moves to Tauri CLI 2.12.4, matching the shell's Tauri 2.12 libraries.
 
 ## [2026.9.0] — 2026-09-18
 
