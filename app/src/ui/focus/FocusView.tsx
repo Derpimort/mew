@@ -56,8 +56,11 @@ export function FocusView() {
   const todayKey = dayKey(now)
   const viewDayKey = focusedDayKey ?? todayKey
   const isToday = viewDayKey === todayKey
-  const nowMin = isToday ? minOfDay(now) : viewDayKey < todayKey ? 1440 : 0
-  const panel = isToday ? nowPanelModel(live, nowMin) : offDayPanelModel(blocks, viewDayKey)
+  const isPast = viewDayKey < todayKey
+  const nowMin = isToday ? minOfDay(now) : isPast ? 1440 : 0
+  const panel = isToday
+    ? nowPanelModel(live, nowMin)
+    : offDayPanelModel(blocks, viewDayKey, isPast ? 'past' : 'future')
   const rows = useMemo(
     () => dayRowsFor(blocks, viewDayKey, nowMin, isToday),
     [blocks, viewDayKey, nowMin, isToday]
@@ -110,6 +113,7 @@ export function FocusView() {
             rows={rows}
             density={layout.density}
             label={`Blocks for ${isToday ? 'today' : viewDayKey}`}
+            emptyText={isPast ? 'A clear day.' : 'A clear day — room for what matters.'}
           />
         )}
       </div>

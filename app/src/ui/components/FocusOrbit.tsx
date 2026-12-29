@@ -322,10 +322,11 @@ export function FocusOrbit({
     },
     [isToday, nowH]
   )
+  const [kbFocus, setKbFocus] = useState<string | null>(null)
   const labels = useMemo(() => {
     if (textMode === 'none') return new Map()
     if (textMode === 'all') return allLabels
-    return new Map(
+    const visible = new Map(
       [...allLabels].filter(([id, label]) => {
         const block = vis.find((item) => item.id === id)!
         const note = timeNoteFor(block)
@@ -339,6 +340,7 @@ export function FocusOrbit({
         ).visible
       })
     )
+    return visible
   }, [allLabels, textMode, vis, fontValue, timeNoteFor])
   const textSize = (base: number, minimum: number) =>
     textMode === 'readable'
@@ -380,7 +382,6 @@ export function FocusOrbit({
   const arcOrder = useMemo(() => dialFocusOrder(vis), [vis])
   /* badges lead the reading order: they sit above the centre and cover the day */
   const order = [...badgeIds, ...arcOrder]
-  const [kbFocus, setKbFocus] = useState<string | null>(null)
   const [chipFocused, setChipFocused] = useState(false) // keyboard focus on the demote chip reveals it
   // the single roving tab stop (one tabindex=0): last keyboard arc, else the live
   // focus item, else the first by time — so Tab always reaches the dial.
@@ -857,7 +858,8 @@ export function FocusOrbit({
                     if (isH || isF) {
                       /* an edge-hugging anchor is nudged inward until a line
                          can hold ~14 chars — wrapped words, not broken ones */
-                      const ax = revealAnchorX(lbl.x, lbl.right, font)
+                      const fittedX = revealAnchorX(lbl.x, lbl.right, font)
+                      const ax = lbl.y < OG.cy ? fittedX + (lbl.right ? 4 : -4) : fittedX
                       const lines = wrapLabel(title, labelBudget(ax, lbl.right, font))
                       const lineH = font * 1.35
                       return (
@@ -1060,7 +1062,7 @@ export function FocusOrbit({
             />
           </div>
           <div className="nx-meta" style={{ marginTop: 10 }}>
-            {daySummaryLine(daySummary(blocks, viewDayKey))}
+            {daySummaryLine(daySummary(blocks, viewDayKey), relation)}
           </div>
         </div>
       )}

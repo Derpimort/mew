@@ -67,7 +67,8 @@ function DialTextOverlay({
       vis.flatMap((block) => {
         const label = labels.get(block.id)
         if (!label) return []
-        const anchor = revealAnchorX(label.x, label.right, titleFont)
+        const fitted = revealAnchorX(label.x, label.right, titleFont)
+        const anchor = label.y < OG.cy ? fitted + (label.right ? 4 : -4) : fitted
         return [
           {
             block,
