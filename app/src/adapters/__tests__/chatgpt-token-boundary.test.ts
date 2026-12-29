@@ -16,6 +16,27 @@ describe('ChatGPT credential storage boundary', () => {
     expect(account).not.toMatch(/refresh|idToken|accessToken|token:/i)
   })
 
+  it('allows only the ChatGPT sign-in host and exact usage URL', () => {
+    const capabilities = JSON.parse(
+      readFileSync(
+        new URL('../../../../desktop/src-tauri/capabilities/default.json', import.meta.url),
+        'utf8'
+      )
+    ) as {
+      description: string
+      permissions: { identifier?: string; allow?: { url?: string }[] }[]
+    }
+    const urls = capabilities.permissions
+      .filter((permission) => permission.identifier === 'opener:allow-open-url')
+      .flatMap((permission) => permission.allow?.map((entry) => entry.url) ?? [])
+      .filter((url): url is string => typeof url === 'string')
+    expect(urls).toContain('https://auth.openai.com/*')
+    expect(urls).toContain('https://chatgpt.com/settings/usage')
+    expect(urls.filter((url) => url.includes('chatgpt.com'))).toEqual([
+      'https://chatgpt.com/settings/usage',
+    ])
+  })
+
   it('the OAuth and Settings paths never touch browser storage or backups', () => {
     for (const path of ['../chatgpt.ts', '../model/chatgptPlan.ts']) {
       const source = readFileSync(new URL(path, import.meta.url), 'utf8')
