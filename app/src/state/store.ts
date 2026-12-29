@@ -1344,8 +1344,16 @@ export const useMew = create<MewState>((set, get) => {
     queueBackup()
   }
   const persistChat = (msgs: ChatMessage[]) => storage.putChat(msgs).catch(() => {})
+  /* with brainRecords on, the outbox writes the rows with their marks; if it
+     cannot (its chunk failed to load, its ledger failed), the rows are saved
+     the plain way, and the next boot's safety net marks again any page that
+     had already landed */
   const persistMemory = (evs: MewState['memory']) => {
-    if (brainRecordsOn()) records.save(evs).catch(() => {})
+    if (brainRecordsOn())
+      records.save(evs).catch((err) => {
+        log.warn('brain-outbox/save', { note: 'saved on the device without a mark' }, err)
+        storage.putMemory(evs).catch(() => {})
+      })
     else storage.putMemory(evs).catch(() => {})
     queueBackup()
   }
@@ -1354,7 +1362,11 @@ export const useMew = create<MewState>((set, get) => {
      event (memory is otherwise append-only). */
   const persistDeleteMemory = (ids: string[]) => {
     if (!ids.length) return
-    if (brainRecordsOn()) records.remove(ids).catch(() => {})
+    if (brainRecordsOn())
+      records.remove(ids).catch((err) => {
+        log.warn('brain-outbox/remove', { note: 'removed on the device without a mark' }, err)
+        storage.deleteMemory(ids).catch(() => {})
+      })
     else storage.deleteMemory(ids).catch(() => {})
     queueBackup()
   }
