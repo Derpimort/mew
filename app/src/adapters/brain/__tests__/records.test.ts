@@ -13,6 +13,7 @@ import type { MemoryEvent, MemoryKind, PrefKind, PrefPayload } from '../../../do
 import {
   META_SLUG,
   eventsOf,
+  mergedEvents,
   parseRecord,
   prefFromBody,
   prefSlug,
@@ -293,6 +294,41 @@ describe('records: round trips', () => {
     expect(page.body).toContain('- 12:30 rolled — Order lunch')
     expect(page.body).toContain('- nudge guard: passed on')
     expect(page.body).not.toMatch(/missed|overdue|failed/)
+  })
+
+  it('a day page round-trips every event field exactly', () => {
+    const row: MemoryEvent = {
+      id: 'e-all-fields',
+      ts: TS - 1,
+      kind: 'completed',
+      dayKey: DAY,
+      by: 'dev-a',
+      tag: 'work',
+      plannedMin: 75,
+      deep: true,
+      title: 'Deep review',
+      startMin: 540,
+      endMin: 615,
+      attention: 'background',
+    }
+    const rec: MemRecord = { rec: 'events', period: DAY, by: BY, events: [row] }
+    const { back, warns } = roundTrip(rec)
+    expect(warns).toEqual([])
+    expect(eventsOf(back!)).toStrictEqual([row])
+  })
+
+  it("two devices' pages union without double count", () => {
+    const shared = { ...EVENT_CASES.completed, by: 'dev-a' }
+    const mine = { ...EVENT_CASES.drift, id: 'e-mine', by: 'dev-a' }
+    const theirs = { ...EVENT_CASES.interruption, id: 'e-theirs', by: 'dev-b', ts: TS + 1 }
+    const pages: MemRecord[] = [
+      { rec: 'events', period: DAY, by: 'dev-a', events: [shared, mine] },
+      { rec: 'events', period: DAY, by: 'dev-b', events: [shared, theirs] },
+      { rec: 'events', period: DAY, by: 'dev-a', events: [shared, mine] },
+    ]
+    const parsed = pages.map((page) => parseRecord(renderRecord(page).body))
+    expect(mergedEvents(parsed)).toStrictEqual([shared, mine, theirs])
+    expect(mergedEvents([...parsed].reverse())).toStrictEqual([shared, mine, theirs])
   })
 
   it('each device writes its own day and week pages', () => {

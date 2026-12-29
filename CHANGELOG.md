@@ -36,6 +36,7 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   restored memory afresh and leaves alone whatever the backup lacks. It loads only when switched on,
   and stays off until the brain becomes MEW's memory of record, so MEW behaves exactly as today.
 - Condensed chat days now stay on this device, travel in backups, and restore without a brain; existing brain digests come home on reconnect.
+- Event history syncs as exact per-device day pages, and weekly summaries keep one deterministic identity across retries and restores.
 
 ### Under the hood
 
