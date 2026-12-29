@@ -1,14 +1,14 @@
 /* StoragePort + Dexie implementation. Local-first: everything lives in
    IndexedDB on this device. The Tauri vehicle swaps this file for SQLite. */
 
-import Dexie, { type EntityTable } from 'dexie'
+import Dexie, { type DexieOptions, type EntityTable, type Table } from 'dexie'
 import type { Block, Capture, ChatMessage, MemoryEvent, Settings } from '../domain/types'
 import type { SyncEntry } from './calendar/types'
-import { LEGACY_DIGESTS_MARKER, type BrainSyncStore, type ChatDigest } from './brain/syncStore'
+import type { BaseRow, BrainSyncStore, ChatDigest, DirtyRow } from './brain/syncStore'
 
 /* The contract now lives in storage-port.ts (Dexie-free, so MEW Core can
    import it). Re-exported here so existing callers are unchanged. */
-import { CHAT_BOOT_PAGE, stripSecrets } from './storage-port'
+import { CHAT_BOOT_PAGE, LEGACY_DIGESTS_MARKER, stripSecrets } from './storage-port'
 import type { AuditEntry, PersistedState, StoragePort, ValidationError } from './storage-port'
 export type { AuditEntry, PersistedState, StoragePort, ValidationError } from './storage-port'
 export { CHAT_BOOT_PAGE } from './storage-port'
@@ -151,7 +151,9 @@ function corruptTables(errors: ValidationError[]): Set<ValidationError['table']>
   return fatal
 }
 
-class MewDb extends Dexie {
+/** The one IndexedDB schema. Exported for the brain outbox's ledger
+    (adapters/brain/syncStore.ts), which opens its own connection to it. */
+export class MewDb extends Dexie {
   blocks!: EntityTable<Block, 'id'>
   captures!: EntityTable<Capture, 'id'>
   chat!: EntityTable<ChatMessage, 'id'>
@@ -160,9 +162,11 @@ class MewDb extends Dexie {
   sync!: EntityTable<SyncEntry, 'id'>
   auditLog!: EntityTable<AuditEntry, 'id'>
   chatDigests!: EntityTable<ChatDigest, 'dayKey'>
+  brainDirty!: Table<DirtyRow, [string, string]>
+  brainBase!: Table<BaseRow, [string, string]>
 
-  constructor() {
-    super('mew')
+  constructor(options?: DexieOptions) {
+    super('mew', options)
     this.version(1).stores({
       blocks: 'id, dayKey, status',
       captures: 'id, status',
@@ -179,7 +183,11 @@ class MewDb extends Dexie {
     this.version(3).stores({
       auditLog: 'id, version, timestamp, action',
     })
-    /* v4: chat digests stay on this device as well as in the brain. */
+    /* v4 (the MEMORY lane): three new tables, no existing one changes shape.
+       chatDigests holds each pruned day's chat digest on the device (S0).
+       brainDirty and brainBase are the brain outbox's ledger (S3), keyed by
+       brain and slug: what changed here and has not reached that brain, and
+       the hash of what last landed there. */
     this.version(4).stores({
       chatDigests: 'dayKey',
       brainDirty: '[brainKey+slug], brainKey',

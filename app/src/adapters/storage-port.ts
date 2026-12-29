@@ -41,6 +41,12 @@ export interface PersistedState {
   chatDigests?: ChatDigest[]
 }
 
+/** The kv key that marks the legacy chat-digest import done for one brain is
+    this prefix plus the brain's key. A restore clears every such mark, so the
+    import runs again on the next connect and brings back any digest the
+    restored copy lacks. */
+export const LEGACY_DIGESTS_MARKER = 'legacyChatDigests:'
+
 /** How many chat messages `load()` hydrates at boot — the newest window.
     One constant so every vehicle (Dexie, SQLite, fakes) pages identically. */
 export const CHAT_BOOT_PAGE = 200

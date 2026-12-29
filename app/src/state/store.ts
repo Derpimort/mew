@@ -110,13 +110,11 @@ import type { NudgeInstance } from '../domain/nudges/library'
 import { coalesceNudges } from '../domain/nudges/queue'
 import { NEW_CALENDAR_DEFAULTS } from '../domain/project'
 import { createDexieStorage, type StoragePort } from '../adapters/storage'
+import { brainRecordsOn, createBrainSync } from './brainSync'
 import { createGbrainHttp } from '../adapters/brain/gbrainHttp'
 import type { BrainPort } from '../adapters/brain/types'
-import {
-  LEGACY_DIGESTS_MARKER,
-  type BrainSyncStore,
-  type ChatDigest,
-} from '../adapters/brain/syncStore'
+import type { BrainSyncStore, ChatDigest } from '../adapters/brain/syncStore'
+import { LEGACY_DIGESTS_MARKER } from '../adapters/storage-port'
 import {
   type BlockEventKind,
   blockEventPage,
@@ -272,6 +270,23 @@ const brain: BrainPort = createGbrainHttp({
 })
 /** brain-on truth for the store's own gates — same ranking the port reads */
 const brainOn = () => effectiveBrain(useMew.getState().settings).on
+/* the brain outbox (MEMORY S3): with brainRecords on, every memory write
+   lands with its dirty mark in one local transaction and the drain sends the
+   page. Off (today), memory writes go exactly where they always went. */
+const records = createBrainSync({
+  brain,
+  brainKey: () => effectiveBrainKey(useMew.getState().settings),
+  brainOn,
+  link: () => {
+    const s = useMew.getState()
+    const b = effectiveBrain(s.settings)
+    return `${b.url}|${b.token}|${s.brainSidecar}`
+  },
+  memory: () => useMew.getState().memory,
+  ready: () => useMew.getState().hydrated,
+  now: () => Date.now(),
+  onClose: registerCloseFlush,
+})
 /** the same truth for UI selectors: Settings health must render the EFFECTIVE
     brain (sidecar included), never the bare toggle — a running or dead sidecar
     must not look "Off" (#249). Reactive through useMew: brainSidecar ticks on
@@ -1549,8 +1564,17 @@ export const useMew = create<MewState>((set, get) => {
     queueBackup()
   }
   const persistChat = (msgs: ChatMessage[]) => storage.putChat(msgs).catch(() => {})
+  /* with brainRecords on, the outbox writes the rows with their marks; if it
+     cannot (its chunk failed to load, its ledger failed), the rows are saved
+     the plain way, and the next boot's safety net marks again any page that
+     had already landed */
   const persistMemory = (evs: MewState['memory']) => {
-    storage.putMemory(evs).catch(() => {})
+    if (brainRecordsOn())
+      records.save(evs).catch((err) => {
+        log.warn('brain-outbox/save', { note: 'saved on the device without a mark' }, err)
+        storage.putMemory(evs).catch(() => {})
+      })
+    else storage.putMemory(evs).catch(() => {})
     queueBackup()
   }
   /* undo (#162) clears the memory events its reversed tool logged (a completion,
@@ -1558,7 +1582,12 @@ export const useMew = create<MewState>((set, get) => {
      event (memory is otherwise append-only). */
   const persistDeleteMemory = (ids: string[]) => {
     if (!ids.length) return
-    storage.deleteMemory(ids).catch(() => {})
+    if (brainRecordsOn())
+      records.remove(ids).catch((err) => {
+        log.warn('brain-outbox/remove', { note: 'removed on the device without a mark' }, err)
+        storage.deleteMemory(ids).catch(() => {})
+      })
+    else storage.deleteMemory(ids).catch(() => {})
     queueBackup()
   }
   const persistSettings = (st: Settings) => {
@@ -1983,7 +2012,8 @@ export const useMew = create<MewState>((set, get) => {
   }
 
   function logMemory(ev: Omit<MewState['memory'][number], 'id' | 'ts'> & { ts?: number }) {
-    const full = { id: uid(), ts: ev.ts ?? nowFn(), ...ev }
+    /* with brainRecords on, a new event carries the device it was created on */
+    const full = { id: uid(), ts: ev.ts ?? nowFn(), ...ev, ...records.origin() }
     set((s) => ({ memory: [...s.memory, full] }))
     persistMemory([full])
   }
@@ -5343,7 +5373,7 @@ export const useMew = create<MewState>((set, get) => {
        brain mirrors it when connected, and a restated rule upserts both
        sides (slug = kind+match in the brain; newest event wins locally) */
     logMemory({ kind: 'preference', dayKey: dayKey(new Date(get().nowMs)), pref })
-    if (brainOn()) {
+    if (brainOn() && !brainRecordsOn()) {
       void brain.ingest(prefPage(pref)).then(() => refreshBrainPrefs())
     }
     return `Remembered — ${pref.match} ${pref.value}.`
@@ -7521,7 +7551,7 @@ export const useMew = create<MewState>((set, get) => {
                changes nothing and spends no undo slot. */
             snapshotForUndo()
             logMemory({ kind: 'learned_rule', dayKey: todayKey, rule })
-            if (brainOn()) void brain.ingest(learnedRulePage(rule))
+            if (brainOn() && !brainRecordsOn()) void brain.ingest(learnedRulePage(rule))
             post([mewMsg("Got it — I'll just do that from now on.")])
             markUndoLeft()
           }
@@ -8339,7 +8369,7 @@ export const useMew = create<MewState>((set, get) => {
          unlike the forget below, where there is. */
       snapshotForUndo()
       logMemory({ kind: 'learned_rule', dayKey: dayKey(new Date(get().nowMs)), rule })
-      if (brainOn()) void brain.ingest(learnedRulePage(rule))
+      if (brainOn() && !brainRecordsOn()) void brain.ingest(learnedRulePage(rule))
       markUndoLeft()
     },
     forgetRule(match) {
@@ -8432,7 +8462,8 @@ export const useMew = create<MewState>((set, get) => {
         pref: { kind: pref.kind, match: pref.match, value: '', stated: '' },
       })
       markUndoLeft()
-      if (brainOn()) void brain.ingest(forgottenPrefPage(pref)).then(() => refreshBrainPrefs())
+      if (brainOn() && !brainRecordsOn())
+        void brain.ingest(forgottenPrefPage(pref)).then(() => refreshBrainPrefs())
       else refreshBrainPrefs()
     },
 
@@ -8695,6 +8726,8 @@ export const useMew = create<MewState>((set, get) => {
     async importData(json: string) {
       await storage.importJson(json)
       await get().hydrate()
+      /* MEMORY S3: the brain gets the restored copy as new; nothing is retired */
+      if (brainRecordsOn()) await records.restored().catch(() => {})
       get().tick()
       post([
         mewMsg(
@@ -9132,6 +9165,9 @@ export const useMew = create<MewState>((set, get) => {
     },
   }
 })
+/* the outbox boots once memory has loaded, and sends what waited whenever
+   the brain comes back or changes */
+useMew.subscribe(() => records.observe())
 
 /** The store's tool executor, the same one every chat turn uses: every tool
     a model can call, wired to the store's one mutation path, the undo snapshot
