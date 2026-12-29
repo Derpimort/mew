@@ -22,18 +22,17 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
 
 ## [Unreleased]
 
+### Under the hood
+
+- The main-bundle CI budget rises from 440 KB to 520 KB for v2026.12-rc2, making room for
+  the planner, memory flip, plan access and Focus view. The next RC splits the planner into
+  a chunk loaded after first paint and lowers the gate again.
 - MEW has one page format for everything it remembers, ready for the brain to become its memory of
   record. Standing rules with their full detail, learned rules, forgets, each day's log and each
   week's summary all render to a gbrain page, with readable lines on top and the exact record in one
   JSON block, and read back exactly. Dates and times like 2026-12-29 and 7:00 stay as written, and
   an older MEW on the same brain still reads every rule this one keeps. The pages MEW writes today
   stay exactly as they are until that switch.
-
-### Under the hood
-
-- The main-bundle CI budget rises from 440 KB to 520 KB for v2026.12-rc2, making room for
-  the planner, memory flip, plan access and Focus view. The next RC splits the planner into
-  a chunk loaded after first paint and lowers the gate again.
 
 ## [2026.12.0] — 2026-12-29
 
