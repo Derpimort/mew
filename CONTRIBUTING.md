@@ -152,7 +152,7 @@ Two checks guard it:
 
 **Budgets** (uncompressed; the targets to keep):
 
-- **main (the eager app) < 440 KB** — first paint depends on it; keep it tightest.
+- **main (the eager app) < 520 KB** — first paint depends on it; keep it tightest.
   It's **one sum**: the entry chunk plus every chunk the entry statically imports
   outside the named families (`vendor`, `three`, `ai`). Rolldown hoists shared eager
   code out of the entry into sibling chunks (`Button`, `rules`, `rolldown-runtime` today),
@@ -160,8 +160,11 @@ Two checks guard it:
   are rated `main`, not `lazy` (#80). Re-set 340 → 440 KB for v2026.09: the gate
   used to cap only the entry file, so the eager app grew unmeasured from v0.6's 309 KB
   to ~381 KB on the RC and ~401 KB with the queue behind it. 440 keeps v0.6's ~10%
-  headroom. (History: 370 → 340 for v0.6 (#340), when onboarding, the plan-mode
-  picker and the Settings route went lazy.)
+  headroom. Re-set 440 → 520 KB for v2026.12-rc2 (owner decision, 2026-12-29): the RC
+  adds the planner, memory flip, plan access and Focus view, and its 399.4 KB starting
+  main leaves too little room under 440 KB for four lanes. The next RC splits the planner
+  into a post-paint chunk and lowers the gate again. (History: 370 → 340 for v0.6 (#340),
+  when onboarding, the plan-mode picker and the Settings route went lazy.)
 - **vendor chunk < 460 KB** — react, react-dom, zustand, dexie, lucide + the motion family
   (motion 12.41+ ships a non-dissolvable re-export shim, so framer-motion/motion-dom ride here).
 - **lazy chunks < 300 KB** by default. The known-heavy lazy families have their own

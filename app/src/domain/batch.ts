@@ -193,6 +193,22 @@ export function planBatch(
   return { selected, moves, skipped }
 }
 
+/** Whether a batch acts on this ask (#75): a narrow sweep (fewer than three
+    blocks selected, on its own day) acts at once; a wide one (three or more
+    selected, or any move to another day) first offers its list, and acts only
+    on a yes that names that exact list, its count and its token. A yes whose
+    list has changed since is offered again. The executor and the option
+    preview read it here. */
+export function batchActsNow(
+  plan: BatchPlan,
+  op: BatchOp,
+  yes: { count?: number | null; token?: string | null }
+): boolean {
+  const wide = plan.selected.length >= 3 || op.kind === 'moveToDay'
+  if (!wide && yes.count == null) return true
+  return yes.count === plan.moves.length && yes.token === batchToken(plan)
+}
+
 /** The list a confirm names, as a short token (#75 review): a hash of exactly
     which blocks move where, so a yes acts only while its plan still moves that
     same list. A block dragged in or out of the window, a capture placed into it,

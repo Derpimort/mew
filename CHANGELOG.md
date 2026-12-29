@@ -30,7 +30,32 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
 - Day-list rows and dial arcs light each other in both directions, including keyboard focus and off-screen rows,
   while the dial avoids extra renders and layout work.
 
+### Changed
+- An ask now lands even when the day you named is full. "Block 1h for taxes today" at 22:00 holds
+  22:00–23:00, says it runs 30 minutes past your usual end, and puts tomorrow morning beside it as
+  one tap; that tap moves the same block, and one undo brings it back. Moves, copies, the inbox,
+  the next free slot and the slot finders work the same way. An ask for "tonight" with tonight
+  full lands tomorrow evening and says why, with the earliest free time one tap away. "Tonight"
+  and MEW's own routines, breathers and plan picks follow your plannable hours when your day ends
+  before 18:30.
+
 ### Under the hood
+- The main-bundle CI budget rises from 440 KB to 520 KB for v2026.12-rc2, making room for
+  the planner, memory flip, plan access and Focus view. The next RC splits the planner into
+  a chunk loaded after first paint and lowers the gate again.
+- Every option MEW offers in chat now carries a picture of what picking it would do to the week:
+  the blocks it adds, moves, resizes or removes, the blocks it renames, retags or marks done, or a
+  plain flag when MEW works the change out only once the option is picked, ready for the dial and
+  the day list to show on hover. The chat tools also run through one shared door now, with a way
+  to wait for MEW's turn to finish, so other apps can drive MEW with exactly the tools a chat turn
+  uses, and a new check keeps the wording MEW's model reads moving toward plain "here is what to
+  do" guidance.
+- MEW has one page format for everything it remembers, ready for the brain to become its memory of
+  record. Standing rules with their full detail, learned rules, forgets, each day's log and each
+  week's summary all render to a gbrain page, with readable lines on top and the exact record in one
+  JSON block, and read back exactly. Dates and times like 2026-12-29 and 7:00 stay as written, and
+  an older MEW on the same brain still reads every rule this one keeps. The pages MEW writes today
+  stay exactly as they are until that switch.
 - The app's animation runtime is now Motion 15.0.3, and its layout and drag code loads only when needed,
   making the first download smaller.
 
