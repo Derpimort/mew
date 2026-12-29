@@ -389,6 +389,21 @@ export function createBrainOutbox(deps: BrainSyncDeps): BrainSync {
     if (moved()) return
     const since =
       sweep && state.cursor ? Date.parse(state.cursor) - FEED_SLACK_MS : Number.NEGATIVE_INFINITY
+    const bases = new Map((await s.base(key)).map((b) => [b.slug, b]))
+    const retired = await s.retiredAt()
+    if (moved()) return
+    /* the sweep also reads, whatever its date, each page this device landed
+       and now holds no row or retire time for: its rows went without a mark,
+       and only a read of the page can send that removal */
+    const held = new Set(refsOf(deps.memory()).map((ref) => slugOfRef(ref, device)))
+    for (const id of Object.keys(retired)) {
+      const ref = stateRefOfId(id)
+      if (ref) held.add(slugOfRef(ref, device))
+    }
+    const unmarked = (slug: string) => {
+      const b = bases.get(slug)
+      return sweep && b !== undefined && !b.deleted && !held.has(slug)
+    }
     type Seen = {
       remote: RemoteSide
       ref: StateRef | null
@@ -407,7 +422,7 @@ export function createBrainOutbox(deps: BrainSyncDeps): BrainSync {
         })
         continue
       }
-      if (Date.parse(c.updatedAt) < since) continue
+      if (Date.parse(c.updatedAt) < since && !unmarked(c.slug)) continue
       const page = await deps.brain.getPage(c.slug)
       if (moved()) return
       if (!page?.body) continue
@@ -436,9 +451,6 @@ export function createBrainOutbox(deps: BrainSyncDeps): BrainSync {
         })
       }
     }
-    const bases = new Map((await s.base(key)).map((b) => [b.slug, b]))
-    const retired = await s.retiredAt()
-    if (moved()) return
 
     /* from here to the ledger write nothing waits, so the plan is made
        against the local copy as it is */

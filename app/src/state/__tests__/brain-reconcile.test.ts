@@ -507,6 +507,25 @@ describe('MEMORY S4 — reconcile', () => {
     expect(mewSaid(/^From your brain/)).toEqual([])
   })
 
+  it('the next launch sends a markless removal, however long ago its page landed', async () => {
+    const { pref, slug } = await gymAtSeven()
+    /* the brain moves on past the rule's page: its feed cursor is ten
+       minutes later by the next sync */
+    await run(10 * 60_000)
+    brainSide.meta('brain-one')
+    await nextSync()
+
+    h.ledgerFails = true
+    await say('undo that')
+    h.ledgerFails = false
+    expect(onBrain(slug)).toMatchObject({ status: 'active' })
+
+    await relaunch()
+    await run(0)
+    expect(onBrain(slug)).toMatchObject({ rec: 'preference', status: 'retired', ts: pref.ts })
+    expect(mewSaid(/^From your brain/)).toEqual([])
+  })
+
   it('an edit made in gbrain after a rule landed wins over its markless removal here', async () => {
     const { slug } = await gymAtSeven()
     /* another device changes the rule in the brain … */
