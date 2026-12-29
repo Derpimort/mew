@@ -243,6 +243,12 @@ export function createBrainOutbox(deps: BrainSyncDeps): BrainSync {
       await st().deleteMemory(ids, marksFor(deps.brainKey(), await by(), now))
       await schedule()
     },
+    async fold(events, ids) {
+      const now = deps.now()
+      const device = await by()
+      await st().foldMemory(events, ids, marksFor(deps.brainKey(), device, now))
+      await schedule()
+    },
     drain,
     /* A restore replaced the local copy. What landed before is no guide to
        it: an older backup would read as rules let go, and a mark for a page
