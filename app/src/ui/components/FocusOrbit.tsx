@@ -236,21 +236,27 @@ export function FocusOrbit({
       ),
     [vis, radii]
   )
-  const fontValue = (base: number, minimum: number) =>
-    textMode === 'readable' ? Math.max(minimum, base * dialScale) / dialScale : base
-  const timeNoteFor = (block: Block) => {
-    const span = crossDaySpan(block.startMin, block.endMin)
-    const dueBg = isBackground(block) && block.due != null
-    return dueBg
-      ? `due ${fmtTime(block.due!)}`
-      : span.continuesAfter
-        ? `→ ${fmtTime(span.endLabelMin)}`
-        : span.continuesFrom
-          ? `ends ${fmtTime(span.endLabelMin)}`
-          : isToday && isRunning(block, nowH)
-            ? `→ ${fmtTime(block.endMin)}`
-            : `@ ${fmtTime(block.startMin)}`
-  }
+  const fontValue = useCallback(
+    (base: number, minimum: number) =>
+      textMode === 'readable' ? Math.max(minimum, base * dialScale) / dialScale : base,
+    [textMode, dialScale]
+  )
+  const timeNoteFor = useCallback(
+    (block: Block) => {
+      const span = crossDaySpan(block.startMin, block.endMin)
+      const dueBg = isBackground(block) && block.due != null
+      return dueBg
+        ? `due ${fmtTime(block.due!)}`
+        : span.continuesAfter
+          ? `→ ${fmtTime(span.endLabelMin)}`
+          : span.continuesFrom
+            ? `ends ${fmtTime(span.endLabelMin)}`
+            : isToday && isRunning(block, nowH)
+              ? `→ ${fmtTime(block.endMin)}`
+              : `@ ${fmtTime(block.startMin)}`
+    },
+    [isToday, nowH]
+  )
   const labels = useMemo(() => {
     if (textMode === 'none') return new Map()
     if (textMode === 'all') return allLabels
@@ -266,7 +272,7 @@ export function FocusOrbit({
         return timeFits && titleFits
       })
     )
-  }, [allLabels, dialScale, textMode, vis, nowH, isToday, fontValue, timeNoteFor])
+  }, [allLabels, dialScale, textMode, vis, fontValue, timeNoteFor])
   const textSize = (base: number, minimum: number) =>
     textMode === 'readable'
       ? `calc(max(${minimum}px, ${base}px * var(--dial-s, 1)) / var(--dial-s, 1))`
