@@ -22,7 +22,8 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
 
 ## [Unreleased]
 
-- The desktop shell now has an opt-out, bearer-guarded local tool bridge that connects MEW's existing planning tools to authorized local clients.
+### Under the hood
+- The desktop app now hosts a guarded local tool-server foundation for upcoming plan sign-in and external connections.
 
 ## [2026.12.0] — 2026-12-29
 

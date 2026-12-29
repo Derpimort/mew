@@ -5,18 +5,26 @@ import './ui/tokens.css'
 import './ui/primitives/primitives.css'
 import './ui/components/components.css'
 import App from './App.tsx'
+import { isTauri } from './adapters/desktop'
 import { useMew } from './state/store'
 
-void import('./adapters/mcp/bridge').then(({ startMcpBridge }) =>
-  startMcpBridge({
-    isEnabled: () => useMew.getState().settings.mcpServer,
-    onEnabledChange: (cb) =>
-      useMew.subscribe((state, previous) => {
-        if (state.settings.mcpServer !== previous.settings.mcpServer) cb(state.settings.mcpServer)
-      }),
-    planMode: () => useMew.getState().settings.planMode,
-  })
-)
+if (isTauri()) {
+  void import('./adapters/mcp/bridge').then(({ startMcpBridge }) =>
+    startMcpBridge({
+      isEnabled: () => useMew.getState().settings.mcpServer,
+      isHydrated: () => useMew.getState().hydrated,
+      onEnabledChange: (cb) =>
+        useMew.subscribe((state, previous) => {
+          if (state.settings.mcpServer !== previous.settings.mcpServer) cb(state.settings.mcpServer)
+        }),
+      onHydrated: (cb) =>
+        useMew.subscribe((state, previous) => {
+          if (state.hydrated !== previous.hydrated) cb()
+        }),
+      planMode: () => useMew.getState().settings.planMode,
+    })
+  )
+}
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>

@@ -25,7 +25,7 @@ type JsonObject = Record<string, unknown>
 
 const LATEST_PROTOCOL = '2025-11-25'
 const DISCOVERY_PROTOCOL = '2026-07-28'
-const SUPPORTED_PROTOCOLS = new Set(['2024-11-05', '2025-03-26', '2025-06-18', LATEST_PROTOCOL])
+const SUPPORTED_PROTOCOLS = new Set(['2025-06-18', LATEST_PROTOCOL])
 
 function response(id: RpcId | null, result: unknown): McpHttpResponse {
   return { status: 200, body: JSON.stringify({ jsonrpc: '2.0', id, result }) }
@@ -111,7 +111,11 @@ export async function handleMcp(
       }
       const exec = execFor(req.caller)
       if (!exec) {
-        return protocolError(id, -32603, 'MEW has no executor registered for this caller')
+        return protocolError(
+          id,
+          -32603,
+          'Start a MEW plan turn before calling this tool; no executor is registered for this caller'
+        )
       }
       try {
         const text = await runTool(params.name, params.arguments ?? {}, exec)

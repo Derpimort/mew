@@ -30,19 +30,26 @@ fn request(host: &str, body: String) -> axum::http::Request<Body> {
 }
 
 #[tokio::test]
-async fn foreign_origin_gets_403() {
-    let bridge = McpBridge::new(Duration::from_millis(10));
-    bridge.register_token(TOKEN.into(), caller());
-    let mut request = request("127.0.0.1:43117", "{}".into());
-    request.headers_mut().insert(
-        header::AUTHORIZATION,
-        format!("Bearer {TOKEN}").parse().unwrap(),
-    );
-    request
-        .headers_mut()
-        .insert(header::ORIGIN, "https://example.test".parse().unwrap());
-    let response = guarded_router(bridge).oneshot(request).await.unwrap();
-    assert_eq!(response.status(), StatusCode::FORBIDDEN);
+async fn foreign_null_and_other_port_origins_get_403() {
+    for origin in [
+        "https://example.test",
+        "null",
+        "http://127.0.0.1:5173",
+        "https://127.0.0.1:43117",
+    ] {
+        let bridge = McpBridge::new(Duration::from_millis(10));
+        bridge.register_token(TOKEN.into(), caller());
+        let mut request = request("127.0.0.1:43117", "{}".into());
+        request.headers_mut().insert(
+            header::AUTHORIZATION,
+            format!("Bearer {TOKEN}").parse().unwrap(),
+        );
+        request
+            .headers_mut()
+            .insert(header::ORIGIN, origin.parse().unwrap());
+        let response = guarded_router(bridge).oneshot(request).await.unwrap();
+        assert_eq!(response.status(), StatusCode::FORBIDDEN, "Origin: {origin}");
+    }
 }
 
 #[tokio::test]
@@ -100,6 +107,25 @@ async fn body_over_one_mib_is_rejected() {
 }
 
 #[tokio::test]
+async fn guards_reject_oversized_bodies_before_buffering() {
+    let bridge = McpBridge::new(Duration::from_millis(10));
+    bridge.register_token(TOKEN.into(), caller());
+    let response = guarded_router(bridge.clone())
+        .oneshot(request("127.0.0.1:43117", "x".repeat(MAX_BODY_BYTES + 1)))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+
+    let mut request = request("example.test:43117", "x".repeat(MAX_BODY_BYTES + 1));
+    request.headers_mut().insert(
+        header::AUTHORIZATION,
+        format!("Bearer {TOKEN}").parse().unwrap(),
+    );
+    let response = guarded_router(bridge).oneshot(request).await.unwrap();
+    assert_eq!(response.status(), StatusCode::FORBIDDEN);
+}
+
+#[tokio::test]
 async fn no_webview_answer_times_out_and_forgets_the_request() {
     let bridge = McpBridge::new(Duration::from_millis(10));
     bridge.register_token(TOKEN.into(), caller());
@@ -147,7 +173,7 @@ async fn own_origin_and_bearer_reach_the_webview_without_credentials() {
     let mut request = request("127.0.0.1:43117", "{\"jsonrpc\":\"2.0\"}".into());
     request.headers_mut().insert(
         header::AUTHORIZATION,
-        format!("Bearer {TOKEN}").parse().unwrap(),
+        format!("bearer {TOKEN}").parse().unwrap(),
     );
     request
         .headers_mut()

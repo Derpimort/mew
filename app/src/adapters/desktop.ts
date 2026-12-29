@@ -46,7 +46,7 @@ export function isTauri(): boolean {
   return !!w && '__TAURI_INTERNALS__' in w
 }
 
-const api = (): TauriApi | null => shell()?.__TAURI__ ?? null
+const api = (): TauriApi | null => (isTauri() ? (shell()?.__TAURI__ ?? null) : null)
 
 const DIR = 'MEW'
 const LATEST = `${DIR}/mew-backup.json`

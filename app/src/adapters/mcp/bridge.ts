@@ -16,7 +16,9 @@ export function registerMcpExecutor(caller: Caller, exec: ToolExecutor): () => v
 
 export interface McpBridgeOptions {
   isEnabled: () => boolean
+  isHydrated: () => boolean
   onEnabledChange: (cb: (enabled: boolean) => void) => () => void
+  onHydrated: (cb: () => void) => () => void
   planMode: () => PlanMode
   execFor?: (caller: Caller) => ToolExecutor | null
 }
@@ -32,17 +34,24 @@ export function startMcpBridge(options: McpBridgeOptions): () => Promise<void> {
       if (active) await setMcpServerEnabled(enabled)
     })
   }
-  const unsubscribe = options.onEnabledChange(sync)
+  const syncWhenReady = () => {
+    if (options.isHydrated()) sync(options.isEnabled())
+  }
+  const unsubscribe = options.onEnabledChange((enabled) => {
+    if (options.isHydrated()) sync(enabled)
+  })
+  const ready = options.onHydrated(syncWhenReady)
   const unlisten = onMcpRequest((req) => {
     void handleMcp(req, execFor, options.planMode)
       .then((reply) => mcpRespond(req.id, reply))
       .catch(() => {})
   })
-  sync(options.isEnabled())
+  syncWhenReady()
 
   return async () => {
     active = false
     unsubscribe()
+    ready()
     unlisten()
     await lifecycle
     await setMcpServerEnabled(false)

@@ -1,7 +1,8 @@
 use axum::{
     body::Bytes,
-    extract::{DefaultBodyLimit, State},
+    extract::{DefaultBodyLimit, Extension, State},
     http::{header, HeaderMap, StatusCode, Uri},
+    middleware::{self, Next},
     response::Response,
     routing::post,
     Router,
@@ -102,11 +103,11 @@ impl McpBridge {
     }
 
     fn caller(&self, headers: &HeaderMap) -> Option<Caller> {
-        let presented = headers
-            .get(header::AUTHORIZATION)?
-            .to_str()
-            .ok()?
-            .strip_prefix("Bearer ")?;
+        let authorization = headers.get(header::AUTHORIZATION)?.to_str().ok()?;
+        let (scheme, presented) = authorization.split_once(' ')?;
+        if !scheme.eq_ignore_ascii_case("bearer") {
+            return None;
+        }
         let tokens = self.inner.tokens.read().expect("MCP token lock");
         let mut caller = None;
         for (expected, candidate) in tokens.iter() {
@@ -211,6 +212,7 @@ impl Drop for McpServer {
 fn router(state: AppState) -> Router {
     Router::new()
         .route("/mcp", post(handle))
+        .route_layer(middleware::from_fn_with_state(state.clone(), guard))
         .layer(DefaultBodyLimit::max(MAX_BODY_BYTES))
         .with_state(state)
 }
@@ -258,7 +260,12 @@ fn transport_error(status: StatusCode, message: &str) -> Response {
         .expect("static MCP error response")
 }
 
-async fn handle(State(state): State<AppState>, headers: HeaderMap, body: Bytes) -> Response {
+async fn guard(
+    State(state): State<AppState>,
+    mut request: axum::http::Request<axum::body::Body>,
+    next: Next,
+) -> Response {
+    let headers = request.headers();
     if !headers
         .get(header::HOST)
         .and_then(|host| host.to_str().ok())
@@ -266,12 +273,22 @@ async fn handle(State(state): State<AppState>, headers: HeaderMap, body: Bytes) 
     {
         return transport_error(StatusCode::FORBIDDEN, "Host must be loopback");
     }
-    if !valid_origin(&headers, state.port) {
+    if !valid_origin(headers, state.port) {
         return transport_error(StatusCode::FORBIDDEN, "Origin must be this loopback server");
     }
-    let Some(caller) = state.bridge.caller(&headers) else {
+    let Some(caller) = state.bridge.caller(headers) else {
         return transport_error(StatusCode::UNAUTHORIZED, "A valid bearer token is required");
     };
+    request.extensions_mut().insert(caller);
+    next.run(request).await
+}
+
+async fn handle(
+    State(state): State<AppState>,
+    Extension(caller): Extension<Caller>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Response {
     let Ok(body) = String::from_utf8(body.to_vec()) else {
         return transport_error(
             StatusCode::BAD_REQUEST,
