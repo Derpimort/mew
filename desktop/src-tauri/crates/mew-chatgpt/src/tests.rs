@@ -388,7 +388,7 @@ fn realistic_session_fits_the_windows_secret_limit_without_an_id_token() {
     assert!(encoded.encode_utf16().count() <= 1280);
 }
 
-#[cfg(unix)]
+#[cfg(target_os = "linux")]
 #[test]
 fn file_store_writes_owner_only_and_clears() {
     use std::os::unix::fs::PermissionsExt;

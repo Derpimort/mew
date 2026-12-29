@@ -1,7 +1,7 @@
 use mew_chatgpt::{CredentialStore, Credentials};
-#[cfg(unix)]
+#[cfg(target_os = "linux")]
 use mew_chatgpt::FileCredentialStore;
-#[cfg(unix)]
+#[cfg(target_os = "linux")]
 use std::{path::PathBuf, sync::RwLock};
 use uuid::Uuid;
 
@@ -9,14 +9,14 @@ const SERVICE: &str = "mew";
 const ACCOUNT: &str = "chatgpt-plan";
 
 pub struct ChatGptSecretStore {
-    #[cfg(unix)]
+    #[cfg(target_os = "linux")]
     file: FileCredentialStore,
-    #[cfg(unix)]
+    #[cfg(target_os = "linux")]
     file_fallback: RwLock<bool>,
 }
 
 impl ChatGptSecretStore {
-    #[cfg(unix)]
+    #[cfg(target_os = "linux")]
     pub fn new(path: PathBuf) -> Self {
         Self {
             file: FileCredentialStore::new(path),
@@ -24,7 +24,7 @@ impl ChatGptSecretStore {
         }
     }
 
-    #[cfg(not(unix))]
+    #[cfg(not(target_os = "linux"))]
     pub fn new(_path: std::path::PathBuf) -> Self {
         Self {}
     }
@@ -34,7 +34,7 @@ impl ChatGptSecretStore {
             .map_err(|_| "the OS secret store is unavailable".into())
     }
 
-    #[cfg(unix)]
+    #[cfg(target_os = "linux")]
     fn use_file(&self) {
         *self.file_fallback.write().expect("secret backend lock") = true;
     }
@@ -56,7 +56,7 @@ impl ChatGptSecretStore {
 
 impl CredentialStore for ChatGptSecretStore {
     fn load(&self) -> Result<Option<Credentials>, String> {
-        #[cfg(unix)]
+        #[cfg(target_os = "linux")]
         if !*self.file_fallback.read().expect("secret backend lock") {
             match Self::read_os() {
                 Ok(Some(bytes)) => return Self::parse(bytes),
@@ -64,14 +64,14 @@ impl CredentialStore for ChatGptSecretStore {
                 Err(_) => self.use_file(),
             }
         }
-        #[cfg(not(unix))]
+        #[cfg(not(target_os = "linux"))]
         if let Some(bytes) = Self::read_os()? {
             return Self::parse(bytes);
         }
-        #[cfg(not(unix))]
+        #[cfg(not(target_os = "linux"))]
         return Ok(None);
 
-        #[cfg(unix)]
+        #[cfg(target_os = "linux")]
         {
             let saved = self.file.load()?;
             if saved.is_some() {
@@ -87,17 +87,17 @@ impl CredentialStore for ChatGptSecretStore {
             .and_then(|entry| entry.set_secret(&json).map_err(|error| error.to_string()))
             .is_ok()
         {
-            #[cfg(unix)]
+            #[cfg(target_os = "linux")]
             {
                 self.file.clear()?;
                 *self.file_fallback.write().expect("secret backend lock") = false;
             }
             return Ok(());
         }
-        #[cfg(not(unix))]
+        #[cfg(not(target_os = "linux"))]
         return Err("ChatGPT sign-in needs the OS credential store; enable it and try again.".into());
 
-        #[cfg(unix)]
+        #[cfg(target_os = "linux")]
         {
             self.use_file();
             self.file.save(credentials)
@@ -105,9 +105,9 @@ impl CredentialStore for ChatGptSecretStore {
     }
 
     fn clear(&self) -> Result<(), String> {
-        #[cfg(unix)]
+        #[cfg(target_os = "linux")]
         let file_result = self.file.clear();
-        #[cfg(not(unix))]
+        #[cfg(not(target_os = "linux"))]
         let file_result = Ok(());
         let keyring_result = Self::entry().and_then(|entry| match entry.delete_credential() {
             Ok(()) => Ok(()),
@@ -118,7 +118,7 @@ impl CredentialStore for ChatGptSecretStore {
     }
 
     fn description(&self) -> String {
-        #[cfg(unix)]
+        #[cfg(target_os = "linux")]
         if *self.file_fallback.read().expect("secret backend lock") {
             return self.file.description();
         }
