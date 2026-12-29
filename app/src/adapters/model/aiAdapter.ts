@@ -13,7 +13,7 @@
    model, token ceiling, reasoning) read from the shared PROVIDER_CONTRACT
    (#149, #166). */
 
-import { streamText, smoothStream, tool, jsonSchema, isStepCount } from 'ai'
+import { streamText, smoothStream, tool, jsonSchema, isStepCount, type Tool } from 'ai'
 import { createAnthropic } from '@ai-sdk/anthropic'
 import { createOpenAI } from '@ai-sdk/openai'
 import { createOpenAICompatible } from '@ai-sdk/openai-compatible'
@@ -27,7 +27,10 @@ import {
   RESEARCH_GUIDANCE,
   SEARCH_TOOL,
   evidenceNote,
+  isSearchRefusal,
+  noteSearchRefused,
   searchCallOptions,
+  searchRefusalNotice,
   searchStepPlanner,
   searchToolFor,
   sourceCollector,
@@ -129,88 +132,89 @@ export function createAiAdapter(spec: AiAdapterSpec): ModelPort {
       exec: ToolExecutor,
       signal?: AbortSignal
     ): AsyncIterable<ConverseChunk> {
-      /* MEW tools → SDK tools. `execute` runs in-browser and calls the store
+      /* One run of the turn, with or without the provider's search tool. */
+      const run = async function* (search: Tool | null): AsyncGenerator<ConverseChunk> {
+        /* MEW tools → SDK tools. `execute` runs in-browser and calls the store
          executor (the ONLY mutation path); the SDK drives the multi-step loop.
          The registry is geared by Settings.planMode (#293): 'off' hides
          propose_scenarios, 'always' lowers its offer floor to two items. */
-      /* PLANNER 4: with web research on, the provider's own search tool joins
+        /* PLANNER 4: with web research on, the provider's own search tool joins
          the map (the provider runs it; no MEW executor involved), capped per
          turn by the step planner below. */
-      const search = searchToolFor(spec)
-      const tools = Object.fromEntries([
-        ...mewTools(spec.planMode).map((t) => [
-          t.name,
-          tool({
-            description: t.description,
-            inputSchema: jsonSchema(t.parameters as Parameters<typeof jsonSchema>[0]),
-            execute: (args: unknown) => runTool(t.name, args, exec),
-          }),
-        ]),
-        ...(search ? [[SEARCH_TOOL, search]] : []),
-      ])
-      const voice = search ? `${MEW_VOICE}\n\n${RESEARCH_GUIDANCE}` : MEW_VOICE
-      /* the evidence table's entry for a research question rides the per-turn
+        const tools = Object.fromEntries([
+          ...mewTools(spec.planMode).map((t) => [
+            t.name,
+            tool({
+              description: t.description,
+              inputSchema: jsonSchema(t.parameters as Parameters<typeof jsonSchema>[0]),
+              execute: (args: unknown) => runTool(t.name, args, exec),
+            }),
+          ]),
+          ...(search ? [[SEARCH_TOOL, search]] : []),
+        ])
+        const voice = search ? `${MEW_VOICE}\n\n${RESEARCH_GUIDANCE}` : MEW_VOICE
+        /* the evidence table's entry for a research question rides the per-turn
          context, so every model (local ones included) answers from it */
-      const context = `${contextBlock(ctx)}${evidenceNote(thread)}`
-      const sources = sourceCollector()
-      // v7 routes stream errors to onError and ends the stream WITHOUT throwing.
-      // Capture it and rethrow after the stream so the store's chain sees the
-      // failure (honest classification + failover) — never a silent empty turn.
-      let streamErr: unknown = null
-      /* the last step's finish reason: 'tool-calls' at stream end means the
+        const context = `${contextBlock(ctx)}${evidenceNote(thread)}`
+        const sources = sourceCollector()
+        // v7 routes stream errors to onError and ends the stream WITHOUT throwing.
+        // Capture it and rethrow after the stream so the store's chain sees the
+        // failure (honest classification + failover) — never a silent empty turn.
+        let streamErr: unknown = null
+        /* the last step's finish reason: 'tool-calls' at stream end means the
          step cap cut the loop while the model still wanted to act (#153). */
-      let finishReason: string | null = null
-      /* dev-only latency attribution (#281): one debug line per turn — request
+        let finishReason: string | null = null
+        /* dev-only latency attribution (#281): one debug line per turn — request
          start → first stream part → first text delta — so pre-reply dead air
          (the API side) and delta coalescing (the paint side) stay separable on
          a live key, before and after any tuning. logger.debug is dev-gated, so
          production consoles stay silent. */
-      const t0 = performance.now()
-      let firstPartMs: number | null = null
-      let firstTextSeen = false
-      const markPart = () => {
-        firstPartMs ??= Math.round(performance.now() - t0)
-      }
-      const markText = () => {
-        if (firstTextSeen) return
-        firstTextSeen = true
-        logger.debug('model/stream-timing', {
-          provider: spec.provider,
-          firstPartMs,
-          firstTextMs: Math.round(performance.now() - t0),
-        })
-      }
-      const result = streamText({
-        model: buildModel(spec),
-        /* Anthropic prompt caching (#153): the frozen MEW_VOICE gets the cache
+        const t0 = performance.now()
+        let firstPartMs: number | null = null
+        let firstTextSeen = false
+        const markPart = () => {
+          firstPartMs ??= Math.round(performance.now() - t0)
+        }
+        const markText = () => {
+          if (firstTextSeen) return
+          firstTextSeen = true
+          logger.debug('model/stream-timing', {
+            provider: spec.provider,
+            firstPartMs,
+            firstTextMs: Math.round(performance.now() - t0),
+          })
+        }
+        const result = streamText({
+          model: buildModel(spec),
+          /* Anthropic prompt caching (#153): the frozen MEW_VOICE gets the cache
            breakpoint — on Anthropic's wire the prefix INCLUDING the tool
            definitions up to that block is cached, and the per-turn context
            block sits after it, uncached. Other providers take the same prompt
            as one plain string; only Anthropic needs the split, because the
            breakpoint must land between frozen and per-turn content. */
-        instructions:
-          spec.provider === 'anthropic'
-            ? [
-                {
-                  role: 'system',
-                  content: voice,
-                  providerOptions: { anthropic: { cacheControl: { type: 'ephemeral' } } },
-                },
-                { role: 'system', content: context },
-              ]
-            : `${voice}\n\n${context}`,
-        messages: thread.map((t) => ({ role: t.role, content: t.text })),
-        tools,
-        stopWhen: isStepCount(MAX_STEPS),
-        /* the per-turn search budget (PLANNER 4): each step may spend only
+          instructions:
+            spec.provider === 'anthropic'
+              ? [
+                  {
+                    role: 'system',
+                    content: voice,
+                    providerOptions: { anthropic: { cacheControl: { type: 'ephemeral' } } },
+                  },
+                  { role: 'system', content: context },
+                ]
+              : `${voice}\n\n${context}`,
+          messages: thread.map((t) => ({ role: t.role, content: t.text })),
+          tools,
+          stopWhen: isStepCount(MAX_STEPS),
+          /* the per-turn search budget (PLANNER 4): each step may spend only
            what the turn has left; a spent budget takes the tool off the request */
-        ...(search ? { prepareStep: searchStepPlanner(spec, search, Object.keys(tools)) } : {}),
-        // normalized by the SDK to each provider's real field — no max_tokens vs
-        // max_completion_tokens. Ceiling from the shared contract (#149); Ollama
-        // declares none (contract null), so the local server default governs,
-        // exactly as the retired hand-rolled adapter left it.
-        maxOutputTokens: PROVIDER_CONTRACT[spec.provider].tokenCeiling ?? undefined,
-        /* Anthropic-only request options (namespaced; other providers get none):
+          ...(search ? { prepareStep: searchStepPlanner(spec, search, Object.keys(tools)) } : {}),
+          // normalized by the SDK to each provider's real field — no max_tokens vs
+          // max_completion_tokens. Ceiling from the shared contract (#149); Ollama
+          // declares none (contract null), so the local server default governs,
+          // exactly as the retired hand-rolled adapter left it.
+          maxOutputTokens: PROVIDER_CONTRACT[spec.provider].tokenCeiling ?? undefined,
+          /* Anthropic-only request options (namespaced; other providers get none):
            · cacheControl at the call level → the request's top-level
              cache_control, which auto-marks the last message — so history and
              the intra-turn tool loop reuse the whole prefix on every round
@@ -220,19 +224,19 @@ export function createAiAdapter(spec: AiAdapterSpec): ModelPort {
              model-dependent (contract): 4.6+/5-family take {type:'adaptive'}
              and 400 on a budget; pre-4.6 still require the explicit budget.
              Reasoning off ⇒ no thinking field, so MEW adds no extra cost. */
-        ...(spec.provider === 'anthropic'
-          ? {
-              providerOptions: {
-                anthropic: {
-                  cacheControl: { type: 'ephemeral' },
-                  ...(reasoningCfg ? { thinking: anthropicThinking(spec.model) } : {}),
+          ...(spec.provider === 'anthropic'
+            ? {
+                providerOptions: {
+                  anthropic: {
+                    cacheControl: { type: 'ephemeral' },
+                    ...(reasoningCfg ? { thinking: anthropicThinking(spec.model) } : {}),
+                  },
                 },
-              },
-            }
-          : search
-            ? { providerOptions: searchCallOptions(spec) }
-            : {}),
-        /* Two retry policies, split by what stands behind the adapter (#152):
+              }
+            : search
+              ? { providerOptions: searchCallOptions(spec) }
+              : {}),
+          /* Two retry policies, split by what stands behind the adapter (#152):
            · remote (anthropic/openai) — OFF. Resilience is the store's chain
              (remote → local → rules floor); failing FAST hands the turn to the
              next adapter instead of parking it on a backoff timer (the slice-1
@@ -242,72 +246,130 @@ export function createAiAdapter(spec: AiAdapterSpec): ModelPort {
              model is the deterministic rules floor, and a local server reloading
              a model 503s routinely: one blip should clear on a retry, not
              degrade the turn (#116 behavior, preserved). */
-        maxRetries: spec.provider === 'ollama' ? 2 : 0,
-        /* word-granular deltas with the event loop yielded between words, so
+          maxRetries: spec.provider === 'ollama' ? 2 : 0,
+          /* word-granular deltas with the event loop yielded between words, so
            every delta can paint (#281b). Applies to the one stream both loops
            read; tool-loop parts pass through it untouched (smoothing.test.ts). */
-        experimental_transform: smoothStream(SMOOTHING),
-        abortSignal: signal,
-        onError: (e: { error: unknown }) => {
-          streamErr = e.error
-        },
-      })
+          experimental_transform: smoothStream(SMOOTHING),
+          abortSignal: signal,
+          onError: (e: { error: unknown }) => {
+            streamErr = e.error
+          },
+        })
 
-      /* How every turn ends, whichever path streamed it. Order is the honesty
+        /* How every turn ends, whichever path streamed it. Order is the honesty
          order: a captured failure first (the store's chain must see it — never
          a silent empty turn), then the user's stop (v7 ends the stream CLEANLY
          on abort; the store's contract is a rejection it reads against
          signal.aborted for the "(stopped — what's above stands.)" copy, #117 —
          so an aborted turn always throws, as the hand-rolled adapters did),
          and only a turn that truly ran out of steps mid-plan gets the pause. */
-      const epilogue = function* (): Generator<ConverseChunk> {
-        /* the pages the reply drew on (PLANNER 4), pinned under it whatever
+        const epilogue = function* (): Generator<ConverseChunk> {
+          /* the pages the reply drew on (PLANNER 4), pinned under it whatever
            happens next: a reply that streamed keeps its sources */
-        const refs = sources.take()
-        if (refs.length) yield { sources: refs }
-        if (streamErr) throw streamErr
-        if (signal?.aborted) throw new DOMException('the user stopped this turn', 'AbortError')
-        if (finishReason === 'tool-calls') yield STEP_CAP_PAUSE
-      }
+          const refs = sources.take()
+          if (refs.length) yield { sources: refs }
+          if (streamErr) throw streamErr
+          if (signal?.aborted) throw new DOMException('the user stopped this turn', 'AbortError')
+          if (finishReason === 'tool-calls') yield STEP_CAP_PAUSE
+        }
 
-      /* A silent thinking window (#281a): a run of reasoning parts with nothing
+        /* A silent thinking window (#281a): a run of reasoning parts with nothing
          visible streaming. The first part of a window yields ONE activity chunk
          (deduped here — the store just shows the latest label); anything the
          user can see or that acts (text, a tool call) closes the window, so a
          later thinking stretch in the same turn may announce itself again. */
-      let inThinkingWindow = false
-      const thinkingWindowOpens = function* (): Generator<ConverseChunk> {
-        if (inThinkingWindow) return
-        inThinkingWindow = true
-        yield THINKING_ACTIVITY
-      }
-      const thinkingWindowCloses = () => {
-        inThinkingWindow = false
-      }
+        let inThinkingWindow = false
+        const thinkingWindowOpens = function* (): Generator<ConverseChunk> {
+          if (inThinkingWindow) return
+          inThinkingWindow = true
+          yield THINKING_ACTIVITY
+        }
+        const thinkingWindowCloses = () => {
+          inThinkingWindow = false
+        }
 
-      if (!reasoningCfg) {
-        /* the reply-text path: thinking was not REQUESTED, but adaptive models
+        if (!reasoningCfg) {
+          /* the reply-text path: thinking was not REQUESTED, but adaptive models
            (the 5-family default) think anyway and stream reasoning parts — the
            switch used to drop them, leaving bare dots for the whole window
            (#281a). Surface each window as one honest activity chunk; the reply
            deltas and the loop bookkeeping are unchanged. */
+          for await (const part of result.stream) {
+            markPart()
+            switch (part.type) {
+              case 'reasoning-start':
+              case 'reasoning-delta':
+                yield* thinkingWindowOpens()
+                break
+              case 'reasoning-end':
+                thinkingWindowCloses()
+                break
+              case 'text-delta':
+                thinkingWindowCloses()
+                markText()
+                if (part.text) yield part.text
+                break
+              case 'tool-call':
+                thinkingWindowCloses()
+                break
+              case 'source':
+                sources.add(part)
+                break
+              case 'error':
+                streamErr = part.error
+                break
+              case 'finish':
+                finishReason = part.finishReason
+                break
+            }
+          }
+          yield* epilogue()
+          return
+        }
+
+        /* reasoning ON: walk the full stream so we can pull the model's thinking
+         BEFORE any tool runs or any reply text shows. We accumulate reasoning
+         deltas and flush the captured plan exactly once — at the latest, the
+         instant the model stops thinking and starts acting/speaking — so the
+         snapshot always lands ahead of the first mutation, satisfying "what did
+         it plan?" (#166). */
+        let reasoningBuf = ''
+        let flushed = false
+        const flushReasoning = function* (): Generator<ConverseChunk> {
+          if (flushed) return
+          flushed = true
+          const snap = trimReasoning(reasoningBuf, reasoningCfg.displayChars)
+          if (snap) yield { reasoning: snap }
+        }
+
         for await (const part of result.stream) {
           markPart()
           switch (part.type) {
             case 'reasoning-start':
+              // the same honest activity as the fast path (#281a) — the note
+              // capture below is untouched, so the flush-once contract holds
+              yield* thinkingWindowOpens()
+              break
             case 'reasoning-delta':
               yield* thinkingWindowOpens()
+              reasoningBuf += part.text
               break
             case 'reasoning-end':
               thinkingWindowCloses()
+              yield* flushReasoning()
               break
             case 'text-delta':
+              // first visible token: the plan is settled — emit it before the reply
               thinkingWindowCloses()
               markText()
+              yield* flushReasoning()
               if (part.text) yield part.text
               break
             case 'tool-call':
+              // a tool is about to run: the plan must be on the record first
               thinkingWindowCloses()
+              yield* flushReasoning()
               break
             case 'source':
               sources.add(part)
@@ -320,67 +382,32 @@ export function createAiAdapter(spec: AiAdapterSpec): ModelPort {
               break
           }
         }
+        // a thinking-only turn (no text, no tool) still surfaces its plan
+        yield* flushReasoning()
         yield* epilogue()
-        return
       }
 
-      /* reasoning ON: walk the full stream so we can pull the model's thinking
-         BEFORE any tool runs or any reply text shows. We accumulate reasoning
-         deltas and flush the captured plan exactly once — at the latest, the
-         instant the model stops thinking and starts acting/speaking — so the
-         snapshot always lands ahead of the first mutation, satisfying "what did
-         it plan?" (#166). */
-      let reasoningBuf = ''
-      let flushed = false
-      const flushReasoning = function* (): Generator<ConverseChunk> {
-        if (flushed) return
-        flushed = true
-        const snap = trimReasoning(reasoningBuf, reasoningCfg.displayChars)
-        if (snap) yield { reasoning: snap }
-      }
-
-      for await (const part of result.stream) {
-        markPart()
-        switch (part.type) {
-          case 'reasoning-start':
-            // the same honest activity as the fast path (#281a) — the note
-            // capture below is untouched, so the flush-once contract holds
-            yield* thinkingWindowOpens()
-            break
-          case 'reasoning-delta':
-            yield* thinkingWindowOpens()
-            reasoningBuf += part.text
-            break
-          case 'reasoning-end':
-            thinkingWindowCloses()
-            yield* flushReasoning()
-            break
-          case 'text-delta':
-            // first visible token: the plan is settled — emit it before the reply
-            thinkingWindowCloses()
-            markText()
-            yield* flushReasoning()
-            if (part.text) yield part.text
-            break
-          case 'tool-call':
-            // a tool is about to run: the plan must be on the record first
-            thinkingWindowCloses()
-            yield* flushReasoning()
-            break
-          case 'source':
-            sources.add(part)
-            break
-          case 'error':
-            streamErr = part.error
-            break
-          case 'finish':
-            finishReason = part.finishReason
-            break
+      /* PLANNER 4: a provider can turn the search tool away (an organization
+         whose admin has web search switched off answers with a 400). When it
+         does before anything streamed, the turn runs once more with MEW's own
+         tools, search stays off for this key for the session, and the reply
+         says so once, with where to switch it on. Any other failure, or one
+         after the reply began, keeps its usual path through the store's chain. */
+      const search = searchToolFor(spec)
+      let streamed = false
+      try {
+        for await (const chunk of run(search)) {
+          streamed = true
+          yield chunk
         }
+      } catch (e) {
+        if (!search || streamed || signal?.aborted || !isSearchRefusal(e)) throw e
+        noteSearchRefused(spec)
+        logger.debug('model/search-refused', { provider: spec.provider })
+        yield* run(null)
       }
-      // a thinking-only turn (no text, no tool) still surfaces its plan
-      yield* flushReasoning()
-      yield* epilogue()
+      const notice = searchRefusalNotice(spec)
+      if (notice) yield notice
     },
   }
 }

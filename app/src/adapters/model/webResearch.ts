@@ -14,12 +14,18 @@
    (picked per model id by `anthropicWebSearch`), @ai-sdk/openai@4.0.58
    `tools.webSearch` with the Responses `maxToolCalls` cap.
 
+   A provider can turn the tool away: an organization whose admin has web
+   search switched off answers any request that carries it with a 400. That
+   turn reruns once with MEW's own tools only (aiAdapter), search stays off
+   for that key for the rest of the app session, and the reply says so once,
+   with where to switch it on.
+
    Loaded only inside the lazy AI chunk (aiAdapter imports it), so a keyless
    session never pays for it. */
 
 import { anthropic } from '@ai-sdk/anthropic'
 import { openai } from '@ai-sdk/openai'
-import type { Tool } from 'ai'
+import { APICallError, type Tool } from 'ai'
 import { evidenceFor, evidenceLine } from '../../domain/evidence'
 import type { SourceRef } from '../../domain/types'
 import type { AiAdapterSpec } from './aiAdapter'
@@ -33,14 +39,60 @@ export const SEARCHES_PER_TURN = 3
 /** The most sources pinned under one reply. */
 export const MAX_SOURCES = 5
 
+/* Keys whose provider turned the search tool away this app session, and
+   whether the owner has heard about it yet. The adapter's spec is rebuilt for
+   every turn (selectAdapters), so the session's answer lives here, beside the
+   spec's own `hostedSearch` flag that `searchOn` reads. A new key, or the
+   next launch, asks the provider again. */
+const refused = new Map<string, { told: boolean }>()
+const keyOf = (spec: AiAdapterSpec) =>
+  spec.provider === 'ollama' ? spec.provider : `${spec.provider}:${spec.apiKey.slice(-8)}`
+
 /** True when this turn may search: the user's switch is on, the provider runs
-    a hosted search, and the transport has not said it offers none. */
+    a hosted search, the transport has not said it offers none, and the
+    provider has kept the tool this session. */
 export function searchOn(spec: AiAdapterSpec): boolean {
   return (
     spec.webResearch === true &&
     spec.hostedSearch !== false &&
-    PROVIDER_CONTRACT[spec.provider].hostedSearch
+    PROVIDER_CONTRACT[spec.provider].hostedSearch &&
+    !refused.has(keyOf(spec))
   )
+}
+
+/** The provider turned the search tool away: a 400 whose message names web
+    search (Anthropic's "web search is not enabled" for an organization whose
+    admin switched it off, or a model that takes the tool only in another
+    shape; OpenAI's refusal of its hosted tool). Any other failure keeps its
+    usual path through the store's chain. */
+export function isSearchRefusal(e: unknown): boolean {
+  if (!APICallError.isInstance(e) || e.statusCode !== 400) return false
+  return /web[\s_-]?search/i.test(`${e.message} ${e.responseBody ?? ''}`)
+}
+
+/** Remember the refusal for this key until the app next opens. */
+export function noteSearchRefused(spec: AiAdapterSpec): void {
+  if (!refused.has(keyOf(spec))) refused.set(keyOf(spec), { told: false })
+}
+
+/** The line that tells the owner, once per refusal, that this key answers
+    from MEW's own knowledge and where web search can be switched on; empty
+    once said, and for a key the provider kept the tool for. */
+export function searchRefusalNotice(spec: AiAdapterSpec): string {
+  const r = refused.get(keyOf(spec))
+  if (!r || r.told) return ''
+  r.told = true
+  const where =
+    spec.provider === 'anthropic'
+      ? 'An admin can switch web search on in the Claude Console under Settings → Capabilities'
+      : "Web search for this key follows your OpenAI organization's settings"
+  const who = spec.provider === 'anthropic' ? 'Anthropic' : 'OpenAI'
+  return `\n\n(${who} turned web search away for this key, so I answered from what I know and MEW's evidence table. ${where}; MEW tries it again the next time you open the app.)`
+}
+
+/** Test seam: forget this session's refusals. */
+export function resetSearchRefusals(): void {
+  refused.clear()
 }
 
 /** The provider's own search tool for this turn, capped at the per-turn

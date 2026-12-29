@@ -159,8 +159,10 @@ export const PROVIDER_CONTRACT: Readonly<Record<ProviderKey, ProviderContract>> 
   ollama: OLLAMA,
 }
 
-/** The Settings line under the web-research switch (PLANNER 4): where research
-    runs for the model MEW talks to now, and who pays for the searches. A
+/** The Settings line under the web-research switch (PLANNER 4): when MEW
+    searches, what it sends (it asks the model for general terms; the provider
+    runs the search), and what the key pays: each search plus the tokens its
+    results add. Prices change, so the line names none. A
     transport with its own access path adds its case here. */
 export function webResearchNote(
   s: Pick<Settings, 'modelLocation' | 'remoteProvider' | 'anthropicKey' | 'openaiKey'>
@@ -173,7 +175,7 @@ export function webResearchNote(
   const key = (openai ? s.openaiKey : s.anthropicKey).trim()
   if (!key || !PROVIDER_CONTRACT[openai ? 'openai' : 'anthropic'].hostedSearch)
     return `Research questions get answers from ${table}. Add your ${name} key for live, cited web search.`
-  return `When you ask what research says, MEW searches the web, up to three searches a turn, and lists its sources under the reply. Searches go to ${name} with the general question and are billed on your ${name} key.`
+  return `When you ask what research says, or about something current, MEW can search the web, up to three searches a turn, and lists its sources under the reply. MEW asks for each search in general terms, and ${name} runs it. Each search is billed to your ${name} key, plus the tokens its results add.`
 }
 
 /** The DEFAULT_SETTINGS field each provider's default model must match — the

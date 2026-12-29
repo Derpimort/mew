@@ -14,6 +14,9 @@ import {
   RESEARCH_GUIDANCE,
   SEARCHES_PER_TURN,
   SEARCH_TOOL,
+  noteSearchRefused,
+  resetSearchRefusals,
+  searchRefusalNotice,
   searchStepPlanner,
   searchToolFor,
   sourceCollector,
@@ -88,6 +91,7 @@ const OPENAI = (extra: Partial<AiAdapterSpec> = {}) =>
 afterEach(() => {
   vi.unstubAllGlobals()
   vi.clearAllMocks()
+  resetSearchRefusals()
 })
 
 describe('the outgoing request carries the search tool when on', () => {
@@ -268,6 +272,105 @@ describe('a source part yields { sources }', () => {
   })
 })
 
+/* ── a provider that turns the search tool away ────────────────────────── */
+
+/* Anthropic's documented answer for an organization whose admin has web
+   search switched off: a 400 invalid_request_error saying it is not enabled */
+const anthropicRefusal = () =>
+  new Response(
+    JSON.stringify({
+      type: 'error',
+      error: {
+        type: 'invalid_request_error',
+        message: 'Web search is not enabled for this organization.',
+      },
+    }),
+    { status: 400, headers: { 'content-type': 'application/json' } }
+  )
+const openaiRefusal = () =>
+  new Response(
+    JSON.stringify({
+      error: {
+        message: "Hosted tool 'web_search' is not available for this organization.",
+        type: 'invalid_request_error',
+        param: 'tools',
+        code: null,
+      },
+    }),
+    { status: 400, headers: { 'content-type': 'application/json' } }
+  )
+
+const textOf = (chunks: ConverseChunk[]) =>
+  chunks.filter((c): c is string => typeof c === 'string').join('')
+
+describe('a provider that turns the search tool away', () => {
+  it('Anthropic: the turn reruns once with MEW tools only, says so once, and search stays off for the key', async () => {
+    const captured = captureFetch((n) =>
+      n === 1 ? anthropicRefusal() : anthropicSse(textTurn('Shorter blocks suit most people.'))
+    )
+    const spec = ANTHROPIC('claude-sonnet-5', { webResearch: true })
+    const first = await run(spec)
+    expect(first.err).toBeNull()
+    expect(captured).toHaveLength(2)
+    expect(searchOf(captured[0])).toBeDefined()
+    /* the rerun: MEW's own tools, the search tool and its guidance gone */
+    expect(searchOf(captured[1])).toBeUndefined()
+    expect(toolsOf(captured[1]).map((t) => t.name)).toContain('plan_blocks')
+    expect(JSON.stringify(captured[1].body.system)).not.toContain('Web research is on')
+    const said = textOf(first.chunks)
+    expect(said).toMatch(/^Shorter blocks suit most people\./)
+    expect(said).toContain(
+      'Anthropic turned web search away for this key, so I answered from what I know'
+    )
+    expect(said).toContain('Claude Console under Settings → Capabilities')
+    /* the next turn on the same key asks once, without the tool, and quietly */
+    const next = await run(spec)
+    expect(captured).toHaveLength(3)
+    expect(searchOf(captured[2])).toBeUndefined()
+    expect(textOf(next.chunks)).toBe('Shorter blocks suit most people.')
+    /* another key asks the provider again */
+    await run(ANTHROPIC('claude-sonnet-5', { webResearch: true, apiKey: 'sk-ant-other-key' }))
+    expect(searchOf(captured[3])).toBeDefined()
+  })
+
+  it('OpenAI: the same rerun without the hosted tool or its cap, and the same one-time line', async () => {
+    const captured = captureFetch((n) =>
+      n === 1 ? openaiRefusal() : openaiSse('Shorter blocks suit most people.')
+    )
+    const spec = OPENAI({ webResearch: true })
+    const first = await run(spec)
+    expect(first.err).toBeNull()
+    expect(captured).toHaveLength(2)
+    expect(toolsOf(captured[0]).some((t) => t.type === 'web_search')).toBe(true)
+    expect(toolsOf(captured[1]).some((t) => t.type === 'web_search')).toBe(false)
+    expect(captured[1].body.max_tool_calls).toBeUndefined()
+    const said = textOf(first.chunks)
+    expect(said).toMatch(/^Shorter blocks suit most people\./)
+    expect(said).toContain('OpenAI turned web search away for this key')
+    const next = await run(spec)
+    expect(captured).toHaveLength(3)
+    expect(toolsOf(captured[2]).some((t) => t.type === 'web_search')).toBe(false)
+    expect(textOf(next.chunks)).toBe('Shorter blocks suit most people.')
+  })
+
+  it('any other 400 keeps its usual path: one request, the error to the store, search kept', async () => {
+    const captured = captureFetch(reject400)
+    const spec = ANTHROPIC('claude-sonnet-5', { webResearch: true })
+    const { err } = await run(spec)
+    expect(err).toBeTruthy()
+    expect(captured).toHaveLength(1)
+    await run(spec)
+    expect(searchOf(captured[1])).toBeDefined()
+  })
+
+  it('a refusal on a turn with search off is the usual error', async () => {
+    const captured = captureFetch(anthropicRefusal)
+    const { err } = await run(ANTHROPIC('claude-sonnet-5', { webResearch: false }))
+    expect(err).toBeTruthy()
+    expect(captured).toHaveLength(1)
+  })
+})
+
 /* ── the words ────────────────────────────────────────────────────────── */
 
 describe('the guidance and the Settings line', () => {
@@ -275,16 +378,29 @@ describe('the guidance and the Settings line', () => {
 
   it('the guidance says what to do: zero negations, privacy and strength both covered', () => {
     expect(RESEARCH_GUIDANCE.match(NEGATION)).toBeNull()
+    /* the refusal line, for each provider, in the same voice, said once */
+    for (const spec of [ANTHROPIC(), OPENAI()]) {
+      expect(searchRefusalNotice(spec)).toBe('') // a key the provider kept the tool for
+      noteSearchRefused(spec)
+      const line = searchRefusalNotice(spec)
+      expect(line).toContain('turned web search away for this key')
+      expect(line.match(NEGATION)).toBeNull()
+      expect(searchRefusalNotice(spec)).toBe('')
+    }
     expect(RESEARCH_GUIDANCE).toContain('Keep names, calendar details and private notes inside MEW')
     expect(RESEARCH_GUIDANCE).toContain('several trials agree')
   })
 
   it('the Settings line names the provider and the billing, or the evidence table', () => {
     const keyed = { ...DEFAULT_SETTINGS, anthropicKey: 'sk-ant-x' }
-    expect(webResearchNote(keyed)).toContain('billed on your Anthropic key')
-    expect(webResearchNote({ ...keyed, remoteProvider: 'openai', openaiKey: 'sk-x' })).toContain(
-      'billed on your OpenAI key'
+    expect(webResearchNote(keyed)).toBe(
+      'When you ask what research says, or about something current, MEW can search the web, up to three searches a turn, and lists its sources under the reply. MEW asks for each search in general terms, and Anthropic runs it. Each search is billed to your Anthropic key, plus the tokens its results add.'
     )
+    expect(webResearchNote({ ...keyed, remoteProvider: 'openai', openaiKey: 'sk-x' })).toContain(
+      'MEW asks for each search in general terms, and OpenAI runs it. Each search is billed to your OpenAI key, plus the tokens its results add.'
+    )
+    for (const s of [keyed, { ...keyed, modelLocation: 'local' as const }, DEFAULT_SETTINGS])
+      expect(webResearchNote(s).match(NEGATION)).toBeNull()
     expect(webResearchNote({ ...keyed, modelLocation: 'local' })).toContain(
       "MEW's built-in evidence table"
     )
@@ -421,4 +537,32 @@ function citedText(i: number, text: string, cites: { url: string; title: string 
 
 function textTurn(text: string): Ev[] {
   return [start(), ...citedText(0, text, []), ...finish('end_turn')]
+}
+
+/* ── an OpenAI Responses SSE fixture: one message, then completed ─────── */
+
+function openaiSse(text: string): Response {
+  const enc = new TextEncoder()
+  const events: Ev[] = [
+    {
+      type: 'response.created',
+      response: { id: 'resp_1', created_at: 1, model: 'gpt-5.4-mini' },
+    },
+    { type: 'response.output_item.added', output_index: 0, item: { type: 'message', id: 'msg_1' } },
+    { type: 'response.output_text.delta', item_id: 'msg_1', output_index: 0, delta: text },
+    {
+      type: 'response.completed',
+      response: { usage: { input_tokens: 10, output_tokens: 5 } },
+    },
+  ]
+  return new Response(
+    new ReadableStream({
+      start(c) {
+        for (const e of events) c.enqueue(enc.encode(`data: ${JSON.stringify(e)}\n\n`))
+        c.enqueue(enc.encode('data: [DONE]\n\n'))
+        c.close()
+      },
+    }),
+    { status: 200, headers: { 'content-type': 'text/event-stream' } }
+  )
 }
