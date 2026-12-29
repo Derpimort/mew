@@ -273,6 +273,13 @@ export function createBrainOutbox(deps: BrainSyncDeps): BrainSync {
     return { hash: renderRecord(rec).hash, ts: rec.ts, status: rec.status, event: rec.event }
   }
 
+  /** This device's side of a rulebook page, dated by its newest change here
+      (`changed`, from the ledger): an undo or a restore puts back older rows,
+      and is still the newest change. */
+  function datedSide(side: StateSide | null, changed: number | undefined): StateSide | null {
+    return side && changed !== undefined && changed > side.ts ? { ...side, ts: changed } : side
+  }
+
   /** A rulebook page as a removal dated `at` renders it. */
   function removedSide(ref: StateRef, device: string, at: number): StateSide {
     const rec = retiredRecord(ref.rec, ref.key, at, device)
@@ -511,6 +518,7 @@ export function createBrainOutbox(deps: BrainSyncDeps): BrainSync {
     }
     const bases = new Map((await s.base(key)).map((b) => [b.slug, b]))
     const retired = await s.retiredAt()
+    const changed = await s.changedAt()
     if (moved()) return 'wait'
 
     /* from here to the ledger write nothing waits */
@@ -542,7 +550,7 @@ export function createBrainOutbox(deps: BrainSyncDeps): BrainSync {
     const rowsOf = (ref: StateRef) =>
       memory.filter((e) => PAGE_OF[e.kind] === ref.rec && stateKeyOf(e) === ref.key)
     for (const { ref, remote } of remotes.values()) {
-      const local = localSide(ref, device, retired, memory)
+      const local = datedSide(localSide(ref, device, retired, memory), changed[refId(ref)])
       const step = planMigrate(local, remote)
       if (step.do === 'settle' && 'page' in remote)
         baseRows.push({
@@ -830,11 +838,7 @@ export function createBrainOutbox(deps: BrainSyncDeps): BrainSync {
       const rendered = undated
         ? removedSide(ref, device, b.ts ?? 0)
         : localSide(ref, device, retired, memory)
-      /* the page is dated by its newest change here: an undo or a restore
-         puts back older rows, and is still the newest change */
-      const at = changed[refId(ref)]
-      const local =
-        rendered && at !== undefined && at > rendered.ts ? { ...rendered, ts: at } : rendered
+      const local = datedSide(rendered, changed[refId(ref)])
       const step = planReconcile(
         b && b.held === undefined ? { hash: b.hash, ts: b.ts, deleted: b.deleted } : undefined,
         local,
