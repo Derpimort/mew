@@ -80,12 +80,14 @@ export function DialOverlay({
         context.stroke(path)
       }
       if (hintRef.current) {
-        hintRef.current.setAttribute(
-          'aria-label',
-          block
-            ? `${readoutText(block, viewDayKey).title}, ${readoutText(block, viewDayKey).range}`
-            : 'hover any item for its time · click to open'
-        )
+        const text = block
+          ? readoutText(block, viewDayKey)
+          : { range: 'hover any item for its time · click to open', title: '' }
+        hintRef.current.setAttribute('aria-label', `${text.title}, ${text.range}`)
+        const range = hintRef.current.querySelector('.pri-range')
+        if (range) range.textContent = text.range
+        const title = hintRef.current.querySelector('.pri-sub')
+        if (title) title.textContent = text.title
       }
       if (block || stage.dataset.dialHover === 'true') {
         const { range, title } = block
@@ -120,7 +122,9 @@ export function DialOverlay({
         height={OG.h}
         aria-hidden="true"
       />
-      <div ref={hintRef} id="dial-hint" className="sr-only">
+      <div ref={hintRef} id="dial-hint" className="sr-only pri-readout">
+        <span className="pri-range" hidden />
+        <span className="pri-sub" hidden />
         Use arrow keys to move between tasks, Enter to bring a task to the centre, Space to open its
         details, Escape to let the centre task run in the background.
       </div>
