@@ -3,8 +3,8 @@ import Dexie from 'dexie'
 import { beforeEach, describe, expect, it } from 'vitest'
 import { DEFAULT_SETTINGS, type Settings } from '../../domain/types'
 import { createDexieStorage, SCHEMA_VERSION } from '../storage'
-import { LEGACY_DIGESTS_MARKER, type BrainSyncStore, type ChatDigest } from '../brain/syncStore'
-import type { StoragePort } from '../storage-port'
+import type { BrainSyncStore, ChatDigest } from '../brain/syncStore'
+import { LEGACY_DIGESTS_MARKER, type StoragePort } from '../storage-port'
 
 let store: StoragePort & BrainSyncStore
 
