@@ -43,11 +43,67 @@ const RULEBOOK = new Set(['learned_rule', 'dismissed_rule', 'preference'])
       snapshot of its own would be a loop. */
 const EXEMPT = ['execRemember', 'execUndo']
 
+/** PLANNER slice 2: the shared cores behind forget and reorder. A core writes
+    unguarded on purpose (its callers take the one snapshot for the whole
+    change), and is exempt ONLY while every call to it passes the same tight
+    rule a write does: a snapshot and a mark in its own scope, or inside another
+    core, or inside a tool-path function. */
+const CORES = ['forgetPrefCore', 'keepPrefs', 'applyPriorityOrder']
+/** reached only through runChange from the executor wrapper (execRemember's
+    reason above); the pin checks that every call to the two new ones sits
+    inside runChange. (execRemember itself is also called by the console's
+    saveStandingPref and a nudge action, older paths this slice leaves as
+    they are.) */
+const TOOL_PATH = ['execRemember', 'execForget', 'execReorderPriorities']
+const PINNED_TOOL_PATH = ['execForget', 'execReorderPriorities']
+
 interface Site {
   line: number
   kind: string
   owner: string
   guarded: boolean
+}
+
+/** every call to `names`, with the function it sits in and whether its tight
+    scope holds a snapshot and a mark (or runChange) */
+function callSites(
+  names: string[]
+): { callee: string; owner: string; scope: string; viaRunChange: boolean }[] {
+  const src = readFileSync(STORE, 'utf8')
+  const sf = ts.createSourceFile(STORE, src, ts.ScriptTarget.Latest, true)
+  const out: { callee: string; owner: string; scope: string; viaRunChange: boolean }[] = []
+  const walk = (n: ts.Node): void => {
+    if (ts.isCallExpression(n) && names.includes(n.expression.getText())) {
+      const scope: string[] = []
+      let owner = '(top level)'
+      let up: ts.Node | undefined = n.parent
+      let bounded = false
+      /* `runChange('x', args, () => execX(args))`: the arrow is the call's
+         own scope, and runChange is the call around that arrow */
+      const fn = (() => {
+        let f: ts.Node | undefined = n.parent
+        while (f && !isFnLike(f)) f = f.parent
+        return f
+      })()
+      const viaRunChange =
+        !!fn &&
+        ts.isArrowFunction(fn) &&
+        ts.isCallExpression(fn.parent) &&
+        fn.parent.expression.getText() === 'runChange'
+      while (up) {
+        if (!bounded) scope.push(up.getText())
+        if (!bounded && (ts.isCaseClause(up) || ts.isDefaultClause(up) || isFnLike(up)))
+          bounded = true
+        if (isFnLike(up) && owner === '(top level)') owner = nameOf(up)
+        if (owner !== '(top level)' && bounded) break
+        up = up.parent
+      }
+      out.push({ callee: n.expression.getText(), owner, scope: scope.join('\n'), viaRunChange })
+    }
+    n.forEachChild(walk)
+  }
+  walk(sf)
+  return out
 }
 
 const isFnLike = (n: ts.Node): boolean =>
@@ -145,8 +201,19 @@ describe('#182 — every rulebook write is inside a snapshot and a mark', () => 
     /* the console's own taps must be among what was found, by name: the set
        shrinking quietly is the failure mode a bare count cannot see */
     const owners = new Set(sites.map((s) => s.owner))
-    for (const tap of ['confirmTaskRule', 'forgetRule', 'reEnableRule', 'forgetStandingPref'])
+    /* a tap that writes through a core is found as that core's caller */
+    for (const c of callSites(CORES)) owners.add(c.owner)
+    for (const tap of [
+      'confirmTaskRule',
+      'forgetRule',
+      'reEnableRule',
+      'forgetStandingPref',
+      'reorderPriorities',
+    ])
       expect(owners).toContain(tap)
+    /* every core and tool-path name still matches a real function with calls */
+    for (const name of [...CORES, ...PINNED_TOOL_PATH])
+      expect(callSites([name]).length, name).toBeGreaterThan(0)
 
     /* and every exemption still names a real site — an exemption that matches
        nothing reads like caution and is a lie (the KNOWN_BROKEN discipline) */
@@ -156,8 +223,23 @@ describe('#182 — every rulebook write is inside a snapshot and a mark', () => 
 
   it('no rulebook write is left unguarded', () => {
     const unguarded = rulebookSites()
-      .filter((s) => !s.guarded && !EXEMPT.includes(s.owner))
+      .filter((s) => !s.guarded && !EXEMPT.includes(s.owner) && !CORES.includes(s.owner))
       .map((s) => `${s.owner} writes ${s.kind} at store.ts:${s.line} with no snapshot or no mark`)
     expect(unguarded).toEqual([])
+  })
+
+  it('a core is called only from a guarded scope, another core, or the tool path (PLANNER slice 2)', () => {
+    const guarded = (scope: string) =>
+      scope.includes('snapshotForUndo()') &&
+      (scope.includes('markUndoLeft()') || scope.includes('runChange('))
+    const loose = callSites(CORES)
+      .filter((c) => !guarded(c.scope) && !CORES.includes(c.owner) && !TOOL_PATH.includes(c.owner))
+      .map((c) => `${c.owner} calls ${c.callee} with no snapshot or no mark`)
+    expect(loose).toEqual([])
+    /* the new tool-path functions are reached only through runChange */
+    const offPath = callSites(PINNED_TOOL_PATH)
+      .filter((c) => !c.viaRunChange)
+      .map((c) => `${c.owner} calls ${c.callee} outside runChange`)
+    expect(offPath).toEqual([])
   })
 })

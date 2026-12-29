@@ -10,7 +10,14 @@ import { parseSplitAsk, type SplitAsk } from '../../domain/rescue'
 import { planGoesToPicker } from '../../domain/scenarios'
 import { RITUAL_ASK } from '../../domain/chipEffect' // #94: one home with the chip resolver
 import { weekdayOffset } from '../../domain/time'
-import type { PlanMode, ScheduleIntent, Tag } from '../../domain/types'
+import {
+  PREF_KINDS,
+  type PlanMode,
+  type PrefKind,
+  type ScheduleIntent,
+  type Tag,
+} from '../../domain/types'
+import { movedOrder, priorityOrder } from '../../domain/planPrefs'
 import { CHOICES_POSTED } from './choicesPosted'
 import { ownerView } from './modelNotes'
 import type { ChatTurn, ModelPort, ToolExecutor, WeekContext } from './types'
@@ -248,6 +255,24 @@ export function runIntent(
       return intent.pref
         ? exec.remember(intent.pref)
         : 'nothing to remember — the rule needs a subject and a value'
+    case 'forget':
+      /* PLANNER slice 2: let a standing rule go (one undo step) */
+      return intent.forget ? exec.forget(intent.forget) : 'name the rule to forget by its match'
+    case 'priorities': {
+      /* PLANNER slice 2: show, set or move — a move reads today's ranking from
+         the turn's rulebook and hands the executor the whole new order */
+      const pr = intent.priorities ?? { op: 'show' as const }
+      const current = priorityOrder(ctx.prefs ?? [])
+      if (pr.op === 'set') return exec.reorderPriorities({ order: pr.order, stated: rawText })
+      if (pr.op === 'move')
+        return exec.reorderPriorities({
+          order: movedOrder(current, pr.match, pr.to),
+          stated: rawText,
+        })
+      return current.length
+        ? `Your priorities, first first: ${current.map((m, i) => `${i + 1} ${m}`).join(' · ')}.`
+        : `Your priorities are open. Say "priorities: fitness, paperwork, work" and I'll keep that order.`
+    }
     case 'remove':
       /* the executor may have asked "which one?" as clickable chips (#254), or
          surfaced a done-block removal confirm (#334), or (with no scope on a
@@ -540,14 +565,13 @@ export function sanitizeIntent(raw: unknown): ScheduleIntent | null {
   }
   if (kind === 'remember') {
     const pr = (o.pref && typeof o.pref === 'object' ? o.pref : {}) as Record<string, unknown>
-    const kinds = ['time-default', 'duration-default', 'flexibility', 'ordering', 'fact'] as const
     const match = typeof pr.match === 'string' ? pr.match.trim() : ''
     const value = typeof pr.value === 'string' ? pr.value.trim() : ''
     if (!match || !value) return null
     return {
       kind,
       pref: {
-        kind: kinds.includes(pr.kind as never) ? (pr.kind as (typeof kinds)[number]) : 'fact',
+        kind: PREF_KINDS.includes(pr.kind as PrefKind) ? (pr.kind as PrefKind) : 'fact',
         match,
         value,
         stated:

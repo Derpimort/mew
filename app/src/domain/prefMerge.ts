@@ -9,8 +9,12 @@
    decides what the brain is missing (the reconnect replay plan). */
 import type { MemoryEvent, PrefPayload } from './types'
 
-/** the rulebook the model context carries — the long-standing cap */
-export const PREF_CAP = 15
+/** the rulebook the model context carries. PLANNER slice 2 raised it from 15:
+    the planner's rules (priorities, budgets, the day's shapes) alone run to
+    about 20 for one owner, and every one of them applies. The owner's ruling
+    for the memory flip (design-gbrain-flip, question 5) scopes the cap to the
+    prompt alone; the MEMORY lane's reconcile slice does that. */
+export const PREF_CAP = 40
 
 /** one rule's identity: its kind + match, case- and edge-space-insensitive */
 export const prefKey = (p: Pick<PrefPayload, 'kind' | 'match'>): string =>

@@ -191,6 +191,7 @@ import {
   type DuplicateArgs,
   type EditArgs,
   type FindSlotArgs,
+  type ForgetArgs,
   type ListBlocksArgs,
   type MoveArgs,
   type OfferChoicesArgs,
@@ -201,6 +202,7 @@ import {
   type PlaceSpec,
   type PlanArgs,
   type RemoveArgs,
+  type ReorderPrioritiesArgs,
   type SplitArgs,
   type ScenarioTaskSpec,
   type ToolExecutor,
@@ -213,6 +215,13 @@ import {
   type ScenarioTask,
 } from '../domain/scenarios'
 import { weekScaffold } from '../domain/scaffold'
+import {
+  budgetLine,
+  prefLine,
+  priorityChanges,
+  priorityLine,
+  priorityOrder,
+} from '../domain/planPrefs'
 import {
   choicesActive,
   scenariosActive,
@@ -375,11 +384,13 @@ export function standingRulebook(s: Pick<MewState, 'memory' | 'settings' | 'brai
   }
 }
 
-/** the same rulebook, rendered for the context block */
+/** the same rulebook, rendered for the context block: "match → value", in
+    the positive wording (PLANNER slice 2). Priorities and budgets ride their
+    own one-line blocks (<priorities>, <budgets>), so they are left out here. */
 export function prefLinesFrom(memory: MemoryEvent[], fromBrain: PrefPayload[] | null): string[] {
-  return activePrefsFrom(memory, fromBrain).map(
-    (p) => `${p.match} → ${p.value} (stated: "${p.stated}")`
-  )
+  return activePrefsFrom(memory, fromBrain)
+    .filter((p) => p.kind !== 'priority' && p.kind !== 'budget')
+    .map(prefLine)
 }
 
 /* Dev/design affordance: `?t=HH:MM` shifts the app clock so any moment of the
@@ -569,6 +580,10 @@ export interface MewState {
   /** Forget a standing rule: delete its preference event(s) so it stops
       applying (and refresh the brain-backed cache). */
   forgetStandingPref(pref: PrefPayload): void
+  /** Set the ranked priorities (PLANNER slice 2), first first: one set per
+      rank that changes, an entry left out is let go, one undo step. The memory
+      console's reorder handles call it. */
+  reorderPriorities(order: string[]): void
   /** Open the weekly review (#346) and return its data — a READ-ONLY presenter,
       like the memory console: it computes weeklyReview() over the local week +
       memory (no key, no I/O, no mutation) and flips the surface open. The offer
@@ -1389,11 +1404,20 @@ function weekContext(s: MewState, recallLines: string[] = [], recallDegraded = f
     recallDegraded,
     brainOn: brainOn(),
     prefLines: prefLinesFrom(s.memory, brainOn() ? brainPrefs : null),
+    /* PLANNER slice 2: the ranking and the budgets, one line each */
+    ...plannerLines(activePrefsFrom(s.memory, brainOn() ? brainPrefs : null)),
     /* the structured rulebook + open captures ride along un-rendered (#304):
        the keyless ritual route derives its default tasks from them */
     prefs: activePrefsFrom(s.memory, brainOn() ? brainPrefs : null),
     openCaptures: s.captures.filter((c) => c.status === 'open').map((c) => c.title),
   }
+}
+
+/** the planner's one-liners for the context block (PLANNER slice 2) */
+function plannerLines(prefs: PrefPayload[]): { priorityLine?: string; budgetLine?: string } {
+  const p = priorityLine(prefs)
+  const b = budgetLine(prefs)
+  return { ...(p ? { priorityLine: p } : {}), ...(b ? { budgetLine: b } : {}) }
 }
 
 /* ── store ────────────────────────────────────────────────────────── */
@@ -5457,6 +5481,105 @@ export const useMew = create<MewState>((set, get) => {
     return `Remembered — ${pref.match} ${pref.value}.`
   }
 
+  /* ── PLANNER slice 2: forget and rank, through the same memory ──────── */
+
+  /** whether a rule is held anywhere: local events, or the brain's copy */
+  function prefHeld(pref: Pick<PrefPayload, 'kind' | 'match'>): boolean {
+    const key = prefKey(pref)
+    return (
+      get().memory.some((e) => e.kind === 'preference' && e.pref && prefKey(e.pref) === key) ||
+      (brainPrefs ?? []).some((p) => prefKey(p) === key)
+    )
+  }
+
+  /** Let one rule go (#15): its local events leave, a tombstone is logged so
+      the forget stays with the brain on, and the brain's page is retired to
+      match. The caller takes the undo snapshot. */
+  function forgetPrefCore(pref: Pick<PrefPayload, 'kind' | 'match'>): void {
+    const key = prefKey(pref)
+    const drop = get()
+      .memory.filter((e) => e.kind === 'preference' && e.pref && prefKey(e.pref) === key)
+      .map((e) => e.id)
+    if (drop.length) {
+      const gone = new Set(drop)
+      set((s) => ({ memory: s.memory.filter((e) => !gone.has(e.id)) }))
+      persistDeleteMemory(drop)
+    }
+    /* #15: the forget is a TOMBSTONE, so it sticks with the brain on. The merge
+       rule lets it win over the brain's copy (listPrefs would otherwise bring
+       the rule straight back), and the brain's page is retired to match. A
+       later remember of the same rule is newer and simply wins again. */
+    logMemory({
+      kind: 'forgotten_pref',
+      dayKey: dayKey(new Date(get().nowMs)),
+      pref: { kind: pref.kind, match: pref.match, value: '', stated: '' },
+    })
+    if (brainOn()) void brain.ingest(forgottenPrefPage(pref)).then(() => refreshBrainPrefs())
+    else refreshBrainPrefs()
+  }
+
+  /** Keep several rules at once (a reorder): each is logged as remember logs
+      it, and the brain reads its list again once, after the last page. */
+  function keepPrefs(prefs: PrefPayload[]): void {
+    if (!prefs.length) return
+    const today = dayKey(new Date(get().nowMs))
+    for (const pref of prefs) logMemory({ kind: 'preference', dayKey: today, pref })
+    if (brainOn())
+      void Promise.all(prefs.map((p) => brain.ingest(prefPage(p)))).then(() => refreshBrainPrefs())
+  }
+
+  const rulebookNow = () => activePrefsFrom(get().memory, brainOn() ? brainPrefs : null)
+
+  /** The ranking becomes `order`: one set per rank that changes, a forget per
+      entry left out. Returns what it changed. The caller takes the snapshot. */
+  function applyPriorityOrder(
+    order: string[],
+    stated: string
+  ): { sets: PrefPayload[]; gone: PrefPayload[] } {
+    const { set: sets, forget: gone } = priorityChanges(rulebookNow(), order, stated)
+    for (const p of gone) forgetPrefCore(p)
+    keepPrefs(sets)
+    return { sets, gone }
+  }
+
+  function execReorderPriorities(args: ReorderPrioritiesArgs): string {
+    const order = args.order.map((m) => m.trim()).filter(Boolean)
+    const stated = args.stated?.trim() || `priorities: ${order.join(', ')}`
+    const { sets, gone } = applyPriorityOrder(order, stated)
+    const line = priorityLine(rulebookNow())
+    if (!sets.length && !gone.length)
+      return line
+        ? `Your priorities already stand that way: ${line}.`
+        : `Your priorities are open. Say "priorities: a, b, c" and I'll keep that order.`
+    const off = gone.map((p) => p.match)
+    return `${line ? `Priorities set — ${line}.` : 'Your priorities are open now.'}${
+      off.length
+        ? ` ${off.join(', ')} came off the list; "put ${off[0]} last" brings ${off.length === 1 ? 'it' : 'one'} back.`
+        : ''
+    }`
+  }
+
+  function execForget(args: ForgetArgs): string {
+    const k = args.match.trim().toLowerCase()
+    const live = rulebookNow()
+    const hits = live.filter(
+      (p) => p.match.trim().toLowerCase() === k && (!args.kind || p.kind === args.kind)
+    )
+    if (!hits.length)
+      return `Your standing rules stay as they are: none of them is about "${args.match.trim()}". "What do you know about me?" lists them.`
+    const ranked = priorityOrder(live)
+    for (const p of hits) forgetPrefCore(p)
+    /* a priority let go: the ones below it move up, one set each */
+    let moved = ''
+    if (hits.some((p) => p.kind === 'priority')) {
+      const order = ranked.filter((m) => m.trim().toLowerCase() !== k)
+      keepPrefs(priorityChanges(rulebookNow(), order, `${args.match.trim()} let go`).set)
+      const line = priorityLine(rulebookNow())
+      moved = line ? ` Your priorities now: ${line}.` : ''
+    }
+    return `Let go — ${hits.map(prefLine).join('; ')}.${moved} "Undo that" brings it back.`
+  }
+
   /* Words a single-token subject capture must never be — pronouns,
      determiners, quantifiers, wh-words, counts. The rollup filter matches
      subjects as raw slug substrings, so these function words hide inside
@@ -6574,6 +6697,24 @@ export const useMew = create<MewState>((set, get) => {
         closeStreamRow()
         return runChange('remember', { match: pref.match, value: pref.value }, () =>
           execRemember(pref)
+        )
+      },
+      forget: (args) => {
+        onAct()
+        snapshotForUndo()
+        working('letting it go…')
+        closeStreamRow()
+        /* forwarded whole — never rebuilt (#165) */
+        return runChange('forget', { match: args.match }, () => execForget(args))
+      },
+      reorderPriorities: (args) => {
+        onAct()
+        snapshotForUndo()
+        working('ranking your priorities…')
+        closeStreamRow()
+        /* forwarded whole — never rebuilt (#165) */
+        return runChange('reorderPriorities', { order: args.order.join(', ') }, () =>
+          execReorderPriorities(args)
         )
       },
       offerChoices: (args) => {
@@ -8522,12 +8663,7 @@ export const useMew = create<MewState>((set, get) => {
       execRemember(pref)
     },
     forgetStandingPref(pref) {
-      const key = prefKey(pref)
-      const drop = get()
-        .memory.filter((e) => e.kind === 'preference' && e.pref && prefKey(e.pref) === key)
-        .map((e) => e.id)
-      const brainHasIt = (brainPrefs ?? []).some((p) => prefKey(p) === key)
-      if (!drop.length && !brainHasIt) return
+      if (!prefHeld(pref)) return
       /* #158: forgetting a rule is undoable, like every other action that takes
          something away. It reaches no tool, so it marks itself the way the other
          tool-less taps do — snapshot before the change, mark the week after.
@@ -8538,23 +8674,18 @@ export const useMew = create<MewState>((set, get) => {
          clause and could not reach it, because nothing restored one. This is what
          reaches it. */
       snapshotForUndo()
-      if (drop.length) {
-        const gone = new Set(drop)
-        set((s) => ({ memory: s.memory.filter((e) => !gone.has(e.id)) }))
-        persistDeleteMemory(drop)
-      }
-      /* #15: the forget is a TOMBSTONE, so it sticks with the brain on. The merge
-         rule lets it win over the brain's copy (listPrefs would otherwise bring
-         the rule straight back), and the brain's page is retired to match. A
-         later remember of the same rule is newer and simply wins again. */
-      logMemory({
-        kind: 'forgotten_pref',
-        dayKey: dayKey(new Date(get().nowMs)),
-        pref: { kind: pref.kind, match: pref.match, value: '', stated: '' },
-      })
+      forgetPrefCore(pref)
       markUndoLeft()
-      if (brainOn()) void brain.ingest(forgottenPrefPage(pref)).then(() => refreshBrainPrefs())
-      else refreshBrainPrefs()
+    },
+    reorderPriorities(order) {
+      /* PLANNER slice 2: the console's reorder, one undo step; a reorder that
+         changes nothing leaves the undo slot alone (the forget's rule above) */
+      const want = order.map((m) => m.trim()).filter(Boolean)
+      const { set: sets, forget: gone } = priorityChanges(rulebookNow(), want, '')
+      if (!sets.length && !gone.length) return
+      snapshotForUndo()
+      applyPriorityOrder(want, `priorities: ${want.join(', ')}`)
+      markUndoLeft()
     },
 
     /* ── weekly review (#346) ──────────────────────────────────────────

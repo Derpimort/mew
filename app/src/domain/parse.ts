@@ -5,6 +5,7 @@
 import type { ScheduleIntent, Tag } from './types'
 import { dayKey, fromDayKey, weekdayOffset } from './time'
 import { parseClockRange } from './split'
+import { parseBudget, parseFlex, parsePlannerPref, parsePriorityList } from './planPrefs'
 
 const PARTS: Record<string, { start: number; end: number }> = {
   morning: { start: 9 * 60, end: 12 * 60 },
@@ -232,6 +233,9 @@ function clauses(text: string): string[] {
 function parsePref(raw: string): NonNullable<ScheduleIntent['pref']> {
   const text = raw.trim().replace(/\.+$/, '')
   const stated = text
+  /* PLANNER slice 2: a weekly budget or a flexible shape, said out loud */
+  const planner = parsePlannerPref(text)
+  if (planner) return planner
   const timeM = text.match(
     /^(.*?)\s+(?:is|are|starts?|happens?)\s+always\s+(?:at\s+)?(\d{1,2}(?::(\d{2}))?)\s*(am|pm)?$/i
   )
@@ -260,12 +264,16 @@ function parsePref(raw: string): NonNullable<ScheduleIntent['pref']> {
       stated,
     }
   }
-  const flexM = text.match(/^(.*?)\s+(never|always)\s+(?:moves?|can move|flexes)$/i)
+  const flexM =
+    text.match(/^(.*?)\s+(never|always)\s+(?:moves?|can move|flexes)$/i) ??
+    text.match(/^(.*?)\s+(?:always\s+)?(stays)\s+(?:put|where\s+it\s+is|fixed)$/i)
   if (flexM) {
+    /* PLANNER slice 2: the rule says what MEW does ("stays where it is");
+       older rules that say "never moves" read the same (prefs.flexOverride) */
     return {
       kind: 'flexibility',
       match: flexM[1].replace(/^(the|my)\s+/i, '').trim(),
-      value: flexM[2].toLowerCase() === 'never' ? 'never moves' : 'can always move',
+      value: flexM[2].toLowerCase() === 'always' ? 'can always move' : 'stays where it is',
       stated,
     }
   }
@@ -295,6 +303,93 @@ function parsePref(raw: string): NonNullable<ScheduleIntent['pref']> {
   }
   const subject = cleanTitle(text.split(/\s+(?:is|are|means|=)\s+/i)[0]).slice(0, 40)
   return { kind: 'fact', match: subject || 'note', value: text, stated }
+}
+
+/* PLANNER slice 2: priorities and the planner's standing shapes, by talk.
+   "priorities: fitness, paperwork, work" sets the ranked list; "what are my
+   priorities?" shows it; "put paperwork first" / "make paperwork priority 2"
+   moves one entry; "forget paperwork" (or "take paperwork off my
+   priorities") lets a rule go; "at least 21h of personal time a week" and
+   "lunch between 11:00 and 13:30 for 45-60 min" are standing rules on their
+   own, without "remember". */
+const RANK_WORDS: Record<string, number | 'last'> = {
+  first: 1,
+  top: 1,
+  second: 2,
+  third: 3,
+  fourth: 4,
+  fifth: 5,
+  last: 'last',
+  bottom: 'last',
+}
+const rankWord = (w: string): number | 'last' | null =>
+  RANK_WORDS[w.toLowerCase()] ?? (/^\d+/.test(w) ? Math.max(1, parseInt(w, 10)) : null)
+const ruleSubject = (raw: string): string =>
+  raw
+    .trim()
+    .replace(/^(?:my|the)\s+/i, '')
+    .trim()
+const ASK_VERB = /^(?:block|schedule|add|plan|put|find|move|hold|book|make|set|keep|free)\b/i
+
+function parsePlannerAsk(text: string): ScheduleIntent | null {
+  const t = text.trim().replace(/[.!]+$/, '')
+  const order = parsePriorityList(t)
+  if (order) return { kind: 'priorities', priorities: { op: 'set', order } }
+  if (
+    /^(?:what\s+(?:are|is)|what's|show(?:\s+me)?|list|tell\s+me|remind\s+me\s+of)\s+(?:my\s+|the\s+)?(?:top\s+)?priorit(?:y|ies)\??$/i.test(
+      t
+    ) ||
+    /^(?:my\s+)?priorities\??$/i.test(t)
+  )
+    return { kind: 'priorities', priorities: { op: 'show' } }
+  const ORD = '(first|second|third|fourth|fifth|last|top|bottom|\\d+(?:st|nd|rd|th))'
+  const moveM =
+    t.match(
+      new RegExp(
+        `^(?:put|rank)\\s+(.+?)\\s+(?:at\\s+the\\s+|at\\s+|to\\s+the\\s+|to\\s+|on\\s+)?${ORD}(?:\\s+(?:place|priority))?(?:\\s+(?:on|in|of)\\s+my\\s+(?:priorities|list))?$`,
+        'i'
+      )
+    ) ??
+    t.match(
+      new RegExp(
+        `^make\\s+(.+?)\\s+(?:my\\s+)?(?:${ORD}\\s+priority|priority\\s+(?:#|number\\s+)?(\\d+))$`,
+        'i'
+      )
+    ) ??
+    t.match(/^move\s+(.+?)\s+to\s+the\s+(top|bottom)\s+of\s+my\s+priorities$/i)
+  if (moveM) {
+    const to = rankWord(moveM[2] ?? moveM[3] ?? '')
+    const match = ruleSubject(moveM[1])
+    if (to != null && match && !/^(?:it|that|this)$/i.test(match))
+      return { kind: 'priorities', priorities: { op: 'move', match, to } }
+  }
+  const offM = t.match(/^(?:take|remove|drop)\s+(.+?)\s+(?:off|from|out\s+of)\s+my\s+priorities$/i)
+  if (offM) return { kind: 'forget', forget: { kind: 'priority', match: ruleSubject(offM[1]) } }
+  const forgetM = t.match(/^forget\s+(?:about\s+)?(.+)$/i)
+  if (forgetM) {
+    const rest = forgetM[1].trim()
+    /* "forget it" / "forget that" is a shrug, and stays what it was */
+    if (/^(?:it|that|this|everything|all\s+(?:of\s+)?(?:it|that)|about\s+it)$/i.test(rest))
+      return null
+    const asPriority = rest.match(
+      /^(.+?)\s+(?:as\s+a\s+priority|priority|from\s+my\s+priorities)$/i
+    )
+    if (asPriority)
+      return { kind: 'forget', forget: { kind: 'priority', match: ruleSubject(asPriority[1]) } }
+    const asBudget = rest.match(/^(.+?)\s+budget$/i)
+    if (asBudget)
+      return { kind: 'forget', forget: { kind: 'budget', match: ruleSubject(asBudget[1]) } }
+    /* "forget that gym is always at 7am": the rule as it was said */
+    const said = parsePref(rest.replace(/^that\s+/i, ''))
+    if (said.kind !== 'fact')
+      return { kind: 'forget', forget: { kind: said.kind, match: said.match } }
+    return { kind: 'forget', forget: { match: ruleSubject(rest.replace(/\s+rule$/i, '')) } }
+  }
+  if (!ASK_VERB.test(t)) {
+    const pref = parseBudget(t) ?? parseFlex(t, t, true)
+    if (pref) return { kind: 'remember', pref }
+  }
+  return null
 }
 
 /* ── conversational referents (#320) ──────────────────────────────────────
@@ -936,6 +1031,9 @@ function parseCommandInner(text: string, now: Date): ScheduleIntent {
      for the inbox. Whole-message phrases only, so "put it back at 3" stays a
      move and "undo the laundry" stays whatever it was. */
   if (UNDO_ASK.test(lower)) return { kind: 'undo' }
+
+  const plannerAsk = parsePlannerAsk(trimmed)
+  if (plannerAsk) return plannerAsk
 
   /* "remember that gym is always at 7am" — a rule for the standing rulebook.
      "remember to <do the thing>" is a TODO in disguise — capture intent, not

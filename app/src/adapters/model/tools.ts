@@ -4,7 +4,8 @@
 
 import type { ToolExecutor } from './types'
 import { normalizeRrule, type Rrule } from '../../domain/recurrence'
-import type { PlanMode } from '../../domain/types'
+import { PREF_KINDS, type PlanMode, type PrefKind } from '../../domain/types'
+import { normalizeSpec, PLANNER_KINDS } from '../../domain/planPrefs'
 import { clampInt, optInt, parseListDay } from './rules'
 
 /** A model's loose `recurrence` arg → a clean Rrule, or undefined. The byday
@@ -442,27 +443,73 @@ export const MEW_TOOLS: NeutralTool[] = [
   {
     name: 'remember',
     description:
-      "Persist a standing rule or correction the user stated, structured so MEW can apply it later. Fire on corrections and standing rules — 'always', 'never', 'X means Y', 'from now on'. NOT for one-offs: 'move gym to 8 today' is a move, not a preference. Re-teaching is a failure; one-off noise in the rulebook is also a failure.",
+      "Keep a standing rule or correction the user stated, structured so MEW applies it from now on: corrections and standing rules ('always', 'every', 'X means Y', 'from now on'). A change for today alone is a move or an edit. Priorities: kind priority, one call per rank that changes. Weekly budgets: kind budget. The shape of a day: anchor (a fixed point with a tolerance), flex (a length range starting anywhere in a window), float (time held for one of several uses), if-then (when one thing holds, do another). op forget lets a rule go by kind and match.",
     parameters: {
       type: 'object',
       properties: {
+        op: {
+          type: 'string',
+          enum: ['set', 'forget'],
+          description:
+            'set keeps the rule (the default); forget lets it go — give its kind and match',
+        },
         kind: {
           type: 'string',
-          enum: ['time-default', 'duration-default', 'flexibility', 'ordering', 'fact'],
+          enum: [...PREF_KINDS],
           description:
-            'time-default = when it usually starts · duration-default = how long it really takes · flexibility = can it move · ordering = what comes before/after what · fact = anything else durable',
+            'time-default = when it usually starts · duration-default = how long it really takes · flexibility = whether it moves · ordering = what comes before/after what · fact = anything else durable · priority = its rank in what matters · budget = weekly time or sessions · anchor = a fixed point of the day · flex = a length range in a start window · float = time held for several uses · if-then = a conditional habit',
         },
         match: {
           type: 'string',
-          description: 'What the rule is about — "gym", "order lunch", "deep work"',
+          description:
+            'What the rule is about — "gym", "order lunch", "deep work", "personal time"',
         },
         value: {
           type: 'string',
-          description: 'The rule itself — "starts 07:00", "45m", "never moves", "before standup"',
+          description:
+            'The rule itself, said positively — "starts 07:00", "45m", "stays where it is", "before standup", "priority 1", "at least 21h a week"',
         },
         stated: { type: 'string', description: "The user's own words, verbatim" },
+        spec: {
+          type: 'object',
+          description:
+            'The structured rule for a planner kind; clock values are minutes from midnight. priority: rank (1 = first), tag. budget: unit (min or count), floor, target, cap, dailyFloorMin, days. anchor: atMin, durationMin, toleranceMin, weekendToleranceMin. flex: minMin, maxMin, earliestStartMin, latestStartMin, skippable. float: startMin, endMin, uses, useByDay. if-then: when, then.',
+          properties: {
+            rank: { type: 'integer', minimum: 1 },
+            tag: { type: 'string', enum: ['work', 'private', 'health', 'rest'] },
+            unit: { type: 'string', enum: ['min', 'count'] },
+            floor: { type: 'number' },
+            target: { type: 'number' },
+            cap: { type: 'number' },
+            dailyFloorMin: { type: 'number' },
+            days: {
+              type: 'array',
+              items: { type: 'string', enum: ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'] },
+            },
+            atMin: { type: 'integer' },
+            durationMin: { type: 'integer' },
+            toleranceMin: { type: 'integer' },
+            weekendToleranceMin: { type: 'integer' },
+            minMin: { type: 'integer' },
+            maxMin: { type: 'integer' },
+            earliestStartMin: { type: 'integer' },
+            latestStartMin: { type: 'integer' },
+            skippable: { type: 'boolean' },
+            startMin: { type: 'integer' },
+            endMin: { type: 'integer' },
+            uses: { type: 'array', items: { type: 'string' } },
+            useByDay: {
+              type: 'object',
+              description: 'a weekday (mon…sun) to the use that day takes',
+              additionalProperties: { type: 'string' },
+            },
+            when: { type: 'string' },
+            then: { type: 'string' },
+          },
+          additionalProperties: false,
+        },
       },
-      required: ['kind', 'match', 'value', 'stated'],
+      required: ['kind', 'match'],
       additionalProperties: false,
     },
   },
@@ -913,15 +960,24 @@ export async function runTool(name: string, input: unknown, exec: ToolExecutor):
       return exec.clear(scope)
     }
     case 'remember': {
-      const kinds = ['time-default', 'duration-default', 'flexibility', 'ordering', 'fact'] as const
+      const kind = PREF_KINDS.includes(o.kind as PrefKind) ? (o.kind as PrefKind) : 'fact'
       const match = String(o.match ?? '').trim()
       const value = String(o.value ?? '').trim()
+      /* PLANNER slice 2: op forget lets the rule go (every kind with that
+         match when the kind is left out) */
+      if (o.op === 'forget') {
+        if (!match) return 'name the rule to forget by its match'
+        return exec.forget({ ...(PREF_KINDS.includes(o.kind as PrefKind) ? { kind } : {}), match })
+      }
       if (!match || !value) return 'nothing to remember — the rule needs a subject and a value'
+      const spec = normalizeSpec(kind, o.spec, value)
       return exec.remember({
-        kind: kinds.includes(o.kind as never) ? (o.kind as (typeof kinds)[number]) : 'fact',
+        kind,
         match,
         value,
         stated: String(o.stated ?? '').trim() || `${match} ${value}`,
+        ...(spec ? { spec } : {}),
+        ...(PLANNER_KINDS.includes(kind) ? { source: 'stated' as const } : {}),
       })
     }
     case 'query_brain': {
