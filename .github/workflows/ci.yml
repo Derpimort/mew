@@ -3,13 +3,12 @@ name: ci
 # Quick gate — the fast feedback loop on EVERY PR (issue: two-tier gitflow).
 #
 # This is the only suite a feature PR into `develop` runs: typecheck + unit
-# tests + lint, plus tauri-free desktop crate tests when desktop changes.
-# It's the cheap, always-on net that keeps day-to-day work moving without paying
-# for the heavy build/e2e/perf suites on every push. Those (desktop build,
-# Playwright e2e, Lighthouse, UI-overlap, dependency audit) are gated to
-# release-promotion PRs — i.e. PRs whose base is `main` (a `develop → main`
-# promotion) — where the extra minutes are worth it. See CONTRIBUTING.md
-# "Branch flow & CI".
+# tests + lint, all pure-JS, ~2-3 min. It's the cheap, always-on net that keeps
+# day-to-day work moving without paying for the heavy build/e2e/perf suites on
+# every push. Those (desktop build + cargo, Playwright e2e, Lighthouse,
+# UI-overlap, dependency audit) are gated to release-promotion PRs — i.e. PRs
+# whose base is `main` (a `develop → main` promotion) — where the extra minutes
+# are worth it. See CONTRIBUTING.md "Branch flow & CI".
 #
 # The eslint + prettier gate folded in here used to be its own lint.yml; it now
 # lives alongside typecheck/unit so the whole quick gate is one workflow. Setup
@@ -22,7 +21,6 @@ on:
     branches: [develop, main, 'v*-rc', 'v*-rc*']
     paths:
       - 'app/**'
-      - 'desktop/**'
       - '.github/workflows/ci.yml'
       # the release-version guard has its own workflow (release-guard.yml) with the
       # desktop paths, so a desktop-only change does not run the app's gates
@@ -32,16 +30,6 @@ permissions:
   contents: read
 
 jobs:
-  desktop-crates:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v7
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
-        with: { workspaces: desktop/src-tauri }
-      - run: cargo test --locked -p mew-bridge -p mew-chatgpt
-        working-directory: desktop/src-tauri
-
   # Strict typecheck — tsc -b across the app/ project references, no errors.
   typecheck:
     runs-on: ubuntu-latest

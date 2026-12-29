@@ -6,22 +6,35 @@ import { startMcpBridge } from '../bridge'
 
 const settle = () => new Promise<void>((resolve) => setTimeout(resolve, 0))
 
-function fakeDesktop() {
+function fakeDesktop(failFirst = false) {
   const invokes: { cmd: string; args?: Record<string, unknown> }[] = []
-  const listen = vi.fn(async () => () => {})
+  let failed = false
+  const listeners = new Map<string, (event: { payload: unknown }) => void>()
+  const listen = vi.fn(async (name: string, cb: (event: { payload: unknown }) => void) => {
+    listeners.set(name, cb)
+    return () => listeners.delete(name)
+  })
   vi.stubGlobal('window', {
     __TAURI_INTERNALS__: {},
     __TAURI__: {
       core: {
         invoke: async (cmd: string, args?: Record<string, unknown>) => {
           invokes.push({ cmd, args })
+          if (failFirst && !failed) {
+            failed = true
+            throw new Error('test shell refusal')
+          }
           return { port: 43117 }
         },
       },
       event: { listen },
     },
   })
-  return { invokes, listen }
+  return {
+    invokes,
+    listen,
+    emit: (name: string, payload: unknown) => listeners.get(name)?.({ payload }),
+  }
 }
 
 afterEach(() => vi.unstubAllGlobals())
@@ -91,6 +104,70 @@ describe('local tool server lifecycle', () => {
     await expect(setMcpServerEnabled(true)).resolves.toBeNull()
     expect(invoke).not.toHaveBeenCalled()
     expect(listen).not.toHaveBeenCalled()
+    await stop()
+  })
+
+  it('keeps later toggles working after the shell rejects one', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const { invokes } = fakeDesktop(true)
+    let enabled = true
+    let changed: ((enabled: boolean) => void) | undefined
+    const stop = startMcpBridge({
+      isEnabled: () => enabled,
+      isHydrated: () => true,
+      onEnabledChange: (cb) => {
+        changed = cb
+        return () => {}
+      },
+      onHydrated: () => () => {},
+      planMode: () => 'auto',
+    })
+    await settle()
+    enabled = false
+    changed?.(false)
+    await settle()
+    enabled = true
+    changed?.(true)
+    await settle()
+    expect(invokes.map((call) => call.args)).toEqual([
+      { enabled: true },
+      { enabled: false },
+      { enabled: true },
+    ])
+    expect(warn).toHaveBeenCalled()
+    warn.mockRestore()
+    await stop()
+  })
+
+  it('uses the exact request event and response command around handleMcp', async () => {
+    const capture = vi.fn(() => 'Jotted deck outline.')
+    const { invokes, listen, emit } = fakeDesktop()
+    const stop = startMcpBridge({
+      isEnabled: () => true,
+      isHydrated: () => true,
+      onEnabledChange: () => () => {},
+      onHydrated: () => () => {},
+      planMode: () => 'auto',
+      execFor: () => ({ capture }) as never,
+    })
+    await settle()
+    expect(listen).toHaveBeenCalledWith('mew://mcp-request', expect.any(Function))
+    emit('mew://mcp-request', {
+      id: 'request-1',
+      caller: { kind: 'child', id: 'turn-1' },
+      headers: {},
+      body: JSON.stringify({
+        jsonrpc: '2.0',
+        id: 1,
+        method: 'tools/call',
+        params: { name: 'capture_intention', arguments: { title: 'deck outline' } },
+      }),
+    })
+    await settle()
+    const reply = invokes.find((call) => call.cmd === 'mcp_respond')
+    expect(reply?.args).toMatchObject({ id: 'request-1', status: 200 })
+    expect(reply?.args?.body).toContain('Jotted deck outline.')
+    expect(capture).toHaveBeenCalledWith('deck outline')
     await stop()
   })
 

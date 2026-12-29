@@ -194,6 +194,12 @@ async fn own_origin_and_bearer_reach_the_webview_without_credentials() {
     assert!(!seen[0].headers.contains_key("authorization"));
     assert!(!seen[0].headers.contains_key("origin"));
     assert!(!seen[0].headers.contains_key("host"));
+    let serialized = serde_json::to_value(&seen[0]).unwrap();
+    assert_eq!(serialized["caller"]["kind"], "child");
+    assert_eq!(serialized["caller"]["id"], "turn-1");
+    assert_eq!(serialized["body"], "{\"jsonrpc\":\"2.0\"}");
+    assert!(serialized["id"].is_string());
+    assert!(serialized["headers"].is_object());
 }
 
 #[tokio::test]
