@@ -175,3 +175,111 @@ export function drainPlan<T extends { ref: PageRef; dueAt: number }>(
     .filter((r) => all || r.dueAt <= now)
     .sort((a, b) => ORDER[a.ref.rec] - ORDER[b.ref.rec] || a.dueAt - b.dueAt)
 }
+
+/* ── reconcile (MEMORY S4) ─────────────────────────────────────────────
+   gbrain is where memory is kept on desktop, so an edit made in the brain (by
+   the owner or another agent) reaches placement, and a forget made here
+   reaches the brain. Per rulebook page, three sides: what this device last
+   landed on or took from the page (base), the local copy, and the brain's
+   page. The last edit wins; a tie goes to this device. */
+
+/** One side of a rulebook page, as reconcile compares them. */
+export interface StateSide {
+  /** the fence hash, which leaves out the device that rendered the page */
+  hash: string
+  /** when MEW decided this: the row's ts, or the forget's */
+  ts: number
+  status: 'active' | 'retired' | 'dismissed'
+  /** the row the page holds; null for a retire that left no row */
+  event: MemoryEvent | null
+}
+
+/** What this device last landed on, or took from, a page. */
+export interface BaseSide {
+  hash: string
+  ts?: number
+  /** the brain deleted the page and this device took it as a forget */
+  deleted?: string
+}
+
+/** The brain's side: its page, a page that does not read, or a delete. */
+export type RemoteSide =
+  { page: StateSide; updatedAt: string } | { unreadable: true } | { deletedAt: string }
+
+export type ReconcileStep =
+  /** in step, or this device's change is already on its way */
+  | { do: 'nothing' }
+  /** both sides hold the same: record it as landed */
+  | { do: 'settle' }
+  /** this device's edit is the newer: send it */
+  | { do: 'push' }
+  /** the brain's edit is the newer: keep `event` as a local row (null: a
+      retire that left no row, dated `at`). It is the brain's row as it is,
+      unless the page was edited by hand: then it carries the edit's own time
+      and a new id, and goes back to the brain with them */
+  | { do: 'adopt'; event: MemoryEvent | null; at: number }
+  /** the brain deleted the page: a forget here, dated by the delete */
+  | { do: 'forget'; at: number }
+  /** the brain deleted a page whose rule this device has already let go */
+  | { do: 'deleted' }
+  /** the brain's page does not read as a record: leave it exactly as it is */
+  | { do: 'hold' }
+
+const msOf = (iso: string, otherwise: number) => {
+  const t = Date.parse(iso)
+  return Number.isFinite(t) ? t : otherwise
+}
+
+/** What to do with one rulebook page. Pure: the same three sides always
+    decide the same step.
+    - Only one side changed since base: that side's edit stands.
+    - Both changed: the newer edit wins and a tie goes to this device. An
+      edit's time is its record's ts when MEW wrote it; a fence edited by
+      hand keeps the ts it had, so its edit is dated by when the brain stored
+      it (and never before the edit it replaced).
+    - A delete in the brain counts as a forget of a page this device knew,
+      unless the rule was edited here after it. A delete is never inferred
+      from a page that is simply not there (a reset brain re-seeds).
+    - A page that does not read is held, whatever else changed. */
+export function planReconcile(
+  base: BaseSide | undefined,
+  local: StateSide | null,
+  remote: RemoteSide
+): ReconcileStep {
+  if ('unreadable' in remote) return { do: 'hold' }
+  if ('deletedAt' in remote) {
+    /* a page this device never landed, or a delete it has already taken */
+    if (!base || base.deleted) return { do: 'nothing' }
+    if (!local || local.status !== 'active') return { do: 'deleted' }
+    const at = msOf(remote.deletedAt, base.ts ?? 0)
+    if (local.hash !== base.hash && local.ts > at) return { do: 'push' }
+    return { do: 'forget', at }
+  }
+  const r = remote.page
+  if (local && r.hash === local.hash) return { do: 'settle' }
+  if (local && base && r.hash === base.hash) return { do: 'push' }
+  const handEdit = base?.ts !== undefined && r.ts <= base.ts
+  const at = handEdit ? Math.max(msOf(remote.updatedAt, 0), base!.ts! + 1) : r.ts
+  const localChanged = local !== null && (!base || local.hash !== base.hash)
+  if (localChanged && at <= local.ts) return { do: 'push' }
+  const ev = r.event
+  if (!ev) return { do: 'adopt', event: null, at }
+  /* never overwrite the row this device holds: an undo puts that one back */
+  const asIs = ev.ts === at && ev.id !== local?.event?.id
+  return {
+    do: 'adopt',
+    event: asIs ? ev : { ...ev, id: `${ev.id}~${at.toString(36)}`, ts: at },
+    at,
+  }
+}
+
+/** Reconcile runs when the brain connects, when the window gains focus, and
+    on this tick. */
+export const RECONCILE_EVERY_MS = 5 * 60_000
+
+/** The rulebook page a refId names, back from its string. */
+export function stateRefOfId(id: string): StateRef | null {
+  const at = id.indexOf(':')
+  const rec = id.slice(0, at)
+  return rec === 'preference' || rec === 'learned_rule' ? { rec, key: id.slice(at + 1) } : null
+}

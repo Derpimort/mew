@@ -92,6 +92,11 @@ export interface BrainPort {
   listChanged(after?: string, opts?: { includeDeleted?: boolean }): Promise<BrainChanges>
   /** A page with its server metadata; null only when the brain says it is absent. */
   getPage(slug: string): Promise<BrainPage | null>
+  /** Bring back a page the brain soft-deleted, so a put reaches it again (a
+      put alone stores into a deleted page and leaves it deleted). Resolves
+      when the page is live, or absent and so free for a put; rejects like
+      putRecord. */
+  restorePage(slug: string): Promise<void>
   /** Hybrid recall: short, citable lines for the model's context. [] is a
       real empty answer; null means the brain didn't answer (unreachable or
       errored) — degraded, not empty, so callers can say so instead of

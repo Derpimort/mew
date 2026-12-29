@@ -7,7 +7,11 @@
      A mark is written in the SAME transaction as the memory row it covers,
      so a crash can lose neither without the other.
    - brainBase: the hash of what this device last landed on that brain, page
-     by page. The drain skips a page whose render matches it.
+     by page. The drain skips a page whose render matches it. Reconcile (S4)
+     keeps beside it the record's ts, a delete in the brain taken as a
+     forget, and a page held because it does not read.
+   Reconcile also keeps, per brain in kv: the change feed's cursor, the
+   brainId it last read, and whether the brain is read-only to this build.
 
    Two implementations: Dexie, on its own connection to MewDb (the
    transaction has to span the memory table), and one that keeps everything
@@ -39,6 +43,41 @@ export interface BaseRow {
   brainKey: string
   slug: string
   hash: string
+  /** a rulebook page: the ts of the record that landed, which a hand edit of
+      the page keeps (MEMORY S4 dates such an edit by the brain's clock) */
+  ts?: number
+  /** the brain deleted the page (a soft delete, its deleted_at) and this
+      device took it as a forget: a page sent there again is restored first */
+  deleted?: string
+  /** the brain's page does not read as a record, so the drain leaves it
+      exactly as it is; the page's updated_at when it was reported, so each
+      edit is reported once */
+  held?: string
+}
+
+/** What this device keeps about one brain beside its pages (MEMORY S4). */
+export interface SyncState {
+  /** the change feed's cursor (listChanged) */
+  cursor: string | null
+  /** mew/meta's brainId as this device last read it: a different one means
+      the brain was reset */
+  brainId: string | null
+  /** the brain holds a newer record format: this build leaves it as it is */
+  readOnly: boolean
+}
+
+export const NO_SYNC_STATE: SyncState = { cursor: null, brainId: null, readOnly: false }
+
+/** What the brain held, made local in one transaction (MEMORY S4). */
+export interface Adoption {
+  put: MemoryEvent[]
+  del: string[]
+  /** retire times by refId: a time sets it, null clears it */
+  retired: Record<string, number | null>
+  base: BaseRow[]
+  /** pages that still differ from the brain afterwards (a hand edit, dated
+      and sent back with its time) */
+  marks: DirtyRow[]
 }
 
 /** Marks for the rows a write touched: the new rows, plus the stored
@@ -56,7 +95,7 @@ export interface OutboxLedger {
   dirty(brainKey: string): Promise<DirtyRow[]>
   /** The send landed: record what the brain now holds, and clear the mark
       unless a newer one came in while it was in flight. */
-  settle(row: DirtyRow, hash: string): Promise<void>
+  settle(row: DirtyRow, hash: string, extra?: Pick<BaseRow, 'ts' | 'deleted'>): Promise<void>
   /** The send failed: try again at `dueAt`, unless a newer mark came in. */
   retry(row: DirtyRow, dueAt: number): Promise<void>
   base(brainKey: string): Promise<BaseRow[]>
@@ -65,6 +104,15 @@ export interface OutboxLedger {
   retiredAt(): Promise<Record<string, number>>
   /** This device's id, minted once and kept. */
   deviceId(): Promise<string>
+  /** Record what a brain holds, page by page, with no memory write. */
+  setBase(rows: BaseRow[]): Promise<void>
+  /** Make what the brain held local: memory rows, retire times, what landed
+      and any page to send back, in one transaction. */
+  adopt(a: Adoption): Promise<void>
+  /** A reset brain: forget what landed on it and mark every page again. */
+  reseed(brainKey: string, marks: DirtyRow[]): Promise<void>
+  syncState(brainKey: string): Promise<SyncState>
+  setSyncState(brainKey: string, state: SyncState): Promise<void>
 }
 
 /** A device id: `d-` and 8 hex, from the platform's random source. */
@@ -78,6 +126,21 @@ const rowKey = (brainKey: string, slug: string) => `${brainKey}\u0000${slug}`
 
 /** kv key of the retire times (MEMORY S3), one map for the device */
 const RETIRED_KEY = 'brainRetired'
+/** kv key of each brain's SyncState (MEMORY S4), by brainKey */
+const SYNC_STATE_KEY = 'brainSyncState'
+
+/** The retire times after an adoption sets or clears some. */
+function retiresSet(
+  prev: Record<string, number>,
+  set: Record<string, number | null>
+): Record<string, number> {
+  const next = { ...prev }
+  for (const [k, t] of Object.entries(set)) {
+    if (t === null) delete next[k]
+    else next[k] = t
+  }
+  return next
+}
 
 /** The retire times after a write: a delete records its time for every rule
     it touched; a put clears it for every rule that has a row again. */
@@ -142,9 +205,9 @@ export function createMemoryOutboxLedger(t: OutboxTables): OutboxLedger & {
     async dirty(brainKey) {
       return [...tables.dirty.values()].filter((r) => r.brainKey === brainKey)
     },
-    async settle(row, hash) {
+    async settle(row, hash, extra) {
       const k = rowKey(row.brainKey, row.slug)
-      tables.base.set(k, { brainKey: row.brainKey, slug: row.slug, hash })
+      tables.base.set(k, { brainKey: row.brainKey, slug: row.slug, hash, ...extra })
       if (tables.dirty.get(k)?.seq === row.seq) tables.dirty.delete(k)
     },
     async retry(row, dueAt) {
@@ -165,6 +228,28 @@ export function createMemoryOutboxLedger(t: OutboxTables): OutboxLedger & {
         tables.kv.set('deviceId', id)
       }
       return id
+    },
+    async setBase(rows) {
+      for (const r of rows) tables.base.set(rowKey(r.brainKey, r.slug), r)
+    },
+    async adopt(a) {
+      for (const id of a.del) tables.memory.delete(id)
+      for (const e of a.put) tables.memory.set(e.id, e)
+      tables.kv.set(RETIRED_KEY, retiresSet(retired(), a.retired))
+      for (const r of a.base) tables.base.set(rowKey(r.brainKey, r.slug), r)
+      putMarks(a.marks)
+    },
+    async reseed(brainKey, marks) {
+      for (const [k, r] of tables.base) if (r.brainKey === brainKey) tables.base.delete(k)
+      putMarks(marks)
+    },
+    async syncState(brainKey) {
+      const all = (tables.kv.get(SYNC_STATE_KEY) ?? {}) as Record<string, SyncState>
+      return { ...NO_SYNC_STATE, ...all[brainKey] }
+    },
+    async setSyncState(brainKey, state) {
+      const all = (tables.kv.get(SYNC_STATE_KEY) ?? {}) as Record<string, SyncState>
+      tables.kv.set(SYNC_STATE_KEY, { ...all, [brainKey]: state })
     },
   }
 }
@@ -218,9 +303,9 @@ export function createDexieOutboxLedger(): OutboxLedger {
     async dirty(brainKey) {
       return db.brainDirty.where('brainKey').equals(brainKey).toArray()
     },
-    async settle(row, hash) {
+    async settle(row, hash, extra) {
       await db.transaction('rw', [db.brainDirty, db.brainBase], async () => {
-        await db.brainBase.put({ brainKey: row.brainKey, slug: row.slug, hash })
+        await db.brainBase.put({ brainKey: row.brainKey, slug: row.slug, hash, ...extra })
         const now = await db.brainDirty.get([row.brainKey, row.slug])
         if (now?.seq === row.seq) await db.brainDirty.delete([row.brainKey, row.slug])
       })
@@ -245,6 +330,35 @@ export function createDexieOutboxLedger(): OutboxLedger {
         const id = mintDeviceId()
         await db.kv.put({ key: 'brainDeviceId', value: id })
         return id
+      })
+    },
+    async setBase(rows) {
+      await db.transaction('rw', [db.brainBase], () => db.brainBase.bulkPut(rows))
+    },
+    async adopt(a) {
+      await db.transaction('rw', [db.memory, db.brainDirty, db.brainBase, db.kv], async () => {
+        await db.memory.bulkDelete(a.del)
+        await db.memory.bulkPut(a.put)
+        const prev = ((await db.kv.get(RETIRED_KEY))?.value ?? {}) as Record<string, number>
+        await db.kv.put({ key: RETIRED_KEY, value: retiresSet(prev, a.retired) })
+        await db.brainBase.bulkPut(a.base)
+        await putMarks(a.marks)
+      })
+    },
+    async reseed(brainKey, marks) {
+      await db.transaction('rw', [db.brainDirty, db.brainBase], async () => {
+        await db.brainBase.where('brainKey').equals(brainKey).delete()
+        await putMarks(marks)
+      })
+    },
+    async syncState(brainKey) {
+      const all = ((await db.kv.get(SYNC_STATE_KEY))?.value ?? {}) as Record<string, SyncState>
+      return { ...NO_SYNC_STATE, ...all[brainKey] }
+    },
+    async setSyncState(brainKey, state) {
+      await db.transaction('rw', [db.kv], async () => {
+        const all = ((await db.kv.get(SYNC_STATE_KEY))?.value ?? {}) as Record<string, SyncState>
+        await db.kv.put({ key: SYNC_STATE_KEY, value: { ...all, [brainKey]: state } })
       })
     },
   }
