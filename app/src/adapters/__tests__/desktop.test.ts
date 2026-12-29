@@ -19,9 +19,11 @@ import {
   onUpdateReady,
   readBackup,
   registerCloseFlush,
+  safetyBackupPath,
   setCaptureHotkey,
   updateTray,
   writeBackup,
+  writeSafetyBackup,
 } from '../desktop'
 
 /* in-memory $DOCUMENT: path → contents */
@@ -145,6 +147,47 @@ describe('desktop adapter', () => {
       'MEW/mew-backup-2026-01-03.json',
     ])
     expect(shell.files.has('MEW/mew-backup.json')).toBe(true)
+  })
+
+  it('the copy from before the move is written once and outlives the 14-day rotation (MEMORY S6)', async () => {
+    const shell = fakeShell()
+    vi.stubGlobal('window', shell.win)
+    const before = vi.fn(async () => '{"memory":["from before"]}')
+    expect(await writeSafetyBackup(before)).toBe(true)
+    expect(shell.files.get('MEW/mew-backup-before-brain.json')).toBe('{"memory":["from before"]}')
+    expect(safetyBackupPath()).toBe('Documents/MEW/mew-backup-before-brain.json')
+
+    /* a later move (a move picked up again, another brain) keeps the first */
+    const later = vi.fn(async () => '{"memory":["later"]}')
+    expect(await writeSafetyBackup(later)).toBe(true)
+    expect(later).not.toHaveBeenCalled()
+    expect(shell.files.get('MEW/mew-backup-before-brain.json')).toBe('{"memory":["from before"]}')
+
+    /* twenty days of backups rotate past it */
+    vi.useFakeTimers()
+    try {
+      for (let d = 1; d <= 20; d++) {
+        vi.setSystemTime(new Date(2026, 6, d, 12))
+        await writeBackup(`{"day":${d}}`)
+      }
+    } finally {
+      vi.useRealTimers()
+    }
+    const dated = [...shell.files.keys()].filter((p) => /mew-backup-\d{4}/.test(p))
+    expect(dated).toHaveLength(14)
+    expect(shell.removed).not.toContain('MEW/mew-backup-before-brain.json')
+    expect(shell.files.get('MEW/mew-backup-before-brain.json')).toBe('{"memory":["from before"]}')
+  })
+
+  it('the copy from before the move: false when it cannot be written, null in a plain browser', async () => {
+    const shell = fakeShell()
+    shell.win.__TAURI__.fs.writeTextFile = async () => {
+      throw new Error('EACCES')
+    }
+    vi.stubGlobal('window', shell.win)
+    expect(await writeSafetyBackup(async () => '{}')).toBe(false)
+    vi.stubGlobal('window', {})
+    expect(await writeSafetyBackup(async () => '{}')).toBeNull()
   })
 
   it('readBackup returns the snapshot, or null when the file is gone', async () => {
