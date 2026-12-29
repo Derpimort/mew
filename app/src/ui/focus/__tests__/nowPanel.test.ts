@@ -77,8 +77,10 @@ describe('Now panel fields', () => {
     }
   })
 
-  it('keeps an empty off-day positive', () => {
-    expect(offDayPanelModel([], '2026-09-18').range).toBe('Open time all day')
+  it('keeps an empty off-day factual, without urging action on a past day', () => {
+    const model = offDayPanelModel([], '2026-09-14')
+    expect(model.range).toBe('Open time all day')
+    expect(model.nextLine).toBe('No blocks on this day')
   })
 
   it('formats whole hours without a dangling zero', () => {
