@@ -156,8 +156,19 @@ function hash64(s: string): string {
   return (h2 >>> 0).toString(16).padStart(8, '0') + (h1 >>> 0).toString(16).padStart(8, '0')
 }
 
+/** The hash covers what a record says, not which device rendered it: the
+    envelope's `by` is left out, so two devices rendering one row agree. An
+    event's own `by` (where it was created) is part of the row and counts. */
 function hashValue(v: unknown): string {
-  return hash64(canonicalJson(v))
+  return hash64(canonicalJson(withoutRenderer(v)))
+}
+
+function withoutRenderer(v: unknown): unknown {
+  if (v === null || typeof v !== 'object' || Array.isArray(v)) return v
+  const { _mew: env, ...rest } = v as Record<string, unknown>
+  if (env === null || typeof env !== 'object' || Array.isArray(env)) return v
+  const { by: _by, ...kept } = env as Record<string, unknown>
+  return { ...rest, _mew: kept }
 }
 
 /** Deep copy with object keys sorted, so rendering never depends on the order
@@ -377,8 +388,11 @@ const META_GUIDE = [
   'Each page ends with a JSON block. MEW reads only that block; the lines above',
   'it are for you.',
   '',
-  '- To change a rule, edit its JSON and leave the "_mew" part as it is. MEW',
-  '  applies the change on its next sync and tells you in chat, with a way back.',
+  '- To change a rule, edit its JSON and keep its "match" and the "_mew" part',
+  '  as they are. MEW applies the change on its next sync and tells you in chat,',
+  '  with a way back.',
+  '- To rename a rule, tell MEW in chat. A page whose "match" was edited stays',
+  '  as it is, and MEW lets you know.',
   '- To let a rule go, delete its page. MEW keeps its own copy for 30 days, so',
   '  you can bring it back.',
   '- Reword the lines above a block as you like; MEW reads only the block.',
