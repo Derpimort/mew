@@ -93,7 +93,7 @@ check(
   'the server switch turns the listener off'
 )
 await serverToggle.click()
-await serverRow.scrollIntoViewIfNeeded().catch(() => {})
+await row.scrollIntoViewIfNeeded().catch(() => {})
 await shot(page, `${out}/desktop-2-settings-row.png`)
 
 /* 3 · accepting restores the week through the real store */
