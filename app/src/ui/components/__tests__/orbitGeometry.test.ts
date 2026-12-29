@@ -3,6 +3,7 @@ import type { Block } from '../../../domain/types'
 import {
   BAND,
   bandBaseFor,
+  calloutFit,
   crossDaySpan,
   DAY_MIN,
   dayFill,
@@ -387,6 +388,28 @@ describe('labelBudget/fitLabel — callouts never run off the svg edge', () => {
     const x = OG.cx + LABEL_R + 9
     expect(labelBudget(x, true, 13, 40)).toBeLessThan(labelBudget(x, true, 13))
     expect(labelBudget(rightEdge - 2, true, 13, 200)).toBe(0)
+  })
+
+  it('calloutFit uses the rendered SVG fonts directly at every dial scale', () => {
+    for (const scale of [0.62, 0.8, 1]) {
+      const titleFont = Math.max(11, 11.5 * scale) / scale
+      const timeFont = Math.max(10, 9 * scale) / scale
+      const fit = calloutFit(OG.cx + 40, true, 'Lunch', '@ 13:00', titleFont, timeFont)
+      expect(fit.titleChars).toBe(labelBudget(OG.cx + 40, true, titleFont, 7 * timeFont * 0.62 + 6))
+      expect(fit.visible).toBe(true)
+    }
+  })
+
+  it('calloutFit hides a bare or two-letter ellipsis but keeps a short whole title', () => {
+    const titleFont = 11 / 0.62
+    const timeFont = 10 / 0.62
+    const reserve = 7 * timeFont * 0.62 + 6
+    const x = rightEdge - 10 - reserve - 3.5 * titleFont * 0.58
+    const lunch = calloutFit(x, true, 'Lunch', '@ 13:00', titleFont, timeFont)
+    expect(lunch.titleChars).toBe(3)
+    expect(fitLabel('Lunch', lunch.titleChars)).toBe('Lu…')
+    expect(lunch.visible).toBe(false)
+    expect(calloutFit(x, true, 'Gym', '@ 13:00', titleFont, timeFont).visible).toBe(true)
   })
 
   it('fitLabel is honest at the extremes', () => {

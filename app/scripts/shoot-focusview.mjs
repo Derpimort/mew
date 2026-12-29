@@ -64,7 +64,65 @@ assert(
 )
 const labelText = labelBounds.map((label) => label.text).join(' ')
 assert(labelText.includes('@ 13:00'), '13:00 is never clipped to @ 1')
-assert(!/@ \d{1,2}$/.test(labelText), 'no visible label ends at a clipped hour')
+for (const label of labelBounds) {
+  const text = label.text ?? ''
+  assert(!/@ \d{1,2}$/.test(text), `no label ends at a clipped hour: ${text}`)
+  const ellipsis = text.indexOf('…')
+  if (ellipsis >= 0) {
+    const letters = (text.slice(0, ellipsis).match(/[\p{L}\p{N}]/gu) ?? []).length
+    assert(letters >= 3, `an ellipsized title keeps at least 3 letters: ${text}`)
+  }
+}
+
+const revealFor = async (name, time) => {
+  await page.locator(`.nx-stage path[role="button"][aria-label^="${name}"]`).focus()
+  await page.waitForTimeout(80)
+  return page
+    .locator('.pri-lbl')
+    .filter({ hasText: time })
+    .evaluate((label) => {
+      const box = (element) => {
+        const rect = element.getBBox()
+        return {
+          text: element.textContent,
+          left: rect.x,
+          right: rect.x + rect.width,
+          top: rect.y,
+          bottom: rect.y + rect.height,
+        }
+      }
+      return {
+        lines: [...label.querySelectorAll('tspan')].map(box),
+        twelve: box([...document.querySelectorAll('.nx-num')].find((n) => n.textContent === '12')),
+      }
+    })
+}
+const overlaps = (a, b) =>
+  a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top
+const assertRevealLines = (reveal) => {
+  for (let index = 1; index < reveal.lines.length; index++) {
+    assert(
+      reveal.lines[index - 1].bottom <= reveal.lines[index].top,
+      `reveal lines stay separate: ${JSON.stringify(reveal.lines)}`
+    )
+  }
+}
+const lunchReveal = await revealFor('Lunch', '@ 13:00')
+assert(
+  lunchReveal.lines
+    .slice(0, -1)
+    .map((line) => line.text)
+    .join(' ') === 'Lunch, away from screen',
+  `reveal keeps whole words: ${JSON.stringify(lunchReveal.lines)}`
+)
+assertRevealLines(lunchReveal)
+await page.screenshot({ path: path.join(outDir, 'focusview-reveal.png') })
+const breatherReveal = await revealFor('Breather', '@ 12:00')
+assertRevealLines(breatherReveal)
+assert(
+  !overlaps(breatherReveal.lines.at(-1), breatherReveal.twelve),
+  `reveal time stays clear of the 12 numeral: ${JSON.stringify(breatherReveal)}`
+)
 
 const keyboard = await page.locator('.focus-row').evaluateAll((rows) =>
   rows.map((row) => ({

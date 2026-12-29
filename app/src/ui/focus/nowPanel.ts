@@ -68,7 +68,7 @@ export function offDayPanelModel(blocks: Block[], viewDayKey: string): NowPanelM
       title: 'A clear day.',
       range: 'Open time all day',
       timeLeft: 'open time',
-      nextLine: 'Room for whatever you choose',
+      nextLine: 'No blocks on this day',
     }
   }
   return {
