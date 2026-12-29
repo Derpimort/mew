@@ -110,7 +110,7 @@ pub struct ChatGptService {
     store: Arc<dyn CredentialStore>,
     host_id: String,
     endpoints: Endpoints,
-    http: reqwest::Client,
+    http: Option<reqwest::Client>,
     session: Mutex<Session>,
     keys: RwLock<HashMap<String, DecodingKey>>,
 }
@@ -166,10 +166,18 @@ impl ChatGptService {
             store,
             host_id,
             endpoints,
-            http: reqwest::Client::new(),
+            http: reqwest::Client::builder().build().ok(),
             session: Mutex::new(Session { access: None }),
             keys: RwLock::new(HashMap::new()),
         }
+    }
+
+    fn client(&self) -> Result<&reqwest::Client, ServiceError> {
+        self.http.as_ref().ok_or_else(|| {
+            ServiceError::unavailable(
+                "ChatGPT networking is unavailable; check this device's certificate store and restart MEW.",
+            )
+        })
     }
 
     pub fn status(&self) -> Result<Option<AccountStatus>, ServiceError> {
@@ -243,7 +251,7 @@ impl ChatGptService {
             }
         };
         let response = self
-            .http
+            .client()?
             .post(&self.endpoints.token)
             .form(&[
                 ("grant_type", "authorization_code"),
@@ -282,7 +290,7 @@ impl ChatGptService {
             return Ok(None);
         };
         let response = self
-            .http
+            .client()?
             .post(&self.endpoints.token)
             .form(&[
                 ("grant_type", "refresh_token"),
@@ -363,7 +371,7 @@ impl ChatGptService {
         let mut remote_revoked = false;
         if let Some(credentials) = credentials {
             remote_revoked = self
-                .http
+                .client()?
                 .post(&self.endpoints.revoke)
                 .form(&[
                     ("token", credentials.refresh_token.as_str()),
@@ -483,7 +491,7 @@ impl ChatGptService {
 
     async fn fetch_key(&self, kid: &str) -> Result<DecodingKey, ServiceError> {
         let discovery = self
-            .http
+            .client()?
             .get(&self.endpoints.discovery)
             .send()
             .await
@@ -505,7 +513,7 @@ impl ChatGptService {
             ));
         }
         let set = self
-            .http
+            .client()?
             .get(discovery.jwks_uri)
             .send()
             .await
