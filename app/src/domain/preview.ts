@@ -474,7 +474,11 @@ function replyParts(
       if (e.toKey == null) return AT_PICK
       /* a day with no time: the slot oracle picks the start inside the owner's
          hours (from now, today), so the ghost holds the window and sits at the
-         block's own clock within it */
+         block's own clock within it. A day with no free stretch that long is
+         settled at the pick. */
+      const others = blocks.filter((o) => o.id !== b.id)
+      const fromMin = toKey === todayKey ? nowMin + 15 : hours.startMin
+      if (!week.findFreeSlot(others, toKey, dur, fromMin, hours.endMin, bufferMin)) return AT_PICK
       const earliest = toKey === todayKey ? Math.max(hours.startMin, nowMin) : hours.startMin
       const latest = Math.max(earliest, hours.endMin - dur)
       const at = Math.max(earliest, Math.min(latest, b.startMin))
@@ -586,7 +590,9 @@ function replyParts(
         bufferMin,
         hours
       )
-      return slot ? drawn([moveTo(b, slot.dayKey, slot.startMin)]) : STAYS
+      if (!slot) return STAYS // MEW says the coming days are held
+      if (slot.dayKey === b.dayKey && slot.startMin === b.startMin) return STAYS // already there
+      return drawn([moveTo(b, slot.dayKey, slot.startMin)])
     }
     case 'split': {
       const b = byId(e.target)
@@ -708,7 +714,8 @@ type PlanPlace = {
 /** A plan reply's picture, as execPlan lands it: a place with a clock is an
     add there (or a move, when its block already lives on that day); one with
     no clock lands where the slot oracle scores best inside the owner's hours,
-    drawn as a range; a kept-free window is held as "Kept free". A braindump of
+    drawn as a range (a day with no free stretch that long settles at the
+    pick); a kept-free window is held as "Kept free". A braindump of
     un-pinned places that the floor turns into the scenario picker (plan-mode
     gear) is worked out at the pick, and its cards carry their own quotes. */
 function planParts(
@@ -739,6 +746,7 @@ function planParts(
     return AT_PICK
   if (places.some((p) => p.rrule)) return AT_PICK // a series: its dates and fits settle at the pick
   const ghosts: GhostBlock[] = []
+  let atPick = false // a place whose day has no free stretch for it settles at the pick
   for (const p of places) {
     const stated =
       p.durationMin ?? (p.startMin != null && p.endMin != null ? p.endMin - p.startMin : undefined)
@@ -799,8 +807,11 @@ function planParts(
       })
       continue
     }
-    const g = rangeAdd(p.title, p.tag, p.dayKey, earliest, hours.endMin, len)
+    const g = week.findFreeSlot(blocks, p.dayKey, len, earliest, hours.endMin, ctx.bufferMin ?? 0)
+      ? rangeAdd(p.title, p.tag, p.dayKey, earliest, hours.endMin, len)
+      : null
     if (g) ghosts.push(g)
+    else atPick = true
   }
   for (const f of frees) {
     if (f.dayKey == null) continue
@@ -808,5 +819,5 @@ function planParts(
       addGhost('Kept free', 'rest', { dayKey: f.dayKey, startMin: f.startMin, endMin: f.endMin })
     )
   }
-  return drawn(ghosts)
+  return { ghosts, unresolved: atPick }
 }
