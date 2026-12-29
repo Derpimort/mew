@@ -78,6 +78,19 @@ export interface Adoption {
   /** pages that still differ from the brain afterwards (a hand edit, dated
       and sent back with its time) */
   marks: DirtyRow[]
+  /** rules a delete in the brain retired here, kept so they can come back */
+  kept: KeptRule[]
+}
+
+/** A rule retired because its page was deleted in the brain, with the rows
+    it had here, so it can be brought back (S6 lists these for 30 days). */
+export interface KeptRule {
+  /** refId of the rule */
+  ref: string
+  slug: string
+  /** when the brain deleted the page */
+  at: number
+  rows: MemoryEvent[]
 }
 
 /** Marks for the rows a write touched: the new rows, plus the stored
@@ -119,6 +132,8 @@ export interface OutboxLedger {
   reseed(brainKey: string, marks: DirtyRow[]): Promise<void>
   syncState(brainKey: string): Promise<SyncState>
   setSyncState(brainKey: string, state: SyncState): Promise<void>
+  /** The rules a delete in the brain retired here, newest copy per rule. */
+  kept(): Promise<KeptRule[]>
 }
 
 /** A device id: `d-` and 8 hex, from the platform's random source. */
@@ -134,6 +149,13 @@ const rowKey = (brainKey: string, slug: string) => `${brainKey}\u0000${slug}`
 const RETIRED_KEY = 'brainRetired'
 /** kv key of each brain's SyncState (MEMORY S4), by brainKey */
 const SYNC_STATE_KEY = 'brainSyncState'
+/** kv key of the rules a delete in the brain retired, by refId (MEMORY S4) */
+const KEPT_KEY = 'brainKept'
+
+const keptAfter = (prev: unknown, add: KeptRule[]): Record<string, KeptRule> => ({
+  ...((prev ?? {}) as Record<string, KeptRule>),
+  ...Object.fromEntries(add.map((k) => [k.ref, k])),
+})
 
 /** Every brain's change feed from the start (a restore: the reconcile reads
     every page against an empty base), keeping which brain it is. */
@@ -258,6 +280,7 @@ export function createMemoryOutboxLedger(t: OutboxTables): OutboxLedger & {
       tables.kv.set(RETIRED_KEY, retiresSet(retired(), a.retired))
       for (const r of a.base) tables.base.set(rowKey(r.brainKey, r.slug), r)
       putMarks(a.marks)
+      if (a.kept.length) tables.kv.set(KEPT_KEY, keptAfter(tables.kv.get(KEPT_KEY), a.kept))
     },
     async reseed(brainKey, marks) {
       for (const [k, r] of tables.base) if (r.brainKey === brainKey) tables.base.delete(k)
@@ -270,6 +293,9 @@ export function createMemoryOutboxLedger(t: OutboxTables): OutboxLedger & {
     async setSyncState(brainKey, state) {
       const all = (tables.kv.get(SYNC_STATE_KEY) ?? {}) as Record<string, SyncState>
       tables.kv.set(SYNC_STATE_KEY, { ...all, [brainKey]: state })
+    },
+    async kept() {
+      return Object.values(keptAfter(tables.kv.get(KEPT_KEY), []))
     },
   }
 }
@@ -373,6 +399,10 @@ export function createDexieOutboxLedger(): OutboxLedger {
         await db.kv.put({ key: RETIRED_KEY, value: retiresSet(prev, a.retired) })
         await db.brainBase.bulkPut(a.base)
         await putMarks(a.marks)
+        if (a.kept.length) {
+          const kept = keptAfter((await db.kv.get(KEPT_KEY))?.value, a.kept)
+          await db.kv.put({ key: KEPT_KEY, value: kept })
+        }
       })
     },
     async reseed(brainKey, marks) {
@@ -390,6 +420,9 @@ export function createDexieOutboxLedger(): OutboxLedger {
         const all = ((await db.kv.get(SYNC_STATE_KEY))?.value ?? {}) as Record<string, SyncState>
         await db.kv.put({ key: SYNC_STATE_KEY, value: { ...all, [brainKey]: state } })
       })
+    },
+    async kept() {
+      return Object.values(keptAfter((await db.kv.get(KEPT_KEY))?.value, []))
     },
   }
 }

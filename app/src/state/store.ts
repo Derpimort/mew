@@ -108,7 +108,7 @@ import type { NudgeInstance } from '../domain/nudges/library'
 import { coalesceNudges } from '../domain/nudges/queue'
 import { NEW_CALENDAR_DEFAULTS } from '../domain/project'
 import { createDexieStorage, type StoragePort } from '../adapters/storage'
-import { brainRecordsOn, createBrainSync } from './brainSync'
+import { brainRecordsOn, createBrainSync, type BrainAdoption } from './brainSync'
 import { createGbrainHttp } from '../adapters/brain/gbrainHttp'
 import type { BrainPort } from '../adapters/brain/types'
 import {
@@ -126,7 +126,14 @@ import {
   prefPage,
   slugify,
 } from '../adapters/brain/senses'
-import { brainOnlyPrefKeys, mergeActivePrefs, prefKey, prefReplayPlan } from '../domain/prefMerge'
+import {
+  PREF_CAP,
+  brainOnlyPrefKeys,
+  localPrefState,
+  mergeActivePrefs,
+  prefKey,
+  prefReplayPlan,
+} from '../domain/prefMerge'
 import {
   adoptSidecarSnapshot,
   effectiveBrain,
@@ -264,6 +271,7 @@ const records = createBrainSync({
   ready: () => useMew.getState().hydrated,
   now: () => Date.now(),
   onClose: registerCloseFlush,
+  adopt: (batch) => useMew.getState().adoptBrainRecords(batch),
 })
 /** the same truth for UI selectors: Settings health must render the EFFECTIVE
     brain (sidecar included), never the bare toggle — a running or dead sidecar
@@ -296,6 +304,13 @@ function setBrainPrefs(prefs: PrefPayload[] | null): void {
   if (useMew.getState().brainPrefs !== prefs) useMew.setState({ brainPrefs: prefs })
 }
 function refreshBrainPrefs(): void {
+  /* MEMORY S4: with brain records on, what the brain holds becomes local rows
+     through the reconcile, and this cache stays empty */
+  if (brainRecordsOn()) {
+    setBrainPrefs(null)
+    if (brainOn()) void records.reconcile().catch(() => {})
+    return
+  }
   if (!brainOn()) {
     setBrainPrefs(null)
     return
@@ -353,7 +368,11 @@ export function activePrefsFrom(
   /* #15: ONE merge rule (domain/prefMerge.ts). Local rules and forgets win, and
      brain-only rules join. The brain's list used to REPLACE local memory whenever
      it held anything, dropping rules told to MEW while it was away and bringing
-     back rules the owner had forgotten. */
+     back rules the owner had forgotten.
+     MEMORY S4: with brain records on, the brain's rules are local rows, and
+     every live rule applies at placement; PREF_CAP limits only the prompt
+     (prefLinesFrom). With it off, exactly the merge above. */
+  if (brainRecordsOn()) return localPrefState(memory).live
   return mergeActivePrefs(memory, fromBrain)
 }
 
@@ -374,9 +393,11 @@ export function standingRulebook(s: Pick<MewState, 'memory' | 'settings' | 'brai
 
 /** the same rulebook, rendered for the context block */
 export function prefLinesFrom(memory: MemoryEvent[], fromBrain: PrefPayload[] | null): string[] {
-  return activePrefsFrom(memory, fromBrain).map(
-    (p) => `${p.match} → ${p.value} (stated: "${p.stated}")`
-  )
+  /* the prompt carries at most PREF_CAP rules (the merge already caps when
+     brain records are off, so this changes nothing there) */
+  return activePrefsFrom(memory, fromBrain)
+    .slice(0, PREF_CAP)
+    .map((p) => `${p.match} → ${p.value} (stated: "${p.stated}")`)
 }
 
 /* Dev/design affordance: `?t=HH:MM` shifts the app clock so any moment of the
@@ -566,6 +587,9 @@ export interface MewState {
   /** Forget a standing rule: delete its preference event(s) so it stops
       applying (and refresh the brain-backed cache). */
   forgetStandingPref(pref: PrefPayload): void
+  /** MEMORY S4: what a reconcile took from the brain, already saved on the
+      device, joins memory; one receipt line offers "undo that". */
+  adoptBrainRecords(batch: BrainAdoption): void
   /** Open the weekly review (#346) and return its data — a READ-ONLY presenter,
       like the memory console: it computes weeklyReview() over the local week +
       memory (no key, no I/O, no mutation) and flips the surface open. The offer
@@ -7958,6 +7982,30 @@ export const useMew = create<MewState>((set, get) => {
       if (brainOn() && !brainRecordsOn())
         void brain.ingest(forgottenPrefPage(pref)).then(() => refreshBrainPrefs())
       else refreshBrainPrefs()
+    },
+    adoptBrainRecords({ put, del, receipt, notes }) {
+      /* MEMORY S4: the rows are already on the device (the reconcile wrote
+         them in one transaction), so this shows them. A change the owner can
+         see is undoable like the forget above: snapshot before, mark after,
+         and "undo that" puts back what this device had, which then goes back
+         to the brain as the newer edit. */
+      const msgs = (notes ?? []).map((n) => mewMsg(n))
+      if (put.length || del.length) {
+        if (receipt) snapshotForUndo()
+        const gone = new Set([...del, ...put.map((e) => e.id)])
+        const memory = get().memory.filter((e) => !gone.has(e.id))
+        /* each where a reload puts it: memory loads in ts order */
+        for (const e of put) {
+          let at = memory.length
+          while (at > 0 && memory[at - 1].ts > e.ts) at--
+          memory.splice(at, 0, e)
+        }
+        set({ memory })
+        if (receipt) markUndoLeft()
+      }
+      if (receipt)
+        msgs.push(choicesMsg(receipt, [{ id: 'undo', label: 'undo that', reply: 'undo that' }]))
+      if (msgs.length) post(msgs)
     },
 
     /* ── weekly review (#346) ──────────────────────────────────────────
