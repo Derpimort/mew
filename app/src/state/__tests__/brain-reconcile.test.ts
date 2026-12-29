@@ -580,28 +580,37 @@ describe('MEMORY S4 — reconcile', () => {
       'baking',
       'hike',
     ]
+    /* more rules than the prompt carries, whatever PREF_CAP is: the words
+       are the oldest, so the ones past the cap are words a task can name */
+    const matches = [
+      ...WORDS,
+      ...Array.from(
+        { length: Math.max(0, PREF_CAP + 3 - WORDS.length) },
+        (_, i) => `errand ${i + 1}`
+      ),
+    ]
     const at = (i: number) => 7 * 60 + i * 10
     const hhmm = (min: number) =>
       `${String(Math.floor(min / 60)).padStart(2, '0')}:${String(min % 60).padStart(2, '0')}`
-    const rules: MemoryEvent[] = WORDS.map((match, i) => ({
+    const rules: MemoryEvent[] = matches.map((match, i) => ({
       id: `pref-${match}`,
-      ts: WED.getTime() - (WORDS.length - i) * 60_000,
+      ts: WED.getTime() - (matches.length - i) * 60_000,
       kind: 'preference',
       dayKey: '2026-06-09',
       pref: { kind: 'time-default', match, value: `starts ${hhmm(at(i))}`, stated: '' },
     }))
     await boot(rules)
-    expect(WORDS.length).toBeGreaterThan(PREF_CAP)
+    expect(matches.length).toBeGreaterThan(PREF_CAP)
 
     /* every rule applies at placement, the ones past the cap included */
     const live = activePrefsFrom(memory(), null)
-    expect(live).toHaveLength(WORDS.length)
+    expect(live).toHaveLength(matches.length)
     const capped = mergeActivePrefs(memory(), null)
     const beyond = rules.find((e) => !capped.some((p) => p.match === e.pref!.match))!
-    expect(beyond).toBeDefined()
+    expect(WORDS).toContain(beyond.pref!.match)
     await say(`add ${beyond.pref!.match} tomorrow`)
     expect(placed(new RegExp(beyond.pref!.match, 'i'))?.startMin).toBe(
-      at(WORDS.indexOf(beyond.pref!.match))
+      at(matches.indexOf(beyond.pref!.match))
     )
 
     /* the prompt is capped */
