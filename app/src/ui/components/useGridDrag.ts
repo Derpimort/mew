@@ -9,12 +9,11 @@
 import { useEffect, useRef, useState } from 'react'
 import type { Block } from '../../domain/types'
 import { useMew } from '../../state/store'
-import { isAllDay, isBackground, isFixedTime } from '../../domain/week'
 import {
   type ColRect,
   type DragState,
+  dropNoted,
   dropTarget,
-  ghostConflicts,
   isMoved,
   isResized,
   resizeTo,
@@ -25,37 +24,14 @@ import {
 /* a press only becomes a drag past this many px — below it a click still pins,
    so direct manipulation never steals the pin/preview interaction. */
 const DRAG_THRESHOLD = 4
-/* same transparency rule the domain uses (conflictsWith / findFreeSlot): an
-   optional block holds no slot unless it's fixed-time; a background block never
-   holds the slot, nor does an all-day label (#27). Kept identical so the live
-   ghost glow matches a real drop. */
-const transparent = (b: Block): boolean =>
-  (!!b.optional && !isFixedTime(b)) || isBackground(b) || isAllDay(b)
-
-/** The blocks a candidate drop lands beside with a note (PLANNER slice 1b,
-    owner answers Q1-Q3): the drop lands where it falls, and the reply names
-    what it shares time with. A move notes fixed, calendar and protected time,
-    and drifts own flexible work clear (#324), which stays unmarked. A resize
-    moves nothing out of the way, so every overlap in its new span is noted.
-    Mirrors the store's dragMove (heldOverlapNotes, protected counted as a
-    gesture reads it), minus prefs. */
-export function dropNoted(blocks: Block[], next: DragState): Block[] {
-  const overlaps = ghostConflicts(blocks, next, transparent)
-  return next.mode === 'resize' ? overlaps : overlaps.filter((b) => isFixedTime(b) || b.protected)
-}
-
-const NONE: ReadonlySet<string> = new Set()
-
 export interface GridDrag {
   /** live drag, or null when idle — the view dims the source + renders the ghost */
   drag: DragState | null
   /** the ghost's grid-relative horizontal footprint (full target column) */
   ghostBox: { left: number; width: number } | null
-  /** ids of blocks the candidate drop would bounce off: none since PLANNER
-      slice 1b, because every drop lands, so the warning glow stays dark */
-  dragClash: ReadonlySet<string>
-  /** ids of blocks the candidate drop lands beside with a note (`dropNoted`),
-      for the calm 'lands with a note' tint */
+  /** ids of blocks the candidate drop lands beside with a note (`dropNoted`
+      in dragGeometry.ts): the view paints them, and the ghost, with the calm
+      'lands with a note' tint. Every drop lands (PLANNER slice 1b). */
   dragNoted: Set<string>
   /** the block bouncing back after a rejected drop: none since slice 1b */
   bouncedId: string | null
@@ -242,7 +218,6 @@ export function useGridDrag(H: number, onArm: () => void): GridDrag {
   return {
     drag,
     ghostBox,
-    dragClash: NONE,
     dragNoted,
     bouncedId: null,
     gridRef,
