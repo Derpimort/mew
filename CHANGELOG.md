@@ -22,6 +22,15 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
 
 ## [Unreleased]
 
+### Added
+- Tell MEW what matters most and it keeps the order: "priorities: fitness, paperwork, work",
+  "put paperwork first", "what are my priorities?" and "forget paperwork" all work without a model
+  key, and one undo brings back the last change. Weekly budgets ("at least 21h of personal time a
+  week") and flexible shapes ("lunch between 11:00 and 13:30 for 45-60 min") are remembered the
+  same way, MEW keeps up to 40 standing rules (up from 15), and a rule that said "never moves" now
+  reads "stays where it is". A rank said alone ("put dinner last") moves what is already on the
+  list and offers to add anything else, and "put paperwork at 22:00" moves the block by that name.
+
 ### Changed
 - An ask now lands even when the day you named is full. "Block 1h for taxes today" at 22:00 holds
   22:00–23:00, says it runs 30 minutes past your usual end, and puts tomorrow morning beside it as
@@ -30,6 +39,14 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   full lands tomorrow evening and says why, with the earliest free time one tap away. "Tonight"
   and MEW's own routines, breathers and plan picks follow your plannable hours when your day ends
   before 18:30.
+- A time you name now lands where you said, even over a meeting, a calendar event or your protected
+  rest, typed or dragged. MEW names what it shares time with and puts "put it back" (or the nearest
+  clear time) one tap away. A calendar event you drag becomes your own copy, your calendar stays as it
+  was, and "put it back" or undo brings the event back, following your calendar again. A block you
+  drag onto a protected block lands there and the protected block stays where it is. A meal you
+  move outside its usual window lands there, the reply names the window, and "put it back" waits;
+  a meal the model times outside its window lands as placed, with its in-window slot one tap away.
+  MEW's own picks still go around all of these.
 - Condensed chat days now stay on this device, travel in backups, and restore without a brain.
   Digests the brain already holds come home the next time MEW connects to it, and restoring a
   backup from an earlier version keeps the ones on this device.

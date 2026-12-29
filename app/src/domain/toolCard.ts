@@ -107,6 +107,8 @@ const BASE_VERB: Record<string, string> = {
   suggestSlots: 'finding a slot',
   queryBrain: 'checking what I know',
   remember: 'remembering that',
+  forget: 'letting it go', // PLANNER slice 2
+  reorderPriorities: 'ranking your priorities', // PLANNER slice 2
   undoLast: 'putting it back',
   resize: 'resizing it',
   duplicate: 'duplicating it',
@@ -172,6 +174,8 @@ const FORMATTERS: Record<string, (a: Record<string, unknown>) => ToolCardLabel> 
       target: match && value ? clip(`${match} ${value}`) : (match ?? value),
     }
   },
+  forget: (a) => ({ verb: BASE_VERB.forget, target: str(a.match) }),
+  reorderPriorities: (a) => ({ verb: BASE_VERB.reorderPriorities, target: str(a.order) }),
   undoLast: () => ({ verb: BASE_VERB.undoLast }),
   resize: (a) => ({ verb: BASE_VERB.resize, target: namedTarget(a.query) }),
   duplicate: (a) => {
