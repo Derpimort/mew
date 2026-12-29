@@ -821,12 +821,42 @@ phase = 'drag-reschedule'
   await page.press(composer, 'Enter')
   const callSel = '.nxb-blk[aria-label*="team call" i]'
   await page.waitForSelector(callSel, { timeout: 6000 })
+  /* the same kind of call tomorrow, in a narrow (unselected) day column */
+  await page.fill(composer, 'block 45m for review call tomorrow at 9pm')
+  await page.press(composer, 'Enter')
+  const narrowSel = '.nxb-blk[aria-label*="review call" i]'
+  await page.waitForSelector(narrowSel, { timeout: 6000 })
   await page.fill(composer, 'block 90m for noted demo today at 7:30pm')
   await page.press(composer, 'Enter')
   const ownSel = '.nxb-blk[aria-label*="noted demo" i]'
   await page.waitForSelector(ownSel, { timeout: 6000 })
   const ob = await (await page.$(ownSel)).boundingBox()
   const cb = await (await page.$(callSel)).boundingBox()
+  const nb = await (await page.$(narrowSel)).boundingBox()
+  /* the 'with a note' chip reads whole inside its column, and the neighbour's
+     outline draws above the ghost (its ::after over the ghost's layer) */
+  const chipCheck = () =>
+    page.evaluate(() => {
+      const chip = document.querySelector('.wk-ghost-chip')
+      const ghost = document.querySelector('.wk-ghost')
+      const noted = document.querySelector('.nxb-blk.noted')
+      if (!chip || !ghost) return null
+      const r = chip.getBoundingClientRect()
+      const g = ghost.getBoundingClientRect()
+      const col = [...document.querySelectorAll('.wk-grid [data-daykey]')]
+        .map((e) => e.getBoundingClientRect())
+        .find((c) => g.left + g.width / 2 >= c.left && g.left + g.width / 2 < c.right)
+      const after = noted ? getComputedStyle(noted, '::after') : null
+      return {
+        text: chip.textContent,
+        whole: chip.scrollWidth <= chip.clientWidth,
+        inColumn: !!col && r.left >= col.left && r.right <= col.right,
+        chipW: Math.round(r.width),
+        colW: col ? Math.round(col.width) : null,
+        outline: after ? [after.borderTopStyle, after.zIndex] : null,
+        ghostZ: getComputedStyle(ghost).zIndex,
+      }
+    })
   const [fromX, fromY] = [ob.x + ob.width / 2, ob.y + ob.height / 2]
   const [toX, toY] = [cb.x + cb.width / 2, cb.y + cb.height / 2]
   await page.mouse.move(fromX, fromY)
@@ -840,6 +870,42 @@ phase = 'drag-reschedule'
     await page.waitForTimeout(40)
   }
   await page.waitForSelector('.wk-ghost.noted', { timeout: 3000 }).catch(() => {})
+  /* first, held over tomorrow's call in the narrow column: the chip fits */
+  for (let i = 1; i <= 8; i++) {
+    await page.mouse.move(
+      toX + ((nb.x + nb.width / 2 - toX) * i) / 8,
+      toY + ((nb.y + nb.height / 2 - toY) * i) / 8
+    )
+    await page.waitForTimeout(40)
+  }
+  await page.waitForTimeout(120)
+  const narrow = await chipCheck()
+  console.log('drag noted (narrow column):', JSON.stringify(narrow))
+  assert(narrow, 'held over the narrow column, the noted ghost shows no chip')
+  assert(
+    narrow.text === 'with a note' && narrow.whole && narrow.inColumn,
+    `the chip is cut or spills out of the ${narrow.colW}px column: ${JSON.stringify(narrow)}`
+  )
+  await page.screenshot({ path: `${outDir}/16-drag-noted-narrow.png` }) // gitignored — proof, not canon
+  /* then back over today's call, where it is released */
+  for (let i = 1; i <= 8; i++) {
+    await page.mouse.move(
+      nb.x + nb.width / 2 + ((toX - nb.x - nb.width / 2) * i) / 8,
+      nb.y + nb.height / 2 + ((toY - nb.y - nb.height / 2) * i) / 8
+    )
+    await page.waitForTimeout(40)
+  }
+  await page.waitForTimeout(120)
+  const wide = await chipCheck()
+  console.log('drag noted (chip, today):', JSON.stringify(wide))
+  assert(
+    wide && wide.text === 'with a note' && wide.whole && wide.inColumn,
+    `the chip is cut in today's column: ${JSON.stringify(wide)}`
+  )
+  assert(
+    wide.outline && wide.outline[0] === 'dashed' && Number(wide.outline[1]) > Number(wide.ghostZ),
+    `the neighbour's outline does not draw above the ghost: ${JSON.stringify(wide)}`
+  )
   const mid = await page.evaluate(() => ({
     ghosts: document.querySelectorAll('.wk-ghost.noted').length,
     ghostText: document.querySelector('.wk-ghost')?.getAttribute('aria-label') ?? '',

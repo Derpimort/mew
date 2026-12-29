@@ -1350,6 +1350,32 @@ function clashNote(clash: Block[], prefs: PrefPayload[] = []): string {
   return `${parts.length ? ` — note: it overlaps ${parts.join(' and ')}` : ''}${restRunsOver(rests)}`
 }
 
+/** PLANNER 1b: what a drop shares time with, in owner words and time order.
+    A held block reads as `held` names it ("…, a fixed time"); own flexible
+    work reads by name. A drag is the owner's gesture, so its reply carries
+    these words, never the clash note written for the model. */
+function dropOverlapNotes(
+  blocks: Block[],
+  dayKey: string,
+  startMin: number,
+  endMin: number,
+  selfId: string,
+  prefs: PrefPayload[],
+  held: PlacementNote[]
+): PlacementNote[] {
+  return week
+    .conflictsWith(blocks, dayKey, startMin, endMin, selfId, prefs)
+    .sort((a, b) => a.startMin - b.startMin)
+    .map(
+      (c) =>
+        held.find((n) => n.blockId === c.id) ?? {
+          kind: 'overlaps' as const,
+          text: `shares ${fmtTime(Math.max(c.startMin, startMin))}–${fmtTime(Math.min(c.endMin, endMin))} with ${c.title.split('—')[0].trim()}`,
+          blockId: c.id,
+        }
+    )
+}
+
 /** A protected rest: sacred time protect-rest owns, never moved by a placement
     and never called flexible (#122) */
 function isProtectedRest(b: Block): boolean {
@@ -4435,17 +4461,7 @@ export const useMew = create<MewState>((set, get) => {
     const until = start + week.duration(target)
     const sharedWords: PlacementNote[] =
       offerBack === 'gesture'
-        ? week
-            .conflictsWith(moved, landKey, at, until, target.id, prefs)
-            .sort((a, b) => a.startMin - b.startMin)
-            .map(
-              (c) =>
-                held.find((n) => n.blockId === c.id) ?? {
-                  kind: 'overlaps' as const,
-                  text: `shares ${fmtTime(Math.max(c.startMin, at))}–${fmtTime(Math.min(c.endMin, until))} with ${c.title.split('—')[0].trim()}`,
-                  blockId: c.id,
-                }
-            )
+        ? dropOverlapNotes(moved, landKey, at, until, target.id, prefs, held)
         : []
     const ownWords = windowNote ? [...sharedWords, windowNote] : sharedWords
     /* one sentence: where it lives, then what it costs; the period closes it */
@@ -8756,14 +8772,6 @@ export const useMew = create<MewState>((set, get) => {
         const after = blocks.map((b) => (b.id === target.id ? next : b))
         setBlocks(after)
         noteReferentId(target.id)
-        const clash = week.conflictsWith(
-          after,
-          next.dayKey,
-          next.startMin,
-          next.endMin,
-          next.id,
-          prefs
-        )
         const held = heldOverlapNotes(
           after,
           next.dayKey,
@@ -8776,7 +8784,17 @@ export const useMew = create<MewState>((set, get) => {
         const back = held.length
           ? offerPutBack(target.id, from, todayKey, held, target.external)
           : false
-        reply = `Resized — ${target.title.split('—')[0].trim()} now runs ${fmtTime(next.startMin)}–${fmtTime(next.endMin)} (${next.endMin - next.startMin} min)${target.external ? ', as your own copy; your calendar keeps the original' : ''}.${clashNote(clash, prefs)}${back ? ' Putting it back is one tap away on screen.' : ''}`
+        /* the owner's gesture: owner words, one sentence, then the way back */
+        const shared = dropOverlapNotes(
+          after,
+          next.dayKey,
+          next.startMin,
+          next.endMin,
+          next.id,
+          prefs,
+          held
+        )
+        reply = `Resized — ${target.title.split('—')[0].trim()} now runs ${fmtTime(next.startMin)}–${fmtTime(next.endMin)} (${next.endMin - next.startMin} min)${shared.length ? ` — it ${notesText(shared)}` : ''}.${target.external ? ' It is your own copy now; your calendar keeps the original.' : ''}${back ? ' Putting it back is one tap away on screen.' : ''}`
       } else {
         reply = moveResolved(target, toDayKey, toStartMin, undefined, false, 'gesture')
       }

@@ -234,4 +234,40 @@ describe('the drag cue "lands with a note" reads in both themes', () => {
     const gap = resolve(ring![1], scopes)
     expect(contrastRatio(resolve(ring![2], scopes), gap)).toBeGreaterThanOrEqual(AA_LARGE_UI)
   })
+
+  /* the 'with a note' chip (it sits outside the ghost, over whatever is
+     there) and the neighbour's outline drawn above the ghost's face */
+  const chip = decls(body(components, '.wk-ghost-chip'))
+  const above = decls(body(components, '.nxs1 .nxb-blk.noted::after'))
+
+  it('the chip and the outline above the ghost paint from the same audited tokens', () => {
+    expect([chip.color, chip.background]).toEqual(['var(--ink)', 'var(--panel)'])
+    expect(chip.border).toBe('1px solid var(--gold)')
+    expect(Number(chip['z-index'])).toBeGreaterThan(Number(above['z-index']))
+    expect(Number(above['z-index'])).toBeGreaterThan(25) // the ghost's own layer
+    expect(above.border).toBe('1.5px dashed var(--gold)')
+  })
+
+  it.each(cases)('%s, %s: chip words ≥ 4.5:1; its edge and the outline ≥ 3:1', (theme, pet) => {
+    const scopes = [themes[theme], decls(body(tokens, `.nx.sys[data-pet='${pet}']`))]
+    const face = resolve(chip.background, scopes)
+    const gold = resolve('var(--gold)', scopes)
+    expect(contrastRatio(resolve(chip.color, scopes), face)).toBeGreaterThanOrEqual(AA_TEXT)
+    expect(contrastRatio(gold, face), 'chip edge on its face').toBeGreaterThanOrEqual(AA_LARGE_UI)
+    for (const surface of ['--bg', '--panel'])
+      expect(
+        contrastRatio(gold, resolve(`var(${surface})`, scopes)),
+        `chip edge on ${surface}`
+      ).toBeGreaterThanOrEqual(AA_LARGE_UI)
+    /* the outline crosses the ghost's face, as it paints at its opacity */
+    const opacity = Number(ghost.opacity)
+    for (const surface of ['--bg', '--panel']) {
+      const ground = resolve(`var(${surface})`, scopes)
+      const ghostFace = over(over(resolve(ghost.background, scopes), ground), ground, opacity)
+      expect(
+        contrastRatio(gold, ghostFace),
+        `outline over the ghost on ${surface}`
+      ).toBeGreaterThanOrEqual(AA_LARGE_UI)
+    }
+  })
 })

@@ -6,6 +6,7 @@
 
 import type { Block } from '../../domain/types'
 import { duration, isAllDay, isBackground, isFixedTime, overlaps } from '../../domain/week'
+import { mealWindowNote } from '../../domain/sustenance'
 import { DAY_MIN } from './orbitGeometry'
 
 /** Drop snaps to this grid (minutes) — Google/Outlook use the same 5-min feel. */
@@ -153,6 +154,16 @@ export const dragTransparent = (b: Block): boolean =>
 export function dropNoted(blocks: Block[], next: DragState): Block[] {
   const overlaps = ghostConflicts(blocks, next, dragTransparent)
   return next.mode === 'resize' ? overlaps : overlaps.filter((b) => isFixedTime(b) || b.protected)
+}
+
+/** A meal carried outside its usual window lands there, and the drop's reply
+    names the window (PLANNER 1b, browser 4d), so the ghost wears the same
+    'with a note' cue while it is held there. Moves only: a resize keeps the
+    meal's start. */
+export function dropOffWindow(blocks: Block[], next: DragState): boolean {
+  if (next.mode !== 'move') return false
+  const b = blocks.find((x) => x.id === next.id)
+  return !!b && mealWindowNote(b.title, next.toStartMin, next.toStartMin + next.durationMin) != null
 }
 
 /** Seed a fresh drag from the block the user grabbed. The candidate drop starts
