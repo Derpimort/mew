@@ -23,6 +23,7 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
 ## [Unreleased]
 
 - Brain sync gains acknowledged record writes, complete change-feed pagination, and page reads that recognise a missing page.
+- Condensed chat days now stay on this device, travel in backups, and restore without a brain; existing brain digests come home on reconnect.
 
 ## [2026.12.0] — 2026-12-29
 
