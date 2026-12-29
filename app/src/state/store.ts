@@ -6236,7 +6236,8 @@ export const useMew = create<MewState>((set, get) => {
           const result = consolidate(get().memory, new Date(nowMs), uid, records.origin().by)
           if (result.removedIds.length) {
             set({ memory: result.kept })
-            persistDeleteMemory(result.removedIds)
+            if (brainRecordsOn()) void records.remove(result.removedIds)
+            else storage.deleteMemory(result.removedIds).catch(() => {})
             persistMemory(result.summaries)
           }
         }
