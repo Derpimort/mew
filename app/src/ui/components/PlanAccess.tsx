@@ -64,13 +64,13 @@ export function PlanAccessCard({
           )}
           {issue === 'not-eligible' && (
             <p className="rs" role="status">
-              This ChatGPT account or workspace cannot use plan sharing. Choose My key to connect an
-              API key instead.
+              Choose My key to keep planning here, or ask your workspace admin about enabling plan
+              sharing for this account.
             </p>
           )}
           {issue === 'usage-limit' && (
             <p className="rs" role="status">
-              This plan’s shared usage limit is paused right now. Open Manage usage to review it;
+              This ChatGPT plan has reached its shared usage limit. Open Manage usage to review it;
               your week stays on this device.
             </p>
           )}
@@ -92,17 +92,16 @@ export function PlanAccessCard({
               </p>
               <p className="rs">
                 {visibleAccount.storage === 'OS secret store'
-                  ? 'Renewal and identity tokens stay in your OS secret store.'
-                  : `Renewal and identity tokens stay in an ${visibleAccount.storage}.`}
+                  ? 'Your renewal credential stays in your OS secret store.'
+                  : 'Your sign-in credential stays in a file only you can read (0600), because Linux secure storage is unavailable.'}
               </p>
               {!visibleAccount.planUsage && (
                 <p className="rs" role="status">
-                  Plan sharing is not enabled for this account. Choose Enable ChatGPT plan use to
-                  approve it, or choose My key.
+                  Turn on plan sharing for this account to use it here, or choose My key.
                 </p>
               )}
               {visibleAccount.planUsage && (
-                <label className="rs">
+                <label className="rs plan-model">
                   Model
                   <select
                     className="modelsel"
@@ -119,7 +118,7 @@ export function PlanAccessCard({
                   </select>
                 </label>
               )}
-              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 10 }}>
+              <div className="plan-actions">
                 {!visibleAccount.planUsage ? (
                   <Button onClick={onContinue} disabled={busy} data-oai-siwc-button>
                     {busy ? 'Opening ChatGPT…' : 'Enable ChatGPT plan use'}

@@ -24,6 +24,7 @@ pub struct Endpoints {
     pub token: String,
     pub revoke: String,
     pub discovery: String,
+    pub allow_insecure: bool,
 }
 
 impl Default for Endpoints {
@@ -34,6 +35,7 @@ impl Default for Endpoints {
             token: "https://auth.openai.com/api/accounts/oauth/token".into(),
             revoke: "https://auth.openai.com/api/accounts/oauth/revoke".into(),
             discovery: "https://auth.openai.com/.well-known/openid-configuration".into(),
+            allow_insecure: false,
         }
     }
 }
@@ -162,6 +164,7 @@ impl ChatGptService {
         host_id: String,
         endpoints: Endpoints,
     ) -> Self {
+        let _ = rustls::crypto::ring::default_provider().install_default();
         Self {
             store,
             host_id,
@@ -274,8 +277,7 @@ impl ChatGptService {
         let identity = self
             .validate_identity(&id_token, &client_id, Some(nonce))
             .await?;
-        self.save_session(saved, tokens, id_token, identity, client_id)
-            .await
+        self.save_session(saved, tokens, identity, client_id).await
     }
 
     pub async fn access_token(&self) -> Result<Option<AccessToken>, ServiceError> {
@@ -344,10 +346,6 @@ impl ChatGptService {
             .unwrap_or_else(|| credentials.refresh_token.clone());
         let updated = Credentials {
             refresh_token,
-            id_token: tokens
-                .id_token
-                .clone()
-                .unwrap_or_else(|| credentials.id_token.clone()),
             scopes: tokens
                 .scope
                 .split_whitespace()
@@ -391,7 +389,6 @@ impl ChatGptService {
         &self,
         saved: Option<Credentials>,
         tokens: TokenResponse,
-        id_token: String,
         identity: Identity,
         client_id: String,
     ) -> Result<AccountStatus, ServiceError> {
@@ -422,7 +419,6 @@ impl ChatGptService {
                     "ChatGPT returned no renewable session; enable offline access and try again.",
                 )
             })?,
-            id_token,
             scopes: tokens
                 .scope
                 .split_whitespace()
@@ -507,7 +503,9 @@ impl ChatGptService {
             .map_err(|_| {
                 ServiceError::invalid("ChatGPT identity discovery was invalid; try again.")
             })?;
-        if discovery.issuer != self.endpoints.issuer || !safe_jwks_uri(&discovery.jwks_uri) {
+        if discovery.issuer != self.endpoints.issuer
+            || !safe_jwks_uri(&discovery.jwks_uri, self.endpoints.allow_insecure)
+        {
             return Err(ServiceError::invalid(
                 "ChatGPT identity discovery did not match OpenAI; try again.",
             ));
@@ -587,10 +585,10 @@ fn unix_now() -> u64 {
         .as_secs()
 }
 
-fn safe_jwks_uri(value: &str) -> bool {
+fn safe_jwks_uri(value: &str, allow_insecure: bool) -> bool {
     reqwest::Url::parse(value).is_ok_and(|url| {
         url.scheme() == "https"
-            || (url.scheme() == "http"
+            || (allow_insecure && url.scheme() == "http"
                 && url
                     .host_str()
                     .is_some_and(|host| host == "127.0.0.1" || host == "localhost"))

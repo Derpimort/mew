@@ -8,7 +8,6 @@ pub struct Credentials {
     pub subject: String,
     pub email: Option<String>,
     pub refresh_token: String,
-    pub id_token: String,
     pub scopes: Vec<String>,
 }
 
@@ -49,13 +48,8 @@ impl FileCredentialStore {
     }
 
     #[cfg(not(unix))]
-    fn write_private(&self, json: &[u8]) -> Result<(), String> {
-        if let Some(parent) = self.path.parent() {
-            fs::create_dir_all(parent).map_err(|error| error.to_string())?;
-        }
-        let temporary = self.path.with_extension("tmp");
-        fs::write(&temporary, json).map_err(|error| error.to_string())?;
-        fs::rename(temporary, &self.path).map_err(|error| error.to_string())
+    fn write_private(&self, _json: &[u8]) -> Result<(), String> {
+        Err("the private file fallback needs Unix owner permissions; enable the OS credential store".into())
     }
 }
 

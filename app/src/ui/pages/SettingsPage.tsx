@@ -1291,7 +1291,7 @@ const SIDECAR_STATE: Record<
   },
 }
 
-function PrivacyModelCard() {
+export function PrivacyModelCard() {
   const settings = useMew((s) => s.settings)
   const updateSettings = useMew((s) => s.updateSettings)
   const exportData = useMew((s) => s.exportData)

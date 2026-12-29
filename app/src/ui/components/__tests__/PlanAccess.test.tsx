@@ -45,6 +45,7 @@ describe('ChatGPT plan Settings card', () => {
     )
     expect(html).toContain('owner@example.test')
     expect(html).toContain('Model A')
+    expect(html).toContain('class="rs plan-model"')
     expect(html).toContain('Manage usage')
     expect(html).toContain('Sign out')
     expect(html).toContain('OS secret store')
@@ -66,17 +67,18 @@ describe('ChatGPT plan Settings card', () => {
 
   it('names the one fix for an ineligible plan', () => {
     const html = renderToStaticMarkup(<PlanAccessCard {...props({ issue: 'not-eligible' })} />)
-    expect(html).toContain('cannot use plan sharing')
+    expect(html).toContain('workspace admin')
     expect(html).toContain('Choose My key')
   })
 
   it('names Manage usage for a shared usage limit', () => {
     const html = renderToStaticMarkup(<PlanAccessCard {...props({ issue: 'usage-limit' })} />)
-    expect(html).toContain('shared usage limit')
+    expect(html).toContain('has reached its shared usage limit')
     expect(html).toContain('Manage usage')
+    expect(html).not.toContain('paused')
   })
 
-  it('labels the owner-only Linux file fallback', () => {
+  it('labels the Linux file fallback in owner words', () => {
     const html = renderToStaticMarkup(
       <PlanAccessCard
         {...props({
@@ -88,7 +90,8 @@ describe('ChatGPT plan Settings card', () => {
         })}
       />
     )
-    expect(html).toContain('owner-only file (0600)')
-    expect(html).toContain('no OS secret service answered')
+    expect(html).toContain('a file only you can read (0600)')
+    expect(html).toContain('Linux secure storage is unavailable')
+    expect(html).not.toContain('no OS secret service answered')
   })
 })

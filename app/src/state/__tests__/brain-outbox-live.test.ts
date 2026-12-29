@@ -1,0 +1,125 @@
+/* Live proof for the brain outbox (MEMORY S3) — requires a running
+   `gbrain serve --http` at the pin (desktop/gbrain.version) and is env-gated
+   so CI never depends on it:
+   MEW_BRAIN_LIVE=1 MEW_BRAIN_URL=http://127.0.0.1:3131 MEW_BRAIN_TOKEN=gbrain_… \
+     npx vitest run brain-outbox-live
+
+   The drain as it ships, over the shipping port (createGbrainHttp), with the
+   Map-backed ledger standing in for IndexedDB. What it relies on from gbrain,
+   proven here: put_page acknowledges, get_page reads the same fence back (so
+   the hash the outbox keeps is the hash that landed), and the same bytes sent
+   twice read back unchanged. */
+
+import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { createGbrainHttp } from '../../adapters/brain/gbrainHttp'
+import { parseRecord } from '../../adapters/brain/records'
+import { recordHash, slugOfRef } from '../../adapters/brain/recordRender'
+import { createMemoryOutboxLedger } from '../../adapters/brain/syncStore'
+import type { BrainRecordPage } from '../../adapters/brain/types'
+import { refsOf } from '../../domain/memorySync'
+import type { MemoryEvent } from '../../domain/types'
+import { createBrainOutbox } from '../brainOutbox'
+import { setBrainRecords } from '../brainSync'
+
+const LIVE = process.env.MEW_BRAIN_LIVE === '1'
+const URL_ = (process.env.MEW_BRAIN_URL ?? 'http://localhost:3131').replace(/\/$/, '')
+const TOKEN = process.env.MEW_BRAIN_TOKEN ?? ''
+
+describe.skipIf(!LIVE)('the brain outbox, live on the pinned gbrain', () => {
+  /* run-unique names, so every run writes fresh pages */
+  const run = Date.now().toString(36)
+  const port = createGbrainHttp({ url: () => URL_, token: () => TOKEN, enabled: () => true })
+  const sent: string[] = []
+  const brain = {
+    putRecord: async (page: BrainRecordPage) => {
+      sent.push(page.slug)
+      await port.putRecord(page)
+    },
+  }
+  let memory: MemoryEvent[] = []
+  const disk = new Map<string, MemoryEvent>()
+  const ledger = createMemoryOutboxLedger({ memory: disk })
+  const outbox = createBrainOutbox({
+    openLedger: () => ledger,
+    brain,
+    brainKey: () => `endpoint:${URL_}`,
+    brainOn: () => true,
+    link: () => URL_,
+    memory: () => memory,
+    ready: () => true,
+    now: () => Date.now(),
+  })
+  const row = (id: string, kind: MemoryEvent['kind'], extra: Partial<MemoryEvent> = {}) =>
+    ({ id: `${run}-${id}`, ts: Date.now(), kind, dayKey: '2026-12-29', ...extra }) as MemoryEvent
+  const save = async (evs: MemoryEvent[]) => {
+    memory = [...memory, ...evs]
+    await outbox.save(evs)
+  }
+  const pageOn = async (slug: string) => {
+    const got = await port.getPage(slug)
+    return got?.body ? parseRecord(got.body) : null
+  }
+
+  beforeAll(() => setBrainRecords(true))
+  afterAll(() => setBrainRecords(false))
+
+  it('each changed page lands once and reads back as the local copy', async () => {
+    const pref = row('pref', 'preference', {
+      pref: {
+        kind: 'time-default',
+        match: `gym ${run}`,
+        value: 'starts 07:00',
+        stated: 'gym at 7',
+      },
+    })
+    const done = row('done', 'completed', { title: 'Deck polish', tag: 'work', startMin: 840 })
+    await save([pref, done])
+    for (let i = 0; i < 10; i++)
+      await save([
+        row(`rule-${i}`, 'learned_rule', {
+          rule: { match: `deep work ${run}`, durationMin: 30 + i },
+        }),
+      ])
+    await outbox.drain(true)
+
+    const device = await ledger.deviceId()
+    const slugs = refsOf(memory).map((r) => slugOfRef(r, device))
+    /* three pages, one send each: ten edits of one rule are one page */
+    expect([...sent].sort()).toEqual([...slugs].sort())
+    expect(await ledger.dirty(`endpoint:${URL_}`)).toEqual([])
+    expect(await pageOn(slugs[0])).toMatchObject({
+      rec: 'preference',
+      status: 'active',
+      event: pref,
+    })
+    expect(await pageOn(slugs[1])).toMatchObject({ rec: 'events', events: [done] })
+    expect(await pageOn(slugs[2])).toMatchObject({
+      rec: 'learned_rule',
+      event: memory.at(-1),
+    })
+    /* what the ledger says landed is what gbrain holds, hash for hash */
+    const base = await ledger.base(`endpoint:${URL_}`)
+    expect(base.map((b) => b.slug).sort()).toEqual([...slugs].sort())
+    for (const b of base)
+      expect(recordHash((await port.getPage(b.slug))!.body!), b.slug).toBe(b.hash)
+    console.log(`ok ${sent.length} sends for ${slugs.length} pages: ${slugs.join(', ')}`)
+  }, 60_000)
+
+  it('undoing the only remember retires its page on the brain', async () => {
+    const pref = memory.find((e) => e.kind === 'preference')!
+    const device = await ledger.deviceId()
+    const slug = slugOfRef(refsOf([pref])[0], device)
+    sent.length = 0
+    memory = memory.filter((e) => e.id !== pref.id)
+    await outbox.remove([pref.id])
+    await outbox.drain(true)
+    expect(sent).toEqual([slug])
+    expect(await pageOn(slug)).toMatchObject({ rec: 'preference', status: 'retired', event: null })
+
+    /* nothing changed since: a second drain sends nothing */
+    sent.length = 0
+    await outbox.drain(true)
+    expect(sent).toEqual([])
+    console.log(`ok ${slug} retired on the brain`)
+  }, 60_000)
+})

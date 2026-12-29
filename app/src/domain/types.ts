@@ -4,6 +4,7 @@
 import type { Rrule } from './recurrence'
 import type { Scenario } from './scenarios'
 import type { LearnedRule } from './prefs'
+import type { OptionPreview } from './preview'
 
 export type Tag = 'work' | 'private' | 'health' | 'rest'
 export type BlockStatus = 'open' | 'done' | 'rolled'
@@ -164,6 +165,9 @@ export interface NudgeAction {
   id: string
   label: string
   kind: 'primary' | 'secondary'
+  /** what the tap would do to the week (domain/preview.ts), for an action that
+      changes it — the morning proposal's "use this day" carries one */
+  preview?: OptionPreview
 }
 
 /** A clickable option chip on a mew message (#254 · offer_choices). A pick
@@ -174,6 +178,15 @@ export interface ChatChoice {
   label: string
   reply: string
   picked?: boolean
+  /** what the pick would do to the week (domain/preview.ts): every chip MEW
+      posts carries one, `ghosts: []` when the pick leaves the week as it is.
+      Optional on the type so chips stored before it rehydrate as they were. */
+  preview?: OptionPreview
+  /** the pick applies `preview` through the executor as one undo step, while
+      the preview still describes the live week (an alternative MEW offers
+      beside what it just did); otherwise, and without this, the pick speaks
+      `reply` */
+  appliesPreview?: boolean
 }
 
 /** A plan scenario as chat carries it (#293 · propose_scenarios): the engine's
@@ -184,6 +197,9 @@ export interface ChatChoice {
     of the engine shape, so persistence and the engine can never drift. */
 export interface StoredScenario extends Scenario {
   picked?: boolean
+  /** the scenario's places as ghosts (domain/preview.ts scenarioPreview) —
+      every scenario MEW posts carries one */
+  preview?: OptionPreview
 }
 
 /** A tool card's lifecycle (#282). `running` is only ever live — hydration maps
@@ -265,6 +281,9 @@ export interface MemoryEvent {
   ts: number
   kind: MemoryKind
   dayKey: string
+  /** the device the event was created on (MEMORY: the brain outbox stamps it,
+      migration stamps older rows); travels with the row everywhere */
+  by?: string
   tag?: Tag
   plannedMin?: number
   deep?: boolean
