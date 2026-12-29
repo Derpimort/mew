@@ -47,6 +47,14 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   to wait for MEW's turn to finish, so other apps can drive MEW with exactly the tools a chat turn
   uses, and a new check keeps the wording MEW's model reads moving toward plain "here is what to
   do" guidance.
+- MEW has one page format for everything it remembers, ready for the brain to become its memory of
+  record. Standing rules with their full detail, learned rules, forgets, each day's log and each
+  week's summary all render to a gbrain page, with readable lines on top and the exact record in one
+  JSON block, and read back exactly. Dates and times like 2026-12-29 and 7:00 stay as written, and
+  an older MEW on the same brain still reads every rule this one keeps. The pages MEW writes today
+  stay exactly as they are until that switch.
+- Brain sync gains acknowledged record writes, complete change-feed pagination, and page reads that
+  recognise a missing page.
 
 ## [2026.12.0] — 2026-12-29
 
