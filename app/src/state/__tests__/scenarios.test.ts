@@ -1136,6 +1136,46 @@ describe('the end of the day', () => {
         )
     ).toBe(true)
   })
+
+  it('a storage without foldMemory keeps the week through two nights, as the atomic fold does', async () => {
+    await fresh(TUE(9, 40))
+    /* this fake storage has no foldMemory, so the night takes the fallback
+       (save, then delete). An upgraded week: its old summary and one
+       completion; a second completion arrives before the next night. */
+    const completed = (id: string, day: string, ts: number): MemoryEvent => ({
+      id,
+      ts,
+      kind: 'completed',
+      dayKey: day,
+      plannedMin: 30,
+      deep: true,
+    })
+    const add = (...es: MemoryEvent[]) => {
+      es.forEach((e) => fakeDb.memory.set(e.id, e))
+      useMew.setState((s) => ({ memory: [...s.memory, ...es] }))
+    }
+    const week = () => fakeDb.memory.get('ws:2026-w13:local') as MemoryEvent | undefined
+    add(
+      {
+        id: 'legacy-w13',
+        ts: 1,
+        kind: 'weekly_summary',
+        dayKey: '2026-03-25',
+        summary: { completed: 2, rolled: 0, deepMin: 60, restKept: 0, restSkipped: 0, drifts: 0 },
+      },
+      completed('c3', '2026-03-26', 3)
+    )
+
+    at(new Date(2026, 5, 10, 8, 45)) // night 1
+    await settle()
+    expect(week()?.summary?.completed).toBe(3)
+
+    add(completed('c4', '2026-03-27', 4))
+    at(new Date(2026, 5, 11, 8, 45)) // night 2: the summary absorbs its own row
+    await settle()
+    expect(week()?.summary).toMatchObject({ completed: 4, deepMin: 120 })
+    expect(['legacy-w13', 'c3', 'c4'].filter((id) => fakeDb.memory.has(id))).toEqual([])
+  })
 })
 
 describe('clear → fresh start → replan (the restart journey)', () => {

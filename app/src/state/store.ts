@@ -6831,23 +6831,28 @@ export const useMew = create<MewState>((set, get) => {
           if (result.removedIds.length) {
             set({ memory: result.kept })
             queueBackup()
+            const foldFailed = (err: unknown) =>
+              log.warn(
+                'memory/consolidate',
+                { note: 'the fold will retry on the next launch' },
+                err
+              )
             if (brainRecordsOn()) {
-              void records.fold(result.summaries, result.removedIds).catch(() => {})
+              void records.fold(result.summaries, result.removedIds).catch(foldFailed)
             } else {
               void (async () => {
                 if (storage.foldMemory)
                   await storage.foldMemory(result.summaries, result.removedIds)
                 else {
+                  /* saves first, so it must keep what it saves: from a week's
+                     second night removedIds also names the summary's own
+                     deterministic id. A crash in between double-counts until
+                     the next fold and never loses the week. */
+                  const saving = new Set(result.summaries.map((e) => e.id))
                   await storage.putMemory(result.summaries)
-                  await storage.deleteMemory(result.removedIds)
+                  await storage.deleteMemory(result.removedIds.filter((id) => !saving.has(id)))
                 }
-              })().catch((err) =>
-                log.warn(
-                  'memory/consolidate',
-                  { note: 'the fold will retry on the next launch' },
-                  err
-                )
-              )
+              })().catch(foldFailed)
             }
           }
         }
