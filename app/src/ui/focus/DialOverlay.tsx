@@ -1,4 +1,4 @@
-import { memo, useEffect, useRef, type ReactNode } from 'react'
+import { useEffect, useRef } from 'react'
 import type { Block } from '../../domain/types'
 import { fmtDow, fmtTime } from '../../domain/time'
 import { isAllDay, isBackground } from '../../domain/week'
@@ -6,54 +6,22 @@ import { clockDeg, rArc } from '../components/dialGeometry'
 import { crossDaySpan, OG } from '../components/orbitGeometry'
 import { getFocusLinkSnapshot, subscribeFocusLink, type FocusLit } from './focusLink'
 
-const ReadoutItem = memo(function ReadoutItem({
-  item,
-  viewDayKey,
-}: {
-  item: Block
-  viewDayKey: string
-}) {
-  return (
-    <div className="focus-readout-item" data-block-id={item.id} style={{ visibility: 'hidden' }}>
-      {readoutContent(item, viewDayKey)}
-    </div>
-  )
-})
-
-function readoutContent(item: Block, viewDayKey: string): ReactNode {
+function readoutText(item: Block, viewDayKey: string) {
   const title = item.title.split('—')[0].trim()
   if (isAllDay(item)) {
-    return (
-      <>
-        <span className="pri-range">
-          all day
-          {item.endDayKey && item.endDayKey > viewDayKey && (
-            <span className="xd">→ {fmtDow(item.endDayKey).toLowerCase()}</span>
-          )}
-        </span>
-        <span className="pri-sub">{title}</span>
-      </>
-    )
+    return {
+      range: `all day${item.endDayKey && item.endDayKey > viewDayKey ? ` → ${fmtDow(item.endDayKey).toLowerCase()}` : ''}`,
+      title,
+    }
   }
   const span = crossDaySpan(item.startMin, item.endMin)
   const dueOnly = isBackground(item) && item.due != null
-  return (
-    <>
-      <span className="pri-range">
-        {dueOnly ? (
-          <>due {fmtTime(item.due!)}</>
-        ) : (
-          <>
-            {fmtTime(item.startMin)}
-            <span className="dash">–</span>
-            {fmtTime(span.endLabelMin)}
-            {span.continuesAfter && <span className="xd">+1d</span>}
-          </>
-        )}
-      </span>
-      <span className="pri-sub">{title}</span>
-    </>
-  )
+  return {
+    range: dueOnly
+      ? `due ${fmtTime(item.due!)}`
+      : `${fmtTime(item.startMin)}–${fmtTime(span.endLabelMin)}${span.continuesAfter ? ' +1d' : ''}`,
+    title,
+  }
 }
 
 export function DialOverlay({
@@ -68,6 +36,7 @@ export function DialOverlay({
   viewDayKey: string
 }) {
   const ref = useRef<HTMLCanvasElement>(null)
+  const hintRef = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
     const stage = ref.current?.closest('.nx-stage') as HTMLElement | null
@@ -84,16 +53,13 @@ export function DialOverlay({
         stage
           .querySelector(`[data-block-id="${CSS.escape(id)}"]`)
           ?.setAttribute('data-focus-lit', '')
-      for (const item of stage.querySelectorAll('.focus-readout-item[data-block-id]')) {
-        ;(item as HTMLElement).style.visibility =
-          item.getAttribute('data-block-id') === id ? 'visible' : 'hidden'
-      }
-      const idle = stage.querySelector('.focus-readout-idle') as HTMLElement | null
-      if (idle) idle.style.visibility = block ? 'hidden' : 'visible'
       const canvas = ref.current
       const context = canvas?.getContext('2d')
-      context?.clearRect(0, 0, OG.w, OG.h)
-      if (context && block && !isAllDay(block)) {
+      if (!context) return
+      context.setTransform(1, 0, 0, 1, 0, 0)
+      context.clearRect(0, 0, OG.w, OG.h)
+      context.setTransform(1, 0, 0, 1, OG.ox, 0)
+      if (block && !isAllDay(block)) {
         const span = crossDaySpan(block.startMin, block.endMin)
         const dueBg = isBackground(block) && block.due != null
         const radius = radii.get(block.id) ?? OG.ro
@@ -106,13 +72,34 @@ export function DialOverlay({
             clockDeg((dueBg ? block.due! : span.drawEnd) / 60)
           )
         )
-        context.setTransform(1, 0, 0, 1, OG.ox, 0)
         context.strokeStyle = getComputedStyle(canvas!)
           .getPropertyValue(block.tag === 'work' ? '--ice' : '--teal')
           .trim()
         context.lineWidth = 7
         context.lineCap = 'round'
         context.stroke(path)
+      }
+      if (hintRef.current) {
+        hintRef.current.setAttribute(
+          'aria-label',
+          block
+            ? `${readoutText(block, viewDayKey).title}, ${readoutText(block, viewDayKey).range}`
+            : 'hover any item for its time · click to open'
+        )
+      }
+      if (block || stage.dataset.dialHover === 'true') {
+        const { range, title } = block
+          ? readoutText(block, viewDayKey)
+          : { range: 'hover any item for its time · click to open', title: '' }
+        context.textAlign = 'center'
+        context.fillStyle = getComputedStyle(canvas!).getPropertyValue('--ink').trim()
+        context.font = '600 14px "JetBrains Mono"'
+        context.fillText(range, OG.cx + OG.ox, OG.h - 42)
+        if (title) {
+          context.fillStyle = getComputedStyle(canvas!).getPropertyValue('--muted').trim()
+          context.font = '600 11.5px "Hanken Grotesk"'
+          context.fillText(title, OG.cx + OG.ox, OG.h - 26)
+        }
       }
     }
     apply(getFocusLinkSnapshot().lit)
@@ -122,7 +109,7 @@ export function DialOverlay({
       stage.dataset.focusLitId = ''
       for (const group of groups) group.removeAttribute('data-focus-lit')
     }
-  }, [badges, radii, vis])
+  }, [badges, radii, viewDayKey, vis])
 
   return (
     <>
@@ -133,26 +120,9 @@ export function DialOverlay({
         height={OG.h}
         aria-hidden="true"
       />
-      <div
-        id="dial-hint"
-        className="pri-readout dial-reveal focus-linked-readout"
-        style={{
-          left: `calc(${OG.cx + OG.ox}px * var(--dial-s, 1))`,
-          top: `calc(${OG.h - 42}px * var(--dial-s, 1))`,
-          pointerEvents: 'none',
-        }}
-      >
-        <div className="focus-readout-item focus-readout-idle">
-          <span className="pri-idle">hover any item for its time · click to open</span>
-        </div>
-        {[...badges, ...vis].map((item) => (
-          <ReadoutItem key={item.id} item={item} viewDayKey={viewDayKey} />
-        ))}
-
-        <span className="sr-only">
-          Use arrow keys to move between tasks, Enter to bring a task to the centre, Space to open
-          its details, Escape to let the centre task run in the background.
-        </span>
+      <div ref={hintRef} id="dial-hint" className="sr-only">
+        Use arrow keys to move between tasks, Enter to bring a task to the centre, Space to open its
+        details, Escape to let the centre task run in the background.
       </div>
     </>
   )
