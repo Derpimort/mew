@@ -1,0 +1,160 @@
+/* The fit check (PLANNER slice 3, design 1.2) — pure. Does a day hold what the
+   owner asked of it? Two sums against the plannable hours: every flexible
+   piece at its shortest, and every one at its longest. "Fits at your minimums
+   with zero slack; at your maximums it runs 2h over" is the answer, a plain
+   calculation for the model and the person. It informs; it never blocks a
+   placement.
+
+   What a day is asked to hold:
+   - held time: the blocks already on it (union, clipped to the hours), done or
+     open. Optional, background, all-day and rolled blocks hold no time here,
+     as in the load math.
+   - each rule not yet on the day as a block of its own match:
+     an anchor with a length; a flex piece (its shortest, 0 when skippable, and
+     its longest); a float's slot; a minutes budget's daily floor on its days,
+     less what the day already holds for it and what its own flex pieces cover.
+   A rule already on the day is in held time, so it counts once. */
+
+import { dowOf, minutesOn, spanText } from './ledger'
+import { matchesPref } from './prefs'
+import type { Block, Dow, PlannableHours, PrefKind, PrefPayload } from './types'
+import { isAllDay, isBackground } from './week'
+
+export interface FitPart {
+  kind: PrefKind
+  match: string
+  minMin: number
+  maxMin: number
+}
+
+export interface FitReport {
+  dayKey: string
+  /** the plannable hours' length */
+  availableMin: number
+  /** what the day's blocks already hold inside the hours */
+  heldMin: number
+  /** held + every rule at its minimum / its maximum */
+  minDemandMin: number
+  maxDemandMin: number
+  /** available − minDemand: room left at the minimums (negative = over) */
+  slackAtMinMin: number
+  /** maxDemand − available when the maximums run over, else 0 */
+  overAtMaxMin: number
+  /** the rules that add to the day beyond its blocks */
+  parts: FitPart[]
+  line: string
+}
+
+const WEEKDAYS: readonly Dow[] = ['mon', 'tue', 'wed', 'thu', 'fri']
+
+/** minutes inside [start, end) covered by at least one of the spans */
+function unionMin(spans: { s: number; e: number }[], start: number, end: number): number {
+  const clipped = spans
+    .map(({ s, e }) => ({ s: Math.max(s, start), e: Math.min(e, end) }))
+    .filter(({ s, e }) => e > s)
+    .sort((a, b) => a.s - b.s)
+  let total = 0
+  let at = start
+  for (const { s, e } of clipped) {
+    const from = Math.max(s, at)
+    if (e > from) {
+      total += e - from
+      at = e
+    }
+  }
+  return total
+}
+
+export function fitCheck(
+  blocks: readonly Block[],
+  dayKey: string,
+  prefs: readonly PrefPayload[],
+  hours: PlannableHours
+): FitReport {
+  const day = blocks.filter(
+    (b) =>
+      b.dayKey === dayKey &&
+      b.status !== 'rolled' &&
+      !b.optional &&
+      !isAllDay(b) &&
+      !isBackground(b)
+  )
+  const availableMin = Math.max(0, hours.endMin - hours.startMin)
+  const heldMin = unionMin(
+    day.map((b) => ({ s: b.startMin, e: b.endMin })),
+    hours.startMin,
+    hours.endMin
+  )
+  const onDay = (match: string) => day.some((b) => matchesPref(b.title, match))
+  const dow = dowOf(dayKey)
+
+  const parts: FitPart[] = []
+  for (const p of prefs) {
+    const s = p.spec
+    if (!s || onDay(p.match)) continue
+    if (s.t === 'anchor' && s.durationMin)
+      parts.push({ kind: p.kind, match: p.match, minMin: s.durationMin, maxMin: s.durationMin })
+    else if (s.t === 'flex')
+      parts.push({
+        kind: p.kind,
+        match: p.match,
+        minMin: s.skippable ? 0 : s.minMin,
+        maxMin: s.maxMin,
+      })
+    else if (s.t === 'float')
+      parts.push({
+        kind: p.kind,
+        match: p.match,
+        minMin: s.endMin - s.startMin,
+        maxMin: s.endMin - s.startMin,
+      })
+  }
+  /* a minutes budget's daily floor, after what the day holds for it and what
+     its own flex pieces (a flex whose match names the budget's) cover */
+  for (const p of prefs) {
+    const s = p.spec
+    if (s?.t !== 'budget' || s.unit !== 'min' || !s.dailyFloorMin) continue
+    if (!(s.days?.length ? s.days : WEEKDAYS).includes(dow)) continue
+    const need = Math.max(0, s.dailyFloorMin - minutesOn(day, dayKey, p.match))
+    const covering = parts.filter((x) => x.kind === 'flex' && matchesPref(x.match, p.match))
+    const minMin = Math.max(0, need - covering.reduce((n, x) => n + x.minMin, 0))
+    const maxMin = Math.max(0, need - covering.reduce((n, x) => n + x.maxMin, 0))
+    if (minMin || maxMin) parts.push({ kind: p.kind, match: p.match, minMin, maxMin })
+  }
+
+  const minDemandMin = heldMin + parts.reduce((n, x) => n + x.minMin, 0)
+  const maxDemandMin = heldMin + parts.reduce((n, x) => n + x.maxMin, 0)
+  const slackAtMinMin = availableMin - minDemandMin
+  const overAtMaxMin = Math.max(0, maxDemandMin - availableMin)
+  return {
+    dayKey,
+    availableMin,
+    heldMin,
+    minDemandMin,
+    maxDemandMin,
+    slackAtMinMin,
+    overAtMaxMin,
+    parts,
+    line: fitLine(availableMin, minDemandMin, maxDemandMin, parts.length > 0),
+  }
+}
+
+/** The fit in words; each reading starts with its verb, so "Today " + line
+    reads as a sentence. */
+export function fitLine(
+  availableMin: number,
+  minDemandMin: number,
+  maxDemandMin: number,
+  hasRules: boolean
+): string {
+  const room = (n: number, word: string) => (n > 0 ? `${spanText(n)} ${word}` : 'zero slack')
+  if (!hasRules)
+    return minDemandMin <= availableMin
+      ? `fits with ${room(availableMin - minDemandMin, 'to spare')}`
+      : `runs ${spanText(minDemandMin - availableMin)} past your hours`
+  if (maxDemandMin <= availableMin)
+    return `fits at your maximums with ${room(availableMin - maxDemandMin, 'to spare')}`
+  if (minDemandMin <= availableMin)
+    return `fits at your minimums with ${room(availableMin - minDemandMin, 'of slack')}; at your maximums it runs ${spanText(maxDemandMin - availableMin)} over`
+  return `runs ${spanText(minDemandMin - availableMin)} over at your minimums and ${spanText(maxDemandMin - availableMin)} over at your maximums; trimming the lowest priority first makes room`
+}
