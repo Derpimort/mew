@@ -11,8 +11,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useMew, useLive, clockNow } from '../../state/store'
 import type { Block } from '../../domain/types'
-import { dayKey, fmtDow, fmtTime, minOfDay } from '../../domain/time'
-import { isAllDay, isBackground } from '../../domain/week'
+import { dayKey, fmtTime, minOfDay } from '../../domain/time'
+import { isBackground } from '../../domain/week'
 import { clockDeg, dialKeyAction, rArc, rPolar, sector } from './dialGeometry'
 import {
   arcAriaLabel,
@@ -42,6 +42,8 @@ import { DayPicker } from './DayPicker'
 import { ThreadRail } from './ThreadRail'
 import StaggeredText from '../react-bits/staggered-text'
 import type { DialTextMode } from '../focus/focusLayout'
+import { DialOverlay } from '../focus/DialOverlay'
+import { clearFocusLit, setFocusLit } from '../focus/focusLink'
 import {
   dayLine,
   dayRelation,
@@ -260,7 +262,7 @@ export function FocusOrbit({
   /* declutter: at rest the face shows only arcs + now-hand + the centre. Hovering
      the dial reveals the labels, leader pointers, and the chip — details on
      demand, not always-on. */
-  const [dialHover, setDialHover] = useState(false)
+  const dialHover = false
 
   /* a click on any item opens its detail card (centred, with actions —
      Start now / Done / Interrupt / Move). The card is where the week changes. */
@@ -359,7 +361,11 @@ export function FocusOrbit({
         badgeRef={(id) => (el) => {
           arcRefs.current.set(id, el)
         }}
-        onHover={setHover}
+        onHover={(id) => {
+          setHover(id)
+          if (id) setFocusLit(id, 'dial')
+          else clearFocusLit(undefined, 'dial')
+        }}
         onFocusBadge={(id) => {
           setKbFocus(id)
           setBadgeFocus(id)
@@ -401,8 +407,12 @@ export function FocusOrbit({
       aria-label={dialAriaLabel(viewDayKey, todayKey)}
       aria-describedby="dial-hint"
       onClick={() => setCardId(null)}
-      onMouseEnter={() => setDialHover(true)}
-      onMouseLeave={() => setDialHover(false)}
+      onMouseEnter={(event) => {
+        event.currentTarget.dataset.dialHover = 'true'
+      }}
+      onMouseLeave={(event) => {
+        event.currentTarget.dataset.dialHover = 'false'
+      }}
     >
       {/* announced first on load so a screen-reader user has context before the
           arcs (visually hidden — the clock face IS the visible heading) */}
@@ -566,8 +576,8 @@ export function FocusOrbit({
           const [ex, ey] = rPolar(OG.cx, OG.cy, r, d1)
           const lbl = labels.get(b.id) // open blocks only; done are quiet markers
           const handlers = {
-            onMouseEnter: () => setHover(b.id),
-            onMouseLeave: () => setHover(null),
+            onMouseEnter: () => setFocusLit(b.id, 'dial'),
+            onMouseLeave: () => clearFocusLit(b.id, 'dial'),
             onClick: (ev: React.MouseEvent) => {
               ev.stopPropagation()
               openCard(b.id) // every item opens its centred card with actions
@@ -585,7 +595,7 @@ export function FocusOrbit({
                   : `@ ${fmtTime(b.startMin)}`
           const arcPath = rArc(OG.cx, OG.cy, r, d0, d1)
           return (
-            <g key={b.id}>
+            <g key={b.id} data-block-id={b.id}>
               {/* keyboard focus ring: drawn (not a CSS box-outline, which reads
                   oddly on a thin SVG arc) in the full-saturation accent so it
                   clears 3:1 over both the stage and a same-coloured arc, with a
@@ -637,7 +647,11 @@ export function FocusOrbit({
                   arcRefs.current.set(b.id, el)
                 }}
                 onKeyDown={onArcKeyDown(b.id)}
-                onFocus={() => setKbFocus(b.id)}
+                onFocus={() => {
+                  setKbFocus(b.id)
+                  setFocusLit(b.id, 'dial')
+                }}
+                onBlur={() => clearFocusLit(b.id, 'dial')}
                 style={{ cursor: 'pointer' }}
                 {...handlers}
               />
@@ -837,6 +851,8 @@ export function FocusOrbit({
           })()}
       </svg>
 
+      <DialOverlay vis={vis} badges={badges} radii={radii} viewDayKey={viewDayKey} />
+
       {/* center: countdown → meta → task → demote chip; or "Nothing holds you.";
           or, on another day, that day itself — never a fabricated current (#23) */}
       {current ? (
@@ -976,77 +992,6 @@ export function FocusOrbit({
           />
         )
       })()}
-
-      {/* Hover readout — a glanceable timeslot, parked in the stage's bottom strip
-          (its original home), in the clear band below the 6 o'clock numeral so it
-          never sits under an arc. Calendar-tooltip hierarchy: the TIME RANGE is the
-          hero (mono, full-contrast --ink, ~14px); the title is the quiet second
-          line. When nothing's hovered the same slot carries a faint affordance, so
-          there's never a separate strip crossing the arcs. */}
-      <div
-        id="dial-hint"
-        className="pri-readout dial-reveal"
-        style={{
-          left: `calc(${OG.cx + OG.ox}px * var(--dial-s, 1))`,
-          top: `calc(${OG.h - 42}px * var(--dial-s, 1))`,
-          opacity: dialHover ? 1 : 0,
-          pointerEvents: 'none',
-        }}
-      >
-        {(() => {
-          const hb = hover
-            ? (vis.find((b) => b.id === hover) ?? badges.find((b) => b.id === hover))
-            : null
-          if (hb && isAllDay(hb)) {
-            /* a badge's readout: the whole day, never a clock span */
-            return (
-              <>
-                <span className="pri-range">
-                  all day
-                  {hb.endDayKey && hb.endDayKey > viewDayKey && (
-                    <span className="xd">→ {fmtDow(hb.endDayKey).toLowerCase()}</span>
-                  )}
-                </span>
-                <span className="pri-sub">{hb.title.split('—')[0].trim()}</span>
-              </>
-            )
-          }
-          if (hb) {
-            const t = hb.title.split('—')[0].trim()
-            const dueOnly = isBackground(hb) && hb.due != null
-            /* crossDaySpan is the single source of truth for "spills into
-               tomorrow": continuesAfter covers BOTH stored shapes (unfolded
-               endMin>1440 and folded endMin<=startMin), and endLabelMin is the
-               true end folded into [0,24h) — so the +1d cue and the end time
-               agree no matter how the block was stored. */
-            const hSpan = crossDaySpan(hb.startMin, hb.endMin)
-            return (
-              <>
-                <span className="pri-range">
-                  {dueOnly ? (
-                    <>due {fmtTime(hb.due!)}</>
-                  ) : (
-                    <>
-                      {fmtTime(hb.startMin)}
-                      <span className="dash">–</span>
-                      {fmtTime(hSpan.endLabelMin)}
-                      {hSpan.continuesAfter && <span className="xd">+1d</span>}
-                    </>
-                  )}
-                </span>
-                <span className="pri-sub">{t}</span>
-              </>
-            )
-          }
-          return <span className="pri-idle">hover any item for its time · click to open</span>
-        })()}
-        {/* keyboard guidance, always present so aria-describedby is stable; the
-            visual line above stays mouse-worded by design — this is for AT only */}
-        <span className="sr-only">
-          Use arrow keys to move between tasks, Enter to bring a task to the centre, Space to open
-          its details, Escape to let the centre task run in the background.
-        </span>
-      </div>
     </div>
   )
 }

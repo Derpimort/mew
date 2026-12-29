@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type CSSProperties } from 'react'
 import { DayRow } from './DayRow'
 import { windowDayRows, type DayRowModel } from './dayRows'
+import { subscribeFocusLink } from './focusLink'
 
 export function DayList({
   rows,
@@ -41,6 +42,19 @@ export function DayList({
           : (current + (event.key === 'ArrowDown' ? 1 : -1) + rows.length) % rows.length
     if (rows[next]) focusRow(rows[next].id)
   }
+
+  useEffect(
+    () =>
+      subscribeFocusLink(({ lit }) => {
+        if (lit?.source !== 'dial') return
+        followNow.current = false
+        const scroller = scrollerRef.current
+        const index = rows.findIndex((row) => row.id === lit.id)
+        if (!scroller || index < 0) return
+        scroller.scrollTo({ top: index * rowH, behavior: 'auto' })
+      }),
+    [rowH, rows]
+  )
 
   useEffect(() => {
     const scroller = scrollerRef.current

@@ -63,6 +63,55 @@ assert(
   'arrow keys move the row tab stop'
 )
 
+for (let index = 0; index < arcCount; index++) {
+  const row = page.locator('.focus-row').nth(index)
+  const id = await row.getAttribute('data-block-id')
+  await row.hover()
+  await page.waitForSelector(`.nx-stage[data-focus-lit-id="${id}"]`)
+  await page.waitForSelector(`.focus-row.lit[data-block-id="${id}"]`)
+  assert(
+    (await page.locator('.focus-row.lit').count()) === 1,
+    `row ${index + 1} lights exactly one row`
+  )
+  assert(
+    (await page.locator(`[data-block-id="${id}"][data-focus-lit]`).count()) === 1,
+    `row ${index + 1} lights exactly one dial group`
+  )
+
+  const point = await arcs.nth(index).evaluate((arc) => {
+    const midpoint = arc.getPointAtLength(arc.getTotalLength() / 2)
+    const screen = new DOMPoint(midpoint.x, midpoint.y).matrixTransform(arc.getScreenCTM())
+    return { x: screen.x, y: screen.y }
+  })
+  await page.mouse.move(point.x, point.y)
+  await page.waitForSelector(`.focus-row.lit[data-block-id="${id}"]`)
+  const visible = await row.evaluate((element) => {
+    const list = element.closest('.focus-day-list').getBoundingClientRect()
+    const rect = element.getBoundingClientRect()
+    return rect.top >= list.top - 1 && rect.bottom <= list.bottom + 1
+  })
+  assert(visible, `arc ${index + 1} scrolls its row into view`)
+}
+await page.mouse.move(0, 0)
+await page.waitForFunction(() => !document.querySelector('.focus-row.lit'))
+assert(
+  (await page.locator('.nx-stage').getAttribute('data-focus-lit-id')) === '',
+  'leaving clears the dial link'
+)
+await arcs.first().focus()
+await page.waitForSelector('.focus-row.lit')
+const keyboardLitId = await page.locator('.focus-row.lit').getAttribute('data-block-id')
+assert(
+  (await page.locator('.nx-stage').getAttribute('data-focus-lit-id')) === keyboardLitId,
+  'keyboard focus links arc to row'
+)
+await page.evaluate(() => document.activeElement?.blur())
+await page.waitForFunction(() => !document.querySelector('.focus-row.lit'))
+await page.goto(clockUrl(base, '9:40'))
+await page.waitForSelector('.focus-row.current')
+await page.evaluate(() => window.__mewConfigure?.({ hasSeenOnboarding: true }))
+await page.waitForTimeout(500)
+
 const nowInView = await page.locator('.focus-row.current').evaluate((row) => {
   const list = row.closest('.focus-day-list').getBoundingClientRect()
   const rect = row.getBoundingClientRect()
