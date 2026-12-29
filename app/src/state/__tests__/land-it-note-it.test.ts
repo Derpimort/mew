@@ -25,8 +25,7 @@ vi.mock('../../adapters/brain/gbrainHttp', () => brainMock())
 vi.mock('../../adapters/model/aiAdapter', () => aiAdapterMock())
 
 import { useMew } from '../store'
-import { startDrag, startResize } from '../../ui/components/dragGeometry'
-import { dropNoted } from '../../ui/components/useGridDrag'
+import { dropNoted, startDrag, startResize } from '../../ui/components/dragGeometry'
 
 const pristine = useMew.getState()
 const TUE = new Date(2026, 5, 9, 9, 0) // Tuesday, June 9, 09:00

@@ -1260,6 +1260,13 @@
     0 0 0 1.6px rgba(214, 92, 92, 0.9),
     0 0 16px rgba(214, 92, 92, 0.55);
 }
+/* a block the candidate drop lands beside, with a note (PLANNER slice 1b):
+   the drop lands where it falls, so the cue is the calm amber, never red */
+.nxs1 .nxb-blk.noted {
+  box-shadow:
+    0 0 0 1.6px var(--pa),
+    0 0 14px color-mix(in srgb, var(--pa) 45%, transparent);
+}
 /* rejected drop (calendar event or conflict) snapping home */
 .nxb-blk.bounced {
   animation: wkBounce 0.34s ease;
@@ -1303,6 +1310,11 @@
   border-color: rgba(214, 92, 92, 0.95);
   background: rgba(214, 92, 92, 0.16);
   color: #b34141;
+}
+.wk-ghost.noted {
+  border-color: var(--pa);
+  background: color-mix(in srgb, var(--pa) 18%, transparent);
+  color: var(--pal);
 }
 .wk-ghost.external {
   border-style: dotted;

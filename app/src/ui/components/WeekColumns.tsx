@@ -172,11 +172,11 @@ export function WeekColumns() {
   /* drag-to-reschedule (#158): grab a block, slide it across the time-true grid,
      drop it. All gesture/geometry lives in useGridDrag; the store's dragMove is
      the only mutation path. The view just wires the handlers/refs and renders the
-     ghost + conflict glow — staying a thin skin. */
+     ghost + the 'lands with a note' glow — staying a thin skin. */
   const {
     drag,
     ghostBox,
-    dragClash,
+    dragNoted,
     bouncedId,
     gridRef,
     beginPress,
@@ -445,7 +445,7 @@ export function WeekColumns() {
                 const tiny = blkH < 15
                 const inlineTime = !twoLine && !tiny && lanes === 1
                 const isDragSrc = drag?.id === b.id
-                const isClash = dragClash.has(b.id)
+                const isNoted = dragNoted.has(b.id) // lands beside it, with a note (PLANNER 1b)
                 const isBounced = bouncedId === b.id
                 /* edge handles ride owned, open blocks with room to grab (a
                    sliver would swallow its own body); external blocks aren't
@@ -464,7 +464,7 @@ export function WeekColumns() {
                       (b.optional ? ' optional' : '') +
                       (twoLine ? '' : ' thin') +
                       (isDragSrc ? ' drag-src' : '') +
-                      (isClash ? ' clash' : '') +
+                      (isNoted ? ' noted' : '') +
                       (isBounced ? ' bounced' : '')
                     }
                     style={{
@@ -559,14 +559,16 @@ export function WeekColumns() {
         )}
         {/* drag ghost — a 50%-opacity dashed echo of the block at its candidate
             drop, spanning the full target column so a multi-lane landing reads
-            honestly. A conflicting drop glows red (it will bounce); a protected
-            block carries a 'held' cue so its fixed nature stays visible (#158). */}
+            honestly. A drop beside held time takes the calm amber 'lands with a
+            note' tint (PLANNER 1b: it lands, and the reply names the overlap); a
+            protected block carries a 'held' cue so its fixed nature stays visible
+            (#158). */}
         {drag &&
           ghostBox &&
           (() => {
             const b = blocks.find((x) => x.id === drag.id)
             if (!b) return null
-            const conflict = dragClash.size > 0
+            const noted = dragNoted.size > 0
             const top = nxwY(drag.toStartMin / 60, H) + 1.5
             const height = Math.max(
               10,
@@ -577,17 +579,17 @@ export function WeekColumns() {
             return (
               <div
                 className={
-                  'wk-ghost ' + b.tag + (conflict ? ' clash' : '') + (b.external ? ' external' : '')
+                  'wk-ghost ' + b.tag + (noted ? ' noted' : '') + (b.external ? ' external' : '')
                 }
                 style={{ top, height, left: ghostBox.left, width: ghostBox.width }}
                 role="status"
-                aria-label={`${drag.mode === 'resize' ? 'Resizing' : 'Moving'} ${b.title} to ${fmtTime(drag.toStartMin)}–${fmtTime(drag.toStartMin + drag.durationMin)}${conflict ? ', conflicts here' : ''}`}
+                aria-label={`${drag.mode === 'resize' ? 'Resizing' : 'Moving'} ${b.title} to ${fmtTime(drag.toStartMin)}–${fmtTime(drag.toStartMin + drag.durationMin)}${noted ? ', lands with a note' : ''}`}
               >
                 <div className="wk-ghost-t">{b.title}</div>
                 <div className="wk-ghost-m">
                   {fmtTime(drag.toStartMin)}–{fmtTime(drag.toStartMin + drag.durationMin)}
                   {b.external ? ' · calendar — not mine to move' : b.protected ? ' · held' : ''}
-                  {conflict ? ' · conflict' : ''}
+                  {noted ? ' · lands with a note' : ''}
                 </div>
               </div>
             )

@@ -5,7 +5,7 @@
    executor (the only mutation path) then validates and commits. */
 
 import type { Block } from '../../domain/types'
-import { duration, overlaps } from '../../domain/week'
+import { duration, isAllDay, isBackground, isFixedTime, overlaps } from '../../domain/week'
 import { DAY_MIN } from './orbitGeometry'
 
 /** Drop snaps to this grid (minutes) — Google/Outlook use the same 5-min feel. */
@@ -134,6 +134,25 @@ export function ghostConflicts(
       !isTransparent(b) &&
       overlaps(b.startMin, b.endMin, drag.toStartMin, end)
   )
+}
+
+/* same transparency rule the domain uses (conflictsWith / findFreeSlot): an
+   optional block holds no slot unless it's fixed-time; a background block never
+   holds the slot, nor does an all-day label (#27). Kept identical so the live
+   ghost glow matches a real drop. */
+export const dragTransparent = (b: Block): boolean =>
+  (!!b.optional && !isFixedTime(b)) || isBackground(b) || isAllDay(b)
+
+/** The blocks a candidate drop lands beside with a note (PLANNER slice 1b,
+    owner answers Q1-Q3): the drop lands where it falls, and the reply names
+    what it shares time with. A move notes fixed, calendar and protected time,
+    and drifts own flexible work clear (#324), which stays unmarked. A resize
+    moves nothing out of the way, so every overlap in its new span is noted.
+    Mirrors the store's dragMove (heldOverlapNotes, protected counted as a
+    gesture reads it), minus prefs. */
+export function dropNoted(blocks: Block[], next: DragState): Block[] {
+  const overlaps = ghostConflicts(blocks, next, dragTransparent)
+  return next.mode === 'resize' ? overlaps : overlaps.filter((b) => isFixedTime(b) || b.protected)
 }
 
 /** Seed a fresh drag from the block the user grabbed. The candidate drop starts
