@@ -323,8 +323,10 @@ describe('MEMORY S3 — the brain outbox', () => {
     h.release!()
     await run(0)
 
-    /* the own brain gets none of the sidecar's queue … */
-    expect(h.brains.get(OWN_BRAIN)).toBeUndefined()
+    /* the own brain was moved into elsewhere (it has mew/meta), so this
+       device joins it: what it holds goes there, under the own brain's key
+       (MEMORY S6) … */
+    for (const ev of [a, b, c]) expect(landed(OWN_BRAIN, pageOf(ev))).toMatchObject({ event: ev })
     /* … and all three stay queued for the sidecar: the one in flight too,
        since a switch mid-send leaves where it landed unknown */
     expect(

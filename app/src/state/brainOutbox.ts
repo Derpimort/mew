@@ -300,11 +300,16 @@ export function createBrainOutbox(deps: BrainSyncDeps): BrainSync {
     )
   }
 
+  /** Whether pages go to this brain now: not to one a newer MEW moved on
+      (the marks wait here), and not before the move has read and merged
+      what a brain with no mew/meta holds (MEMORY S6). */
+  const sends = (state: SyncState) => !state.readOnly && (state.brainId !== null || !!state.moving)
+
   async function schedule() {
     if (!brainRecordsOn() || !deps.ready() || !deps.brainOn()) return
     const s = st()
     const key = deps.brainKey()
-    if ((await s.syncState(key)).readOnly) return
+    if (!sends(await s.syncState(key))) return
     const rows = await s.dirty(key)
     if (!rows.length) return
     arm(Math.max(holdUntil, Math.min(...rows.map((r) => r.dueAt))))
@@ -314,8 +319,7 @@ export function createBrainOutbox(deps: BrainSyncDeps): BrainSync {
     if (!brainRecordsOn() || !deps.ready() || !deps.brainOn()) return
     const key = deps.brainKey()
     const s = st()
-    /* a brain in a newer format is left as it is: the marks wait here */
-    if ((await s.syncState(key)).readOnly) return
+    if (!sends(await s.syncState(key))) return
     const device = await by()
     const rows = drainPlan(await s.dirty(key), deps.now(), all)
     if (!rows.length) return
@@ -337,8 +341,8 @@ export function createBrainOutbox(deps: BrainSyncDeps): BrainSync {
       const state = rec.rec === 'preference' || rec.rec === 'learned_rule' ? rec : null
       const ts = state ? { ts: state.ts } : undefined
       /* the brain deleted the page and the rule is let go here too: there is
-         nothing to bring back */
-      if (base?.deleted && state?.status !== 'active') {
+         nothing to bring back (a day's log is always brought back) */
+      if (base?.deleted && state && state.status !== 'active') {
         await s.settle(row, page.hash, { ...ts, deleted: base.deleted })
         continue
       }
@@ -468,12 +472,20 @@ export function createBrainOutbox(deps: BrainSyncDeps): BrainSync {
       return 'wait'
     }
     if (moved()) return 'wait'
-    const feed = await deps.brain.listChanged(undefined)
+    const feed = await deps.brain.listChanged(undefined, { includeDeleted: true })
     if (moved()) return 'wait'
     type Found = { slug: string; ref: StateRef; remote: MigrateRemote; mine: boolean }
     const found: Found[] = []
     const unread: { slug: string; updatedAt: string; code: RecordWarning }[] = []
+    /* a page deleted there is no delete here before the move is done: a
+       rule this device holds is restored there and sent (a put alone would
+       leave it deleted), and one let go here too stays as it is */
+    const deletedThere: { slug: string; deletedAt: string }[] = []
     for (const c of feed.pages) {
+      if (c.deletedAt) {
+        if (c.slug !== META_SLUG) deletedThere.push({ slug: c.slug, deletedAt: c.deletedAt })
+        continue
+      }
       if (!c.slug.startsWith('pref/') && !c.slug.startsWith('rule/')) continue
       const page = await deps.brain.getPage(c.slug)
       if (moved()) return 'wait'
@@ -547,6 +559,11 @@ export function createBrainOutbox(deps: BrainSyncDeps): BrainSync {
       notes.push(holdNote(u.slug, u.code))
       baseRows.push({ ...(b ?? { brainKey: key, slug: u.slug, hash: '' }), held: u.updatedAt })
     }
+    for (const d of deletedThere)
+      baseRows.push({
+        ...(bases.get(d.slug) ?? { brainKey: key, slug: d.slug, hash: '' }),
+        deleted: d.deletedAt,
+      })
     const rowsOf = (ref: StateRef) =>
       memory.filter((e) => PAGE_OF[e.kind] === ref.rec && stateKeyOf(e) === ref.key)
     for (const { ref, remote } of remotes.values()) {
@@ -621,7 +638,10 @@ export function createBrainOutbox(deps: BrainSyncDeps): BrainSync {
     const bases = new Map((await s.base(key)).map((b) => [b.slug, b]))
     /* a page the brain holds in a form MEW leaves alone, or refuses, stays
        here; everything else must have gone */
-    const stays = (slug: string) => bases.get(slug)?.held !== undefined || refused.has(slug)
+    const stays = (slug: string) =>
+      bases.get(slug)?.held !== undefined ||
+      bases.get(slug)?.deleted !== undefined ||
+      refused.has(slug)
     if ((await s.dirty(key)).some((r) => !stays(r.slug))) return 'wait'
     const retired = await s.retiredAt()
     if (moved()) return 'wait'
@@ -658,6 +678,22 @@ export function createBrainOutbox(deps: BrainSyncDeps): BrainSync {
     const days = refs.filter((r) => !isStateRef(r)).length
     deps.movedIn?.({ rules: refs.length - days, days })
     return 'done'
+  }
+
+  /** Mark each page this device holds that never landed on a brain MEW has
+      moved into: one made while the switch was off, or before this device
+      joined. The reconcile reads the brain's copy first (the sweep reads
+      every such page), so the newer side wins; a page the brain lacks goes. */
+  async function markUnlanded(key: string, device: string) {
+    const s = st()
+    const landed = new Set((await s.base(key)).map((b) => b.slug))
+    const queued = new Set((await s.dirty(key)).map((r) => r.slug))
+    const now = deps.now()
+    const rows = refsOf(deps.memory()).flatMap((ref) => {
+      const slug = slugOfRef(ref, device)
+      return landed.has(slug) || queued.has(slug) ? [] : [dirtyRow(key, slug, ref, now, now)]
+    })
+    if (rows.length) await s.mark(rows)
   }
 
   /** One reconcile of the rulebook pages with the effective brain. */
@@ -702,6 +738,9 @@ export function createBrainOutbox(deps: BrainSyncDeps): BrainSync {
       await reseed(key, device)
       state = { ...NO_SYNC_STATE }
     }
+    /* this device's first read of a brain moved in elsewhere: what it
+       holds joins what the brain holds */
+    if (state.brainId === null) await markUnlanded(key, device)
     state = { ...state, brainId: meta.brainId, readOnly: false }
 
     /* the change feed from the cursor; once a boot, from the start with the
@@ -729,6 +768,9 @@ export function createBrainOutbox(deps: BrainSyncDeps): BrainSync {
       const b = bases.get(slug)
       return sweep && b !== undefined && !b.deleted && !held.has(slug)
     }
+    /* and each page this device holds that never landed there: the brain's
+       copy, if it has one, is weighed before this device's goes */
+    const unlanded = (slug: string) => sweep && !bases.has(slug) && held.has(slug)
     type Seen = {
       remote: RemoteSide
       ref: StateRef | null
@@ -747,7 +789,7 @@ export function createBrainOutbox(deps: BrainSyncDeps): BrainSync {
         })
         continue
       }
-      if (Date.parse(c.updatedAt) < since && !unmarked(c.slug)) continue
+      if (Date.parse(c.updatedAt) < since && !unmarked(c.slug) && !unlanded(c.slug)) continue
       const page = await deps.brain.getPage(c.slug)
       if (moved()) return
       if (!page?.body) continue
@@ -1055,6 +1097,7 @@ export function createBrainOutbox(deps: BrainSyncDeps): BrainSync {
         }
         if (again.length) await s.mark(again)
       }
+      if ((await s.syncState(key)).brainId !== null) await markUnlanded(key, device)
     } catch {
       /* the safety net is a second chance, never a blocker */
     }
