@@ -22,6 +22,12 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
 
 ## [Unreleased]
 
+### Under the hood
+
+- The main-bundle CI budget rises from 440 KB to 520 KB for v2026.12-rc2, making room for
+  the planner, memory flip, plan access and Focus view. The next RC splits the planner into
+  a chunk loaded after first paint and lowers the gate again.
+
 ## [2026.12.0] — 2026-12-29
 
 **The first published release since 0.7.0.** Everything under 2026.9.0 below ships in it for the

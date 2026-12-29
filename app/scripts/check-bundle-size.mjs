@@ -40,9 +40,13 @@ export const BUDGETS = {
   // on the RC (the all-day lane and dial badges, plannable hours, the prefs merge)
   // and ~401 KB with the queue behind it, all unmeasured. 440 keeps v0.6's ~10%
   // headroom over 401, so +40 KB of new eager app code trips it.
+  // Re-set 440→520 for v2026.12-rc2 (2026-12-29): the RC adds the planner, memory
+  // flip, plan access and Focus view; it started at 399.4 KB, and the four lanes do
+  // not fit in the 40 KB left. The next RC splits the planner into a chunk loaded
+  // after first paint and lowers the gate again.
   // History: 370→340 for v0.6 (#340), when onboarding, the plan-mode picker and
   // the Settings route went lazy (first-load 764→712 KB).
-  main: 440 * KB,
+  main: 520 * KB,
   // always-loaded vendor split: react, react-dom, zustand, dexie
   vendor: 460 * KB,
   // backstop only: three.js / @react-three were removed (the ambient WebGL anims
