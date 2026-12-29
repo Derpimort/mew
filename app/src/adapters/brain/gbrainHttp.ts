@@ -7,11 +7,13 @@
    the brain must never block the week. The logger redacts the sidecar URL and
    bearer token, so "keys never leave the device" holds even in the console. */
 
-import type { BrainPage, BrainPort, PrefPayload, RecallOpts } from './types'
+import type { BrainChange, BrainPage, BrainPort, PrefPayload, RecallOpts } from './types'
 import { logger } from '../logger'
 import { parsePrefBody } from './senses'
 
 const TIMEOUT_MS = 3000
+const SYNC_TIMEOUT_MS = 10_000
+const PAGE_LIMIT = 100
 const log = logger.withContext('brain')
 
 interface GbrainConfig {
@@ -36,10 +38,11 @@ export function createGbrainHttp(cfg: GbrainConfig): BrainPort {
 
   const post = async (
     body: unknown,
-    extraHeaders: Record<string, string> = {}
+    extraHeaders: Record<string, string> = {},
+    timeoutMs = TIMEOUT_MS
   ): Promise<Response> => {
     const ctl = new AbortController()
-    const t = setTimeout(() => ctl.abort(), TIMEOUT_MS)
+    const t = setTimeout(() => ctl.abort(), timeoutMs)
     try {
       return await fetch(`${cfg.url().replace(/\/$/, '')}/mcp`, {
         method: 'POST',
@@ -72,47 +75,35 @@ export function createGbrainHttp(cfg: GbrainConfig): BrainPort {
     return text ? JSON.parse(text) : {}
   }
 
-  const ensureSession = async (): Promise<void> => {
+  const ensureSession = async (timeoutMs = TIMEOUT_MS): Promise<void> => {
     if (sessionId) return
-    const res = await post({
-      jsonrpc: '2.0',
-      id: ++rpcId,
-      method: 'initialize',
-      params: {
-        protocolVersion: '2025-03-26',
-        capabilities: {},
-        clientInfo: { name: 'mew', version: '1.0' },
+    const res = await post(
+      {
+        jsonrpc: '2.0',
+        id: ++rpcId,
+        method: 'initialize',
+        params: {
+          protocolVersion: '2025-03-26',
+          capabilities: {},
+          clientInfo: { name: 'mew', version: '1.0' },
+        },
       },
-    })
+      {},
+      timeoutMs
+    )
     if (!res.ok) throw new Error(`initialize ${res.status}`)
     sessionId = res.headers.get('mcp-session-id')
     await parseRpc(res)
     /* the spec wants the notification before tool calls; best-effort */
-    await post({ jsonrpc: '2.0', method: 'notifications/initialized' }).catch(() => {})
+    await post({ jsonrpc: '2.0', method: 'notifications/initialized' }, {}, timeoutMs).catch(
+      () => {}
+    )
   }
 
-  const call = async (name: string, args: Record<string, unknown>): Promise<unknown> => {
-    await ensureSession()
-    const res = await post({
-      jsonrpc: '2.0',
-      id: ++rpcId,
-      method: 'tools/call',
-      params: { name, arguments: args },
-    })
-    if (res.status === 404 || res.status === 400) {
-      sessionId = null // expired session: one retry with a fresh handshake
-      await ensureSession()
-      const retry = await post({
-        jsonrpc: '2.0',
-        id: ++rpcId,
-        method: 'tools/call',
-        params: { name, arguments: args },
-      })
-      if (!retry.ok) throw new Error(`${name} ${retry.status}`)
-      return parseRpc(retry)
-    }
-    if (!res.ok) throw new Error(`${name} ${res.status}`)
-    const rpc = await parseRpc(res)
+  const unwrapRpc = (
+    name: string,
+    rpc: { result?: unknown; error?: unknown }
+  ): { result?: unknown; error?: unknown } => {
     /* MCP tool failures arrive in-band: HTTP 200, isError in the result */
     const r = rpc.result as
       { isError?: boolean; content?: { type: string; text?: string }[] } | undefined
@@ -122,6 +113,47 @@ export function createGbrainHttp(cfg: GbrainConfig): BrainPort {
     warned = false
     return rpc
   }
+
+  const call = async (
+    name: string,
+    args: Record<string, unknown>,
+    timeoutMs = TIMEOUT_MS
+  ): Promise<unknown> => {
+    await ensureSession(timeoutMs)
+    const res = await post(
+      {
+        jsonrpc: '2.0',
+        id: ++rpcId,
+        method: 'tools/call',
+        params: { name, arguments: args },
+      },
+      {},
+      timeoutMs
+    )
+    if (res.status === 404 || res.status === 400) {
+      sessionId = null // expired session: one retry with a fresh handshake
+      await ensureSession(timeoutMs)
+      const retry = await post(
+        {
+          jsonrpc: '2.0',
+          id: ++rpcId,
+          method: 'tools/call',
+          params: { name, arguments: args },
+        },
+        {},
+        timeoutMs
+      )
+      if (!retry.ok) throw new Error(`${name} ${retry.status}`)
+      return unwrapRpc(name, await parseRpc(retry))
+    }
+    if (!res.ok) throw new Error(`${name} ${res.status}`)
+    return unwrapRpc(name, await parseRpc(res))
+  }
+
+  const textOf = (rpc: unknown): string =>
+    (rpc as { result?: { content?: { type: string; text?: string }[] } }).result?.content?.find(
+      (c) => c.type === 'text'
+    )?.text ?? ''
 
   const frontmatter = (page: BrainPage): string => {
     const lines = ['---']
@@ -169,6 +201,124 @@ export function createGbrainHttp(cfg: GbrainConfig): BrainPort {
       }
     },
 
+    async putRecord(page: BrainPage): Promise<void> {
+      if (!cfg.enabled()) throw new Error('brain is not enabled')
+      try {
+        await call(
+          'put_page',
+          { slug: page.slug, content: frontmatter(page) + (page.body ?? '') },
+          SYNC_TIMEOUT_MS
+        )
+      } catch (err) {
+        warnOnce(err)
+        throw err
+      }
+    },
+
+    async listChanged(after?: string, opts?: { includeDeleted?: boolean }) {
+      if (!cfg.enabled()) throw new Error('brain is not enabled')
+      try {
+        const pages: BrainChange[] = []
+        const seen = new Set<string>()
+        let updatedAfter = after
+        for (;;) {
+          const args: Record<string, unknown> = {
+            tag: 'mew-record',
+            sort: 'updated_asc',
+            limit: PAGE_LIMIT,
+          }
+          if (updatedAfter) args.updated_after = updatedAfter
+          if (opts?.includeDeleted) args.include_deleted = true
+          const listed = textOf(await call('list_pages', args, SYNC_TIMEOUT_MS))
+          const raw = JSON.parse(listed || '[]') as unknown
+          if (!Array.isArray(raw)) throw new Error('list_pages returned a non-array')
+          const batch = raw.map((entry) => {
+            const e = entry as {
+              slug?: unknown
+              updated_at?: unknown
+              updatedAt?: unknown
+              deleted_at?: unknown
+              deletedAt?: unknown
+            }
+            const updatedAt = e.updated_at ?? e.updatedAt
+            if (typeof e.slug !== 'string' || typeof updatedAt !== 'string')
+              throw new Error('list_pages returned an invalid page')
+            const deletedAt = e.deleted_at ?? e.deletedAt
+            return {
+              slug: e.slug,
+              updatedAt,
+              deletedAt: typeof deletedAt === 'string' ? deletedAt : null,
+            }
+          })
+          for (const page of batch) {
+            if (!seen.has(page.slug)) {
+              seen.add(page.slug)
+              pages.push(page)
+            }
+          }
+          if (batch.length < PAGE_LIMIT) break
+          const last = batch[batch.length - 1].updatedAt
+          const previous = batch.findLast((page) => page.updatedAt < last)?.updatedAt
+          /* Strict `updated_after` needs an overlap to reach ties split by the
+             100-page cap. A whole page at one timestamp has no cursor that can
+             resume it; fail rather than silently dropping the unseen tail. */
+          if (!previous) {
+            throw new Error('list_pages cannot page 100 records with identical updated_at')
+          }
+          updatedAfter = previous
+        }
+        pages.sort((a, b) => a.updatedAt.localeCompare(b.updatedAt) || a.slug.localeCompare(b.slug))
+        return { pages, cursor: pages[pages.length - 1]?.updatedAt ?? after ?? null }
+      } catch (err) {
+        warnOnce(err)
+        throw err
+      }
+    },
+
+    async getPage(slug: string): Promise<BrainPage | null> {
+      if (!cfg.enabled()) throw new Error('brain is not enabled')
+      try {
+        const raw = textOf(await call('get_page', { slug }, SYNC_TIMEOUT_MS))
+        if (!raw || raw === 'null') return null
+        let env: unknown
+        try {
+          env = JSON.parse(raw)
+        } catch {
+          return { slug, body: raw }
+        }
+        if (env == null) return null
+        if (typeof env === 'string') return { slug, body: env }
+        const e = env as {
+          slug?: string
+          type?: string
+          title?: string
+          tags?: string[]
+          compiled_truth?: string
+          content?: string
+          body?: string
+          updated_at?: string
+          updatedAt?: string
+          deleted_at?: string | null
+          deletedAt?: string | null
+        }
+        const body = e.compiled_truth ?? e.content ?? e.body
+        if (body == null) return null
+        return {
+          slug: e.slug ?? slug,
+          type: e.type,
+          title: e.title,
+          tags: e.tags,
+          body,
+          updatedAt: e.updated_at ?? e.updatedAt,
+          deletedAt: e.deleted_at ?? e.deletedAt ?? null,
+        }
+      } catch (err) {
+        if (err instanceof Error && /not found/i.test(err.message)) return null
+        warnOnce(err)
+        throw err
+      }
+    },
+
     async recall(question: string, opts?: RecallOpts): Promise<string[] | null> {
       if (!cfg.enabled()) return []
       const limit = opts?.limit ?? 5
@@ -183,10 +333,6 @@ export function createGbrainHttp(cfg: GbrainConfig): BrainPort {
          the filter to fill `limit`; 'all' keeps every page, so the base limit
          already suffices and the wire call stays lean. */
       const fetchLimit = scope === 'all' ? limit : Math.min(limit * 5, 50)
-      const textOf = (rpc: unknown): string =>
-        (rpc as { result?: { content?: { type: string; text?: string }[] } }).result?.content?.find(
-          (c) => c.type === 'text'
-        )?.text ?? ''
       /* results arrive as a JSON array or plain lines; both become short
          citable lines for the context block. MEW pages keep "slug — snippet";
          a foreign page (whole-brain scope only) is attributed "snippet · via
@@ -239,10 +385,6 @@ export function createGbrainHttp(cfg: GbrainConfig): BrainPort {
     async listPrefs(): Promise<PrefPayload[]> {
       if (!cfg.enabled()) return []
       try {
-        const textOf = (rpc: unknown): string =>
-          (
-            rpc as { result?: { content?: { type: string; text?: string }[] } }
-          ).result?.content?.find((c) => c.type === 'text')?.text ?? ''
         const listed = textOf(await call('list_pages', { tag: 'preference', limit: 30 }))
         let slugs: string[] = []
         try {

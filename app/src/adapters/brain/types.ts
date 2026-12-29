@@ -17,6 +17,22 @@ export interface BrainPage {
   links?: string[]
   /** timeline entries to attach: date is YYYY-MM-DD */
   timeline?: { slug: string; date: string; summary: string }[]
+  title?: string
+  /** server-stamped metadata, present on pages read from the brain */
+  updatedAt?: string
+  deletedAt?: string | null
+}
+
+export interface BrainChange {
+  slug: string
+  updatedAt: string
+  deletedAt: string | null
+}
+
+export interface BrainChanges {
+  pages: BrainChange[]
+  /** pass back as `after` on the next sync; null only for an empty first sync */
+  cursor: string | null
 }
 
 export interface RecallOpts {
@@ -34,6 +50,14 @@ import type { PrefPayload } from '../../domain/types'
 export interface BrainPort {
   /** Fire-and-forget write; failures warn and flip health, never throw. */
   ingest(page: BrainPage): Promise<void>
+  /** Durable record write for the sync outbox. Rejects when disabled or when
+      the brain does not acknowledge the write. */
+  putRecord(page: BrainPage): Promise<void>
+  /** mew-record pages changed strictly after `after`, ascending and complete.
+      The cursor is the last returned server timestamp. Rejects on failure. */
+  listChanged(after?: string, opts?: { includeDeleted?: boolean }): Promise<BrainChanges>
+  /** A page with its server metadata; null only when the brain says it is absent. */
+  getPage(slug: string): Promise<BrainPage | null>
   /** Hybrid recall: short, citable lines for the model's context. [] is a
       real empty answer; null means the brain didn't answer (unreachable or
       errored) — degraded, not empty, so callers can say so instead of

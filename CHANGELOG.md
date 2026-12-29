@@ -22,6 +22,8 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
 
 ## [Unreleased]
 
+- Brain sync gains acknowledged record writes, complete change-feed pagination, and page reads that recognise a missing page.
+
 ## [2026.12.0] — 2026-12-29
 
 **The first published release since 0.7.0.** Everything under 2026.9.0 below ships in it for the
