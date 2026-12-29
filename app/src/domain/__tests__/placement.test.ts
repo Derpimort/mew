@@ -7,6 +7,7 @@ import { describe, expect, it } from 'vitest'
 import type { Block } from '../types'
 import {
   dayLabel,
+  heldOverlapNotes,
   notesText,
   pastHoursNote,
   placementLabel,
@@ -256,5 +257,55 @@ describe('the words a placement reads in', () => {
       'runs 30 min past your usual 22:30; the nearest day with room'
     )
     expect(notesText([])).toBe('')
+  })
+})
+
+describe('heldOverlapNotes — what a named time shares with time that stays put', () => {
+  const blocks = [
+    block({ id: 'call', title: 'Client call', startMin: 14 * 60, endMin: 15 * 60 }),
+    block({
+      id: 'rev',
+      title: 'Team review',
+      external: { calId: 'work', eventId: 'r1' },
+      startMin: 15 * 60,
+      endMin: 16 * 60,
+    }),
+    block({
+      id: 'walk',
+      title: 'Evening walk',
+      tag: 'rest',
+      protected: true,
+      startMin: 16 * 60,
+      endMin: 17 * 60,
+    }),
+    block({
+      id: 'deck',
+      title: 'Deck',
+      tag: 'work',
+      protected: true,
+      startMin: 17 * 60,
+      endMin: 18 * 60,
+    }),
+    block({ id: 'paper', title: 'Paperwork', startMin: 18 * 60, endMin: 19 * 60 }),
+  ]
+
+  it('names fixed, calendar and protected rest; own work, protected or not, is left to drift', () => {
+    const notes = heldOverlapNotes(blocks, TODAY, 14 * 60 + 30, 19 * 60, undefined)
+    expect(notes.map((n) => [n.blockId, n.text, n.minutes])).toEqual([
+      ['call', 'shares 14:30–15:00 with Client call, a fixed time', 30],
+      ['rev', 'shares 15:00–16:00 with Team review, from your calendar', 60],
+      ['walk', 'shares 16:00–17:00 with Evening walk, your protected rest', 60],
+    ])
+  })
+
+  it('a drag also names the owner’s protected blocks it lands on', () => {
+    const notes = heldOverlapNotes(blocks, TODAY, 17 * 60, 19 * 60, undefined, [], true)
+    expect(notes.map((n) => [n.blockId, n.text])).toEqual([
+      ['deck', 'shares 17:00–18:00 with Deck, a protected block'],
+    ])
+  })
+
+  it('the moving block itself is never its own overlap', () => {
+    expect(heldOverlapNotes(blocks, TODAY, 14 * 60, 15 * 60, 'call')).toEqual([])
   })
 })

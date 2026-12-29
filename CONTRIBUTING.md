@@ -212,8 +212,11 @@ These are enforced in review and encoded in the types where possible. From
    counts. No streaks, no shame, no guilt mechanics. Care, not blame.
 2. **The executor is the only mutation path.** Tools are the only way the week
    changes; nothing edits the week around the store.
-3. **External calendar events are never moved.** They are not ours to move — MEW
-   schedules *around* fixed points, never over them.
+3. **MEW plans around fixed points; the owner's word lands.** MEW's own choices
+   go around fixed-time blocks, calendar events and protected time. A time the
+   owner names, typed or dragged, lands there with a note and a one-tap way back.
+   A calendar event the owner moves or edits becomes MEW's own copy, and the
+   source calendar stays as it was.
 4. **Keys never leave the device.** Keys and tokens stay on-device (and
    `exportJson` strips them from backups); they are sent only to the model
    endpoint you chose. This one has teeth — see §7.
