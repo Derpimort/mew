@@ -11,11 +11,12 @@ import {
 } from '../types'
 import { candidateSlots, restInsertion, scoreSlots, type SlotQuery } from '../scheduler'
 import { findFreeSlot, nextFreeSlot, nextSlotAfter, place } from '../week'
-import { CLASSIC_DAY, airPastEnd, pastEndNote, plannableLabel, plannableOf } from '../plannable'
+import { CLASSIC_DAY, eveningStartOf, ownPassDay, plannableLabel, plannableOf } from '../plannable'
 import { rescueOptions } from '../rescue'
 import { fitOffers } from '../inbox'
 import { scaffoldDay } from '../sustenance'
 import { weekScaffold } from '../scaffold'
+import { generateScenarios } from '../scenarios'
 import { fromDayKey, weekKey, weekKeys } from '../time'
 import type { MemoryEvent } from '../types'
 
@@ -290,34 +291,75 @@ describe('plannableOf — the owner’s bounds, or the default', () => {
   })
 })
 
-describe('pastEndNote — the honest clause for air past the plannable end', () => {
-  const late = mk({ startMin: 8 * 60, endMin: 22 * 60 })
+describe('ownPassDay and eveningStartOf — the #22 residue (PLANNER slice 1)', () => {
+  it('the default hours give the classic day exactly, so the passes stay byte-identical', () => {
+    expect(ownPassDay(DEFAULT_PLANNABLE_HOURS)).toEqual(CLASSIC_DAY)
+    expect(eveningStartOf(DEFAULT_PLANNABLE_HOURS)).toBe(18 * 60 + 30)
+  })
 
-  it('names the bounds and the real free time', () => {
-    const note = pastEndNote([late, homeCall], D, 22 * 60, 60, DEFAULT_PLANNABLE_HOURS, 'today')
-    expect(note).toBe(
-      "Open air today: 22:00–23:15, running past the hours I plan in (8:00–22:30) — name a time there and I'll hold it."
+  it("the owner's start opens the passes; the earlier of their end and the evening closes them", () => {
+    expect(ownPassDay({ startMin: 7 * 60, endMin: 20 * 60 })).toEqual({
+      startMin: 7 * 60,
+      endMin: 18 * 60 + 30,
+    })
+    expect(ownPassDay({ startMin: 9 * 60, endMin: 17 * 60 })).toEqual({
+      startMin: 9 * 60,
+      endMin: 17 * 60,
+    })
+    expect(eveningStartOf({ startMin: 9 * 60, endMin: 17 * 60 })).toBe(17 * 60)
+    /* hours that begin in the evening are the owner's whole day */
+    expect(ownPassDay({ startMin: 19 * 60, endMin: 23 * 60 })).toEqual({
+      startMin: 19 * 60,
+      endMin: 23 * 60,
+    })
+  })
+
+  it('the pacing breather keeps inside a day that ends at 17:00', () => {
+    const run = mk({ title: 'Long stretch', startMin: 9 * 60, endMin: 16 * 60 + 55 })
+    const short = { startMin: 9 * 60, endMin: 17 * 60 }
+    /* 5 min of air before 17:00 is under the breather floor: offered, never placed past 17:00 */
+    expect(restInsertion([run], D, 0, ownPassDay(short))).toMatchObject({ kind: 'suggest' })
+    /* the classic day hands one right after the stretch */
+    expect(restInsertion([run], D)).toMatchObject({ kind: 'place', startMin: 16 * 60 + 55 })
+  })
+
+  it('a window-less routine draft reaches an early start and stops at an early end', () => {
+    const target = weekKey(new Date('2026-07-22T09:00:00')) // Mon 2026-07-20
+    const days = weekKeys(fromDayKey(target))
+    const rule = {
+      id: 'r1',
+      ts: 1,
+      kind: 'learned_rule',
+      dayKey: '2026-07-07',
+      rule: { match: 'errands', tag: 'private', durationMin: 60 },
+    } as MemoryEvent
+    const now = new Date('2026-07-15T09:00:00')
+    /* 8:00–17:00 held every day: the classic day has 17:00–18:30, a 7:00 start has 7:00–8:00 */
+    const busy = days.map((k) =>
+      mk({ title: 'Offsite', dayKey: k, startMin: 8 * 60, endMin: 17 * 60 })
     )
-    expect(note).not.toMatch(/held/)
+    const early = weekScaffold([rule], busy, target, now, { startMin: 7 * 60, endMin: 17 * 60 })
+    expect(early.map((d) => [d.startMin, d.endMin])).toEqual([[7 * 60, 8 * 60]])
+    expect(weekScaffold([rule], busy, target, now, { startMin: 8 * 60, endMin: 17 * 60 })).toEqual(
+      []
+    )
+    expect(weekScaffold([rule], busy, target, now).map((d) => d.startMin)).toEqual([17 * 60])
   })
-
-  it('is null when nothing past the end fits — the gap really is held', () => {
-    const allNight = mk({ startMin: 22 * 60, endMin: 24 * 60 })
-    expect(
-      pastEndNote([late, allNight], D, 22 * 60, 60, DEFAULT_PLANNABLE_HOURS, 'today')
-    ).toBeNull()
-  })
-
-  it('airPastEnd only counts windows that reach past the end and hold the duration', () => {
-    const blocks = [
-      mk({ startMin: 8 * 60, endMin: 20 * 60 }),
-      mk({ startMin: 21 * 60, endMin: 22 * 60 + 10 }),
+  it('the plan picker shapes the owner’s day: an hours end at 17:00 keeps every pick before it', () => {
+    let i = 0
+    const tasks = [
+      { title: 'Paperwork', tag: 'private' as const, durationMin: 60 },
+      { title: 'Budget review', tag: 'work' as const, durationMin: 90 },
+      { title: 'Reading', tag: 'private' as const, durationMin: 45 },
     ]
-    // 20:00–21:00 fits but sits inside the day; 22:10–24:00 reaches past it
-    expect(airPastEnd(blocks, D, 8 * 60, 60, DEFAULT_PLANNABLE_HOURS)).toEqual([
-      { startMin: 22 * 60 + 10, endMin: 24 * 60 },
-    ])
-    // a deadline caps the reach
-    expect(airPastEnd(blocks, D, 8 * 60, 60, DEFAULT_PLANNABLE_HOURS, 0, 23 * 60)).toEqual([])
+    const opts = { nowMin: 8 * 60, todayKey: D, horizonDays: 7, ids: () => `s${i++}` }
+    /* a busy morning, so the classic day would reach past 17:00 */
+    const busy = [mk({ title: 'Offsite', startMin: 8 * 60, endMin: 15 * 60 })]
+    const ends = (hours?: PlannableHours) =>
+      generateScenarios(busy, tasks, { ...opts, ...(hours ? { hours } : {}) }).flatMap((sc) =>
+        sc.places.filter((p) => p.dayOffset === 0).map((p) => p.startMin + p.durationMin)
+      )
+    expect(Math.max(...ends())).toBeGreaterThan(17 * 60)
+    expect(Math.max(...ends({ startMin: 8 * 60, endMin: 17 * 60 }))).toBeLessThanOrEqual(17 * 60)
   })
 })

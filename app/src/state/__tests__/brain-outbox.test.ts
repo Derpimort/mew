@@ -1,0 +1,562 @@
+/* MEMORY S3, through the REAL store: the brain outbox.
+
+   With brainRecords on, every memory write lands on the device with its
+   dirty mark in one step, and the drain sends the page once the brain
+   answers. These are the design's named cases (design-gbrain-flip, S3), plus
+   the two the slice was asked to break it with: quitting mid-drain, and
+   undoing the only rule.
+
+   The seams: storage is the shared in-memory fake, and the outbox's ledger
+   is the Map-backed OutboxLedger over the SAME memory map, so what hydrate
+   loads is what the outbox wrote. The outbox loads lazily, as it does in the
+   app. The desktop shell is "on" (isTauri) so the
+   sidecar handshake runs through the store's own listener. The brain fake
+   keeps what each endpoint holds, by url and slug, and can refuse or hold a
+   send in flight.
+
+   A restart is the store emptied and hydrated again with every timer gone:
+   the outbox keeps nothing it needs in memory, and the boot below is the one
+   a real launch runs (the store's subscription sees `hydrated` turn true). */
+
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
+import { BrainRejected, type BrainPage } from '../../adapters/brain/types'
+import { parseRecord, type MemRecord } from '../../adapters/brain/records'
+import { dayLogSlug, slugOfRef, stateKey } from '../../adapters/brain/recordRender'
+import type { DirtyRow } from '../../adapters/brain/syncStore'
+import { setSidecarBrain } from '../../adapters/brain/sidecar'
+import type { LearnedRule } from '../../domain/prefs'
+import type { MemoryEvent } from '../../domain/types'
+import {
+  aiAdapterMock,
+  brainMock,
+  desktopMock,
+  fakeDb,
+  freshStore,
+  notifyMock,
+  settle,
+  storageMock,
+} from './storeHarness'
+
+const h = vi.hoisted(() => ({
+  dirty: new Map<string, DirtyRow>(),
+  base: new Map<string, { brainKey: string; slug: string; hash: string }>(),
+  kv: new Map<string, unknown>(),
+  /* what each brain holds: url → slug → page */
+  brains: new Map<string, Map<string, { body: string }>>(),
+  /* every send that reached a brain, in order */
+  sends: [] as { url: string; slug: string }[],
+  refusing: false,
+  /* a page the brain refuses outright (BrainRejected: retrying cannot fix it) */
+  rejectSlug: null as string | null,
+  /* hold the next send of this slug in flight until release() */
+  holdSlug: null as string | null,
+  release: null as null | (() => void),
+  onEndpoint: null as null | ((e: { url: string; token: string } | null) => void),
+  closing: [] as { isDirty: () => boolean; flush: () => Promise<void> }[],
+}))
+
+/* a backup holds memory, never the outbox's ledger or the device id (the
+   shape exportJson writes); a restore replaces memory with it */
+vi.mock('../../adapters/storage', () => {
+  const real = storageMock()
+  return {
+    ...real,
+    createDexieStorage: () => ({
+      ...real.createDexieStorage(),
+      exportJson: async () => JSON.stringify({ memory: [...fakeDb.memory.values()] }),
+      importJson: async (json: string) => {
+        fakeDb.memory.clear()
+        for (const e of (JSON.parse(json) as { memory: MemoryEvent[] }).memory)
+          fakeDb.memory.set(e.id, e)
+      },
+    }),
+  }
+})
+/* the ledger keeps its rows in Maps, over the SAME memory map storage loads */
+vi.mock('../../adapters/brain/syncStore', async (importOriginal) => {
+  const real = await importOriginal<typeof import('../../adapters/brain/syncStore')>()
+  return {
+    ...real,
+    createDexieOutboxLedger: () =>
+      real.createMemoryOutboxLedger({
+        memory: fakeDb.memory as Map<string, MemoryEvent>,
+        dirty: h.dirty,
+        base: h.base,
+        kv: h.kv,
+      }),
+  }
+})
+vi.mock('../../adapters/desktop', () => ({
+  ...desktopMock(),
+  isTauri: () => true,
+  setCaptureHotkey: async () => true,
+  onBrainEndpoint: (cb: (e: { url: string; token: string } | null) => void) => {
+    h.onEndpoint = cb
+  },
+  registerCloseFlush: (isDirty: () => boolean, flush: () => Promise<void>) => {
+    h.closing.push({ isDirty, flush })
+  },
+}))
+vi.mock('../../adapters/notify', () => notifyMock())
+vi.mock('../../adapters/brain/gbrainHttp', () => ({
+  createGbrainHttp: (cfg: { url: () => string; enabled: () => boolean }) => ({
+    ...brainMock().createGbrainHttp(),
+    async putRecord(page: BrainPage) {
+      if (!cfg.enabled()) throw new Error('brain is not enabled')
+      /* addressed now, like a request on the wire */
+      const url = cfg.url()
+      if (h.refusing) throw new Error('put_page: connection refused')
+      if (page.slug === h.rejectSlug) throw new BrainRejected('invalid_params', 'put_page refused')
+      h.sends.push({ url, slug: page.slug })
+      if (page.slug === h.holdSlug) {
+        h.holdSlug = null
+        await new Promise<void>((r) => (h.release = r))
+      }
+      if (!h.brains.has(url)) h.brains.set(url, new Map())
+      h.brains.get(url)!.set(page.slug, { body: page.body ?? '' })
+    },
+  }),
+}))
+vi.mock('../../adapters/model/aiAdapter', () => aiAdapterMock())
+
+import { useMew } from '../store'
+import { setBrainRecords } from '../brainSync'
+
+const pristine = useMew.getState()
+const WED = new Date(2026, 5, 10, 9, 40)
+const DECK = {
+  id: 'b1',
+  title: 'Deck polish',
+  dayKey: '2026-06-10',
+  startMin: 14 * 60,
+  endMin: 15 * 60,
+  tag: 'work',
+  status: 'open',
+  kind: 'block',
+}
+const SIDECAR = { url: 'http://127.0.0.1:4101', token: 'sidecar-token' }
+const OWN_BRAIN = 'http://brain.example.test:3131'
+
+const boot = async (memory: MemoryEvent[] = []) => {
+  vi.setSystemTime(WED)
+  await freshStore(useMew, {
+    at: WED,
+    blocks: [DECK] as never,
+    memory,
+    settings: { sustenance: 'off' } as never,
+    pristine,
+  })
+  await run(0)
+}
+const run = (ms: number) => vi.advanceTimersByTimeAsync(ms)
+const say = async (t: string) => {
+  await useMew.getState().speak(t)
+  await settle((ms) => vi.advanceTimersByTime(ms))
+}
+const connect = async (e: { url: string; token: string } | null) => {
+  h.onEndpoint!(e)
+  await run(0)
+}
+/* a crash: every timer gone, the store emptied, then a launch */
+const restart = async () => {
+  vi.clearAllTimers()
+  useMew.setState(pristine, true)
+  await useMew.getState().hydrate()
+  await run(0)
+}
+const device = () => h.kv.get('deviceId') as string
+const memory = () => useMew.getState().memory
+const newest = (kind: MemoryEvent['kind']) =>
+  memory()
+    .filter((e) => e.kind === kind)
+    .at(-1)!
+const pageOf = (ev: MemoryEvent) =>
+  slugOfRef(
+    { rec: ev.kind === 'preference' ? 'preference' : 'learned_rule', key: stateKey(ev)! },
+    device()
+  )
+const landed = (url: string, slug: string): MemRecord | null => {
+  const p = h.brains.get(url)?.get(slug)
+  return p ? parseRecord(p.body) : null
+}
+const sendsOf = (slug: string) => h.sends.filter((s) => s.slug === slug)
+const marks = () => [...h.dirty.values()]
+const rule = (match: string, durationMin = 30): LearnedRule => ({ match, durationMin })
+
+/* the outbox loads on first use; a module load is real time, which fake
+   timers cannot advance, so it loads once here, as a running app has it */
+beforeAll(async () => {
+  await import('../brainOutbox')
+})
+beforeEach(() => {
+  vi.useFakeTimers()
+  h.dirty.clear()
+  h.base.clear()
+  h.brains.clear()
+  h.sends.length = 0
+  h.refusing = false
+  h.rejectSlug = null
+  h.holdSlug = null
+  h.release = null
+  setSidecarBrain(null)
+  setBrainRecords(true)
+})
+afterEach(() => {
+  setBrainRecords(false)
+  vi.useRealTimers()
+})
+
+describe('MEMORY S3 — the brain outbox', () => {
+  it('a remember made while the sidecar is stopped arrives after reconnect', async () => {
+    await boot()
+    await say('remember that gym starts at 7')
+    const pref = newest('preference')
+    expect(pref.pref?.match).toContain('gym')
+    const slug = pageOf(pref)
+
+    /* no brain for ten minutes: the change waits on the device, marked */
+    await run(10 * 60_000)
+    expect(h.sends).toEqual([])
+    expect(marks()).toMatchObject([{ brainKey: 'sidecar', slug }])
+    expect(fakeDb.memory.get(pref.id)).toStrictEqual(pref)
+
+    /* the shell hands over the sidecar: the page goes at once */
+    await connect(SIDECAR)
+    expect(landed(SIDECAR.url, slug)).toMatchObject({
+      rec: 'preference',
+      status: 'active',
+      key: stateKey(pref),
+      event: pref,
+    })
+    expect(marks()).toEqual([])
+
+    /* the sidecar dies and is respawning: sends fail and back off … */
+    h.refusing = true
+    useMew.getState().confirmTaskRule(rule('standup', 15))
+    const learned = newest('learned_rule')
+    await run(60_000)
+    expect(sendsOf(pageOf(learned))).toEqual([])
+    expect(marks()).toMatchObject([{ slug: pageOf(learned) }])
+    expect(marks()[0].attempts).toBeGreaterThan(0)
+
+    /* … and the respawn's fresh endpoint sends it without waiting out the backoff */
+    h.refusing = false
+    const respawned = { url: 'http://127.0.0.1:4102', token: 'next-token' }
+    await connect(respawned)
+    expect(landed(respawned.url, pageOf(learned))).toMatchObject({
+      rec: 'learned_rule',
+      status: 'active',
+      event: learned,
+    })
+    /* the same sidecar store, so the page that already landed is not sent again */
+    expect(sendsOf(slug)).toHaveLength(1)
+    expect(marks()).toEqual([])
+  })
+
+  it('a crash between save and send resends on next boot', async () => {
+    await boot()
+    await connect(SIDECAR)
+    useMew.getState().confirmTaskRule(rule('deep work', 90))
+    const learned = newest('learned_rule')
+    const slug = pageOf(learned)
+
+    /* saved, marked, inside the 2 s debounce: nothing sent yet */
+    await run(1_000)
+    expect(h.sends).toEqual([])
+    expect(fakeDb.memory.get(learned.id)).toStrictEqual(learned)
+    expect(marks()).toMatchObject([{ brainKey: 'sidecar', slug }])
+
+    await restart()
+    expect(memory()).toContainEqual(learned)
+    expect(landed(SIDECAR.url, slug)).toMatchObject({ rec: 'learned_rule', event: learned })
+    expect(sendsOf(slug)).toHaveLength(1)
+    expect(marks()).toEqual([])
+  })
+
+  it('ten edits send one page', async () => {
+    await boot()
+    await connect(SIDECAR)
+    for (let i = 0; i < 10; i++) {
+      useMew.getState().confirmTaskRule(rule('gym', 30 + i))
+      await run(150)
+    }
+    const last = newest('learned_rule')
+    expect(last.rule?.durationMin).toBe(39)
+    await run(2_000)
+
+    expect(h.sends).toEqual([{ url: SIDECAR.url, slug: pageOf(last) }])
+    expect(landed(SIDECAR.url, pageOf(last))).toMatchObject({ event: last })
+    expect(marks()).toEqual([])
+  })
+
+  it('switching brain mid-drain resumes under the right key', async () => {
+    await boot()
+    await connect(SIDECAR)
+    useMew.getState().confirmTaskRule(rule('alpha'))
+    useMew.getState().confirmTaskRule(rule('beta'))
+    useMew.getState().confirmTaskRule(rule('gamma'))
+    const [a, b, c] = memory().filter((e) => e.kind === 'learned_rule')
+    const sidecarPages = [a, b, c].map(pageOf)
+    /* the first page is on the wire when the owner points MEW at their own brain */
+    h.holdSlug = pageOf(a)
+    await run(2_000)
+    expect(h.sends).toEqual([{ url: SIDECAR.url, slug: pageOf(a) }])
+
+    useMew.getState().updateSettings({ brainEnabled: true, brainUrl: OWN_BRAIN })
+    await run(0)
+    h.release!()
+    await run(0)
+
+    /* the own brain gets none of the sidecar's queue … */
+    expect(h.brains.get(OWN_BRAIN)).toBeUndefined()
+    /* … and all three stay queued for the sidecar: the one in flight too,
+       since a switch mid-send leaves where it landed unknown */
+    expect(
+      marks()
+        .filter((m) => m.brainKey === 'sidecar')
+        .map((m) => m.slug)
+        .sort()
+    ).toEqual([...sidecarPages].sort())
+
+    /* a change made now is for the own brain, under its key */
+    useMew.getState().confirmTaskRule(rule('delta'))
+    const d = newest('learned_rule')
+    await run(2_000)
+    expect(landed(OWN_BRAIN, pageOf(d))).toMatchObject({ event: d })
+    expect(marks().filter((m) => m.brainKey === `endpoint:${OWN_BRAIN}`)).toEqual([])
+
+    /* back to the sidecar: its own queue drains to it, and only it */
+    useMew.getState().updateSettings({ brainEnabled: false })
+    await run(0)
+    for (const [ev, slug] of [a, b, c].map((e, i) => [e, sidecarPages[i]] as const))
+      expect(landed(SIDECAR.url, slug)).toMatchObject({ event: ev })
+    expect(landed(SIDECAR.url, pageOf(d))).toBeNull()
+    expect(marks()).toEqual([])
+  })
+
+  it('quitting mid-drain leaves a state the next boot finishes', async () => {
+    await boot()
+    await connect(SIDECAR)
+    useMew.getState().confirmTaskRule(rule('alpha'))
+    useMew.getState().confirmTaskRule(rule('beta'))
+    useMew.getState().confirmTaskRule(rule('gamma'))
+    const rows = memory().filter((e) => e.kind === 'learned_rule')
+    const [first, second, third] = rows.map(pageOf)
+    h.holdSlug = second
+    await run(2_000)
+    /* one landed, one on the wire, one not started: then the app quits */
+    expect(h.sends.map((s) => s.slug)).toEqual([first, second])
+    const stuck = h.release!
+
+    await restart()
+    /* the boot finishes the rest and does not resend what landed */
+    for (const [i, slug] of [first, second, third].entries())
+      expect(landed(SIDECAR.url, slug)).toMatchObject({ event: rows[i] })
+    expect(sendsOf(first)).toHaveLength(1)
+    expect(sendsOf(third)).toHaveLength(1)
+    expect(marks()).toEqual([])
+
+    /* the old session's send finally returns: it changes nothing */
+    stuck()
+    await run(10_000)
+    expect(marks()).toEqual([])
+    expect(h.sends.map((s) => s.slug).sort()).toEqual([first, second, second, third].sort())
+  })
+
+  it('an edit made while its page is on the wire is sent next', async () => {
+    await boot()
+    await connect(SIDECAR)
+    useMew.getState().confirmTaskRule(rule('gym', 30))
+    const slug = pageOf(newest('learned_rule'))
+    h.holdSlug = slug
+    await run(2_000)
+    expect(sendsOf(slug)).toHaveLength(1)
+
+    /* the owner changes the rule while the old one is in flight */
+    useMew.getState().confirmTaskRule(rule('gym', 45))
+    const edited = newest('learned_rule')
+    h.release!()
+    await run(0)
+    /* the landing clears only the mark it rendered: the edit still waits */
+    expect(marks()).toMatchObject([{ slug }])
+
+    await run(2_000)
+    expect(sendsOf(slug)).toHaveLength(2)
+    expect(landed(SIDECAR.url, slug)).toMatchObject({ event: edited })
+    expect(marks()).toEqual([])
+  })
+
+  it('a page the brain refuses outright waits its longest and holds up nothing', async () => {
+    await boot()
+    await connect(SIDECAR)
+    useMew.getState().confirmTaskRule(rule('alpha'))
+    useMew.getState().confirmTaskRule(rule('beta'))
+    const [a, b] = memory()
+      .filter((e) => e.kind === 'learned_rule')
+      .map(pageOf)
+    h.rejectSlug = a
+    await run(2_000)
+    /* the other page goes in the same pass, with no backoff behind it */
+    expect(landed(SIDECAR.url, b)).not.toBeNull()
+    expect(marks()).toMatchObject([{ slug: a, attempts: 1, dueAt: Date.now() + 300_000 }])
+
+    /* the refused page is asked again only after the longest backoff */
+    await run(299_000)
+    expect(sendsOf(a)).toHaveLength(0)
+    h.rejectSlug = null
+    await run(1_000)
+    expect(sendsOf(a)).toHaveLength(1)
+    expect(marks()).toEqual([])
+  })
+
+  it('closing the window sends what waited, debounce or not', async () => {
+    await boot()
+    await connect(SIDECAR)
+    useMew.getState().toggleComplete('b1')
+    useMew.getState().confirmTaskRule(rule('deck polish', 60))
+    const done = newest('completed')
+    const slug = dayLogSlug(done.dayKey, device())
+    /* the rule goes after its 2 s; the day page waits its minute */
+    await run(5_000)
+    expect(sendsOf(pageOf(newest('learned_rule')))).toHaveLength(1)
+    expect(sendsOf(slug)).toEqual([])
+
+    for (const c of h.closing) if (c.isDirty()) await c.flush()
+    expect(landed(SIDECAR.url, slug)).toMatchObject({ rec: 'events', events: [done] })
+    expect(marks()).toEqual([])
+  })
+
+  it('undoing the only preference renders a retired tombstone', async () => {
+    await boot()
+    await connect(SIDECAR)
+    await say('remember that gym starts at 7')
+    const pref = newest('preference')
+    await run(2_000)
+    expect(landed(SIDECAR.url, pageOf(pref))).toMatchObject({ status: 'active', event: pref })
+
+    await say('undo that')
+    expect(memory().filter((e) => e.kind === 'preference')).toEqual([])
+    await run(2_000)
+    expect(landed(SIDECAR.url, pageOf(pref))).toMatchObject({
+      rec: 'preference',
+      status: 'retired',
+      key: stateKey(pref),
+      event: null,
+    })
+  })
+
+  it('undoing the only learned_rule renders a retired tombstone', async () => {
+    await boot()
+    await connect(SIDECAR)
+    useMew.getState().confirmTaskRule(rule('deep work', 90))
+    const learned = newest('learned_rule')
+    await run(2_000)
+    expect(landed(SIDECAR.url, pageOf(learned))).toMatchObject({ status: 'active' })
+
+    await say('undo that')
+    expect(memory().filter((e) => e.kind === 'learned_rule')).toEqual([])
+    await run(2_000)
+    expect(landed(SIDECAR.url, pageOf(learned))).toMatchObject({
+      rec: 'learned_rule',
+      status: 'retired',
+      key: 'deep work',
+      event: null,
+    })
+  })
+
+  it("a new event carries this device's id; a day page holds only this device's own", async () => {
+    /* a completion another device made, already adopted here */
+    const theirs = {
+      id: 'from-elsewhere',
+      ts: WED.getTime() - 60_000,
+      kind: 'completed',
+      dayKey: '2026-06-10',
+      title: 'Standup',
+      by: 'd-elsewhere',
+    } as MemoryEvent
+    await boot([theirs])
+    await connect(SIDECAR)
+    useMew.getState().toggleComplete('b1')
+    useMew.getState().confirmTaskRule(rule('deck polish', 60))
+    const done = newest('completed')
+    const learned = newest('learned_rule')
+    expect(done.by).toBe(device())
+    expect(learned.by).toBe(device())
+    await run(0)
+    expect(fakeDb.memory.get(done.id)).toMatchObject({ by: device() })
+
+    await run(60_000)
+    expect(landed(SIDECAR.url, dayLogSlug('2026-06-10', device()))).toMatchObject({
+      rec: 'events',
+      events: [done],
+    })
+    expect(landed(SIDECAR.url, pageOf(learned))).toMatchObject({ event: { by: device() } })
+  })
+
+  it('with the switch off, a new event is exactly what it was', async () => {
+    setBrainRecords(false)
+    await boot()
+    useMew.getState().confirmTaskRule(rule('deck polish', 60))
+    const learned = newest('learned_rule')
+    expect(Object.keys(learned).sort()).toEqual(['dayKey', 'id', 'kind', 'rule', 'ts'])
+    expect(marks()).toEqual([])
+  })
+
+  it('forgetting a learned rule dates its page by the forget, however late it goes', async () => {
+    await boot()
+    await connect(SIDECAR)
+    useMew.getState().confirmTaskRule(rule('deep work', 90))
+    const learned = newest('learned_rule')
+    await run(2_000)
+    await run(10 * 60_000)
+
+    h.refusing = true
+    const forgotAt = Date.now()
+    useMew.getState().forgetRule('deep work')
+    await run(60 * 60_000)
+    h.refusing = false
+    await connect({ url: SIDECAR.url, token: 'later-token' })
+    expect(landed(SIDECAR.url, pageOf(learned))).toMatchObject({
+      rec: 'learned_rule',
+      status: 'dismissed',
+      ts: forgotAt,
+    })
+  })
+
+  it('restoring an older backup re-seeds and retires nothing', async () => {
+    await boot()
+    await connect(SIDECAR)
+    await say('remember that gym starts at 7')
+    const gym = newest('preference')
+    await run(3_000)
+    expect(landed(SIDECAR.url, pageOf(gym))).toMatchObject({ status: 'active', event: gym })
+    const backup = await useMew.getState().exportData()
+    const id = device()
+
+    /* after the backup: a rule that lands, and one still waiting to go */
+    useMew.getState().confirmTaskRule(rule('deep work', 90))
+    const deep = newest('learned_rule')
+    await run(3_000)
+    expect(landed(SIDECAR.url, pageOf(deep))).toMatchObject({ status: 'active', event: deep })
+    useMew.getState().confirmTaskRule(rule('standup', 15))
+    const standup = newest('learned_rule')
+    await run(0)
+    expect(marks()).toMatchObject([{ slug: pageOf(standup) }])
+
+    h.sends.length = 0
+    await useMew.getState().importData(backup)
+    await run(10_000)
+    expect(memory().map((e) => e.id)).toEqual([gym.id])
+    /* the brain is treated as holding nothing: the backup's rule goes again,
+       and it is the only page that goes. What the backup lacks is left as the
+       brain has it, never retired: the rule that landed, and the one whose
+       mark the restore made stale */
+    expect(h.sends.map((x) => x.slug)).toEqual([pageOf(gym)])
+    expect(landed(SIDECAR.url, pageOf(gym))).toMatchObject({ status: 'active', event: gym })
+    expect(landed(SIDECAR.url, pageOf(deep))).toMatchObject({ status: 'active', event: deep })
+    expect(landed(SIDECAR.url, pageOf(standup))).toBeNull()
+    expect(marks()).toEqual([])
+    /* the device id is per install: a restore keeps it (events keep their own `by`) */
+    expect(device()).toBe(id)
+  })
+})

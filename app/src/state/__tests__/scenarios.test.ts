@@ -8,6 +8,7 @@ import { DEFAULT_SETTINGS } from '../../domain/types'
 import type { Block, ChatMessage, MemoryEvent, PrefPayload, Settings } from '../../domain/types'
 import { addDaysKey, dayKey, uid, weekKey, weekKeys as domainWeekKeys } from '../../domain/time'
 import { CHAT_BOOT_PAGE, chatOrder, stripSecrets } from '../../adapters/storage-port'
+import type { ChatDigest } from '../../adapters/brain/syncStore'
 import { applyWeekKey } from '../../ui/components/weekKeys'
 
 /* ── fakes ────────────────────────────────────────────────────────── */
@@ -19,6 +20,8 @@ const fakeDb = {
   captures: new Map<string, unknown>(),
   chat: new Map<string, unknown>(),
   memory: new Map<string, unknown>(),
+  chatDigests: new Map<string, ChatDigest>(),
+  kv: new Map<string, unknown>(),
   settings: null as Settings | null,
   sync: new Map<string, unknown>(),
   /** the chat table in storage order — the paging seam reads through this */
@@ -30,6 +33,8 @@ const fakeDb = {
     this.captures.clear()
     this.chat.clear()
     this.memory.clear()
+    this.chatDigests.clear()
+    this.kv.clear()
     this.sync.clear()
     this.settings = null
   },
@@ -92,6 +97,16 @@ vi.mock('../../adapters/storage', () => ({
         .slice(-limit),
     loadChatOlderThan: async (ts: number) => fakeDb.chatAsc().filter((m) => m.ts < ts),
     deleteChat: async (ids: string[]) => ids.forEach((i) => fakeDb.chat.delete(i)),
+    putChatDigest: async (digest: ChatDigest) => {
+      fakeDb.chatDigests.set(digest.dayKey, digest)
+    },
+    loadChatDigest: async (dayKey: string) => fakeDb.chatDigests.get(dayKey) ?? null,
+    loadChatDigests: async () =>
+      [...fakeDb.chatDigests.values()].sort((a, b) => a.dayKey.localeCompare(b.dayKey)),
+    getSyncValue: async (key: string) => fakeDb.kv.get(key),
+    putSyncValue: async (key: string, value: unknown) => {
+      fakeDb.kv.set(key, value)
+    },
     putMemory: async (es: { id: string }[]) => es.forEach((e) => fakeDb.memory.set(e.id, e)),
     deleteMemory: async (ids: string[]) => ids.forEach((i) => fakeDb.memory.delete(i)),
     putSettings: async (s: Settings) => {
@@ -110,6 +125,7 @@ vi.mock('../../adapters/storage', () => ({
         captures: [...fakeDb.captures.values()],
         chat: fakeDb.chatAsc(), // the WHOLE table — a backup is never windowed
         memory: [...fakeDb.memory.values()],
+        chatDigests: [...fakeDb.chatDigests.values()],
         settings: stripSecrets(fakeDb.settings),
       })
     },
@@ -120,6 +136,7 @@ vi.mock('../../adapters/storage', () => ({
       for (const c of state.captures ?? []) fakeDb.captures.set(c.id, c)
       for (const m of state.chat ?? []) fakeDb.chat.set(m.id, m)
       for (const e of state.memory ?? []) fakeDb.memory.set(e.id, e)
+      for (const d of state.chatDigests ?? []) fakeDb.chatDigests.set(d.dayKey, d)
       fakeDb.settings = state.settings ?? null
     },
     getAuditLog: async () => [],
@@ -248,6 +265,8 @@ vi.mock('../../adapters/brain/gbrainHttp', () => ({
         return brainFake.recallLines
       },
       health: async () => false,
+      listChanged: async () => ({ pages: [], cursor: null }),
+      getPage: async () => null,
       listPrefs: async () => (cfg.enabled() ? brainFake.prefs : []),
       links: async (slug: string) => (cfg.enabled() ? (brainFake.links[slug] ?? []) : []),
     }
@@ -5469,8 +5488,9 @@ describe('#293 — plan mode scenario picker', () => {
     /* placed in one pass. #22: the evening is real now, so five land Tuesday
        (before, two "couldn't hold — the day is full" while 18:30–22:30 sat
        empty) and the day-load kindness line leads the reply. #116: the sixth
-       has no hour left today from 9:40, so it's named with tomorrow's opening,
-       never back-filled into 8:00–9:00, which had already gone by */
+       has no hour left inside today's hours from 9:40, and it is never
+       back-filled into 8:00–9:00, which had already gone by. PLANNER slice 1:
+       it lands tonight past the usual end, tomorrow one tap away */
     expect(lastMsg().body).toMatch(
       /^that's \S+h of work against your usual \S+ — want me to keep it kind\?$/
     )
@@ -5479,12 +5499,20 @@ describe('#293 — plan mode scenario picker', () => {
         useMew.getState().blocks.some((b) => b.title === title && b.dayKey === dayKey(TUE(9, 40))),
         title
       ).toBe(true)
-    expect(useMew.getState().blocks.some((b) => b.title === 'reading time')).toBe(false)
+    expect(
+      useMew
+        .getState()
+        .blocks.filter((b) => b.title === 'reading time')
+        .map((b) => [b.dayKey, b.startMin, b.endMin])
+    ).toEqual([[dayKey(TUE(9, 40)), 22 * 60 + 30, 23 * 60 + 30]])
     expect(
       chat().some((m) =>
-        m.body.includes(
-          'No 60-min window is left today for "reading time" inside the hours I plan in (8:00–22:30).'
-        )
+        m.body.includes('today 22:30–23:30 is held for reading time — past your usual 22:30;')
+      )
+    ).toBe(true)
+    expect(
+      chat().some((m) =>
+        m.choices?.some((c) => c.appliesPreview && c.label.startsWith('tomorrow '))
       )
     ).toBe(true)
 
