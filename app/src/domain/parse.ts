@@ -331,8 +331,50 @@ const ruleSubject = (raw: string): string =>
     .trim()
 const ASK_VERB = /^(?:block|schedule|add|plan|put|find|move|hold|book|make|set|keep|free)\b/i
 
-function parsePlannerAsk(text: string): ScheduleIntent | null {
+/** "today" / "tomorrow" / "tonight" / a weekday → days from today */
+function dayWordOffset(word: string, now: Date): number | null {
+  const w = word.toLowerCase()
+  if (/^(?:today|tonight|my\s+day|the\s+day)$/.test(w)) return 0
+  if (w === 'tomorrow') return 1
+  return /^[a-z]{3,}$/.test(w) ? weekdayOffset(w, now) : null
+}
+
+/* "how is personal time this week?" names its subject; these name the week
+   itself, and stay with the week's own readers */
+const NOT_A_BUDGET =
+  /^(?:it|things|everything|the\s+week|my\s+week|week|today|my\s+day|the\s+day)$/i
+
+function parsePlannerAsk(text: string, now: Date): ScheduleIntent | null {
   const t = text.trim().replace(/[.!]+$/, '')
+  /* PLANNER slice 3: "does today fit?" · "will thursday fit?" · "fit check" */
+  const fitM =
+    t.match(
+      /^(?:does|will|can)\s+(today|tonight|tomorrow|my\s+day|the\s+day|[a-z]+day)\s+(?:fit|work|hold(?:\s+it\s+all|\s+everything)?)(?:\s+(?:it\s+)?all|\s+everything)?\??$/i
+    ) ??
+    t.match(
+      /^(?:is|will)\s+(today|tomorrow|[a-z]+day)\s+(?:too\s+full|overbooked|over\s*full)\??$/i
+    ) ??
+    t.match(/^fit\s+check(?:\s+(?:for\s+)?(today|tomorrow|[a-z]+day))?\??$/i)
+  if (fitM) {
+    const dayOffset = dayWordOffset(fitM[1] ?? 'today', now)
+    if (dayOffset != null) return { kind: 'fit', fit: { dayOffset } }
+  }
+  /* "how is personal time this week?" · "how am I doing on paperwork?" ·
+     "how are my budgets?" */
+  if (
+    /^how(?:'s|\s+is|\s+are)\s+(?:my\s+)?budgets?(?:\s+(?:going|looking|doing))?(?:\s+this\s+week)?\??$/i.test(
+      t
+    )
+  )
+    return { kind: 'budgets', budgets: {} }
+  const budgetM =
+    t.match(
+      /^how(?:'s|\s+is|\s+are)\s+(.+?)(?:\s+(?:going|looking|doing|coming\s+along))?\s+this\s+week\??$/i
+    ) ?? t.match(/^how\s+am\s+i\s+doing\s+(?:on|with)\s+(.+?)(?:\s+this\s+week)?\??$/i)
+  if (budgetM) {
+    const about = ruleSubject(budgetM[1])
+    if (about && !NOT_A_BUDGET.test(about)) return { kind: 'budgets', budgets: { about } }
+  }
   const order = parsePriorityList(t)
   if (order) return { kind: 'priorities', priorities: { op: 'set', order } }
   if (
@@ -1032,7 +1074,7 @@ function parseCommandInner(text: string, now: Date): ScheduleIntent {
      move and "undo the laundry" stays whatever it was. */
   if (UNDO_ASK.test(lower)) return { kind: 'undo' }
 
-  const plannerAsk = parsePlannerAsk(trimmed)
+  const plannerAsk = parsePlannerAsk(trimmed, now)
   if (plannerAsk) return plannerAsk
 
   /* "remember that gym is always at 7am" — a rule for the standing rulebook.

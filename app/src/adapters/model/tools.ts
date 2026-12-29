@@ -381,6 +381,26 @@ export const MEW_TOOLS: NeutralTool[] = [
     },
   },
   {
+    name: 'get_planning_context',
+    description:
+      'Read what planning needs in one call: the user\'s ranked priorities, each weekly budget against the live week (done, planned, what reaches the floor and the target, what each day left is asked for), and for each day its calendar load and its fit — held time against the plannable hours, with every flexible piece at its shortest and at its longest ("fits at your minimums with zero slack; at your maximums it runs 2h over"). A pure read: the week and the undo history stay exactly as they are. Call it before planning a day or a week, before proposing a plan, and when the user asks whether a day fits or how a budget stands; then place with the other tools, giving way from the lowest priority first.',
+    parameters: {
+      type: 'object',
+      properties: {
+        dayOffset: {
+          type: 'integer',
+          description: 'The first day to read, days from today (default 0)',
+        },
+        span: {
+          type: 'integer',
+          description: 'How many days to read from dayOffset, 1–7 (default 1)',
+        },
+      },
+      required: [],
+      additionalProperties: false,
+    },
+  },
+  {
     name: 'analyze_day',
     description:
       "X-ray one day's shape before optimizing it: dead gaps, unbroken stretches past the ~90-minute focus ceiling, big meetings missing a post-buffer, and load vs the user's realistic best. Read-only — it changes nothing. Call it when asked to optimize, tidy, or review a day, then fix the findings with the other tools.",
@@ -937,6 +957,13 @@ export async function runTool(name: string, input: unknown, exec: ToolExecutor):
     }
     case 'analyze_day':
       return exec.analyze(clampInt(o.dayOffset, 0, 13, 0))
+    case 'get_planning_context':
+      /* PLANNER slice 3: read-only, so out-of-range values clamp to the
+         nearest day the read can answer for */
+      return exec.planningContext({
+        dayOffset: clampInt(o.dayOffset, 0, 13, 0),
+        span: clampInt(o.span, 1, 7, 1),
+      })
     case 'remove_blocks': {
       const at = atArg(o.at)
       const all = o.all === true

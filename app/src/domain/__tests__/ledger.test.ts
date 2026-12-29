@@ -65,7 +65,7 @@ describe('PLANNER slice 3 — the budget ledger', () => {
       toFloor: 0,
       toTarget: 180,
       perDayNeededMin: 0,
-      line: 'personal time: 22h planned this week, 0 min done — your 21h floor is covered; 3h more reaches your 25h target',
+      line: 'personal time: 22h planned this week — your 21h floor is covered; 3h more reaches your 25h target',
     })
   })
 
@@ -73,7 +73,7 @@ describe('PLANNER slice 3 — the budget ledger', () => {
     const spec = { t: 'budget', unit: 'count', floor: 3, cap: 4 } as const
     const three = [MON, TUE, WED].map((d) => block('Gaming', d, 17, 45))
     expect(ledgerLine(three, 'gaming', spec, WEEK, WED).line).toBe(
-      'gaming: 3 sessions planned this week, 0 sessions done — your 3 sessions floor is covered; within your cap of 4 sessions'
+      'gaming: 3 sessions planned this week — your 3 sessions floor is covered; within your cap of 4 sessions'
     )
     const five = [...three, block('Gaming', THU, 17, 45), block('Gaming', THU, 20, 45)]
     const over = ledgerLine(five, 'gaming', spec, WEEK, WED)
@@ -93,7 +93,7 @@ describe('PLANNER slice 3 — the budget ledger', () => {
       { dayKey: WEEK[4], needMin: 60 },
     ])
     expect(l.line).toBe(
-      'personal time: 1h 30m planned this week, 0 min done — today wants 30 min more for your daily 1h, and one day after it'
+      'personal time: 1h 30m planned this week — today wants 30 min more for your daily 1h, and one day after it'
     )
     const weekends = ledgerLine([], 'partner time', { ...spec, days: ['sat', 'sun'] }, WEEK, WED)
     expect(weekends.shortDays.map((d) => d.dayKey)).toEqual([WEEK[5], WEEK[6]])

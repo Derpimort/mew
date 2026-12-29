@@ -1,114 +1,13 @@
 /* PLANNER slice 3, the fit check: a day measured against what the owner asked
    of it, at every flexible piece's shortest and at its longest. The neutral
-   reference fixture is a standard weekday from the reference scenario:
-   anchors with tolerance, flexible pieces with ranges, a float and daily
-   floors, against hours of 05:30–22:00. */
+   reference fixture (./referenceDay.ts) is a standard weekday from the
+   reference scenario: anchors with tolerance, flexible pieces with ranges, a
+   float and daily floors, against hours of 05:30–22:00. */
 
 import { describe, expect, it } from 'vitest'
 import { fitCheck, fitLine } from '../fit'
-import type { Block, PlannableHours, PrefPayload, PrefSpec } from '../types'
-
-const TUE = '2026-06-09'
-const SAT = '2026-06-13'
-const HOURS: PlannableHours = { startMin: 5 * 60 + 30, endMin: 22 * 60 }
-const at = (h: number, m = 0) => h * 60 + m
-
-let n = 0
-function block(title: string, startMin: number, endMin: number, over: Partial<Block> = {}): Block {
-  return {
-    id: `b${n++}`,
-    title,
-    tag: 'work',
-    dayKey: TUE,
-    startMin,
-    endMin,
-    protected: false,
-    status: 'open',
-    calendarRefs: [],
-    estimateSource: 'user',
-    ...over,
-  }
-}
-const rule = (kind: PrefPayload['kind'], match: string, spec: PrefSpec): PrefPayload => ({
-  kind,
-  match,
-  value: match,
-  stated: match,
-  spec,
-  source: 'stated',
-})
-
-/* the day's blocks: work either side of lunch, and the afternoon's personal time */
-const DAY: Block[] = [
-  block('Work', at(8, 20), at(11)),
-  block('Work', at(11, 45), at(16, 45)),
-  block('Personal time', at(16, 45), at(18, 45), { tag: 'private' }),
-]
-/* the reference scenario's rules, neutral */
-const RULES: PrefPayload[] = [
-  rule('priority', 'fitness', { t: 'priority', rank: 1 }),
-  rule('priority', 'paperwork', { t: 'priority', rank: 2 }),
-  rule('anchor', 'wake', { t: 'anchor', atMin: at(5, 30), durationMin: 15, toleranceMin: 30 }),
-  rule('anchor', 'workout', { t: 'anchor', atMin: at(5, 45), durationMin: 60, toleranceMin: 15 }),
-  rule('anchor', 'work start', { t: 'anchor', atMin: at(8, 20), toleranceMin: 0 }),
-  rule('anchor', 'dinner', { t: 'anchor', atMin: at(18, 45), durationMin: 45, toleranceMin: 15 }),
-  rule('anchor', 'screens off', {
-    t: 'anchor',
-    atMin: at(21, 15),
-    durationMin: 45,
-    toleranceMin: 15,
-  }),
-  rule('anchor', 'bedtime', { t: 'anchor', atMin: at(22), toleranceMin: 30 }),
-  rule('flex', 'morning personal time', {
-    t: 'flex',
-    minMin: 75,
-    maxMin: 125,
-    earliestStartMin: at(6, 45),
-    latestStartMin: at(7),
-  }),
-  rule('flex', 'breakfast', {
-    t: 'flex',
-    minMin: 20,
-    maxMin: 30,
-    earliestStartMin: at(7),
-    latestStartMin: at(8),
-  }),
-  rule('flex', 'lunch', {
-    t: 'flex',
-    minMin: 45,
-    maxMin: 60,
-    earliestStartMin: at(11),
-    latestStartMin: at(13, 30),
-  }),
-  rule('flex', 'gaming', {
-    t: 'flex',
-    minMin: 45,
-    maxMin: 45,
-    earliestStartMin: at(16, 45),
-    latestStartMin: at(18),
-    skippable: true,
-  }),
-  rule('float', 'evening float', {
-    t: 'float',
-    startMin: at(20, 30),
-    endMin: at(21, 15),
-    uses: ['paperwork', 'light personal tasks', 'gaming', 'partner time'],
-  }),
-  rule('budget', 'personal time', {
-    t: 'budget',
-    unit: 'min',
-    floor: 21 * 60,
-    target: 25 * 60,
-    dailyFloorMin: 60,
-  }),
-  rule('budget', 'partner time', { t: 'budget', unit: 'min', floor: 7 * 60, dailyFloorMin: 60 }),
-  rule('budget', 'gaming', { t: 'budget', unit: 'count', floor: 3, cap: 4 }),
-  rule('if-then', 'open midday', {
-    t: 'if-then',
-    when: 'a full 12:00–13:30',
-    then: 'lunch at 11:00',
-  }),
-]
+import { parseCommand } from '../parse'
+import { DAY, HOURS, RULES, SAT, TUE, at, block, rule } from './referenceDay'
 
 describe('PLANNER slice 3 — does the day fit?', () => {
   it('the neutral reference fixture fits at its minimums with zero slack and runs 2h over at its maximums', () => {
@@ -204,5 +103,46 @@ describe('PLANNER slice 3 — does the day fit?', () => {
     )
     expect(fitLine(600, 420, 420, false)).toBe('fits with 3h to spare')
     expect(fitLine(600, 660, 660, false)).toBe('runs 1h past your hours')
+  })
+})
+
+describe('PLANNER slice 3 — the keyless grammar', () => {
+  const NOW = new Date(2026, 5, 9, 9, 0) // Tuesday
+  it('"does today fit?" and its kin read as a fit check of that day', () => {
+    for (const [ask, dayOffset] of [
+      ['does today fit?', 0],
+      ['will tomorrow fit', 1],
+      ['does thursday fit it all?', 2],
+      ['can my day hold everything?', 0],
+      ['is tomorrow too full?', 1],
+      ['fit check', 0],
+      ['fit check for friday', 3],
+    ] as const)
+      expect(parseCommand(ask, NOW), ask).toEqual({ kind: 'fit', fit: { dayOffset } })
+  })
+
+  it('"how is X this week?" reads that budget; "how are my budgets?" reads each', () => {
+    expect(parseCommand('how is personal time this week?', NOW)).toEqual({
+      kind: 'budgets',
+      budgets: { about: 'personal time' },
+    })
+    expect(parseCommand("how's my paperwork going this week", NOW).budgets).toEqual({
+      about: 'paperwork',
+    })
+    expect(parseCommand('how am I doing on partner time?', NOW).budgets).toEqual({
+      about: 'partner time',
+    })
+    expect(parseCommand('how are my budgets?', NOW)).toEqual({ kind: 'budgets', budgets: {} })
+  })
+
+  it('what already meant something keeps its meaning', () => {
+    for (const ask of [
+      "how's my week looking?",
+      'how is it going this week',
+      'how is my week this week',
+      'does the call fit at 3pm?',
+      'block lunch today',
+    ])
+      expect(['fit', 'budgets'], ask).not.toContain(parseCommand(ask, NOW).kind)
   })
 })

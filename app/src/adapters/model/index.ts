@@ -31,6 +31,7 @@ export type {
   SuggestSlotsArgs,
   RemoveArgs,
   ReorderPrioritiesArgs,
+  PlanningContextArgs,
   SplitArgs,
   FreeSpec,
   ChoiceOption,

@@ -171,7 +171,7 @@ function ledgerText(l: {
   const amount = spec.unit === 'count' ? sessions : spanText
   const head =
     l.planned > 0
-      ? `${l.match}: ${amount(l.planned)} planned this week, ${amount(l.done)} done`
+      ? `${l.match}: ${amount(l.planned)} planned this week${l.done > 0 ? `, ${amount(l.done)} done` : ''}`
       : `${l.match}: nothing planned yet this week`
   const tail: string[] = []
   if (l.toFloor > 0) {
@@ -220,7 +220,7 @@ export function standingText(
   const r = rollup([...blocks], [...weekDays], countsFor(match))
   const say = `Say "at least 5h of ${match} a week" and I'll keep the week to it.`
   return r.plannedMin > 0
-    ? `${match}: ${spanText(r.plannedMin)} planned this week, ${spanText(r.doneMin)} done. ${say}`
+    ? `${match}: ${spanText(r.plannedMin)} planned this week${r.doneMin > 0 ? `, ${spanText(r.doneMin)} done` : ''}. ${say}`
     : `${match}: nothing planned yet this week. ${say}`
 }
 

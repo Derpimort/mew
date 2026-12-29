@@ -29,6 +29,12 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   week") and flexible shapes ("lunch between 11:00 and 13:30 for 45-60 min") are remembered the
   same way, MEW keeps up to 40 standing rules (up from 15), and a rule that said "never moves" now
   reads "stays where it is".
+- Ask "does today fit?" and MEW measures the day against your hours, with every flexible piece at
+  its shortest and at its longest: "fits at your minimums with zero slack; at your maximums it runs
+  2h over". Ask "how is personal time this week?" or "how are my budgets?" and it reads each budget
+  against the week: what is planned and done, what still reaches your floor and target, and what
+  each day left is asked for. Both work without a model key, and the model reads the same numbers
+  before it plans. Asking changes nothing on your week.
 
 ### Changed
 - An ask now lands even when the day you named is full. "Block 1h for taxes today" at 22:00 holds
