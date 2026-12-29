@@ -129,8 +129,9 @@ describe('mergeActivePrefs — the one merge rule (#15)', () => {
       expect(matches(mergeActivePrefs(row.memory, row.brain))).toEqual(row.want)
     })
 
-  it('caps at the long-standing 15', () => {
-    const many = Array.from({ length: 20 }, (_, i) => said(pref(`task ${i}`, 'starts 09:00')))
+  it('caps at PREF_CAP (40 since PLANNER slice 2, from 15)', () => {
+    expect(PREF_CAP).toBe(40)
+    const many = Array.from({ length: 50 }, (_, i) => said(pref(`task ${i}`, 'starts 09:00')))
     expect(mergeActivePrefs(many, null)).toHaveLength(PREF_CAP)
   })
 
