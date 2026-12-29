@@ -187,6 +187,17 @@ export function budgetLine(prefs: readonly PrefPayload[]): string | null {
   return lines.length ? lines.join(' · ') : null
 }
 
+/** The planner's one-liners for the model's context block: <priorities> and
+    <budgets>, each present only when there is something to say. */
+export function plannerContextLines(prefs: readonly PrefPayload[]): {
+  priorityLine?: string
+  budgetLine?: string
+} {
+  const p = priorityLine(prefs)
+  const b = budgetLine(prefs)
+  return { ...(p ? { priorityLine: p } : {}), ...(b ? { budgetLine: b } : {}) }
+}
+
 /* ── the keyless grammar ────────────────────────────────────────────── */
 
 /** "priorities: fitness, paperwork, work" · "my priorities are fitness,
@@ -251,7 +262,7 @@ export function parseFlex(text: string, stated = text, needRange = false): PrefP
   const len =
     minMin === maxMin
       ? lengthText(minMin)
-      : maxMin < 60
+      : maxMin <= 90
         ? `${minMin}–${maxMin} min`
         : `${lengthText(minMin)}–${lengthText(maxMin)}`
   return {

@@ -22,6 +22,14 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
 
 ## [Unreleased]
 
+### Added
+- Tell MEW what matters most and it keeps the order: "priorities: fitness, paperwork, work",
+  "put paperwork first", "what are my priorities?" and "forget paperwork" all work without a model
+  key, and one undo brings back the last change. Weekly budgets ("at least 21h of personal time a
+  week") and flexible shapes ("lunch between 11:00 and 13:30 for 45-60 min") are remembered the
+  same way, MEW keeps up to 40 standing rules (up from 15), and a rule that said "never moves" now
+  reads "stays where it is".
+
 ### Changed
 - An ask now lands even when the day you named is full. "Block 1h for taxes today" at 22:00 holds
   22:00–23:00, says it runs 30 minutes past your usual end, and puts tomorrow morning beside it as

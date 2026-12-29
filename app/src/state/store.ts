@@ -216,7 +216,7 @@ import {
 } from '../domain/scenarios'
 import { weekScaffold } from '../domain/scaffold'
 import {
-  budgetLine,
+  plannerContextLines,
   prefLine,
   priorityChanges,
   priorityLine,
@@ -1405,19 +1405,12 @@ function weekContext(s: MewState, recallLines: string[] = [], recallDegraded = f
     brainOn: brainOn(),
     prefLines: prefLinesFrom(s.memory, brainOn() ? brainPrefs : null),
     /* PLANNER slice 2: the ranking and the budgets, one line each */
-    ...plannerLines(activePrefsFrom(s.memory, brainOn() ? brainPrefs : null)),
+    ...plannerContextLines(activePrefsFrom(s.memory, brainOn() ? brainPrefs : null)),
     /* the structured rulebook + open captures ride along un-rendered (#304):
        the keyless ritual route derives its default tasks from them */
     prefs: activePrefsFrom(s.memory, brainOn() ? brainPrefs : null),
     openCaptures: s.captures.filter((c) => c.status === 'open').map((c) => c.title),
   }
-}
-
-/** the planner's one-liners for the context block (PLANNER slice 2) */
-function plannerLines(prefs: PrefPayload[]): { priorityLine?: string; budgetLine?: string } {
-  const p = priorityLine(prefs)
-  const b = budgetLine(prefs)
-  return { ...(p ? { priorityLine: p } : {}), ...(b ? { budgetLine: b } : {}) }
 }
 
 /* ── store ────────────────────────────────────────────────────────── */
@@ -6504,16 +6497,42 @@ export const useMew = create<MewState>((set, get) => {
        machinery, not something the owner did. */
     const pickedName = (e: MemoryEvent) => e.rule?.match ?? 'that'
     const droppedSet = new Set(droppedMemIds)
+    /* one clause per RULE, not per event (PLANNER slice 2): a priority
+       re-ranked twice holds three events, and forgetting it drops all three,
+       so undo brings back one rule. A rule that stood before the step and
+       stands after it was CHANGED, not added: a reorder, or the ranks closing
+       up after a forget, is put back as it was. */
+    const oneEach = (xs: MemoryEvent[]) => {
+      const seen = new Set<string>()
+      return xs.filter((e) => {
+        const key = e.pref ? prefKey(e.pref) : e.id
+        if (seen.has(key)) return false
+        seen.add(key)
+        return true
+      })
+    }
+    const stoodBefore = new Set(
+      snap.memory.flatMap((e) => (e.kind === 'preference' && e.pref ? [prefKey(e.pref)] : []))
+    )
+    const droppedPrefs = oneEach(
+      s.memory.filter((e) => droppedSet.has(e.id) && e.kind === 'preference')
+    )
+    const wasChange = (e: MemoryEvent) => !!e.pref && stoodBefore.has(prefKey(e.pref))
     parts.push(
       ...back(
-        s.memory.filter((e) => droppedSet.has(e.id) && e.kind === 'preference'),
+        droppedPrefs.filter((e) => !wasChange(e)),
         (e) => `took back the rule about ${ruleName(e)}`,
         (n) => `took back ${spell(n)} rules`
       ),
       ...back(
-        restoredMem.filter((e) => e.kind === 'preference'),
+        oneEach(restoredMem.filter((e) => e.kind === 'preference')),
         (e) => `brought back the rule about ${ruleName(e)}`,
         (n) => `brought back ${spell(n)} rules`
+      ),
+      ...back(
+        droppedPrefs.filter(wasChange),
+        (e) => `put the rule about ${ruleName(e)} back as it was`,
+        (n) => `put ${spell(n)} rules back as they were`
       ),
       ...back(
         s.memory.filter((e) => droppedSet.has(e.id) && e.kind === 'learned_rule'),
