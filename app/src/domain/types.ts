@@ -182,6 +182,11 @@ export interface ChatChoice {
       posts carries one, `ghosts: []` when the pick leaves the week as it is.
       Optional on the type so chips stored before it rehydrate as they were. */
   preview?: OptionPreview
+  /** the pick applies `preview` through the executor as one undo step, while
+      the preview still describes the live week (an alternative MEW offers
+      beside what it just did); otherwise, and without this, the pick speaks
+      `reply` */
+  appliesPreview?: boolean
 }
 
 /** A plan scenario as chat carries it (#293 · propose_scenarios): the engine's
@@ -276,6 +281,9 @@ export interface MemoryEvent {
   ts: number
   kind: MemoryKind
   dayKey: string
+  /** the device the event was created on (MEMORY: the brain outbox stamps it,
+      migration stamps older rows); travels with the row everywhere */
+  by?: string
   tag?: Tag
   plannedMin?: number
   deep?: boolean

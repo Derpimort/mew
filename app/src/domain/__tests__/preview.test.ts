@@ -403,6 +403,14 @@ describe('replyPreview — an unmarked [] means the week stays as it is', () => 
     })
   })
 
+  it('PLANNER slice 1: a copy on a full day still lands, through the tiers, so it settles at the pick', () => {
+    const fullDay = block({ id: 'full', title: 'Offsite', startMin: 0, endMin: 24 * 60 })
+    expect(replyPreview([paperwork, fullDay], 'duplicate the paperwork', TUE)).toMatchObject({
+      ghosts: [],
+      unresolved: true,
+    })
+  })
+
   it('a block already in the earliest open slot stays where it is', () => {
     const early = block({ id: 'early', startMin: 9 * 60 + 15, endMin: 9 * 60 + 45 })
     expect(
