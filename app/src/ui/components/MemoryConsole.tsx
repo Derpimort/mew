@@ -13,6 +13,8 @@ import { useState, type CSSProperties } from 'react'
 import type { MemoryConsoleData, StandingRuleView, TaskRuleView } from '../../domain/console'
 import type { LearnedRule } from '../../domain/prefs'
 import type { PrefPayload, TimeWindow } from '../../domain/types'
+import { Tgl } from '../primitives'
+import type { RecordsView } from './memoryRecords'
 
 const LABEL: CSSProperties = {
   fontSize: 10,
@@ -28,8 +30,24 @@ const PRIMARY: CSSProperties = { fontSize: 10.5, color: 'var(--gold)' }
 
 const WINDOWS: (TimeWindow | 'any')[] = ['morning', 'afternoon', 'evening', 'any']
 
+const TINT: Record<'teal' | 'ice' | 'gold', CSSProperties> = {
+  teal: { background: 'var(--teal-soft)', color: 'var(--teal)' },
+  ice: { background: 'var(--ice-soft)', color: 'var(--ice)' },
+  gold: { background: 'var(--gold-soft)', color: 'var(--gold)' },
+}
+const CHIP: CSSProperties = {
+  fontSize: 10.5,
+  fontWeight: 600,
+  padding: '3px 10px',
+  borderRadius: 999,
+  whiteSpace: 'nowrap',
+}
+
 export interface MemoryConsoleProps {
   data: MemoryConsoleData
+  /** MEMORY S6: where memory is kept and its switch; absent where there is
+      no brain to keep it in */
+  records?: RecordsView & { onToggle: () => void }
   onConfirm: (rule: LearnedRule) => void
   onForget: (match: string) => void
   onReEnable: (match: string) => void
@@ -39,6 +57,7 @@ export interface MemoryConsoleProps {
 
 export function MemoryConsole({
   data,
+  records,
   onConfirm,
   onForget,
   onReEnable,
@@ -49,9 +68,31 @@ export function MemoryConsole({
     <div className="set-card" data-card="memory">
       <h2>{data.title}</h2>
       <div className="sub">
-        Everything here is learned on this device from what you do and say — see it, correct it, or
-        tell me to forget it. Nothing is sent anywhere.
+        {records?.on
+          ? 'Everything here is learned from what you do and say — see it, correct it, or tell me to forget it. Your brain keeps it, and every change is saved here first.'
+          : 'Everything here is learned on this device from what you do and say — see it, correct it, or tell me to forget it. It stays on this device.'}
       </div>
+      {records && (
+        <div
+          data-records={records.phase}
+          style={{ display: 'flex', alignItems: 'center', gap: 12, padding: '10px 0' }}
+        >
+          <div style={{ minWidth: 0 }}>
+            <div style={{ fontSize: 13.5, fontWeight: 600 }}>Where memory is kept</div>
+            <div style={{ fontSize: 11.5, color: 'var(--muted)', marginTop: 1 }}>
+              {records.copy}
+            </div>
+          </div>
+          <div style={{ marginLeft: 'auto', display: 'flex', alignItems: 'center', gap: 8 }}>
+            {records.chip && (
+              <span className="mono" style={{ ...CHIP, ...TINT[records.chip.tone] }}>
+                {records.chip.label}
+              </span>
+            )}
+            <Tgl on={records.on} onToggle={records.onToggle} title="keep memory in your brain" />
+          </div>
+        </div>
+      )}
 
       {data.empty ? (
         <div className="sub" style={{ marginTop: 8 }}>

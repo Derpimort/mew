@@ -227,7 +227,7 @@ function plantRc1() {
     learnedRulePage(STANDUP),
     learnedRulePage(CAFE),
   ])
-    h.pages.set(page.slug, { body: page.body, updatedAt: RC1_AT, deletedAt: null })
+    h.pages.set(page.slug, { body: page.body ?? '', updatedAt: RC1_AT, deletedAt: null })
 }
 
 /* ── the store ───────────────────────────────────────────────────────── */
@@ -290,7 +290,7 @@ function holdings() {
       pages[slug] = `${r.rec} ${r.period} ${r.events.map((e) => e.id).join(',')}`
     else pages[slug] = r.rec
   }
-  const rows = [...fakeDb.memory.values()]
+  const rows = [...(fakeDb.memory as Map<string, MemoryEvent>).values()]
     .map((e) => `${e.id} ${e.kind} by ${e.by === device() ? 'me' : (e.by ?? '-')}`)
     .sort()
   return { pages, rows }

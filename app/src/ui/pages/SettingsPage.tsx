@@ -2,7 +2,7 @@
    the whole page; the routing matrix, connect flow, sync status, quiet hours
    and model settings keep their full behavior, re-skinned. */
 
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
 import {
   brainIsOn,
   mewBrain,
@@ -28,6 +28,8 @@ import { backupPath, isTauri, openBackupFolder } from '../../adapters/desktop'
 import { usePetPalette } from '../components/petPalette'
 import { NoticedCard } from '../components/NoticedCard'
 import { MemoryConsole } from '../components/MemoryConsole'
+import { recordsView } from '../components/memoryRecords'
+import { brainRecordsStatus, brainRecordsWanted, onBrainRecordsStatus } from '../../state/brainSync'
 import { memoryConsole } from '../../domain/console'
 import { ApiKeySetupFlow } from '../components/ApiKeySetupFlow'
 import { keySetupView } from '../components/apiKeySetup'
@@ -249,6 +251,18 @@ function MemoryConsoleFromStore() {
   const reEnableRule = useMew((s) => s.reEnableRule)
   const saveStandingPref = useMew((s) => s.saveStandingPref)
   const forgetStandingPref = useMew((s) => s.forgetStandingPref)
+  /* MEMORY S6: where memory is kept, and the one switch */
+  const updateSettings = useMew((s) => s.updateSettings)
+  const brainOn = useMew((s) => brainIsOn(s.settings))
+  const status = useSyncExternalStore(onBrainRecordsStatus, brainRecordsStatus)
+  const recordsOn = brainRecordsWanted(settings, isTauri())
+  const records =
+    recordsOn || brainOn
+      ? {
+          ...recordsView(recordsOn, brainOn, status),
+          onToggle: () => updateSettings({ brainRecords: !recordsOn }),
+        }
+      : undefined
   const data = useMemo(() => {
     const now = new Date(nowMs)
     const agg = aggregates(memory, now)
@@ -263,6 +277,7 @@ function MemoryConsoleFromStore() {
   return (
     <MemoryConsole
       data={data}
+      records={records}
       onConfirm={confirmTaskRule}
       onForget={forgetRule}
       onReEnable={reEnableRule}
