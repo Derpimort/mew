@@ -7,7 +7,7 @@
    adapters. Fixtures use the neutral scenario. */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import type { Block } from '../../domain/types'
+import type { Block, MemoryEvent, PrefPayload } from '../../domain/types'
 import {
   aiAdapterMock,
   brainMock,
@@ -24,7 +24,7 @@ vi.mock('../../adapters/notify', () => notifyMock())
 vi.mock('../../adapters/brain/gbrainHttp', () => brainMock())
 vi.mock('../../adapters/model/aiAdapter', () => aiAdapterMock())
 
-import { useMew } from '../store'
+import { dragRulebook, useMew } from '../store'
 import { dropNoted, dropOffWindow, startDrag, startResize } from '../../ui/components/dragGeometry'
 import { fmtTime } from '../../domain/time'
 
@@ -57,11 +57,21 @@ const review = () =>
     external: { calId: 'work', eventId: 'r1' },
   })
 
-const boot = async (blocks: Block[]) => {
+/** a rule the owner stated, as the memory event the rulebook reads */
+const said = (pref: PrefPayload): MemoryEvent => ({
+  id: `said-${pref.match}`,
+  ts: 1,
+  kind: 'preference',
+  dayKey: '2026-06-01',
+  pref,
+})
+
+const boot = async (blocks: Block[], memory: MemoryEvent[] = []) => {
   vi.setSystemTime(TUE)
   await freshStore(useMew, {
     at: TUE,
     blocks,
+    memory,
     /* a connected calendar, so the event stays the calendar's through hydrate */
     settings: {
       sustenance: 'off',
@@ -327,9 +337,64 @@ describe('PLANNER slice 1b — a named time lands, noted, with a way back', () =
     expect(dropOffWindow(useMew.getState().blocks, { ...lunch, toStartMin: 12 * 60 })).toBe(false)
     const paper = startDrag(block({ id: 'paper' }), 0)
     expect(dropOffWindow([block({ id: 'paper' })], { ...paper, toStartMin: 22 * 60 })).toBe(false)
-    /* a resize keeps the meal's start: the cue rides moves */
+    /* a resize reply names no window: the cue rides moves */
     const grow = { ...startResize(byId('lunch'), 'bottom'), durationMin: 240 }
     expect(dropOffWindow(useMew.getState().blocks, grow)).toBe(false)
+  })
+
+  it("a lunch rule moves the cue with the reply: the window is the owner's, both ways (#249 review)", async () => {
+    /* the owner's lunch starts 15:00, so its window is 14:00–16:00 (sustenance.test) */
+    const rule = said({
+      kind: 'time-default',
+      match: 'lunch',
+      value: 'starts 15:00',
+      stated: 'lunch is at 3pm',
+    })
+    await boot(
+      [block({ id: 'lunch', title: 'Lunch', startMin: 15 * 60, endMin: 15 * 60 + 45 })],
+      [rule]
+    )
+    const prefs = dragRulebook()
+    const lunch = startDrag(byId('lunch'), 0)
+    /* 12:00 sits outside the owner's window: the cue shows, and the drop says so */
+    expect(dropOffWindow(useMew.getState().blocks, { ...lunch, toStartMin: 12 * 60 }, prefs)).toBe(
+      true
+    )
+    expect(useMew.getState().dragMove('lunch', TODAY, 12 * 60)).toBe('moved')
+    await tick()
+    expect(replyLine()).toBe(
+      "Moved — Lunch now lives today at 12:00 — it sits outside lunch's usual window, 14:00–16:00. Putting it back at 15:00 is one tap away on screen."
+    )
+    /* 14:15 sits inside it: no cue, and the drop lands quietly */
+    const again = startDrag(byId('lunch'), 0)
+    expect(
+      dropOffWindow(useMew.getState().blocks, { ...again, toStartMin: 14 * 60 + 15 }, prefs)
+    ).toBe(false)
+    expect(useMew.getState().dragMove('lunch', TODAY, 14 * 60 + 15)).toBe('moved')
+    await tick()
+    expect(replyLine()).toBe('Moved — Lunch now lives today at 14:15.')
+  })
+
+  it("a 'syncs are movable' rule: the cue leaves the sync unmarked, as the drop names no fixed time (#249 review)", async () => {
+    const sync = () => block({ id: 'sync', title: 'Team sync', startMin: 14 * 60, endMin: 15 * 60 })
+    /* with no rule, a sync reads as fixed time: marked, and named as one */
+    await boot([block({ id: 'paper' }), sync()])
+    const move = { ...startDrag(byId('paper'), 0), toStartMin: 14 * 60 }
+    expect(dropNoted(useMew.getState().blocks, move, dragRulebook()).map((b) => b.id)).toEqual([
+      'sync',
+    ])
+    /* the owner's rule makes it movable: unmarked, and the reply calls nothing fixed */
+    const rule = said({
+      kind: 'flexibility',
+      match: 'sync',
+      value: 'movable',
+      stated: 'my syncs are movable',
+    })
+    await boot([block({ id: 'paper' }), sync()], [rule])
+    expect(dropNoted(useMew.getState().blocks, move, dragRulebook())).toEqual([])
+    expect(useMew.getState().dragMove('paper', TODAY, 14 * 60)).toBe('moved')
+    await tick()
+    expect(replyLine()).not.toContain('a fixed time')
   })
 
   it('a meal moved inside its window lands quietly, with nothing to put back', async () => {

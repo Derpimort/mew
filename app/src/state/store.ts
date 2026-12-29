@@ -471,6 +471,13 @@ export function standingRulebook(s: Pick<MewState, 'memory' | 'settings' | 'brai
   }
 }
 
+/** The rulebook a drag reads (PLANNER 1b): the drop's reply (dragMove) and
+    the hover cue (useGridDrag) both take it from here, so the window and the
+    held time the cue shows are the ones the reply names. */
+export function dragRulebook(): PrefPayload[] {
+  return activePrefsFrom(useMew.getState().memory, brainOn() ? brainPrefs : null)
+}
+
 /** the same rulebook, rendered for the context block */
 export function prefLinesFrom(memory: MemoryEvent[], fromBrain: PrefPayload[] | null): string[] {
   return activePrefsFrom(memory, fromBrain).map(
@@ -8515,7 +8522,7 @@ export const useMew = create<MewState>((set, get) => {
       const moved = toDayKey !== target.dayKey || toStartMin !== target.startMin
       /* dropped exactly where it already sits, at its own length → a click */
       if (!moved && !resized) return 'noop'
-      const prefs = activePrefsFrom(s.memory, brainOn() ? brainPrefs : null)
+      const prefs = dragRulebook()
       const todayKey = dayKey(new Date(s.nowMs))
       /* PLANNER slice 1b (owner answers Q1-Q3): the gesture IS the owner's
          intent, so the drop lands where it falls — over a fixed meeting, a

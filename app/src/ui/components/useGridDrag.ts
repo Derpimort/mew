@@ -7,8 +7,8 @@
    the DOM and renders the ghost — keeping WeekColumns a thin skin. */
 
 import { useEffect, useRef, useState } from 'react'
-import type { Block } from '../../domain/types'
-import { useMew } from '../../state/store'
+import type { Block, PrefPayload } from '../../domain/types'
+import { dragRulebook, useMew } from '../../state/store'
 import {
   type ColRect,
   type DragState,
@@ -69,6 +69,8 @@ export function useGridDrag(H: number, onArm: () => void): GridDrag {
      frames is held in a ref, kept fresh by the effect below — so it never
      re-subscribes and never reads a stale closure. */
   const blocksRef = useRef(blocks)
+  /* the owner's rulebook for the drag in flight (null between drags) */
+  const prefsRef = useRef<PrefPayload[] | null>(null)
   const dragMoveRef = useRef(dragMove)
   const onArmRef = useRef(onArm)
   useEffect(() => {
@@ -151,8 +153,10 @@ export function useGridDrag(H: number, onArm: () => void): GridDrag {
       setDrag(next)
       /* honest glow: the drop lands, and these are the blocks its reply will
          name (slice 1b) */
-      setDragNoted(new Set(dropNoted(blocksRef.current, next).map((bl) => bl.id)))
-      setDragOffWindow(dropOffWindow(blocksRef.current, next))
+      /* the owner's rulebook, read once per drag: the same one the drop reads */
+      const prefs = (prefsRef.current ??= dragRulebook())
+      setDragNoted(new Set(dropNoted(blocksRef.current, next, prefs).map((bl) => bl.id)))
+      setDragOffWindow(dropOffWindow(blocksRef.current, next, prefs))
       // ghost spans the FULL target column (grid-relative) so a multi-lane drop
       // reads as landing across every occupied lane, not just lane 0
       const col = colRectsRef.current.find((c) => c.dayKey === next.toDayKey)
@@ -160,6 +164,7 @@ export function useGridDrag(H: number, onArm: () => void): GridDrag {
     }
     const reset = () => {
       dragRef.current = null
+      prefsRef.current = null
       setDrag(null)
       setGhostBox(null)
       setDragNoted(new Set())
