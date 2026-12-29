@@ -1058,7 +1058,9 @@ describe('#303 — keyboard week commits through the drag door', () => {
     const after = useMew.getState().blocks.find((b) => b.id === 'ext-2')!
     expect(after).toMatchObject({ endMin: 21 * 60 })
     expect(after.external).toBeUndefined()
-    expect(lastDoneOrMoved()).toContain('as your own copy; your calendar keeps the original')
+    expect(lastDoneOrMoved()).toContain(
+      'It is your own copy now; your calendar keeps the original.'
+    )
   })
 
   it('same slot at the same length is a noop even with durationMin passed', async () => {
