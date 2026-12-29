@@ -16,7 +16,7 @@ import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import ts from 'typescript'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { applyGhosts, scenarioPreview } from '../../domain/preview'
+import { applyGhosts, leavesWeekAsIs, scenarioPreview } from '../../domain/preview'
 import { addDaysKey } from '../../domain/time'
 import type { Block, ChatMessage, MemoryEvent } from '../../domain/types'
 import {
@@ -152,7 +152,7 @@ describe('PLANNER slice 0 — every option MEW posts carries a preview', () => {
     expect(model.choices![0].preview!.ghosts).toEqual([
       expect.objectContaining({ kind: 'move', blockId: 'paper', startMin: 17 * 60 }),
     ])
-    expect(model.choices![1].preview!.ghosts).toEqual([]) // leaves the week as it is
+    expect(leavesWeekAsIs(model.choices![1].preview!)).toBe(true) // leaves the week as it is
     for (const sc of scenarioMsgs[0].scenarios!) {
       expect(sc.preview).toEqual(scenarioPreview(sc)) // its own quote, exactly
       expect(sc.preview!.ghosts).toHaveLength(sc.places.length)
@@ -220,7 +220,7 @@ describe('PLANNER slice 0 — every option MEW posts carries a preview', () => {
     expect(pad.preview!.ghosts).toEqual([
       expect.objectContaining({ kind: 'resize', title: expect.stringMatching(/budget review/i) }),
     ])
-    expect(leave.preview!.ghosts).toEqual([])
+    expect(leavesWeekAsIs(leave.preview!)).toBe(true)
     const predicted = applyGhosts(blocks(), pad.preview!)
 
     await useMew.getState().pickChoice(offer.id, 'pad')
@@ -230,6 +230,123 @@ describe('PLANNER slice 0 — every option MEW posts carries a preview', () => {
       span(predicted.find((b) => b.id === id))
     )
     expect(pad.preview!.ghosts[0].endMin - pad.preview!.ghosts[0].startMin).toBe(70) // 60 × 1.2, rounded
+  })
+})
+
+/* ── the contract's rule, through the real pick ────────────────────────
+   An option whose pick changes the week carries a ghost, a touch or the
+   unresolved mark; `ghosts: []` with neither means the week stays as it is
+   (the slice 0 review's ruling). Each reply below is offered as a model's chip,
+   so its preview comes from the store's own builder, then picked on the
+   keyless floor, and the week before and after the pick is compared. */
+
+describe('PLANNER slice 0 — no week-changing pick previews as an unmarked []', () => {
+  const lived = () => [
+    block({ id: 'paper', startMin: 14 * 60, endMin: 15 * 60 }),
+    block({ id: 'p-am', title: 'Personal time', tag: 'private', startMin: 600, endMin: 630 }),
+    block({ id: 'p-pm', title: 'Personal time', tag: 'private', startMin: 630, endMin: 660 }),
+    block({
+      id: 'partner',
+      title: 'Partner time',
+      tag: 'private',
+      dayKey: addDaysKey(TODAY, 1),
+      startMin: 19 * 60,
+      endMin: 21 * 60,
+    }),
+    block({ id: 'done', title: 'Budget notes', startMin: 8 * 60, endMin: 9 * 60, status: 'done' }),
+  ]
+  const weekOf = (bs: Block[]) =>
+    JSON.stringify(
+      [...bs]
+        .sort((a, b) => a.id.localeCompare(b.id))
+        .map((b) => [b.id, b.title, b.tag, b.dayKey, b.startMin, b.endMin, b.status])
+    )
+
+  /** offer `reply` as a model's chip, pick it on the keyless floor */
+  const offerThenPick = async (reply: string) => {
+    await boot(lived(), true)
+    scriptedModel.midTurn = (exec) => {
+      exec.offerChoices({ prompt: 'shall I?', options: [{ label: 'this one', reply }] })
+    }
+    await say('what would you do with my day?')
+    await tick()
+    const msg = chipMsgs().at(-1)!
+    const preview = msg.choices![0].preview!
+    useMew.setState((s) => ({ settings: { ...s.settings, modelLocation: 'remote' as const } }))
+    const before = weekOf(blocks())
+    await useMew.getState().pickChoice(msg.id, msg.choices![0].id)
+    await tick()
+    return { preview, changed: weekOf(blocks()) !== before }
+  }
+
+  it('the computed ones land where they were drawn: a clear, and a copy with no time', async () => {
+    const clear = await offerThenPick('clear today')
+    expect(clear.preview.ghosts.map((g) => [g.kind, g.blockId])).toEqual([
+      ['remove', 'paper'],
+      ['remove', 'p-am'],
+      ['remove', 'p-pm'],
+    ])
+    expect(blocks().map((b) => b.id)).toEqual(['partner', 'done'])
+
+    const copy = await offerThenPick('duplicate the paperwork')
+    const [ghost] = copy.preview.ghosts
+    expect(ghost).toMatchObject({ kind: 'add', title: 'Paperwork', dayKey: TODAY })
+    const made = blocks().find((b) => !lived().some((l) => l.id === b.id))!
+    expect(span(made)).toEqual([ghost.dayKey, ghost.startMin, ghost.endMin])
+  })
+
+  it('every reply that changed the week on its pick was marked; every unmarked one left it as it was', async () => {
+    const replies = [
+      'clear today',
+      'clear tomorrow',
+      'rename paperwork to taxes',
+      'done with the paperwork',
+      'duplicate the paperwork',
+      'duplicate the paperwork to friday',
+      'move the paperwork to 17:00',
+      'move partner time to friday',
+      'push the paperwork later',
+      'remove the paperwork',
+      'merge my two personal time blocks',
+      'make the paperwork 90 min',
+      'split the paperwork around 14:30-14:45',
+      'block 30 min for a walk',
+      'add a walk tomorrow',
+      'add a walk at 17:00',
+      'keep friday afternoon free',
+      "tag all of today's blocks as private",
+      'undo that',
+      'plan a walk at 17:00 for 30 min',
+      'mark the paperwork done',
+      'ok, keep it as it is',
+      'ok, not now',
+      'no thanks',
+      'show me today',
+      'remind me to call the bank',
+      'remember I like mornings for paperwork',
+      'plan my week',
+    ]
+    const changed: string[] = []
+    const unmarked: string[] = []
+    for (const reply of replies) {
+      const { preview, changed: moved } = await offerThenPick(reply)
+      if (moved) changed.push(reply)
+      if (leavesWeekAsIs(preview)) unmarked.push(reply)
+      if (moved)
+        expect({ reply, unmarked: leavesWeekAsIs(preview) }).toEqual({ reply, unmarked: false })
+    }
+    /* anti-vacuous: most of the list really changed the week on its pick, and
+       the unmarked ones are exactly the replies that leave it alone */
+    expect(changed.length).toBeGreaterThanOrEqual(17)
+    expect(unmarked).toEqual([
+      'ok, keep it as it is',
+      'ok, not now',
+      'no thanks',
+      'show me today',
+      'remind me to call the bank',
+      'remember I like mornings for paperwork',
+      'plan my week',
+    ])
   })
 })
 
