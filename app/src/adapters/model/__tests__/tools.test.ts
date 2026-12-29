@@ -366,34 +366,3 @@ describe('move_relative tool (#335)', () => {
     expect(out).toMatch(/pass a direction/)
   })
 })
-
-/* get_planning_context (PLANNER slice 3) — a READ-ONLY tool: priorities, the
-   budget ledger, and each day's calendar load and fit in one read. */
-describe('get_planning_context tool (PLANNER slice 3)', () => {
-  it('is registered, read-only, with no required args, and described in the positive voice', () => {
-    const tool = MEW_TOOLS.find((t) => t.name === 'get_planning_context')
-    expect(tool).toBeDefined()
-    expect((tool!.parameters as { required: string[] }).required).toEqual([])
-    expect(tool!.description).toMatch(/the week and the undo history stay exactly as they are/i)
-    expect(tool!.description).toMatch(/fits at your minimums with zero slack/)
-    /* says what to do, with no negation words (the slice 0 ratchet's regex) */
-    expect(
-      tool!.description.match(/\b(never|not|no|without|nothing|neither|nor|cannot)\b|\w+n't/gi)
-    ).toBeNull()
-  })
-
-  it('the tool count is 24 with it', () => {
-    expect(MEW_TOOLS).toHaveLength(24)
-  })
-
-  it('dispatches a clamped day and span to exec.planningContext', async () => {
-    const planningContext = vi.fn(() => 'Priorities, in order: 1 fitness')
-    const exec = { planningContext } as unknown as ToolExecutor
-    expect(await runTool('get_planning_context', {}, exec)).toBe('Priorities, in order: 1 fitness')
-    expect(planningContext).toHaveBeenLastCalledWith({ dayOffset: 0, span: 1 })
-    await runTool('get_planning_context', { dayOffset: 2, span: 7 }, exec)
-    expect(planningContext).toHaveBeenLastCalledWith({ dayOffset: 2, span: 7 })
-    await runTool('get_planning_context', { dayOffset: 40, span: 0 }, exec)
-    expect(planningContext).toHaveBeenLastCalledWith({ dayOffset: 13, span: 1 })
-  })
-})

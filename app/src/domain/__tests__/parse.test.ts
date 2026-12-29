@@ -262,16 +262,10 @@ describe('remember — the floor learns standing rules', () => {
       match: 'standup',
       value: '15m',
     })
-    /* PLANNER slice 2: the rule says what MEW does; "never moves" still reads */
     expect(parseCommand('remember that the walk never moves', NOW).pref).toMatchObject({
       kind: 'flexibility',
       match: 'walk',
-      value: 'stays where it is',
-    })
-    expect(parseCommand('remember that the walk stays put', NOW).pref).toMatchObject({
-      kind: 'flexibility',
-      match: 'walk',
-      value: 'stays where it is',
+      value: 'never moves',
     })
     expect(parseCommand('remember review always comes before standup', NOW).pref).toMatchObject({
       kind: 'ordering',

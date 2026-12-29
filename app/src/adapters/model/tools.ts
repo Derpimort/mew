@@ -4,8 +4,7 @@
 
 import type { ToolExecutor } from './types'
 import { normalizeRrule, type Rrule } from '../../domain/recurrence'
-import { PREF_KINDS, type PlanMode, type PrefKind } from '../../domain/types'
-import { normalizeSpec, PLANNER_KINDS, specValueText } from '../../domain/planPrefs'
+import type { PlanMode } from '../../domain/types'
 import { clampInt, optInt, parseListDay } from './rules'
 
 /** A model's loose `recurrence` arg → a clean Rrule, or undefined. The byday
@@ -381,26 +380,6 @@ export const MEW_TOOLS: NeutralTool[] = [
     },
   },
   {
-    name: 'get_planning_context',
-    description:
-      'Read what planning needs in one call: the user\'s ranked priorities, each weekly budget against the live week (done, planned, what reaches the floor and the target, what each day left is asked for), and for each day its calendar load and its fit — held time against the plannable hours, with every flexible piece at its shortest and at its longest ("fits at your minimums with zero slack; at your maximums it runs 2h over"). A pure read: the week and the undo history stay exactly as they are. Call it before planning a day or a week, before proposing a plan, and when the user asks whether a day fits or how a budget stands; then place with the other tools, giving way from the lowest priority first.',
-    parameters: {
-      type: 'object',
-      properties: {
-        dayOffset: {
-          type: 'integer',
-          description: 'The first day to read, days from today (default 0)',
-        },
-        span: {
-          type: 'integer',
-          description: 'How many days to read from dayOffset, 1–7 (default 1)',
-        },
-      },
-      required: [],
-      additionalProperties: false,
-    },
-  },
-  {
     name: 'analyze_day',
     description:
       "X-ray one day's shape before optimizing it: dead gaps, unbroken stretches past the ~90-minute focus ceiling, big meetings missing a post-buffer, and load vs the user's realistic best. Read-only — it changes nothing. Call it when asked to optimize, tidy, or review a day, then fix the findings with the other tools.",
@@ -463,73 +442,27 @@ export const MEW_TOOLS: NeutralTool[] = [
   {
     name: 'remember',
     description:
-      "Keep a standing rule or correction the user stated, structured so MEW applies it from now on: corrections and standing rules ('always', 'every', 'X means Y', 'from now on'). A change for today alone is a move or an edit. Priorities: kind priority with the rank it takes, one call per priority you move; the others shift around it. Weekly budgets: kind budget. The shape of a day: anchor (a fixed point with a tolerance), flex (a length range starting anywhere in a window), float (time held for one of several uses), if-then (when one thing holds, do another). op forget lets a rule go by kind and match.",
+      "Persist a standing rule or correction the user stated, structured so MEW can apply it later. Fire on corrections and standing rules — 'always', 'never', 'X means Y', 'from now on'. NOT for one-offs: 'move gym to 8 today' is a move, not a preference. Re-teaching is a failure; one-off noise in the rulebook is also a failure.",
     parameters: {
       type: 'object',
       properties: {
-        op: {
-          type: 'string',
-          enum: ['set', 'forget'],
-          description:
-            'set keeps the rule (the default); forget lets it go — give its kind and match',
-        },
         kind: {
           type: 'string',
-          enum: [...PREF_KINDS],
+          enum: ['time-default', 'duration-default', 'flexibility', 'ordering', 'fact'],
           description:
-            'time-default = when it usually starts · duration-default = how long it really takes · flexibility = whether it moves · ordering = what comes before/after what · fact = anything else durable · priority = its rank in what matters · budget = weekly time or sessions · anchor = a fixed point of the day · flex = a length range in a start window · float = time held for several uses · if-then = a conditional habit',
+            'time-default = when it usually starts · duration-default = how long it really takes · flexibility = can it move · ordering = what comes before/after what · fact = anything else durable',
         },
         match: {
           type: 'string',
-          description:
-            'What the rule is about — "gym", "order lunch", "deep work", "personal time"',
+          description: 'What the rule is about — "gym", "order lunch", "deep work"',
         },
         value: {
           type: 'string',
-          description:
-            'The rule itself, said positively — "starts 07:00", "45m", "stays where it is", "before standup", "priority 1", "at least 21h a week"',
+          description: 'The rule itself — "starts 07:00", "45m", "never moves", "before standup"',
         },
         stated: { type: 'string', description: "The user's own words, verbatim" },
-        spec: {
-          type: 'object',
-          description:
-            'The structured rule for a planner kind; clock values are minutes from midnight. priority: rank (1 = first), tag. budget: unit (min or count), floor, target, cap, dailyFloorMin, days. anchor: atMin, durationMin, toleranceMin, weekendToleranceMin. flex: minMin, maxMin, earliestStartMin, latestStartMin, skippable. float: startMin, endMin, uses, useByDay. if-then: when, then.',
-          properties: {
-            rank: { type: 'integer', minimum: 1 },
-            tag: { type: 'string', enum: ['work', 'private', 'health', 'rest'] },
-            unit: { type: 'string', enum: ['min', 'count'] },
-            floor: { type: 'number' },
-            target: { type: 'number' },
-            cap: { type: 'number' },
-            dailyFloorMin: { type: 'number' },
-            days: {
-              type: 'array',
-              items: { type: 'string', enum: ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'] },
-            },
-            atMin: { type: 'integer' },
-            durationMin: { type: 'integer' },
-            toleranceMin: { type: 'integer' },
-            weekendToleranceMin: { type: 'integer' },
-            minMin: { type: 'integer' },
-            maxMin: { type: 'integer' },
-            earliestStartMin: { type: 'integer' },
-            latestStartMin: { type: 'integer' },
-            skippable: { type: 'boolean' },
-            startMin: { type: 'integer' },
-            endMin: { type: 'integer' },
-            uses: { type: 'array', items: { type: 'string' } },
-            useByDay: {
-              type: 'object',
-              description: 'a weekday (mon…sun) to the use that day takes',
-              additionalProperties: { type: 'string' },
-            },
-            when: { type: 'string' },
-            then: { type: 'string' },
-          },
-          additionalProperties: false,
-        },
       },
-      required: ['kind', 'match'],
+      required: ['kind', 'match', 'value', 'stated'],
       additionalProperties: false,
     },
   },
@@ -957,13 +890,6 @@ export async function runTool(name: string, input: unknown, exec: ToolExecutor):
     }
     case 'analyze_day':
       return exec.analyze(clampInt(o.dayOffset, 0, 13, 0))
-    case 'get_planning_context':
-      /* PLANNER slice 3: read-only, so out-of-range values clamp to the
-         nearest day the read can answer for */
-      return exec.planningContext({
-        dayOffset: clampInt(o.dayOffset, 0, 13, 0),
-        span: clampInt(o.span, 1, 7, 1),
-      })
     case 'remove_blocks': {
       const at = atArg(o.at)
       const all = o.all === true
@@ -987,26 +913,15 @@ export async function runTool(name: string, input: unknown, exec: ToolExecutor):
       return exec.clear(scope)
     }
     case 'remember': {
-      const kind = PREF_KINDS.includes(o.kind as PrefKind) ? (o.kind as PrefKind) : 'fact'
+      const kinds = ['time-default', 'duration-default', 'flexibility', 'ordering', 'fact'] as const
       const match = String(o.match ?? '').trim()
       const value = String(o.value ?? '').trim()
-      /* PLANNER slice 2: op forget lets the rule go (every kind with that
-         match when the kind is left out) */
-      if (o.op === 'forget') {
-        if (!match) return 'name the rule to forget by its match'
-        return exec.forget({ ...(PREF_KINDS.includes(o.kind as PrefKind) ? { kind } : {}), match })
-      }
-      const spec = normalizeSpec(kind, o.spec, value)
-      /* a planner rule sent as a spec alone keeps its words from the spec */
-      const words = value || (spec ? specValueText(spec) : '')
-      if (!match || !words) return 'nothing to remember — the rule needs a subject and a value'
+      if (!match || !value) return 'nothing to remember — the rule needs a subject and a value'
       return exec.remember({
-        kind,
+        kind: kinds.includes(o.kind as never) ? (o.kind as (typeof kinds)[number]) : 'fact',
         match,
-        value: words,
-        stated: String(o.stated ?? '').trim() || `${match} ${words}`,
-        ...(spec ? { spec } : {}),
-        ...(PLANNER_KINDS.includes(kind) ? { source: 'stated' as const } : {}),
+        value,
+        stated: String(o.stated ?? '').trim() || `${match} ${value}`,
       })
     }
     case 'query_brain': {
