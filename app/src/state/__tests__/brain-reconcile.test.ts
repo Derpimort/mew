@@ -1,0 +1,512 @@
+/* MEMORY S4, through the REAL store: reconcile. gbrain is where memory is
+   kept, so what the owner (or another agent) changes in the brain reaches
+   placement here, and what is let go here reaches the brain.
+
+   The seams: storage is the shared in-memory fake, and the outbox's ledger is
+   the Map-backed OutboxLedger over the SAME memory map, so what hydrate loads
+   is what the outbox wrote. The brain fake keeps pages the way the pinned
+   gbrain does (each proven live; see the PR): an identical put is skipped and
+   moves no updated_at; a delete is soft, moves no updated_at, and hides the
+   page from reads and from the feed unless deleted pages are asked for; a put
+   into a deleted page stores the bytes and leaves it deleted; a restore
+   brings it back and moves updated_at. The feed looks a minute behind its
+   cursor, as the port does.
+
+   "The next sync" is the five-minute tick, and a delete is found by the
+   sweep each launch makes, so a relaunch is the store emptied and hydrated
+   again with every timer gone. */
+
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
+import type { BrainPage, BrainRecordPage } from '../../adapters/brain/types'
+import { META_SLUG, RECORD_V, parseRecord, type MemRecord } from '../../adapters/brain/records'
+import { renderRecord, slugOfRef, stateKey } from '../../adapters/brain/recordRender'
+import type { DirtyRow } from '../../adapters/brain/syncStore'
+import { RECONCILE_EVERY_MS } from '../../domain/memorySync'
+import { PREF_CAP, mergeActivePrefs } from '../../domain/prefMerge'
+import type { LearnedRule } from '../../domain/prefs'
+import type { MemoryEvent } from '../../domain/types'
+import { addDaysKey } from '../../domain/time'
+import {
+  aiAdapterMock,
+  brainMock,
+  desktopMock,
+  fakeDb,
+  freshStore,
+  notifyMock,
+  settle,
+  storageMock,
+} from './storeHarness'
+
+const h = vi.hoisted(() => ({
+  dirty: new Map<string, DirtyRow>(),
+  base: new Map<string, { brainKey: string; slug: string; hash: string }>(),
+  kv: new Map<string, unknown>(),
+  /* the brain: slug → page, with the server's own times (ms) */
+  pages: new Map<string, { body: string; updatedAt: number; deletedAt: number | null }>(),
+  stamp: 0,
+  /* every call that changed the brain, in order */
+  calls: [] as string[],
+}))
+
+vi.mock('../../adapters/storage', () => storageMock())
+vi.mock('../../adapters/brain/syncStore', async (importOriginal) => {
+  const real = await importOriginal<typeof import('../../adapters/brain/syncStore')>()
+  return {
+    ...real,
+    createDexieOutboxLedger: () =>
+      real.createMemoryOutboxLedger({
+        memory: fakeDb.memory as Map<string, MemoryEvent>,
+        dirty: h.dirty,
+        base: h.base,
+        kv: h.kv,
+      }),
+  }
+})
+vi.mock('../../adapters/desktop', () => desktopMock())
+vi.mock('../../adapters/notify', () => notifyMock())
+vi.mock('../../adapters/brain/gbrainHttp', () => {
+  /* the server's clock: never twice the same instant */
+  const now = () => (h.stamp = Math.max(Date.now(), h.stamp + 1))
+  const iso = (ms: number) => new Date(ms).toISOString()
+  return {
+    createGbrainHttp: (cfg: { enabled: () => boolean }) => ({
+      ...brainMock().createGbrainHttp(),
+      async putRecord(page: BrainRecordPage) {
+        if (!cfg.enabled()) throw new Error('brain is not enabled')
+        h.calls.push(`put ${page.slug}`)
+        const was = h.pages.get(page.slug)
+        if (was?.body === page.body) return
+        h.pages.set(page.slug, {
+          body: page.body,
+          updatedAt: now(),
+          deletedAt: was?.deletedAt ?? null,
+        })
+      },
+      async getPage(slug: string): Promise<BrainPage | null> {
+        const p = h.pages.get(slug)
+        if (!p || p.deletedAt !== null) return null
+        return { slug, body: p.body, updatedAt: iso(p.updatedAt) }
+      },
+      async listChanged(after?: string, opts?: { includeDeleted?: boolean }) {
+        const since = after ? Date.parse(after) - 60_000 : Number.NEGATIVE_INFINITY
+        const pages = [...h.pages.entries()]
+          .filter(([, p]) => p.updatedAt > since && (opts?.includeDeleted || p.deletedAt === null))
+          .sort(([, a], [, b]) => a.updatedAt - b.updatedAt)
+          .map(([slug, p]) => ({
+            slug,
+            updatedAt: iso(p.updatedAt),
+            deletedAt: p.deletedAt === null ? null : iso(p.deletedAt),
+          }))
+        const last = pages.at(-1)?.updatedAt
+        const cursor = !after ? (last ?? null) : !last || last < after ? after : last
+        return { pages, cursor }
+      },
+      async restorePage(slug: string) {
+        h.calls.push(`restore ${slug}`)
+        const p = h.pages.get(slug)
+        if (p && p.deletedAt !== null) Object.assign(p, { deletedAt: null, updatedAt: now() })
+      },
+    }),
+    /* what a person or another agent does to the brain directly */
+    brainSide: {
+      edit(slug: string, change: (body: string) => string) {
+        const p = h.pages.get(slug)!
+        Object.assign(p, { body: change(p.body), updatedAt: now() })
+      },
+      softDelete(slug: string) {
+        h.pages.get(slug)!.deletedAt = now()
+      },
+      meta(brainId: string, format = RECORD_V) {
+        const page = renderRecord({ rec: 'meta', format, brainId, migratedAt: Date.now() })
+        h.pages.set(META_SLUG, { body: page.body, updatedAt: now(), deletedAt: null })
+      },
+    },
+  }
+})
+vi.mock('../../adapters/model/aiAdapter', () => aiAdapterMock())
+
+import { activePrefsFrom, prefLinesFrom, useMew } from '../store'
+import { setBrainRecords } from '../brainSync'
+import * as gbrain from '../../adapters/brain/gbrainHttp'
+
+const brainSide = (
+  gbrain as unknown as {
+    brainSide: {
+      edit(slug: string, change: (body: string) => string): void
+      softDelete(slug: string): void
+      meta(brainId: string, format?: number): void
+    }
+  }
+).brainSide
+
+const pristine = useMew.getState()
+const WED = new Date(2026, 5, 10, 9, 40)
+const BRAIN = 'http://brain.example.test:3131'
+const TOMORROW = addDaysKey('2026-06-10', 1)
+const REVIEW = {
+  id: 'b1',
+  title: 'Weekly review',
+  dayKey: '2026-06-10',
+  startMin: 14 * 60,
+  endMin: 15 * 60,
+  tag: 'work',
+  status: 'open',
+  kind: 'block',
+}
+
+const run = (ms: number) => vi.advanceTimersByTimeAsync(ms)
+const boot = async (memory: MemoryEvent[] = []) => {
+  vi.setSystemTime(WED)
+  await freshStore(useMew, {
+    at: WED,
+    /* a profile with a week in it (an empty one is seeded fresh) */
+    blocks: [REVIEW] as never,
+    memory,
+    settings: { sustenance: 'off', brainEnabled: true, brainUrl: BRAIN } as never,
+    pristine,
+  })
+  await run(0)
+}
+/* the next launch: every timer gone, the store emptied, then hydrated */
+const relaunch = async () => {
+  vi.clearAllTimers()
+  useMew.setState(pristine, true)
+  await useMew.getState().hydrate()
+  await run(0)
+}
+const say = async (t: string) => {
+  await useMew.getState().speak(t)
+  await settle((ms) => vi.advanceTimersByTime(ms))
+  await run(0)
+}
+const nextSync = () => run(RECONCILE_EVERY_MS)
+const device = () => h.kv.get('deviceId') as string
+const memory = () => useMew.getState().memory
+const newest = (kind: MemoryEvent['kind']) =>
+  memory()
+    .filter((e) => e.kind === kind)
+    .at(-1)!
+const pageOf = (ev: MemoryEvent) =>
+  slugOfRef(
+    { rec: ev.kind === 'preference' ? 'preference' : 'learned_rule', key: stateKey(ev)! },
+    device()
+  )
+const onBrain = (slug: string): MemRecord | null => {
+  const p = h.pages.get(slug)
+  return p ? parseRecord(p.body) : null
+}
+const mewSaid = (re: RegExp) =>
+  useMew.getState().chat.filter((m) => m.role === 'mew' && re.test(m.body))
+const placed = (title: RegExp) =>
+  useMew.getState().blocks.find((b) => b.dayKey === TOMORROW && title.test(b.title))
+const rule = (match: string, durationMin = 30): LearnedRule => ({ match, durationMin })
+
+/* the outbox loads on first use; a module load is real time, which fake
+   timers cannot advance, so it loads once here, as a running app has it */
+beforeAll(async () => {
+  await import('../brainOutbox')
+})
+beforeEach(() => {
+  vi.useFakeTimers()
+  h.dirty.clear()
+  h.base.clear()
+  h.pages.clear()
+  h.calls.length = 0
+  h.stamp = 0
+  setBrainRecords(true)
+  brainSide.meta('brain-one')
+})
+afterEach(() => {
+  setBrainRecords(false)
+  vi.useRealTimers()
+})
+
+/* a standing rule told in chat, landed on the brain */
+async function gymAtSeven() {
+  await boot()
+  await say('remember that gym is always at 7am')
+  const pref = newest('preference')
+  expect(pref.pref).toMatchObject({ kind: 'time-default', match: 'gym', value: 'starts 07:00' })
+  await run(2_000)
+  const slug = pageOf(pref)
+  expect(onBrain(slug)).toMatchObject({ rec: 'preference', status: 'active' })
+  return { pref, slug }
+}
+
+describe('MEMORY S4 — reconcile', () => {
+  it('an edit made in gbrain reaches placement after the next sync', async () => {
+    const { pref, slug } = await gymAtSeven()
+
+    /* the owner opens the page in the brain and changes 07:00 to 08:00 by
+       hand, in the readable lines and in the JSON block, leaving the rest */
+    brainSide.edit(slug, (body) => body.replaceAll('starts 07:00', 'starts 08:00'))
+    const editedAt = h.pages.get(slug)!.updatedAt
+
+    await nextSync()
+
+    /* a hand edit keeps the record's old time, so it is dated by when the
+       brain stored it, and gets its own id; the old row stays for undo */
+    const adopted = newest('preference')
+    expect(adopted).toMatchObject({
+      id: `${pref.id}~${editedAt.toString(36)}`,
+      ts: editedAt,
+      pref: { match: 'gym', value: 'starts 08:00' },
+    })
+    expect(fakeDb.memory.get(adopted.id)).toStrictEqual(adopted)
+    expect(activePrefsFrom(memory(), null)).toEqual([adopted.pref])
+
+    /* one receipt line, with undo */
+    const receipts = mewSaid(/^From your brain/)
+    expect(receipts).toHaveLength(1)
+    expect(receipts[0].body).toBe(
+      'From your brain: gym → starts 08:00. I plan with that from now on; say "undo that" to keep what I had.'
+    )
+    expect(receipts[0].choices).toMatchObject([
+      { id: 'undo', label: 'undo that', reply: 'undo that' },
+    ])
+
+    /* the brain gets the page back as MEW writes it, dated by the edit */
+    await run(0)
+    expect(onBrain(slug)).toMatchObject({
+      rec: 'preference',
+      status: 'active',
+      ts: editedAt,
+      event: { id: adopted.id, pref: { value: 'starts 08:00' } },
+    })
+
+    /* and placement reads it like any rule told here */
+    await say('add gym tomorrow')
+    expect(placed(/gym/i)?.startMin).toBe(8 * 60)
+    expect(mewSaid(/your standing rule/).length).toBeGreaterThan(0)
+
+    /* a sync with nothing new changes nothing and says nothing */
+    const said = useMew.getState().chat.length
+    await nextSync()
+    expect(useMew.getState().chat.length).toBe(said)
+  })
+
+  it('"undo that" after an adoption keeps what MEW had, here and on the brain', async () => {
+    const { slug } = await gymAtSeven()
+    brainSide.edit(slug, (body) => body.replaceAll('starts 07:00', 'starts 08:00'))
+    await nextSync()
+    expect(activePrefsFrom(memory(), null)).toMatchObject([{ value: 'starts 08:00' }])
+
+    await say('undo that')
+    expect(activePrefsFrom(memory(), null)).toMatchObject([{ value: 'starts 07:00' }])
+    await run(2_000)
+    expect(onBrain(slug)).toMatchObject({ event: { pref: { value: 'starts 07:00' } } })
+
+    /* the brain's page now matches what MEW holds: the next sync agrees */
+    await nextSync()
+    expect(activePrefsFrom(memory(), null)).toMatchObject([{ value: 'starts 07:00' }])
+    await say('add gym tomorrow')
+    expect(placed(/gym/i)?.startMin).toBe(7 * 60)
+  })
+
+  it('a reset brain is re-seeded, never read as deletion', async () => {
+    const { pref, slug } = await gymAtSeven()
+    useMew.getState().confirmTaskRule(rule('standup', 15))
+    const learned = newest('learned_rule')
+    await run(2_000)
+    expect(onBrain(pageOf(learned))).toMatchObject({ status: 'active' })
+    const before = memory().map((e) => e.id)
+
+    /* the brain is reset: every page gone, a new brain id */
+    h.pages.clear()
+    brainSide.meta('brain-two')
+    await nextSync()
+    await run(0)
+
+    /* nothing was let go here, and every rule went again */
+    expect(memory().map((e) => e.id)).toEqual(before)
+    expect(mewSaid(/^From your brain/)).toEqual([])
+    expect(onBrain(slug)).toMatchObject({ status: 'active', event: { id: pref.id } })
+    expect(onBrain(pageOf(learned))).toMatchObject({ status: 'active', event: { id: learned.id } })
+
+    /* and a wipe with no mew/meta at all is the same */
+    h.pages.clear()
+    await nextSync()
+    await run(0)
+    expect(memory().map((e) => e.id)).toEqual(before)
+    expect(onBrain(slug)).toMatchObject({ status: 'active', event: { id: pref.id } })
+  })
+
+  it('an older MEW goes read-only on a newer format', async () => {
+    const { slug } = await gymAtSeven()
+    const gymPage = h.pages.get(slug)!.body
+
+    brainSide.meta('brain-one', RECORD_V + 1)
+    await nextSync()
+    const notes = mewSaid(/newer format/)
+    expect(notes.map((m) => m.body)).toEqual([
+      "Your brain keeps MEW's memory in a newer format than mine, so I'm keeping changes on this device and leaving the brain as it is until I'm updated.",
+    ])
+
+    /* changes stay on this device, and the brain is left as it is */
+    const sent = h.calls.length
+    useMew.getState().confirmTaskRule(rule('standup', 15))
+    await say('remember that gym is always at 9am')
+    await run(60_000)
+    await nextSync()
+    expect(h.calls.length).toBe(sent)
+    expect(h.pages.get(slug)!.body).toBe(gymPage)
+    expect(fakeDb.memory.get(newest('learned_rule').id)).toBeDefined()
+    await say('add gym tomorrow')
+    expect(placed(/gym/i)?.startMin).toBe(9 * 60)
+
+    /* said once */
+    expect(mewSaid(/newer format/)).toHaveLength(1)
+  })
+
+  it('a page whose JSON does not read is left untouched and named in a note', async () => {
+    const { slug } = await gymAtSeven()
+
+    /* a stray comma after the JSON block's last brace */
+    brainSide.edit(slug, (body) => body.replace(/\}\n```/, '},\n```'))
+    const broken = h.pages.get(slug)!.body
+    expect(onBrain(slug)).toBeNull()
+
+    await nextSync()
+    const notes = mewSaid(/leaving your brain's page/)
+    expect(notes.map((m) => m.body)).toEqual([
+      `I'm leaving your brain's page ${slug} exactly as it is and planning with my own copy of that rule; once its JSON block reads cleanly, I'll pick the page up again.`,
+    ])
+    expect(mewSaid(/^From your brain/)).toEqual([])
+
+    /* a change here waits, and the page is never overwritten */
+    await say('remember that gym is always at 9am')
+    await run(60_000)
+    await nextSync()
+    expect(h.pages.get(slug)!.body).toBe(broken)
+    await say('add gym tomorrow')
+    expect(placed(/gym/i)?.startMin).toBe(9 * 60)
+
+    /* named once per edit */
+    expect(mewSaid(/leaving your brain's page/)).toHaveLength(1)
+
+    /* once the JSON reads again, the page is MEW's to bring up to date */
+    brainSide.edit(slug, (body) => body.replace(/\},\n```/, '}\n```'))
+    await nextSync()
+    await run(0)
+    expect(onBrain(slug)).toMatchObject({ event: { pref: { value: 'starts 09:00' } } })
+  })
+
+  it('a page deleted in gbrain is a forget here, with undo', async () => {
+    const { pref, slug } = await gymAtSeven()
+
+    brainSide.softDelete(slug)
+    const deletedAt = h.pages.get(slug)!.deletedAt!
+    /* a delete moves no updated_at: the sweep at the next launch finds it */
+    await relaunch()
+
+    expect(activePrefsFrom(memory(), null)).toEqual([])
+    const forgot = newest('forgotten_pref')
+    expect(forgot).toMatchObject({
+      id: `${pref.id}~${deletedAt.toString(36)}`,
+      ts: deletedAt,
+      by: device(),
+      pref: { match: 'gym' },
+    })
+    expect(mewSaid(/^From your brain/).map((m) => m.body)).toEqual([
+      'From your brain: let go of gym, whose page was deleted there. I plan with that from now on; say "undo that" to keep what I had.',
+    ])
+    /* the rule's rows are kept on the device for the undo */
+    expect(fakeDb.memory.get(pref.id)).toBeDefined()
+    expect(h.calls.filter((c) => c.endsWith(slug))).toEqual([`put ${slug}`])
+
+    /* undo brings the rule back here, and on the brain: restored before the put */
+    await say('undo that')
+    expect(activePrefsFrom(memory(), null)).toEqual([pref.pref])
+    await run(2_000)
+    expect(h.calls.filter((c) => c.endsWith(slug))).toEqual([
+      `put ${slug}`,
+      `restore ${slug}`,
+      `put ${slug}`,
+    ])
+    expect(h.pages.get(slug)!.deletedAt).toBeNull()
+    expect(onBrain(slug)).toMatchObject({ status: 'active', event: { id: pref.id } })
+  })
+
+  it('a forgotten learned rule reaches the brain as retired, and stays let go', async () => {
+    await boot()
+    useMew.getState().confirmTaskRule(rule('deep work', 90))
+    const learned = newest('learned_rule')
+    const slug = pageOf(learned)
+    await run(2_000)
+    expect(onBrain(slug)).toMatchObject({ status: 'active' })
+
+    useMew.getState().forgetRule('deep work')
+    const dismissed = newest('dismissed_rule')
+    await run(2_000)
+    expect(onBrain(slug)).toMatchObject({
+      rec: 'learned_rule',
+      status: 'dismissed',
+      ts: dismissed.ts,
+    })
+
+    /* the brain holding MEW's own forget is nothing new, now or next launch */
+    await nextSync()
+    await relaunch()
+    expect(memory().some((e) => e.kind === 'learned_rule' && e.rule?.match === 'deep work')).toBe(
+      false
+    )
+    expect(newest('dismissed_rule')).toStrictEqual(dismissed)
+    expect(mewSaid(/^From your brain|leaving your brain's page/)).toEqual([])
+    expect(onBrain(slug)).toMatchObject({ status: 'dismissed', ts: dismissed.ts })
+  })
+
+  it('placement applies every live rule; the prompt carries at most PREF_CAP', async () => {
+    const WORDS = [
+      'piano',
+      'yoga',
+      'swim',
+      'reading',
+      'laundry',
+      'groceries',
+      'journal',
+      'stretch',
+      'spanish',
+      'guitar',
+      'chess',
+      'garden',
+      'pottery',
+      'sketch',
+      'tennis',
+      'violin',
+      'baking',
+      'hike',
+    ]
+    const at = (i: number) => 7 * 60 + i * 10
+    const hhmm = (min: number) =>
+      `${String(Math.floor(min / 60)).padStart(2, '0')}:${String(min % 60).padStart(2, '0')}`
+    const rules: MemoryEvent[] = WORDS.map((match, i) => ({
+      id: `pref-${match}`,
+      ts: WED.getTime() - (WORDS.length - i) * 60_000,
+      kind: 'preference',
+      dayKey: '2026-06-09',
+      pref: { kind: 'time-default', match, value: `starts ${hhmm(at(i))}`, stated: '' },
+    }))
+    await boot(rules)
+    expect(WORDS.length).toBeGreaterThan(PREF_CAP)
+
+    /* every rule applies at placement, the ones past the cap included */
+    const live = activePrefsFrom(memory(), null)
+    expect(live).toHaveLength(WORDS.length)
+    const capped = mergeActivePrefs(memory(), null)
+    const beyond = rules.find((e) => !capped.some((p) => p.match === e.pref!.match))!
+    expect(beyond).toBeDefined()
+    await say(`add ${beyond.pref!.match} tomorrow`)
+    expect(placed(new RegExp(beyond.pref!.match, 'i'))?.startMin).toBe(
+      at(WORDS.indexOf(beyond.pref!.match))
+    )
+
+    /* the prompt is capped */
+    const lines = prefLinesFrom(memory(), null)
+    expect(lines).toHaveLength(PREF_CAP)
+
+    /* with the switch off, placement reads the capped merge, exactly as before */
+    setBrainRecords(false)
+    expect(activePrefsFrom(memory(), null)).toEqual(capped)
+    expect(prefLinesFrom(memory(), null)).toHaveLength(PREF_CAP)
+  })
+})
