@@ -1,5 +1,6 @@
 export type FocusMode = 'dial' | 'list' | 'panel'
 export type FocusModeChoice = 'auto' | FocusMode
+export type DialTextMode = 'readable' | 'none' | 'all'
 
 export interface FocusLayout {
   mode: FocusMode
@@ -38,6 +39,11 @@ export function resolveFocusLayout(
 export function focusModeOverride(search: string): FocusModeChoice {
   const mode = new URLSearchParams(search).get('mode')
   return mode === 'dial' || mode === 'list' || mode === 'panel' ? mode : 'auto'
+}
+
+export function focusTextOverride(search: string): DialTextMode {
+  const mode = new URLSearchParams(search).get('dialtext')
+  return mode === 'none' || mode === 'all' ? mode : 'readable'
 }
 
 export function focusScaleOverride(search: string): number | null {

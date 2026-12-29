@@ -17,7 +17,30 @@ export function DayList({
   const [capacity, setCapacity] = useState<number | null>(null)
   const positioned = useRef(false)
   const previousCapacity = useRef<number | null>(null)
+  const [activeId, setActiveId] = useState<string | null>(null)
+  const rowRefs = useRef(new Map<string, HTMLDivElement | null>())
   const anchor = windowDayRows(rows, capacity ?? 0)
+  const fullAnchor = windowDayRows(rows, rows.length)
+  const anchorId = fullAnchor.rows[fullAnchor.anchorIndex]?.id ?? null
+
+  const resolvedActiveId = rows.some((row) => row.id === activeId) ? activeId : anchorId
+
+  const focusRow = (id: string) => {
+    setActiveId(id)
+    requestAnimationFrame(() => rowRefs.current.get(id)?.focus())
+  }
+  const onKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
+    if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) return
+    event.preventDefault()
+    const current = rows.findIndex((row) => row.id === resolvedActiveId)
+    const next =
+      event.key === 'Home'
+        ? 0
+        : event.key === 'End'
+          ? rows.length - 1
+          : (current + (event.key === 'ArrowDown' ? 1 : -1) + rows.length) % rows.length
+    if (rows[next]) focusRow(rows[next].id)
+  }
 
   useEffect(() => {
     const scroller = scrollerRef.current
@@ -49,6 +72,7 @@ export function DayList({
       data-faded={capacity !== null && rows.length > capacity ? 'true' : 'false'}
       role="list"
       aria-label={label}
+      onKeyDown={onKeyDown}
       onWheel={() => {
         followNow.current = false
       }}
@@ -61,7 +85,16 @@ export function DayList({
         style={{ height: rows.length * rowH, '--row-h': `${rowH}px` } as CSSProperties}
       >
         {rows.map((row, index) => (
-          <DayRow key={row.id} row={row} index={index} />
+          <DayRow
+            key={row.id}
+            row={row}
+            index={index}
+            tabIndex={row.id === resolvedActiveId ? 0 : -1}
+            onFocus={() => setActiveId(row.id)}
+            rowRef={(element) => {
+              rowRefs.current.set(row.id, element)
+            }}
+          />
         ))}
       </div>
       {rows.length === 0 && <p className="focus-day-empty">A clear day — room for what matters.</p>}

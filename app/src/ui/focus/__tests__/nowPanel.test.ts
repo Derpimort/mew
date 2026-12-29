@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { liveNow } from '../../../domain/liveNow'
 import type { Block } from '../../../domain/types'
-import { durationLabel, nowPanelModel } from '../nowPanel'
+import { durationLabel, nowPanelModel, offDayPanelModel } from '../nowPanel'
 
 const DAY = '2026-09-16'
 function block(id: string, title: string, startMin: number, endMin: number): Block {
@@ -43,7 +43,7 @@ describe('Now panel fields', () => {
       title: 'Lunch',
       range: '13:00 – 13:45',
       timeLeft: 'in 48m',
-      nextLine: 'Open space until then',
+      nextLine: 'Open time until 13:00',
     })
   })
 
@@ -57,6 +57,24 @@ describe('Now panel fields', () => {
       timeLeft: 'open time',
       nextLine: '0 mews today',
     })
+  })
+
+  it('describes past and future days by date with no live NOW or countdown', () => {
+    for (const day of ['2026-09-14', '2026-09-18']) {
+      const model = offDayPanelModel(
+        [
+          { ...work, dayKey: day },
+          { ...next, dayKey: day },
+        ],
+        day
+      )
+      expect(model.eyebrow).not.toContain('NOW')
+      expect(model.eyebrow).not.toContain('NEXT')
+      expect(model.eyebrow).toContain('SEP')
+      expect(model.timeLeft).toBe('on this day')
+      expect(model.timeLeft).not.toContain('in ')
+      expect(model.nextLine).toBe('2 blocks on this day')
+    }
   })
 
   it('formats whole hours without a dangling zero', () => {

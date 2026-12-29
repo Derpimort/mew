@@ -41,6 +41,7 @@ import { BlockCard } from './BlockCard'
 import { DayPicker } from './DayPicker'
 import { ThreadRail } from './ThreadRail'
 import StaggeredText from '../react-bits/staggered-text'
+import type { DialTextMode } from '../focus/focusLayout'
 import {
   dayLine,
   dayRelation,
@@ -184,7 +185,13 @@ const NUMERALS: ReadonlyArray<readonly [string, number]> = [
   ['9', 270],
 ]
 
-export function FocusOrbit() {
+export function FocusOrbit({
+  dialScale = 1,
+  textMode = 'readable',
+}: {
+  dialScale?: number
+  textMode?: DialTextMode
+}) {
   const blocks = useMew((s) => s.blocks)
   const nowMs = useMew((s) => s.nowMs)
   const setAttention = useMew((s) => s.setAttention)
@@ -221,7 +228,7 @@ export function FocusOrbit() {
   const radii = useMemo(() => radiiFor(vis, focusId, nowH), [vis, focusId, nowH])
   /* only open blocks carry a persistent callout — done ones are quiet markers
      (title shows in the hover hint), keeping a full day's face uncluttered */
-  const labels = useMemo(
+  const allLabels = useMemo(
     () =>
       resolveLabels(
         vis.filter((b) => b.status === 'open'),
@@ -229,6 +236,17 @@ export function FocusOrbit() {
       ),
     [vis, radii]
   )
+  const labels = useMemo(() => {
+    if (textMode === 'none') return new Map()
+    if (textMode === 'all') return allLabels
+    return new Map(
+      [...allLabels].filter(([, label]) => labelBudget(label.x, label.right, 11.5) * dialScale >= 6)
+    )
+  }, [allLabels, dialScale, textMode])
+  const textSize = (base: number, minimum: number) =>
+    textMode === 'readable'
+      ? `calc(max(${minimum}px, ${base}px * var(--dial-s, 1)) / var(--dial-s, 1))`
+      : `${base}px`
 
   /* today's all-day entries (#27): pill badges above the centre, never wedges.
      A crowded day shows BADGE_MAX and "+N more" until opened (per day). */
@@ -508,21 +526,22 @@ export function FocusOrbit() {
               />
             )
           })}
-          {NUMERALS.map(([n, deg]) => {
-            const [x, y] = rPolar(OG.cx, OG.cy, OG.num, deg)
-            return (
-              <text
-                key={`nm-${n}`}
-                className="nx-num"
-                x={x}
-                y={y}
-                textAnchor="middle"
-                dominantBaseline="central"
-              >
-                {n}
-              </text>
-            )
-          })}
+          {textMode !== 'none' &&
+            NUMERALS.map(([n, deg]) => {
+              const [x, y] = rPolar(OG.cx, OG.cy, OG.num, deg)
+              return (
+                <text
+                  key={`nm-${n}`}
+                  className="nx-num"
+                  x={x}
+                  y={y}
+                  textAnchor="middle"
+                  dominantBaseline="central"
+                >
+                  {n}
+                </text>
+              )
+            })}
         </g>
 
         {vis.map((b) => {
@@ -664,7 +683,7 @@ export function FocusOrbit() {
                         style={{
                           fill: col,
                           fontFamily: "'JetBrains Mono',monospace",
-                          fontSize: 'calc(max(10px, 11px * var(--dial-s, 1)) / var(--dial-s, 1))',
+                          fontSize: textSize(11, 10),
                           fontWeight: 700,
                         }}
                         opacity={Math.min(op + 0.2, 1)}
@@ -680,7 +699,7 @@ export function FocusOrbit() {
                         style={{
                           fill: 'var(--muted)',
                           fontFamily: "'JetBrains Mono',monospace",
-                          fontSize: 'calc(max(10px, 9px * var(--dial-s, 1)) / var(--dial-s, 1))',
+                          fontSize: textSize(9, 10),
                         }}
                         opacity={dialHover || isH || isF ? 0.85 : 0}
                       >
@@ -716,7 +735,7 @@ export function FocusOrbit() {
                   style={{
                     fill: isF ? 'var(--ink)' : col,
                     fontFamily: "'Hanken Grotesk',sans-serif",
-                    fontSize: `calc(max(11px, ${isH ? 13 : 11.5}px * var(--dial-s, 1)) / var(--dial-s, 1))`,
+                    fontSize: textSize(isH ? 13 : 11.5, 11),
                     fontWeight: isH ? 760 : 650,
                     /* the reveal states halo in the stage colour so wrapped
                        lines stay legible over numerals or a neighbour label */
@@ -756,8 +775,7 @@ export function FocusOrbit() {
                             style={{
                               fill: 'var(--muted)',
                               fontFamily: "'JetBrains Mono',monospace",
-                              fontSize:
-                                'calc(max(10px, 9px * var(--dial-s, 1)) / var(--dial-s, 1))',
+                              fontSize: textSize(9, 10),
                             }}
                           >
                             {timeNote}
@@ -773,7 +791,7 @@ export function FocusOrbit() {
                           style={{
                             fill: 'var(--muted)',
                             fontFamily: "'JetBrains Mono',monospace",
-                            fontSize: 'calc(max(10px, 9px * var(--dial-s, 1)) / var(--dial-s, 1))',
+                            fontSize: textSize(9, 10),
                           }}
                         >
                           {timeNote}
@@ -830,7 +848,7 @@ export function FocusOrbit() {
           <div
             className="nx-count"
             style={{
-              fontSize: `calc(max(30px, ${count.length > 5 ? 48 : 64}px * var(--dial-s, 1)) / var(--dial-s, 1))`,
+              fontSize: textSize(count.length > 5 ? 48 : 64, 30),
             }}
           >
             {count}
@@ -840,7 +858,7 @@ export function FocusOrbit() {
             type="button"
             className="nx-task"
             style={{
-              fontSize: 'calc(max(15px, 25px * var(--dial-s, 1)) / var(--dial-s, 1))',
+              fontSize: textSize(25, 15),
               cursor: 'pointer',
             }}
             aria-label={`${live.headline} — open details`}
@@ -892,7 +910,7 @@ export function FocusOrbit() {
           <div
             className="nx-task"
             style={{
-              fontSize: 'calc(max(15px, 24px * var(--dial-s, 1)) / var(--dial-s, 1))',
+              fontSize: textSize(24, 15),
               color: 'var(--muted)',
             }}
           >
@@ -915,7 +933,7 @@ export function FocusOrbit() {
           <div
             className="nx-task"
             style={{
-              fontSize: 'calc(max(15px, 24px * var(--dial-s, 1)) / var(--dial-s, 1))',
+              fontSize: textSize(24, 15),
               color: 'var(--muted)',
             }}
           >

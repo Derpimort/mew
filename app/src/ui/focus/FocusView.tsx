@@ -1,15 +1,16 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { clockNow, useLive, useMew } from '../../state/store'
-import { liveNow } from '../../domain/liveNow'
 import { dayKey, minOfDay } from '../../domain/time'
 import { FocusOrbit } from '../components/FocusOrbit'
+import { dayLine, spokenDay, stepDay } from '../components/dialDay'
 import { DayList } from './DayList'
 import { dayRowsFor } from './dayRows'
 import { NowPanel } from './NowPanel'
-import { nowPanelModel } from './nowPanel'
+import { nowPanelModel, offDayPanelModel } from './nowPanel'
 import {
   focusModeOverride,
   focusScaleOverride,
+  focusTextOverride,
   resolveFocusLayout,
   type FocusLayout,
 } from './focusLayout'
@@ -19,10 +20,13 @@ export function FocusView() {
   const blocks = useMew((s) => s.blocks)
   const nowMs = useMew((s) => s.nowMs)
   const focusedDayKey = useMew((s) => s.focusedDayKey)
+  const focusDay = useMew((s) => s.focusDay)
   const live = useLive()
   const rootRef = useRef<HTMLDivElement>(null)
   const choice = focusModeOverride(window.location.search)
   const scaleOverride = focusScaleOverride(window.location.search)
+  const textMode = focusTextOverride(window.location.search)
+  const [activeScale, setActiveScale] = useState(scaleOverride ?? 0.62)
   const [layout, setLayout] = useState<FocusLayout>(() => resolveFocusLayout(1024, 900, choice))
 
   useEffect(() => {
@@ -30,7 +34,9 @@ export function FocusView() {
     if (!root) return
     const resize = () => {
       const next = resolveFocusLayout(root.clientWidth, root.clientHeight, choice)
-      root.style.setProperty('--dial-s', String(scaleOverride ?? next.dialScale))
+      const effectiveScale = scaleOverride ?? next.dialScale
+      setActiveScale(effectiveScale)
+      root.style.setProperty('--dial-s', String(effectiveScale))
       setLayout((previous) =>
         previous.mode === next.mode &&
         previous.arrangement === next.arrangement &&
@@ -51,9 +57,7 @@ export function FocusView() {
   const viewDayKey = focusedDayKey ?? todayKey
   const isToday = viewDayKey === todayKey
   const nowMin = isToday ? minOfDay(now) : viewDayKey < todayKey ? 1440 : 0
-  const panel = isToday
-    ? nowPanelModel(live, nowMin)
-    : nowPanelModel(liveNow(blocks, viewDayKey, nowMin), nowMin)
+  const panel = isToday ? nowPanelModel(live, nowMin) : offDayPanelModel(blocks, viewDayKey)
   const rows = useMemo(
     () => dayRowsFor(blocks, viewDayKey, nowMin, isToday),
     [blocks, viewDayKey, nowMin, isToday]
@@ -67,14 +71,39 @@ export function FocusView() {
       data-arrangement={layout.arrangement}
       data-density={layout.density}
       data-chat={layout.chat}
-      style={{ '--dial-s': scaleOverride ?? layout.dialScale } as React.CSSProperties}
+      data-dial-text={textMode}
+      style={{ '--dial-s': activeScale } as React.CSSProperties}
     >
       {layout.mode === 'dial' && (
         <div className="focus-dial">
-          <FocusOrbit />
+          <FocusOrbit dialScale={activeScale} textMode={textMode} />
         </div>
       )}
       <div className="focus-day">
+        {layout.mode !== 'dial' && (
+          <nav className="focus-list-day" aria-label="Choose day">
+            <button
+              type="button"
+              aria-label={`previous day — ${spokenDay(stepDay(viewDayKey, -1))}`}
+              onClick={() => focusDay(stepDay(viewDayKey, -1))}
+            >
+              ‹
+            </button>
+            <span>{dayLine(viewDayKey)}</span>
+            <button
+              type="button"
+              aria-label={`next day — ${spokenDay(stepDay(viewDayKey, 1))}`}
+              onClick={() => focusDay(stepDay(viewDayKey, 1))}
+            >
+              ›
+            </button>
+            {!isToday && (
+              <button type="button" className="focus-list-today" onClick={() => focusDay(null)}>
+                back to today
+              </button>
+            )}
+          </nav>
+        )}
         <NowPanel model={panel} />
         {layout.mode !== 'panel' && (
           <DayList

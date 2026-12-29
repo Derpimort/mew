@@ -1,5 +1,7 @@
 import type { LiveNow } from '../../domain/liveNow'
-import { fmtTime } from '../../domain/time'
+import type { Block } from '../../domain/types'
+import { fmtDowLong, fmtShortDate, fmtTime } from '../../domain/time'
+import { blocksForDay, isAllDay } from '../../domain/week'
 
 export interface NowPanelModel {
   kind: 'running' | 'gap' | 'clear'
@@ -31,7 +33,7 @@ export function nowPanelModel(live: LiveNow, nowMin: number): NowPanelModel {
       timeLeft: `${durationLabel(live.minutesLeft ?? current.endMin - nowMin)} left`,
       nextLine: live.next
         ? `Next: ${titleOf(live.next.title)} at ${fmtTime(live.next.startMin)}`
-        : 'Nothing scheduled after this block',
+        : 'Open time after this block',
     }
   }
   if (live.next) {
@@ -42,7 +44,7 @@ export function nowPanelModel(live: LiveNow, nowMin: number): NowPanelModel {
       title: titleOf(next.title),
       range: `${fmtTime(next.startMin)} – ${fmtTime(next.endMin)}`,
       timeLeft: `in ${durationLabel(next.startMin - nowMin)}`,
-      nextLine: 'Open space until then',
+      nextLine: `Open time until ${fmtTime(next.startMin)}`,
     }
   }
   return {
@@ -52,5 +54,29 @@ export function nowPanelModel(live: LiveNow, nowMin: number): NowPanelModel {
     range: 'The rest of today',
     timeLeft: 'open time',
     nextLine: `${live.doneToday} mew${live.doneToday === 1 ? '' : 's'} today`,
+  }
+}
+
+export function offDayPanelModel(blocks: Block[], viewDayKey: string): NowPanelModel {
+  const day = blocksForDay(blocks, viewDayKey).filter((block) => !isAllDay(block))
+  const date = `${fmtDowLong(viewDayKey)} · ${fmtShortDate(viewDayKey)}`.toUpperCase()
+  const first = day[0]
+  if (!first) {
+    return {
+      kind: 'clear',
+      eyebrow: date,
+      title: 'A clear day.',
+      range: 'No timed blocks',
+      timeLeft: 'open time',
+      nextLine: 'Room for whatever you choose',
+    }
+  }
+  return {
+    kind: 'gap',
+    eyebrow: date,
+    title: titleOf(first.title),
+    range: `${fmtTime(first.startMin)} – ${fmtTime(first.endMin)}`,
+    timeLeft: 'on this day',
+    nextLine: `${day.length} block${day.length === 1 ? '' : 's'} on this day`,
   }
 }

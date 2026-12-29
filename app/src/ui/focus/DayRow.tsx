@@ -1,7 +1,19 @@
 import type { CSSProperties } from 'react'
 import type { DayRowModel } from './dayRows'
 
-export function DayRow({ row, index }: { row: DayRowModel; index: number }) {
+export function DayRow({
+  row,
+  index,
+  tabIndex,
+  onFocus,
+  rowRef,
+}: {
+  row: DayRowModel
+  index: number
+  tabIndex: number
+  onFocus: () => void
+  rowRef: (element: HTMLDivElement | null) => void
+}) {
   const style = {
     transform: `translateY(calc(${index} * var(--row-h)))`,
     '--row-accent': row.tag === 'work' ? 'var(--ice)' : 'var(--teal)',
@@ -13,7 +25,9 @@ export function DayRow({ row, index }: { row: DayRowModel; index: number }) {
       className={`focus-row ${row.relation}`}
       style={style}
       role="listitem"
-      tabIndex={0}
+      tabIndex={tabIndex}
+      ref={rowRef}
+      onFocus={onFocus}
       aria-current={current ? 'time' : undefined}
       aria-label={`${row.title}, ${row.range}${current ? ', now' : ''}${row.note ? `, ${row.note}` : ''}`}
       data-block-id={row.id}

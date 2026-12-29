@@ -51,16 +51,16 @@ const keyboard = await page.locator('.focus-row').evaluateAll((rows) =>
 )
 assert(keyboard.length === arcCount, 'every dial block also has a day row')
 assert(
-  keyboard.every((row) => row.tabIndex === 0 && /\d{1,2}:\d{2}/.test(row.label)),
-  'every row is focusable and announces its time'
+  keyboard.filter((row) => row.tabIndex === 0).length === 1 &&
+    keyboard.every((row) => row.tabIndex <= 0 && /\d{1,2}:\d{2}/.test(row.label)),
+  'one roving tab stop and every row announces its time'
 )
-await page.locator('.focus-row').first().focus()
+await page.locator('.focus-row[tabindex="0"]').focus()
+await page.keyboard.press('ArrowDown')
+await page.waitForFunction(() => document.activeElement?.getAttribute('tabindex') === '0')
 assert(
-  await page
-    .locator('.focus-row')
-    .first()
-    .evaluate((row) => row === document.activeElement),
-  'row focus'
+  await page.locator('.focus-row[tabindex="0"]').evaluate((row) => row === document.activeElement),
+  'arrow keys move the row tab stop'
 )
 
 const nowInView = await page.locator('.focus-row.current').evaluate((row) => {
@@ -76,6 +76,18 @@ await page.waitForSelector('.focus-view[data-mode="list"]')
 assert((await page.locator('.nx-stage').count()) === 0, 'half-screen list mode hides the dial')
 assert(await page.locator('.focus-now-title').isVisible(), 'half-screen panel remains')
 assert((await page.locator('.focus-row').count()) === arcCount, 'half-screen keeps every row')
+await page.locator('.focus-list-day button').first().click()
+await page.waitForFunction(() =>
+  document.querySelector('.focus-now-eyebrow')?.textContent?.includes('SEP 15')
+)
+assert(
+  (await page.locator('.focus-now-left').textContent()) === 'on this day',
+  'list mode describes the selected past day without a live countdown'
+)
+await page.locator('.focus-list-today').click()
+await page.waitForFunction(() =>
+  document.querySelector('.focus-now-eyebrow')?.textContent?.startsWith('NOW')
+)
 await page.screenshot({ path: path.join(outDir, 'focusview-half.png') })
 
 const openAt = async (time) => {
@@ -143,6 +155,26 @@ assert(navOverlaps === 0, 'side layout keeps nav links off the now panel')
 await page.screenshot({ path: path.join(outDir, 'focusview-side.png') })
 
 await page.setViewportSize({ width: 1440, height: 900 })
+await openAt('10:05')
+await page.locator('.nx-day-step.prev').click()
+await page.waitForFunction(() =>
+  document.querySelector('.focus-now-eyebrow')?.textContent?.includes('SEP 15')
+)
+assert(
+  (await page.locator('.focus-now-left').textContent()) === 'on this day',
+  'past day panel uses its date, not TODAY'
+)
+await page.locator('.nx-day-step.next').click()
+await page.locator('.nx-day-step.next').click()
+await page.waitForFunction(() =>
+  document.querySelector('.focus-now-eyebrow')?.textContent?.includes('SEP 17')
+)
+assert(
+  (await page.locator('.focus-now-left').textContent()) === 'on this day',
+  'future day panel uses its date, not NEXT 0:00'
+)
+
+await page.setViewportSize({ width: 1440, height: 900 })
 await openAt('11:45')
 await page.waitForSelector('.focus-row.current')
 await page.waitForTimeout(500)
@@ -173,6 +205,55 @@ assert(
   `dial text stays readable: ${textSizes.join(', ')}`
 )
 await page.screenshot({ path: path.join(outDir, 'focusview-compact.png') })
+
+for (const mode of ['readable', 'none', 'all']) {
+  const url = new URL(clockUrl(base, '10:05'))
+  url.searchParams.set('dial', '0.8')
+  url.searchParams.set('dialtext', mode)
+  await page.goto(url.toString())
+  await page.waitForSelector('.focus-view')
+  await page.evaluate(() => window.__mewConfigure?.({ hasSeenOnboarding: true }))
+  await page.waitForTimeout(1400)
+  assert(
+    (await page.locator('.focus-view').getAttribute('data-dial-text')) === mode,
+    `${mode} variant selected`
+  )
+  assert(
+    (await page
+      .locator('.focus-view')
+      .evaluate((root) => root.style.getPropertyValue('--dial-s'))) === '0.8',
+    `${mode} honours dial=0.8`
+  )
+  const variantArcs = page.locator('.nx-stage path[role="button"]')
+  assert((await variantArcs.count()) === arcCount, `${mode} keeps every arc`)
+  if (mode === 'none') {
+    assert((await page.locator('.pri-lbl').count()) === 0, 'none hides arc labels')
+    assert((await page.locator('.nx-num').count()) === 0, 'none hides numerals')
+    assert(
+      (await page.locator('.clk-center').evaluate((center) => getComputedStyle(center).opacity)) ===
+        '0',
+      'none hides centre text'
+    )
+  }
+  const point = await variantArcs.first().evaluate((arc) => {
+    const midpoint = arc.getPointAtLength(arc.getTotalLength() / 2)
+    const screen = new DOMPoint(midpoint.x, midpoint.y).matrixTransform(arc.getScreenCTM())
+    return { x: screen.x, y: screen.y }
+  })
+  await page.mouse.click(point.x, point.y)
+  await page.waitForSelector('.nx-card.center', { state: 'visible' })
+  await page.locator('.nx-card.center .cx').click()
+}
+
+await openAt('9:40')
+await page.locator('.pri-demote').focus()
+await page.keyboard.press('Enter')
+await page.waitForSelector('.focus-now[data-kind="gap"]')
+assert((await page.locator('.focus-row.current').count()) === 0, 'demote clears NOW in the list')
+assert(
+  (await page.locator('.focus-row.next').count()) === 1,
+  'demote selects the next foreground block with the panel rule'
+)
 
 console.log(
   `focus view: ${arcCount} arcs clickable · panel name/range/time left · NOW visible · ` +

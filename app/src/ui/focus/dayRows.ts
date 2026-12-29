@@ -1,5 +1,6 @@
 import type { Block, Tag } from '../../domain/types'
 import { fmtTime } from '../../domain/time'
+import { isBackground } from '../../domain/week'
 import { crossDaySpan, visibleOrbit } from '../components/orbitGeometry'
 
 export interface DayRowModel {
@@ -23,7 +24,12 @@ export function dayRowsFor(
     const span = crossDaySpan(block.startMin, block.endMin)
     const [title, ...noteParts] = block.title.split('—')
     const current =
-      isToday && block.status === 'open' && span.drawStart <= nowMin && nowMin < span.drawEnd
+      isToday &&
+      block.status === 'open' &&
+      !block.optional &&
+      !isBackground(block) &&
+      span.drawStart <= nowMin &&
+      nowMin < span.drawEnd
     const past = isToday && (block.status === 'done' || span.drawEnd <= nowMin)
     return {
       id: block.id,
@@ -36,7 +42,13 @@ export function dayRowsFor(
       chip: { kind: block.optional ? 'float' : 'fixed' },
     } satisfies DayRowModel
   })
-  const next = rows.findIndex((row) => row.relation === 'upcoming' && row.block.status === 'open')
+  const next = rows.findIndex(
+    (row) =>
+      row.relation === 'upcoming' &&
+      row.block.status === 'open' &&
+      !row.block.optional &&
+      !isBackground(row.block)
+  )
   if (next >= 0) rows[next].relation = 'next'
   return rows
 }

@@ -47,6 +47,23 @@ describe('Focus day rows', () => {
     expect(rows.find((row) => row.id === 'float')?.chip.kind).toBe('float')
   })
 
+  it('uses the panel rule: background and optional blocks never own NOW or NEXT', () => {
+    const rows = dayRowsFor(
+      [
+        block('background', 9 * 60, 11 * 60, { attention: 'background' }),
+        block('optional', 9 * 60 + 30, 10 * 60 + 30, { optional: true }),
+        block('next', 11 * 60 + 30, 12 * 60),
+      ],
+      DAY,
+      10 * 60,
+      true
+    )
+    expect(rows.find((row) => row.id === 'background')?.relation).toBe('upcoming')
+    expect(rows.find((row) => row.id === 'optional')?.relation).toBe('upcoming')
+    expect(rows.find((row) => row.id === 'next')?.relation).toBe('next')
+    expect(rows.some((row) => row.relation === 'current')).toBe(false)
+  })
+
   it('anchors the window at the current row with one past row above', () => {
     const rows = dayRowsFor(blocks, DAY, 10 * 60, true)
     const window = windowDayRows(rows, 3)
