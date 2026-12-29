@@ -49,7 +49,7 @@ export function dayRowsFor(
       !row.block.optional &&
       !isBackground(row.block)
   )
-  if (next >= 0) rows[next].relation = 'next'
+  if (isToday && next >= 0) rows[next].relation = 'next'
   return rows
 }
 

@@ -225,7 +225,7 @@
   border-radius: 999px;
   background: var(--ice);
   font-family: 'JetBrains Mono', monospace;
-  font-size: 8px;
+  font-size: 9px;
   font-weight: 700;
   letter-spacing: 0.06em;
   color: var(--on-acc);
@@ -235,7 +235,7 @@
   border: 1px solid var(--line);
   border-radius: 999px;
   font-family: 'JetBrains Mono', monospace;
-  font-size: 8px;
+  font-size: 9px;
   font-weight: 600;
   letter-spacing: 0.05em;
   color: var(--muted);
