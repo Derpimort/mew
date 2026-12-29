@@ -22,6 +22,13 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
 
 ## [Unreleased]
 
+### Under the hood
+- Every option MEW offers in chat now carries a picture of what picking it would do to the week:
+  the blocks it adds, moves, resizes or removes, ready for the dial and the day list to show on hover.
+  The chat tools also run through one shared door now, so other apps can drive MEW with exactly the
+  tools a chat turn uses, and a new check keeps the wording MEW's model reads moving toward plain
+  "here is what to do" guidance.
+
 ## [2026.12.0] — 2026-12-29
 
 **The first published release since 0.7.0.** Everything under 2026.9.0 below ships in it for the
