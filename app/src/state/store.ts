@@ -113,6 +113,8 @@ import { createDexieStorage, type StoragePort } from '../adapters/storage'
 import { brainRecordsOn, createBrainSync, type BrainAdoption } from './brainSync'
 import { createGbrainHttp } from '../adapters/brain/gbrainHttp'
 import type { BrainPort } from '../adapters/brain/types'
+import type { BrainSyncStore, ChatDigest } from '../adapters/brain/syncStore'
+import { LEGACY_DIGESTS_MARKER } from '../adapters/storage-port'
 import {
   type BlockEventKind,
   blockEventPage,
@@ -261,7 +263,7 @@ import type { RemoteCalendar } from '../adapters/calendar/types'
 import { ReauthRequiredError } from '../adapters/calendar/types'
 import { seed } from './seed'
 
-const storage: StoragePort = createDexieStorage()
+const storage: StoragePort & BrainSyncStore = createDexieStorage()
 const notifier = createNotifier() // native on the desktop shell, browser API on web (#168)
 const log = logger.withContext('store')
 
@@ -323,7 +325,10 @@ function setBrainPrefs(prefs: PrefPayload[] | null): void {
   brainPrefs = prefs
   if (useMew.getState().brainPrefs !== prefs) useMew.setState({ brainPrefs: prefs })
 }
-function refreshBrainPrefs(): void {
+/** `connected`: the brain just came on (boot, a reconnect, a restore's
+    hydrate), the one time the legacy chat-digest import looks for pages */
+function refreshBrainPrefs(connected = false): void {
+  if (connected) pullLegacyChatDigests()
   /* MEMORY S4: with brain records on, what the brain holds becomes local rows
      through the reconcile, and this cache stays empty */
   if (brainRecordsOn()) {
@@ -339,6 +344,73 @@ function refreshBrainPrefs(): void {
     setBrainPrefs(prefs)
     replayLocalPrefs(prefs)
   })
+}
+
+let legacyDigestPull: { key: string; promise: Promise<void> } | null = null
+function pullLegacyChatDigests(): void {
+  if (!brainOn()) return
+  if (
+    typeof brain.listChanged !== 'function' ||
+    typeof brain.getPage !== 'function' ||
+    typeof storage.getSyncValue !== 'function'
+  )
+    return
+  const key = effectiveBrainKey(useMew.getState().settings)
+  if (legacyDigestPull?.key === key) return
+  const promise = (async () => {
+    const marker = `${LEGACY_DIGESTS_MARKER}${key}`
+    if ((await storage.getSyncValue(marker)) === true) return
+    const feed = await brain.listChanged(undefined, { tag: 'chat-digest' })
+    if (effectiveBrainKey(useMew.getState().settings) !== key) return
+    const local = await storage.loadChatDigests()
+    const known = new Set(local.map((digest) => condensedChatSlug(digest.dayKey)))
+    let imported = 0
+    let failed = 0
+    for (const change of feed.pages) {
+      const match = /^week\/(\d{4}-\d{2}-\d{2})-chat$/.exec(change.slug)
+      if (!match || known.has(change.slug)) continue
+      if (effectiveBrainKey(useMew.getState().settings) !== key) return
+      try {
+        const page = await brain.getPage(change.slug)
+        const lines = (page?.body ?? '')
+          .split('\n')
+          .filter((line) => line.startsWith('- '))
+          .map((line) => line.slice(2))
+        if (!page || !lines.length) {
+          failed++
+          continue
+        }
+        if (effectiveBrainKey(useMew.getState().settings) !== key) return
+        const ts = Date.parse(page.updatedAt ?? change.updatedAt)
+        await storage.putChatDigest({
+          dayKey: match[1],
+          lines,
+          ts: Number.isFinite(ts) ? ts : 0,
+        })
+        known.add(change.slug)
+        imported++
+      } catch {
+        failed++
+      }
+    }
+    if (effectiveBrainKey(useMew.getState().settings) !== key) return
+    if (imported) await writeBackup(await storage.exportJson())
+    if (failed) {
+      log.warn('chat-digest/import', {
+        note: `${failed} legacy digest page(s) stayed unchanged for a later retry`,
+        imported,
+      })
+    } else {
+      await storage.putSyncValue(marker, true)
+    }
+  })()
+    .catch((err) => {
+      log.warn('chat-digest/import', { note: 'legacy digest import will retry on reconnect' }, err)
+    })
+    .finally(() => {
+      if (legacyDigestPull?.key === key) legacyDigestPull = null
+    })
+  legacyDigestPull = { key, promise }
 }
 
 /* #15: what the owner told MEW while the brain was away (or forgot since) reaches
@@ -552,6 +624,8 @@ export interface MewState {
       exhausted. Returns how many messages arrived (0 = history fully loaded);
       flips chatHasEarlier off on the final page. Concurrent calls coalesce. */
   loadEarlierChat(): Promise<number>
+  /** Every locally held chat digest, including after a brainless restore. */
+  loadChatDigests(): Promise<ChatDigest[]>
   tick(): void
   activity(): void
   interruption(): void
@@ -1627,7 +1701,7 @@ export const useMew = create<MewState>((set, get) => {
     onBrainEndpoint((e) => {
       setSidecarBrain(e)
       set({ brainSidecar: sidecarStatus() })
-      refreshBrainPrefs()
+      refreshBrainPrefs(true)
       maybeBackfillBrain()
     })
     /* pull both snapshots too: the shell beats "starting" while React is
@@ -1637,7 +1711,7 @@ export const useMew = create<MewState>((set, get) => {
     void Promise.all([brainEndpoint(), brainStatus()]).then(([e, s]) => {
       adoptSidecarSnapshot(e, s)
       if (e) {
-        refreshBrainPrefs()
+        refreshBrainPrefs(true)
         maybeBackfillBrain() // pre-hydrate adoptions are re-offered by hydrate's own call
       }
       set({ brainSidecar: sidecarStatus() })
@@ -1830,6 +1904,7 @@ export const useMew = create<MewState>((set, get) => {
      prune — locally bounded store, old conversations recallable instead of
      dead scrollback. Two hard laws:
        · brainless profiles prune NOTHING — no brain, no condensation, ever;
+       · the digest is stored locally and queued for backup BEFORE the brain write;
        · a day prunes only on PROOF its digest landed. ingest never throws
          (failures are swallowed to a health flip), so proof is a read-back:
          the digest page's links must include the day page. The digest is an
@@ -1865,6 +1940,12 @@ export const useMew = create<MewState>((set, get) => {
       for (const [day, msgs] of byDay) {
         const page = condenseChatPage(msgs, day)
         if (page) {
+          const lines = (page.body ?? '')
+            .split('\n')
+            .filter((line) => line.startsWith('- '))
+            .map((line) => line.slice(2))
+          await storage.putChatDigest({ dayKey: day, lines, ts: msgs[msgs.length - 1].ts })
+          queueBackup()
           await brain.ingest(page)
           /* the proof: the digest's link to its day page is readable back.
              Absent (brain down, write lost), the day stays — next debrief
@@ -6710,13 +6791,17 @@ export const useMew = create<MewState>((set, get) => {
         offerUpdate(stagedUpdateVersion)
         stagedUpdateVersion = null
       }
-      refreshBrainPrefs()
+      refreshBrainPrefs(true)
       /* a brain already on at boot (persisted Settings opt-in, or a sidecar
          adopted before memory loaded) gets its offer now that memory exists */
       maybeBackfillBrain()
       /* nobody waits on hydrate to paint (App fires and forgets it); a caller
          that does (a test, a restore) gets the reader in too */
       await reader
+    },
+
+    loadChatDigests() {
+      return storage.loadChatDigests()
     },
 
     async loadEarlierChat() {
@@ -8633,7 +8718,7 @@ export const useMew = create<MewState>((set, get) => {
         maybeBackfillBrain()
         /* #15: the connect re-reads the brain's rulebook, and that read replays
            whatever the owner told MEW while it was away (once, idempotently) */
-        refreshBrainPrefs()
+        refreshBrainPrefs(true)
       }
     },
 

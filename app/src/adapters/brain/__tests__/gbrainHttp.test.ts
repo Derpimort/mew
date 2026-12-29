@@ -286,6 +286,12 @@ describe('record sync primitives', () => {
     )
   })
 
+  it('listChanged can walk the legacy chat-digest tag', async () => {
+    const calls = fakeTools(() => toolText([]))
+    await port().listChanged(undefined, { tag: 'chat-digest' })
+    expect(calls[0].args.tag).toBe('chat-digest')
+  })
+
   it('listChanged looks back one minute from a supplied cursor', async () => {
     const calls = fakeTools(() => toolText([]))
     const after = '2026-06-09T00:02:00.000Z'
