@@ -426,6 +426,17 @@ async function fresh(start: Date) {
 
 const chat = () => useMew.getState().chat
 const lastMsg = () => chat()[chat().length - 1]
+/** the plan's own reply: since PLANNER slice 1b a named time over held time
+    is followed by its one-tap alternative chip */
+/** the change's own reply line, read past any chips posted after it */
+const lastDoneOrMoved = () =>
+  chat()
+    .filter((m) => m.role === 'mew' && /^(Done|Moved|Resized) — /.test(m.body))
+    .at(-1)!.body
+const lastDone = () =>
+  chat()
+    .filter((m) => m.role === 'mew' && m.body.startsWith('Done — '))
+    .at(-1)!
 const nudges = (type?: string) =>
   chat().filter((m) => m.role === 'nudge' && (!type || m.nudgeType === type))
 const lastNudge = (type?: string) => nudges(type)[nudges(type).length - 1]
@@ -727,9 +738,11 @@ describe('a seeded Tuesday morning', () => {
     await fresh(TUE(9, 40))
     await say('block 1h for interview with pooran today at 1:30pm')
     await say('block 15m for pooran prep today at 1:30pm')
-    expect(lastMsg().body).toMatch(
-      /note: it overlaps .*interview with pooran 13:30–14:30 \(fixed — it can't move\)/i
+    expect(lastDone().body).toMatch(
+      /note: it overlaps .*interview with pooran 13:30–14:30 \(fixed — it can't move\); the other option is today \d+:\d\d–\d+:\d\d, one tap away on screen\.$/i
     )
+    /* the chip after it: the nearest clean slot, applied with one tap */
+    expect(lastMsg().choices!.map((c) => c.appliesPreview ?? false)).toEqual([true, false])
   })
 
   it('a chat completion celebrates exactly once (no duplicate mew lines)', async () => {
@@ -799,15 +812,18 @@ describe('a seeded Tuesday morning', () => {
       expect(lastMsg().body).toMatch(/^Moved — Reply to Sam/)
     })
 
-    it('a drop onto a meeting is bounced — conflict, week untouched, no move (acceptance #2)', async () => {
+    it('a drop onto held own work lands where it falls, as a typed time would (owner answer Q3)', async () => {
       await fresh(TUE(9, 40))
       const r = reply()
-      const before = { day: r.dayKey, start: r.startMin }
-      // the deck holds 9:00–11:30; dropping Reply onto 10:00 collides with it
+      // the deck holds 9:00–11:30; the drop at 10:00 is the owner's own time
       const out = useMew.getState().dragMove(r.id, r.dayKey, 10 * 60)
-      expect(out).toBe('conflict')
+      expect(out).toBe('moved')
       const after = useMew.getState().blocks.find((b) => b.id === r.id)!
-      expect({ day: after.dayKey, start: after.startMin }).toEqual(before) // returned to origin
+      expect({ day: after.dayKey, start: after.startMin }).toEqual({
+        day: r.dayKey,
+        start: 10 * 60,
+      })
+      expect(lastDoneOrMoved()).toMatch(/^Moved — Reply to Sam now lives today at 10:00/)
     })
 
     it('a protected/held block drags normally — protected is a rule, not a lock (acceptance #3)', async () => {
@@ -820,7 +836,7 @@ describe('a seeded Tuesday morning', () => {
       expect(useMew.getState().blocks.find((b) => b.id === walk.id)!.startMin).toBe(20 * 60)
     })
 
-    it('a calendar event is never moved — the drop is ignored and chat explains (acceptance #5)', async () => {
+    it("a dragged calendar event becomes MEW's own copy; undo brings the event back (owner answer Q2)", async () => {
       await fresh(TUE(9, 40))
       const tue = dayKey(TUE(0))
       const ext = {
@@ -838,11 +854,22 @@ describe('a seeded Tuesday morning', () => {
       }
       useMew.setState({ blocks: [...useMew.getState().blocks, ext] })
       const out = useMew.getState().dragMove('ext-1', tue, 20 * 60)
-      expect(out).toBe('external')
+      expect(out).toBe('moved')
       const after = useMew.getState().blocks.find((b) => b.id === 'ext-1')!
-      expect(after.startMin).toBe(15 * 60) // never moved
-      expect(after.external).toBeDefined() // still the calendar's
-      expect(lastMsg().body).toMatch(/from your calendar/i)
+      expect(after.startMin).toBe(20 * 60)
+      expect(after.external).toBeUndefined() // MEW's own copy now
+      expect(useMew.getState().settings.dismissedEvents).toContain('cal-a:evt-1')
+      expect(lastDoneOrMoved()).toContain(
+        'It is your own copy now; your calendar keeps the original.'
+      )
+
+      await say('undo that')
+      const back = useMew.getState().blocks.find((b) => b.id === 'ext-1')!
+      expect(back).toMatchObject({
+        startMin: 15 * 60,
+        external: { calId: 'cal-a', eventId: 'evt-1' },
+      })
+      expect(useMew.getState().settings.dismissedEvents ?? []).not.toContain('cal-a:evt-1')
     })
 
     it('a drop back onto the same slot is a no-op (a click, not a move)', async () => {
@@ -857,21 +884,36 @@ describe('a seeded Tuesday morning', () => {
     /* #347 — every drop routes through the SAME executor a chat command uses:
        a move through moveResolved, so the merged #324 drift and undo come free;
        no second mutation door. The law splits collisions by nature. */
-    it('a drop over a fixed-time meeting bounces even when it is unprotected (law)', async () => {
+    it('a drop over a fixed-time meeting lands, names it, and "put it back" returns it (owner answer Q1)', async () => {
       await fresh(TUE(9, 40))
       const r = reply()
       const standup = useMew
         .getState()
         .blocks.find((b) => /standup/i.test(b.title) && b.dayKey === dayKey(TUE(0)))!
-      expect(standup.protected).toBe(false) // held by its nature (a meeting), not by a flag
       const before = { day: r.dayKey, start: r.startMin }
       const out = useMew.getState().dragMove(r.id, r.dayKey, standup.startMin)
-      expect(out).toBe('conflict') // never OVER a fixed meeting
-      const after = useMew.getState().blocks.find((b) => b.id === r.id)!
-      expect({ day: after.dayKey, start: after.startMin }).toEqual(before) // returned to origin
+      expect(out).toBe('moved')
+      expect(useMew.getState().blocks.find((b) => b.id === r.id)!.startMin).toBe(standup.startMin)
+      // the meeting itself stays exactly where it is
       expect(useMew.getState().blocks.find((b) => b.id === standup.id)!.startMin).toBe(
         standup.startMin
-      ) // the meeting itself never moved
+      )
+      await settle()
+      const offer = chat()
+        .filter((m) => m.choices?.length)
+        .at(-1)!
+      expect(offer.body).toMatch(
+        /^Reply to Sam sits today .*, as you asked: it shares 11:30–12:00 with Team standup, a fixed time\. It stood today 14:30–15:00 before\.$/
+      )
+      const [back, keep] = offer.choices!
+      expect([back.label, keep.label]).toEqual(['put it back', 'keep it here'])
+      expect(back.preview!.ghosts).toEqual([
+        expect.objectContaining({ kind: 'move', blockId: r.id, startMin: before.start }),
+      ])
+      await useMew.getState().pickChoice(offer.id, back.id)
+      await settle()
+      const home = useMew.getState().blocks.find((b) => b.id === r.id)!
+      expect({ day: home.dayKey, start: home.startMin }).toEqual(before)
     })
 
     it('a drop onto an unprotected own-flexible block drifts it clear (#324) — moved, not bounced', async () => {
@@ -985,17 +1027,29 @@ describe('#303 — keyboard week commits through the drag door', () => {
     expect(spoken).toEqual(['Reply to Sam, now 14:30 to 15:15'])
   })
 
-  it('a resize into a held slot is bounced — conflict, week untouched', async () => {
+  it('a resize into held time lands as dragged, names it, and offers the length back (owner answer Q3)', async () => {
     await fresh(TUE(9, 40))
     const r = reply()
-    // growing 14:30–15:00 to 105 min would cross Walk at 16:00
+    // growing 14:30–15:00 to 105 min crosses Walk at 16:00 (held)
     const out = useMew.getState().dragMove(r.id, r.dayKey, r.startMin, 105)
-    expect(out).toBe('conflict')
+    expect(out).toBe('resized')
     const after = useMew.getState().blocks.find((b) => b.id === r.id)!
-    expect(after.endMin).toBe(15 * 60) // untouched
+    expect(after.endMin).toBe(16 * 60 + 15)
+    expect(lastDoneOrMoved()).toMatch(/^Resized — Reply to Sam now runs 14:30–16:15 \(105 min\)/)
+    await settle()
+    const offer = chat()
+      .filter((m) => m.choices?.length)
+      .at(-1)!
+    const back = offer.choices!.find((c) => c.id === 'back')!
+    await useMew.getState().pickChoice(offer.id, back.id)
+    await settle()
+    expect(useMew.getState().blocks.find((b) => b.id === r.id)!).toMatchObject({
+      startMin: 14 * 60 + 30,
+      endMin: 15 * 60,
+    })
   })
 
-  it('a calendar event refuses a resize the same way it refuses a move', async () => {
+  it("a resized calendar event becomes MEW's own copy the same way a moved one does", async () => {
     await fresh(TUE(9, 40))
     const tue = dayKey(TUE(0))
     const ext = {
@@ -1013,10 +1067,13 @@ describe('#303 — keyboard week commits through the drag door', () => {
     }
     useMew.setState({ blocks: [...useMew.getState().blocks, ext] })
     const out = useMew.getState().dragMove('ext-2', tue, 20 * 60, 60)
-    expect(out).toBe('external')
+    expect(out).toBe('resized')
     const after = useMew.getState().blocks.find((b) => b.id === 'ext-2')!
-    expect(after.endMin).toBe(20 * 60 + 30) // never resized
-    expect(lastMsg().body).toMatch(/from your calendar/i)
+    expect(after).toMatchObject({ endMin: 21 * 60 })
+    expect(after.external).toBeUndefined()
+    expect(lastDoneOrMoved()).toContain(
+      'It is your own copy now; your calendar keeps the original.'
+    )
   })
 
   it('same slot at the same length is a noop even with durationMin passed', async () => {
@@ -1588,8 +1645,9 @@ describe('the sustenance scaffold (#299)', () => {
 
 /* #323 — meals stay sane under packing/reshape. The live pin: "how can dinner
    be 6pm are you stupid?" A model plan_blocks reshape with explicit startMin
-   skips the scorer; the executor's meal guardrail catches it regardless of
-   path, and honors a time the user stated in their own words. */
+   skips the scorer; the executor's meal guardrail reads it regardless of path.
+   Since PLANNER slice 1b (owner answer Q5) the time lands as asked, named, with
+   the in-window slot one tap away; a time in the user's own words is named once. */
 describe('#323 — meals stay sane under packing/reshape', () => {
   const TODAY = () => dayKey(TUE(0))
   const meal = (cls: 'lunch' | 'dinner') =>
@@ -1599,7 +1657,10 @@ describe('#323 — meals stay sane under packing/reshape', () => {
         (b) => b.dayKey === TODAY() && mealClassOf(b.title) === cls && b.status === 'open'
       )
 
-  it('a model reshape squeezing lunch late + dinner too close auto-corrects both into sane slots, named', async () => {
+  /* PLANNER slice 1b (owner answer Q5): the model's time lands as asked, the
+     reply names the window it sits outside, and the in-window slot waits as a
+     one-tap alternative the owner can take */
+  it('a model reshape squeezing lunch late lands as asked, named, with the in-window slot one tap away', async () => {
     await fresh(TUE(9, 40))
     useMew.getState().updateSettings({ modelLocation: 'local' }) // the scripted model path
     // empty today so the reshape starts clean (no de-dup with the seeded lunch)
@@ -1624,21 +1685,30 @@ describe('#323 — meals stay sane under packing/reshape', () => {
       })
     }
     await say('pack my afternoon')
+    await settle()
 
     const lunch = meal('lunch')!
     const dinner = meal('dinner')!
-    expect(lunch).toBeDefined()
-    expect(dinner).toBeDefined()
-    // lunch back in its noon window, dinner back in its evening window
-    expect(lunch.startMin).toBeGreaterThanOrEqual(12 * 60)
-    expect(lunch.endMin).toBeLessThanOrEqual(14 * 60)
-    expect(dinner.startMin).toBeGreaterThanOrEqual(18 * 60 + 30)
-    expect(dinner.endMin).toBeLessThanOrEqual(20 * 60 + 30)
-    // the "are you stupid" 2h gap cannot recur: a real ≥4h stretch between them
-    expect(dinner.startMin - lunch.endMin).toBeGreaterThanOrEqual(4 * 60)
-    // the reply names the correction, in the positive voice
-    expect(result).toMatch(/dinner/i)
-    expect(result).toMatch(/window|room/i)
+    expect([lunch.startMin, dinner.startMin]).toEqual([15 * 60 + 19, 18 * 60 + 15]) // as asked
+    expect(result).toMatch(/lunch sits outside its usual window/i)
+    // dinner at 18:15 sits two hours past the lunch as asked: sane, so no note and no chip
+    expect(result).not.toMatch(/dinner (sits|lands)/i)
+    expect(chat().some((m) => m.choices?.length && m.body.startsWith('Dinner is held'))).toBe(false)
+    expect(result).toMatch(/the other option is today \d+:\d\d–\d+:\d\d, one tap away on screen/)
+
+    // the lunch chip: its pick moves the same block into the noon window
+    const offer = chat().find(
+      (m) => m.choices?.length && m.body.startsWith('Lunch is held today 15:19')
+    )!
+    expect(offer.choices![1].preview!.notes).toEqual([
+      { kind: 'window', text: 'lunch sits outside its usual window' },
+    ])
+    await useMew.getState().pickChoice(offer.id, offer.choices![0].id)
+    await settle()
+    const moved = meal('lunch')!
+    expect(moved.id).toBe(lunch.id)
+    expect(moved.startMin).toBeGreaterThanOrEqual(12 * 60)
+    expect(moved.endMin).toBeLessThanOrEqual(14 * 60)
   })
 
   it("a meal time in the user's own words is honored and named once — keyless (keyless-identical)", async () => {
@@ -3461,7 +3531,7 @@ describe('#324 — own-vs-own collision auto-drift (the live transcript)', () =>
     }))
     await say('block 45m for lunch today at 12:15pm') // own meal, overlaps the meeting
     await say('block 1h for the STG push today at 12pm') // 12:00–13:00, hits both
-    const reply = lastMsg().body
+    const reply = lastDone().body
 
     const board = find(/board meeting/i)
     const lunch = find(/lunch/i)

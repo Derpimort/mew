@@ -177,7 +177,7 @@ export const MEW_TOOLS: NeutralTool[] = [
               allowOverlap: {
                 type: 'boolean',
                 description:
-                  "Set true ONLY when the user said in their own words this turn that this block may overlap ('it is fine to overlap gaming', 'let it run over lunch'). Their flexible blocks then stay put and the reply names the shared time; a fixed or [calendar] block still refuses. Never infer it, and never set it to get around a clash.",
+                  "Set true ONLY when the user said in their own words this turn that this block may overlap ('it is fine to overlap gaming', 'let it run over lunch'). Their blocks then stay put and the reply names the shared time, [fixed] and [calendar] blocks included, with a one-tap way back on screen. Set it only on the user's own words this turn; when you pick the time yourself, find a clear one.",
               },
               recurrence: {
                 type: 'object',
@@ -274,7 +274,7 @@ export const MEW_TOOLS: NeutralTool[] = [
         allowOverlap: {
           type: 'boolean',
           description:
-            "Set true ONLY when the user said in their own words this turn that this block may overlap ('it is fine to overlap gaming', 'let it run over lunch'). Their flexible blocks then stay put and the reply names the shared time; a fixed or [calendar] block still refuses. Never infer it, and never set it to get around a clash.",
+            "Set true ONLY when the user said in their own words this turn that this block may overlap ('it is fine to overlap gaming', 'let it run over lunch'). Their blocks then stay put and the reply names the shared time, [fixed] and [calendar] blocks included, with a one-tap way back on screen. Set it only on the user's own words this turn; when you pick the time yourself, find a clear one.",
         },
       },
       required: ['query'],
