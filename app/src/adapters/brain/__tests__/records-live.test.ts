@@ -6,20 +6,14 @@
 
    It speaks MCP directly, not through the BrainPort: the point is the bytes
    recordMarkdown hands put_page, and the port's ingest writes its own
-   frontmatter. Once S2's putRecord/getPage land they can replace `call`. */
+   frontmatter. The putRecord case goes through the shipping port (S2) the
+   outbox (S3) sends with. */
 
 import { describe, expect, it } from 'vitest'
 import type { MemoryEvent, PrefPayload } from '../../../domain/types'
 import { createGbrainHttp } from '../gbrainHttp'
-import {
-  eventsOf,
-  parseRecord,
-  recordMarkdown,
-  recordOf,
-  renderRecord,
-  stateRecord,
-  type MemRecord,
-} from '../records'
+import { eventsOf, parseRecord, type MemRecord } from '../records'
+import { recordHash, recordMarkdown, recordOf, renderRecord, stateRecord } from '../recordRender'
 
 const LIVE = process.env.MEW_BRAIN_LIVE === '1'
 const URL_ = (process.env.MEW_BRAIN_URL ?? 'http://localhost:3131').replace(/\/$/, '')
@@ -199,6 +193,31 @@ describe.skipIf(!LIVE)('records, live on the pinned gbrain', () => {
         `ok ${page.slug} · ${eventsOf(rec).length} row(s) · fence ${fenceOf(page.body).length} bytes`
       )
     }
+  }, 60_000)
+
+  it('an S1-rendered page goes through putRecord and reads back exact', async () => {
+    /* the outbox's path (MEMORY S3): the shipping port's putRecord writes,
+       its getPage reads back. Every record above, through the port this time */
+    const port = createGbrainHttp({ url: () => URL_, token: () => TOKEN, enabled: () => true })
+    for (const rec of records) {
+      const page = renderRecord(rec)
+      await port.putRecord(page)
+      const got = await port.getPage(page.slug)
+      expect(got, page.slug).not.toBeNull()
+      const body = got!.body ?? ''
+      expect(body, page.slug).toBe(page.body.trim())
+      expect(fenceOf(body), page.slug).toBe(fenceOf(page.body))
+      /* the hash the outbox keeps for this page is the hash of what landed */
+      expect(recordHash(body), page.slug).toBe(page.hash)
+      expect(parseRecord(body), page.slug).toStrictEqual(parseRecord(page.body))
+      expect(got!.title, page.slug).toBe(page.title)
+      expect(got!.type, page.slug).toBe(page.type)
+      expect([...(got!.tags ?? [])].sort(), page.slug).toEqual([...page.tags].sort())
+      /* sending the same bytes again changes nothing a reader sees */
+      await port.putRecord(page)
+      expect((await port.getPage(page.slug))!.body, page.slug).toBe(body)
+    }
+    console.log(`ok ${records.length} pages through putRecord/getPage, each sent twice`)
   }, 60_000)
 
   it('the shipping port reads an active v1 pref and skips a retired one', async () => {

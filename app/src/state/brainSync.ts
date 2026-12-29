@@ -1,0 +1,94 @@
+/* Brain sync, the outbox (MEMORY S3): every memory change is saved on the
+   device first and reaches the brain as soon as it answers.
+
+   - save/remove write the memory rows and mark their pages dirty in ONE
+     local transaction, so a crash can lose neither without the other.
+   - The drain renders each due page from the local copy (recordRender.ts) and
+     sends it with putRecord. A mark clears only when the brain acknowledged
+     the page, and only if no newer change came in while it was in flight.
+     Ten quick edits are one mark, so one page.
+   - Debounce: 2 s for a rule, 60 s for a day's log, counted from the first
+     change (the chat batcher's shape). Backoff after a failed send: 1 s
+     doubling to 5 min. A reconnect or the window closing sends what waited,
+     debounce or not. A page the brain refuses outright (BrainRejected)
+     waits the longest backoff and holds up nothing behind it.
+   - Marks are per brain (effectiveBrainKey). If the brain changes mid-drain,
+     the drain stops, and the page that was in flight stays marked; the rest
+     waits for its own brain to come back.
+   - At boot, a page whose render no longer matches what last landed is
+     marked again (the safety net). Pages that never landed belong to the
+     migration (S6), never to this.
+
+   Behind the switch brainRecords, off: with it off, nothing here runs and the
+   store writes memory exactly as before. S6 turns it on.
+
+   This module is the switch and a door: the drain itself (state/brainOutbox,
+   with the page codec and the ledger) loads on first use, so first paint
+   carries none of it. */
+
+import type { BrainPort } from '../adapters/brain/types'
+import type { BrainSyncStore } from '../adapters/brain/syncStore'
+import type { MemoryEvent } from '../domain/types'
+
+/* The switch. Off until S6 makes it a setting, on by default on desktop. */
+let recordsOn = false
+export function brainRecordsOn(): boolean {
+  return recordsOn
+}
+export function setBrainRecords(on: boolean): void {
+  recordsOn = on
+}
+
+export interface BrainSyncDeps {
+  /** the ledger; IndexedDB unless a test hands in another. Opened on first
+      use, so nothing touches it while the switch is off */
+  openStore?: () => BrainSyncStore
+  brain: Pick<BrainPort, 'putRecord'>
+  /** which brain a change is for (effectiveBrainKey) */
+  brainKey: () => string
+  /** whether that brain is on (a stopped sidecar is off) */
+  brainOn: () => boolean
+  /** changes whenever the connection does (a new endpoint, the sidecar's
+      lifecycle): a reconnect sends what waited without waiting out a backoff */
+  link: () => string
+  /** the local copy every page renders from: the store's memory */
+  memory: () => readonly MemoryEvent[]
+  /** the local copy has loaded */
+  ready: () => boolean
+  now: () => number
+  /** the window-closing hook (desktop registerCloseFlush); taken on the first
+      boot with the switch on, so with it off nothing is registered */
+  onClose?: (isDirty: () => boolean, flush: () => Promise<void>) => void
+}
+
+export interface BrainSync {
+  /** Write memory rows and mark their pages, in one transaction. */
+  save(events: MemoryEvent[]): Promise<void>
+  /** Delete memory rows and mark their pages, in one transaction. */
+  remove(ids: string[]): Promise<void>
+  /** Send what is due now; `all` (a reconnect, the window closing) sends
+      every waiting page, debounce or backoff. */
+  drain(all?: boolean): Promise<void>
+  /** Call on every store change: boots once the copy loads, and sends what
+      waited when the brain comes back or changes. */
+  observe(): void
+}
+
+/** The outbox, loaded on first use. Until it has loaded, calls wait for it;
+    after, observe runs in step with the store. */
+export function createBrainSync(deps: BrainSyncDeps): BrainSync {
+  let outbox: BrainSync | null = null
+  let loading: Promise<BrainSync> | null = null
+  const load = () =>
+    (loading ??= import('./brainOutbox').then((m) => (outbox = m.createBrainOutbox(deps))))
+  return {
+    save: async (events) => (await load()).save(events),
+    remove: async (ids) => (await load()).remove(ids),
+    drain: async (all) => (await load()).drain(all),
+    observe() {
+      if (!recordsOn) return
+      if (outbox) outbox.observe()
+      else void load().then((o) => o.observe())
+    },
+  }
+}

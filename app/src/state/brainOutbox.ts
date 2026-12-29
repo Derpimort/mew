@@ -1,0 +1,239 @@
+/* The brain outbox's drain (MEMORY S3), loaded on first use by
+   state/brainSync.ts, so none of it is on first paint and none of it loads
+   while the switch is off. What it does is described there. */
+
+import { renderRecord, retiredRecord, slugOfRef, stateRecord } from '../adapters/brain/recordRender'
+import type { MemRecord } from '../adapters/brain/records'
+import {
+  createDexieBrainSyncStore,
+  type BrainSyncStore,
+  type DirtyRow,
+  type MarksFor,
+} from '../adapters/brain/syncStore'
+import {
+  BACKOFF_MAX_MS,
+  backoffMs,
+  debounceFor,
+  drainPlan,
+  isStateRef,
+  refsOf,
+  rowsFor,
+  type PageRef,
+} from '../domain/memorySync'
+import { BrainRejected } from '../adapters/brain/types'
+import { logger } from '../adapters/logger'
+import { brainRecordsOn, type BrainSync, type BrainSyncDeps } from './brainSync'
+
+const log = logger.withContext('brain-outbox')
+
+export function createBrainOutbox(deps: BrainSyncDeps): BrainSync {
+  let store: BrainSyncStore | null = null
+  const st = () => (store ??= (deps.openStore ?? createDexieBrainSyncStore)())
+  let device: string | null = null
+  const by = async () => (device ??= await st().deviceId())
+
+  /* a boot is a new generation: a drain from an earlier one (a quit
+     mid-send) stops at its next step instead of holding up this one */
+  let generation = 0
+  let draining: Promise<void> | null = null
+  let rerun: { all: boolean } | null = null
+  let timer: ReturnType<typeof setTimeout> | null = null
+  let timerAt = Infinity
+  /* after a failed send the whole pass waits, not just that page */
+  let holdUntil = 0
+  let failures = 0
+  let wasReady = false
+  let lastBrain = ''
+  let marks = 0
+  let closeHooked = false
+
+  const seq = () =>
+    `${deps.now().toString(36)}-${(++marks).toString(36)}-${Math.random().toString(36).slice(2, 8)}`
+
+  const dirtyRow = (brainKey: string, slug: string, ref: PageRef, now: number, dueAt: number) =>
+    ({ brainKey, slug, ref, markedAt: now, dueAt, attempts: 0, seq: seq() }) satisfies DirtyRow
+
+  const marksFor =
+    (brainKey: string, device: string, now: number): MarksFor =>
+    (touched) =>
+      refsOf(touched).map((ref) =>
+        dirtyRow(brainKey, slugOfRef(ref, device), ref, now, now + debounceFor(ref))
+      )
+
+  /** The page a ref names, rendered from the local copy. A rule with no row
+      left renders retired, dated by the mark, so it renders the same bytes
+      until the next change. */
+  function recordFor(ref: PageRef, device: string, markedAt: number): MemRecord {
+    const rows = rowsFor(ref, deps.memory())
+    if (isStateRef(ref))
+      return rows[0]
+        ? stateRecord(rows[0], device)!
+        : retiredRecord(ref.rec, ref.key, markedAt, device)
+    return ref.rec === 'events'
+      ? { rec: 'events', period: ref.day, by: device, events: rows }
+      : { rec: 'weekly_summary', period: ref.week, by: device, events: rows }
+  }
+
+  function arm(at: number) {
+    if (timer && timerAt <= at) return
+    if (timer) clearTimeout(timer)
+    timerAt = at
+    timer = setTimeout(
+      () => {
+        timer = null
+        timerAt = Infinity
+        void drain()
+      },
+      Math.max(0, at - deps.now())
+    )
+  }
+
+  async function schedule() {
+    if (!brainRecordsOn() || !deps.ready() || !deps.brainOn()) return
+    const rows = await st().dirty(deps.brainKey())
+    if (!rows.length) return
+    arm(Math.max(holdUntil, Math.min(...rows.map((r) => r.dueAt))))
+  }
+
+  async function drainOnce(all: boolean, gen: number) {
+    if (!brainRecordsOn() || !deps.ready() || !deps.brainOn()) return
+    const key = deps.brainKey()
+    const s = st()
+    const device = await by()
+    const rows = drainPlan(await s.dirty(key), deps.now(), all)
+    if (!rows.length) return
+    const landed = new Map((await s.base(key)).map((b) => [b.slug, b.hash]))
+    for (const row of rows) {
+      /* the switch, the brain or the boot changed under us: stop here */
+      if (!brainRecordsOn() || gen !== generation || deps.brainKey() !== key || !deps.brainOn())
+        return
+      const page = renderRecord(recordFor(row.ref, device, row.markedAt))
+      if (landed.get(row.slug) !== page.hash) {
+        try {
+          await deps.brain.putRecord(page)
+        } catch (err) {
+          if (err instanceof BrainRejected) {
+            /* the brain refuses this page as written, and asking again soon
+               changes nothing: it waits the longest backoff, the rest go on */
+            log.warn('brain-outbox/rejected', { rec: row.ref.rec, code: err.code }, err)
+            await s.retry(row, deps.now() + BACKOFF_MAX_MS)
+            continue
+          }
+          failures++
+          holdUntil = deps.now() + backoffMs(failures)
+          await s.retry(row, deps.now() + backoffMs(row.attempts + 1))
+          return
+        }
+        /* the brain changed while the page was in flight: it may have landed
+           on either, so the mark stays and its own brain gets it again (the
+           same bytes, so a second landing changes nothing) */
+        if (deps.brainKey() !== key) return
+        failures = 0
+        landed.set(row.slug, page.hash)
+      }
+      await s.settle(row, page.hash)
+    }
+  }
+
+  function drain(all = false): Promise<void> {
+    if (draining) {
+      rerun = { all: all || (rerun?.all ?? false) }
+      return draining
+    }
+    const gen = generation
+    draining = (async () => {
+      try {
+        await drainOnce(all, gen)
+      } catch {
+        /* the local ledger failed: the marks stay, the next pass retries */
+      } finally {
+        if (gen === generation) draining = null
+      }
+      if (gen !== generation) return
+      const next = rerun
+      rerun = null
+      if (next) await drain(next.all)
+      else await schedule().catch(() => {})
+    })()
+    return draining
+  }
+
+  /** Mark again any page whose render no longer matches what last landed,
+      then send what waited. */
+  async function boot() {
+    if (!closeHooked && deps.onClose) {
+      closeHooked = true
+      deps.onClose(
+        () => brainRecordsOn() && deps.brainOn(),
+        () => drain(true)
+      )
+    }
+    generation++
+    draining = null
+    rerun = null
+    holdUntil = 0
+    failures = 0
+    if (timer) clearTimeout(timer)
+    timer = null
+    timerAt = Infinity
+    try {
+      const key = deps.brainKey()
+      const s = st()
+      const device = await by()
+      const landed = new Map((await s.base(key)).map((b) => [b.slug, b.hash]))
+      if (landed.size) {
+        const queued = new Set((await s.dirty(key)).map((r) => r.slug))
+        const now = deps.now()
+        const again: DirtyRow[] = []
+        for (const ref of refsOf(deps.memory())) {
+          const slug = slugOfRef(ref, device)
+          const hash = landed.get(slug)
+          if (hash === undefined || queued.has(slug)) continue
+          if (renderRecord(recordFor(ref, device, now)).hash !== hash)
+            again.push(dirtyRow(key, slug, ref, now, now))
+        }
+        if (again.length) await s.mark(again)
+      }
+    } catch {
+      /* the safety net is a second chance, never a blocker */
+    }
+    await drain(true)
+  }
+
+  return {
+    async save(events) {
+      if (!events.length) return
+      const now = deps.now()
+      await st().putMemory(events, marksFor(deps.brainKey(), await by(), now))
+      await schedule()
+    },
+    async remove(ids) {
+      if (!ids.length) return
+      const now = deps.now()
+      await st().deleteMemory(ids, marksFor(deps.brainKey(), await by(), now))
+      await schedule()
+    },
+    drain,
+    observe() {
+      if (!brainRecordsOn()) return
+      const ready = deps.ready()
+      const brain = `${deps.brainKey()}|${deps.brainOn()}|${deps.link()}`
+      if (ready !== wasReady) {
+        wasReady = ready
+        if (ready) {
+          lastBrain = brain
+          void boot()
+          return
+        }
+      }
+      if (brain !== lastBrain) {
+        lastBrain = brain
+        if (ready && deps.brainOn()) {
+          holdUntil = 0
+          failures = 0
+          void drain(true)
+        }
+      }
+    },
+  }
+}
