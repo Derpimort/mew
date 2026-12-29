@@ -1352,6 +1352,17 @@ function PrivacyModelCard() {
           title="Always on. Your week stays on this device. Nothing to switch off, nothing to leak."
         />
       </SetRow>
+      {isTauri() && (
+        <SetRow
+          t="Local tool server"
+          s="Controls the desktop app's local tool listener. Off closes it; connections always need authorization."
+        >
+          <Tgl
+            on={settings.mcpServer}
+            onToggle={() => updateSettings({ mcpServer: !settings.mcpServer })}
+          />
+        </SetRow>
+      )}
       <SetRow t="Where the model runs" s="Fully local keeps every word on your machine (Ollama).">
         <Segc
           options={[

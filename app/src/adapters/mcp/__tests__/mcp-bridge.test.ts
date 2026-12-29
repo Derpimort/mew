@@ -98,4 +98,14 @@ describe('local tool server lifecycle', () => {
     const main = readFileSync(new URL('../../../main.tsx', import.meta.url), 'utf8')
     expect(main).toMatch(/if \(isTauri\(\)\) \{\s*void import\('\.\/adapters\/mcp\/bridge'\)/)
   })
+
+  it('gives the desktop owner a reachable local-server switch', () => {
+    const settings = readFileSync(
+      new URL('../../../ui/pages/SettingsPage.tsx', import.meta.url),
+      'utf8'
+    )
+    expect(settings).toContain('t="Local tool server"')
+    expect(settings).toContain('on={settings.mcpServer}')
+    expect(settings).toContain('updateSettings({ mcpServer: !settings.mcpServer })')
+  })
 })
