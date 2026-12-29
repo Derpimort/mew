@@ -11,11 +11,12 @@
      MEW_BRAIN_LIVE=1 MEW_BRAIN_URL=http://127.0.0.1:3142 MEW_BRAIN_TOKEN=gbrain_… \
        npx vitest run brain-migrate-live --reporter=verbose
 
-   A copied profile: the local copy is a MEW backup file (Settings → Backup,
-   or the desktop's Documents/MEW/mew-backup.json), and the brain is a COPY
-   of the brain it moves into, served by the pinned gbrain. For the desktop's
-   own brain: quit MEW, copy its brain home (the `brain` folder in MEW's app
-   data folder) somewhere new, then, with GBRAIN_HOME set to the copy,
+   A copied profile: the local copy is a MEW backup file (Settings → Backup
+   & restore → download, or the desktop's Documents/MEW/mew-backup.json),
+   and the brain is a COPY of the brain it moves into, served by the pinned
+   gbrain. For the desktop's own brain: quit MEW, copy its brain home (the
+   `brain` folder in MEW's app data folder) somewhere new, then, with
+   GBRAIN_HOME set to the copy,
    `gbrain auth create mew-check --takes-holders world` for a token and
    `gbrain serve --http --port 3142 --suppress-bootstrap-token`. The original
    is never touched: this writes only to the copy, and reads the backup file.
