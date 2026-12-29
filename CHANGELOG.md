@@ -48,6 +48,8 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   JSON block, and read back exactly. Dates and times like 2026-12-29 and 7:00 stay as written, and
   an older MEW on the same brain still reads every rule this one keeps. The pages MEW writes today
   stay exactly as they are until that switch.
+- Brain sync gains acknowledged record writes, complete change-feed pagination, and page reads that
+  recognise a missing page.
 
 ## [2026.12.0] — 2026-12-29
 
