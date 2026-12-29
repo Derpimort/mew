@@ -642,7 +642,9 @@ export function createBrainOutbox(deps: BrainSyncDeps): BrainSync {
       bases.get(slug)?.held !== undefined ||
       bases.get(slug)?.deleted !== undefined ||
       refused.has(slug)
-    if ((await s.dirty(key)).some((r) => !stays(r.slug))) return 'wait'
+    /* pages still waiting: send them and look again, a few times a launch
+       (a brain that stays away leaves the rest to the next sync) */
+    if ((await s.dirty(key)).some((r) => !stays(r.slug))) return ++checks > 2 ? 'wait' : 'drain'
     const retired = await s.retiredAt()
     if (moved()) return 'wait'
     const memory = deps.memory()
@@ -737,6 +739,16 @@ export function createBrainOutbox(deps: BrainSyncDeps): BrainSync {
          this one, so nothing is read as a delete and every page goes again */
       await reseed(key, device)
       state = { ...NO_SYNC_STATE }
+    }
+    if (state.moving) {
+      /* the move wrote mew/meta and stopped before it read it back, or
+         another device moved this brain in meanwhile: either way it is done */
+      const { moving: _, ...rest } = state
+      state = rest
+      await s.setSyncState(key, { ...state, brainId: meta.brainId, readOnly: false })
+      const refs = allRefs(deps.memory(), await s.retiredAt())
+      const days = refs.filter((r) => !isStateRef(r)).length
+      deps.movedIn?.({ rules: refs.length - days, days })
     }
     /* this device's first read of a brain moved in elsewhere: what it
        holds joins what the brain holds */
