@@ -387,11 +387,9 @@ describe('get_planning_context tool (PLANNER slice 3)', () => {
   })
 
   it('dispatches a clamped day and span to exec.planningContext', async () => {
-    const planningContext = vi.fn(() => 'Priorities, first first: 1 fitness')
+    const planningContext = vi.fn(() => 'Priorities, in order: 1 fitness')
     const exec = { planningContext } as unknown as ToolExecutor
-    expect(await runTool('get_planning_context', {}, exec)).toBe(
-      'Priorities, first first: 1 fitness'
-    )
+    expect(await runTool('get_planning_context', {}, exec)).toBe('Priorities, in order: 1 fitness')
     expect(planningContext).toHaveBeenLastCalledWith({ dayOffset: 0, span: 1 })
     await runTool('get_planning_context', { dayOffset: 2, span: 7 }, exec)
     expect(planningContext).toHaveBeenLastCalledWith({ dayOffset: 2, span: 7 })

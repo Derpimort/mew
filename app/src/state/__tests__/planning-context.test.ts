@@ -125,7 +125,7 @@ describe('PLANNER slice 3 — get_planning_context is a pure read', () => {
     const before = useMew.getState().blocks
     const out = await runTool('get_planning_context', { span: 2 }, makeExecutor())
     const lines = out.split('\n')
-    expect(lines[0]).toBe('Priorities, first first: 1 fitness · 2 paperwork')
+    expect(lines[0]).toBe('Priorities, in order: 1 fitness · 2 paperwork')
     expect(lines).toContain('Budgets this week:')
     expect(lines).toContain('Days, measured against the plannable hours 5:30–22:00:')
     expect(out).toContain(

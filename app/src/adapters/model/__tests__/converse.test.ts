@@ -90,7 +90,7 @@ function mockExec(): ToolExecutor & { calls: string[] } {
       calls.push('planningContext')
       return args.reply === 'fit'
         ? 'Today fits at your maximums with 1h to spare.'
-        : 'Priorities, first first: 1 fitness'
+        : 'Priorities, in order: 1 fitness'
     }),
     queryBrain: vi.fn(async (q: string) => {
       calls.push('queryBrain')

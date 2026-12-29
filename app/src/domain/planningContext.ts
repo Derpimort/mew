@@ -89,7 +89,7 @@ export function planningContextText(inp: PlanningInputs, dayOffset: number, span
   const ranked = priorityLine(inp.prefs)
   out.push(
     ranked
-      ? `Priorities, first first: ${ranked}`
+      ? `Priorities, in order: ${ranked}`
       : 'Priorities: none stated yet — weigh what the user asks for in this message.'
   )
   const ledger = budgetLedger(inp.blocks, inp.prefs, weekKeys(fromDayKey(first)), inp.todayKey)
