@@ -50,6 +50,7 @@ import { rangeDayKeys, rangeStartLabel, readRange, stripRangePhrase } from '../d
 import * as week from '../domain/week'
 import { nextPartTitle, splitGeometry, SPLIT_MIN_PIECE } from '../domain/split'
 import {
+  batchActsNow,
   batchToken,
   planBatch,
   type BatchOp,
@@ -223,6 +224,14 @@ import {
   typedRemoveAnswer,
 } from '../domain/choices'
 import { chipReplyEffect, chipStillMeans } from '../domain/chipEffect'
+import {
+  editedSpan,
+  ghostOf,
+  previewOf,
+  scenarioPreview,
+  type OptionPreview,
+} from '../domain/preview'
+import type { ReplyPreviewCtx } from '../domain/replyPreview'
 import { createNotifier, type NotifyActionId } from '../adapters/notify'
 import { logger } from '../adapters/logger'
 import { googleAccount } from '../adapters/calendar/google'
@@ -912,7 +921,85 @@ export function isAcknowledgmentOnly(body: string): boolean {
     never drift. Chat-only by law: a pick posts the choice's reply as an
     ordinary user turn; the week changes only through tools. */
 function choicesMsg(body: string, choices: ChatChoice[]): ChatMessage {
-  return { id: uid(), role: 'mew', body, ts: nowFn(), choices }
+  return { id: uid(), role: 'mew', body, ts: nowFn(), choices: withPreviews(choices) }
+}
+
+/* The chip reply reader (domain/replyPreview.ts) is code first paint can do
+   without, so it loads in its own chunk once the week is on screen (hydrate
+   starts it). A chip posted before it lands carries an `unresolved` preview
+   (MEW works the change out at the pick, which is true of any chip until it is
+   read), and is refilled from the reader the moment it arrives. */
+let replyReader: typeof import('../domain/replyPreview') | null = null
+let replyReaderLoad: Promise<void> | null = null
+const unreadPreviews = new WeakSet<OptionPreview>()
+
+/** Load the chip reply reader once; a failed chunk load tries again on the
+    next call. Resolves when the reader is in. */
+function loadReplyReader(): Promise<void> {
+  replyReaderLoad ??= import('../domain/replyPreview').then(
+    (m) => {
+      replyReader = m
+      refillUnreadPreviews()
+    },
+    () => {
+      replyReaderLoad = null
+    }
+  )
+  return replyReaderLoad
+}
+
+/** What a chip's preview reads besides the week: the owner's hours, meeting
+    buffer and plan-mode gear, and execPlan's length resolver. */
+function previewCtx(s: MewState): ReplyPreviewCtx {
+  return {
+    hours: plannableOf(s.settings),
+    bufferMin: s.settings.meetingBufferMin ?? 0,
+    planMode: s.settings.planMode,
+    lengthOf: planningReads?.lengthOf,
+    prefs: planningReads?.prefs(),
+  }
+}
+
+function readReply(s: MewState, reply: string, now: Date): OptionPreview {
+  if (replyReader) return replyReader.replyPreview(s.blocks, reply, now, previewCtx(s))
+  void loadReplyReader()
+  const p = previewOf(dayKey(now), [], [], { unresolved: true })
+  unreadPreviews.add(p)
+  return p
+}
+
+/** The chips posted before the reader arrived, read now. */
+function refillUnreadPreviews() {
+  const unread = (c: ChatChoice) => !!c.preview && unreadPreviews.has(c.preview)
+  const s = useMew.getState()
+  if (!s.chat.some((m) => m.choices?.some(unread))) return
+  const now = new Date(s.nowMs)
+  const refilled: ChatMessage[] = []
+  const chat = s.chat.map((m) => {
+    if (!m.choices?.some(unread)) return m
+    const next = {
+      ...m,
+      choices: m.choices.map((c) =>
+        unread(c) ? { ...c, preview: readReply(s, c.reply, now) } : c
+      ),
+    }
+    refilled.push(next)
+    return next
+  })
+  useMew.setState({ chat })
+  storage.putChat(refilled).catch(() => {})
+}
+
+/** Every chip MEW posts carries what its pick would do to the week (PLANNER
+    slice 0), so the owner can see an option on the dial and the day list
+    before choosing it. A chip built with its own exact preview keeps it; any
+    other reads its reply against the live week, at the store clock and the
+    owner's hours, through the same resolver the pick-time recheck uses, and
+    marks what it cannot draw (domain/replyPreview.ts). */
+function withPreviews(choices: ChatChoice[]): ChatChoice[] {
+  const s = useMew.getState()
+  const now = new Date(s.nowMs)
+  return choices.map((c) => (c.preview ? c : { ...c, preview: readReply(s, c.reply, now) }))
 }
 
 /** The drift drop chip's exactness guard (#12): its reply resolves exactly as
@@ -943,7 +1030,14 @@ function dropReplySinglesOut(
     the week changes only when pickScenario routes the stored places through
     the plan executor. */
 function scenariosMsg(body: string, scenarios: StoredScenario[]): ChatMessage {
-  return { id: uid(), role: 'mew', body, ts: nowFn(), scenarios }
+  return {
+    id: uid(),
+    role: 'mew',
+    body,
+    ts: nowFn(),
+    /* a scenario's preview is its own quote: the places the pick will put */
+    scenarios: scenarios.map((sc) => (sc.preview ? sc : { ...sc, preview: scenarioPreview(sc) })),
+  }
 }
 
 /** The learn-from-doing offer (#327): ONE nudge carrying the candidate rule and
@@ -1365,6 +1459,37 @@ function weekContext(s: MewState, recallLines: string[] = [], recallDegraded = f
 }
 
 /* ── store ────────────────────────────────────────────────────────── */
+
+/** What one caller of the tool executor lends it (PLANNER slice 0). speak()
+    passes all four for a chat turn; a caller outside a turn (the MCP bridge)
+    passes what it has, and each one left out changes nothing visible: no flag
+    to set, no label to show, no row to close, and every read-only query runs
+    fresh. What a caller outside a turn gets in general is on makeExecutor. */
+export interface ExecutorHooks {
+  /** a tool that changes the week, or puts an ask on screen, is about to run */
+  onAct?: () => void
+  /** the short working label the thinking row shows while a tool runs */
+  working?: (label: string) => void
+  /** a tool card is about to land: close the live streamed row first (#282) */
+  beforeCard?: () => void
+  /** a read-only slot query repeated in one turn returns its first answer (#325) */
+  dedupReadOnly?: (key: string, run: () => string) => string
+}
+
+/* set once, by the store below, the moment it is created (module load): the
+   executor's wrappers reach the store's own exec* functions, so the literal
+   lives inside the store and makeExecutor is its one door out */
+let executorFactory: ((hooks: Required<ExecutorHooks>) => ToolExecutor) | null = null
+/* the chat turn's phase, read and awaited from outside the store (slice 0
+   review): set once, by the store below, beside executorFactory */
+let turnPhase: { inFlight: () => boolean; settled: () => Promise<void> } | null = null
+/* what the option previews read from the store's planning state, lent by the
+   store below: the length a standing rule or the owner's history gives a task
+   with none stated (execPlan's own resolver), and the owner's active rules */
+let planningReads: {
+  lengthOf: (title: string, tag: Block['tag']) => number | undefined
+  prefs: () => PrefPayload[]
+} | null = null
 
 export const useMew = create<MewState>((set, get) => {
   /* desktop auto-backup: every persisted change marks the snapshot dirty; a
@@ -2199,10 +2324,27 @@ export const useMew = create<MewState>((set, get) => {
     /* #90: name the blocks the pad would touch, so the offer never lets a class
        word stand in for what it changes */
     const names = namesOfBlocks(s.blocks, ids)
+    /* the pad chip's reply reads as a bare "give room" ask, so its picture comes
+       from here: exactly the blocks execGiveRoom will grow, to the length it
+       will give them */
+    const padPreview = previewOf(
+      todayKey,
+      padTargets(s.blocks, ids, todayKey, minOfDay(new Date(s.nowMs))).map((b) =>
+        ghostOf('resize', b, {
+          dayKey: b.dayKey,
+          ...editedSpan(b, { durationMin: padDuration(week.duration(b), factor) }),
+        })
+      )
+    )
     const msg = choicesMsg(
       `your ${label} blocks tend to run ~${pct}% long — want me to give them room? (${listShort(names)})`,
       [
-        { id: 'pad', label: 'give them room', reply: `give my ${label} blocks room` },
+        {
+          id: 'pad',
+          label: 'give them room',
+          reply: `give my ${label} blocks room`,
+          preview: padPreview,
+        },
         { id: 'leave', label: 'leave as-is', reply: 'ok, leave them as they are' },
       ]
     )
@@ -2216,6 +2358,18 @@ export const useMew = create<MewState>((set, get) => {
     persistSettings(get().settings)
     if (turnInFlight) pendingEstimateMsgs.push(msg)
     else queueMicrotask(() => post([msg]))
+  }
+
+  /** The blocks a pad grows: of the offered ids, the ones still open, owned
+      and ahead of the clock. One home for the offer's preview and the pad. */
+  function padTargets(blocks: Block[], ids: string[], todayKey: string, nowMin: number): Block[] {
+    return blocks.filter(
+      (b) =>
+        ids.includes(b.id) &&
+        b.status === 'open' &&
+        !b.external &&
+        (b.dayKey > todayKey || (b.dayKey === todayKey && b.startMin >= nowMin))
+    )
   }
 
   /* The "give them room" chip / give_room tool (#322): resize the EXACT blocks
@@ -2232,14 +2386,7 @@ export const useMew = create<MewState>((set, get) => {
     const s = get()
     const now = new Date(s.nowMs)
     const todayKey = dayKey(now)
-    const nowMin = minOfDay(now)
-    const targets = s.blocks.filter(
-      (b) =>
-        pad.ids.includes(b.id) &&
-        b.status === 'open' &&
-        !b.external &&
-        (b.dayKey > todayKey || (b.dayKey === todayKey && b.startMin >= nowMin))
-    )
+    const targets = padTargets(s.blocks, pad.ids, todayKey, minOfDay(now))
     if (!targets.length) {
       pendingEstimatePad = null
       return `those blocks have already moved on — nothing to give room.`
@@ -2795,6 +2942,15 @@ export const useMew = create<MewState>((set, get) => {
   function learnedRules(s: MewState): LearnedRule[] {
     return confirmedRulesFrom(s.memory)
   }
+  planningReads = {
+    lengthOf: (title, tag) => {
+      const s = get()
+      const prefs = activePrefsFrom(s.memory, brainOn() ? brainPrefs : null)
+      return resolveTaskSpec(title, { tag }, prefs, histDurations(s), learnedRules(s)).spec
+        .durationMin
+    },
+    prefs: () => activePrefsFrom(get().memory, brainOn() ? brainPrefs : null),
+  }
 
   /* one named object (#165) — see PlanArgs */
   function execPlan(args: PlanArgs): string {
@@ -2945,18 +3101,11 @@ export const useMew = create<MewState>((set, get) => {
          qualifier), not a fuzzy/substring tier — so "lunch" never collapses the
          distinct "order lunch" errand. Generic pacing rests repeat freely
          (exempt), and a background hold doesn't contend for a slot. */
-      const reBase = p.title.split('—')[0].trim().toLowerCase()
-      const existing =
-        !bg && p.tag !== 'rest'
-          ? blocks.find(
-              (b) =>
-                b.dayKey === key &&
-                b.status === 'open' &&
-                !week.isBackground(b) &&
-                !b.external &&
-                b.title.split('—')[0].trim().toLowerCase() === reBase
-            )
-          : undefined
+      const existing = week.replanTarget(
+        blocks,
+        { title: p.title, tag: p.tag, background: bg },
+        key
+      )
       /* #135: a re-plan has ONE length for choosing its slot and for the block
          that lands there: the length the owner stated this turn, else the block's
          own. Scoring with one and moving with the other landed it over the next
@@ -3263,6 +3412,17 @@ export const useMew = create<MewState>((set, get) => {
      but the turn keeps mutating after that, so an executor firing post-stream
      must still defer. Idle ticks/timers leave it false and post at once. */
   let turnInFlight = false
+  /* whenTurnSettles' waiters: each re-checks the gate when a turn settles, so a
+     message queued behind the turn (#280) keeps it waiting */
+  let settleWaiters: (() => void)[] = []
+  turnPhase = {
+    inFlight: () => turnInFlight,
+    settled: () =>
+      new Promise<void>((resolve) => {
+        const check = () => (turnInFlight ? settleWaiters.push(check) : resolve())
+        check()
+      }),
+  }
   /* the live turn's cancel handle (#117): speak owns it for the turn, the
      composer's stopSpeaking() aborts it. The adapter wires .signal into its
      stream/fetch, so an abort ends the turn within a beat. Cleared in speak's
@@ -3981,15 +4141,13 @@ export const useMew = create<MewState>((set, get) => {
     let startMin = opts.toStartMin
     if (startMin == null) {
       if (toKey === target.dayKey) {
-        const hours = plannableOf(s.settings) // #22
-        const slot = week.findFreeSlot(
-          s.blocks,
-          toKey,
-          dur,
-          toKey === todayKey ? minOfDay(now) + 15 : hours.startMin,
-          hours.endMin,
-          bufferMin
-        )
+        /* the one reading the option preview draws too (domain/week.ts) */
+        const slot = week.copySlot(s.blocks, toKey, dur, {
+          todayKey,
+          nowMin: minOfDay(now),
+          hours: plannableOf(s.settings), // #22
+          bufferMin,
+        })
         if (!slot)
           return `${toKey === todayKey ? 'today' : fmtDowLong(toKey)} has no free ${dur}-min slot for a copy — name a time?`
         startMin = slot.startMin
@@ -4330,13 +4488,13 @@ export const useMew = create<MewState>((set, get) => {
             .filter((c) => !byId.has(c.id)),
     }))
     /* wide by what the ask SELECTED, not by what can move: "push everything after
-       7pm" over four blocks, two of which stay put, is shown first, list and all */
-    const wide = plan.selected.length >= 3 || op.kind === 'moveToDay'
-    const token = batchToken(plan)
-    /* a yes names a list: it acts only while the plan still moves exactly that
+       7pm" over four blocks, two of which stay put, is shown first, list and all.
+       A yes names a list: it acts only while the plan still moves exactly that
        list (its count and its token), else MEW offers again, even when the plan
-       left would be narrow enough to act directly */
-    if ((wide || confirmCount != null) && (confirmCount !== n || confirmToken !== token)) {
+       left would be narrow enough to act directly (domain/batch.ts, the rule the
+       option preview reads too) */
+    const token = batchToken(plan)
+    if (!batchActsNow(plan, op, { count: confirmCount, token: confirmToken })) {
       /* the yes carries the answer the sweep is already acting on (#75 slice 3),
          so confirming does not raise the series question a second time — the
          scope phrase is lifted off the ask before the grammar reads it, and the
@@ -4413,7 +4571,7 @@ export const useMew = create<MewState>((set, get) => {
     /* next_free: the earliest clear slot from now across the horizon, target's
        own slot excluded so its current position reads as free. */
     const bufferMin = s.settings.meetingBufferMin ?? 0
-    const fromMin = Math.ceil(minOfDay(now) / 5) * 5 + 15
+    const fromMin = week.nextFreeStartMin(minOfDay(now))
     const durMin = week.duration(target)
     const slot = week.nextFreeSlot(
       s.blocks.filter((b) => b.id !== target!.id),
@@ -4796,19 +4954,9 @@ export const useMew = create<MewState>((set, get) => {
       single target, factored so a series/following scope applies it per
       occurrence. Retime keeps length; a relative length clamps to 5–720. */
   function applyEditPatch(b: Block, patch: EditPatch): Block {
-    const startMin = patch.startMin ?? b.startMin
-    let endMin = patch.endMin ?? b.endMin
-    if (patch.durationMin != null) endMin = startMin + patch.durationMin
-    if (patch.relDurationMin != null)
-      endMin = startMin + Math.max(5, Math.min(720, week.duration(b) + patch.relDurationMin))
-    if (
-      patch.startMin != null &&
-      patch.endMin == null &&
-      patch.durationMin == null &&
-      patch.relDurationMin == null
-    )
-      endMin = startMin + week.duration(b) // retime keeps length
-    if (endMin <= startMin) endMin = startMin + 15
+    /* the span math lives in domain/preview.ts, so an edit chip's preview and
+       the edit itself read one rule (a retime keeps the length) */
+    const { startMin, endMin } = editedSpan(b, patch)
     return {
       ...b,
       startMin,
@@ -5724,23 +5872,12 @@ export const useMew = create<MewState>((set, get) => {
   function execClear(scope: import('../domain/types').ClearScope): string {
     const s = get()
     const todayKey = dayKey(new Date(s.nowMs))
-    const weekEnd = addDaysKey(todayKey, 6 - ((new Date(s.nowMs).getDay() + 6) % 7))
-    /* the day-window this scope covers — the broom's reach; open/done is decided
-       on top of it so both share one definition of "in scope" */
-    const inDayScope = (b: Block) => {
-      switch (scope) {
-        case 'today':
-          return b.dayKey === todayKey
-        case 'tomorrow':
-          return b.dayKey === addDaysKey(todayKey, 1)
-        case 'week':
-          return b.dayKey >= todayKey && b.dayKey <= weekEnd
-        default:
-          return b.dayKey >= todayKey
-      }
-    }
-    const inScope = (b: Block) => b.status === 'open' && !b.external && inDayScope(b)
-    const removed = s.blocks.filter(inScope)
+    /* the day-window this scope covers — the broom's reach, one rule in domain/
+       shared with the option preview; open/done is decided on top of it */
+    const inDayScope = (b: Block) => week.inClearDays(b, scope, todayKey)
+    const removed = week.clearSweep(s.blocks, scope, todayKey)
+    const sweptIds = new Set(removed.map((b) => b.id))
+    const inScope = (b: Block) => sweptIds.has(b.id)
     /* the mews the broom keeps (the silent-collateral guard holds): never swept,
        but no longer walled off — surfaced as a selectable removal offer (#334) */
     const doneInScope = s.blocks.filter((b) => b.status === 'done' && !b.external && inDayScope(b))
@@ -5980,6 +6117,246 @@ export const useMew = create<MewState>((set, get) => {
       }))
   }
 
+  /* ── the tool executor (PLANNER slice 0) ─────────────────────────────────
+     The ONE ToolExecutor, built by makeExecutor (exported below the store):
+     speak() builds it for each turn, and any other caller (the ACCESS lane's MCP
+     bridge) builds the same one through the same door. The caller lends the
+     hooks that belong to it: the turn's no-replay flag (onAct), its working
+     label, the live streamed row to close before a card lands (beforeCard), and
+     its read-only dedup (#325). Everything else, the undo snapshot, the cards,
+     the #165 forwarding law, lives here once. */
+  executorFactory = ({ onAct, working, beforeCard: closeStreamRow, dedupReadOnly }) => {
+    /* every tool below (offerChoices excepted — its chips message IS the
+       visible artifact) also leaves one activity card in the log (#282):
+       closeStreamRow keeps the chronology, runToolWithCard owns the card's
+       append→settle lifecycle and rethrows errors unchanged. */
+    /* snapshot the mutable week just before a mutating tool runs, so
+       undo_last_action can take back exactly that one change (#162). The
+       read-only tools below never snapshot — there's nothing to reverse. */
+    const exec: ToolExecutor = {
+      plan: (args) => {
+        onAct()
+        snapshotForUndo()
+        working('placing blocks…')
+        closeStreamRow()
+        /* forwarded whole — never rebuilt (#165) */
+        return runChange('plan', { places: args.places, frees: args.frees }, () => execPlan(args))
+      },
+      complete: (args) => {
+        onAct()
+        snapshotForUndo()
+        working('marking it done…')
+        closeStreamRow()
+        /* forwarded whole — never rebuilt (#165) */
+        return runChange('complete', { query: args.query }, () => execComplete(args))
+      },
+      /* THE OBJECT IS FORWARDED WHOLE, and that is the fix rather than the
+         naming (#165): a wrapper that rebuilt it field by field could still
+         forget an optional one with tsc green, which is precisely how #160
+         shipped. Nothing here may destructure `args`. */
+      move: (args) => {
+        onAct()
+        snapshotForUndo()
+        working('moving it…')
+        closeStreamRow()
+        return runChange(
+          'move',
+          { query: args.query, toDayOffset: args.toDayOffset, toStartMin: args.toStartMin },
+          () => execMove(args)
+        )
+      },
+      capture: (t) => {
+        onAct()
+        snapshotForUndo()
+        working('jotting it down…')
+        closeStreamRow()
+        return runChange('capture', { title: t }, () => execCapture(t))
+      },
+      clear: (scope) => {
+        onAct()
+        snapshotForUndo()
+        working('clearing the time…')
+        closeStreamRow()
+        return runChange('clear', { scope }, () => execClear(scope))
+      },
+      edit: (args) => {
+        onAct()
+        snapshotForUndo()
+        working('reshaping it…')
+        closeStreamRow()
+        return runChange('edit', { query: args.query }, () => execEdit(args))
+      },
+      remove: (args) => {
+        onAct()
+        snapshotForUndo()
+        working('taking it off…')
+        closeStreamRow()
+        /* forwarded whole — never rebuilt (#165) */
+        return runChange('remove', { query: args.query }, () => execRemove(args))
+      },
+      analyze: (d) => {
+        working('reading your week…')
+        closeStreamRow()
+        return runToolWithCard('analyze', { dayOffset: d }, () => execAnalyze(d)) // read-only: not an action
+      },
+      listBlocks: (args) => {
+        working('listing your blocks…')
+        closeStreamRow()
+        // read-only: not an action — no acted flag, no undo snapshot
+        return runToolWithCard('listBlocks', { day: args.day, tag: args.tag }, () =>
+          execListBlocks(args)
+        )
+      },
+      findSlot: (args) =>
+        /* #325: an identical slot query this turn returns the cached answer —
+           no second run, no duplicate card. The dedup key still names every
+           field it depends on: a key built from fewer fields than the call
+           carries would collapse two DIFFERENT questions into one answer. */
+        dedupReadOnly(
+          `findSlot:${args.durationMin}:${args.dayOffset}:${args.notBeforeMin ?? ''}:${args.notAfterMin ?? ''}`,
+          () => {
+            working('finding a slot…')
+            closeStreamRow()
+            return runToolWithCard(
+              'findSlot',
+              {
+                durationMin: args.durationMin,
+                dayOffset: args.dayOffset,
+                notBeforeMin: args.notBeforeMin,
+                notAfterMin: args.notAfterMin,
+              },
+              () => execFindSlot(args) // read-only
+            )
+          }
+        ),
+      suggestSlots: (args) =>
+        /* #325: the same target twice this turn collapses — the ranking
+           already ran; the second call is the flail, not a new question. The
+           key still names all five fields: one built from fewer than the call
+           carries would collapse two different questions into one answer. */
+        dedupReadOnly(
+          `suggestSlots:${args.title}:${args.tag}:${args.durationMin}:${args.dueMin ?? ''}:${args.window ?? ''}`,
+          () => {
+            working('finding a slot…')
+            closeStreamRow()
+            return runToolWithCard(
+              'suggestSlots',
+              { title: args.title, durationMin: args.durationMin },
+              () => execSuggestSlots(args) // read-only
+            )
+          }
+        ),
+      queryBrain: (q) => {
+        working('checking what I know…')
+        closeStreamRow()
+        return runToolWithCard('queryBrain', { question: q }, () => execQueryBrain(q)) // read-only
+      },
+      remember: (pref) => {
+        onAct()
+        snapshotForUndo()
+        working('remembering that…')
+        closeStreamRow()
+        return runChange('remember', { match: pref.match, value: pref.value }, () =>
+          execRemember(pref)
+        )
+      },
+      offerChoices: (args) => {
+        /* chat-only, but the ask is now on screen — a fallback replay would
+           double it, so the turn counts as acted. Never a snapshot: there is
+           nothing week-side to undo (#254 law: this tool mutates nothing).
+           No card either — the chips message IS the visible artifact. */
+        onAct()
+        working('offering choices…')
+        closeStreamRow()
+        return execOfferChoices(args)
+      },
+      proposeScenarios: (args) => {
+        /* the #254 discipline exactly (#293): chat-only, the picker message
+           is the visible artifact (no card), never a snapshot — proposing
+           mutates nothing; the PICK snapshots before it applies. acted stays
+           true even on the no-picker fall-throughs: a replay through a
+           fallback adapter could double a posted picker, and skipping the
+           replay on a read-only line is graceful, never a lie. */
+        onAct()
+        working('shaping the week…')
+        closeStreamRow()
+        return execProposeScenarios(args)
+      },
+      undoLast: () => {
+        /* the reversal itself isn't a fresh action: it consumes the snapshot
+           rather than taking one, so a misfired "undo that" can't be undone
+           into a loop. acted stays as-is — the turn already mutated. */
+        working('putting that back…')
+        closeStreamRow()
+        return runToolWithCard('undoLast', undefined, () => execUndo())
+      },
+      resize: (args) => {
+        onAct()
+        snapshotForUndo()
+        working('resizing it…')
+        closeStreamRow()
+        return runChange('resize', { query: args.query }, () => execResize(args))
+      },
+      duplicate: (args) => {
+        onAct()
+        snapshotForUndo()
+        working('duplicating it…')
+        closeStreamRow()
+        return runChange(
+          'duplicate',
+          { query: args.query, toDayOffset: args.toDayOffset, toStartMin: args.toStartMin },
+          () => execDuplicate(args)
+        )
+      },
+      batch: (args) => {
+        onAct()
+        snapshotForUndo()
+        /* a retag moves nothing: its card and working line say so (#75 slice 2) */
+        const retag = args.op.kind === 'setTag'
+        working(retag ? 'tagging them…' : 'moving them…')
+        closeStreamRow()
+        return runChange(
+          retag ? 'retag' : 'batch',
+          { query: args.selector.titleQuery ?? args.selector.tag },
+          () => execBatch(args)
+        )
+      },
+      merge: (args) => {
+        onAct()
+        snapshotForUndo()
+        working('merging them…')
+        closeStreamRow()
+        /* forwarded whole — never rebuilt (#165) */
+        return runChange('merge', { query: args.query, dayOffset: args.dayOffset }, () =>
+          execMerge(args)
+        )
+      },
+      relativeMove: (args) => {
+        onAct()
+        snapshotForUndo()
+        working('nudging it…')
+        closeStreamRow()
+        return runChange('relativeMove', { query: args.query }, () => execRelativeMove(args))
+      },
+      split: (args) => {
+        onAct()
+        snapshotForUndo()
+        working('splitting it…')
+        closeStreamRow()
+        /* forwarded whole — never rebuilt (#165) */
+        return runChange('split', { query: args.query }, () => execSplit(args))
+      },
+      giveRoom: (focusClass) => {
+        onAct()
+        snapshotForUndo()
+        working('giving them room…')
+        closeStreamRow()
+        return runChange('giveRoom', { focusClass }, () => execGiveRoom(focusClass))
+      },
+    }
+    return exec
+  }
+
   return {
     hydrated: false,
     blocks: [],
@@ -6152,6 +6529,8 @@ export const useMew = create<MewState>((set, get) => {
          after a restore re-hydrates (#284); null keeps the OS untouched
          beyond releasing whatever this session held */
       if (isTauri()) void syncCaptureHotkey(get().settings.globalCaptureHotkey)
+      /* the week is set: the chip reply reader loads in its own chunk now */
+      const reader = loadReplyReader()
       runTickEngine({ skipLearn: true })
       /* an update announced during boot waits for chat to exist */
       if (stagedUpdateVersion) {
@@ -6162,6 +6541,9 @@ export const useMew = create<MewState>((set, get) => {
       /* a brain already on at boot (persisted Settings opt-in, or a sidecar
          adopted before memory loaded) gets its offer now that memory exists */
       maybeBackfillBrain()
+      /* nobody waits on hydrate to paint (App fires and forgets it); a caller
+         that does (a test, a restore) gets the reader in too */
+      await reader
     },
 
     loadChatDigests() {
@@ -6357,234 +6739,16 @@ export const useMew = create<MewState>((set, get) => {
       /* one short, positive label per tool — what MEW is doing right now. The
          thinking row shows it while `thinking`; speak's finally clears it. */
       const working = (label: string) => set({ workingStatus: label })
-      /* every tool below (offerChoices excepted — its chips message IS the
-         visible artifact) also leaves one activity card in the log (#282):
-         closeStreamRow keeps the chronology, runToolWithCard owns the card's
-         append→settle lifecycle and rethrows errors unchanged. */
-      /* snapshot the mutable week just before a mutating tool runs, so
-         undo_last_action can take back exactly that one change (#162). The
-         read-only tools below never snapshot — there's nothing to reverse. */
-      const exec: ToolExecutor = {
-        plan: (args) => {
+      /* the one executor (makeExecutor): this turn lends it the hooks that keep
+         the log chronological and the no-replay law (`acted`) exact */
+      const exec = makeExecutor({
+        onAct: () => {
           acted = true
-          snapshotForUndo()
-          working('placing blocks…')
-          closeStreamRow()
-          /* forwarded whole — never rebuilt (#165) */
-          return runChange('plan', { places: args.places, frees: args.frees }, () => execPlan(args))
         },
-        complete: (args) => {
-          acted = true
-          snapshotForUndo()
-          working('marking it done…')
-          closeStreamRow()
-          /* forwarded whole — never rebuilt (#165) */
-          return runChange('complete', { query: args.query }, () => execComplete(args))
-        },
-        /* THE OBJECT IS FORWARDED WHOLE, and that is the fix rather than the
-           naming (#165): a wrapper that rebuilt it field by field could still
-           forget an optional one with tsc green, which is precisely how #160
-           shipped. Nothing here may destructure `args`. */
-        move: (args) => {
-          acted = true
-          snapshotForUndo()
-          working('moving it…')
-          closeStreamRow()
-          return runChange(
-            'move',
-            { query: args.query, toDayOffset: args.toDayOffset, toStartMin: args.toStartMin },
-            () => execMove(args)
-          )
-        },
-        capture: (t) => {
-          acted = true
-          snapshotForUndo()
-          working('jotting it down…')
-          closeStreamRow()
-          return runChange('capture', { title: t }, () => execCapture(t))
-        },
-        clear: (scope) => {
-          acted = true
-          snapshotForUndo()
-          working('clearing the time…')
-          closeStreamRow()
-          return runChange('clear', { scope }, () => execClear(scope))
-        },
-        edit: (args) => {
-          acted = true
-          snapshotForUndo()
-          working('reshaping it…')
-          closeStreamRow()
-          return runChange('edit', { query: args.query }, () => execEdit(args))
-        },
-        remove: (args) => {
-          acted = true
-          snapshotForUndo()
-          working('taking it off…')
-          closeStreamRow()
-          /* forwarded whole — never rebuilt (#165) */
-          return runChange('remove', { query: args.query }, () => execRemove(args))
-        },
-        analyze: (d) => {
-          working('reading your week…')
-          closeStreamRow()
-          return runToolWithCard('analyze', { dayOffset: d }, () => execAnalyze(d)) // read-only: not an action
-        },
-        listBlocks: (args) => {
-          working('listing your blocks…')
-          closeStreamRow()
-          // read-only: not an action — no acted flag, no undo snapshot
-          return runToolWithCard('listBlocks', { day: args.day, tag: args.tag }, () =>
-            execListBlocks(args)
-          )
-        },
-        findSlot: (args) =>
-          /* #325: an identical slot query this turn returns the cached answer —
-             no second run, no duplicate card. The dedup key still names every
-             field it depends on: a key built from fewer fields than the call
-             carries would collapse two DIFFERENT questions into one answer. */
-          dedupReadOnly(
-            `findSlot:${args.durationMin}:${args.dayOffset}:${args.notBeforeMin ?? ''}:${args.notAfterMin ?? ''}`,
-            () => {
-              working('finding a slot…')
-              closeStreamRow()
-              return runToolWithCard(
-                'findSlot',
-                {
-                  durationMin: args.durationMin,
-                  dayOffset: args.dayOffset,
-                  notBeforeMin: args.notBeforeMin,
-                  notAfterMin: args.notAfterMin,
-                },
-                () => execFindSlot(args) // read-only
-              )
-            }
-          ),
-        suggestSlots: (args) =>
-          /* #325: the same target twice this turn collapses — the ranking
-             already ran; the second call is the flail, not a new question. The
-             key still names all five fields: one built from fewer than the call
-             carries would collapse two different questions into one answer. */
-          dedupReadOnly(
-            `suggestSlots:${args.title}:${args.tag}:${args.durationMin}:${args.dueMin ?? ''}:${args.window ?? ''}`,
-            () => {
-              working('finding a slot…')
-              closeStreamRow()
-              return runToolWithCard(
-                'suggestSlots',
-                { title: args.title, durationMin: args.durationMin },
-                () => execSuggestSlots(args) // read-only
-              )
-            }
-          ),
-        queryBrain: (q) => {
-          working('checking what I know…')
-          closeStreamRow()
-          return runToolWithCard('queryBrain', { question: q }, () => execQueryBrain(q)) // read-only
-        },
-        remember: (pref) => {
-          acted = true
-          snapshotForUndo()
-          working('remembering that…')
-          closeStreamRow()
-          return runChange('remember', { match: pref.match, value: pref.value }, () =>
-            execRemember(pref)
-          )
-        },
-        offerChoices: (args) => {
-          /* chat-only, but the ask is now on screen — a fallback replay would
-             double it, so the turn counts as acted. Never a snapshot: there is
-             nothing week-side to undo (#254 law: this tool mutates nothing).
-             No card either — the chips message IS the visible artifact. */
-          acted = true
-          working('offering choices…')
-          closeStreamRow()
-          return execOfferChoices(args)
-        },
-        proposeScenarios: (args) => {
-          /* the #254 discipline exactly (#293): chat-only, the picker message
-             is the visible artifact (no card), never a snapshot — proposing
-             mutates nothing; the PICK snapshots before it applies. acted stays
-             true even on the no-picker fall-throughs: a replay through a
-             fallback adapter could double a posted picker, and skipping the
-             replay on a read-only line is graceful, never a lie. */
-          acted = true
-          working('shaping the week…')
-          closeStreamRow()
-          return execProposeScenarios(args)
-        },
-        undoLast: () => {
-          /* the reversal itself isn't a fresh action: it consumes the snapshot
-             rather than taking one, so a misfired "undo that" can't be undone
-             into a loop. acted stays as-is — the turn already mutated. */
-          working('putting that back…')
-          closeStreamRow()
-          return runToolWithCard('undoLast', undefined, () => execUndo())
-        },
-        resize: (args) => {
-          acted = true
-          snapshotForUndo()
-          working('resizing it…')
-          closeStreamRow()
-          return runChange('resize', { query: args.query }, () => execResize(args))
-        },
-        duplicate: (args) => {
-          acted = true
-          snapshotForUndo()
-          working('duplicating it…')
-          closeStreamRow()
-          return runChange(
-            'duplicate',
-            { query: args.query, toDayOffset: args.toDayOffset, toStartMin: args.toStartMin },
-            () => execDuplicate(args)
-          )
-        },
-        batch: (args) => {
-          acted = true
-          snapshotForUndo()
-          /* a retag moves nothing: its card and working line say so (#75 slice 2) */
-          const retag = args.op.kind === 'setTag'
-          working(retag ? 'tagging them…' : 'moving them…')
-          closeStreamRow()
-          return runChange(
-            retag ? 'retag' : 'batch',
-            { query: args.selector.titleQuery ?? args.selector.tag },
-            () => execBatch(args)
-          )
-        },
-        merge: (args) => {
-          acted = true
-          snapshotForUndo()
-          working('merging them…')
-          closeStreamRow()
-          /* forwarded whole — never rebuilt (#165) */
-          return runChange('merge', { query: args.query, dayOffset: args.dayOffset }, () =>
-            execMerge(args)
-          )
-        },
-        relativeMove: (args) => {
-          acted = true
-          snapshotForUndo()
-          working('nudging it…')
-          closeStreamRow()
-          return runChange('relativeMove', { query: args.query }, () => execRelativeMove(args))
-        },
-        split: (args) => {
-          acted = true
-          snapshotForUndo()
-          working('splitting it…')
-          closeStreamRow()
-          /* forwarded whole — never rebuilt (#165) */
-          return runChange('split', { query: args.query }, () => execSplit(args))
-        },
-        giveRoom: (focusClass) => {
-          acted = true
-          snapshotForUndo()
-          working('giving them room…')
-          closeStreamRow()
-          return runChange('giveRoom', { focusClass }, () => execGiveRoom(focusClass))
-        },
-      }
+        working,
+        beforeCard: closeStreamRow,
+        dedupReadOnly,
+      })
 
       try {
         /* hybrid recall rides into context — raced so a slow brain can never
@@ -6736,6 +6900,13 @@ export const useMew = create<MewState>((set, get) => {
         turnInFlight = false
         if (turnAbort === abort) turnAbort = null
         flushPendingNudges()
+        /* callers waiting on whenTurnSettles re-check after this tick's queued
+           send (#280, below) has had its chance to start the next turn */
+        if (settleWaiters.length) {
+          const waiting = settleWaiters
+          settleWaiters = []
+          setTimeout(() => waiting.forEach((check) => check()), 0)
+        }
         /* #280 — a message queued mid-turn sends as its own next turn. Every
            settle path (success, hiccup, stop) passes through this finally
            exactly once, so exactly-once falls out — and plain stop with a
@@ -8723,6 +8894,46 @@ export const useMew = create<MewState>((set, get) => {
   }
 })
 
+/** The store's tool executor, the same one every chat turn uses: every tool
+    a model can call, wired to the store's one mutation path, the undo snapshot
+    and the tool cards. Another caller (the ACCESS lane's MCP bridge) pairs it
+    with mewTools/runTool from adapters/model/tools.ts. Called outside a chat
+    turn, three things differ from a turn:
+    - Nothing gates the call on a running turn. Check turnInFlightNow(), or
+      await whenTurnSettles(), before a change, as pickChoice and pickScenario
+      do, so a change never lands under a live stream.
+    - The nudges a tool raises post to chat at once; a turn parks them until
+      its reply is done (#115).
+    - The turn-start step that scopes undo to one exchange does not run. Each
+      change still takes its own snapshot, so undo_last_action takes back the
+      last change made through any door, and the next chat message can still
+      undo it once (the hold a scenario pick gets, #293). */
+export function makeExecutor(hooks: ExecutorHooks = {}): ToolExecutor {
+  if (!executorFactory)
+    throw new Error(
+      'makeExecutor runs once the store exists: it is created as state/store.ts loads'
+    )
+  return executorFactory({
+    onAct: hooks.onAct ?? (() => {}),
+    working: hooks.working ?? (() => {}),
+    beforeCard: hooks.beforeCard ?? (() => {}),
+    dedupReadOnly: hooks.dedupReadOnly ?? ((_key, run) => run()),
+  })
+}
+
+/** Whether a chat turn is running right now (the gate pickChoice and
+    pickScenario keep). A caller outside a turn reads it before a change. */
+export function turnInFlightNow(): boolean {
+  return turnPhase?.inFlight() ?? false
+}
+
+/** Resolves when no chat turn is running: at once when none is, else once the
+    running turn settles, and once any message queued behind it has settled
+    too. Act in the same tick it resolves. */
+export function whenTurnSettles(): Promise<void> {
+  return turnPhase ? turnPhase.settled() : Promise.resolve()
+}
+
 /* ── derived hooks — select primitives/stable refs, compute via useMemo
       (zustand v5 selectors must not return fresh objects each render) ── */
 
@@ -8875,6 +9086,14 @@ declare global {
       scenarios: (Pick<StoredScenario, 'name' | 'line' | 'places'> & Partial<StoredScenario>)[],
       body?: string
     ) => void
+    /** Dev/scenario helper (PLANNER slice 0): post a chips message whose every
+        choice carries a preview, for the VIEW lane's hover proofs, keyless. An
+        option given its own `preview` keeps it; any other reads its reply
+        against the live week, exactly as a live chip does (choicesMsg). */
+    __mewSayChoices?: (
+      choices: { label: string; reply: string; id?: string; preview?: OptionPreview }[],
+      body?: string
+    ) => void
     /** Dev/scenario helper: drive the turn-in-flight UI (typing-indicator /
         working-status visual proofs) without a live model. */
     __mewSetTurn?: (thinking: boolean, workingStatus?: string | null) => void
@@ -8986,6 +9205,13 @@ if (typeof window !== 'undefined') {
         ),
       ],
     }))
+  }
+  window.__mewSayChoices = (choices, body) => {
+    const msg = choicesMsg(
+      body ?? 'which feels right?',
+      choices.map((c, i) => ({ ...c, id: c.id ?? `c${i + 1}` }))
+    )
+    useMew.setState((s) => ({ chat: [...s.chat, msg] }))
   }
   window.__mewSetTurn = (thinking, workingStatus = null) => {
     useMew.setState({ thinking, workingStatus })
