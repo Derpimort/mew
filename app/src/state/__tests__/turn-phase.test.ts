@@ -96,4 +96,29 @@ describe('PLANNER slice 0 — the turn-phase seam beside makeExecutor', () => {
     expect(turnInFlightNow()).toBe(false)
     expect(settled).toBe(true)
   })
+
+  it('a message queued behind the turn (#280): whenTurnSettles waits through it too', async () => {
+    await boot()
+    const first = useMew.getState().speak('how does my afternoon look?')
+    await flush()
+    const releaseFirst = gate.release
+    /* sent mid-turn from the composer: it waits as the queued message */
+    useMew.getState().send('and my evening?')
+    expect(useMew.getState().queuedSpeak).toBe('and my evening?')
+
+    let settled = false
+    void whenTurnSettles().then(() => (settled = true))
+    releaseFirst()
+    await first
+    await flush()
+    /* the queued message went out as its own turn, still live */
+    expect(useMew.getState().queuedSpeak).toBeNull()
+    expect(turnInFlightNow()).toBe(true)
+    expect(settled).toBe(false)
+
+    gate.release()
+    await flush()
+    expect(turnInFlightNow()).toBe(false)
+    expect(settled).toBe(true)
+  })
 })

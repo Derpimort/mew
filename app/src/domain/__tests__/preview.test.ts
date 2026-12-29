@@ -15,10 +15,10 @@ import {
   leavesWeekAsIs,
   noChangePreview,
   previewOf,
-  replyPreview,
   scenarioPreview,
   type OptionPreview,
 } from '../preview'
+import { replyPreview } from '../replyPreview'
 import { clearSweep } from '../week'
 
 const TUE = new Date(2026, 5, 9, 9, 0) // Tuesday, June 9, 09:00

@@ -760,6 +760,50 @@ export function resolveRemoval(
   return { remove: [], candidates: matches }
 }
 
+/* ── one reading for the executor and the option preview ────────────────
+   Where a placement lands is decided here, once, so the preview of an option
+   and the executor that carries it out read the week the same way. */
+
+/** #89: the block a plan place re-plans (moves) instead of twinning: an open,
+    owned, foreground block already on that day with the place's exact base
+    title (before any "—" qualifier, so "lunch" never collapses "order lunch").
+    Generic pacing rests repeat freely, and a background hold claims no slot. */
+export function replanTarget(
+  blocks: Block[],
+  place: { title: string; tag: Tag; background?: boolean },
+  dayKey: string
+): Block | undefined {
+  if (place.background || place.tag === 'rest') return undefined
+  const base = place.title.split('—')[0].trim().toLowerCase()
+  return blocks.find(
+    (b) =>
+      b.dayKey === dayKey &&
+      b.status === 'open' &&
+      !isBackground(b) &&
+      !b.external &&
+      b.title.split('—')[0].trim().toLowerCase() === base
+  )
+}
+
+/** Where a copy with no time lands on its own day (execDuplicate): the first
+    free stretch inside the owner's hours, from a quarter hour past the clock
+    today or from the owner's start on another day. */
+export function copySlot(
+  blocks: Block[],
+  dayKey: string,
+  durationMin: number,
+  at: { todayKey: string; nowMin: number; hours: PlannableHours; bufferMin: number }
+): { startMin: number; endMin: number } | null {
+  const from = dayKey === at.todayKey ? at.nowMin + 15 : at.hours.startMin
+  return findFreeSlot(blocks, dayKey, durationMin, from, at.hours.endMin, at.bufferMin)
+}
+
+/** Where "the next free slot" starts looking (a relative move's next_free):
+    the clock rounded up to five minutes, plus a quarter hour. */
+export function nextFreeStartMin(nowMin: number): number {
+  return Math.ceil(nowMin / 5) * 5 + 15
+}
+
 /* ── clear: the broom's reach ─────────────────────────────────────────────
    One rule for what "clear today / tomorrow / this week / everything" sweeps,
    shared by the executor (execClear) and the option preview, so the picture of
