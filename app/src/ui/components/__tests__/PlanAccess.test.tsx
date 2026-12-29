@@ -66,7 +66,7 @@ describe('ChatGPT plan Settings card', () => {
 
   it('names the one fix for an ineligible plan', () => {
     const html = renderToStaticMarkup(<PlanAccessCard {...props({ issue: 'not-eligible' })} />)
-    expect(html).toContain('cannot use plan sharing')
+    expect(html).toContain('workspace admin')
     expect(html).toContain('Choose My key')
   })
 

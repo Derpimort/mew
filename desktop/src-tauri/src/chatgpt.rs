@@ -10,7 +10,7 @@ impl ChatGptState {
     pub fn initialize(&self, app: &AppHandle) -> Result<(), String> {
         let path = app
             .path()
-            .app_data_dir()
+            .app_local_data_dir()
             .map_err(|error| error.to_string())?
             .join("chatgpt")
             .join("credentials.json");

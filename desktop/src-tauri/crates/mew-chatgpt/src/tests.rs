@@ -39,6 +39,7 @@ struct MockState {
     issuer: String,
     token_calls: StdMutex<usize>,
     revoke_calls: StdMutex<usize>,
+    jwks_calls: StdMutex<usize>,
     fail_refresh: bool,
 }
 
@@ -67,14 +68,30 @@ struct Claims<'a> {
 }
 
 fn identity_token(issuer: &str, algorithm: Algorithm) -> String {
+    identity_token_with(
+        issuer,
+        "oaiapp_test",
+        "test-key",
+        unix_now() + 3600,
+        algorithm,
+    )
+}
+
+fn identity_token_with(
+    issuer: &str,
+    audience: &str,
+    kid: &str,
+    expiry: u64,
+    algorithm: Algorithm,
+) -> String {
     let mut header = Header::new(algorithm);
-    header.kid = Some("test-key".into());
+    header.kid = Some(kid.into());
     let claims = Claims {
         iss: issuer,
         sub: "test-subject",
-        aud: "oaiapp_test",
+        aud: audience,
         nonce: "test-nonce",
-        exp: unix_now() + 3600,
+        exp: expiry,
         iat: unix_now(),
         email: "owner@example.test",
         email_verified: true,
@@ -95,6 +112,7 @@ async fn mock_server(fail_refresh: bool) -> MockServer {
         issuer: issuer.clone(),
         token_calls: StdMutex::new(0),
         revoke_calls: StdMutex::new(0),
+        jwks_calls: StdMutex::new(0),
         fail_refresh,
     });
     let app = Router::new()
@@ -113,6 +131,7 @@ async fn mock_server(fail_refresh: bool) -> MockServer {
             token: format!("{issuer}/token"),
             revoke: format!("{issuer}/revoke"),
             discovery: format!("{issuer}/discovery"),
+            allow_insecure: true,
         },
         state,
         join,
@@ -126,7 +145,8 @@ async fn discovery(State(state): State<Arc<MockState>>) -> Json<serde_json::Valu
     }))
 }
 
-async fn jwks() -> Json<serde_json::Value> {
+async fn jwks(State(state): State<Arc<MockState>>) -> Json<serde_json::Value> {
+    *state.jwks_calls.lock().unwrap() += 1;
     Json(json!({
         "keys": [{
             "kid": "test-key",
@@ -292,6 +312,82 @@ async fn wrong_nonce_and_non_rs256_identity_are_rejected() {
     assert_eq!(result.unwrap_err().kind, ErrorKind::InvalidSignIn);
 }
 
+#[tokio::test]
+async fn wrong_issuer_audience_and_expired_identity_are_rejected() {
+    let server = mock_server(false).await;
+    let service = service(&server, Arc::new(MemoryStore::default()));
+    for token in [
+        identity_token_with(
+            "https://example.test",
+            "oaiapp_test",
+            "test-key",
+            unix_now() + 3600,
+            Algorithm::RS256,
+        ),
+        identity_token_with(
+            &server.endpoints.issuer,
+            "oaiapp_other",
+            "test-key",
+            unix_now() + 3600,
+            Algorithm::RS256,
+        ),
+        identity_token_with(
+            &server.endpoints.issuer,
+            "oaiapp_test",
+            "test-key",
+            unix_now() - 3600,
+            Algorithm::RS256,
+        ),
+    ] {
+        let result = service
+            .validate_identity(&token, "oaiapp_test", Some("test-nonce"))
+            .await;
+        assert_eq!(result.unwrap_err().kind, ErrorKind::InvalidSignIn);
+    }
+}
+
+#[tokio::test]
+async fn an_unknown_key_refetches_once_then_rejects_and_insecure_discovery_is_opt_in() {
+    let server = mock_server(false).await;
+    let service = service(&server, Arc::new(MemoryStore::default()));
+    let token = identity_token_with(
+        &server.endpoints.issuer,
+        "oaiapp_test",
+        "unknown-key",
+        unix_now() + 3600,
+        Algorithm::RS256,
+    );
+    let result = service
+        .validate_identity(&token, "oaiapp_test", Some("test-nonce"))
+        .await;
+    assert_eq!(result.unwrap_err().kind, ErrorKind::InvalidSignIn);
+    assert_eq!(*server.state.jwks_calls.lock().unwrap(), 1);
+    assert!(!safe_jwks_uri("http://127.0.0.1:12345/jwks", false));
+    assert!(safe_jwks_uri("http://127.0.0.1:12345/jwks", true));
+}
+
+#[test]
+fn realistic_session_fits_the_windows_secret_limit_without_an_id_token() {
+    let credentials = Credentials {
+        client_id: "oaiapp_test".into(),
+        subject: "test-subject".into(),
+        email: Some("owner@example.test".into()),
+        refresh_token: "r".repeat(1024),
+        scopes: vec![
+            "chatgpt.tokens.use.direct".into(),
+            "email".into(),
+            "offline_access".into(),
+            "openid".into(),
+            "profile".into(),
+            "resource.invoke".into(),
+        ],
+    };
+    let encoded = serde_json::to_string(&credentials).unwrap();
+    assert!(!encoded.contains("id_token"));
+    assert!(encoded.len() <= 2560);
+    assert!(encoded.encode_utf16().count() <= 1280);
+}
+
 #[cfg(unix)]
 #[test]
 fn file_store_writes_owner_only_and_clears() {
@@ -305,7 +401,6 @@ fn file_store_writes_owner_only_and_clears() {
         subject: "test-subject".into(),
         email: None,
         refresh_token: "test-refresh".into(),
-        id_token: "test-identity".into(),
         scopes: vec!["openid".into()],
     };
     store.save(&credentials).unwrap();

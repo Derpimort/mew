@@ -64,8 +64,8 @@ export function PlanAccessCard({
           )}
           {issue === 'not-eligible' && (
             <p className="rs" role="status">
-              This ChatGPT account or workspace cannot use plan sharing. Choose My key to connect an
-              API key instead.
+              Choose My key to keep planning here, or ask your workspace admin about enabling plan
+              sharing for this account.
             </p>
           )}
           {issue === 'usage-limit' && (
@@ -92,13 +92,12 @@ export function PlanAccessCard({
               </p>
               <p className="rs">
                 {visibleAccount.storage === 'OS secret store'
-                  ? 'Renewal and identity tokens stay in your OS secret store.'
-                  : `Renewal and identity tokens stay in an ${visibleAccount.storage}.`}
+                  ? 'Your renewal credential stays in your OS secret store.'
+                  : `Your renewal credential stays in ${visibleAccount.storage}.`}
               </p>
               {!visibleAccount.planUsage && (
                 <p className="rs" role="status">
-                  Plan sharing is not enabled for this account. Choose Enable ChatGPT plan use to
-                  approve it, or choose My key.
+                  Turn on plan sharing for this account to use it here, or choose My key.
                 </p>
               )}
               {visibleAccount.planUsage && (
@@ -119,7 +118,7 @@ export function PlanAccessCard({
                   </select>
                 </label>
               )}
-              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 10 }}>
+              <div className="plan-actions">
                 {!visibleAccount.planUsage ? (
                   <Button onClick={onContinue} disabled={busy} data-oai-siwc-button>
                     {busy ? 'Opening ChatGPT…' : 'Enable ChatGPT plan use'}
