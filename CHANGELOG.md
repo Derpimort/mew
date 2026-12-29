@@ -23,6 +23,9 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
 ## [Unreleased]
 
 ### Under the hood
+- The main-bundle CI budget rises from 440 KB to 520 KB for v2026.12-rc2, making room for
+  the planner, memory flip, plan access and Focus view. The next RC splits the planner into
+  a chunk loaded after first paint and lowers the gate again.
 - The app's animation runtime is now Motion 15.0.3, and its layout and drag code loads only when needed,
   making the first download smaller.
 
