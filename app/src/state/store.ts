@@ -873,11 +873,17 @@ function choicesMsg(body: string, choices: ChatChoice[]): ChatMessage {
     slice 0), so the owner can see an option on the dial and the day list
     before choosing it. A chip built with its own exact preview keeps it; any
     other reads its reply against the live week, at the store clock and the
-    owner's hours, through the same resolver the pick-time recheck uses. */
+    owner's hours, through the same resolver the pick-time recheck uses, and
+    marks what it cannot draw (domain/preview.ts replyPreview). */
 function withPreviews(choices: ChatChoice[]): ChatChoice[] {
   const s = useMew.getState()
   const now = new Date(s.nowMs)
-  const ctx = { hours: plannableOf(s.settings), bufferMin: s.settings.meetingBufferMin ?? 0 }
+  const ctx = {
+    hours: plannableOf(s.settings),
+    bufferMin: s.settings.meetingBufferMin ?? 0,
+    planMode: s.settings.planMode,
+    lengthOf: taskLength ?? undefined,
+  }
   return choices.map((c) =>
     c.preview ? c : { ...c, preview: replyPreview(s.blocks, c.reply, now, ctx) }
   )
@@ -1334,10 +1340,10 @@ function weekContext(s: MewState, recallLines: string[] = [], recallDegraded = f
 /* ── store ────────────────────────────────────────────────────────── */
 
 /** What one caller of the tool executor lends it (PLANNER slice 0). speak()
-    passes all four for a chat turn; a caller with no streamed reply and no turn
-    to protect (the MCP bridge) passes what it has, and each one left out
-    changes nothing visible: no flag to set, no label to show, no row to close,
-    and every read-only query runs fresh. */
+    passes all four for a chat turn; a caller outside a turn (the MCP bridge)
+    passes what it has, and each one left out changes nothing visible: no flag
+    to set, no label to show, no row to close, and every read-only query runs
+    fresh. What a caller outside a turn gets in general is on makeExecutor. */
 export interface ExecutorHooks {
   /** a tool that changes the week, or puts an ask on screen, is about to run */
   onAct?: () => void
@@ -1353,6 +1359,12 @@ export interface ExecutorHooks {
    executor's wrappers reach the store's own exec* functions, so the literal
    lives inside the store and makeExecutor is its one door out */
 let executorFactory: ((hooks: Required<ExecutorHooks>) => ToolExecutor) | null = null
+/* the chat turn's phase, read and awaited from outside the store (slice 0
+   review): set once, by the store below, beside executorFactory */
+let turnPhase: { inFlight: () => boolean; settled: () => Promise<void> } | null = null
+/* the length a standing rule or the owner's history gives a task with none
+   stated: execPlan's own resolver, lent to the option previews (set below) */
+let taskLength: ((title: string, tag: Block['tag']) => number | undefined) | null = null
 
 export const useMew = create<MewState>((set, get) => {
   /* desktop auto-backup: every persisted change marks the snapshot dirty; a
@@ -2948,6 +2960,12 @@ export const useMew = create<MewState>((set, get) => {
   function learnedRules(s: MewState): LearnedRule[] {
     return confirmedRulesFrom(s.memory)
   }
+  taskLength = (title, tag) => {
+    const s = get()
+    const prefs = activePrefsFrom(s.memory, brainOn() ? brainPrefs : null)
+    return resolveTaskSpec(title, { tag }, prefs, histDurations(s), learnedRules(s)).spec
+      .durationMin
+  }
 
   /* one named object (#165) — see PlanArgs */
   function execPlan(args: PlanArgs): string {
@@ -3470,6 +3488,17 @@ export const useMew = create<MewState>((set, get) => {
      but the turn keeps mutating after that, so an executor firing post-stream
      must still defer. Idle ticks/timers leave it false and post at once. */
   let turnInFlight = false
+  /* whenTurnSettles' waiters: each re-checks the gate when a turn settles, so a
+     message queued behind the turn (#280) keeps it waiting */
+  let settleWaiters: (() => void)[] = []
+  turnPhase = {
+    inFlight: () => turnInFlight,
+    settled: () =>
+      new Promise<void>((resolve) => {
+        const check = () => (turnInFlight ? settleWaiters.push(check) : resolve())
+        check()
+      }),
+  }
   /* the live turn's cancel handle (#117): speak owns it for the turn, the
      composer's stopSpeaking() aborts it. The adapter wires .signal into its
      stream/fetch, so an abort ends the turn within a beat. Cleared in speak's
@@ -6020,23 +6049,12 @@ export const useMew = create<MewState>((set, get) => {
   function execClear(scope: import('../domain/types').ClearScope): string {
     const s = get()
     const todayKey = dayKey(new Date(s.nowMs))
-    const weekEnd = addDaysKey(todayKey, 6 - ((new Date(s.nowMs).getDay() + 6) % 7))
-    /* the day-window this scope covers — the broom's reach; open/done is decided
-       on top of it so both share one definition of "in scope" */
-    const inDayScope = (b: Block) => {
-      switch (scope) {
-        case 'today':
-          return b.dayKey === todayKey
-        case 'tomorrow':
-          return b.dayKey === addDaysKey(todayKey, 1)
-        case 'week':
-          return b.dayKey >= todayKey && b.dayKey <= weekEnd
-        default:
-          return b.dayKey >= todayKey
-      }
-    }
-    const inScope = (b: Block) => b.status === 'open' && !b.external && inDayScope(b)
-    const removed = s.blocks.filter(inScope)
+    /* the day-window this scope covers — the broom's reach, one rule in domain/
+       shared with the option preview; open/done is decided on top of it */
+    const inDayScope = (b: Block) => week.inClearDays(b, scope, todayKey)
+    const removed = week.clearSweep(s.blocks, scope, todayKey)
+    const sweptIds = new Set(removed.map((b) => b.id))
+    const inScope = (b: Block) => sweptIds.has(b.id)
     /* the mews the broom keeps (the silent-collateral guard holds): never swept,
        but no longer walled off — surfaced as a selectable removal offer (#334) */
     const doneInScope = s.blocks.filter((b) => b.status === 'done' && !b.external && inDayScope(b))
@@ -7072,6 +7090,13 @@ export const useMew = create<MewState>((set, get) => {
         turnInFlight = false
         if (turnAbort === abort) turnAbort = null
         flushPendingNudges()
+        /* callers waiting on whenTurnSettles re-check after this tick's queued
+           send (#280, below) has had its chance to start the next turn */
+        if (settleWaiters.length) {
+          const waiting = settleWaiters
+          settleWaiters = []
+          setTimeout(() => waiting.forEach((check) => check()), 0)
+        }
         /* #280 — a message queued mid-turn sends as its own next turn. Every
            settle path (success, hiccup, stop) passes through this finally
            exactly once, so exactly-once falls out — and plain stop with a
@@ -9096,8 +9121,17 @@ export const useMew = create<MewState>((set, get) => {
 /** The store's tool executor, the same one every chat turn uses: every tool
     a model can call, wired to the store's one mutation path, the undo snapshot
     and the tool cards. Another caller (the ACCESS lane's MCP bridge) pairs it
-    with mewTools/runTool from adapters/model/tools.ts and drives MEW exactly as
-    a chat turn does. */
+    with mewTools/runTool from adapters/model/tools.ts. Called outside a chat
+    turn, three things differ from a turn:
+    - Nothing gates the call on a running turn. Check turnInFlightNow(), or
+      await whenTurnSettles(), before a change, as pickChoice and pickScenario
+      do, so a change never lands under a live stream.
+    - The nudges a tool raises post to chat at once; a turn parks them until
+      its reply is done (#115).
+    - The turn-start step that scopes undo to one exchange does not run. Each
+      change still takes its own snapshot, so undo_last_action takes back the
+      last change made through any door, and the next chat message can still
+      undo it once (the hold a scenario pick gets, #293). */
 export function makeExecutor(hooks: ExecutorHooks = {}): ToolExecutor {
   if (!executorFactory)
     throw new Error(
@@ -9109,6 +9143,19 @@ export function makeExecutor(hooks: ExecutorHooks = {}): ToolExecutor {
     beforeCard: hooks.beforeCard ?? (() => {}),
     dedupReadOnly: hooks.dedupReadOnly ?? ((_key, run) => run()),
   })
+}
+
+/** Whether a chat turn is running right now (the gate pickChoice and
+    pickScenario keep). A caller outside a turn reads it before a change. */
+export function turnInFlightNow(): boolean {
+  return turnPhase?.inFlight() ?? false
+}
+
+/** Resolves when no chat turn is running: at once when none is, else once the
+    running turn settles, and once any message queued behind it has settled
+    too. Act in the same tick it resolves. */
+export function whenTurnSettles(): Promise<void> {
+  return turnPhase ? turnPhase.settled() : Promise.resolve()
 }
 
 /* ── derived hooks — select primitives/stable refs, compute via useMemo

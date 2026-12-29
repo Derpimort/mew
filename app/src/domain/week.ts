@@ -1,10 +1,10 @@
 /* The week model — pure operations on blocks. The live week is the single
    source of truth; everything here is synchronous and side-effect free. */
 
-import type { Block, Capture, PrefPayload, Tag } from './types'
+import type { Block, Capture, ClearScope, PrefPayload, Tag } from './types'
 import { DEFAULT_PLANNABLE_HOURS, type PlannableHours } from './types'
 import { flexOverride, parseTimeValue } from './prefs'
-import { addDaysKey, fmtTime, snapStart, uid } from './time'
+import { addDaysKey, fmtTime, fromDayKey, snapStart, uid } from './time'
 
 /** Background holds the clock, not the user — a different axis from
     optional (which holds no time at all). Undefined ⇒ focus. */
@@ -758,6 +758,43 @@ export function resolveRemoval(
 
   /* several matches, no pin, no explicit "all" → ask, never nuke */
   return { remove: [], candidates: matches }
+}
+
+/* ── clear: the broom's reach ─────────────────────────────────────────────
+   One rule for what "clear today / tomorrow / this week / everything" sweeps,
+   shared by the executor (execClear) and the option preview, so the picture of
+   a clear chip and the clear itself read the week one way. */
+
+/** Whether `b` sits on a day the clear scope covers, counted from `todayKey`:
+    today, tomorrow, the rest of this week (to Sunday), or today on. Open or
+    done is decided on top of this. */
+export function inClearDays(
+  b: Pick<Block, 'dayKey'>,
+  scope: ClearScope | undefined,
+  todayKey: string
+): boolean {
+  switch (scope) {
+    case 'today':
+      return b.dayKey === todayKey
+    case 'tomorrow':
+      return b.dayKey === addDaysKey(todayKey, 1)
+    case 'week': {
+      const weekEnd = addDaysKey(todayKey, 6 - ((fromDayKey(todayKey).getDay() + 6) % 7))
+      return b.dayKey >= todayKey && b.dayKey <= weekEnd
+    }
+    default:
+      return b.dayKey >= todayKey
+  }
+}
+
+/** The blocks a clear removes: open, MEW's own (a synced calendar event stays),
+    on the scope's days. Done blocks stay; the executor offers them separately. */
+export function clearSweep(
+  blocks: Block[],
+  scope: ClearScope | undefined,
+  todayKey: string
+): Block[] {
+  return blocks.filter((b) => b.status === 'open' && !b.external && inClearDays(b, scope, todayKey))
 }
 
 /* ── merge (#74): adjacent same-tag blocks become one ───────────────────

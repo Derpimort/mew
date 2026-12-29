@@ -12,12 +12,14 @@ import {
   ghostBlockId,
   ghostOf,
   ghostsForDay,
+  leavesWeekAsIs,
   noChangePreview,
   previewOf,
   replyPreview,
   scenarioPreview,
   type OptionPreview,
 } from '../preview'
+import { clearSweep } from '../week'
 
 const TUE = new Date(2026, 5, 9, 9, 0) // Tuesday, June 9, 09:00
 const TODAY = '2026-06-09'
@@ -203,9 +205,16 @@ describe('replyPreview — a chip reply read the way its pick will act', () => {
     ])
   })
 
-  it('an acknowledgment changes nothing', () => {
-    expect(replyPreview(week, 'ok, keep both as they are', TUE).ghosts).toEqual([])
-    expect(replyPreview(week, 'ok, leave them as they are', TUE).ghosts).toEqual([])
+  it('an acknowledgment leaves the week as it is: no ghost, no touch, no mark', () => {
+    for (const ack of [
+      'ok, keep both as they are',
+      'ok, leave them as they are',
+      'ok, keep it as it is',
+      'ok, keep it as planned',
+      'ok, not now',
+      'no thanks',
+    ])
+      expect(replyPreview(week, ack, TUE)).toEqual(noChangePreview(TODAY))
   })
 
   it('the rescue split: the head ends where the meeting starts, part 2 picks up after it', () => {
@@ -257,5 +266,211 @@ describe('editedSpan — one rule for an edit and its preview', () => {
     expect(editedSpan(b, { durationMin: 90 })).toEqual({ startMin: 600, endMin: 690 })
     expect(editedSpan(b, { relDurationMin: -120 })).toEqual({ startMin: 600, endMin: 605 })
     expect(editedSpan(b, { startMin: 600, endMin: 600 })).toEqual({ startMin: 600, endMin: 615 })
+  })
+})
+
+/* The slice 0 review's contract addition: `ghosts: []` alone means one thing,
+   the week stays as it is. A change a ghost cannot draw is a touch; a change
+   MEW works out at the pick is `unresolved`; what the reader can compute it
+   draws (a clear through the broom's own rule, a range for a slot the oracle
+   picks). */
+describe('replyPreview — an unmarked [] means the week stays as it is', () => {
+  const done = block({
+    id: 'done',
+    title: 'Budget notes',
+    startMin: 8 * 60,
+    endMin: 9 * 60,
+    status: 'done',
+  })
+  const synced = block({
+    id: 'synced',
+    title: 'Design sync',
+    tag: 'work',
+    startMin: 11 * 60,
+    endMin: 11 * 60 + 30,
+    external: { calId: 'c', eventId: 'e' },
+  })
+  const lived = [...week, done, synced]
+
+  it('the five replies the review found unmarked each carry a ghost, a touch or the mark', () => {
+    const clear = replyPreview(lived, 'clear today', TUE)
+    expect(clear.ghosts.map((g) => [g.kind, g.blockId])).toEqual([
+      ['remove', 'paper'],
+      ['remove', 'personal'],
+    ])
+    /* "mark … done" is a phrase only the model reads (the floor would jot it) */
+    expect(replyPreview(lived, 'mark the paperwork done', TUE)).toMatchObject({
+      ghosts: [],
+      unresolved: true,
+    })
+    expect(replyPreview(lived, 'rename paperwork to taxes', TUE)).toMatchObject({
+      ghosts: [],
+      touches: [{ blockId: 'paper', label: 'renamed to taxes' }],
+    })
+    /* a copy on its own day with no time: execDuplicate's next free slot */
+    const copy = replyPreview(lived, 'duplicate the paperwork', TUE)
+    expect(copy.ghosts).toEqual([
+      addGhost('Paperwork', 'private', {
+        dayKey: TODAY,
+        startMin: 9 * 60 + 15,
+        endMin: 10 * 60 + 15,
+      }),
+    ])
+    expect(replyPreview(lived, 'plan a walk at 17:00 for 30 min', TUE)).toMatchObject({
+      ghosts: [],
+      unresolved: true,
+    })
+    for (const r of [
+      'clear today',
+      'mark the paperwork done',
+      'rename paperwork to taxes',
+      'duplicate the paperwork',
+      'plan a walk at 17:00 for 30 min',
+    ])
+      expect(leavesWeekAsIs(replyPreview(lived, r, TUE))).toBe(false)
+  })
+
+  it('a clear removes exactly what the broom sweeps: done blocks and calendar events stay', () => {
+    for (const [reply, scope] of [
+      ['clear today', 'today'],
+      ['clear tomorrow', 'tomorrow'],
+      ['clear this week', 'week'],
+      ['clear everything', 'upcoming'],
+    ] as const) {
+      const p = replyPreview(lived, reply, TUE)
+      expect(p.ghosts.map((g) => g.blockId)).toEqual(
+        clearSweep(lived, scope, TODAY).map((b) => b.id)
+      )
+    }
+    expect(replyPreview(lived, 'clear this week', TUE).ghosts.map((g) => g.blockId)).toEqual([
+      'paper',
+      'personal',
+      'partner',
+    ])
+    /* nothing open on the day: the broom offers the done ones, the week stays */
+    expect(leavesWeekAsIs(replyPreview([done, synced], 'clear today', TUE))).toBe(true)
+  })
+
+  it('a completion is a touch; one already done leaves the week as it is', () => {
+    expect(replyPreview(lived, 'done with the paperwork', TUE)).toMatchObject({
+      ghosts: [],
+      touches: [{ blockId: 'paper', label: 'marked done' }],
+    })
+    expect(leavesWeekAsIs(replyPreview(lived, 'done with budget notes', TUE))).toBe(true)
+  })
+
+  it('a retag sweep touches every block it reaches, keeping each span', () => {
+    const p = replyPreview(week, "tag all of today's blocks as work", TUE)
+    expect(p.ghosts).toEqual([])
+    expect(p.touches).toEqual([
+      { blockId: 'paper', label: 'tagged work' },
+      { blockId: 'personal', label: 'tagged work' },
+    ])
+  })
+
+  it('a plan with no clock lands inside the owner hours: a range, at the stated length', () => {
+    const p = replyPreview(week, 'block 30 min for a walk tomorrow', TUE, {
+      hours: { startMin: 8 * 60, endMin: 22 * 60 + 30 },
+    })
+    expect(p.ghosts).toEqual([
+      expect.objectContaining({
+        kind: 'add',
+        dayKey: WED,
+        range: { earliestStartMin: 480, latestStartMin: 22 * 60, minMin: 30, maxMin: 30 },
+      }),
+    ])
+    /* no stated length: the one a standing rule or the owner's history gives */
+    const usual = replyPreview(week, 'add a walk tomorrow', TUE, { lengthOf: () => 45 })
+    expect(usual.ghosts[0].range).toMatchObject({ minMin: 45, maxMin: 45 })
+  })
+
+  it('a day with no free stretch long enough is settled at the pick, never drawn as room', () => {
+    const fullThu = block({
+      id: 'full',
+      title: 'Offsite',
+      dayKey: '2026-06-11',
+      startMin: 0,
+      endMin: 24 * 60,
+    })
+    const busy = [...week, fullThu]
+    expect(replyPreview(busy, 'move the Paperwork to thursday', TUE)).toMatchObject({
+      ghosts: [],
+      unresolved: true,
+    })
+    expect(replyPreview(busy, 'add a walk on thursday', TUE)).toMatchObject({
+      ghosts: [],
+      unresolved: true,
+    })
+  })
+
+  it('PLANNER slice 1: a copy on a full day still lands, through the tiers, so it settles at the pick', () => {
+    const fullDay = block({ id: 'full', title: 'Offsite', startMin: 0, endMin: 24 * 60 })
+    expect(replyPreview([paperwork, fullDay], 'duplicate the paperwork', TUE)).toMatchObject({
+      ghosts: [],
+      unresolved: true,
+    })
+  })
+
+  it('a block already in the earliest open slot stays where it is', () => {
+    const early = block({ id: 'early', startMin: 9 * 60 + 15, endMin: 9 * 60 + 45 })
+    expect(
+      leavesWeekAsIs(replyPreview([early], 'move the paperwork to the next free slot', TUE))
+    ).toBe(true)
+  })
+
+  it('a kept-free window is held as Kept free', () => {
+    const p = replyPreview(week, 'keep thursday afternoon free', TUE)
+    expect(p.ghosts).toEqual([
+      expect.objectContaining({
+        kind: 'add',
+        title: 'Kept free',
+        tag: 'rest',
+        dayKey: '2026-06-11',
+      }),
+    ])
+  })
+
+  it('a change that lands on a live series with no scope word: MEW asks how far first, so it is worked out at the pick', () => {
+    const series = [
+      block({
+        id: 's1',
+        title: 'Personal time',
+        recurringBlockId: 'r',
+        startMin: 7 * 60,
+        endMin: 9 * 60,
+      }),
+      block({
+        id: 's2',
+        title: 'Personal time',
+        recurringBlockId: 'r',
+        dayKey: WED,
+        startMin: 7 * 60,
+        endMin: 9 * 60,
+      }),
+    ]
+    for (const r of [
+      'rename personal time to quiet hour',
+      'remove personal time today',
+      'split personal time around 7:30-8:00',
+    ])
+      expect(replyPreview(series, r, TUE)).toMatchObject({ ghosts: [], unresolved: true })
+    /* with the scope word, the reach is known and drawn */
+    expect(
+      replyPreview(series, 'rename personal time to quiet hour for the whole series', TUE).touches
+    ).toEqual([
+      { blockId: 's1', label: 'renamed to quiet hour' },
+      { blockId: 's2', label: 'renamed to quiet hour' },
+    ])
+  })
+
+  it('the replies that leave the week as it is stay unmarked', () => {
+    for (const r of [
+      'show me today',
+      'what is free tomorrow?',
+      'remind me to call the bank',
+      'remember I like mornings for paperwork',
+      'plan my week',
+    ])
+      expect(replyPreview(week, r, TUE)).toEqual(noChangePreview(TODAY))
   })
 })
