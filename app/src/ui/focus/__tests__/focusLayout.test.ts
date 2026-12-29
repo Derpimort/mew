@@ -19,6 +19,16 @@ describe('Focus view layout', () => {
     })
   })
 
+  it('gives short windows a usable list or panel instead of squeezing them away', () => {
+    expect(resolveFocusLayout(988, 600, 'auto').mode).toBe('list')
+    expect(resolveFocusLayout(648, 500, 'auto').mode).toBe('list')
+    expect(resolveFocusLayout(988, 420, 'auto').mode).toBe('panel')
+    expect(resolveFocusLayout(828, 720, 'auto')).toMatchObject({
+      mode: 'dial',
+      dialScale: 0.6,
+    })
+  })
+
   it('honours explicit modes and dial/list responsive choices', () => {
     expect(resolveFocusLayout(508, 1080, 'dial').mode).toBe('dial')
     expect(resolveFocusLayout(1468, 1080, 'list')).toMatchObject({

@@ -78,8 +78,104 @@ assert(await page.locator('.focus-now-title').isVisible(), 'half-screen panel re
 assert((await page.locator('.focus-row').count()) === arcCount, 'half-screen keeps every row')
 await page.screenshot({ path: path.join(outDir, 'focusview-half.png') })
 
+const openAt = async (time) => {
+  await page.goto(clockUrl(base, time))
+  await page.waitForSelector('.focus-view')
+  await page.evaluate(() => window.__mewConfigure?.({ hasSeenOnboarding: true }))
+  await page.waitForSelector('.ob-scrim', { state: 'detached', timeout: 5000 }).catch(() => {})
+  await page.waitForSelector('.focus-now-title')
+  await page.waitForTimeout(1400)
+}
+
+await page.setViewportSize({ width: 1440, height: 600 })
+await openAt('10:05')
+await page.waitForSelector('.focus-view[data-mode="list"]')
+assert(
+  await page.locator('.focus-day-list').evaluate((list) => list.getBoundingClientRect().height > 0),
+  '1440x600 keeps day rows visible'
+)
+assert(
+  await page
+    .locator('.focus-now')
+    .evaluate((panel) => panel.getBoundingClientRect().bottom <= innerHeight),
+  '1440x600 keeps the whole panel in view'
+)
+
+await page.setViewportSize({ width: 1100, height: 500 })
+await page.waitForSelector('.focus-view[data-mode="list"]')
+assert(
+  await page.locator('.focus-day-list').evaluate((list) => list.getBoundingClientRect().height > 0),
+  '1100x500 keeps day rows visible'
+)
+assert(
+  await page
+    .locator('.focus-now')
+    .evaluate((panel) => panel.getBoundingClientRect().bottom <= innerHeight),
+  '1100x500 keeps the whole panel in view'
+)
+await page.screenshot({ path: path.join(outDir, 'focusview-short.png') })
+
+await page.setViewportSize({ width: 1280, height: 720 })
+await page.waitForSelector('.focus-view[data-mode="dial"]')
+assert(
+  await page
+    .locator('.focus-day-list')
+    .evaluate((list) => list.getBoundingClientRect().height >= 115),
+  '1280x720 preserves three compact rows'
+)
+
+await page.setViewportSize({ width: 1920, height: 1080 })
+await openAt('12:12')
+await page.waitForSelector('.focus-view[data-arrangement="side"]')
+const navOverlaps = await page.locator('.navlink').evaluateAll((links) => {
+  const panel = document.querySelector('.focus-now').getBoundingClientRect()
+  return links.filter((link) => {
+    const rect = link.getBoundingClientRect()
+    return (
+      rect.left < panel.right &&
+      rect.right > panel.left &&
+      rect.top < panel.bottom &&
+      rect.bottom > panel.top
+    )
+  }).length
+})
+assert(navOverlaps === 0, 'side layout keeps nav links off the now panel')
+await page.screenshot({ path: path.join(outDir, 'focusview-side.png') })
+
+await page.setViewportSize({ width: 1440, height: 900 })
+await openAt('11:45')
+await page.waitForSelector('.focus-row.current')
+await page.waitForTimeout(500)
+assert(
+  (await page.locator('.focus-day-list').evaluate((list) => list.scrollTop)) === 0,
+  'initial scroll lands exactly on the row above NOW'
+)
+await page.screenshot({ path: path.join(outDir, 'focusview-initial.png') })
+await openAt('12:12')
+await page.waitForSelector('.focus-next-pill')
+await page.waitForTimeout(100)
+assert(
+  (await page.locator('.focus-day-list').evaluate((list) => list.scrollTop)) === 56,
+  'initial NEXT scroll lands on one past row without a cancelled animation'
+)
+
+await page.setViewportSize({ width: 1100, height: 740 })
+await openAt('10:05')
+const textSizes = await page.locator('.focus-view').evaluate((root) => {
+  const scale = Number(root.style.getPropertyValue('--dial-s'))
+  return ['.nx-num', '.nx-meta', '.pri-demote'].map((selector) => {
+    const element = root.querySelector(selector)
+    return parseFloat(getComputedStyle(element).fontSize) * scale
+  })
+})
+assert(
+  textSizes.every((size) => size >= 9.9),
+  `dial text stays readable: ${textSizes.join(', ')}`
+)
+await page.screenshot({ path: path.join(outDir, 'focusview-compact.png') })
+
 console.log(
   `focus view: ${arcCount} arcs clickable · panel name/range/time left · NOW visible · ` +
-    `${keyboard.length} keyboard rows · 1440x900 dial + 960x1080 list → ${outDir}`
+    `${keyboard.length} keyboard rows · short windows + side nav + initial scroll + text size → ${outDir}`
 )
 await browser.close()

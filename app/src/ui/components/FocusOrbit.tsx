@@ -664,7 +664,7 @@ export function FocusOrbit() {
                         style={{
                           fill: col,
                           fontFamily: "'JetBrains Mono',monospace",
-                          fontSize: 11,
+                          fontSize: 'calc(max(10px, 11px * var(--dial-s, 1)) / var(--dial-s, 1))',
                           fontWeight: 700,
                         }}
                         opacity={Math.min(op + 0.2, 1)}
@@ -680,7 +680,7 @@ export function FocusOrbit() {
                         style={{
                           fill: 'var(--muted)',
                           fontFamily: "'JetBrains Mono',monospace",
-                          fontSize: 9,
+                          fontSize: 'calc(max(10px, 9px * var(--dial-s, 1)) / var(--dial-s, 1))',
                         }}
                         opacity={dialHover || isH || isF ? 0.85 : 0}
                       >
@@ -716,7 +716,7 @@ export function FocusOrbit() {
                   style={{
                     fill: isF ? 'var(--ink)' : col,
                     fontFamily: "'Hanken Grotesk',sans-serif",
-                    fontSize: isH ? 13 : 11.5,
+                    fontSize: `calc(max(11px, ${isH ? 13 : 11.5}px * var(--dial-s, 1)) / var(--dial-s, 1))`,
                     fontWeight: isH ? 760 : 650,
                     /* the reveal states halo in the stage colour so wrapped
                        lines stay legible over numerals or a neighbour label */
@@ -756,7 +756,8 @@ export function FocusOrbit() {
                             style={{
                               fill: 'var(--muted)',
                               fontFamily: "'JetBrains Mono',monospace",
-                              fontSize: 9,
+                              fontSize:
+                                'calc(max(10px, 9px * var(--dial-s, 1)) / var(--dial-s, 1))',
                             }}
                           >
                             {timeNote}
@@ -772,7 +773,7 @@ export function FocusOrbit() {
                           style={{
                             fill: 'var(--muted)',
                             fontFamily: "'JetBrains Mono',monospace",
-                            fontSize: 9,
+                            fontSize: 'calc(max(10px, 9px * var(--dial-s, 1)) / var(--dial-s, 1))',
                           }}
                         >
                           {timeNote}
@@ -826,14 +827,22 @@ export function FocusOrbit() {
           style={cardId ? { opacity: 0, pointerEvents: 'none' } : undefined}
         >
           {badgeRowEl}
-          <div className="nx-count" style={{ fontSize: count.length > 5 ? 48 : 64 }}>
+          <div
+            className="nx-count"
+            style={{
+              fontSize: `calc(max(30px, ${count.length > 5 ? 48 : 64}px * var(--dial-s, 1)) / var(--dial-s, 1))`,
+            }}
+          >
             {count}
           </div>
           <div className="nx-meta">{meta}</div>
           <button
             type="button"
             className="nx-task"
-            style={{ fontSize: 25, cursor: 'pointer' }}
+            style={{
+              fontSize: 'calc(max(15px, 25px * var(--dial-s, 1)) / var(--dial-s, 1))',
+              cursor: 'pointer',
+            }}
             aria-label={`${live.headline} — open details`}
             onClick={(e) => {
               e.stopPropagation()
@@ -880,7 +889,13 @@ export function FocusOrbit() {
       ) : isToday ? (
         <div className="clk-center" style={{ width: 280 }}>
           {badgeRowEl}
-          <div className="nx-task" style={{ fontSize: 24, color: 'var(--muted)' }}>
+          <div
+            className="nx-task"
+            style={{
+              fontSize: 'calc(max(15px, 24px * var(--dial-s, 1)) / var(--dial-s, 1))',
+              color: 'var(--muted)',
+            }}
+          >
             <StaggeredText
               key={live.headline}
               text={live.headline}
@@ -897,7 +912,13 @@ export function FocusOrbit() {
       ) : (
         <div className="clk-center" style={{ width: 280 }}>
           {badgeRowEl}
-          <div className="nx-task" style={{ fontSize: 24, color: 'var(--muted)' }}>
+          <div
+            className="nx-task"
+            style={{
+              fontSize: 'calc(max(15px, 24px * var(--dial-s, 1)) / var(--dial-s, 1))',
+              color: 'var(--muted)',
+            }}
+          >
             <StaggeredText
               key={viewDayKey}
               text={dayTitle(viewDayKey)}

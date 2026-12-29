@@ -34,7 +34,7 @@
   grid-template-columns: minmax(0, 1fr) minmax(310px, 370px);
   grid-template-rows: minmax(0, 1fr);
   gap: 18px;
-  padding-top: 58px;
+  padding-top: 100px;
 }
 .focus-view[data-arrangement='side'] .focus-day {
   width: 100%;
@@ -202,6 +202,16 @@
   letter-spacing: 0.06em;
   color: var(--on-acc);
 }
+.focus-next-pill {
+  padding: 2px 6px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 8px;
+  font-weight: 600;
+  letter-spacing: 0.05em;
+  color: var(--muted);
+}
 .focus-row:focus-visible {
   outline: var(--focus-ring);
   outline-offset: -2px;
@@ -232,6 +242,16 @@
 }
 .focus-view[data-density='compact'] .focus-row-note {
   font-size: 9.5px;
+}
+.focus-view .nx-num {
+  font-size: calc(max(10px, 12px * var(--dial-s, 1)) / var(--dial-s, 1));
+}
+.focus-view .nx-meta {
+  font-size: calc(max(10px, 10px * var(--dial-s, 1)) / var(--dial-s, 1));
+}
+.focus-view .pri-demote {
+  padding: calc(4px / var(--dial-s, 1)) calc(11px / var(--dial-s, 1));
+  font-size: calc(max(11px, 9.5px * var(--dial-s, 1)) / var(--dial-s, 1));
 }
 @media (prefers-reduced-motion: reduce) {
   .focus-row {

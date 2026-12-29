@@ -14,8 +14,10 @@ export function DayList({
   const scrollerRef = useRef<HTMLDivElement>(null)
   const followNow = useRef(true)
   const rowH = density === 'compact' ? 40 : 56
-  const [capacity, setCapacity] = useState(1)
-  const anchor = windowDayRows(rows, capacity)
+  const [capacity, setCapacity] = useState<number | null>(null)
+  const positioned = useRef(false)
+  const previousCapacity = useRef<number | null>(null)
+  const anchor = windowDayRows(rows, capacity ?? 0)
 
   useEffect(() => {
     const scroller = scrollerRef.current
@@ -29,19 +31,22 @@ export function DayList({
 
   useEffect(() => {
     const scroller = scrollerRef.current
-    if (!scroller || !followNow.current || anchor.anchorIndex < 0) return
+    if (!scroller || !followNow.current || capacity === null || anchor.anchorIndex < 0) return
     const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches
+    const instant = !positioned.current || previousCapacity.current !== capacity
     scroller.scrollTo({
       top: anchor.startIndex * rowH,
-      behavior: reduced ? 'auto' : 'smooth',
+      behavior: instant || reduced ? 'auto' : 'smooth',
     })
-  }, [anchor.anchorIndex, anchor.startIndex, rowH])
+    positioned.current = true
+    previousCapacity.current = capacity
+  }, [anchor.anchorIndex, anchor.startIndex, capacity, rowH])
 
   return (
     <div
       ref={scrollerRef}
       className="focus-day-list"
-      data-faded={rows.length > capacity ? 'true' : 'false'}
+      data-faded={capacity !== null && rows.length > capacity ? 'true' : 'false'}
       role="list"
       aria-label={label}
       onWheel={() => {

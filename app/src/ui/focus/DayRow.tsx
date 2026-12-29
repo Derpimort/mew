@@ -24,6 +24,7 @@ export function DayRow({ row, index }: { row: DayRowModel; index: number }) {
         {row.note && <span className="focus-row-note">{row.note}</span>}
       </span>
       {current && <span className="focus-now-pill">NOW</span>}
+      {row.relation === 'next' && <span className="focus-next-pill">NEXT</span>}
     </div>
   )
 }
