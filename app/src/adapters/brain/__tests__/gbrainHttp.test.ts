@@ -4,7 +4,7 @@
 
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createGbrainHttp } from '../gbrainHttp'
-import { BrainCursorError, BrainRejected, type BrainRecordPage } from '../types'
+import { BrainCursorError, BrainRejected, BrainToolError, type BrainRecordPage } from '../types'
 
 /** A fake `gbrain serve`: answers initialize, then returns the given hits
     for every tools/call. Captures request bodies for assertions. With
@@ -236,11 +236,14 @@ describe('record sync primitives', () => {
   })
 
   it('a content-gate refusal is rejected for good', async () => {
+    /* the pinned gbrain's own words, captured live from put_page with a gate
+       phrase in the fence (PR #245) */
     fakeTools(() => ({
       isError: true,
       ...toolText({
         error: 'internal_error',
-        message: 'Content rejected by sanity gate: captcha required',
+        message:
+          'Content rejected by sanity gate: PAGE_JUNK_PATTERN: matched built-in pattern(s): captcha_required',
       }),
     }))
     const err = await port()
@@ -248,6 +251,17 @@ describe('record sync primitives', () => {
       .catch((e: unknown) => e)
     expect(err).toBeInstanceOf(BrainRejected)
     expect(err).toMatchObject({ code: 'internal_error' })
+
+    /* any other internal error is worth another try */
+    fakeTools(() => ({
+      isError: true,
+      ...toolText({ error: 'internal_error', message: 'connection reset' }),
+    }))
+    const again = await port()
+      .putRecord(record())
+      .catch((e: unknown) => e)
+    expect(again).toBeInstanceOf(BrainToolError)
+    expect(again).not.toBeInstanceOf(BrainRejected)
   })
 
   it('putRecord refuses an empty record body', async () => {
