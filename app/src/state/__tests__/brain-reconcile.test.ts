@@ -46,6 +46,8 @@ const h = vi.hoisted(() => ({
   stamp: 0,
   /* every call that changed the brain, in order */
   calls: [] as string[],
+  /* the ledger cannot write memory: the store saves the plain way */
+  ledgerFails: false,
 }))
 
 vi.mock('../../adapters/storage', () => storageMock())
@@ -53,13 +55,26 @@ vi.mock('../../adapters/brain/syncStore', async (importOriginal) => {
   const real = await importOriginal<typeof import('../../adapters/brain/syncStore')>()
   return {
     ...real,
-    createDexieOutboxLedger: () =>
-      real.createMemoryOutboxLedger({
+    createDexieOutboxLedger: () => {
+      const ledger = real.createMemoryOutboxLedger({
         memory: fakeDb.memory as Map<string, MemoryEvent>,
         dirty: h.dirty,
         base: h.base,
         kv: h.kv,
-      }),
+      })
+      const closed = () => new Error('the ledger is closed')
+      return {
+        ...ledger,
+        async putMemory(...a: Parameters<typeof ledger.putMemory>) {
+          if (h.ledgerFails) throw closed()
+          return ledger.putMemory(...a)
+        },
+        async deleteMemory(...a: Parameters<typeof ledger.deleteMemory>) {
+          if (h.ledgerFails) throw closed()
+          return ledger.deleteMemory(...a)
+        },
+      }
+    },
   }
 })
 vi.mock('../../adapters/desktop', () => desktopMock())
@@ -207,12 +222,15 @@ beforeAll(async () => {
   await import('../brainOutbox')
 })
 beforeEach(() => {
+  /* the brain's clock and this device's read the same time */
   vi.useFakeTimers()
+  vi.setSystemTime(WED)
   h.dirty.clear()
   h.base.clear()
   h.pages.clear()
   h.calls.length = 0
   h.stamp = 0
+  h.ledgerFails = false
   setBrainRecords(true)
   brainSide.meta('brain-one')
 })
@@ -428,6 +446,48 @@ describe('MEMORY S4 — reconcile', () => {
     ])
     expect(h.pages.get(slug)!.deletedAt).toBeNull()
     expect(onBrain(slug)).toMatchObject({ status: 'active', event: { id: pref.id } })
+  })
+
+  it('a rule removed here while the ledger could not mark it reaches the brain let go, dated when it landed', async () => {
+    const { pref, slug } = await gymAtSeven()
+
+    /* undo the remember while the ledger cannot write: the row goes the
+       plain way, with no mark and no retire time */
+    h.ledgerFails = true
+    await say('undo that')
+    h.ledgerFails = false
+    expect(fakeDb.memory.has(pref.id)).toBe(false)
+    expect(activePrefsFrom(memory(), null)).toEqual([])
+
+    await relaunch()
+    await run(0)
+    expect(onBrain(slug)).toMatchObject({ rec: 'preference', status: 'retired', ts: pref.ts })
+    expect(activePrefsFrom(memory(), null)).toEqual([])
+    expect(mewSaid(/^From your brain/)).toEqual([])
+  })
+
+  it('an edit made in gbrain after a rule landed wins over its markless removal here', async () => {
+    const { slug } = await gymAtSeven()
+    /* another device changes the rule in the brain … */
+    brainSide.edit(slug, (body) => body.replaceAll('starts 07:00', 'starts 08:00'))
+    const editedAt = h.pages.get(slug)!.updatedAt
+
+    /* … and before this device reads it, the rule goes here with no mark */
+    h.ledgerFails = true
+    await say('undo that')
+    h.ledgerFails = false
+    await nextSync()
+    await run(0)
+
+    expect(activePrefsFrom(memory(), null)).toMatchObject([{ match: 'gym', value: 'starts 08:00' }])
+    expect(newest('preference').ts).toBe(editedAt)
+    expect(mewSaid(/^From your brain/).map((m) => m.body)).toEqual([
+      'From your brain: gym → starts 08:00. I plan with that from now on; say "undo that" to keep what I had.',
+    ])
+    expect(onBrain(slug)).toMatchObject({
+      status: 'active',
+      event: { pref: { value: 'starts 08:00' } },
+    })
   })
 
   it('a forgotten learned rule reaches the brain as retired, and stays let go', async () => {

@@ -208,6 +208,12 @@ export function createBrainOutbox(deps: BrainSyncDeps): BrainSync {
     return { hash: renderRecord(rec).hash, ts: rec.ts, status: rec.status, event: rec.event }
   }
 
+  /** A rulebook page as a removal dated `at` renders it. */
+  function removedSide(ref: StateRef, device: string, at: number): StateSide {
+    const rec = retiredRecord(ref.rec, ref.key, at, device)
+    return { hash: renderRecord(rec).hash, ts: at, status: rec.status, event: null }
+  }
+
   function arm(at: number) {
     if (timer && timerAt <= at) return
     if (timer) clearTimeout(timer)
@@ -479,7 +485,19 @@ export function createBrainOutbox(deps: BrainSyncDeps): BrainSync {
           baseRows.push({ ...b, deleted: got.remote.deletedAt })
         continue
       }
-      const local = localSide(ref, device, retired, memory)
+      /* the brain has the rule as it landed, and this device has no row and
+         no retire time for it: its rows went without a mark (the plain-way
+         save when the ledger failed). That is a removal, dated when the page
+         landed and no later, so any edit made since, here or elsewhere, wins */
+      const undated =
+        !rowsFor(ref, memory, device)[0] &&
+        retired[refId(ref)] === undefined &&
+        b !== undefined &&
+        b.held === undefined &&
+        !b.deleted
+      const local = undated
+        ? removedSide(ref, device, b.ts ?? 0)
+        : localSide(ref, device, retired, memory)
       const step = planReconcile(
         b && b.held === undefined ? { hash: b.hash, ts: b.ts, deleted: b.deleted } : undefined,
         local,
@@ -493,6 +511,8 @@ export function createBrainOutbox(deps: BrainSyncDeps): BrainSync {
         }
         case 'push':
           remark.push(dirtyRow(key, slug, ref, now, now))
+          /* the page goes retired with that date, not with today's */
+          if (undated) retiredSet[refId(ref)] = b.ts ?? 0
           if (unheld) baseRows.push(unheld)
           break
         case 'nothing':
