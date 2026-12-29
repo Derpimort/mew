@@ -266,7 +266,7 @@ export function FocusOrbit({
         return timeFits && titleFits
       })
     )
-  }, [allLabels, dialScale, textMode, vis, nowH, isToday])
+  }, [allLabels, dialScale, textMode, vis, nowH, isToday, fontValue, timeNoteFor])
   const textSize = (base: number, minimum: number) =>
     textMode === 'readable'
       ? `calc(max(${minimum}px, ${base}px * var(--dial-s, 1)) / var(--dial-s, 1))`
