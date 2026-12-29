@@ -34,6 +34,7 @@ import { keySetupView } from '../components/apiKeySetup'
 import SimpleGraph from '../react-bits/simple-graph'
 import { PlannableHoursField } from '../components/PlannableHoursField'
 import { plannableOf } from '../../domain/plannable'
+import { webResearchNote } from '../../adapters/model/contract'
 
 const TAGS: VisibleTag[] = ['work', 'private', 'health']
 const VIS_CLASS = { details: 'det', busy: 'busy', hidden: 'hid' } as const
@@ -1409,6 +1410,16 @@ function PrivacyModelCard() {
           />
         </SetRow>
       )}
+      {/* cited web research (PLANNER 4): on by default; the line says where
+          research runs for this model and who pays for the searches */}
+      <SetRow t="Web research" s={webResearchNote(settings)}>
+        <Tgl
+          on={settings.webResearch !== 'off'}
+          onToggle={() =>
+            updateSettings({ webResearch: settings.webResearch === 'off' ? 'on' : 'off' })
+          }
+        />
+      </SetRow>
       <SetRow
         t="Bring your own key"
         s={`Sent only to ${provider === 'openai' ? 'api.openai.com' : 'api.anthropic.com'}.`}

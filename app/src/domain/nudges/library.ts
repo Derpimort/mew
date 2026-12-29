@@ -404,7 +404,7 @@ export const NUDGES: NudgeDef[] = [
       const title = block.title.split('—')[0].trim()
       return {
         body: `start ${title} by ${fmtTime(latestStart)} or it misses ${fmtTime(block.due!)}.`,
-        footnote: `Implementation intentions: naming when-and-where roughly doubles follow-through. (Gollwitzer & Sheeran, 2006)`,
+        footnote: `Implementation intentions: naming when-and-where raises follow-through, d = .65 across 94 studies. (Gollwitzer & Sheeran, 2006)`,
         actions: [
           { id: 'start', label: 'Start now', kind: 'primary' },
           { id: 'ack', label: 'Acknowledged', kind: 'secondary' },
@@ -564,7 +564,7 @@ export const NUDGES: NudgeDef[] = [
     trigger: (c) => c.morningBrief != null && c.lastFired['morning-brief']?.key !== c.todayKey,
     build: (c) => ({
       body: c.morningBrief!.body,
-      footnote: `A plan with a when and a where follows through about twice as often — the brief names both before the day starts. (Gollwitzer & Sheeran, 2006)`,
+      footnote: `A plan with a when and a where raises follow-through, a medium-to-large effect (d = .65 across 94 studies) — the brief names both before the day starts. (Gollwitzer & Sheeran, 2006)`,
       actions: [], // pure information: the day itself is the call to action
       payload: {},
       key: c.todayKey,

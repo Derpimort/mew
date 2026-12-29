@@ -538,8 +538,14 @@ export interface ToolExecutor {
     stream so the seam stays single: the store routes a string to the visible
     reply, a reasoning chunk to the message's collapsible note, and an activity
     chunk to the status line. Adapters that can't surface thinking simply never
-    emit the object variants, so widening this is backward-compatible. */
-export type ConverseChunk = string | { reasoning: string } | { activity: string }
+    emit the object variants, so widening this is backward-compatible.
+    A `{ sources }` chunk (PLANNER 4) lists the pages or papers the reply drew
+    on; the store pins it to the reply's message as `ChatMessage.sources`. */
+export type ConverseChunk =
+  | string
+  | { reasoning: string }
+  | { activity: string }
+  | { sources: import('../../domain/types').SourceRef[] }
 
 export interface ModelPort {
   readonly id: 'anthropic' | 'openai' | 'ollama' | 'rules'

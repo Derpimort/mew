@@ -22,6 +22,16 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
 
 ## [Unreleased]
 
+### Added
+- MEW can look up what research says, right inside a chat. With an Anthropic or OpenAI key it runs
+  up to three web searches a turn, lists the pages it used under the reply, and says how strong the
+  evidence is in plain words. It is on by default, and Settings → Web research switches it off; the
+  line there says the searches go to your provider and are billed on your key. Local models and
+  keyless chat answer from a small built-in table of findings, each with its paper, so "is a
+  90-minute focus block better?" gets a straight answer either way. OpenAI replies get room for
+  4,096 tokens so a searched answer finishes, and the morning brief's follow-through footnote now
+  quotes what its study found.
+
 ### Changed
 - An ask now lands even when the day you named is full. "Block 1h for taxes today" at 22:00 holds
   22:00–23:00, says it runs 30 minutes past your usual end, and puts tomorrow morning beside it as

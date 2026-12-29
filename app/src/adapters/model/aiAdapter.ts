@@ -23,16 +23,33 @@ import { contextBlock, MEW_VOICE } from './types'
 import { mewTools, runTool } from './tools'
 import { PROVIDER_CONTRACT, anthropicThinking } from './contract'
 import { logger } from '../logger'
+import {
+  RESEARCH_GUIDANCE,
+  SEARCH_TOOL,
+  evidenceNote,
+  searchCallOptions,
+  searchStepPlanner,
+  searchToolFor,
+  sourceCollector,
+} from './webResearch'
 
 export type RemoteProvider = 'anthropic' | 'openai'
 
 /** Everything the factory needs to reach one provider. A remote provider is a
     BYO key; Ollama is a keyless local server, so its credential IS the endpoint
     — the discriminated union keeps "which field authorizes this call" a
-    compile-time fact instead of an overloaded string parameter. */
-export type AiAdapterSpec = { model: string; reasoning?: boolean; planMode?: PlanMode } & (
-  { provider: RemoteProvider; apiKey: string } | { provider: 'ollama'; baseUrl: string }
-)
+    compile-time fact instead of an overloaded string parameter.
+    `webResearch` is the user's switch (Settings.webResearch, PLANNER 4);
+    `hostedSearch` is the transport's capability flag: a transport that offers
+    no hosted search sets it false, and absent means the provider's own
+    capability (PROVIDER_CONTRACT.hostedSearch). */
+export type AiAdapterSpec = {
+  model: string
+  reasoning?: boolean
+  planMode?: PlanMode
+  webResearch?: boolean
+  hostedSearch?: boolean
+} & ({ provider: RemoteProvider; apiKey: string } | { provider: 'ollama'; baseUrl: string })
 
 /** One upfront sweep should place a day in ≤2 rounds (#102); 14 is headroom for a
     genuinely large plan, not room to thrash. The SDK enforces it via stopWhen. */
@@ -116,16 +133,26 @@ export function createAiAdapter(spec: AiAdapterSpec): ModelPort {
          executor (the ONLY mutation path); the SDK drives the multi-step loop.
          The registry is geared by Settings.planMode (#293): 'off' hides
          propose_scenarios, 'always' lowers its offer floor to two items. */
-      const tools = Object.fromEntries(
-        mewTools(spec.planMode).map((t) => [
+      /* PLANNER 4: with web research on, the provider's own search tool joins
+         the map (the provider runs it; no MEW executor involved), capped per
+         turn by the step planner below. */
+      const search = searchToolFor(spec)
+      const tools = Object.fromEntries([
+        ...mewTools(spec.planMode).map((t) => [
           t.name,
           tool({
             description: t.description,
             inputSchema: jsonSchema(t.parameters as Parameters<typeof jsonSchema>[0]),
             execute: (args: unknown) => runTool(t.name, args, exec),
           }),
-        ])
-      )
+        ]),
+        ...(search ? [[SEARCH_TOOL, search]] : []),
+      ])
+      const voice = search ? `${MEW_VOICE}\n\n${RESEARCH_GUIDANCE}` : MEW_VOICE
+      /* the evidence table's entry for a research question rides the per-turn
+         context, so every model (local ones included) answers from it */
+      const context = `${contextBlock(ctx)}${evidenceNote(thread)}`
+      const sources = sourceCollector()
       // v7 routes stream errors to onError and ends the stream WITHOUT throwing.
       // Capture it and rethrow after the stream so the store's chain sees the
       // failure (honest classification + failover) — never a silent empty turn.
@@ -166,15 +193,18 @@ export function createAiAdapter(spec: AiAdapterSpec): ModelPort {
             ? [
                 {
                   role: 'system',
-                  content: MEW_VOICE,
+                  content: voice,
                   providerOptions: { anthropic: { cacheControl: { type: 'ephemeral' } } },
                 },
-                { role: 'system', content: contextBlock(ctx) },
+                { role: 'system', content: context },
               ]
-            : `${MEW_VOICE}\n\n${contextBlock(ctx)}`,
+            : `${voice}\n\n${context}`,
         messages: thread.map((t) => ({ role: t.role, content: t.text })),
         tools,
         stopWhen: isStepCount(MAX_STEPS),
+        /* the per-turn search budget (PLANNER 4): each step may spend only
+           what the turn has left; a spent budget takes the tool off the request */
+        ...(search ? { prepareStep: searchStepPlanner(spec, search, Object.keys(tools)) } : {}),
         // normalized by the SDK to each provider's real field — no max_tokens vs
         // max_completion_tokens. Ceiling from the shared contract (#149); Ollama
         // declares none (contract null), so the local server default governs,
@@ -199,7 +229,9 @@ export function createAiAdapter(spec: AiAdapterSpec): ModelPort {
                 },
               },
             }
-          : {}),
+          : search
+            ? { providerOptions: searchCallOptions(spec) }
+            : {}),
         /* Two retry policies, split by what stands behind the adapter (#152):
            · remote (anthropic/openai) — OFF. Resilience is the store's chain
              (remote → local → rules floor); failing FAST hands the turn to the
@@ -229,6 +261,10 @@ export function createAiAdapter(spec: AiAdapterSpec): ModelPort {
          so an aborted turn always throws, as the hand-rolled adapters did),
          and only a turn that truly ran out of steps mid-plan gets the pause. */
       const epilogue = function* (): Generator<ConverseChunk> {
+        /* the pages the reply drew on (PLANNER 4), pinned under it whatever
+           happens next: a reply that streamed keeps its sources */
+        const refs = sources.take()
+        if (refs.length) yield { sources: refs }
         if (streamErr) throw streamErr
         if (signal?.aborted) throw new DOMException('the user stopped this turn', 'AbortError')
         if (finishReason === 'tool-calls') yield STEP_CAP_PAUSE
@@ -272,6 +308,9 @@ export function createAiAdapter(spec: AiAdapterSpec): ModelPort {
               break
             case 'tool-call':
               thinkingWindowCloses()
+              break
+            case 'source':
+              sources.add(part)
               break
             case 'error':
               streamErr = part.error
@@ -327,6 +366,9 @@ export function createAiAdapter(spec: AiAdapterSpec): ModelPort {
             // a tool is about to run: the plan must be on the record first
             thinkingWindowCloses()
             yield* flushReasoning()
+            break
+          case 'source':
+            sources.add(part)
             break
           case 'error':
             streamErr = part.error
