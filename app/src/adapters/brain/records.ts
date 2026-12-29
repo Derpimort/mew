@@ -133,6 +133,7 @@ export type RecordWarning =
   | 'record/no-envelope'
   | 'record/newer-version'
   | 'record/bad-shape'
+  | 'record/key-changed'
 
 export type WarnFn = (code: RecordWarning, detail: string) => void
 
@@ -290,8 +291,19 @@ function hash64(s: string): string {
   return (h2 >>> 0).toString(16).padStart(8, '0') + (h1 >>> 0).toString(16).padStart(8, '0')
 }
 
+/** The hash covers what a record says, not which device rendered it: the
+    envelope's `by` is left out, so two devices rendering one row agree. An
+    event's own `by` (where it was created) is part of the row and counts. */
 function hashValue(v: unknown): string {
-  return hash64(canonicalJson(v))
+  return hash64(canonicalJson(withoutRenderer(v)))
+}
+
+function withoutRenderer(v: unknown): unknown {
+  if (v === null || typeof v !== 'object' || Array.isArray(v)) return v
+  const { _mew: env, ...rest } = v as Record<string, unknown>
+  if (env === null || typeof env !== 'object' || Array.isArray(env)) return v
+  const { by: _by, ...kept } = env as Record<string, unknown>
+  return { ...rest, _mew: kept }
 }
 
 /** Deep copy with object keys sorted, so rendering never depends on the order
@@ -549,8 +561,11 @@ const META_GUIDE = [
   'Each page ends with a JSON block. MEW reads only that block; the lines above',
   'it are for you.',
   '',
-  '- To change a rule, edit its JSON and leave the "_mew" part as it is. MEW',
-  '  applies the change on its next sync and tells you in chat, with a way back.',
+  '- To change a rule, edit its JSON and keep its "match" and the "_mew" part',
+  '  as they are. MEW applies the change on its next sync and tells you in chat,',
+  '  with a way back.',
+  '- To rename a rule, tell MEW in chat. A page whose "match" was edited stays',
+  '  as it is, and MEW lets you know.',
   '- To let a rule go, delete its page. MEW keeps its own copy for 30 days, so',
   '  you can bring it back.',
   '- Reword the lines above a block as you like; MEW reads only the block.',
@@ -642,7 +657,14 @@ const isNum = (v: unknown): v is number => typeof v === 'number' && Number.isFin
 const STATUSES: readonly RecordStatus[] = ['active', 'retired', 'dismissed']
 
 function isRow(v: unknown): v is MemoryEvent {
-  return isObj(v) && isStr(v.id) && isNum(v.ts) && isStr(v.kind) && isStr(v.dayKey)
+  return (
+    isObj(v) &&
+    isStr(v.id) &&
+    isNum(v.ts) &&
+    isStr(v.kind) &&
+    isStr(v.dayKey) &&
+    (v.by === undefined || isStr(v.by))
+  )
 }
 
 function isPref(v: unknown): v is PrefPayload {
@@ -681,9 +703,25 @@ function fromFence(value: unknown, warn: WarnFn): MemRecord | null {
       if (!isStr(env.key) || !isNum(env.ts) || !isStr(env.by)) return bad('_mew needs key, ts, by')
       const { _mew: _env, ...top } = value
       const base = { rec, status, key: env.key, ts: env.ts, by: env.by }
+      /* a rule's identity is its key: a payload that now names another rule
+         (its match edited in gbrain) is reported and left as it is */
+      const keyChanged = (payload: unknown) => {
+        const named =
+          rec === 'preference'
+            ? isObj(payload) && isStr(payload.kind) && isStr(payload.match)
+              ? prefKey(payload as Pick<PrefPayload, 'kind' | 'match'>)
+              : null
+            : isObj(payload) && isStr(payload.match)
+              ? payload.match
+              : null
+        if (named === null || named === env.key) return false
+        warn('record/key-changed', `the payload names another ${rec} than _mew.key`)
+        return true
+      }
       if (status === 'active') {
         if (rec === 'preference' ? !isPref(top) : !isRule(top))
           return bad(`an active ${rec} needs its payload at the top level`)
+        if (keyChanged(top)) return null
         if (!isStr(env.id) || !isStr(env.day)) return bad('_mew needs id and day')
         const more = isObj(env.more) ? env.more : {}
         const event = {
@@ -703,6 +741,7 @@ function fromFence(value: unknown, warn: WarnFn): MemRecord | null {
       if (!isStr(env.id) || !isStr(env.day)) return bad('_mew needs id and day')
       if (env.payload !== undefined && !(rec === 'preference' ? isObj : isRule)(env.payload))
         return bad('the tucked payload is malformed')
+      if (keyChanged(env.payload)) return null
       const more = isObj(env.more) ? env.more : {}
       const event = {
         ...more,

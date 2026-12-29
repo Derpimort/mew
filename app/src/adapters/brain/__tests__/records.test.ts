@@ -458,6 +458,47 @@ describe('records: the hash', () => {
       '{"a":[{"c":null,"d":2}],"b":1}'
     )
   })
+
+  it('the same row rendered by two devices has one hash', () => {
+    for (const row of Object.values(EVENT_CASES)) {
+      const here = renderRecord(recordOf(row, 'dev-a')!)
+      const there = renderRecord(recordOf(row, 'dev-b')!)
+      /* the pages do name their renderer … */
+      expect(fenceOf(here.body), row.kind).not.toBe(fenceOf(there.body))
+      /* … and the hash, of what the record says, is one */
+      expect(there.hash, row.kind).toBe(here.hash)
+      expect(recordHash(there.body), row.kind).toBe(here.hash)
+    }
+    const retired = (by: string) => renderRecord(retiredRecord('learned_rule', 'gym', 1_000, by))
+    expect(retired('dev-b').hash).toBe(retired('dev-a').hash)
+    /* a changed value still changes it */
+    const moved = {
+      ...EVENT_CASES.preference,
+      pref: { ...EVENT_CASES.preference.pref!, value: '7:30' },
+    }
+    expect(renderRecord(recordOf(moved, 'dev-b')!).hash).not.toBe(
+      renderRecord(recordOf(EVENT_CASES.preference, 'dev-a')!).hash
+    )
+  })
+
+  it("an event's origin device round-trips and counts in the hash", () => {
+    for (const row of [EVENT_CASES.preference, EVENT_CASES.dismissed_rule, EVENT_CASES.completed]) {
+      const mine = { ...row, by: 'dev-a' }
+      const theirs = { ...row, by: 'dev-b' }
+      const { page, back, warns } = roundTrip(recordOf(mine, 'dev-a')!)
+      expect(warns, row.kind).toEqual([])
+      expect(eventsOf(back!), row.kind).toStrictEqual([mine])
+      /* the same row created elsewhere is a different row */
+      expect(renderRecord(recordOf(theirs, 'dev-a')!).hash, row.kind).not.toBe(page.hash)
+    }
+    /* a row with a non-string origin is not a row */
+    const day = renderRecord(recordOf(EVENT_CASES.completed, BY)!)
+    const warns: string[] = []
+    const bent = day.body.replace('"dayKey":', '"by":7,"dayKey":')
+    expect(bent).not.toBe(day.body)
+    expect(parseRecord(bent, (c) => warns.push(c))).toBeNull()
+    expect(warns).toEqual(['record/bad-shape'])
+  })
 })
 
 describe('records: broken pages', () => {
@@ -543,6 +584,52 @@ function gbrainWouldBlock(page: RecordPage): string[] {
       (applies_to !== 'title' && pattern.test(head))
   ).map(({ pattern }) => String(pattern))
 }
+
+describe('records: a rule keeps its identity', () => {
+  it('a rule whose match was edited in gbrain is reported and left as it is', () => {
+    const cases = [
+      renderRecord(recordOf(EVENT_CASES.preference, BY)!),
+      renderRecord(recordOf(EVENT_CASES.learned_rule, BY)!),
+      renderRecord(recordOf(EVENT_CASES.forgotten_pref, BY)!),
+      renderRecord(recordOf(EVENT_CASES.dismissed_rule, BY)!),
+    ]
+    for (const page of cases) {
+      const fence = JSON.parse(fenceOf(page.body)) as Record<string, unknown> & {
+        _mew: Record<string, unknown>
+      }
+      const payload = (fence._mew.payload ?? fence) as { match: string }
+      payload.match = 'swim'
+      const edited = page.body.replace(fenceOf(page.body), () => JSON.stringify(fence, null, 2))
+      const warns: string[] = []
+      expect(
+        parseRecord(edited, (c) => warns.push(c)),
+        page.slug
+      ).toBeNull()
+      expect(warns, page.slug).toEqual(['record/key-changed'])
+    }
+    /* the rc1-compatible reader leaves it too */
+    const pref = cases[0]
+    const fence = JSON.parse(fenceOf(pref.body)) as { match: string }
+    fence.match = 'swim'
+    expect(
+      prefFromBody(pref.body.replace(fenceOf(pref.body), () => JSON.stringify(fence)))
+    ).toBeNull()
+  })
+
+  it('an edit that keeps the rule (its value, or the case of its match) reads back', () => {
+    const page = renderRecord(recordOf(EVENT_CASES.preference, BY)!)
+    const fence = JSON.parse(fenceOf(page.body)) as { match: string; value: string }
+    fence.value = '7:30'
+    fence.match = fence.match.toUpperCase()
+    const warns: string[] = []
+    const back = parseRecord(
+      page.body.replace(fenceOf(page.body), () => JSON.stringify(fence, null, 2)),
+      (c) => warns.push(c)
+    )
+    expect(warns).toEqual([])
+    expect(eventsOf(back!)[0].pref).toMatchObject({ value: '7:30', match: fence.match })
+  })
+})
 
 describe("records: gbrain's content gate", () => {
   const PHRASES = [

@@ -134,6 +134,8 @@ describe.skipIf(!LIVE)('records, live on the pinned gbrain', () => {
           endMin: 480,
           plannedMin: 60,
           deep: true,
+          /* the device it was created on, kept with the row */
+          by,
         }),
         row('rolled', 'rolled', { title: '2026-12-29 review', startMin: 600, endMin: 630 }),
         row('drift', 'drift'),
