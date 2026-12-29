@@ -8,10 +8,10 @@
 
    The seams are brain-reconcile's: storage is the shared in-memory fake, the
    ledger is the Map-backed OutboxLedger over the same memory map, and the
-   brain fake keeps pages the way the pinned gbrain does (an identical put is
-   skipped; a delete is soft and hides the page unless deleted pages are
-   asked for; a put into a deleted page leaves it deleted; a restore brings
-   it back). Every call to it is counted, so a test can make the brain stop
+   brain fake keeps pages the way the pinned gbrain does (the feed lists one
+   tag, mew-record unless asked for another; an identical put is skipped; a
+   delete is soft and hides the page unless deleted pages are asked for; a
+   put into a deleted page leaves it deleted; a restore brings it back). Every call to it is counted, so a test can make the brain stop
    answering at any one of them. */
 
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -39,8 +39,11 @@ const h = vi.hoisted(() => ({
   dirty: new Map<string, DirtyRow>(),
   base: new Map<string, { brainKey: string; slug: string; hash: string }>(),
   kv: new Map<string, unknown>(),
-  /* the brain: slug → page, with the server's own times (ms) */
-  pages: new Map<string, { body: string; updatedAt: number; deletedAt: number | null }>(),
+  /* the brain: slug → page, with its tags and the server's own times (ms) */
+  pages: new Map<
+    string,
+    { body: string; tags: string[]; updatedAt: number; deletedAt: number | null }
+  >(),
   stamp: 0,
   /* the safety backup and every write to the brain, in order */
   calls: [] as string[],
@@ -113,6 +116,7 @@ vi.mock('../../adapters/brain/gbrainHttp', () => {
         if (was?.body === page.body) return
         h.pages.set(page.slug, {
           body: page.body,
+          tags: page.tags,
           updatedAt: now(),
           deletedAt: was?.deletedAt ?? null,
         })
@@ -123,11 +127,18 @@ vi.mock('../../adapters/brain/gbrainHttp', () => {
         if (!p || p.deletedAt !== null) return null
         return { slug, body: p.body, updatedAt: iso(p.updatedAt) }
       },
-      async listChanged(after?: string, opts?: { includeDeleted?: boolean }) {
+      /* the port lists one tag, records unless told otherwise */
+      async listChanged(after?: string, opts?: { includeDeleted?: boolean; tag?: string }) {
         await answer()
         const since = after ? Date.parse(after) - 60_000 : Number.NEGATIVE_INFINITY
+        const tag = opts?.tag ?? 'mew-record'
         const pages = [...h.pages.entries()]
-          .filter(([, p]) => p.updatedAt > since && (opts?.includeDeleted || p.deletedAt === null))
+          .filter(
+            ([, p]) =>
+              p.tags.includes(tag) &&
+              p.updatedAt > since &&
+              (opts?.includeDeleted || p.deletedAt === null)
+          )
           .sort(([, a], [, b]) => a.updatedAt - b.updatedAt)
           .map(([slug, p]) => ({
             slug,
@@ -227,7 +238,12 @@ function plantRc1() {
     learnedRulePage(STANDUP),
     learnedRulePage(CAFE),
   ])
-    h.pages.set(page.slug, { body: page.body ?? '', updatedAt: RC1_AT, deletedAt: null })
+    h.pages.set(page.slug, {
+      body: page.body ?? '',
+      tags: page.tags ?? [],
+      updatedAt: RC1_AT,
+      deletedAt: null,
+    })
 }
 
 /* ── the store ───────────────────────────────────────────────────────── */

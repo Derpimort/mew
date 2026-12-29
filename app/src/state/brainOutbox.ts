@@ -472,8 +472,18 @@ export function createBrainOutbox(deps: BrainSyncDeps): BrainSync {
       return 'wait'
     }
     if (moved()) return 'wait'
-    const feed = await deps.brain.listChanged(undefined, { includeDeleted: true })
+    /* every record, and the rulebook an older MEW wrote: its pages are
+       tagged mew and not mew-record, so the record feed alone never lists
+       them. A slug in both is the record's. */
+    const records = await deps.brain.listChanged(undefined, { includeDeleted: true })
     if (moved()) return 'wait'
+    const older = await deps.brain.listChanged(undefined, { includeDeleted: true, tag: 'mew' })
+    if (moved()) return 'wait'
+    const listed = new Map(records.pages.map((c) => [c.slug, c]))
+    for (const c of older.pages)
+      if ((c.slug.startsWith('pref/') || c.slug.startsWith('rule/')) && !listed.has(c.slug))
+        listed.set(c.slug, c)
+    const feed = { pages: [...listed.values()] }
     type Found = { slug: string; ref: StateRef; remote: MigrateRemote; mine: boolean }
     const found: Found[] = []
     const unread: { slug: string; updatedAt: string; code: RecordWarning }[] = []
