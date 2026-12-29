@@ -516,9 +516,24 @@ describe('#165 part 1 — every executor wrapper forwards every argument it decl
    new caller) would fail the first count, by name of the walk, before any
    forwarding question is asked about it. */
 describe('PLANNER slice 0 — one executor, and makeExecutor is its door', () => {
-  it('one exec literal, inside the factory makeExecutor calls; speak() builds its executor through makeExecutor', () => {
+  it('one exec literal (by name and by its ToolExecutor type), inside the factory makeExecutor calls; speak() builds its executor through makeExecutor', () => {
     const sf = parse(STORE)
     const literals: ts.VariableDeclaration[] = []
+    /* the slice 0 review's nit: a second executor need not be named `exec`.
+       Every object literal the file TYPES as a ToolExecutor is counted, by its
+       annotation (`const x: ToolExecutor = {…}`), an assertion (`{…} as
+       ToolExecutor`, `satisfies ToolExecutor`), or a function declared to
+       return one (`(): ToolExecutor => ({…})`, `return {…}`). */
+    const typed: ts.ObjectLiteralExpression[] = []
+    const isExecutorType = (t: ts.TypeNode | undefined) =>
+      !!t && t.getText().replace(/\s+/g, '') === 'ToolExecutor'
+    const unwrap = (e: ts.Expression): ts.Expression =>
+      ts.isParenthesizedExpression(e) ? unwrap(e.expression) : e
+    const returnsExecutor = (n: ts.Node): boolean => {
+      for (let p: ts.Node | undefined = n.parent; p; p = p.parent)
+        if (ts.isFunctionLike(p)) return isExecutorType(p.type)
+      return false
+    }
     let exported = false
     let callsFactory = false
     const speakExec: string[] = []
@@ -530,6 +545,32 @@ describe('PLANNER slice 0 — one executor, and makeExecutor is its door', () =>
         ts.isObjectLiteralExpression(n.initializer)
       )
         literals.push(n)
+      if (
+        ts.isVariableDeclaration(n) &&
+        isExecutorType(n.type) &&
+        n.initializer &&
+        ts.isObjectLiteralExpression(unwrap(n.initializer))
+      )
+        typed.push(unwrap(n.initializer) as ts.ObjectLiteralExpression)
+      if (
+        (ts.isAsExpression(n) || ts.isSatisfiesExpression(n)) &&
+        isExecutorType(n.type) &&
+        ts.isObjectLiteralExpression(unwrap(n.expression))
+      )
+        typed.push(unwrap(n.expression) as ts.ObjectLiteralExpression)
+      if (
+        ts.isReturnStatement(n) &&
+        n.expression &&
+        ts.isObjectLiteralExpression(unwrap(n.expression)) &&
+        returnsExecutor(n)
+      )
+        typed.push(unwrap(n.expression) as ts.ObjectLiteralExpression)
+      if (
+        ts.isArrowFunction(n) &&
+        isExecutorType(n.type) &&
+        ts.isObjectLiteralExpression(unwrap(n.body as ts.Expression))
+      )
+        typed.push(unwrap(n.body as ts.Expression) as ts.ObjectLiteralExpression)
       if (ts.isFunctionDeclaration(n) && n.name?.text === 'makeExecutor') {
         exported = !!n.modifiers?.some((m) => m.kind === ts.SyntaxKind.ExportKeyword)
         const calls = (x: ts.Node): void => {
@@ -556,6 +597,9 @@ describe('PLANNER slice 0 — one executor, and makeExecutor is its door', () =>
     walk(sf)
 
     expect(literals).toHaveLength(1)
+    /* one object literal typed ToolExecutor in the whole file, and it is that one */
+    expect(typed).toHaveLength(1)
+    expect(typed[0]).toBe(literals[0].initializer)
     /* the literal's enclosing function is the arrow assigned to executorFactory */
     let fn: ts.Node | undefined = literals[0].parent
     while (fn && !ts.isArrowFunction(fn) && !ts.isFunctionLike(fn)) fn = fn.parent
