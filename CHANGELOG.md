@@ -30,6 +30,14 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   full lands tomorrow evening and says why, with the earliest free time one tap away. "Tonight"
   and MEW's own routines, breathers and plan picks follow your plannable hours when your day ends
   before 18:30.
+- A time you name now lands where you said, even over a meeting, a calendar event or your protected
+  rest, typed or dragged. MEW names what it shares time with and puts "put it back" (or the nearest
+  clear time) one tap away. A calendar event you drag becomes your own copy, your calendar stays as it
+  was, and "put it back" or undo brings the event back, following your calendar again. A block you
+  drag onto a protected block lands there and the protected block stays where it is. A meal you
+  move outside its usual window lands there, the reply names the window, and "put it back" waits;
+  a meal the model times outside its window lands as placed, with its in-window slot one tap away.
+  MEW's own picks still go around all of these.
 - Condensed chat days now stay on this device, travel in backups, and restore without a brain.
   Digests the brain already holds come home the next time MEW connects to it, and restoring a
   backup from an earlier version keeps the ones on this device.
