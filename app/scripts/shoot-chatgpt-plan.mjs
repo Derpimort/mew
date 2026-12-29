@@ -64,7 +64,7 @@ try {
       main { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; }
       .proof-state { color: var(--ink); font: 14px ui-monospace, monospace; }
       .set-card { height: auto; min-height: 150px; }
-    </style></head><body><main>${cards}</main></body></html>`
+    </style></head><body class="nx sys stl" data-pet="cat"><main>${cards}</main></body></html>`
   )
   const output = path.resolve('shots/chatgpt-plan-access.png')
   await page.screenshot({ path: output, fullPage: true })
