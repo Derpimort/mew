@@ -19,10 +19,13 @@
    hours from now to their end, the time blocks hold in that stretch, and the
    rules whose window is still open. A rule whose window has closed (an
    anchor past its tolerance, a flex piece past its latest start, a float
-   past its start) is named in `passed` and asks nothing more of the day. */
+   past its start, a daily floor once the hours have ended) is named in
+   `passed` and asks nothing more of the day. Once the hours have ended
+   (`ended`), the day has nothing left to fit, and the line says so. */
 
 import { dowOf, minutesOn, spanText } from './ledger'
 import { matchesPref } from './prefs'
+import { fmtTime } from './time'
 import type { Block, Dow, PlannableHours, PrefKind, PrefPayload } from './types'
 import { isAllDay, isBackground } from './week'
 
@@ -55,6 +58,8 @@ export interface FitReport {
   parts: FitPart[]
   /** rules whose window closed before `fromMin`, in day order */
   passed: string[]
+  /** today, read with the clock, after its hours ended: nothing left to fit */
+  ended: boolean
   line: string
 }
 
@@ -109,6 +114,7 @@ export function fitCheck(
   )
   const fromMin =
     nowMin == null ? hours.startMin : Math.min(hours.endMin, Math.max(hours.startMin, nowMin))
+  const ended = nowMin != null && nowMin >= hours.endMin
   const availableMin = Math.max(0, hours.endMin - fromMin)
   const heldMin = unionMin(
     day.map((b) => ({ s: b.startMin, e: b.endMin })),
@@ -166,7 +172,10 @@ export function fitCheck(
     const covering = parts.filter((x) => x.kind === 'flex' && matchesPref(x.match, p.match))
     const minMin = Math.max(0, need - covering.reduce((n, x) => n + x.minMin, 0))
     const maxMin = Math.max(0, need - covering.reduce((n, x) => n + x.maxMin, 0))
-    if (minMin || maxMin) parts.push({ kind: p.kind, match: p.match, minMin, maxMin })
+    if (!minMin && !maxMin) continue
+    /* a daily floor's window is the hours: once they end, it has passed */
+    if (ended) passed.push({ match: p.match, at: hours.endMin })
+    else parts.push({ kind: p.kind, match: p.match, minMin, maxMin })
   }
 
   const minDemandMin = heldMin + parts.reduce((n, x) => n + x.minMin, 0)
@@ -184,7 +193,10 @@ export function fitCheck(
     overAtMaxMin,
     parts,
     passed: passed.sort((a, b) => a.at - b.at).map((x) => x.match),
-    line: fitLine(availableMin, minDemandMin, maxDemandMin, parts.length + passed.length > 0),
+    ended,
+    line: ended
+      ? `ended at ${fmtTime(hours.endMin)}, the end of your hours`
+      : fitLine(availableMin, minDemandMin, maxDemandMin, parts.length + passed.length > 0),
   }
 }
 

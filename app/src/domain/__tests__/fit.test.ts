@@ -64,6 +64,30 @@ describe('PLANNER slice 3 — does the day fit?', () => {
     )
   })
 
+  it('after the hours end, every rule has passed, daily floors too, and the line says the hours ended (#257 review)', () => {
+    const r = fitCheck(DAY, TUE, RULES, HOURS, at(23))
+    expect(r.ended).toBe(true)
+    expect(r.parts).toEqual([])
+    expect(r.passed).toEqual([
+      'wake',
+      'workout',
+      'morning personal time',
+      'breakfast',
+      'lunch',
+      'gaming',
+      'dinner',
+      'evening float',
+      'screens off',
+      'partner time',
+    ])
+    expect(r).toMatchObject({ fromMin: HOURS.endMin, availableMin: 0, heldMin: 0 })
+    expect(r.line).toBe('ended at 22:00, the end of your hours')
+    /* at 21:59 the day is still open: partner time's floor still asks */
+    const late = fitCheck(DAY, TUE, RULES, HOURS, at(21, 59))
+    expect(late.ended).toBe(false)
+    expect(late.parts.map((p) => p.match)).toContain('partner time')
+  })
+
   it('without the clock, and before the hours start, the whole day is measured', () => {
     const whole = fitCheck(DAY, TUE, RULES, HOURS)
     expect(whole.fromMin).toBe(HOURS.startMin)
