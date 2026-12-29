@@ -67,6 +67,8 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   undo is the newest change, so it reaches the brain over an older edit made there. Every rule then
   applies when MEW places a block, while the model's prompt carries a set number of them. It stays
   off until the brain becomes MEW's memory of record.
+- The app's animation runtime is now Motion 15.0.3, and its layout and drag code loads only when needed,
+  making the first download smaller.
 
 ## [2026.12.0] — 2026-12-29
 
