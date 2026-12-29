@@ -123,8 +123,6 @@ export interface OutboxLedger {
       empty base), and `marks` (every page the restored copy holds) are set
       in their place. */
   restored(marks: DirtyRow[]): Promise<void>
-  /** Record what a brain holds, page by page, with no memory write. */
-  setBase(rows: BaseRow[]): Promise<void>
   /** Make what the brain held local: memory rows, retire times, what landed
       and any page to send back, in one transaction. */
   adopt(a: Adoption): Promise<void>
@@ -271,9 +269,6 @@ export function createMemoryOutboxLedger(t: OutboxTables): OutboxLedger & {
       }
       return id
     },
-    async setBase(rows) {
-      for (const r of rows) tables.base.set(rowKey(r.brainKey, r.slug), r)
-    },
     async adopt(a) {
       for (const id of a.del) tables.memory.delete(id)
       for (const e of a.put) tables.memory.set(e.id, e)
@@ -387,9 +382,6 @@ export function createDexieOutboxLedger(): OutboxLedger {
         await db.kv.put({ key: 'brainDeviceId', value: id })
         return id
       })
-    },
-    async setBase(rows) {
-      await db.transaction('rw', [db.brainBase], () => db.brainBase.bulkPut(rows))
     },
     async adopt(a) {
       await db.transaction('rw', [db.memory, db.brainDirty, db.brainBase, db.kv], async () => {

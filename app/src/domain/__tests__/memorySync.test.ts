@@ -172,7 +172,10 @@ describe('what wins, page by page (MEMORY S4)', () => {
   const pref = (id: string, ts: number, value: string, kind: MemoryEvent['kind'] = 'preference') =>
     row(id, kind, { ts, pref: { ...gym, value } })
   const learned = (id: string, ts: number, kind: MemoryEvent['kind'] = 'learned_rule') =>
-    row(id, kind, { ts, rule: { match: 'deep work', ...(kind === 'learned_rule' ? { durationMin: 90 } : {}) } })
+    row(id, kind, {
+      ts,
+      rule: { match: 'deep work', ...(kind === 'learned_rule' ? { durationMin: 90 } : {}) },
+    })
   const side = (
     hash: string,
     event: MemoryEvent | null,

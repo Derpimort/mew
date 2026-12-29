@@ -56,6 +56,13 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   launch after a crash or a quit sends whatever was still waiting. Restoring a backup sends the
   restored memory afresh and leaves alone whatever the backup lacks. It loads only when switched on,
   and stays off until the brain becomes MEW's memory of record, so MEW behaves exactly as today.
+- MEW can take what changes in its brain as its own memory. An edit made in the brain, by hand or
+  by another agent, reaches placement after the next sync, with one line saying what changed and
+  "undo that" beside it. A page deleted in the brain is let go here too, and undo brings it back on
+  both sides. A brain that was reset gets every rule again, a page that does not read is left
+  exactly as it is and named once, and an older MEW leaves a newer brain as it is. Every rule then
+  applies when MEW places a block, while the model still reads the first 15. It stays off until
+  the brain becomes MEW's memory of record.
 
 ## [2026.12.0] — 2026-12-29
 
