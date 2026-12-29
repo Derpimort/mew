@@ -16,7 +16,7 @@
 
 import type { DexieOptions } from 'dexie'
 import type { MemoryEvent } from '../../domain/types'
-import { remark, type PageRef } from '../../domain/memorySync'
+import { isStateRef, refId, remark, type PageRef } from '../../domain/memorySync'
 import { MewDb } from '../storage'
 
 export interface DirtyRow {
@@ -60,6 +60,9 @@ export interface BrainSyncStore {
   /** The send failed: try again at `dueAt`, unless a newer mark came in. */
   retry(row: DirtyRow, dueAt: number): Promise<void>
   base(brainKey: string): Promise<BaseRow[]>
+  /** When each rule whose rows a delete removed was let go, by refId: a
+      retired page with no row left renders with this time, every time. */
+  retiredAt(): Promise<Record<string, number>>
   /** This device's id, minted once and kept. */
   deviceId(): Promise<string>
 }
@@ -72,6 +75,25 @@ export function mintDeviceId(): string {
 }
 
 const rowKey = (brainKey: string, slug: string) => `${brainKey}\u0000${slug}`
+
+/** kv key of the retire times (MEMORY S3), one map for the device */
+const RETIRED_KEY = 'brainRetired'
+
+/** The retire times after a write: a delete records its time for every rule
+    it touched; a put clears it for every rule that has a row again. */
+function retiresAfter(
+  prev: Record<string, number>,
+  marks: DirtyRow[],
+  deleted: boolean
+): Record<string, number> {
+  const next = { ...prev }
+  for (const m of marks) {
+    if (!isStateRef(m.ref)) continue
+    if (deleted) next[refId(m.ref)] = m.markedAt
+    else delete next[refId(m.ref)]
+  }
+  return next
+}
 
 export interface MemorySyncTables {
   memory: Map<string, MemoryEvent>
@@ -97,6 +119,7 @@ export function createMemoryBrainSyncStore(t: MemorySyncTables): BrainSyncStore 
       tables.dirty.set(k, remark(tables.dirty.get(k), r))
     }
   }
+  const retired = () => (tables.kv.get(RETIRED_KEY) ?? {}) as Record<string, number>
   return {
     tables,
     async putMemory(events, marksFor) {
@@ -104,12 +127,14 @@ export function createMemoryBrainSyncStore(t: MemorySyncTables): BrainSyncStore 
       const marks = marksFor([...events, ...before])
       for (const e of events) tables.memory.set(e.id, e)
       putMarks(marks)
+      tables.kv.set(RETIRED_KEY, retiresAfter(retired(), marks, false))
     },
     async deleteMemory(ids, marksFor) {
       const gone = ids.map((id) => tables.memory.get(id)).filter((e) => e !== undefined)
       const marks = marksFor(gone)
       for (const id of ids) tables.memory.delete(id)
       putMarks(marks)
+      tables.kv.set(RETIRED_KEY, retiresAfter(retired(), marks, true))
     },
     async mark(rows) {
       putMarks(rows)
@@ -129,6 +154,9 @@ export function createMemoryBrainSyncStore(t: MemorySyncTables): BrainSyncStore 
     },
     async base(brainKey) {
       return [...tables.base.values()].filter((r) => r.brainKey === brainKey)
+    },
+    async retiredAt() {
+      return { ...retired() }
     },
     async deviceId() {
       let id = tables.kv.get('deviceId') as string | undefined
@@ -154,6 +182,11 @@ export function createDexieBrainSyncStore(): BrainSyncStore {
   const db = new MewDb(BRAIN_SYNC_DB_OPTIONS)
   const stored = async (ids: string[]) =>
     (await db.memory.bulkGet(ids)).filter((e): e is MemoryEvent => e !== undefined)
+  /* inside a transaction that holds kv */
+  const putRetires = async (marks: DirtyRow[], deleted: boolean) => {
+    const prev = ((await db.kv.get(RETIRED_KEY))?.value ?? {}) as Record<string, number>
+    await db.kv.put({ key: RETIRED_KEY, value: retiresAfter(prev, marks, deleted) })
+  }
   /* inside a transaction that holds brainDirty: a page marked again keeps
      its earlier due time (remark) */
   const putMarks = async (rows: DirtyRow[]) => {
@@ -164,17 +197,19 @@ export function createDexieBrainSyncStore(): BrainSyncStore {
   }
   return {
     async putMemory(events, marksFor) {
-      await db.transaction('rw', [db.memory, db.brainDirty], async () => {
+      await db.transaction('rw', [db.memory, db.brainDirty, db.kv], async () => {
         const marks = marksFor([...events, ...(await stored(events.map((e) => e.id)))])
         await db.memory.bulkPut(events)
         await putMarks(marks)
+        await putRetires(marks, false)
       })
     },
     async deleteMemory(ids, marksFor) {
-      await db.transaction('rw', [db.memory, db.brainDirty], async () => {
+      await db.transaction('rw', [db.memory, db.brainDirty, db.kv], async () => {
         const marks = marksFor(await stored(ids))
         await db.memory.bulkDelete(ids)
         await putMarks(marks)
+        await putRetires(marks, true)
       })
     },
     async mark(rows) {
@@ -199,6 +234,9 @@ export function createDexieBrainSyncStore(): BrainSyncStore {
     },
     async base(brainKey) {
       return db.brainBase.where('brainKey').equals(brainKey).toArray()
+    },
+    async retiredAt() {
+      return ((await db.kv.get(RETIRED_KEY))?.value ?? {}) as Record<string, number>
     },
     async deviceId() {
       return db.transaction('rw', [db.kv], async () => {

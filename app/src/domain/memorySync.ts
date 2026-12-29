@@ -98,9 +98,14 @@ export function refsOf(events: readonly MemoryEvent[]): PageRef[] {
 /** The rows a page holds now. A rulebook page holds the newest row for its
     key (the same "newest decides" as localPrefState), or none, which renders
     as retired: undoing the only remember must retire the brain's copy, or the
-    next reconcile would bring it back. A log page holds every row of its day
-    or week. */
-export function rowsFor(ref: PageRef, memory: readonly MemoryEvent[]): MemoryEvent[] {
+    next reconcile would bring it back. A log page is this device's own: it
+    holds every row of its day or week that was created here (`by` is this
+    device, or absent on a row from before origins were stamped). */
+export function rowsFor(
+  ref: PageRef,
+  memory: readonly MemoryEvent[],
+  device: string
+): MemoryEvent[] {
   if (isStateRef(ref)) {
     for (let i = memory.length - 1; i >= 0; i--) {
       const e = memory[i]
@@ -108,12 +113,15 @@ export function rowsFor(ref: PageRef, memory: readonly MemoryEvent[]): MemoryEve
     }
     return []
   }
+  const own = (e: MemoryEvent) => (e.by ?? device) === device
   if (ref.rec === 'events') {
     const day = ref.day
-    return memory.filter((e) => PAGE_OF[e.kind] === 'events' && e.dayKey === day)
+    return memory.filter((e) => PAGE_OF[e.kind] === 'events' && e.dayKey === day && own(e))
   }
   const week = ref.week
-  return memory.filter((e) => e.kind === 'weekly_summary' && isoWeekKey(e.dayKey) === week)
+  return memory.filter(
+    (e) => e.kind === 'weekly_summary' && isoWeekKey(e.dayKey) === week && own(e)
+  )
 }
 
 /** A rulebook edit lands within seconds; a day's log coalesces for a minute

@@ -15,6 +15,12 @@
    - Marks are per brain (effectiveBrainKey). If the brain changes mid-drain,
      the drain stops, and the page that was in flight stays marked; the rest
      waits for its own brain to come back.
+   - Origins (the EVENT ORIGIN ruling): a new event carries the id of the
+     device it was created on (`by`, stamped in the store's logMemory). A
+     day or week page holds only this device's own rows; a row without `by`
+     predates origins and counts as this device's. A rule's page is shared:
+     its newest row decides, wherever it was made. A rule whose rows are all
+     gone renders retired at the time they went, kept in the ledger.
    - At boot, a page whose render no longer matches what last landed is
      marked again (the safety net). Pages that never landed belong to the
      migration (S6), never to this.
@@ -62,6 +68,10 @@ export interface BrainSyncDeps {
 }
 
 export interface BrainSync {
+  /** The origin a new memory event carries ({ by: this device }), or nothing
+      while the switch is off or before the outbox knows the device; a row
+      without `by` counts as this device's own. */
+  origin(): { by?: string }
   /** Write memory rows and mark their pages, in one transaction. */
   save(events: MemoryEvent[]): Promise<void>
   /** Delete memory rows and mark their pages, in one transaction. */
@@ -82,6 +92,7 @@ export function createBrainSync(deps: BrainSyncDeps): BrainSync {
   const load = () =>
     (loading ??= import('./brainOutbox').then((m) => (outbox = m.createBrainOutbox(deps))))
   return {
+    origin: () => (recordsOn && outbox ? outbox.origin() : {}),
     save: async (events) => (await load()).save(events),
     remove: async (ids) => (await load()).remove(ids),
     drain: async (all) => (await load()).drain(all),

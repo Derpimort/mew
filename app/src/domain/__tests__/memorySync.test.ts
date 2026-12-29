@@ -82,16 +82,45 @@ describe('what a page holds', () => {
   ]
 
   it('a rulebook page holds the newest row for its rule, or none (retired)', () => {
-    expect(rowsFor({ rec: 'learned_rule', key: 'gym' }, memory).map((e) => e.id)).toEqual(['r2'])
-    expect(rowsFor({ rec: 'learned_rule', key: 'swim' }, memory)).toEqual([])
-    expect(rowsFor({ rec: 'preference', key: 'learned_rule:gym' }, memory)).toEqual([])
+    expect(rowsFor({ rec: 'learned_rule', key: 'gym' }, memory, 'd-here').map((e) => e.id)).toEqual(
+      ['r2']
+    )
+    expect(rowsFor({ rec: 'learned_rule', key: 'swim' }, memory, 'd-here')).toEqual([])
+    expect(rowsFor({ rec: 'preference', key: 'learned_rule:gym' }, memory, 'd-here')).toEqual([])
+  })
+
+  it("a log page holds this device's own rows: created here, or from before origins", () => {
+    const mixed = [
+      row('mine', 'completed', { by: 'd-here' }),
+      row('old', 'drift'),
+      row('theirs', 'completed', { by: 'd-there' }),
+      row('sum-theirs', 'weekly_summary', { dayKey: '2026-06-08', by: 'd-there' }),
+    ]
+    expect(rowsFor({ rec: 'events', day: '2026-06-10' }, mixed, 'd-here').map((e) => e.id)).toEqual(
+      ['mine', 'old']
+    )
+    /* a row from before origins is the local device's own, wherever it is read */
+    expect(
+      rowsFor({ rec: 'events', day: '2026-06-10' }, mixed, 'd-there').map((e) => e.id)
+    ).toEqual(['old', 'theirs'])
+    expect(rowsFor({ rec: 'weekly_summary', week: '2026-w24' }, mixed, 'd-here')).toEqual([])
+    /* a rulebook page is shared: the newest row decides, wherever it was made */
+    const rules = [
+      row('r1', 'learned_rule', { rule: { match: 'gym' }, by: 'd-here' }),
+      row('r2', 'learned_rule', { rule: { match: 'gym', durationMin: 45 }, by: 'd-there' }),
+    ]
+    expect(rowsFor({ rec: 'learned_rule', key: 'gym' }, rules, 'd-here').map((e) => e.id)).toEqual([
+      'r2',
+    ])
   })
 
   it('a log page holds every row of its day or week', () => {
-    expect(rowsFor({ rec: 'events', day: '2026-06-10' }, memory).map((e) => e.id)).toEqual(['x'])
-    expect(rowsFor({ rec: 'weekly_summary', week: '2026-w24' }, memory).map((e) => e.id)).toEqual([
-      's',
-    ])
+    expect(
+      rowsFor({ rec: 'events', day: '2026-06-10' }, memory, 'd-here').map((e) => e.id)
+    ).toEqual(['x'])
+    expect(
+      rowsFor({ rec: 'weekly_summary', week: '2026-w24' }, memory, 'd-here').map((e) => e.id)
+    ).toEqual(['s'])
   })
 })
 

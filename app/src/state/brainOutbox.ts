@@ -16,6 +16,7 @@ import {
   debounceFor,
   drainPlan,
   isStateRef,
+  refId,
   refsOf,
   rowsFor,
   type PageRef,
@@ -61,14 +62,20 @@ export function createBrainOutbox(deps: BrainSyncDeps): BrainSync {
       )
 
   /** The page a ref names, rendered from the local copy. A rule with no row
-      left renders retired, dated by the mark, so it renders the same bytes
-      until the next change. */
-  function recordFor(ref: PageRef, device: string, markedAt: number): MemRecord {
-    const rows = rowsFor(ref, deps.memory())
+      left renders retired, dated by when its rows were removed (kept in the
+      ledger), so it renders the same bytes every time. A log page holds only
+      this device's own rows. */
+  function recordFor(
+    ref: PageRef,
+    device: string,
+    markedAt: number,
+    retired: Record<string, number> = {}
+  ): MemRecord {
+    const rows = rowsFor(ref, deps.memory(), device)
     if (isStateRef(ref))
       return rows[0]
         ? stateRecord(rows[0], device)!
-        : retiredRecord(ref.rec, ref.key, markedAt, device)
+        : retiredRecord(ref.rec, ref.key, retired[refId(ref)] ?? markedAt, device)
     return ref.rec === 'events'
       ? { rec: 'events', period: ref.day, by: device, events: rows }
       : { rec: 'weekly_summary', period: ref.week, by: device, events: rows }
@@ -103,11 +110,12 @@ export function createBrainOutbox(deps: BrainSyncDeps): BrainSync {
     const rows = drainPlan(await s.dirty(key), deps.now(), all)
     if (!rows.length) return
     const landed = new Map((await s.base(key)).map((b) => [b.slug, b.hash]))
+    const retired = await s.retiredAt()
     for (const row of rows) {
       /* the switch, the brain or the boot changed under us: stop here */
       if (!brainRecordsOn() || gen !== generation || deps.brainKey() !== key || !deps.brainOn())
         return
-      const page = renderRecord(recordFor(row.ref, device, row.markedAt))
+      const page = renderRecord(recordFor(row.ref, device, row.markedAt, retired))
       if (landed.get(row.slug) !== page.hash) {
         try {
           await deps.brain.putRecord(page)
@@ -201,6 +209,7 @@ export function createBrainOutbox(deps: BrainSyncDeps): BrainSync {
   }
 
   return {
+    origin: () => (device ? { by: device } : {}),
     async save(events) {
       if (!events.length) return
       const now = deps.now()

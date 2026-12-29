@@ -255,7 +255,11 @@ const records = createBrainSync({
   brain,
   brainKey: () => effectiveBrainKey(useMew.getState().settings),
   brainOn,
-  link: () => `${effectiveBrain(useMew.getState().settings).url}|${useMew.getState().brainSidecar}`,
+  link: () => {
+    const s = useMew.getState()
+    const b = effectiveBrain(s.settings)
+    return `${b.url}|${b.token}|${s.brainSidecar}`
+  },
   memory: () => useMew.getState().memory,
   ready: () => useMew.getState().hydrated,
   now: () => Date.now(),
@@ -1769,7 +1773,8 @@ export const useMew = create<MewState>((set, get) => {
   }
 
   function logMemory(ev: Omit<MewState['memory'][number], 'id' | 'ts'> & { ts?: number }) {
-    const full = { id: uid(), ts: ev.ts ?? nowFn(), ...ev }
+    /* with brainRecords on, a new event carries the device it was created on */
+    const full = { id: uid(), ts: ev.ts ?? nowFn(), ...ev, ...records.origin() }
     set((s) => ({ memory: [...s.memory, full] }))
     persistMemory([full])
   }

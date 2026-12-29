@@ -121,11 +121,12 @@ const DECK = {
 const SIDECAR = { url: 'http://127.0.0.1:4101', token: 'sidecar-token' }
 const OWN_BRAIN = 'http://brain.example.test:3131'
 
-const boot = async () => {
+const boot = async (memory: MemoryEvent[] = []) => {
   vi.setSystemTime(WED)
   await freshStore(useMew, {
     at: WED,
     blocks: [DECK] as never,
+    memory,
     settings: { sustenance: 'off' } as never,
     pristine,
   })
@@ -444,6 +445,65 @@ describe('MEMORY S3 — the brain outbox', () => {
       status: 'retired',
       key: 'deep work',
       event: null,
+    })
+  })
+
+  it("a new event carries this device's id; a day page holds only this device's own", async () => {
+    /* a completion another device made, already adopted here */
+    const theirs = {
+      id: 'from-elsewhere',
+      ts: WED.getTime() - 60_000,
+      kind: 'completed',
+      dayKey: '2026-06-10',
+      title: 'Standup',
+      by: 'd-elsewhere',
+    } as MemoryEvent
+    await boot([theirs])
+    await connect(SIDECAR)
+    useMew.getState().toggleComplete('b1')
+    useMew.getState().confirmTaskRule(rule('deck polish', 60))
+    const done = newest('completed')
+    const learned = newest('learned_rule')
+    expect(done.by).toBe(device())
+    expect(learned.by).toBe(device())
+    await run(0)
+    expect(fakeDb.memory.get(done.id)).toMatchObject({ by: device() })
+
+    await run(60_000)
+    expect(landed(SIDECAR.url, dayLogSlug('2026-06-10', device()))).toMatchObject({
+      rec: 'events',
+      events: [done],
+    })
+    expect(landed(SIDECAR.url, pageOf(learned))).toMatchObject({ event: { by: device() } })
+  })
+
+  it('with the switch off, a new event is exactly what it was', async () => {
+    setBrainRecords(false)
+    await boot()
+    useMew.getState().confirmTaskRule(rule('deck polish', 60))
+    const learned = newest('learned_rule')
+    expect(Object.keys(learned).sort()).toEqual(['dayKey', 'id', 'kind', 'rule', 'ts'])
+    expect(marks()).toEqual([])
+  })
+
+  it('forgetting a learned rule dates its page by the forget, however late it goes', async () => {
+    await boot()
+    await connect(SIDECAR)
+    useMew.getState().confirmTaskRule(rule('deep work', 90))
+    const learned = newest('learned_rule')
+    await run(2_000)
+    await run(10 * 60_000)
+
+    h.refusing = true
+    const forgotAt = Date.now()
+    useMew.getState().forgetRule('deep work')
+    await run(60 * 60_000)
+    h.refusing = false
+    await connect({ url: SIDECAR.url, token: 'later-token' })
+    expect(landed(SIDECAR.url, pageOf(learned))).toMatchObject({
+      rec: 'learned_rule',
+      status: 'dismissed',
+      ts: forgotAt,
     })
   })
 })

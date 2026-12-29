@@ -83,7 +83,7 @@ describe('the outbox ledger on IndexedDB', () => {
     /* every write the outbox makes (opening reads the schema, which writes nothing) */
     const writes = () => tx.mock.calls.filter((c) => c[1] === 'readwrite')
     expect(writes().map((c) => [[c[0]].flat().sort(), c[2]])).toEqual([
-      [['brainDirty', 'memory'], { durability: 'strict' }],
+      [['brainDirty', 'kv', 'memory'], { durability: 'strict' }],
     ])
 
     /* a connection opened the same way the store opens its own */
@@ -128,6 +128,18 @@ describe('the outbox ledger on IndexedDB', () => {
     expect(await outbox.dirty('sidecar')).toEqual([])
     expect(await outbox.dirty('endpoint:http://b.test')).toMatchObject([{ slug: 'rule/gym' }])
     expect(await outbox.base('endpoint:http://b.test')).toEqual([])
+  })
+
+  it('a delete keeps when each rule was let go, and a new row clears it', async () => {
+    const outbox = createDexieBrainSyncStore()
+    await outbox.putMemory([ev('e1', 'gym'), ev('e2', 'swim')], marksFor({ markedAt: 1_000 }))
+    expect(await outbox.retiredAt()).toEqual({})
+    await outbox.deleteMemory(['e1'], marksFor({ markedAt: 5_000 }))
+    expect(await outbox.retiredAt()).toEqual({ 'learned_rule:gym': 5_000 })
+    /* it outlives the connection */
+    expect(await createDexieBrainSyncStore().retiredAt()).toEqual({ 'learned_rule:gym': 5_000 })
+    await outbox.putMemory([ev('e3', 'gym')], marksFor({ markedAt: 9_000 }))
+    expect(await outbox.retiredAt()).toEqual({})
   })
 
   it('the device id is minted once and outlives the connection', async () => {
