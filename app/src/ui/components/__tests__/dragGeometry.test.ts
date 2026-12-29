@@ -1,5 +1,3 @@
-import { readFileSync } from 'node:fs'
-import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
 import type { Block } from '../../../domain/types'
 import {
@@ -320,10 +318,6 @@ describe('dropNoted — what a drop lands beside, with a note', () => {
     expect(dropNoted(week, grow).map((b) => b.id)).toEqual(['rest', 'jot'])
   })
 
-  it("the week grid paints a noted drop 'noted', and never 'clash'", () => {
-    const src = readFileSync(fileURLToPath(new URL('../WeekColumns.tsx', import.meta.url)), 'utf8')
-    expect(src).toContain("(isNoted ? ' noted' : '')")
-    expect(src).toContain("(noted ? ' noted' : '')")
-    expect(src).not.toMatch(/' clash'/)
-  })
+  /* the cue on screen (the ghost and the held block wear 'noted', nothing
+     paints red) is proven mid-drag in scripts/shoot.mjs, 16-drag-noted.png */
 })

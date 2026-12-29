@@ -26,6 +26,7 @@ vi.mock('../../adapters/model/aiAdapter', () => aiAdapterMock())
 
 import { useMew } from '../store'
 import { dropNoted, startDrag, startResize } from '../../ui/components/dragGeometry'
+import { fmtTime } from '../../domain/time'
 
 const pristine = useMew.getState()
 const TUE = new Date(2026, 5, 9, 9, 0) // Tuesday, June 9, 09:00
@@ -99,6 +100,10 @@ describe('PLANNER slice 1b — a named time lands, noted, with a way back', () =
     expect(byId('paper')).toMatchObject({ startMin: 14 * 60, endMin: 15 * 60 })
     expect(byId('call')).toMatchObject({ startMin: 14 * 60, endMin: 15 * 60 }) // stays put
     expect(replyLine()).toContain('Putting it back at 10:00 is one tap away on screen.')
+    /* one sentence closes before the way back, with no stray period inside */
+    expect(replyLine()).toMatch(
+      /^Moved — Paperwork now lives today at 14:00 — note: [^.]*\. Putting/
+    )
 
     const offer = lastChips()
     expect(offer.body).toBe(
@@ -215,6 +220,95 @@ describe('PLANNER slice 1b — a named time lands, noted, with a way back', () =
     expect(byId('paper')).toMatchObject({ startMin: 13 * 60 + 30 })
     const [, keep] = lastChips().choices!
     expect(keep.preview!.notes.map((n) => n.blockId)).toEqual(['call'])
+  })
+
+  it('a work block dropped on a protected block lands where it fell; the protected block stays, named, with the way back (browser 4a)', async () => {
+    const walk = block({
+      id: 'walk',
+      title: 'Walk',
+      startMin: 14 * 60,
+      endMin: 14 * 60 + 45,
+      protected: true,
+    })
+    const reading = block({
+      id: 'read',
+      title: 'Reading',
+      startMin: 14 * 60 + 45,
+      endMin: 15 * 60 + 15,
+    })
+    await boot([block({ id: 'deck', title: 'Deck', tag: 'work' }), walk, reading])
+    const move = { ...startDrag(byId('deck'), 0), toStartMin: 14 * 60 }
+    expect(dropNoted(useMew.getState().blocks, move).map((b) => b.id)).toEqual(['walk'])
+
+    expect(useMew.getState().dragMove('deck', TODAY, 14 * 60)).toBe('moved')
+    await tick()
+    expect(byId('deck')).toMatchObject({ startMin: 14 * 60, endMin: 15 * 60 })
+    expect(byId('walk')).toMatchObject({ startMin: 14 * 60, endMin: 14 * 60 + 45 }) // held
+    expect(byId('read').startMin).toBeGreaterThanOrEqual(15 * 60) // own flexible work drifts (#324)
+    expect(replyLine()).toBe(
+      `Moved — Deck now lives today at 14:00 — moved Reading to ${fmtTime(byId('read').startMin)} to clear Deck — it shares 14:00–14:45 with Walk, a protected block. Putting it back at 10:00 is one tap away on screen.`
+    )
+    const offer = lastChips()
+    const [back, keep] = offer.choices!
+    expect(keep.preview!.notes.map((n) => n.blockId)).toEqual(['walk'])
+    await useMew.getState().pickChoice(offer.id, back.id)
+    await tick()
+    expect(byId('deck')).toMatchObject({ startMin: 10 * 60, endMin: 11 * 60 })
+    expect(byId('walk')).toMatchObject({ startMin: 14 * 60 })
+  })
+
+  it('a drop reply names every overlap in owner words, in time order (browser 8)', async () => {
+    await boot([
+      block({ id: 'paper' }),
+      block({ id: 'read', title: 'Reading', startMin: 20 * 60 + 50, endMin: 21 * 60 + 40 }),
+      block({
+        id: 'walk',
+        title: 'Walk',
+        startMin: 21 * 60 + 30,
+        endMin: 22 * 60 + 15,
+        protected: true,
+      }),
+      block({ id: 'call', title: 'Client call', startMin: 22 * 60, endMin: 23 * 60 }),
+    ])
+    expect(useMew.getState().dragMove('paper', TODAY, 21 * 60 + 20)).toBe('moved')
+    await tick()
+    expect(replyLine()).toBe(
+      'Moved — Paperwork now lives today at 21:20 — it shares 21:20–21:40 with Reading; shares 21:30–22:15 with Walk, a protected block; shares 22:00–22:20 with Client call, a fixed time. Putting it back at 10:00 is one tap away on screen.'
+    )
+  })
+
+  it.each([
+    ['typed', async () => say('move lunch to 16:05')],
+    ['dragged', async () => void useMew.getState().dragMove('lunch', TODAY, 16 * 60 + 5)],
+  ])(
+    'a meal %s outside its window lands, named with the window, and put-back waits (browser 4d)',
+    async (_how, act) => {
+      await boot([
+        block({ id: 'lunch', title: 'Lunch', startMin: 12 * 60 + 30, endMin: 13 * 60 + 15 }),
+      ])
+      await act()
+      await tick()
+      expect(byId('lunch')).toMatchObject({ startMin: 16 * 60 + 5, endMin: 16 * 60 + 50 })
+      expect(replyLine()).toBe(
+        "Moved — Lunch now lives today at 16:05 — it sits outside lunch's usual window, 12:00–14:00. Putting it back at 12:30 is one tap away on screen."
+      )
+      const offer = lastChips()
+      expect(offer.body).toBe(
+        "Lunch sits today 16:05–16:50, as you asked: it sits outside lunch's usual window, 12:00–14:00. It stood today 12:30–13:15 before."
+      )
+      const [back] = offer.choices!
+      await useMew.getState().pickChoice(offer.id, back.id)
+      await tick()
+      expect(byId('lunch')).toMatchObject({ startMin: 12 * 60 + 30, endMin: 13 * 60 + 15 })
+    }
+  )
+
+  it('a meal moved inside its window lands quietly, with nothing to put back', async () => {
+    await boot([block({ id: 'lunch', title: 'Lunch', startMin: 12 * 60, endMin: 12 * 60 + 45 })])
+    await say('move lunch to 13:00')
+    await tick()
+    expect(replyLine()).toBe('Moved — Lunch now lives today at 13:00.')
+    expect(chat().some((m) => m.choices?.some((c) => c.id === 'back'))).toBe(false)
   })
 
   it("MEW's own choice still goes around: a move with no time stays clear of the call", async () => {

@@ -97,7 +97,13 @@ import {
   type TimeWindow,
 } from '../domain/scheduler'
 import { eveningStartOf, ownPassDay, plannableLabel, plannableOf } from '../domain/plannable'
-import { correctMeal, mealClassOf, scaffoldDay, scaffoldLine } from '../domain/sustenance'
+import {
+  correctMeal,
+  mealClassOf,
+  mealWindowNote,
+  scaffoldDay,
+  scaffoldLine,
+} from '../domain/sustenance'
 import { CAPTURE_NUDGE_NOTE, DRIFT_OFFER_NOTE } from '../adapters/model/modelNotes'
 import {
   buildCtx,
@@ -110,8 +116,11 @@ import type { NudgeInstance } from '../domain/nudges/library'
 import { coalesceNudges } from '../domain/nudges/queue'
 import { NEW_CALENDAR_DEFAULTS } from '../domain/project'
 import { createDexieStorage, type StoragePort } from '../adapters/storage'
+import { brainRecordsOn, createBrainSync } from './brainSync'
 import { createGbrainHttp } from '../adapters/brain/gbrainHttp'
 import type { BrainPort } from '../adapters/brain/types'
+import type { BrainSyncStore, ChatDigest } from '../adapters/brain/syncStore'
+import { LEGACY_DIGESTS_MARKER } from '../adapters/storage-port'
 import {
   type BlockEventKind,
   blockEventPage,
@@ -266,7 +275,7 @@ import type { RemoteCalendar } from '../adapters/calendar/types'
 import { ReauthRequiredError } from '../adapters/calendar/types'
 import { seed } from './seed'
 
-const storage: StoragePort = createDexieStorage()
+const storage: StoragePort & BrainSyncStore = createDexieStorage()
 const notifier = createNotifier() // native on the desktop shell, browser API on web (#168)
 const log = logger.withContext('store')
 
@@ -280,6 +289,23 @@ const brain: BrainPort = createGbrainHttp({
 })
 /** brain-on truth for the store's own gates — same ranking the port reads */
 const brainOn = () => effectiveBrain(useMew.getState().settings).on
+/* the brain outbox (MEMORY S3): with brainRecords on, every memory write
+   lands with its dirty mark in one local transaction and the drain sends the
+   page. Off (today), memory writes go exactly where they always went. */
+const records = createBrainSync({
+  brain,
+  brainKey: () => effectiveBrainKey(useMew.getState().settings),
+  brainOn,
+  link: () => {
+    const s = useMew.getState()
+    const b = effectiveBrain(s.settings)
+    return `${b.url}|${b.token}|${s.brainSidecar}`
+  },
+  memory: () => useMew.getState().memory,
+  ready: () => useMew.getState().hydrated,
+  now: () => Date.now(),
+  onClose: registerCloseFlush,
+})
 /** the same truth for UI selectors: Settings health must render the EFFECTIVE
     brain (sidecar included), never the bare toggle — a running or dead sidecar
     must not look "Off" (#249). Reactive through useMew: brainSidecar ticks on
@@ -310,15 +336,85 @@ function setBrainPrefs(prefs: PrefPayload[] | null): void {
   brainPrefs = prefs
   if (useMew.getState().brainPrefs !== prefs) useMew.setState({ brainPrefs: prefs })
 }
-function refreshBrainPrefs(): void {
+/** `connected`: the brain just came on (boot, a reconnect, a restore's
+    hydrate), the one time the legacy chat-digest import looks for pages */
+function refreshBrainPrefs(connected = false): void {
   if (!brainOn()) {
     setBrainPrefs(null)
     return
   }
+  if (connected) pullLegacyChatDigests()
   void brain.listPrefs().then((prefs) => {
     setBrainPrefs(prefs)
     replayLocalPrefs(prefs)
   })
+}
+
+let legacyDigestPull: { key: string; promise: Promise<void> } | null = null
+function pullLegacyChatDigests(): void {
+  if (!brainOn()) return
+  if (
+    typeof brain.listChanged !== 'function' ||
+    typeof brain.getPage !== 'function' ||
+    typeof storage.getSyncValue !== 'function'
+  )
+    return
+  const key = effectiveBrainKey(useMew.getState().settings)
+  if (legacyDigestPull?.key === key) return
+  const promise = (async () => {
+    const marker = `${LEGACY_DIGESTS_MARKER}${key}`
+    if ((await storage.getSyncValue(marker)) === true) return
+    const feed = await brain.listChanged(undefined, { tag: 'chat-digest' })
+    if (effectiveBrainKey(useMew.getState().settings) !== key) return
+    const local = await storage.loadChatDigests()
+    const known = new Set(local.map((digest) => condensedChatSlug(digest.dayKey)))
+    let imported = 0
+    let failed = 0
+    for (const change of feed.pages) {
+      const match = /^week\/(\d{4}-\d{2}-\d{2})-chat$/.exec(change.slug)
+      if (!match || known.has(change.slug)) continue
+      if (effectiveBrainKey(useMew.getState().settings) !== key) return
+      try {
+        const page = await brain.getPage(change.slug)
+        const lines = (page?.body ?? '')
+          .split('\n')
+          .filter((line) => line.startsWith('- '))
+          .map((line) => line.slice(2))
+        if (!page || !lines.length) {
+          failed++
+          continue
+        }
+        if (effectiveBrainKey(useMew.getState().settings) !== key) return
+        const ts = Date.parse(page.updatedAt ?? change.updatedAt)
+        await storage.putChatDigest({
+          dayKey: match[1],
+          lines,
+          ts: Number.isFinite(ts) ? ts : 0,
+        })
+        known.add(change.slug)
+        imported++
+      } catch {
+        failed++
+      }
+    }
+    if (effectiveBrainKey(useMew.getState().settings) !== key) return
+    if (imported) await writeBackup(await storage.exportJson())
+    if (failed) {
+      log.warn('chat-digest/import', {
+        note: `${failed} legacy digest page(s) stayed unchanged for a later retry`,
+        imported,
+      })
+    } else {
+      await storage.putSyncValue(marker, true)
+    }
+  })()
+    .catch((err) => {
+      log.warn('chat-digest/import', { note: 'legacy digest import will retry on reconnect' }, err)
+    })
+    .finally(() => {
+      if (legacyDigestPull?.key === key) legacyDigestPull = null
+    })
+  legacyDigestPull = { key, promise }
 }
 
 /* #15: what the owner told MEW while the brain was away (or forgot since) reaches
@@ -528,6 +624,8 @@ export interface MewState {
       exhausted. Returns how many messages arrived (0 = history fully loaded);
       flips chatHasEarlier off on the final page. Concurrent calls coalesce. */
   loadEarlierChat(): Promise<number>
+  /** Every locally held chat digest, including after a brainless restore. */
+  loadChatDigests(): Promise<ChatDigest[]>
   tick(): void
   activity(): void
   interruption(): void
@@ -1310,9 +1408,18 @@ function driftReply(
   placed: Block,
   todayKey: string,
   nowMin: number,
-  prefs: PrefPayload[]
-): { blocks: Block[]; note: string; driftedIds: string[]; stuckIds: string[] } {
-  const res = driftCollisions(blocks, placed, todayKey, nowMin, prefs)
+  prefs: PrefPayload[],
+  /* PLANNER 1b: a drag holds the owner's protected blocks where they are */
+  holdProtected = false
+): {
+  blocks: Block[]
+  note: string
+  /** the drift alone, in owner words (a drag names its overlaps itself) */
+  driftNote: string
+  driftedIds: string[]
+  stuckIds: string[]
+} {
+  const res = driftCollisions(blocks, placed, todayKey, nowMin, prefs, holdProtected)
   let next = blocks
   const driftedIds: string[] = []
   const moved: string[] = []
@@ -1343,6 +1450,7 @@ function driftReply(
   return {
     blocks: next,
     note: `${driftPart}${fixedPart}${stuckPart}${restPart}`,
+    driftNote: driftPart,
     driftedIds,
     stuckIds: res.stuck.map((b) => b.id),
   }
@@ -1486,8 +1594,17 @@ export const useMew = create<MewState>((set, get) => {
     queueBackup()
   }
   const persistChat = (msgs: ChatMessage[]) => storage.putChat(msgs).catch(() => {})
+  /* with brainRecords on, the outbox writes the rows with their marks; if it
+     cannot (its chunk failed to load, its ledger failed), the rows are saved
+     the plain way, and the next boot's safety net marks again any page that
+     had already landed */
   const persistMemory = (evs: MewState['memory']) => {
-    storage.putMemory(evs).catch(() => {})
+    if (brainRecordsOn())
+      records.save(evs).catch((err) => {
+        log.warn('brain-outbox/save', { note: 'saved on the device without a mark' }, err)
+        storage.putMemory(evs).catch(() => {})
+      })
+    else storage.putMemory(evs).catch(() => {})
     queueBackup()
   }
   /* undo (#162) clears the memory events its reversed tool logged (a completion,
@@ -1495,7 +1612,12 @@ export const useMew = create<MewState>((set, get) => {
      event (memory is otherwise append-only). */
   const persistDeleteMemory = (ids: string[]) => {
     if (!ids.length) return
-    storage.deleteMemory(ids).catch(() => {})
+    if (brainRecordsOn())
+      records.remove(ids).catch((err) => {
+        log.warn('brain-outbox/remove', { note: 'removed on the device without a mark' }, err)
+        storage.deleteMemory(ids).catch(() => {})
+      })
+    else storage.deleteMemory(ids).catch(() => {})
     queueBackup()
   }
   const persistSettings = (st: Settings) => {
@@ -1596,7 +1718,7 @@ export const useMew = create<MewState>((set, get) => {
     onBrainEndpoint((e) => {
       setSidecarBrain(e)
       set({ brainSidecar: sidecarStatus() })
-      refreshBrainPrefs()
+      refreshBrainPrefs(true)
       maybeBackfillBrain()
     })
     /* pull both snapshots too: the shell beats "starting" while React is
@@ -1606,7 +1728,7 @@ export const useMew = create<MewState>((set, get) => {
     void Promise.all([brainEndpoint(), brainStatus()]).then(([e, s]) => {
       adoptSidecarSnapshot(e, s)
       if (e) {
-        refreshBrainPrefs()
+        refreshBrainPrefs(true)
         maybeBackfillBrain() // pre-hydrate adoptions are re-offered by hydrate's own call
       }
       set({ brainSidecar: sidecarStatus() })
@@ -1799,6 +1921,7 @@ export const useMew = create<MewState>((set, get) => {
      prune — locally bounded store, old conversations recallable instead of
      dead scrollback. Two hard laws:
        · brainless profiles prune NOTHING — no brain, no condensation, ever;
+       · the digest is stored locally and queued for backup BEFORE the brain write;
        · a day prunes only on PROOF its digest landed. ingest never throws
          (failures are swallowed to a health flip), so proof is a read-back:
          the digest page's links must include the day page. The digest is an
@@ -1834,6 +1957,12 @@ export const useMew = create<MewState>((set, get) => {
       for (const [day, msgs] of byDay) {
         const page = condenseChatPage(msgs, day)
         if (page) {
+          const lines = (page.body ?? '')
+            .split('\n')
+            .filter((line) => line.startsWith('- '))
+            .map((line) => line.slice(2))
+          await storage.putChatDigest({ dayKey: day, lines, ts: msgs[msgs.length - 1].ts })
+          queueBackup()
           await brain.ingest(page)
           /* the proof: the digest's link to its day page is readable back.
              Absent (brain down, write lost), the day stays — next debrief
@@ -1924,7 +2053,8 @@ export const useMew = create<MewState>((set, get) => {
   }
 
   function logMemory(ev: Omit<MewState['memory'][number], 'id' | 'ts'> & { ts?: number }) {
-    const full = { id: uid(), ts: ev.ts ?? nowFn(), ...ev }
+    /* with brainRecords on, a new event carries the device it was created on */
+    const full = { id: uid(), ts: ev.ts ?? nowFn(), ...ev, ...records.origin() }
     set((s) => ({ memory: [...s.memory, full] }))
     persistMemory([full])
   }
@@ -4237,9 +4367,18 @@ export const useMew = create<MewState>((set, get) => {
     if (grant) {
       clashPart = sharedTimeNote([...grant.shares, ...grant.refuse]) // #49: as the owner said — no drift
     } else if (landedBlock.tag === 'work' && !week.isBackground(landedBlock)) {
-      const d = driftReply(moved, landedBlock, todayKey, minOfDay(now), prefs)
+      /* a drag holds the owner's protected blocks: the drop lands where it
+         fell, they stay, and the reply and put-back name them (browser 4a) */
+      const d = driftReply(
+        moved,
+        landedBlock,
+        todayKey,
+        minOfDay(now),
+        prefs,
+        offerBack === 'gesture'
+      )
       moved = d.blocks
-      clashPart = d.note
+      clashPart = offerBack === 'gesture' ? d.driftNote : d.note
       moveStuck = d.stuckIds
     } else {
       const landed = week.conflictsWith(
@@ -4250,7 +4389,7 @@ export const useMew = create<MewState>((set, get) => {
         target.id,
         prefs
       )
-      clashPart = clashNote(landed, prefs)
+      clashPart = offerBack === 'gesture' ? '' : clashNote(landed, prefs) // a drag words its own
     }
     setBlocks(moved)
     noteReferentId(target.id) // the turn touched one block — "it" now points here
@@ -4271,16 +4410,45 @@ export const useMew = create<MewState>((set, get) => {
             offerBack === 'gesture'
           )
         : []
-    const backOffered = held.length
+    /* browser 4d: a meal the owner moved outside its window lands there, the
+       note names the window, and the way back waits, as for a new meal */
+    const windowNote =
+      offerBack !== 'none' && (toStartMin != null || relStartMin != null)
+        ? mealWindowNote(target.title, start, start + week.duration(target), prefs)
+        : null
+    const backNotes = windowNote ? [...held, windowNote] : held
+    const backOffered = backNotes.length
       ? offerPutBack(
           target.id,
           { dayKey: target.dayKey, startMin: target.startMin, endMin: target.endMin },
           todayKey,
-          held,
+          backNotes,
           target.external
         )
       : false
-    return `Moved — ${target.title.split('—')[0].trim()} now lives ${landKey === todayKey ? 'today' : fmtDowLong(landKey)} at ${fmtTime(start)}${landNotes.length ? ` — ${notesText(landNotes)}` : ''}.${landAlt ? ` The other option is ${placementLabel(landAlt, todayKey)}${altOffered ? ', one tap away on screen' : ''}.` : ''}${clashPart}${moveAsk ? ' The options for that overlap are on screen.' : ''}${target.external ? ' It is your own copy now; your calendar keeps the original.' : ''}${backOffered ? ` Putting it back at ${fmtTime(target.startMin)} is one tap away on screen.` : ''}`
+    /* the reply speaks to the owner: a drag names every overlap in owner words
+       (what it shares, and what kind of time that is); a typed move keeps the
+       clash note the model reads, which the keyless floor trims to owner words */
+    const at = start
+    const until = start + week.duration(target)
+    const sharedWords: PlacementNote[] =
+      offerBack === 'gesture'
+        ? week
+            .conflictsWith(moved, landKey, at, until, target.id, prefs)
+            .sort((a, b) => a.startMin - b.startMin)
+            .map(
+              (c) =>
+                held.find((n) => n.blockId === c.id) ?? {
+                  kind: 'overlaps' as const,
+                  text: `shares ${fmtTime(Math.max(c.startMin, at))}–${fmtTime(Math.min(c.endMin, until))} with ${c.title.split('—')[0].trim()}`,
+                  blockId: c.id,
+                }
+            )
+        : []
+    const ownWords = windowNote ? [...sharedWords, windowNote] : sharedWords
+    /* one sentence: where it lives, then what it costs; the period closes it */
+    const notePart = `${landNotes.length ? ` — ${notesText(landNotes)}` : ''}${clashPart}${ownWords.length ? ` — it ${notesText(ownWords)}` : ''}`
+    return `Moved — ${target.title.split('—')[0].trim()} now lives ${landKey === todayKey ? 'today' : fmtDowLong(landKey)} at ${fmtTime(start)}${notePart}.${landAlt ? ` The other option is ${placementLabel(landAlt, todayKey)}${altOffered ? ', one tap away on screen' : ''}.` : ''}${moveAsk ? ' The options for that overlap are on screen.' : ''}${target.external ? ' It is your own copy now; your calendar keeps the original.' : ''}${backOffered ? ` Putting it back at ${fmtTime(target.startMin)} is one tap away on screen.` : ''}`
   }
 
   /* ── granular calendar ops (#335) ────────────────────────────────────────
@@ -5494,7 +5662,7 @@ export const useMew = create<MewState>((set, get) => {
        brain mirrors it when connected, and a restated rule upserts both
        sides (slug = kind+match in the brain; newest event wins locally) */
     logMemory({ kind: 'preference', dayKey: dayKey(new Date(get().nowMs)), pref })
-    if (brainOn()) {
+    if (brainOn() && !brainRecordsOn()) {
       void brain.ingest(prefPage(pref)).then(() => refreshBrainPrefs())
     }
     return `Remembered — ${pref.match} ${pref.value}.`
@@ -5533,7 +5701,9 @@ export const useMew = create<MewState>((set, get) => {
       dayKey: dayKey(new Date(get().nowMs)),
       pref: { kind: pref.kind, match: pref.match, value: '', stated: '' },
     })
-    if (brainOn()) void brain.ingest(forgottenPrefPage(pref)).then(() => refreshBrainPrefs())
+    /* MEMORY S3: with brain records on, the outbox carries the change */
+    if (brainOn() && !brainRecordsOn())
+      void brain.ingest(forgottenPrefPage(pref)).then(() => refreshBrainPrefs())
     else refreshBrainPrefs()
   }
 
@@ -5543,7 +5713,7 @@ export const useMew = create<MewState>((set, get) => {
     if (!prefs.length) return
     const today = dayKey(new Date(get().nowMs))
     for (const pref of prefs) logMemory({ kind: 'preference', dayKey: today, pref })
-    if (brainOn())
+    if (brainOn() && !brainRecordsOn())
       void Promise.all(prefs.map((p) => brain.ingest(prefPage(p)))).then(() => refreshBrainPrefs())
   }
 
@@ -7050,13 +7220,17 @@ export const useMew = create<MewState>((set, get) => {
         offerUpdate(stagedUpdateVersion)
         stagedUpdateVersion = null
       }
-      refreshBrainPrefs()
+      refreshBrainPrefs(true)
       /* a brain already on at boot (persisted Settings opt-in, or a sidecar
          adopted before memory loaded) gets its offer now that memory exists */
       maybeBackfillBrain()
       /* nobody waits on hydrate to paint (App fires and forgets it); a caller
          that does (a test, a restore) gets the reader in too */
       await reader
+    },
+
+    loadChatDigests() {
+      return storage.loadChatDigests()
     },
 
     async loadEarlierChat() {
@@ -7830,7 +8004,7 @@ export const useMew = create<MewState>((set, get) => {
                changes nothing and spends no undo slot. */
             snapshotForUndo()
             logMemory({ kind: 'learned_rule', dayKey: todayKey, rule })
-            if (brainOn()) void brain.ingest(learnedRulePage(rule))
+            if (brainOn() && !brainRecordsOn()) void brain.ingest(learnedRulePage(rule))
             post([mewMsg("Got it — I'll just do that from now on.")])
             markUndoLeft()
           }
@@ -8657,7 +8831,7 @@ export const useMew = create<MewState>((set, get) => {
          unlike the forget below, where there is. */
       snapshotForUndo()
       logMemory({ kind: 'learned_rule', dayKey: dayKey(new Date(get().nowMs)), rule })
-      if (brainOn()) void brain.ingest(learnedRulePage(rule))
+      if (brainOn() && !brainRecordsOn()) void brain.ingest(learnedRulePage(rule))
       markUndoLeft()
     },
     forgetRule(match) {
@@ -8947,7 +9121,7 @@ export const useMew = create<MewState>((set, get) => {
         maybeBackfillBrain()
         /* #15: the connect re-reads the brain's rulebook, and that read replays
            whatever the owner told MEW while it was away (once, idempotently) */
-        refreshBrainPrefs()
+        refreshBrainPrefs(true)
       }
     },
 
@@ -9003,6 +9177,8 @@ export const useMew = create<MewState>((set, get) => {
     async importData(json: string) {
       await storage.importJson(json)
       await get().hydrate()
+      /* MEMORY S3: the brain gets the restored copy as new; nothing is retired */
+      if (brainRecordsOn()) await records.restored().catch(() => {})
       get().tick()
       post([
         mewMsg(
@@ -9440,6 +9616,9 @@ export const useMew = create<MewState>((set, get) => {
     },
   }
 })
+/* the outbox boots once memory has loaded, and sends what waited whenever
+   the brain comes back or changes */
+useMew.subscribe(() => records.observe())
 
 /** The store's tool executor, the same one every chat turn uses: every tool
     a model can call, wired to the store's one mutation path, the undo snapshot

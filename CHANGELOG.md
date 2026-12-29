@@ -42,8 +42,14 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
 - A time you name now lands where you said, even over a meeting, a calendar event or your protected
   rest, typed or dragged. MEW names what it shares time with and puts "put it back" (or the nearest
   clear time) one tap away. A calendar event you drag becomes your own copy, your calendar stays as it
-  was, and "put it back" or undo brings the event back, following your calendar again. A meal the model times outside its usual window lands as
-  placed, with its in-window slot one tap away. MEW's own picks still go around all of these.
+  was, and "put it back" or undo brings the event back, following your calendar again. A block you
+  drag onto a protected block lands there and the protected block stays where it is. A meal you
+  move outside its usual window lands there, the reply names the window, and "put it back" waits;
+  a meal the model times outside its window lands as placed, with its in-window slot one tap away.
+  MEW's own picks still go around all of these.
+- Condensed chat days now stay on this device, travel in backups, and restore without a brain.
+  Digests the brain already holds come home the next time MEW connects to it, and restoring a
+  backup from an earlier version keeps the ones on this device.
 
 ### Under the hood
 - The main-bundle CI budget rises from 440 KB to 520 KB for v2026.12-rc2, making room for
@@ -62,6 +68,14 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   JSON block, and read back exactly. Dates and times like 2026-12-29 and 7:00 stay as written, and
   an older MEW on the same brain still reads every rule this one keeps. The pages MEW writes today
   stay exactly as they are until that switch.
+- Brain sync gains acknowledged record writes, complete change-feed pagination, and page reads that
+  recognise a missing page.
+- MEW can keep its brain in step with what it remembers: each memory change is saved on the device
+  together with a note that its page needs sending, and the page goes once the brain answers. Ten
+  quick edits send one page, a change made while the brain is away goes the moment it is back, and a
+  launch after a crash or a quit sends whatever was still waiting. Restoring a backup sends the
+  restored memory afresh and leaves alone whatever the backup lacks. It loads only when switched on,
+  and stays off until the brain becomes MEW's memory of record, so MEW behaves exactly as today.
 
 ## [2026.12.0] — 2026-12-29
 

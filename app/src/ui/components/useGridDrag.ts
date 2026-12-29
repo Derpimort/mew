@@ -33,8 +33,6 @@ export interface GridDrag {
       in dragGeometry.ts): the view paints them, and the ghost, with the calm
       'lands with a note' tint. Every drop lands (PLANNER slice 1b). */
   dragNoted: Set<string>
-  /** the block bouncing back after a rejected drop: none since slice 1b */
-  bouncedId: string | null
   /** attach to the grid container — column rects + ghost coords are read from it */
   gridRef: React.RefObject<HTMLDivElement | null>
   /** call on a block's onMouseDown to arm a potential drag (move) */
@@ -219,7 +217,6 @@ export function useGridDrag(H: number, onArm: () => void): GridDrag {
     drag,
     ghostBox,
     dragNoted,
-    bouncedId: null,
     gridRef,
     beginPress,
     beginResize,
