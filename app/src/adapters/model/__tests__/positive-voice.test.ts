@@ -33,7 +33,7 @@ const NEGATION = /\b(never|not|no|without|nothing|neither|nor|cannot)\b|\w+n't/g
 const negations = (text: string) => (text.match(NEGATION) ?? []).length
 
 /** Today's counts. They only come down. */
-const CEILING = { voice: 70, tools: 47, contextNotes: 6 } as const
+const CEILING = { voice: 70, tools: 43, contextNotes: 6 } as const
 
 /** every `description` string in a tool registry, at any depth */
 function descriptions(o: unknown, out: string[] = []): string[] {
