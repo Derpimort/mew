@@ -33,6 +33,14 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
 - Condensed chat days now stay on this device, travel in backups, and restore without a brain.
   Digests the brain already holds come home the next time MEW connects to it, and restoring a
   backup from an earlier version keeps the ones on this device.
+- On the desktop, MEW now keeps its memory in its brain. The first launch saves a copy of memory as
+  it is to Documents/MEW/mew-backup-before-brain.json, then moves every rule and day of history in:
+  rules an earlier MEW wrote there are upgraded in place, a rule only the brain holds becomes yours
+  here, and one line says what moved. Every change is saved on the device first and reaches the
+  brain as soon as it answers, so the week plans as before while the brain is away, and a move cut
+  off partway picks up where it stopped. Settings shows where memory is kept and how many changes
+  are waiting, with one switch to keep it on this device. With your own gbrain connected, MEW asks
+  once whether to keep memory there.
 
 ### Under the hood
 - The main-bundle CI budget rises from 440 KB to 520 KB for v2026.12-rc2, making room for
