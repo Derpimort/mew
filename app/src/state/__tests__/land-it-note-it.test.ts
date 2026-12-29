@@ -25,6 +25,8 @@ vi.mock('../../adapters/brain/gbrainHttp', () => brainMock())
 vi.mock('../../adapters/model/aiAdapter', () => aiAdapterMock())
 
 import { useMew } from '../store'
+import { startDrag, startResize } from '../../ui/components/dragGeometry'
+import { dropNoted } from '../../ui/components/useGridDrag'
 
 const pristine = useMew.getState()
 const TUE = new Date(2026, 5, 9, 9, 0) // Tuesday, June 9, 09:00
@@ -142,6 +144,78 @@ describe('PLANNER slice 1b — a named time lands, noted, with a way back', () =
     expect(useMew.getState().blocks.find((b) => b.id === placed.id)).toMatchObject({
       startMin: 13 * 60,
     })
+  })
+
+  it('"put it back" on a dragged calendar event brings back the event, as undo does: its link returns and a later calendar change reaches it', async () => {
+    await boot([{ ...review(), startMin: 16 * 60, endMin: 17 * 60 }, call()])
+    const before = { ...byId('rev') }
+    expect(useMew.getState().dragMove('rev', TODAY, 14 * 60)).toBe('moved')
+    expect(byId('rev').external).toBeUndefined() // MEW's own copy while it sits there
+    expect(useMew.getState().settings.dismissedEvents).toContain('work:r1')
+    await tick()
+
+    const offer = lastChips()
+    const [back] = offer.choices!
+    expect(back.label).toBe('put it back')
+    expect(back.preview!.ghosts[0]).toMatchObject({
+      kind: 'move',
+      blockId: 'rev',
+      startMin: 16 * 60,
+      relinks: { calId: 'work', eventId: 'r1' },
+    })
+    await useMew.getState().pickChoice(offer.id, back.id)
+    await tick()
+    expect(byId('rev')).toEqual(before) // the end state undo restores
+    expect(useMew.getState().settings.dismissedEvents ?? []).not.toContain('work:r1')
+    expect(chat().at(-1)!.body).toBe(
+      'Back as it was — Team review runs 16:00–17:00 again, as your calendar has it, and its changes there reach MEW again.'
+    )
+
+    /* the organizer moves it in the calendar: the next sync reaches the block */
+    useMew
+      .getState()
+      .simulatePull([
+        { calId: 'work', eventId: 'r1', title: 'Team review', startMin: 17 * 60, endMin: 18 * 60 },
+      ])
+    expect(byId('rev')).toMatchObject({ startMin: 17 * 60, endMin: 18 * 60 })
+  })
+
+  it('"put it back" on a resized calendar event returns its length and its link', async () => {
+    await boot([{ ...review(), startMin: 13 * 60, endMin: 14 * 60 }, call()])
+    const before = { ...byId('rev') }
+    expect(useMew.getState().dragMove('rev', TODAY, 13 * 60, 120)).toBe('resized')
+    expect(byId('rev')).toMatchObject({ startMin: 13 * 60, endMin: 15 * 60, external: undefined })
+    await tick()
+
+    const offer = lastChips()
+    const [back] = offer.choices!
+    expect(back.preview!.ghosts[0]).toMatchObject({
+      kind: 'resize',
+      relinks: { calId: 'work', eventId: 'r1' },
+    })
+    await useMew.getState().pickChoice(offer.id, back.id)
+    await tick()
+    expect(byId('rev')).toEqual(before)
+    expect(useMew.getState().settings.dismissedEvents ?? []).not.toContain('work:r1')
+  })
+
+  it('the drag glow marks what the drop lands beside, the blocks its reply names; nothing bounces (#249)', async () => {
+    const reading = block({ id: 'read', title: 'Reading', startMin: 13 * 60, endMin: 14 * 60 })
+    await boot([block({ id: 'paper' }), reading, call()])
+    /* a move to 13:30 overlaps Reading (own flexible) and the fixed call */
+    const move = { ...startDrag(byId('paper'), 0), toStartMin: 13 * 60 + 30 }
+    expect(dropNoted(useMew.getState().blocks, move).map((b) => b.id)).toEqual(['call'])
+    /* a resize moves nothing out of the way: every overlap is noted */
+    const grow = { ...startResize(byId('read'), 'bottom'), durationMin: 90 }
+    expect(dropNoted(useMew.getState().blocks, grow).map((b) => b.id)).toEqual(['call'])
+    const wide = { ...startResize(byId('paper'), 'bottom'), durationMin: 270 }
+    expect(dropNoted(useMew.getState().blocks, wide).map((b) => b.id)).toEqual(['read', 'call'])
+
+    expect(useMew.getState().dragMove('paper', TODAY, 13 * 60 + 30)).toBe('moved')
+    await tick()
+    expect(byId('paper')).toMatchObject({ startMin: 13 * 60 + 30 })
+    const [, keep] = lastChips().choices!
+    expect(keep.preview!.notes.map((n) => n.blockId)).toEqual(['call'])
   })
 
   it("MEW's own choice still goes around: a move with no time stays clear of the call", async () => {

@@ -1509,6 +1509,17 @@ export const useMew = create<MewState>((set, get) => {
     set({ settings: next })
     persistSettings(next)
   }
+  /** the way back from dismissExternal: these events read from their calendar
+      again on the next sync (undo, and "put it back" on a moved event) */
+  const liftTombstones = (keys: string[]) => {
+    const lift = new Set(keys)
+    const cur = get().settings
+    const dismissed = cur.dismissedEvents ?? []
+    if (!dismissed.some((k) => lift.has(k))) return
+    const next = { ...cur, dismissedEvents: dismissed.filter((k) => !lift.has(k)) }
+    set({ settings: next })
+    persistSettings(next)
+  }
   /** detach an imported block from its source so the user's change sticks */
   const detachExternal = (blocks: Block[], id: string): Block[] =>
     blocks.map((b) => (b.id === id ? { ...b, external: undefined } : b))
@@ -2281,19 +2292,26 @@ export const useMew = create<MewState>((set, get) => {
      or protected rest. The reply names what it shares time with, and this one
      chips message carries the way back: "put it back" applies its own preview
      (the block returns to where it stood, one undo step); "keep it here" leaves
-     the week as it is, its preview carrying the overlap notes as data. */
+     the week as it is, its preview carrying the overlap notes as data. A
+     calendar event the gesture made MEW's own copy comes back as that event:
+     its ghost carries the calendar link (`relinks`), so the pick restores it
+     exactly as undo does. */
   function offerPutBack(
     blockId: string,
     from: { dayKey: string; startMin: number; endMin: number },
     todayKey: string,
-    notes: PlacementNote[]
+    notes: PlacementNote[],
+    link?: Block['external']
   ): boolean {
     const b = get().blocks.find((x) => x.id === blockId)
     const word = dayWord(from.dayKey, todayKey)
     if (!b || !word || !notes.length) return false
     const base = b.title.split('—')[0].trim()
     const resized = from.endMin - from.startMin !== week.duration(b)
-    const back = ghostOf(resized ? 'resize' : 'move', b, from)
+    const back = {
+      ...ghostOf(resized ? 'resize' : 'move', b, from),
+      ...(link ? { relinks: { calId: link.calId, eventId: link.eventId } } : {}),
+    }
     const reply = resized
       ? `make ${base} at ${fmtTime(b.startMin)} ${from.endMin - from.startMin} min`
       : `move the ${base} at ${fmtTime(b.startMin)} to ${word} at ${fmtTime(from.startMin)}`
@@ -2338,6 +2356,9 @@ export const useMew = create<MewState>((set, get) => {
           .map((g) => {
             const b = get().blocks.find((x) => x.id === g.blockId)
             if (!b) return ''
+            /* slice 1b: a calendar event comes back as that event, as undo
+               brings it: its span, its link, and the next sync reading it */
+            if (g.relinks) return relinkPutBack(b, g, g.relinks)
             /* a length coming back: the span returns as it stood, nothing else moves */
             if (g.kind === 'resize') {
               setBlocks(week.move(get().blocks, b.id, g.dayKey, g.startMin, g.endMin - g.startMin))
@@ -2355,6 +2376,25 @@ export const useMew = create<MewState>((set, get) => {
       log.error('pickChoice/applyPreview', {}, err)
     }
     return true
+  }
+
+  /** "put it back" on a calendar event the owner moved: the block returns to
+      the event's span, takes its calendar link back, and the tombstone lifts,
+      so the next sync follows the event again (the state undo restores). */
+  function relinkPutBack(
+    b: Block,
+    to: { dayKey: string; startMin: number; endMin: number },
+    link: { calId: string; eventId: string }
+  ): string {
+    const back = week
+      .move(get().blocks, b.id, to.dayKey, to.startMin, to.endMin - to.startMin)
+      .map((x) => (x.id === b.id ? { ...x, external: { ...link } } : x))
+    setBlocks(back)
+    liftTombstones([`${link.calId}:${link.eventId}`])
+    noteReferentId(b.id)
+    const prefs = activePrefsFrom(get().memory, brainOn() ? brainPrefs : null)
+    const clash = week.conflictsWith(back, to.dayKey, to.startMin, to.endMin, b.id, prefs)
+    return `Back as it was — ${b.title.split('—')[0].trim()} runs ${fmtTime(to.startMin)}–${fmtTime(to.endMin)} again, as your calendar has it, and its changes there reach MEW again.${clashNote(clash, prefs)}`
   }
 
   let pendingEstimatePad: { ids: string[]; factor: number; focusClass: FocusClass } | null = null
@@ -3255,9 +3295,11 @@ export const useMew = create<MewState>((set, get) => {
          through the SCORER above, so an EXPLICIT meal time (a plan_blocks
          reshape, never the auto floor) bypasses them and the model's own meal
          arithmetic lands uncorrected. Check any meal-classified block placed
-         at a model-derived time and pull it to the nearest sane slot; a time
-         in the USER's own words (startStated) is kept, named once. Pure
-         domain, so keyed and keyless behave identically. */
+         at a model-derived time: since slice 1b (owner answer Q5) one outside
+         its window lands as asked, the reply names the window, and the
+         in-window slot is the one-tap alternative; a time in the USER's own
+         words (startStated) is kept, named once. Pure domain, so keyed and
+         keyless behave identically. */
       let mealAlt: { alternative: Placement; notes: PlacementNote[] } | null = null
       if (start != null && !bg && p.startMin != null && mealClassOf(p.title)) {
         const occupied = existing ? blocks.filter((b) => b.id !== existing.id) : blocks
@@ -4202,7 +4244,8 @@ export const useMew = create<MewState>((set, get) => {
           target.id,
           { dayKey: target.dayKey, startMin: target.startMin, endMin: target.endMin },
           todayKey,
-          held
+          held,
+          target.external
         )
       : false
     return `Moved — ${target.title.split('—')[0].trim()} now lives ${landKey === todayKey ? 'today' : fmtDowLong(landKey)} at ${fmtTime(start)}${landNotes.length ? ` — ${notesText(landNotes)}` : ''}.${landAlt ? ` The other option is ${placementLabel(landAlt, todayKey)}${altOffered ? ', one tap away on screen' : ''}.` : ''}${clashPart}${moveAsk ? ' The options for that overlap are on screen.' : ''}${target.external ? ' It is your own copy now; your calendar keeps the original.' : ''}${backOffered ? ` Putting it back at ${fmtTime(target.startMin)} is one tap away on screen.` : ''}`
@@ -6244,20 +6287,11 @@ export const useMew = create<MewState>((set, get) => {
     /* slice 1b: a calendar event the owner moved became MEW's own copy and its
        source was tombstoned; undo brings the event back, so the next sync keeps
        reading it from the calendar again */
-    const restoredKeys = new Set(
+    liftTombstones(
       snap.blocks
         .filter((b) => b.external)
         .map((b) => `${b.external!.calId}:${b.external!.eventId}`)
     )
-    const dismissed = get().settings.dismissedEvents ?? []
-    if (dismissed.some((k) => restoredKeys.has(k))) {
-      const next = {
-        ...get().settings,
-        dismissedEvents: dismissed.filter((k) => !restoredKeys.has(k)),
-      }
-      set({ settings: next })
-      persistSettings(next)
-    }
     if (added.length) storage.deleteBlocks(added.map((b) => b.id)).catch(() => {})
     if (snap.captures.length) persistCaptures(snap.captures)
     persistDeleteCaptures(addedCaptureIds)
@@ -8337,7 +8371,9 @@ export const useMew = create<MewState>((set, get) => {
           prefs,
           true
         )
-        const back = held.length ? offerPutBack(target.id, from, todayKey, held) : false
+        const back = held.length
+          ? offerPutBack(target.id, from, todayKey, held, target.external)
+          : false
         reply = `Resized — ${target.title.split('—')[0].trim()} now runs ${fmtTime(next.startMin)}–${fmtTime(next.endMin)} (${next.endMin - next.startMin} min)${target.external ? ', as your own copy; your calendar keeps the original' : ''}.${clashNote(clash, prefs)}${back ? ' Putting it back is one tap away on screen.' : ''}`
       } else {
         reply = moveResolved(target, toDayKey, toStartMin, undefined, false, 'gesture')

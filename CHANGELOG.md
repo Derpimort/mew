@@ -33,7 +33,7 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
 - A time you name now lands where you said, even over a meeting, a calendar event or your protected
   rest, typed or dragged. MEW names what it shares time with and puts "put it back" (or the nearest
   clear time) one tap away. A calendar event you drag becomes your own copy, your calendar stays as it
-  was, and undo brings the event back. A meal the model times outside its usual window lands as
+  was, and "put it back" or undo brings the event back, following your calendar again. A meal the model times outside its usual window lands as
   placed, with its in-window slot one tap away. MEW's own picks still go around all of these.
 
 ### Under the hood
