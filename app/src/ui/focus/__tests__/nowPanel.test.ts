@@ -77,6 +77,10 @@ describe('Now panel fields', () => {
     }
   })
 
+  it('keeps an empty off-day positive', () => {
+    expect(offDayPanelModel([], '2026-09-18').range).toBe('Open time all day')
+  })
+
   it('formats whole hours without a dangling zero', () => {
     expect(durationLabel(60)).toBe('1h')
     expect(durationLabel(95)).toBe('1h 35m')

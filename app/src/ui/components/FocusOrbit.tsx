@@ -238,13 +238,37 @@ export function FocusOrbit({
       ),
     [vis, radii]
   )
+  const fontValue = (base: number, minimum: number) =>
+    textMode === 'readable' ? Math.max(minimum, base * dialScale) / dialScale : base
+  const timeNoteFor = (block: Block) => {
+    const span = crossDaySpan(block.startMin, block.endMin)
+    const dueBg = isBackground(block) && block.due != null
+    return dueBg
+      ? `due ${fmtTime(block.due!)}`
+      : span.continuesAfter
+        ? `→ ${fmtTime(span.endLabelMin)}`
+        : span.continuesFrom
+          ? `ends ${fmtTime(span.endLabelMin)}`
+          : isToday && isRunning(block, nowH)
+            ? `→ ${fmtTime(block.endMin)}`
+            : `@ ${fmtTime(block.startMin)}`
+  }
   const labels = useMemo(() => {
     if (textMode === 'none') return new Map()
     if (textMode === 'all') return allLabels
     return new Map(
-      [...allLabels].filter(([, label]) => labelBudget(label.x, label.right, 11.5) * dialScale >= 6)
+      [...allLabels].filter(([id, label]) => {
+        const block = vis.find((item) => item.id === id)!
+        const note = timeNoteFor(block)
+        const titleFont = fontValue(11.5, 11)
+        const timeFont = fontValue(9, 10)
+        const reserve = note.length * timeFont * 0.62 + 6
+        const timeFits = labelBudget(label.x, label.right, timeFont, 6) * dialScale >= note.length
+        const titleFits = labelBudget(label.x, label.right, titleFont, reserve) * dialScale >= 1
+        return timeFits && titleFits
+      })
     )
-  }, [allLabels, dialScale, textMode])
+  }, [allLabels, dialScale, textMode, vis, nowH, isToday])
   const textSize = (base: number, minimum: number) =>
     textMode === 'readable'
       ? `calc(max(${minimum}px, ${base}px * var(--dial-s, 1)) / var(--dial-s, 1))`
@@ -584,15 +608,7 @@ export function FocusOrbit({
             },
           }
           const title = b.title.split('—')[0].trim()
-          const timeNote = dueBg
-            ? `due ${fmtTime(b.due!)}`
-            : span.continuesAfter
-              ? `→ ${fmtTime(span.endLabelMin)}` // runs into tomorrow; show its real end
-              : span.continuesFrom
-                ? `ends ${fmtTime(span.endLabelMin)}` // tail of a block that began yesterday
-                : isToday && isRunning(b, nowH)
-                  ? `→ ${fmtTime(b.endMin)}`
-                  : `@ ${fmtTime(b.startMin)}`
+          const timeNote = timeNoteFor(b)
           const arcPath = rArc(OG.cx, OG.cy, r, d0, d1)
           return (
             <g key={b.id} data-block-id={b.id}>
@@ -765,12 +781,15 @@ export function FocusOrbit({
                       FULL title wraps into stacked lines instead — the reveal
                       exists to read the task, so no characters are eaten. */}
                   {(() => {
-                    const font = isH ? 13 : 11.5
+                    const font = fontValue(isH ? 13 : 11.5, 11)
                     if (isH || isF) {
                       /* an edge-hugging anchor is nudged inward until a line
                          can hold ~14 chars — wrapped words, not broken ones */
                       const ax = revealAnchorX(lbl.x, lbl.right, font)
-                      const lines = wrapLabel(title, labelBudget(ax, lbl.right, font))
+                      const lines = wrapLabel(
+                        title,
+                        Math.floor(labelBudget(ax, lbl.right, font) * dialScale)
+                      )
                       const lineH = 15
                       return (
                         <>
@@ -797,7 +816,11 @@ export function FocusOrbit({
                         </>
                       )
                     }
-                    const budget = labelBudget(lbl.x, lbl.right, font, timeNote.length * 5.6 + 6)
+                    const timeFont = fontValue(9, 10)
+                    const budget = Math.floor(
+                      labelBudget(lbl.x, lbl.right, font, timeNote.length * timeFont * 0.62 + 6) *
+                        dialScale
+                    )
                     return (
                       <>
                         {fitLabel(title, Math.min(budget, 19))}{' '}

@@ -24,7 +24,9 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
 
 ### Added
 - Focus pairs a smaller, fully interactive dial with a current-slot panel and a responsive, keyboard-readable day
-  list that fits the available space; dial size and list/panel modes can be tried with URL overrides.
+  list that fits the available space. Readable is the default dial text mode, with labels that cannot fit hidden;
+  the dial folds into the list below 680px of stage height. Dial size and list/panel/text modes can be tried with
+  URL overrides.
 
 ### Under the hood
 - The app's animation runtime is now Motion 15.0.3, and its layout and drag code loads only when needed,

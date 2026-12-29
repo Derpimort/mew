@@ -43,6 +43,29 @@ for (let index = 0; index < arcCount; index++) {
   await page.waitForSelector('.nx-card.center', { state: 'detached' })
 }
 
+const labelBounds = await page.locator('.pri-lbl').evaluateAll((labels) =>
+  labels.map((label) => {
+    const box = label.getBBox()
+    const view = label.ownerSVGElement.viewBox.baseVal
+    return {
+      text: label.textContent,
+      left: box.x,
+      right: box.x + box.width,
+      viewLeft: view.x,
+      viewRight: view.x + view.width,
+    }
+  })
+)
+assert(
+  labelBounds.every(
+    (label) => label.left >= label.viewLeft - 0.5 && label.right <= label.viewRight + 0.5
+  ),
+  `every label stays inside the dial viewBox: ${JSON.stringify(labelBounds)}`
+)
+const labelText = labelBounds.map((label) => label.text).join(' ')
+assert(labelText.includes('@ 13:00'), '13:00 is never clipped to @ 1')
+assert(!/@ \d{1,2}$/.test(labelText), 'no visible label ends at a clipped hour')
+
 const keyboard = await page.locator('.focus-row').evaluateAll((rows) =>
   rows.map((row) => ({
     tabIndex: row.tabIndex,

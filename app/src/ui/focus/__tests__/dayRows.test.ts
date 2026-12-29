@@ -64,6 +64,11 @@ describe('Focus day rows', () => {
     expect(rows.some((row) => row.relation === 'current')).toBe(false)
   })
 
+  it('never marks NEXT on a past or future day', () => {
+    const rows = dayRowsFor(blocks, DAY, 10 * 60, false)
+    expect(rows.some((row) => row.relation === 'next')).toBe(false)
+  })
+
   it('anchors the window at the current row with one past row above', () => {
     const rows = dayRowsFor(blocks, DAY, 10 * 60, true)
     const window = windowDayRows(rows, 3)
