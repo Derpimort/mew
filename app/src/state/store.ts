@@ -97,7 +97,13 @@ import {
   type TimeWindow,
 } from '../domain/scheduler'
 import { eveningStartOf, ownPassDay, plannableLabel, plannableOf } from '../domain/plannable'
-import { correctMeal, mealClassOf, scaffoldDay, scaffoldLine } from '../domain/sustenance'
+import {
+  correctMeal,
+  mealClassOf,
+  mealWindowNote,
+  scaffoldDay,
+  scaffoldLine,
+} from '../domain/sustenance'
 import { CAPTURE_NUDGE_NOTE, DRIFT_OFFER_NOTE } from '../adapters/model/modelNotes'
 import {
   buildCtx,
@@ -1369,9 +1375,18 @@ function driftReply(
   placed: Block,
   todayKey: string,
   nowMin: number,
-  prefs: PrefPayload[]
-): { blocks: Block[]; note: string; driftedIds: string[]; stuckIds: string[] } {
-  const res = driftCollisions(blocks, placed, todayKey, nowMin, prefs)
+  prefs: PrefPayload[],
+  /* PLANNER 1b: a drag holds the owner's protected blocks where they are */
+  holdProtected = false
+): {
+  blocks: Block[]
+  note: string
+  /** the drift alone, in owner words (a drag names its overlaps itself) */
+  driftNote: string
+  driftedIds: string[]
+  stuckIds: string[]
+} {
+  const res = driftCollisions(blocks, placed, todayKey, nowMin, prefs, holdProtected)
   let next = blocks
   const driftedIds: string[] = []
   const moved: string[] = []
@@ -1402,6 +1417,7 @@ function driftReply(
   return {
     blocks: next,
     note: `${driftPart}${fixedPart}${stuckPart}${restPart}`,
+    driftNote: driftPart,
     driftedIds,
     stuckIds: res.stuck.map((b) => b.id),
   }
@@ -4289,9 +4305,18 @@ export const useMew = create<MewState>((set, get) => {
     if (grant) {
       clashPart = sharedTimeNote([...grant.shares, ...grant.refuse]) // #49: as the owner said — no drift
     } else if (landedBlock.tag === 'work' && !week.isBackground(landedBlock)) {
-      const d = driftReply(moved, landedBlock, todayKey, minOfDay(now), prefs)
+      /* a drag holds the owner's protected blocks: the drop lands where it
+         fell, they stay, and the reply and put-back name them (browser 4a) */
+      const d = driftReply(
+        moved,
+        landedBlock,
+        todayKey,
+        minOfDay(now),
+        prefs,
+        offerBack === 'gesture'
+      )
       moved = d.blocks
-      clashPart = d.note
+      clashPart = offerBack === 'gesture' ? d.driftNote : d.note
       moveStuck = d.stuckIds
     } else {
       const landed = week.conflictsWith(
@@ -4302,7 +4327,7 @@ export const useMew = create<MewState>((set, get) => {
         target.id,
         prefs
       )
-      clashPart = clashNote(landed, prefs)
+      clashPart = offerBack === 'gesture' ? '' : clashNote(landed, prefs) // a drag words its own
     }
     setBlocks(moved)
     noteReferentId(target.id) // the turn touched one block — "it" now points here
@@ -4323,16 +4348,45 @@ export const useMew = create<MewState>((set, get) => {
             offerBack === 'gesture'
           )
         : []
-    const backOffered = held.length
+    /* browser 4d: a meal the owner moved outside its window lands there, the
+       note names the window, and the way back waits, as for a new meal */
+    const windowNote =
+      offerBack !== 'none' && (toStartMin != null || relStartMin != null)
+        ? mealWindowNote(target.title, start, start + week.duration(target), prefs)
+        : null
+    const backNotes = windowNote ? [...held, windowNote] : held
+    const backOffered = backNotes.length
       ? offerPutBack(
           target.id,
           { dayKey: target.dayKey, startMin: target.startMin, endMin: target.endMin },
           todayKey,
-          held,
+          backNotes,
           target.external
         )
       : false
-    return `Moved — ${target.title.split('—')[0].trim()} now lives ${landKey === todayKey ? 'today' : fmtDowLong(landKey)} at ${fmtTime(start)}${landNotes.length ? ` — ${notesText(landNotes)}` : ''}.${landAlt ? ` The other option is ${placementLabel(landAlt, todayKey)}${altOffered ? ', one tap away on screen' : ''}.` : ''}${clashPart}${moveAsk ? ' The options for that overlap are on screen.' : ''}${target.external ? ' It is your own copy now; your calendar keeps the original.' : ''}${backOffered ? ` Putting it back at ${fmtTime(target.startMin)} is one tap away on screen.` : ''}`
+    /* the reply speaks to the owner: a drag names every overlap in owner words
+       (what it shares, and what kind of time that is); a typed move keeps the
+       clash note the model reads, which the keyless floor trims to owner words */
+    const at = start
+    const until = start + week.duration(target)
+    const sharedWords: PlacementNote[] =
+      offerBack === 'gesture'
+        ? week
+            .conflictsWith(moved, landKey, at, until, target.id, prefs)
+            .sort((a, b) => a.startMin - b.startMin)
+            .map(
+              (c) =>
+                held.find((n) => n.blockId === c.id) ?? {
+                  kind: 'overlaps' as const,
+                  text: `shares ${fmtTime(Math.max(c.startMin, at))}–${fmtTime(Math.min(c.endMin, until))} with ${c.title.split('—')[0].trim()}`,
+                  blockId: c.id,
+                }
+            )
+        : []
+    const ownWords = windowNote ? [...sharedWords, windowNote] : sharedWords
+    /* one sentence: where it lives, then what it costs; the period closes it */
+    const notePart = `${landNotes.length ? ` — ${notesText(landNotes)}` : ''}${clashPart}${ownWords.length ? ` — it ${notesText(ownWords)}` : ''}`
+    return `Moved — ${target.title.split('—')[0].trim()} now lives ${landKey === todayKey ? 'today' : fmtDowLong(landKey)} at ${fmtTime(start)}${notePart}.${landAlt ? ` The other option is ${placementLabel(landAlt, todayKey)}${altOffered ? ', one tap away on screen' : ''}.` : ''}${moveAsk ? ' The options for that overlap are on screen.' : ''}${target.external ? ' It is your own copy now; your calendar keeps the original.' : ''}${backOffered ? ` Putting it back at ${fmtTime(target.startMin)} is one tap away on screen.` : ''}`
   }
 
   /* ── granular calendar ops (#335) ────────────────────────────────────────

@@ -573,14 +573,14 @@ export function WeekColumns() {
                 }
                 style={{ top, height, left: ghostBox.left, width: ghostBox.width }}
                 role="status"
-                aria-label={`${drag.mode === 'resize' ? 'Resizing' : 'Moving'} ${b.title} to ${fmtTime(drag.toStartMin)}–${fmtTime(drag.toStartMin + drag.durationMin)}${noted ? ', lands with a note' : ''}`}
+                aria-label={`${drag.mode === 'resize' ? 'Resizing' : 'Moving'} ${b.title} to ${fmtTime(drag.toStartMin)}–${fmtTime(drag.toStartMin + drag.durationMin)}${noted ? ', lands with a note' : ''}${b.external ? ', becomes your own copy' : ''}`}
               >
                 <div className="wk-ghost-t">{b.title}</div>
                 <div className="wk-ghost-m">
                   {fmtTime(drag.toStartMin)}–{fmtTime(drag.toStartMin + drag.durationMin)}
                   {/* the note first: a narrow column truncates what follows it */}
                   {noted ? ' · lands with a note' : ''}
-                  {b.external ? ' · calendar — not mine to move' : b.protected ? ' · held' : ''}
+                  {b.external ? ' · becomes your own copy' : b.protected ? ' · held' : ''}
                 </div>
               </div>
             )
