@@ -22,7 +22,19 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
 
 ## [Unreleased]
 
-- Brain sync gains acknowledged record writes, complete change-feed pagination, and page reads that recognise a missing page.
+### Under the hood
+- The main-bundle CI budget rises from 440 KB to 520 KB for v2026.12-rc2, making room for
+  the planner, memory flip, plan access and Focus view. The next RC splits the planner into
+  a chunk loaded after first paint and lowers the gate again.
+- Every option MEW offers in chat now carries a picture of what picking it would do to the week:
+  the blocks it adds, moves, resizes or removes, the blocks it renames, retags or marks done, or a
+  plain flag when MEW works the change out only once the option is picked, ready for the dial and
+  the day list to show on hover. The chat tools also run through one shared door now, with a way
+  to wait for MEW's turn to finish, so other apps can drive MEW with exactly the tools a chat turn
+  uses, and a new check keeps the wording MEW's model reads moving toward plain "here is what to
+  do" guidance.
+- Brain sync gains acknowledged record writes, complete change-feed pagination, and page reads that
+  recognise a missing page.
 
 ## [2026.12.0] — 2026-12-29
 
