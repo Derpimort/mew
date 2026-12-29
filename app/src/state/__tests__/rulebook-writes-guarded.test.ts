@@ -47,8 +47,9 @@ const EXEMPT = ['execRemember', 'execUndo']
     unguarded on purpose (its callers take the one snapshot for the whole
     change), and is exempt ONLY while every call to it passes the same tight
     rule a write does: a snapshot and a mark in its own scope, or inside another
-    core, or inside a tool-path function. */
-const CORES = ['forgetPrefCore', 'keepPrefs', 'applyPriorityOrder']
+    core, or inside a tool-path function. `reorderCore` is the reorder and its
+    reply, shared by reorder_priorities and a ranked remember (review #255). */
+const CORES = ['forgetPrefCore', 'keepPrefs', 'applyPriorityOrder', 'reorderCore']
 /** reached only through runChange from the executor wrapper (execRemember's
     reason above); the pin checks that every call to the two new ones sits
     inside runChange. (execRemember itself is also called by the console's

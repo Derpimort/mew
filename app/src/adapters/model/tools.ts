@@ -5,7 +5,7 @@
 import type { ToolExecutor } from './types'
 import { normalizeRrule, type Rrule } from '../../domain/recurrence'
 import { PREF_KINDS, type PlanMode, type PrefKind } from '../../domain/types'
-import { normalizeSpec, PLANNER_KINDS } from '../../domain/planPrefs'
+import { normalizeSpec, PLANNER_KINDS, specValueText } from '../../domain/planPrefs'
 import { clampInt, optInt, parseListDay } from './rules'
 
 /** A model's loose `recurrence` arg → a clean Rrule, or undefined. The byday
@@ -443,7 +443,7 @@ export const MEW_TOOLS: NeutralTool[] = [
   {
     name: 'remember',
     description:
-      "Keep a standing rule or correction the user stated, structured so MEW applies it from now on: corrections and standing rules ('always', 'every', 'X means Y', 'from now on'). A change for today alone is a move or an edit. Priorities: kind priority, one call per rank that changes. Weekly budgets: kind budget. The shape of a day: anchor (a fixed point with a tolerance), flex (a length range starting anywhere in a window), float (time held for one of several uses), if-then (when one thing holds, do another). op forget lets a rule go by kind and match.",
+      "Keep a standing rule or correction the user stated, structured so MEW applies it from now on: corrections and standing rules ('always', 'every', 'X means Y', 'from now on'). A change for today alone is a move or an edit. Priorities: kind priority with the rank it takes, one call per priority you move; the others shift around it. Weekly budgets: kind budget. The shape of a day: anchor (a fixed point with a tolerance), flex (a length range starting anywhere in a window), float (time held for one of several uses), if-then (when one thing holds, do another). op forget lets a rule go by kind and match.",
     parameters: {
       type: 'object',
       properties: {
@@ -969,13 +969,15 @@ export async function runTool(name: string, input: unknown, exec: ToolExecutor):
         if (!match) return 'name the rule to forget by its match'
         return exec.forget({ ...(PREF_KINDS.includes(o.kind as PrefKind) ? { kind } : {}), match })
       }
-      if (!match || !value) return 'nothing to remember — the rule needs a subject and a value'
       const spec = normalizeSpec(kind, o.spec, value)
+      /* a planner rule sent as a spec alone keeps its words from the spec */
+      const words = value || (spec ? specValueText(spec) : '')
+      if (!match || !words) return 'nothing to remember — the rule needs a subject and a value'
       return exec.remember({
         kind,
         match,
-        value,
-        stated: String(o.stated ?? '').trim() || `${match} ${value}`,
+        value: words,
+        stated: String(o.stated ?? '').trim() || `${match} ${words}`,
         ...(spec ? { spec } : {}),
         ...(PLANNER_KINDS.includes(kind) ? { source: 'stated' as const } : {}),
       })

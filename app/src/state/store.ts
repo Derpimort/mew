@@ -217,10 +217,13 @@ import {
 import { weekScaffold } from '../domain/scaffold'
 import {
   plannerContextLines,
+  movedOrder,
   prefLine,
+  prefValueText,
   priorityChanges,
   priorityLine,
   priorityOrder,
+  rankOf,
 } from '../domain/planPrefs'
 import {
   choicesActive,
@@ -4044,6 +4047,16 @@ export const useMew = create<MewState>((set, get) => {
      sit on these parameters live there now, beside the field each describes.
      Destructured immediately so the body below is unchanged — this is a
      signature refactor and nothing inside it moved. */
+  /** the keyless "put paperwork at 22:00" names no block: its words, for the
+      inbox (null when a block answers to the name, or the ask is a plain move) */
+  function captureInstead(args: MoveArgs): string | null {
+    const s = get()
+    return args.orCapture &&
+      week.findTarget(s.blocks, args.query, dayKey(new Date(s.nowMs))).status === 'none'
+      ? args.orCapture
+      : null
+  }
+
   function execMove(args: MoveArgs): string {
     const {
       query,
@@ -4053,7 +4066,9 @@ export const useMew = create<MewState>((set, get) => {
       at,
       allowOverlap = false,
       fromDayOffset,
+      orCapture,
     } = args
+    if (orCapture && captureInstead(args)) return execCapture(orCapture)
     const s = get()
     const now = new Date(s.nowMs)
     const todayKey = dayKey(now)
@@ -5464,6 +5479,17 @@ export const useMew = create<MewState>((set, get) => {
   }
 
   function execRemember(pref: PrefPayload): string {
+    /* a priority at a rank is a move: the others shift around it in the same
+       call, so the whole reorder is one undo step (review #255) */
+    const rank = pref.kind === 'priority' ? rankOf(pref) : null
+    if (rank != null) {
+      const tag = pref.spec?.t === 'priority' ? pref.spec.tag : undefined
+      return reorderCore(
+        movedOrder(priorityOrder(rulebookNow()), pref.match, rank),
+        pref.stated,
+        tag ? { [pref.match.trim().toLowerCase()]: tag } : {}
+      )
+    }
     /* the local memory is the always-on home (single-device floor); the
        brain mirrors it when connected, and a restated rule upserts both
        sides (slug = kind+match in the brain; newest event wins locally) */
@@ -5527,18 +5553,24 @@ export const useMew = create<MewState>((set, get) => {
       entry left out. Returns what it changed. The caller takes the snapshot. */
   function applyPriorityOrder(
     order: string[],
-    stated: string
+    stated: string,
+    tags: Record<string, Tag> = {}
   ): { sets: PrefPayload[]; gone: PrefPayload[] } {
-    const { set: sets, forget: gone } = priorityChanges(rulebookNow(), order, stated)
+    const { set: sets, forget: gone } = priorityChanges(rulebookNow(), order, stated, tags)
     for (const p of gone) forgetPrefCore(p)
     keepPrefs(sets)
     return { sets, gone }
   }
 
   function execReorderPriorities(args: ReorderPrioritiesArgs): string {
-    const order = args.order.map((m) => m.trim()).filter(Boolean)
-    const stated = args.stated?.trim() || `priorities: ${order.join(', ')}`
-    const { sets, gone } = applyPriorityOrder(order, stated)
+    return reorderCore(args.order, args.stated)
+  }
+
+  /** The ranking becomes `order`, and the reply says how it stands. */
+  function reorderCore(raw: string[], said?: string, tags: Record<string, Tag> = {}): string {
+    const order = raw.map((m) => m.trim()).filter(Boolean)
+    const stated = said?.trim() || `priorities: ${order.join(', ')}`
+    const { sets, gone } = applyPriorityOrder(order, stated, tags)
     const line = priorityLine(rulebookNow())
     if (!sets.length && !gone.length)
       return line
@@ -5547,7 +5579,7 @@ export const useMew = create<MewState>((set, get) => {
     const off = gone.map((p) => p.match)
     return `${line ? `Priorities set — ${line}.` : 'Your priorities are open now.'}${
       off.length
-        ? ` ${off.join(', ')} came off the list; "put ${off[0]} last" brings ${off.length === 1 ? 'it' : 'one'} back.`
+        ? ` ${off.join(', ')} came off the list; "put ${off[0]} last on my priorities" brings ${off.length === 1 ? 'it' : 'one'} back.`
         : ''
     }`
   }
@@ -5570,7 +5602,7 @@ export const useMew = create<MewState>((set, get) => {
       const line = priorityLine(rulebookNow())
       moved = line ? ` Your priorities now: ${line}.` : ''
     }
-    return `Let go — ${hits.map(prefLine).join('; ')}.${moved} "Undo that" brings it back.`
+    return `Let go of ${hits.map((p) => `${p.match} (${prefValueText(p)})`).join('; ')}.${moved} "Undo that" brings it back.`
   }
 
   /* Words a single-token subject capture must never be — pronouns,
@@ -6615,11 +6647,16 @@ export const useMew = create<MewState>((set, get) => {
       move: (args) => {
         onAct()
         snapshotForUndo()
-        working('moving it…')
+        /* "put paperwork at 22:00" with no block by that name is a thought for
+           the inbox, as it always was: execMove jots it, under its own card */
+        const jot = captureInstead(args)
+        working(jot ? 'jotting it down…' : 'moving it…')
         closeStreamRow()
         return runChange(
-          'move',
-          { query: args.query, toDayOffset: args.toDayOffset, toStartMin: args.toStartMin },
+          jot ? 'capture' : 'move',
+          jot
+            ? { title: jot }
+            : { query: args.query, toDayOffset: args.toDayOffset, toStartMin: args.toStartMin },
           () => execMove(args)
         )
       },

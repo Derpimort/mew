@@ -120,11 +120,12 @@ export function priorityPref(match: string, rank: number, stated: string, tag?: 
 /** What turns today's ranking into `order`: one set per entry whose rank
     changes (or that joins), and a forget per entry that leaves. Matches compare
     the way rules do (case and edge spaces aside), and an entry keeps its own
-    spelling and tag. */
+    spelling and tag; `tags` (by lowercase match) gives one its tag anew. */
 export function priorityChanges(
   current: readonly PrefPayload[],
   order: readonly string[],
-  stated: string
+  stated: string,
+  tags: Readonly<Record<string, Tag>> = {}
 ): { set: PrefPayload[]; forget: PrefPayload[] } {
   const ranked = prioritiesFrom(current)
   const key = (m: string) => prefKey({ kind: 'priority', match: m })
@@ -136,8 +137,10 @@ export function priorityChanges(
   const set: PrefPayload[] = []
   wanted.forEach((m, i) => {
     const had = byKey.get(key(m))
-    if (had && rankOf(had) === i + 1) return
-    const tag = had?.spec?.t === 'priority' ? had.spec.tag : undefined
+    const given = tags[m.toLowerCase()]
+    const own = had?.spec?.t === 'priority' ? had.spec.tag : undefined
+    if (had && rankOf(had) === i + 1 && (!given || given === own)) return
+    const tag = given ?? own
     set.push(priorityPref(had?.match ?? m, i + 1, stated, tag))
   })
   const forget = ranked.filter((p) => !seen.has(prefKey(p)))
@@ -201,7 +204,9 @@ export function plannerContextLines(prefs: readonly PrefPayload[]): {
 /* ── the keyless grammar ────────────────────────────────────────────── */
 
 /** "priorities: fitness, paperwork, work" · "my priorities are fitness,
-    paperwork and work" → the ranked list, first first. */
+    paperwork and work" → the ranked list, first first. A list with commas
+    keeps "and" inside a name ("partner time and family, work"); only its
+    last item splits on "and", the way a list ends in English (review #255). */
 export function parsePriorityList(text: string): string[] | null {
   const m = text
     .trim()
@@ -209,8 +214,16 @@ export function parsePriorityList(text: string): string[] | null {
     .match(/^(?:my\s+)?(?:top\s+)?priorities\s*(?::|=|\bare\b)\s*(.+)$/i)
   if (!m) return null
   const seen = new Set<string>()
-  const items = m[1]
-    .split(/\s*(?:,|;|>|→|\bthen\b|\band\b)\s*/i)
+  const SEP = /\s*(?:,|;|>|→|\bthen\b)\s*/i
+  const parts = m[1].split(SEP)
+  const last = parts[parts.length - 1].replace(/\s+/g, ' ')
+  const cut = last.toLowerCase().lastIndexOf(' and ')
+  const raw =
+    parts.length > 1
+      ? [...parts.slice(0, -1), ...(cut > 0 ? [last.slice(0, cut), last.slice(cut + 5)] : [last])]
+      : m[1].split(/\s+and\s+/i)
+  const items = raw
+    .map((x) => x.replace(/^and\s+/i, ''))
     .map((x) => subject(x.replace(/^(?:\d+[.)]|#\d+)\s*/, '')))
     .filter((x) => x && !seen.has(x.toLowerCase()) && seen.add(x.toLowerCase()))
   return items.length ? items : null
@@ -239,6 +252,36 @@ export function parseBudget(text: string, stated = text): PrefPayload | null {
   return { kind: 'budget', match, value: budgetText(spec), stated, spec, source: 'stated' }
 }
 
+/** a flex rule's words: "45–60 min, starting between 11:00 and 13:30" */
+function flexText(minMin: number, maxMin: number, from: number, to: number): string {
+  const len =
+    minMin === maxMin
+      ? lengthText(minMin)
+      : maxMin <= 90
+        ? `${minMin}–${maxMin} min`
+        : `${lengthText(minMin)}–${lengthText(maxMin)}`
+  return `${len}, starting between ${fmtTime(from)} and ${fmtTime(to)}`
+}
+
+/** A planner rule's words, read from its spec: what the remember tool stores
+    when the model sends the spec alone (review #255). */
+export function specValueText(spec: PrefSpec): string {
+  switch (spec.t) {
+    case 'priority':
+      return `priority ${spec.rank}`
+    case 'budget':
+      return budgetText(spec)
+    case 'anchor':
+      return `at ${fmtTime(spec.atMin)}${spec.durationMin ? ` for ${lengthText(spec.durationMin)}` : ''}${spec.toleranceMin ? `, give or take ${spec.toleranceMin} min` : ''}`
+    case 'flex':
+      return flexText(spec.minMin, spec.maxMin, spec.earliestStartMin, spec.latestStartMin)
+    case 'float':
+      return `${spec.uses.join(' or ')}, ${fmtTime(spec.startMin)}–${fmtTime(spec.endMin)}`
+    case 'if-then':
+      return `when ${spec.when}, ${spec.then}`
+  }
+}
+
 /** "lunch between 11:00 and 13:30 for 45-60 min" → a flex rule: a length
     range that starts anywhere in the window. `needRange` (a message on its
     own, outside "remember") reads only a length range, so "lunch between
@@ -259,16 +302,10 @@ export function parseFlex(text: string, stated = text, needRange = false): PrefP
   const [minMin, maxMin] = a <= b ? [a, b] : [b, a]
   const match = subject(m[1])
   if (!match || !(minMin > 0)) return null
-  const len =
-    minMin === maxMin
-      ? lengthText(minMin)
-      : maxMin <= 90
-        ? `${minMin}–${maxMin} min`
-        : `${lengthText(minMin)}–${lengthText(maxMin)}`
   return {
     kind: 'flex',
     match,
-    value: `${len}, starting between ${fmtTime(from)} and ${fmtTime(to)}`,
+    value: flexText(minMin, maxMin, from, to),
     stated,
     spec: { t: 'flex', minMin, maxMin, earliestStartMin: from, latestStartMin: to },
     source: 'stated',

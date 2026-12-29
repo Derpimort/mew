@@ -342,26 +342,53 @@ function parsePlannerAsk(text: string): ScheduleIntent | null {
     /^(?:my\s+)?priorities\??$/i.test(t)
   )
     return { kind: 'priorities', priorities: { op: 'show' } }
-  const ORD = '(first|second|third|fourth|fifth|last|top|bottom|\\d+(?:st|nd|rd|th))'
-  const moveM =
-    t.match(
-      new RegExp(
-        `^(?:put|rank)\\s+(.+?)\\s+(?:at\\s+the\\s+|at\\s+|to\\s+the\\s+|to\\s+|on\\s+)?${ORD}(?:\\s+(?:place|priority))?(?:\\s+(?:on|in|of)\\s+my\\s+(?:priorities|list))?$`,
-        'i'
-      )
-    ) ??
-    t.match(
-      new RegExp(
-        `^make\\s+(.+?)\\s+(?:my\\s+)?(?:${ORD}\\s+priority|priority\\s+(?:#|number\\s+)?(\\d+))$`,
-        'i'
-      )
-    ) ??
-    t.match(/^move\s+(.+?)\s+to\s+the\s+(top|bottom)\s+of\s+my\s+priorities$/i)
-  if (moveM) {
-    const to = rankWord(moveM[2] ?? moveM[3] ?? '')
-    const match = ruleSubject(moveM[1])
-    if (to != null && match && !/^(?:it|that|this)$/i.test(match))
-      return { kind: 'priorities', priorities: { op: 'move', match, to } }
+  /* a move names its rank in words ("first", "last") or as a number; a
+     number counts only beside "priority", "place" or "on my priorities", so
+     "put the review on 12th" stays a date. A bare word rank ("put dinner
+     last") carries `named: false`, and the floor acts on it only for an entry
+     already ranked; for anything else it offers to add it (review #255). */
+  const WORD_ORD = '(first|second|third|fourth|fifth|last|top|bottom)'
+  const NUM_ORD = '(\\d+(?:st|nd|rd|th)?)'
+  const LIST = '(?:\\s+(?:on|in|of)\\s+my\\s+(?:priorities|priority\\s+list))'
+  const RANK = '(?:\\s+(?:place|priority))'
+  const LEAD = '(?:at\\s+the\\s+|at\\s+|to\\s+the\\s+|to\\s+)?'
+  const wordM = t.match(
+    new RegExp(`^(put|rank)\\s+(.+?)\\s+${LEAD}${WORD_ORD}(${RANK}?${LIST}?)$`, 'i')
+  )
+  const numM =
+    t.match(new RegExp(`^(put|rank)\\s+(.+?)\\s+${LEAD}${NUM_ORD}${RANK}${LIST}?$`, 'i')) ??
+    t.match(new RegExp(`^(put|rank)\\s+(.+?)\\s+${LEAD}${NUM_ORD}${LIST}$`, 'i'))
+  const makeM = t.match(
+    new RegExp(
+      `^make\\s+(.+?)\\s+(?:my\\s+)?(?:${WORD_ORD}\\s+priority|priority\\s+(?:#|number\\s+)?(\\d+))$`,
+      'i'
+    )
+  )
+  const topM = t.match(/^move\s+(.+?)\s+to\s+the\s+(top|bottom)\s+of\s+my\s+priorities$/i)
+  const move = wordM
+    ? {
+        match: wordM[2],
+        rank: wordM[3],
+        named: wordM[1].toLowerCase() === 'rank' || wordM[4] !== '',
+      }
+    : numM
+      ? { match: numM[2], rank: numM[3], named: true }
+      : makeM
+        ? { match: makeM[1], rank: makeM[2] ?? makeM[3], named: true }
+        : topM
+          ? { match: topM[1], rank: topM[2], named: true }
+          : null
+  if (move) {
+    const to = rankWord(move.rank ?? '')
+    const match = ruleSubject(move.match)
+    /* "put the dentist on the fifth" names a date: the words before the rank
+       end on a preposition, so it stays what it was */
+    const dated = /\s(?:on|on\s+the|by|for|in|at|to)$/i.test(match)
+    if (to != null && match && !dated && !/^(?:it|that|this)$/i.test(match))
+      return {
+        kind: 'priorities',
+        priorities: { op: 'move', match, to, ...(move.named ? {} : { named: false }) },
+      }
   }
   const offM = t.match(/^(?:take|remove|drop)\s+(.+?)\s+(?:off|from|out\s+of)\s+my\s+priorities$/i)
   if (offM) return { kind: 'forget', forget: { kind: 'priority', match: ruleSubject(offM[1]) } }
@@ -1350,6 +1377,26 @@ function parseCommandInner(text: string, now: Date): ScheduleIntent {
       ...(fromDay != null ? { fromDayOffset: fromDay } : {}),
       ...(!refQ && at ? { at } : {}),
     }
+  }
+
+  /* "put paperwork at 22:00 [today|tomorrow]": a move when a block answers to
+     the name, and the inbox capture it always was when none does (the
+     executor checks). The priority grammar reads ranks, never a clock time,
+     so the two stay apart. */
+  const putM = lower.match(
+    /^put\s+(.+?)\s+at\s+(\d{1,2}(?::\d{2})?\s*(?:am|pm)?)(?:\s+(today|tomorrow))?$/
+  )
+  if (putM && !referentQuery(putM[1])) {
+    const time = parseDestTime(`at ${putM[2]}`)
+    const title = cleanTitle(putM[1])
+    if (time != null && title)
+      return {
+        kind: 'move',
+        query: title,
+        toStartMin: time,
+        ...(putM[3] ? { toDayKey: putM[3] === 'tomorrow' ? '1' : '0' } : {}),
+        orCapture: trimmed,
+      }
   }
 
   const places: NonNullable<ScheduleIntent['places']> = []

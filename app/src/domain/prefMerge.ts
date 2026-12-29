@@ -13,7 +13,10 @@ import type { MemoryEvent, PrefPayload } from './types'
     the planner's rules (priorities, budgets, the day's shapes) alone run to
     about 20 for one owner, and every one of them applies. The owner's ruling
     for the memory flip (design-gbrain-flip, question 5) scopes the cap to the
-    prompt alone; the MEMORY lane's reconcile slice does that. */
+    prompt alone; the MEMORY lane's reconcile slice does that. The brain's
+    own list reads its first 30 preference pages (gbrainHttp listPrefs), so a
+    rule past those 30 reaches the merge from the local log, which keeps every
+    rule this device was told; that limit is the MEMORY lane's to lift. */
 export const PREF_CAP = 40
 
 /** one rule's identity: its kind + match, case- and edge-space-insensitive */
