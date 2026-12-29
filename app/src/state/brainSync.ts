@@ -52,7 +52,7 @@ export interface BrainSyncDeps {
   /** the ledger; IndexedDB unless a test hands in another. Opened on first
       use, so nothing touches it while the switch is off */
   openLedger?: () => OutboxLedger
-  brain: Pick<BrainPort, 'putRecord'>
+  brain: Pick<BrainPort, 'putRecord'> & Partial<Pick<BrainPort, 'getPage' | 'listChanged'>>
   /** which brain a change is for (effectiveBrainKey) */
   brainKey: () => string
   /** whether that brain is on (a stopped sidecar is off) */
@@ -62,6 +62,8 @@ export interface BrainSyncDeps {
   link: () => string
   /** the local copy every page renders from: the store's memory */
   memory: () => readonly MemoryEvent[]
+  /** Apply the production merged read for one day to the store's local copy. */
+  mergeEvents?: (day: string, events: MemoryEvent[]) => Promise<void>
   /** the local copy has loaded */
   ready: () => boolean
   now: () => number

@@ -70,6 +70,16 @@ export interface StateRecord {
   event: MemoryEvent | null
 }
 
+export interface EventMark {
+  id: string
+  day: string
+  by: string
+  revision: number
+  state: 'removed' | 'restored'
+  /** A restored mark carries the event, so an origin can recreate it. */
+  event?: MemoryEvent
+}
+
 /** A log page: one day's events, or one ISO week's summaries, per device. */
 export interface LogRecord {
   rec: 'events' | 'weekly_summary'
@@ -77,6 +87,7 @@ export interface LogRecord {
   period: string
   by: string
   events: MemoryEvent[]
+  marks?: EventMark[]
 }
 
 /** A past day's chat, distilled. `lines` are plain text, no list marker. */
@@ -139,14 +150,46 @@ export function eventsOf(r: MemRecord): MemoryEvent[] {
   return []
 }
 
-/** The merged day is the union by event id, independent of page order. */
+type EventCopy = { event: MemoryEvent; pageBy: string }
+
+/** The merged day: revisioned marks first, then origin, edit time and page id. */
 export function mergedEvents(records: readonly (MemRecord | null)[]): MemoryEvent[] {
-  const byId = new Map<string, MemoryEvent>()
+  const copies = new Map<string, EventCopy[]>()
+  const marks = new Map<string, EventMark[]>()
   for (const record of records) {
     if (record?.rec !== 'events' && record?.rec !== 'weekly_summary') continue
-    for (const event of record.events) if (!byId.has(event.id)) byId.set(event.id, event)
+    for (const event of record.events) {
+      const list = copies.get(event.id) ?? []
+      list.push({ event, pageBy: record.by })
+      copies.set(event.id, list)
+    }
+    for (const mark of record.marks ?? []) {
+      const list = marks.get(mark.id) ?? []
+      list.push(mark)
+      marks.set(mark.id, list)
+      if (mark.state === 'restored' && mark.event) {
+        const list = copies.get(mark.id) ?? []
+        list.push({ event: mark.event, pageBy: mark.by })
+        copies.set(mark.id, list)
+      }
+    }
   }
-  return [...byId.values()].sort((a, b) => a.ts - b.ts || a.id.localeCompare(b.id))
+
+  const out: MemoryEvent[] = []
+  for (const [id, candidates] of copies) {
+    const latest = marks.get(id) ?? []
+    const revision = Math.max(0, ...latest.map((mark) => mark.revision))
+    const atTop = latest.filter((mark) => mark.revision === revision)
+    if (atTop.length && atTop.every((mark) => mark.state === 'removed')) continue
+    const origin = candidates.filter((copy) => copy.pageBy === copy.event.by)
+    const pool = origin.length ? origin : candidates
+    pool.sort((a, b) => {
+      const edit = (b.event.foldedAt ?? b.event.ts) - (a.event.foldedAt ?? a.event.ts)
+      return edit || a.pageBy.localeCompare(b.pageBy)
+    })
+    if (pool[0]) out.push(pool[0].event)
+  }
+  return out.sort((a, b) => a.ts - b.ts || a.id.localeCompare(b.id))
 }
 
 /* ── the fence ─────────────────────────────────────────────────────── */
@@ -302,7 +345,28 @@ function fromFence(value: unknown, warn: WarnFn): MemRecord | null {
       if (!Array.isArray(value.events)) return bad('events is not a list')
       const bent = value.events.findIndex((e) => !isRow(e))
       if (bent >= 0) return bad(`event ${bent} needs id, ts, kind, dayKey`)
-      return { rec: env.rec, period, by: env.by, events: value.events as MemoryEvent[] }
+      const marks = value.marks ?? []
+      if (!Array.isArray(marks)) return bad('marks is not a list')
+      const badMark = marks.findIndex(
+        (mark) =>
+          !isObj(mark) ||
+          !isStr(mark.id) ||
+          !isStr(mark.day) ||
+          !isStr(mark.by) ||
+          !isNum(mark.revision) ||
+          mark.revision < 1 ||
+          (mark.state !== 'removed' && mark.state !== 'restored') ||
+          (mark.state === 'restored' && !isRow(mark.event)) ||
+          (mark.event !== undefined && !isRow(mark.event))
+      )
+      if (badMark >= 0) return bad(`mark ${badMark} is malformed`)
+      return {
+        rec: env.rec,
+        period,
+        by: env.by,
+        events: value.events as MemoryEvent[],
+        ...(marks.length ? { marks: marks as EventMark[] } : {}),
+      }
     }
     case 'chat_digest': {
       if (!isStr(env.day) || !isNum(env.ts) || !isStr(env.by)) return bad('_mew needs day, ts, by')

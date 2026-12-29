@@ -4,6 +4,18 @@
 import type { MemoryEvent } from './types'
 import { addDaysKey, dayKey, fromDayKey, isoWeek } from './time'
 
+export function isDayEvent(event: MemoryEvent): boolean {
+  return [
+    'completed',
+    'rolled',
+    'drift',
+    'interruption',
+    'nudge_outcome',
+    'rest_kept',
+    'rest_skipped',
+  ].includes(event.kind)
+}
+
 export interface MemoryAggregates {
   /** Trailing median of daily *completed* deep-work hours. Null until 3+ days of data. */
   realisticBestH: number | null

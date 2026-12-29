@@ -16,6 +16,7 @@
 
 import type { DexieOptions } from 'dexie'
 import type { MemoryEvent } from '../../domain/types'
+import type { EventMark } from './records'
 import { isStateRef, refId, remark, type PageRef } from '../../domain/memorySync'
 import { MewDb } from '../storage'
 
@@ -48,9 +49,11 @@ export type MarksFor = (touched: MemoryEvent[]) => DirtyRow[]
 
 export interface OutboxLedger {
   /** Write memory rows and their marks in one transaction. */
-  putMemory(events: MemoryEvent[], marksFor: MarksFor): Promise<void>
+  putMemory(events: MemoryEvent[], marksFor: MarksFor, eventMarks?: EventMark[]): Promise<void>
+  /** Rows being removed; the caller's state has often already dropped them. */
+  getEvents(ids: string[]): Promise<MemoryEvent[]>
   /** Delete memory rows and mark their pages in one transaction. */
-  deleteMemory(ids: string[], marksFor: MarksFor): Promise<void>
+  deleteMemory(ids: string[], marksFor: MarksFor, eventMarks?: EventMark[]): Promise<void>
   /** Mark pages with no memory write (the boot safety net). */
   mark(rows: DirtyRow[]): Promise<void>
   dirty(brainKey: string): Promise<DirtyRow[]>
@@ -63,12 +66,14 @@ export interface OutboxLedger {
   /** When each rule whose rows a delete removed was let go, by refId: a
       retired page with no row left renders with this time, every time. */
   retiredAt(): Promise<Record<string, number>>
+  /** Every revisioned removal/restoration this install has seen. */
+  eventMarks(): Promise<EventMark[]>
   /** This device's id, minted once and kept. */
   deviceId(): Promise<string>
   /** The local copy was replaced (a restore): what landed on any brain is
       no guide to it any more, so every base row, mark and retire time goes,
       and `marks` (every page the restored copy holds) are set in their place. */
-  restored(marks: DirtyRow[]): Promise<void>
+  restored(marks: DirtyRow[], eventMarks?: EventMark[]): Promise<void>
 }
 
 /** A device id: `d-` and 8 hex, from the platform's random source. */
@@ -82,6 +87,17 @@ const rowKey = (brainKey: string, slug: string) => `${brainKey}\u0000${slug}`
 
 /** kv key of the retire times (MEMORY S3), one map for the device */
 const RETIRED_KEY = 'brainRetired'
+const EVENT_MARKS_KEY = 'brainEventMarks'
+
+function eventMarksAfter(previous: EventMark[], marks: EventMark[]): EventMark[] {
+  const all = new Map(
+    previous.map((mark) => [`${mark.id}\u0000${mark.by}\u0000${mark.revision}`, mark])
+  )
+  for (const mark of marks) all.set(`${mark.id}\u0000${mark.by}\u0000${mark.revision}`, mark)
+  return [...all.values()].sort(
+    (a, b) => a.id.localeCompare(b.id) || a.revision - b.revision || a.by.localeCompare(b.by)
+  )
+}
 
 /** The retire times after a write: a delete records its time for every rule
     it touched; a put clears it for every rule that has a row again. */
@@ -124,30 +140,40 @@ export function createMemoryOutboxLedger(t: OutboxTables): OutboxLedger & {
     }
   }
   const retired = () => (tables.kv.get(RETIRED_KEY) ?? {}) as Record<string, number>
+  const eventMarks = () => (tables.kv.get(EVENT_MARKS_KEY) ?? []) as EventMark[]
+  const writeEventMarks = (marks: EventMark[]) => {
+    if (marks.length) tables.kv.set(EVENT_MARKS_KEY, eventMarksAfter(eventMarks(), marks))
+  }
   return {
     tables,
-    async putMemory(events, marksFor) {
+    async getEvents(ids) {
+      return ids.map((id) => tables.memory.get(id)).filter((e) => e !== undefined)
+    },
+    async putMemory(events, marksFor, eventMarks = []) {
       const before = events.map((e) => tables.memory.get(e.id)).filter((e) => e !== undefined)
       const marks = marksFor([...events, ...before])
       for (const e of events) tables.memory.set(e.id, e)
       putMarks(marks)
+      writeEventMarks(eventMarks)
       tables.kv.set(RETIRED_KEY, retiresAfter(retired(), marks, false))
     },
-    async deleteMemory(ids, marksFor) {
+    async deleteMemory(ids, marksFor, eventMarks = []) {
       const gone = ids.map((id) => tables.memory.get(id)).filter((e) => e !== undefined)
       const marks = marksFor(gone)
       for (const id of ids) tables.memory.delete(id)
       putMarks(marks)
+      writeEventMarks(eventMarks)
       tables.kv.set(RETIRED_KEY, retiresAfter(retired(), marks, true))
     },
     async mark(rows) {
       putMarks(rows)
     },
-    async restored(marks) {
+    async restored(marks, eventMarks = []) {
       tables.base.clear()
       tables.dirty.clear()
       tables.kv.delete(RETIRED_KEY)
       putMarks(marks)
+      writeEventMarks(eventMarks)
     },
     async dirty(brainKey) {
       return [...tables.dirty.values()].filter((r) => r.brainKey === brainKey)
@@ -167,6 +193,9 @@ export function createMemoryOutboxLedger(t: OutboxTables): OutboxLedger & {
     },
     async retiredAt() {
       return { ...retired() }
+    },
+    async eventMarks() {
+      return [...eventMarks()]
     },
     async deviceId() {
       let id = tables.kv.get('deviceId') as string | undefined
@@ -205,32 +234,44 @@ export function createDexieOutboxLedger(): OutboxLedger {
     )
     await db.brainDirty.bulkPut(rows.map((r, i) => remark(prev[i], r)))
   }
+  /* inside a transaction that holds kv */
+  const writeEventMarks = async (marks: EventMark[]) => {
+    if (!marks.length) return
+    const previous = ((await db.kv.get(EVENT_MARKS_KEY))?.value ?? []) as EventMark[]
+    await db.kv.put({ key: EVENT_MARKS_KEY, value: eventMarksAfter(previous, marks) })
+  }
   return {
-    async putMemory(events, marksFor) {
+    async getEvents(ids) {
+      return stored(ids)
+    },
+    async putMemory(events, marksFor, eventMarks = []) {
       await db.transaction('rw', [db.memory, db.brainDirty, db.kv], async () => {
         const marks = marksFor([...events, ...(await stored(events.map((e) => e.id)))])
         await db.memory.bulkPut(events)
         await putMarks(marks)
+        await writeEventMarks(eventMarks)
         await putRetires(marks, false)
       })
     },
-    async deleteMemory(ids, marksFor) {
+    async deleteMemory(ids, marksFor, eventMarks = []) {
       await db.transaction('rw', [db.memory, db.brainDirty, db.kv], async () => {
         const marks = marksFor(await stored(ids))
         await db.memory.bulkDelete(ids)
         await putMarks(marks)
+        await writeEventMarks(eventMarks)
         await putRetires(marks, true)
       })
     },
     async mark(rows) {
       await db.transaction('rw', [db.brainDirty], () => putMarks(rows))
     },
-    async restored(marks) {
+    async restored(marks, eventMarks = []) {
       await db.transaction('rw', [db.brainDirty, db.brainBase, db.kv], async () => {
         await db.brainBase.clear()
         await db.brainDirty.clear()
         await db.kv.delete(RETIRED_KEY)
         await putMarks(marks)
+        await writeEventMarks(eventMarks)
       })
     },
     async dirty(brainKey) {
@@ -255,6 +296,9 @@ export function createDexieOutboxLedger(): OutboxLedger {
     },
     async retiredAt() {
       return ((await db.kv.get(RETIRED_KEY))?.value ?? {}) as Record<string, number>
+    },
+    async eventMarks() {
+      return ((await db.kv.get(EVENT_MARKS_KEY))?.value ?? []) as EventMark[]
     },
     async deviceId() {
       return db.transaction('rw', [db.kv], async () => {

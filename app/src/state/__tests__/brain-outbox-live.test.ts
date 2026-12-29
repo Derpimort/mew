@@ -35,6 +35,9 @@ describe.skipIf(!LIVE)('the brain outbox, live on the pinned gbrain', () => {
       sent.push(page.slug)
       await port.putRecord(page)
     },
+    getPage: (slug: string) => port.getPage(slug),
+    listChanged: (after?: string, opts?: { includeDeleted?: boolean; tag?: string }) =>
+      port.listChanged(after, opts),
   }
   let memory: MemoryEvent[] = []
   const disk = new Map<string, MemoryEvent>()
@@ -143,5 +146,34 @@ describe.skipIf(!LIVE)('the brain outbox, live on the pinned gbrain', () => {
     const base = await ledger.base(`endpoint:${URL_}`)
     expect(recordHash(page!.body!)).toBe(base.find((row) => row.slug === slug)?.hash)
     console.log(`ok ${slug} emptied on the brain; ${JSON.stringify(parseRecord(page!.body!))}`)
+  }, 60_000)
+
+  it('an adopted event and its removal mark are written, listed and read back', async () => {
+    const adopted = row('adopted', 'drift', { by: 'd-origin-offline', title: 'Restored drift' })
+    await save([adopted])
+    await outbox.drain(true)
+    const device = await ledger.deviceId()
+    const slug = slugOfRef(refsOf([adopted])[0], device)
+    expect(await pageOn(slug)).toMatchObject({ rec: 'events', events: [adopted] })
+
+    memory = memory.filter((event) => event.id !== adopted.id)
+    await outbox.remove([adopted.id])
+    await outbox.drain(true)
+    const listed = await port.listChanged(undefined, { tag: 'mew-record' })
+    expect(listed.pages.some((page) => page.slug === slug)).toBe(true)
+    const page = await port.getPage(slug)
+    const record = parseRecord(page!.body!)
+    expect(record).toMatchObject({ rec: 'events', events: [] })
+    const marks = record?.rec === 'events' ? record.marks : []
+    expect(
+      marks?.some(
+        (mark) =>
+          mark.id === adopted.id &&
+          mark.by === device &&
+          mark.revision === 1 &&
+          mark.state === 'removed'
+      )
+    ).toBe(true)
+    console.log(`ok adopted + marked ${slug}; ${JSON.stringify(record)}`)
   }, 60_000)
 })

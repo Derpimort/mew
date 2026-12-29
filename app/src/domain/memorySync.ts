@@ -95,7 +95,8 @@ export function refsOf(events: readonly MemoryEvent[]): PageRef[] {
 export function rowsFor(
   ref: PageRef,
   memory: readonly MemoryEvent[],
-  device: string
+  device: string,
+  originPages?: ReadonlySet<string>
 ): MemoryEvent[] {
   if (isStateRef(ref)) {
     for (let i = memory.length - 1; i >= 0; i--) {
@@ -104,14 +105,20 @@ export function rowsFor(
     }
     return []
   }
-  const own = (e: MemoryEvent) => (e.by ?? device) === device
+  const owned = (e: MemoryEvent, period: string) => {
+    const origin = e.by ?? device
+    return (
+      origin === device ||
+      (e.by !== undefined && originPages?.has(`${origin}\u0000${period}`) === false)
+    )
+  }
   if (ref.rec === 'events') {
     const day = ref.day
-    return memory.filter((e) => PAGE_OF[e.kind] === 'events' && e.dayKey === day && own(e))
+    return memory.filter((e) => PAGE_OF[e.kind] === 'events' && e.dayKey === day && owned(e, day))
   }
   const week = ref.week
   return memory.filter(
-    (e) => e.kind === 'weekly_summary' && isoWeekKey(e.dayKey) === week && own(e)
+    (e) => e.kind === 'weekly_summary' && isoWeekKey(e.dayKey) === week && owned(e, week)
   )
 }
 

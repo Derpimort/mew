@@ -67,7 +67,7 @@ import {
   splitSeriesFrom,
 } from '../domain/recurrence'
 import { liveNow } from '../domain/liveNow'
-import { aggregates, consolidate, interruptionsLastHour } from '../domain/memory'
+import { aggregates, consolidate, interruptionsLastHour, isDayEvent } from '../domain/memory'
 import {
   computeInsights,
   dayLoadAssessment,
@@ -283,6 +283,23 @@ const records = createBrainSync({
     return `${b.url}|${b.token}|${s.brainSidecar}`
   },
   memory: () => useMew.getState().memory,
+  mergeEvents: async (day, events) => {
+    const current = useMew.getState().memory
+    const before = current.filter((event) => isDayEvent(event) && event.dayKey === day)
+    if (
+      before.length === events.length &&
+      before.every((event, i) => JSON.stringify(event) === JSON.stringify(events[i]))
+    )
+      return
+    useMew.setState({
+      memory: [...current.filter((event) => !isDayEvent(event) || event.dayKey !== day), ...events],
+    })
+    await storage.putMemory(events)
+    const kept = new Set(events.map((event) => event.id))
+    const removed = before.filter((event) => !kept.has(event.id)).map((event) => event.id)
+    if (removed.length) await storage.deleteMemory(removed)
+    if (isTauri()) await writeBackup(await storage.exportJson())
+  },
   ready: () => useMew.getState().hydrated,
   now: () => Date.now(),
   onClose: registerCloseFlush,
