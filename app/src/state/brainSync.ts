@@ -98,6 +98,33 @@ export interface BrainSyncDeps {
       store's adoptBrainRecords): the rows in memory, one receipt line with
       undo, and any note about a page left as it is */
   adopt?: (batch: BrainAdoption) => void
+  /** MEMORY S6: keep the local copy as it is now, before the move sends
+      anything. true once it is kept (now or before), false when it could not
+      be written (the move waits), null where there is no disk for it (the
+      web build: the local copy itself stays complete) */
+  safetyBackup?: () => Promise<boolean | null>
+  /** MEMORY S6: the move is done; mew/meta is written */
+  movedIn?: (move: BrainMove) => void
+  /** MEMORY S6: what Settings shows, after every change to it */
+  status?: (status: BrainRecordsStatus) => void
+}
+
+/** What the move sent, for its one receipt line. */
+export interface BrainMove {
+  /** rules, live or let go */
+  rules: number
+  /** days and weeks of history */
+  days: number
+}
+
+/** Where memory stands with the effective brain. */
+export interface BrainRecordsStatus {
+  /** changes saved here that the brain has not taken yet */
+  waiting: number
+  /** moving: the first sync is moving memory in (mew/meta not written yet);
+      kept: the brain is where memory is kept; read-only: a newer MEW moved
+      this brain on */
+  phase: 'moving' | 'kept' | 'read-only'
 }
 
 /** What a reconcile took from the brain, for the store to show. */

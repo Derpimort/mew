@@ -64,6 +64,9 @@ export interface SyncState {
   brainId: string | null
   /** the brain holds a newer record format: this build leaves it as it is */
   readOnly: boolean
+  /** MEMORY S6: the move into this brain has taken what the brain held and
+      marked every page; what is left is to send, check, and write mew/meta */
+  moving?: true
 }
 
 export const NO_SYNC_STATE: SyncState = { cursor: null, brainId: null, readOnly: false }

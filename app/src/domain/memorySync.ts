@@ -273,6 +273,66 @@ export function planReconcile(
   }
 }
 
+/* ── the move (MEMORY S6) ──────────────────────────────────────────────
+   The first sync with a brain that has no mew/meta moves MEW's memory in.
+   Nothing has landed yet, so there is no base: each rulebook page the brain
+   already holds is weighed against the local copy, which stays the
+   authority until mew/meta is written. */
+
+/** The brain's side of a rulebook page before MEW moved in. */
+export type MigrateRemote =
+  /** a page in this build's format: an earlier move that stopped halfway,
+      or a device that moved first */
+  | { page: StateSide; updatedAt: string }
+  /** a page an older MEW wrote, read as the row it means (null: its "let go"
+      page), dated by when the brain stored it */
+  | { older: MemoryEvent | null; at: number }
+  /** a page that does not read */
+  | { unreadable: true }
+
+/** Key order never makes two payloads differ. */
+function sameJson(a: unknown, b: unknown): boolean {
+  const canon = (v: unknown): unknown =>
+    Array.isArray(v)
+      ? v.map(canon)
+      : v && typeof v === 'object'
+        ? Object.fromEntries(
+            Object.keys(v)
+              .sort()
+              .map((k) => [k, canon((v as Record<string, unknown>)[k])])
+          )
+        : v
+  return JSON.stringify(canon(a)) === JSON.stringify(canon(b))
+}
+
+/** What the move does with one rulebook page. Pure.
+    - A page this build reads is decided as a reconcile with no base.
+    - A page an older MEW wrote holding the rule this device holds is the
+      same rule: it is rewritten in place, and nothing is taken.
+    - Otherwise the newer wins, by the local row's ts against when the brain
+      stored the page, and a tie goes to this device; so a forget made here
+      after the page was written still wins.
+    - A rule only the brain holds is taken; a "let go" page for a rule this
+      device does not hold changes nothing here.
+    - A page that does not read is held. */
+export function planMigrate(local: StateSide | null, remote: MigrateRemote): ReconcileStep {
+  if ('unreadable' in remote) return { do: 'hold' }
+  if ('page' in remote) return planReconcile(undefined, local, remote)
+  const { older, at } = remote
+  const payload = (e: MemoryEvent) => e.pref ?? e.rule
+  if (
+    older &&
+    local?.status === 'active' &&
+    local.event &&
+    sameJson(payload(local.event), payload(older))
+  )
+    return { do: 'push' }
+  if (!older && (!local || local.status !== 'active'))
+    return local ? { do: 'push' } : { do: 'nothing' }
+  if (local && local.ts >= at) return { do: 'push' }
+  return { do: 'adopt', event: older, at }
+}
+
 /** Reconcile runs when the brain connects, when the window gains focus, and
     on this tick. */
 export const RECONCILE_EVERY_MS = 5 * 60_000

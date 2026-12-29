@@ -98,30 +98,38 @@ vi.mock('../../adapters/desktop', () => ({
   },
 }))
 vi.mock('../../adapters/notify', () => notifyMock())
-vi.mock('../../adapters/brain/gbrainHttp', () => ({
-  createGbrainHttp: (cfg: { url: () => string; enabled: () => boolean }) => ({
-    ...brainMock().createGbrainHttp(),
-    /* no mew/meta: a brain MEW has not moved into, so the reconcile (S4)
-       takes nothing from it and these cases are the outbox alone */
-    getPage: async () => null,
-    listChanged: async () => ({ pages: [], cursor: null }),
-    restorePage: async () => {},
-    async putRecord(page: BrainPage) {
-      if (!cfg.enabled()) throw new Error('brain is not enabled')
-      /* addressed now, like a request on the wire */
-      const url = cfg.url()
-      if (h.refusing) throw new Error('put_page: connection refused')
-      if (page.slug === h.rejectSlug) throw new BrainRejected('invalid_params', 'put_page refused')
-      h.sends.push({ url, slug: page.slug })
-      if (page.slug === h.holdSlug) {
-        h.holdSlug = null
-        await new Promise<void>((r) => (h.release = r))
-      }
-      if (!h.brains.has(url)) h.brains.set(url, new Map())
-      h.brains.get(url)!.set(page.slug, { body: page.body ?? '' })
-    },
-  }),
-}))
+vi.mock('../../adapters/brain/gbrainHttp', async () => {
+  /* a brain MEW has moved into (S6 writes mew/meta), so the move does not
+     run and these cases are the outbox alone */
+  const { renderRecord } = await import('../../adapters/brain/recordRender')
+  const { META_SLUG, RECORD_V } = await import('../../adapters/brain/records')
+  const meta = renderRecord({ rec: 'meta', format: RECORD_V, brainId: 'moved-in', migratedAt: 0 })
+  const movedIn = async (slug: string) =>
+    slug === META_SLUG ? { slug, body: meta.body, updatedAt: '2026-06-01T00:00:00.000Z' } : null
+  return {
+    createGbrainHttp: (cfg: { url: () => string; enabled: () => boolean }) => ({
+      ...brainMock().createGbrainHttp(),
+      getPage: movedIn,
+      listChanged: async () => ({ pages: [], cursor: null }),
+      restorePage: async () => {},
+      async putRecord(page: BrainPage) {
+        if (!cfg.enabled()) throw new Error('brain is not enabled')
+        /* addressed now, like a request on the wire */
+        const url = cfg.url()
+        if (h.refusing) throw new Error('put_page: connection refused')
+        if (page.slug === h.rejectSlug)
+          throw new BrainRejected('invalid_params', 'put_page refused')
+        h.sends.push({ url, slug: page.slug })
+        if (page.slug === h.holdSlug) {
+          h.holdSlug = null
+          await new Promise<void>((r) => (h.release = r))
+        }
+        if (!h.brains.has(url)) h.brains.set(url, new Map())
+        h.brains.get(url)!.set(page.slug, { body: page.body ?? '' })
+      },
+    }),
+  }
+})
 vi.mock('../../adapters/model/aiAdapter', () => aiAdapterMock())
 
 import { useMew } from '../store'
