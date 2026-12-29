@@ -8,7 +8,7 @@
    NAMED in the scenario's line, never silently dropped. Scenarios are data —
    this module mutates nothing; 15b applies a picked scenario byte-exactly
    through the executor. Deterministic: ids come from the injected factory. */
-import type { Block, PlannableHours, PrefPayload, Tag } from './types'
+import type { Block, PlanMode, PlannableHours, PrefPayload, ScheduleIntent, Tag } from './types'
 import { addDaysKey } from './time'
 import { conflictsWith } from './week'
 import { CLASSIC_DAY, ownPassDay } from './plannable'
@@ -583,5 +583,36 @@ export function validateScenario(blocks: Block[], s: Scenario): boolean {
         p.startMin,
         p.startMin + p.durationMin
       ).length === 0
+  )
+}
+
+/** Plan mode's keyless gear (#293): whether a plan ask goes through the
+    scenario picker instead of the one-pass place. A braindump of separate,
+    un-pinned items does. Un-pinned means the owner decided nothing the picker
+    would discard: no stated time, day, recurrence, background hold or
+    "tonight". A single pinned item, or any kept-free window, keeps the whole
+    ask on the one-pass path, so a stated time is never re-derived. The floor
+    is the one the model reads in its tool description: three items on 'auto',
+    two on 'always', never on 'off'. The rules floor routes by it, and the
+    option preview reads it. */
+export function planGoesToPicker(
+  places: Pick<
+    NonNullable<ScheduleIntent['places']>[number],
+    'startMin' | 'dayOffset' | 'rrule' | 'attention' | 'window'
+  >[],
+  freeCount: number,
+  planMode: PlanMode = 'auto'
+): boolean {
+  const unpinned = (p: (typeof places)[number]) =>
+    p.startMin == null &&
+    p.dayOffset == null &&
+    !p.rrule &&
+    p.attention !== 'background' &&
+    p.window == null // #117: "tonight" is the owner's own word on when
+  return (
+    planMode !== 'off' &&
+    !freeCount &&
+    places.length >= (planMode === 'always' ? 2 : 3) &&
+    places.every(unpinned)
   )
 }

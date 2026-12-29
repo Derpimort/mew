@@ -51,6 +51,7 @@ import { rangeDayKeys, rangeStartLabel, readRange, stripRangePhrase } from '../d
 import * as week from '../domain/week'
 import { nextPartTitle, splitGeometry, SPLIT_MIN_PIECE } from '../domain/split'
 import {
+  batchActsNow,
   batchToken,
   planBatch,
   type BatchOp,
@@ -224,7 +225,6 @@ import {
   ghostOf,
   previewFresh,
   previewOf,
-  replyPreview,
   scenarioPreview,
   type OptionPreview,
   type PlacementNote,
@@ -238,6 +238,7 @@ import {
   placementTiers,
   type Placement,
 } from '../domain/placement'
+import type { ReplyPreviewCtx } from '../domain/replyPreview'
 import { createNotifier, type NotifyActionId } from '../adapters/notify'
 import { logger } from '../adapters/logger'
 import { googleAccount } from '../adapters/calendar/google'
@@ -869,24 +870,82 @@ function choicesMsg(body: string, choices: ChatChoice[]): ChatMessage {
   return { id: uid(), role: 'mew', body, ts: nowFn(), choices: withPreviews(choices) }
 }
 
+/* The chip reply reader (domain/replyPreview.ts) is code first paint can do
+   without, so it loads in its own chunk once the week is on screen (hydrate
+   starts it). A chip posted before it lands carries an `unresolved` preview
+   (MEW works the change out at the pick, which is true of any chip until it is
+   read), and is refilled from the reader the moment it arrives. */
+let replyReader: typeof import('../domain/replyPreview') | null = null
+let replyReaderLoad: Promise<void> | null = null
+const unreadPreviews = new WeakSet<OptionPreview>()
+
+/** Load the chip reply reader once; a failed chunk load tries again on the
+    next call. Resolves when the reader is in. */
+function loadReplyReader(): Promise<void> {
+  replyReaderLoad ??= import('../domain/replyPreview').then(
+    (m) => {
+      replyReader = m
+      refillUnreadPreviews()
+    },
+    () => {
+      replyReaderLoad = null
+    }
+  )
+  return replyReaderLoad
+}
+
+/** What a chip's preview reads besides the week: the owner's hours, meeting
+    buffer and plan-mode gear, and execPlan's length resolver. */
+function previewCtx(s: MewState): ReplyPreviewCtx {
+  return {
+    hours: plannableOf(s.settings),
+    bufferMin: s.settings.meetingBufferMin ?? 0,
+    planMode: s.settings.planMode,
+    lengthOf: planningReads?.lengthOf,
+    prefs: planningReads?.prefs(),
+  }
+}
+
+function readReply(s: MewState, reply: string, now: Date): OptionPreview {
+  if (replyReader) return replyReader.replyPreview(s.blocks, reply, now, previewCtx(s))
+  void loadReplyReader()
+  const p = previewOf(dayKey(now), [], [], { unresolved: true })
+  unreadPreviews.add(p)
+  return p
+}
+
+/** The chips posted before the reader arrived, read now. */
+function refillUnreadPreviews() {
+  const unread = (c: ChatChoice) => !!c.preview && unreadPreviews.has(c.preview)
+  const s = useMew.getState()
+  if (!s.chat.some((m) => m.choices?.some(unread))) return
+  const now = new Date(s.nowMs)
+  const refilled: ChatMessage[] = []
+  const chat = s.chat.map((m) => {
+    if (!m.choices?.some(unread)) return m
+    const next = {
+      ...m,
+      choices: m.choices.map((c) =>
+        unread(c) ? { ...c, preview: readReply(s, c.reply, now) } : c
+      ),
+    }
+    refilled.push(next)
+    return next
+  })
+  useMew.setState({ chat })
+  storage.putChat(refilled).catch(() => {})
+}
+
 /** Every chip MEW posts carries what its pick would do to the week (PLANNER
     slice 0), so the owner can see an option on the dial and the day list
     before choosing it. A chip built with its own exact preview keeps it; any
     other reads its reply against the live week, at the store clock and the
     owner's hours, through the same resolver the pick-time recheck uses, and
-    marks what it cannot draw (domain/preview.ts replyPreview). */
+    marks what it cannot draw (domain/replyPreview.ts). */
 function withPreviews(choices: ChatChoice[]): ChatChoice[] {
   const s = useMew.getState()
   const now = new Date(s.nowMs)
-  const ctx = {
-    hours: plannableOf(s.settings),
-    bufferMin: s.settings.meetingBufferMin ?? 0,
-    planMode: s.settings.planMode,
-    lengthOf: taskLength ?? undefined,
-  }
-  return choices.map((c) =>
-    c.preview ? c : { ...c, preview: replyPreview(s.blocks, c.reply, now, ctx) }
-  )
+  return choices.map((c) => (c.preview ? c : { ...c, preview: readReply(s, c.reply, now) }))
 }
 
 /** The drift drop chip's exactness guard (#12): its reply resolves exactly as
@@ -1362,9 +1421,13 @@ let executorFactory: ((hooks: Required<ExecutorHooks>) => ToolExecutor) | null =
 /* the chat turn's phase, read and awaited from outside the store (slice 0
    review): set once, by the store below, beside executorFactory */
 let turnPhase: { inFlight: () => boolean; settled: () => Promise<void> } | null = null
-/* the length a standing rule or the owner's history gives a task with none
-   stated: execPlan's own resolver, lent to the option previews (set below) */
-let taskLength: ((title: string, tag: Block['tag']) => number | undefined) | null = null
+/* what the option previews read from the store's planning state, lent by the
+   store below: the length a standing rule or the owner's history gives a task
+   with none stated (execPlan's own resolver), and the owner's active rules */
+let planningReads: {
+  lengthOf: (title: string, tag: Block['tag']) => number | undefined
+  prefs: () => PrefPayload[]
+} | null = null
 
 export const useMew = create<MewState>((set, get) => {
   /* desktop auto-backup: every persisted change marks the snapshot dirty; a
@@ -2960,11 +3023,14 @@ export const useMew = create<MewState>((set, get) => {
   function learnedRules(s: MewState): LearnedRule[] {
     return confirmedRulesFrom(s.memory)
   }
-  taskLength = (title, tag) => {
-    const s = get()
-    const prefs = activePrefsFrom(s.memory, brainOn() ? brainPrefs : null)
-    return resolveTaskSpec(title, { tag }, prefs, histDurations(s), learnedRules(s)).spec
-      .durationMin
+  planningReads = {
+    lengthOf: (title, tag) => {
+      const s = get()
+      const prefs = activePrefsFrom(s.memory, brainOn() ? brainPrefs : null)
+      return resolveTaskSpec(title, { tag }, prefs, histDurations(s), learnedRules(s)).spec
+        .durationMin
+    },
+    prefs: () => activePrefsFrom(get().memory, brainOn() ? brainPrefs : null),
   }
 
   /* one named object (#165) — see PlanArgs */
@@ -3122,18 +3188,11 @@ export const useMew = create<MewState>((set, get) => {
          qualifier), not a fuzzy/substring tier — so "lunch" never collapses the
          distinct "order lunch" errand. Generic pacing rests repeat freely
          (exempt), and a background hold doesn't contend for a slot. */
-      const reBase = p.title.split('—')[0].trim().toLowerCase()
-      const existing =
-        !bg && p.tag !== 'rest'
-          ? blocks.find(
-              (b) =>
-                b.dayKey === key &&
-                b.status === 'open' &&
-                !week.isBackground(b) &&
-                !b.external &&
-                b.title.split('—')[0].trim().toLowerCase() === reBase
-            )
-          : undefined
+      const existing = week.replanTarget(
+        blocks,
+        { title: p.title, tag: p.tag, background: bg },
+        key
+      )
       /* #135: a re-plan has ONE length for choosing its slot and for the block
          that lands there: the length the owner stated this turn, else the block's
          own. Scoring with one and moving with the other landed it over the next
@@ -4267,8 +4326,13 @@ export const useMew = create<MewState>((set, get) => {
     if (startMin == null) {
       if (toKey === target.dayKey) {
         const hours = plannableOf(s.settings) // #22
-        const from = toKey === todayKey ? minOfDay(now) + 15 : hours.startMin
-        const slot = week.findFreeSlot(s.blocks, toKey, dur, from, hours.endMin, bufferMin)
+        /* the one reading the option preview draws too (domain/week.ts) */
+        const slot = week.copySlot(s.blocks, toKey, dur, {
+          todayKey,
+          nowMin: minOfDay(now),
+          hours,
+          bufferMin,
+        })
         if (slot) startMin = slot.startMin
         else {
           /* PLANNER slice 1: the copy still lands, at the best place the tiers
@@ -4632,13 +4696,13 @@ export const useMew = create<MewState>((set, get) => {
             .filter((c) => !byId.has(c.id)),
     }))
     /* wide by what the ask SELECTED, not by what can move: "push everything after
-       7pm" over four blocks, two of which stay put, is shown first, list and all */
-    const wide = plan.selected.length >= 3 || op.kind === 'moveToDay'
-    const token = batchToken(plan)
-    /* a yes names a list: it acts only while the plan still moves exactly that
+       7pm" over four blocks, two of which stay put, is shown first, list and all.
+       A yes names a list: it acts only while the plan still moves exactly that
        list (its count and its token), else MEW offers again, even when the plan
-       left would be narrow enough to act directly */
-    if ((wide || confirmCount != null) && (confirmCount !== n || confirmToken !== token)) {
+       left would be narrow enough to act directly (domain/batch.ts, the rule the
+       option preview reads too) */
+    const token = batchToken(plan)
+    if (!batchActsNow(plan, op, { count: confirmCount, token: confirmToken })) {
       /* the yes carries the answer the sweep is already acting on (#75 slice 3),
          so confirming does not raise the series question a second time — the
          scope phrase is lifted off the ask before the grammar reads it, and the
@@ -4715,7 +4779,7 @@ export const useMew = create<MewState>((set, get) => {
     /* next_free: the earliest clear slot from now across the horizon, target's
        own slot excluded so its current position reads as free. */
     const bufferMin = s.settings.meetingBufferMin ?? 0
-    const fromMin = Math.ceil(minOfDay(now) / 5) * 5 + 15
+    const fromMin = week.nextFreeStartMin(minOfDay(now))
     const durMin = week.duration(target)
     const slot = week.nextFreeSlot(
       s.blocks.filter((b) => b.id !== target!.id),
@@ -6723,6 +6787,8 @@ export const useMew = create<MewState>((set, get) => {
          after a restore re-hydrates (#284); null keeps the OS untouched
          beyond releasing whatever this session held */
       if (isTauri()) void syncCaptureHotkey(get().settings.globalCaptureHotkey)
+      /* the week is set: the chip reply reader loads in its own chunk now */
+      const reader = loadReplyReader()
       runTickEngine({ skipLearn: true })
       /* an update announced during boot waits for chat to exist */
       if (stagedUpdateVersion) {
@@ -6733,6 +6799,9 @@ export const useMew = create<MewState>((set, get) => {
       /* a brain already on at boot (persisted Settings opt-in, or a sidecar
          adopted before memory loaded) gets its offer now that memory exists */
       maybeBackfillBrain()
+      /* nobody waits on hydrate to paint (App fires and forgets it); a caller
+         that does (a test, a restore) gets the reader in too */
+      await reader
     },
 
     async loadEarlierChat() {

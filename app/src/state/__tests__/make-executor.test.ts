@@ -83,6 +83,29 @@ describe('PLANNER slice 0 — makeExecutor, from outside a chat turn', () => {
     expect(cards.map((m) => m.tool?.state)).toEqual(['done', 'done'])
   })
 
+  it('a change made outside a turn: the next chat message can still undo it, once', async () => {
+    await boot()
+    const exec = makeExecutor()
+    await runTool('move_task', { query: 'paperwork', toDayOffset: 0, toStartMin: 17 * 60 }, exec)
+    await tick()
+    expect(paper().startMin).toBe(17 * 60)
+
+    /* the owner's next message reaches it (the hold a scenario pick gets, #293) */
+    await useMew.getState().speak('undo that')
+    await tick()
+    expect(paper().startMin).toBe(14 * 60)
+
+    /* once: a change outside a turn, then an unrelated message, and the hold
+       has gone by the message after it */
+    await runTool('move_task', { query: 'paperwork', toDayOffset: 0, toStartMin: 16 * 60 }, exec)
+    await tick()
+    await useMew.getState().speak('how does my afternoon look?')
+    await tick()
+    await useMew.getState().speak('undo that')
+    await tick()
+    expect(paper().startMin).toBe(16 * 60)
+  })
+
   it('a read changes nothing, and chips it posts carry previews', async () => {
     await boot()
     const exec = makeExecutor()
