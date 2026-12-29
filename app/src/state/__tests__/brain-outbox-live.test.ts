@@ -122,4 +122,26 @@ describe.skipIf(!LIVE)('the brain outbox, live on the pinned gbrain', () => {
     expect(sent).toEqual([])
     console.log(`ok ${slug} retired on the brain`)
   }, 60_000)
+
+  it('an emptied day page replaces the full page and reads back exact', async () => {
+    const done = memory.find((event) => event.kind === 'completed')!
+    const device = await ledger.deviceId()
+    const slug = slugOfRef(refsOf([done])[0], device)
+    sent.length = 0
+    memory = memory.filter((event) => event.id !== done.id)
+    await outbox.remove([done.id])
+    await outbox.drain(true)
+
+    expect(sent).toEqual([slug])
+    const page = await port.getPage(slug)
+    expect(page?.body).toContain('# 2026-12-29')
+    expect(parseRecord(page!.body!)).toMatchObject({
+      rec: 'events',
+      period: '2026-12-29',
+      events: [],
+    })
+    const base = await ledger.base(`endpoint:${URL_}`)
+    expect(recordHash(page!.body!)).toBe(base.find((row) => row.slug === slug)?.hash)
+    console.log(`ok ${slug} emptied on the brain; ${JSON.stringify(parseRecord(page!.body!))}`)
+  }, 60_000)
 })

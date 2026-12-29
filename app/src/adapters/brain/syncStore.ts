@@ -268,6 +268,8 @@ export function createDexieOutboxLedger(): OutboxLedger {
   }
 }
 
+/* ── chat digests and sync values (MEMORY S0) ───────────────────────── */
+
 export interface ChatDigest {
   dayKey: string
   lines: string[]

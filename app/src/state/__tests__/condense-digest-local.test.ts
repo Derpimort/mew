@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { BrainPage } from '../../adapters/brain/types'
 import type { ChatDigest } from '../../adapters/brain/syncStore'
-import { stripSecrets } from '../../adapters/storage-port'
+import { LEGACY_DIGESTS_MARKER, stripSecrets } from '../../adapters/storage-port'
 import { setLoggerSink } from '../../adapters/logger'
 import { DEFAULT_SETTINGS, type Block, type ChatMessage } from '../../domain/types'
 import { addDaysKey } from '../../domain/time'
@@ -63,15 +63,22 @@ function localStorageMock() {
           chatDigests: [...digests.values()],
           settings: stripSecrets(fakeDb.settings),
         }),
+      /* the Dexie import's rules (storage.digests.test proves them on a real
+         IndexedDB): digests are replaced only when the backup carries them,
+         and the legacy import's marks go */
       importJson: async (json: string) => {
         const state = JSON.parse(json)
         fakeDb.reset()
-        digests.clear()
         for (const b of state.blocks ?? []) fakeDb.blocks.set(b.id, b)
         for (const c of state.captures ?? []) fakeDb.captures.set(c.id, c)
         for (const m of state.chat ?? []) fakeDb.chat.set(m.id, m)
         for (const e of state.memory ?? []) fakeDb.memory.set(e.id, e)
-        for (const d of state.chatDigests ?? []) digests.set(d.dayKey, d)
+        if (Array.isArray(state.chatDigests)) {
+          digests.clear()
+          for (const d of state.chatDigests) digests.set(d.dayKey, d)
+        }
+        for (const key of [...syncValues.keys()])
+          if (key.startsWith(LEGACY_DIGESTS_MARKER)) syncValues.delete(key)
         fakeDb.settings = state.settings ?? null
       },
     }),
@@ -149,6 +156,24 @@ async function runDebrief() {
   for (let i = 0; i < 60; i++) await Promise.resolve()
 }
 
+/* every test boots itself, so a legacy page can be in the brain before MEW
+   first connects to it, the way an rc1 profile meets this build */
+async function boot() {
+  await freshStore(useMew, {
+    at: at(9, 40),
+    blocks: [todayBlock],
+    settings: { brainEnabled: true },
+    pristine,
+  })
+  for (let i = 0; i < 30; i++) await Promise.resolve()
+}
+
+/* a remember refreshes the brain's rulebook, which is not a connect */
+async function rememberSomething() {
+  await useMew.getState().speak('remember that the review is always at 9')
+  for (let i = 0; i < 100; i++) await Promise.resolve()
+}
+
 async function reconnectBrain() {
   useMew.getState().updateSettings({ brainEnabled: false })
   useMew.getState().updateSettings({ brainEnabled: true })
@@ -162,13 +187,6 @@ beforeEach(async () => {
   syncValues.clear()
   order.length = 0
   brainFake.reset()
-  await freshStore(useMew, {
-    at: at(9, 40),
-    blocks: [todayBlock],
-    settings: { brainEnabled: true },
-    pristine,
-  })
-  for (let i = 0; i < 30; i++) await Promise.resolve()
 })
 
 afterEach(() => {
@@ -179,6 +197,7 @@ afterEach(() => {
 
 describe('local chat digests', () => {
   it('a day prunes only after its digest is stored locally and acknowledged', async () => {
+    await boot()
     const old = plantOldDay()
 
     await runDebrief()
@@ -192,6 +211,7 @@ describe('local chat digests', () => {
   })
 
   it('the brain stopping between the write and read-back leaves the raw rows in place', async () => {
+    await boot()
     const old = plantOldDay()
     brainFake.acknowledged = false
 
@@ -202,7 +222,7 @@ describe('local chat digests', () => {
     for (const message of old) expect(fakeDb.chat.has(message.id)).toBe(true)
   })
 
-  it('three legacy brain digests come home, then only the listing repeats', async () => {
+  it('three legacy brain digests come home on connect, and only a restore looks again', async () => {
     for (const day of ['2026-05-01', '2026-05-02', '2026-05-03']) {
       const slug = `week/${day}-chat`
       brainFake.legacyChanges.push({ slug, updatedAt: `${day}T12:00:00.000Z`, deletedAt: null })
@@ -213,9 +233,9 @@ describe('local chat digests', () => {
       })
     }
 
-    await reconnectBrain()
+    await boot()
 
-    expect(brainFake.listCalls).toBe(2) // boot, then this reconnect
+    expect(brainFake.listCalls).toBe(1)
     expect(brainFake.getCalls).toBe(3)
     expect([...digests.keys()].sort()).toEqual(['2026-05-01', '2026-05-02', '2026-05-03'])
     expect(digests.get('2026-05-01')?.lines).toEqual([
@@ -223,13 +243,21 @@ describe('local chat digests', () => {
       'mew: Done — review held.',
     ])
 
+    /* done for this brain: neither a remember nor a reconnect lists again */
+    await rememberSomething()
     await reconnectBrain()
+    expect(brainFake.listCalls).toBe(1)
+    expect(brainFake.getCalls).toBe(3)
 
-    expect(brainFake.listCalls).toBe(3)
+    /* a restore can empty the table, so the next connect looks once more;
+       this backup carries all three, so nothing is fetched */
+    await useMew.getState().importData(await useMew.getState().exportData())
+    for (let i = 0; i < 100; i++) await Promise.resolve()
+    expect(brainFake.listCalls).toBe(2)
     expect(brainFake.getCalls).toBe(3)
   })
 
-  it('a malformed legacy page stays for a later retry and is counted in the note', async () => {
+  it('a malformed legacy page stays as it is, is named in the note, and waits for the next connect', async () => {
     const slug = 'week/2026-05-04-chat'
     const body = '# a page without digest lines\n'
     brainFake.legacyChanges = [{ slug, updatedAt: '2026-05-04T12:00:00.000Z', deletedAt: null }]
@@ -242,17 +270,24 @@ describe('local chat digests', () => {
       debug: () => {},
     })
 
-    await reconnectBrain()
+    await boot()
 
     expect(digests.has('2026-05-04')).toBe(false)
     expect(brainFake.legacyPages.get(slug)?.body).toBe(body)
     expect(notes.some((args) => JSON.stringify(args).includes('1 legacy digest page'))).toBe(true)
+    expect(brainFake.getCalls).toBe(1)
+
+    await rememberSomething()
+    expect(brainFake.listCalls).toBe(1)
+    expect(brainFake.getCalls).toBe(1)
 
     await reconnectBrain()
+    expect(brainFake.listCalls).toBe(2)
     expect(brainFake.getCalls).toBe(2)
   })
 
   it('a restore into a profile with no brain keeps the digests readable', async () => {
+    await boot()
     const restored: ChatDigest = {
       dayKey: OLD_DAY,
       lines: ['you: plan the monthly review'],

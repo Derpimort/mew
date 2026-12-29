@@ -9,7 +9,10 @@
    many times it changed in between. */
 
 import { prefKey } from './prefMerge'
+import { isoWeekKey } from './memory'
 import type { MemoryEvent, MemoryKind } from './types'
+
+export { isoWeekKey }
 
 /** The page kinds memory rows live on. */
 export type PageKind = 'preference' | 'learned_rule' | 'events' | 'weekly_summary'
@@ -37,18 +40,6 @@ export type PageRef =
   | { rec: 'preference' | 'learned_rule'; key: string }
   | { rec: 'events'; day: string }
   | { rec: 'weekly_summary'; week: string }
-
-/** The ISO week a dayKey falls in, as `<isoYear>-w<ww>` (2026-12-29 →
-    2026-w53, 2025-12-29 → 2026-w01). Calendar math in UTC, so no time zone
-    or DST shift can move a day into the wrong week. */
-export function isoWeekKey(day: string): string {
-  const [y, m, d] = day.split('-').map(Number)
-  const x = new Date(Date.UTC(y, m - 1, d))
-  x.setUTCDate(x.getUTCDate() + 4 - (x.getUTCDay() || 7)) // the week's Thursday
-  const year = x.getUTCFullYear()
-  const week = Math.ceil(((x.getTime() - Date.UTC(year, 0, 1)) / 86_400_000 + 1) / 7)
-  return `${year}-w${String(week).padStart(2, '0')}`
-}
 
 /** A rulebook row's identity (prefKey for a pref, the exact match for a
     learned rule), or null for any other kind or a row with no payload. */

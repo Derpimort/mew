@@ -102,7 +102,7 @@ export function interruptionsLastHour(events: MemoryEvent[], now: number): numbe
 
 const CONSOLIDATE_AFTER_DAYS = 56
 
-function summaryWeek(day: string): string {
+export function isoWeekKey(day: string): string {
   const date = fromDayKey(day)
   const week = isoWeek(date)
   const thursday = new Date(Date.UTC(date.getFullYear(), date.getMonth(), date.getDate()))
@@ -142,7 +142,7 @@ export function consolidate(
 
   const byWeek = new Map<string, { week: string; by?: string; events: MemoryEvent[] }>()
   for (const e of old) {
-    const week = summaryWeek(e.dayKey)
+    const week = isoWeekKey(e.dayKey)
     const by = e.by ?? origin
     const key = `${week}\u0000${by ?? ''}`
     const current = byWeek.get(key) ?? { week, by, events: [] }
@@ -156,6 +156,7 @@ export function consolidate(
       kind: 'weekly_summary' as const,
       dayKey: first.dayKey,
       ...(by ? { by } : {}),
+      foldedAt: today.getTime(),
       summary: {
         completed: evs.filter((e) => e.kind === 'completed').length,
         rolled: evs.filter((e) => e.kind === 'rolled').length,
@@ -168,5 +169,44 @@ export function consolidate(
       },
     }
   })
-  return { kept: [...kept, ...summaries], removedIds: old.map((e) => e.id), summaries }
+
+  const folded: MemoryEvent[] = []
+  let keptWithFolds = [...kept]
+  for (const next of summaries) {
+    const week = isoWeekKey(next.dayKey)
+    const by = next.by ?? origin
+    const matching = keptWithFolds.filter(
+      (e) => e.kind === 'weekly_summary' && isoWeekKey(e.dayKey) === week && (e.by ?? origin) === by
+    )
+    const rows = [...matching, next]
+    const totals = rows.reduce<NonNullable<MemoryEvent['summary']>>(
+      (sum, row) => ({
+        completed: sum.completed + (row.summary?.completed ?? 0),
+        rolled: sum.rolled + (row.summary?.rolled ?? 0),
+        deepMin: sum.deepMin + (row.summary?.deepMin ?? 0),
+        restKept: sum.restKept + (row.summary?.restKept ?? 0),
+        restSkipped: sum.restSkipped + (row.summary?.restSkipped ?? 0),
+        drifts: sum.drifts + (row.summary?.drifts ?? 0),
+      }),
+      { completed: 0, rolled: 0, deepMin: 0, restKept: 0, restSkipped: 0, drifts: 0 }
+    )
+    const foldedAt = Math.max(today.getTime(), ...matching.map((e) => (e.foldedAt ?? e.ts) + 1))
+    const row: MemoryEvent = {
+      ...next,
+      ts: Math.min(...rows.map((e) => e.ts)),
+      dayKey: rows.map((e) => e.dayKey).sort()[0],
+      foldedAt,
+      summary: totals,
+    }
+    if (matching.length) {
+      const at = keptWithFolds.indexOf(matching[0])
+      const remove = new Set(matching.map((e) => e.id))
+      keptWithFolds = keptWithFolds.filter((e) => !remove.has(e.id))
+      keptWithFolds.splice(at, 0, row)
+    } else {
+      keptWithFolds.push(row)
+    }
+    folded.push(row)
+  }
+  return { kept: keptWithFolds, removedIds: old.map((e) => e.id), summaries: folded }
 }

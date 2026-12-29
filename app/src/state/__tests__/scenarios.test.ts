@@ -5488,8 +5488,9 @@ describe('#293 — plan mode scenario picker', () => {
     /* placed in one pass. #22: the evening is real now, so five land Tuesday
        (before, two "couldn't hold — the day is full" while 18:30–22:30 sat
        empty) and the day-load kindness line leads the reply. #116: the sixth
-       has no hour left today from 9:40, so it's named with tomorrow's opening,
-       never back-filled into 8:00–9:00, which had already gone by */
+       has no hour left inside today's hours from 9:40, and it is never
+       back-filled into 8:00–9:00, which had already gone by. PLANNER slice 1:
+       it lands tonight past the usual end, tomorrow one tap away */
     expect(lastMsg().body).toMatch(
       /^that's \S+h of work against your usual \S+ — want me to keep it kind\?$/
     )
@@ -5498,12 +5499,20 @@ describe('#293 — plan mode scenario picker', () => {
         useMew.getState().blocks.some((b) => b.title === title && b.dayKey === dayKey(TUE(9, 40))),
         title
       ).toBe(true)
-    expect(useMew.getState().blocks.some((b) => b.title === 'reading time')).toBe(false)
+    expect(
+      useMew
+        .getState()
+        .blocks.filter((b) => b.title === 'reading time')
+        .map((b) => [b.dayKey, b.startMin, b.endMin])
+    ).toEqual([[dayKey(TUE(9, 40)), 22 * 60 + 30, 23 * 60 + 30]])
     expect(
       chat().some((m) =>
-        m.body.includes(
-          'No 60-min window is left today for "reading time" inside the hours I plan in (8:00–22:30).'
-        )
+        m.body.includes('today 22:30–23:30 is held for reading time — past your usual 22:30;')
+      )
+    ).toBe(true)
+    expect(
+      chat().some((m) =>
+        m.choices?.some((c) => c.appliesPreview && c.label.startsWith('tomorrow '))
       )
     ).toBe(true)
 

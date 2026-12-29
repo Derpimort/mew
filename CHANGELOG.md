@@ -22,27 +22,45 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
 
 ## [Unreleased]
 
+### Changed
+- An ask now lands even when the day you named is full. "Block 1h for taxes today" at 22:00 holds
+  22:00–23:00, says it runs 30 minutes past your usual end, and puts tomorrow morning beside it as
+  one tap; that tap moves the same block, and one undo brings it back. Moves, copies, the inbox,
+  the next free slot and the slot finders work the same way. An ask for "tonight" with tonight
+  full lands tomorrow evening and says why, with the earliest free time one tap away. "Tonight"
+  and MEW's own routines, breathers and plan picks follow your plannable hours when your day ends
+  before 18:30.
+- Condensed chat days now stay on this device, travel in backups, and restore without a brain.
+  Digests the brain already holds come home the next time MEW connects to it, and restoring a
+  backup from an earlier version keeps the ones on this device.
+
+### Under the hood
+- The main-bundle CI budget rises from 440 KB to 520 KB for v2026.12-rc2, making room for
+  the planner, memory flip, plan access and Focus view. The next RC splits the planner into
+  a chunk loaded after first paint and lowers the gate again.
+- Every option MEW offers in chat now carries a picture of what picking it would do to the week:
+  the blocks it adds, moves, resizes or removes, the blocks it renames, retags or marks done, or a
+  plain flag when MEW works the change out only once the option is picked, ready for the dial and
+  the day list to show on hover. The chat tools also run through one shared door now, with a way
+  to wait for MEW's turn to finish, so other apps can drive MEW with exactly the tools a chat turn
+  uses, and a new check keeps the wording MEW's model reads moving toward plain "here is what to
+  do" guidance.
 - MEW has one page format for everything it remembers, ready for the brain to become its memory of
   record. Standing rules with their full detail, learned rules, forgets, each day's log and each
   week's summary all render to a gbrain page, with readable lines on top and the exact record in one
   JSON block, and read back exactly. Dates and times like 2026-12-29 and 7:00 stay as written, and
   an older MEW on the same brain still reads every rule this one keeps. The pages MEW writes today
   stay exactly as they are until that switch.
-- Brain sync gains acknowledged record writes, complete change-feed pagination, and page reads that recognise a missing page.
+- Brain sync gains acknowledged record writes, complete change-feed pagination, and page reads that
+  recognise a missing page.
 - MEW can keep its brain in step with what it remembers: each memory change is saved on the device
   together with a note that its page needs sending, and the page goes once the brain answers. Ten
   quick edits send one page, a change made while the brain is away goes the moment it is back, and a
   launch after a crash or a quit sends whatever was still waiting. Restoring a backup sends the
   restored memory afresh and leaves alone whatever the backup lacks. It loads only when switched on,
   and stays off until the brain becomes MEW's memory of record, so MEW behaves exactly as today.
-- Condensed chat days now stay on this device, travel in backups, and restore without a brain; existing brain digests come home on reconnect.
-- Event history syncs as exact per-device day pages, and weekly summaries keep one deterministic identity across retries and restores.
-
-### Under the hood
-
-- The main-bundle CI budget rises from 440 KB to 520 KB for v2026.12-rc2, making room for
-  the planner, memory flip, plan access and Focus view. The next RC splits the planner into
-  a chunk loaded after first paint and lowers the gate again.
+- Event history syncs as exact per-device day pages. Weekly summaries keep one deterministic identity and fold
+  each night's new events into the week's totals, so retries and restores preserve the whole week.
 
 ## [2026.12.0] — 2026-12-29
 
