@@ -22,6 +22,13 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
 
 ## [Unreleased]
 
+- MEW has one page format for everything it remembers, ready for the brain to become its memory of
+  record. Standing rules with their full detail, learned rules, forgets, each day's log and each
+  week's summary all render to a gbrain page, with readable lines on top and the exact record in one
+  JSON block, and read back exactly. Dates and times like 2026-12-29 and 7:00 stay as written, and
+  an older MEW on the same brain still reads every rule this one keeps. The pages MEW writes today
+  stay exactly as they are until that switch.
+
 ## [2026.12.0] — 2026-12-29
 
 **The first published release since 0.7.0.** Everything under 2026.9.0 below ships in it for the
