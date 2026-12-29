@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { Block } from '../../../domain/types'
-import { dayRowsFor, windowDayRows } from '../dayRows'
+import { dayRowsFor, nearestRowScroll, windowDayRows } from '../dayRows'
 
 const DAY = '2026-09-16'
 function block(id: string, startMin: number, endMin: number, over: Partial<Block> = {}): Block {
@@ -95,5 +95,11 @@ describe('Focus day rows', () => {
     expect(window.anchorIndex).toBe(5)
     expect(window.startIndex).toBe(3)
     expect(window.rows.map((row) => row.id)).toEqual(['next', 'later', 'last'])
+  })
+
+  it('scrolls an off-window row only to the nearest edge', () => {
+    expect(nearestRowScroll(80, 120, 40, 120)).toBe(80)
+    expect(nearestRowScroll(80, 200, 40, 120)).toBe(120)
+    expect(nearestRowScroll(80, 0, 40, 120)).toBe(0)
   })
 })

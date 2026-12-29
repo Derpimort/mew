@@ -288,27 +288,54 @@
 .focus-view[data-dial-text='none'] .clk-center:focus-within {
   opacity: 1 !important;
 }
+.focus-readout-item {
+  position: absolute;
+  top: 0;
+  left: 50%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  width: max-content;
+  max-width: 440px;
+  transform: translateX(-50%);
+  pointer-events: none;
+}
 .focus-row.lit {
   background: linear-gradient(90deg, var(--row-soft), var(--panel2));
   box-shadow: inset 0 0 0 1px var(--ice-bd);
 }
+.nx-stage .pri-readout {
+  z-index: 4;
+  opacity: 0;
+}
 .nx-stage[data-dial-hover='true'] .dial-reveal {
-  opacity: 0.85 !important;
+  opacity: var(--dial-hover-opacity, 0.85);
 }
 .nx-stage[data-dial-hover='true'] .pri-lbl {
-  opacity: 0.6 !important;
-  pointer-events: auto !important;
+  opacity: var(--dial-rest-opacity, 0.6);
+  pointer-events: auto;
 }
 .nx-stage[data-dial-hover='true'] .pri-demote {
   opacity: 1 !important;
 }
-.focus-dial-overlay {
+.focus-dial-overlay,
+.focus-dial-reveal {
   position: absolute;
   inset: 0;
   width: 100%;
   height: 100%;
   z-index: 3;
   pointer-events: none;
+}
+.focus-dial-reveal {
+  z-index: 4;
+}
+.focus-dial-reveal-label {
+  position: absolute;
+  white-space: nowrap;
+}
+.focus-reveal-line {
+  display: block;
 }
 @media (prefers-reduced-motion: reduce) {
   .focus-row {

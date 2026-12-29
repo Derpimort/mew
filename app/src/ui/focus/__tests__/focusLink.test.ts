@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { crossDaySpan } from '../../components/orbitGeometry'
 import { clearFocusLit, getFocusLinkSnapshot, setFocusLit, subscribeFocusLink } from '../focusLink'
 
 beforeEach(() => clearFocusLit())
@@ -27,7 +28,9 @@ describe('Focus link store', () => {
     expect(getFocusLinkSnapshot().lit).toEqual({ id: 'work-2', source: 'dial' })
   })
 
-  it('keeps the same id across midnight and outside the visible list window', () => {
+  it('keeps the same id for a block whose drawn arc stops at midnight', () => {
+    const span = crossDaySpan(23 * 60, 60)
+    expect(span).toMatchObject({ drawEnd: 1440, continuesAfter: true, endLabelMin: 60 })
     const listener = vi.fn()
     const unsubscribe = subscribeFocusLink(listener)
     setFocusLit('overnight-offscreen', 'dial')

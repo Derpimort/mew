@@ -9,7 +9,10 @@ const cdp = await page.context().newCDPSession(page)
 await cdp.send('Emulation.setCPUThrottlingRate', { rate: 4 })
 await cdp.send('Performance.enable')
 const errors = []
-page.on('pageerror', (error) => errors.push(error.message))
+page.on('pageerror', (error) => {
+  errors.push(error.message)
+  console.log('PAGE ERROR:', error.message)
+})
 
 await page.addInitScript(() => {
   const metrics = {
@@ -26,11 +29,20 @@ await page.addInitScript(() => {
     inject() {
       return 1
     },
-    onCommitFiberRoot(root) {
+    onCommitFiberRoot(_rendererID, root) {
       metrics.commits++
       const visit = (fiber) => {
         if (!fiber) return
-        if (fiber.type?.name === 'FocusOrbit' && fiber.flags & 1) metrics.dialCommits++
+        const props = fiber.memoizedProps
+        if (
+          props &&
+          typeof props === 'object' &&
+          'textMode' in props &&
+          'dialScale' in props &&
+          Object.keys(props).length === 2 &&
+          fiber.flags & 1
+        )
+          metrics.dialCommits++
         visit(fiber.child)
         visit(fiber.sibling)
       }
@@ -41,28 +53,34 @@ await page.addInitScript(() => {
   new PerformanceObserver((list) => {
     for (const entry of list.getEntries()) metrics.longTasks.push(entry.duration)
   }).observe({ entryTypes: ['longtask'] })
-  document.addEventListener('DOMContentLoaded', () => {
-    const svg = document.querySelector('.nx-stage > svg')
-    if (svg) {
-      new MutationObserver(() => {
-        metrics.svgMutations++
-      }).observe(svg, { attributes: true, childList: true, characterData: true, subtree: true })
-    }
-    let previous
-    const frame = (time) => {
-      if (previous !== undefined) metrics.frames.push(time - previous)
-      previous = time
-      requestAnimationFrame(frame)
-    }
+  let previous
+  const frame = (time) => {
+    if (previous !== undefined) metrics.frames.push(time - previous)
+    previous = time
     requestAnimationFrame(frame)
-  })
+  }
+  requestAnimationFrame(frame)
 })
 
 await page.goto(clockUrl(base, '9:40'))
-await page.waitForSelector('.nx-stage')
+await page.waitForSelector('.nx-stage > svg', { state: 'attached' })
+await page.evaluate(() => {
+  const svg = document.querySelector('.nx-stage > svg')
+  if (!svg) throw new Error('Focus perf: the main dial SVG is missing')
+  const metrics = window.__mewFocusPerf
+  window.__mewFocusSvgObserver = new MutationObserver((records) => {
+    metrics.svgMutations += records.length
+  })
+  window.__mewFocusSvgObserver.observe(svg, {
+    attributes: true,
+    childList: true,
+    characterData: true,
+    subtree: true,
+  })
+})
 await page.evaluate(() => window.__mewConfigure?.({ hasSeenOnboarding: true }))
 await page.waitForTimeout(1400)
-const arcs = page.locator('.nx-stage path[role="button"]')
+const arcs = page.locator('.nx-stage > svg path[role="button"]')
 const count = await arcs.count()
 const arcPoints = await arcs.evaluateAll((elements) =>
   elements.map((arc) => {
@@ -71,6 +89,33 @@ const arcPoints = await arcs.evaluateAll((elements) =>
     return { x: screen.x, y: screen.y }
   })
 )
+
+await page.evaluate(() => {
+  const metrics = window.__mewFocusPerf
+  metrics.dialCommits = 0
+  metrics.svgMutations = 0
+})
+await page.mouse.click(arcPoints[0].x, arcPoints[0].y)
+await page.waitForSelector('.nx-card.center', { state: 'visible' })
+await page.waitForFunction(() => window.__mewFocusPerf.dialCommits > 0)
+const controlDialCommits = await page.evaluate(() => window.__mewFocusPerf.dialCommits)
+await page.locator('.nx-card.center .cx').click()
+await page.waitForSelector('.nx-card.center', { state: 'detached' })
+await page
+  .locator('.nx-stage > svg')
+  .first()
+  .evaluate((svg) => {
+    svg.setAttribute('data-perf-positive-control', '1')
+  })
+await page.waitForFunction(() => window.__mewFocusPerf.svgMutations > 0)
+const controlSvgMutations = await page.evaluate(() => window.__mewFocusPerf.svgMutations)
+await page
+  .locator('.nx-stage > svg')
+  .first()
+  .evaluate((svg) => {
+    svg.removeAttribute('data-perf-positive-control')
+  })
+
 const scroller = page.locator('.focus-day-list')
 const scrollerBox = await scroller.boundingBox()
 const rowH = await scroller.evaluate((element) =>
@@ -105,6 +150,8 @@ const result = {
   base,
   rows: count,
   arcs: count,
+  controlDialCommits,
+  controlSvgMutations,
   framesOverBudget: measured.frames.filter((duration) => duration > 16.7).length,
   longestFrameMs: Math.max(0, ...measured.frames).toFixed(1),
   longTasksOver16Ms: measured.longTasks.filter((duration) => duration > 16).length,
@@ -123,6 +170,8 @@ const result = {
   pageErrors: errors,
 }
 console.log(JSON.stringify(result, null, 2))
+if (controlDialCommits === 0) throw new Error('dial-commit positive control did not register')
+if (controlSvgMutations === 0) throw new Error('SVG-mutation positive control did not register')
 if (result.dialCommits !== 0) throw new Error(`FocusOrbit committed ${result.dialCommits} times`)
 if (result.mainSvgMutations !== 0)
   throw new Error(`main SVG mutated ${result.mainSvgMutations} times`)

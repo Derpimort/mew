@@ -69,8 +69,22 @@ import {
     calendar glyph shows with the steps, and whose name starts with the date it
     shows (WCAG 2.5.3). "current time" names the time readout alone, so the
     trigger never borrows that tooltip. */
+function useSecondClock(baseMs: number, active: boolean): number {
+  const [ms, setMs] = useState(() => Math.max(baseMs, clockNow()))
+  useEffect(() => {
+    const frame = requestAnimationFrame(() => setMs(Math.max(baseMs, clockNow())))
+    if (!active) return () => cancelAnimationFrame(frame)
+    const id = setInterval(() => setMs(Math.max(baseMs, clockNow())), 1000)
+    return () => {
+      cancelAnimationFrame(frame)
+      clearInterval(id)
+    }
+  }, [active, baseMs])
+  return ms
+}
+
 function NxClock({
-  now,
+  nowMs,
   viewDayKey,
   todayKey,
   isToday,
@@ -78,7 +92,7 @@ function NxClock({
   onToday,
   onPick,
 }: {
-  now: Date
+  nowMs: number
   viewDayKey: string
   todayKey: string
   isToday: boolean
@@ -86,6 +100,7 @@ function NxClock({
   onToday: () => void
   onPick: (key: string) => void
 }) {
+  const now = new Date(useSecondClock(nowMs, isToday))
   const [picking, setPicking] = useState(false)
   const pickRef = useRef<HTMLButtonElement>(null)
   /* a close hands focus back to the trigger (WCAG 2.4.3); a dismissal leaves
@@ -181,6 +196,26 @@ function NxClock({
   )
 }
 
+function DialCountdown({
+  current,
+  nowMs,
+  textSize,
+}: {
+  current: Block
+  nowMs: number
+  textSize: (base: number, minimum: number) => string
+}) {
+  const now = new Date(useSecondClock(nowMs, true))
+  const secOfDay = minOfDay(now) * 60 + now.getSeconds()
+  const left = Math.max(0, current.endMin * 60 - secOfDay)
+  const count = `${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}`
+  return (
+    <div className="nx-count" style={{ fontSize: textSize(count.length > 5 ? 48 : 64, 30) }}>
+      {count}
+    </div>
+  )
+}
+
 const NUMERALS: ReadonlyArray<readonly [string, number]> = [
   ['12', 0],
   ['3', 90],
@@ -203,8 +238,8 @@ export function FocusOrbit({
   const focusDay = useMew((s) => s.focusDay)
   const live = useLive()
 
-  const [, forceSecond] = useState(0)
-  const now = new Date(Math.max(nowMs, clockNow()))
+  const [clockMs, setClockMs] = useState(clockNow)
+  const now = new Date(Math.max(nowMs, clockMs))
   const todayKey = dayKey(now)
   const nowH = minOfDay(now) / 60
   /* the shown day (#23): the day picked in Week or with the header steps, else
@@ -213,13 +248,15 @@ export function FocusOrbit({
   const viewDayKey = focusedDayKey ?? todayKey
   const isToday = viewDayKey === todayKey
   const relation = dayRelation(viewDayKey, todayKey) // a lived day, today, or a day ahead
-  /* 1s clock: countdown + the rolling mapping both stay fresh between store
-     ticks — today only; another day has no now to keep fresh */
   useEffect(() => {
-    if (!isToday) return
-    const id = setInterval(() => forceSecond((n) => n + 1), 1000)
+    const id = setInterval(() => {
+      const next = Math.max(nowMs, clockNow())
+      setClockMs((previous) =>
+        Math.floor(previous / 60000) === Math.floor(next / 60000) ? previous : next
+      )
+    }, 1000)
     return () => clearInterval(id)
-  }, [isToday])
+  }, [nowMs])
 
   // `nowH`/`viewDayKey` derive from clockNow() each render, so the React Compiler
   // can't prove this memo's inputs are stable and bails out. The manual deps are
@@ -410,11 +447,7 @@ export function FocusOrbit({
       />
     ) : null
 
-  /* countdown to the FOCUS item's end, ticking seconds */
-  const secOfDay = minOfDay(now) * 60 + now.getSeconds()
   const current = isToday ? live.current : undefined
-  const left = current ? Math.max(0, current.endMin * 60 - secOfDay) : 0
-  const count = `${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}`
   const meta = current
     ? `remaining · ${
         current.due != null
@@ -455,7 +488,7 @@ export function FocusOrbit({
       {/* top-center: the live clock and the loose-threads pill, side by side */}
       <div className="nx-topbar">
         <NxClock
-          now={now}
+          nowMs={Math.max(nowMs, clockMs)}
           viewDayKey={viewDayKey}
           todayKey={todayKey}
           isToday={isToday}
@@ -591,8 +624,8 @@ export function FocusOrbit({
           const isF = b.id === focusId
           const isDone = b.status === 'done'
           const r = radii.get(b.id) ?? OG.ro
-          const isKb = kbFocus === b.id // keyboard focus reveals the same detail hover does
-          const isH = hover === b.id || isKb
+          const isKb = kbFocus === b.id
+          const isH = hover === b.id
           const col = isDone ? 'var(--faint)' : orbitColor(b, isF)
           const op = isDone ? 0.34 : isF ? 1 : isH ? 0.95 : 0.42
           const dueBg = isBackground(b) && b.due != null
@@ -620,7 +653,7 @@ export function FocusOrbit({
           const timeNote = timeNoteFor(b)
           const arcPath = rArc(OG.cx, OG.cy, r, d0, d1)
           return (
-            <g key={b.id} data-block-id={b.id}>
+            <g key={b.id}>
               {/* keyboard focus ring: drawn (not a CSS box-outline, which reads
                   oddly on a thin SVG arc) in the full-saturation accent so it
                   clears 3:1 over both the stage and a same-coloured arc, with a
@@ -758,6 +791,7 @@ export function FocusOrbit({
                   stroke={col}
                   strokeWidth="1"
                   opacity={dialHover || isH || isF ? op * 0.5 : 0}
+                  style={{ '--dial-hover-opacity': op * 0.5 } as React.CSSProperties}
                   pointerEvents="none"
                 />
               )}
@@ -771,17 +805,20 @@ export function FocusOrbit({
                   dominantBaseline="central"
                   opacity={dialHover || isH || isF ? (isF ? 1 : isH ? 0.95 : 0.6) : 0}
                   pointerEvents={dialHover || isH || isF ? undefined : 'none'}
-                  style={{
-                    fill: isF ? 'var(--ink)' : col,
-                    fontFamily: "'Hanken Grotesk',sans-serif",
-                    fontSize: textSize(isH ? 13 : 11.5, 11),
-                    fontWeight: isH ? 760 : 650,
-                    /* the reveal states halo in the stage colour so wrapped
+                  style={
+                    {
+                      fill: isF ? 'var(--ink)' : col,
+                      fontFamily: "'Hanken Grotesk',sans-serif",
+                      fontSize: textSize(isH ? 13 : 11.5, 11),
+                      fontWeight: isH ? 760 : 650,
+                      '--dial-rest-opacity': isF ? 1 : isH ? 0.95 : 0.6,
+                      /* the reveal states halo in the stage colour so wrapped
                        lines stay legible over numerals or a neighbour label */
-                    ...(isH || isF
-                      ? { paintOrder: 'stroke', stroke: 'var(--bg)', strokeWidth: 3.5 }
-                      : {}),
-                  }}
+                      ...(isH || isF
+                        ? { paintOrder: 'stroke', stroke: 'var(--bg)', strokeWidth: 3.5 }
+                        : {}),
+                    } as React.CSSProperties
+                  }
                   {...handlers}
                 >
                   {/* at rest: a tidy one-line preview, ellipsized into the room
@@ -884,7 +921,16 @@ export function FocusOrbit({
           })()}
       </svg>
 
-      <DialOverlay vis={vis} badges={badges} radii={radii} viewDayKey={viewDayKey} />
+      <DialOverlay
+        vis={vis}
+        badges={badges}
+        radii={radii}
+        labels={allLabels}
+        viewDayKey={viewDayKey}
+        dialScale={dialScale}
+        textMode={textMode}
+        timeNoteFor={timeNoteFor}
+      />
 
       {/* center: countdown → meta → task → demote chip; or "Nothing holds you.";
           or, on another day, that day itself — never a fabricated current (#23) */}
@@ -894,14 +940,7 @@ export function FocusOrbit({
           style={cardId ? { opacity: 0, pointerEvents: 'none' } : undefined}
         >
           {badgeRowEl}
-          <div
-            className="nx-count"
-            style={{
-              fontSize: textSize(count.length > 5 ? 48 : 64, 30),
-            }}
-          >
-            {count}
-          </div>
+          <DialCountdown current={current} nowMs={Math.max(nowMs, clockMs)} textSize={textSize} />
           <div className="nx-meta">{meta}</div>
           <button
             type="button"

@@ -27,9 +27,27 @@ assert((await page.locator('.focus-now-left').textContent())?.includes('left'), 
 assert(await page.locator('.focus-row.current').isVisible(), 'NOW row rendered')
 assert((await page.locator('.focus-row.current').textContent())?.includes('NOW'), 'NOW pill')
 
-const arcs = page.locator('.nx-stage path[role="button"]')
+const arcs = page.locator('.nx-stage > svg path[role="button"]')
 const arcCount = await arcs.count()
 assert(arcCount === 8, `expected the original 8 arc buttons, found ${arcCount}`)
+const arcPoint = (arc) =>
+  arc.evaluate((element) => {
+    const midpoint = element.getPointAtLength(element.getTotalLength() / 2)
+    const screen = new DOMPoint(midpoint.x, midpoint.y).matrixTransform(element.getScreenCTM())
+    return { x: screen.x, y: screen.y }
+  })
+const waitForCanvasArc = (point, drawn = true) =>
+  page.waitForFunction(
+    ({ point: screen, drawn: expected }) => {
+      const canvas = document.querySelector('.focus-dial-overlay')
+      const rect = canvas.getBoundingClientRect()
+      const x = Math.round(((screen.x - rect.left) * canvas.width) / rect.width)
+      const y = Math.round(((screen.y - rect.top) * canvas.height) / rect.height)
+      const alpha = canvas.getContext('2d').getImageData(x, y, 1, 1).data[3]
+      return expected ? alpha > 0 : alpha === 0
+    },
+    { point, drawn }
+  )
 for (let index = 0; index < arcCount; index++) {
   console.log('arc click:', index + 1, await arcs.nth(index).getAttribute('aria-label'))
   const point = await arcs.nth(index).evaluate((arc) => {
@@ -78,21 +96,21 @@ const revealFor = async (name, time) => {
   await page.locator(`.nx-stage path[role="button"][aria-label^="${name}"]`).focus()
   await page.waitForTimeout(80)
   return page
-    .locator('.pri-lbl')
+    .locator('.focus-dial-reveal-label')
     .filter({ hasText: time })
     .evaluate((label) => {
       const box = (element) => {
-        const rect = element.getBBox()
+        const rect = element.getBoundingClientRect()
         return {
           text: element.textContent,
-          left: rect.x,
-          right: rect.x + rect.width,
-          top: rect.y,
-          bottom: rect.y + rect.height,
+          left: rect.left,
+          right: rect.right,
+          top: rect.top,
+          bottom: rect.bottom,
         }
       }
       return {
-        lines: [...label.querySelectorAll('tspan')].map(box),
+        lines: [...label.querySelectorAll('.focus-reveal-line')].map(box),
         twelve: box([...document.querySelectorAll('.nx-num')].find((n) => n.textContent === '12')),
       }
     })
@@ -116,6 +134,17 @@ assert(
   `reveal keeps whole words: ${JSON.stringify(lunchReveal.lines)}`
 )
 assertRevealLines(lunchReveal)
+const readoutSizes = await page
+  .locator('.pri-readout')
+  .evaluate((readout) =>
+    ['.pri-range', '.pri-sub'].map((selector) =>
+      parseFloat(getComputedStyle(readout.querySelector(selector)).fontSize)
+    )
+  )
+assert(
+  readoutSizes.every((size) => size >= 10),
+  `HTML readout stays readable: ${readoutSizes}`
+)
 await page.screenshot({ path: path.join(outDir, 'focusview-reveal.png') })
 const breatherReveal = await revealFor('Breather', '@ 12:00')
 assertRevealLines(breatherReveal)
@@ -143,49 +172,65 @@ assert(
   await page.locator('.focus-row[tabindex="0"]').evaluate((row) => row === document.activeElement),
   'arrow keys move the row tab stop'
 )
+await page.evaluate(() => document.activeElement?.blur())
 
+let lastArcPoint
 for (let index = 0; index < arcCount; index++) {
+  await page.mouse.move(1000, 100)
+  await page.waitForFunction(() => !document.querySelector('.focus-row.lit'))
   const row = page.locator('.focus-row').nth(index)
   const id = await row.getAttribute('data-block-id')
+  const point = await arcPoint(arcs.nth(index))
+  lastArcPoint = point
+  await row.evaluate((element, rowIndex) => {
+    const list = element.closest('.focus-day-list')
+    const rowH = parseFloat(
+      getComputedStyle(list.querySelector('.focus-day-track')).getPropertyValue('--row-h')
+    )
+    list.scrollTo({ top: rowIndex * rowH, behavior: 'auto' })
+  }, index)
   await row.hover()
-  await page.waitForSelector(`.nx-stage[data-focus-lit-id="${id}"]`)
   await page.waitForSelector(`.focus-row.lit[data-block-id="${id}"]`)
+  await waitForCanvasArc(point)
   assert(
     (await page.locator('.focus-row.lit').count()) === 1,
     `row ${index + 1} lights exactly one row`
   )
-  assert(
-    (await page.locator(`[data-block-id="${id}"][data-focus-lit]`).count()) === 1,
-    `row ${index + 1} lights exactly one dial group`
-  )
 
-  const point = await arcs.nth(index).evaluate((arc) => {
-    const midpoint = arc.getPointAtLength(arc.getTotalLength() / 2)
-    const screen = new DOMPoint(midpoint.x, midpoint.y).matrixTransform(arc.getScreenCTM())
-    return { x: screen.x, y: screen.y }
-  })
   await page.mouse.move(point.x, point.y)
   await page.waitForSelector(`.focus-row.lit[data-block-id="${id}"]`)
+  await waitForCanvasArc(point)
   const visible = await row.evaluate((element) => {
     const list = element.closest('.focus-day-list').getBoundingClientRect()
     const rect = element.getBoundingClientRect()
     return rect.top >= list.top - 1 && rect.bottom <= list.bottom + 1
   })
   assert(visible, `arc ${index + 1} scrolls its row into view`)
+  if (index === 3) {
+    const reveal = await page
+      .locator('.focus-dial-reveal-label')
+      .filter({ hasText: 'Lunch' })
+      .textContent()
+    assert(
+      reveal?.includes('Lunch') && reveal.includes('from screen'),
+      'mouse arc reveals full title'
+    )
+  }
 }
 await page.mouse.move(0, 0)
 await page.waitForFunction(() => !document.querySelector('.focus-row.lit'))
+await waitForCanvasArc(lastArcPoint, false)
 assert(
-  (await page.locator('.nx-stage').getAttribute('data-focus-lit-id')) === '',
-  'leaving clears the dial link'
+  await page.locator('.focus-row.current').evaluate((row) => {
+    const list = row.closest('.focus-day-list').getBoundingClientRect()
+    const rect = row.getBoundingClientRect()
+    return rect.top >= list.top - 1 && rect.bottom <= list.bottom + 1
+  }),
+  'leaving restores the NOW row'
 )
 await arcs.first().focus()
 await page.waitForSelector('.focus-row.lit')
-const keyboardLitId = await page.locator('.focus-row.lit').getAttribute('data-block-id')
-assert(
-  (await page.locator('.nx-stage').getAttribute('data-focus-lit-id')) === keyboardLitId,
-  'keyboard focus links arc to row'
-)
+await waitForCanvasArc(await arcPoint(arcs.first()))
 await page.evaluate(() => document.activeElement?.blur())
 await page.waitForFunction(() => !document.querySelector('.focus-row.lit'))
 await page.goto(clockUrl(base, '9:40'))
