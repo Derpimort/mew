@@ -384,6 +384,32 @@ describe('replyPreview — an unmarked [] means the week stays as it is', () => 
     expect(usual.ghosts[0].range).toMatchObject({ minMin: 45, maxMin: 45 })
   })
 
+  it('a day with no free stretch long enough is settled at the pick, never drawn as room', () => {
+    const fullThu = block({
+      id: 'full',
+      title: 'Offsite',
+      dayKey: '2026-06-11',
+      startMin: 0,
+      endMin: 24 * 60,
+    })
+    const busy = [...week, fullThu]
+    expect(replyPreview(busy, 'move the Paperwork to thursday', TUE)).toMatchObject({
+      ghosts: [],
+      unresolved: true,
+    })
+    expect(replyPreview(busy, 'add a walk on thursday', TUE)).toMatchObject({
+      ghosts: [],
+      unresolved: true,
+    })
+  })
+
+  it('a block already in the earliest open slot stays where it is', () => {
+    const early = block({ id: 'early', startMin: 9 * 60 + 15, endMin: 9 * 60 + 45 })
+    expect(
+      leavesWeekAsIs(replyPreview([early], 'move the paperwork to the next free slot', TUE))
+    ).toBe(true)
+  })
+
   it('a kept-free window is held as Kept free', () => {
     const p = replyPreview(week, 'keep thursday afternoon free', TUE)
     expect(p.ghosts).toEqual([
