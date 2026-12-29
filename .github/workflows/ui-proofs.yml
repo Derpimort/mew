@@ -105,7 +105,7 @@ jobs:
 
       - run: pnpm build
 
-      # One build, one preview server, sixteen proofs against the same bytes.
+      # One build, one preview server, seventeen proofs against the same bytes.
       # Each proof is its own step so a failure names itself in the job summary
       # instead of hiding inside a loop's exit code.
       - name: serve
@@ -118,6 +118,8 @@ jobs:
         run: node scripts/shoot-overlap.mjs http://localhost:5198
       - name: dial a11y contract + canonical shots
         run: node scripts/shoot.mjs http://localhost:5198
+      - name: Focus panel + responsive day list
+        run: node scripts/shoot-focusview.mjs http://localhost:5198
       - name: all-day lane geometry
         run: node scripts/shoot-allday.mjs http://localhost:5198
       - name: past/future day view
@@ -148,8 +150,8 @@ jobs:
         run: node scripts/shoot-sustenance.mjs http://localhost:5198
 
       # THE PROOFS MUST NOT DIRTY THE TREE, AND THIS IS THE GUARD THAT COVERS EVERY
-      # ROUTE, and it is verified with all SIXTEEN rather than the twelve-proof run
-      # this line used to cite — sixteen is not twelve plus a guess. CI run
+      # ROUTE, and it is verified with all SEVENTEEN rather than the twelve-proof run
+      # this line used to cite — seventeen is not twelve plus a guess. CI run
       # 35382513436, on #209's own head, executed all sixteen on a clean runner and
       # this step passed there, so the tree stays clean with four more writers.
       # Every write lands under the
@@ -169,7 +171,7 @@ jobs:
             echo "$dirty"
             exit 1
           fi
-          echo "tree clean after all sixteen proofs"
+          echo "tree clean after all seventeen proofs"
 
       - uses: actions/upload-artifact@v7
         if: always()

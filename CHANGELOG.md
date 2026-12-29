@@ -22,6 +22,10 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
 
 ## [Unreleased]
 
+### Added
+- Focus pairs a smaller, fully interactive dial with a current-slot panel and a responsive, keyboard-readable day
+  list that fits the available space; dial size and list/panel modes can be tried with URL overrides.
+
 ### Under the hood
 - The app's animation runtime is now Motion 15.0.3, with the existing boot, Focus, chat and Settings visuals
   verified against the current browser proofs.

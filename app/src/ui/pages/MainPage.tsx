@@ -3,7 +3,7 @@
 
 import { lazy, Suspense } from 'react'
 import { useMew } from '../../state/store'
-import { FocusOrbit } from '../components/FocusOrbit'
+import { FocusView } from '../focus/FocusView'
 import { WeekColumns } from '../components/WeekColumns'
 import { CompanionStage } from '../components/CompanionStage'
 import { SessionLog } from '../components/SessionLog'
@@ -96,7 +96,7 @@ export function MainPage() {
         {/* the stage (Focus dial / Week grid) is the heaviest render — canvas,
             geometry, motion. Contain a crash here so the session stays usable. */}
         <ErrorBoundary label="the stage">
-          {view === 'focus' ? <FocusOrbit /> : <WeekColumns />}
+          {view === 'focus' ? <FocusView /> : <WeekColumns />}
         </ErrorBoundary>
       </div>
       <div className="right-col">

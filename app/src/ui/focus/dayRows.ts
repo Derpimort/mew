@@ -1,0 +1,59 @@
+import type { Block, Tag } from '../../domain/types'
+import { fmtTime } from '../../domain/time'
+import { crossDaySpan, visibleOrbit } from '../components/orbitGeometry'
+
+export interface DayRowModel {
+  id: string
+  block: Block
+  title: string
+  note: string
+  range: string
+  tag: Tag
+  relation: 'past' | 'current' | 'next' | 'upcoming'
+  chip: { kind: 'fixed' | 'range' | 'float' }
+}
+
+export function dayRowsFor(
+  blocks: Block[],
+  viewDayKey: string,
+  nowMin: number,
+  isToday: boolean
+): DayRowModel[] {
+  const rows = visibleOrbit(blocks, viewDayKey, nowMin / 60).map((block): DayRowModel => {
+    const span = crossDaySpan(block.startMin, block.endMin)
+    const [title, ...noteParts] = block.title.split('—')
+    const current =
+      isToday && block.status === 'open' && span.drawStart <= nowMin && nowMin < span.drawEnd
+    const past = isToday && (block.status === 'done' || span.drawEnd <= nowMin)
+    return {
+      id: block.id,
+      block,
+      title: title.trim(),
+      note: noteParts.join('—').trim(),
+      range: `${fmtTime(block.startMin)} – ${fmtTime(span.endLabelMin)}`,
+      tag: block.tag,
+      relation: current ? 'current' : past ? 'past' : 'upcoming',
+      chip: { kind: block.optional ? 'float' : 'fixed' },
+    } satisfies DayRowModel
+  })
+  const next = rows.findIndex((row) => row.relation === 'upcoming' && row.block.status === 'open')
+  if (next >= 0) rows[next].relation = 'next'
+  return rows
+}
+
+export interface DayRowWindow {
+  rows: DayRowModel[]
+  startIndex: number
+  anchorIndex: number
+}
+
+export function windowDayRows(rows: DayRowModel[], capacity: number): DayRowWindow {
+  const fits = Math.max(0, Math.floor(capacity))
+  if (fits === 0 || rows.length === 0) return { rows: [], startIndex: 0, anchorIndex: -1 }
+  const current = rows.findIndex((row) => row.relation === 'current')
+  const next = rows.findIndex((row) => row.relation === 'next')
+  const anchorIndex = current >= 0 ? current : next >= 0 ? next : rows.length - 1
+  const preferredStart = Math.max(0, anchorIndex - (fits > 1 ? 1 : 0))
+  const startIndex = Math.min(preferredStart, Math.max(0, rows.length - fits))
+  return { rows: rows.slice(startIndex, startIndex + fits), startIndex, anchorIndex }
+}

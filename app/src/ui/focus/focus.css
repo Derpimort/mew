@@ -1,0 +1,240 @@
+.focus-view {
+  --dial-s: 0.62;
+  box-sizing: border-box;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  gap: 10px;
+  padding: 54px 18px 12px;
+  overflow: hidden;
+}
+.focus-dial {
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.focus-dial .nx-stage {
+  flex: none;
+}
+.focus-day {
+  width: min(100%, 680px);
+  min-width: 0;
+  min-height: 0;
+  justify-self: center;
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  gap: 10px;
+}
+.focus-view[data-arrangement='side'] {
+  grid-template-columns: minmax(0, 1fr) minmax(310px, 370px);
+  grid-template-rows: minmax(0, 1fr);
+  gap: 18px;
+  padding-top: 58px;
+}
+.focus-view[data-arrangement='side'] .focus-day {
+  width: 100%;
+}
+.focus-view[data-mode='list'],
+.focus-view[data-mode='panel'] {
+  grid-template-rows: minmax(0, 1fr);
+  padding-top: 90px;
+}
+.focus-view[data-mode='list'] .focus-day,
+.focus-view[data-mode='panel'] .focus-day {
+  width: min(100%, 720px);
+}
+.focus-view[data-mode='panel'] .focus-day {
+  display: block;
+}
+.focus-now {
+  box-sizing: border-box;
+  min-width: 0;
+  padding: 15px 18px 14px;
+  border: 1px solid var(--line);
+  border-radius: 20px;
+  background: linear-gradient(135deg, var(--panel2), var(--panel));
+  box-shadow: 0 14px 36px -28px rgba(0, 0, 0, 0.75);
+}
+.focus-now-eyebrow {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 9px;
+  font-weight: 600;
+  letter-spacing: 0.16em;
+  color: var(--gold);
+}
+.focus-now-title {
+  margin: 5px 0 4px;
+  overflow: hidden;
+  font-family: 'Space Grotesk', sans-serif;
+  font-size: 26px;
+  font-weight: 650;
+  line-height: 1.12;
+  letter-spacing: -0.025em;
+  color: var(--ink);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.focus-now-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 7px;
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 11px;
+  color: var(--muted);
+}
+.focus-now-left {
+  color: var(--ink);
+}
+.focus-now-next {
+  margin-top: 6px;
+  overflow: hidden;
+  font-size: 11.5px;
+  color: var(--muted);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.focus-day-list {
+  position: relative;
+  min-width: 0;
+  min-height: 0;
+  overflow-x: hidden;
+  overflow-y: auto;
+  scrollbar-color: var(--line) transparent;
+  scrollbar-width: thin;
+  overscroll-behavior: contain;
+}
+.focus-day-list[data-faded='true'] {
+  mask-image: linear-gradient(
+    to bottom,
+    transparent,
+    #000 15px,
+    #000 calc(100% - 15px),
+    transparent
+  );
+  -webkit-mask-image: linear-gradient(
+    to bottom,
+    transparent,
+    #000 15px,
+    #000 calc(100% - 15px),
+    transparent
+  );
+}
+.focus-day-track {
+  position: relative;
+  min-width: 0;
+}
+.focus-row {
+  position: absolute;
+  inset: 0 0 auto;
+  box-sizing: border-box;
+  height: calc(var(--row-h) - 6px);
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr) max-content;
+  align-items: center;
+  gap: 12px;
+  padding: 5px 10px 5px 7px;
+  border-radius: 13px;
+  background: linear-gradient(90deg, var(--row-soft), transparent 82%);
+  transition:
+    transform 0.22s ease,
+    opacity 0.18s ease;
+}
+.focus-row.current {
+  background: linear-gradient(90deg, var(--row-soft), var(--panel2));
+  box-shadow: inset 0 0 0 1px var(--line);
+}
+.focus-row.past {
+  opacity: 0.42;
+}
+.focus-row-chip {
+  padding: 5px 9px;
+  border-radius: 9px;
+  background: var(--row-soft);
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 10px;
+  font-weight: 600;
+  white-space: nowrap;
+  color: var(--row-accent);
+}
+.focus-row-chip.chip-range {
+  background: repeating-linear-gradient(135deg, var(--row-soft) 0 4px, transparent 4px 8px);
+}
+.focus-row-chip.chip-float {
+  background: transparent;
+  border: 1px dashed var(--row-accent);
+}
+.focus-row-copy {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+.focus-row-title,
+.focus-row-note {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.focus-row-title {
+  font-size: 13px;
+  font-weight: 650;
+  line-height: 1.15;
+  color: var(--ink);
+}
+.focus-row-note {
+  font-size: 10.5px;
+  line-height: 1.2;
+  color: var(--muted);
+}
+.focus-now-pill {
+  padding: 2px 6px;
+  border-radius: 999px;
+  background: var(--ice);
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 8px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  color: var(--on-acc);
+}
+.focus-row:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: -2px;
+}
+.focus-day-empty {
+  margin: 12px;
+  font-size: 12px;
+  color: var(--muted);
+}
+.focus-view[data-density='compact'] .focus-now {
+  padding: 11px 14px;
+  border-radius: 16px;
+}
+.focus-view[data-density='compact'] .focus-now-title {
+  margin-top: 3px;
+  font-size: 21px;
+}
+.focus-view[data-density='compact'] .focus-now-next {
+  margin-top: 4px;
+  font-size: 10.5px;
+}
+.focus-view[data-density='compact'] .focus-row {
+  gap: 9px;
+  border-radius: 11px;
+}
+.focus-view[data-density='compact'] .focus-row-title {
+  font-size: 12px;
+}
+.focus-view[data-density='compact'] .focus-row-note {
+  font-size: 9.5px;
+}
+@media (prefers-reduced-motion: reduce) {
+  .focus-row {
+    transition: none;
+  }
+}

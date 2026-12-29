@@ -371,7 +371,11 @@ export function FocusOrbit() {
   return (
     <div
       className="nx-stage"
-      style={{ width: OG.w, height: OG.h, position: 'relative' }}
+      style={{
+        width: `calc(${OG.w}px * var(--dial-s, 1))`,
+        height: `calc(${OG.h}px * var(--dial-s, 1))`,
+        position: 'relative',
+      }}
       /* role=application: this is a custom 2-D widget with its own arrow-key model,
          not a document region, so AT hands keystrokes straight to it (APG). The
          label names what it is; the hint line describes how to read it. */
@@ -410,7 +414,7 @@ export function FocusOrbit() {
         />
         <ThreadRail onOpen={(id) => setCardId(id)} />
       </div>
-      <svg width={OG.w} height={OG.h} viewBox={`-${OG.ox} 0 ${OG.w} ${OG.h}`}>
+      <svg width="100%" height="100%" viewBox={`-${OG.ox} 0 ${OG.w} ${OG.h}`}>
         {/* day progress + framing: the fill aligns to the two rings — the AM zone
             fills the inner disk up to the inner ring (disk→ri) over the first 12 h,
             then the PM zone fills the gap between the inner and outer rings (ri→pm)
@@ -926,7 +930,10 @@ export function FocusOrbit() {
             offDay={relation === 'today' ? undefined : relation}
             pinned
             onClose={() => setCardId(null)}
-            style={{ left: OG.cx + OG.ox, top: OG.cy }}
+            style={{
+              left: `calc(${OG.cx + OG.ox}px * var(--dial-s, 1))`,
+              top: `calc(${OG.cy}px * var(--dial-s, 1))`,
+            }}
           />
         )
       })()}
@@ -941,8 +948,8 @@ export function FocusOrbit() {
         id="dial-hint"
         className="pri-readout dial-reveal"
         style={{
-          left: OG.cx + OG.ox,
-          top: OG.h - 42,
+          left: `calc(${OG.cx + OG.ox}px * var(--dial-s, 1))`,
+          top: `calc(${OG.h - 42}px * var(--dial-s, 1))`,
           opacity: dialHover ? 1 : 0,
           pointerEvents: 'none',
         }}

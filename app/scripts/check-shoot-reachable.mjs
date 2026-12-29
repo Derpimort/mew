@@ -71,7 +71,7 @@ import { join } from 'node:path'
     hover timed out on mew-archive#160's concept tour, and `shoot-rescue.mjs`,
     which asserted a sentence MEW had stopped saying) were repaired in #173. The
     dial one was never a proof and left the `shoot*` namespace in #204, so it is
-    `capture-dial.mjs` now and is not counted here. ALL SIXTEEN are reachable.
+    `capture-dial.mjs` now and is not counted here. ALL SEVENTEEN are reachable.
 
     The machinery stays because the next rotted proof will want it, and because
     of what happened when it nearly shipped populated: an exemption whose reason
