@@ -16,6 +16,7 @@ import {
   refOf,
   refsOf,
   remark,
+  datedId,
   rowsFor,
   type PageRef,
   type StateSide,
@@ -274,6 +275,18 @@ describe('what wins, page by page (MEMORY S4)', () => {
         event: newer,
         at: 150,
       })
+    })
+
+    it('a hand edit of a page taken before keeps one date in its id, the newest', () => {
+      const once = pref(`p0~${(100).toString(36)}`, 100, 'starts 08:00')
+      const at = T('2026-06-10T12:00:00.000Z')
+      expect(planReconcile(base, here, page(side('h-brain', once)))).toMatchObject({
+        do: 'adopt',
+        event: { id: `p0~${at.toString(36)}`, ts: at },
+      })
+      expect(datedId(`p0~${at.toString(36)}`, at + 1)).toBe(`p0~${(at + 1).toString(36)}`)
+      /* never the id it came from */
+      expect(datedId(`p0~${at.toString(36)}`, at)).toBe(`p0~${at.toString(36)}~${at.toString(36)}`)
     })
 
     it('an adoption never overwrites the row this device holds', () => {

@@ -142,6 +142,27 @@ describe('the outbox ledger on IndexedDB', () => {
     expect(await outbox.retiredAt()).toEqual({})
   })
 
+  it('each rule keeps when it last changed here, whichever brain is on, and a restore dates its rules by itself', async () => {
+    const outbox = createDexieOutboxLedger()
+    await outbox.putMemory([ev('e1', 'gym'), ev('e2', 'swim')], marksFor({ markedAt: 1_000 }))
+    await outbox.deleteMemory(['e2'], marksFor({ markedAt: 5_000 }))
+    /* an undo while another brain is on: the rule's rows come back, older */
+    await outbox.putMemory(
+      [ev('e2', 'swim')],
+      marksFor({ markedAt: 7_000, brainKey: 'endpoint:http://b.test' })
+    )
+    expect(await outbox.changedAt()).toEqual({
+      'learned_rule:gym': 1_000,
+      'learned_rule:swim': 7_000,
+    })
+    /* a page sent again changes nothing here */
+    await outbox.mark([mark('rule/gym', { markedAt: 9_000 })])
+    expect(await createDexieOutboxLedger().changedAt()).toMatchObject({ 'learned_rule:gym': 1_000 })
+
+    await outbox.restored([mark('rule/gym', { markedAt: 12_000, seq: 'again' })])
+    expect(await outbox.changedAt()).toEqual({ 'learned_rule:gym': 12_000 })
+  })
+
   it('the device id is minted once and outlives the connection', async () => {
     const id = await createDexieOutboxLedger().deviceId()
     expect(id).toMatch(/^d-[0-9a-f]{8}$/)

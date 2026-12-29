@@ -37,6 +37,7 @@ import {
   PAGE_OF,
   RECONCILE_EVERY_MS,
   backoffMs,
+  datedId,
   debounceFor,
   drainPlan,
   isStateRef,
@@ -706,6 +707,7 @@ export function createBrainOutbox(deps: BrainSyncDeps): BrainSync {
       sweep && state.cursor ? Date.parse(state.cursor) - FEED_SLACK_MS : Number.NEGATIVE_INFINITY
     const bases = new Map((await s.base(key)).map((b) => [b.slug, b]))
     const retired = await s.retiredAt()
+    const changed = await s.changedAt()
     if (moved()) return
     /* the sweep also reads, whatever its date, each page this device landed
        and now holds no row or retire time for: its rows went without a mark,
@@ -825,9 +827,14 @@ export function createBrainOutbox(deps: BrainSyncDeps): BrainSync {
         b !== undefined &&
         b.held === undefined &&
         !b.deleted
-      const local = undated
+      const rendered = undated
         ? removedSide(ref, device, b.ts ?? 0)
         : localSide(ref, device, retired, memory)
+      /* the page is dated by its newest change here: an undo or a restore
+         puts back older rows, and is still the newest change */
+      const at = changed[refId(ref)]
+      const local =
+        rendered && at !== undefined && at > rendered.ts ? { ...rendered, ts: at } : rendered
       const step = planReconcile(
         b && b.held === undefined ? { hash: b.hash, ts: b.ts, deleted: b.deleted } : undefined,
         local,
@@ -877,7 +884,7 @@ export function createBrainOutbox(deps: BrainSyncDeps): BrainSync {
           const before = local.event
           const rows = rowsOf(ref)
           kept.push({ ref: refId(ref), slug, at: step.at, rows })
-          const id = `${before.id}~${step.at.toString(36)}`
+          const id = datedId(before.id, step.at)
           const day = dayKey(new Date(step.at))
           if (ref.rec === 'preference' && before.pref) {
             put.push({
@@ -1077,9 +1084,11 @@ export function createBrainOutbox(deps: BrainSyncDeps): BrainSync {
     /* A restore replaced the local copy. What landed before is no guide to
        it: an older backup would read as rules let go, and a mark for a page
        the backup lacks would render retired. So the brain is treated as
-       holding nothing: every page the restored copy holds is marked, the
-       reconcile merges it with what the brain holds (the newer edit wins,
-       nothing is read as a delete), and then what is left goes. */
+       holding nothing, and every page the restored copy holds is marked and
+       dated by the restore: that is the newest change, so each of those
+       pages is written to match the backup, also where the brain's is
+       newer. The reconcile takes from the brain only what the backup lacks
+       (nothing is read as a delete), and then what is left goes. */
     async restored() {
       restart()
       const key = deps.brainKey()
