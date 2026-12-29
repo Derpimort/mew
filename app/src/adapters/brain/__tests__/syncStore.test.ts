@@ -10,8 +10,8 @@ import Dexie from 'dexie'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createDexieStorage, type StoragePort } from '../../storage'
 import {
-  BRAIN_SYNC_DB_OPTIONS,
-  createDexieBrainSyncStore,
+  OUTBOX_DB_OPTIONS,
+  createDexieOutboxLedger,
   type DirtyRow,
   type MarksFor,
 } from '../syncStore'
@@ -52,7 +52,7 @@ afterEach(() => {
 
 describe('the outbox ledger on IndexedDB', () => {
   it('a memory row and its dirty mark commit in one transaction', async () => {
-    const outbox = createDexieBrainSyncStore()
+    const outbox = createDexieOutboxLedger()
     await outbox.putMemory([ev('e1', 'gym')], marksFor())
     expect((await storage.load()).memory.map((e) => e.id)).toEqual(['e1'])
     expect(await outbox.dirty('sidecar')).toMatchObject([{ slug: 'rule/gym' }])
@@ -76,9 +76,9 @@ describe('the outbox ledger on IndexedDB', () => {
   })
 
   it('the outbox asks IndexedDB for strict durability; the week’s other writes keep today’s', async () => {
-    expect(BRAIN_SYNC_DB_OPTIONS).toEqual({ chromeTransactionDurability: 'strict' })
+    expect(OUTBOX_DB_OPTIONS).toEqual({ chromeTransactionDurability: 'strict' })
     const tx = vi.spyOn(IDBDatabase.prototype, 'transaction')
-    const outbox = createDexieBrainSyncStore()
+    const outbox = createDexieOutboxLedger()
     await outbox.putMemory([ev('e1', 'gym')], marksFor())
     /* every write the outbox makes (opening reads the schema, which writes nothing) */
     const writes = () => tx.mock.calls.filter((c) => c[1] === 'readwrite')
@@ -95,7 +95,7 @@ describe('the outbox ledger on IndexedDB', () => {
   })
 
   it('a landing clears only the mark it rendered, and a failed send waits', async () => {
-    const outbox = createDexieBrainSyncStore()
+    const outbox = createDexieOutboxLedger()
     await outbox.mark([mark('rule/gym', { seq: 'first' })])
     const [sent] = await outbox.dirty('sidecar')
 
@@ -122,7 +122,7 @@ describe('the outbox ledger on IndexedDB', () => {
   })
 
   it('each brain keeps its own queue and its own record of what landed', async () => {
-    const outbox = createDexieBrainSyncStore()
+    const outbox = createDexieOutboxLedger()
     await outbox.mark([mark('rule/gym'), mark('rule/gym', { brainKey: 'endpoint:http://b.test' })])
     await outbox.settle(mark('rule/gym'), 'h1')
     expect(await outbox.dirty('sidecar')).toEqual([])
@@ -131,25 +131,25 @@ describe('the outbox ledger on IndexedDB', () => {
   })
 
   it('a delete keeps when each rule was let go, and a new row clears it', async () => {
-    const outbox = createDexieBrainSyncStore()
+    const outbox = createDexieOutboxLedger()
     await outbox.putMemory([ev('e1', 'gym'), ev('e2', 'swim')], marksFor({ markedAt: 1_000 }))
     expect(await outbox.retiredAt()).toEqual({})
     await outbox.deleteMemory(['e1'], marksFor({ markedAt: 5_000 }))
     expect(await outbox.retiredAt()).toEqual({ 'learned_rule:gym': 5_000 })
     /* it outlives the connection */
-    expect(await createDexieBrainSyncStore().retiredAt()).toEqual({ 'learned_rule:gym': 5_000 })
+    expect(await createDexieOutboxLedger().retiredAt()).toEqual({ 'learned_rule:gym': 5_000 })
     await outbox.putMemory([ev('e3', 'gym')], marksFor({ markedAt: 9_000 }))
     expect(await outbox.retiredAt()).toEqual({})
   })
 
   it('the device id is minted once and outlives the connection', async () => {
-    const id = await createDexieBrainSyncStore().deviceId()
+    const id = await createDexieOutboxLedger().deviceId()
     expect(id).toMatch(/^d-[0-9a-f]{8}$/)
-    expect(await createDexieBrainSyncStore().deviceId()).toBe(id)
+    expect(await createDexieOutboxLedger().deviceId()).toBe(id)
   })
 
   it('the outbox keeps working after the profile is wiped', async () => {
-    const outbox = createDexieBrainSyncStore()
+    const outbox = createDexieOutboxLedger()
     await outbox.mark([mark('rule/gym')])
     await storage.wipe()
     expect(await outbox.dirty('sidecar')).toEqual([])
@@ -177,7 +177,7 @@ describe('schema v4', () => {
 
     const now = createDexieStorage()
     expect((await now.load()).memory.map((e) => e.id)).toEqual(['old'])
-    const outbox = createDexieBrainSyncStore()
+    const outbox = createDexieOutboxLedger()
     expect(await outbox.dirty('sidecar')).toEqual([])
     expect(await outbox.base('sidecar')).toEqual([])
   })

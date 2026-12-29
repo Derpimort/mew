@@ -7,7 +7,7 @@
    undoing the only rule.
 
    The seams: storage is the shared in-memory fake, and the outbox's ledger
-   is the Map-backed BrainSyncStore over the SAME memory map, so what hydrate
+   is the Map-backed OutboxLedger over the SAME memory map, so what hydrate
    loads is what the outbox wrote. The outbox loads lazily, as it does in the
    app. The desktop shell is "on" (isTauri) so the
    sidecar handshake runs through the store's own listener. The brain fake
@@ -61,8 +61,8 @@ vi.mock('../../adapters/brain/syncStore', async (importOriginal) => {
   const real = await importOriginal<typeof import('../../adapters/brain/syncStore')>()
   return {
     ...real,
-    createDexieBrainSyncStore: () =>
-      real.createMemoryBrainSyncStore({
+    createDexieOutboxLedger: () =>
+      real.createMemoryOutboxLedger({
         memory: fakeDb.memory as Map<string, MemoryEvent>,
         dirty: h.dirty,
         base: h.base,

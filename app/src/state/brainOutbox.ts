@@ -5,8 +5,8 @@
 import { renderRecord, retiredRecord, slugOfRef, stateRecord } from '../adapters/brain/recordRender'
 import type { MemRecord } from '../adapters/brain/records'
 import {
-  createDexieBrainSyncStore,
-  type BrainSyncStore,
+  createDexieOutboxLedger,
+  type OutboxLedger,
   type DirtyRow,
   type MarksFor,
 } from '../adapters/brain/syncStore'
@@ -28,8 +28,8 @@ import { brainRecordsOn, type BrainSync, type BrainSyncDeps } from './brainSync'
 const log = logger.withContext('brain-outbox')
 
 export function createBrainOutbox(deps: BrainSyncDeps): BrainSync {
-  let store: BrainSyncStore | null = null
-  const st = () => (store ??= (deps.openStore ?? createDexieBrainSyncStore)())
+  let store: OutboxLedger | null = null
+  const st = () => (store ??= (deps.openLedger ?? createDexieOutboxLedger)())
   let device: string | null = null
   const by = async () => (device ??= await st().deviceId())
 

@@ -14,7 +14,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { createGbrainHttp } from '../../adapters/brain/gbrainHttp'
 import { parseRecord } from '../../adapters/brain/records'
 import { recordHash, slugOfRef } from '../../adapters/brain/recordRender'
-import { createMemoryBrainSyncStore } from '../../adapters/brain/syncStore'
+import { createMemoryOutboxLedger } from '../../adapters/brain/syncStore'
 import type { BrainRecordPage } from '../../adapters/brain/types'
 import { refsOf } from '../../domain/memorySync'
 import type { MemoryEvent } from '../../domain/types'
@@ -38,9 +38,9 @@ describe.skipIf(!LIVE)('the brain outbox, live on the pinned gbrain', () => {
   }
   let memory: MemoryEvent[] = []
   const disk = new Map<string, MemoryEvent>()
-  const ledger = createMemoryBrainSyncStore({ memory: disk })
+  const ledger = createMemoryOutboxLedger({ memory: disk })
   const outbox = createBrainOutbox({
-    openStore: () => ledger,
+    openLedger: () => ledger,
     brain,
     brainKey: () => `endpoint:${URL_}`,
     brainOn: () => true,

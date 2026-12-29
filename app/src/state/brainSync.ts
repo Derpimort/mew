@@ -33,7 +33,7 @@
    carries none of it. */
 
 import type { BrainPort } from '../adapters/brain/types'
-import type { BrainSyncStore } from '../adapters/brain/syncStore'
+import type { OutboxLedger } from '../adapters/brain/syncStore'
 import type { MemoryEvent } from '../domain/types'
 
 /* The switch. Off until S6 makes it a setting, on by default on desktop. */
@@ -48,7 +48,7 @@ export function setBrainRecords(on: boolean): void {
 export interface BrainSyncDeps {
   /** the ledger; IndexedDB unless a test hands in another. Opened on first
       use, so nothing touches it while the switch is off */
-  openStore?: () => BrainSyncStore
+  openLedger?: () => OutboxLedger
   brain: Pick<BrainPort, 'putRecord'>
   /** which brain a change is for (effectiveBrainKey) */
   brainKey: () => string

@@ -1,4 +1,4 @@
-/* BrainSyncStore: the outbox's local ledger (MEMORY S3). Behind its own
+/* OutboxLedger: the outbox's local ledger (MEMORY S3). Behind its own
    port, not StoragePort, so the Core vehicle keeps compiling untouched.
 
    Two tables, both keyed by brain (effectiveBrainKey) and slug, so a brain
@@ -46,7 +46,7 @@ export interface BaseRow {
     dirties both days). */
 export type MarksFor = (touched: MemoryEvent[]) => DirtyRow[]
 
-export interface BrainSyncStore {
+export interface OutboxLedger {
   /** Write memory rows and their marks in one transaction. */
   putMemory(events: MemoryEvent[], marksFor: MarksFor): Promise<void>
   /** Delete memory rows and mark their pages in one transaction. */
@@ -95,7 +95,7 @@ function retiresAfter(
   return next
 }
 
-export interface MemorySyncTables {
+export interface OutboxTables {
   memory: Map<string, MemoryEvent>
   dirty?: Map<string, DirtyRow>
   base?: Map<string, BaseRow>
@@ -104,8 +104,8 @@ export interface MemorySyncTables {
 
 /** The Map-backed store. Each method runs without an await between its
     reads and writes, which is what a transaction buys in IndexedDB. */
-export function createMemoryBrainSyncStore(t: MemorySyncTables): BrainSyncStore & {
-  tables: Required<MemorySyncTables>
+export function createMemoryOutboxLedger(t: OutboxTables): OutboxLedger & {
+  tables: Required<OutboxTables>
 } {
   const tables = {
     memory: t.memory,
@@ -172,14 +172,14 @@ export function createMemoryBrainSyncStore(t: MemorySyncTables): BrainSyncStore 
 /** How the outbox opens its connection: every transaction commits only once
     it is on disk, so a memory row and its dirty mark survive a crash
     together or not at all. */
-export const BRAIN_SYNC_DB_OPTIONS: DexieOptions = { chromeTransactionDurability: 'strict' }
+export const OUTBOX_DB_OPTIONS: DexieOptions = { chromeTransactionDurability: 'strict' }
 
 /** The outbox's ledger on IndexedDB (MEMORY S3). Its own connection, so the
     strict durability covers exactly the writes that need it and the week's
     other writes keep today's. A memory write and its dirty marks share one
     transaction. */
-export function createDexieBrainSyncStore(): BrainSyncStore {
-  const db = new MewDb(BRAIN_SYNC_DB_OPTIONS)
+export function createDexieOutboxLedger(): OutboxLedger {
+  const db = new MewDb(OUTBOX_DB_OPTIONS)
   const stored = async (ids: string[]) =>
     (await db.memory.bulkGet(ids)).filter((e): e is MemoryEvent => e !== undefined)
   /* inside a transaction that holds kv */
