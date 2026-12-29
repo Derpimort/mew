@@ -12,26 +12,28 @@ import { describe, expect, it } from 'vitest'
 import type { MemoryEvent, MemoryKind, PrefKind, PrefPayload } from '../../../domain/types'
 import {
   META_SLUG,
-  canonicalJson,
-  dayLogSlug,
   eventsOf,
-  isoWeekKey,
   parseRecord,
   prefFromBody,
   prefSlug,
+  ruleSlug,
+  type MemRecord,
+  type RecordPage,
+  type RecordWarning,
+} from '../records'
+import {
+  canonicalJson,
+  dayLogSlug,
+  isoWeekKey,
   recordHash,
   recordMarkdown,
   recordOf,
   recordSlug,
   renderRecord,
   retiredRecord,
-  ruleSlug,
   stateRecord,
   weekLogSlug,
-  type MemRecord,
-  type RecordPage,
-  type RecordWarning,
-} from '../records'
+} from '../recordRender'
 import { forgottenPrefPage, learnedRulePage, parsePrefBody, prefPage } from '../senses'
 
 /* ── the kinds, read from types.ts so a new one fails here by name ── */
