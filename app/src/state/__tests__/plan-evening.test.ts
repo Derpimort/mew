@@ -280,7 +280,7 @@ describe('#117 — the evening, said the way people say it', () => {
     expect(start).toBeLessThan(18 * 60 + 30)
   })
 
-  it('no room tonight: nothing lands earlier today; it lands tomorrow, tonight one tap away', async () => {
+  it('no room tonight: "block 2h for writing tonight" lands tomorrow evening, saying why, with the earliest free time one tap away (the #248 ruling)', async () => {
     await fresh([
       anchor(),
       block({ id: 'eve', title: 'Board prep', startMin: 18 * 60 + 30, endMin: 22 * 60 + 30 }),
@@ -288,18 +288,21 @@ describe('#117 — the evening, said the way people say it', () => {
     clock(14, 0)
     await say('block 2h for writing tonight')
     await settle()
-    /* "tonight" belongs to today: another day places on its own terms */
-    expect(at('writing')).toEqual([[WED, 9 * 60 + 30, 11 * 60 + 30]])
-    expect(chat().some((m) => /held for writing — the nearest day with room/.test(m.body))).toBe(
-      true
-    )
+    /* "tonight" names a part of the day: another day keeps it (nothing lands
+       earlier today) */
+    expect(at('writing')).toEqual([[WED, 18 * 60 + 30, 20 * 60 + 30]])
+    expect(
+      chat().some((m) =>
+        /held for writing — tonight is held, so this is the nearest evening with room/.test(m.body)
+      )
+    ).toBe(true)
     const offer = chipMsgs().at(-1)!
     expect(offer.body).toBe(
-      'writing is held tomorrow 9:30–11:30, and today 18:30–20:30 is the other option (shares 18:30–20:30 with Board prep).'
+      'writing is held tomorrow 18:30–20:30, and tomorrow 9:30–11:30 is the other option (the nearest day with room).'
     )
     expect(offer.choices!.map((c) => [c.label, c.reply])).toEqual([
-      ['today 18:30 instead', 'move the writing to today at 18:30'],
-      ['keep 9:30', 'ok, keep it as it is'],
+      ['tomorrow 9:30 instead', 'move the writing to tomorrow at 9:30'],
+      ['keep 18:30', 'ok, keep it as it is'],
     ])
   })
 

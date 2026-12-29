@@ -14,6 +14,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { runTool } from '../../adapters/model/tools'
 import { applyGhosts } from '../../domain/preview'
+import { addDaysKey } from '../../domain/time'
 import type { Block, ChatMessage } from '../../domain/types'
 import {
   aiAdapterMock,
@@ -223,6 +224,69 @@ describe('PLANNER slice 1 — an ask lands, the other option one tap away', () =
         '[keep 22:00]',
       ],
     ])
+  })
+
+  it('the inbox: a held week still places the capture, saying what it costs, the other option one tap away', async () => {
+    /* the inbox looks from 9:00 for seven days; each is held 9:00–22:30, so
+       only the owner's 8:00 hour and tonight past their usual end are left */
+    const held = [1, 2, 3, 4, 5, 6].map((i) =>
+      block({
+        id: `w${i}`,
+        title: 'Workshop',
+        tag: 'work',
+        dayKey: addDaysKey(TODAY, i),
+        startMin: 9 * 60,
+        endMin: 22 * 60 + 30,
+      })
+    )
+    await boot(TUE(22, 10), held, { startMin: 8 * 60, endMin: 22 * 60 + 30 })
+    const added = useMew.getState().capture('call the bank')
+    if (!added.item) throw new Error('capture did not open')
+    const from = chat().length
+    useMew.getState().placeCapture(added.item.id)
+    await tick()
+    expect(titled('call the bank').map((b) => [b.dayKey, b.startMin, b.endMin])).toEqual([
+      [TODAY, 22 * 60 + 30, 23 * 60],
+    ])
+    expect(mewLines(chat().slice(from))).toContain(
+      'Placed — "call the bank" lives today at 22:30 — past your usual 22:30. The other option is tomorrow 8:00–8:30, one tap away on screen.'
+    )
+    const offer = chipMsgs().at(-1)!
+    expect(offer.choices!.map((c) => [c.label, c.appliesPreview ?? false])).toEqual([
+      ['tomorrow 8:00 instead', true],
+      ['keep 22:30', false],
+    ])
+  })
+
+  it('the next free slot: two held weeks still move it, saying what it costs, the other option one tap away', async () => {
+    /* thirteen days of held hours: next-free finds no clean slot, so the tiers
+       place it, past the usual end tonight, and sharing time is the other option */
+    const held = Array.from({ length: 15 }, (_, i) =>
+      block({
+        id: `w${i}`,
+        title: 'Workshop',
+        tag: 'work',
+        dayKey: addDaysKey(TODAY, i),
+        startMin: 9 * 60,
+        endMin: 22 * 60 + 30,
+      })
+    )
+    await boot(TUE(14, 0), [...held, block({ id: 'paper', startMin: 7 * 60, endMin: 8 * 60 })])
+    const from = chat().length
+    await say('move the paperwork to the next free slot')
+    await tick()
+    const paper = blocks().find((b) => b.id === 'paper')!
+    expect([paper.dayKey, paper.startMin, paper.endMin]).toEqual([
+      TODAY,
+      22 * 60 + 30,
+      23 * 60 + 30,
+    ])
+    const said = mewLines(chat().slice(from)).join(' | ')
+    expect(said).toMatch(/Paperwork now lives today at 22:30 — past your usual 22:30\./)
+    expect(said).toMatch(/The other option is today \d+:\d+–\d+:\d+, one tap away on screen\./)
+    const offer = chipMsgs().at(-1)!
+    expect(offer.body).toMatch(/\(shares \d+:\d+–\d+:\d+ with Workshop\)\.$/)
+    expect(offer.choices![0]).toMatchObject({ appliesPreview: true })
   })
 
   it('find_slot and suggest_slots always name a placement', async () => {

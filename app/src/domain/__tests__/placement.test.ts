@@ -107,19 +107,26 @@ describe('placementsFor — the tiers, best first', () => {
     }
   })
 
-  it('"tonight" words stay with their day: another day places on its own terms', () => {
+  it('a part-of-day ask keeps its part of the day on another day; the earliest free time is its alternative', () => {
     /* tonight is held by a fixed meeting from 18:30 to midnight */
     const blocks = [
       block({ id: 'm', title: 'Board meeting', startMin: 18 * 60 + 30, endMin: 24 * 60 }),
     ]
     const bound = placementsFor(
       blocks,
-      hour(),
-      { dayKey: TODAY, fromMin: 18 * 60 + 30, dayBound: true },
+      { ...hour(), window: 'evening', windowFirm: true },
+      { dayKey: TODAY, fromMin: 18 * 60 + 30, dayBound: true, partOfDay: 'evening' },
       ctx(14 * 60)
     )
+    /* tomorrow evening, saying why */
     expect(bound.best).toMatchObject({ tier: 'other-day', dayKey: WED })
-    expect(bound.best!.startMin).toBeLessThan(18 * 60 + 30) // tomorrow's own best, not its evening
+    expect(bound.best!.startMin).toBeGreaterThanOrEqual(18 * 60 + 30)
+    expect(bound.best!.notes.map((n) => n.text)).toEqual([
+      'tonight is held, so this is the nearest evening with room',
+    ])
+    /* and the earliest free time, on tomorrow's own terms, one tap away */
+    expect(bound.alternative).toMatchObject({ tier: 'other-day', dayKey: WED, earliest: true })
+    expect(bound.alternative!.startMin).toBeLessThan(18 * 60 + 30)
     /* a floor the owner stated travels with the ask to the other day */
     const floored = placementsFor(
       blocks,

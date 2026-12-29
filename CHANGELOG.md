@@ -23,11 +23,13 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
 ## [Unreleased]
 
 ### Changed
-- An ask now lands even when the time you named is full. "Block 1h for taxes today" at 22:00 holds
+- An ask now lands even when the day you named is full. "Block 1h for taxes today" at 22:00 holds
   22:00–23:00, says it runs 30 minutes past your usual end, and puts tomorrow morning beside it as
-  one tap; that tap moves the same block, and one undo brings it back. Moves, copies, the inbox and
-  the slot finders work the same way, and "tonight" and MEW's own routines, breathers and plan
-  picks follow your plannable hours when your day ends before 18:30.
+  one tap; that tap moves the same block, and one undo brings it back. Moves, copies, the inbox,
+  the next free slot and the slot finders work the same way. An ask for "tonight" with tonight
+  full lands tomorrow evening and says why, with the earliest free time one tap away. "Tonight"
+  and MEW's own routines, breathers and plan picks follow your plannable hours when your day ends
+  before 18:30.
 
 ### Under the hood
 - Every option MEW offers in chat now carries a picture of what picking it would do to the week:
