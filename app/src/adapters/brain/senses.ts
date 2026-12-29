@@ -6,17 +6,11 @@ import type { Block, ChatMessage } from '../../domain/types'
 import type { LearnedRule } from '../../domain/prefs'
 import { fmtTime } from '../../domain/time'
 import type { BrainPage, PrefPayload } from './types'
+import { prefFromBody, prefSlug, ruleDims, ruleSlug, slugify } from './records'
 
-/** brain-safe slugs: lowercase alnum + hyphens, collapsed and trimmed */
-export function slugify(text: string): string {
-  return text
-    .toLowerCase()
-    .replace(/['’]/g, '')
-    .replace(/[^a-z0-9]+/g, '-')
-    .replace(/^-+|-+$/g, '')
-    .slice(0, 64)
-    .replace(/-+$/g, '')
-}
+/* Slugs and the fence reader live in records.ts, the one home of the page
+   format; senses keeps its own exports so every caller reads the same. */
+export { slugify }
 
 const STOP_NAMES = new Set(['the', 'a', 'an', 'team', 'everyone', 'all', 'me', 'us', 'them'])
 
@@ -132,7 +126,7 @@ export function blockEventPage(
     payload travels as fenced JSON; the human line keeps it readable. */
 export function prefPage(p: PrefPayload): BrainPage {
   return {
-    slug: `pref/${p.kind}-${slugify(p.match)}`,
+    slug: prefSlug(p),
     type: 'pref',
     tags: ['mew', 'preference', p.kind],
     body: `${p.match} → ${p.value}\n\nstated: "${p.stated.trim()}"\n\n\`\`\`json\n${JSON.stringify(p)}\n\`\`\`\n`,
@@ -144,7 +138,7 @@ export function prefPage(p: PrefPayload): BrainPage {
     returning it) and keeps a plain record that it was let go, in the positive voice. */
 export function forgottenPrefPage(p: Pick<PrefPayload, 'kind' | 'match'>): BrainPage {
   return {
-    slug: `pref/${p.kind}-${slugify(p.match)}`,
+    slug: prefSlug(p),
     type: 'pref',
     tags: ['mew', 'forgotten-preference', p.kind],
     body: `${p.match} — let go of this rule; MEW no longer applies it.\n`,
@@ -156,34 +150,19 @@ export function forgottenPrefPage(p: Pick<PrefPayload, 'kind' | 'match'>): Brain
     upserts. Local memory is the always-on floor; this only enriches when a
     brain is connected. */
 export function learnedRulePage(r: LearnedRule): BrainPage {
-  const dims = [
-    r.durationMin != null ? `${r.durationMin}m` : null,
-    r.tag ?? null,
-    r.window ?? null,
-    r.attention === 'background' ? 'background' : null,
-  ]
-    .filter(Boolean)
-    .join(' · ')
+  const dims = ruleDims(r)
   return {
-    slug: `rule/${slugify(r.match)}`,
+    slug: ruleSlug(r.match),
     type: 'pref',
     tags: ['mew', 'learned', 'rule'],
     body: `${r.match} → ${dims || 'confirmed'}\n\nlearned from what you repeatedly do, confirmed by you\n\n\`\`\`json\n${JSON.stringify(r)}\n\`\`\`\n`,
   }
 }
 
-/** Parse a pref page body back into its payload (null on anything off). */
+/** Parse a pref page body back into its payload (null on anything off). Reads
+    the pages above and the v1 record pages alike; a retired v1 record is null. */
 export function parsePrefBody(body: string): PrefPayload | null {
-  const m = body.match(/```json\s*\n([\s\S]*?)\n```/)
-  if (!m) return null
-  try {
-    const p = JSON.parse(m[1]) as PrefPayload
-    if (typeof p.match === 'string' && typeof p.value === 'string' && typeof p.kind === 'string')
-      return p
-    return null
-  } catch {
-    return null
-  }
+  return prefFromBody(body)
 }
 
 /** The evening debrief, landing on the day page's timeline — the same story

@@ -5,6 +5,7 @@
    (Tauri: SQLite)"). */
 import type { Block, Capture, ChatMessage, MemoryEvent, Settings } from '../domain/types'
 import type { SyncEntry } from './calendar/types'
+import type { ChatDigest } from './brain/syncStore'
 
 /* The on-device secrets, named in ONE place so every exit path agrees on what
    a secret is. A backup travels (downloads folder, cloud drives, a synced
@@ -35,7 +36,16 @@ export interface PersistedState {
   chat: ChatMessage[]
   memory: MemoryEvent[]
   settings: Settings | null
+  /** Whole condensed days. Absent in a backup from before Dexie v4, and a
+      restore of one keeps the digests this device holds. */
+  chatDigests?: ChatDigest[]
 }
+
+/** The kv key that marks the legacy chat-digest import done for one brain is
+    this prefix plus the brain's key. A restore clears every such mark, so the
+    import runs again on the next connect and brings back any digest the
+    restored copy lacks. */
+export const LEGACY_DIGESTS_MARKER = 'legacyChatDigests:'
 
 /** How many chat messages `load()` hydrates at boot — the newest window.
     One constant so every vehicle (Dexie, SQLite, fakes) pages identically. */

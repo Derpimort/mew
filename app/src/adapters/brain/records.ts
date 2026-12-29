@@ -1,0 +1,337 @@
+/* Records: the v1 page format for MEW's memory of record in gbrain (MEMORY
+   lane, S1). Pure: no I/O, no clock, no device lookup. The caller hands in
+   the device id (`by`) and every time; the same input renders the same bytes.
+
+   One mechanism for every memory kind. A page body is readable lines on top
+   and ends in ONE ```json fence; MEW reads only the fence, so a person can
+   reword the lines above it freely. Payloads never travel in frontmatter:
+   gbrain parses frontmatter with js-yaml 3, which turns 2026-12-29 into a
+   Date and 7:00 into the number 420.
+
+   - State (preference, learned_rule): the PrefPayload or LearnedRule sits at
+     the TOP level of the fence beside `_mew`, so an rc1 build's parsePrefBody
+     still reads an active pref. A retired or dismissed record carries ONLY
+     `_mew` (the row's payload is tucked inside it), so rc1 skips it.
+   - Events (completed, rolled, drift, …): one page per day per device,
+     `{"_mew":…,"events":[…]}`, one verbatim MemoryEvent per line. One writer
+     per page, so two devices never contend for it.
+   - Weekly summaries: one page per ISO week per device, the same shape.
+   - Chat digest and mew/meta round it out.
+
+   A forget is a `status` inside the fence, never a tag removal or a
+   delete_page: tags are add-only on put_page and a soft delete is invisible
+   to the change feed. The hash is over canonical (sorted-key) JSON of the
+   fence, so a person's whitespace edit is not a change.
+
+   This module is the format and its reader: the types, the slugs today's
+   pages already use, and the parser. The writer (rendering, the hash, the
+   gate, every other slug) is recordRender.ts, which loads with the outbox
+   and never on first paint. */
+
+import type { LearnedRule } from '../../domain/prefs'
+import { prefKey } from '../../domain/prefMerge'
+import type { MemoryEvent, PrefPayload } from '../../domain/types'
+
+/** brain-safe slugs: lowercase alnum + hyphens, collapsed and trimmed */
+export function slugify(text: string): string {
+  return text
+    .toLowerCase()
+    .replace(/['’]/g, '')
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 64)
+    .replace(/-+$/g, '')
+}
+
+/** the record format this build writes and fully understands */
+export const RECORD_V = 1
+/** the one tag the change feed filters on */
+export const RECORD_TAG = 'mew-record'
+export const META_SLUG = 'mew/meta'
+
+/** what a page holds — also its tag, stable for the life of the slug */
+export type RecKind =
+  'preference' | 'learned_rule' | 'events' | 'weekly_summary' | 'chat_digest' | 'meta'
+export type StateRec = 'preference' | 'learned_rule'
+export type RecordStatus = 'active' | 'retired' | 'dismissed'
+
+/** A rulebook page: one per rule. */
+export interface StateRecord {
+  rec: StateRec
+  status: RecordStatus
+  /** identity: prefKey for a pref, the exact match for a learned rule */
+  key: string
+  /** when MEW decided this: the row's ts, or the forget's time */
+  ts: number
+  /** the device that wrote it */
+  by: string
+  /** the local row this page mirrors; null for a retire that left no row
+      (forgetting a learned rule deletes its rows) */
+  event: MemoryEvent | null
+}
+
+/** A log page: one day's events, or one ISO week's summaries, per device. */
+export interface LogRecord {
+  rec: 'events' | 'weekly_summary'
+  /** a dayKey for events, an ISO week key (2026-w53) for summaries */
+  period: string
+  by: string
+  events: MemoryEvent[]
+}
+
+/** A past day's chat, distilled. `lines` are plain text, no list marker. */
+export interface DigestRecord {
+  rec: 'chat_digest'
+  day: string
+  lines: string[]
+  ts: number
+  by: string
+}
+
+/** mew/meta: which brain this is and which format it holds. */
+export interface MetaRecord {
+  rec: 'meta'
+  format: number
+  brainId: string
+  migratedAt: number
+}
+
+export type MemRecord = StateRecord | LogRecord | DigestRecord | MetaRecord
+
+/** A rendered page. Structurally a BrainPage, plus the title and the fence hash. */
+export interface RecordPage {
+  slug: string
+  type: string
+  title: string
+  tags: string[]
+  body: string
+  /** canonical-JSON hash of the fence (recordHash of body) */
+  hash: string
+}
+
+/** Why a body did not parse. Named so callers can log and tests can pin them. */
+export type RecordWarning =
+  | 'record/no-fence'
+  | 'record/broken-fence'
+  | 'record/no-envelope'
+  | 'record/newer-version'
+  | 'record/bad-shape'
+  | 'record/key-changed'
+
+export type WarnFn = (code: RecordWarning, detail: string) => void
+
+/* ── slugs ─────────────────────────────────────────────────────────── */
+
+/** pref/<kind>-<slug(match)>: today's slug, so pages upgrade in place */
+export function prefSlug(p: Pick<PrefPayload, 'kind' | 'match'>): string {
+  return `pref/${p.kind}-${slugify(p.match)}`
+}
+
+/** rule/<slug(match)>: today's slug */
+export function ruleSlug(match: string): string {
+  return `rule/${slugify(match)}`
+}
+
+/** Every row a record carries (the inverse of recordOf, many rows per log). */
+export function eventsOf(r: MemRecord): MemoryEvent[] {
+  if (r.rec === 'preference' || r.rec === 'learned_rule') return r.event ? [r.event] : []
+  if (r.rec === 'events' || r.rec === 'weekly_summary') return r.events
+  return []
+}
+
+/* ── the fence ─────────────────────────────────────────────────────── */
+
+export type FenceRead =
+  | { ok: true; value: unknown }
+  | { ok: false; code: 'record/no-fence' | 'record/broken-fence'; detail: string }
+
+/** The record fence is the LAST line that is exactly ```json, closed by the
+    next line that is exactly ```. Line-based on purpose: a fence marker inside
+    the readable text never sits alone on its line, and inside the fence every
+    string is JSON-escaped, so no payload can close it early. */
+export function readFence(body: string): FenceRead {
+  const lines = body.split(/\r?\n/)
+  for (let i = lines.length - 1; i >= 0; i--) {
+    if (!/^```json$/i.test(lines[i].trim())) continue
+    let end = -1
+    for (let j = i + 1; j < lines.length && end < 0; j++) if (lines[j].trim() === '```') end = j
+    if (end < 0) return { ok: false, code: 'record/broken-fence', detail: 'the fence never closes' }
+    try {
+      return { ok: true, value: JSON.parse(lines.slice(i + 1, end).join('\n')) }
+    } catch (err) {
+      return { ok: false, code: 'record/broken-fence', detail: String(err).slice(0, 160) }
+    }
+  }
+  return { ok: false, code: 'record/no-fence', detail: 'no ```json block' }
+}
+
+/** "45m · work · morning": what a learned rule fills */
+export function ruleDims(r: LearnedRule): string {
+  return [
+    r.durationMin != null ? `${r.durationMin}m` : null,
+    r.tag ?? null,
+    r.window ?? null,
+    r.attention === 'background' ? 'background' : null,
+  ]
+    .filter(Boolean)
+    .join(' · ')
+}
+
+/* ── parsing ───────────────────────────────────────────────────────── */
+
+type Obj = Record<string, unknown>
+const isObj = (v: unknown): v is Obj => typeof v === 'object' && v !== null && !Array.isArray(v)
+const isStr = (v: unknown): v is string => typeof v === 'string'
+const isNum = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v)
+
+const STATUSES: readonly RecordStatus[] = ['active', 'retired', 'dismissed']
+
+function isRow(v: unknown): v is MemoryEvent {
+  return (
+    isObj(v) &&
+    isStr(v.id) &&
+    isNum(v.ts) &&
+    isStr(v.kind) &&
+    isStr(v.dayKey) &&
+    (v.by === undefined || isStr(v.by))
+  )
+}
+
+function isPref(v: unknown): v is PrefPayload {
+  /* the rc1 reader's own test, so both builds agree on what a pref is */
+  return isObj(v) && isStr(v.kind) && isStr(v.match) && isStr(v.value)
+}
+
+function isRule(v: unknown): v is LearnedRule {
+  return isObj(v) && isStr(v.match)
+}
+
+/** Read a fence value as a v1 record. */
+function fromFence(value: unknown, warn: WarnFn): MemRecord | null {
+  const bad = (detail: string) => {
+    warn('record/bad-shape', detail)
+    return null
+  }
+  if (!isObj(value)) return bad('the fence is not a JSON object')
+  const env = value._mew
+  if (env === undefined) {
+    warn('record/no-envelope', 'no _mew envelope (an rc1 page)')
+    return null
+  }
+  if (!isObj(env) || !isNum(env.v)) return bad('_mew carries no version')
+  if (env.v > RECORD_V) {
+    warn('record/newer-version', `written in v${env.v}; this build reads v${RECORD_V}`)
+    return null
+  }
+  switch (env.rec) {
+    case 'preference':
+    case 'learned_rule': {
+      const rec = env.rec
+      const status = env.status as RecordStatus
+      if (!STATUSES.includes(status)) return bad(`unknown status ${String(env.status)}`)
+      if (rec === 'preference' && status === 'dismissed') return bad('a pref is never dismissed')
+      if (!isStr(env.key) || !isNum(env.ts) || !isStr(env.by)) return bad('_mew needs key, ts, by')
+      const { _mew: _env, ...top } = value
+      const base = { rec, status, key: env.key, ts: env.ts, by: env.by }
+      /* a rule's identity is its key: a payload that now names another rule
+         (its match edited in gbrain) is reported and left as it is */
+      const keyChanged = (payload: unknown) => {
+        const named =
+          rec === 'preference'
+            ? isObj(payload) && isStr(payload.kind) && isStr(payload.match)
+              ? prefKey(payload as Pick<PrefPayload, 'kind' | 'match'>)
+              : null
+            : isObj(payload) && isStr(payload.match)
+              ? payload.match
+              : null
+        if (named === null || named === env.key) return false
+        warn('record/key-changed', `the payload names another ${rec} than _mew.key`)
+        return true
+      }
+      if (status === 'active') {
+        if (rec === 'preference' ? !isPref(top) : !isRule(top))
+          return bad(`an active ${rec} needs its payload at the top level`)
+        if (keyChanged(top)) return null
+        if (!isStr(env.id) || !isStr(env.day)) return bad('_mew needs id and day')
+        const more = isObj(env.more) ? env.more : {}
+        const event = {
+          ...more,
+          id: env.id,
+          ts: env.ts,
+          kind: rec,
+          dayKey: env.day,
+          [rec === 'preference' ? 'pref' : 'rule']: top,
+        } as MemoryEvent
+        return { ...base, event }
+      }
+      if (Object.keys(top).length) return bad(`a ${status} record carries only _mew`)
+      /* learned rules have no tombstone row: a retire there is the page alone */
+      if (env.id === undefined || (rec === 'learned_rule' && status === 'retired'))
+        return { ...base, event: null }
+      if (!isStr(env.id) || !isStr(env.day)) return bad('_mew needs id and day')
+      if (env.payload !== undefined && !(rec === 'preference' ? isObj : isRule)(env.payload))
+        return bad('the tucked payload is malformed')
+      if (keyChanged(env.payload)) return null
+      const more = isObj(env.more) ? env.more : {}
+      const event = {
+        ...more,
+        id: env.id,
+        ts: env.ts,
+        kind: rec === 'preference' ? 'forgotten_pref' : 'dismissed_rule',
+        dayKey: env.day,
+        ...(env.payload !== undefined
+          ? { [rec === 'preference' ? 'pref' : 'rule']: env.payload }
+          : {}),
+      } as MemoryEvent
+      return { ...base, event }
+    }
+    case 'events':
+    case 'weekly_summary': {
+      const period = env.rec === 'events' ? env.day : env.week
+      if (!isStr(period) || !isStr(env.by)) return bad('_mew needs its period and by')
+      if (!Array.isArray(value.events)) return bad('events is not a list')
+      const bent = value.events.findIndex((e) => !isRow(e))
+      if (bent >= 0) return bad(`event ${bent} needs id, ts, kind, dayKey`)
+      return { rec: env.rec, period, by: env.by, events: value.events as MemoryEvent[] }
+    }
+    case 'chat_digest': {
+      if (!isStr(env.day) || !isNum(env.ts) || !isStr(env.by)) return bad('_mew needs day, ts, by')
+      if (!Array.isArray(value.lines) || !value.lines.every(isStr)) return bad('lines are not text')
+      return { rec: 'chat_digest', day: env.day, lines: value.lines, ts: env.ts, by: env.by }
+    }
+    case 'meta': {
+      if (!isNum(value.format) || !isStr(value.brainId) || !isNum(value.migratedAt))
+        return bad('meta needs format, brainId, migratedAt')
+      return {
+        rec: 'meta',
+        format: value.format,
+        brainId: value.brainId,
+        migratedAt: value.migratedAt,
+      }
+    }
+    default:
+      return bad(`unknown record ${String(env.rec)}`)
+  }
+}
+
+/** Parse a page body back into its record: null, with one named warning, on
+    anything this build cannot read exactly. */
+export function parseRecord(body: string, warn: WarnFn = () => {}): MemRecord | null {
+  const f = readFence(body)
+  if (!f.ok) {
+    warn(f.code, f.detail)
+    return null
+  }
+  return fromFence(f.value, warn)
+}
+
+/** The active preference a pref page holds, from an rc1 page or a v1 page;
+    null for a retired record, a broken fence, or anything else. This is the
+    reader behind senses' parsePrefBody. */
+export function prefFromBody(body: string): PrefPayload | null {
+  const f = readFence(body)
+  if (!f.ok || !isObj(f.value)) return null
+  if (f.value._mew === undefined) return isPref(f.value) ? f.value : null
+  const r = fromFence(f.value, () => {})
+  return r?.rec === 'preference' && r.status === 'active' ? (r.event?.pref ?? null) : null
+}
