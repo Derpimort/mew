@@ -23,6 +23,39 @@ export interface BrainPage {
   deletedAt?: string | null
 }
 
+export interface BrainRecordPage extends BrainPage {
+  type: string
+  title: string
+  tags: string[]
+  body: string
+}
+
+export class BrainToolError extends Error {
+  readonly code: string
+
+  constructor(code: string, message: string) {
+    super(message)
+    this.name = 'BrainToolError'
+    this.code = code
+  }
+}
+
+/** A refusal that retrying cannot fix (invalid parameters, content gate). */
+export class BrainRejected extends BrainToolError {
+  constructor(code: string, message: string) {
+    super(code, message)
+    this.name = 'BrainRejected'
+  }
+}
+
+/** The pinned feed cannot resume a full page sharing one exact timestamp. */
+export class BrainCursorError extends Error {
+  constructor(message: string) {
+    super(message)
+    this.name = 'BrainCursorError'
+  }
+}
+
 export interface BrainChange {
   slug: string
   updatedAt: string
@@ -51,10 +84,11 @@ export interface BrainPort {
   /** Fire-and-forget write; failures warn and flip health, never throw. */
   ingest(page: BrainPage): Promise<void>
   /** Durable record write for the sync outbox. Rejects when disabled or when
-      the brain does not acknowledge the write. */
-  putRecord(page: BrainPage): Promise<void>
-  /** mew-record pages changed strictly after `after`, ascending and complete.
-      The cursor is the last returned server timestamp. Rejects on failure. */
+      the brain does not acknowledge the write. BrainRejected is permanent. */
+  putRecord(page: BrainRecordPage): Promise<void>
+  /** mew-record pages, ascending, with a one-minute lookback behind `after` for
+      transaction-start timestamps on Postgres. Callers hash-filter the overlap.
+      The cursor is the greatest of `after` and the returned server timestamps. */
   listChanged(after?: string, opts?: { includeDeleted?: boolean }): Promise<BrainChanges>
   /** A page with its server metadata; null only when the brain says it is absent. */
   getPage(slug: string): Promise<BrainPage | null>

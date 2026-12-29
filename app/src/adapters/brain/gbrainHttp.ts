@@ -7,13 +7,30 @@
    the brain must never block the week. The logger redacts the sidecar URL and
    bearer token, so "keys never leave the device" holds even in the console. */
 
-import type { BrainChange, BrainPage, BrainPort, PrefPayload, RecallOpts } from './types'
+import {
+  BrainCursorError,
+  BrainRejected,
+  BrainToolError,
+  type BrainChange,
+  type BrainPage,
+  type BrainPort,
+  type BrainRecordPage,
+  type PrefPayload,
+  type RecallOpts,
+} from './types'
 import { logger } from '../logger'
 import { parsePrefBody } from './senses'
 
 const TIMEOUT_MS = 3000
 const SYNC_TIMEOUT_MS = 10_000
 const PAGE_LIMIT = 100
+const CURSOR_LOOKBACK_MS = 60_000
+const PERMANENT_TOOL_ERRORS = new Set([
+  'invalid_params',
+  'content_sanity',
+  'content_sanity_block',
+  'content_sanity_blocked',
+])
 const log = logger.withContext('brain')
 
 interface GbrainConfig {
@@ -40,11 +57,11 @@ export function createGbrainHttp(cfg: GbrainConfig): BrainPort {
     body: unknown,
     extraHeaders: Record<string, string> = {},
     timeoutMs = TIMEOUT_MS
-  ): Promise<Response> => {
+  ): Promise<{ res: Response; rpc: { result?: unknown; error?: unknown } }> => {
     const ctl = new AbortController()
     const t = setTimeout(() => ctl.abort(), timeoutMs)
     try {
-      return await fetch(`${cfg.url().replace(/\/$/, '')}/mcp`, {
+      const res = await fetch(`${cfg.url().replace(/\/$/, '')}/mcp`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -56,6 +73,8 @@ export function createGbrainHttp(cfg: GbrainConfig): BrainPort {
         body: JSON.stringify(body),
         signal: ctl.signal,
       })
+      /* Keep the abort timer armed through the body read, not just headers. */
+      return { res, rpc: res.ok ? await parseRpc(res) : {} }
     } finally {
       clearTimeout(t)
     }
@@ -77,7 +96,7 @@ export function createGbrainHttp(cfg: GbrainConfig): BrainPort {
 
   const ensureSession = async (timeoutMs = TIMEOUT_MS): Promise<void> => {
     if (sessionId) return
-    const res = await post(
+    const { res } = await post(
       {
         jsonrpc: '2.0',
         id: ++rpcId,
@@ -93,7 +112,6 @@ export function createGbrainHttp(cfg: GbrainConfig): BrainPort {
     )
     if (!res.ok) throw new Error(`initialize ${res.status}`)
     sessionId = res.headers.get('mcp-session-id')
-    await parseRpc(res)
     /* the spec wants the notification before tool calls; best-effort */
     await post({ jsonrpc: '2.0', method: 'notifications/initialized' }, {}, timeoutMs).catch(
       () => {}
@@ -104,12 +122,31 @@ export function createGbrainHttp(cfg: GbrainConfig): BrainPort {
     name: string,
     rpc: { result?: unknown; error?: unknown }
   ): { result?: unknown; error?: unknown } => {
+    if (rpc.error) {
+      const e = rpc.error as { code?: unknown; message?: unknown }
+      const code = `jsonrpc:${String(e.code ?? 'unknown')}`
+      const message = `${name}: ${String(e.message ?? JSON.stringify(rpc.error)).slice(0, 200)}`
+      if (e.code === -32602) throw new BrainRejected(code, message)
+      throw new BrainToolError(code, message)
+    }
     /* MCP tool failures arrive in-band: HTTP 200, isError in the result */
     const r = rpc.result as
       { isError?: boolean; content?: { type: string; text?: string }[] } | undefined
-    if (rpc.error) throw new Error(`${name}: ${JSON.stringify(rpc.error).slice(0, 200)}`)
-    if (r?.isError)
-      throw new Error(`${name}: ${r.content?.[0]?.text?.slice(0, 200) ?? 'tool error'}`)
+    if (r?.isError) {
+      const text = r.content?.[0]?.text ?? 'tool error'
+      let code = 'tool_error'
+      let message = text
+      try {
+        const e = JSON.parse(text) as { error?: unknown; message?: unknown }
+        if (typeof e.error === 'string') code = e.error
+        if (typeof e.message === 'string') message = e.message
+      } catch {
+        /* older brains send plain text; it remains retryable */
+      }
+      const full = `${name}: ${message.slice(0, 200)}`
+      if (PERMANENT_TOOL_ERRORS.has(code)) throw new BrainRejected(code, full)
+      throw new BrainToolError(code, full)
+    }
     warned = false
     return rpc
   }
@@ -120,7 +157,7 @@ export function createGbrainHttp(cfg: GbrainConfig): BrainPort {
     timeoutMs = TIMEOUT_MS
   ): Promise<unknown> => {
     await ensureSession(timeoutMs)
-    const res = await post(
+    const first = await post(
       {
         jsonrpc: '2.0',
         id: ++rpcId,
@@ -130,7 +167,7 @@ export function createGbrainHttp(cfg: GbrainConfig): BrainPort {
       {},
       timeoutMs
     )
-    if (res.status === 404 || res.status === 400) {
+    if (first.res.status === 404 || first.res.status === 400) {
       sessionId = null // expired session: one retry with a fresh handshake
       await ensureSession(timeoutMs)
       const retry = await post(
@@ -143,11 +180,11 @@ export function createGbrainHttp(cfg: GbrainConfig): BrainPort {
         {},
         timeoutMs
       )
-      if (!retry.ok) throw new Error(`${name} ${retry.status}`)
-      return unwrapRpc(name, await parseRpc(retry))
+      if (!retry.res.ok) throw new Error(`${name} ${retry.res.status}`)
+      return unwrapRpc(name, retry.rpc)
     }
-    if (!res.ok) throw new Error(`${name} ${res.status}`)
-    return unwrapRpc(name, await parseRpc(res))
+    if (!first.res.ok) throw new Error(`${name} ${first.res.status}`)
+    return unwrapRpc(name, first.rpc)
   }
 
   const textOf = (rpc: unknown): string =>
@@ -162,6 +199,18 @@ export function createGbrainHttp(cfg: GbrainConfig): BrainPort {
     lines.push('---', '')
     return lines.join('\n')
   }
+
+  /* The same wire shape as S1's recordMarkdown: JSON scalars are safe YAML. */
+  const recordMarkdown = (page: BrainRecordPage): string =>
+    [
+      '---',
+      `type: ${JSON.stringify(page.type)}`,
+      `title: ${JSON.stringify(page.title)}`,
+      `tags: [${page.tags.map((tag) => JSON.stringify(tag)).join(', ')}]`,
+      '---',
+      '',
+      page.body,
+    ].join('\n')
 
   return {
     async ingest(page: BrainPage) {
@@ -201,16 +250,14 @@ export function createGbrainHttp(cfg: GbrainConfig): BrainPort {
       }
     },
 
-    async putRecord(page: BrainPage): Promise<void> {
+    async putRecord(page: BrainRecordPage): Promise<void> {
       if (!cfg.enabled()) throw new Error('brain is not enabled')
+      if (typeof page.body !== 'string' || !page.body.trim())
+        throw new BrainRejected('invalid_record', 'putRecord requires a non-empty body')
       try {
-        await call(
-          'put_page',
-          { slug: page.slug, content: frontmatter(page) + (page.body ?? '') },
-          SYNC_TIMEOUT_MS
-        )
+        await call('put_page', { slug: page.slug, content: recordMarkdown(page) }, SYNC_TIMEOUT_MS)
       } catch (err) {
-        warnOnce(err)
+        if (!(err instanceof BrainRejected)) warnOnce(err)
         throw err
       }
     },
@@ -218,9 +265,13 @@ export function createGbrainHttp(cfg: GbrainConfig): BrainPort {
     async listChanged(after?: string, opts?: { includeDeleted?: boolean }) {
       if (!cfg.enabled()) throw new Error('brain is not enabled')
       try {
-        const pages: BrainChange[] = []
-        const seen = new Set<string>()
-        let updatedAfter = after
+        const bySlug = new Map<string, BrainChange>()
+        const afterMs = after ? Date.parse(after) : undefined
+        if (after && !Number.isFinite(afterMs)) throw new Error('invalid brain cursor')
+        let updatedAfter =
+          afterMs === undefined
+            ? undefined
+            : new Date(Math.max(0, afterMs - CURSOR_LOOKBACK_MS)).toISOString()
         for (;;) {
           const args: Record<string, unknown> = {
             tag: 'mew-record',
@@ -251,10 +302,8 @@ export function createGbrainHttp(cfg: GbrainConfig): BrainPort {
             }
           })
           for (const page of batch) {
-            if (!seen.has(page.slug)) {
-              seen.add(page.slug)
-              pages.push(page)
-            }
+            const prior = bySlug.get(page.slug)
+            if (!prior || prior.updatedAt < page.updatedAt) bySlug.set(page.slug, page)
           }
           if (batch.length < PAGE_LIMIT) break
           const last = batch[batch.length - 1].updatedAt
@@ -263,14 +312,21 @@ export function createGbrainHttp(cfg: GbrainConfig): BrainPort {
              100-page cap. A whole page at one timestamp has no cursor that can
              resume it; fail rather than silently dropping the unseen tail. */
           if (!previous) {
-            throw new Error('list_pages cannot page 100 records with identical updated_at')
+            throw new BrainCursorError(
+              'list_pages cannot page 100 records with identical updated_at'
+            )
           }
           updatedAfter = previous
         }
-        pages.sort((a, b) => a.updatedAt.localeCompare(b.updatedAt) || a.slug.localeCompare(b.slug))
-        return { pages, cursor: pages[pages.length - 1]?.updatedAt ?? after ?? null }
+        const pages = [...bySlug.values()].sort(
+          (a, b) => a.updatedAt.localeCompare(b.updatedAt) || a.slug.localeCompare(b.slug)
+        )
+        const last = pages[pages.length - 1]?.updatedAt
+        const cursor =
+          last && (afterMs === undefined || Date.parse(last) > afterMs) ? last : (after ?? null)
+        return { pages, cursor }
       } catch (err) {
-        warnOnce(err)
+        if (!(err instanceof BrainCursorError)) warnOnce(err)
         throw err
       }
     },
@@ -279,14 +335,15 @@ export function createGbrainHttp(cfg: GbrainConfig): BrainPort {
       if (!cfg.enabled()) throw new Error('brain is not enabled')
       try {
         const raw = textOf(await call('get_page', { slug }, SYNC_TIMEOUT_MS))
-        if (!raw || raw === 'null') return null
+        if (!raw) throw new BrainToolError('invalid_response', 'get_page returned an empty reply')
         let env: unknown
         try {
           env = JSON.parse(raw)
         } catch {
           return { slug, body: raw }
         }
-        if (env == null) return null
+        if (env == null)
+          throw new BrainToolError('invalid_response', 'get_page returned null instead of a page')
         if (typeof env === 'string') return { slug, body: env }
         const e = env as {
           slug?: string
@@ -302,7 +359,8 @@ export function createGbrainHttp(cfg: GbrainConfig): BrainPort {
           deletedAt?: string | null
         }
         const body = e.compiled_truth ?? e.content ?? e.body
-        if (body == null) return null
+        if (body == null)
+          throw new BrainToolError('invalid_response', 'get_page returned no page body')
         return {
           slug: e.slug ?? slug,
           type: e.type,
@@ -313,7 +371,7 @@ export function createGbrainHttp(cfg: GbrainConfig): BrainPort {
           deletedAt: e.deleted_at ?? e.deletedAt ?? null,
         }
       } catch (err) {
-        if (err instanceof Error && /not found/i.test(err.message)) return null
+        if (err instanceof BrainToolError && err.code === 'page_not_found') return null
         warnOnce(err)
         throw err
       }
