@@ -18,6 +18,7 @@ import {
   arcAriaLabel,
   badgeAriaLabel,
   badgeRow,
+  calloutFit,
   crossDaySpan,
   dayFill,
   dialBadges,
@@ -266,15 +267,17 @@ export function FocusOrbit({
       [...allLabels].filter(([id, label]) => {
         const block = vis.find((item) => item.id === id)!
         const note = timeNoteFor(block)
-        const titleFont = fontValue(11.5, 11)
-        const timeFont = fontValue(9, 10)
-        const reserve = note.length * timeFont * 0.62 + 6
-        const timeFits = labelBudget(label.x, label.right, timeFont, 6) * dialScale >= note.length
-        const titleFits = labelBudget(label.x, label.right, titleFont, reserve) * dialScale >= 1
-        return timeFits && titleFits
+        return calloutFit(
+          label.x,
+          label.right,
+          block.title.split('—')[0].trim(),
+          note,
+          fontValue(11.5, 11),
+          fontValue(9, 10)
+        ).visible
       })
     )
-  }, [allLabels, dialScale, textMode, vis, fontValue, timeNoteFor])
+  }, [allLabels, textMode, vis, fontValue, timeNoteFor])
   const textSize = (base: number, minimum: number) =>
     textMode === 'readable'
       ? `calc(max(${minimum}px, ${base}px * var(--dial-s, 1)) / var(--dial-s, 1))`
@@ -788,15 +791,13 @@ export function FocusOrbit({
                       exists to read the task, so no characters are eaten. */}
                   {(() => {
                     const font = fontValue(isH ? 13 : 11.5, 11)
+                    const timeFont = fontValue(9, 10)
                     if (isH || isF) {
                       /* an edge-hugging anchor is nudged inward until a line
                          can hold ~14 chars — wrapped words, not broken ones */
                       const ax = revealAnchorX(lbl.x, lbl.right, font)
-                      const lines = wrapLabel(
-                        title,
-                        Math.floor(labelBudget(ax, lbl.right, font) * dialScale)
-                      )
-                      const lineH = 15
+                      const lines = wrapLabel(title, labelBudget(ax, lbl.right, font))
+                      const lineH = font * 1.35
                       return (
                         <>
                           {lines.map((ln, i) => (
@@ -810,7 +811,7 @@ export function FocusOrbit({
                           ))}
                           <tspan
                             x={ax}
-                            dy={lineH}
+                            dy={timeFont * 1.5}
                             style={{
                               fill: 'var(--muted)',
                               fontFamily: "'JetBrains Mono',monospace",
@@ -822,14 +823,17 @@ export function FocusOrbit({
                         </>
                       )
                     }
-                    const timeFont = fontValue(9, 10)
-                    const budget = Math.floor(
-                      labelBudget(lbl.x, lbl.right, font, timeNote.length * timeFont * 0.62 + 6) *
-                        dialScale
+                    const { titleChars } = calloutFit(
+                      lbl.x,
+                      lbl.right,
+                      title,
+                      timeNote,
+                      font,
+                      timeFont
                     )
                     return (
                       <>
-                        {fitLabel(title, Math.min(budget, 19))}{' '}
+                        {fitLabel(title, Math.min(titleChars, 19))}{' '}
                         <tspan
                           style={{
                             fill: 'var(--muted)',

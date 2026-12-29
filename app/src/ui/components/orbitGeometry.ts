@@ -268,6 +268,24 @@ export function labelBudget(x: number, right: boolean, fontPx: number, reservePx
   return Math.max(0, Math.floor(room / (fontPx * 0.58)))
 }
 
+/** The resting callout's exact character budget and whether both halves fit.
+    Font sizes are already in SVG units, including any readable-mode scale. */
+export function calloutFit(
+  x: number,
+  right: boolean,
+  title: string,
+  note: string,
+  titleFont: number,
+  timeFont: number
+): { titleChars: number; visible: boolean } {
+  const titleChars = labelBudget(x, right, titleFont, note.length * timeFont * 0.62 + 6)
+  const timeChars = labelBudget(x, right, timeFont, 6)
+  return {
+    titleChars,
+    visible: timeChars >= note.length && titleChars >= Math.min(title.length, 4),
+  }
+}
+
 /** Ellipsize a callout title into its budget — never let the svg clip it. */
 export function fitLabel(title: string, budget: number): string {
   if (title.length <= budget) return title
