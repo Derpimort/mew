@@ -41,6 +41,9 @@ import {
   type AllDayLaneView,
 } from './allDayLane'
 
+/** the 'with a note' chip's height, as .wk-ghost-chip draws it */
+const GHOST_CHIP_H = 14
+
 /* the week body's height: the time-true grid, less whatever the all-day lane takes */
 const WEEK_H = 560
 
@@ -173,8 +176,16 @@ export function WeekColumns() {
      drop it. All gesture/geometry lives in useGridDrag; the store's dragMove is
      the only mutation path. The view just wires the handlers/refs and renders the
      ghost + the 'lands with a note' glow — staying a thin skin. */
-  const { drag, ghostBox, dragNoted, gridRef, beginPress, beginResize, consumeSuppressedClick } =
-    useGridDrag(H, clearPreview)
+  const {
+    drag,
+    ghostBox,
+    dragNoted,
+    dragOffWindow,
+    gridRef,
+    beginPress,
+    beginResize,
+    consumeSuppressedClick,
+  } = useGridDrag(H, clearPreview)
 
   /* keyboard-first week (#303 — the dial's #253 grammar on the grid): one
      roving tab stop for all tiles, arrows walk them in visual order, Shift/Alt
@@ -558,7 +569,12 @@ export function WeekColumns() {
           (() => {
             const b = blocks.find((x) => x.id === drag.id)
             if (!b) return null
-            const noted = dragNoted.size > 0
+            /* it lands with a note beside held time, or for a meal outside
+               its window (the drop's reply names either) */
+            const noted = dragNoted.size > 0 || dragOffWindow
+            const beside = blocks
+              .filter((x) => dragNoted.has(x.id))
+              .map((x) => x.title.split('—')[0].trim())
             const top = nxwY(drag.toStartMin / 60, H) + 1.5
             const height = Math.max(
               10,
@@ -566,23 +582,35 @@ export function WeekColumns() {
                 nxwY(drag.toStartMin / 60, H) -
                 4
             )
+            /* the chip rides the ghost's top edge; at the top of the day it
+               rides the bottom edge instead */
+            const chipTop = top >= GHOST_CHIP_H ? top - GHOST_CHIP_H + 3 : top + height - 3
             return (
-              <div
-                className={
-                  'wk-ghost ' + b.tag + (noted ? ' noted' : '') + (b.external ? ' external' : '')
-                }
-                style={{ top, height, left: ghostBox.left, width: ghostBox.width }}
-                role="status"
-                aria-label={`${drag.mode === 'resize' ? 'Resizing' : 'Moving'} ${b.title} to ${fmtTime(drag.toStartMin)}–${fmtTime(drag.toStartMin + drag.durationMin)}${noted ? ', lands with a note' : ''}${b.external ? ', becomes your own copy' : ''}`}
-              >
-                <div className="wk-ghost-t">{b.title}</div>
-                <div className="wk-ghost-m">
-                  {fmtTime(drag.toStartMin)}–{fmtTime(drag.toStartMin + drag.durationMin)}
-                  {/* the note first: a narrow column truncates what follows it */}
-                  {noted ? ' · lands with a note' : ''}
-                  {b.external ? ' · becomes your own copy' : b.protected ? ' · held' : ''}
+              <>
+                <div
+                  className={
+                    'wk-ghost ' + b.tag + (noted ? ' noted' : '') + (b.external ? ' external' : '')
+                  }
+                  style={{ top, height, left: ghostBox.left, width: ghostBox.width }}
+                  role="status"
+                  aria-label={`${drag.mode === 'resize' ? 'Resizing' : 'Moving'} ${b.title} to ${fmtTime(drag.toStartMin)}–${fmtTime(drag.toStartMin + drag.durationMin)}${noted ? `, lands with a note${beside.length ? ` beside ${beside.join(' and ')}` : ''}` : ''}${b.external ? ', becomes your own copy' : ''}`}
+                >
+                  <div className="wk-ghost-t">{b.title}</div>
+                  <div className="wk-ghost-m">
+                    {fmtTime(drag.toStartMin)}–{fmtTime(drag.toStartMin + drag.durationMin)}
+                    {b.external ? ' · becomes your own copy' : b.protected ? ' · held' : ''}
+                  </div>
                 </div>
-              </div>
+                {noted && (
+                  <span
+                    className="wk-ghost-chip"
+                    aria-hidden="true"
+                    style={{ top: chipTop, left: ghostBox.left + 6 }}
+                  >
+                    with a note
+                  </span>
+                )}
+              </>
             )
           })()}
       </div>

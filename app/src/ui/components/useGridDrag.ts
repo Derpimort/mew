@@ -13,6 +13,7 @@ import {
   type ColRect,
   type DragState,
   dropNoted,
+  dropOffWindow,
   dropTarget,
   isMoved,
   isResized,
@@ -33,6 +34,9 @@ export interface GridDrag {
       in dragGeometry.ts): the view paints them, and the ghost, with the calm
       'lands with a note' tint. Every drop lands (PLANNER slice 1b). */
   dragNoted: Set<string>
+  /** the dragged meal lands outside its usual window (`dropOffWindow`): the
+      ghost wears the same cue, since the drop's reply names the window */
+  dragOffWindow: boolean
   /** attach to the grid container — column rects + ghost coords are read from it */
   gridRef: React.RefObject<HTMLDivElement | null>
   /** call on a block's onMouseDown to arm a potential drag (move) */
@@ -52,6 +56,7 @@ export function useGridDrag(H: number, onArm: () => void): GridDrag {
   const [drag, setDrag] = useState<DragState | null>(null)
   const [ghostBox, setGhostBox] = useState<{ left: number; width: number } | null>(null)
   const [dragNoted, setDragNoted] = useState<Set<string>>(new Set())
+  const [dragOffWindow, setDragOffWindow] = useState(false)
 
   const gridRef = useRef<HTMLDivElement | null>(null)
   const dragRef = useRef<DragState | null>(null)
@@ -147,6 +152,7 @@ export function useGridDrag(H: number, onArm: () => void): GridDrag {
       /* honest glow: the drop lands, and these are the blocks its reply will
          name (slice 1b) */
       setDragNoted(new Set(dropNoted(blocksRef.current, next).map((bl) => bl.id)))
+      setDragOffWindow(dropOffWindow(blocksRef.current, next))
       // ghost spans the FULL target column (grid-relative) so a multi-lane drop
       // reads as landing across every occupied lane, not just lane 0
       const col = colRectsRef.current.find((c) => c.dayKey === next.toDayKey)
@@ -157,6 +163,7 @@ export function useGridDrag(H: number, onArm: () => void): GridDrag {
       setDrag(null)
       setGhostBox(null)
       setDragNoted(new Set())
+      setDragOffWindow(false)
     }
     const finishPress = () => {
       pressRef.current = null
@@ -217,6 +224,7 @@ export function useGridDrag(H: number, onArm: () => void): GridDrag {
     drag,
     ghostBox,
     dragNoted,
+    dragOffWindow,
     gridRef,
     beginPress,
     beginResize,

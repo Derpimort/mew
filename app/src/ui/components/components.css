@@ -1265,6 +1265,18 @@
     0 0 0 3.5px var(--gold),
     var(--glow);
 }
+/* its outline draws above the ghost (z-index over the ghost's 25), so the
+   block the drop lands beside stays in sight while the ghost's opaque face
+   covers it */
+.nxs1 .nxb-blk.noted::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: 26;
+  pointer-events: none;
+  border-radius: inherit;
+  border: 1.5px dashed var(--gold);
+}
 
 .wk-ghost {
   position: absolute;
@@ -1306,6 +1318,26 @@
 }
 .wk-ghost.external {
   border-style: dotted;
+}
+/* 'with a note': a short chip on the ghost's top edge, outside its face, so
+   it reads whole in the narrowest column and beside the shortest ghost. The
+   ghost's own audited pair: --ink words on a --panel face, a --gold edge. */
+.wk-ghost-chip {
+  position: absolute;
+  z-index: 27;
+  pointer-events: none;
+  box-sizing: border-box;
+  height: 14px;
+  padding: 0 5px;
+  border-radius: 7px;
+  border: 1px solid var(--gold);
+  background: var(--panel);
+  color: var(--ink);
+  font-family: 'Hanken Grotesk', sans-serif;
+  font-size: 8.5px;
+  font-weight: 700;
+  line-height: 12px;
+  white-space: nowrap;
 }
 .wk-ghost-t {
   font-family: 'Hanken Grotesk', sans-serif;

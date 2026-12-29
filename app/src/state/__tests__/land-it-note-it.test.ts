@@ -25,7 +25,7 @@ vi.mock('../../adapters/brain/gbrainHttp', () => brainMock())
 vi.mock('../../adapters/model/aiAdapter', () => aiAdapterMock())
 
 import { useMew } from '../store'
-import { dropNoted, startDrag, startResize } from '../../ui/components/dragGeometry'
+import { dropNoted, dropOffWindow, startDrag, startResize } from '../../ui/components/dragGeometry'
 import { fmtTime } from '../../domain/time'
 
 const pristine = useMew.getState()
@@ -302,6 +302,35 @@ describe('PLANNER slice 1b — a named time lands, noted, with a way back', () =
       expect(byId('lunch')).toMatchObject({ startMin: 12 * 60 + 30, endMin: 13 * 60 + 15 })
     }
   )
+
+  it('a resize drop speaks in owner words too: one sentence, then the way back (browser run 2)', async () => {
+    await boot([block({ id: 'paper' }), call()])
+    expect(useMew.getState().dragMove('paper', TODAY, 10 * 60, 270)).toBe('resized')
+    await tick()
+    expect(
+      chat()
+        .filter((m) => m.role === 'mew' && /^Resized — /.test(m.body))
+        .at(-1)!.body
+    ).toBe(
+      'Resized — Paperwork now runs 10:00–14:30 (270 min) — it shares 14:00–14:30 with Client call, a fixed time. Putting it back is one tap away on screen.'
+    )
+  })
+
+  it('a meal held outside its window wears the cue mid-drag, as its drop replies with a note (browser 4d)', async () => {
+    await boot([
+      block({ id: 'lunch', title: 'Lunch', startMin: 12 * 60 + 30, endMin: 13 * 60 + 15 }),
+    ])
+    const lunch = startDrag(byId('lunch'), 0)
+    expect(dropOffWindow(useMew.getState().blocks, { ...lunch, toStartMin: 16 * 60 + 5 })).toBe(
+      true
+    )
+    expect(dropOffWindow(useMew.getState().blocks, { ...lunch, toStartMin: 12 * 60 })).toBe(false)
+    const paper = startDrag(block({ id: 'paper' }), 0)
+    expect(dropOffWindow([block({ id: 'paper' })], { ...paper, toStartMin: 22 * 60 })).toBe(false)
+    /* a resize keeps the meal's start: the cue rides moves */
+    const grow = { ...startResize(byId('lunch'), 'bottom'), durationMin: 240 }
+    expect(dropOffWindow(useMew.getState().blocks, grow)).toBe(false)
+  })
 
   it('a meal moved inside its window lands quietly, with nothing to put back', async () => {
     await boot([block({ id: 'lunch', title: 'Lunch', startMin: 12 * 60, endMin: 12 * 60 + 45 })])
