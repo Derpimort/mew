@@ -84,6 +84,13 @@ function preferredWindow(q: SlotQuery): TimeWindow | null {
     a `due` deadline (must END by) confines candidates to today. `freeWindows`
     already excludes fixed, external, optional and background blocks, so a
     candidate can never overlap. */
+/** The earliest start the slot oracle offers on a day: today from the clock
+    (never before the owner's start), any other day from the owner's start.
+    The option preview draws a slot-picked landing from here too. */
+export function oracleFloorMin(isToday: boolean, nowMin: number, dayStartMin: number): number {
+  return isToday ? Math.max(dayStartMin, nowMin) : dayStartMin
+}
+
 export function candidateSlots(
   blocks: Block[],
   q: SlotQuery,
@@ -103,7 +110,7 @@ export function candidateSlots(
   const lastDay = q.due != null ? 0 : horizonDays // a same-day due confines to today
   for (let d = 0; d <= lastDay; d++) {
     const day = addDaysKey(todayKey, d)
-    const from = d === 0 ? Math.max(dayStartMin, nowMin) : dayStartMin
+    const from = oracleFloorMin(d === 0, nowMin, dayStartMin)
     for (const w of freeWindows(blocks, day, from, dayEndMin, bufferMin)) {
       const starts = new Set<number>()
       /* tight pack, at a human start (#22): a quarter-hour stays put; a ragged

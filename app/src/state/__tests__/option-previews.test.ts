@@ -16,7 +16,13 @@ import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import ts from 'typescript'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { applyGhosts, leavesWeekAsIs, scenarioPreview } from '../../domain/preview'
+import {
+  applyGhosts,
+  leavesWeekAsIs,
+  scenarioPreview,
+  type GhostBlock,
+  type OptionPreview,
+} from '../../domain/preview'
 import { addDaysKey } from '../../domain/time'
 import type { Block, ChatMessage, MemoryEvent } from '../../domain/types'
 import {
@@ -273,10 +279,63 @@ describe('PLANNER slice 0 — no week-changing pick previews as an unmarked []',
     const msg = chipMsgs().at(-1)!
     const preview = msg.choices![0].preview!
     useMew.setState((s) => ({ settings: { ...s.settings, modelLocation: 'remote' as const } }))
-    const before = weekOf(blocks())
+    const was = blocks()
+    const before = weekOf(was)
     await useMew.getState().pickChoice(msg.id, msg.choices![0].id)
     await tick()
-    return { preview, changed: weekOf(blocks()) !== before }
+    return { preview, changed: weekOf(blocks()) !== before, was, now: blocks() }
+  }
+
+  /** Where a drawn preview and its real pick part ways, one line each: every
+      ghost and every touch is checked against the week after the pick, on the
+      blocks it names. An exact ghost lands on its span, a range ghost inside
+      its window at a length inside its range, a remove leaves, an add arrives
+      (a new block with its title on its day), and a touch's field changed. */
+  function landedAsDrawn(preview: OptionPreview, was: Block[], now: Block[]): string[] {
+    const off: string[] = []
+    const byId = new Map(now.map((b) => [b.id, b]))
+    const fresh = now.filter((b) => !was.some((w) => w.id === b.id))
+    const lands = (g: GhostBlock, b: Block) => {
+      if (b.dayKey !== g.dayKey) return false
+      if (!g.range) return b.startMin === g.startMin && b.endMin === g.endMin
+      const len = b.endMin - b.startMin
+      return (
+        b.startMin >= g.range.earliestStartMin &&
+        b.startMin <= g.range.latestStartMin &&
+        len >= g.range.minMin &&
+        len <= g.range.maxMin
+      )
+    }
+    for (const g of preview.ghosts) {
+      if (g.kind === 'remove') {
+        if (byId.has(g.blockId!)) off.push(`${g.title} was drawn removed and stayed`)
+        continue
+      }
+      if (g.kind === 'add') {
+        const i = fresh.findIndex(
+          (b) => b.title.toLowerCase() === g.title.toLowerCase() && lands(g, b)
+        )
+        if (i < 0) off.push(`${g.title} was drawn added at ${g.dayKey} ${g.startMin}`)
+        else fresh.splice(i, 1)
+        continue
+      }
+      const b = byId.get(g.blockId!)
+      if (!b || !lands(g, b))
+        off.push(`${g.title} was drawn at ${g.dayKey} ${g.startMin}-${g.endMin}, landed ${span(b)}`)
+    }
+    for (const t of preview.touches ?? []) {
+      const b = byId.get(t.blockId)
+      const done =
+        t.label === 'marked done'
+          ? b?.status === 'done'
+          : t.label.startsWith('renamed to ')
+            ? b?.title === t.label.slice('renamed to '.length)
+            : t.label.startsWith('tagged ')
+              ? b?.tag === t.label.slice('tagged '.length)
+              : true
+      if (!done) off.push(`${t.blockId} was drawn ${t.label}`)
+    }
+    return off
   }
 
   it('the computed ones land where they were drawn: a clear, and a copy with no time', async () => {
@@ -295,7 +354,7 @@ describe('PLANNER slice 0 — no week-changing pick previews as an unmarked []',
     expect(span(made)).toEqual([ghost.dayKey, ghost.startMin, ghost.endMin])
   })
 
-  it('every reply that changed the week on its pick was marked; every unmarked one left it as it was', async () => {
+  it('every reply that changed the week on its pick was marked, every drawn one landed as drawn, and every unmarked one left the week as it was', async () => {
     const replies = [
       'clear today',
       'clear tomorrow',
@@ -328,13 +387,20 @@ describe('PLANNER slice 0 — no week-changing pick previews as an unmarked []',
     ]
     const changed: string[] = []
     const unmarked: string[] = []
+    const drawn: string[] = []
     for (const reply of replies) {
-      const { preview, changed: moved } = await offerThenPick(reply)
+      const { preview, changed: moved, was, now } = await offerThenPick(reply)
       if (moved) changed.push(reply)
       if (leavesWeekAsIs(preview)) unmarked.push(reply)
       if (moved)
         expect({ reply, unmarked: leavesWeekAsIs(preview) }).toEqual({ reply, unmarked: false })
+      /* and every drawn one landed as drawn (the slice 0 review's check) */
+      if (!preview.unresolved && !leavesWeekAsIs(preview)) {
+        drawn.push(reply)
+        expect({ reply, off: landedAsDrawn(preview, was, now) }).toEqual({ reply, off: [] })
+      }
     }
+    expect(drawn.length).toBeGreaterThanOrEqual(15)
     /* anti-vacuous: most of the list really changed the week on its pick, and
        the unmarked ones are exactly the replies that leave it alone */
     expect(changed.length).toBeGreaterThanOrEqual(17)
@@ -378,7 +444,11 @@ describe('PLANNER slice 0 — store.ts gives a message options only through the 
         const marksAPick =
           ts.isPropertyAssignment(n) &&
           /^m\.(choices|scenarios)!\.map\(/.test(n.initializer.getText())
-        if (where !== 'choicesMsg' && where !== 'scenariosMsg' && !marksAPick) stray.push(text)
+        /* the lazy reply reader's refill reads the previews of chips posted
+           before it loaded: the same options, their previews filled in */
+        const fillsPreviews = where === 'refillUnreadPreviews'
+        if (where !== 'choicesMsg' && where !== 'scenariosMsg' && !marksAPick && !fillsPreviews)
+          stray.push(text)
       }
       n.forEachChild(walk)
     }
@@ -386,6 +456,7 @@ describe('PLANNER slice 0 — store.ts gives a message options only through the 
     /* anti-vacuous: the reader found both builders and both pick marks */
     expect(seen.filter((s) => s.startsWith('choicesMsg')).length).toBe(1)
     expect(seen.filter((s) => s.startsWith('scenariosMsg')).length).toBe(1)
+    expect(seen.filter((s) => s.startsWith('refillUnreadPreviews')).length).toBe(1)
     expect(seen.length).toBeGreaterThanOrEqual(4)
     expect(stray).toEqual([])
   })
