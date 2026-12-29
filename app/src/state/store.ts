@@ -6849,20 +6849,15 @@ export const useMew = create<MewState>((set, get) => {
             set({ memory: result.kept })
             queueBackup()
             if (brainRecordsOn()) {
-              void records
-                .save(result.summaries)
-                .then(() => records.remove(result.removedIds))
-                .catch((err) =>
-                  log.warn(
-                    'memory/consolidate',
-                    { note: 'the fold will retry on the next launch' },
-                    err
-                  )
-                )
+              void records.fold(result.summaries, result.removedIds).catch(() => {})
             } else {
               void (async () => {
-                await storage.putMemory(result.summaries)
-                await storage.deleteMemory(result.removedIds)
+                if (storage.foldMemory)
+                  await storage.foldMemory(result.summaries, result.removedIds)
+                else {
+                  await storage.putMemory(result.summaries)
+                  await storage.deleteMemory(result.removedIds)
+                }
               })().catch((err) =>
                 log.warn(
                   'memory/consolidate',

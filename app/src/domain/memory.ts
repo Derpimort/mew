@@ -183,6 +183,7 @@ export function consolidate(
   })
 
   const folded: MemoryEvent[] = []
+  const absorbedIds: string[] = []
   let keptWithFolds = [...kept]
   for (const next of summaries) {
     const week = isoWeekKey(next.dayKey)
@@ -211,6 +212,7 @@ export function consolidate(
       summary: totals,
     }
     if (matching.length) {
+      absorbedIds.push(...matching.map((e) => e.id))
       const at = keptWithFolds.indexOf(matching[0])
       const remove = new Set(matching.map((e) => e.id))
       keptWithFolds = keptWithFolds.filter((e) => !remove.has(e.id))
@@ -220,5 +222,9 @@ export function consolidate(
     }
     folded.push(row)
   }
-  return { kept: keptWithFolds, removedIds: old.map((e) => e.id), summaries: folded }
+  return {
+    kept: keptWithFolds,
+    removedIds: [...new Set([...old.map((e) => e.id), ...absorbedIds])],
+    summaries: folded,
+  }
 }
