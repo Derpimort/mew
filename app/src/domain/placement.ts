@@ -38,6 +38,9 @@ export interface Placement extends SlotCandidate {
   tier: PlacementTier
   /** what this placement costs, as data; empty for a clean fit */
   notes: PlacementNote[]
+  /** a part-of-day ask's earliest free time on another day, on that day's own
+      terms: its one-tap alternative */
+  earliest?: true
 }
 
 export interface Placements {
@@ -64,9 +67,12 @@ export interface AskScope {
   fromMin?: number
   /** latest end (a stated ceiling) */
   untilMin?: number
-  /** the ask's time words belong to its own day ("tonight", "this evening"):
-      another day drops them and places on that day's own terms */
+  /** the ask names a part of the day ("tonight", "this evening"): on another
+      day it keeps that part of the day first, and the earliest free time on
+      that day's own terms is the one-tap alternative */
   dayBound?: boolean
+  /** the part of the day a dayBound ask names, for its note */
+  partOfDay?: 'morning' | 'afternoon' | 'evening'
   /** blocks the shares tier leaves whole (a copy's own original) */
   keepIds?: string[]
 }
@@ -241,33 +247,63 @@ export function placementTiers(
     break
   }
 
-  /* 3. other-day: the nearest other day with room, at that day's top slot.
-     Words bound to the asked day ("tonight") stay with it. */
+  /* 3. other-day: the nearest other day with room, at that day's top slot,
+     inside the asked span. An ask that names a part of the day ("tonight")
+     keeps it there (the manager's ruling on #248): the nearest such part with
+     room comes first, and the earliest free time, the oracle's pick on the
+     nearest day with room at any time of day, comes second, as its one-tap
+     alternative. */
   const otherDay: Placement[] = []
   if (q.due == null) {
-    const loose = scope.dayBound
-    const oq: SlotQuery = loose ? { ...q, window: undefined, windowFirm: undefined } : q
-    const pool = (loose ? ranked(oq) : all).filter(
+    const nearestDay = (pool: SlotCandidate[]) =>
+      [...new Set(pool.map((c) => c.dayKey))].sort(
+        (a, b) =>
+          Math.abs(daysBetween(askDay, a)) - Math.abs(daysBetween(askDay, b)) || a.localeCompare(b)
+      )[0]
+    const kept = all.filter(
       (c) =>
         c.dayKey !== askDay &&
-        (loose ||
-          ((scope.fromMin == null || c.startMin >= scope.fromMin) &&
-            (scope.untilMin == null || c.endMin <= scope.untilMin)))
+        (scope.fromMin == null || c.startMin >= scope.fromMin) &&
+        (scope.untilMin == null || c.endMin <= scope.untilMin)
     )
-    const nearest = [...new Set(pool.map((c) => c.dayKey))].sort(
-      (a, b) =>
-        Math.abs(daysBetween(askDay, a)) - Math.abs(daysBetween(askDay, b)) || a.localeCompare(b)
-    )[0]
-    const top = nearest ? pool.find((c) => c.dayKey === nearest) : undefined
+    const keptDay = nearestDay(kept)
+    const top = keptDay ? kept.find((c) => c.dayKey === keptDay) : undefined
+    const part = scope.dayBound ? scope.partOfDay : undefined
+    const held =
+      askDay === todayKey
+        ? part === 'evening'
+          ? 'tonight'
+          : `this ${part}`
+        : `${dayLabel(askDay, todayKey)} ${part}`
     if (top)
       otherDay.push(
         asPlacement(top, 'other-day', [
           {
             kind: 'other-day',
-            text: 'the nearest day with room',
+            text: part
+              ? `${held} is held, so this is the nearest ${part} with room`
+              : 'the nearest day with room',
           },
         ])
       )
+    if (scope.dayBound) {
+      const loose = ranked({ ...q, window: undefined, windowFirm: undefined }).filter(
+        (c) => c.dayKey !== askDay
+      )
+      const looseDay = nearestDay(loose)
+      /* the oracle's own pick on the nearest day with room, any time of day */
+      const earliest = loose.find((c) => c.dayKey === looseDay)
+      if (
+        earliest &&
+        !(top && top.dayKey === earliest.dayKey && top.startMin === earliest.startMin)
+      )
+        otherDay.push({
+          ...asPlacement(earliest, 'other-day', [
+            { kind: 'other-day', text: 'the nearest day with room' },
+          ]),
+          earliest: true,
+        })
+    }
   }
 
   /* 4. shares: inside the owner's hours on the asked day, the slot that shares
@@ -339,6 +375,12 @@ export function placementsFor(
   const at = tiers.findIndex((t) => t.length > 0)
   if (at < 0) return { best: null, alternative: null }
   const best = tiers[at][0]
-  const alternative = tiers.slice(at + 1).find((t) => t.length > 0)?.[0] ?? null
+  /* a part-of-day ask offers the earliest free time on another day as its
+     alternative, wherever it lands itself (the manager's ruling on #248) */
+  const earliest = tiers.flat().find((p) => p.earliest)
+  const alternative =
+    (earliest && earliest !== best ? earliest : undefined) ??
+    tiers.slice(at + 1).find((t) => t.length > 0 && t[0] !== earliest)?.[0] ??
+    null
   return { best, alternative }
 }

@@ -3368,7 +3368,9 @@ export const useMew = create<MewState>((set, get) => {
           q,
           {
             dayKey: key,
-            ...(evening ? { fromMin: eveningFrom(key), dayBound: true } : {}),
+            ...(evening
+              ? { fromMin: eveningFrom(key), dayBound: true, partOfDay: 'evening' as const }
+              : {}),
           },
           { todayKey, nowMin: minOfDay(now), hours: planHours, prefs, bufferMin }
         )
@@ -4046,15 +4048,18 @@ export const useMew = create<MewState>((set, get) => {
     /* slice 1b: a time the owner named that lands over held time offers the
        way back ('named'); a drag reads protected blocks as held too
        ('gesture'); the way back itself offers none ('none') */
-    offerBack: 'named' | 'gesture' | 'none' = 'named'
+    offerBack: 'named' | 'gesture' | 'none' = 'named',
+    /* PLANNER slice 1: a caller that already placed through the tiers (next
+       free slot) hands in what the landing costs and the runner-up */
+    landing?: { notes: PlacementNote[]; alternative: Placement | null }
   ): string {
     const s = get()
     const now = new Date(s.nowMs)
     const todayKey = dayKey(now)
     /* where it lands: the asked day, unless that day's hours are held (slice 1) */
     let landKey = toKey
-    let landNotes: PlacementNote[] = []
-    let landAlt: Placement | null = null
+    let landNotes: PlacementNote[] = landing?.notes ?? []
+    let landAlt: Placement | null = landing?.alternative ?? null
     const grantPrefs = allowOverlap ? activePrefsFrom(s.memory, brainOn() ? brainPrefs : null) : []
     /* #49: a granted overlap shares time as the owner said; slice 1b (owner
        answers Q1-Q2): that covers fixed and calendar blocks too, named in the
@@ -4807,7 +4812,20 @@ export const useMew = create<MewState>((set, get) => {
       )
       if (!found.best)
         return `The next two weeks are held hour by hour, tonight past your usual hours too, so ${target.title.split('—')[0].trim()} stays at ${fmtTime(target.startMin)} — name a time and it moves there.`
-      return moveResolved(target, found.best.dayKey, found.best.startMin)
+      /* the landing names what it costs, and the runner-up is one tap away;
+         this is MEW's own pick, so the alternative is the way back */
+      return moveResolved(
+        target,
+        found.best.dayKey,
+        found.best.startMin,
+        undefined,
+        false,
+        'none',
+        {
+          notes: found.best.notes,
+          alternative: found.alternative,
+        }
+      )
     }
     if (slot.dayKey === target.dayKey && slot.startMin === target.startMin)
       return `${target.title.split('—')[0].trim()} already sits in the earliest open slot — nothing to move.`
@@ -5894,7 +5912,10 @@ export const useMew = create<MewState>((set, get) => {
     cap: Capture,
     toDayKey: string,
     startMin: number,
-    durationMin = DEFAULT_DURATION_MIN
+    durationMin = DEFAULT_DURATION_MIN,
+    /* PLANNER slice 1: a place the tiers found carries what it costs and the
+       runner-up, offered one tap away */
+    landing?: { notes: PlacementNote[]; alternative: Placement | null }
   ): boolean {
     const s = get()
     const { spec: prefd } = resolveTaskSpec(
@@ -5940,7 +5961,10 @@ export const useMew = create<MewState>((set, get) => {
         const updated: Capture = { ...cap, status: 'placed', placedBlockId: placed.id }
         set((st) => ({ captures: st.captures.map((c) => (c.id === cap.id ? updated : c)) }))
         persistCaptures([updated])
-        const line = `Placed — "${cap.title}" lives ${toDayKey === todayKey ? 'today' : fmtDowLong(toDayKey)} at ${fmtTime(startMin)}.`
+        const notes = landing?.notes ?? []
+        const alt = landing?.alternative ?? null
+        const altOffered = alt ? offerAlternative(placed.id, alt, todayKey, notes) : false
+        const line = `Placed — "${cap.title}" lives ${toDayKey === todayKey ? 'today' : fmtDowLong(toDayKey)} at ${fmtTime(startMin)}${notes.length ? ` — ${notesText(notes)}` : ''}.${alt ? ` The other option is ${placementLabel(alt, todayKey)}${altOffered ? ', one tap away on screen' : ''}.` : ''}`
         post([mewMsg(line)])
         return line
       }
@@ -8335,22 +8359,25 @@ export const useMew = create<MewState>((set, get) => {
       if (!cap || cap.status !== 'open') return
       const now = new Date(s.nowMs)
       const todayKey = dayKey(now)
-      const proposal =
-        week.proposeCaptureSlot(s.blocks, todayKey, minOfDay(now)) ??
-        /* PLANNER slice 1: a held week still has a place — past the usual end
-           today, the nearest day with room, or time shared with own flexible work */
-        placementsFor(
-          s.blocks,
-          { title: cap.title, tag: 'work', durationMin: DEFAULT_DURATION_MIN },
-          { dayKey: todayKey },
-          {
-            todayKey,
-            nowMin: minOfDay(now),
-            hours: plannableOf(s.settings),
-            prefs: activePrefsFrom(s.memory, brainOn() ? brainPrefs : null),
-            bufferMin: s.settings.meetingBufferMin ?? 0,
-          }
-        ).best
+      const clean = week.proposeCaptureSlot(s.blocks, todayKey, minOfDay(now))
+      /* PLANNER slice 1: a held week still has a place — past the usual end
+         today, the nearest day with room, or time shared with own flexible
+         work — named with what it costs, the runner-up one tap away */
+      const found = clean
+        ? null
+        : placementsFor(
+            s.blocks,
+            { title: cap.title, tag: 'work', durationMin: DEFAULT_DURATION_MIN },
+            { dayKey: todayKey },
+            {
+              todayKey,
+              nowMin: minOfDay(now),
+              hours: plannableOf(s.settings),
+              prefs: activePrefsFrom(s.memory, brainOn() ? brainPrefs : null),
+              bufferMin: s.settings.meetingBufferMin ?? 0,
+            }
+          )
+      const proposal = clean ?? found?.best ?? null
       if (!proposal) {
         post([
           mewMsg(
@@ -8359,7 +8386,11 @@ export const useMew = create<MewState>((set, get) => {
         ])
         return
       }
-      if (!placeCaptureAt(cap, proposal.dayKey, proposal.startMin)) return
+      const landing = found?.best
+        ? { notes: found.best.notes, alternative: found.alternative }
+        : undefined
+      if (!placeCaptureAt(cap, proposal.dayKey, proposal.startMin, DEFAULT_DURATION_MIN, landing))
+        return
     },
 
     toggleProtected(blockId) {
