@@ -5,6 +5,7 @@
    silent-but-logged — the backup must never block the week. */
 
 import { logger } from './logger'
+import type { McpHttpRequest, McpHttpResponse } from './mcp/server'
 
 const log = logger.withContext('desktop')
 
@@ -384,4 +385,39 @@ export async function updateTray(state: TrayDot, tooltip: string): Promise<void>
   } catch (err) {
     log.warn('tray/unavailable', {}, err)
   }
+}
+
+/* ── local MCP bridge: Rust guards HTTP; the webview owns the protocol ── */
+
+export interface McpEndpoint {
+  port: number
+}
+
+export function onMcpRequest(cb: (req: McpHttpRequest) => void): () => void {
+  const t = api()
+  if (!t) return () => {}
+  let disposed = false
+  let unlisten: (() => void) | undefined
+  void t.event
+    .listen<McpHttpRequest>('mew://mcp-request', (e) => cb(e.payload))
+    .then((off) => {
+      if (disposed) off()
+      else unlisten = off
+    })
+  return () => {
+    disposed = true
+    unlisten?.()
+  }
+}
+
+export async function setMcpServerEnabled(enabled: boolean): Promise<McpEndpoint | null> {
+  const t = api()
+  if (!t) return null
+  return await t.core.invoke<McpEndpoint | null>('mcp_server_set_enabled', { enabled })
+}
+
+export async function mcpRespond(id: string, reply: McpHttpResponse): Promise<void> {
+  const t = api()
+  if (!t) return
+  await t.core.invoke('mcp_respond', { id, status: reply.status, body: reply.body })
 }
