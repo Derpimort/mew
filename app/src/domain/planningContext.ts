@@ -5,11 +5,11 @@
    and "how is personal time this week?" from the same functions, so the two
    paths say the same thing. Read-only: nothing here changes the week. */
 
-import { fitCheck, type FitReport } from './fit'
+import { fitCheck, type FitPart, type FitReport } from './fit'
 import { budgetFor, budgetLedger, ledgerLine, spanText, standingText } from './ledger'
 import { priorityLine } from './planPrefs'
 import { plannableLabel } from './plannable'
-import { addDaysKey, dayWord, fmtDow, fmtShortDate, fromDayKey, weekKeys } from './time'
+import { addDaysKey, dayWord, fmtDow, fmtShortDate, fmtTime, fromDayKey, weekKeys } from './time'
 import type { Block, PlannableHours, PrefPayload } from './types'
 import { duration, isAllDay } from './week'
 
@@ -20,6 +20,9 @@ export interface PlanningInputs {
   todayKey: string
   /** the owner's plannable hours: the span a day is measured against */
   hours: PlannableHours
+  /** minutes past midnight now: today's fit measures the rest of the day
+      from it (see fitCheck); absent, today reads whole like any other day */
+  nowMin?: number
 }
 
 export interface DayLoad {
@@ -40,8 +43,34 @@ export function dayLoad(inp: PlanningInputs, dayKey: string): DayLoad {
     dayKey,
     calendarEvents: events.length,
     calendarMin: events.reduce((n, b) => n + duration(b), 0),
-    fit: fitCheck(inp.blocks, dayKey, inp.prefs, inp.hours),
+    fit: fitCheck(
+      inp.blocks,
+      dayKey,
+      inp.prefs,
+      inp.hours,
+      dayKey === inp.todayKey ? inp.nowMin : undefined
+    ),
   }
+}
+
+/** "wake, workout and breakfast" */
+function listText(items: string[]): string {
+  return items.length < 2
+    ? (items[0] ?? '')
+    : `${items.slice(0, -1).join(', ')} and ${items[items.length - 1]}`
+}
+
+/** One rule still to place, as the model reads it: its length, or its range;
+    a skippable piece reads "up to" its longest. */
+function partText(p: FitPart): string {
+  if (p.minMin === p.maxMin) return `${p.match} ${spanText(p.minMin)}`
+  if (p.minMin === 0) return `${p.match} up to ${spanText(p.maxMin)}`
+  return `${p.match} ${spanText(p.minMin)}–${spanText(p.maxMin)}`
+}
+
+/** the parts in day order: by when each window opens, a budget's floor last */
+function inDayOrder(parts: readonly FitPart[]): FitPart[] {
+  return [...parts].sort((a, b) => (a.startMin ?? Infinity) - (b.startMin ?? Infinity))
 }
 
 /** "today" / "tomorrow" / "Thursday" / "Mon Jun 15" */
@@ -56,9 +85,14 @@ export function fitReply(inp: PlanningInputs, dayOffset: number): string {
   const dayKey = addDaysKey(inp.todayKey, dayOffset)
   const { fit } = dayLoad(inp, dayKey)
   const lead = `${dayName(dayKey, inp.todayKey)} ${fit.line}`
-  const measured = `measured against your hours, ${plannableLabel(inp.hours)}`
-  return fit.parts.length
-    ? `${lead} (${measured}).`
+  /* today read with the clock measures the rest of the day, and says so */
+  const measured =
+    fit.fromMin > inp.hours.startMin
+      ? `measured from now, ${fmtTime(fit.fromMin)}, to the end of your hours at ${fmtTime(inp.hours.endMin)}`
+      : `measured against your hours, ${plannableLabel(inp.hours)}`
+  const passed = fit.passed.length ? ` Already past today: ${listText(fit.passed)}.` : ''
+  return fit.parts.length || fit.passed.length
+    ? `${lead} (${measured}).${passed}`
     : `${lead} (${measured}). Tell me the shape of your day, like "lunch between 11:00 and 13:30 for 45-60 min", and I'll weigh it in.`
 }
 
@@ -105,16 +139,13 @@ export function planningContextText(inp: PlanningInputs, dayOffset: number, span
       ? `, ${d.calendarEvents} calendar event${d.calendarEvents === 1 ? '' : 's'} (${spanText(d.calendarMin)})`
       : ''
     const adds = d.fit.parts.length
-      ? ` Rules still to place: ${d.fit.parts
-          .map((p) =>
-            p.minMin === p.maxMin
-              ? `${p.match} ${spanText(p.minMin)}`
-              : `${p.match} ${spanText(p.minMin)}–${spanText(p.maxMin)}`
-          )
-          .join(', ')}.`
+      ? ` Rules still to place: ${inDayOrder(d.fit.parts).map(partText).join(', ')}.`
       : ''
+    const passed = d.fit.passed.length ? ` Already past today: ${listText(d.fit.passed)}.` : ''
+    /* today read with the clock: the rest of the day, from now */
+    const from = d.fit.fromMin > inp.hours.startMin ? `, from ${fmtTime(d.fit.fromMin)}` : ''
     out.push(
-      `- ${dayName(d.dayKey, inp.todayKey)} (${d.dayKey}): ${spanText(d.fit.heldMin)} held of ${spanText(d.fit.availableMin)}${cal}; it ${d.fit.line}.${adds}`
+      `- ${dayName(d.dayKey, inp.todayKey)} (${d.dayKey})${from}: ${spanText(d.fit.heldMin)} held of ${spanText(d.fit.availableMin)}${cal}; it ${d.fit.line}.${adds}${passed}`
     )
   }
   out.push(

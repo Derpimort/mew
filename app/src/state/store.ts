@@ -6378,6 +6378,8 @@ export const useMew = create<MewState>((set, get) => {
       prefs: activePrefsFrom(s.memory, brainIsOn(s.settings) ? s.brainPrefs : null),
       todayKey: dayKey(new Date(s.nowMs)),
       hours: plannableOf(s.settings),
+      /* today's fit measures the rest of the day, from now */
+      nowMin: minOfDay(new Date(s.nowMs)),
     }
     const dayOffset = Math.min(13, Math.max(0, Math.round(args.dayOffset ?? 0)))
     if (args.reply === 'fit') return fitReply(inp, dayOffset)

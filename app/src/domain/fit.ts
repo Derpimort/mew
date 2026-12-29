@@ -13,7 +13,13 @@
      an anchor with a length; a flex piece (its shortest, 0 when skippable, and
      its longest); a float's slot; a minutes budget's daily floor on its days,
      less what the day already holds for it and what its own flex pieces cover.
-   A rule already on the day is in held time, so it counts once. */
+   A rule already on the day is in held time, so it counts once.
+
+   Today, read with the clock (`nowMin`), measures the rest of the day: the
+   hours from now to their end, the time blocks hold in that stretch, and the
+   rules whose window is still open. A rule whose window has closed (an
+   anchor past its tolerance, a flex piece past its latest start, a float
+   past its start) is named in `passed` and asks nothing more of the day. */
 
 import { dowOf, minutesOn, spanText } from './ledger'
 import { matchesPref } from './prefs'
@@ -25,13 +31,18 @@ export interface FitPart {
   match: string
   minMin: number
   maxMin: number
+  /** when its window opens, so the day reads in order; a budget's floor has none */
+  startMin?: number
 }
 
 export interface FitReport {
   dayKey: string
-  /** the plannable hours' length */
+  /** where the measure starts: the hours' start, or now when today is read
+      with the clock */
+  fromMin: number
+  /** the hours from `fromMin` to their end */
   availableMin: number
-  /** what the day's blocks already hold inside the hours */
+  /** what the day's blocks already hold inside that stretch */
   heldMin: number
   /** held + every rule at its minimum / its maximum */
   minDemandMin: number
@@ -42,6 +53,8 @@ export interface FitReport {
   overAtMaxMin: number
   /** the rules that add to the day beyond its blocks */
   parts: FitPart[]
+  /** rules whose window closed before `fromMin`, in day order */
+  passed: string[]
   line: string
 }
 
@@ -65,11 +78,26 @@ function unionMin(spans: { s: number; e: number }[], start: number, end: number)
   return total
 }
 
+/** When a rule's window closes on a day, for the clock read; null for a rule
+    with no window (a budget). */
+function closesAt(s: NonNullable<PrefPayload['spec']>, weekend: boolean): number | null {
+  if (s.t === 'anchor')
+    return (
+      s.atMin + (weekend && s.weekendToleranceMin != null ? s.weekendToleranceMin : s.toleranceMin)
+    )
+  if (s.t === 'flex') return s.latestStartMin
+  if (s.t === 'float') return s.startMin
+  return null
+}
+
+/** `nowMin`, given for today only, measures the rest of the day (see above);
+    without it the whole day is measured. */
 export function fitCheck(
   blocks: readonly Block[],
   dayKey: string,
   prefs: readonly PrefPayload[],
-  hours: PlannableHours
+  hours: PlannableHours,
+  nowMin?: number
 ): FitReport {
   const day = blocks.filter(
     (b) =>
@@ -79,35 +107,54 @@ export function fitCheck(
       !isAllDay(b) &&
       !isBackground(b)
   )
-  const availableMin = Math.max(0, hours.endMin - hours.startMin)
+  const fromMin =
+    nowMin == null ? hours.startMin : Math.min(hours.endMin, Math.max(hours.startMin, nowMin))
+  const availableMin = Math.max(0, hours.endMin - fromMin)
   const heldMin = unionMin(
     day.map((b) => ({ s: b.startMin, e: b.endMin })),
-    hours.startMin,
+    fromMin,
     hours.endMin
   )
   const onDay = (match: string) => day.some((b) => matchesPref(b.title, match))
   const dow = dowOf(dayKey)
+  const weekend = dow === 'sat' || dow === 'sun'
 
   const parts: FitPart[] = []
+  const passed: { match: string; at: number }[] = []
   for (const p of prefs) {
     const s = p.spec
     if (!s || onDay(p.match)) continue
-    if (s.t === 'anchor' && s.durationMin)
-      parts.push({ kind: p.kind, match: p.match, minMin: s.durationMin, maxMin: s.durationMin })
-    else if (s.t === 'flex')
-      parts.push({
-        kind: p.kind,
-        match: p.match,
-        minMin: s.skippable ? 0 : s.minMin,
-        maxMin: s.maxMin,
-      })
-    else if (s.t === 'float')
-      parts.push({
-        kind: p.kind,
-        match: p.match,
-        minMin: s.endMin - s.startMin,
-        maxMin: s.endMin - s.startMin,
-      })
+    const part: FitPart | null =
+      s.t === 'anchor' && s.durationMin
+        ? {
+            kind: p.kind,
+            match: p.match,
+            minMin: s.durationMin,
+            maxMin: s.durationMin,
+            startMin: s.atMin,
+          }
+        : s.t === 'flex'
+          ? {
+              kind: p.kind,
+              match: p.match,
+              minMin: s.skippable ? 0 : s.minMin,
+              maxMin: s.maxMin,
+              startMin: s.earliestStartMin,
+            }
+          : s.t === 'float'
+            ? {
+                kind: p.kind,
+                match: p.match,
+                minMin: s.endMin - s.startMin,
+                maxMin: s.endMin - s.startMin,
+                startMin: s.startMin,
+              }
+            : null
+    if (!part) continue
+    const closes = closesAt(s, weekend)
+    if (nowMin != null && closes != null && closes < nowMin)
+      passed.push({ match: p.match, at: part.startMin ?? closes })
+    else parts.push(part)
   }
   /* a minutes budget's daily floor, after what the day holds for it and what
      its own flex pieces (a flex whose match names the budget's) cover */
@@ -128,6 +175,7 @@ export function fitCheck(
   const overAtMaxMin = Math.max(0, maxDemandMin - availableMin)
   return {
     dayKey,
+    fromMin,
     availableMin,
     heldMin,
     minDemandMin,
@@ -135,7 +183,8 @@ export function fitCheck(
     slackAtMinMin,
     overAtMaxMin,
     parts,
-    line: fitLine(availableMin, minDemandMin, maxDemandMin, parts.length > 0),
+    passed: passed.sort((a, b) => a.at - b.at).map((x) => x.match),
+    line: fitLine(availableMin, minDemandMin, maxDemandMin, parts.length + passed.length > 0),
   }
 }
 

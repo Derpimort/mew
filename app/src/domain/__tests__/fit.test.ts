@@ -39,6 +39,38 @@ describe('PLANNER slice 3 — does the day fit?', () => {
     ])
   })
 
+  it('today at 14:00 measures the rest of the day: closed windows are past, open ones still ask', () => {
+    const r = fitCheck(DAY, TUE, RULES, HOURS, at(14))
+    /* wake and workout are past their tolerance, morning personal time,
+       breakfast and lunch past their latest start */
+    expect(r.passed).toEqual(['wake', 'workout', 'morning personal time', 'breakfast', 'lunch'])
+    expect(r.parts.map((p) => [p.match, p.minMin, p.maxMin])).toEqual([
+      ['dinner', 45, 45],
+      ['screens off', 45, 45],
+      ['gaming', 0, 45],
+      ['evening float', 45, 45],
+      ['partner time', 60, 60],
+    ])
+    /* 14:00–22:00 is 8h; the work and personal-time blocks hold 4h 45m of it */
+    expect(r).toMatchObject({
+      fromMin: at(14),
+      availableMin: 480,
+      heldMin: 285,
+      minDemandMin: 480,
+      maxDemandMin: 525,
+    })
+    expect(r.line).toBe(
+      'fits at your minimums with zero slack; at your maximums it runs 45 min over'
+    )
+  })
+
+  it('without the clock, and before the hours start, the whole day is measured', () => {
+    const whole = fitCheck(DAY, TUE, RULES, HOURS)
+    expect(whole.fromMin).toBe(HOURS.startMin)
+    expect(whole.passed).toEqual([])
+    expect(fitCheck(DAY, TUE, RULES, HOURS, at(5))).toEqual(whole)
+  })
+
   it('a rule already on the day counts once, as the block', () => {
     const withLunch = [...DAY, block('Lunch', at(11), at(11, 45), { tag: 'health' })]
     const r = fitCheck(withLunch, TUE, RULES, HOURS)

@@ -38,10 +38,13 @@ const memory: MemoryEvent[] = RULES.map((pref, i) => ({
   pref,
 }))
 
-const boot = async (withRules = true) => {
-  vi.setSystemTime(NOW)
+/** 05:00, before the hours start: today reads whole, like the fixture */
+const EARLY = new Date(2026, 5, 9, 5, 0)
+
+const boot = async (withRules = true, now = NOW) => {
+  vi.setSystemTime(now)
   await freshStore(useMew, {
-    at: NOW,
+    at: now,
     blocks: DAY,
     memory: withRules ? memory : [],
     settings: { sustenance: 'off', plannableHours: HOURS },
@@ -67,10 +70,18 @@ afterEach(() => {
 
 describe('PLANNER slice 3 — does the day fit, keyless', () => {
   it('"does today fit?" reads the reference day exactly', async () => {
-    await boot()
+    await boot(true, EARLY)
     await say('does today fit?')
     expect(lastMew()).toBe(
       'Today fits at your minimums with zero slack; at your maximums it runs 2h over (measured against your hours, 5:30–22:00).'
+    )
+  })
+
+  it('later in the day, today reads from now, and the rules whose time has passed are named (#257 review)', async () => {
+    await boot()
+    await say('does today fit?')
+    expect(lastMew()).toBe(
+      'Today fits at your minimums with zero slack; at your maximums it runs 1h over (measured from now, 9:00, to the end of your hours at 22:00). Already past today: wake, workout, morning personal time and breakfast.'
     )
   })
 
@@ -82,7 +93,7 @@ describe('PLANNER slice 3 — does the day fit, keyless', () => {
     await boot(false)
     await say('does today fit?')
     expect(lastMew()).toBe(
-      'Today fits with 6h 50m to spare (measured against your hours, 5:30–22:00). Tell me the shape of your day, like "lunch between 11:00 and 13:30 for 45-60 min", and I\'ll weigh it in.'
+      'Today fits with 4h to spare (measured from now, 9:00, to the end of your hours at 22:00). Tell me the shape of your day, like "lunch between 11:00 and 13:30 for 45-60 min", and I\'ll weigh it in.'
     )
   })
 })
@@ -128,8 +139,10 @@ describe('PLANNER slice 3 — get_planning_context is a pure read', () => {
     expect(lines[0]).toBe('Priorities, in order: 1 fitness · 2 paperwork')
     expect(lines).toContain('Budgets this week:')
     expect(lines).toContain('Days, measured against the plannable hours 5:30–22:00:')
+    /* today reads from now (09:00): the parts in day order, a skippable
+       piece as "up to", and what has passed named */
     expect(out).toContain(
-      '- Today (2026-06-09): 9h 40m held of 16h 30m; it fits at your minimums with zero slack; at your maximums it runs 2h over. Rules still to place: evening float 45 min, gaming 0 min–45 min, lunch 45 min–1h, breakfast 20 min–30 min, morning personal time 1h 15m–2h 5m, screens off 45 min, dinner 45 min, workout 1h, wake 15 min, partner time 1h.'
+      '- Today (2026-06-09), from 9:00: 9h held of 13h; it fits at your minimums with zero slack; at your maximums it runs 1h over. Rules still to place: lunch 45 min–1h, gaming up to 45 min, dinner 45 min, evening float 45 min, screens off 45 min, partner time 1h. Already past today: wake, workout, morning personal time and breakfast.'
     )
     expect(out).toMatch(/\n- Tomorrow \(2026-06-10\): 0 min held of 16h 30m; it fits/)
     expect(lines.at(-1)).toMatch(/^Use it to plan: .*This read leaves the week as it is\.$/)
