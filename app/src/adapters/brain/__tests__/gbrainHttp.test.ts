@@ -40,6 +40,41 @@ function fakeServe(hits: unknown[], opts?: { honorLimit?: boolean }) {
 const port = () =>
   createGbrainHttp({ url: () => 'http://127.0.0.1:9', token: () => 't', enabled: () => true })
 
+function fakeTools(reply: (name: string, args: Record<string, unknown>) => unknown) {
+  const calls: { name: string; args: Record<string, unknown> }[] = []
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (_url: unknown, init?: RequestInit) => {
+      const body = JSON.parse(String(init?.body ?? '{}')) as {
+        method: string
+        params?: { name?: string; arguments?: Record<string, unknown> }
+      }
+      const name = body.params?.name ?? ''
+      const args = body.params?.arguments ?? {}
+      if (body.method === 'tools/call') calls.push({ name, args })
+      const result =
+        body.method === 'initialize'
+          ? {
+              protocolVersion: '2025-03-26',
+              capabilities: {},
+              serverInfo: { name: 'fake', version: '0' },
+            }
+          : body.method === 'tools/call'
+            ? reply(name, args)
+            : {}
+      return new Response(JSON.stringify({ jsonrpc: '2.0', id: 1, result }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json', 'Mcp-Session-Id': 'sess-1' },
+      })
+    })
+  )
+  return calls
+}
+
+const toolText = (value: unknown) => ({
+  content: [{ type: 'text', text: typeof value === 'string' ? value : JSON.stringify(value) }],
+})
+
 /* a brain shared with other agents: MEW's own pages + a coding agent's */
 const SHARED = [
   { slug: 'task/spicanova-deploy', snippet: 'last: completed Thursday' },
@@ -119,5 +154,81 @@ describe('recall scope', () => {
     )
     const lines = await port().recall('q', { scope: 'mew', limit: 3 })
     expect(lines).toEqual(['task/deck — last: completed', 'person/dana — pre-read sent'])
+  })
+})
+
+describe('record sync primitives', () => {
+  it('listChanged walks past 100 by cursor', async () => {
+    const tiedAt = '2026-06-09T00:01:40.000Z'
+    const stored = Array.from({ length: 101 }, (_, i) => ({
+      slug: `pref/rule-${String(i).padStart(3, '0')}`,
+      updated_at:
+        i < 97 ? new Date(Date.parse('2026-06-09T00:00:00.000Z') + i * 1000).toISOString() : tiedAt,
+      deleted_at: null,
+    }))
+    const calls = fakeTools((name, args) => {
+      expect(name).toBe('list_pages')
+      expect(args).toMatchObject({ tag: 'mew-record', sort: 'updated_asc', limit: 100 })
+      const after = args.updated_after
+      const hits = stored
+        .filter((page) => typeof after !== 'string' || page.updated_at > after)
+        .slice(0, Number(args.limit))
+      return toolText(hits)
+    })
+
+    const result = await port().listChanged()
+
+    expect(result.pages).toHaveLength(101)
+    expect(new Set(result.pages.map((page) => page.slug)).size).toBe(101)
+    expect(result.pages.map((page) => page.slug)).toEqual(stored.map((page) => page.slug))
+    expect(result.cursor).toBe(tiedAt)
+    expect(calls).toHaveLength(2)
+    expect(calls[1].args.updated_after).toBe(stored[96].updated_at)
+  })
+
+  it('a failed put rejects', async () => {
+    fakeTools(() => ({
+      isError: true,
+      content: [{ type: 'text', text: 'storage unavailable' }],
+    }))
+    await expect(
+      port().putRecord({
+        slug: 'pref/rule-one',
+        type: 'pref',
+        tags: ['mew', 'mew-record'],
+        body: 'a record\n',
+      })
+    ).rejects.toThrow('storage unavailable')
+  })
+
+  it('a missing page is null', async () => {
+    fakeTools(() => ({
+      isError: true,
+      content: [{ type: 'text', text: 'Page not found: pref/missing' }],
+    }))
+    expect(await port().getPage('pref/missing')).toBeNull()
+  })
+
+  it('a page read keeps its body and server metadata', async () => {
+    fakeTools(() =>
+      toolText({
+        slug: 'pref/rule-one',
+        type: 'pref',
+        title: 'rule one',
+        tags: ['mew', 'mew-record'],
+        content: '# Readable\n\n```json\n{}\n```\n',
+        updated_at: '2026-06-09T00:00:00.000Z',
+        deleted_at: null,
+      })
+    )
+    expect(await port().getPage('pref/rule-one')).toEqual({
+      slug: 'pref/rule-one',
+      type: 'pref',
+      title: 'rule one',
+      tags: ['mew', 'mew-record'],
+      body: '# Readable\n\n```json\n{}\n```\n',
+      updatedAt: '2026-06-09T00:00:00.000Z',
+      deletedAt: null,
+    })
   })
 })
