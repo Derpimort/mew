@@ -280,7 +280,7 @@ describe('#117 — the evening, said the way people say it', () => {
     expect(start).toBeLessThan(18 * 60 + 30)
   })
 
-  it('no room tonight: nothing lands in the afternoon; "left tonight" and tomorrow evening is offered', async () => {
+  it('no room tonight: nothing lands earlier today; it lands tomorrow, tonight one tap away', async () => {
     await fresh([
       anchor(),
       block({ id: 'eve', title: 'Board prep', startMin: 18 * 60 + 30, endMin: 22 * 60 + 30 }),
@@ -288,25 +288,44 @@ describe('#117 — the evening, said the way people say it', () => {
     clock(14, 0)
     await say('block 2h for writing tonight')
     await settle()
-    expect(at('writing')).toEqual([])
-    const offer = chipMsgs().at(-1)!
-    expect(offer.body).toMatch(
-      /^No 120-min window is left tonight for "writing" inside the hours I plan in \(8:00–22:30\)\./
+    /* "tonight" belongs to today: another day places on its own terms */
+    expect(at('writing')).toEqual([[WED, 9 * 60 + 30, 11 * 60 + 30]])
+    expect(chat().some((m) => /held for writing — the nearest day with room/.test(m.body))).toBe(
+      true
     )
-    expect(offer.body).toContain('Tomorrow 18:30–20:30 is open.')
+    const offer = chipMsgs().at(-1)!
+    expect(offer.body).toBe(
+      'writing is held tomorrow 9:30–11:30, and today 18:30–20:30 is the other option (shares 18:30–20:30 with Board prep).'
+    )
     expect(offer.choices!.map((c) => [c.label, c.reply])).toEqual([
-      ['tomorrow 18:30', 'block 2h for writing tomorrow at 18:30'],
-      ['not now', 'ok, not now'],
+      ['today 18:30 instead', 'move the writing to today at 18:30'],
+      ['keep 9:30', 'ok, keep it as it is'],
     ])
   })
 
-  it('late in the evening with too little left: the same honest line, never earlier today', async () => {
+  it('late in the evening with too little left inside the hours: it lands tonight, never earlier today', async () => {
     await fresh([anchor()])
     clock(21, 40)
     await say('block 2h for writing tonight')
     await settle()
-    expect(at('writing')).toEqual([])
-    expect(lastMew()).toMatch(/^No 120-min window is left tonight for "writing"/)
+    expect(at('writing')).toEqual([[TODAY, 22 * 60, 24 * 60]])
+    expect(lastMew()).toBe(
+      'writing is held today 22:00–midnight, and tomorrow 9:30–11:30 is the other option (the nearest day with room).'
+    )
+    expect(
+      chipMsgs()
+        .at(-1)!
+        .choices!.map((c) => c.label)
+    ).toEqual(['tomorrow 9:30 instead', 'keep 22:00'])
+  })
+
+  it("an owner whose hours end at 17:00: 'tonight' starts there (PLANNER slice 1, the #22 residue)", async () => {
+    await fresh([anchor()])
+    useMew.getState().updateSettings({ plannableHours: { startMin: 8 * 60, endMin: 17 * 60 } })
+    clock(14, 0)
+    await say('block 1h for reading tonight')
+    await settle()
+    expect(at('reading')).toEqual([[TODAY, 17 * 60, 18 * 60]])
   })
 
   it('three evening asks in one message place directly, never through the plan picker', async () => {

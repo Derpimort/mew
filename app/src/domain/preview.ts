@@ -134,6 +134,26 @@ export function applyGhosts(blocks: Block[], p: OptionPreview): Block[] {
   return out
 }
 
+/** Whether a preview still describes the live week: offered on `todayKey`,
+    and every block it moves, resizes or removes still open and standing where
+    the preview found it. A pick applies a preview only while this holds. */
+export function previewFresh(blocks: Block[], p: OptionPreview, todayKey: string): boolean {
+  if (p.todayKey !== todayKey) return false
+  return p.ghosts.every((g) => {
+    if (g.kind === 'add') return true
+    const b = blocks.find((x) => x.id === g.blockId)
+    const at = g.kind === 'remove' ? g : g.from
+    return (
+      !!b &&
+      !!at &&
+      b.status === 'open' &&
+      b.dayKey === at.dayKey &&
+      b.startMin === at.startMin &&
+      b.endMin === at.endMin
+    )
+  })
+}
+
 /* ── building a preview ───────────────────────────────────────────────── */
 
 /** An option that leaves the week as it is: an acknowledgment, a question, a

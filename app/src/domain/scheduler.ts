@@ -381,7 +381,10 @@ export function restInsertion(
   dayKey: string,
   /** #116: the earliest a breather may start (today: now), so a pass never
       tucks a rest into time already gone; 0 for a day still ahead */
-  fromMin = 0
+  fromMin = 0,
+  /** the span this MEW-initiated pass seeks seams in: the owner's own-pass day
+      (plannable.ts ownPassDay); absent ⇒ the classic day */
+  day: PlannableHours = { startMin: DAY_START, endMin: DAY_END }
 ): RestInsertion | null {
   const work = committedWork(blocks, dayKey)
   if (!work.length) return null
@@ -407,10 +410,11 @@ export function restInsertion(
      first, so an internal split wins over the gap right after the stretch; a
      sliver only counts if it clears the floor. The run being continuous means
      internal gaps are <RUN_GAP, so the usual seam is the air just after it. */
-  /* #22: a MEW-initiated pass — it seeks seams in the classic day only, so a
-     wall-to-wall 8:00–18:30 stretch is still OFFERED a breather, never handed
-     one in the evening unasked (placement on request reads plannable hours) */
-  const fits = freeWindows(blocks, dayKey, DAY_START, DAY_END)
+  /* #22: a MEW-initiated pass — it seeks seams in the owner's own-pass day
+     only (the classic day by default), so a wall-to-wall 8:00–18:30 stretch is
+     still OFFERED a breather, never handed one in the evening unasked
+     (placement on request reads plannable hours) */
+  const fits = freeWindows(blocks, dayKey, day.startMin, day.endMin)
     .map((w) => ({ startMin: gridUp(w.startMin), endMin: w.endMin }))
     .filter((w) => w.startMin >= run.startMin && w.startMin <= runEnd && w.startMin >= fromMin)
     .filter((w) => w.endMin - w.startMin >= PACING_REST_FLOOR)
