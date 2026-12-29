@@ -66,7 +66,8 @@ describe('Now panel fields', () => {
           { ...work, dayKey: day },
           { ...next, dayKey: day },
         ],
-        day
+        day,
+        day < DAY ? 'past' : 'future'
       )
       expect(model.eyebrow).not.toContain('NOW')
       expect(model.eyebrow).not.toContain('NEXT')
@@ -77,10 +78,19 @@ describe('Now panel fields', () => {
     }
   })
 
-  it('keeps an empty off-day factual, without urging action on a past day', () => {
-    const model = offDayPanelModel([], '2026-09-14')
-    expect(model.range).toBe('Open time all day')
-    expect(model.nextLine).toBe('No blocks on this day')
+  it('keeps empty-day copy positive and specific to past or future', () => {
+    expect(offDayPanelModel([], '2026-09-14', 'past')).toMatchObject({
+      title: 'A clear day.',
+      range: '',
+      timeLeft: '',
+      nextLine: '',
+    })
+    expect(offDayPanelModel([], '2026-09-18', 'future')).toMatchObject({
+      title: 'A clear day.',
+      range: 'Open time all day',
+      timeLeft: '',
+      nextLine: 'Room for whatever you choose.',
+    })
   })
 
   it('formats whole hours without a dangling zero', () => {

@@ -152,6 +152,35 @@ assert(
   !overlaps(breatherReveal.lines.at(-1), breatherReveal.twelve),
   `reveal time stays clear of the 12 numeral: ${JSON.stringify(breatherReveal)}`
 )
+const standupReveal = await revealFor('Team standup', '@ 11:30')
+assertRevealLines(standupReveal)
+const standupTime = standupReveal.lines.at(-1)
+const standupGap = Math.max(
+  standupReveal.twelve.top - standupTime.bottom,
+  standupTime.top - standupReveal.twelve.bottom,
+  standupReveal.twelve.left - standupTime.right,
+  standupTime.left - standupReveal.twelve.right
+)
+assert(standupGap >= 2, `standup time leaves 2px clear of 12: ${JSON.stringify(standupReveal)}`)
+
+const hiddenReply = page.locator('.pri-lbl').filter({ hasText: 'Reply to Sam' })
+assert((await hiddenReply.count()) === 0, 'the readable fit rule hides the Reply label at rest')
+await page.locator('.nx-stage path[role="button"][aria-label^="Reply to Sam"]').focus()
+await page.waitForFunction(
+  () => getComputedStyle(document.querySelector('.pri-readout')).opacity === '1'
+)
+const keyboardReveal = page.locator('.focus-dial-reveal-label').filter({ hasText: 'Reply to Sam' })
+assert(
+  (await keyboardReveal.evaluate((label) => getComputedStyle(label).opacity)) === '1',
+  'keyboard focus reveals a fit-hidden label in the overlay'
+)
+const keyboardReadout = await page.locator('.pri-readout').textContent()
+assert(
+  keyboardReadout?.includes('14:30') &&
+    keyboardReadout.includes('15:00') &&
+    keyboardReadout.includes('Reply to Sam'),
+  'keyboard focus drives the same range and title readout as hover'
+)
 
 const keyboard = await page.locator('.focus-row').evaluateAll((rows) =>
   rows.map((row) => ({
@@ -347,6 +376,39 @@ await page.waitForFunction(() =>
 assert(
   (await page.locator('.focus-now-left').textContent()) === 'on this day',
   'future day panel uses its date, not NEXT 0:00'
+)
+
+await openAt('12:12')
+for (let index = 0; index < 10; index++) await page.locator('.nx-day-step.prev').click()
+assert(
+  (await page.locator('.focus-now-title').textContent()) === 'A clear day.',
+  'past empty title'
+)
+assert(
+  (await page.locator('.focus-now-meta').count()) === 0 &&
+    (await page.locator('.focus-now-next').count()) === 0,
+  'past empty panel has no second line'
+)
+assert((await page.locator('.focus-day-empty').textContent()) === 'A clear day.', 'past empty list')
+assert(
+  (await page.locator('.clk-center .nx-meta').textContent()) === 'a clear day',
+  'past empty centre'
+)
+await openAt('12:12')
+for (let index = 0; index < 10; index++) await page.locator('.nx-day-step.next').click()
+const futurePanel = await page.locator('.focus-now').textContent()
+assert(
+  futurePanel?.includes('Open time all day') &&
+    futurePanel.includes('Room for whatever you choose.'),
+  'future empty panel keeps open time and choice'
+)
+assert(
+  (await page.locator('.focus-day-empty').textContent()) === 'A clear day — room for what matters.',
+  'future empty list'
+)
+assert(
+  (await page.locator('.clk-center .nx-meta').textContent()) === 'a clear day · open all day',
+  'future empty centre'
 )
 
 await page.setViewportSize({ width: 1440, height: 900 })
