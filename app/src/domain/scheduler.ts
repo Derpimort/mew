@@ -84,6 +84,13 @@ function preferredWindow(q: SlotQuery): TimeWindow | null {
     a `due` deadline (must END by) confines candidates to today. `freeWindows`
     already excludes fixed, external, optional and background blocks, so a
     candidate can never overlap. */
+/** The earliest start the slot oracle offers on a day: today from the clock
+    (never before the owner's start), any other day from the owner's start.
+    The option preview draws a slot-picked landing from here too. */
+export function oracleFloorMin(isToday: boolean, nowMin: number, dayStartMin: number): number {
+  return isToday ? Math.max(dayStartMin, nowMin) : dayStartMin
+}
+
 export function candidateSlots(
   blocks: Block[],
   q: SlotQuery,
@@ -103,7 +110,7 @@ export function candidateSlots(
   const lastDay = q.due != null ? 0 : horizonDays // a same-day due confines to today
   for (let d = 0; d <= lastDay; d++) {
     const day = addDaysKey(todayKey, d)
-    const from = d === 0 ? Math.max(dayStartMin, nowMin) : dayStartMin
+    const from = oracleFloorMin(d === 0, nowMin, dayStartMin)
     for (const w of freeWindows(blocks, day, from, dayEndMin, bufferMin)) {
       const starts = new Set<number>()
       /* tight pack, at a human start (#22): a quarter-hour stays put; a ragged
@@ -381,7 +388,10 @@ export function restInsertion(
   dayKey: string,
   /** #116: the earliest a breather may start (today: now), so a pass never
       tucks a rest into time already gone; 0 for a day still ahead */
-  fromMin = 0
+  fromMin = 0,
+  /** the span this MEW-initiated pass seeks seams in: the owner's own-pass day
+      (plannable.ts ownPassDay); absent ⇒ the classic day */
+  day: PlannableHours = { startMin: DAY_START, endMin: DAY_END }
 ): RestInsertion | null {
   const work = committedWork(blocks, dayKey)
   if (!work.length) return null
@@ -407,10 +417,11 @@ export function restInsertion(
      first, so an internal split wins over the gap right after the stretch; a
      sliver only counts if it clears the floor. The run being continuous means
      internal gaps are <RUN_GAP, so the usual seam is the air just after it. */
-  /* #22: a MEW-initiated pass — it seeks seams in the classic day only, so a
-     wall-to-wall 8:00–18:30 stretch is still OFFERED a breather, never handed
-     one in the evening unasked (placement on request reads plannable hours) */
-  const fits = freeWindows(blocks, dayKey, DAY_START, DAY_END)
+  /* #22: a MEW-initiated pass — it seeks seams in the owner's own-pass day
+     only (the classic day by default), so a wall-to-wall 8:00–18:30 stretch is
+     still OFFERED a breather, never handed one in the evening unasked
+     (placement on request reads plannable hours) */
+  const fits = freeWindows(blocks, dayKey, day.startMin, day.endMin)
     .map((w) => ({ startMin: gridUp(w.startMin), endMin: w.endMin }))
     .filter((w) => w.startMin >= run.startMin && w.startMin <= runEnd && w.startMin >= fromMin)
     .filter((w) => w.endMin - w.startMin >= PACING_REST_FLOOR)
