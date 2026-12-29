@@ -1,0 +1,320 @@
+use super::*;
+use axum::{
+    extract::{Form, State},
+    http::StatusCode,
+    response::Json,
+    routing::{get, post},
+    Router,
+};
+use jsonwebtoken::{encode, EncodingKey, Header};
+use serde_json::json;
+use std::{collections::HashMap, sync::Mutex as StdMutex};
+
+const PRIVATE_KEY: &str = include_str!("../tests/fixtures/private-key.pem");
+const PUBLIC_N: &str = "s1VRUiCPAIp02B5UbW8T6pDz5nMG1tvX7I4Om7vHUl-huqAmGIuqf07ok07UJBV5WxNJ9DD35t6e3EIWNDLYgHOs9G6ugQbgkaRtRK-YuQgInFrwnrny3dym3afhdyfcuRliQA8cDUnG4EO_zroD6IJULvVZIrM1462EX7Bt4Mi4qlPlxrBm8C5iWzsakvhFrz1VBZLBANukhPGCJlwHe0Jy8yyIhSMesr3nVQTA5oGnoMOXDxh-jyEwfnXjALh8062ARX4dQdNN4LabluSgPXIXSI73bXLDuHYYWrKY_hvQW4fJvq7v4s4U5zibovItJDQM6P7wTtGQp7SR_Ajycw";
+
+#[derive(Default)]
+struct MemoryStore {
+    value: StdMutex<Option<Credentials>>,
+}
+
+impl CredentialStore for MemoryStore {
+    fn load(&self) -> Result<Option<Credentials>, String> {
+        Ok(self.value.lock().unwrap().clone())
+    }
+    fn save(&self, credentials: &Credentials) -> Result<(), String> {
+        *self.value.lock().unwrap() = Some(credentials.clone());
+        Ok(())
+    }
+    fn clear(&self) -> Result<(), String> {
+        *self.value.lock().unwrap() = None;
+        Ok(())
+    }
+    fn description(&self) -> String {
+        "test store".into()
+    }
+}
+
+struct MockState {
+    issuer: String,
+    token_calls: StdMutex<usize>,
+    revoke_calls: StdMutex<usize>,
+    fail_refresh: bool,
+}
+
+struct MockServer {
+    endpoints: Endpoints,
+    state: Arc<MockState>,
+    join: tokio::task::JoinHandle<()>,
+}
+
+impl Drop for MockServer {
+    fn drop(&mut self) {
+        self.join.abort();
+    }
+}
+
+#[derive(Serialize)]
+struct Claims<'a> {
+    iss: &'a str,
+    sub: &'a str,
+    aud: &'a str,
+    nonce: &'a str,
+    exp: u64,
+    iat: u64,
+    email: &'a str,
+    email_verified: bool,
+}
+
+fn identity_token(issuer: &str, algorithm: Algorithm) -> String {
+    let mut header = Header::new(algorithm);
+    header.kid = Some("test-key".into());
+    let claims = Claims {
+        iss: issuer,
+        sub: "test-subject",
+        aud: "oaiapp_test",
+        nonce: "test-nonce",
+        exp: unix_now() + 3600,
+        iat: unix_now(),
+        email: "owner@example.test",
+        email_verified: true,
+    };
+    let key = match algorithm {
+        Algorithm::RS256 => EncodingKey::from_rsa_pem(PRIVATE_KEY.as_bytes()).unwrap(),
+        _ => EncodingKey::from_secret(b"test-only-signing-key"),
+    };
+    encode(&header, &claims, &key).unwrap()
+}
+
+async fn mock_server(fail_refresh: bool) -> MockServer {
+    let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
+        .await
+        .unwrap();
+    let issuer = format!("http://{}", listener.local_addr().unwrap());
+    let state = Arc::new(MockState {
+        issuer: issuer.clone(),
+        token_calls: StdMutex::new(0),
+        revoke_calls: StdMutex::new(0),
+        fail_refresh,
+    });
+    let app = Router::new()
+        .route("/discovery", get(discovery))
+        .route("/jwks", get(jwks))
+        .route("/token", post(token))
+        .route("/revoke", post(revoke))
+        .with_state(state.clone());
+    let join = tokio::spawn(async move {
+        let _ = axum::serve(listener, app).await;
+    });
+    MockServer {
+        endpoints: Endpoints {
+            issuer: issuer.clone(),
+            authorize: format!("{issuer}/authorize"),
+            token: format!("{issuer}/token"),
+            revoke: format!("{issuer}/revoke"),
+            discovery: format!("{issuer}/discovery"),
+        },
+        state,
+        join,
+    }
+}
+
+async fn discovery(State(state): State<Arc<MockState>>) -> Json<serde_json::Value> {
+    Json(json!({
+        "issuer": state.issuer,
+        "jwks_uri": format!("{}/jwks", state.issuer),
+    }))
+}
+
+async fn jwks() -> Json<serde_json::Value> {
+    Json(json!({
+        "keys": [{
+            "kid": "test-key",
+            "kty": "RSA",
+            "alg": "RS256",
+            "n": PUBLIC_N,
+            "e": "AQAB",
+        }],
+    }))
+}
+
+async fn token(
+    State(state): State<Arc<MockState>>,
+    Form(form): Form<HashMap<String, String>>,
+) -> (StatusCode, Json<serde_json::Value>) {
+    *state.token_calls.lock().unwrap() += 1;
+    let refresh = form.get("grant_type").map(String::as_str) == Some("refresh_token");
+    if refresh && state.fail_refresh {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "error": "invalid_grant" })),
+        );
+    }
+    (
+        StatusCode::OK,
+        Json(json!({
+            "access_token": if refresh { "renewed-access" } else { "initial-access" },
+            "refresh_token": "replacement-refresh",
+            "id_token": identity_token(&state.issuer, Algorithm::RS256),
+            "expires_in": if refresh { 3600 } else { 0 },
+            "scope": "openid profile email offline_access resource.invoke chatgpt.tokens.use.direct",
+        })),
+    )
+}
+
+async fn revoke(State(state): State<Arc<MockState>>) -> StatusCode {
+    *state.revoke_calls.lock().unwrap() += 1;
+    StatusCode::OK
+}
+
+fn service(server: &MockServer, store: Arc<MemoryStore>) -> ChatGptService {
+    ChatGptService::with_endpoints(
+        store,
+        "urn:uuid:00000000-0000-4000-8000-000000000000".into(),
+        server.endpoints.clone(),
+    )
+}
+
+async fn exchange(service: &ChatGptService) -> AccountStatus {
+    service
+        .exchange(
+            "test-code",
+            Some("oaiapp_test"),
+            "http://127.0.0.1:12345/auth/callback",
+            "test-verifier",
+            "test-nonce",
+        )
+        .await
+        .unwrap()
+}
+
+#[tokio::test]
+async fn signed_sign_in_returns_account_only_and_uses_dynamic_registration() {
+    let server = mock_server(false).await;
+    let store = Arc::new(MemoryStore::default());
+    let service = service(&server, store.clone());
+    let url = reqwest::Url::parse(
+        &service
+            .begin(
+                "http://127.0.0.1:12345/auth/callback",
+                "test-state",
+                "test-nonce",
+                "test-challenge",
+            )
+            .unwrap(),
+    )
+    .unwrap();
+    let params: HashMap<_, _> = url.query_pairs().collect();
+    assert_eq!(params["client_id"], "dynamic_agent_client");
+    assert_eq!(params["agent_name_hint"], "MEW");
+    assert_eq!(params["code_challenge_method"], "S256");
+    assert_eq!(params["state"], "test-state");
+    assert!(!url.as_str().contains("refresh"));
+
+    let account = exchange(&service).await;
+    assert_eq!(account.email.as_deref(), Some("owner@example.test"));
+    assert!(account.plan_usage);
+    let returned = serde_json::to_string(&account).unwrap();
+    assert!(!returned.contains("refresh"));
+    assert!(!returned.contains("id_token"));
+    assert!(!returned.contains("initial-access"));
+    let saved = store.load().unwrap().unwrap();
+    assert_eq!(saved.client_id, "oaiapp_test");
+    assert_eq!(saved.refresh_token, "replacement-refresh");
+}
+
+#[tokio::test]
+async fn concurrent_expired_calls_share_one_rotating_refresh() {
+    let server = mock_server(false).await;
+    let store = Arc::new(MemoryStore::default());
+    let service = service(&server, store.clone());
+    exchange(&service).await;
+    let (first, second) = tokio::join!(service.access_token(), service.access_token());
+    assert_eq!(first.unwrap().unwrap().token, "renewed-access");
+    assert_eq!(second.unwrap().unwrap().token, "renewed-access");
+    assert_eq!(*server.state.token_calls.lock().unwrap(), 2);
+    assert_eq!(
+        store.load().unwrap().unwrap().refresh_token,
+        "replacement-refresh"
+    );
+}
+
+#[tokio::test]
+async fn terminal_refresh_failure_clears_the_saved_session_with_one_fix() {
+    let server = mock_server(true).await;
+    let store = Arc::new(MemoryStore::default());
+    let service = service(&server, store.clone());
+    exchange(&service).await;
+    let error = match service.access_token().await {
+        Err(error) => error,
+        Ok(_) => panic!("terminal refresh unexpectedly succeeded"),
+    };
+    assert_eq!(error.kind, ErrorKind::SignedOut);
+    assert!(error.message.contains("Continue with ChatGPT"));
+    assert!(store.load().unwrap().is_none());
+    assert!(service.status().unwrap().is_none());
+}
+
+#[tokio::test]
+async fn sign_out_revokes_and_removes_the_stored_secret() {
+    let server = mock_server(false).await;
+    let store = Arc::new(MemoryStore::default());
+    let service = service(&server, store.clone());
+    exchange(&service).await;
+    let result = service.sign_out().await.unwrap();
+    assert!(result.remote_revoked);
+    assert_eq!(*server.state.revoke_calls.lock().unwrap(), 1);
+    assert!(store.load().unwrap().is_none());
+    assert!(service.access_token().await.unwrap().is_none());
+}
+
+#[tokio::test]
+async fn wrong_nonce_and_non_rs256_identity_are_rejected() {
+    let server = mock_server(false).await;
+    let store = Arc::new(MemoryStore::default());
+    let service = service(&server, store.clone());
+    let wrong_nonce = service
+        .exchange(
+            "test-code",
+            Some("oaiapp_test"),
+            "http://127.0.0.1:12345/auth/callback",
+            "test-verifier",
+            "wrong-nonce",
+        )
+        .await;
+    assert_eq!(wrong_nonce.unwrap_err().kind, ErrorKind::InvalidSignIn);
+    assert!(store.load().unwrap().is_none());
+
+    let insecure = identity_token(&server.endpoints.issuer, Algorithm::HS256);
+    let result = service
+        .validate_identity(&insecure, "oaiapp_test", Some("test-nonce"))
+        .await;
+    assert_eq!(result.unwrap_err().kind, ErrorKind::InvalidSignIn);
+}
+
+#[cfg(unix)]
+#[test]
+fn file_store_writes_owner_only_and_clears() {
+    use std::os::unix::fs::PermissionsExt;
+    let path = std::env::temp_dir()
+        .join(format!("mew-chatgpt-test-{}", std::process::id()))
+        .join("credentials.json");
+    let store = FileCredentialStore::new(path.clone());
+    let credentials = Credentials {
+        client_id: "oaiapp_test".into(),
+        subject: "test-subject".into(),
+        email: None,
+        refresh_token: "test-refresh".into(),
+        id_token: "test-identity".into(),
+        scopes: vec!["openid".into()],
+    };
+    store.save(&credentials).unwrap();
+    assert_eq!(
+        std::fs::metadata(&path).unwrap().permissions().mode() & 0o777,
+        0o600
+    );
+    assert!(store.load().unwrap() == Some(credentials));
+    store.clear().unwrap();
+    assert!(!path.exists());
+    std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
+}

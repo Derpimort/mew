@@ -3,7 +3,7 @@ name: ci
 # Quick gate — the fast feedback loop on EVERY PR (issue: two-tier gitflow).
 #
 # This is the only suite a feature PR into `develop` runs: typecheck + unit
-# tests + lint, plus the tauri-free mew-bridge guard tests when desktop changes.
+# tests + lint, plus tauri-free desktop crate tests when desktop changes.
 # It's the cheap, always-on net that keeps day-to-day work moving without paying
 # for the heavy build/e2e/perf suites on every push. Those (desktop build,
 # Playwright e2e, Lighthouse, UI-overlap, dependency audit) are gated to
@@ -32,14 +32,14 @@ permissions:
   contents: read
 
 jobs:
-  mew-bridge:
+  desktop-crates:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
         with: { workspaces: desktop/src-tauri }
-      - run: cargo test --locked -p mew-bridge
+      - run: cargo test --locked -p mew-bridge -p mew-chatgpt
         working-directory: desktop/src-tauri
 
   # Strict typecheck — tsc -b across the app/ project references, no errors.

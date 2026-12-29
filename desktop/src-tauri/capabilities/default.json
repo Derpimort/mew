@@ -35,6 +35,10 @@
       "identifier": "opener:allow-open-url",
       "allow": [{ "url": "https://accounts.google.com/*" }]
     },
+    {
+      "identifier": "opener:allow-open-url",
+      "allow": [{ "url": "https://auth.openai.com/*" }]
+    },
     "oauth:allow-start",
     "oauth:allow-cancel",
     "notification:default"

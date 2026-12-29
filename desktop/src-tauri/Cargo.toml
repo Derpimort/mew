@@ -5,7 +5,7 @@ description = "MEW — My Entire Week, as a desktop shell around the local-first
 edition = "2021"
 
 [workspace]
-members = ["crates/mew-bridge"]
+members = ["crates/mew-bridge", "crates/mew-chatgpt"]
 
 [lib]
 name = "mew_desktop_lib"
@@ -48,6 +48,9 @@ tauri-plugin-shell = "2"
 serde = { version = "1", features = ["derive"] }
 tokio = { version = "1", features = ["sync", "time"] }
 mew-bridge = { path = "crates/mew-bridge" }
+mew-chatgpt = { path = "crates/mew-chatgpt" }
+keyring = { version = "3.6.3", features = ["apple-native", "sync-secret-service", "windows-native"] }
+uuid = { version = "1", features = ["v4"] }
 
 [profile.release]
 strip = true
