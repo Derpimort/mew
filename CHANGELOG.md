@@ -61,6 +61,8 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   and stays off until the brain becomes MEW's memory of record, so MEW behaves exactly as today.
 - Event history syncs as exact per-device day pages. Weekly summaries keep one deterministic identity and fold
   each night's new events into the week's totals, so retries and restores preserve the whole week.
+- The app's animation runtime is now Motion 15.0.3, and its layout and drag code loads only when needed,
+  making the first download smaller.
 
 ## [2026.12.0] — 2026-12-29
 
