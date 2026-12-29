@@ -88,8 +88,13 @@ export interface BrainPort {
   putRecord(page: BrainRecordPage): Promise<void>
   /** mew-record pages, ascending, with a one-minute lookback behind `after` for
       transaction-start timestamps on Postgres. Callers hash-filter the overlap.
-      The cursor is the greatest of `after` and the returned server timestamps. */
-  listChanged(after?: string, opts?: { includeDeleted?: boolean }): Promise<BrainChanges>
+      opts.tag lists the legacy chat-digest pages; that import runs on connect
+      until every page has come home, and again after a restore. The cursor is the
+      greatest of `after` and the returned server timestamps. */
+  listChanged(
+    after?: string,
+    opts?: { includeDeleted?: boolean; tag?: string }
+  ): Promise<BrainChanges>
   /** A page with its server metadata; null only when the brain says it is absent. */
   getPage(slug: string): Promise<BrainPage | null>
   /** Hybrid recall: short, citable lines for the model's context. [] is a

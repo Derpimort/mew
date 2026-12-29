@@ -38,6 +38,9 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   full lands tomorrow evening and says why, with the earliest free time one tap away. "Tonight"
   and MEW's own routines, breathers and plan picks follow your plannable hours when your day ends
   before 18:30.
+- Condensed chat days now stay on this device, travel in backups, and restore without a brain.
+  Digests the brain already holds come home the next time MEW connects to it, and restoring a
+  backup from an earlier version keeps the ones on this device.
 
 ### Under the hood
 - The main-bundle CI budget rises from 440 KB to 520 KB for v2026.12-rc2, making room for
