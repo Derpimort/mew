@@ -45,6 +45,9 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   placed, with its in-window slot one tap away. MEW's own picks still go around all of these.
 
 ### Under the hood
+- The main-bundle CI budget rises from 440 KB to 520 KB for v2026.12-rc2, making room for
+  the planner, memory flip, plan access and Focus view. The next RC splits the planner into
+  a chunk loaded after first paint and lowers the gate again.
 - Every option MEW offers in chat now carries a picture of what picking it would do to the week:
   the blocks it adds, moves, resizes or removes, the blocks it renames, retags or marks done, or a
   plain flag when MEW works the change out only once the option is picked, ready for the dial and
