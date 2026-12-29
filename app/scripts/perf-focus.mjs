@@ -124,6 +124,17 @@ const rowH = await scroller.evaluate((element) =>
   )
 )
 await page.mouse.move(arcPoints[0].x, arcPoints[0].y)
+await page.evaluate(
+  () =>
+    new Promise((resolve) => {
+      const second = Math.floor(Date.now() / 1000)
+      const check = () => {
+        if (Math.floor(Date.now() / 1000) !== second) resolve(undefined)
+        else setTimeout(check, 10)
+      }
+      check()
+    })
+)
 await page.evaluate(() => {
   const metrics = window.__mewFocusPerf
   metrics.commits = 0

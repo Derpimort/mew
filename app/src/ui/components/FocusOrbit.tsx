@@ -69,20 +69,6 @@ import {
     calendar glyph shows with the steps, and whose name starts with the date it
     shows (WCAG 2.5.3). "current time" names the time readout alone, so the
     trigger never borrows that tooltip. */
-function useSecondClock(baseMs: number, active: boolean): number {
-  const [ms, setMs] = useState(() => Math.max(baseMs, clockNow()))
-  useEffect(() => {
-    const frame = requestAnimationFrame(() => setMs(Math.max(baseMs, clockNow())))
-    if (!active) return () => cancelAnimationFrame(frame)
-    const id = setInterval(() => setMs(Math.max(baseMs, clockNow())), 1000)
-    return () => {
-      cancelAnimationFrame(frame)
-      clearInterval(id)
-    }
-  }, [active, baseMs])
-  return ms
-}
-
 function NxClock({
   nowMs,
   viewDayKey,
@@ -100,7 +86,22 @@ function NxClock({
   onToday: () => void
   onPick: (key: string) => void
 }) {
-  const now = new Date(useSecondClock(nowMs, isToday))
+  const now = new Date(nowMs)
+  const hmRef = useRef<HTMLSpanElement>(null)
+  const scRef = useRef<HTMLSpanElement>(null)
+  useEffect(() => {
+    if (!isToday) return
+    const update = () => {
+      const time = new Date(Math.max(nowMs, clockNow()))
+      const hm = fmtTime(minOfDay(time))
+      const sc = `:${String(time.getSeconds()).padStart(2, '0')}`
+      if (hmRef.current && hmRef.current.textContent !== hm) hmRef.current.textContent = hm
+      if (scRef.current && scRef.current.textContent !== sc) scRef.current.textContent = sc
+    }
+    update()
+    const id = setInterval(update, 1000)
+    return () => clearInterval(id)
+  }, [isToday, nowMs])
   const [picking, setPicking] = useState(false)
   const pickRef = useRef<HTMLButtonElement>(null)
   /* a close hands focus back to the trigger (WCAG 2.4.3); a dismissal leaves
@@ -177,8 +178,12 @@ function NxClock({
       </span>
       {isToday ? (
         <span className="nx-time" title="current time">
-          <span className="hm">{fmtTime(minOfDay(now))}</span>
-          <span className="sc">:{String(now.getSeconds()).padStart(2, '0')}</span>
+          <span ref={hmRef} className="hm">
+            {fmtTime(minOfDay(now))}
+          </span>
+          <span ref={scRef} className="sc">
+            :{String(now.getSeconds()).padStart(2, '0')}
+          </span>
         </span>
       ) : (
         <button
@@ -205,13 +210,33 @@ function DialCountdown({
   nowMs: number
   textSize: (base: number, minimum: number) => string
 }) {
-  const now = new Date(useSecondClock(nowMs, true))
-  const secOfDay = minOfDay(now) * 60 + now.getSeconds()
-  const left = Math.max(0, current.endMin * 60 - secOfDay)
-  const count = `${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}`
+  const now = new Date(nowMs)
+  const ref = useRef<HTMLDivElement>(null)
+  const initialLeft = Math.max(0, current.endMin * 60 - minOfDay(now) * 60 - now.getSeconds())
+  const initialCount = `${Math.floor(initialLeft / 60)}:${String(initialLeft % 60).padStart(2, '0')}`
+  useEffect(() => {
+    const update = () => {
+      const node = ref.current
+      if (!node) return
+      const time = new Date(Math.max(nowMs, clockNow()))
+      const secOfDay = minOfDay(time) * 60 + time.getSeconds()
+      const left = Math.max(0, current.endMin * 60 - secOfDay)
+      const count = `${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}`
+      if (node.textContent !== count) node.textContent = count
+      const size = textSize(count.length > 5 ? 48 : 64, 30)
+      if (node.style.fontSize !== size) node.style.fontSize = size
+    }
+    update()
+    const id = setInterval(update, 1000)
+    return () => clearInterval(id)
+  }, [current, nowMs, textSize])
   return (
-    <div className="nx-count" style={{ fontSize: textSize(count.length > 5 ? 48 : 64, 30) }}>
-      {count}
+    <div
+      ref={ref}
+      className="nx-count"
+      style={{ fontSize: textSize(initialCount.length > 5 ? 48 : 64, 30) }}
+    >
+      {initialCount}
     </div>
   )
 }
