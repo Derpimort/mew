@@ -6233,7 +6233,7 @@ export const useMew = create<MewState>((set, get) => {
         }
         /* overnight consolidation (PRD §8): compact old raw events per ISO week */
         if (s.settings.overnightConsolidation) {
-          const result = consolidate(get().memory, new Date(nowMs), uid)
+          const result = consolidate(get().memory, new Date(nowMs), uid, records.origin().by)
           if (result.removedIds.length) {
             set({ memory: result.kept })
             storage.deleteMemory(result.removedIds).catch(() => {})
@@ -6826,7 +6826,10 @@ export const useMew = create<MewState>((set, get) => {
               e.plannedMin === week.duration(target)
           )
         setBlocks(week.uncomplete(s.blocks, blockId))
-        if (evIdx) set((st) => ({ memory: st.memory.filter((e) => e.id !== evIdx.id) }))
+        if (evIdx) {
+          set((st) => ({ memory: st.memory.filter((e) => e.id !== evIdx.id) }))
+          if (brainRecordsOn()) void records.remove([evIdx.id])
+        }
         return
       }
       if (target.status !== 'open') return
