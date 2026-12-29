@@ -549,7 +549,7 @@ function replyParts(
         (e.toStartMin as number | undefined) ?? (toKey !== b.dayKey ? b.startMin : undefined)
       if (startMin == null) {
         /* a copy on its own day with no time: the next free slot, exactly the
-           search execDuplicate runs (from a quarter hour on, today) */
+           search execDuplicate runs first (from a quarter hour on, today) */
         const slot = week.findFreeSlot(
           blocks,
           toKey,
@@ -558,7 +558,10 @@ function replyParts(
           hours.endMin,
           bufferMin
         )
-        if (!slot) return STAYS // MEW says the day is full and asks for a time
+        /* PLANNER slice 1: no clean slot, and the copy still lands at the best
+           place the tiers find (past the usual hours, another day, shared
+           time), which reads the owner's fixed times: settled at the pick */
+        if (!slot) return AT_PICK
         startMin = slot.startMin
       }
       return drawn([addGhost(b.title, b.tag, { dayKey: toKey, startMin, endMin: startMin + dur })])
@@ -590,7 +593,7 @@ function replyParts(
         bufferMin,
         hours
       )
-      if (!slot) return STAYS // MEW says the coming days are held
+      if (!slot) return AT_PICK // PLANNER slice 1: it still lands, through the tiers
       if (slot.dayKey === b.dayKey && slot.startMin === b.startMin) return STAYS // already there
       return drawn([moveTo(b, slot.dayKey, slot.startMin)])
     }
