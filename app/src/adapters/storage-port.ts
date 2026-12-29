@@ -5,6 +5,7 @@
    (Tauri: SQLite)"). */
 import type { Block, Capture, ChatMessage, MemoryEvent, Settings } from '../domain/types'
 import type { SyncEntry } from './calendar/types'
+import type { ChatDigest } from './brain/syncStore'
 
 /* The on-device secrets, named in ONE place so every exit path agrees on what
    a secret is. A backup travels (downloads folder, cloud drives, a synced
@@ -35,6 +36,8 @@ export interface PersistedState {
   chat: ChatMessage[]
   memory: MemoryEvent[]
   settings: Settings | null
+  /** Whole condensed days. Optional so backups from before Dexie v4 restore. */
+  chatDigests?: ChatDigest[]
 }
 
 /** How many chat messages `load()` hydrates at boot — the newest window.

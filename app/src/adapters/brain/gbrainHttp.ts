@@ -144,7 +144,11 @@ export function createGbrainHttp(cfg: GbrainConfig): BrainPort {
         /* older brains send plain text; it remains retryable */
       }
       const full = `${name}: ${message.slice(0, 200)}`
-      if (PERMANENT_TOOL_ERRORS.has(code)) throw new BrainRejected(code, full)
+      if (
+        PERMANENT_TOOL_ERRORS.has(code) ||
+        (code === 'internal_error' && message.startsWith('Content rejected by sanity gate:'))
+      )
+        throw new BrainRejected(code, full)
       throw new BrainToolError(code, full)
     }
     warned = false
@@ -262,7 +266,7 @@ export function createGbrainHttp(cfg: GbrainConfig): BrainPort {
       }
     },
 
-    async listChanged(after?: string, opts?: { includeDeleted?: boolean }) {
+    async listChanged(after?: string, opts?: { includeDeleted?: boolean; tag?: string }) {
       if (!cfg.enabled()) throw new Error('brain is not enabled')
       try {
         const bySlug = new Map<string, BrainChange>()
@@ -274,7 +278,7 @@ export function createGbrainHttp(cfg: GbrainConfig): BrainPort {
             : new Date(Math.max(0, afterMs - CURSOR_LOOKBACK_MS)).toISOString()
         for (;;) {
           const args: Record<string, unknown> = {
-            tag: 'mew-record',
+            tag: opts?.tag ?? 'mew-record',
             sort: 'updated_asc',
             limit: PAGE_LIMIT,
           }

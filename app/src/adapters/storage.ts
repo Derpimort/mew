@@ -4,7 +4,7 @@
 import Dexie, { type DexieOptions, type EntityTable, type Table } from 'dexie'
 import type { Block, Capture, ChatMessage, MemoryEvent, Settings } from '../domain/types'
 import type { SyncEntry } from './calendar/types'
-import type { BaseRow, DirtyRow } from './brain/syncStore'
+import type { BaseRow, BrainSyncStore, ChatDigest, DirtyRow } from './brain/syncStore'
 
 /* The contract now lives in storage-port.ts (Dexie-free, so MEW Core can
    import it). Re-exported here so existing callers are unchanged. */
@@ -161,7 +161,7 @@ export class MewDb extends Dexie {
   kv!: EntityTable<{ key: string; value: unknown }, 'key'>
   sync!: EntityTable<SyncEntry, 'id'>
   auditLog!: EntityTable<AuditEntry, 'id'>
-  chatDigests!: EntityTable<{ dayKey: string; lines: string[]; ts: number }, 'dayKey'>
+  chatDigests!: EntityTable<ChatDigest, 'dayKey'>
   brainDirty!: Table<DirtyRow, [string, string]>
   brainBase!: Table<BaseRow, [string, string]>
 
@@ -196,7 +196,7 @@ export class MewDb extends Dexie {
   }
 }
 
-export function createDexieStorage(): StoragePort {
+export function createDexieStorage(): StoragePort & BrainSyncStore {
   const db = new MewDb()
 
   /* Ask the browser not to evict the user's week under storage pressure. */
@@ -326,6 +326,21 @@ export function createDexieStorage(): StoragePort {
     async deleteChat(ids) {
       await db.chat.bulkDelete(ids)
     },
+    async putChatDigest(digest) {
+      await db.chatDigests.put(digest)
+    },
+    async loadChatDigest(day) {
+      return (await db.chatDigests.get(day)) ?? null
+    },
+    async loadChatDigests() {
+      return db.chatDigests.orderBy('dayKey').toArray()
+    },
+    async getSyncValue(key) {
+      return (await db.kv.get(key))?.value
+    },
+    async putSyncValue(key, value) {
+      await db.kv.put({ key, value })
+    },
     async putMemory(events) {
       await db.memory.bulkPut(events)
     },
@@ -351,11 +366,12 @@ export function createDexieStorage(): StoragePort {
       /* a backup is EVERYTHING: read the tables directly, never load() —
          load() windows chat to the boot page (#250 phase 2), and a backup
          that silently dropped old messages would betray the export promise. */
-      const [blocks, captures, chat, memory, settingsRow] = await Promise.all([
+      const [blocks, captures, chat, memory, chatDigests, settingsRow] = await Promise.all([
         db.blocks.toArray(),
         db.captures.toArray(),
         db.chat.orderBy('ts').toArray(),
         db.memory.orderBy('ts').toArray(),
+        db.chatDigests.orderBy('dayKey').toArray(),
         db.kv.get('settings'),
       ])
       /* a backup travels (downloads folder, cloud drives) — API keys don't.
@@ -368,6 +384,7 @@ export function createDexieStorage(): StoragePort {
           captures,
           chat,
           memory,
+          chatDigests,
           settings: stripSecrets((settingsRow?.value as Settings) ?? null),
         },
         null,
@@ -376,32 +393,38 @@ export function createDexieStorage(): StoragePort {
     },
     async importJson(json) {
       const state = JSON.parse(json) as PersistedState
-      await db.transaction('rw', [db.blocks, db.captures, db.chat, db.memory, db.kv], async () => {
-        const current = (await db.kv.get('settings'))?.value as
-          { anthropicKey?: string; openaiKey?: string; brainToken?: string } | undefined
-        await Promise.all([
-          db.blocks.clear(),
-          db.captures.clear(),
-          db.chat.clear(),
-          db.memory.clear(),
-        ])
-        await db.blocks.bulkPut(state.blocks ?? [])
-        await db.captures.bulkPut(state.captures ?? [])
-        await db.chat.bulkPut(state.chat ?? [])
-        await db.memory.bulkPut(state.memory ?? [])
-        if (state.settings) {
-          /* this device's keys survive a restore — backups carry none */
-          await db.kv.put({
-            key: 'settings',
-            value: {
-              ...state.settings,
-              anthropicKey: state.settings.anthropicKey || current?.anthropicKey || '',
-              openaiKey: state.settings.openaiKey || current?.openaiKey || '',
-              brainToken: state.settings.brainToken || current?.brainToken || '',
-            },
-          })
+      await db.transaction(
+        'rw',
+        [db.blocks, db.captures, db.chat, db.memory, db.chatDigests, db.kv],
+        async () => {
+          const current = (await db.kv.get('settings'))?.value as
+            { anthropicKey?: string; openaiKey?: string; brainToken?: string } | undefined
+          await Promise.all([
+            db.blocks.clear(),
+            db.captures.clear(),
+            db.chat.clear(),
+            db.memory.clear(),
+            db.chatDigests.clear(),
+          ])
+          await db.blocks.bulkPut(state.blocks ?? [])
+          await db.captures.bulkPut(state.captures ?? [])
+          await db.chat.bulkPut(state.chat ?? [])
+          await db.memory.bulkPut(state.memory ?? [])
+          await db.chatDigests.bulkPut(state.chatDigests ?? [])
+          if (state.settings) {
+            /* this device's keys survive a restore — backups carry none */
+            await db.kv.put({
+              key: 'settings',
+              value: {
+                ...state.settings,
+                anthropicKey: state.settings.anthropicKey || current?.anthropicKey || '',
+                openaiKey: state.settings.openaiKey || current?.openaiKey || '',
+                brainToken: state.settings.brainToken || current?.brainToken || '',
+              },
+            })
+          }
         }
-      })
+      )
     },
     async getAuditLog() {
       /* newest first — the most recent load's story reads at the top */

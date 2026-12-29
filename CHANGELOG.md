@@ -34,6 +34,7 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   quick edits send one page, a change made while the brain is away goes the moment it is back, and a
   launch after a crash or a quit sends whatever was still waiting. It loads only when switched on,
   and stays off until the brain becomes MEW's memory of record, so MEW behaves exactly as today.
+- Condensed chat days now stay on this device, travel in backups, and restore without a brain; existing brain digests come home on reconnect.
 
 ## [2026.12.0] — 2026-12-29
 
