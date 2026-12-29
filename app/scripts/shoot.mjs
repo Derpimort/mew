@@ -811,6 +811,76 @@ phase = 'drag-reschedule'
   )
   await page.screenshot({ path: `${outDir}/13-drag-move.png` }) // gitignored — proof, not canon
   console.log('drag-reschedule: resize + move committed via the executor')
+
+  /* LANDS WITH A NOTE (PLANNER slice 1b): held mid-flight over a fixed-time
+     call, the ghost and the call wear the calm 'noted' cue, the ghost says it
+     lands with a note, and nothing paints the retired red; released, the drop
+     lands beside the call and the reply names it. Today's evening is clear
+     once the demo block has moved off it. */
+  await page.fill(composer, 'block 45m for team call today at 9pm')
+  await page.press(composer, 'Enter')
+  const callSel = '.nxb-blk[aria-label*="team call" i]'
+  await page.waitForSelector(callSel, { timeout: 6000 })
+  await page.fill(composer, 'block 90m for noted demo today at 7:30pm')
+  await page.press(composer, 'Enter')
+  const ownSel = '.nxb-blk[aria-label*="noted demo" i]'
+  await page.waitForSelector(ownSel, { timeout: 6000 })
+  const ob = await (await page.$(ownSel)).boundingBox()
+  const cb = await (await page.$(callSel)).boundingBox()
+  const [fromX, fromY] = [ob.x + ob.width / 2, ob.y + ob.height / 2]
+  const [toX, toY] = [cb.x + cb.width / 2, cb.y + cb.height / 2]
+  await page.mouse.move(fromX, fromY)
+  await page.mouse.down()
+  await page.mouse.move(fromX, fromY + 6) // arm past the 4px threshold
+  for (let i = 1; i <= 12; i++) {
+    await page.mouse.move(
+      fromX + ((toX - fromX) * i) / 12,
+      fromY + 6 + ((toY - fromY - 6) * i) / 12
+    )
+    await page.waitForTimeout(40)
+  }
+  await page.waitForSelector('.wk-ghost.noted', { timeout: 3000 }).catch(() => {})
+  const mid = await page.evaluate(() => ({
+    ghosts: document.querySelectorAll('.wk-ghost.noted').length,
+    ghostText: document.querySelector('.wk-ghost')?.getAttribute('aria-label') ?? '',
+    noted: [...document.querySelectorAll('.nxb-blk.noted')].map(
+      (e) => e.getAttribute('aria-label') ?? ''
+    ),
+    red: document.querySelectorAll('.clash, .bounced').length,
+    /* where the ghost paints, for the log when a shot reads oddly */
+    ghostAt: (() => {
+      const g = document.querySelector('.wk-ghost')
+      if (!g) return null
+      const r = g.getBoundingClientRect()
+      const cs = getComputedStyle(g)
+      return [
+        Math.round(r.x),
+        Math.round(r.y),
+        Math.round(r.width),
+        Math.round(r.height),
+        cs.opacity,
+      ]
+    })(),
+  }))
+  console.log('drag noted (mid-flight):', JSON.stringify(mid))
+  assert(mid.ghosts === 1, 'a drag held over a fixed call shows no noted ghost')
+  assert(
+    /lands with a note/i.test(mid.ghostText),
+    'the noted ghost does not say it lands with a note'
+  )
+  assert(
+    mid.noted.length === 1 && /team call/i.test(mid.noted[0]),
+    `the noted cue is on ${JSON.stringify(mid.noted)}, expected the team call alone`
+  )
+  assert(mid.red === 0, 'a drag over held time painted the retired red or bounce')
+  await page.screenshot({ path: `${outDir}/16-drag-noted.png` }) // gitignored — proof, not canon
+  await page.mouse.up()
+  await sessionSettled('team call')
+  assert(
+    /noted demo[^]*team call/i.test(await sessionText()),
+    'the drop over the call did not land with a reply naming the call'
+  )
+  console.log('drag-reschedule: a drop over a fixed call lands, noted')
 }
 
 /* 4c · the quick-capture inbox (#348) — capture an intent that holds no time,

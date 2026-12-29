@@ -144,3 +144,94 @@ describe('petWhiteContrastPairs — shape of the documented audit', () => {
     }
   })
 })
+
+/* PLANNER slice 1b: the drag cue "lands with a note", read from the shipped
+   stylesheets and resolved per theme and per pet, so a token swap in either
+   file is audited, not assumed. The noted ghost is drawn at its own opacity
+   over the grid surface: its words must clear the text bar on its face, and
+   its edge the UI bar against the --bg halo that sets it off a block in the
+   same accent (as the noted block's ring is set off by a --bg gap). */
+describe('the drag cue "lands with a note" reads in both themes', () => {
+  const read = (rel: string) => readFileSync(fileURLToPath(new URL(rel, import.meta.url)), 'utf8')
+  const tokens = read('../tokens.css')
+  const components = read('../components/components.css')
+  const body = (css: string, selector: string): string => {
+    const at = css.indexOf(`${selector} {`)
+    expect(at, `rule not found: ${selector}`).toBeGreaterThanOrEqual(0)
+    return css.slice(css.indexOf('{', at) + 1, css.indexOf('}', at))
+  }
+  const decls = (b: string): Record<string, string> =>
+    Object.fromEntries([...b.matchAll(/([\w-]+):\s*([^;]+);/g)].map((m) => [m[1], m[2].trim()]))
+  type Rgba = { r: number; g: number; b: number; a: number }
+  /* a value as it paints: var() chains through the theme, then the pet */
+  const resolve = (value: string, scopes: Record<string, string>[]): Rgba => {
+    const look = (name: string): string => {
+      const hit = scopes.find((s) => s[name] !== undefined)?.[name]
+      expect(hit, `${name} unresolved`).toBeDefined()
+      return hit!
+    }
+    const v = value.trim()
+    const ref = /^var\((--[\w-]+)\)$/.exec(v)
+    if (ref) return resolve(look(ref[1]), scopes)
+    const rgba = /^rgba\(var\((--[\w-]+)\),\s*([\d.]+)\)$/.exec(v)
+    if (rgba) {
+      const [r, g, b] = look(rgba[1])
+        .split(',')
+        .map((n) => Number(n.trim()))
+      return { r, g, b, a: Number(rgba[2]) }
+    }
+    return { ...parseHex(v), a: 1 }
+  }
+  const over = (fg: Rgba, bg: Rgba, alpha = fg.a): Rgba => ({
+    r: fg.r * alpha + bg.r * (1 - alpha),
+    g: fg.g * alpha + bg.g * (1 - alpha),
+    b: fg.b * alpha + bg.b * (1 - alpha),
+    a: 1,
+  })
+  const themes = {
+    carbon: decls(body(tokens, '.nx.sys')),
+    'pet white': decls(body(tokens, '.nx.sys.sys--light')),
+  }
+  const ghost = decls(body(components, '.wk-ghost.noted'))
+  const ring = /0 0 0 [\d.]+px (var\(--[\w-]+\)),\s*0 0 0 [\d.]+px (var\(--[\w-]+\))/.exec(
+    decls(body(components, '.nxs1 .nxb-blk.noted'))['box-shadow']
+  )
+  const halo = /^0 0 0 [\d.]+px (var\(--[\w-]+\))/.exec(ghost['box-shadow'] ?? '')
+  const cases = (Object.keys(themes) as (keyof typeof themes)[]).flatMap((theme) =>
+    (Object.keys(PET_LIGHT_ACCENTS) as PetName[]).map((pet) => [theme, pet] as const)
+  )
+
+  it('the rules paint from the theme tokens, at an opacity that carries the words', () => {
+    expect(ghost.color).toBe('var(--ink)')
+    expect(ghost['border-color']).toBe('var(--gold)')
+    expect(Number(ghost.opacity)).toBeGreaterThanOrEqual(0.85)
+    expect(ring, 'the noted ring is a --bg gap, then the accent').not.toBeNull()
+    expect(ring![1]).toBe('var(--bg)')
+    expect(halo, 'the noted ghost is set off by a --bg halo').not.toBeNull()
+    expect(halo![1]).toBe('var(--bg)')
+  })
+
+  it.each(cases)('%s, %s: words ≥ 4.5:1 on the face; edge and ring ≥ 3:1', (theme, pet) => {
+    const scopes = [themes[theme], decls(body(tokens, `.nx.sys[data-pet='${pet}']`))]
+    const opacity = Number(ghost.opacity)
+    for (const surface of ['--bg', '--panel']) {
+      const ground = resolve(`var(${surface})`, scopes)
+      const fill = over(resolve(ghost.background, scopes), ground)
+      const words = over(resolve(ghost.color, scopes), ground, opacity)
+      const face = over(fill, ground, opacity)
+      const edge = over(resolve(ghost['border-color'], scopes), ground, opacity)
+      expect(contrastRatio(words, face), `${surface} words`).toBeGreaterThanOrEqual(AA_TEXT)
+      expect(contrastRatio(edge, ground), `${surface} edge`).toBeGreaterThanOrEqual(AA_LARGE_UI)
+      expect(contrastRatio(edge, face), `${surface} edge on its face`).toBeGreaterThanOrEqual(
+        AA_LARGE_UI
+      )
+    }
+    const haloColor = resolve(halo![1], scopes)
+    expect(
+      contrastRatio(over(resolve(ghost['border-color'], scopes), haloColor, opacity), haloColor),
+      'edge on its halo'
+    ).toBeGreaterThanOrEqual(AA_LARGE_UI)
+    const gap = resolve(ring![1], scopes)
+    expect(contrastRatio(resolve(ring![2], scopes), gap)).toBeGreaterThanOrEqual(AA_LARGE_UI)
+  })
+})

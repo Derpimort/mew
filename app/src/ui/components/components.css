@@ -1254,33 +1254,16 @@
 .nxs1 .nxb-blk.drag-src {
   opacity: 0.32;
 }
-/* a block the candidate drop would overlap — warning glow, never moved unasked */
-.nxs1 .nxb-blk.clash {
-  box-shadow:
-    0 0 0 1.6px rgba(214, 92, 92, 0.9),
-    0 0 16px rgba(214, 92, 92, 0.55);
-}
 /* a block the candidate drop lands beside, with a note (PLANNER slice 1b):
-   the drop lands where it falls, so the cue is the calm amber, never red */
+   every drop lands where it falls, so the cue is the calm accent. The theme's
+   own tokens (--gold, --glow) keep it readable in both themes, and a --bg gap
+   sets the ring off a block painted in the same accent. Audited in
+   ui/__tests__/colorContrast.test.ts. */
 .nxs1 .nxb-blk.noted {
   box-shadow:
-    0 0 0 1.6px var(--pa),
-    0 0 14px color-mix(in srgb, var(--pa) 45%, transparent);
-}
-/* rejected drop (calendar event or conflict) snapping home */
-.nxb-blk.bounced {
-  animation: wkBounce 0.34s ease;
-}
-@keyframes wkBounce {
-  0% {
-    transform: scale(1.04);
-  }
-  45% {
-    transform: scale(0.97);
-  }
-  100% {
-    transform: scale(1);
-  }
+    0 0 0 2px var(--bg),
+    0 0 0 3.5px var(--gold),
+    var(--glow);
 }
 
 .wk-ghost {
@@ -1306,15 +1289,20 @@
   background: rgba(var(--pb-rgb), 0.16);
   color: var(--teal);
 }
-.wk-ghost.clash {
-  border-color: rgba(214, 92, 92, 0.95);
-  background: rgba(214, 92, 92, 0.16);
-  color: #b34141;
-}
+/* the drop lands with a note: an opaque --panel face with --ink words, so
+   "lands with a note" reads over whatever time it shares (a block in the same
+   accent included); the accent rides the solid edge, set off by a --bg halo
+   like the noted block's ring, and the glow. Audited per theme and pet in
+   ui/__tests__/colorContrast.test.ts. */
 .wk-ghost.noted {
-  border-color: var(--pa);
-  background: color-mix(in srgb, var(--pa) 18%, transparent);
-  color: var(--pal);
+  opacity: 0.94;
+  border-style: solid;
+  border-color: var(--gold);
+  background: var(--panel);
+  color: var(--ink);
+  box-shadow:
+    0 0 0 1.5px var(--bg),
+    var(--glow);
 }
 .wk-ghost.external {
   border-style: dotted;
@@ -1336,11 +1324,6 @@
   text-overflow: ellipsis;
   line-height: 1.2;
   opacity: 0.85;
-}
-@media (prefers-reduced-motion: reduce) {
-  .nxb-blk.bounced {
-    animation: none;
-  }
 }
 
 /* ── hover preview (S1 material; read-only, floats BESIDE a block) ──────

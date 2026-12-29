@@ -173,16 +173,8 @@ export function WeekColumns() {
      drop it. All gesture/geometry lives in useGridDrag; the store's dragMove is
      the only mutation path. The view just wires the handlers/refs and renders the
      ghost + the 'lands with a note' glow — staying a thin skin. */
-  const {
-    drag,
-    ghostBox,
-    dragNoted,
-    bouncedId,
-    gridRef,
-    beginPress,
-    beginResize,
-    consumeSuppressedClick,
-  } = useGridDrag(H, clearPreview)
+  const { drag, ghostBox, dragNoted, gridRef, beginPress, beginResize, consumeSuppressedClick } =
+    useGridDrag(H, clearPreview)
 
   /* keyboard-first week (#303 — the dial's #253 grammar on the grid): one
      roving tab stop for all tiles, arrows walk them in visual order, Shift/Alt
@@ -446,7 +438,6 @@ export function WeekColumns() {
                 const inlineTime = !twoLine && !tiny && lanes === 1
                 const isDragSrc = drag?.id === b.id
                 const isNoted = dragNoted.has(b.id) // lands beside it, with a note (PLANNER 1b)
-                const isBounced = bouncedId === b.id
                 /* edge handles ride owned, open blocks with room to grab (a
                    sliver would swallow its own body); external blocks aren't
                    ours to resize, and a resize past the keyboard floor is the
@@ -464,8 +455,7 @@ export function WeekColumns() {
                       (b.optional ? ' optional' : '') +
                       (twoLine ? '' : ' thin') +
                       (isDragSrc ? ' drag-src' : '') +
-                      (isNoted ? ' noted' : '') +
-                      (isBounced ? ' bounced' : '')
+                      (isNoted ? ' noted' : '')
                     }
                     style={{
                       top: nxwY(sH, H) + 1.5,
@@ -588,8 +578,9 @@ export function WeekColumns() {
                 <div className="wk-ghost-t">{b.title}</div>
                 <div className="wk-ghost-m">
                   {fmtTime(drag.toStartMin)}–{fmtTime(drag.toStartMin + drag.durationMin)}
-                  {b.external ? ' · calendar — not mine to move' : b.protected ? ' · held' : ''}
+                  {/* the note first: a narrow column truncates what follows it */}
                   {noted ? ' · lands with a note' : ''}
+                  {b.external ? ' · calendar — not mine to move' : b.protected ? ' · held' : ''}
                 </div>
               </div>
             )
