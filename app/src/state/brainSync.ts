@@ -139,8 +139,16 @@ export interface BrainSync {
 export function createBrainSync(deps: BrainSyncDeps): BrainSync {
   let outbox: BrainSync | null = null
   let loading: Promise<BrainSync> | null = null
+  /* a load that failed (a chunk missing after a partial update) is tried
+     again on the next call, never kept */
   const load = () =>
-    (loading ??= import('./brainOutbox').then((m) => (outbox = m.createBrainOutbox(deps))))
+    (loading ??= import('./brainOutbox').then(
+      (m) => (outbox = m.createBrainOutbox(deps)),
+      (err: unknown) => {
+        loading = null
+        throw err
+      }
+    ))
   return {
     origin: () => (recordsOn && outbox ? outbox.origin() : {}),
     save: async (events) => (await load()).save(events),
@@ -151,7 +159,11 @@ export function createBrainSync(deps: BrainSyncDeps): BrainSync {
     observe() {
       if (!recordsOn) return
       if (outbox) outbox.observe()
-      else void load().then((o) => o.observe())
+      /* a failed load waits for the next store change, which tries again */ else
+        void load().then(
+          (o) => o.observe(),
+          () => {}
+        )
     },
   }
 }

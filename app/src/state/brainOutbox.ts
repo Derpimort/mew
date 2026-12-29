@@ -121,6 +121,9 @@ const FEED_SLACK_MS = 60_000
 
 const withoutHeld = ({ held: _held, ...rest }: BaseRow): BaseRow => rest
 
+/** A row without `by` was made on this device (EVENT ORIGIN). */
+const stamped = (e: MemoryEvent, device: string): MemoryEvent => (e.by ? e : { ...e, by: device })
+
 export function createBrainOutbox(deps: BrainSyncDeps): BrainSync {
   let store: OutboxLedger | null = null
   const st = () => (store ??= (deps.openLedger ?? createDexieOutboxLedger)())
@@ -172,7 +175,9 @@ export function createBrainOutbox(deps: BrainSyncDeps): BrainSync {
   /** The page a ref names, rendered from the local copy. A rule with no row
       left renders retired, dated by when its rows were removed (kept in the
       ledger), so it renders the same bytes every time. A log page holds only
-      this device's own rows. */
+      this device's own rows. A row without `by` is this device's, and the
+      page says so: an event logged before the device id was known reaches
+      the brain with it all the same. */
   function recordFor(
     ref: PageRef,
     device: string,
@@ -180,7 +185,7 @@ export function createBrainOutbox(deps: BrainSyncDeps): BrainSync {
     retired: Record<string, number> = {},
     memory: readonly MemoryEvent[] = deps.memory()
   ): MemRecord {
-    const rows = rowsFor(ref, memory, device)
+    const rows = rowsFor(ref, memory, device).map((e) => stamped(e, device))
     if (isStateRef(ref))
       return rows[0]
         ? stateRecord(rows[0], device)!
@@ -281,10 +286,11 @@ export function createBrainOutbox(deps: BrainSyncDeps): BrainSync {
            on either, so the mark stays and its own brain gets it again (the
            same bytes, so a second landing changes nothing) */
         if (deps.brainKey() !== key) return
-        failures = 0
         bases.set(row.slug, { brainKey: key, slug: row.slug, hash: page.hash, ...ts })
       }
       await s.settle(row, page.hash, ts)
+      /* a pass counts as clear once the device has recorded the landing */
+      failures = 0
     }
   }
 
@@ -297,8 +303,12 @@ export function createBrainOutbox(deps: BrainSyncDeps): BrainSync {
     draining = (async () => {
       try {
         await inLane(() => drainOnce(all, gen))
-      } catch {
-        /* the local ledger failed: the marks stay, the next pass retries */
+      } catch (err) {
+        /* the device's own side failed (the ledger, or a render): the marks
+           stay, and the next pass waits its backoff like a failed send */
+        failures++
+        holdUntil = deps.now() + backoffMs(failures)
+        log.warn('brain-outbox/local', { note: 'the outbox tries again after a pause' }, err)
       } finally {
         if (gen === generation) draining = null
       }
@@ -683,10 +693,15 @@ export function createBrainOutbox(deps: BrainSyncDeps): BrainSync {
 
   return {
     origin: () => (device ? { by: device } : {}),
+    /* an event logged before the device id was known is stored with it */
     async save(events) {
       if (!events.length) return
       const now = deps.now()
-      await st().putMemory(events, marksFor(deps.brainKey(), await by(), now))
+      const device = await by()
+      await st().putMemory(
+        events.map((e) => stamped(e, device)),
+        marksFor(deps.brainKey(), device, now)
+      )
       await schedule()
     },
     async remove(ids) {

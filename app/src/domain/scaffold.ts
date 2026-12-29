@@ -13,7 +13,7 @@
    discards — only an accept places, through the executor. Human-in-the-loop by
    construction, never an auto-filled week. */
 
-import type { Block, MemoryEvent, Tag, TimeWindow } from './types'
+import type { Block, MemoryEvent, PlannableHours, Tag, TimeWindow } from './types'
 import { aggregates } from './memory'
 import { confirmedRulesFrom } from './learn'
 import type { LearnedRule } from './prefs'
@@ -29,7 +29,7 @@ import {
   findFreeSlot,
   type PlaceSpec,
 } from './week'
-import { CLASSIC_DAY } from './plannable'
+import { CLASSIC_DAY, ownPassDay } from './plannable'
 
 /** Where a draft anchor may land, per window — the app's own 12:00/17:00 edges
     (energy.ts / scheduler.windowOf), capped at a civilized evening so a draft
@@ -72,10 +72,14 @@ export function weekScaffold(
   /* the trailing-window anchor for the learned energy read (#321 reads the last
      28 days ending today) — the target week is the future being shaped, "now" is
      what the rhythm is learned from. */
-  now: Date
+  now: Date,
+  /** the owner's plannable hours: a routine draft keeps inside their own-pass
+      day (plannable.ts ownPassDay); absent ⇒ the classic day */
+  hours: PlannableHours = CLASSIC_DAY
 ): PlaceSpec[] {
   const events = [...memory]
   const blocks = [...week]
+  const ownDay = ownPassDay(hours)
   const days = weekKeys(fromDayKey(targetWeekKey)) // Mon–Sun of the target week
   const first = days[0]
   const last = days[days.length - 1]
@@ -159,11 +163,10 @@ export function weekScaffold(
       return
     }
 
-    /* #22: a routine-work proposal stays in the classic day — the evening is
-       for placement the owner asks for, never a draft MEW rounds up unasked */
-    const bounds = window
-      ? WINDOW_BOUNDS[window]
-      : { start: CLASSIC_DAY.startMin, end: CLASSIC_DAY.endMin }
+    /* #22: a routine-work proposal stays in the owner's own-pass day — the
+       evening is for placement the owner asks for, never a draft MEW rounds up
+       unasked */
+    const bounds = window ? WINDOW_BOUNDS[window] : { start: ownDay.startMin, end: ownDay.endMin }
     for (let j = 0; j < days.length; j++) {
       const dayKey = days[(i + j) % days.length]
       const slot = findFreeSlot(phantoms, dayKey, dur, bounds.start, bounds.end)

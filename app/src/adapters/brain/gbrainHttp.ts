@@ -25,12 +25,13 @@ const TIMEOUT_MS = 3000
 const SYNC_TIMEOUT_MS = 10_000
 const PAGE_LIMIT = 100
 const CURSOR_LOOKBACK_MS = 60_000
-const PERMANENT_TOOL_ERRORS = new Set([
-  'invalid_params',
-  'content_sanity',
-  'content_sanity_block',
-  'content_sanity_blocked',
-])
+/* A refusal that a resend would only repeat. At the pin (eefe8b5) gbrain sends
+   two: the error code invalid_params, and the content gate, which arrives as
+   internal_error with this message prefix (ContentSanityBlockError is a plain
+   Error, and dispatch wraps any such as internal_error). Every other
+   internal_error is retried. */
+const PERMANENT_TOOL_ERRORS = new Set(['invalid_params'])
+const CONTENT_GATE_PREFIX = 'Content rejected by sanity gate:'
 const log = logger.withContext('brain')
 
 interface GbrainConfig {
@@ -146,7 +147,7 @@ export function createGbrainHttp(cfg: GbrainConfig): BrainPort {
       const full = `${name}: ${message.slice(0, 200)}`
       if (
         PERMANENT_TOOL_ERRORS.has(code) ||
-        (code === 'internal_error' && message.startsWith('Content rejected by sanity gate:'))
+        (code === 'internal_error' && message.startsWith(CONTENT_GATE_PREFIX))
       )
         throw new BrainRejected(code, full)
       throw new BrainToolError(code, full)
