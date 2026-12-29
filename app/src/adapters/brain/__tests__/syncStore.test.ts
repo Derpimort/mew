@@ -148,6 +148,31 @@ describe('the outbox ledger on IndexedDB', () => {
     expect(await createDexieOutboxLedger().deviceId()).toBe(id)
   })
 
+  it('a restore forgets what landed on every brain, and the device id stays with the install', async () => {
+    const outbox = createDexieOutboxLedger()
+    const id = await outbox.deviceId()
+    await outbox.putMemory([ev('e1', 'gym'), ev('e2', 'swim')], marksFor())
+    await outbox.deleteMemory(['e2'], marksFor({ markedAt: 5_000 }))
+    await outbox.settle(mark('rule/gym'), 'h-gym')
+    const other = mark('rule/gym', { brainKey: 'endpoint:http://b.test' })
+    await outbox.mark([other])
+    await outbox.settle(other, 'h-other')
+
+    /* the real backup and restore: the device id is not in the backup */
+    const backup = await storage.exportJson()
+    expect(backup).not.toContain(id)
+    await storage.importJson(backup)
+    await outbox.restored([mark('rule/gym', { seq: 'again' })])
+
+    expect(await outbox.base('sidecar')).toEqual([])
+    expect(await outbox.base('endpoint:http://b.test')).toEqual([])
+    /* swim's stale retire mark is gone; only the restored copy's pages wait */
+    expect(await outbox.dirty('sidecar')).toMatchObject([{ slug: 'rule/gym', seq: 'again' }])
+    expect(await outbox.dirty('endpoint:http://b.test')).toEqual([])
+    expect(await outbox.retiredAt()).toEqual({})
+    expect(await createDexieOutboxLedger().deviceId()).toBe(id)
+  })
+
   it('the outbox keeps working after the profile is wiped', async () => {
     const outbox = createDexieOutboxLedger()
     await outbox.mark([mark('rule/gym')])

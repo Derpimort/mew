@@ -24,6 +24,9 @@
    - At boot, a page whose render no longer matches what last landed is
      marked again (the safety net). Pages that never landed belong to the
      migration (S6), never to this.
+   - A restore replaces the local copy, so what landed before is forgotten:
+     every page the restored copy holds goes again, and nothing it lacks is
+     retired (an older backup is never read as rules let go).
 
    Behind the switch brainRecords, off: with it off, nothing here runs and the
    store writes memory exactly as before. S6 turns it on.
@@ -82,6 +85,9 @@ export interface BrainSync {
   /** Call on every store change: boots once the copy loads, and sends what
       waited when the brain comes back or changes. */
   observe(): void
+  /** The local copy was restored from a backup: every page it holds goes
+      again, and nothing it lacks is retired. */
+  restored(): Promise<void>
 }
 
 /** The outbox, loaded on first use. Until it has loaded, calls wait for it;
@@ -96,6 +102,7 @@ export function createBrainSync(deps: BrainSyncDeps): BrainSync {
     save: async (events) => (await load()).save(events),
     remove: async (ids) => (await load()).remove(ids),
     drain: async (all) => (await load()).drain(all),
+    restored: async () => (await load()).restored(),
     observe() {
       if (!recordsOn) return
       if (outbox) outbox.observe()

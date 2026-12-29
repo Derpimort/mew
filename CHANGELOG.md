@@ -32,7 +32,8 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
 - MEW can keep its brain in step with what it remembers: each memory change is saved on the device
   together with a note that its page needs sending, and the page goes once the brain answers. Ten
   quick edits send one page, a change made while the brain is away goes the moment it is back, and a
-  launch after a crash or a quit sends whatever was still waiting. It loads only when switched on,
+  launch after a crash or a quit sends whatever was still waiting. Restoring a backup sends the
+  restored memory afresh and leaves alone whatever the backup lacks. It loads only when switched on,
   and stays off until the brain becomes MEW's memory of record, so MEW behaves exactly as today.
 
 ## [2026.12.0] — 2026-12-29

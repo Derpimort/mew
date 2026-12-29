@@ -65,6 +65,10 @@ export interface OutboxLedger {
   retiredAt(): Promise<Record<string, number>>
   /** This device's id, minted once and kept. */
   deviceId(): Promise<string>
+  /** The local copy was replaced (a restore): what landed on any brain is
+      no guide to it any more, so every base row, mark and retire time goes,
+      and `marks` (every page the restored copy holds) are set in their place. */
+  restored(marks: DirtyRow[]): Promise<void>
 }
 
 /** A device id: `d-` and 8 hex, from the platform's random source. */
@@ -138,6 +142,12 @@ export function createMemoryOutboxLedger(t: OutboxTables): OutboxLedger & {
     },
     async mark(rows) {
       putMarks(rows)
+    },
+    async restored(marks) {
+      tables.base.clear()
+      tables.dirty.clear()
+      tables.kv.delete(RETIRED_KEY)
+      putMarks(marks)
     },
     async dirty(brainKey) {
       return [...tables.dirty.values()].filter((r) => r.brainKey === brainKey)
@@ -214,6 +224,14 @@ export function createDexieOutboxLedger(): OutboxLedger {
     },
     async mark(rows) {
       await db.transaction('rw', [db.brainDirty], () => putMarks(rows))
+    },
+    async restored(marks) {
+      await db.transaction('rw', [db.brainDirty, db.brainBase, db.kv], async () => {
+        await db.brainBase.clear()
+        await db.brainDirty.clear()
+        await db.kv.delete(RETIRED_KEY)
+        await putMarks(marks)
+      })
     },
     async dirty(brainKey) {
       return db.brainDirty.where('brainKey').equals(brainKey).toArray()
