@@ -235,6 +235,21 @@ describe('record sync primitives', () => {
     expect(err).toMatchObject({ code: 'invalid_params' })
   })
 
+  it('a content-gate refusal is rejected for good', async () => {
+    fakeTools(() => ({
+      isError: true,
+      ...toolText({
+        error: 'internal_error',
+        message: 'Content rejected by sanity gate: captcha required',
+      }),
+    }))
+    const err = await port()
+      .putRecord(record())
+      .catch((e: unknown) => e)
+    expect(err).toBeInstanceOf(BrainRejected)
+    expect(err).toMatchObject({ code: 'internal_error' })
+  })
+
   it('putRecord refuses an empty record body', async () => {
     await expect(port().putRecord(record({ body: '' }))).rejects.toMatchObject({
       name: 'BrainRejected',

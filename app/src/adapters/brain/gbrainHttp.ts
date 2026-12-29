@@ -144,7 +144,11 @@ export function createGbrainHttp(cfg: GbrainConfig): BrainPort {
         /* older brains send plain text; it remains retryable */
       }
       const full = `${name}: ${message.slice(0, 200)}`
-      if (PERMANENT_TOOL_ERRORS.has(code)) throw new BrainRejected(code, full)
+      if (
+        PERMANENT_TOOL_ERRORS.has(code) ||
+        (code === 'internal_error' && message.startsWith('Content rejected by sanity gate:'))
+      )
+        throw new BrainRejected(code, full)
       throw new BrainToolError(code, full)
     }
     warned = false
