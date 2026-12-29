@@ -70,7 +70,7 @@ export function PlanAccessCard({
           )}
           {issue === 'usage-limit' && (
             <p className="rs" role="status">
-              This plan’s shared usage limit is paused right now. Open Manage usage to review it;
+              This ChatGPT plan has reached its shared usage limit. Open Manage usage to review it;
               your week stays on this device.
             </p>
           )}
@@ -93,7 +93,7 @@ export function PlanAccessCard({
               <p className="rs">
                 {visibleAccount.storage === 'OS secret store'
                   ? 'Your renewal credential stays in your OS secret store.'
-                  : `Your renewal credential stays in ${visibleAccount.storage}.`}
+                  : 'Your sign-in credential stays in a file only you can read (0600), because Linux secure storage is unavailable.'}
               </p>
               {!visibleAccount.planUsage && (
                 <p className="rs" role="status">
@@ -101,7 +101,7 @@ export function PlanAccessCard({
                 </p>
               )}
               {visibleAccount.planUsage && (
-                <label className="rs">
+                <label className="rs plan-model">
                   Model
                   <select
                     className="modelsel"
