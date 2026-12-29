@@ -47,11 +47,8 @@ describe('three.js stays out of the bundle entirely', () => {
   })
 })
 
-describe('main chunk budget (acceptance #1)', () => {
-  it('the entry stays under 500 kB and Motion features stay out of the eager graph', () => {
-    const bytes = Buffer.byteLength(entry.code)
-    expect(bytes).toBeLessThan(MAIN_CHUNK_LIMIT)
-
+describe('Motion 15 on-demand features', () => {
+  it('keeps projection, layout and drag modules out of vendor and the eager graph', () => {
     const vendor = chunks.find((chunk) => chunk.name === 'vendor')
     expect(vendor).toBeDefined()
     expect(Object.keys(vendor!.modules).filter((id) => motionOnDemand(id))).toEqual([])
@@ -71,5 +68,12 @@ describe('main chunk budget (acceptance #1)', () => {
     for (const chunk of onDemand) {
       expect(eager.has(chunk.fileName), `${chunk.fileName} is statically imported`).toBe(false)
     }
+  })
+})
+
+describe('main chunk budget (acceptance #1)', () => {
+  it('the entry chunk is under 500 kB minified', () => {
+    const bytes = Buffer.byteLength(entry.code)
+    expect(bytes).toBeLessThan(MAIN_CHUNK_LIMIT)
   })
 })

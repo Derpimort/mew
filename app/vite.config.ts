@@ -91,8 +91,6 @@ export default defineConfig({
     // categorizes each chunk by name against its budget (see CONTRIBUTING.md).
     rolldownOptions: {
       output: {
-        // Keep initialization valid while vendor captures only its direct modules.
-        strictExecutionOrder: true,
         codeSplitting: {
           groups: [
             { name: 'ai', test: pkg('ai', '@ai-sdk', '@anthropic-ai'), priority: 20 },
@@ -101,7 +99,6 @@ export default defineConfig({
               // Motion 15 loads layout and drag on demand. Keep that graph out of
               // the eager vendor chunk so its own dynamic imports stay lazy.
               test: (id) => vendorPackages.test(id) && !motionOnDemand(id),
-              includeDependenciesRecursively: false,
               priority: 10,
             },
           ],
