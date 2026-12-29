@@ -8219,6 +8219,8 @@ export const useMew = create<MewState>((set, get) => {
     async importData(json: string) {
       await storage.importJson(json)
       await get().hydrate()
+      /* MEMORY S3: the brain gets the restored copy as new; nothing is retired */
+      if (brainRecordsOn()) await records.restored().catch(() => {})
       get().tick()
       post([
         mewMsg(

@@ -55,7 +55,23 @@ const h = vi.hoisted(() => ({
   closing: [] as { isDirty: () => boolean; flush: () => Promise<void> }[],
 }))
 
-vi.mock('../../adapters/storage', () => storageMock())
+/* a backup holds memory, never the outbox's ledger or the device id (the
+   shape exportJson writes); a restore replaces memory with it */
+vi.mock('../../adapters/storage', () => {
+  const real = storageMock()
+  return {
+    ...real,
+    createDexieStorage: () => ({
+      ...real.createDexieStorage(),
+      exportJson: async () => JSON.stringify({ memory: [...fakeDb.memory.values()] }),
+      importJson: async (json: string) => {
+        fakeDb.memory.clear()
+        for (const e of (JSON.parse(json) as { memory: MemoryEvent[] }).memory)
+          fakeDb.memory.set(e.id, e)
+      },
+    }),
+  }
+})
 /* the ledger keeps its rows in Maps, over the SAME memory map storage loads */
 vi.mock('../../adapters/brain/syncStore', async (importOriginal) => {
   const real = await importOriginal<typeof import('../../adapters/brain/syncStore')>()
@@ -505,5 +521,42 @@ describe('MEMORY S3 — the brain outbox', () => {
       status: 'dismissed',
       ts: forgotAt,
     })
+  })
+
+  it('restoring an older backup re-seeds and retires nothing', async () => {
+    await boot()
+    await connect(SIDECAR)
+    await say('remember that gym starts at 7')
+    const gym = newest('preference')
+    await run(3_000)
+    expect(landed(SIDECAR.url, pageOf(gym))).toMatchObject({ status: 'active', event: gym })
+    const backup = await useMew.getState().exportData()
+    const id = device()
+
+    /* after the backup: a rule that lands, and one still waiting to go */
+    useMew.getState().confirmTaskRule(rule('deep work', 90))
+    const deep = newest('learned_rule')
+    await run(3_000)
+    expect(landed(SIDECAR.url, pageOf(deep))).toMatchObject({ status: 'active', event: deep })
+    useMew.getState().confirmTaskRule(rule('standup', 15))
+    const standup = newest('learned_rule')
+    await run(0)
+    expect(marks()).toMatchObject([{ slug: pageOf(standup) }])
+
+    h.sends.length = 0
+    await useMew.getState().importData(backup)
+    await run(10_000)
+    expect(memory().map((e) => e.id)).toEqual([gym.id])
+    /* the brain is treated as holding nothing: the backup's rule goes again,
+       and it is the only page that goes. What the backup lacks is left as the
+       brain has it, never retired: the rule that landed, and the one whose
+       mark the restore made stale */
+    expect(h.sends.map((x) => x.slug)).toEqual([pageOf(gym)])
+    expect(landed(SIDECAR.url, pageOf(gym))).toMatchObject({ status: 'active', event: gym })
+    expect(landed(SIDECAR.url, pageOf(deep))).toMatchObject({ status: 'active', event: deep })
+    expect(landed(SIDECAR.url, pageOf(standup))).toBeNull()
+    expect(marks()).toEqual([])
+    /* the device id is per install: a restore keeps it (events keep their own `by`) */
+    expect(device()).toBe(id)
   })
 })

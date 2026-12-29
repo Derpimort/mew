@@ -166,6 +166,18 @@ export function createBrainOutbox(deps: BrainSyncDeps): BrainSync {
     return draining
   }
 
+  /** A new generation: a drain from the one before stops at its next step. */
+  function restart() {
+    generation++
+    draining = null
+    rerun = null
+    holdUntil = 0
+    failures = 0
+    if (timer) clearTimeout(timer)
+    timer = null
+    timerAt = Infinity
+  }
+
   /** Mark again any page whose render no longer matches what last landed,
       then send what waited. */
   async function boot() {
@@ -176,14 +188,7 @@ export function createBrainOutbox(deps: BrainSyncDeps): BrainSync {
         () => drain(true)
       )
     }
-    generation++
-    draining = null
-    rerun = null
-    holdUntil = 0
-    failures = 0
-    if (timer) clearTimeout(timer)
-    timer = null
-    timerAt = Infinity
+    restart()
     try {
       const key = deps.brainKey()
       const s = st()
@@ -223,6 +228,21 @@ export function createBrainOutbox(deps: BrainSyncDeps): BrainSync {
       await schedule()
     },
     drain,
+    /* A restore replaced the local copy. What landed before is no guide to
+       it: an older backup would read as rules let go, and a mark for a page
+       the backup lacks would render retired. So the brain is treated as
+       holding nothing: every page the restored copy holds goes again, and a
+       page it does not hold is left as the brain has it. */
+    async restored() {
+      restart()
+      const key = deps.brainKey()
+      const device = await by()
+      const now = deps.now()
+      await st().restored(
+        refsOf(deps.memory()).map((ref) => dirtyRow(key, slugOfRef(ref, device), ref, now, now))
+      )
+      await drain(true)
+    },
     observe() {
       if (!brainRecordsOn()) return
       const ready = deps.ready()

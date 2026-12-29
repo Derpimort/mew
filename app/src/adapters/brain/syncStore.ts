@@ -104,6 +104,12 @@ export interface OutboxLedger {
   retiredAt(): Promise<Record<string, number>>
   /** This device's id, minted once and kept. */
   deviceId(): Promise<string>
+  /** The local copy was replaced (a restore): what landed on any brain is
+      no guide to it any more, so every base row, mark and retire time goes,
+      every brain's change feed starts over (S4 reads each page against the
+      empty base), and `marks` (every page the restored copy holds) are set
+      in their place. */
+  restored(marks: DirtyRow[]): Promise<void>
   /** Record what a brain holds, page by page, with no memory write. */
   setBase(rows: BaseRow[]): Promise<void>
   /** Make what the brain held local: memory rows, retire times, what landed
@@ -128,6 +134,13 @@ const rowKey = (brainKey: string, slug: string) => `${brainKey}\u0000${slug}`
 const RETIRED_KEY = 'brainRetired'
 /** kv key of each brain's SyncState (MEMORY S4), by brainKey */
 const SYNC_STATE_KEY = 'brainSyncState'
+
+/** Every brain's change feed from the start (a restore: the reconcile reads
+    every page against an empty base), keeping which brain it is. */
+function fromTheStart(all: unknown): Record<string, SyncState> {
+  const prev = (all ?? {}) as Record<string, SyncState>
+  return Object.fromEntries(Object.entries(prev).map(([k, st]) => [k, { ...st, cursor: null }]))
+}
 
 /** The retire times after an adoption sets or clears some. */
 function retiresSet(
@@ -201,6 +214,13 @@ export function createMemoryOutboxLedger(t: OutboxTables): OutboxLedger & {
     },
     async mark(rows) {
       putMarks(rows)
+    },
+    async restored(marks) {
+      tables.base.clear()
+      tables.dirty.clear()
+      tables.kv.delete(RETIRED_KEY)
+      tables.kv.set(SYNC_STATE_KEY, fromTheStart(tables.kv.get(SYNC_STATE_KEY)))
+      putMarks(marks)
     },
     async dirty(brainKey) {
       return [...tables.dirty.values()].filter((r) => r.brainKey === brainKey)
@@ -299,6 +319,16 @@ export function createDexieOutboxLedger(): OutboxLedger {
     },
     async mark(rows) {
       await db.transaction('rw', [db.brainDirty], () => putMarks(rows))
+    },
+    async restored(marks) {
+      await db.transaction('rw', [db.brainDirty, db.brainBase, db.kv], async () => {
+        await db.brainBase.clear()
+        await db.brainDirty.clear()
+        await db.kv.delete(RETIRED_KEY)
+        const feeds = fromTheStart((await db.kv.get(SYNC_STATE_KEY))?.value)
+        await db.kv.put({ key: SYNC_STATE_KEY, value: feeds })
+        await putMarks(marks)
+      })
     },
     async dirty(brainKey) {
       return db.brainDirty.where('brainKey').equals(brainKey).toArray()
