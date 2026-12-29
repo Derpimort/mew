@@ -412,6 +412,47 @@ describe('MEMORY S4 — reconcile', () => {
     expect(onBrain(slug)).toMatchObject({ event: { pref: { value: 'starts 09:00' } } })
   })
 
+  /* the three checks MEW's reader makes on a rule page that parses */
+  type Fence = Record<string, unknown> & { _mew?: { v: number } }
+  const editFence = (body: string, change: (f: Fence) => void) => {
+    const json = /```json\n([\s\S]*?)\n```/.exec(body)![1]
+    const fence = JSON.parse(json) as Fence
+    change(fence)
+    return body.replace(json, () => JSON.stringify(fence, null, 2))
+  }
+  it.each<[string, (f: Fence) => void, (slug: string) => string]>([
+    [
+      'whose "match" now names another rule',
+      (f) => (f.match = 'swim'),
+      (slug) =>
+        `I'm leaving your brain's page ${slug} as it is, since its "match" now names another rule, and I keep planning with the rule I know. To rename a rule, tell me here.`,
+    ],
+    [
+      'a newer MEW wrote',
+      (f) => (f._mew!.v = RECORD_V + 1),
+      (slug) =>
+        `I'm leaving your brain's page ${slug} as a newer MEW wrote it, and I keep planning with my own copy of that rule.`,
+    ],
+    [
+      'an older MEW wrote',
+      (f) => delete f._mew,
+      (slug) =>
+        `I'm leaving your brain's page ${slug} as an older MEW wrote it, and I keep planning with my own copy of that rule.`,
+    ],
+  ])('a page %s is left as it is, and named once', async (_, change, note) => {
+    const { slug } = await gymAtSeven()
+    brainSide.edit(slug, (body) => editFence(body, change))
+    const held = h.pages.get(slug)!.body
+
+    await nextSync()
+    await nextSync()
+    expect(mewSaid(/leaving your brain's page/).map((m) => m.body)).toEqual([note(slug)])
+    expect(mewSaid(/^From your brain/)).toEqual([])
+    expect(h.pages.get(slug)!.body).toBe(held)
+    await say('add gym tomorrow')
+    expect(placed(/gym/i)?.startMin).toBe(7 * 60)
+  })
+
   it('a page deleted in gbrain is a forget here, with undo', async () => {
     const { pref, slug } = await gymAtSeven()
 
