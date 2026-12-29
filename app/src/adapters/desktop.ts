@@ -85,6 +85,39 @@ export async function writeBackup(json: string): Promise<void> {
   }
 }
 
+/** MEMORY S6: the copy kept from before the brain became where memory is
+    kept. Undated, so the rotation above never prunes it. */
+const BEFORE_BRAIN = `${DIR}/mew-backup-before-brain.json`
+
+/** Where that copy lives, for display. */
+export function safetyBackupPath(): string {
+  return 'Documents/MEW/mew-backup-before-brain.json'
+}
+
+/** Keep the local copy as it is before memory moves into the brain. The
+    first one written is the one kept: a later move (another brain, or a move
+    picked up again) leaves it as it is. true once it is on disk, false when
+    it could not be written, null in a plain browser (no disk to keep it on). */
+export async function writeSafetyBackup(json: () => Promise<string>): Promise<boolean | null> {
+  const t = api()
+  if (!t) return null
+  const baseDir = t.path.BaseDirectory.Document
+  try {
+    await t.fs.readTextFile(BEFORE_BRAIN, { baseDir })
+    return true
+  } catch {
+    /* not there yet: write it */
+  }
+  try {
+    await t.fs.mkdir(DIR, { baseDir, recursive: true })
+    await t.fs.writeTextFile(BEFORE_BRAIN, await json(), { baseDir })
+    return true
+  } catch (err) {
+    log.warn('backup/before-brain', { note: 'the move waits for this copy' }, err)
+    return false
+  }
+}
+
 export async function readBackup(): Promise<string | null> {
   const t = api()
   if (!t) return null

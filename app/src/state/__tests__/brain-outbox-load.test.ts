@@ -142,7 +142,13 @@ const boot = async () => {
   await freshStore(useMew, {
     at: WED,
     blocks: [DECK] as never,
-    settings: { sustenance: 'off', brainEnabled: true, brainUrl: BRAIN } as never,
+    /* your own gbrain, and you said yes to keeping memory there */
+    settings: {
+      sustenance: 'off',
+      brainEnabled: true,
+      brainUrl: BRAIN,
+      brainRecords: true,
+    } as never,
     pristine,
   })
   await run(0)

@@ -1092,7 +1092,11 @@ export function createBrainOutbox(deps: BrainSyncDeps): BrainSync {
       await drain(true)
     },
     observe() {
-      if (!brainRecordsOn()) return
+      /* switched off: the next switch-on is a boot of its own */
+      if (!brainRecordsOn()) {
+        wasReady = false
+        return
+      }
       const ready = deps.ready()
       const brain = `${deps.brainKey()}|${deps.brainOn()}|${deps.link()}`
       if (ready !== wasReady) {

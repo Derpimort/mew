@@ -177,7 +177,13 @@ const boot = async (memory: MemoryEvent[] = []) => {
     /* a profile with a week in it (an empty one is seeded fresh) */
     blocks: [REVIEW] as never,
     memory,
-    settings: { sustenance: 'off', brainEnabled: true, brainUrl: BRAIN } as never,
+    /* your own gbrain, and you said yes to keeping memory there (S6 asks once) */
+    settings: {
+      sustenance: 'off',
+      brainEnabled: true,
+      brainUrl: BRAIN,
+      brainRecords: true,
+    } as never,
     pristine,
   })
   await run(0)

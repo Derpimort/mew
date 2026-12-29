@@ -440,6 +440,13 @@ export interface Settings {
   /** Recall scope: MEW's own pages only (default) or the whole shared brain
       — strictly opt-in; whole-brain in a calendar is noise until it isn't. */
   brainScope: 'mew' | 'all'
+  /** MEMORY S6: the brain is where MEW keeps its memory (every change saved
+      on this device first). Unset: on with the desktop's built-in brain;
+      with your own gbrain MEW asks once, since memory would then leave this
+      device. Off: the copy on this device is the record. */
+  brainRecords?: boolean
+  /** MEMORY S6: MEW has asked once whether your own gbrain keeps its memory */
+  brainRecordsAsked?: boolean
   /** Backfill ledger (#249), machine state like dismissedEvents — not a
       preference. Per-brain watermark: the newest event ts that brain has
       already been OFFERED (live dispatch or replay), keyed by

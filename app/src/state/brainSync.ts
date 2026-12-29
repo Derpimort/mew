@@ -54,8 +54,18 @@
      rule, a newer or older MEW's format) is left exactly as it is, named
      once per edit in a note, and never overwritten.
 
-   Behind the switch brainRecords, off: with it off, nothing here runs and the
-   store writes memory exactly as before. S6 turns it on.
+   The move (MEMORY S6): the first sync with a brain that has no mew/meta
+   moves memory in. It keeps a safety backup first, takes what the brain
+   already holds (an older MEW's pages upgrade in place, and a newer forget
+   here still wins), marks every page, sends them, reads each one back, and
+   writes mew/meta last. Until then the local copy is the authority: nothing
+   is read as a delete and no chat is pruned. A move that stops anywhere is
+   picked up by the next sync.
+
+   The switch is the setting brainRecords: unset, it is on with the
+   desktop's built-in brain, and for your own gbrain MEW asks once. Off,
+   nothing here runs, the copy on this device is the record, and nothing in
+   the brain is deleted.
 
    This module is the switch and a door: the drain itself (state/brainOutbox,
    with the page codec and the ledger) loads on first use, so first paint
@@ -65,13 +75,24 @@ import type { BrainPort } from '../adapters/brain/types'
 import type { OutboxLedger } from '../adapters/brain/syncStore'
 import type { MemoryEvent } from '../domain/types'
 
-/* The switch. Off until S6 makes it a setting, on by default on desktop. */
+/* The switch, set from the setting (brainRecordsWanted) on every store
+   change. */
 let recordsOn = false
 export function brainRecordsOn(): boolean {
   return recordsOn
 }
 export function setBrainRecords(on: boolean): void {
   recordsOn = on
+}
+
+/** Whether the brain keeps MEW's memory: the setting, or when it is unset,
+    on with the desktop's built-in brain (your own gbrain is asked once, and
+    stays off until you say yes; the web build keeps memory on the device). */
+export function brainRecordsWanted(
+  s: { brainRecords?: boolean; brainEnabled: boolean },
+  desktop: boolean
+): boolean {
+  return s.brainRecords ?? (desktop && !s.brainEnabled)
 }
 
 export interface BrainSyncDeps {
@@ -161,16 +182,40 @@ export interface BrainSync {
   reconcile(): Promise<void>
 }
 
+/* MEMORY S6: where memory stands, for Settings; null until the outbox has
+   reported, or while the switch is off */
+let recordsState: BrainRecordsStatus | null = null
+const recordsListeners = new Set<() => void>()
+export function brainRecordsStatus(): BrainRecordsStatus | null {
+  return recordsOn ? recordsState : null
+}
+export function onBrainRecordsStatus(listener: () => void): () => void {
+  recordsListeners.add(listener)
+  return () => recordsListeners.delete(listener)
+}
+function setRecordsState(next: BrainRecordsStatus | null) {
+  if (next?.waiting === recordsState?.waiting && next?.phase === recordsState?.phase) return
+  recordsState = next
+  for (const l of recordsListeners) l()
+}
+
 /** The outbox, loaded on first use. Until it has loaded, calls wait for it;
     after, observe runs in step with the store. */
 export function createBrainSync(deps: BrainSyncDeps): BrainSync {
   let outbox: BrainSync | null = null
   let loading: Promise<BrainSync> | null = null
+  const reporting: BrainSyncDeps = {
+    ...deps,
+    status(next) {
+      setRecordsState(next)
+      deps.status?.(next)
+    },
+  }
   /* a load that failed (a chunk missing after a partial update) is tried
      again on the next call, never kept */
   const load = () =>
     (loading ??= import('./brainOutbox').then(
-      (m) => (outbox = m.createBrainOutbox(deps)),
+      (m) => (outbox = m.createBrainOutbox(reporting)),
       (err: unknown) => {
         loading = null
         throw err
@@ -184,7 +229,8 @@ export function createBrainSync(deps: BrainSyncDeps): BrainSync {
     restored: async () => (await load()).restored(),
     reconcile: async () => (await load()).reconcile(),
     observe() {
-      if (!recordsOn) return
+      /* off, a loaded outbox still hears it, so switching on boots afresh */
+      if (!recordsOn) return outbox?.observe()
       if (outbox) outbox.observe()
       /* a failed load waits for the next store change, which tries again */ else
         void load().then(

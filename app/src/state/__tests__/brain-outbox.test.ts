@@ -315,7 +315,10 @@ describe('MEMORY S3 — the brain outbox', () => {
     await run(2_000)
     expect(h.sends).toEqual([{ url: SIDECAR.url, slug: pageOf(a) }])
 
-    useMew.getState().updateSettings({ brainEnabled: true, brainUrl: OWN_BRAIN })
+    /* your own gbrain, and you said yes to keeping memory there */
+    useMew
+      .getState()
+      .updateSettings({ brainEnabled: true, brainUrl: OWN_BRAIN, brainRecords: true })
     await run(0)
     h.release!()
     await run(0)
@@ -507,8 +510,8 @@ describe('MEMORY S3 — the brain outbox', () => {
   })
 
   it('with the switch off, a new event is exactly what it was', async () => {
-    setBrainRecords(false)
     await boot()
+    useMew.getState().updateSettings({ brainRecords: false })
     useMew.getState().confirmTaskRule(rule('deck polish', 60))
     const learned = newest('learned_rule')
     expect(Object.keys(learned).sort()).toEqual(['dayKey', 'id', 'kind', 'rule', 'ts'])
