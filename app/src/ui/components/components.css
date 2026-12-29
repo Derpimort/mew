@@ -919,6 +919,10 @@
   box-shadow: inset 0 0 0 1.4px var(--ice-bd);
   cursor: default;
 }
+/* a past day reads dimmed. Its opacity makes the column a stacking context,
+   so during a drop into a past day a noted neighbour's dashed outline paints
+   under the ghost; there the ghost's own 'with a note' chip (a grid sibling,
+   above the ghost) carries the cue. Today and later columns show both. */
 .nxb-col.past {
   opacity: 0.45;
 }
