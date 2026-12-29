@@ -75,7 +75,25 @@ await page.click('.navlink:has-text("settings")')
 await page.waitForSelector('.set-card h2')
 const row = page.locator('.set-row', { hasText: 'Desktop auto-backup' })
 check((await row.count()) === 1, 'Settings shows the Desktop auto-backup row')
-await row.scrollIntoViewIfNeeded().catch(() => {})
+const serverRow = page.locator('.set-row', { hasText: 'Local tool server' })
+check((await serverRow.count()) === 1, 'Settings shows the Local tool server row')
+const serverToggle = serverRow.locator('[role=switch]')
+check(
+  (await serverToggle.getAttribute('aria-checked')) === 'true',
+  'the local tool server defaults on'
+)
+await serverToggle.click()
+await page.waitForFunction(() =>
+  window.__tauri.invokes.some(
+    (call) => call.cmd === 'mcp_server_set_enabled' && call.args?.enabled === false
+  )
+)
+check(
+  (await serverToggle.getAttribute('aria-checked')) === 'false',
+  'the server switch turns the listener off'
+)
+await serverToggle.click()
+await serverRow.scrollIntoViewIfNeeded().catch(() => {})
 await shot(page, `${out}/desktop-2-settings-row.png`)
 
 /* 3 · accepting restores the week through the real store */

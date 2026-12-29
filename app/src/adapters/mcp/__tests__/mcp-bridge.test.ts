@@ -1,6 +1,10 @@
 import { readFileSync } from 'node:fs'
+import { createElement } from 'react'
+import { renderToStaticMarkup } from 'react-dom/server'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { DEFAULT_SETTINGS } from '../../../domain/types'
+import { useMew } from '../../../state/store'
+import { PrivacyModelCard } from '../../../ui/pages/SettingsPage'
 import { setMcpServerEnabled } from '../../desktop'
 import { startMcpBridge } from '../bridge'
 
@@ -177,12 +181,10 @@ describe('local tool server lifecycle', () => {
   })
 
   it('gives the desktop owner a reachable local-server switch', () => {
-    const settings = readFileSync(
-      new URL('../../../ui/pages/SettingsPage.tsx', import.meta.url),
-      'utf8'
-    )
-    expect(settings).toContain('t="Local tool server"')
-    expect(settings).toContain('on={settings.mcpServer}')
-    expect(settings).toContain('updateSettings({ mcpServer: !settings.mcpServer })')
+    fakeDesktop()
+    useMew.setState({ settings: DEFAULT_SETTINGS })
+    const html = renderToStaticMarkup(createElement(PrivacyModelCard))
+    expect(html).toContain('Local tool server')
+    expect(html).toMatch(/role="switch"[^>]*aria-checked="true"/)
   })
 })
