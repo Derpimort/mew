@@ -17,6 +17,55 @@ export interface BrainPage {
   links?: string[]
   /** timeline entries to attach: date is YYYY-MM-DD */
   timeline?: { slug: string; date: string; summary: string }[]
+  title?: string
+  /** server-stamped metadata, present on pages read from the brain */
+  updatedAt?: string
+  deletedAt?: string | null
+}
+
+export interface BrainRecordPage extends BrainPage {
+  type: string
+  title: string
+  tags: string[]
+  body: string
+}
+
+export class BrainToolError extends Error {
+  readonly code: string
+
+  constructor(code: string, message: string) {
+    super(message)
+    this.name = 'BrainToolError'
+    this.code = code
+  }
+}
+
+/** A refusal that retrying cannot fix (invalid parameters, content gate). */
+export class BrainRejected extends BrainToolError {
+  constructor(code: string, message: string) {
+    super(code, message)
+    this.name = 'BrainRejected'
+  }
+}
+
+/** The pinned feed cannot resume a full page sharing one exact timestamp. */
+export class BrainCursorError extends Error {
+  constructor(message: string) {
+    super(message)
+    this.name = 'BrainCursorError'
+  }
+}
+
+export interface BrainChange {
+  slug: string
+  updatedAt: string
+  deletedAt: string | null
+}
+
+export interface BrainChanges {
+  pages: BrainChange[]
+  /** pass back as `after` on the next sync; null only for an empty first sync */
+  cursor: string | null
 }
 
 export interface RecallOpts {
@@ -34,6 +83,20 @@ import type { PrefPayload } from '../../domain/types'
 export interface BrainPort {
   /** Fire-and-forget write; failures warn and flip health, never throw. */
   ingest(page: BrainPage): Promise<void>
+  /** Durable record write for the sync outbox. Rejects when disabled or when
+      the brain does not acknowledge the write. BrainRejected is permanent. */
+  putRecord(page: BrainRecordPage): Promise<void>
+  /** mew-record pages, ascending, with a one-minute lookback behind `after` for
+      transaction-start timestamps on Postgres. Callers hash-filter the overlap.
+      opts.tag lists the legacy chat-digest pages; that import runs on connect
+      until every page has come home, and again after a restore. The cursor is the
+      greatest of `after` and the returned server timestamps. */
+  listChanged(
+    after?: string,
+    opts?: { includeDeleted?: boolean; tag?: string }
+  ): Promise<BrainChanges>
+  /** A page with its server metadata; null only when the brain says it is absent. */
+  getPage(slug: string): Promise<BrainPage | null>
   /** Hybrid recall: short, citable lines for the model's context. [] is a
       real empty answer; null means the brain didn't answer (unreachable or
       errored) — degraded, not empty, so callers can say so instead of

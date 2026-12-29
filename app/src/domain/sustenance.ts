@@ -9,6 +9,7 @@
    makes that a named last resort, never a silent preference. */
 
 import type { Block, PrefPayload, ScaffoldMealId, ScaffoldMealPlan, Tag } from './types'
+import type { PlacementNote } from './preview'
 import { parseTimeValue, resolveTaskSpec, type LearnedRule } from './prefs'
 import { fmtTime } from './time'
 import { blocksForDay } from './week'
@@ -165,6 +166,29 @@ export function validateMealPlacement(
   // crowding of a paired meal-class block on the day drops it below 1
   const spaced = mealAdjacencyPenalty(cls, place.startMin, dayBlocks) === 1
   return { cls, inWindow, spaced, ok: inWindow && spaced }
+}
+
+/** PLANNER 1b (browser check 4d): a meal the owner moves, by drag or by a
+    named time, lands where they put it. When that sits outside the meal's
+    usual window, this names the window (the nearest one, with the rulebook
+    applied) as a note for the reply and the put-back offer; null inside a
+    window, or for a title that names no meal. */
+export function mealWindowNote(
+  title: string,
+  startMin: number,
+  endMin: number,
+  prefs: PrefPayload[] = [],
+  base?: readonly MealWindow[]
+): PlacementNote | null {
+  const cls = mealClassOf(title)
+  if (!cls) return null
+  const wins = mealWindowFor(cls, prefs, base)
+  if (wins.some((w) => startMin >= w.startMin && endMin <= w.endMin)) return null
+  const near = wins.reduce((a, b) => (distTo(b, startMin) < distTo(a, startMin) ? b : a))
+  return {
+    kind: 'window',
+    text: `sits outside ${cls}'s usual window, ${fmtTime(near.startMin)}–${fmtTime(near.endMin)}`,
+  }
 }
 
 /** What to do with a meal placed at an EXPLICIT time. `ok` — already sane (or

@@ -28,7 +28,8 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   key, and one undo brings back the last change. Weekly budgets ("at least 21h of personal time a
   week") and flexible shapes ("lunch between 11:00 and 13:30 for 45-60 min") are remembered the
   same way, MEW keeps up to 40 standing rules (up from 15), and a rule that said "never moves" now
-  reads "stays where it is".
+  reads "stays where it is". A rank said alone ("put dinner last") moves what is already on the
+  list and offers to add anything else, and "put paperwork at 22:00" moves the block by that name.
 - Ask "does today fit?" and MEW measures the day against your hours, with every flexible piece at
   its shortest and at its longest: "fits at your minimums with zero slack; at your maximums it runs
   2h over". Ask "how is personal time this week?" or "how are my budgets?" and it reads each budget
@@ -47,8 +48,14 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
 - A time you name now lands where you said, even over a meeting, a calendar event or your protected
   rest, typed or dragged. MEW names what it shares time with and puts "put it back" (or the nearest
   clear time) one tap away. A calendar event you drag becomes your own copy, your calendar stays as it
-  was, and "put it back" or undo brings the event back, following your calendar again. A meal the model times outside its usual window lands as
-  placed, with its in-window slot one tap away. MEW's own picks still go around all of these.
+  was, and "put it back" or undo brings the event back, following your calendar again. A block you
+  drag onto a protected block lands there and the protected block stays where it is. A meal you
+  move outside its usual window lands there, the reply names the window, and "put it back" waits;
+  a meal the model times outside its window lands as placed, with its in-window slot one tap away.
+  MEW's own picks still go around all of these.
+- Condensed chat days now stay on this device, travel in backups, and restore without a brain.
+  Digests the brain already holds come home the next time MEW connects to it, and restoring a
+  backup from an earlier version keeps the ones on this device.
 
 ### Under the hood
 - The main-bundle CI budget rises from 440 KB to 520 KB for v2026.12-rc2, making room for
@@ -67,6 +74,14 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   JSON block, and read back exactly. Dates and times like 2026-12-29 and 7:00 stay as written, and
   an older MEW on the same brain still reads every rule this one keeps. The pages MEW writes today
   stay exactly as they are until that switch.
+- Brain sync gains acknowledged record writes, complete change-feed pagination, and page reads that
+  recognise a missing page.
+- MEW can keep its brain in step with what it remembers: each memory change is saved on the device
+  together with a note that its page needs sending, and the page goes once the brain answers. Ten
+  quick edits send one page, a change made while the brain is away goes the moment it is back, and a
+  launch after a crash or a quit sends whatever was still waiting. Restoring a backup sends the
+  restored memory afresh and leaves alone whatever the backup lacks. It loads only when switched on,
+  and stays off until the brain becomes MEW's memory of record, so MEW behaves exactly as today.
 
 ## [2026.12.0] — 2026-12-29
 

@@ -194,7 +194,7 @@ export function startResize(b: Block, edge: 'top' | 'bottom'): DragState {
     minute (snapped to the grid), the opposite edge stays anchored. Clamped so
     the block keeps its MIN_RESIZE_MIN floor and never runs past midnight — the
     same bounds the keyboard resize and the edit executor hold. Pure — the store
-    decides whether the new length is allowed (a clash still bounces). */
+    decides how the new length lands (with a note beside held time). */
 export function resizeTo(
   drag: DragState,
   clientY: number,

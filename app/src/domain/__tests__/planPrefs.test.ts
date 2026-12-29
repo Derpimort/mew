@@ -19,6 +19,7 @@ import {
   priorityLine,
   priorityOrder,
   priorityPref,
+  specValueText,
 } from '../planPrefs'
 import { flexOverride } from '../prefs'
 import type { PrefPayload } from '../types'
@@ -45,6 +46,18 @@ describe('PLANNER slice 2 — the keyless grammar', () => {
     ])
     expect(parsePriorityList('priorities: fitness, Fitness, work')).toEqual(['fitness', 'work'])
     expect(parsePriorityList('paperwork first')).toBeNull()
+    /* "and" inside a name stays whole when the list has commas; it splits the
+       last item only, the way a list ends */
+    expect(parsePriorityList('priorities: partner time and family, work')).toEqual([
+      'partner time and family',
+      'work',
+    ])
+    expect(parsePriorityList('priorities: fitness, paperwork, and work')).toEqual([
+      'fitness',
+      'paperwork',
+      'work',
+    ])
+    expect(parsePriorityList('priorities: fitness and work')).toEqual(['fitness', 'work'])
   })
 
   it('the chat grammar routes set, show, move and forget', () => {
@@ -58,7 +71,15 @@ describe('PLANNER slice 2 — the keyless grammar', () => {
       op: 'move',
       match: 'paperwork',
       to: 1,
+      named: false,
     })
+    expect(parseCommand('rank paperwork second', NOW).priorities).toEqual({
+      op: 'move',
+      match: 'paperwork',
+      to: 2,
+    })
+    for (const ask of ['put paperwork 2nd on my priorities', 'put paperwork at 2nd place'])
+      expect(parseCommand(ask, NOW).priorities).toEqual({ op: 'move', match: 'paperwork', to: 2 })
     expect(parseCommand('make work my second priority', NOW).priorities).toEqual({
       op: 'move',
       match: 'work',
@@ -73,6 +94,7 @@ describe('PLANNER slice 2 — the keyless grammar', () => {
       op: 'move',
       match: 'fitness',
       to: 'last',
+      named: false,
     })
     expect(parseCommand('forget paperwork', NOW)).toEqual({
       kind: 'forget',
@@ -96,6 +118,39 @@ describe('PLANNER slice 2 — the keyless grammar', () => {
       'remember'
     )
     expect(parseCommand('move gym to 9am', NOW).kind).not.toBe('priorities')
+  })
+
+  it('a date stays a date, and a rank said alone is marked so (review #255)', () => {
+    /* a number counts only beside "priority", "place" or "on my priorities" */
+    for (const ask of [
+      'put the review on 12th',
+      'put the dentist on the 5th',
+      'put the dentist on the fifth',
+      'put the review 12th',
+    ])
+      expect(parseCommand(ask, NOW).kind).not.toBe('priorities')
+    /* a word rank alone moves only what is ranked: the floor offers the rest */
+    expect(parseCommand('put the call first', NOW).priorities).toEqual({
+      op: 'move',
+      match: 'call',
+      to: 1,
+      named: false,
+    })
+    expect(parseCommand('put dinner last', NOW).priorities).toMatchObject({ named: false })
+  })
+
+  it('"put paperwork at 22:00" is a move that falls back to a capture', () => {
+    expect(parseCommand('put Paperwork at 22:00', NOW)).toEqual({
+      kind: 'move',
+      query: 'paperwork',
+      toStartMin: 22 * 60,
+      orCapture: 'put Paperwork at 22:00',
+    })
+    expect(parseCommand('put paperwork at 9pm tomorrow', NOW)).toMatchObject({
+      kind: 'move',
+      toStartMin: 21 * 60,
+      toDayKey: '1',
+    })
   })
 
   it('a weekly budget, said on its own or after "remember"', () => {
@@ -186,6 +241,50 @@ describe('PLANNER slice 2 — the ranking a reorder needs', () => {
     ]
     expect(priorityOrder(prefs)).toEqual(['paperwork', 'fitness', 'work'])
     expect(priorityLine(prefs)).toBe('1 paperwork · 2 fitness · 3 work')
+  })
+})
+
+describe('PLANNER slice 2 — words from a spec, and a tag given anew (review #255)', () => {
+  it('every planner spec reads as one positive line', () => {
+    expect(specValueText({ t: 'priority', rank: 2 })).toBe('priority 2')
+    expect(specValueText({ t: 'budget', unit: 'min', floor: 120 })).toBe('at least 2h a week')
+    expect(specValueText({ t: 'anchor', atMin: 18 * 60 + 45, toleranceMin: 15 })).toBe(
+      'at 18:45, give or take 15 min'
+    )
+    expect(
+      specValueText({
+        t: 'flex',
+        minMin: 45,
+        maxMin: 60,
+        earliestStartMin: 11 * 60,
+        latestStartMin: 13 * 60 + 30,
+      })
+    ).toBe('45–60 min, starting between 11:00 and 13:30')
+    expect(
+      specValueText({
+        t: 'float',
+        startMin: 20 * 60 + 30,
+        endMin: 21 * 60 + 15,
+        uses: ['reading', 'gaming'],
+      })
+    ).toBe('reading or gaming, 20:30–21:15')
+    expect(specValueText({ t: 'if-then', when: 'it rains', then: 'walk indoors' })).toBe(
+      'when it rains, walk indoors'
+    )
+  })
+
+  it('a reorder gives an entry the tag it was handed, and keeps the others own', () => {
+    const now = [priorityPref('fitness', 1, 's'), priorityPref('work', 2, 's', 'work')]
+    const { set } = priorityChanges(now, ['fitness', 'work', 'deep work'], 'x', {
+      'deep work': 'work',
+    })
+    expect(set.map((p) => [p.match, p.spec])).toEqual([
+      ['deep work', { t: 'priority', rank: 3, tag: 'work' }],
+    ])
+    /* a tag handed to an entry already at its rank is still a change */
+    expect(priorityChanges(now, ['fitness', 'work'], 'x', { fitness: 'health' }).set).toEqual([
+      priorityPref('fitness', 1, 'x', 'health'),
+    ])
   })
 })
 

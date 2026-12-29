@@ -139,6 +139,7 @@ export function runIntent(
           // #49 allowOverlap is model-only — the keyless floor never grants one, so it is
           // absent rather than passed as undefined; the executor's default stands either way
           fromDayOffset: intent.fromDayOffset, // #160: a day the ask named pins WHICH block moves
+          ...(intent.orCapture ? { orCapture: intent.orCapture } : {}),
         })
       )
     case 'capture':
@@ -264,13 +265,26 @@ export function runIntent(
       const pr = intent.priorities ?? { op: 'show' as const }
       const current = priorityOrder(ctx.prefs ?? [])
       if (pr.op === 'set') return exec.reorderPriorities({ order: pr.order, stated: rawText })
-      if (pr.op === 'move')
+      if (pr.op === 'move') {
+        /* a rank in words alone ("put dinner last") moves what is already
+           ranked; anything else is offered, since it may be about the day */
+        const ranked = current.some((m) => m.trim().toLowerCase() === pr.match.toLowerCase())
+        if (pr.named === false && !ranked) {
+          const rank = pr.to === 'last' ? current.length + 1 : Math.min(pr.to, current.length + 1)
+          return quietIfChoices(
+            exec.offerChoices({
+              prompt: `Add ${pr.match} to your priorities at ${rank}?`,
+              options: [{ label: `add it at ${rank}`, reply: `make ${pr.match} priority ${rank}` }],
+            })
+          )
+        }
         return exec.reorderPriorities({
           order: movedOrder(current, pr.match, pr.to),
           stated: rawText,
         })
+      }
       return current.length
-        ? `Your priorities, first first: ${current.map((m, i) => `${i + 1} ${m}`).join(' · ')}.`
+        ? `Your priorities, in order: ${current.map((m, i) => `${i + 1} ${m}`).join(' · ')}.`
         : `Your priorities are open. Say "priorities: fitness, paperwork, work" and I'll keep that order.`
     }
     case 'fit':

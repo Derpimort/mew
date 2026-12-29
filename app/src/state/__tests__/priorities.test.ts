@@ -114,7 +114,7 @@ describe('PLANNER slice 2 — priorities by talk', () => {
     await say('priorities: fitness, paperwork, work')
     await say('make work my top priority')
     await say('what are my priorities?')
-    expect(lastMew()).toBe('Your priorities, first first: 1 work · 2 fitness · 3 paperwork.')
+    expect(lastMew()).toBe('Your priorities, in order: 1 work · 2 fitness · 3 paperwork.')
   })
 
   it('forget, then undo, restores', async () => {
@@ -123,7 +123,7 @@ describe('PLANNER slice 2 — priorities by talk', () => {
     const memoryBefore = useMew.getState().memory
     await say('forget paperwork')
     expect(lastMew()).toBe(
-      'Let go — paperwork → priority 2. Your priorities now: 1 fitness · 2 work. "Undo that" brings it back.'
+      'Let go of paperwork (priority 2). Your priorities now: 1 fitness · 2 work. "Undo that" brings it back.'
     )
     expect(order()).toEqual(['fitness', 'work'])
     expect(rulebook().find((p) => p.match === 'work')!.spec).toEqual({ t: 'priority', rank: 2 })
@@ -142,7 +142,7 @@ describe('PLANNER slice 2 — priorities by talk', () => {
     await say('put fitness first')
     await say('forget fitness')
     expect(lastMew()).toBe(
-      'Let go — fitness → priority 1. Your priorities now: 1 paperwork · 2 work. "Undo that" brings it back.'
+      'Let go of fitness (priority 1). Your priorities now: 1 paperwork · 2 work. "Undo that" brings it back.'
     )
     await say('undo that')
     /* fitness comes back; paperwork and work close up again, named once each */
@@ -158,10 +158,48 @@ describe('PLANNER slice 2 — priorities by talk', () => {
     await say('priorities: fitness, work')
     expect(order()).toEqual(['fitness', 'work'])
     expect(lastMew()).toBe(
-      'Priorities set — 1 fitness · 2 work. paperwork came off the list; "put paperwork last" brings it back.'
+      'Priorities set — 1 fitness · 2 work. paperwork came off the list; "put paperwork last on my priorities" brings it back.'
     )
-    await say('put paperwork last')
+    await say('put paperwork last on my priorities')
     expect(order()).toEqual(['fitness', 'work', 'paperwork'])
+  })
+
+  it('a rank said alone moves what is ranked, offers the rest, and leaves dates to the day (review #255)', async () => {
+    await boot()
+    await say('priorities: fitness, paperwork')
+    const before = priorityEvents().length
+    const chips = () => useMew.getState().chat.filter((m) => m.choices?.length)
+    for (const ask of ['put the review on 12th', 'put the dentist on the 5th']) await say(ask)
+    expect(chips()).toHaveLength(0)
+    await say('put the call first')
+    await say('put dinner last')
+    /* neither writes a priority; each is offered, as a chip */
+    expect(priorityEvents()).toHaveLength(before)
+    expect(order()).toEqual(['fitness', 'paperwork'])
+    expect(chips().map((m) => [m.body, m.choices!.map((c) => [c.label, c.reply])])).toEqual([
+      ['Add call to your priorities at 1?', [['add it at 1', 'make call priority 1']]],
+      ['Add dinner to your priorities at 3?', [['add it at 3', 'make dinner priority 3']]],
+    ])
+    const offer = chips().at(-1)!
+    await useMew.getState().pickChoice(offer.id, offer.choices![0].id)
+    await settle((ms) => vi.advanceTimersByTime(ms))
+    expect(order()).toEqual(['fitness', 'paperwork', 'dinner'])
+    /* a ranked entry still moves on a rank said alone */
+    await say('put dinner first')
+    expect(order()).toEqual(['dinner', 'fitness', 'paperwork'])
+  })
+
+  it('"put paperwork at 17:00" moves a block by that name, and is a capture when none answers', async () => {
+    await boot()
+    await say('block 1h for paperwork today at 15:00')
+    await say('put Paperwork at 17:00')
+    const paper = useMew.getState().blocks.find((b) => b.title === 'paperwork')!
+    expect(paper.startMin).toBe(17 * 60)
+    expect(lastMew()).toMatch(/^Moved — paperwork now lives today at 17:00/)
+    await say('put plant repotting at 18:00')
+    expect(useMew.getState().captures.map((c) => c.title)).toContain('put plant repotting at 18:00')
+    expect(useMew.getState().blocks.some((b) => /repotting/i.test(b.title))).toBe(false)
+    expect(order()).toEqual([])
   })
 
   it('the console reorder is one undo step, and a reorder that changes nothing spends none', async () => {
@@ -192,6 +230,46 @@ describe('PLANNER slice 2 — priorities by talk', () => {
 })
 
 describe('PLANNER slice 2 — the remember tool carries the spec and forgets', () => {
+  it('a priority at a rank is one move: the others shift, and one undo takes it back (review #255)', async () => {
+    await boot()
+    await say('priorities: fitness, paperwork, work')
+    const exec = makeExecutor()
+    const out = await runTool(
+      'remember',
+      { kind: 'priority', match: 'work', value: 'priority 1', spec: { rank: 1, tag: 'work' } },
+      exec
+    )
+    expect(out).toBe('Priorities set — 1 work · 2 fitness · 3 paperwork.')
+    expect(order()).toEqual(['work', 'fitness', 'paperwork'])
+    expect(rulebook().find((p) => p.match === 'work')!.spec).toEqual({
+      t: 'priority',
+      rank: 1,
+      tag: 'work',
+    })
+    await say('undo that')
+    expect(order()).toEqual(['fitness', 'paperwork', 'work'])
+    expect(lastMew()).toBe('Undone — put three rules back as they were.')
+  })
+
+  it('a planner rule sent as a spec alone keeps its words from the spec', async () => {
+    await boot()
+    const exec = makeExecutor()
+    await runTool(
+      'remember',
+      { kind: 'budget', match: 'paperwork', spec: { unit: 'min', floor: 120 } },
+      exec
+    )
+    expect(rulebook()[0]).toMatchObject({
+      kind: 'budget',
+      match: 'paperwork',
+      value: 'at least 2h a week',
+      stated: 'paperwork at least 2h a week',
+    })
+    expect(await runTool('remember', { kind: 'budget', match: 'gaming' }, exec)).toBe(
+      'nothing to remember — the rule needs a subject and a value'
+    )
+  })
+
   it('spec and source ride a set; op forget lets the rule go; each is one undo step', async () => {
     await boot()
     const exec = makeExecutor()
@@ -215,7 +293,7 @@ describe('PLANNER slice 2 — the remember tool carries the spec and forgets', (
       source: 'stated',
     })
     const out = await runTool('remember', { op: 'forget', kind: 'anchor', match: 'Dinner' }, exec)
-    expect(out).toBe('Let go — dinner → at 18:45, within 15 min. "Undo that" brings it back.')
+    expect(out).toBe('Let go of dinner (at 18:45, within 15 min). "Undo that" brings it back.')
     expect(rulebook()).toEqual([])
     expect(await runTool('remember', { op: 'forget', match: 'dinner' }, exec)).toMatch(
       /^Your standing rules stay as they are/

@@ -666,6 +666,9 @@ export interface ScheduleIntent {
       block is going. A weekday at the FRONT of a title ("the friday demo") is
       the title's and never a day, on both verbs: #72's decision, pinned. */
   fromDayOffset?: number
+  /** a keyless "put paperwork at 22:00": a move when a block answers to the
+      name, and these words go to the inbox when none does */
+  orCapture?: string
   toDayKey?: string
   toStartMin?: number
   /** move: a relative start shift in minutes (#320): "30 min earlier" (−30),
@@ -690,11 +693,13 @@ export interface ScheduleIntent {
       (every kind with that match when `kind` is absent) */
   forget?: { kind?: PrefKind; match: string }
   /** priorities (PLANNER slice 2): set the whole ranked list, show it, or move
-      one entry to a rank (1 = first; 'last' = the end) */
+      one entry to a rank (1 = first; 'last' = the end). `named: false` marks
+      a move whose words name a rank alone ("put dinner last"): it moves an
+      entry already ranked, and offers to add anything else */
   priorities?:
     | { op: 'set'; order: string[] }
     | { op: 'show' }
-    | { op: 'move'; match: string; to: number | 'last' }
+    | { op: 'move'; match: string; to: number | 'last'; named?: boolean }
   /** fit (PLANNER slice 3): does this day (0–13 days out) hold what the
       owner's rules ask of it — read-only */
   fit?: { dayOffset: number }
