@@ -22,6 +22,10 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
 
 ## [Unreleased]
 
+### Under the hood
+- The app's animation runtime is now Motion 15.0.3, with the existing boot, Focus, chat and Settings visuals
+  verified against the current browser proofs.
+
 ## [2026.12.0] — 2026-12-29
 
 **The first published release since 0.7.0.** Everything under 2026.9.0 below ships in it for the
