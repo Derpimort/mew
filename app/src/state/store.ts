@@ -231,6 +231,7 @@ import {
 } from '../domain/preview'
 import {
   dayLabel,
+  heldOverlapNotes,
   notesText,
   placementLabel,
   placementsFor,
@@ -635,13 +636,14 @@ export interface MewState {
       only mutation path for drag (the executor law) — and for the keyboard
       nudge/resize (#303), which commits through this same door: an optional
       durationMin resizes as it lands (keyboard Alt+arrows pass it; drag never
-      does, so drag behavior is byte-unchanged). Self-validating, so the
-      outcome is testable without the DOM: an external (calendar) block is never
-      moved — it returns 'external' with a one-line chat note; a drop onto a
-      time-holding block returns 'conflict' and leaves the week untouched (the
-      view bounces it back); a clear drop commits via week.move and returns
-      'moved' ('resized' when the length changed). A drop onto the block's own
-      slot at its own length is a 'noop'. */
+      does, so drag behavior is byte-unchanged). The drop lands where it falls
+      (PLANNER slice 1b, owner answers Q1-Q3): over a fixed meeting, a calendar
+      event (which becomes MEW's own copy; the calendar itself stays as it was),
+      a protected block or protected rest, with the overlap named and "put it
+      back" on screen. Returns 'moved' ('resized' when the length changed), or
+      'noop' for a drop onto the block's own slot at its own length. 'external'
+      and 'conflict' stay in the type for the view's bounce path, which a drop
+      no longer takes. */
   dragMove(
     blockId: string,
     toDayKey: string,
@@ -1209,14 +1211,6 @@ function sharedTimeNote(shares: Block[]): string {
     (c) => `${c.title.split('—')[0].trim()} ${fmtTime(c.startMin)}–${fmtTime(c.endMin)}`
   )
   return ` — it shares time with ${names.join(' and ')}, as you said`
-}
-/** why a granted overlap still didn't land: the fixed or calendar block, named */
-function overlapRefusal(title: string, startMin: number, refuse: Block[]): string {
-  const names = refuse.map(
-    (c) =>
-      `${c.title.split('—')[0].trim()} ${fmtTime(c.startMin)}–${fmtTime(c.endMin)} (${c.external ? 'from your calendar' : 'fixed'})`
-  )
-  return `"${title.split('—')[0].trim()}" stays unplaced at ${fmtTime(startMin)}: it would sit over ${names.join(' and ')}, and those are scheduled around, never over — name another time and I'll place it`
 }
 
 /** #324 own-vs-own collision drift — the placement-time sibling of #345's
@@ -2175,7 +2169,7 @@ export const useMew = create<MewState>((set, get) => {
         ? byTitle
         : `move the ${base} at ${at} ${to}`
     const msg = choicesMsg(
-      `${base} is held ${placementLabel(placed, todayKey)}, and ${placementLabel(alt, todayKey)} is the other option${alt.notes.length ? ` (${notesText(alt.notes)})` : ''}.`,
+      `${base} is held ${placementLabel(placed, todayKey)}${keepNotes.length ? ` (${notesText(keepNotes)})` : ''}, and ${placementLabel(alt, todayKey)} is the other option${alt.notes.length ? ` (${notesText(alt.notes)})` : ''}.`,
       [
         {
           id: 'alt',
@@ -2207,20 +2201,75 @@ export const useMew = create<MewState>((set, get) => {
     return true
   }
 
+  /* PLANNER slice 1b (owner answers Q1-Q3): a time the owner named, or a
+     drag, lands even over a fixed meeting, a calendar event, a protected block
+     or protected rest. The reply names what it shares time with, and this one
+     chips message carries the way back: "put it back" applies its own preview
+     (the block returns to where it stood, one undo step); "keep it here" leaves
+     the week as it is, its preview carrying the overlap notes as data. */
+  function offerPutBack(
+    blockId: string,
+    from: { dayKey: string; startMin: number; endMin: number },
+    todayKey: string,
+    notes: PlacementNote[]
+  ): boolean {
+    const b = get().blocks.find((x) => x.id === blockId)
+    const word = dayWord(from.dayKey, todayKey)
+    if (!b || !word || !notes.length) return false
+    const base = b.title.split('—')[0].trim()
+    const resized = from.endMin - from.startMin !== week.duration(b)
+    const back = ghostOf(resized ? 'resize' : 'move', b, from)
+    const reply = resized
+      ? `make ${base} at ${fmtTime(b.startMin)} ${from.endMin - from.startMin} min`
+      : `move the ${base} at ${fmtTime(b.startMin)} to ${word} at ${fmtTime(from.startMin)}`
+    const msg = choicesMsg(
+      `${base} sits ${placementLabel(b, todayKey)}, as you asked: it ${notesText(notes)}. It stood ${placementLabel(from, todayKey)} before.`,
+      [
+        {
+          id: 'back',
+          label: 'put it back',
+          reply,
+          preview: previewOf(todayKey, [back]),
+          appliesPreview: true,
+        },
+        {
+          id: 'keep',
+          label: 'keep it here',
+          reply: 'ok, keep it as it is',
+          preview: previewOf(todayKey, [], notes),
+        },
+      ]
+    )
+    if (turnInFlight) pendingAltMsgs.push(msg)
+    else queueMicrotask(() => post([msg]))
+    return true
+  }
+
   /** Apply a picked alternative's preview through the executor (design 1.5):
       each moved block takes the move tail every move takes (ownership, drift,
       the clash note), under one undo snapshot and one receipt card. Returns
       false when the preview holds a kind this pick does not apply, so the
       caller speaks the reply instead. */
   function applyPreview(p: OptionPreview): boolean {
-    if (!p.ghosts.length || p.ghosts.some((g) => g.kind !== 'move' || !g.blockId)) return false
+    if (
+      !p.ghosts.length ||
+      p.ghosts.some((g) => (g.kind !== 'move' && g.kind !== 'resize') || !g.blockId)
+    )
+      return false
     snapshotForUndo()
     try {
       const line = runChange('move', { query: p.ghosts.map((g) => g.title).join(', ') }, () =>
         p.ghosts
           .map((g) => {
             const b = get().blocks.find((x) => x.id === g.blockId)
-            return b ? moveResolved(b, g.dayKey, g.startMin) : ''
+            if (!b) return ''
+            /* a length coming back: the span returns as it stood, nothing else moves */
+            if (g.kind === 'resize') {
+              setBlocks(week.move(get().blocks, b.id, g.dayKey, g.startMin, g.endMin - g.startMin))
+              return `Back as it was — ${b.title.split('—')[0].trim()} runs ${fmtTime(g.startMin)}–${fmtTime(g.endMin)} again.`
+            }
+            /* the way back is the owner's own earlier time: it offers no way back of its own */
+            return moveResolved(b, g.dayKey, g.startMin, undefined, false, 'none')
           })
           .filter(Boolean)
           .join(' ')
@@ -2912,6 +2961,13 @@ export const useMew = create<MewState>((set, get) => {
     /* PLANNER slice 1: a place whose asked span is held lands at the best
        place the tiers find; the runner-up is offered beside it as one tap */
     const alternatives: { placedId: string; alternative: Placement; notes: PlacementNote[] }[] = []
+    /* slice 1b (owner answers Q1-Q3): a named time re-planned over held time
+       stands, with the way back on screen */
+    const putBacks: {
+      id: string
+      from: { dayKey: string; startMin: number; endMin: number }
+      notes: PlacementNote[]
+    }[] = []
     let placedDeep: Block | null = null
     const touchedDays = new Set<string>() // days a rest-pacing pass should re-check (#103)
     /* #322: blocks this run newly PLACED without a stated duration, by focus
@@ -3125,6 +3181,7 @@ export const useMew = create<MewState>((set, get) => {
          at a model-derived time and pull it to the nearest sane slot; a time
          in the USER's own words (startStated) is kept, named once. Pure
          domain, so keyed and keyless behave identically. */
+      let mealAlt: { alternative: Placement; notes: PlacementNote[] } | null = null
       if (start != null && !bg && p.startMin != null && mealClassOf(p.title)) {
         const occupied = existing ? blocks.filter((b) => b.id !== existing.id) : blocks
         const durationMin = replanLen ?? prefd.durationMin ?? 60
@@ -3137,30 +3194,57 @@ export const useMew = create<MewState>((set, get) => {
           prefs
         )
         if (fix.kind === 'shift') {
-          start = fix.startMin
-          mealNotes.push(fix.reason)
+          /* slice 1b (owner answer Q5): the time lands as asked; the window is
+             named, and the in-window slot waits as the one-tap alternative */
+          mealNotes.push(fix.note)
+          mealAlt = {
+            alternative: {
+              dayKey: key,
+              startMin: fix.startMin,
+              endMin: fix.startMin + durationMin,
+              score: 0,
+              why: 'its usual window',
+              tier: 'fits',
+              notes: [{ kind: 'window', text: `inside ${mealClassOf(p.title)}'s usual window` }],
+            },
+            notes: [{ kind: 'window', text: fix.note }],
+          }
         } else if (fix.kind === 'warn') {
           mealNotes.push(fix.reason)
         }
       }
       if (existing) {
         const landStart = start ?? existing.startMin
-        /* #49: a granted overlap never lands on a fixed or calendar block */
+        /* #49: a granted overlap shares time as the owner said; slice 1b: fixed
+           and calendar blocks too, named, with the way back on screen */
         const grant = p.allowOverlap
           ? grantedOverlap(blocks, key, landStart, landStart + replanLen!, existing.id, prefs)
           : null
-        if (grant?.refuse.length) {
-          lines.push(overlapRefusal(p.title, landStart, grant.refuse))
-          continue
-        }
         blocks = week.move(blocks, existing.id, key, landStart, replanLen)
         const moved = blocks.find((b) => b.id === existing.id)!
         targetedIds.push(moved.id) // #320
         if (week.isDeep(moved)) placedDeep = moved
         if (moved.tag === 'work' && !week.isBackground(moved)) touchedDays.add(key)
-        const clashPart = grant ? sharedTimeNote(grant.shares) : collisionNote(moved, key)
+        const clashPart = grant
+          ? sharedTimeNote([...grant.shares, ...grant.refuse])
+          : collisionNote(moved, key)
+        if (start != null && !bg) {
+          const held = heldOverlapNotes(blocks, key, moved.startMin, moved.endMin, moved.id, prefs)
+          if (held.length)
+            putBacks.push({
+              id: moved.id,
+              from: {
+                dayKey: existing.dayKey,
+                startMin: existing.startMin,
+                endMin: existing.endMin,
+              },
+              notes: held,
+            })
+        }
+        if (mealAlt) alternatives.push({ placedId: moved.id, ...mealAlt })
+        const back = putBacks.at(-1)?.id === moved.id && dayWord(existing.dayKey, todayKey)
         lines.push(
-          `moved ${p.title.split('—')[0].trim()} to ${key === todayKey ? 'today' : fmtDowLong(key)} ${fmtTime(moved.startMin)}–${fmtTime(moved.endMin)}${clashPart}`
+          `moved ${p.title.split('—')[0].trim()} to ${key === todayKey ? 'today' : fmtDowLong(key)} ${fmtTime(moved.startMin)}–${fmtTime(moved.endMin)}${clashPart}${mealAlt ? `; the other option is ${placementLabel(mealAlt.alternative, todayKey)}, one tap away on screen` : ''}${back ? `; putting it back at ${fmtTime(existing.startMin)} is one tap away on screen` : ''}`
         )
         continue
       }
@@ -3237,15 +3321,14 @@ export const useMew = create<MewState>((set, get) => {
         )
         continue
       }
-      /* #49: a granted overlap shares time with the owner's flexible blocks as
-         asked (no drift, no offer) — and never lands on a fixed or calendar one */
+      /* #49: a granted overlap shares time with the owner's blocks as asked (no
+         drift, no offer); slice 1b (owner answers Q1-Q2): fixed and calendar
+         blocks too, named in the reply */
       const grant = p.allowOverlap
         ? grantedOverlap(blocks, key, placed.startMin, placed.endMin, placed.id, prefs)
         : null
-      if (grant?.refuse.length) {
-        lines.push(overlapRefusal(p.title, placed.startMin, grant.refuse))
-        continue
-      }
+      /* slice 1b: a named time over held time lands as asked, and the nearest
+         clean place for it waits as the one-tap alternative */
       blocks = [...blocks, placed]
       targetedIds.push(placed.id) // #320
       if (week.isDeep(placed)) placedDeep = placed
@@ -3255,10 +3338,41 @@ export const useMew = create<MewState>((set, get) => {
          (or vice versa) is the point, never a collision to warn about; a work
          placement over own flexible blocks drifts them clear (#324) */
       const landKey = placed.dayKey // a placement past its asked span may land on another day
-      const clashPart = grant ? sharedTimeNote(grant.shares) : collisionNote(placed, landKey)
-      if (alternative) alternatives.push({ placedId: placed.id, alternative, notes: landNotes })
+      const clashPart = grant
+        ? sharedTimeNote([...grant.shares, ...grant.refuse])
+        : collisionNote(placed, landKey)
+      /* slice 1b (owner answers Q1-Q3): a named time over held time stands, read
+         after any drift (#324) has cleared own flexible work, and the clean
+         place nearest it waits as the one-tap alternative: past the hours,
+         another day or shared time when the day has none */
+      let keepNotes = landNotes
+      if (!auto && !bg) {
+        const at = placed.startMin
+        const held = heldOverlapNotes(blocks, landKey, at, placed.endMin, placed.id, prefs)
+        const tiers = held.length
+          ? placementTiers(
+              blocks.filter((b) => b.id !== placed!.id),
+              { title: p.title, tag, durationMin: placed.endMin - at },
+              { dayKey: landKey },
+              { todayKey, nowMin: minOfDay(now), hours: planHours, prefs, bufferMin }
+            )
+          : []
+        const near = [...(tiers[0] ?? [])].sort(
+          (a, b) => Math.abs(a.startMin - at) - Math.abs(b.startMin - at) || a.startMin - b.startMin
+        )[0]
+        const clean = near ?? tiers.slice(1).find((t) => t.length)?.[0] ?? null
+        if (clean) {
+          alternative = clean
+          keepNotes = held
+        }
+      }
+      if (mealAlt && !alternative) {
+        alternative = mealAlt.alternative
+        keepNotes = mealAlt.notes
+      }
+      if (alternative) alternatives.push({ placedId: placed.id, alternative, notes: keepNotes })
       lines.push(
-        `${landKey === todayKey ? 'today' : fmtDowLong(landKey)} ${fmtTime(placed.startMin)}–${fmtTime(placed.endMin)} is held for ${p.title}${week.isBackground(placed) ? ' (running in the background)' : ''}${credit ? ` — ${credit}` : applied.length ? ' (your standing rule)' : usual ? ' (your usual)' : ''}${placed.due != null ? ` · due ${fmtTime(placed.due)}` : ''}${landNotes.length ? ` — ${notesText(landNotes)}` : ''}${alternative ? `; the other option is ${placementLabel(alternative, todayKey)}${dayWord(alternative.dayKey, todayKey) ? ', one tap away on screen' : ''}` : ''}${clashPart}`
+        `${landKey === todayKey ? 'today' : fmtDowLong(landKey)} ${fmtTime(placed.startMin)}–${fmtTime(placed.endMin)} is held for ${p.title}${week.isBackground(placed) ? ' (running in the background)' : ''}${credit ? ` — ${credit}` : applied.length ? ' (your standing rule)' : usual ? ' (your usual)' : ''}${placed.due != null ? ` · due ${fmtTime(placed.due)}` : ''}${landNotes.length ? ` — ${notesText(landNotes)}` : ''}${clashPart}${alternative ? `; the other option is ${placementLabel(alternative, todayKey)}${dayWord(alternative.dayKey, todayKey) ? ', one tap away on screen' : ''}` : ''}`
       )
     }
     for (const f of frees) {
@@ -3291,6 +3405,7 @@ export const useMew = create<MewState>((set, get) => {
     const restNotes = paced.notes
     setBlocks(blocks)
     for (const a of alternatives) offerAlternative(a.placedId, a.alternative, todayKey, a.notes)
+    for (const b of putBacks) offerPutBack(b.id, b.from, todayKey, b.notes)
     /* #12: any own flexible block left overlapping gets a real choice (chips) */
     const driftAsk = stuckDrifts.length ? offerDriftChoices(stuckDrifts, todayKey) : false
 
@@ -3838,8 +3953,12 @@ export const useMew = create<MewState>((set, get) => {
     toKey: string,
     toStartMin?: number,
     relStartMin?: number,
-    /* #49: the owner said, this turn, that overlapping is fine (flexible only) */
-    allowOverlap = false
+    /* #49: the owner said, this turn, that overlapping is fine */
+    allowOverlap = false,
+    /* slice 1b: a time the owner named that lands over held time offers the
+       way back ('named'); a drag reads protected blocks as held too
+       ('gesture'); the way back itself offers none ('none') */
+    offerBack: 'named' | 'gesture' | 'none' = 'named'
   ): string {
     const s = get()
     const now = new Date(s.nowMs)
@@ -3849,8 +3968,9 @@ export const useMew = create<MewState>((set, get) => {
     let landNotes: PlacementNote[] = []
     let landAlt: Placement | null = null
     const grantPrefs = allowOverlap ? activePrefsFrom(s.memory, brainOn() ? brainPrefs : null) : []
-    /* #49: a granted overlap is checked BEFORE anything changes (an external
-       target's detach included): it never lands on a fixed or calendar block */
+    /* #49: a granted overlap shares time as the owner said; slice 1b (owner
+       answers Q1-Q2): that covers fixed and calendar blocks too, named in the
+       reply with the way back on screen */
     const grantStart =
       toStartMin ??
       (relStartMin != null
@@ -3867,7 +3987,6 @@ export const useMew = create<MewState>((set, get) => {
             grantPrefs
           )
         : null
-    if (grant?.refuse.length) return overlapRefusal(target.title, grantStart!, grant.refuse)
     /* an imported event CAN be moved — moving it takes ownership: detach from
        the source and tombstone it so a re-sync leaves your placement alone (a
        VAGUE referent onto an external event already refused, upstream) */
@@ -3949,7 +4068,7 @@ export const useMew = create<MewState>((set, get) => {
     let clashPart: string
     let moveStuck: string[] = [] // #12
     if (grant) {
-      clashPart = sharedTimeNote(grant.shares) // #49: as the owner said — no drift, no offer
+      clashPart = sharedTimeNote([...grant.shares, ...grant.refuse]) // #49: as the owner said — no drift
     } else if (landedBlock.tag === 'work' && !week.isBackground(landedBlock)) {
       const d = driftReply(moved, landedBlock, todayKey, minOfDay(now), prefs)
       moved = d.blocks
@@ -3972,7 +4091,28 @@ export const useMew = create<MewState>((set, get) => {
       ? offerDriftChoices([{ placedId: target.id, stuckIds: moveStuck }], todayKey)
       : false
     const altOffered = landAlt ? offerAlternative(target.id, landAlt, todayKey, landNotes) : false
-    return `Moved — ${target.title.split('—')[0].trim()} now lives ${landKey === todayKey ? 'today' : fmtDowLong(landKey)} at ${fmtTime(start)}${landNotes.length ? ` — ${notesText(landNotes)}` : ''}.${landAlt ? ` The other option is ${placementLabel(landAlt, todayKey)}${altOffered ? ', one tap away on screen' : ''}.` : ''}${clashPart}${moveAsk ? ' The options for that overlap are on screen.' : ''}`
+    /* slice 1b: the owner's own time over held time stands, with the way back */
+    const held =
+      offerBack !== 'none' && (toStartMin != null || relStartMin != null)
+        ? heldOverlapNotes(
+            moved,
+            landKey,
+            start,
+            start + week.duration(target),
+            target.id,
+            prefs,
+            offerBack === 'gesture'
+          )
+        : []
+    const backOffered = held.length
+      ? offerPutBack(
+          target.id,
+          { dayKey: target.dayKey, startMin: target.startMin, endMin: target.endMin },
+          todayKey,
+          held
+        )
+      : false
+    return `Moved — ${target.title.split('—')[0].trim()} now lives ${landKey === todayKey ? 'today' : fmtDowLong(landKey)} at ${fmtTime(start)}${landNotes.length ? ` — ${notesText(landNotes)}` : ''}.${landAlt ? ` The other option is ${placementLabel(landAlt, todayKey)}${altOffered ? ', one tap away on screen' : ''}.` : ''}${clashPart}${moveAsk ? ' The options for that overlap are on screen.' : ''}${target.external ? ' It is your own copy now; your calendar keeps the original.' : ''}${backOffered ? ` Putting it back at ${fmtTime(target.startMin)} is one tap away on screen.` : ''}`
   }
 
   /* ── granular calendar ops (#335) ────────────────────────────────────────
@@ -5995,6 +6135,23 @@ export const useMew = create<MewState>((set, get) => {
        with the change so liveNow/the dial reflect the rollback this frame. */
     set({ blocks: snap.blocks, captures: snap.captures, memory: snap.memory, nowMs: nowFn() })
     persistBlocks(snap.blocks)
+    /* slice 1b: a calendar event the owner moved became MEW's own copy and its
+       source was tombstoned; undo brings the event back, so the next sync keeps
+       reading it from the calendar again */
+    const restoredKeys = new Set(
+      snap.blocks
+        .filter((b) => b.external)
+        .map((b) => `${b.external!.calId}:${b.external!.eventId}`)
+    )
+    const dismissed = get().settings.dismissedEvents ?? []
+    if (dismissed.some((k) => restoredKeys.has(k))) {
+      const next = {
+        ...get().settings,
+        dismissedEvents: dismissed.filter((k) => !restoredKeys.has(k)),
+      }
+      set({ settings: next })
+      persistSettings(next)
+    }
     if (added.length) storage.deleteBlocks(added.map((b) => b.id)).catch(() => {})
     if (snap.captures.length) persistCaptures(snap.captures)
     persistDeleteCaptures(addedCaptureIds)
@@ -8011,19 +8168,6 @@ export const useMew = create<MewState>((set, get) => {
       const s = get()
       const target = s.blocks.find((b) => b.id === blockId)
       if (!target) return 'noop'
-      /* a synced calendar event is never MEW's to move (product law) — the drag
-         is silently dropped and chat explains, the same voice as every other
-         "not mine to touch" path. The block bounces back in the view. A typed
-         "move my 1:1" still takes ownership through execMove; the GESTURE does
-         not, so the drop bounces here before it can reach the move executor. */
-      if (target.external) {
-        post([
-          mewMsg(
-            `${target.title.split('—')[0].trim()} stays put — that event is from your calendar, so it's not mine to move. Change it where it lives and the next sync brings it across.`
-          ),
-        ])
-        return 'external'
-      }
       const curDur = week.duration(target)
       const dur = durationMin ?? curDur
       const endMin = toStartMin + dur
@@ -8032,33 +8176,53 @@ export const useMew = create<MewState>((set, get) => {
       /* dropped exactly where it already sits, at its own length → a click */
       if (!moved && !resized) return 'noop'
       const prefs = activePrefsFrom(s.memory, brainOn() ? brainPrefs : null)
-      /* Validity gate (#347), the "never over fixed-time" law made pre-commit.
-         A MOVE bounces only off blocks it can't schedule around — external/fixed
-         meetings and the owner's held (protected) blocks; every other conflict
-         is unprotected own-flexible work the move executor drifts (#324). A
-         RESIZE grows in place and shifts nothing, so ANY occupied minute in its
-         new span bounces it. Either way the week is left untouched and the view
-         snaps the block home. */
-      const blocked = resized
-        ? week.conflictsWith(s.blocks, toDayKey, toStartMin, endMin, target.id, prefs)
-        : moveBlockedBy(s.blocks, toDayKey, toStartMin, endMin, target.id, prefs)
-      if (blocked.length) return 'conflict'
-      /* the gesture IS the owner's intent: snapshot so undo_last_action ("undo
-         that") can take it back, and hold that snapshot across the next turn's
-         fresh-exchange reset exactly as a scenario pick does (#293) — the drag
-         commits outside any turn. Then route through the SAME merged executor a
-         chat command uses: a move through moveResolved (#335, its #324 drift and
-         clash note come free), a resize through applyEditPatch (#335, execEdit's
-         own field math) — no second mutation door. */
+      const todayKey = dayKey(new Date(s.nowMs))
+      /* PLANNER slice 1b (owner answers Q1-Q3): the gesture IS the owner's
+         intent, so the drop lands where it falls — over a fixed meeting, a
+         calendar event, a protected block or protected rest too. A dragged
+         calendar event becomes MEW's own copy (the calendar itself stays as it
+         was, and undo brings the event back). The reply names what the drop
+         shares time with, and "put it back" waits on screen with its preview.
+         Snapshot first so undo_last_action ("undo that") takes the gesture
+         back, held across the next turn's fresh-exchange reset exactly as a
+         scenario pick is (#293). Then the SAME merged executor a chat command
+         uses: a move through moveResolved (#335: drift, clash note, ownership),
+         a resize through applyEditPatch (#335, execEdit's own field math). */
+      const from = { dayKey: target.dayKey, startMin: target.startMin, endMin: target.endMin }
       snapshotForUndo()
       let reply: string
       if (resized) {
-        const next = applyEditPatch(target, { startMin: toStartMin, endMin })
-        setBlocks(s.blocks.map((b) => (b.id === target.id ? next : b)))
+        let blocks = s.blocks
+        if (target.external) {
+          dismissExternal([target])
+          blocks = detachExternal(blocks, target.id)
+        }
+        const own = blocks.find((b) => b.id === target.id)!
+        const next = applyEditPatch(own, { startMin: toStartMin, endMin })
+        const after = blocks.map((b) => (b.id === target.id ? next : b))
+        setBlocks(after)
         noteReferentId(target.id)
-        reply = `Resized — ${target.title.split('—')[0].trim()} now runs ${fmtTime(next.startMin)}–${fmtTime(next.endMin)} (${next.endMin - next.startMin} min).`
+        const clash = week.conflictsWith(
+          after,
+          next.dayKey,
+          next.startMin,
+          next.endMin,
+          next.id,
+          prefs
+        )
+        const held = heldOverlapNotes(
+          after,
+          next.dayKey,
+          next.startMin,
+          next.endMin,
+          next.id,
+          prefs,
+          true
+        )
+        const back = held.length ? offerPutBack(target.id, from, todayKey, held) : false
+        reply = `Resized — ${target.title.split('—')[0].trim()} now runs ${fmtTime(next.startMin)}–${fmtTime(next.endMin)} (${next.endMin - next.startMin} min)${target.external ? ', as your own copy; your calendar keeps the original' : ''}.${clashNote(clash, prefs)}${back ? ' Putting it back is one tap away on screen.' : ''}`
       } else {
-        reply = moveResolved(target, toDayKey, toStartMin)
+        reply = moveResolved(target, toDayKey, toStartMin, undefined, false, 'gesture')
       }
       markUndoLeft()
       post([mewMsg(reply)])

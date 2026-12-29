@@ -111,7 +111,7 @@ describe('PLANNER slice 1 — an ask lands, the other option one tap away', () =
 
     const offer = chipMsgs().at(-1)!
     expect(offer.body).toBe(
-      'prod release is held today 22:00–23:00, and tomorrow 9:00–10:00 is the other option (the nearest day with room).'
+      'prod release is held today 22:00–23:00 (runs 30 min past your usual 22:30), and tomorrow 9:00–10:00 is the other option (the nearest day with room).'
     )
     const [alt, keep] = offer.choices!
     expect([alt.label, keep.label]).toEqual(['tomorrow 9:00 instead', 'keep 22:00'])
@@ -218,7 +218,7 @@ describe('PLANNER slice 1 — an ask lands, the other option one tap away', () =
       ],
       [
         'mew',
-        'taxes is held today 22:00–23:00, and tomorrow 8:00–9:00 is the other option (the nearest day with room).',
+        'taxes is held today 22:00–23:00 (runs 30 min past your usual 22:30), and tomorrow 8:00–9:00 is the other option (the nearest day with room).',
         '[tomorrow 8:00 instead] (applies preview)',
         '[keep 22:00]',
       ],

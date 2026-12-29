@@ -176,7 +176,16 @@ export function validateMealPlacement(
     honest, never overridden and never blamed. */
 export type MealCorrection =
   | { kind: 'ok' }
-  | { kind: 'shift'; startMin: number; endMin: number; reason: string }
+  | {
+      kind: 'shift'
+      startMin: number
+      endMin: number
+      reason: string
+      /** PLANNER slice 1b (owner answer Q5): the time stays as asked, and this
+          names the window it sits outside; startMin/endMin become the one-tap
+          in-window alternative */
+      note: string
+    }
   | { kind: 'warn'; reason: string }
 
 export function correctMeal(
@@ -219,6 +228,7 @@ export function correctMeal(
       startMin: sane.startMin,
       endMin: sane.endMin,
       reason: shiftNote(cls, check),
+      note: keptNote(cls, check),
     }
   return { kind: 'ok' } // packed day, no sane slot — leave it as placed
 }
@@ -228,6 +238,11 @@ function shiftNote(cls: MealClass, check: MealCheck): string {
   return check.spaced
     ? `settled ${cls} back into its usual window`
     : `gave ${cls} real room after your other meals`
+}
+function keptNote(cls: MealClass, check: MealCheck): string {
+  return check.spaced
+    ? `${cls} sits outside its usual window`
+    : `${cls} lands close on your other meals`
 }
 function statedNote(cls: MealClass, check: MealCheck): string {
   return check.spaced

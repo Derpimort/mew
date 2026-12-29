@@ -1,0 +1,156 @@
+/* PLANNER slice 1b, through the REAL store (owner answers Q1-Q3, "land it,
+   note it"): a time the owner names lands even over a fixed meeting, a
+   calendar event or protected rest. The reply names what it shares time with,
+   as PlacementNote data on the chips; a new block gets the nearest clean time
+   as its one-tap alternative, a moved block gets "put it back". MEW's own
+   choices keep going around all of these. Keyless; storeHarness fakes the
+   adapters. Fixtures use the neutral scenario. */
+
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import type { Block } from '../../domain/types'
+import {
+  aiAdapterMock,
+  brainMock,
+  desktopMock,
+  freshStore,
+  notifyMock,
+  settle,
+  storageMock,
+} from './storeHarness'
+
+vi.mock('../../adapters/storage', () => storageMock())
+vi.mock('../../adapters/desktop', () => desktopMock())
+vi.mock('../../adapters/notify', () => notifyMock())
+vi.mock('../../adapters/brain/gbrainHttp', () => brainMock())
+vi.mock('../../adapters/model/aiAdapter', () => aiAdapterMock())
+
+import { useMew } from '../store'
+
+const pristine = useMew.getState()
+const TUE = new Date(2026, 5, 9, 9, 0) // Tuesday, June 9, 09:00
+const TODAY = '2026-06-09'
+
+function block(over: Partial<Block>): Block {
+  return {
+    id: 'x',
+    title: 'Paperwork',
+    tag: 'private',
+    dayKey: TODAY,
+    startMin: 10 * 60,
+    endMin: 11 * 60,
+    protected: false,
+    status: 'open',
+    calendarRefs: [],
+    estimateSource: 'user',
+    ...over,
+  }
+}
+const call = () => block({ id: 'call', title: 'Client call', startMin: 14 * 60, endMin: 15 * 60 })
+const review = () =>
+  block({
+    id: 'rev',
+    title: 'Team review',
+    startMin: 14 * 60,
+    endMin: 15 * 60,
+    external: { calId: 'work', eventId: 'r1' },
+  })
+
+const boot = async (blocks: Block[]) => {
+  vi.setSystemTime(TUE)
+  await freshStore(useMew, {
+    at: TUE,
+    blocks,
+    /* a connected calendar, so the event stays the calendar's through hydrate */
+    settings: {
+      sustenance: 'off',
+      calendars: [
+        { id: 'work', name: 'Work', who: 'me', provider: 'google', kind: 'import', readOnly: true },
+      ],
+    },
+    pristine,
+  })
+}
+const say = (t: string) => useMew.getState().speak(t)
+const tick = () => settle((ms) => vi.advanceTimersByTime(ms))
+const chat = () => useMew.getState().chat
+const byId = (id: string) => useMew.getState().blocks.find((b) => b.id === id)!
+const lastChips = () =>
+  chat()
+    .filter((m) => m.choices?.length)
+    .at(-1)!
+const replyLine = () =>
+  chat()
+    .filter((m) => m.role === 'mew' && /^(Done|Moved) — /.test(m.body))
+    .at(-1)!.body
+
+beforeEach(() => {
+  vi.useFakeTimers()
+})
+afterEach(() => {
+  vi.useRealTimers()
+})
+
+describe('PLANNER slice 1b — a named time lands, noted, with a way back', () => {
+  it('a typed move onto a fixed call lands; "put it back" returns the same block; one undo restores', async () => {
+    await boot([block({ id: 'paper' }), call()])
+    await say('move paperwork to 14:00')
+    await tick()
+    expect(byId('paper')).toMatchObject({ startMin: 14 * 60, endMin: 15 * 60 })
+    expect(byId('call')).toMatchObject({ startMin: 14 * 60, endMin: 15 * 60 }) // stays put
+    expect(replyLine()).toContain('Putting it back at 10:00 is one tap away on screen.')
+
+    const offer = lastChips()
+    expect(offer.body).toBe(
+      'Paperwork sits today 14:00–15:00, as you asked: it shares 14:00–15:00 with Client call, a fixed time. It stood today 10:00–11:00 before.'
+    )
+    const [back, keep] = offer.choices!
+    expect(keep.preview!.notes).toEqual([
+      {
+        kind: 'overlaps',
+        text: 'shares 14:00–15:00 with Client call, a fixed time',
+        blockId: 'call',
+        minutes: 60,
+      },
+    ])
+    expect(back.appliesPreview).toBe(true)
+    await useMew.getState().pickChoice(offer.id, back.id)
+    await tick()
+    expect(byId('paper')).toMatchObject({ startMin: 10 * 60, endMin: 11 * 60 })
+
+    await say('undo that')
+    await tick()
+    expect(byId('paper')).toMatchObject({ startMin: 14 * 60 }) // one step: the put-back alone
+  })
+
+  it('a new block at a named time over a calendar event lands, with the nearest clean hour one tap away (13:00 ties 15:00; the earlier wins)', async () => {
+    await boot([review()])
+    await say('block 1h for paperwork today at 14:00')
+    await tick()
+    const placed = useMew.getState().blocks.find((b) => b.title === 'paperwork')!
+    expect(placed).toMatchObject({ startMin: 14 * 60, endMin: 15 * 60 })
+    expect(byId('rev')).toMatchObject({
+      startMin: 14 * 60,
+      external: { calId: 'work', eventId: 'r1' },
+    })
+    expect(replyLine()).toMatch(
+      /^Done — today 14:00–15:00 is held for paperwork — note: it overlaps Team review 14:00–15:00 .*; the other option is today 13:00–14:00, one tap away on screen\./
+    )
+    const [alt] = lastChips().choices!
+    expect(alt.label).toBe('today 13:00 instead')
+    await useMew.getState().pickChoice(lastChips().id, alt.id)
+    await tick()
+    expect(useMew.getState().blocks.find((b) => b.id === placed.id)).toMatchObject({
+      startMin: 13 * 60,
+    })
+  })
+
+  it("MEW's own choice still goes around: a move with no time stays clear of the call", async () => {
+    await boot([block({ id: 'paper', dayKey: '2026-06-10' }), call()])
+    await say('move paperwork to today')
+    await tick()
+    const p = byId('paper')
+    expect(p.dayKey).toBe(TODAY)
+    expect(p.startMin >= 15 * 60 || p.endMin <= 14 * 60).toBe(true)
+    expect(chat().some((m) => m.choices?.some((c) => c.id === 'back'))).toBe(false)
+  })
+})

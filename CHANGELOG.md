@@ -28,6 +28,11 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   one tap; that tap moves the same block, and one undo brings it back. Moves, copies, the inbox and
   the slot finders work the same way, and "tonight" and MEW's own routines, breathers and plan
   picks follow your plannable hours when your day ends before 18:30.
+- A time you name now lands where you said, even over a meeting, a calendar event or your protected
+  rest, typed or dragged. MEW names what it shares time with and puts "put it back" (or the nearest
+  clear time) one tap away. A calendar event you drag becomes your own copy, your calendar stays as it
+  was, and undo brings the event back. A meal the model times outside its usual window lands as
+  placed, with its in-window slot one tap away. MEW's own picks still go around all of these.
 
 ### Under the hood
 - Every option MEW offers in chat now carries a picture of what picking it would do to the week:

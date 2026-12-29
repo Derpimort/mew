@@ -295,7 +295,7 @@ describe('#117 — the evening, said the way people say it', () => {
     )
     const offer = chipMsgs().at(-1)!
     expect(offer.body).toBe(
-      'writing is held tomorrow 9:30–11:30, and today 18:30–20:30 is the other option (shares 18:30–20:30 with Board prep).'
+      'writing is held tomorrow 9:30–11:30 (the nearest day with room), and today 18:30–20:30 is the other option (shares 18:30–20:30 with Board prep).'
     )
     expect(offer.choices!.map((c) => [c.label, c.reply])).toEqual([
       ['today 18:30 instead', 'move the writing to today at 18:30'],
@@ -310,7 +310,7 @@ describe('#117 — the evening, said the way people say it', () => {
     await settle()
     expect(at('writing')).toEqual([[TODAY, 22 * 60, 24 * 60]])
     expect(lastMew()).toBe(
-      'writing is held today 22:00–midnight, and tomorrow 9:30–11:30 is the other option (the nearest day with room).'
+      'writing is held today 22:00–midnight (runs 90 min past your usual 22:30), and tomorrow 9:30–11:30 is the other option (the nearest day with room).'
     )
     expect(
       chipMsgs()
