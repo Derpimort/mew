@@ -41,6 +41,9 @@ import {
   type AllDayLaneView,
 } from './allDayLane'
 
+/** the 'with a note' chip's height, as .wk-ghost-chip draws it */
+const GHOST_CHIP_H = 14
+
 /* the week body's height: the time-true grid, less whatever the all-day lane takes */
 const WEEK_H = 560
 
@@ -172,12 +175,12 @@ export function WeekColumns() {
   /* drag-to-reschedule (#158): grab a block, slide it across the time-true grid,
      drop it. All gesture/geometry lives in useGridDrag; the store's dragMove is
      the only mutation path. The view just wires the handlers/refs and renders the
-     ghost + conflict glow — staying a thin skin. */
+     ghost + the 'lands with a note' glow — staying a thin skin. */
   const {
     drag,
     ghostBox,
-    dragClash,
-    bouncedId,
+    dragNoted,
+    dragOffWindow,
     gridRef,
     beginPress,
     beginResize,
@@ -445,8 +448,7 @@ export function WeekColumns() {
                 const tiny = blkH < 15
                 const inlineTime = !twoLine && !tiny && lanes === 1
                 const isDragSrc = drag?.id === b.id
-                const isClash = dragClash.has(b.id)
-                const isBounced = bouncedId === b.id
+                const isNoted = dragNoted.has(b.id) // lands beside it, with a note (PLANNER 1b)
                 /* edge handles ride owned, open blocks with room to grab (a
                    sliver would swallow its own body); external blocks aren't
                    ours to resize, and a resize past the keyboard floor is the
@@ -464,8 +466,7 @@ export function WeekColumns() {
                       (b.optional ? ' optional' : '') +
                       (twoLine ? '' : ' thin') +
                       (isDragSrc ? ' drag-src' : '') +
-                      (isClash ? ' clash' : '') +
-                      (isBounced ? ' bounced' : '')
+                      (isNoted ? ' noted' : '')
                     }
                     style={{
                       top: nxwY(sH, H) + 1.5,
@@ -559,14 +560,21 @@ export function WeekColumns() {
         )}
         {/* drag ghost — a 50%-opacity dashed echo of the block at its candidate
             drop, spanning the full target column so a multi-lane landing reads
-            honestly. A conflicting drop glows red (it will bounce); a protected
-            block carries a 'held' cue so its fixed nature stays visible (#158). */}
+            honestly. A drop beside held time takes the calm amber 'lands with a
+            note' tint (PLANNER 1b: it lands, and the reply names the overlap); a
+            protected block carries a 'held' cue so its fixed nature stays visible
+            (#158). */}
         {drag &&
           ghostBox &&
           (() => {
             const b = blocks.find((x) => x.id === drag.id)
             if (!b) return null
-            const conflict = dragClash.size > 0
+            /* it lands with a note beside held time, or for a meal outside
+               its window (the drop's reply names either) */
+            const noted = dragNoted.size > 0 || dragOffWindow
+            const beside = blocks
+              .filter((x) => dragNoted.has(x.id))
+              .map((x) => x.title.split('—')[0].trim())
             const top = nxwY(drag.toStartMin / 60, H) + 1.5
             const height = Math.max(
               10,
@@ -574,22 +582,35 @@ export function WeekColumns() {
                 nxwY(drag.toStartMin / 60, H) -
                 4
             )
+            /* the chip rides the ghost's top edge; at the top of the day it
+               rides the bottom edge instead */
+            const chipTop = top >= GHOST_CHIP_H ? top - GHOST_CHIP_H + 3 : top + height - 3
             return (
-              <div
-                className={
-                  'wk-ghost ' + b.tag + (conflict ? ' clash' : '') + (b.external ? ' external' : '')
-                }
-                style={{ top, height, left: ghostBox.left, width: ghostBox.width }}
-                role="status"
-                aria-label={`${drag.mode === 'resize' ? 'Resizing' : 'Moving'} ${b.title} to ${fmtTime(drag.toStartMin)}–${fmtTime(drag.toStartMin + drag.durationMin)}${conflict ? ', conflicts here' : ''}`}
-              >
-                <div className="wk-ghost-t">{b.title}</div>
-                <div className="wk-ghost-m">
-                  {fmtTime(drag.toStartMin)}–{fmtTime(drag.toStartMin + drag.durationMin)}
-                  {b.external ? ' · calendar — not mine to move' : b.protected ? ' · held' : ''}
-                  {conflict ? ' · conflict' : ''}
+              <>
+                <div
+                  className={
+                    'wk-ghost ' + b.tag + (noted ? ' noted' : '') + (b.external ? ' external' : '')
+                  }
+                  style={{ top, height, left: ghostBox.left, width: ghostBox.width }}
+                  role="status"
+                  aria-label={`${drag.mode === 'resize' ? 'Resizing' : 'Moving'} ${b.title} to ${fmtTime(drag.toStartMin)}–${fmtTime(drag.toStartMin + drag.durationMin)}${noted ? `, lands with a note${beside.length ? ` beside ${beside.join(' and ')}` : ''}` : ''}${b.external ? ', becomes your own copy' : ''}`}
+                >
+                  <div className="wk-ghost-t">{b.title}</div>
+                  <div className="wk-ghost-m">
+                    {fmtTime(drag.toStartMin)}–{fmtTime(drag.toStartMin + drag.durationMin)}
+                    {b.external ? ' · becomes your own copy' : b.protected ? ' · held' : ''}
+                  </div>
                 </div>
-              </div>
+                {noted && (
+                  <span
+                    className="wk-ghost-chip"
+                    aria-hidden="true"
+                    style={{ top: chipTop, left: ghostBox.left + 6 }}
+                  >
+                    with a note
+                  </span>
+                )}
+              </>
             )
           })()}
       </div>

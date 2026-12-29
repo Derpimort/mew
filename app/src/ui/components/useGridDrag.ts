@@ -1,19 +1,20 @@
 /* Drag-to-reschedule interaction hook (#158) — owns the press→drag→drop gesture
-   for the week grid: threshold arming, live drop tracking, conflict set, the
-   ghost footprint, Escape abort, and the bounce on a rejected drop. All the
+   for the week grid: threshold arming, live drop tracking, the blocks the drop
+   lands beside, the ghost footprint and Escape abort. Every drop lands (PLANNER
+   slice 1b), so nothing bounces. All the
    geometry is pure (dragGeometry.ts); all mutation goes through the store's
    dragMove (the executor law). The view just wires the returned handlers/refs to
    the DOM and renders the ghost — keeping WeekColumns a thin skin. */
 
 import { useEffect, useRef, useState } from 'react'
-import type { Block } from '../../domain/types'
-import { useMew } from '../../state/store'
-import { isAllDay, isBackground, isFixedTime } from '../../domain/week'
+import type { Block, PrefPayload } from '../../domain/types'
+import { dragRulebook, useMew } from '../../state/store'
 import {
   type ColRect,
   type DragState,
+  dropNoted,
+  dropOffWindow,
   dropTarget,
-  ghostConflicts,
   isMoved,
   isResized,
   resizeTo,
@@ -24,22 +25,18 @@ import {
 /* a press only becomes a drag past this many px — below it a click still pins,
    so direct manipulation never steals the pin/preview interaction. */
 const DRAG_THRESHOLD = 4
-/* same transparency rule the domain uses (conflictsWith / findFreeSlot): an
-   optional block holds no slot unless it's fixed-time; a background block never
-   holds the slot, nor does an all-day label (#27). Kept identical so the live
-   ghost glow matches a real drop. */
-const transparent = (b: Block): boolean =>
-  (!!b.optional && !isFixedTime(b)) || isBackground(b) || isAllDay(b)
-
 export interface GridDrag {
   /** live drag, or null when idle — the view dims the source + renders the ghost */
   drag: DragState | null
   /** the ghost's grid-relative horizontal footprint (full target column) */
   ghostBox: { left: number; width: number } | null
-  /** ids of blocks the candidate drop would overlap — painted with a warning glow */
-  dragClash: Set<string>
-  /** the block bouncing back after a rejected drop (external/conflict) */
-  bouncedId: string | null
+  /** ids of blocks the candidate drop lands beside with a note (`dropNoted`
+      in dragGeometry.ts): the view paints them, and the ghost, with the calm
+      'lands with a note' tint. Every drop lands (PLANNER slice 1b). */
+  dragNoted: Set<string>
+  /** the dragged meal lands outside its usual window (`dropOffWindow`): the
+      ghost wears the same cue, since the drop's reply names the window */
+  dragOffWindow: boolean
   /** attach to the grid container — column rects + ghost coords are read from it */
   gridRef: React.RefObject<HTMLDivElement | null>
   /** call on a block's onMouseDown to arm a potential drag (move) */
@@ -58,8 +55,8 @@ export function useGridDrag(H: number, onArm: () => void): GridDrag {
 
   const [drag, setDrag] = useState<DragState | null>(null)
   const [ghostBox, setGhostBox] = useState<{ left: number; width: number } | null>(null)
-  const [dragClash, setDragClash] = useState<Set<string>>(new Set())
-  const [bouncedId, setBouncedId] = useState<string | null>(null)
+  const [dragNoted, setDragNoted] = useState<Set<string>>(new Set())
+  const [dragOffWindow, setDragOffWindow] = useState(false)
 
   const gridRef = useRef<HTMLDivElement | null>(null)
   const dragRef = useRef<DragState | null>(null)
@@ -72,6 +69,8 @@ export function useGridDrag(H: number, onArm: () => void): GridDrag {
      frames is held in a ref, kept fresh by the effect below — so it never
      re-subscribes and never reads a stale closure. */
   const blocksRef = useRef(blocks)
+  /* the owner's rulebook for the drag in flight (null between drags) */
+  const prefsRef = useRef<PrefPayload[] | null>(null)
   const dragMoveRef = useRef(dragMove)
   const onArmRef = useRef(onArm)
   useEffect(() => {
@@ -92,9 +91,9 @@ export function useGridDrag(H: number, onArm: () => void): GridDrag {
   }
 
   const beginPress = (b: Block, e: React.MouseEvent) => {
-    /* external (calendar) blocks bounce on drop, but the grab itself is allowed
-       so the gesture feels live and chat can explain — acceptance is "returns to
-       origin", not "can't pick up". A plain click still works for every block. */
+    /* every block can be picked up: a calendar event dropped elsewhere becomes
+       MEW's own copy, and chat names that with "put it back" on screen
+       (slice 1b). A plain click still works for every block. */
     /* claim the press for the gesture: without this a grid press can start a
        text selection, and a later press over selected tile text starts a
        NATIVE drag session — mousemove/mouseup stop mid-gesture and the drag
@@ -152,15 +151,12 @@ export function useGridDrag(H: number, onArm: () => void): GridDrag {
       }
       dragRef.current = next
       setDrag(next)
-      /* honest glow: red means the drop WILL bounce. A move bounces only off the
-         blocks it can't schedule around (external/fixed + held); every other
-         overlap is own-flexible work the move drifts (#324), so it stays calm. A
-         resize moves nothing, so any overlap in its new span bounces it. Mirrors
-         the store's gate (moveBlockedBy / conflictsWith) minus prefs. */
-      const overlaps = ghostConflicts(blocksRef.current, next, transparent)
-      const willBounce =
-        next.mode === 'resize' ? overlaps : overlaps.filter((b) => isFixedTime(b) || b.protected)
-      setDragClash(new Set(willBounce.map((bl) => bl.id)))
+      /* honest glow: the drop lands, and these are the blocks its reply will
+         name (slice 1b) */
+      /* the owner's rulebook, read once per drag: the same one the drop reads */
+      const prefs = (prefsRef.current ??= dragRulebook())
+      setDragNoted(new Set(dropNoted(blocksRef.current, next, prefs).map((bl) => bl.id)))
+      setDragOffWindow(dropOffWindow(blocksRef.current, next, prefs))
       // ghost spans the FULL target column (grid-relative) so a multi-lane drop
       // reads as landing across every occupied lane, not just lane 0
       const col = colRectsRef.current.find((c) => c.dayKey === next.toDayKey)
@@ -168,9 +164,11 @@ export function useGridDrag(H: number, onArm: () => void): GridDrag {
     }
     const reset = () => {
       dragRef.current = null
+      prefsRef.current = null
       setDrag(null)
       setGhostBox(null)
-      setDragClash(new Set())
+      setDragNoted(new Set())
+      setDragOffWindow(false)
     }
     const finishPress = () => {
       pressRef.current = null
@@ -189,17 +187,11 @@ export function useGridDrag(H: number, onArm: () => void): GridDrag {
       const changed = cur.mode === 'resize' ? isResized(cur) : isMoved(cur)
       if (!changed) return // dropped home → no-op, no chat
       // one door for both gestures: a resize passes its new length, a move omits
-      // it (byte-unchanged move behaviour). The store validates + commits.
-      const outcome =
-        cur.mode === 'resize'
-          ? dragMoveRef.current(cur.id, cur.toDayKey, cur.toStartMin, cur.durationMin)
-          : dragMoveRef.current(cur.id, cur.toDayKey, cur.toStartMin)
-      if (outcome === 'conflict' || outcome === 'external') {
-        // bounce: the store left the week untouched; pulse the origin block
-        const bouncedFor = cur.id
-        setBouncedId(bouncedFor)
-        window.setTimeout(() => setBouncedId((prev) => (prev === bouncedFor ? null : prev)), 360)
-      }
+      // it (byte-unchanged move behaviour). The store commits, and the drop
+      // lands where it fell (slice 1b), so there is no bounce to play.
+      if (cur.mode === 'resize')
+        dragMoveRef.current(cur.id, cur.toDayKey, cur.toStartMin, cur.durationMin)
+      else dragMoveRef.current(cur.id, cur.toDayKey, cur.toStartMin)
     }
     const onKey = (e: KeyboardEvent) => {
       // Escape aborts a drag mid-flight without mutation (acceptance)
@@ -236,8 +228,8 @@ export function useGridDrag(H: number, onArm: () => void): GridDrag {
   return {
     drag,
     ghostBox,
-    dragClash,
-    bouncedId,
+    dragNoted,
+    dragOffWindow,
     gridRef,
     beginPress,
     beginResize,

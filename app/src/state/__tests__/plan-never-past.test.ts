@@ -287,7 +287,9 @@ describe('#116 — a placement MEW times never starts in the past', () => {
         .filter((b) => b.dayKey === TODAY)
         .map((b) => [b.startMin, b.endMin])
     ).toEqual([[22 * 60 + 30, 23 * 60 + 30]])
-    expect(chipMsgs().at(-1)!.body).toMatch(/^reading is held today 22:30–23:30, and tomorrow /)
+    expect(chipMsgs().at(-1)!.body).toMatch(
+      /^reading is held today 22:30–23:30 \(past your usual 22:30\), and tomorrow /
+    )
   })
 
   it('before the plannable start, the first-fit still waits for it', async () => {
