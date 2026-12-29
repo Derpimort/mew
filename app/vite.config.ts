@@ -15,6 +15,28 @@ const pkg = (...names: string[]) =>
     `[\\\\/]node_modules[\\\\/](?:\\.pnpm[\\\\/][^\\\\/]+[\\\\/]node_modules[\\\\/])?(?:${names.join('|')})(?:[\\\\/]|$)`
   )
 
+const motionOnDemandPath =
+  /[\\/]node_modules[\\/](?:\.pnpm[\\/][^\\/]+[\\/]node_modules[\\/])?(?:motion-dom|framer-motion)[\\/]dist[\\/]es[\\/](?:projection|gestures[\\/](?:drag|pan)|motion[\\/]features[\\/](?:layout|layout-fetched|drag|drag-measure))(?:[\\/]|\.mjs$)/
+// Core HTML/SVG rendering needs these small helpers before any feature loads.
+const motionEagerShell =
+  /(?:projection[\\/]node[\\/]root|projection[\\/](?:utils[\\/]measure-viewport-box|geometry[\\/](?:conversion|models)|styles[\\/]scale-correction)|gestures[\\/]drag[\\/](?:state[\\/]is-active|early-press)|motion[\\/]features[\\/]layout[\\/]MeasureLayoutShell)\.mjs$/
+
+export const motionOnDemand = (id: string) =>
+  motionOnDemandPath.test(id) && !motionEagerShell.test(id)
+
+const vendorPackages = pkg(
+  'react',
+  'react-dom',
+  'scheduler',
+  'zustand',
+  'motion',
+  'framer-motion',
+  'motion-dom',
+  'motion-utils',
+  'lucide-react',
+  'dexie'
+)
+
 // https://vite.dev/config/
 export default defineConfig({
   plugins: [react(), tailwindcss()],
@@ -69,23 +91,17 @@ export default defineConfig({
     // categorizes each chunk by name against its budget (see CONTRIBUTING.md).
     rolldownOptions: {
       output: {
+        // Keep initialization valid while vendor captures only its direct modules.
+        strictExecutionOrder: true,
         codeSplitting: {
           groups: [
             { name: 'ai', test: pkg('ai', '@ai-sdk', '@anthropic-ai'), priority: 20 },
             {
               name: 'vendor',
-              test: pkg(
-                'react',
-                'react-dom',
-                'scheduler',
-                'zustand',
-                'motion',
-                'framer-motion',
-                'motion-dom',
-                'motion-utils',
-                'lucide-react',
-                'dexie'
-              ),
+              // Motion 15 loads layout and drag on demand. Keep that graph out of
+              // the eager vendor chunk so its own dynamic imports stay lazy.
+              test: (id) => vendorPackages.test(id) && !motionOnDemand(id),
+              includeDependenciesRecursively: false,
               priority: 10,
             },
           ],
