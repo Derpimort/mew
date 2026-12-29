@@ -35,6 +35,9 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   clear time) one tap away. A calendar event you drag becomes your own copy, your calendar stays as it
   was, and "put it back" or undo brings the event back, following your calendar again. A meal the model times outside its usual window lands as
   placed, with its in-window slot one tap away. MEW's own picks still go around all of these.
+- Condensed chat days now stay on this device, travel in backups, and restore without a brain.
+  Digests the brain already holds come home the next time MEW connects to it, and restoring a
+  backup from an earlier version keeps the ones on this device.
 
 ### Under the hood
 - The main-bundle CI budget rises from 440 KB to 520 KB for v2026.12-rc2, making room for
