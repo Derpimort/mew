@@ -179,39 +179,43 @@ function splitPrefKey(key: string): { kind: string; match: string } {
   return at < 0 ? { kind: key, match: '' } : { kind: key.slice(0, at), match: key.slice(at + 1) }
 }
 
-/** The page a record lives on before any collision suffix. */
+/** A rulebook page's slug, decided by its key alone, so every device agrees
+    with no lookup. The key whose match reads exactly as its slug (hyphens read
+    as spaces, except between digits: "deep work", "the deck", "gym",
+    "2026-12-29") keeps today's plain slug, so
+    those pages upgrade in place. Every other spelling that slugifies the same
+    ("deep-work", "gym!", "1:1 with dana", an emoji, a match cut at 64) takes
+    `--<6 hex of its key>`. slugify never emits "--", so a suffixed slug can
+    never equal a plain one, and two plain keys never share a slug. A rule
+    that moved off its rc1 slug leaves that page behind; migration (S6)
+    retires it. */
+export function stateSlug(rec: StateRec, key: string): string {
+  const { prefix, match } =
+    rec === 'preference'
+      ? { prefix: `pref/${splitPrefKey(key).kind}-`, match: splitPrefKey(key).match }
+      : { prefix: 'rule/', match: key }
+  const plain = slugify(match)
+  /* read the slug back as words: a hyphen is a space, except between two
+     digits, so a date like 2026-12-29 keeps its plain slug too */
+  return match === plain.replace(/-(?!\d)|(?<!\d)-/g, ' ')
+    ? `${prefix}${plain}`
+    : `${prefix}${plain}--${hash64(key).slice(0, 6)}`
+}
+
+/** The page a record lives on. */
 export function recordSlug(r: MemRecord): string {
   switch (r.rec) {
-    case 'preference': {
-      const { kind, match } = splitPrefKey(r.key)
-      return `pref/${kind}-${slugify(match)}`
-    }
+    case 'preference':
     case 'learned_rule':
-      return ruleSlug(r.key)
+      return stateSlug(r.rec, r.key)
     case 'events':
+      return dayLogSlug(r.period, r.by)
     case 'weekly_summary':
-      return r.rec === 'events' ? dayLogSlug(r.period, r.by) : weekLogSlug(r.period, r.by)
+      return weekLogSlug(r.period, r.by)
     case 'chat_digest':
       return digestSlug(r.day)
     case 'meta':
       return META_SLUG
-  }
-}
-
-/** slugify is lossy ("Gym" and "gym!" are both `gym`). When the base slug
-    already holds a different key, the newcomer takes a suffix derived from
-    its own key, so every device picks the same one. `keyAt` answers which
-    key a slug holds now (undefined when free). */
-export function resolveSlug(
-  base: string,
-  key: string,
-  keyAt: (slug: string) => string | undefined
-): string {
-  let slug = base
-  for (let n = 0; ; n++) {
-    const held = keyAt(slug)
-    if (held === undefined || held === key) return slug
-    slug = `${base}-${hash64(n ? `${key}#${n}` : key).slice(0, 6)}`
   }
 }
 
@@ -334,6 +338,47 @@ export function recordHash(body: string): string | null {
   const f = readFence(body)
   return f.ok ? hashValue(f.value) : null
 }
+
+/* ── gbrain's content gate ─────────────────────────────────────────
+   At the pin, put_page hard-fails when the title or the body's first 2048
+   bytes match one of gbrain's junk patterns (src/core/content-sanity.ts,
+   BUILT_IN_JUNK_PATTERNS), and text a person types can match: a line that
+   starts "access denied", or "verify you are human" anywhere, fence included.
+   Every pattern needs a literal space after its first word, so MEW breaks
+   each match there: a no-break space in readable text (it reads the same),
+   \u0020 inside the fence (JSON.parse reads a plain space, so the record and
+   its hash are exact). The title-only patterns ("Forbidden", "404") match a
+   whole title, and every title here carries a fixed part. */
+const GATE: readonly RegExp[] = [
+  /attention required.*cloudflare/i,
+  /just a moment\.\.\.[\s\S]{0,500}cdn-cgi\/challenge-platform/i,
+  /cloudflare ray id:/i,
+  /^\s*access denied\b/im,
+  /verify you are (a )?human|captcha required|please complete the security check/i,
+]
+
+/** `text` with every gate phrase broken at its first inner space by `space`. */
+export function clearOfGate(text: string, space: string): string {
+  let out = text
+  for (let hit = true; hit;) {
+    hit = false
+    for (const re of GATE) {
+      const m = re.exec(out)
+      if (!m) continue
+      const lead = m[0].search(/\S/)
+      const at = m[0].indexOf(' ', lead)
+      if (at < 0) continue
+      out = `${out.slice(0, m.index + at)}${space}${out.slice(m.index + at + 1)}`
+      hit = true
+    }
+  }
+  return out
+}
+
+/** readable text and titles: a no-break space */
+const NBSP = '\u00a0'
+/** inside JSON strings: an escape JSON.parse reads as a plain space */
+const JSON_SPACE = '\\u0020'
 
 /* ── rendering ─────────────────────────────────────────────────────── */
 
@@ -512,12 +557,11 @@ const META_GUIDE = [
 ].join('\n')
 
 function renderBody(text: string, fence: string): string {
-  return `${text}\n\n\`\`\`json\n${fence}\n\`\`\`\n`
+  return `${clearOfGate(text, NBSP)}\n\n\`\`\`json\n${clearOfGate(fence, JSON_SPACE)}\n\`\`\`\n`
 }
 
-/** Render a record to its page. `slug` overrides the base slug when
-    resolveSlug gave this key a suffix. */
-export function renderRecord(r: MemRecord, slug: string = recordSlug(r)): RecordPage {
+/** Render a record to its page. */
+export function renderRecord(r: MemRecord): RecordPage {
   let type: string
   let parts: { title: string; text: string; fence: string; tags: string[] }
   switch (r.rec) {
@@ -564,9 +608,9 @@ export function renderRecord(r: MemRecord, slug: string = recordSlug(r)): Record
     }
   }
   return {
-    slug,
+    slug: recordSlug(r),
     type,
-    title: cap(oneLine(parts.title), 120),
+    title: clearOfGate(cap(oneLine(parts.title), 120), NBSP),
     tags: parts.tags,
     body: renderBody(parts.text, parts.fence),
     hash: hashValue(JSON.parse(parts.fence)),

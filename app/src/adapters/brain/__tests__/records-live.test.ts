@@ -141,6 +141,7 @@ describe.skipIf(!LIVE)('records, live on the pinned gbrain', () => {
         row('nudge', 'nudge_outcome', { nudgeType: 'guard', outcome: 'accepted' }),
         row('kept', 'rest_kept'),
         row('skipped', 'rest_skipped'),
+        row('gate-title', 'completed', { title: 'Access Denied', startMin: 420 }),
       ],
     },
     recordOf(
@@ -151,6 +152,21 @@ describe.skipIf(!LIVE)('records, live on the pinned gbrain', () => {
       by
     )!,
     { rec: 'chat_digest', day: '2026-12-28', lines: ['you: gym at 7:00'], ts, by },
+    /* text gbrain's junk gate would refuse, written as a person might type it */
+    stateRecord(
+      row('gate', 'preference', {
+        pref: {
+          kind: 'fact',
+          match: `captcha required ${by}`,
+          value: 'verify you are human',
+          stated: 'access denied\nplease complete the security check',
+        },
+      }),
+      by
+    )!,
+    /* two spellings one slugify apart land on two pages */
+    stateRecord(row('dw1', 'learned_rule', { rule: { match: `deep work ${by.slice(5)}` } }), by)!,
+    stateRecord(row('dw2', 'learned_rule', { rule: { match: `deep-work ${by.slice(5)}` } }), by)!,
   ]
 
   it('a typed record survives put/get on the pinned gbrain', async () => {
@@ -191,6 +207,9 @@ describe.skipIf(!LIVE)('records, live on the pinned gbrain', () => {
     /* listPrefs sees 30 pages at most; the pages above were written last, so
        on a busy brain they are in that window only when it holds few prefs */
     const mine = listed.filter((p) => p.match.endsWith(by))
-    expect(mine).toStrictEqual([pref])
+    const gate = eventsOf(records[7])[0].pref!
+    const byMatch = (a: PrefPayload, b: PrefPayload) => (a.match < b.match ? -1 : 1)
+    /* both active prefs, exact (gate phrases included); the retired one skipped */
+    expect([...mine].sort(byMatch)).toStrictEqual([gate, pref].sort(byMatch))
   }, 30_000)
 })

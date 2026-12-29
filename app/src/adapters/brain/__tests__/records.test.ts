@@ -24,10 +24,8 @@ import {
   recordOf,
   recordSlug,
   renderRecord,
-  resolveSlug,
   retiredRecord,
   ruleSlug,
-  stateKey,
   stateRecord,
   weekLogSlug,
   type MemRecord,
@@ -261,7 +259,7 @@ describe('records: round trips', () => {
       expect(warns, `PrefKind '${kind}'`).toEqual([])
       expect(eventsOf(back!), `PrefKind '${kind}'`).toStrictEqual([row])
       expect(prefFromBody(page.body), `PrefKind '${kind}'`).toStrictEqual(p)
-      expect(page.slug).toBe(prefSlug(p!))
+      expect(page.slug.startsWith(prefSlug(p!)), `PrefKind '${kind}'`).toBe(true)
       expect(page.tags).toEqual(['mew', 'mew-record', 'preference', kind])
     }
   })
@@ -513,62 +511,190 @@ describe('records: broken pages', () => {
   })
 })
 
-describe('records: slugs', () => {
-  it('match strings that slugify the same get distinct slugs', () => {
-    const a = pref({ kind: 'time-default', match: 'Gym!', value: '7:00', stated: 'gym at 7' })
-    const b = pref({ kind: 'time-default', match: 'gym?', value: '8:00', stated: 'gym at 8' })
-    const c = pref({ kind: 'time-default', match: 'GYM.', value: '9:00', stated: 'gym at 9' })
-    expect(prefSlug(a)).toBe(prefSlug(b))
+/** gbrain's built-in junk patterns, verbatim from src/core/content-sanity.ts
+    at the pin (eefe8b5). put_page hard-fails when one matches the title or the
+    body's first 2048 bytes. Copied here, not imported, so the test checks the
+    codec against gbrain rather than against itself. */
+const GBRAIN_JUNK: { pattern: RegExp; applies_to: 'both' | 'body' | 'title' }[] = [
+  { pattern: /attention required.*cloudflare/i, applies_to: 'both' },
+  {
+    pattern: /just a moment\.\.\.[\s\S]{0,500}cdn-cgi\/challenge-platform/i,
+    applies_to: 'body',
+  },
+  { pattern: /cloudflare ray id:/i, applies_to: 'body' },
+  { pattern: /^\s*access denied\b/im, applies_to: 'both' },
+  {
+    pattern: /verify you are (a )?human|captcha required|please complete the security check/i,
+    applies_to: 'both',
+  },
+  {
+    pattern:
+      /^(403|404|500|502|503|error \d{3}|page not found|forbidden|access denied|service unavailable|robot check|verify you are human)\s*$/i,
+    applies_to: 'title',
+  },
+  { pattern: /^just a moment\.{0,3}$/i, applies_to: 'title' },
+]
 
-    const held = new Map<string, string>()
-    const place = (p: PrefPayload) => {
-      const key = stateKey(ev('x', 'preference', { pref: p }))!
-      const slug = resolveSlug(prefSlug(p), key, (s) => held.get(s))
-      held.set(slug, key)
-      return slug
+function gbrainWouldBlock(page: RecordPage): string[] {
+  const head = throughGbrain(recordMarkdown(page)).slice(0, 2048)
+  return GBRAIN_JUNK.filter(
+    ({ pattern, applies_to }) =>
+      (applies_to !== 'body' && pattern.test(page.title)) ||
+      (applies_to !== 'title' && pattern.test(head))
+  ).map(({ pattern }) => String(pattern))
+}
+
+describe("records: gbrain's content gate", () => {
+  const PHRASES = [
+    'access denied',
+    'Access Denied for the gym',
+    'verify you are human',
+    'please verify you are a human first',
+    'captcha required',
+    'please complete the security check',
+    'cloudflare ray id: 12345',
+    'attention required by cloudflare',
+    'just a moment... then cdn-cgi/challenge-platform',
+    'Forbidden',
+    '404',
+    'page not found',
+  ]
+
+  it('text a person types can never make a record unwritable', () => {
+    for (const phrase of PHRASES) {
+      const rows: MemoryEvent[] = [
+        ev('g1', 'preference', {
+          pref: { kind: 'fact', match: phrase, value: phrase, stated: `${phrase}\n${phrase}` },
+        }),
+        ev('g2', 'learned_rule', { rule: { match: phrase, stated: phrase } }),
+        ev('g3', 'dismissed_rule', { rule: { match: phrase } }),
+        ev('g4', 'forgotten_pref', {
+          pref: { kind: 'fact', match: phrase, value: '', stated: '' },
+        }),
+        ev('g5', 'completed', { title: phrase, startMin: 420, plannedMin: 30 }),
+      ]
+      const recs: MemRecord[] = [
+        ...rows.map((r) => recordOf(r, BY)!),
+        retiredRecord('learned_rule', phrase, TS, BY),
+        { rec: 'chat_digest', day: DAY, lines: [phrase, `you: ${phrase}`], ts: TS, by: BY },
+      ]
+      for (const rec of recs) {
+        const { page, back, warns } = roundTrip(rec)
+        expect(gbrainWouldBlock(page), `${rec.rec} · ${phrase}`).toEqual([])
+        /* and the record still comes back exact */
+        expect(warns, phrase).toEqual([])
+        expect(back, `${rec.rec} · ${phrase}`).toStrictEqual(
+          rec.rec === 'events' ? { ...rec, events: [...rec.events] } : rec
+        )
+      }
     }
-    const sa = place(a)
-    const sb = place(b)
-    const sc = place(c)
-    expect(sa).toBe('pref/time-default-gym')
-    expect(sb).toMatch(/^pref\/time-default-gym-[0-9a-f]{6}$/)
-    expect(sc).toMatch(/^pref\/time-default-gym-[0-9a-f]{6}$/)
-    expect(new Set([sa, sb, sc]).size).toBe(3)
-    /* the same rule again keeps its slug, and every device derives the same one */
-    expect(place(b)).toBe(sb)
-    expect(resolveSlug(prefSlug(b), 'time-default:gym?', (s) => held.get(s))).toBe(sb)
-    /* the same rule in another case is the same key, so the same page */
-    expect(stateKey(ev('x', 'preference', { pref: { ...a, match: 'GYM!' } }))).toBe(
-      'time-default:gym!'
-    )
-
-    /* matches with nothing sluggable, and long matches cut at 64, collide too */
-    const emojiA = resolveSlug('pref/fact-', 'fact:☕', () => undefined)
-    const emojiB = resolveSlug('pref/fact-', 'fact:🍵', (s) =>
-      s === emojiA ? 'fact:☕' : undefined
-    )
-    expect(emojiB).not.toBe(emojiA)
-    const long = 'x'.repeat(64)
-    expect(ruleSlug(`${long} one`)).toBe(ruleSlug(`${long} two`))
-    const r1 = resolveSlug(ruleSlug(`${long} one`), `${long} one`, () => undefined)
-    const r2 = resolveSlug(ruleSlug(`${long} two`), `${long} two`, (s) =>
-      s === r1 ? `${long} one` : undefined
-    )
-    expect(r2).not.toBe(r1)
-
-    /* a suffix that is itself taken moves on to another */
-    const base = 'pref/time-default-gym'
-    const first = resolveSlug(base, 'time-default:gym?', (s) => (s === base ? 'k0' : undefined))
-    const second = resolveSlug(base, 'time-default:gym?', (s) =>
-      s === base || s === first ? 'k0' : undefined
-    )
-    expect(second).not.toBe(first)
-    expect(second).toMatch(/^pref\/time-default-gym-[0-9a-f]{6}$/)
   })
 
-  it('a suffixed slug renders where it is told to', () => {
-    const page = renderRecord(recordOf(EVENT_CASES.preference, BY)!, 'pref/time-default-gym-a1b2c3')
-    expect(page.slug).toBe('pref/time-default-gym-a1b2c3')
+  it('a gate phrase stays exact in the record and reads the same on the page', () => {
+    const p: PrefPayload = {
+      kind: 'fact',
+      match: 'captcha required',
+      value: 'verify you are human',
+      stated: 'access denied',
+    }
+    const page = renderRecord(stateRecord(ev('g', 'preference', { pref: p }), BY)!)
+    /* inside the fence the space is \u0020, which JSON reads as a space */
+    expect(fenceOf(page.body)).toContain('"captcha\\u0020required"')
+    expect(prefFromBody(page.body)).toStrictEqual(p)
+    expect(rc1ParsePrefBody(page.body)).toMatchObject(p)
+    /* above it, a no-break space: the same words to a reader */
+    expect(page.body).toContain('captcha\u00a0required → verify\u00a0you are human')
+    /* the hash is over the parsed record, so the escape does not move it */
+    expect(recordHash(page.body)).toBe(
+      renderRecord(stateRecord(ev('g', 'preference', { pref: { ...p } }), BY)!).hash
+    )
+  })
+
+  it('frontmatter carries only type, title and tags (never an id)', () => {
+    const md = recordMarkdown(renderRecord(recordOf(EVENT_CASES.preference, BY)!))
+    const front = md.split('\n---\n')[0].split('\n').slice(1)
+    expect(front.map((l) => l.split(':')[0])).toEqual(['type', 'title', 'tags'])
+  })
+})
+
+describe('records: slugs', () => {
+  const slugOf = (p: PrefPayload) =>
+    recordSlug(stateRecord(ev('x', 'preference', { pref: p }), BY)!)
+  const at = (kind: PrefPayload['kind'], match: string) =>
+    slugOf(pref({ kind, match, value: 'v', stated: 's' }))
+
+  it('match strings that slugify the same get distinct slugs', () => {
+    /* the plain spelling keeps today's slug; every other spelling is suffixed */
+    expect(prefSlug(pref({ kind: 'flexibility', match: 'deep-work' }))).toBe(
+      prefSlug(pref({ kind: 'flexibility', match: 'deep work' }))
+    )
+    const plain = at('flexibility', 'deep work')
+    const hyphen = at('flexibility', 'deep-work')
+    const loud = at('flexibility', 'Deep Work!')
+    expect(plain).toBe('pref/flexibility-deep-work')
+    expect(hyphen).toMatch(/^pref\/flexibility-deep-work--[0-9a-f]{6}$/)
+    expect(loud).toMatch(/^pref\/flexibility-deep-work--[0-9a-f]{6}$/)
+    expect(new Set([plain, hyphen, loud]).size).toBe(3)
+
+    /* the same rule in another case or with edge spaces is the same key, so the same page */
+    expect(at('flexibility', '  Deep Work ')).toBe(plain)
+    expect(at('flexibility', 'deep work!')).toBe(loud)
+
+    /* two 70-char matches sharing their first 64 chars */
+    const shared = 'a'.repeat(64)
+    const long1 = at('fact', `${shared} first`)
+    const long2 = at('fact', `${shared} second`)
+    expect(prefSlug(pref({ kind: 'fact', match: `${shared} first` }))).toBe(
+      prefSlug(pref({ kind: 'fact', match: `${shared} second` }))
+    )
+    expect(long1).not.toBe(long2)
+    expect(long1).toMatch(/^pref\/fact-a{64}--[0-9a-f]{6}$/)
+
+    /* matches with nothing sluggable */
+    expect(at('fact', '☕')).not.toBe(at('fact', '🍵'))
+    expect(at('fact', '☕')).toMatch(/^pref\/fact---[0-9a-f]{6}$/)
+
+    /* a date keeps its plain slug: a hyphen between digits reads as itself */
+    expect(at('fact', '2026-12-29')).toBe('pref/fact-2026-12-29')
+    expect(at('fact', '2026 12 29')).toMatch(/^pref\/fact-2026-12-29--[0-9a-f]{6}$/)
+
+    /* learned rules: the exact match is the key */
+    const rule = (match: string) =>
+      recordSlug(stateRecord(ev('r', 'learned_rule', { rule: { match } }), BY)!)
+    expect(rule('the deck')).toBe('rule/the-deck')
+    expect(rule('the deck')).toBe(ruleSlug('the deck'))
+    expect(rule('the-deck')).toMatch(/^rule\/the-deck--[0-9a-f]{6}$/)
+    expect(rule('1:1 with dana')).toMatch(/^rule\/1-1-with-dana--[0-9a-f]{6}$/)
+  })
+
+  it('every device derives the same slug from the key alone, and plain never meets suffixed', () => {
+    const keys = [
+      'gym',
+      'gym!',
+      'Gym?',
+      'deep work',
+      'deep-work',
+      'deep  work',
+      '7:00',
+      '2026-12-29',
+    ]
+    const slugs = keys.map((k) => at('time-default', k))
+    /* pure: computing again, in another order, gives the same answer */
+    expect([...keys].reverse().map((k) => at('time-default', k))).toEqual([...slugs].reverse())
+    /* distinct keys get distinct slugs */
+    const distinctKeys = new Set(keys.map((k) => k.trim().toLowerCase()))
+    expect(new Set(slugs).size).toBe(distinctKeys.size)
+    /* only the plain spellings keep a plain slug; the rest carry "--", which
+       slugify never emits, so the two sets can never meet */
+    expect(slugs.filter((sl) => !sl.includes('--'))).toEqual([
+      'pref/time-default-gym',
+      'pref/time-default-deep-work',
+      'pref/time-default-2026-12-29',
+    ])
+    /* retired and active records of one key share the page */
+    expect(recordSlug(retiredRecord('preference', 'time-default:gym!', TS, BY))).toBe(
+      at('time-default', 'gym!')
+    )
   })
 })
 
