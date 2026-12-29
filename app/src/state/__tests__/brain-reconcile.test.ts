@@ -348,6 +348,9 @@ describe('MEMORY S4 — reconcile', () => {
     await say('remember that gym is always at 9am')
     await run(60_000)
     await nextSync()
+    /* a reconnect, which sends what waited, sends nothing here either */
+    useMew.getState().updateSettings({ brainToken: 'next-token' })
+    await run(0)
     expect(h.calls.length).toBe(sent)
     expect(h.pages.get(slug)!.body).toBe(gymPage)
     expect(fakeDb.memory.get(newest('learned_rule').id)).toBeDefined()
