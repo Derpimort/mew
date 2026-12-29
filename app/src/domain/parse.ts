@@ -187,6 +187,25 @@ function cleanTitle(raw: string): string {
     .trim()
 }
 
+/** The item in a capture said as one, or null (#348): an intent for the inbox,
+    said in chat. The phrasing is stripped so the item is the thing itself
+    ("call the bank"), not "remind me to call the bank". Three lead-ins only:
+    "remember to X" (a TODO in disguise, never a rule), "remind me to/about X",
+    and "add/put/jot X on my list/inbox/todos". The list TAIL is required, so
+    "add lunch at 1" (a timed plan) stays the plan path. The grammar and the
+    option preview (a capture leaves the week as it is) read captures here. */
+export function captureLeadIn(text: string): string | null {
+  const t = text.trim()
+  const todoM = t.match(/^remember\s+(?:that\s+)?to\s+(.+)$/i)
+  if (todoM) return todoM[1]
+  const remindM = t.match(/^remind\s+me\s+(?:to|about)\s+(.+)$/i)
+  if (remindM) return remindM[1]
+  const listAddM = t.match(
+    /^(?:add|put|jot(?:\s+down)?|save)\s+(.+?)\s+(?:on|to|in|into)\s+(?:my\s+|the\s+)?(?:list|inbox|to-?dos?|tasks?|backlog)\b/i
+  )
+  return listAddM ? listAddM[1] : null
+}
+
 /** Strip scheduling words so they never leak into block titles. */
 function stripTimeWords(s: string): string {
   return s
@@ -921,24 +940,10 @@ function parseCommandInner(text: string, now: Date): ScheduleIntent {
   /* "remember that gym is always at 7am" — a rule for the standing rulebook.
      "remember to <do the thing>" is a TODO in disguise — capture intent, not
      a rule; one-off noise in the rulebook is a failure. */
+  const lead = captureLeadIn(trimmed)
+  if (lead) return { kind: 'capture', title: cleanTitle(lead) }
   const remM = trimmed.match(/^remember\s+(?:that\s+)?(.+)$/i)
-  if (remM) {
-    const todoM = remM[1].match(/^to\s+(.+)$/i)
-    if (todoM) return { kind: 'capture', title: cleanTitle(todoM[1]) }
-    return { kind: 'remember', pref: parsePref(remM[1]) }
-  }
-
-  /* capture lead-ins (#348) — an intent for the inbox, said in chat. Strip the
-     phrasing so the item is the thing itself ("call the bank"), not "remind me
-     to call the bank". "remind me to/about X" and "add/put/jot X on my
-     list/inbox/todos" only — the list TAIL is required, so "add lunch at 1"
-     (a timed plan) never lands here; a bare timed ask stays the plan path. */
-  const remindM = trimmed.match(/^remind\s+me\s+(?:to|about)\s+(.+)$/i)
-  if (remindM) return { kind: 'capture', title: cleanTitle(remindM[1]) }
-  const listAddM = trimmed.match(
-    /^(?:add|put|jot(?:\s+down)?|save)\s+(.+?)\s+(?:on|to|in|into)\s+(?:my\s+|the\s+)?(?:list|inbox|to-?dos?|tasks?|backlog)\b/i
-  )
-  if (listAddM) return { kind: 'capture', title: cleanTitle(listAddM[1]) }
+  if (remM) return { kind: 'remember', pref: parsePref(remM[1]) }
 
   /* "show insights" — a read-only ask: surface what the local memory already
      computed (#287). The adapter renders the reply from the shared presenter;

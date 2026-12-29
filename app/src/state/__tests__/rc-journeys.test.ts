@@ -347,14 +347,20 @@ describe('RC journey 1: an out-of-office week, planned into the evening', () => 
     await fresh([anchor()], { at: TUE(20, 46) })
     await say('block 2h for writing')
     await settle()
-    /* nothing lands; the reply names why and offers tomorrow's opening as a chip */
-    expect(blocks().find((b) => b.title === 'writing')).toBeUndefined()
-    expect(lastMew()).toMatch(
-      /^No 120-min window is left today for "writing" inside the hours I plan in \(8:00–22:30\)\./
+    /* PLANNER slice 1: it lands tonight, past the usual end, never in the
+       morning already gone; tomorrow's opening is the one-tap alternative */
+    expect(
+      blocks()
+        .filter((b) => b.title === 'writing')
+        .map((b) => [b.dayKey, b.startMin, b.endMin])
+    ).toEqual([[TODAY, 21 * 60, 23 * 60]])
+    expect(lastMew()).toBe(
+      'writing is held today 21:00–23:00, and tomorrow 9:30–11:30 is the other option (the nearest day with room).'
     )
     expect(chips()).toEqual([
-      ['tomorrow 9:15', 'block 2h for writing tomorrow at 9:15'], // the anchor holds 9:00–9:15
-      ['not now', 'ok, not now'],
+      // tomorrow's top-ranked slot; the anchor holds 9:00–9:15
+      ['tomorrow 9:30 instead', 'move the writing to tomorrow at 9:30'],
+      ['keep 21:00', 'ok, keep it as it is'],
     ])
   })
 
