@@ -7,6 +7,7 @@ import { ritualTasks } from '../../domain/nudges/weekly'
 import { parseCommand as ruleParse } from '../../domain/parse'
 import { normalizeRrule } from '../../domain/recurrence'
 import { parseSplitAsk, type SplitAsk } from '../../domain/rescue'
+import { planGoesToPicker } from '../../domain/scenarios'
 import { RITUAL_ASK } from '../../domain/chipEffect' // #94: one home with the chip resolver
 import { weekdayOffset } from '../../domain/time'
 import type { PlanMode, ScheduleIntent, Tag } from '../../domain/types'
@@ -64,21 +65,10 @@ export function runIntent(
       const places = intent.places ?? []
       const frees = intent.frees ?? []
       /* plan mode's keyless gear (#293): a braindump of separate, un-pinned
-         items goes through the scenario picker instead of the one-pass place.
-         Un-pinned means the USER decided nothing the picker would discard —
-         no stated time, day, recurrence, or background hold; a single pinned
-         item (or any kept-free window) keeps the whole ask on today's path,
-         so an explicit time is never quietly re-derived. The floor is the
-         same the model reads from its tool description: three items on
-         'auto', two on 'always', never on 'off'. */
-      const unpinned = (p: (typeof places)[number]) =>
-        p.startMin == null &&
-        p.dayOffset == null &&
-        !p.rrule &&
-        p.attention !== 'background' &&
-        p.window == null // #117: "tonight" is the owner's own word on when
-      const floor = planMode === 'always' ? 2 : 3
-      if (planMode !== 'off' && !frees.length && places.length >= floor && places.every(unpinned)) {
+         items goes through the scenario picker instead of the one-pass place
+         (domain/scenarios.ts planGoesToPicker, the rule the option preview
+         reads too) */
+      if (planGoesToPicker(places, frees.length, planMode)) {
         const out = exec.proposeScenarios({
           prompt: '',
           tasks: places.map((p) => ({
