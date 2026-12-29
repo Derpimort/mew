@@ -50,7 +50,23 @@ const h = vi.hoisted(() => ({
   ledgerFails: false,
 }))
 
-vi.mock('../../adapters/storage', () => storageMock())
+/* a backup holds memory (the shape exportJson writes); a restore replaces
+   memory with it */
+vi.mock('../../adapters/storage', () => {
+  const real = storageMock()
+  return {
+    ...real,
+    createDexieStorage: () => ({
+      ...real.createDexieStorage(),
+      exportJson: async () => JSON.stringify({ memory: [...fakeDb.memory.values()] }),
+      importJson: async (json: string) => {
+        fakeDb.memory.clear()
+        for (const e of (JSON.parse(json) as { memory: MemoryEvent[] }).memory)
+          fakeDb.memory.set(e.id, e)
+      },
+    }),
+  }
+})
 vi.mock('../../adapters/brain/syncStore', async (importOriginal) => {
   const real = await importOriginal<typeof import('../../adapters/brain/syncStore')>()
   return {
@@ -131,6 +147,11 @@ vi.mock('../../adapters/brain/gbrainHttp', () => {
       softDelete(slug: string) {
         h.pages.get(slug)!.deletedAt = now()
       },
+      /* another device's MEW writes the page */
+      put(slug: string, body: string) {
+        const was = h.pages.get(slug)
+        h.pages.set(slug, { body, updatedAt: now(), deletedAt: was?.deletedAt ?? null })
+      },
       meta(brainId: string, format = RECORD_V) {
         const page = renderRecord({ rec: 'meta', format, brainId, migratedAt: Date.now() })
         h.pages.set(META_SLUG, { body: page.body, updatedAt: now(), deletedAt: null })
@@ -149,6 +170,7 @@ const brainSide = (
     brainSide: {
       edit(slug: string, change: (body: string) => string): void
       softDelete(slug: string): void
+      put(slug: string, body: string): void
       meta(brainId: string, format?: number): void
     }
   }
@@ -227,6 +249,8 @@ beforeEach(() => {
   vi.setSystemTime(WED)
   h.dirty.clear()
   h.base.clear()
+  /* the ledger starts empty; the device keeps its id, as the outbox does */
+  for (const k of [...h.kv.keys()]) if (k !== 'deviceId') h.kv.delete(k)
   h.pages.clear()
   h.calls.length = 0
   h.stamp = 0
@@ -548,6 +572,101 @@ describe('MEMORY S4 — reconcile', () => {
       status: 'active',
       event: { pref: { value: 'starts 08:00' } },
     })
+  })
+
+  it("restoring an older backup over a rule changed since puts the backup's rule on the brain", async () => {
+    const { pref, slug } = await gymAtSeven()
+    const backup = await useMew.getState().exportData()
+    await run(60_000)
+    await say('remember that gym is always at 8am')
+    await run(2_000)
+    expect(onBrain(slug)).toMatchObject({ event: { pref: { value: 'starts 08:00' } } })
+    await run(60_000)
+
+    /* the owner restores the backup: it is their own act, so it lands */
+    await useMew.getState().importData(backup)
+    await run(2_000)
+    expect(activePrefsFrom(memory(), null)).toEqual([pref.pref])
+    expect(onBrain(slug)).toMatchObject({ status: 'active', event: { id: pref.id } })
+    expect(mewSaid(/^From your brain/)).toEqual([])
+
+    /* the brain now holds what MEW holds: the next sync agrees */
+    await nextSync()
+    expect(activePrefsFrom(memory(), null)).toEqual([pref.pref])
+    expect(mewSaid(/^From your brain/)).toEqual([])
+    await say('add gym tomorrow')
+    expect(placed(/gym/i)?.startMin).toBe(7 * 60)
+  })
+
+  it("a restore made while the brain was off reaches it when it is back, over the brain's newer page", async () => {
+    const { pref, slug } = await gymAtSeven()
+    const backup = await useMew.getState().exportData()
+    await run(60_000)
+    await say('remember that gym is always at 8am')
+    await run(2_000)
+    expect(onBrain(slug)).toMatchObject({ event: { pref: { value: 'starts 08:00' } } })
+
+    useMew.getState().updateSettings({ brainEnabled: false })
+    await run(60_000)
+    await useMew.getState().importData(backup)
+    await run(60_000)
+    expect(onBrain(slug)).toMatchObject({ event: { pref: { value: 'starts 08:00' } } })
+
+    useMew.getState().updateSettings({ brainEnabled: true })
+    await run(2_000)
+    expect(activePrefsFrom(memory(), null)).toEqual([pref.pref])
+    expect(onBrain(slug)).toMatchObject({ status: 'active', event: { id: pref.id } })
+    expect(mewSaid(/^From your brain/)).toEqual([])
+    await nextSync()
+    expect(activePrefsFrom(memory(), null)).toEqual([pref.pref])
+  })
+
+  it('an undo made while the brain was off wins over an older edit made there', async () => {
+    const { pref, slug } = await gymAtSeven()
+    await run(60_000)
+    useMew.getState().forgetStandingPref(pref.pref!)
+    await run(2_000)
+    expect(onBrain(slug)).toMatchObject({ status: 'retired' })
+
+    /* the brain goes away; another device sets gym to 09:00 there */
+    useMew.getState().updateSettings({ brainEnabled: false })
+    await run(60_000)
+    const t = Date.now()
+    const theirs: MemoryEvent = {
+      id: 'other-gym',
+      ts: t,
+      kind: 'preference',
+      dayKey: '2026-06-10',
+      by: 'other-device',
+      pref: { kind: 'time-default', match: 'gym', value: 'starts 09:00', stated: 'gym at 9' },
+    }
+    brainSide.put(
+      slug,
+      renderRecord({
+        rec: 'preference',
+        status: 'active',
+        key: onBrain(slug)!.rec === 'preference' ? (onBrain(slug) as { key: string }).key : '',
+        ts: t,
+        by: 'other-device',
+        event: theirs,
+      }).body
+    )
+
+    /* later, still away from the brain, the owner undoes the forget here */
+    await run(60_000)
+    await say('undo that')
+    expect(activePrefsFrom(memory(), null)).toEqual([pref.pref])
+
+    /* the undo is the newest change: it reaches the brain, over 09:00 */
+    useMew.getState().updateSettings({ brainEnabled: true })
+    await run(2_000)
+    expect(activePrefsFrom(memory(), null)).toEqual([pref.pref])
+    expect(onBrain(slug)).toMatchObject({ status: 'active', event: { id: pref.id } })
+    expect(mewSaid(/^From your brain/)).toEqual([])
+    await nextSync()
+    expect(activePrefsFrom(memory(), null)).toEqual([pref.pref])
+    await say('add gym tomorrow')
+    expect(placed(/gym/i)?.startMin).toBe(7 * 60)
   })
 
   it('a forgotten learned rule reaches the brain as retired, and stays let go', async () => {

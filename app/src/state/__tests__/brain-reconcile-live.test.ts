@@ -231,6 +231,27 @@ describe.skipIf(!LIVE)('the reconcile, live on the pinned gbrain', () => {
     console.log(`ok ${slug} forgotten on launch, then restored and sent: ${calls.join(', ')}`)
   }, 120_000)
 
+  it("a restore puts the backup's rule on the brain, over the brain's newer page", async () => {
+    expect(await pageOn(slug)).toMatchObject({ event: { pref: { value: 'starts 08:00' } } })
+    /* the backup holds the rule as first told, 07:00: the restore replaces
+       the local copy with it */
+    memory = [pref]
+    disk.clear()
+    disk.set(pref.id, pref)
+    const before = adoptions.length
+    await outbox.restored()
+
+    expect(adoptions.slice(before).flatMap(ours)).toEqual([])
+    expect(await pageOn(slug)).toMatchObject({
+      status: 'active',
+      event: { id: pref.id, pref: { value: 'starts 07:00' } },
+    })
+    /* and the next sync agrees */
+    await outbox.reconcile()
+    expect(adoptions.slice(before).flatMap(ours)).toEqual([])
+    console.log(`ok ${slug} restored to 07:00 over the brain's 08:00`)
+  }, 120_000)
+
   it('restore_page on a live page and on an absent one resolves', async () => {
     await port.restorePage(slug)
     await port.restorePage(`pref/absent-${run}`)

@@ -25,8 +25,10 @@
      marked again (the safety net). Pages that never landed belong to the
      migration (S6), never to this.
    - A restore replaces the local copy, so what landed before is forgotten:
-     every page the restored copy holds goes again, and nothing it lacks is
-     retired (an older backup is never read as rules let go).
+     every page the restored copy holds goes again, dated by the restore, so
+     it is written to match the backup also where the brain's page is newer;
+     nothing it lacks is retired (an older backup is never read as rules let
+     go).
 
    Reconcile (MEMORY S4): gbrain is where memory is kept, so an edit made in
    the brain (by the owner or another agent) reaches placement here, and a
@@ -43,7 +45,9 @@
      with deleted pages too (a delete moves no updated_at). Each changed
      rulebook page is read and decided by planReconcile (domain/memorySync):
      the last edit wins, a tie goes to this device, and a fence edited by hand
-     is dated by when the brain stored it.
+     is dated by when the brain stored it. This device's side is dated by its
+     newest change here, kept in the ledger whichever brain was on: an undo
+     or a restore puts back older rows and is still the newest change.
    - What the brain's side wins becomes ordinary local rows, so placement
      reads it like any rule told here; the brainPrefs side cache is not used.
      The store posts one receipt line with "undo that".

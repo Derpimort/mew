@@ -115,6 +115,11 @@ export interface OutboxLedger {
   /** When each rule whose rows a delete removed was let go, by refId: a
       retired page with no row left renders with this time, every time. */
   retiredAt(): Promise<Record<string, number>>
+  /** When each rule last changed on this device, by refId, whichever brain
+      was on (MEMORY S4): an edit, a forget, an undo, a restore. A reconcile
+      dates the page by it, since an undo or a restore puts back older rows
+      and is still the newest change. */
+  changedAt(): Promise<Record<string, number>>
   /** This device's id, minted once and kept. */
   deviceId(): Promise<string>
   /** The local copy was replaced (a restore): what landed on any brain is
@@ -145,6 +150,9 @@ const rowKey = (brainKey: string, slug: string) => `${brainKey}\u0000${slug}`
 
 /** kv key of the retire times (MEMORY S3), one map for the device */
 const RETIRED_KEY = 'brainRetired'
+/** kv key of when each rule last changed here (MEMORY S4), one map for the
+    device */
+const CHANGED_KEY = 'brainChanged'
 /** kv key of each brain's SyncState (MEMORY S4), by brainKey */
 const SYNC_STATE_KEY = 'brainSyncState'
 /** kv key of the rules a delete in the brain retired, by refId (MEMORY S4) */
@@ -191,6 +199,15 @@ function retiresAfter(
   return next
 }
 
+/** The change times after a write: every rule it touched changed when it
+    was marked. */
+function changesAfter(prev: Record<string, number>, marks: DirtyRow[]): Record<string, number> {
+  const next = { ...prev }
+  for (const m of marks)
+    if (isStateRef(m.ref)) next[refId(m.ref)] = Math.max(next[refId(m.ref)] ?? 0, m.markedAt)
+  return next
+}
+
 export interface OutboxTables {
   memory: Map<string, MemoryEvent>
   dirty?: Map<string, DirtyRow>
@@ -216,6 +233,7 @@ export function createMemoryOutboxLedger(t: OutboxTables): OutboxLedger & {
     }
   }
   const retired = () => (tables.kv.get(RETIRED_KEY) ?? {}) as Record<string, number>
+  const changed = () => (tables.kv.get(CHANGED_KEY) ?? {}) as Record<string, number>
   return {
     tables,
     async putMemory(events, marksFor) {
@@ -224,6 +242,7 @@ export function createMemoryOutboxLedger(t: OutboxTables): OutboxLedger & {
       for (const e of events) tables.memory.set(e.id, e)
       putMarks(marks)
       tables.kv.set(RETIRED_KEY, retiresAfter(retired(), marks, false))
+      tables.kv.set(CHANGED_KEY, changesAfter(changed(), marks))
     },
     async deleteMemory(ids, marksFor) {
       const gone = ids.map((id) => tables.memory.get(id)).filter((e) => e !== undefined)
@@ -231,6 +250,7 @@ export function createMemoryOutboxLedger(t: OutboxTables): OutboxLedger & {
       for (const id of ids) tables.memory.delete(id)
       putMarks(marks)
       tables.kv.set(RETIRED_KEY, retiresAfter(retired(), marks, true))
+      tables.kv.set(CHANGED_KEY, changesAfter(changed(), marks))
     },
     async mark(rows) {
       putMarks(rows)
@@ -239,6 +259,7 @@ export function createMemoryOutboxLedger(t: OutboxTables): OutboxLedger & {
       tables.base.clear()
       tables.dirty.clear()
       tables.kv.delete(RETIRED_KEY)
+      tables.kv.set(CHANGED_KEY, changesAfter({}, marks))
       tables.kv.set(SYNC_STATE_KEY, fromTheStart(tables.kv.get(SYNC_STATE_KEY)))
       putMarks(marks)
     },
@@ -260,6 +281,9 @@ export function createMemoryOutboxLedger(t: OutboxTables): OutboxLedger & {
     },
     async retiredAt() {
       return { ...retired() }
+    },
+    async changedAt() {
+      return { ...changed() }
     },
     async deviceId() {
       let id = tables.kv.get('deviceId') as string | undefined
@@ -312,6 +336,8 @@ export function createDexieOutboxLedger(): OutboxLedger {
   const putRetires = async (marks: DirtyRow[], deleted: boolean) => {
     const prev = ((await db.kv.get(RETIRED_KEY))?.value ?? {}) as Record<string, number>
     await db.kv.put({ key: RETIRED_KEY, value: retiresAfter(prev, marks, deleted) })
+    const was = ((await db.kv.get(CHANGED_KEY))?.value ?? {}) as Record<string, number>
+    await db.kv.put({ key: CHANGED_KEY, value: changesAfter(was, marks) })
   }
   /* inside a transaction that holds brainDirty: a page marked again keeps
      its earlier due time (remark) */
@@ -346,6 +372,7 @@ export function createDexieOutboxLedger(): OutboxLedger {
         await db.brainBase.clear()
         await db.brainDirty.clear()
         await db.kv.delete(RETIRED_KEY)
+        await db.kv.put({ key: CHANGED_KEY, value: changesAfter({}, marks) })
         const feeds = fromTheStart((await db.kv.get(SYNC_STATE_KEY))?.value)
         await db.kv.put({ key: SYNC_STATE_KEY, value: feeds })
         await putMarks(marks)
@@ -373,6 +400,9 @@ export function createDexieOutboxLedger(): OutboxLedger {
     },
     async retiredAt() {
       return ((await db.kv.get(RETIRED_KEY))?.value ?? {}) as Record<string, number>
+    },
+    async changedAt() {
+      return ((await db.kv.get(CHANGED_KEY))?.value ?? {}) as Record<string, number>
     },
     async deviceId() {
       return db.transaction('rw', [db.kv], async () => {

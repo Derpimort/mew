@@ -225,6 +225,15 @@ export type ReconcileStep =
   /** the brain's page does not read as a record: leave it exactly as it is */
   | { do: 'hold' }
 
+/** The id of a row taken from the brain at `at` (a hand edit, a delete):
+    the row it came from, dated, and never that row's own id, so it never
+    replaces the row this device holds. A row taken that way before keeps
+    one date, the newest. */
+export function datedId(id: string, at: number): string {
+  const stamp = `~${at.toString(36)}`
+  return id.endsWith(stamp) ? `${id}${stamp}` : `${id.replace(/~[0-9a-z]+$/, '')}${stamp}`
+}
+
 const msOf = (iso: string, otherwise: number) => {
   const t = Date.parse(iso)
   return Number.isFinite(t) ? t : otherwise
@@ -268,7 +277,7 @@ export function planReconcile(
   const asIs = ev.ts === at && ev.id !== local?.event?.id
   return {
     do: 'adopt',
-    event: asIs ? ev : { ...ev, id: `${ev.id}~${at.toString(36)}`, ts: at },
+    event: asIs ? ev : { ...ev, id: datedId(ev.id, at), ts: at },
     at,
   }
 }
