@@ -4,6 +4,7 @@
 
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createGbrainHttp } from '../gbrainHttp'
+import { BrainCursorError, BrainRejected, BrainToolError, type BrainRecordPage } from '../types'
 
 /** A fake `gbrain serve`: answers initialize, then returns the given hits
     for every tools/call. Captures request bodies for assertions. With
@@ -40,6 +41,51 @@ function fakeServe(hits: unknown[], opts?: { honorLimit?: boolean }) {
 const port = () =>
   createGbrainHttp({ url: () => 'http://127.0.0.1:9', token: () => 't', enabled: () => true })
 
+function fakeTools(reply: (name: string, args: Record<string, unknown>) => unknown) {
+  const calls: { name: string; args: Record<string, unknown> }[] = []
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (_url: unknown, init?: RequestInit) => {
+      const body = JSON.parse(String(init?.body ?? '{}')) as {
+        method: string
+        params?: { name?: string; arguments?: Record<string, unknown> }
+      }
+      const name = body.params?.name ?? ''
+      const args = body.params?.arguments ?? {}
+      if (body.method === 'tools/call') calls.push({ name, args })
+      const answered =
+        body.method === 'initialize'
+          ? {
+              protocolVersion: '2025-03-26',
+              capabilities: {},
+              serverInfo: { name: 'fake', version: '0' },
+            }
+          : body.method === 'tools/call'
+            ? reply(name, args)
+            : {}
+      if (answered instanceof Response) return answered
+      return new Response(JSON.stringify({ jsonrpc: '2.0', id: 1, result: answered }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json', 'Mcp-Session-Id': 'sess-1' },
+      })
+    })
+  )
+  return calls
+}
+
+const toolText = (value: unknown) => ({
+  content: [{ type: 'text', text: typeof value === 'string' ? value : JSON.stringify(value) }],
+})
+
+const record = (over: Partial<BrainRecordPage> = {}): BrainRecordPage => ({
+  slug: 'pref/rule-one',
+  type: 'pref',
+  title: 'rule one',
+  tags: ['mew', 'mew-record'],
+  body: 'a record\n',
+  ...over,
+})
+
 /* a brain shared with other agents: MEW's own pages + a coding agent's */
 const SHARED = [
   { slug: 'task/spicanova-deploy', snippet: 'last: completed Thursday' },
@@ -47,7 +93,10 @@ const SHARED = [
   { slug: 'concept/launch-checklist', snippet: 'launch checklist: comms, status page, rollback' },
 ]
 
-afterEach(() => vi.unstubAllGlobals())
+afterEach(() => {
+  vi.unstubAllGlobals()
+  vi.useRealTimers()
+})
 
 describe('recall scope', () => {
   it('default (MEW only): foreign pages never surface — only MEW namespaces', async () => {
@@ -119,5 +168,258 @@ describe('recall scope', () => {
     )
     const lines = await port().recall('q', { scope: 'mew', limit: 3 })
     expect(lines).toEqual(['task/deck — last: completed', 'person/dana — pre-read sent'])
+  })
+})
+
+describe('record sync primitives', () => {
+  it('listChanged walks past 100 by cursor', async () => {
+    const tiedAt = '2026-06-09T00:01:40.000Z'
+    const stored = Array.from({ length: 101 }, (_, i) => ({
+      slug: `pref/rule-${String(i).padStart(3, '0')}`,
+      updated_at:
+        i < 97 ? new Date(Date.parse('2026-06-09T00:00:00.000Z') + i * 1000).toISOString() : tiedAt,
+      deleted_at: null,
+    }))
+    const calls = fakeTools((name, args) => {
+      expect(name).toBe('list_pages')
+      expect(args).toMatchObject({ tag: 'mew-record', sort: 'updated_asc', limit: 100 })
+      const after = args.updated_after
+      const hits = stored
+        .filter((page) => typeof after !== 'string' || page.updated_at > after)
+        .slice(0, Number(args.limit))
+      return toolText(hits)
+    })
+
+    const result = await port().listChanged()
+
+    expect(result.pages).toHaveLength(101)
+    expect(new Set(result.pages.map((page) => page.slug)).size).toBe(101)
+    expect(result.pages.map((page) => page.slug)).toEqual(stored.map((page) => page.slug))
+    expect(result.cursor).toBe(tiedAt)
+    expect(calls).toHaveLength(2)
+    expect(calls[1].args.updated_after).toBe(stored[96].updated_at)
+  })
+
+  it('a failed put rejects', async () => {
+    fakeTools(() => ({
+      isError: true,
+      content: [{ type: 'text', text: 'storage unavailable' }],
+    }))
+    await expect(port().putRecord(record())).rejects.toThrow('storage unavailable')
+  })
+
+  it('a failed put rejects after the session retry too', async () => {
+    let attempts = 0
+    fakeTools(() => {
+      attempts++
+      if (attempts === 1) return new Response('', { status: 404 })
+      return {
+        isError: true,
+        ...toolText({ error: 'storage_error', message: 'retry refused' }),
+      }
+    })
+
+    await expect(port().putRecord(record())).rejects.toThrow('retry refused')
+    expect(attempts).toBe(2)
+  })
+
+  it('a permanent put refusal is typed for the outbox', async () => {
+    fakeTools(() => ({
+      isError: true,
+      ...toolText({ error: 'invalid_params', message: 'bad write' }),
+    }))
+    const err = await port()
+      .putRecord(record())
+      .catch((e: unknown) => e)
+    expect(err).toBeInstanceOf(BrainRejected)
+    expect(err).toMatchObject({ code: 'invalid_params' })
+  })
+
+  it('a content-gate refusal is rejected for good', async () => {
+    /* the pinned gbrain's own words, captured live from put_page with a gate
+       phrase in the fence (PR #245) */
+    fakeTools(() => ({
+      isError: true,
+      ...toolText({
+        error: 'internal_error',
+        message:
+          'Content rejected by sanity gate: PAGE_JUNK_PATTERN: matched built-in pattern(s): captcha_required',
+      }),
+    }))
+    const err = await port()
+      .putRecord(record())
+      .catch((e: unknown) => e)
+    expect(err).toBeInstanceOf(BrainRejected)
+    expect(err).toMatchObject({ code: 'internal_error' })
+
+    /* any other internal error is worth another try */
+    fakeTools(() => ({
+      isError: true,
+      ...toolText({ error: 'internal_error', message: 'connection reset' }),
+    }))
+    const again = await port()
+      .putRecord(record())
+      .catch((e: unknown) => e)
+    expect(again).toBeInstanceOf(BrainToolError)
+    expect(again).not.toBeInstanceOf(BrainRejected)
+  })
+
+  it('putRecord refuses an empty record body', async () => {
+    await expect(port().putRecord(record({ body: '' }))).rejects.toMatchObject({
+      name: 'BrainRejected',
+      code: 'invalid_record',
+    })
+  })
+
+  it('putRecord writes the S1 title and JSON-quoted frontmatter', async () => {
+    const calls = fakeTools(() => toolText({}))
+    await port().putRecord(
+      record({ title: '7:00 — "yes"', tags: ['mew', 'mew-record', 'preference'] })
+    )
+    expect(calls[0].args.content).toBe(
+      '---\n' +
+        'type: "pref"\n' +
+        'title: "7:00 — \\"yes\\""\n' +
+        'tags: ["mew", "mew-record", "preference"]\n' +
+        '---\n\n' +
+        'a record\n'
+    )
+  })
+
+  it('listChanged looks back one minute from a supplied cursor', async () => {
+    const calls = fakeTools(() => toolText([]))
+    const after = '2026-06-09T00:02:00.000Z'
+    const result = await port().listChanged(after)
+    expect(calls[0].args.updated_after).toBe('2026-06-09T00:01:00.000Z')
+    expect(result).toEqual({ pages: [], cursor: after })
+  })
+
+  it('a full page at one timestamp raises a named cursor error', async () => {
+    fakeTools(() =>
+      toolText(
+        Array.from({ length: 100 }, (_, i) => ({
+          slug: `pref/${i}`,
+          updated_at: '2026-06-09T00:00:00.000Z',
+        }))
+      )
+    )
+    await expect(port().listChanged()).rejects.toBeInstanceOf(BrainCursorError)
+  })
+
+  it('a missing page is null', async () => {
+    fakeTools(() => ({
+      isError: true,
+      ...toolText({ error: 'page_not_found', message: 'Page not found: pref/missing' }),
+    }))
+    expect(await port().getPage('pref/missing')).toBeNull()
+  })
+
+  it('getPage rejects a transport failure', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => {
+        throw new Error('offline')
+      })
+    )
+    await expect(port().getPage('pref/rule-one')).rejects.toThrow('offline')
+  })
+
+  it('getPage rejects HTTP 5xx', async () => {
+    fakeTools(() => new Response('boom', { status: 500 }))
+    await expect(port().getPage('pref/rule-one')).rejects.toThrow('get_page 500')
+  })
+
+  it('getPage rejects an internal error even when its message says not found', async () => {
+    fakeTools(() => ({
+      isError: true,
+      ...toolText({ error: 'internal_error', message: 'index not found' }),
+    }))
+    await expect(port().getPage('pref/rule-one')).rejects.toMatchObject({
+      code: 'internal_error',
+    })
+  })
+
+  it('getPage rejects JSON-RPC Method not found', async () => {
+    fakeTools(
+      () =>
+        new Response(
+          JSON.stringify({
+            jsonrpc: '2.0',
+            id: 1,
+            error: { code: -32601, message: 'Method not found' },
+          }),
+          { status: 200 }
+        )
+    )
+    await expect(port().getPage('pref/rule-one')).rejects.toMatchObject({
+      code: 'jsonrpc:-32601',
+    })
+  })
+
+  it.each([
+    ['an empty reply', ''],
+    ['a null reply', 'null'],
+    ['an envelope without a body', '{}'],
+  ])('getPage rejects %s', async (_label, raw) => {
+    fakeTools(() => toolText(raw))
+    await expect(port().getPage('pref/rule-one')).rejects.toMatchObject({
+      code: 'invalid_response',
+    })
+  })
+
+  it('the sync timeout covers a stalled response body', async () => {
+    vi.useFakeTimers()
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (_url: unknown, init?: RequestInit) => {
+        const body = JSON.parse(String(init?.body ?? '{}')) as { method: string }
+        if (body.method === 'initialize') {
+          return new Response(JSON.stringify({ jsonrpc: '2.0', id: 1, result: {} }), {
+            status: 200,
+            headers: { 'Mcp-Session-Id': 'sess-1' },
+          })
+        }
+        if (body.method === 'notifications/initialized') return new Response('', { status: 200 })
+        return new Response(
+          new ReadableStream({
+            start(controller) {
+              controller.enqueue(new TextEncoder().encode('{'))
+              init?.signal?.addEventListener('abort', () => {
+                controller.error(init.signal?.reason)
+              })
+            },
+          }),
+          { status: 200 }
+        )
+      })
+    )
+    const pending = port().getPage('pref/rule-one')
+    const rejection = expect(pending).rejects.toMatchObject({ name: 'AbortError' })
+    await vi.advanceTimersByTimeAsync(0)
+    await vi.advanceTimersByTimeAsync(10_000)
+    await rejection
+  })
+
+  it('a page read keeps its body and server metadata', async () => {
+    fakeTools(() =>
+      toolText({
+        slug: 'pref/rule-one',
+        type: 'pref',
+        title: 'rule one',
+        tags: ['mew', 'mew-record'],
+        content: '# Readable\n\n```json\n{}\n```\n',
+        updated_at: '2026-06-09T00:00:00.000Z',
+        deleted_at: null,
+      })
+    )
+    expect(await port().getPage('pref/rule-one')).toEqual({
+      slug: 'pref/rule-one',
+      type: 'pref',
+      title: 'rule one',
+      tags: ['mew', 'mew-record'],
+      body: '# Readable\n\n```json\n{}\n```\n',
+      updatedAt: '2026-06-09T00:00:00.000Z',
+      deletedAt: null,
+    })
   })
 })
