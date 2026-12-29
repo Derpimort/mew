@@ -250,16 +250,99 @@ export interface ChatMessage {
   payload?: Record<string, string | number> // action context (blockId, dayKey, …)
 }
 
-/** A standing rule the user stated, structured enough to apply later. */
-export type PrefKind = 'time-default' | 'duration-default' | 'flexibility' | 'ordering' | 'fact'
+/** A standing rule the user stated, structured enough to apply later. The
+    last six are the planner's (PLANNER slice 2): what matters most, weekly
+    budgets, and the shapes of a day. */
+export type PrefKind =
+  | 'time-default'
+  | 'duration-default'
+  | 'flexibility'
+  | 'ordering'
+  | 'fact'
+  | 'priority'
+  | 'budget'
+  | 'anchor'
+  | 'flex'
+  | 'float'
+  | 'if-then'
+/* every PrefKind once, so a new kind fails tsc here by name */
+const PREF_KIND_SET: Record<PrefKind, true> = {
+  'time-default': true,
+  'duration-default': true,
+  flexibility: true,
+  ordering: true,
+  fact: true,
+  priority: true,
+  budget: true,
+  anchor: true,
+  flex: true,
+  float: true,
+  'if-then': true,
+}
+/** Every PrefKind, in declaration order: the remember tool's enum and the
+    readers that check a kind read this one list. */
+export const PREF_KINDS = Object.keys(PREF_KIND_SET) as PrefKind[]
+
+export type Dow = 'mon' | 'tue' | 'wed' | 'thu' | 'fri' | 'sat' | 'sun'
+
+/** The structured half of a planner rule (PLANNER slice 2, design 1.1): plain
+    JSON beside the words, so the brain's page carries it as-is. Clock values
+    are minutes from midnight. */
+export type PrefSpec =
+  /** 1 matters most; `tag` names the area when the match is a tag word */
+  | { t: 'priority'; rank: number; tag?: Tag }
+  /** a weekly budget, in minutes or in sessions ('count') */
+  | {
+      t: 'budget'
+      unit: 'min' | 'count'
+      floor?: number
+      target?: number
+      cap?: number
+      /** at least this much on each of `days` (or every weekday) */
+      dailyFloorMin?: number
+      days?: Dow[]
+    }
+  /** a fixed point of the day, kept within its tolerance */
+  | {
+      t: 'anchor'
+      atMin: number
+      durationMin?: number
+      toleranceMin: number
+      weekendToleranceMin?: number
+    }
+  /** a length range that starts anywhere in a window */
+  | {
+      t: 'flex'
+      minMin: number
+      maxMin: number
+      earliestStartMin: number
+      latestStartMin: number
+      skippable?: boolean
+    }
+  /** time held for one of several uses */
+  | {
+      t: 'float'
+      startMin: number
+      endMin: number
+      uses: string[]
+      useByDay?: Partial<Record<Dow, string>>
+    }
+  /** prose for the model: a preference it weighs, written as when → then */
+  | { t: 'if-then'; when: string; then: string }
+
 export interface PrefPayload {
   kind: PrefKind
   /** what the rule is about — "gym", "order lunch", "deep work" */
   match: string
-  /** the rule itself — "starts 07:00", "45m", "never moves" */
+  /** the rule itself — "starts 07:00", "45m", "stays where it is" (older
+      rules say "never moves"; both still read) */
   value: string
   /** the user's own words, kept verbatim */
   stated: string
+  /** the planner's structured rule (PLANNER slice 2); absent on the older kinds */
+  spec?: PrefSpec
+  /** told by the owner, or offered from what they do and confirmed */
+  source?: 'stated' | 'observed'
 }
 
 export type MemoryKind =
@@ -528,6 +611,8 @@ export interface ScheduleIntent {
     | 'merge'
     | 'batch'
     | 'remember'
+    | 'forget'
+    | 'priorities'
     | 'chat'
     | 'insights'
     | 'list'
@@ -586,6 +671,9 @@ export interface ScheduleIntent {
       block is going. A weekday at the FRONT of a title ("the friday demo") is
       the title's and never a day, on both verbs: #72's decision, pinned. */
   fromDayOffset?: number
+  /** a keyless "put paperwork at 22:00": a move when a block answers to the
+      name, and these words go to the inbox when none does */
+  orCapture?: string
   toDayKey?: string
   toStartMin?: number
   /** move: a relative start shift in minutes (#320): "30 min earlier" (−30),
@@ -606,6 +694,17 @@ export interface ScheduleIntent {
   reply?: string
   /* remember */
   pref?: PrefPayload
+  /** forget (PLANNER slice 2): the standing rule to let go of, by its match
+      (every kind with that match when `kind` is absent) */
+  forget?: { kind?: PrefKind; match: string }
+  /** priorities (PLANNER slice 2): set the whole ranked list, show it, or move
+      one entry to a rank (1 = first; 'last' = the end). `named: false` marks
+      a move whose words name a rank alone ("put dinner last"): it moves an
+      entry already ranked, and offers to add anything else */
+  priorities?:
+    | { op: 'set'; order: string[] }
+    | { op: 'show' }
+    | { op: 'move'; match: string; to: number | 'last'; named?: boolean }
   /** list: which day(s) to itemize (a 0–13 day offset, or the whole week) and
       an optional tag filter (#333) — read-only, mutates nothing. */
   list?: { day: number | 'week'; tag?: Tag }

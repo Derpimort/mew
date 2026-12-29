@@ -24,7 +24,7 @@ import type { DirtyRow } from '../../adapters/brain/syncStore'
 import { RECONCILE_EVERY_MS } from '../../domain/memorySync'
 import { PREF_CAP, mergeActivePrefs } from '../../domain/prefMerge'
 import type { LearnedRule } from '../../domain/prefs'
-import type { MemoryEvent } from '../../domain/types'
+import type { MemoryEvent, PrefPayload } from '../../domain/types'
 import { addDaysKey } from '../../domain/time'
 import {
   aiAdapterMock,
@@ -765,5 +765,52 @@ describe('MEMORY S4 — reconcile', () => {
     setBrainRecords(false)
     expect(activePrefsFrom(memory(), null)).toEqual(capped)
     expect(prefLinesFrom(memory(), null)).toHaveLength(PREF_CAP)
+  })
+
+  it('priorities and budgets take no slot under the prompt cap', async () => {
+    const pref = (p: PrefPayload, i: number): MemoryEvent => ({
+      id: `pref-${p.match.replace(/\s+/g, '-')}`,
+      ts: WED.getTime() - (PREF_CAP + 10 - i) * 60_000,
+      kind: 'preference',
+      dayKey: '2026-06-09',
+      pref: p,
+    })
+    const ordinary = Array.from({ length: PREF_CAP + 3 }, (_, i) =>
+      pref({ kind: 'time-default', match: `errand ${i + 1}`, value: 'starts 07:00', stated: '' }, i)
+    )
+    /* the newest rules lead the rulebook, so these three rank first */
+    const planner = [
+      {
+        kind: 'priority',
+        match: 'fitness',
+        value: 'priority 1',
+        stated: '',
+        spec: { t: 'priority', rank: 1 },
+      },
+      {
+        kind: 'priority',
+        match: 'paperwork',
+        value: 'priority 2',
+        stated: '',
+        spec: { t: 'priority', rank: 2 },
+      },
+      {
+        kind: 'budget',
+        match: 'gaming',
+        value: 'at most 3h a week',
+        stated: '',
+        spec: { t: 'budget', unit: 'min', cap: 180 },
+      },
+    ].map((p, i) => pref(p as PrefPayload, PREF_CAP + 3 + i))
+    await boot([...ordinary, ...planner])
+
+    expect(
+      activePrefsFrom(memory(), null)
+        .slice(0, 3)
+        .map((p) => p.kind)
+    ).toEqual(['budget', 'priority', 'priority'])
+    const lines = prefLinesFrom(memory(), null)
+    expect(lines).toHaveLength(PREF_CAP)
+    expect(lines.every((l) => l.startsWith('errand '))).toBe(true)
   })
 })
