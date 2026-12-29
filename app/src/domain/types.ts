@@ -281,6 +281,9 @@ export interface MemoryEvent {
   ts: number
   kind: MemoryKind
   dayKey: string
+  /** the device the event was created on (MEMORY: the brain outbox stamps it,
+      migration stamps older rows); travels with the row everywhere */
+  by?: string
   tag?: Tag
   plannedMin?: number
   deep?: boolean
