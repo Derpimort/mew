@@ -1355,7 +1355,7 @@ function PrivacyModelCard() {
       {isTauri() && (
         <SetRow
           t="Local tool server"
-          s="Controls the desktop app's local tool listener. Off closes it; connections always need authorization."
+          s="Lets apps you connect later plan with MEW on this computer, only with your permission."
         >
           <Tgl
             on={settings.mcpServer}

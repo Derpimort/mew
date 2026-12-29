@@ -23,7 +23,7 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
 ## [Unreleased]
 
 ### Under the hood
-- The desktop app now hosts a guarded local tool-server foundation for upcoming plan sign-in and external connections.
+- The desktop app now hosts a guarded local tool-server foundation with a Settings off switch, ready for upcoming plan sign-in and external connections.
 
 ## [2026.12.0] — 2026-12-29
 

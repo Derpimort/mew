@@ -413,7 +413,12 @@ export function onMcpRequest(cb: (req: McpHttpRequest) => void): () => void {
 export async function setMcpServerEnabled(enabled: boolean): Promise<McpEndpoint | null> {
   const t = api()
   if (!t) return null
-  return await t.core.invoke<McpEndpoint | null>('mcp_server_set_enabled', { enabled })
+  try {
+    return await t.core.invoke<McpEndpoint | null>('mcp_server_set_enabled', { enabled })
+  } catch (err) {
+    log.warn('mcp/toggle', { enabled }, err)
+    return null
+  }
 }
 
 export async function mcpRespond(id: string, reply: McpHttpResponse): Promise<void> {
