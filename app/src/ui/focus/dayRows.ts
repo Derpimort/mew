@@ -30,7 +30,7 @@ export function dayRowsFor(
       !isBackground(block) &&
       span.drawStart <= nowMin &&
       nowMin < span.drawEnd
-    const past = isToday && (block.status === 'done' || span.drawEnd <= nowMin)
+    const past = block.status === 'done' || span.drawEnd <= nowMin
     return {
       id: block.id,
       block,

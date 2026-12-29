@@ -258,10 +258,11 @@ export function FocusOrbit({
     },
     [isToday, nowH]
   )
+  const [kbFocus, setKbFocus] = useState<string | null>(null)
   const labels = useMemo(() => {
     if (textMode === 'none') return new Map()
     if (textMode === 'all') return allLabels
-    return new Map(
+    const visible = new Map(
       [...allLabels].filter(([id, label]) => {
         const block = vis.find((item) => item.id === id)!
         const note = timeNoteFor(block)
@@ -275,7 +276,10 @@ export function FocusOrbit({
         ).visible
       })
     )
-  }, [allLabels, textMode, vis, fontValue, timeNoteFor])
+    const focused = kbFocus ? allLabels.get(kbFocus) : undefined
+    if (kbFocus && focused) visible.set(kbFocus, focused)
+    return visible
+  }, [allLabels, textMode, vis, fontValue, timeNoteFor, kbFocus])
   const textSize = (base: number, minimum: number) =>
     textMode === 'readable'
       ? `calc(max(${minimum}px, ${base}px * var(--dial-s, 1)) / var(--dial-s, 1))`
@@ -316,7 +320,6 @@ export function FocusOrbit({
   const arcOrder = useMemo(() => dialFocusOrder(vis), [vis])
   /* badges lead the reading order: they sit above the centre and cover the day */
   const order = [...badgeIds, ...arcOrder]
-  const [kbFocus, setKbFocus] = useState<string | null>(null)
   const [chipFocused, setChipFocused] = useState(false) // keyboard focus on the demote chip reveals it
   // the single roving tab stop (one tabindex=0): last keyboard arc, else the live
   // focus item, else the first by time — so Tab always reaches the dial.
@@ -781,7 +784,8 @@ export function FocusOrbit({
                     if (isH || isF) {
                       /* an edge-hugging anchor is nudged inward until a line
                          can hold ~14 chars — wrapped words, not broken ones */
-                      const ax = revealAnchorX(lbl.x, lbl.right, font)
+                      const fittedX = revealAnchorX(lbl.x, lbl.right, font)
+                      const ax = lbl.y < OG.cy ? fittedX + (lbl.right ? 3 : -3) : fittedX
                       const lines = wrapLabel(title, labelBudget(ax, lbl.right, font))
                       const lineH = font * 1.35
                       return (
@@ -980,7 +984,7 @@ export function FocusOrbit({
             />
           </div>
           <div className="nx-meta" style={{ marginTop: 10 }}>
-            {daySummaryLine(daySummary(blocks, viewDayKey))}
+            {daySummaryLine(daySummary(blocks, viewDayKey), relation)}
           </div>
         </div>
       )}
@@ -1022,13 +1026,14 @@ export function FocusOrbit({
         style={{
           left: `calc(${OG.cx + OG.ox}px * var(--dial-s, 1))`,
           top: `calc(${OG.h - 42}px * var(--dial-s, 1))`,
-          opacity: dialHover ? 1 : 0,
+          opacity: dialHover || kbFocus ? 1 : 0,
           pointerEvents: 'none',
         }}
       >
         {(() => {
-          const hb = hover
-            ? (vis.find((b) => b.id === hover) ?? badges.find((b) => b.id === hover))
+          const readoutId = hover ?? kbFocus
+          const hb = readoutId
+            ? (vis.find((b) => b.id === readoutId) ?? badges.find((b) => b.id === readoutId))
             : null
           if (hb && isAllDay(hb)) {
             /* a badge's readout: the whole day, never a clock span */

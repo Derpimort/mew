@@ -99,12 +99,13 @@ describe('daySummary — the resting centre off today', () => {
     ]
     const s = daySummary(blocks, day)
     expect(s).toEqual({ blocks: 4, mews: 1, committedMin: 180 })
-    expect(daySummaryLine(s)).toBe('4 blocks · 3h committed · 1 mew')
+    expect(daySummaryLine(s, 'today')).toBe('4 blocks · 3h committed · 1 mew')
   })
 
-  it('positive voice: an empty day is clear, a day with nothing done names no shortfall', () => {
-    expect(daySummaryLine(daySummary([], TODAY))).toBe('a clear day — nothing on the books')
-    const line = daySummaryLine(daySummary([mk({})], TODAY))
+  it('positive voice: an empty day is clear, with open time only on a future day', () => {
+    expect(daySummaryLine(daySummary([], TODAY), 'past')).toBe('a clear day')
+    expect(daySummaryLine(daySummary([], TODAY), 'future')).toBe('a clear day · open all day')
+    const line = daySummaryLine(daySummary([mk({})], TODAY), 'today')
     expect(line).toBe('1 block · 1h committed')
     expect(line).not.toMatch(/missed|failed|behind|overdue|0 mews/i)
   })

@@ -69,6 +69,11 @@ describe('Focus day rows', () => {
     expect(rows.some((row) => row.relation === 'next')).toBe(false)
   })
 
+  it('gives every row on a past day the resting past style', () => {
+    const rows = dayRowsFor(blocks, DAY, 1440, false)
+    expect(rows.every((row) => row.relation === 'past')).toBe(true)
+  })
+
   it('anchors the window at the current row with one past row above', () => {
     const rows = dayRowsFor(blocks, DAY, 10 * 60, true)
     const window = windowDayRows(rows, 3)

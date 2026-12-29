@@ -269,7 +269,7 @@
   font-size: 12px;
 }
 .focus-view[data-density='compact'] .focus-row-note {
-  font-size: 9.5px;
+  font-size: 10px;
 }
 .focus-view[data-dial-text='readable'] .nx-num {
   font-size: calc(max(10px, 12px * var(--dial-s, 1)) / var(--dial-s, 1));

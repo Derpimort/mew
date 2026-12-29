@@ -85,8 +85,8 @@ export function daySummary(blocks: Block[], dayKey: string): DaySummary {
 
 /** The resting centre's line, positive by construction: counts and mews, never
     what "slipped". */
-export function daySummaryLine(s: DaySummary): string {
-  if (s.blocks === 0) return 'a clear day — nothing on the books'
+export function daySummaryLine(s: DaySummary, relation: DayRelation): string {
+  if (s.blocks === 0) return relation === 'future' ? 'a clear day · open all day' : 'a clear day'
   const parts = [`${s.blocks} block${s.blocks === 1 ? '' : 's'}`]
   if (s.committedMin > 0) parts.push(`${hoursLabel(s.committedMin)} committed`)
   if (s.mews > 0) parts.push(`${s.mews} mew${s.mews === 1 ? '' : 's'}`)

@@ -57,7 +57,11 @@ export function nowPanelModel(live: LiveNow, nowMin: number): NowPanelModel {
   }
 }
 
-export function offDayPanelModel(blocks: Block[], viewDayKey: string): NowPanelModel {
+export function offDayPanelModel(
+  blocks: Block[],
+  viewDayKey: string,
+  relation: 'past' | 'future'
+): NowPanelModel {
   const day = blocksForDay(blocks, viewDayKey).filter((block) => !isAllDay(block))
   const date = `${fmtDowLong(viewDayKey)} · ${fmtShortDate(viewDayKey)}`.toUpperCase()
   const first = day[0]
@@ -66,9 +70,9 @@ export function offDayPanelModel(blocks: Block[], viewDayKey: string): NowPanelM
       kind: 'clear',
       eyebrow: date,
       title: 'A clear day.',
-      range: 'Open time all day',
-      timeLeft: 'open time',
-      nextLine: 'No blocks on this day',
+      range: relation === 'future' ? 'Open time all day' : '',
+      timeLeft: '',
+      nextLine: relation === 'future' ? 'Room for whatever you choose.' : '',
     }
   }
   return {

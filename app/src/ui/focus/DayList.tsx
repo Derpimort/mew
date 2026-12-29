@@ -6,10 +6,12 @@ export function DayList({
   rows,
   density,
   label,
+  emptyText,
 }: {
   rows: DayRowModel[]
   density: 'comfortable' | 'compact'
   label: string
+  emptyText: string
 }) {
   const scrollerRef = useRef<HTMLDivElement>(null)
   const followNow = useRef(true)
@@ -97,7 +99,7 @@ export function DayList({
           />
         ))}
       </div>
-      {rows.length === 0 && <p className="focus-day-empty">A clear day — room for what matters.</p>}
+      {rows.length === 0 && <p className="focus-day-empty">{emptyText}</p>}
     </div>
   )
 }
