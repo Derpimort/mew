@@ -110,7 +110,11 @@ import { NEW_CALENDAR_DEFAULTS } from '../domain/project'
 import { createDexieStorage, type StoragePort } from '../adapters/storage'
 import { createGbrainHttp } from '../adapters/brain/gbrainHttp'
 import type { BrainPort } from '../adapters/brain/types'
-import type { BrainSyncStore, ChatDigest } from '../adapters/brain/syncStore'
+import {
+  LEGACY_DIGESTS_MARKER,
+  type BrainSyncStore,
+  type ChatDigest,
+} from '../adapters/brain/syncStore'
 import {
   type BlockEventKind,
   blockEventPage,
@@ -278,12 +282,14 @@ function setBrainPrefs(prefs: PrefPayload[] | null): void {
   brainPrefs = prefs
   if (useMew.getState().brainPrefs !== prefs) useMew.setState({ brainPrefs: prefs })
 }
-function refreshBrainPrefs(): void {
+/** `connected`: the brain just came on (boot, a reconnect, a restore's
+    hydrate), the one time the legacy chat-digest import looks for pages */
+function refreshBrainPrefs(connected = false): void {
   if (!brainOn()) {
     setBrainPrefs(null)
     return
   }
-  pullLegacyChatDigests()
+  if (connected) pullLegacyChatDigests()
   void brain.listPrefs().then((prefs) => {
     setBrainPrefs(prefs)
     replayLocalPrefs(prefs)
@@ -302,15 +308,12 @@ function pullLegacyChatDigests(): void {
   const key = effectiveBrainKey(useMew.getState().settings)
   if (legacyDigestPull?.key === key) return
   const promise = (async () => {
-    const marker = `legacyChatDigests:${key}`
+    const marker = `${LEGACY_DIGESTS_MARKER}${key}`
+    if ((await storage.getSyncValue(marker)) === true) return
     const feed = await brain.listChanged(undefined, { tag: 'chat-digest' })
     if (effectiveBrainKey(useMew.getState().settings) !== key) return
-    const [completed, local] = await Promise.all([
-      storage.getSyncValue(marker),
-      storage.loadChatDigests(),
-    ])
+    const local = await storage.loadChatDigests()
     const known = new Set(local.map((digest) => condensedChatSlug(digest.dayKey)))
-    if (completed === true && feed.pages.every((page) => known.has(page.slug))) return
     let imported = 0
     let failed = 0
     for (const change of feed.pages) {
@@ -1499,7 +1502,7 @@ export const useMew = create<MewState>((set, get) => {
     onBrainEndpoint((e) => {
       setSidecarBrain(e)
       set({ brainSidecar: sidecarStatus() })
-      refreshBrainPrefs()
+      refreshBrainPrefs(true)
       maybeBackfillBrain()
     })
     /* pull both snapshots too: the shell beats "starting" while React is
@@ -1509,7 +1512,7 @@ export const useMew = create<MewState>((set, get) => {
     void Promise.all([brainEndpoint(), brainStatus()]).then(([e, s]) => {
       adoptSidecarSnapshot(e, s)
       if (e) {
-        refreshBrainPrefs()
+        refreshBrainPrefs(true)
         maybeBackfillBrain() // pre-hydrate adoptions are re-offered by hydrate's own call
       }
       set({ brainSidecar: sidecarStatus() })
@@ -6155,7 +6158,7 @@ export const useMew = create<MewState>((set, get) => {
         offerUpdate(stagedUpdateVersion)
         stagedUpdateVersion = null
       }
-      refreshBrainPrefs()
+      refreshBrainPrefs(true)
       /* a brain already on at boot (persisted Settings opt-in, or a sidecar
          adopted before memory loaded) gets its offer now that memory exists */
       maybeBackfillBrain()
@@ -8226,7 +8229,7 @@ export const useMew = create<MewState>((set, get) => {
         maybeBackfillBrain()
         /* #15: the connect re-reads the brain's rulebook, and that read replays
            whatever the owner told MEW while it was away (once, idempotently) */
-        refreshBrainPrefs()
+        refreshBrainPrefs(true)
       }
     },
 

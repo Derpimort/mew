@@ -3,7 +3,7 @@ import Dexie from 'dexie'
 import { beforeEach, describe, expect, it } from 'vitest'
 import { DEFAULT_SETTINGS, type Settings } from '../../domain/types'
 import { createDexieStorage, SCHEMA_VERSION } from '../storage'
-import type { BrainSyncStore, ChatDigest } from '../brain/syncStore'
+import { LEGACY_DIGESTS_MARKER, type BrainSyncStore, type ChatDigest } from '../brain/syncStore'
 import type { StoragePort } from '../storage-port'
 
 let store: StoragePort & BrainSyncStore
@@ -35,6 +35,39 @@ describe('chat digest backup and restore', () => {
     expect(await store.loadChatDigests()).toEqual(DIGESTS)
     expect(await store.loadChatDigest('2026-05-01')).toEqual(DIGESTS[0])
     expect(await store.loadChatDigest('2026-05-03')).toBeNull()
+  })
+
+  it('a backup from before v4 keeps every digest on this device, brain or none', async () => {
+    for (const digest of DIGESTS) await store.putChatDigest(digest)
+    const backup = JSON.parse(await store.exportJson()) as Record<string, unknown>
+    delete backup.chatDigests
+
+    await store.importJson(JSON.stringify(backup))
+
+    expect(await store.loadChatDigests()).toEqual(DIGESTS)
+  })
+
+  it('a v4 backup restores exactly, an empty digest list included', async () => {
+    for (const digest of DIGESTS) await store.putChatDigest(digest)
+    const backup = JSON.parse(await store.exportJson()) as Record<string, unknown>
+
+    await store.importJson(JSON.stringify({ ...backup, chatDigests: [] }))
+
+    expect(await store.loadChatDigests()).toEqual([])
+  })
+
+  it('a restore clears the legacy import mark for every brain and keeps the rest of kv', async () => {
+    await store.putSyncValue(`${LEGACY_DIGESTS_MARKER}sidecar`, true)
+    await store.putSyncValue(`${LEGACY_DIGESTS_MARKER}endpoint:http://b.test`, true)
+    await store.putSyncValue('fixture-kept', 1)
+
+    await store.importJson(await store.exportJson())
+
+    expect(await store.getSyncValue(`${LEGACY_DIGESTS_MARKER}sidecar`)).toBeUndefined()
+    expect(
+      await store.getSyncValue(`${LEGACY_DIGESTS_MARKER}endpoint:http://b.test`)
+    ).toBeUndefined()
+    expect(await store.getSyncValue('fixture-kept')).toBe(1)
   })
 
   it('secrets stay stripped', async () => {

@@ -36,7 +36,8 @@ export interface PersistedState {
   chat: ChatMessage[]
   memory: MemoryEvent[]
   settings: Settings | null
-  /** Whole condensed days. Optional so backups from before Dexie v4 restore. */
+  /** Whole condensed days. Absent in a backup from before Dexie v4, and a
+      restore of one keeps the digests this device holds. */
   chatDigests?: ChatDigest[]
 }
 

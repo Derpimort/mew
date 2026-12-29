@@ -88,7 +88,8 @@ export interface BrainPort {
   putRecord(page: BrainRecordPage): Promise<void>
   /** mew-record pages, ascending, with a one-minute lookback behind `after` for
       transaction-start timestamps on Postgres. Callers hash-filter the overlap.
-      opts.tag supports the one-time legacy chat-digest import. The cursor is the
+      opts.tag lists the legacy chat-digest pages; that import runs on connect
+      until every page has come home, and again after a restore. The cursor is the
       greatest of `after` and the returned server timestamps. */
   listChanged(
     after?: string,

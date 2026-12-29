@@ -4,7 +4,7 @@
 import Dexie, { type EntityTable } from 'dexie'
 import type { Block, Capture, ChatMessage, MemoryEvent, Settings } from '../domain/types'
 import type { SyncEntry } from './calendar/types'
-import type { BrainSyncStore, ChatDigest } from './brain/syncStore'
+import { LEGACY_DIGESTS_MARKER, type BrainSyncStore, type ChatDigest } from './brain/syncStore'
 
 /* The contract now lives in storage-port.ts (Dexie-free, so MEW Core can
    import it). Re-exported here so existing callers are unchanged. */
@@ -391,18 +391,22 @@ export function createDexieStorage(): StoragePort & BrainSyncStore {
         async () => {
           const current = (await db.kv.get('settings'))?.value as
             { anthropicKey?: string; openaiKey?: string; brainToken?: string } | undefined
+          /* a backup from before v4 has no chatDigests: the digests then lived
+             only in the brain, so the ones on this device stay as they are */
+          const digests = Array.isArray(state.chatDigests) ? state.chatDigests : null
           await Promise.all([
             db.blocks.clear(),
             db.captures.clear(),
             db.chat.clear(),
             db.memory.clear(),
-            db.chatDigests.clear(),
+            digests && db.chatDigests.clear(),
+            db.kv.where('key').startsWith(LEGACY_DIGESTS_MARKER).delete(),
           ])
           await db.blocks.bulkPut(state.blocks ?? [])
           await db.captures.bulkPut(state.captures ?? [])
           await db.chat.bulkPut(state.chat ?? [])
           await db.memory.bulkPut(state.memory ?? [])
-          await db.chatDigests.bulkPut(state.chatDigests ?? [])
+          if (digests) await db.chatDigests.bulkPut(digests)
           if (state.settings) {
             /* this device's keys survive a restore — backups carry none */
             await db.kv.put({
