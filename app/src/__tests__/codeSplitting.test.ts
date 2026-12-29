@@ -12,6 +12,7 @@
 
 import { beforeAll, describe, expect, it } from 'vitest'
 import { build, type Rollup } from 'vite'
+import { motionOnDemand } from '../../vite.config'
 
 /** A chunk's file name matches three.js / @react-three (their code). */
 const isThreeChunk = (file: string) => /three|react-three|fiber/i.test(file)
@@ -43,6 +44,30 @@ describe('three.js stays out of the bundle entirely', () => {
   it('emits no three.js / @react-three chunk', () => {
     const threeChunks = chunks.filter((c) => isThreeChunk(c.fileName))
     expect(threeChunks).toEqual([])
+  })
+})
+
+describe('Motion 15 on-demand features', () => {
+  it('keeps projection, layout and drag modules out of vendor and the eager graph', () => {
+    const vendor = chunks.find((chunk) => chunk.name === 'vendor')
+    expect(vendor).toBeDefined()
+    expect(Object.keys(vendor!.modules).filter((id) => motionOnDemand(id))).toEqual([])
+
+    const onDemand = chunks.filter((chunk) =>
+      Object.keys(chunk.modules).some((id) => motionOnDemand(id))
+    )
+    expect(onDemand.length).toBeGreaterThan(0)
+    const eager = new Set<string>()
+    const visit = (file: string) => {
+      if (eager.has(file)) return
+      eager.add(file)
+      const chunk = chunks.find((candidate) => candidate.fileName === file)
+      chunk?.imports.forEach(visit)
+    }
+    visit(entry.fileName)
+    for (const chunk of onDemand) {
+      expect(eager.has(chunk.fileName), `${chunk.fileName} is statically imported`).toBe(false)
+    }
   })
 })
 

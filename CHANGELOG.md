@@ -63,6 +63,8 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   each night's new events into the week's totals, so retries and restores preserve the whole week.
 - Events follow you across devices and brains: days with no origin page are adopted, removals use revisioned
   marks, and MEW reads one merged day without duplicate history.
+- The app's animation runtime is now Motion 15.0.3, and its layout and drag code loads only when needed,
+  making the first download smaller.
 
 ## [2026.12.0] — 2026-12-29
 
