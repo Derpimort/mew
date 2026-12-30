@@ -4,6 +4,8 @@
    panel's line read it. Rendered to static markup, as the other focus suites
    are. */
 
+import { readFileSync } from 'node:fs'
+import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
@@ -275,5 +277,23 @@ describe('VIEW 5: ghost previews', () => {
     expect(html).toContain(
       '>Deck review</span><span class="wk-preview-time">between 6:00 and 22:30</span>'
     )
+  })
+
+  /* The ruling on #343's cut label: a window's words read whole at every
+     size MEW supports. Where the column cannot hold them on one line, the
+     band shows the same window as its two times with a dash, which wraps
+     after the dash before it would ever be cut. The Week's column is 173.5 px
+     at full width (the 730 px block), so the words show there. */
+  it('a window reads whole in a narrow column: the band carries its two times beside its words, and a column too narrow for the words shows the times', () => {
+    const preview = previewOf(DAY, [rangedMove(12 * 60, 16 * 60)])
+    chip(preview).onPointerEnter!(mouse)
+    const ghosts = weekGhostsForDay(drawn()!, DAY)
+    const html = renderToStaticMarkup(createElement(WeekGhostLayer, { ghosts, H: 560 }))
+    expect(html).toContain(
+      '<span class="wk-preview-time">between 12:00 and 18:00</span><span class="wk-preview-time wk-preview-short">12:00–18:00</span>'
+    )
+    const css = readFileSync(path.resolve(__dirname, '../ghostWeek.css'), 'utf8')
+    expect(css).toMatch(/\.wk-preview-ghosts\s*\{[^}]*container:\s*wk-ghosts\s*\/\s*inline-size/)
+    expect(css).toMatch(/@container wk-ghosts \(width < 172px\)/)
   })
 })
