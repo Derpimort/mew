@@ -2843,10 +2843,14 @@ export const useMew = create<MewState>((set, get) => {
     return report
   }
 
-  /** What follows an import that landed: `imported` (the brain's put-back
-      mark), then the hydrate and DS-1's lines in a finally (task 118), so
-      the screen shows the tables the import landed even when the mark
-      fails. `keepOwed` is read before the import. */
+  /** DS-1: the label an offer's card takes when an import answers it */
+  const OFFER_ANSWERED = 'answered by the data brought back'
+  /** What follows an import that landed, the one way it lands (a restore, a
+      put-back's tap, and a put-back's resume after a cut): `imported` (the
+      brain's put-back mark), then the hydrate and DS-1's lines in a finally
+      (task 118), so the screen shows the tables the import landed even when
+      the mark fails, and no offer's hold or card comes back with them.
+      `keepOwed` is read before the import. */
   async function landImport(keepOwed: boolean, imported?: () => Promise<void>) {
     try {
       if (imported) await imported()
@@ -2866,6 +2870,10 @@ export const useMew = create<MewState>((set, get) => {
       const machine = get().settings
       if (machine.backupHold !== hold || machine.backupOffer !== undefined)
         await saveMachineSettings({ backupHold: hold, backupOffer: undefined })
+      /* the offer's card a copy brings with it reads as answered too */
+      for (const m of get().chat)
+        if (m.nudgeType === 'restore' && !m.resolved && m.actions?.length)
+          resolveNudge(m.id, OFFER_ANSWERED)
     }
   }
 
@@ -2929,21 +2937,20 @@ export const useMew = create<MewState>((set, get) => {
       once, with "bring it back" when it set something aside, and then the
       import's mark goes. `kept`: the brain's pages come back with it. */
   async function endPutBack(id: string, kept: boolean) {
-    const said = putBackLineId('said', id)
-    const saying = !get().chat.some((m) => m.id === said)
-    /* what the put-back set aside is offered back, as its tap offers it;
-       read before the put-back is marked finished, so a copy that did not
-       read while MEW's desktop side is out leaves it for the next start to
-       finish and offer (PERF 6) */
-    const copy = saying ? await putBackCopy(id).catch(unreadWhileShellOut) : null
-    if (copy === UNREAD) return
     const p = brainRecordsOn() ? await records.putBackState() : null
     if (p?.id === id) {
       if (p.stage === 'planned') await records.putBackImported()
       await records.finishPutBack()
     }
     get().tick()
-    if (saying) {
+    const said = putBackLineId('said', id)
+    if (!get().chat.some((m) => m.id === said)) {
+      /* what the put-back set aside is offered back, as its tap offers it.
+         A copy that did not read while MEW's desktop side is out (PERF 6)
+         keeps the line owed: the import's mark stays, and the next start
+         says it */
+      const copy = await putBackCopy(id).catch(unreadWhileShellOut)
+      if (copy === UNREAD) return
       const line = copy?.changed
         ? choicesMsg(putBackLine(kept, copy.at), [bringBackChoice(copy.id)])
         : mewMsg(putBackLine(kept))
@@ -3058,6 +3065,9 @@ export const useMew = create<MewState>((set, get) => {
           ? null
           : await snapshotFor(id, get().restoreSnapshot).catch(unreadWhileShellOut)
         if (snap === UNREAD) return
+        /* its import landed: it lands on screen as the tap's does (the
+           hydrate, DS-1's lines), whether or not the tap got that far */
+        await landImport(get().settings.backupHold === 'keep')
         await endPutBack(id, brainRecordsOn() && (p !== null || !!snap?.times))
       } finally {
         puttingBack = null

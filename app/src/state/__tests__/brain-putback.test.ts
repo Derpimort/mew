@@ -36,7 +36,7 @@ import {
 /* `committed`: the import's transaction commits, then the app is cut off
    before anything else runs; `drop`: the ledger lets go of a put-back;
    `state`: the ledger's put-back is read at a start (task 118) */
-type Step = 'plan' | 'import' | 'committed' | 'imported' | 'apply' | 'drop' | 'state'
+type Step = 'plan' | 'import' | 'committed' | 'imported' | 'apply' | 'drop' | 'state' | 'load'
 
 const h = vi.hoisted(() => ({
   dirty: new Map<string, DirtyRow>(),
@@ -94,41 +94,49 @@ vi.mock('../../adapters/storage', () => {
   const tables = ['blocks', 'captures', 'chat', 'memory'] as const
   return {
     ...real,
-    createDexieStorage: () => ({
-      ...real.createDexieStorage(),
-      exportJson: async () =>
-        JSON.stringify({
-          blocks: [...fakeDb.blocks.values()],
-          captures: [...fakeDb.captures.values()],
-          chat: fakeDb.chatAsc(),
-          memory: [...fakeDb.memory.values()],
-          settings: fakeDb.settings,
-        }),
-      /* one transaction: a cut at `import` writes nothing; the put-back's
+    createDexieStorage: () => {
+      const base = real.createDexieStorage()
+      return {
+        ...base,
+        /* a hydrate's read can be cut off (the app goes before it shows) */
+        load: async () => {
+          cut('load')
+          return base.load()
+        },
+        exportJson: async () =>
+          JSON.stringify({
+            blocks: [...fakeDb.blocks.values()],
+            captures: [...fakeDb.captures.values()],
+            chat: fakeDb.chatAsc(),
+            memory: [...fakeDb.memory.values()],
+            settings: fakeDb.settings,
+          }),
+        /* one transaction: a cut at `import` writes nothing; the put-back's
          mark commits with the tables (task 110), and a cut at `committed`
          comes after both */
-      importJson: async (json: string, opts: { putBack?: string } = {}) => {
-        h.imports++
-        if (h.imports > 1) cut('import')
-        h.calls.push('import')
-        const state = JSON.parse(json) as Record<(typeof tables)[number], { id: string }[]> & {
-          settings?: Settings
-        }
-        for (const t of tables) {
-          fakeDb[t].clear()
-          for (const row of state[t] ?? []) fakeDb[t].set(row.id, row)
-        }
-        if (state.settings)
-          fakeDb.settings = restoredSettings(state.settings, fakeDb.settings).settings
-        if (opts.putBack) h.kv.set(PUT_BACK_LANDED_KEY, opts.putBack)
-        else h.kv.delete(PUT_BACK_LANDED_KEY)
-        if (h.imports > 1) cut('committed')
-      },
-      putBackLanded: async () => (h.kv.get(PUT_BACK_LANDED_KEY) as string | undefined) ?? null,
-      putBackSaid: async (id: string) => {
-        if (h.kv.get(PUT_BACK_LANDED_KEY) === id) h.kv.delete(PUT_BACK_LANDED_KEY)
-      },
-    }),
+        importJson: async (json: string, opts: { putBack?: string } = {}) => {
+          h.imports++
+          if (h.imports > 1) cut('import')
+          h.calls.push('import')
+          const state = JSON.parse(json) as Record<(typeof tables)[number], { id: string }[]> & {
+            settings?: Settings
+          }
+          for (const t of tables) {
+            fakeDb[t].clear()
+            for (const row of state[t] ?? []) fakeDb[t].set(row.id, row)
+          }
+          if (state.settings)
+            fakeDb.settings = restoredSettings(state.settings, fakeDb.settings).settings
+          if (opts.putBack) h.kv.set(PUT_BACK_LANDED_KEY, opts.putBack)
+          else h.kv.delete(PUT_BACK_LANDED_KEY)
+          if (h.imports > 1) cut('committed')
+        },
+        putBackLanded: async () => (h.kv.get(PUT_BACK_LANDED_KEY) as string | undefined) ?? null,
+        putBackSaid: async (id: string) => {
+          if (h.kv.get(PUT_BACK_LANDED_KEY) === id) h.kv.delete(PUT_BACK_LANDED_KEY)
+        },
+      }
+    },
   }
 })
 vi.mock('../../adapters/brain/syncStore', async (importOriginal) => {
@@ -1154,14 +1162,14 @@ describe('DS-1 through the one door: a put-back imports as a restore does', () =
   /* DS-1's line when it keeps a backup that was offered, and offers the copy */
   const keptLines = () => chat().filter((m) => /^Your earlier backup is kept as/.test(m.body))
   /* a new install on the desktop: the seed fills it, with the brain on */
-  const seededBoot = async () => {
+  const seededBoot = async (records = true) => {
     await freshStore(useMew, {
       at: WED,
       settings: {
         sustenance: 'off',
         brainEnabled: true,
         brainUrl: BRAIN,
-        brainRecords: true,
+        brainRecords: records,
       } as never,
       pristine,
     })
@@ -1202,9 +1210,9 @@ describe('DS-1 through the one door: a put-back imports as a restore does', () =
 
   /* a seeded boot offers the owner's backup; the tap brings it back, and the
      owner adds a capture. `restored`: the profile as the put-back finds it */
-  async function acceptedThenChanged() {
+  async function acceptedThenChanged(records = true) {
     h.backup = OWNERS
-    await seededBoot()
+    await seededBoot(records)
     expect(machine()).toEqual({ hold: 'offer', offer: 'mew-backup.json' })
     useMew.getState().nudgeAction(offers()[0].id, 'accept')
     await settle((ms) => vi.advanceTimersByTime(ms))
@@ -1300,6 +1308,31 @@ describe('DS-1 through the one door: a put-back imports as a restore does', () =
     await expectPutBackOfAnOffer(restored)
   })
 
+  it.each([true, false])(
+    "(e) the same, cut off between the put-back import's commit and its landing on screen (brain records %s): the next start lands it as the tap does (ui-tester-putback, FAIL A)",
+    async (records) => {
+      const { ask, restored } = await acceptedThenChanged(records)
+      /* the import commits; the app goes before the screen shows it */
+      h.failAt = 'load'
+      await confirm(ask)
+      expect(h.failAt).toBeNull()
+      expect(mewSaid(/^Put back:/)).toEqual([])
+      const at = Date.now()
+      await relaunch()
+      await run(60_000)
+      expect(mewSaid(/^Put back:/)).toHaveLength(1)
+      /* with records on, the brain's pages follow, as the line says */
+      if (records) expect([...h.pages.values()].some((p) => p.updatedAt >= at)).toBe(true)
+      await expectPutBackOfAnOffer(restored)
+    }
+  )
+
+  it('(c) with brain records off: a put-back of an offer leaves no start-up card open', async () => {
+    const { ask, restored } = await acceptedThenChanged(false)
+    await confirm(ask)
+    await expectPutBackOfAnOffer(restored)
+  })
+
   /* PERF 6 G1: the offer takes the one door too; a way back the disk did not
      take leaves the offer as it was, its card saying why */
   it('an offer tap whose way back the disk did not take imports nothing; the offer stays, and its next tap restores', async () => {
@@ -1366,7 +1399,7 @@ describe('PERF 6 — without the desktop side, every way back is kept', () => {
     expect(chip()).toBeNull()
   })
 
-  it("a landed put-back's start keeps it while the desktop side is out; the next start with it finishes it, once (task 118)", async () => {
+  it("a landed put-back's start with the desktop side out lets the ledger go, and its line waits for the next start, once (task 118)", async () => {
     const before = await restored()
     h.failAt = 'committed' // its import landed, then the app was cut off
     await putBack()
@@ -1374,19 +1407,31 @@ describe('PERF 6 — without the desktop side, every way back is kept', () => {
     const calls = h.calls.length
     h.shellOut = true
     await relaunch()
-    /* its copy did not read: the put-back stays as it was, for the next start */
+    /* the ledger's part is done, so the brain's lane runs: a rule told now
+       reaches the brain */
+    expect(h.kv.get('brainPutBack')).toBeUndefined()
+    useMew.getState().saveStandingPref(pref('yoga', 'starts 18:00'))
+    await run(5_000)
+    expect(onBrain(prefSlug(pref('yoga', '')))).toMatchObject({ status: 'active' })
+    /* its copy did not read: the line stays owed, with the import's mark */
     expect(mewSaid(/^Put back:/)).toEqual([])
-    expect(h.kv.get('brainPutBack')).toBeDefined()
     expect(h.kv.get(PUT_BACK_LANDED_KEY)).toBeDefined()
     expect(reloadLines()).toHaveLength(1)
     h.shellOut = false
     await relaunch()
     expect(h.calls.slice(calls)).not.toContain('import')
-    /* the tables are the snapshot's, with the reload line the start said */
+    /* the tables are the snapshot's, with the reload line the start said
+       and the rule told since */
     const local = await exported()
-    expect({ ...local, chat: local.chat.filter((m) => m.nudgeType !== 'reload') }).toEqual(
-      before.local
-    )
+    expect({
+      ...local,
+      chat: local.chat.filter((m) => m.nudgeType !== 'reload'),
+      memory: local.memory.filter((e) => e.pref?.match !== 'yoga'),
+    }).toEqual(before.local)
+    expect(local.memory.filter((e) => e.pref?.match === 'yoga')).toHaveLength(1)
+    /* the brain: the rule told since, and the rest as the snapshot holds */
+    expect(onBrain(prefSlug(pref('yoga', '')))).toMatchObject({ status: 'active' })
+    h.pages.delete(prefSlug(pref('yoga', '')))
     expectBrainAsBefore(before.brain)
     expect(mewSaid(/^Put back:/).map((m) => m.body)).toEqual([PUT_BACK_LINE])
     expect(h.kv.get('brainPutBack')).toBeUndefined()
