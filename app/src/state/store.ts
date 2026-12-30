@@ -1842,6 +1842,10 @@ export const useMew = create<MewState>((set, get) => {
     rewriteAll = false
     deleteAgain.clear()
   }
+  /** a block write failed: the next change writes every block */
+  const writeAllNext = () => {
+    rewriteAll = true
+  }
   const persistBlocks = (blocks: Block[]) => {
     const next = new Map(blocks.map((b) => [b.id, frozenBlock(b)]))
     const put = rewriteAll ? blocks : blocks.filter((b) => storedBlocks.get(b.id) !== b)
@@ -1849,10 +1853,7 @@ export const useMew = create<MewState>((set, get) => {
     storedBlocks = next
     rewriteAll = false
     deleteAgain.clear()
-    if (put.length)
-      storage.putBlocks(put).catch(() => {
-        rewriteAll = true
-      })
+    if (put.length) storage.putBlocks(put).catch(writeAllNext)
     if (gone.length)
       storage.deleteBlocks([...new Set(gone)]).catch(() => {
         for (const id of gone) deleteAgain.add(id)
@@ -7814,10 +7815,11 @@ export const useMew = create<MewState>((set, get) => {
           hydrated: true,
           nowMs: nowFn(),
         })
-        /* the first seed fills empty tables: a full write */
+        /* the first seed fills empty tables: a full write, and one that
+           fails writes them all with the next change */
         blocksStored(s.blocks)
         await Promise.all([
-          storage.putBlocks(s.blocks),
+          storage.putBlocks(s.blocks).catch(writeAllNext),
           storage.putMemory(s.memory),
           storage.putChat(s.chat),
           storage.putSettings(s.settings),

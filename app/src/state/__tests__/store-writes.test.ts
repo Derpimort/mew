@@ -6,7 +6,10 @@
    A restore, an import and the first seed replace whole tables and keep
    their full write.
 
-   Through the REAL store, with storage counting the rows each call writes. */
+   Through the REAL store, with storage counting the rows each call writes,
+   and failing the writes a test asks it to: a block write that fails writes
+   every block with the next change, a delete that fails goes again with it,
+   so what storage holds heals as it did when every change wrote every row. */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Block, MemoryEvent } from '../../domain/types'
@@ -26,6 +29,10 @@ const h = vi.hoisted(() => ({
   deleted: 0,
   imported: 0,
   putIds: [] as string[],
+  /* storage fails the block writes this answers yes to (a full disk), after
+     `slow` settles when it is set (a write still out when the next change comes) */
+  fail: null as null | ((op: 'put' | 'delete') => boolean),
+  slow: null as Promise<void> | null,
 }))
 
 vi.mock('../../adapters/storage', () => {
@@ -36,11 +43,16 @@ vi.mock('../../adapters/storage', () => {
       return {
         ...base,
         putBlocks: async (bs: Block[]) => {
+          if (h.fail?.('put')) {
+            await h.slow
+            throw new Error('the disk is full')
+          }
           h.put += bs.length
           h.putIds.push(...bs.map((b) => b.id))
           return base.putBlocks(bs)
         },
         deleteBlocks: async (ids: string[]) => {
+          if (h.fail?.('delete')) throw new Error('the disk is full')
           h.deleted += ids.length
           return base.deleteBlocks(ids)
         },
@@ -227,6 +239,119 @@ describe('PERF 3 (S1): what storage holds is what the store holds', () => {
       expect(byId(useMew.getState().blocks), `seed ${seed}`).toEqual(inMemory)
     }
   }, 60_000)
+})
+
+/** a reload reads what storage holds: the blocks in memory, by id */
+const byId = (bs: Block[]) => [...bs].sort((a, b) => (a.id < b.id ? -1 : 1))
+async function reloadMatches(what: string) {
+  const inMemory = byId(useMew.getState().blocks)
+  useMew.setState({ ...pristine }, true)
+  await useMew.getState().hydrate()
+  expect(byId(useMew.getState().blocks), what).toEqual(inMemory)
+}
+/** fails the first `op` storage is asked for, and nothing after it */
+const failOnce = (op: 'put' | 'delete') => {
+  let spent = false
+  return (asked: 'put' | 'delete') => !spent && asked === op && (spent = true)
+}
+
+describe('PERF 3 (S1): a write that fails heals with the next change', () => {
+  afterEach(() => {
+    h.fail = null
+    h.slow = null
+  })
+
+  it('200 mixed actions with about one block write in five failing, then one good change: a reload reads back the in-memory blocks', async () => {
+    for (const seed of [4, 5, 6]) {
+      const next = rng(seed)
+      const disk = rng(seed * 7919)
+      const pick = <T>(xs: T[]): T => xs[Math.floor(next() * xs.length)]
+      await boot(history(300))
+      let failed = 0
+      h.fail = () => disk() < 0.2 && ++failed > 0
+      const open = () => useMew.getState().blocks.filter((b) => b.status === 'open' && !b.external)
+      const any = () => useMew.getState().blocks
+      for (let i = 0; i < 200; i++) {
+        const s = useMew.getState()
+        const roll = next()
+        if (roll < 0.15) await s.speak(`block ${pick([30, 45, 60])} min for errand ${i} today`)
+        else if (roll < 0.25) await s.speak('undo that')
+        else if (roll < 0.45 && any().length) s.toggleComplete(pick(any()).id)
+        else if (roll < 0.6 && open().length)
+          s.dragMove(
+            pick(open()).id,
+            addDaysKey(TODAY, Math.floor(next() * 7) - 2),
+            (7 + Math.floor(next() * 12)) * 60
+          )
+        else if (roll < 0.8 && any().length) s.removeBlock(pick(any()).id)
+        else if (any().length) s.toggleProtected(pick(any()).id)
+        await landed()
+      }
+      expect(failed, `seed ${seed}: storage failed some writes`).toBeGreaterThan(10)
+      /* the disk has room again: one good change */
+      h.fail = null
+      useMew.getState().toggleProtected(useMew.getState().blocks[0].id)
+      await landed()
+      await reloadMatches(`seed ${seed}`)
+    }
+  }, 60_000)
+
+  it("a second change made before the first one's write fails writes its own rows, and the next change writes them all", async () => {
+    await boot(history(40))
+    let release = () => {}
+    h.slow = new Promise<void>((r) => (release = r))
+    h.fail = failOnce('put')
+    useMew.getState().toggleComplete('b36') // its write is still out…
+    useMew.getState().dragMove('b37', addDaysKey(TODAY, 1), 13 * 60) // …when this one goes
+    await landed()
+    expect(fakeDb.blocks.get('b37')).toMatchObject({ dayKey: addDaysKey(TODAY, 1) })
+    release()
+    await landed()
+    /* the first write failed after the second went: storage misses it for now */
+    expect(fakeDb.blocks.get('b36')).toMatchObject({ status: 'open' })
+    h.putIds = []
+    useMew.getState().toggleProtected('b38')
+    await landed()
+    expect(h.putIds).toHaveLength(40)
+    expect(fakeDb.blocks.get('b36')).toMatchObject({ status: 'done' })
+    await reloadMatches('after the full write')
+  })
+
+  it('an undo that brings back a block whose delete failed keeps it in storage', async () => {
+    await boot(history(40))
+    h.fail = failOnce('delete')
+    useMew.getState().removeBlock('b37')
+    await landed()
+    expect(fakeDb.blocks.has('b37')).toBe(true) // the delete failed
+    await useMew.getState().speak('undo that')
+    await landed()
+    expect(useMew.getState().blocks.some((b) => b.id === 'b37')).toBe(true)
+    /* the next change sends the failed delete again: never for a block that is back */
+    useMew.getState().toggleComplete('b36')
+    await landed()
+    expect(fakeDb.blocks.has('b37')).toBe(true)
+    await reloadMatches('after the undo')
+  })
+
+  it("the first seed's write failing: the next change writes the whole seed", async () => {
+    vi.setSystemTime(AT)
+    h.fail = failOnce('put')
+    await freshStore(useMew, {
+      at: AT,
+      blocks: [],
+      memory: [],
+      settings: { sustenance: 'off' },
+      pristine,
+    })
+    await landed()
+    const seeded = useMew.getState().blocks
+    expect(seeded.length).toBeGreaterThan(1)
+    expect(fakeDb.blocks.size).toBe(0)
+    useMew.getState().toggleProtected(seeded[0].id)
+    await landed()
+    expect(fakeDb.blocks.size).toBe(seeded.length)
+    await reloadMatches('after the seed')
+  })
 })
 
 describe('PERF 3: the store never changes a block in place', () => {
