@@ -1,4 +1,5 @@
 mod chatgpt;
+mod claude;
 mod mcp;
 mod secrets;
 
@@ -453,10 +454,15 @@ pub fn run() {
         .manage(CaptureHotkey(Mutex::new(None)))
         .manage(mcp::McpServerState::default())
         .manage(chatgpt::ChatGptState::default())
+        .manage(claude::ClaudeState::default())
         .invoke_handler(tauri::generate_handler![
             apply_update,
             brain_endpoint,
             brain_status,
+            claude::claude_probe,
+            claude::claude_send,
+            claude::claude_start,
+            claude::claude_stop,
             chatgpt::chatgpt_access_token,
             chatgpt::chatgpt_begin,
             chatgpt::chatgpt_exchange,
@@ -534,6 +540,7 @@ pub fn run() {
 
     app.run(|handle, event| {
         if let tauri::RunEvent::Exit = event {
+            claude::kill_on_exit(handle);
             if let Ok(mut server) = handle.state::<mcp::McpServerState>().0.try_lock() {
                 drop(server.take());
             }
