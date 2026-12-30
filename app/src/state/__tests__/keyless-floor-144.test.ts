@@ -323,10 +323,45 @@ describe('(3) the words of a time leave the title', () => {
     /* reviewer-mem on #326, round 2: "14:30h" after "at" is a clock too */
     ['add meeting at 14:30h', TODAY, 870],
     ['add meeting at 9:15 h tomorrow', THU, 555],
+    /* reviewer-mem on #326, round 3 (m6): "hrs", "hr", "hour" and "hours"
+       after a clock are the clock's too */
+    ['add meeting at 14:30 hrs', TODAY, 870],
+    ['add meeting at 9:15 hours tomorrow', THU, 555],
   ])('"%s": meeting at that time, an hour long', async (line, day, start) => {
     await boot()
     await say(line)
     expect(fresh()).toEqual([['meeting', day, start, start + 60]])
+  })
+})
+
+/* reviewer-mem on #326, round 3 (m5): after a resize verb, "to" names a
+   length, as the resize reads it; "from … to …" stays a range */
+describe('(3b) a length after a resize verb, a range after "from"', () => {
+  const focus: Block = {
+    ...desk,
+    id: 'focus',
+    title: 'Focus',
+    dayKey: TODAY,
+    startMin: 13 * 60,
+    endMin: 14 * 60,
+  }
+  const span = () => {
+    const b = useMew.getState().blocks.find((x) => x.id === 'focus')!
+    return b.endMin - b.startMin
+  }
+  it.each(['shorten focus to 1:30h', 'change focus to 1h30', 'set focus to 1:30 hours'])(
+    '"%s": Focus runs 90 minutes',
+    async (line) => {
+      await boot(WED(8, 30), [desk, focus])
+      await say(line)
+      expect(span()).toBe(90)
+    }
+  )
+
+  it('"block focus from 9h30 to 11h30": 9:30–11:30 today', async () => {
+    await boot()
+    await say('block focus from 9h30 to 11h30')
+    expect(fresh()).toEqual([['focus', TODAY, 570, 690]])
   })
 })
 

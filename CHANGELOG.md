@@ -255,8 +255,9 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   or 7" offers both times as taps and places nothing until you pick one, and "add gym at 6 if
   I'm free" holds it when the time is free, or says what holds it and offers the nearest free
   time. "On the 3rd" is the next 3rd, named as a date in the receipt, "1h30", "1h30m" and "1:30h"
-  are lengths, and "at 11h30" and "at 14:30h" are 11:30 and 14:30. A plan's activity row shows
-  the day and span the block really got. A time your rules set that has already passed today goes to the next free time, with
+  are lengths ("shorten focus to 1:30h" too), and "at 11h30", "at 14:30h" and "at 14:30 hrs"
+  are 11:30 and 14:30. A plan's activity row shows the day and span the block really got. A
+  time your rules set that has already passed today goes to the next free time, with
   tomorrow at that time one tap away. A question MEW leaves with you names the block it read in
   it, one tap away. The rest of a line sits under its receipt, and its tap places beside the
   line's own block. "Bring it back" is the tap on a way back on screen; with none, the week stays
