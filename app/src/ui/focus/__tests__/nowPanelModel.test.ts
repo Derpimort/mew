@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { liveNow } from '../../../domain/liveNow'
 import type { Block } from '../../../domain/types'
-import { durationLabel, nowPanelModel, offDayPanelModel } from '../nowPanel'
+import { durationLabel, nowPanelModel, offDayPanelModel } from '../nowPanelModel'
 
 const DAY = '2026-09-16'
 function block(id: string, title: string, startMin: number, endMin: number): Block {

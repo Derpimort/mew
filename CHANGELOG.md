@@ -64,6 +64,12 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   move outside its usual window lands there, the reply names the window, and "put it back" waits;
   a meal the model times outside its window lands as placed, with its in-window slot one tap away.
   MEW's own picks still go around all of these.
+- A merge, split or batch you ask for now lands as asked. Merging across a meeting or a calendar
+  event joins the parts and the meeting stays where it is; a calendar event you split or batch-move
+  becomes your own copy while your calendar stays as it was; and a batch move onto a meeting lands
+  there. Each time MEW names what the block shares time with and puts "put it back" one tap away:
+  its preview shows the week as it stood, the tap restores it exactly, calendar links included, and
+  one undo takes back the whole change. MEW's own picks still go around all of these.
 - Condensed chat days now stay on this device, travel in backups, and restore without a brain.
   Digests the brain already holds come home the next time MEW connects to it, and restoring a
   backup from an earlier version keeps the ones on this device.
@@ -109,6 +115,10 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
 - The app's animation runtime is now Motion 15.0.3, and its layout and drag code loads only when needed,
   making the first download smaller.
 - The desktop app now hosts a guarded local tool-server foundation with a Settings off switch, ready for upcoming plan sign-in and external connections.
+- The desktop app builds on Windows and macOS again. The Focus view's panel component and its data
+  module had names that differed only in case, which those systems read as one file, so the data
+  module is now `nowPanelModel.ts`. A new lint check fails whenever two names in one folder differ
+  only in case, so Linux CI catches this before a desktop build does.
 
 ## [2026.12.0] — 2026-12-29
 

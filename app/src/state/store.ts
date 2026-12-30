@@ -255,6 +255,7 @@ import {
   ghostOf,
   previewFresh,
   previewOf,
+  restoreGhosts,
   scenarioPreview,
   type OptionPreview,
   type PlacementNote,
@@ -262,6 +263,7 @@ import {
 import {
   dayLabel,
   heldOverlapNotes,
+  noteOverlaps,
   notesText,
   placementLabel,
   placementsFor,
@@ -2550,12 +2552,95 @@ export const useMew = create<MewState>((set, get) => {
     return true
   }
 
+  /* PLANNER 1c: a merge, split or batch the owner asked for lands over held
+     time, or takes a calendar event as MEW's own copy. The reply names what
+     it shares, and this chips message carries the way back: "put it back"
+     restores every block the change touched exactly as it stood (restoreGhosts:
+     ids, fields and calendar links, one undo step); "keep it here" leaves the
+     week as it is, its preview carrying the notes as data. */
+  function offerRestore(
+    lead: string,
+    before: readonly Block[],
+    todayKey: string,
+    notes: PlacementNote[]
+  ): boolean {
+    const ghosts = restoreGhosts(before, get().blocks)
+    if (!ghosts.length) return false
+    const msg = choicesMsg(lead, [
+      {
+        id: 'back',
+        label: 'put it back',
+        reply: 'put it back',
+        preview: previewOf(todayKey, ghosts),
+        appliesPreview: true,
+      },
+      {
+        id: 'keep',
+        label: 'keep it here',
+        reply: 'ok, keep it as it is',
+        preview: previewOf(todayKey, [], notes),
+      },
+    ])
+    if (turnInFlight) pendingAltMsgs.push(msg)
+    else queueMicrotask(() => post([msg]))
+    return true
+  }
+
+  /** "put it back" after a merge, split or batch (PLANNER 1c): every block the
+      preview carries returns exactly as it stood, under one undo snapshot. A
+      block the change added goes; a calendar event comes back linked, and its
+      tombstone lifts so the next sync follows it again. */
+  function applyRestore(p: OptionPreview): void {
+    snapshotForUndo()
+    try {
+      const line = runChange('move', { query: 'put it back' }, () => {
+        const gone = new Set(
+          p.ghosts.filter((g) => g.kind === 'remove' && g.blockId).map((g) => g.blockId!)
+        )
+        const back = new Map(
+          p.ghosts
+            .filter((g) => g.kind !== 'add' && g.restores)
+            .map((g) => [g.blockId!, g.restores!])
+        )
+        const adds = p.ghosts.filter((g) => g.kind === 'add' && g.restores).map((g) => g.restores!)
+        const restored = [...back.values(), ...adds]
+        setBlocks([
+          ...get()
+            .blocks.filter((b) => !gone.has(b.id))
+            .map((b) => back.get(b.id) ?? b),
+          ...adds,
+        ])
+        if (gone.size) storage.deleteBlocks([...gone]).catch(() => {})
+        const links = restored
+          .filter((b) => b.external)
+          .map((b) => `${b.external!.calId}:${b.external!.eventId}`)
+        if (links.length) liftTombstones(links)
+        const first = restored[0]
+        if (first) noteReferentId(first.id)
+        const spans = restored
+          .slice()
+          .sort((a, b) => a.dayKey.localeCompare(b.dayKey) || a.startMin - b.startMin)
+          .map((b) => `${b.title.split('—')[0].trim()} ${fmtTime(b.startMin)}–${fmtTime(b.endMin)}`)
+        return `Back as it was — ${andList(spans)}${links.length ? ', your calendar events linked to your calendar again' : ''}.`
+      })
+      post([mewMsg(line)])
+    } catch (err) {
+      /* the receipt card already settled 'error' with its note (pickScenario's way) */
+      log.error('pickChoice/applyRestore', {}, err)
+    }
+  }
+
   /** Apply a picked alternative's preview through the executor (design 1.5):
       each moved block takes the move tail every move takes (ownership, drift,
       the clash note), under one undo snapshot and one receipt card. Returns
       false when the preview holds a kind this pick does not apply, so the
       caller speaks the reply instead. */
   function applyPreview(p: OptionPreview): boolean {
+    /* PLANNER 1c: a way back that restores blocks exactly */
+    if (p.ghosts.some((g) => g.restores)) {
+      applyRestore(p)
+      return true
+    }
     if (
       !p.ghosts.length ||
       p.ghosts.some((g) => (g.kind !== 'move' && g.kind !== 'resize') || !g.blockId)
@@ -4769,10 +4854,12 @@ export const useMew = create<MewState>((set, get) => {
   /** Merge (#74): join the matched same-tag blocks on one day into ONE block.
       The earliest keeps its id and grows to span the run; the others go. One
       mutation through setBlocks (the executor wrapper snapshots first, so a
-      single "undo that" brings every part back). Only the owner's own open,
-      one-off blocks of one tag merge, and only across free air: anything else
-      in the span, or a calendar / done / repeating / other-tag part, means
-      nothing changes and the reply names it. */
+      single "undo that" brings every part back). Open, one-off parts of one
+      block and one tag merge; a done, repeating or other-tag part means nothing
+      changes and the reply names it. PLANNER 1c ("land it, note it"): the
+      merge lands over whatever sits between the parts, a calendar part joins
+      as MEW's own copy, the reply names each, and "put it back" waits on
+      screen with its preview. */
   /* one named object (#165) — see MergeArgs; destructured here so the body below
      is untouched */
   function execMerge(args: MergeArgs): string {
@@ -4799,8 +4886,6 @@ export const useMew = create<MewState>((set, get) => {
     if (!run.ok) {
       const list = (bs: Block[]) => joinHuman(bs.map(named))
       switch (run.reason) {
-        case 'external':
-          return `${list(run.parts)} came in from your calendar — I merge only blocks I placed, so everything stays as it is.`
         case 'done':
           return `${list(run.parts)} is already done — a mew stays a mew, so everything stays as it is.`
         case 'series':
@@ -4822,28 +4907,17 @@ export const useMew = create<MewState>((set, get) => {
           const tags = [...new Set(run.parts.map((b) => b.tag))].join(' and ')
           return `those "${baseOf(run.parts[0].title)}" blocks ${day} are tagged ${tags} — give them one tag and I'll merge them. Everything stays as it is for now.`
         }
-        case 'blocked': {
-          const why = (b: Block) =>
-            b.external
-              ? 'from your calendar'
-              : week.isFixedTime(b, activePrefsFrom(s.memory, brainOn() ? brainPrefs : null))
-                ? 'fixed'
-                : b.status === 'done'
-                  ? 'done'
-                  : 'its own block'
-          const between = joinHuman(
-            run.blockers.map(
-              (b) => `${baseOf(b.title)} ${fmtTime(b.startMin)}–${fmtTime(b.endMin)} (${why(b)})`
-            )
-          )
-          return `${between} sits between them ${day}, so everything stays as it is.`
-        }
         default:
           return `there's nothing to merge there — everything stays as it is.`
       }
     }
     const keep = run.keep
     const removeIds = new Set(run.removeIds)
+    const before = s.blocks
+    /* a calendar part joins as MEW's own copy: its event is tombstoned so a
+       re-sync leaves the merge alone (the calendar itself stays as it was) */
+    const owned = cands.parts.filter((b) => b.external)
+    if (owned.length) dismissExternal(owned)
     const next = s.blocks
       .filter((b) => !removeIds.has(b.id))
       .map((b) => (b.id === keep.id ? run.merged : b))
@@ -4851,7 +4925,25 @@ export const useMew = create<MewState>((set, get) => {
     storage.deleteBlocks(run.removeIds).catch(() => {})
     noteReferentId(keep.id) // the merged block is now "it"
     const n = run.removeIds.length + 1
-    return `Merged — ${baseOf(keep.title)} now runs ${day} ${fmtTime(run.startMin)}–${fmtTime(run.endMin)} as one block (${n} joined).`
+    const base = baseOf(keep.title)
+    const span = `${fmtTime(run.startMin)}–${fmtTime(run.endMin)}`
+    const prefs = activePrefsFrom(get().memory, brainOn() ? brainPrefs : null)
+    const notes = noteOverlaps(run.over, run.startMin, run.endMin, prefs)
+    const ownWords = owned.length
+      ? ' It is your own copy now; your calendar keeps the original.'
+      : ''
+    const back =
+      notes.length || owned.length
+        ? offerRestore(
+            `${base} runs ${day} ${span} as one block, as you asked${notes.length ? `: it ${notesText(notes)}` : ''}.${ownWords} The parts stood ${andList(
+              cands.parts.map((b) => `${fmtTime(b.startMin)}–${fmtTime(b.endMin)}`)
+            )} before.`,
+            before,
+            todayKey,
+            notes
+          )
+        : false
+    return `Merged — ${base} now runs ${day} ${span} as one block (${n} joined)${notes.length ? ` — it ${notesText(notes)}` : ''}.${ownWords}${back ? ' Putting it back is one tap away on screen.' : ''}`
   }
 
   /** Batch (#75): ONE op over the blocks a selector picks on one day. The plan is
@@ -4944,23 +5036,19 @@ export const useMew = create<MewState>((set, get) => {
     const why = (sk: BatchSkip): string =>
       sk.reason === 'calendar'
         ? 'from your calendar'
-        : sk.reason === 'fixed'
-          ? 'fixed'
-          : sk.reason === 'done'
-            ? 'done'
-            : sk.reason === 'repeating'
-              ? /* a move onto one day asks nothing, so the reason says what does
-                   work: this occurrence can go, the run keeps its own days */
-                op.kind === 'moveToDay'
-                ? 'repeats — "just this one" moves this one'
-                : 'repeats'
-              : sk.reason === 'series-day'
-                ? 'repeats, and a series keeps its own days'
-                : sk.reason === 'off-day'
-                  ? 'would leave the day'
-                  : sk.reason === 'already'
-                    ? `already ${op.kind === 'setTag' ? op.tag : ''}`
-                    : `would sit over ${andList((sk.on ?? []).map((b) => `${baseOf(b.title)} ${fmtTime(b.startMin)}–${fmtTime(b.endMin)}`))}`
+        : sk.reason === 'done'
+          ? 'done'
+          : sk.reason === 'repeating'
+            ? /* a move onto one day asks nothing, so the reason says what does
+                 work: this occurrence can go, the run keeps its own days */
+              op.kind === 'moveToDay'
+              ? 'repeats — "just this one" moves this one'
+              : 'repeats'
+            : sk.reason === 'series-day'
+              ? 'repeats, and a series keeps its own days'
+              : sk.reason === 'off-day'
+                ? 'would leave the day'
+                : `already ${op.kind === 'setTag' ? op.tag : ''}`
     /* a row's own day, once the list crosses days: "Gym Wednesday 18:00→18:30"
        reads as one thing the owner can check against the week afterwards */
     const rowDay = (k: string) => (spansDays ? ` ${dayName(k)}` : '')
@@ -5039,6 +5127,9 @@ export const useMew = create<MewState>((set, get) => {
       return `nothing there can ${retag ? 'be tagged' : 'move'} ${change}:${staysLine} Everything stays as it is.`
 
     const n = plan.moves.length
+    /* PLANNER 1c: a calendar event the batch moves becomes MEW's own copy */
+    const owned = plan.moves.filter((m) => m.block.external && !m.tag).map((m) => m.block)
+    const ownedNames = andList(owned.map((b) => baseOf(b.title)))
     const line = (m: (typeof plan.moves)[number]) =>
       op.kind === 'shift'
         ? `${baseOf(m.block.title)}${rowDay(m.dayKey)} ${fmtTime(m.block.startMin)}→${fmtTime(m.startMin)}`
@@ -5049,7 +5140,13 @@ export const useMew = create<MewState>((set, get) => {
       if (!m) return b
       return m.tag
         ? { ...b, tag: m.tag }
-        : { ...b, dayKey: m.dayKey, startMin: m.startMin, endMin: m.endMin }
+        : {
+            ...b,
+            dayKey: m.dayKey,
+            startMin: m.startMin,
+            endMin: m.endMin,
+            ...(b.external ? { external: undefined } : {}),
+          }
     })
     /* the blocks that stay put which each move would share time with (a retag
        moves nothing, so it shares nothing new) */
@@ -5079,12 +5176,15 @@ export const useMew = create<MewState>((set, get) => {
         .filter((x) => x.with.length)
         .map(
           (x) =>
-            `${baseOf(x.m.block.title)} ${fmtTime(x.m.startMin)} would share time with ${andList(x.with.map((c) => `${baseOf(c.title)} ${fmtTime(c.startMin)}–${fmtTime(c.endMin)}`))}`
+            `${baseOf(x.m.block.title)}${rowDay(x.m.dayKey)} ${fmtTime(x.m.startMin)} would share time with ${andList(x.with.map((c) => `${baseOf(c.title)} ${fmtTime(c.startMin)}–${fmtTime(c.endMin)}`))}`
         )
       const sharesLine = shares.length ? ` ${shares.join(' · ')}.` : ''
+      const ownsLine = owned.length
+        ? ` ${ownedNames} ${owned.length === 1 ? 'becomes your own copy; your calendar keeps the original' : 'become your own copies; your calendar keeps the originals'}.`
+        : ''
       const changed = confirmCount != null ? 'the week changed since then — ' : ''
       return postChoices(
-        `${changed}${retag ? 'tag' : 'move'} ${n} block${n === 1 ? '' : 's'} ${change}? ${plan.moves.map(line).join(' · ')}.${staysLine}${sharesLine}`,
+        `${changed}${retag ? 'tag' : 'move'} ${n} block${n === 1 ? '' : 's'} ${change}? ${plan.moves.map(line).join(' · ')}.${staysLine}${sharesLine}${ownsLine}`,
         [
           { label: 'do it', reply },
           { label: 'not now', reply: 'ok, leave them as they are' },
@@ -5092,11 +5192,47 @@ export const useMew = create<MewState>((set, get) => {
       )
     }
 
+    const before = s.blocks
+    if (owned.length) dismissExternal(owned)
     setBlocks(next)
-    /* a collision the batch leaves with a block that stayed put speaks in the
-       existing clash wording (#324), never a second vocabulary */
-    const clash = [...new Map(sharing.flatMap((x) => x.with).map((c) => [c.id, c])).values()]
-    return `${retag ? 'Tagged' : 'Moved'} ${n} block${n === 1 ? '' : 's'} ${change} — ${plan.moves.map(line).join(' · ')}.${staysLine}${clashNote(clash, prefs)}`
+    /* PLANNER 1c: a move that landed on a fixed or calendar block staying
+       where it is names it, block by block; any other block a move shares
+       time with speaks in the existing clash wording (#324), never a second
+       vocabulary */
+    const overNotes = plan.moves
+      .filter((m) => m.over?.length)
+      .map((m) => ({ m, notes: noteOverlaps(m.over!, m.startMin, m.endMin, prefs) }))
+    const named = new Set(overNotes.flatMap((x) => x.m.over!.map((b) => b.id)))
+    const clash = [
+      ...new Map(
+        sharing
+          .flatMap((x) => x.with)
+          .filter((c) => !named.has(c.id))
+          .map((c) => [c.id, c])
+      ).values(),
+    ]
+    const overLine = overNotes.length
+      ? ` ${overNotes.map((x) => `${baseOf(x.m.block.title)}${rowDay(x.m.dayKey)} ${notesText(x.notes)}`).join(' · ')}.`
+      : ''
+    const ownWords = owned.length
+      ? ` ${ownedNames} ${owned.length === 1 ? 'is your own copy now; your calendar keeps the original' : 'are your own copies now; your calendar keeps the originals'}.`
+      : ''
+    const back =
+      overNotes.length || owned.length
+        ? offerRestore(
+            `${n === 1 ? 'It' : `All ${n}`} moved ${change}, as you asked.${overLine}${ownWords} ${andList(
+              plan.moves.map(
+                (m) =>
+                  `${baseOf(m.block.title)}${rowDay(m.block.dayKey)} stood at ${fmtTime(m.block.startMin)}`
+              )
+            )} before.`,
+            before,
+            todayKey,
+            overNotes.flatMap((x) => x.notes)
+          )
+        : false
+    const clashPart = clashNote(clash, prefs)
+    return `${retag ? 'Tagged' : 'Moved'} ${n} block${n === 1 ? '' : 's'} ${change} — ${plan.moves.map(line).join(' · ')}.${staysLine}${overLine}${ownWords}${clashPart}${back ? `${clashPart ? '.' : ''} Putting ${n === 1 ? 'it' : 'them'} back is one tap away on screen.` : ''}`
   }
 
   /** Move a block relative to where it is now, with no absolute time (#335).
@@ -5198,12 +5334,13 @@ export const useMew = create<MewState>((set, get) => {
       the keyed split_block tool, and the rescue chip's exact "split the deck
       around 13:00-13:45, keep 45m after" (rules.ts runSplit). The geometry is
       domain/split.ts; this owns the laws and the ONE mutation:
-      — a [calendar] block is never split (it isn't MEW's to cut); the block
+      — a [calendar] block splits as MEW's own copy (PLANNER 1c); the block
         split AROUND may be one, and that is the common case;
       — a series occurrence asks this / following / series first;
       — a gap outside the block, or a piece under 15 min, asks instead of guessing;
-      — part 2 lands only in free time: if anything sits there, nothing changes
-        and the reply names it (fixed-time is scheduled around, never over).
+      — part 2 lands where the split puts it (PLANNER 1c): a fixed, calendar
+        or protected block there stays, the reply names it, and "put it back"
+        waits on screen.
       The first piece is the original block, shortened in place (same id and
       history); part 2 is a new block with the same tag, attention and
       protection. One setBlocks under the wrapper's single snapshot, so one undo
@@ -5255,8 +5392,6 @@ export const useMew = create<MewState>((set, get) => {
     const t = target
     const base = t.title.split('—')[0].trim()
     const when = t.dayKey === todayKey ? 'today' : fmtDowLong(t.dayKey)
-    if (t.external)
-      return `${base} came in from a connected calendar — it's not mine to split. I can split one of your own blocks around it instead.`
     if (t.status !== 'open') return `${base} is already done, so it stays whole.`
     noteReferentId(t.id) // the turn touched one block — "it" now points here
 
@@ -5304,27 +5439,28 @@ export const useMew = create<MewState>((set, get) => {
     const geo = splitGeometry(t, gap.startMin, gap.endMin, opts.tailMin)
     if (!geo.ok) return splitRefusal(geo.reason, base, t, gap, gapName, opts.tailMin)
     const prefs = activePrefsFrom(s.memory, brainOn() ? brainPrefs : null)
-    let blocks = s.blocks.map((b) => (b.id === t.id ? { ...t, endMin: geo.head.endMin } : b))
-    /* part 2 is an explicit-time landing, so it follows the drop law (#347): a
-       fixed, calendar or protected block there bounces it and nothing changes.
-       An unprotected own-flexible neighbour (a paced breather, a meal) yields
-       through #324 drift when part 2 is focus work, exactly as a placed block
-       would; any other part 2 needs the time genuinely free. */
+    const before = s.blocks
+    /* PLANNER 1c: a calendar event splits as MEW's own copy; its event is
+       tombstoned so a re-sync leaves the pieces alone, and the calendar keeps
+       the original */
+    const owned = !!t.external
+    let blocks = s.blocks.map((b) =>
+      b.id === t.id
+        ? { ...t, endMin: geo.head.endMin, ...(owned ? { external: undefined } : {}) }
+        : b
+    )
+    /* part 2 lands where the owner's split puts it (PLANNER 1c). A fixed,
+       calendar or protected block there stays where it is, and the reply names
+       it, with the way back on screen. An unprotected own-flexible neighbour (a
+       paced breather, a meal) yields through #324 drift when part 2 is focus
+       work, exactly as a placed block would; any other part 2 names every
+       block it shares time with. */
     const focusWork = t.tag === 'work' && !week.isBackground(t)
-    if (!week.isBackground(t)) {
-      const blockers = moveBlockedBy(
-        blocks,
-        t.dayKey,
-        geo.tail.startMin,
-        geo.tail.endMin,
-        t.id,
-        prefs
-      )
-      const busy = focusWork
-        ? blockers
+    const over = week.isBackground(t)
+      ? []
+      : focusWork
+        ? moveBlockedBy(blocks, t.dayKey, geo.tail.startMin, geo.tail.endMin, t.id, prefs)
         : week.conflictsWith(blocks, t.dayKey, geo.tail.startMin, geo.tail.endMin, t.id, prefs)
-      if (busy.length) return splitNoRoom(base, geo.tail, busy)
-    }
     const tail = week.place(blocks, {
       title: nextPartTitle(base),
       tag: t.tag,
@@ -5338,14 +5474,16 @@ export const useMew = create<MewState>((set, get) => {
     let driftNote = ''
     let stuckIds: string[] = []
     if (focusWork) {
-      const d = driftReply(blocks, tail, todayKey, minOfDay(now), prefs)
+      /* the held blocks stay where they are, and the notes below name them */
+      const d = driftReply(blocks, tail, todayKey, minOfDay(now), prefs, true)
       blocks = d.blocks
-      driftNote = d.note
+      driftNote = over.length ? d.driftNote : d.note
       stuckIds = d.stuckIds
     }
     const paced = focusWork
       ? paceRest(blocks, [t.dayKey], todayKey, minOfDay(now), plannableOf(get().settings))
       : { blocks, notes: [] }
+    if (owned) dismissExternal([t])
     setBlocks(paced.blocks)
     const choices = stuckIds.length
       ? offerDriftChoices([{ placedId: tail.id, stuckIds }], todayKey)
@@ -5353,14 +5491,28 @@ export const useMew = create<MewState>((set, get) => {
     const pacing = asideSentences(paced.notes)
     const onWhen = when === 'today' ? '' : ` on ${when}`
     const between = aroundName ? `, around ${aroundName}` : `, leaving ${gapName} free`
-    return `Split — ${base} now runs ${fmtTime(geo.head.startMin)}–${fmtTime(geo.head.endMin)}${onWhen}, and ${tail.title} picks up ${fmtTime(tail.startMin)}–${fmtTime(tail.endMin)}${between}${driftNote}.${pacing}${choices ? ' The options for that overlap are on screen.' : ''}`
+    const notes = noteOverlaps(over, tail.startMin, tail.endMin, prefs)
+    const shares = notes.length ? ` — ${tail.title} ${notesText(notes)}` : ''
+    const ownWords = owned ? ' It is your own copy now; your calendar keeps the original.' : ''
+    const back =
+      notes.length || owned
+        ? offerRestore(
+            `${base} splits${onWhen} around ${gapName}, as you asked${notes.length ? `: ${tail.title} ${notesText(notes)}` : ''}.${ownWords} ${base} stood ${fmtTime(t.startMin)}–${fmtTime(t.endMin)} before.`,
+            before,
+            todayKey,
+            notes
+          )
+        : false
+    return `Split — ${base} now runs ${fmtTime(geo.head.startMin)}–${fmtTime(geo.head.endMin)}${onWhen}, and ${tail.title} picks up ${fmtTime(tail.startMin)}–${fmtTime(tail.endMin)}${between}${driftNote}${shares}.${pacing}${choices ? ' The options for that overlap are on screen.' : ''}${ownWords}${back ? ' Putting it back is one tap away on screen.' : ''}`
   }
 
   /** #73: split every open occurrence a scope reaches around the same clock gap
       — 'series' all of them, 'following' this one and the ones after (re-linked
       as their own series from here, the way applyEditScope bounds an edit). An
       occurrence the gap doesn't fit, or whose part 2 would land on something,
-      stays whole and is named; the rest split exactly as a single split does. */
+      stays whole and is named; the rest split as a single split does. PLANNER
+      1c lands a single split over held time; across a series, an occurrence
+      keeps that check, so one ask never covers many blocks at once. */
   function splitSeries(
     target: Block,
     gap: { startMin: number; endMin: number },
@@ -5473,22 +5625,6 @@ export const useMew = create<MewState>((set, get) => {
       return `splitting ${base} around ${gapName} would leave just ${Math.max(0, rest)} min for part 2 — pick a split with at least ${SPLIT_MIN_PIECE} min on each side?`
     }
     return `the rest of ${base} would run past midnight, and a split keeps both pieces on the same day — pick an earlier gap?`
-  }
-
-  /** #73: part 2 only lands in free time — name what sits there; nothing changed. */
-  function splitNoRoom(
-    base: string,
-    tail: { startMin: number; endMin: number },
-    clash: Block[]
-  ): string {
-    const names = clash.map(
-      (c) => `${c.title.split('—')[0].trim()} ${fmtTime(c.startMin)}–${fmtTime(c.endMin)}`
-    )
-    const list =
-      names.length > 1
-        ? `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`
-        : names[0]
-    return `the rest of ${base} (${tail.endMin - tail.startMin} min, ${fmtTime(tail.startMin)}–${fmtTime(tail.endMin)}) would run into ${list}, and part 2 only goes where it fits — clear that or pick another gap, and I'll split it.`
   }
 
   function execCapture(title: string): string {
@@ -7937,6 +8073,17 @@ export const useMew = create<MewState>((set, get) => {
         applyPreview(choice.preview)
       )
         return
+      /* PLANNER 1c: a way back that restores blocks exactly speaks for the week
+         it was offered on; once those blocks have changed, the week stays as it
+         is and "undo" steps back through the changes */
+      if (choice.appliesPreview && choice.preview?.ghosts.some((g) => g.restores)) {
+        post([
+          mewMsg(
+            'That way back was for the week as it stood then, and those blocks have changed since, so everything stays as it is. "undo that" steps back through the changes one at a time.'
+          ),
+        ])
+        return
+      }
       /* #94: every chip's reply speaks in the pick's day words. Picked on a later
          calendar day than it was offered, a chip acts only while its reply still
          reaches the same blocks on the same absolute day and time ("to thursday"

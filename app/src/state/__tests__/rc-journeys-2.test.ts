@@ -275,7 +275,7 @@ describe('RC journey 6: a split pair, a seeded meal and a protected rest meet a 
     }),
   ]
 
-  it('the batch offers only what can move, names what stays and why, and one undo puts it back', async () => {
+  it('the batch offers the whole list, the calendar call as your own copy, and one undo puts it back', async () => {
     await fresh(afternoon(), { settings: { sustenance: 'on' } })
     /* MEW placed three things on this day; the owner placed three */
     expect(
@@ -304,49 +304,56 @@ describe('RC journey 6: a split pair, a seeded meal and a protected rest meet a 
       ['Dinner', 1170, 1230, 'open'],
     ])
 
-    /* 2 · the batch (#110) offers first, moves nothing yet, and names each block
-       that stays with the reason — the calendar event, and the half of the split
-       whose new time would sit over it */
+    /* 2 · the batch (#110) offers first and moves nothing yet. Since PLANNER
+       1c the calendar call moves with the list, as MEW's own copy, and the
+       offer says so; the protected rest part 2 would run into is named */
     from = chat().length
     await say('push all work after 3pm back 30 min')
     await settle()
     expect(seen(from)).toEqual([
       'user: push all work after 3pm back 30 min',
-      'mew: move 1 block 30 min later today? Deck (part 2) 16:30→17:00. Client call 16:00 (from your calendar) and Deck 15:00 (would sit over Client call 16:00–16:30) stay where they are. Deck (part 2) 17:00 would share time with Evening walk 18:30–19:15.',
+      'mew: move 3 blocks 30 min later today? Deck 15:00→15:30 · Client call 16:00→16:30 · Deck (part 2) 16:30→17:00. Deck (part 2) 17:00 would share time with Evening walk 18:30–19:15. Client call becomes your own copy; your calendar keeps the original.',
     ])
     expect(chips().map(([label]) => label)).toEqual(['do it', 'not now'])
     expect(chips()[0][1]).toMatch(
-      /^push all work after 15:00 today later by 30 min — yes, all 1 · [a-z0-9]+$/
+      /^push all work after 15:00 today later by 30 min — yes, all 3 · [a-z0-9]+$/
     )
     expect(dayRows(TODAY)).toEqual(afterSplit) // an offer changes nothing
 
-    /* 3 · the pick moves exactly the one block it listed, and the protected rest
-       it now runs over is named in #122's words, never as "flexible" (#141) */
+    /* 3 · the pick moves exactly the three blocks it listed; the protected rest
+       part 2 now runs over is named in #122's words, never as "flexible" (#141),
+       and the way back waits on screen */
     from = chat().length
     await pick('do it')
-    expect(seen(from).at(-1)).toBe(
-      'mew: Moved 1 block 30 min later today — Deck (part 2) 16:30→17:00. Client call 16:00 (from your calendar) and Deck 15:00 (would sit over Client call 16:00–16:30) stay where they are. — it runs over your evening walk 18:30–19:15'
-    )
+    expect(seen(from).slice(-2)).toEqual([
+      'mew: Moved 3 blocks 30 min later today — Deck 15:00→15:30 · Client call 16:00→16:30 · Deck (part 2) 16:30→17:00. Client call is your own copy now; your calendar keeps the original. — it runs over your evening walk 18:30–19:15. Putting them back is one tap away on screen.',
+      'mew: All 3 moved 30 min later today, as you asked. Client call is your own copy now; your calendar keeps the original. Deck stood at 15:00, Client call stood at 16:00 and Deck (part 2) stood at 16:30 before.',
+    ])
     expect(dayRows(TODAY)).toEqual([
       ['Lunch', 720, 765, 'open'],
-      ['Deck', 900, 960, 'open'],
-      ['Client call', 960, 990, 'open'],
+      ['Deck', 930, 990, 'open'],
+      ['Client call', 990, 1020, 'open'],
       ['Deck (part 2)', 1020, 1140, 'open'],
       ['Evening walk', 1110, 1155, 'open'],
       ['Breather', 1155, 1170, 'open'],
       ['Dinner', 1170, 1230, 'open'],
     ])
+    expect(blocks().find((b) => b.id === 'call')!.external).toBeUndefined()
 
     /* 4 · "undo that" (#130) reaches the batch through the pick's own message
-       and puts the whole day back exactly as the split left it */
+       and puts the whole day back exactly as the split left it, the call
+       following its calendar again */
     from = chat().length
     await say('undo that')
     await settle()
-    expect(seen(from)).toEqual([
-      'user: undo that',
-      'mew: Undone — put Deck (part 2) back where it was.',
-    ])
+    expect(seen(from)[0]).toBe('user: undo that')
+    expect(seen(from)[1]).toMatch(/^mew: Undone — /)
     expect(dayRows(TODAY)).toEqual(afterSplit)
+    expect(blocks().find((b) => b.id === 'call')!.external).toEqual({
+      calId: 'c',
+      eventId: 'call-ev',
+    })
+    expect(useMew.getState().settings.dismissedEvents ?? []).not.toContain('c:call-ev')
   })
 })
 

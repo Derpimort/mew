@@ -205,6 +205,11 @@ const lastMew = () =>
     .filter((m) => m.role === 'mew')
     .at(-1)!.body
 const chipMsgs = () => chat().filter((m) => (m.choices?.length ?? 0) > 0)
+/** the reply itself: a way back posts after it as its own chip row */
+const lastReply = () =>
+  chat()
+    .filter((m) => m.role === 'mew' && !m.choices?.length)
+    .at(-1)!.body
 const rows = () =>
   blocks()
     .filter((b) => b.dayKey === TODAY)
@@ -258,7 +263,7 @@ describe('#121 — a split pair merges back into one block', () => {
     expect(rows()).toEqual(pieces)
   })
 
-  it('while the meeting still sits between the pieces, the refusal names it; once it is gone, they merge', async () => {
+  it('PLANNER 1c: with the meeting still between the pieces, the merge lands over it and names it; "put it back" restores both pieces', async () => {
     await fresh([deckPolish()])
     useMew
       .getState()
@@ -275,21 +280,25 @@ describe('#121 — a split pair merges back into one block', () => {
 
     await say('merge my two deck polish blocks')
     await settle()
-    expect(lastMew()).toBe(
-      'Design sync 9:30–10:15 (from your calendar) sits between them today, so everything stays as it is.'
+    expect(lastReply()).toMatch(
+      /^Merged — Deck polish now runs today 9:00–\S+ as one block \(2 joined\) — it shares 9:30–10:15 with Design sync, from your calendar\. Putting it back is one tap away on screen\.$/
     )
-    expect(rows()).toEqual(before)
-
-    useMew.getState().simulatePull([])
-    await settle()
-    await say('merge my two deck polish blocks')
-    await settle()
-    expect(lastMew()).toMatch(/^Merged — Deck polish now runs today 9:00–/)
     expect(
       blocks()
         .filter((b) => b.title.startsWith('Deck polish'))
         .map((b) => b.id)
     ).toEqual(['deck'])
+    expect(blocks().find((b) => b.title === 'Design sync')).toMatchObject({
+      startMin: 9 * 60 + 30,
+      endMin: 10 * 60 + 15,
+    })
+
+    const back = chipMsgs().at(-1)!
+    await useMew
+      .getState()
+      .pickChoice(back.id, back.choices!.find((c) => c.label === 'put it back')!.id)
+    await settle()
+    expect(rows()).toEqual(before)
   })
 
   it('a piece already rolled forward is not part of the merge', async () => {
