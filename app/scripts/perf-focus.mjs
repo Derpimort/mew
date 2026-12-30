@@ -201,11 +201,17 @@ const measured = await page.evaluate(() => window.__mewFocusPerf)
      the let-go (focusLink.ts LET_GO_MS) never shows the dial with nothing lit,
      so the readout's idle hint stays hidden in every frame of it;
    - at 4x CPU and 240 px/s, where most gaps outlast the let-go: every let-go
-     runs on a slow machine, and none of them is a long task.
-   Both lay nothing out, the idle hint included. Each crossing is timed from the
-   page's own leave and enter events, so a slow machine changes which gaps count
-   as short, not the verdict on them. */
+     runs on a slow machine, and none of them is a task of 50 ms or more.
+   Both lay nothing out, the idle hint included, and both pause the clocks as
+   the sweep above does. A third pass, 4x and 240 px/s with the clocks running,
+   reports its tasks and asserts nothing. Each crossing is timed from the page's
+   own leave and enter events, so a slow machine changes which gaps count as
+   short, not the verdict on them. The longtask observer sees tasks of 50 ms or
+   more and nothing shorter; the frames the sweep records show the rest: the
+   1x pass holds every frame inside a short crossing to two frames' time. */
 const LET_GO_MS = 160
+// two frames at 60 Hz, and a millisecond for the clock's own jitter
+const FRAME_LIMIT_MS = 2 * (1000 / 60) + 1
 const arcTracks = await arcs.evaluateAll((elements) =>
   elements.map((arc) => {
     const length = arc.getTotalLength()
@@ -272,8 +278,11 @@ const gapPoint = (distance) => {
   const part = (distance - gapAt[at - 1]) / (gapAt[at] - gapAt[at - 1] || 1)
   return [x0 + (x1 - x0) * part, y0 + (y1 - y0) * part]
 }
-const gapSweep = async (rate, pxPerSecond) => {
+const gapSweep = async (rate, pxPerSecond, clocks = 'paused') => {
   await cdp.send('Emulation.setCPUThrottlingRate', { rate })
+  await page.evaluate((paused) => {
+    window.__mewFocusPauseClock = paused
+  }, clocks === 'paused')
   await page.mouse.move(...gapWay[0])
   await page.waitForTimeout(400)
   const tasksFrom = await page.evaluate(() => {
@@ -304,6 +313,15 @@ const gapSweep = async (rate, pxPerSecond) => {
         frames.filter(
           (frame) => frame.time > crossing.left && frame.time < crossing.reached && frame.idle
         ).length
+      // the time from the frame before to each frame that lands inside the crossing
+      const frameMsIn = (crossing) =>
+        frames
+          .map((frame, at) =>
+            at > 0 ? { time: frame.time, ms: frame.time - frames[at - 1].time } : null
+          )
+          .filter((step) => step && step.time > crossing.left && step.time <= crossing.reached)
+          .map((step) => step.ms)
+      const intervals = frames.slice(1).map((frame, at) => frame.time - frames[at].time)
       const tasks = window.__mewFocusPerf.longTasks.slice(tasksFrom)
       return {
         crossings: crossings.length,
@@ -314,9 +332,12 @@ const gapSweep = async (rate, pxPerSecond) => {
         unlitFramesInLongCrossings: timed
           .filter((crossing) => !short.includes(crossing))
           .reduce((sum, crossing) => sum + unlitIn(crossing), 0),
-        longTasksOver16Ms: tasks.filter((duration) => duration > 16).length,
+        longestFrameMs: Math.max(0, ...intervals).toFixed(1),
+        longestFrameMsInShortCrossings: Math.max(0, ...short.flatMap(frameMsIn)).toFixed(1),
+        // what the longtask observer sees: tasks of 50 ms or more, nothing shorter
+        tasksOver50Ms: tasks.length,
         longestTaskMs: Math.max(0, ...tasks).toFixed(1),
-        // each long task, and how long after the last leave from an arc it began
+        // each of those tasks, and how long after the last leave from an arc it began
         longTaskTimes: timedTasks.map((task) => {
           const leave = crossings.filter((crossing) => crossing.left <= task.start).at(-1)
           return {
@@ -331,6 +352,7 @@ const gapSweep = async (rate, pxPerSecond) => {
   return {
     rate,
     pxPerSecond,
+    clocks,
     wayPx: Math.round(gapLength),
     moves,
     pxPerMove: Math.round(gapLength / moves),
@@ -342,9 +364,12 @@ const gapSweep = async (rate, pxPerSecond) => {
 }
 const gapAtPace = await gapSweep(1, 600)
 const gapAt4x = await gapSweep(4, 240)
-const gapAfter = gapAt4x.after
+// report only: the clocks' own ticks land inside this one, as they do for a person
+const gapClocksRunning = await gapSweep(4, 240, 'running')
+const gapAfter = gapClocksRunning.after
 delete gapAtPace.after
 delete gapAt4x.after
+delete gapClocksRunning.after
 
 await page.evaluate(() => {
   window.__mewFocusPauseClock = false
@@ -363,7 +388,8 @@ const result = {
   clockPausedForSweep: true,
   framesOverBudget: measured.frames.filter((duration) => duration > 16.7).length,
   longestFrameMs: Math.max(0, ...measured.frames).toFixed(1),
-  longTasksOver16Ms: measured.longTasks.filter((duration) => duration > 16).length,
+  // what the longtask observer sees: tasks of 50 ms or more, nothing shorter
+  tasksOver50Ms: measured.longTasks.length,
   longestTaskMs: Math.max(0, ...measured.longTasks).toFixed(1),
   dialCommits: measured.dialCommits,
   totalCommits: measured.commits,
@@ -374,6 +400,7 @@ const result = {
     1000
   ).toFixed(1),
   gapSweeps: [gapAtPace, gapAt4x],
+  gapSweepClocksRunning: gapClocksRunning,
   idleScriptMs: (
     (metric(idle, 'ScriptDuration') - metric(gapAfter, 'ScriptDuration')) *
     1000
@@ -387,8 +414,8 @@ if (controlSvgMutations === 0) throw new Error('SVG-mutation positive control di
 if (result.dialCommits !== 0) throw new Error(`FocusOrbit committed ${result.dialCommits} times`)
 if (result.mainSvgMutations !== 0)
   throw new Error(`main SVG mutated ${result.mainSvgMutations} times`)
-if (result.longTasksOver16Ms !== 0)
-  throw new Error(`${result.longTasksOver16Ms} tasks exceeded 16 ms`)
+if (result.tasksOver50Ms !== 0)
+  throw new Error(`${result.tasksOver50Ms} tasks of 50 ms or more during the hover sweep`)
 if (result.layouts !== 0) throw new Error(`${result.layouts} layouts during the hover sweep`)
 if (gapAtPace.shortCrossings < 3)
   throw new Error(
@@ -405,8 +432,14 @@ for (const sweep of [gapAtPace, gapAt4x]) {
     )
   if (sweep.layouts !== 0)
     throw new Error(`${sweep.rate}x: ${sweep.layouts} layouts in the gap sweep`)
-  if (sweep.longTasksOver16Ms !== 0)
-    throw new Error(`${sweep.rate}x: ${sweep.longTasksOver16Ms} long tasks in the gap sweep`)
+  if (sweep.tasksOver50Ms !== 0)
+    throw new Error(
+      `${sweep.rate}x: ${sweep.tasksOver50Ms} tasks of 50 ms or more in the gap sweep`
+    )
 }
+if (Number(gapAtPace.longestFrameMsInShortCrossings) > FRAME_LIMIT_MS)
+  throw new Error(
+    `1x: a frame inside a gap crossed within the let-go took ${gapAtPace.longestFrameMsInShortCrossings} ms, over two frames' time`
+  )
 if (errors.length) throw new Error(errors.join('\n'))
 await browser.close()
