@@ -67,15 +67,15 @@
   display: flex;
   flex-direction: column;
   min-height: 0;
+  /* told apart from the stage by its own panel tint, with no rule down its
+     left edge */
   background: var(--panel);
-  border-left: 1px solid var(--line2);
 }
 .stage {
   position: relative;
   height: 330px;
   flex: none;
   overflow: hidden;
-  border-bottom: 1px solid var(--line2);
   background:
     radial-gradient(90% 70% at 50% 32%, rgba(var(--acc-rgb), 0.12), transparent 62%),
     linear-gradient(180deg, var(--panel2), var(--panel));
@@ -353,8 +353,10 @@
 }
 .reasoning .reasoning-body {
   margin-top: 4px;
-  padding-left: 14px;
-  border-left: 1px solid var(--line, currentColor);
+  /* a tinted rounded block, in place of a rule down its left edge */
+  padding: 6px 12px;
+  background: color-mix(in srgb, var(--ink) 5%, transparent);
+  border-radius: 8px;
   opacity: 0.8;
   white-space: pre-wrap;
   line-height: 1.5;
@@ -433,8 +435,11 @@
 /* folded cards already sit on the fold's gutter — don't indent twice */
 .tool-steps .tool-card {
   margin-left: 0;
-  padding-left: 14px;
-  border-left: 1px solid var(--line);
+  /* folded cards sit in a tinted rounded group, in place of a rule down the
+     fold's left edge */
+  padding: 4px 12px;
+  background: color-mix(in srgb, var(--ink) 4%, transparent);
+  border-radius: 8px;
 }
 
 /* Plan mode's scenario picker (#293): compact mini-week cards on the log's
@@ -648,15 +653,16 @@
 .pri-lbl:hover tspan {
   opacity: 1 !important;
 }
-/* White theme: a label resting on the hovered dial is drawn solid. Dimmed to the
-   shared 0.6 it read 2.35-2.44:1 on the warm white; the white tokens are already
-   the quiet tier (--ice/--teal 4.95-5.01:1 for every pet, --muted 5.11:1 on
-   --bg), so the hierarchy stays in size and weight. One state, two selectors:
-   the opacity attribute FocusOrbit sets today, and the stage's data-dial-hover
-   once VIEW 3 moves the dimming into focus.css (its step-back and own-callout
-   rules are !important and still win). Carbon is unchanged. */
-.nx.sys.sys--light .pri-lbl[opacity='0.6'],
-.nx.sys.sys--light .nx-stage[data-dial-hover='true'] .pri-lbl {
+/* A label resting on the hovered dial is drawn solid, in both themes. Dimmed to
+   the shared 0.6 its time line (--muted) read 3.03-3.05:1 in carbon, and the
+   whole label 2.35-2.44:1 on the warm white; the tokens are already the quiet
+   tier (--muted 5.11:1 on the white --bg, 4.5:1 or more in carbon), so the
+   hierarchy stays in size and weight. One state, two selectors: the opacity
+   attribute FocusOrbit sets, and the stage's data-dial-hover with focus.css's
+   --dial-rest-opacity (the step-back and own-callout rules are !important and
+   still win). */
+.nx.sys .pri-lbl[opacity='0.6'],
+.nx.sys .nx-stage[data-dial-hover='true'] .pri-lbl {
   opacity: 1;
 }
 .pri-demote {
@@ -829,12 +835,6 @@
 }
 .tgrp:first-of-type {
   margin-top: 2px;
-}
-.tgrp::after {
-  content: '';
-  flex: 1;
-  height: 1px;
-  background: var(--line2);
 }
 .trow {
   display: flex;
@@ -1580,7 +1580,6 @@
   align-items: center;
   gap: 6px;
   padding: 9px 12px;
-  border-bottom: 1px solid var(--line);
   background: var(--panel);
   font-size: 11px;
 }
@@ -1622,7 +1621,6 @@
   align-items: center;
   gap: 9px;
   padding: 13px 16px;
-  border-bottom: 1px solid var(--line);
 }
 .cmdk-input-row .p-arr {
   color: var(--ice);
@@ -1752,7 +1750,6 @@
   align-items: center;
   gap: 8px;
   padding: 9px 14px;
-  border-top: 1px solid var(--line);
   background: var(--panel);
   color: var(--ink);
   font-size: 11.5px;
@@ -1957,7 +1954,6 @@
   gap: 10px;
   margin-top: 18px;
   padding-top: 14px;
-  border-top: 1px solid var(--line2);
 }
 .aks-foot-hint {
   font-family: 'JetBrains Mono', monospace;
@@ -2111,12 +2107,14 @@
 }
 .ob-mini a {
   color: var(--ice);
-  text-decoration: none;
-  border-bottom: 1px solid var(--ice-bd);
+  /* an underline, drawn as one rather than as a bottom border */
+  text-decoration: underline;
+  text-decoration-color: var(--ice-bd);
+  text-underline-offset: 3px;
 }
 .ob-mini a:hover {
   color: var(--gold);
-  border-bottom-color: var(--gold);
+  text-decoration-color: var(--gold);
 }
 .ob-uris {
   display: flex;
@@ -2182,7 +2180,6 @@
   gap: 10px;
   margin-top: 14px;
   padding-top: 13px;
-  border-top: 1px solid var(--line2);
 }
 .ob-later {
   font-family: 'JetBrains Mono', monospace;
@@ -2497,7 +2494,6 @@
   align-items: center;
   gap: 8px 12px;
   padding-top: 10px;
-  border-top: 1px solid var(--line);
 }
 .inbox-offer-when {
   font-family: 'JetBrains Mono', monospace;
@@ -2925,7 +2921,6 @@
   justify-content: space-between;
   gap: 6px;
   padding: 8px 10px;
-  border-bottom: 1px solid var(--line);
   background: var(--panel);
 }
 .nx-clock .dp-month {
@@ -3018,7 +3013,6 @@
   justify-content: space-between;
   gap: 8px;
   padding: 7px 10px 8px;
-  border-top: 1px solid var(--line);
   font-size: 10px;
   color: var(--muted);
 }
