@@ -192,6 +192,14 @@ async function fresh(
 
 const chat = () => useMew.getState().chat
 const blocks = () => useMew.getState().blocks
+
+/** the morning proposal's "use this day" (PLANNER slice 6): the meals the
+    scaffold used to place unasked land on the owner's tap */
+async function useTheDay() {
+  const msg = chat().find((m) => m.choices?.some((c) => c.id === 'day-use'))!
+  await useMew.getState().pickChoice(msg.id, 'day-use')
+  await settle()
+}
 const say = (text: string) => useMew.getState().speak(text)
 const settle = async () => {
   await Promise.resolve()
@@ -252,6 +260,7 @@ describe("#123 — carried is the owner's work, not MEW's scaffolding", () => {
 
   it("the sustenance scaffold's meals are marked MEW's and aren't carried; a lunch the owner named is", async () => {
     await fresh(friday(), { at: FRI(10, 0), settings: { sustenance: 'on' } })
+    await useTheDay()
     const meals = blocks().filter((b) => b.title === 'Lunch' || b.title === 'Dinner')
     expect(meals.map((b) => [b.title, b.placedBy])).toEqual([
       ['Lunch', 'sustenance'],

@@ -198,7 +198,9 @@ afterEach(() => {
 
 import { runTool } from '../../adapters/model/tools'
 
-const chipMsgs = () => chat().filter((m) => (m.choices?.length ?? 0) > 0)
+/* the morning day proposal (PLANNER slice 6) is the tick's own message, not this test's */
+const chipMsgs = () =>
+  chat().filter((m) => (m.choices?.length ?? 0) > 0 && !m.choices!.some((c) => c.id === 'day-use'))
 
 const flexible = (id: string, title: string, startMin: number, endMin: number) =>
   block({ id, title, tag: 'private', startMin, endMin, protected: false })

@@ -32,6 +32,7 @@ export type {
   RemoveArgs,
   ReorderPrioritiesArgs,
   PlanningContextArgs,
+  ProposeDayArgs,
   SplitArgs,
   FreeSpec,
   ChoiceOption,

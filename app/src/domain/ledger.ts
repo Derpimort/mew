@@ -172,7 +172,7 @@ function ledgerText(l: {
   const head =
     l.planned > 0
       ? `${l.match}: ${amount(l.planned)} planned this week${l.done > 0 ? `, ${amount(l.done)} done` : ''}`
-      : `${l.match}: nothing planned yet this week`
+      : `${l.match}: ready to plan this week`
   const tail: string[] = []
   if (l.toFloor > 0) {
     const spread =
@@ -221,7 +221,7 @@ export function standingText(
   const say = `Say "at least 5h of ${match} a week" and I'll keep the week to it.`
   return r.plannedMin > 0
     ? `${match}: ${spanText(r.plannedMin)} planned this week${r.doneMin > 0 ? `, ${spanText(r.doneMin)} done` : ''}. ${say}`
-    : `${match}: nothing planned yet this week. ${say}`
+    : `${match}: ready to plan this week. ${say}`
 }
 
 /** The budget a question names: "personal time" finds the personal time
