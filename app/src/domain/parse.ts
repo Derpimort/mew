@@ -186,13 +186,13 @@ function parseDuration(text: string): number | null {
    is left. */
 const CLOCK = '(\\d{1,2})(?::(\\d\\d))?\\s*(am|pm)?'
 const SPAN_RE = new RegExp(
-  `\\b(from\\s+)?${CLOCK}\\s*(-|–|—|to|until|till)\\s*${CLOCK}(?![\\d:hm])`,
+  `\\b(from\\s+)?${CLOCK}\\s*(-|–|—|to|until|till)\\s*${CLOCK}(?![\\d:hm]|\\s*(?:h|hrs?|hours?|m|mins?|minutes?)\\b)`,
   'i'
 )
 const MON =
   '(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\\.?'
 const DATE_RE = new RegExp(
-  `\\b(?:on\\s+)?(?:the\\s+)?(?:(${MON})\\s+(\\d{1,2})(?:st|nd|rd|th)?|(\\d{1,2})(?:st|nd|rd|th)?\\s+(?:of\\s+)?(${MON}))\\b`,
+  `(?<![\\d:])\\b(?:on\\s+)?(?:the\\s+)?(?:(${MON})\\s+(\\d{1,2})(?:st|nd|rd|th)?|(\\d{1,2})(?:(?:st|nd|rd|th)?\\s+of\\s+|(?:st|nd|rd|th)\\s+|\\s+(?!may\\b)|\\s+(?<=\\bon\\s+\\d+\\s+))(${MON}))\\b`,
   'i'
 )
 interface Stated {
@@ -202,6 +202,7 @@ interface Stated {
   dur?: number
   next?: number
   flip?: [number, number]
+  verbless?: boolean
 }
 function readStated(text: string, now: Date): Stated {
   const out: Stated = { rest: text }
@@ -229,12 +230,39 @@ function readStated(text: string, now: Date): Stated {
     let s = at(+h1, +(m1 ?? 0), a1 ?? a2)
     let e = at(+h2, +(m2 ?? 0), a2)
     if (!a1 && a2 && s >= e) s = at(+h1, +(m1 ?? 0), a2 === 'pm' ? 'am' : 'pm')
-    if (bare && e <= s) e += 720
+    /* a bare end hour is the half of the day after its start: "10am to 2"
+       and "11:30 to 1" end in the afternoon, "7 to 1" at 1:00 tomorrow */
+    if (!a2 && !m2 && +h2 < 13 && e <= s && e + 720 > s) e += 720
+    if (e > 1440) e -= 1440
     if (s >= 0 && e >= 0) {
+      /* said without a verb, a range of plain numbers counts only when it
+         leads ("14-15 paperwork", where "pages 10-12" stays the title), and
+         a range after "to" is where something goes ("shift the deck to 3-4") */
+      const before = out.rest.slice(0, r.index)
+      out.verbless = !a1 && !a2 && !m1 && !m2 && !r[1] ? !before.trim() : !/\bto\s*$/i.test(before)
       out.rest = out.rest.replace(r[0], ' ')
       if (e > s) [out.start, out.dur] = [s, e - s]
       else if (e + 1440 - s <= 720) [out.start, out.dur, out.next] = [s, 1440 - s, e]
       else out.flip = [s, e]
+    }
+  }
+  /* one clock time said without "at" ("block 2pm today", "paperwork 14:00
+     tomorrow"), ahead of any "for <title>" and apart from due, after and
+     the like, which keep their own meaning */
+  const one =
+    out.start == null &&
+    !out.flip &&
+    out.rest
+      .split(/\bfor\b/i)[0]
+      .match(
+        /(?<!\b(?:due|by|before|after|until|till|to|from|around)\s+(?:at\s+)?)\b(?:at\s+)?(\d{1,2})(?::(\d\d)\s*(am|pm)?|\s*(am|pm))\b/i
+      )
+  if (one) {
+    const [, h, m = '0', a1, a2] = one.map((x) => x?.toLowerCase())
+    const ap = a1 ?? a2
+    if (+h <= (ap ? 12 : 23) && +m < 60) {
+      out.start = (ap ? (+h % 12) + (ap === 'pm' ? 12 : 0) : +h) * 60 + +m
+      out.rest = out.rest.replace(one[0], ' ')
     }
   }
   const f = out.rest.match(/\bfor\s+(\d+(?:\.\d+)?\s*(?:h|hours?|m|min|minutes?))\b/i)
@@ -1591,8 +1619,7 @@ function parseCommandInner(text: string, now: Date): ScheduleIntent {
        a block too, said without the verb */
     const cueM =
       !blockM &&
-      (st.start != null ||
-        st.flip != null ||
+      (((st.start != null || st.flip != null) && st.verbless) ||
         ((st.dur ?? parseDuration(cl)) != null &&
           (parseTime(cl) != null || BG_CUE.test(cl) || DUE_CUE.test(cl))))
     if (blockM || cueM) {

@@ -91,9 +91,10 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
 
 - With no model key, a time you state lands where you said it. "Block 14:00 to 15:00 today for
   paperwork" holds 14:00–15:00, and so do "14:00-15:00", "from 2 to 3pm", "2pm to 3:30pm", "at
-  14:00 for 1h", "1h at 2pm" and "14-15", for today, tomorrow, a weekday or a date ("june 15"). A
-  range past midnight runs on into the next day, an end before its start gets one question, and a
-  time that has already passed today lands as asked with tomorrow one tap away.
+  14:00 for 1h", "1h at 2pm", "14-15" and "block 2pm today", for today, tomorrow, a weekday or a
+  date ("june 15"). "10am to 2" ends at 14:00, a range past midnight runs on into the next day, an
+  end before its start gets one question, and a time that has already passed today lands as asked
+  with tomorrow one tap away.
 - An ask now lands even when the day you named is full. "Block 1h for taxes today" at 22:00 holds
   22:00–23:00, says it runs 30 minutes past your usual end, and puts tomorrow morning beside it as
   one tap; that tap moves the same block, and one undo brings it back. Moves, copies, the inbox,

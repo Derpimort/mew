@@ -893,3 +893,114 @@ describe('the keyless floor reads a stated time where it says', () => {
     expect(parseCommand('block 1-2h for reading', NOW).places![0].startMin).toBeUndefined()
   })
 })
+
+/* Near misses (review of #287): phrasings next to the forms above, each read
+   as [dayOffset, startMin, durationMin, title] from NOW (Tuesday, June 9).
+   Each row states the reading meant; the PR says which rows read wrong at
+   b011598 and on the RC. */
+describe('the keyless floor reads the near misses as meant', () => {
+  const read = (text: string) => {
+    const out = parseCommand(text, NOW)
+    return out.kind === 'plan'
+      ? out.places!.map((p) => [
+          p.dayOffset ?? null,
+          p.startMin ?? null,
+          p.durationMin ?? null,
+          p.title,
+        ])
+      : out.kind
+  }
+  const today = new Date(2026, 5, 9).getTime()
+  const on = (m: number, d: number) =>
+    Math.round((new Date(2027, m - 1, d).getTime() - today) / 864e5)
+
+  it.each([
+    ['block 2-3 hours for the deck', [[null, null, 180, 'deck']]],
+    ['block 2 to 3 hours for review', [[null, null, 180, 'review']]],
+    ['block 5 to 7 minutes for stretching', [[null, null, 7, 'stretching']]],
+  ] as const)('a length with a unit after a space stays a length: "%s"', (text, want) => {
+    expect(read(text)).toEqual(want)
+  })
+
+  it.each([
+    ['block 14:00 to 15:00 june 12 for paperwork', [[3, 840, 60, 'paperwork']]],
+    ['14:00-15:00 june 15 paperwork', [[6, 840, 60, 'paperwork']]],
+    ['block 9:30 may 3 for gardening', [[on(5, 3), 570, null, 'gardening']]],
+  ] as const)('a date right after a clock time is read: "%s"', (text, want) => {
+    expect(read(text)).toEqual(want)
+  })
+
+  it.each([
+    ['block 10am to 2 for deep work', [[null, 600, 240, 'deep work']]],
+    ['block 9am to 1 for deep work', [[null, 540, 240, 'deep work']]],
+    ['block 11:30 to 1 for lunch', [[null, 690, 90, 'lunch']]],
+    ['block 10pm to 11 for reading', [[null, 1320, 60, 'reading']]],
+    [
+      'block 9pm to 2 for deploy',
+      [
+        [null, 1260, 180, 'deploy'],
+        [1, 0, 120, 'deploy'],
+      ],
+    ],
+  ] as const)('a bare end hour is the half of the day after the start: "%s"', (text, want) => {
+    expect(read(text)).toEqual(want)
+  })
+
+  it.each([
+    [
+      'block 7 to 1 for the party',
+      [
+        [null, 1140, 300, 'party'],
+        [1, 0, 60, 'party'],
+      ],
+    ],
+    ['block 22:00 to 0:00 for deploy', [[null, 1320, 120, 'deploy']]],
+    ['block 11pm to 12am for deploy', [[null, 1380, 60, 'deploy']]],
+  ] as const)('every piece ends by midnight: "%s"', (text, want) => {
+    expect(read(text)).toEqual(want)
+  })
+
+  it.each([
+    ['block 1h at 9 may run long', [[null, 540, 60, 'may run long']]],
+    ['block 1h at 9 may 3 for gardening', [[on(5, 3), 540, 60, 'gardening']]],
+    ['block 1h on 9 may for gardening', [[on(5, 9), null, 60, 'gardening']]],
+    ['block the 9th of may for gardening', [[on(5, 9), null, null, 'gardening']]],
+  ] as const)(
+    '"may" after a number is a month with "on", an ordinal or "of": "%s"',
+    (text, want) => {
+      expect(read(text)).toEqual(want)
+    }
+  )
+
+  it.each([
+    ['block 2pm today for paperwork', [[0, 840, null, 'paperwork']]],
+    ['block 14:00 for paperwork', [[null, 840, null, 'paperwork']]],
+    ['block paperwork 2pm tomorrow', [[1, 840, null, 'paperwork']]],
+    ['block 9:30am tomorrow for standup', [[1, 570, null, 'standup']]],
+  ] as const)('one clock time said without "at" is the start: "%s"', (text, want) => {
+    expect(read(text)).toEqual(want)
+  })
+
+  it.each([
+    ['block 1h for the 3pm call prep', [[null, null, 60, '3pm call prep']]],
+    ['block deck 3h in the background due 1pm', [[null, null, 180, 'deck']]],
+    ['block paperwork before 5pm', [[null, null, null, 'paperwork before 5pm']]],
+  ] as const)(
+    'a time in the title, or after due or before, keeps its meaning: "%s"',
+    (text, want) => {
+      expect(read(text)).toEqual(want)
+    }
+  )
+
+  it.each([
+    'shift the deck to 3-4',
+    'shift the deck to 3pm-4pm',
+    'read chapters 2-3 tonight',
+    'review pages 10-12',
+  ])(
+    'without a verb, a range after "to" or plain numbers inside the words go to the inbox: "%s"',
+    (text) => {
+      expect(read(text)).toBe('capture')
+    }
+  )
+})
