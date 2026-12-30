@@ -1050,6 +1050,9 @@ const LINE_REST = 'line-rest-'
 const LIFE_BACK = 'life-back'
 /** task 169: one block now, in place of what a budget's week placed */
 const BUDGET_ONE = 'budget-one'
+/** task 169 (round 3): the close of a budget week's line (the planner
+    chunk's words); a reply that plans two budgets says it once */
+const UNDO_ALL = ' "undo that" takes all of it back.'
 
 /* task 105: the chip on a receipt that moved blocks to make room: it puts
    them back where they were, and the new block stays */
@@ -5402,8 +5405,25 @@ export const useMew = create<MewState>((set, get) => {
       wants and words it; the sessions go in through plan, one undo step, and
       one block now waits beside them as the other option. A cap, or a floor
       met, says its ledger line and the week stays as it is. */
-  function execPlanBudget(args: PlanBudgetArgs): string {
-    const title = args.title.trim()
+  /** Task 169 (round 3, B1): the names one budget ask gives, as "paperwork
+      and gym" or "paperwork, gym & reading"; a budget whose own name holds
+      the joiner ("R&D", "research & development") stays whole. */
+  function budgetNames(title: string): string[] {
+    const exact = rulebookNow().some(
+      (p) => p.kind === 'budget' && p.match.toLowerCase() === title.toLowerCase()
+    )
+    const names = exact
+      ? [title]
+      : title
+          .split(/\s*,\s*(?:and\s+|&\s+)?|\s+(?:and|&)\s+/i)
+          .map((n) => n.trim())
+          .filter(Boolean)
+    return names.length ? names : [title]
+  }
+
+  /** One budget's week as the planner chunk reads it, and its "one block
+      now" offer, posted under the reply once the week has moved. */
+  function budgetWeekOf(title: string) {
     const budget = budgetFor(rulebookNow(), title)!
     const s = get()
     const now = new Date(s.nowMs)
@@ -5426,6 +5446,11 @@ export const useMew = create<MewState>((set, get) => {
       if (o)
         postOffer('alt', [choicesMsg(o.body, [{ ...o.choice, id: BUDGET_ONE }])], pendingAltMsgs)
     }
+    return { budget, w, offer, todayKey }
+  }
+
+  function execPlanBudget(args: PlanBudgetArgs): string {
+    const { budget, w, offer, todayKey } = budgetWeekOf(args.title.trim())
     if (w.tail == null) {
       offer()
       return execPlanningContext({ reply: 'budgets', about: budget.match })
@@ -5437,6 +5462,37 @@ export const useMew = create<MewState>((set, get) => {
     )
     offer()
     return `${out} ${w.tail}`
+  }
+
+  /** Task 169 (round 3, B1): "plan paperwork and gym this week" plans each
+      name as its own ask would, in one reply and one undo step. Each budget
+      reads the week as the one before it left it, so the two share no time;
+      a name with no budget is one block today, as its own ask is. */
+  function execPlanBudgets(names: string[]): string {
+    snapshotForUndo()
+    const said = runChange('plan', { names }, () =>
+      names
+        .map((name) => {
+          if (!budgetFor(rulebookNow(), name))
+            return execPlan({
+              places: [{ title: name, tag: inferTag(name), dayOffset: 0 }],
+              frees: [],
+            })
+          const { budget, w, offer } = budgetWeekOf(name)
+          if (w.tail == null) {
+            offer()
+            return execPlanningContext({ reply: 'budgets', about: budget.match })
+          }
+          if (!w.places.length) return w.tail
+          const out = execPlan({ places: w.places, frees: [] })
+          offer()
+          return `${out} ${w.tail}`
+        })
+        .join(' ')
+    )
+    /* the one undo takes all of it back: said once, at the end */
+    const parts = said.split(UNDO_ALL)
+    return parts.length > 2 ? `${parts.join('')}${UNDO_ALL}` : said
   }
 
   /** Task 169: one block now in place of a budget's week, while the week
@@ -11474,12 +11530,13 @@ export const useMew = create<MewState>((set, get) => {
         working('placing blocks…')
         closeStreamRow()
         const title = args.title.trim()
+        const names = budgetNames(title)
         /* a name no budget has keeps today's path: one block today */
-        if (!budgetFor(rulebookNow(), title))
+        if (!names.some((n) => budgetFor(rulebookNow(), n)))
           return exec.plan({ places: [{ title, tag: inferTag(title), dayOffset: 0 }], frees: [] })
         await loadDayPlanner()
         if (!dayPlanner) return plannerReload('the week')
-        return execPlanBudget(args)
+        return names.length > 1 ? execPlanBudgets(names) : execPlanBudget(args)
       },
       planningContext: (args) => {
         working('reading your plan…')

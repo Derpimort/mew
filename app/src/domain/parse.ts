@@ -592,7 +592,7 @@ function parsePlannerAsk(text: string, now: Date): ScheduleIntent | null {
   }
   /* task 169: "plan paperwork this week" is the budget's own ask */
   const weekM = t.match(
-    /^(?:plan|schedule)\s+(?:time\s+for\s+)?(?:my\s+|the\s+|some\s+|an?\s+)?([a-z][a-z'&\s-]*?)\s+(?:for\s+)?this\s+week$/i
+    /^(?:plan|schedule)\s+(?:time\s+for\s+)?(?:my\s+|the\s+|some\s+|an?\s+|another\s+)?([a-z][a-z'&,\s-]*?)\s+(?:for\s+)?this\s+week$/i
   )
   if (weekM && !NOT_A_BUDGET.test(weekM[1]))
     return { kind: 'planBudget', planBudget: { title: weekM[1] } }
