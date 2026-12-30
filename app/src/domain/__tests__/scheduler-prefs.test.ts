@@ -290,4 +290,27 @@ describe('task 158: a budget weighs the items it would count', () => {
     const walk = at(score(week, q('Walk after work'), prefs), TUE, 15 * 60)
     expect((walk.notes ?? []).filter((n) => n.kind === 'budget')).toEqual([])
   })
+
+  /* round 2, B1: the budget that names the title speaks before the one named
+     for its tag, in either order; the tag budget speaks for the rest */
+  it.each([
+    ['Email', 'work', ['work', 'email'], 'email'],
+    ['Gym', 'health', ['health', 'gym'], 'gym'],
+    ['Paperwork', 'private', ['life', 'paperwork'], 'paperwork'],
+    ['Feature build', 'work', ['work', 'email'], 'work'],
+  ] as const)('%s [%s] under %j: the %s budget speaks for it', (title, tag, names, who) => {
+    const both = names.map((m) => budget(m, { unit: 'min', cap: 120 }))
+    expect(plannerTermsFor(q(title, tag), both)?.budget?.match).toBe(who)
+    expect(plannerTermsFor(q(title, tag), [...both].reverse())?.budget?.match).toBe(who)
+  })
+
+  it('a gym cap holds under an earlier health floor: 3 sessions placed, not 5', () => {
+    const rules = [
+      budget('health', { unit: 'min', floor: 240 }),
+      budget('gym', { unit: 'count', cap: 3 }),
+    ]
+    const ctx: PlanCtx = { todayKey: MON, nowMin: EARLY, hours: HOURS, prefs: rules }
+    const items = [{ title: 'Gym', tag: 'health' as const, durationMin: 60, count: 2, upTo: 5 }]
+    expect(planAcross([], items, ctx).placed.filter((p) => p.title === 'Gym')).toHaveLength(3)
+  })
 })

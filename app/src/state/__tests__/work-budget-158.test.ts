@@ -23,7 +23,8 @@ vi.mock('../../adapters/notify', () => notifyMock())
 vi.mock('../../adapters/brain/gbrainHttp', () => brainMock())
 vi.mock('../../adapters/model/aiAdapter', () => aiAdapterMock())
 
-import { useMew } from '../store'
+import { makeExecutor, useMew } from '../store'
+import { runTool } from '../../adapters/model/tools'
 
 const pristine = useMew.getState()
 const NOW = new Date(2026, 5, 9, 8, 0) // Tuesday, June 9, 08:00
@@ -173,6 +174,20 @@ describe('task 158: a budget named for a tag counts the blocks that carry it', (
     await boot()
     await say('add walk after work tomorrow')
     expect(mewSaid().at(-1)).toBe('Done — Wednesday 17:30–18:30 is held for walk after work.')
+  })
+
+  /* round 2, B2: the tool's tag is the model's guess; the block gets placeTag's */
+  it('suggest_slots weighs the tag the block will get: gaming, kept apart from work, meets no work cap', async () => {
+    vi.setSystemTime(NOW)
+    const apart = rule('priority', 'gaming', { t: 'priority', rank: 2, tag: 'private' })
+    await freshStore(useMew, { at: NOW, blocks: WEEK(), memory: [...RULES(), apart], pristine })
+    const out = await runTool(
+      'suggest_slots',
+      { title: 'Gaming', tag: 'work', durationMin: 60 },
+      makeExecutor()
+    )
+    expect(out).not.toContain('takes work past')
+    expect(out).toMatch(/^Best slots for "Gaming", highest first: (today|tomorrow) /)
   })
 
   it('with no work budget, "how am I doing on work this week?" reads the work-tagged week', async () => {
