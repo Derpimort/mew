@@ -276,7 +276,12 @@ export function adoptOrphanedExternals(
     }
     adopted++
     const { external: _dangling, ...rest } = b
-    return { ...rest, calendarRefs: b.calendarRefs.filter((id) => live.has(id)) }
+    /* SEC 5b: the owner's copy now, its words still the calendar's */
+    return {
+      ...rest,
+      takenFrom: b.external.calId,
+      calendarRefs: b.calendarRefs.filter((id) => live.has(id)),
+    }
   })
   return adopted || relinked
     ? { blocks: out, adopted, relinked }
