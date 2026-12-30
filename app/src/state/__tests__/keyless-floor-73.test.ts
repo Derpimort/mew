@@ -347,8 +347,20 @@ describe('ruling 3988: a bare hour is a guess, and the other half of the day is 
   })
 })
 
-describe('round of #287 (round-287.md, items 2 and 3)', () => {
+describe('round of #287 (round-287.md, items 2, 3 and 5)', () => {
   const receipt = () => mewSaid().find((m) => m.body.startsWith('Done — '))!.body
+
+  it.each([
+    ['block fitness 2pm to 3:30pm friday', 'fitness'],
+    ['block partner time on june 15 at 18:00 for 1h', 'partner time'],
+    ['11-1 personal time tomorrow', 'personal time'],
+  ])('the tester\'s row "%s" is personal, and its receipt counts no work', async (text, title) => {
+    await boot(TUE(9))
+    await say(text)
+    expect(useMew.getState().blocks.find((b) => b.title === title)?.tag).toBe('private')
+    expect(receipt()).toMatch(new RegExp(`^Done — .* is held for ${title}`))
+    expect(receipt()).not.toMatch(/work block/)
+  })
 
   it('a block in a later week says its date, and the count line stays for this week', async () => {
     await boot(TUE(9))
