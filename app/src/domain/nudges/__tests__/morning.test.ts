@@ -6,7 +6,7 @@
 import { describe, expect, it } from 'vitest'
 import { buildCtx, type EngineState, type TickInputs } from '../engine'
 import { NUDGES } from '../library'
-import { settleQueued } from '../morning'
+import { carrySlot, settleQueued } from '../morning'
 import type { Block, ChatMessage, NudgeId } from '../../types'
 import type { MemoryAggregates } from '../../memory'
 
@@ -189,6 +189,65 @@ describe('a moment that passed earlier the same morning stays with its moment', 
     expect(kinds(settleQueued([ask], ctxAt([rest, work])))).toEqual(['protect-rest'])
     const moved = { ...work, startMin: 10 * 60, endMin: 11 * 60 }
     expect(settleQueued([ask], ctxAt([rest, moved]))).toEqual([])
+  })
+
+  it('the plain rest ask ("Rest has slipped two days running …", { restId } alone) posts while its rest is ahead', () => {
+    const evening = block({
+      id: 'walk',
+      title: 'Evening walk',
+      tag: 'rest',
+      startMin: 19 * 60,
+      endMin: 20 * 60,
+    })
+    const plain = queued(
+      'protect-rest',
+      [1, 0],
+      { restId: 'walk' },
+      "Rest has slipped two days running. Tonight's evening walk is yours — keep it?"
+    )
+    expect(settleQueued([plain], ctxAt([evening]))).toEqual([plain])
+    /* a rest that has started by the flush: its ask has gone by */
+    const early = { ...evening, startMin: 8 * 60, endMin: 8 * 60 + 45 }
+    expect(settleQueued([plain], ctxAt([early]))).toEqual([])
+  })
+})
+
+describe('a carry-over looks for today until the owner’s day ends', () => {
+  const letters = block({
+    id: 'letters',
+    title: 'Letters',
+    dayKey: '2026-06-10',
+    startMin: 21 * 60,
+    endMin: 22 * 60,
+  })
+  const call = block({
+    id: 'call',
+    title: 'Call with the bank',
+    startMin: 16 * 60,
+    endMin: 17 * 60,
+  })
+  const EOD = 18 * 60 // quiet hours from 18:30: the day ends half an hour before
+
+  it('"Today at 16:00" taken, tapped at 13:00 with the afternoon open: today, a quarter hour on', () => {
+    expect(carrySlot([letters, call], THU, 13 * 60, EOD, letters, THU, 16 * 60)).toEqual({
+      toDayKey: THU,
+      toStartMin: 13 * 60 + 15,
+    })
+  })
+
+  it('past the day’s end the search starts tomorrow at 9:00', () => {
+    expect(carrySlot([letters, call], THU, 18 * 60 + 10, EOD, letters, THU, 16 * 60)).toEqual({
+      toDayKey: '2026-06-12',
+      toStartMin: 9 * 60,
+    })
+  })
+
+  it('today’s search ends with the day: an hour that only fits after it goes to tomorrow', () => {
+    const busy = block({ id: 'busy', title: 'Workshop', startMin: 13 * 60, endMin: 17 * 60 + 30 })
+    expect(carrySlot([letters, busy], THU, 13 * 60, EOD, letters, THU, 16 * 60)).toEqual({
+      toDayKey: '2026-06-12',
+      toStartMin: 9 * 60,
+    })
   })
 })
 

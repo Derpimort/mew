@@ -21,6 +21,8 @@ export interface NudgeCtx {
   guardUntilMin: number | null
   /* computed by the engine's context builder */
   heavyDay: { dayKey: string; plannedH: number } | null
+  /** the minute the owner's day ends (engine.ts dayEndOf) */
+  eodMin: number
   pastDayEnd: boolean
   eodOpen: Block | null
   eodProposal: { toDayKey: string; toStartMin: number } | null

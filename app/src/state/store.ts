@@ -116,6 +116,7 @@ import { correctMeal, mealClassOf, mealWindowNote } from '../domain/sustenance'
 import { CAPTURE_NUDGE_NOTE, DRIFT_OFFER_NOTE } from '../adapters/model/modelNotes'
 import {
   buildCtx,
+  dayEndOf,
   evaluateEvent,
   evaluateTick,
   recordFired,
@@ -12328,9 +12329,11 @@ export const useMew = create<MewState>((set, get) => {
              been taken since the offer was made. Then nothing moves, and the
              carry-over is offered again at the next free time */
           const tapMin = minOfDay(new Date(s.nowMs))
+          /* the owner's day end, as the engine reads it: today is searched until then */
+          const eod = dayEndOf(s.blocks, todayKey, s.settings.quietHours.startMin)
           const slot =
             target && target.status === 'open'
-              ? carrySlot(s.blocks, todayKey, tapMin, target, toKey, toStart)
+              ? carrySlot(s.blocks, todayKey, tapMin, eod, target, toKey, toStart)
               : null
           if (
             target &&
@@ -12355,12 +12358,12 @@ export const useMew = create<MewState>((set, get) => {
                     nudgeMsg({
                       type: 'close-loop',
                       label: def.label,
-                      ...closeLoopOffer(target, slot, todayKey, tapMin >= 12 * 60),
+                      ...closeLoopOffer(target, slot, todayKey, tapMin >= eod),
                     }),
                   ]
                 : [
                     mewMsg(
-                      `${gone} The next four days are full, so ${title} stays open where it is.`
+                      `${gone} ${tapMin < eod ? 'The rest of today and the next three days are' : 'The next three days are'} full, so ${title} stays open where it is.`
                     ),
                   ]
             )

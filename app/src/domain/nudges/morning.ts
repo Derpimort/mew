@@ -45,8 +45,7 @@ const DAY_BOUND: ReadonlySet<string> = new Set<NudgeId>([
 export function settleQueued(queued: ChatMessage[], ctx: NudgeCtx): ChatMessage[] {
   const made = queued.flatMap((m) => {
     const ended = dayKey(new Date(m.ts)) < ctx.todayKey
-    /* the day's proposal is the one queued line that is no nudge */
-    if (ended && (m.role !== 'nudge' || DAY_BOUND.has(m.nudgeType ?? ''))) return []
+    if (ended && DAY_BOUND.has(m.nudgeType ?? '')) return []
     if (MOMENT.has(m.nudgeType ?? '')) {
       const now = stillNow(m, ctx)
       return now ? [now] : []
@@ -129,16 +128,14 @@ function stillNow(m: ChatMessage, ctx: NudgeCtx): ChatMessage | null {
       return current && def.trigger(ctx) ? m : null
     }
     case 'protect-rest': {
-      /* the rest still ahead, and the work still on it */
+      /* two forms, both while the rest is still ahead: "Deck is set to run
+         over your walk" ({ restId, intruderId }) while the work is still on
+         it, and "Rest has slipped two days running …" ({ restId }) */
       const rest = find(p.restId)
+      if (!rest || rest.startMin <= ctx.nowMin) return null
+      if (p.intruderId == null) return m
       const work = find(p.intruderId)
-      return rest &&
-        work &&
-        rest.startMin > ctx.nowMin &&
-        work.startMin < rest.endMin &&
-        rest.startMin < work.endMin
-        ? m
-        : null
+      return work && work.startMin < rest.endMin && rest.startMin < work.endMin ? m : null
     }
     default:
       return null
@@ -157,11 +154,12 @@ function remade(m: ChatMessage, ctx: NudgeCtx): ChatMessage | null | undefined {
       ctx.blocks,
       ctx.todayKey,
       ctx.nowMin,
+      ctx.eodMin,
       b,
       String(p.toDayKey),
       Number(p.toStartMin)
     )
-    return slot ? again(m, ctx, closeLoopOffer(b, slot, ctx.todayKey, ctx.nowMin >= 12 * 60)) : null
+    return slot ? again(m, ctx, closeLoopOffer(b, slot, ctx.todayKey, ctx.pastDayEnd)) : null
   }
   if (m.nudgeType === 'right-size' || m.nudgeType === 'break-smaller') {
     const def = NUDGES.find((d) => d.id === m.nudgeType)!
@@ -177,14 +175,16 @@ function remade(m: ChatMessage, ctx: NudgeCtx): ChatMessage | null | undefined {
 }
 
 /** The slot an open block was offered, while it is ahead and still free; else
-    the next free span: in the morning today from a quarter hour on, then the
-    next three days from 9:00, as the evening's offer searched. The morning's
-    settle and the chip's tap both read it (a tap on "Today at 16:00" after
-    16:00 has gone, or been taken, finds the next one). */
+    the next free span: today from a quarter hour on, while the owner's day is
+    on (`eodMin`, engine.ts dayEndOf), then the next three days from 9:00, as
+    the evening's offer searched. The morning's settle and the chip's tap both
+    read it (a tap on "Today at 16:00" after 16:00 has gone, or been taken,
+    finds the next one). */
 export function carrySlot(
   blocks: Block[],
   todayKey: string,
   nowMin: number,
+  eodMin: number,
   b: Block,
   toDayKey: string,
   toStartMin: number
@@ -193,9 +193,9 @@ export function carrySlot(
   const ahead = toDayKey > todayKey || (toDayKey === todayKey && toStartMin >= nowMin)
   if (ahead && findFreeSlot(blocks, toDayKey, dur, toStartMin, toStartMin + dur))
     return { toDayKey, toStartMin }
-  /* an evening's search starts tomorrow, as its offer did */
-  if (nowMin < 12 * 60) {
-    const today = findFreeSlot(blocks, todayKey, dur, Math.max(nowMin + 15, 9 * 60))
+  /* past the day's end the search starts tomorrow, as the evening's offer did */
+  if (nowMin < eodMin) {
+    const today = findFreeSlot(blocks, todayKey, dur, Math.max(nowMin + 15, 9 * 60), eodMin)
     if (today) return { toDayKey: todayKey, toStartMin: today.startMin }
   }
   for (let i = 1; i <= 3; i++) {
