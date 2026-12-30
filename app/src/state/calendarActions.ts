@@ -212,7 +212,7 @@ export function addGoogleCalendar(d: CalendarDeps, cal: RemoteCalendar): void {
     nowhere), then what the calendar does get, a sample block the owner
     changes among it, so nothing is held back unsaid. */
 const sampleStaysLine = (name: string) =>
-  `The sample week stays on this device, so none of its blocks go to ${name}. Each work, private or health block you add goes there as Busy, and so does a sample block once you change it.`
+  `The sample week stays on this device, so none of its blocks go to ${name}. Each block you add goes there as Busy, and so does a sample block once you change it.`
 
 export function disconnectCalendar(d: CalendarDeps, calId: string): void {
   const s = d.get()
