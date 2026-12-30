@@ -72,7 +72,7 @@ export const BASE_SCREENS: Record<string, string> = {
   "SEC 5b: the property, no run of 12 characters of outside text reaches the model unquoted > the set is fair: MEW's own words hold none of its runs on a week with no outside text":
     '141e425abfa8990b',
   'SEC 5b: the property, no run of 12 characters of outside text reaches the model unquoted > a change or read through plan_blocks, and the next turn':
-    'f2dce252748212a0',
+    'a4b68de332c9c5b4',
   'SEC 5b: the property, no run of 12 characters of outside text reaches the model unquoted > a change or read through propose_scenarios, and the next turn':
     '96423f6fcdd8ccb8',
   'SEC 5b: the property, no run of 12 characters of outside text reaches the model unquoted > a change or read through complete_task, and the next turn':
@@ -135,4 +135,15 @@ export const BASE_SCREENS: Record<string, string> = {
     'c27537297a5d4ebb',
   "SEC 5b: the property, no run of 12 characters of outside text reaches the model unquoted > the keyless floor's lines about the hostile week reach a later keyed turn quoted":
     '1c3fc3f09b8aff03',
+  /* SEC 5d (task 222): recorded on the release branch at d17ee61 without SEC 5d, with
+     its rows and their checks soft (scratch draft #393, ci 52831395279); the plan_blocks
+     row above too, now that it titles each place with an invite's words */
+  "SEC 5d: a block placed or retitled under an invite's words keeps the invite's mark > a place the model titles (plan_blocks)":
+    '0a6085715b240750',
+  "SEC 5d: a block placed or retitled under an invite's words keeps the invite's mark > a retitle the model writes (edit_block)":
+    'd17fcde43cfc999b',
+  "SEC 5d: a block placed or retitled under an invite's words keeps the invite's mark > the owner's quick capture, placed":
+    'ebcd28bcddf7daaa',
+  "SEC 5d: a block placed or retitled under an invite's words keeps the invite's mark > the keyless floor, placing what the owner says":
+    'c906f4c7fb229390',
 }
