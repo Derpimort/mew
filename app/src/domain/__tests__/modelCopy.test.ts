@@ -15,7 +15,7 @@ import {
   threadCopy,
   titled,
 } from '../modelCopy'
-import { modelTitle } from '../outsideText'
+import { keptMarks, modelTitle, wordsFrom } from '../outsideText'
 import { budgetLine, prefLine, priorityLine } from '../planPrefs'
 import { inert, quoted } from '../quoted'
 import type { Block, ConnectedCalendar, PrefPayload } from '../types'
@@ -376,6 +376,13 @@ describe("SEC 5d: a new block under an invite's words keeps the invite's mark", 
       takenFrom: 'cal-work',
     })!
     expect([piece.takenFrom, piece.titleFrom]).toEqual(['cal-work', undefined])
+  })
+
+  it('keptMarks: a copy of an event keeps takenFrom; a copy of a titled block keeps titleFrom alone', () => {
+    expect(keptMarks(INVITE)).toEqual({ takenFrom: 'cal-work', titleFrom: undefined })
+    const made = at('Vendor review — prep notes for Dana and the team')
+    expect(keptMarks(made)).toEqual({ takenFrom: undefined, titleFrom: 'cal-work' })
+    expect(wordsFrom(made)).toBe('cal-work')
   })
 
   it("titled: a retitle into an invite's words takes its mark; a titled block's words written back keep it, its own drop it", () => {

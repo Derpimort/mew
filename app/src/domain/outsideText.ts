@@ -15,7 +15,7 @@ const named = (name: string) => quoted('', name).slice('[] '.length)
     as it is. `title` is the words to show (the whole title unless a reader shortens
     it). */
 export function modelTitle(
-  b: Pick<Block, 'title' | 'external' | 'takenFrom'>,
+  b: Pick<Block, 'title' | 'external' | 'takenFrom' | 'titleFrom'>,
   calendars: readonly ConnectedCalendar[],
   title = b.title
 ): string {
@@ -25,10 +25,21 @@ export function modelTitle(
   return quoted(name == null ? 'calendar' : `calendar ${named(name)}`, title)
 }
 
-/** SEC 5b (task 163): the calendar a block's words came from: the one it follows, or
-    the one MEW took it from as the owner's copy. */
-export const wordsFrom = (b: Pick<Block, 'external' | 'takenFrom'>): string | undefined =>
-  b.external?.calId ?? b.takenFrom
+/** SEC 5b (task 163): the calendar a block's words came from: the one it follows, the
+    one MEW took it from as the owner's copy, or (SEC 5d) the one whose invite its
+    title repeats. */
+export const wordsFrom = (
+  b: Pick<Block, 'external' | 'takenFrom' | 'titleFrom'>
+): string | undefined => b.external?.calId ?? b.takenFrom ?? b.titleFrom
+
+/** SEC 5d (task 222): the marks a block made from `b` keeps (a copy, a split's next
+    part, a series' next day): an event's words stay the calendar's as an event's
+    (takenFrom), and words that only repeat an invite stay that (titleFrom), so the
+    new piece plans and yields as `b` does. */
+export const keptMarks = (b: Block): Pick<Block, 'takenFrom' | 'titleFrom'> => ({
+  takenFrom: b.external?.calId ?? b.takenFrom,
+  titleFrom: b.titleFrom,
+})
 
 /** SEC 5b (task 163): a calendar's event as the owner's own copy: its link goes (the
     calendar keeps the original) and the copy keeps where its words came from. A block

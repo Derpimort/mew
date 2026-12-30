@@ -123,6 +123,10 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   wrote (until it is renamed in new words). A standing rule that repeats an event's title or a
   recalled line reads it quoted too, after the event or the line is gone. What you read on screen
   is unchanged.
+- A block placed or renamed under an invite's words keeps that quote as well, whoever chose the
+  words (the model, a chip, or you): a "Vendor review — prep notes" block beside the invite reads
+  to the model as the invite's for as long as the block stands, after the invite is gone too. It
+  still plans and gives way like any of your own pieces, and what you read on screen is the same.
 - An ask now lands even when the day you named is full. "Block 1h for taxes today" at 22:00 holds
   tomorrow morning and puts 22:00–23:00 beside it as one tap, saying it runs 30 minutes past your
   usual end; that tap moves the same block, and one undo brings it back. Moves, copies, the inbox,

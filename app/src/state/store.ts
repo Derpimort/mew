@@ -109,7 +109,7 @@ import { composeReviewOffer, shouldOfferReview } from '../domain/nudges/review'
 import { pixieInputs } from '../domain/pixie'
 import { dayShape } from '../domain/dayShape'
 import { listReadout } from '../domain/listing'
-import { modelTitle, ownCopy, relink, wordsFrom } from '../domain/outsideText'
+import { keptMarks, modelTitle, ownCopy, relink, wordsFrom } from '../domain/outsideText'
 import {
   aboutEvent,
   brainMarkOf,
@@ -9636,7 +9636,7 @@ export const useMew = create<MewState>((set, get) => {
       for (const occ of occs) {
         const made = week.place(blocks, {
           title: target.title,
-          takenFrom: wordsFrom(target),
+          ...keptMarks(target),
           tag: target.tag,
           dayKey: occ.dayKey,
           startMin: occ.startMin,
@@ -9707,7 +9707,7 @@ export const useMew = create<MewState>((set, get) => {
     }
     const made = week.place(s.blocks, {
       title: target.title,
-      takenFrom: wordsFrom(target),
+      ...keptMarks(target),
       tag: target.tag,
       dayKey: copyKey,
       startMin,
@@ -10384,7 +10384,7 @@ export const useMew = create<MewState>((set, get) => {
       endMin: geo.tail.endMin,
       protected: t.protected,
       attention: t.attention,
-      takenFrom: wordsFrom(t),
+      ...keptMarks(t),
     })!
     blocks = [...blocks, tail]
     let driftNote = ''
@@ -10502,6 +10502,7 @@ export const useMew = create<MewState>((set, get) => {
         endMin: geo.tail.endMin,
         protected: occ.protected,
         attention: occ.attention,
+        ...keptMarks(occ),
       })!
       blocks = [...blocks, tail]
       splitCount++
@@ -10649,7 +10650,7 @@ export const useMew = create<MewState>((set, get) => {
       ...own,
       startMin,
       endMin,
-      ...(patch.title ? titled(own, patch.title) : {}),
+      ...(patch.title ? titled(own, patch.title, get().blocks) : {}),
       ...(patch.tag ? { tag: patch.tag, tagBy: 'owner' as const } : {}),
       ...(patch.attention ? { attention: patch.attention } : {}),
       ...(patch.due != null ? { due: patch.due } : {}),
@@ -10833,7 +10834,7 @@ export const useMew = create<MewState>((set, get) => {
       ...own,
       startMin,
       endMin,
-      ...(patch.title ? titled(own, patch.title) : {}),
+      ...(patch.title ? titled(own, patch.title, get().blocks) : {}),
       ...(patch.tag ? { tag: patch.tag, tagBy: 'owner' as const } : {}),
       ...(patch.attention ? { attention: patch.attention } : {}),
       ...(patch.due != null ? { due: patch.due } : {}),

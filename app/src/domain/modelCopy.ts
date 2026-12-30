@@ -173,41 +173,64 @@ export function leaks(copy: string, outside: Outside): boolean {
    the look-alikes the model read them as */
 const compared = (text: string) => lookAlike(text.toLowerCase())
 
-/* whether a text repeats outside text: LEAK_RUN characters in a row of it, or, for a
-   name shorter than that which reads quoted all the same (not plain words), the whole
-   name */
-function repeats(source: string, text: string): boolean {
-  const old = compared(source)
-  const low = compared(text)
+/* whether a text repeats outside text, both as `compared` writes them: LEAK_RUN
+   characters in a row of it, or, for a name shorter than that which reads quoted all
+   the same (not plain words), the whole name */
+function repeatsIn(old: string, low: string): boolean {
   if (old.length < LEAK_RUN) return standsOut(old) && low.includes(old)
   for (let i = 0; i + LEAK_RUN <= old.length; i++)
     if (low.includes(old.slice(i, i + LEAK_RUN))) return true
   return false
 }
+const repeats = (source: string, text: string) => repeatsIn(compared(source), compared(text))
 
-/** A block's new title, and whether it keeps the mark of where its old words came
-    from: it does while it repeats them (repeats: LEAK_RUN characters in a row, or a
-    short name that is not plain words, whole; the invite's words written back are
-    still the invite's), and words of its own drop it. */
-export function titled(b: Block, title: string): Pick<Block, 'title' | 'takenFrom'> {
-  return { title, takenFrom: repeats(b.title, title) ? b.takenFrom : undefined }
+/** A block's new title and its marks. It keeps the mark of where its old words came
+    from while it repeats them (repeats: LEAK_RUN characters in a row, or a short name
+    that is not plain words, whole; the invite's words written back are still the
+    invite's). Otherwise (SEC 5d) words that repeat an invite in `blocks` take that
+    invite's mark, as a new block's title does (markOf), and words of its own hold
+    none. */
+export function titled(
+  b: Block,
+  title: string,
+  blocks: readonly Block[] = []
+): Pick<Block, 'title' | 'takenFrom' | 'titleFrom'> {
+  if ((b.takenFrom ?? b.titleFrom) != null && repeats(b.title, title))
+    return { title, takenFrom: b.takenFrom, titleFrom: b.titleFrom }
+  return { title, takenFrom: undefined, titleFrom: markOf(title, blocks) }
+}
+
+/* the week's marked words as markOf reads them: each calendar and title once, in the
+   week's order, kept per week (a series' days are placed against one week). A short
+   title one of the owner's own blocks also carries is left out. */
+const markedIn = new WeakMap<readonly Block[], { n: number; words: [string, string][] }>()
+function markedOf(blocks: readonly Block[]): [string, string][] {
+  const kept = markedIn.get(blocks)
+  if (kept && kept.n === blocks.length) return kept.words
+  let own: Set<string> | undefined
+  const seen = new Set<string>()
+  const words: [string, string][] = []
+  for (const b of blocks) {
+    const from = wordsFrom(b)
+    if (from == null || seen.has(`${from}\n${b.title}`)) continue
+    seen.add(`${from}\n${b.title}`)
+    if (b.title.length < LEAK_RUN && (own ??= ownNamesOf(blocks)).has(b.title.toLowerCase()))
+      continue
+    words.push([from, compared(b.title)])
+  }
+  markedIn.set(blocks, { n: blocks.length, words })
+  return words
 }
 
 /** The calendar whose event a text repeats (LEAK_RUN characters in a row of its title,
     or a short title that is not plain words, whole), if any. A standing rule keeps it
-    as its mark, so its match reads quoted after the event goes. A short title one of
-    the owner's own blocks also carries reads as written in the week, and marks
+    as its mark, so its match reads quoted after the event goes; so does (SEC 5d) a
+    block placed or retitled under those words, whoever chose them. A short title one
+    of the owner's own blocks also carries reads as written in the week, and marks
     nothing. */
 export function markOf(text: string, blocks: readonly Block[]): string | undefined {
-  let own: Set<string> | undefined
-  for (const b of blocks) {
-    const from = wordsFrom(b)
-    if (from == null || !repeats(b.title, text)) continue
-    if (b.title.length < LEAK_RUN && (own ??= ownNamesOf(blocks)).has(b.title.toLowerCase()))
-      continue
-    return from
-  }
-  return undefined
+  const low = compared(text)
+  return markedOf(blocks).find(([, old]) => repeatsIn(old, low))?.[0]
 }
 
 /** Whether a text repeats a line the brain gave the model (as markOf reads a title). A

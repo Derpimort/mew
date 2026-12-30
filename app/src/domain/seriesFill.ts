@@ -23,6 +23,7 @@
    cleared, or it ended), and it stays as it is. A mark behind today (MEW was
    closed past its last day) still fills. Pure. */
 
+import { keptMarks } from './outsideText'
 import { expandRrule, RRULE_DEFAULT_WEEKS } from './recurrence'
 import { addDaysKey } from './time'
 import type { Block } from './types'
@@ -116,6 +117,7 @@ export function fillSeries(
         due: latest.due,
         recurringBlockId: sid,
         rrule: latest.rrule,
+        ...keptMarks(latest),
       })
       if (!made) continue
       const block = { ...made, id }
