@@ -35,6 +35,17 @@ const appSource = (id: string) => id.startsWith(appSrc)
    moves a module between the first load and a lazy chunk. A plain build sets
    neither. */
 const withAppGroup = process.env.MEW_APP_GROUP !== 'off'
+/* SCRATCH (task 216): placementDiag.mjs's settings */
+const diagOpt = process.env.MEW_DIAG_OPT
+const chunkOptimization =
+  diagOpt === 'off'
+    ? false
+    : diagOpt === 'nomerge'
+      ? { mergeCommonChunks: false }
+      : diagOpt === 'noredundant'
+        ? { avoidRedundantChunkLoads: false }
+        : undefined
+const diagPin = process.env.MEW_DIAG_PIN === '1'
 const chunkModules = process.env.MEW_CHUNK_MODULES === '1'
 
 const vendorPackages = pkg(
@@ -138,6 +149,7 @@ export default defineConfig({
     //            without the group too and fails if the group moved any module
     //            between the first load and a lazy chunk (scripts/lib/appGroup.mjs).
     rolldownOptions: {
+      ...(chunkOptimization === undefined ? {} : { experimental: { chunkOptimization } }),
       output: {
         codeSplitting: {
           groups: [
@@ -151,6 +163,15 @@ export default defineConfig({
             },
             ...(withAppGroup
               ? [{ name: 'app', test: appSource, tags: ['$initial' as const], priority: 5 }]
+              : []),
+            ...(diagPin
+              ? [
+                  {
+                    name: 'model-contract',
+                    test: /[\\/]src[\\/]adapters[\\/]model[\\/](?:contract|searchRefusals)\.ts$/,
+                    priority: 4,
+                  },
+                ]
               : []),
           ],
         },

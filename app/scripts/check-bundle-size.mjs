@@ -36,6 +36,7 @@ import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { appGroupMoves, buildTwice, formatMoves, readBuild } from './lib/appGroup.mjs'
+import { placementDiag } from './lib/placementDiag.mjs'
 
 const KB = 1024
 
@@ -407,6 +408,20 @@ if (invokedDirectly) {
     }
   } else {
     console.log('\napp group: checked in CI; --app-group checks it here (two builds)')
+  }
+
+  /* SCRATCH (task 216): the same commit built 8 times per setting */
+  if (process.env.CI === 'true') {
+    const appDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
+    const diag = placementDiag(appDir, (dir) => {
+      const read = readChunks(dir)
+      const eager = eagerFiles(read.manifest)
+      return { mainBytes: evaluate(read.chunks, BUDGETS, eager).mainBytes, eager }
+    })
+    console.log('\nplacement (task 216, scratch):')
+    for (const line of diag) console.log(line)
+    if (process.env.GITHUB_STEP_SUMMARY)
+      appendFileSync(process.env.GITHUB_STEP_SUMMARY, '\n```\n' + diag.join('\n') + '\n```\n')
   }
 
   if (!result.ok || (group && !group.ok) || (preloads && !preloads.ok)) {
