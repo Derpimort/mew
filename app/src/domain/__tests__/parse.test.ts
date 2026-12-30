@@ -1311,3 +1311,75 @@ describe('review of #292, round 2: the same time written another way, a lead-in 
     expect(read(text)).toEqual(want)
   })
 })
+
+/* Review of #292 at aab12ed (comment 8213874516) and the manager's ruling
+   4473: the table of spellings one time comes in (space or none, dots or
+   none, caps, zero pad), and one lead-in as a statement, a question and a
+   choice. Written before the fix. */
+describe('review of #292, round 3: the spelling table and the lead-in table', () => {
+  const read = (text: string) => {
+    const out = parseCommand(text, NOW)
+    return out.kind === 'plan'
+      ? out.places!.map((p) => [p.dayOffset ?? null, p.startMin ?? null, p.title])
+      : out.kind
+  }
+
+  it.each([
+    ['7:30pm', 1170],
+    ['7:30 pm', 1170],
+    ['7:30p.m.', 1170],
+    ['7:30 p.m.', 1170],
+    ['7:30 P.M.', 1170],
+    ['7:30PM', 1170],
+    ['7.30pm', 1170],
+    ['7.30 p.m.', 1170],
+    ['7pm', 1140],
+    ['7 pm', 1140],
+    ['7p.m.', 1140],
+    ['7 p.m.', 1140],
+    ['7P.M.', 1140],
+    ['7:30a.m.', 450],
+    ['7:30 a.m.', 450],
+    ['7a.m.', 420],
+    ['7 a.m.', 420],
+    ['07:30', 450],
+    ['07:30pm', 1170],
+    ['19:30', 1170],
+  ] as const)('"add gym at %s" holds %i, titled gym', (time, start) => {
+    expect(read(`add gym at ${time}`)).toEqual([[null, start, 'gym']])
+  })
+
+  it('a glued p.m. with a day after it keeps both', () => {
+    expect(read('add gym at 7:30p.m. tomorrow')).toEqual([[1, 1170, 'gym']])
+  })
+
+  it.each([
+    /* one lead-in: a statement, a question, a choice */
+    ['can you add gym at 6pm', [[null, 1080, 'gym']]],
+    ['can you add gym at 6pm?', [[null, 1080, 'gym']]],
+    ['can you add gym at 6pm or 7pm?', 'chat'],
+    /* a choice, or a second clause after the time, is a question (ruling 4473) */
+    ['can I add gym at 6pm or is the afternoon full?', 'chat'],
+    ['can you add a meeting at 3pm or 4pm?', 'chat'],
+    ['can you schedule gym at 6pm tomorrow, or is that too late?', 'chat'],
+    ['could you add gym at 6pm if the evening is free?', 'chat'],
+    ['can you add gym at 6pm so I can rest?', 'chat'],
+  ] as const)('a lead-in as a statement, a question or a choice: "%s"', (text, want) => {
+    expect(read(text)).toEqual(want)
+  })
+
+  it.each([
+    ['can you add gym at 6pm please?', [[null, 1080, 'gym']]],
+    ['add gym at 6pm please', [[null, 1080, 'gym']]],
+    ['add gym at 6pm pls', [[null, 1080, 'gym']]],
+    ['add gym at 6pm, thanks', [[null, 1080, 'gym']]],
+    ['can I add gym at 6pm to the calendar?', [[null, 1080, 'gym']]],
+    ['add gym at 6pm to my calendar', [[null, 1080, 'gym']]],
+    ['block review at 10 on my calendar', [[null, 600, 'review']]],
+    /* the same words outside a block's title read as before */
+    ['what is on my calendar today', 'list'],
+    ['move paperwork to the week after', 'move'],
+  ] as const)('a tail is out of the title on both paths: "%s"', (text, want) => {
+    expect(read(text)).toEqual(want)
+  })
+})

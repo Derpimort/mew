@@ -223,10 +223,12 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   A list typed into the first-run "plan my day" box ("paperwork 1h, fitness 40 min, …") now lands on
   today, as the same words after "plan my day:" do in chat. "Block gym at 7" holds 19:00 and says
   so, with 7:00 one tap away; "at 7 tomorrow morning", "at 7:30 a.m." and "at 07:30" stay in the
-  morning; "2.30pm" reads as 14:30. "May I block …", "could you schedule …" and "let's plan …" read
-  as the ask itself when they name a block and a time; a question such as "can I add something?"
-  gets the reply it always did. A block more than this week away says its date ("Tuesday 15 June",
-  with the year when it is another year's), and tool rows write weekdays as receipts do.
+  morning; "2.30pm" and "7:30p.m." read as 14:30 and 19:30. "May I block …", "could you schedule …"
+  and "let's plan …" read as the ask itself when they name a block and a time; a question such as
+  "can I add something?", or one that offers a choice ("… at 6pm or 7pm?"), gets the reply it always
+  did, and "please" or "to my calendar" stays out of the block's name. A block more than this week
+  away says its date ("Tuesday 15 June", with the year when it is another year's), and tool rows
+  write weekdays as receipts do.
 - Switching "Where memory is kept" off and on again keeps every rule in step with your brain. While
   it is off, a rule you change still reaches a brain MEW has moved into, now as the same page MEW
   keeps there, and a launch with nothing changed writes nothing, also past 30 rules. Before, those

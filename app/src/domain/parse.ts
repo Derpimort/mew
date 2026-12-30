@@ -1253,10 +1253,24 @@ const FILLER = /^(?:something|some\s*time|me|it|this|that|anything|stuff)?$/i
 /** the verb's own particle ("plan around the dentist", "add up my hours"):
     what follows it is what the ask is about, never the block's title */
 const PARTICLE = /^(?:around|up|out|over|through|about|ahead|back|off)\b/i
+/** a choice ("or") or a second clause after the ask: the sentence is a
+    question, and reads as it did before (ruling 4473) */
+const CHOICE = /\b(?:or|if|so|because|but|unless|since|while|when)\b|,\s*\w/i
+
+/** What closes a block ask and names nothing (review of #292 at aab12ed):
+    "please"/"thanks" at the end, and where it goes ("to my calendar"). */
+function stripTails(s: string): string {
+  return s
+    .replace(/\s+(?:to|on|in|into)\s+(?:the|my)\s+(?:calendar|schedule|diary)\b/gi, ' ')
+    .replace(/[\s,]+(?:please|pls|thanks|thank\s+you)[\s.!]*$/i, '')
+    .trim()
+}
 
 export function parseCommand(text: string, now: Date): ScheduleIntent {
   /* "2.30pm" is 2:30pm (ruling 3988); "7:30 a.m." is 7:30am (ruling 4329) */
   const said = text
+    /* "7:30p.m." and "7p.m." too: a digit gives no word boundary (aab12ed) */
+    .replace(/(\d)\s*([ap])\.m\.?(?=[\s,;!?]|$)/gi, '$1$2m')
     .replace(/\b([ap])\.m\.?(?=[\s,;!?]|$)/gi, '$1m')
     .replace(/\b(\d{1,2})\.(\d\d)(\s*[ap]m)\b/gi, '$1:$2$3')
     /* "at 2.30" too: after "at", a dot is the minute mark (review of #292) */
@@ -1266,7 +1280,9 @@ export function parseCommand(text: string, now: Date): ScheduleIntent {
      as it would with the lead-in in place (ruling 4329) */
   const lead = said.match(LEAD_IN)
   if (!lead?.[0].trim()) return parseSaid(said, now)
-  const ask = parseSaid(said.slice(lead[0].length).replace(/\s*\?+\s*$/, ''), now)
+  const rest = said.slice(lead[0].length).replace(/\s*\?+\s*$/, '')
+  if (CHOICE.test(stripTails(rest))) return parseSaid(said, now)
+  const ask = parseSaid(rest, now)
   const real = (title: string) => {
     const t = title.replace(/[^\w\s]/g, '').trim()
     return !FILLER.test(t) && !PARTICLE.test(t)
@@ -1706,11 +1722,11 @@ function parseCommandInner(text: string, now: Date): ScheduleIntent {
           .replace(/\b(?:next|this)\s+(?=(?:mon|tue|wed|thu|fri|sat|sun)[a-z]*\b)/gi, ' ')
           .replace(/\b(?:in\s+the|this)\s+(?=(?:morning|afternoon|evening)\b)/gi, ' ')
       if (forM && blockM) {
-        title = stripTimeWords(stripAttentionWords(unEvening(forM[2]))) // "spec review tomorrow at 9" → "spec review"
+        title = stripTails(stripTimeWords(stripAttentionWords(unEvening(forM[2])))) // "spec review tomorrow at 9" → "spec review"
         rest = forM[1]
       } else {
         /* "schedule the deck thursday morning" — title is what's left after day/part/time words */
-        title = stripTimeWords(stripAttentionWords(unEvening(rest)))
+        title = stripTails(stripTimeWords(stripAttentionWords(unEvening(rest))))
       }
       const dayP = st.offset == null ? parseDayOffset(clause, now) : null
       const dayOffset = st.offset ?? dayP?.offset
