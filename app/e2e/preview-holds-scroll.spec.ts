@@ -174,7 +174,8 @@ async function settledTop(el: Locator) {
 }
 
 /** MEW posts a line by itself, and it is in the log. Found by its words, not by a count: quiet
-    hours do not hold the learn offer, which may land on any tick */
+    hours do not hold the learn offer, which may land on any tick. So the words are ones no line
+    of MEW's carries (the learn offer ends "want me to just do that from now on?") */
 async function postsByItself(page: Page, body: string) {
   await say(page, body)
   const line = rows(page).filter({ hasText: body })
@@ -226,8 +227,8 @@ test.describe('task 220: a preview stays while the pointer rests', () => {
     await chip.hover()
     await expect(ghosts(page).first(), 'the hover draws the ghosts').toBeVisible()
     const top = await settledTop(chip)
-    const offer = await postsByItself(page, 'want me to just do that from now on?')
-    await holds(page, chip, top, offer, 'pointer')
+    const first = await postsByItself(page, 'a line of MEW’s own, unasked, mid-hover')
+    await holds(page, chip, top, first, 'pointer')
     const second = await postsByItself(page, 'a second line, still under a resting pointer')
     await holds(page, chip, top, second, 'pointer')
     await page.mouse.move(2, 2)
