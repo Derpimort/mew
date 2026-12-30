@@ -308,6 +308,46 @@ export const keptOrderText = (
       ? orderKeptText(slot.after)
       : undefined
 
+/** Why a day that holds Y has no slot before it for X, as a true line
+    (task 83, review round 2): Y opens the owner's hours or starts ahead of
+    them; today's clock leaves too little time before Y; the free hours
+    before Y are shorter than X; or blocks hold them, and they are full. */
+function beforeGivesWay(
+  order: OrderTerm,
+  y: Block,
+  blocks: readonly Block[],
+  dayKey: string,
+  today: { dayKey: string; nowMin: number; dayStartMin: number },
+  len: number
+): PlacementNote {
+  const before = order.before ?? ''
+  const start = today.dayStartMin
+  const said = (why: string): PlacementNote => ({
+    kind: 'order',
+    text: `after ${before}, since ${why}`,
+  })
+  if (y.startMin === start) return said(`${before} opens your hours`)
+  if (y.startMin < start)
+    return said(`${before} is at ${fmtTime(y.startMin)}, before your hours start`)
+  if (dayKey === today.dayKey && today.nowMin > start && y.startMin - today.nowMin < len)
+    return said(`${before} is at ${fmtTime(y.startMin)} today`)
+  const held = blocks.some(
+    (b) =>
+      b.dayKey === dayKey &&
+      b.id !== y.id &&
+      b.status !== 'rolled' &&
+      !isAllDay(b) &&
+      !isBackground(b) &&
+      b.startMin < y.startMin &&
+      b.endMin > start
+  )
+  return held
+    ? orderFullNote(order)
+    : said(
+        `${before} is at ${fmtTime(y.startMin)}, ${spanText(y.startMin - start)} into your hours`
+      )
+}
+
 /** The order applied to one item's ranked slots (pure). On a day that holds
     Y, X goes into the first fitting slot after Y ends ("X after Y"), or the
     last fitting slot that ends as Y starts ("X before Y", task 83): that slot
@@ -316,9 +356,10 @@ export const keptOrderText = (
     the order's side inside the owner's hours, every slot that day stays and
     says the order gives way. A day without Y keeps its slots as they were.
     Nothing here moves a block: Y, and any fixed-time block, stays where it
-    is. `today`: the clock, so that "X before Y" today, with the clock past
-    the owner's start and too close to Y for X, says when Y is: those hours
-    have passed rather than filled (review M1). */
+    is. `today`: the clock and the start of the owner's hours, so that a
+    "before" line with no slot says why in true words (beforeGivesWay): those
+    hours have passed today (review M1), or Y opens them, or they are shorter
+    than X (round 2). */
 export function followOrder<C extends SlotCandidate>(
   slots: readonly C[],
   blocks: readonly Block[],
@@ -339,16 +380,9 @@ export function followOrder<C extends SlotCandidate>(
         ? day.filter((c) => c.endMin <= y.startMin).sort((a, b) => b.startMin - a.startMin)
         : day.filter((c) => c.startMin >= y.endMin).sort((a, b) => a.startMin - b.startMin)
     if (!kept.length) {
-      const note: PlacementNote =
-        order.before != null &&
-        today != null &&
-        dayKey === today.dayKey &&
-        today.nowMin > today.dayStartMin &&
-        y.startMin - today.nowMin < day[0].endMin - day[0].startMin
-          ? {
-              kind: 'order',
-              text: `after ${order.before}, since ${order.before} is at ${fmtTime(y.startMin)} today`,
-            }
+      const note =
+        order.before != null && today != null
+          ? beforeGivesWay(order, y, blocks, dayKey, today, day[0].endMin - day[0].startMin)
           : orderFullNote(order)
       out.push(...day.map((c) => ({ ...c, notes: [...(c.notes ?? []), note] })))
       continue
