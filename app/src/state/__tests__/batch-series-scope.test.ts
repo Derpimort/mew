@@ -394,7 +394,7 @@ describe('#75 slice 3 — a move onto one day says what does work', () => {
     await say("move all today's health to tomorrow")
     await settle()
     /* the wide-change confirm is the only question here */
-    expect(labels()).toEqual(['do it', 'not now'])
+    expect(labels()).toEqual(['do it', 'keep them as they are'])
     expect(chipMsgs().at(-1)!.body).toContain(
       'Gym 18:00 (repeats — "just this one" moves this one)'
     )

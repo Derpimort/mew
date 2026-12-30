@@ -74,7 +74,10 @@ export function listReadout(blocks: Block[], scope: ListingScope): string {
     const key = dayKeys[0]
     const label = dayLabel(key, todayKey)
     const day = forDay(key)
-    if (!day.length) return `${label} is clear — nothing on the calendar${tagNote} yet.`
+    if (!day.length)
+      return tagNote
+        ? `${label} is clear of blocks${tagNote} so far.`
+        : `${label} is clear — a blank page so far.`
     return [`here's ${label}${tagNote}:`, ...day.map(line)].join('\n')
   }
 
@@ -84,6 +87,9 @@ export function listReadout(blocks: Block[], scope: ListingScope): string {
     if (!day.length) continue
     sections.push(`${dayLabel(key, todayKey)}:`, ...day.map(line))
   }
-  if (!sections.length) return `your week is clear — nothing scheduled${tagNote} yet.`
+  if (!sections.length)
+    return tagNote
+      ? `your week is clear of blocks${tagNote} so far.`
+      : `your week is clear — a blank page so far.`
   return [`here's your week${tagNote}:`, ...sections].join('\n')
 }

@@ -66,7 +66,7 @@ const MAX_STEPS = 14
    stop (#153, word-for-word parity with the retired adapter's MAX_LOOP tail).
    Honest by construction: the SDK finishes the capped step's tool calls before
    stopping, so everything the message claims is saved really is. */
-const STEP_CAP_PAUSE = `\n(that's a full turn of changes — everything I placed is saved and your plan's intact, I just paused here so nothing's half-done. say "keep going" and I'll pick the plan up right where I left off.)`
+const STEP_CAP_PAUSE = `\n(that's a full turn of changes — everything I placed is saved and your plan's intact, I just paused here so every change is whole. say "keep going" and I'll pick the plan up right where I left off.)`
 
 /* Anthropic's SSE deltas are chunky and network bursts drain the whole iterator
    in one microtask sweep — React batches those paints into one, and a reply
