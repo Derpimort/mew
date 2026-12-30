@@ -551,4 +551,44 @@ describe('(B) a typed reopen reaches a done block on a past day of this week', (
     await say("reopen tuesday's notes tidy")
     expect(of('notes-tue').status).toBe('open')
   })
+
+  /* review r1, push 4 (comment 8227230439): a pointer word is the pointer
+     past everything the line strips, the time as well as the day; them,
+     these and those point to more than one, so they ask which */
+  it.each([
+    ['reopen it at 9', { query: '@referent' }],
+    ['reopen it on monday at 9', { query: '@referent' }],
+    ['not done with that at 15:00', { query: '@referent' }],
+    ['reopen that one at 9am', { query: '@referent' }],
+    ['reopen them', { query: '@them' }],
+    ['not done with these', { query: '@them' }],
+    ['mark those as not done', { query: '@them' }],
+    ['reopen them on monday at 15:00', { query: '@them' }],
+  ])('"%s" reads the pointer word', (line, want) => {
+    expect(parseCommand(line, WED)).toEqual({ kind: 'uncomplete', ...want })
+  })
+
+  it('"reopen it at 9" opens the block the last line named', async () => {
+    await boot()
+    await say('done with spec review')
+    expect(of('spec').status).toBe('done')
+    await say('reopen it at 9')
+    expect(of('spec').status).toBe('open')
+    expect(lastMew()).toBe(
+      `Spec review (today 9:00) is open again: zero mews today; say "undo that" and it's done again.`
+    )
+  })
+
+  it('"reopen them" asks which, and every block stays as it is', async () => {
+    await boot()
+    st().toggleComplete('spec')
+    st().toggleComplete('notes')
+    await tick()
+    await say('reopen them')
+    expect(lastMew()).toBe(
+      "Which blocks do you mean? Tap one, or name it, and I'll take it from there."
+    )
+    expect(lastMew()).not.toMatch(NEGATION)
+    expect([of('spec').status, of('notes').status]).toEqual(['done', 'done'])
+  })
 })
