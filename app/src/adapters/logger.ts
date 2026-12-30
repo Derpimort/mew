@@ -14,6 +14,8 @@
    StoragePort/NotifierPort, so a remote-sink adapter can satisfy it later
    without touching a single call site. */
 
+import type { RemoteProvider } from './model/aiAdapter'
+
 export type LogLevel = 'error' | 'warn' | 'info' | 'debug'
 
 /** Structured, redactable fields attached to a log line. */
@@ -34,18 +36,45 @@ export interface LoggerPort {
    1. the KEY name (`anthropicKey`, `openaiKey`, `brainToken`, `apiKey`, …) —
       redact the whole value regardless of what it looks like, so an empty or
       oddly-shaped key never slips through on shape alone;
-   2. the VALUE itself (a `Bearer …` header, an `sk-…`/`sk-ant-…` secret, or
-      any `https://…`/`http://…` URL) — redact wherever it appears, including
-      inside an error message string, since errors routinely embed the request
-      URL or the Authorization header. */
+   2. the VALUE itself (a `Bearer …` header, a provider's key: `sk-…`,
+      `sk-ant-…`, `gbrain_…`, or any `https://…`/`http://…` URL) — redact
+      wherever it appears, including inside an error message string, since
+      errors routinely embed the request URL or the Authorization header. */
 
 const SECRET_KEY = /(key|token|secret|password|authorization|bearer|credential)/i
+
+/** SEC (task 194, the keys law): the key prefixes of every provider MEW takes
+    a key for (ollama takes none). The logger's key redactor below and the
+    chat's hold (`keyIn`) are both built from this one list, so the two keep
+    the same prefixes; each keeps its own length rule. Settings reads which
+    provider a key is for from it (keyProvider.ts). */
+export const KEY_PREFIXES: Record<RemoteProvider | 'brain', readonly string[]> = {
+  anthropic: ['sk-ant-'],
+  openai: ['sk-proj-', 'sk-'],
+  brain: ['gbrain_'],
+}
+export type KeyProvider = keyof typeof KEY_PREFIXES
+
+/** A Claude sign-in token, the one `claude setup-token` prints for Claude
+    Code (CLAUDE_CODE_OAUTH_TOKEN): sk-ant-oat01-…, and since Claude Code
+    2.1.332 sk-ant-oat02-… as well. It carries Anthropic's prefix, so the
+    chat holds it like any key; it belongs to Claude Code, so MEW offers it
+    as no key of its own (task 194, the manager's ruling). */
+export const SIGN_IN_PREFIX = 'sk-ant-oat'
+const ANY_PREFIX = `\\b(?:${Object.values(KEY_PREFIXES).flat().join('|')})`
+/* the chat's shape: twenty or more characters after the prefix, a digit
+   among them, so prose that names a prefix ("the sk-ant- prefix") goes
+   through, and a key inside a link or a sentence is still seen */
+const CHAT_KEY = new RegExp(`${ANY_PREFIX}(?=[\\w-]*\\d)[\\w-]{20,}`)
+
+/** The key a chat line carries, if any (task 194). */
+export const keyIn = (line: string): string | undefined => CHAT_KEY.exec(line)?.[0]
 
 const REDACTORS: Array<{ type: string; re: RegExp }> = [
   // Bearer tokens, with or without the value glued on
   { type: 'bearer', re: /Bearer\s+[\w.\-~+/=]+/gi },
-  // Anthropic / OpenAI style secret keys
-  { type: 'key', re: /\bsk-[A-Za-z0-9_-]{6,}/g },
+  // the providers' secret keys (KEY_PREFIXES), from six characters on
+  { type: 'key', re: new RegExp(`${ANY_PREFIX}[\\w-]{6,}`, 'g') },
   // any absolute URL (model endpoints, brain sidecar, OAuth redirects)
   { type: 'url', re: /https?:\/\/[^\s'"]+/gi },
 ]

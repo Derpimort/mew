@@ -282,7 +282,7 @@ import { orderGivesWay, orderKeptText } from '../domain/plannerTerms'
 import { linkKeys, wholeEvents } from '../domain/calendarLinks'
 import type { ReplyPreviewCtx } from '../domain/replyPreview'
 import { createNotifier, type NotifyActionId } from '../adapters/notify'
-import { logger } from '../adapters/logger'
+import { keyIn, logger, SIGN_IN_PREFIX } from '../adapters/logger'
 import {
   adoptOrphanedExternals,
   healAllDayBlocks,
@@ -1958,6 +1958,11 @@ export interface MewState {
       (as it shows a connect's or a sync's NOT_LOADED.calendarSync). Both
       settle when the chunk lands. */
   calendarReload: string | null
+  /** SEC (task 194, the keys law): the key a held line's "use it as my key"
+      offered. Memory only: Settings fills the field of the provider its
+      prefix names with it, the owner tests and saves it there, and Settings
+      sets this back to null. */
+  keyOffer: string | null
   /** PERF 25 (task 204): the reload line a memory console tap got (a rule
       saved or brought back) while the executors' chunk stayed out; the
       console in Settings shows it with its chip. It settles once the chunk
@@ -2431,6 +2436,18 @@ export function mewNoteOf(err: unknown): string | null {
 export function choicesMsg(body: string, choices: ChatChoice[]): ChatMessage {
   return { id: uid(), role: 'mew', body, ts: nowFn(), choices: withPreviews(choices) }
 }
+
+/* SEC (task 194, the keys law): a line that carries a key is held at the top
+   of speak, before any write. MEW says one line with two chips, and the line
+   waits here, in memory only and under MEW's message, so a reload lets it go.
+   "send it as typed" marks the line to go once as any line does. */
+const KEY_USE = 'use it as my key'
+const KEY_SEND = 'send it as typed'
+const keyKept = (what: string) =>
+  `That looks like ${what}, so I kept it out of chat and your backups.`
+const KEY_GONE = 'That key left with the reload; paste it again whenever you like.'
+const heldKeys = new Map<string, string>()
+let asTyped: string | null = null
 
 /* SEC 3 (task 115): the changes a turn that read the web offers instead of making,
    in ONE message under its reply (B2): each change on its own line (the session
@@ -9200,6 +9217,7 @@ export const useMew = create<MewState>((set, get) => {
     consoleReload: null,
     calendarLanding: false,
     needsReconnect: false,
+    keyOffer: null,
 
     commandPaletteOpen: false,
     commandPaletteMode: 'command',
@@ -9758,6 +9776,27 @@ export const useMew = create<MewState>((set, get) => {
     async speak(text: string, opts?: { floor?: boolean }) {
       const trimmed = text.trim()
       if (!trimmed) return
+      /* SEC (task 194): a line that carries a key is held here, before any
+         write, unless the owner tapped "send it as typed" for it */
+      const key = trimmed === asTyped ? (asTyped = null) : keyIn(trimmed)
+      if (key) {
+        const preview = previewOf(dayKey(new Date(get().nowMs)), [])
+        /* a Claude sign-in token (claude setup-token) is held the same way;
+           it belongs to Claude Code, so its line offers "send it as typed"
+           alone */
+        const signIn = key.startsWith(SIGN_IN_PREFIX)
+        const msg = choicesMsg(
+          keyKept(signIn ? 'a Claude sign-in token, which belongs to Claude Code' : 'a key'),
+          [KEY_USE, KEY_SEND].slice(signIn ? 1 : 0).map((label) => ({
+            id: label,
+            label,
+            reply: label,
+            preview,
+          }))
+        )
+        heldKeys.set(msg.id, trimmed)
+        return post([msg])
+      }
       /* #131: a typed answer to a live remove ask is that chip's pick — the
          same path as the tap, #94's pick-time re-check included — never a new
          ask or a thought for the inbox */
@@ -10451,6 +10490,18 @@ export const useMew = create<MewState>((set, get) => {
       }))
       const updated = get().chat.find((m) => m.id === msgId)
       if (updated) persistChat([updated]) // delta putChat, same as resolveNudge
+      /* SEC (task 194): a held line's chips. Its line waits in memory only */
+      if (choice.id === KEY_SEND || choice.id === KEY_USE) {
+        const line = heldKeys.get(msgId)
+        heldKeys.delete(msgId)
+        if (!line) return post([mewMsg(KEY_GONE)])
+        if (choice.id === KEY_SEND) {
+          asTyped = line
+          return get().speak(line)
+        }
+        /* Settings fills its field with the key; the owner tests and saves it */
+        return set({ page: 'settings', keyOffer: keyIn(line)! })
+      }
       if (choice.id === CLOSE_ASK_GO) return // task 139: let go, and nothing asked
       if (choice.id.startsWith(CLOSE_ASIDE))
         return closeReplay

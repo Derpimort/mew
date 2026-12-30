@@ -1,7 +1,8 @@
 'use client'
 
 import { useState, useMemo, useRef } from 'react'
-import { motion, AnimatePresence, useInView } from 'motion/react'
+import { m, AnimatePresence, useInView } from 'motion/react'
+import { useMotionCold } from '../motion/lazyFeatures'
 import { cn } from '@/lib/utils'
 import { TrendingUp, TrendingDown } from 'lucide-react'
 
@@ -83,6 +84,10 @@ const SimpleGraph = ({
   const svgRef = useRef<SVGSVGElement>(null)
   const containerRef = useRef<HTMLDivElement>(null)
   const isInView = useInView(containerRef, { once: animateOnce, amount: 0.3 })
+  /* PERF 5: a graph that mounts before Motion's animation features land draws
+     its line, fill and dots at once, rather than wait for them. The hover
+     glow and tooltip mount later and animate as before. */
+  const cold = useMotionCold()
 
   const shouldAnimate = animateOnScroll ? isInView : true
 
@@ -282,10 +287,10 @@ const SimpleGraph = ({
 
         {/* Gradient fill under the line */}
         {gradientFade && (
-          <motion.path
+          <m.path
             d={gradientFillPath}
             fill="url(#line-gradient)"
-            initial={{ opacity: 0 }}
+            initial={cold ? false : { opacity: 0 }}
             animate={{ opacity: shouldAnimate ? 1 : 0 }}
             transition={{
               duration: 0.6,
@@ -296,14 +301,14 @@ const SimpleGraph = ({
         )}
 
         {/* Animated line */}
-        <motion.path
+        <m.path
           d={pathD}
           fill="none"
           stroke={lineColor}
           strokeWidth={graphLineThickness}
           strokeLinecap="round"
           strokeLinejoin="round"
-          initial={{ pathLength: 0 }}
+          initial={cold ? false : { pathLength: 0 }}
           animate={{ pathLength: shouldAnimate ? 1 : 0 }}
           transition={{
             duration: animationDuration,
@@ -336,7 +341,7 @@ const SimpleGraph = ({
 
               {/* Glow effect on hover */}
               {dotHoverGlow && hoveredIndex === index && (
-                <motion.circle
+                <m.circle
                   cx={point.x}
                   cy={point.y}
                   r={dotSize * 2}
@@ -350,7 +355,7 @@ const SimpleGraph = ({
               )}
 
               {/* Visible dot */}
-              <motion.circle
+              <m.circle
                 cx={point.x}
                 cy={point.y}
                 r={dotSize}
@@ -358,7 +363,7 @@ const SimpleGraph = ({
                 stroke="white"
                 strokeWidth="2"
                 style={{ pointerEvents: 'none' }}
-                initial={{ scale: 0, opacity: 0 }}
+                initial={cold ? false : { scale: 0, opacity: 0 }}
                 animate={{
                   scale: hoveredIndex === index ? 1.5 : 1,
                   opacity: shouldAnimate ? 1 : 0,
@@ -389,7 +394,7 @@ const SimpleGraph = ({
                   height="84"
                   style={{ overflow: 'visible', pointerEvents: 'none' }}
                 >
-                  <motion.div
+                  <m.div
                     initial={{ opacity: 0, scale: 0.8, x: 0 }}
                     animate={{
                       opacity: 1,
@@ -457,7 +462,7 @@ const SimpleGraph = ({
                         }}
                       />
                     </div>
-                  </motion.div>
+                  </m.div>
                 </foreignObject>
               )
             })()}
