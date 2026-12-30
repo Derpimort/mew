@@ -415,6 +415,55 @@ describe('task 169: "plan <a budget> this week" is the budget\'s own ask', () =>
   })
 })
 
+/* round 3 (B1, Y2): a line that names two budgets plans each under its own
+   name, in one reply and one undo step; a budget whose own name has "&"
+   stays whole; "another" names the budget, never its title */
+describe('task 169 (round 3): two budgets in one line, a name with "&", and "another"', () => {
+  /* 1h of paperwork done and one gym session done: both floors still short */
+  const SHORT = (): Block[] => [
+    block('paperwork', MON, 10, 1, { status: 'done' }),
+    block('Gym', MON, 7, 1, { tag: 'health', status: 'done' }),
+    ...[TODAY, WED, THU].map((d) => block('Feature build', d, 13, 4, { tag: 'work' })),
+  ]
+  const gym = () => open('Gym').concat(open('gym'))
+  const minutes = (bs: Block[]) => bs.reduce((s, b) => s + b.endMin - b.startMin, 0)
+
+  it('"plan paperwork and gym this week" plans each budget under its own name, and "undo that" takes all of it back', async () => {
+    await boot(NOW, SHORT())
+    const before = week()
+    await say('plan paperwork and gym this week')
+    expect(useMew.getState().blocks.filter((b) => /\band\b/i.test(b.title))).toEqual([])
+    expect(minutes(open('paperwork'))).toBe(120)
+    expect(gym()).toHaveLength(2)
+    expect(gym().every((b) => b.dayKey > MON && b.dayKey <= SUN)).toBe(true)
+    /* the second budget sees what the first placed: the two share no time */
+    const mine = [...open('paperwork'), ...gym()]
+    for (const a of mine)
+      for (const b of mine)
+        if (a !== b && a.dayKey === b.dayKey)
+          expect(a.endMin <= b.startMin || b.endMin <= a.startMin).toBe(true)
+    await say('undo that')
+    expect(week()).toEqual(before)
+  })
+
+  it('"plan R&D this week" plans the R&D budget whole', async () => {
+    await boot(NOW, SHORT(), [...RULES(), rule('R&D', { t: 'budget', unit: 'min', floor: 120 })])
+    await say('plan R&D this week')
+    const rd = useMew
+      .getState()
+      .blocks.filter((b) => b.title.toLowerCase() === 'r&d' && b.status === 'open')
+    expect(minutes(rd)).toBe(120)
+    expect(useMew.getState().blocks.some((b) => /^[rd]$/i.test(b.title))).toBe(false)
+  })
+
+  it('"plan another gym this week" plans gym, titled gym', async () => {
+    await boot(NOW, SHORT())
+    await say('plan another gym this week')
+    expect(useMew.getState().blocks.some((b) => /another/i.test(b.title))).toBe(false)
+    expect(gym()).toHaveLength(2)
+  })
+})
+
 describe('task 169: the keyed route reads it the same', () => {
   const keyed = async (title: string) => {
     const out = await runTool('plan_budget', { title }, makeExecutor())
@@ -452,6 +501,8 @@ describe('task 169: the parser reads "plan <a name> this week"', () => {
     /* round 2 (Y2): an article leaves the name, as it did before */
     ['plan a break this week', 'break'],
     ['plan an errand run this week', 'errand run'],
+    /* round 3 (Y2): "another" names the budget, never its title */
+    ['plan another gym this week', 'gym'],
   ])('%s → the budget ask for %s', (t, title) => {
     expect(read(t)).toEqual({ kind: 'planBudget', planBudget: { title } })
   })
