@@ -196,6 +196,11 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   its usual time asks once: "keep it at 12:05 today?" with "just today" and "put it back", in the
   same one message as the move. A move that takes a block off its usual time says the time it
   leaves, and undoing a put-back names the blocks it returns.
+- On the desktop, the offer to bring back your earlier backup comes with the reload its line
+  promises: when the offer's words were still on their way at the first start, the next start says
+  the offer once, with its two answers. The line for a way back that is out of reach just now reads
+  the same wherever MEW says it. After a put-back, its line comes first, then the card for the
+  earlier backup it kept.
 - "The whole series" and "this & the ones after" act on that series alone: a one-off block with the
   same name stays where it is. Each answer to "which do you mean?" names the day you asked about, so
   "just this one" takes that day's block. A series' receipt is one or two lines whatever its length
@@ -205,9 +210,15 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   is named as keeping its time, and a span into the next year carries its years. "Across the whole
   series" with a day named that holds a one-off leaves that one-off where it is and says how to
   take each.
+- Signing out of ChatGPT clears the saved sign-in at once, even while a renewal waits on a network
+  that stops answering, so quitting MEW right after leaves this device signed out. A renewal that
+  ends after a sign-out saves nothing, in this window or in a second MEW window, and a renewal
+  leaves alone a sign-in that another window saved meanwhile. Signing out waits at most 3 seconds
+  for OpenAI to confirm the revoke; past that, Settings asks you to confirm in ChatGPT and the
+  revoke goes on in the background.
 - Signing out of ChatGPT always signs this device out. MEW clears the saved sign-in first and then
   tells OpenAI. A renewal still under way at that moment, or a sign-in that finishes after it,
-  leaves the device signed out, and on a stalled network the sign-out waits 30 seconds at most. The
+  leaves the device signed out, and on a stalled network the sign-out waits 3 seconds at most. The
   desktop app also holds firmer against other programs on your computer: a Google or ChatGPT
   sign-in finishes only on the reply that carries the code MEW sent, Claude Code reads each message
   you send as your own words, and MEW's local tool server closes a slow connection after a short

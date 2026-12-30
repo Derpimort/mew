@@ -83,6 +83,10 @@ const h = vi.hoisted(() => ({
   keepRefused: false,
   inWindow: null as null | (() => Promise<void>),
   shellTicks: 0,
+  /* the way back's copy answers this many turns later, as a disk does, and
+     something run once at the next read of the put-back's copy */
+  readTicks: 0,
+  inRead: null as null | (() => Promise<void>),
   ingests: [] as string[],
   /* task 141: the way back is read through the shell's own code, over a
      stand-in disk where a copy can be there and not open */
@@ -244,14 +248,21 @@ vi.mock('../../adapters/desktop', () => {
         restore: 'mew-backup-before-restore.json',
         'put-back': 'mew-backup-before-put-back.json',
       },
-      readRestoreSnapshot: async (which: 'restore' | 'put-back' = 'restore') =>
-        !h.tauri
+      readRestoreSnapshot: async (which: 'restore' | 'put-back' = 'restore') => {
+        for (let i = 0; i < h.readTicks; i++) await Promise.resolve()
+        const run = which === 'put-back' ? h.inRead : null
+        if (run) {
+          h.inRead = null
+          await run()
+        }
+        return !h.tauri
           ? null
           : h.viaShell
             ? readThroughShell(which)
             : which === 'restore'
               ? h.file
-              : h.asideFile,
+              : h.asideFile
+      },
       /* DS-1: mew-backup.json, or a kept copy by its name (the n-th is kept[n-1]) */
       backupPath: (file = 'mew-backup.json') => `Documents/MEW/${file}`,
       readBackup: async (file = 'mew-backup.json') =>
@@ -577,6 +588,8 @@ beforeEach(() => {
   h.keepRefused = false
   h.inWindow = null
   h.shellTicks = 0
+  h.readTicks = 0
+  h.inRead = null
   h.ingests = []
   setBrainRecords(true)
   /* a brain MEW has moved into */
@@ -2677,6 +2690,14 @@ describe("task 113 — this device's machine keys, through every door", () => {
       await run(5_000)
       expect(machine()).toEqual({ hold: 'keep', offer: undefined })
     }
+    /* the put-back's line first, then the kept copy's card (endPutBack),
+       whenever the backup was asked (5512) */
+    const saidInOrder = () =>
+      expect(
+        chat()
+          .filter((m) => /^Put back:/.test(m.body) || m.body === OFFERED_KEPT)
+          .map((m) => (m.body === OFFERED_KEPT ? 'kept' : 'put back'))
+      ).toEqual(['put back', 'kept'])
     const accept = async () => {
       useMew.getState().nudgeAction(open()[0].id, 'accept')
       await run(5_000)
@@ -2688,12 +2709,14 @@ describe("task 113 — this device's machine keys, through every door", () => {
       h.readFails = false // it comes online
       useMew.getState().capture('Call the dentist')
       const disk = fromHere()
+      h.readTicks = 20 // the put-back's copy reads as slowly as a disk (5512)
       await putBackConfirmed(true)
       expect(h.inWindow).toBeNull()
       expect(disk.kept()).toEqual([OWNERS])
       /* the put-back is the untouched seed: nothing is written over the file */
       expect(disk.ops()).toEqual(['keep'])
       expect(lines(OFFERED_KEPT)).toHaveLength(1)
+      saidInOrder()
       expect(open().map((m) => m.body)).toEqual([OFFERED_KEPT])
       /* the card from before the restore is settled by the copy, not by data
          that was just put back */
@@ -2704,6 +2727,28 @@ describe("task 113 — this device's machine keys, through every door", () => {
       expect(lines(OFFERED_KEPT)).toHaveLength(1)
       expect(open().map((m) => m.body)).toEqual([OFFERED_KEPT])
       await accept()
+    })
+
+    it("5512, a start's resume: a put-back cut off after its import says its line at the next start, then the kept copy's card, with a backup flushed while it lands", async () => {
+      await owedThenRestored()
+      h.readFails = false
+      useMew.getState().capture('Call the dentist')
+      const ask = chip()!
+      await useMew.getState().pickChoice(ask.msg.id, ask.choice.id)
+      await run(1_000)
+      const confirmAsk = chat().at(-1)!
+      h.failAt = 'committed' // its import landed, then the app was cut off
+      await useMew.getState().pickChoice(confirmAsk.id, confirmAsk.choices![0].id)
+      await run(5_000)
+      expect(h.failAt).toBeNull()
+      expect(mewSaid(/^Put back:/)).toEqual([])
+      /* the backup is flushed while the start's resume reads the put-back's copy */
+      h.inRead = flush
+      await relaunch()
+      expect(h.inRead).toBeNull()
+      expect(mewSaid(/^Put back:/)).toHaveLength(1)
+      expect(h.kept).toEqual([OWNERS])
+      saidInOrder()
     })
 
     it('R2 then R1: a copy kept after the restore is said once, where; a put-back then offers that kept copy in one line with its card', async () => {
@@ -2726,6 +2771,7 @@ describe("task 113 — this device's machine keys, through every door", () => {
          nowhere and offered as nothing */
       await putBackConfirmed()
       expect(lines(OFFERED_KEPT)).toHaveLength(1)
+      saidInOrder()
       expect(open().map((m) => m.body)).toEqual([OFFERED_KEPT])
       expect(waitCard()?.resolved).toBe('kept as a dated copy')
       expect(machine()).toEqual({ hold: undefined, offer: 'mew-backup-kept-2026-06-10.json' })
@@ -2787,8 +2833,9 @@ describe("task 113 — this device's machine keys, through every door", () => {
 
 describe('task 141 — a way back that does not open stays, and the minute retry runs only the step that waits', () => {
   const WAITING = /the week on screen is whole/
+  /* the backup lines' words for a way back out of reach (reviewer-mem m1) */
   const OUT_OF_REACH = (which: 'restore' | 'put-back') =>
-    `The copy in Documents/MEW/mew-backup-before-${which}.json is out of reach just now, so the way back stays as it is. The next tap reads it again.`
+    `Documents/MEW/mew-backup-before-${which}.json is out of reach just now, so your week stays as it is, and so does that copy, ready for another try.`
   const storedChips = (id: string) =>
     (fakeDb.chat.get(id) as ChatMessage | undefined)?.choices?.map((c) => c.id) ?? []
   const onScreen = () => useMew.getState().blocks.map((b) => `${b.id}@${b.startMin}`)
