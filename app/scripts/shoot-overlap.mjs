@@ -12,6 +12,7 @@ import { chromium } from 'playwright-core'
 import { mkdirSync } from 'node:fs'
 import path from 'node:path'
 import { findChromium } from './lib/chromium.mjs'
+import { installTauriStub } from './lib/tauri-stub.mjs'
 import { clockUrl } from './lib/shootClock.mjs'
 
 const base = process.argv[2] ?? 'http://localhost:5199'
@@ -220,6 +221,58 @@ const detect = async (label, shot = true) => {
 // .nx-stage is the dial container — always present; .nx-count is conditional
 // (only when a block is active), so it can't be the readiness signal.
 const ready = () => page.waitForSelector('.nx-stage', { timeout: 20000 })
+
+/* Measure a SETTLED page, never after a fixed time. Settled = no finite CSS or
+   Web animation still running AND every element that holds text keeping the same
+   box and opacity for SETTLE_FRAMES frames in a row. The second half catches the
+   dial title's word-by-word entrance (StaggeredText on motion), whose tweens run
+   on requestAnimationFrame and never show in document.getAnimations(). A fixed
+   1.3 s wait raced it under CI load: focus-15:20 measured the title mid-fade.
+   Infinite animations (a pulse) have no end and are not waited for. */
+const SETTLE_FRAMES = 12
+const settle = async (label, on = page) => {
+  await on.evaluate(() => {
+    window.__settle = { sig: '', frames: 0 }
+  })
+  await on
+    .waitForFunction(
+      (need) => {
+        const running = document
+          .getAnimations()
+          .some(
+            (a) =>
+              a.playState === 'running' &&
+              Number.isFinite(a.effect?.getComputedTiming().endTime ?? Infinity)
+          )
+        const parts = []
+        for (const el of document.body.querySelectorAll('*')) {
+          let text = false
+          for (const n of el.childNodes) if (n.nodeType === 3 && n.data.trim()) text = true
+          if (!text) continue
+          const r = el.getBoundingClientRect()
+          const s = getComputedStyle(el)
+          parts.push(
+            `${Math.round(r.x)},${Math.round(r.y)},${Math.round(r.width)},${Math.round(r.height)},${s.opacity},${s.filter}`
+          )
+        }
+        const sig = parts.join('|')
+        const state = window.__settle
+        if (running || sig !== state.sig) {
+          state.sig = sig
+          state.frames = 0
+          return false
+        }
+        return ++state.frames >= need
+      },
+      SETTLE_FRAMES,
+      { polling: 'raf', timeout: 15000 }
+    )
+    .catch(() => {
+      throw new Error(
+        `${label}: the page never settled within 15 s (an animation that never ends?)`
+      )
+    })
+}
 const seed = async (cmds) => {
   for (const cmd of cmds) {
     await page.fill('.prompt-row input, .prompt-row textarea', cmd).catch(() => {})
@@ -258,7 +311,7 @@ const TIMES = ['00:05', '06:30', '09:40', '11:09', '12:00', '15:20', '18:45', '2
 for (const t of TIMES) {
   await page.goto(clockUrl(base, t))
   await ready()
-  await page.waitForTimeout(1300) // let entrance/toast animations settle
+  await settle(`focus-${t}`) // the entrance (title words, toasts) has ended
   await detect(`focus-${t}`)
 }
 
@@ -266,13 +319,324 @@ for (const t of TIMES) {
 await page.goto(clockUrl(base, '11:09'))
 await ready()
 await page.click('.seg2 button:has-text("Week")').catch(() => {})
-await page.waitForTimeout(700)
+await settle('week')
 await detect('week')
+
+/* 2a · a 1280x800 window, where the week's day headers reach the top band: the
+   Focus/Week switch and the inbox/settings links sit clear of every header (the
+   'Sun sep 20' header once sat under the links), in both views. */
+await page.setViewportSize({ width: 1280, height: 800 })
+await settle('week-1280x800')
+await detect('week-1280x800')
+await page.click('.seg2 button:has-text("Focus")').catch(() => {})
+await settle('focus-1280x800')
+await detect('focus-1280x800')
+await page.click('.seg2 button:has-text("Week")').catch(() => {})
+
+/* 2b · the top row against the week's day headers, by box (the #271 browser
+   check found the switch over Sat and Sun at 1366x768, which the text net
+   above does not see when the boxes cover without the glyphs touching). At
+   1366x768 and wider nothing in the top row covers a header, and the stage
+   scrolls to the week's last line. The top row is the wordmark, the switch
+   and the page links. 1100x740 is the narrow Week (task 69): on the base the
+   wordmark covered Mon and the switch Fri, Sat and Sun there, 3739 px² in all,
+   so the cover may not grow. */
+const BASE_NARROW_COVER = 3739
+const topRowCover = () =>
+  page.evaluate(() => {
+    const nav = document.querySelector('.stage-nav')
+    const brand = document.querySelector('.brand')
+    const heads = [...document.querySelectorAll('.nxb-dl')]
+    const covers = []
+    for (const part of [brand, ...(nav ? nav.children : [])].filter(Boolean)) {
+      const a = part.getBoundingClientRect()
+      for (const h of heads) {
+        const b = h.getBoundingClientRect()
+        const ix = Math.min(a.right, b.right) - Math.max(a.left, b.left)
+        const iy = Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top)
+        if (ix > 0.5 && iy > 0.5)
+          covers.push({
+            what: part.textContent?.trim() ?? '',
+            day: h.querySelector('.d')?.textContent?.trim() ?? '?',
+            area: ix * iy,
+            box: `${ix.toFixed(1)}x${iy.toFixed(1)}`,
+          })
+      }
+    }
+    /* the week's last line can be reached: scroll the stage to its end */
+    const stage = document.querySelector('.left-stage')
+    const week = document.querySelector('.nxs1')
+    let unreached = 0
+    if (stage && week) {
+      stage.scrollTop = stage.scrollHeight
+      unreached = week.getBoundingClientRect().bottom - stage.getBoundingClientRect().bottom
+      stage.scrollTop = 0
+    }
+    return { navFound: !!nav && !!brand, heads: heads.length, covers, unreached }
+  })
+for (const [width, height, narrow] of [
+  [1366, 768, false],
+  [1440, 900, false],
+  [1536, 864, false],
+  [1920, 1080, false],
+  [1280, 800, false],
+  [1100, 740, true],
+]) {
+  const label = `week-top-${width}x${height}`
+  await page.setViewportSize({ width, height })
+  await settle(label)
+  const r = await topRowCover()
+  const area = r.covers.reduce((n, c) => n + c.area, 0)
+  const problems = []
+  if (!r.navFound || r.heads !== 7) problems.push(`top row ${r.navFound} / ${r.heads} day headers`)
+  if (!narrow && r.covers.length)
+    problems.push(...r.covers.map((c) => `${c.what} covers ${c.day} (${c.box})`))
+  if (narrow && area > BASE_NARROW_COVER)
+    problems.push(
+      `the top row covers ${Math.round(area)} px² of headers (the base: ${BASE_NARROW_COVER})`
+    )
+  if (r.unreached > 1)
+    problems.push(`the week's last ${Math.round(r.unreached)}px are out of reach`)
+  if (problems.length) {
+    console.log(`✗ ${label}: ${problems.join('; ')}`)
+    findings.push({
+      label,
+      hits: problems.map((a) => ({ a, b: 'day headers', overlap: 'covered', at: label })),
+    })
+  } else {
+    console.log(
+      `✓ ${label}: ${narrow ? `cover ${Math.round(area)} px² (base ${BASE_NARROW_COVER})` : 'no day header under the top row'}, the whole week reachable`
+    )
+  }
+  await page.screenshot({ path: `${outDir}/${label}.png` })
+}
+await page.setViewportSize({ width: 1280, height: 840 })
+await settle('week')
 
 /* 3 · settings */
 await page.click('text=settings').catch(() => {})
-await page.waitForTimeout(600)
+await settle('settings')
 await detect('settings')
+
+/* Settings at one window size: the page never scrolls sideways, every card is
+   whole across and reachable by the grid's scroll, and every row's controls
+   (.set-row .rc) sit inside the card's padding. Returns what is cut off, in
+   words. */
+const settingsCut = (on) =>
+  on.evaluate(() => {
+    const grid = document.querySelector('.set-grid')
+    if (!grid) return ['no .set-grid on the Settings page']
+    const problems = []
+    if (grid.scrollWidth > grid.clientWidth + 1)
+      problems.push(`the grid is ${grid.scrollWidth - grid.clientWidth}px wider than the window`)
+    const doc = document.scrollingElement
+    if (doc && doc.scrollWidth > doc.clientWidth + 1)
+      problems.push(`the page scrolls ${doc.scrollWidth - doc.clientWidth}px sideways`)
+    for (const card of grid.querySelectorAll('.set-card')) {
+      const name = card.querySelector('h2')?.textContent?.trim() || 'a card'
+      card.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'instant' })
+      const box = grid.getBoundingClientRect()
+      const view = {
+        left: box.left,
+        right: box.left + grid.clientWidth,
+        top: box.top,
+        bottom: box.top + grid.clientHeight,
+      }
+      const c = card.getBoundingClientRect()
+      if (c.left < view.left - 1 || c.right > view.right + 1)
+        problems.push(`${name}: cut off across`)
+      const fits = c.height <= view.bottom - view.top
+      if (c.top < view.top - 1 || (fits ? c.bottom > view.bottom + 1 : c.top > view.bottom - 40))
+        problems.push(`${name}: the grid cannot scroll to it whole`)
+      /* a row's controls stay inside the card's padding: a column narrower than
+         its widest row wraps the row's text, and the controls must still fit */
+      const pad = getComputedStyle(card)
+      const inner = {
+        left: c.left + parseFloat(pad.borderLeftWidth) + parseFloat(pad.paddingLeft),
+        right: c.right - parseFloat(pad.borderRightWidth) - parseFloat(pad.paddingRight),
+      }
+      for (const rc of card.querySelectorAll('.set-row .rc')) {
+        const r = rc.getBoundingClientRect()
+        if (r.width === 0) continue
+        const row = rc.closest('.set-row')?.querySelector('.rt')?.textContent?.trim() || 'a row'
+        if (r.right > inner.right + 1 || r.left < inner.left - 1)
+          problems.push(
+            `${name} / ${row}: its controls reach ${Math.round(r.right - inner.right)}px past the card`
+          )
+      }
+      /* a Settings row's text stays inside the card too, and keeps a readable
+         measure: a title or description that wraps is at least as wide as 24
+         characters of its own type (the controls take their own line before
+         the text gets narrower). Text that fits on one line may be narrower:
+         a short label sized to itself is fine. The column is the title's
+         parent (SetRow's .rx), found by shape so an older row is measured
+         too; a row that is not drawn is skipped, and a drawn column squeezed
+         to 0 px wide (one word a line) is the worst case */
+      for (const title of card.querySelectorAll('.set-row .rt')) {
+        const rx = title.parentElement
+        if (!rx || !rx.getClientRects().length) continue
+        const r = rx.getBoundingClientRect()
+        const row = title.textContent?.trim() || 'a row'
+        if (r.right > inner.right + 1 || r.left < inner.left - 1)
+          problems.push(`${name} / ${row}: its text reaches past the card`)
+        for (const line of rx.querySelectorAll('.rt, .rs')) {
+          if (line.scrollWidth > line.clientWidth + 1)
+            problems.push(`${name} / ${row}: a line of its text runs past its box`)
+          /* lines, counted by the gaps between word boxes' tops (more than
+             half a line apart), so inline spans on one line count once */
+          const words = document.createRange()
+          words.selectNodeContents(line)
+          const css = getComputedStyle(line)
+          const lineHeight = parseFloat(css.lineHeight) || parseFloat(css.fontSize) * 1.2
+          const tops = [...words.getClientRects()]
+            .filter((b) => b.width > 0)
+            .map((b) => b.top)
+            .sort((a, b) => a - b)
+          const lines = tops.filter((t, i) => i === 0 || t - tops[i - 1] > lineHeight / 2).length
+          if (lines < 2) continue
+          const probe = document.createElement('span')
+          probe.textContent = '0'.repeat(24)
+          probe.style.cssText = 'position:absolute;visibility:hidden;white-space:nowrap'
+          line.appendChild(probe)
+          const measure = probe.getBoundingClientRect().width
+          probe.remove()
+          const width = line.getBoundingClientRect().width
+          if (width + 1 < measure)
+            problems.push(
+              `${name} / ${row}: its ${line.classList.contains('rt') ? 'title' : 'description'} wraps at ${Math.round(width)}px, under 24 characters (${Math.round(measure)}px)`
+            )
+        }
+      }
+    }
+    grid.scrollTop = 0
+    return problems
+  })
+
+/* 3a · Settings on short and narrow windows (a 720 px tall laptop, a 720 px wide
+   window): every card is whole across, and the grid scrolls to each card, so
+   nothing is cut off without a way to reach it. 1024 and 961 sit just above the
+   960 px breakpoint, where the two columns are narrowest: every row's controls
+   (.set-row .rc) stay inside their card's padding there too. The shots join the
+   Settings proofs: shots/overlap/settings-<w>x<h>.png */
+for (const [width, height] of [
+  [1280, 720],
+  [1440, 720],
+  [1024, 720],
+  [961, 720],
+  [720, 720],
+]) {
+  const label = `settings-${width}x${height}`
+  await page.setViewportSize({ width, height })
+  await settle(label)
+  const cut = await settingsCut(page)
+  if (cut.length) {
+    console.log(`✗ ${label}: ${cut.join('; ')}`)
+    findings.push({
+      label: `${label}-reach`,
+      hits: cut.map((a) => ({ a, b: 'window', overlap: 'cut off', at: label })),
+    })
+  } else {
+    console.log(`✓ ${label}: every card whole and reachable, every row's controls inside it`)
+  }
+  await detect(label)
+}
+/* 3a'' · the Brain row at its widest (the #271 browser check): the brain on,
+   'My gbrain' chosen and a long address, so the row holds its status, the
+   three-way choice, the URL field and the switch. Where the card is narrower
+   than text and controls together, the controls take their own line inside
+   the card and wrap there; the text keeps 24 characters a line; the page
+   never scrolls sideways. 1280x720 is where the base fitted and the first
+   round spilled by 30px. */
+await page.evaluate(() =>
+  window.__mewConfigure?.({
+    brainEnabled: true,
+    brainMode: 'endpoint',
+    brainUrl: 'http://localhost:3131/a-long-path/for-the-brain-address/that-keeps-going',
+  })
+)
+for (const [width, height] of [
+  [1280, 720],
+  [1100, 740],
+  [1024, 720],
+  [961, 720],
+]) {
+  const label = `settings-brain-${width}x${height}`
+  await page.setViewportSize({ width, height })
+  await settle(label)
+  const drawn = await page.$$eval('.set-row .rt', (els) =>
+    els.some((e) => e.textContent?.trim() === 'Brain')
+  )
+  const cut = drawn ? await settingsCut(page) : ['the Brain row never drew']
+  if (cut.length) {
+    console.log(`✗ ${label}: ${cut.join('; ')}`)
+    findings.push({
+      label: `${label}-reach`,
+      hits: cut.map((a) => ({ a, b: 'window', overlap: 'cut off', at: label })),
+    })
+  } else {
+    console.log(
+      `✓ ${label}: the Brain row's text and controls inside its card, 24 characters a line`
+    )
+  }
+  await detect(label)
+}
+await page.evaluate(() =>
+  window.__mewConfigure?.({
+    brainEnabled: false,
+    brainMode: 'sidecar',
+    brainUrl: 'http://localhost:3131',
+  })
+)
+await page.setViewportSize({ width: 1280, height: 840 })
+
+/* 3a' · the desktop Settings page: the rows only the desktop shell draws (Local
+   tool server, Global quick-capture with its key field, the brain's endpoint)
+   measured the same way, through the shell stand-in (scripts/lib/tauri-stub.mjs) */
+{
+  const desk = await (
+    await browser.newContext({ viewport: { width: 1280, height: 720 } })
+  ).newPage()
+  desk.on('pageerror', (e) => console.log('PAGE ERROR (desktop):', e.message))
+  await desk.addInitScript(installTauriStub)
+  await desk.goto(clockUrl(base, '09:40'))
+  await desk.waitForSelector('.nx-stage', { timeout: 20000 })
+  await desk.evaluate(() => window.__mewConfigure?.({ hasSeenOnboarding: true }))
+  await desk.waitForSelector('.ob-scrim', { state: 'detached', timeout: 5000 }).catch(() => {})
+  await desk.click('text=settings')
+  await desk.waitForSelector('.set-grid')
+  const rows = await desk.$$eval('.set-row .rt', (els) => els.map((e) => e.textContent?.trim()))
+  const shellRows = ['Local tool server', 'Global quick-capture']
+  const missing = shellRows.filter((t) => !rows.includes(t))
+  if (missing.length) {
+    console.log(`✗ settings-desktop: the shell's rows never drew: ${missing.join(', ')}`)
+    findings.push({
+      label: 'settings-desktop-rows',
+      hits: missing.map((a) => ({ a, b: 'desktop Settings', overlap: 'not drawn', at: '-' })),
+    })
+  }
+  for (const [width, height] of [
+    [1280, 720],
+    [1024, 720],
+    [961, 720],
+    [720, 720],
+  ]) {
+    const label = `settings-desktop-${width}x${height}`
+    await desk.setViewportSize({ width, height })
+    await settle(label, desk)
+    const cut = await settingsCut(desk)
+    await desk.screenshot({ path: `${outDir}/${label}.png` })
+    if (cut.length) {
+      console.log(`✗ ${label}: ${cut.join('; ')}`)
+      findings.push({
+        label: `${label}-reach`,
+        hits: cut.map((a) => ({ a, b: 'window', overlap: 'cut off', at: label })),
+      })
+    } else {
+      console.log(`✓ ${label}: every card whole and reachable, every row's controls inside it`)
+    }
+  }
+  await desk.close()
+}
 
 /* 3b · the quick-capture inbox (#348) — the capture field, waiting items, and
    each item's fitting-slot offer must never collide at any width */
@@ -285,7 +649,7 @@ for (const t of ['call the bank', 'ship the deck for the review']) {
   await page.click('.inbox-capture button:has-text("add")').catch(() => {})
   await page.waitForTimeout(200)
 }
-await page.waitForTimeout(400)
+await settle('inbox')
 await detect('inbox')
 
 /* 4 · crowded focus — pile blocks onto one morning so dial labels must de-collide */
@@ -296,7 +660,7 @@ await seed([
   'block 45m for code review today at 9:45',
   'block 30m for sync today at 9:15',
 ])
-await page.waitForTimeout(600)
+await settle('focus-crowded')
 await detect('focus-crowded')
 
 await browser.close()
