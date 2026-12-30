@@ -2316,22 +2316,21 @@ function parseCommandInner(text: string, now: Date): ScheduleIntent {
     }
   }
 
-  /* task 90: a bare list of two or more tasks, each with its own length or
-     time ("paperwork 1h, team sync 30m, fitness 40 min"), is the braindump
-     "plan my day: …" takes, on the day it ends with, today when none. It is
-     read after the grammar above, so a line that places a block reads as
-     before */
-  if (!/\?$/.test(trimmed)) {
-    const dump = listOnDay(trimmed.replace(/[.!]+$/, ''), now, { timedEach: true })
-    if (dump) return dump
-  }
-
   /* conversation is conversation — greetings, acks, questions never become tasks */
   const conversational =
     /^(hi|hey|hello|yo|thanks?|thank you|ok(ay)?|cool|nice|great|good( morning| afternoon| evening| night)?|how|what|when|where|why|who|can you|could you|are you|is |do |does )/i
   if (conversational.test(trimmed) || /\?$/.test(trimmed)) {
     return { kind: 'chat' }
   }
+
+  /* task 90: a bare list of two or more tasks, each with its own length or
+     time ("paperwork 1h, team sync 30m, fitness 40 min"), is the braindump
+     "plan my day: …" takes, on the day it ends with, today when none. It is
+     read after the grammar above and after a question, so a line that
+     places a block or asks something ("can you add gym at 6pm, 2 hours if
+     possible") reads as before */
+  const dump = listOnDay(trimmed.replace(/[.!]+$/, ''), now, { timedEach: true })
+  if (dump) return dump
 
   /* bare intention → capture ("call the bank") */
   if (/^[a-z]/i.test(trimmed) && trimmed.split(' ').length <= 8) {
