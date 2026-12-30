@@ -18,8 +18,12 @@ export const OAUTH_RESPONSE_HTML = [
   '<p id="p" style="margin:6px 0 0;padding-left:6ch;color:#555c66;display:none">the key went straight to MEW on this device — this tab holds nothing</p>',
   '</main>',
   '<script>',
+  /* first, before anything can fail: the address keeps neither the token nor an
+     error, so the browser's history holds neither */
   'var h = location.hash.slice(1)',
-  "var r = h + '&' + location.search.slice(1)",
+  'var q = location.search.slice(1)',
+  "history.replaceState(null, '', location.pathname)",
+  "var r = h + '&' + q",
   "var m = document.getElementById('m')",
   'function done() {',
   '  if (/(^|&)error=/.test(r)) {',
