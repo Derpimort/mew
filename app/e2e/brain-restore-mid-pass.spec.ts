@@ -27,7 +27,10 @@ import { boot } from './helpers'
 
 const BRAIN_PATH = '/brainstub'
 const ASK = 'Shall your gbrain be where I keep my memory?'
-const RESTORED = 'Restored — '
+/* a restore's line, in both its forms (store.ts restoreBackup): "Restored — the week, …" with
+   the brain's records off, and "Restored. <where the brain's pages stand> The week, …" with
+   them on, as here. Matched without case, and not anchored: a row starts with "mew ❯" */
+const RESTORED = 'captures, chat, and memory are back'
 /* the old week: a memo the backup lacks */
 const MEMO = /investor[ -]memo/i
 /* the rule the backup holds */
