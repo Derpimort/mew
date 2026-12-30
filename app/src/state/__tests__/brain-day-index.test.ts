@@ -316,6 +316,7 @@ async function pass(
       run.log.push(`mark ${slug}`)
       await storage()
     },
+    live: () => true,
   })
   return { changed, ...run }
 }
@@ -381,6 +382,7 @@ describe('PERF 9: the day loop reads memory, marks and pages by day once per pas
         queued: new Set(),
         merge: async () => false,
         mark: async () => {},
+        live: () => true,
       }).then(() => turned)
     }
     expect(await quiet(daysAsTheyWere)).toBe(false)
