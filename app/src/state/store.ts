@@ -643,7 +643,8 @@ let importing = false
    import answered, or the put-back's mark says landed), so an import that
    stopped short leaves it as it was */
 let importUnshown = false
-/* Task 171 (C): from an import's start until the hydrate that shows its
+/* Task 171 (C): from an import's start (a restore's and a put-back's: from
+   before their way back's copy, m1) until the hydrate that shows its
    tables, the settings the store holds are the ones the import replaces,
    and a whole-settings write would put them back over the imported row.
    While this window is open:
@@ -669,9 +670,10 @@ let landingHold: LandingHold | null = null
 const holdNow = (): LandingHold | null => landingHold
 /* every window opened so far: a pull begun before one lands nothing */
 let landings = 0
-/** An import is about to replace the tables: the window opens. */
-function holdForImport() {
-  if (landingHold) return
+/** An import is about to replace the tables: the window opens. The window
+    it opened, or null when one was open already (holdLetGo). */
+function holdForImport(): LandingHold | null {
+  if (landingHold) return null
   landings++
   let show = () => {}
   const shown = new Promise<void>((r) => (show = r))
@@ -683,6 +685,7 @@ function holdForImport() {
     shown,
     show,
   }
+  return landingHold
 }
 /** A whole-settings write while the window is open: kept as its change. */
 function heldSettings(st: Settings): boolean {
@@ -706,7 +709,8 @@ function heldSettings(st: Settings): boolean {
     a change of the owner's was held, its line says that change is not in
     the week (H11). Taps waiting on `shown` go on; the writer syncs. Every
     exit between holdForImport and the hydrate's holdLaid closes it this
-    way or with holdReleased (review J1), and a tab that starts to follow
+    way or with holdReleased (review J1; holdLetGo picks one for a way back
+    that stops before its import, m1), and a tab that starts to follow
     closes whatever is open (follow). */
 function holdDropped(): void {
   const h = landingHold
@@ -3555,6 +3559,17 @@ export const useMew = create<MewState>((set, get) => {
     }
     if (held.sync) void get().syncNow()
   }
+  /** Task 171 (m1): a way back opens the window before its copy is taken
+      (restoreNow, keepPutBackCopy). One that stops before its import closes
+      the window it opened (`mine`): with the seat when that moved
+      (holdDropped), or on the store's own settings (holdReleased). A window
+      open from before (a read-back that failed) waits for the hydrate that
+      shows its import. */
+  function holdLetGo(mine: LandingHold | null) {
+    if (!mine || landingHold !== mine) return
+    if (seated()) holdReleased()
+    else holdDropped()
+  }
   const persistCaptures = (cs: Capture[]) => {
     seedMayGo()
     if (cs.length) storage.putCaptures(cs).catch(() => {})
@@ -4069,6 +4084,10 @@ export const useMew = create<MewState>((set, get) => {
         let landed = false
         /* the brain's passes wait for this put-back (task 151, planPutBack) */
         let planned = false
+        /* task 171 (m1): the window its copy opened (keepPutBackCopy), and
+           whether its import is under way: an exit before that closes it */
+        let mine: LandingHold | null = null
+        let atImport = false
         try {
           /* task 77 (H8): a put-back is the writer's. One the seat cuts says
              nothing of a put-back and makes no ledger call after the cut; a
@@ -4096,9 +4115,11 @@ export const useMew = create<MewState>((set, get) => {
           }
           const copy = await keepPutBackCopy(id, snap, confirmed)
           if (!copy) return
+          mine = copy.mine
           if (kept) await records.planPutBack(id, snap.memory, snap.times!)
           planned = kept
           if (cutBySeat()) return set({ putBackSnapshot: wasAside })
+          atImport = true
           const cut = await whileLanding(async () => {
             try {
               holdForImport()
@@ -4154,6 +4175,7 @@ export const useMew = create<MewState>((set, get) => {
           putBackWaits(id, err)
         } finally {
           puttingBack = null
+          if (!atImport) holdLetGo(mine)
           /* the seat moved: its plan is the new writer's to finish or drop,
              and this tab's passes are let go (they stay shut while it
              follows), so a take-over back finds them free */
@@ -4184,18 +4206,32 @@ export const useMew = create<MewState>((set, get) => {
       ])
       return null
     }
-    const asideId = uid()
-    const asideJson = JSON.stringify({
-      ...(JSON.parse(await storage.exportJson()) as Record<string, unknown>),
-      restoreSnapshot: { id: asideId, times: null, what: asideWhat(aside), of: id, changed },
-    })
-    /* on the desktop the copy is a file every window reads: only the tab
-       that writes keeps it (task 77) */
-    if (await cutBySeatAsked()) return null
-    set({ putBackSnapshot: { id: asideId, json: asideJson } })
-    const wrote = await writeRestoreSnapshot(asideJson, 'put-back')
-    const at = wrote === null ? 'tab' : wrote ? restoreSnapshotPath('put-back') : 'memory'
-    return { id: asideId, changed, at }
+    /* task 171 (m1): the window opens before the copy of now is taken (a
+       tap that only asks opens none), so a settings change made from here
+       until the import lands is laid on the row the put-back lands, and
+       the import does not put the copy's row back over it. An exit before
+       the import closes it (holdLetGo): here, and in putBack (`mine`) */
+    const mine = holdForImport()
+    try {
+      const asideId = uid()
+      const asideJson = JSON.stringify({
+        ...(JSON.parse(await storage.exportJson()) as Record<string, unknown>),
+        restoreSnapshot: { id: asideId, times: null, what: asideWhat(aside), of: id, changed },
+      })
+      /* on the desktop the copy is a file every window reads: only the tab
+         that writes keeps it (task 77) */
+      if (await cutBySeatAsked()) {
+        holdLetGo(mine)
+        return null
+      }
+      set({ putBackSnapshot: { id: asideId, json: asideJson } })
+      const wrote = await writeRestoreSnapshot(asideJson, 'put-back')
+      const at = wrote === null ? 'tab' : wrote ? restoreSnapshotPath('put-back') : 'memory'
+      return { id: asideId, changed, at, mine }
+    } catch (err) {
+      holdLetGo(mine)
+      throw err
+    }
   }
 
   /** The tap that brings back what the put-back kept as `asideId`. */
@@ -4455,6 +4491,26 @@ export const useMew = create<MewState>((set, get) => {
     say: (brain: string | null) => string
   ): Promise<RestoreTo> {
     if (cutBySeat()) return 'not-here'
+    /* task 171 (m1): the window opens before the way back's copy is taken,
+       so a settings change made from here until the import lands is laid
+       on the restored row, and the import does not put the row of before
+       back over it. An exit before the import closes it (holdLetGo); from
+       the import on, importTables closes it, or the hydrate that shows it */
+    const mine = holdForImport()
+    const step = { atImport: false }
+    try {
+      return await restoreHeld(json, say, step)
+    } finally {
+      if (!step.atImport) holdLetGo(mine)
+    }
+  }
+  /** restoreNow with its window open; `step.atImport` once the import is
+      under way */
+  async function restoreHeld(
+    json: string,
+    say: (brain: string | null) => string,
+    step: { atImport: boolean }
+  ): Promise<RestoreTo> {
     /* MEMORY S6b: the way back, kept before the import: the local copy as
        it is now, with the brain ledger's times */
     const kept = brainRecordsOn()
@@ -4482,6 +4538,7 @@ export const useMew = create<MewState>((set, get) => {
     if (kept) await records.quiesce().catch(() => {})
     /* the import forgets what landed on the brain in its own transaction,
        and leaves the rest of the restore to the outbox (M1) */
+    step.atImport = true
     const landed = await importTables(json, { restore: true }).catch(async (err: unknown) => {
       if (kept) await records.resume().catch(() => {})
       throw err
