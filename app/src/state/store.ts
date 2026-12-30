@@ -7919,7 +7919,7 @@ export const useMew = create<MewState>((set, get) => {
       if (isTauri()) void syncCaptureHotkey(get().settings.globalCaptureHotkey)
       /* the week is set: the chip reply reader loads in its own chunk now */
       const reader = loadReplyReader()
-      void loadDayPlanner()
+      const planner = loadDayPlanner()
       runTickEngine({ skipLearn: true })
       /* an update announced during boot waits for chat to exist */
       if (stagedUpdateVersion) {
@@ -7932,8 +7932,11 @@ export const useMew = create<MewState>((set, get) => {
       maybeBackfillBrain()
       maybeAskBrainRecords()
       /* nobody waits on hydrate to paint (App fires and forgets it); a caller
-         that does (a test, a restore) gets the reader in too */
-      await reader
+         that does (a test, a restore) gets both lazy chunks in, and with the
+         planner the morning pass that waited for it has run: its re-run is
+         queued on the same load, ahead of this await. This is the one wait
+         every boot shares. */
+      await Promise.all([reader, planner])
     },
 
     loadChatDigests() {

@@ -41,7 +41,6 @@
    fixtures, its own clock and its own `beforeEach` — this replaces the copied
    plumbing, not the test's own setup. */
 
-import { vi } from 'vitest'
 import { chatOrder } from '../../adapters/storage-port'
 import { dayKey } from '../../domain/time'
 import type { Block, ChatMessage, Settings } from '../../domain/types'
@@ -214,11 +213,6 @@ export async function freshStore(
     true
   )
   await useMew.getState().hydrate()
-  /* hydrate starts the store's lazy chunks (the chip reply reader, the day
-     planner); a test begins once they are in, as a session does a moment
-     after first paint. A module load is real time, which fake timers cannot
-     advance. */
-  await vi.dynamicImportSettled()
 }
 
 /** Let the store's queued work land: a microtask, the 1ms timer the turn uses,
