@@ -3163,8 +3163,10 @@ function weekContext(s: MewState, recallLines: string[] = [], recallDegraded = f
     to set, no label to show, no row to close, and every read-only query runs
     fresh. What a caller outside a turn gets in general is on makeExecutor. */
 export interface ExecutorHooks {
-  /** a tool that changes the week, or puts an ask on screen, is about to run */
-  onAct?: () => void
+  /** a tool that changes the week, or puts an ask on screen, is about to run.
+      `'offer'`: an offer of a change (SEC 3), which changes nothing; in a
+      turn it waits for the turn's end, so a close takes it with the page */
+  onAct?: (what?: 'offer') => void
   /** the short working label the thinking row shows while a tool runs */
   working?: (label: string) => void
   /** a tool card is about to land: close the live streamed row first (#282) */
@@ -11962,7 +11964,7 @@ export const useMew = create<MewState>((set, get) => {
       searched: () => searchedTurn,
       today: () => dayKey(new Date(get().nowMs)),
       offer: (offer) => {
-        onAct()
+        onAct('offer')
         /* a turn posts its offers once it ends, under its reply; outside a
            turn an offer posts at once, as a nudge does */
         if (turnInFlight) heldOffers.push(offer)
@@ -12683,8 +12685,12 @@ export const useMew = create<MewState>((set, get) => {
       /* the one executor (makeExecutor): this turn lends it the hooks that keep
          the log chronological and the no-replay law (`acted`) exact */
       const exec = makeExecutor({
-        onAct: () => {
+        onAct: (what) => {
           acted = true
+          /* review F1: an offer changes nothing, and one this turn holds goes
+             with a close, so the ask stays one to ask again. It still counts
+             as acted: a fallback must not post the offer twice */
+          if (what === 'offer') return
           if (closeAsk) closeAsk.ran ??= []
           ranNext = true
         },

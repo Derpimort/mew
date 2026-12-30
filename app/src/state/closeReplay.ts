@@ -48,12 +48,15 @@ const ROWS = {
 
 /** the line a start says for the command asked just before a close */
 export const closeAskLine = (text: string) => `You asked "${text}" just before MEW closed.`
-/** ... and for one whose tools had changed something (review m2, M2): what
-    they were doing, and never [ask it again], since what went through stays */
+/** ... and for one whose tools had changed something or put an ask on
+    screen (review m2, M2): what they were doing, and never [ask it again],
+    since what went through stays. The words hold for a chat-only act too
+    (choices offered, a day proposed), which leaves the week as it was
+    (review r3-m2) */
 export const closeRanLine = (text: string, ran: string[]) =>
   `You asked "${text}" just before MEW closed${
     ran.length ? `, while I was ${ran.map((r) => r.replace(/…$/, '')).join(', then ')}` : ''
-  }. What went through is in your week.`
+  }. What went through stays as it is.`
 /** the line a start says when the journal was written by another version */
 export const ASIDE_LINE =
   'Your last edits before MEW closed were saved by another version of MEW, so I kept them aside for 7 days and your week is as stored.'

@@ -45,7 +45,8 @@ export interface CloseAsk {
   ts: number
   /** set once a tool changed something (the executor's onAct, review M2),
       with the working labels of the tools that did: a turn whose tools ran
-      is told, never offered again */
+      is told, never offered again. An offer of a change marks nothing: it
+      changes nothing, and a close takes it with the page (review F1) */
   ran?: string[]
 }
 
@@ -113,11 +114,14 @@ export function readJournal(): [string | null, Journal | null] {
 
 /** Write what is on its way, and the command asked with no reply yet, over
     any journal of this version and this tab's seat still waiting (one of
-    another version goes aside first; one of another seat goes). With
-    neither, nothing is written. `seat`: the writer seat this tab holds. */
+    another version goes aside first; one of an older seat goes). With
+    neither, nothing is written. `seat`: the writer seat this tab holds.
+    A journal of a newer seat stays as it is, and this tab writes nothing:
+    its seat moved, so what it held is the seat's to refuse (review r3-m1). */
 export function writeJournal(rows: Pending, ask: CloseAsk | null, seat?: number): void {
   if (!Object.keys(rows).length && !ask) return
   const [text, read] = readJournal()
+  if (seat !== undefined && read?.seat !== undefined && read.seat > seat) return
   const was = read && journalFits(read, seat) ? read : null
   try {
     if (text && !read)
