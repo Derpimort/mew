@@ -533,8 +533,10 @@ export function WeekColumns() {
                 const resizable = !b.external && !done && blkH >= GRIP_TILE_MIN
                 const openBlock = () => openCard(b)
                 const tileTop = nxwY(sH, H) + 1.5
+                /* the outer parts stay inside the day's 24 hours */
+                const outTop = Math.min(GRIP_OUT_PX, tileTop)
+                const outBottom = Math.max(0, Math.min(GRIP_OUT_PX, H - tileTop - blkH))
                 const gripBox = {
-                  height: GRIP_OUT_PX,
                   left: `calc(${(lane / lanes) * 100}% + 4px)`,
                   width: `calc(${100 / lanes}% - ${lanes > 1 ? 6 : 8}px)`,
                 }
@@ -665,7 +667,7 @@ export function WeekColumns() {
                           className="nxb-grip-out top"
                           data-grip={`${b.id}:top`}
                           aria-hidden="true"
-                          style={{ ...gripBox, top: tileTop - GRIP_OUT_PX }}
+                          style={{ ...gripBox, top: tileTop - outTop, height: outTop }}
                           onMouseDown={(e) => {
                             if (e.button !== 0) return
                             focusTileNow(b.id)
@@ -677,7 +679,7 @@ export function WeekColumns() {
                           className="nxb-grip-out bottom"
                           data-grip={`${b.id}:bottom`}
                           aria-hidden="true"
-                          style={{ ...gripBox, top: tileTop + blkH }}
+                          style={{ ...gripBox, top: tileTop + blkH, height: outBottom }}
                           onMouseDown={(e) => {
                             if (e.button !== 0) return
                             focusTileNow(b.id)
