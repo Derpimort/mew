@@ -55,7 +55,7 @@ describe('Now panel fields', () => {
       title: 'Nothing on the clock.',
       range: 'The rest of today',
       timeLeft: 'open time',
-      nextLine: '0 mews today',
+      nextLine: '',
     })
   })
 
