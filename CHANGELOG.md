@@ -370,6 +370,11 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   for them again after a short pause. Once they arrive, the history and rules the brain missed,
   blocks finished meanwhile included, reach it once, and the reload line in the chat reads as
   answered.
+- MEW's first load is about 15 KB lighter again: the Week's columns load in the moment after
+  MEW first paints, while it starts in Focus, so the switch to the Week stays instant. A tap
+  on Week while they are on their way keeps Focus on screen and shows the Week once they
+  arrive. A Week cut off on its way says so at the foot of the stage, over Focus, with a
+  "reload MEW" chip that finishes saving before it reloads.
 - The web's first load is about 6 KB lighter: the desktop app's own calls (backups, the tray,
   updates, sign-in, Claude Code) now load only inside the desktop app, at its start. If they
   are cut off there, MEW says a reload brings them, with the "reload MEW" chip, and keeps an
@@ -457,6 +462,11 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   job now keeps its reports, and its command-line tool is pinned to an exact release, with
   everything it installs held to releases at least a week old. The desktop check on a release pull
   request now refuses a Rust lockfile that does not already match what builds.
+- MEW's first load is about 7 KB lighter, and MEW asks for four scripts before its first screen
+  where it asked for twenty-two: the code MEW needs from the first screen ships as one file. Each
+  part that loads on first use keeps its own file, exactly as before, and the build check holds
+  both: it fails when a part that loads on first use moves into the first load, and when the first
+  screen asks for more scripts than these four.
 
 ## [2026.12.0] — 2026-12-29
 
