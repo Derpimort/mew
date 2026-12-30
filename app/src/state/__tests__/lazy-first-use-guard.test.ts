@@ -24,6 +24,7 @@ const LAZY: { module: string; loader: string }[] = [
   { module: 'adapters/calendar/ics.ts', loader: 'state/store.ts' },
   { module: 'adapters/calendar/allDay.ts', loader: 'state/store.ts' },
   { module: 'state/seed.ts', loader: 'state/store.ts' },
+  { module: 'adapters/model/tools.ts', loader: 'state/store.ts' },
   { module: 'domain/mover.ts', loader: 'state/store.ts' },
   { module: 'state/backupCare.ts', loader: 'state/store.ts' },
   /* task 185: the sample pass, loaded at a start whose memory may hold one */
