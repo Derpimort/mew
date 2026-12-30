@@ -582,9 +582,12 @@ export * from './mover'
 export { habitFree, statedTimeTurns, usualStart } from './timeAsk'
 /* the store reads these through the loaded planner, so they stay off main */
 export { asPlannerPrefs, standingTimes, standingChange } from './standing'
-/* task 132: a series' receipts and where it lands on another standing thing */
+/* task 132: a series' receipts and where it lands on another standing thing;
+   task 186: the first fill's line and what its tap says */
 export {
   breatherNotes,
+  endFillLine,
+  fillLine,
   followingLine,
   namedStill,
   oneOffLine,

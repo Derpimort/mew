@@ -1259,6 +1259,8 @@ export const LINE_REST = 'line-rest-'
 const LIFE_BACK = 'life-back'
 /* task 78 (M10): a brain adoption's own way back, on its receipt */
 const ADOPT_BACK = 'adopt-back'
+/* task 186: the first fill's line, its one tap */
+const END_FILL = 'end-fill'
 
 /* task 105: the chip on a receipt that moved blocks to make room: it puts
    them back where they were, and the new block stays */
@@ -7899,6 +7901,33 @@ export const useMew = create<MewState>((set, get) => {
     })
     post([mewMsg(line)])
   }
+  /** Task 186: the first start that fills a series an older MEW made says
+      it once, with one tap that ends them where they stood. The words ride
+      the planner chunk, which hydrate loads: the line waits for it, as a
+      series' clash line does. The next message's "undo that" takes the fill
+      back to the week before it, each series ended on its last day there,
+      so no later fill brings it back (no other undo reaches across a start). */
+  function sayFilled(fresh: Block[]) {
+    const s = get()
+    const ids = new Set(fresh.map((b) => b.id))
+    preMutationSnapshot = {
+      blocks: endSeries(
+        s.blocks.filter((b) => !ids.has(b.id)),
+        fresh
+      ),
+      captures: s.captures,
+      memory: s.memory,
+      brainPrefs,
+    }
+    snapshotHolds = true
+    undoLeft = weekMark()
+    const say = () => {
+      const o = dayPlanner!.fillLine(fresh, dayKey(new Date(get().nowMs)), END_FILL)
+      post([choicesMsg(o.body, o.choices)])
+    }
+    if (dayPlanner) say()
+    else afterPlanner.set(END_FILL, say)
+  }
   /** a change is complete: remember the week it left */
   function markUndoLeft() {
     relabelLifeNow()
@@ -9546,6 +9575,7 @@ export const useMew = create<MewState>((set, get) => {
         /* task 103: the week as stored meets the rulebook (no undo reaches
            across a start) */
         relabelLifeNow()
+        if (filled.fresh.length) sayFilled(filled.fresh)
         if (samplePass) samplePassDone = markSample(samplePass).catch(() => {})
         if (cards.flipped.length) persistChat(cards.flipped)
         /* restore safety (M3): a saved row MEW cannot read was kept aside,
@@ -10476,8 +10506,10 @@ export const useMew = create<MewState>((set, get) => {
          guard, so a chip kept across a restart and tapped before the chunk
          lands is still live once it does */
       /* task 170: a way back puts blocks back through the same chunk */
+      /* task 186: the first fill's tap says what came off through it too */
       if (
         (choice.id === REMOVE_NAMED ||
+          choice.id === END_FILL ||
           choice.id.startsWith(SERIES_CLASH) ||
           choice.preview?.ghosts.some((g) => g.restores)) &&
         !dayPlanner
@@ -10619,6 +10651,27 @@ export const useMew = create<MewState>((set, get) => {
       if (choice.id === LIFE_BACK) {
         putLifeBack(new Set(choice.preview?.touches?.map((t) => t.blockId) ?? []))
         return
+      }
+      /* task 186: the blocks the first fill added that are still open come
+         off, and each series ends on its last day left; one undo step */
+      if (choice.id === END_FILL) {
+        const ids = new Set(choice.preview?.touches?.map((t) => t.blockId))
+        const off = (b: Block) => ids.has(b.id) && b.status === 'open'
+        const gone = get().blocks.filter(off)
+        if (gone.length) {
+          snapshotForUndo()
+          setBlocks(
+            endSeries(
+              get().blocks.filter((b) => !off(b)),
+              gone
+            )
+          )
+          markUndoLeft()
+        }
+        /* the reply names "undo that" only while undo would act (task 78's
+           rule). Right after the change above it always does, so no row can
+           turn this red: the call keeps the rule for whatever comes between */
+        return post([mewMsg(dayPlanner!.endFillLine(gone, undoWouldAct()))])
       }
       /* MEMORY S6: the answer to the once-only ask about your own gbrain */
       if (choice.id === BRAIN_RECORDS_YES || choice.id === BRAIN_RECORDS_HERE) {
