@@ -31,8 +31,10 @@ import {
   clearOptionPreview,
   optionKey,
   optionPreviewHandlers,
+  subscribeOptionPreview,
   useClearSpentPreviews,
 } from '../focus/optionPreview'
+import { createLogFollow, type LogFollow } from './logFollow'
 import { dayKey, fmtDowLong, fmtTime, minOfDay } from '../../domain/time'
 import { TOOL_ERROR_NOTE, TOOL_INTERRUPTED_NOTE } from '../../domain/toolCard'
 import { blocksForDay } from '../../domain/week'
@@ -92,6 +94,13 @@ export function SessionLog() {
   const releaseHold = useCallback(() => {
     holdRef.current = false
   }, [])
+  /* task 220: pinned to the end, the log follows its growth, except under an
+     option's preview while MEW posts by itself (logFollow.ts) */
+  const followRef = useRef<LogFollow | null>(null)
+  followRef.current ??= createLogFollow(() => scrollRef.current, {
+    chat: () => useMew.getState().chat,
+    thinking: () => useMew.getState().thinking,
+  })
 
   const isNearBottom = (el: HTMLDivElement) =>
     el.scrollHeight - el.scrollTop - el.clientHeight <= STICK_THRESHOLD
@@ -134,11 +143,21 @@ export function SessionLog() {
         const near = isNearBottom(el)
         atBottomRef.current = near
         setAtBottom(near)
-      } else if (atBottomRef.current) el.scrollTop = el.scrollHeight
+      } else if (atBottomRef.current) followRef.current?.grew()
     })
     ro.observe(logEl)
     return () => ro.disconnect()
   }, [])
+
+  /* the preview the log held for went: the view takes the log's end then, if
+     it still follows (task 220) */
+  useEffect(
+    () =>
+      subscribeOptionPreview(() =>
+        followRef.current?.previewChanged(atBottomRef.current && !holdRef.current)
+      ),
+    []
+  )
 
   /* ⌘K / Ctrl+K focuses the prompt */
   useEffect(() => {
