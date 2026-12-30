@@ -100,3 +100,60 @@ describe('task 101 — each bend is said once', () => {
     expect(bendNotes(early, HOURS, null, notes)).toEqual([])
   })
 })
+
+/* round 2, B1: the store deletes a rested piece, so a piece already under way
+   never rests whole; its lived part stays the owner's */
+describe('task 101 — a piece already under way keeps what was lived', () => {
+  const gaming = rule('flex', 'gaming', {
+    t: 'flex',
+    minMin: 60,
+    maxMin: 120,
+    earliestStartMin: at(19),
+    latestStartMin: at(21),
+    skippable: true,
+  })
+  /* today at 20:30: the day full to 20:00, then Gaming 20:00–22:00 */
+  const day = [
+    block('Workshop', at(5, 30), at(20), { dayKey: TUE }),
+    block('Gaming', at(20), at(22), { dayKey: TUE, tag: 'private' }),
+  ]
+  const reading = { title: 'reading', tag: 'private' as const, durationMin: 60 }
+
+  it('"reading 1h today" at 20:30 rests no started piece, and lands clear of it', () => {
+    const o = orderAsk(
+      day,
+      reading,
+      { dayKey: TUE },
+      { ...ctx(at(20, 30)), prefs: [...PREFS, gaming] }
+    )
+    expect(o.yields.map((b) => b.title)).toEqual([])
+    for (const p of [o.best, o.alternative])
+      expect(!!p && p.dayKey === TUE && p.startMin < at(22) && p.endMin > at(20)).toBe(false)
+  })
+
+  it('the same piece not yet started still yields', () => {
+    const o = orderAsk(
+      day,
+      reading,
+      { dayKey: TUE },
+      { ...ctx(at(19, 30)), prefs: [...PREFS, gaming] }
+    )
+    expect(o.yields.map((b) => b.title)).toEqual(['Gaming'])
+  })
+})
+
+/* round 2, yellow: an offer reads the standing times that stand on its day */
+describe('task 101 — an offer reads the standing times of its own day', () => {
+  const STANDUP: PrefPayload[] = [
+    rule('priority', 'standup', { t: 'priority', rank: 2, tag: 'work' }),
+    said('time-default', 'standup', 'starts 09:30'),
+    said('duration-default', 'standup', '30m'),
+  ]
+  const sat = { dayKey: '2026-06-13', startMin: at(9), endMin: at(10) }
+
+  it('a work standing time holds its slot on a weekday, and leaves Saturday free', () => {
+    const c = { ...ctx(), prefs: STANDUP }
+    expect(isReal({ ...sat, dayKey: THU }, { title: 'reading' }, c)).toBe(false)
+    expect(isReal(sat, { title: 'reading' }, c)).toBe(true)
+  })
+})
