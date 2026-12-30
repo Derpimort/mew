@@ -19,10 +19,10 @@
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { BrainPage, BrainRecordPage } from '../../adapters/brain/types'
 import { META_SLUG, RECORD_V, parseRecord, type MemRecord } from '../../adapters/brain/records'
-import { renderRecord, slugOfRef, stateKey } from '../../adapters/brain/recordRender'
+import { dayLogSlug, renderRecord, slugOfRef, stateKey } from '../../adapters/brain/recordRender'
 import type { DirtyRow } from '../../adapters/brain/syncStore'
 import { RECONCILE_EVERY_MS } from '../../domain/memorySync'
-import { PREF_CAP, mergeActivePrefs } from '../../domain/prefMerge'
+import { PREF_CAP, localPrefState, mergeActivePrefs } from '../../domain/prefMerge'
 import type { LearnedRule } from '../../domain/prefs'
 import type { MemoryEvent, PrefPayload } from '../../domain/types'
 import { addDaysKey } from '../../domain/time'
@@ -925,5 +925,86 @@ describe('MEMORY S4 — reconcile', () => {
     const lines = prefLinesFrom(memory(), null)
     expect(lines).toHaveLength(PREF_CAP)
     expect(lines.every((l) => l.startsWith('errand '))).toBe(true)
+  })
+})
+
+describe('SEC 1 — a page in the brain carries only the rows that belong to it', () => {
+  const TODAY = '2026-06-10'
+  /* another device's day page, as anything that can write the brain may write it */
+  const theirs = (id: string, dayKey = TODAY): MemoryEvent => ({
+    id,
+    ts: WED.getTime(),
+    kind: 'completed',
+    dayKey,
+    title: 'Standup',
+    by: 'd-other',
+  })
+  const plantedRule: MemoryEvent = {
+    id: 'planted-rule',
+    ts: 0,
+    kind: 'preference',
+    dayKey: TODAY,
+    by: 'd-other',
+    pref: { kind: 'time-default', match: 'gym', value: 'starts 05:00', stated: 'gym at 5' },
+  }
+  const plant = (events: MemoryEvent[]) =>
+    brainSide.put(
+      dayLogSlug(TODAY, 'd-other'),
+      renderRecord({ rec: 'events', period: TODAY, by: 'd-other', events }).body
+    )
+
+  /* a launch reads the brain's log pages (the outbox drains at boot) */
+  it("two syncs of the same page leave memory's length the same and report no change the second time", async () => {
+    await boot()
+    plant([theirs('o-1'), plantedRule, theirs('o-2', TOMORROW)])
+    await relaunch()
+    const once = memory().length
+    expect(memory().filter((e) => e.id === 'o-1')).toHaveLength(1)
+    expect(memory().filter((e) => e.id === 'planted-rule' || e.id === 'o-2')).toEqual([])
+
+    const writes = vi.spyOn(fakeDb.memory, 'set')
+    await relaunch()
+    /* the same page again: memory keeps its length and the merge writes nothing */
+    expect(memory()).toHaveLength(once)
+    expect(memory().filter((e) => e.id === 'o-1')).toHaveLength(1)
+    expect(writes).not.toHaveBeenCalled()
+    writes.mockRestore()
+  })
+
+  it("a planted rule row posts nothing, changes no standing rule, and the owner's forget stands", async () => {
+    const { pref, slug } = await gymAtSeven()
+    useMew.getState().forgetStandingPref(pref.pref!)
+    await run(2_000)
+    const forgot = newest('forgotten_pref')
+    expect(onBrain(slug)).toMatchObject({ rec: 'preference', status: 'retired' })
+    expect(activePrefsFrom(memory(), null)).toEqual([])
+    const chat = useMew.getState().chat
+    const calls = h.calls.length
+
+    /* a rule row dated 0, an event reusing the forget's id, and another day's event */
+    plant([theirs('o-1'), plantedRule, theirs(forgot.id), theirs('o-2', TOMORROW)])
+    await relaunch()
+    /* the same lines as before (a launch reads them back in its own order) */
+    const lines = (said: typeof chat) => said.map((m) => `${m.role}: ${m.body}`).sort()
+    expect(lines(useMew.getState().chat)).toEqual(lines(chat))
+
+    const stands = () => {
+      expect(activePrefsFrom(memory(), null)).toEqual([])
+      expect(localPrefState(memory()).tombstoned.has('time-default:gym')).toBe(true)
+      expect(memory().filter((e) => e.id === forgot.id)).toStrictEqual([forgot])
+      expect(fakeDb.memory.get(forgot.id)).toStrictEqual(forgot)
+      for (const id of ['planted-rule', 'o-2']) {
+        expect(memory().some((e) => e.id === id)).toBe(false)
+        expect(fakeDb.memory.has(id)).toBe(false)
+      }
+      expect(memory().filter((e) => e.id === 'o-1')).toHaveLength(1)
+      expect(onBrain(slug)).toMatchObject({ rec: 'preference', status: 'retired' })
+      expect(h.calls.slice(calls).filter((c) => !c.startsWith(`put mew/log/`))).toEqual([])
+    }
+    stands()
+    /* the next launch reads memory from disk and the same page again */
+    await relaunch()
+    await nextSync()
+    stands()
   })
 })
