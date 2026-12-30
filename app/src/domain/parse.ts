@@ -330,16 +330,25 @@ function stripTimeWords(s: string): string {
     )
     .replace(/\bat\s+\d{1,2}(?::\d{2})?(?!\d)(?:\s*[ap]\.?m\b\.?)?/gi, ' ')
     .replace(/\b\d+(?:\.\d+)?\s*h(?:ours?)?\b/gi, ' ')
-    .replace(/\b\d+\s*m(?:in(?:utes?)?)?\b/gi, ' ')
+    .replace(/\b\d+\s*m(?:ins?|inutes?)?\b/gi, ' ')
     .replace(/\bon\s*$/i, ' ')
 }
 
-/** Split a multi-clause command on commas / " and " (but not inside short titles). */
+/** Split a multi-clause command on commas / " and " (but not inside short titles).
+    A part that only says a time, a day or a length ("…, tomorrow", "…, 2
+    hours") belongs to the clause before it (review of #292 at b68569f). */
 function clauses(text: string): string[] {
   return text
     .split(/,| and (?=(?:block|keep|move|add|schedule|free|hold)\b)/i)
     .map((s) => s.trim())
     .filter(Boolean)
+    .reduce<string[]>(
+      (out, part) =>
+        out.length && onlySpec(part)
+          ? [...out.slice(0, -1), `${out[out.length - 1]} ${part}`]
+          : [...out, part],
+      []
+    )
 }
 
 /* "gym is always at 7am" → a structured rule. Deliberate shapes only;
@@ -1255,13 +1264,29 @@ const FILLER = /^(?:something|some\s*time|me|it|this|that|anything|stuff)?$/i
 const PARTICLE = /^(?:around|up|out|over|through|about|ahead|back|off)\b/i
 /** a choice ("or") or a second clause after the ask: the sentence is a
     question, and reads as it did before (ruling 4473) */
-const CHOICE = /\b(?:or|if|so|because|but|unless|since|while|when)\b|,\s*\w/i
+const CHOICE = /\b(?:or|if|so|because|but|unless|since|while|when)\b/i
+/** the words a time, a day or a length is said with */
+const SPEC_WORDS =
+  /\b(?:for|at|on|in|from|to|until|till|by|the|next|this|a|an|and|about|around|half|hours?|hrs?|mins?|minutes?|week|noon|midnight|[ap]m)\b|[\d:.\-–]+/gi
+/** a comma starts a second clause when what follows it says more than a
+    time, a day or a length: ", 2 hours" and ", tomorrow" belong to the ask
+    (review of #292 at b68569f) */
+const onlySpec = (part: string) => stripTimeWords(part).replace(SPEC_WORDS, ' ').trim() === ''
+const secondClause = (ask: string) =>
+  ask
+    .split(',')
+    .slice(1)
+    .some((part) => !onlySpec(part))
 
 /** What closes a block ask and names nothing (review of #292 at aab12ed):
-    "please"/"thanks" at the end, and where it goes ("to my calendar"). */
+    "please"/"thanks" at the end, and where it goes ("to my calendar"). "in my
+    diary" stays a title's own words ("write in my diary", review of b68569f). */
 function stripTails(s: string): string {
   return s
-    .replace(/\s+(?:to|on|in|into)\s+(?:the|my)\s+(?:calendar|schedule|diary)\b/gi, ' ')
+    .replace(
+      /\s+(?:(?:to|on|onto|into)\s+(?:the|my)\s+(?:calendar|schedule|diary)|in\s+(?:the|my)\s+(?:calendar|schedule))\b/gi,
+      ' '
+    )
     .replace(/[\s,]+(?:please|pls|thanks|thank\s+you)[\s.!]*$/i, '')
     .trim()
 }
@@ -1281,7 +1306,8 @@ export function parseCommand(text: string, now: Date): ScheduleIntent {
   const lead = said.match(LEAD_IN)
   if (!lead?.[0].trim()) return parseSaid(said, now)
   const rest = said.slice(lead[0].length).replace(/\s*\?+\s*$/, '')
-  if (CHOICE.test(stripTails(rest))) return parseSaid(said, now)
+  const asked = stripTails(rest)
+  if (CHOICE.test(asked) || secondClause(asked)) return parseSaid(said, now)
   const ask = parseSaid(rest, now)
   const real = (title: string) => {
     const t = title.replace(/[^\w\s]/g, '').trim()
