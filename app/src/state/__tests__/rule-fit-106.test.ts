@@ -51,7 +51,7 @@ const h = (n: number) => n * 60
 const lunch = (dayKey: string, startMin: number): Block => ({
   id: `lunch-${dayKey}`,
   title: 'Lunch',
-  tag: 'personal',
+  tag: 'private',
   dayKey,
   startMin,
   endMin: startMin + 60,

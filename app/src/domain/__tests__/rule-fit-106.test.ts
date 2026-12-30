@@ -27,7 +27,7 @@ const block = (
 ): Block => ({
   id,
   title,
-  tag: 'personal',
+  tag: 'private',
   dayKey,
   startMin,
   endMin,
@@ -147,8 +147,14 @@ describe("task 106: Settings' meal row reads what was taught", () => {
     const noLength = pref('anchor', 'dinner', { t: 'anchor', atMin: h(19), toleranceMin: 15 })
     expect(taughtMeal([noLength], 'dinner')).toBeNull()
     expect(taughtMeal([WALK], 'lunch')).toBeNull()
-    expect(taughtMealText(LUNCH)).toEqual({ starts: 'starts 12:00 – 13:00', length: '30 min' })
-    expect(taughtMealText(DINNER)).toEqual({ starts: 'at 19:00', length: '60 min' })
+    expect(taughtMealText(taughtMeal([LUNCH], 'lunch')!)).toEqual({
+      starts: 'starts 12:00 – 13:00',
+      length: '30 min',
+    })
+    expect(taughtMealText(taughtMeal([DINNER], 'dinner')!)).toEqual({
+      starts: 'at 19:00',
+      length: '60 min',
+    })
   })
 
   it("a tap on the row writes the same rule again: its kind and name, the window's width kept, the rule's own words", () => {
