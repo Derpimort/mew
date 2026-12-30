@@ -41,15 +41,19 @@ const ACTIVITY =
    private, wherever they stand, unless the title reads as work (task 145): a
    work object right after the word ("training budget review", "Fitness
    tracker data review", "Games analytics review"), a work audience ("Training
-   plan for new hires"), the word as a verb ("Exercise the release checklist",
-   "Training the new hires") or a work area right before it ("Security
-   training"). "Workout plan" and "Fitness tracker" stay the owner's */
+   plan for new hires"), the word as a verb on a work object or audience
+   ("Exercise the release checklist", "Training a new hire": an article alone
+   is the owner's own, as in "Exercise the dog" or "Training a 10k") or a
+   work area right before it ("Security training"). "Workout plan" and
+   "Fitness tracker" stay the owner's */
 const ACTS = '(fitness|workouts?|exercis\\w*|training)|gaming|games'
 const AREAS =
   'security|compliance|onboarding|sales|product|staff|employees?|customers?|clients?|safety|leadership|management|vendor|privacy|new[\\s-]hires?'
+const OBJECTS =
+  '(?:budget|review|checklist|report|doc|deck|material|module|model)s?|data|analytics|polic(?:y|ies)'
 const LIFE_ACTS = new RegExp(`\\b(?:${ACTS})\\b`, 'i')
 const WORK_READING = new RegExp(
-  `\\b(?:${ACTS})\\s+(?:(?:plan|tracker)s?\\s+)?(?:(?:budget|review|checklist|report|doc|deck|material|module)s?|data|analytics|polic(?:y|ies))\\b|\\b(?:exercis\\w*|training)\\s+(?:the|an?|our)\\s|\\b(?:for\\s+(?:${AREAS})|(?:${AREAS})\\s+(?:${ACTS}))\\b`,
+  `\\b(?:${ACTS})\\s+(?:(?:plan|tracker)s?\\s+)?(?:${OBJECTS})\\b|\\b(?:exercis\\w*|training)\\s+(?:the|an?|our)\\s+(?:\\w+\\s+){0,2}(?:${OBJECTS}|${AREAS})\\b|\\b(?:for\\s+(?:${AREAS})|(?:${AREAS})\\s+(?:${ACTS}))\\b`,
   'i'
 )
 const REST_WORDS = /\b(rest|break|recover|nap|unwind|off)\b/i

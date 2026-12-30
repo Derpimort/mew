@@ -385,10 +385,10 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   sessions of them as work. A block you tagged yourself keeps its tag, also when you tag a block
   that already had it.
 - Training, exercise, a workout and fitness count as health, and gaming and games as life, however
-  you write them ("Workout - legs", "Football training", "Training run", "Gaming - Elden Ring"). A
-  work block that names one, such as "Training plan for new hires", "Exercise the release
-  checklist", "Security training" or "Compliance training", stays work, also once you teach a rule
-  of the same name.
+  you write them ("Workout - legs", "Football training", "Training run", "Exercise the dog",
+  "Gaming - Elden Ring"). A work block that names one, such as "Training plan for new hires",
+  "Exercise the release checklist", "Security training" or "Compliance training", stays work, also
+  once you teach a rule of the same name.
   Paperwork, housework and chores stay life wherever they appear. The line that says what now
   counts apart from work names the blocks it moved ("I count training apart from work now: leg
   training"), up to three and then how many more, and "put them back" names what it puts back.
