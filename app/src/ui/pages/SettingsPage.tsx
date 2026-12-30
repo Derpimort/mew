@@ -14,6 +14,7 @@ import {
 import {
   brainIsOn,
   mewBrain,
+  mewBrainMissed,
   RESTORE_WAITS,
   standingRulebook,
   useMew,
@@ -63,7 +64,20 @@ const TAGS: VisibleTag[] = ['work', 'private', 'health']
 const VIS_CLASS = { details: 'det', busy: 'busy', hidden: 'hid' } as const
 const VIS_LABEL = { details: 'details', busy: 'busy', hidden: 'hidden' } as const
 
-function SetRow({ t, s, children }: { t: string; s?: string; children: ReactNode }) {
+/** One settings row: its title and line, and its controls. `under` sits
+    beneath the line, in the line's own column, so a button there leaves the
+    line its width (#293). */
+function SetRow({
+  t,
+  s,
+  under,
+  children,
+}: {
+  t: string
+  s?: string
+  under?: ReactNode
+  children: ReactNode
+}) {
   const titleId = useId()
   return (
     <div className="set-row fit">
@@ -72,6 +86,7 @@ function SetRow({ t, s, children }: { t: string; s?: string; children: ReactNode
           {t}
         </div>
         {s && <div className="rs">{s}</div>}
+        {under && <div className="ru">{under}</div>}
       </div>
       <div className="rc">
         {/* a switch in this row is named by the row's title */}
@@ -1367,6 +1382,8 @@ export function PrivacyModelCard() {
   /* brain health: probed while ANY brain is live (sidecar included), re-probed
      on edits and on each sidecar beat — a reconnect means a new port */
   const [brainUp, setBrainUp] = useState<boolean | null>(null)
+  /* PERF 2: the probe answered "no" because the brain's chunk did not arrive */
+  const [brainMissed, setBrainMissed] = useState(false)
   useEffect(() => {
     if (!effectiveOn) {
       // Clearing the probe result when the row goes inert syncs UI state with an
@@ -1378,7 +1395,9 @@ export function PrivacyModelCard() {
     }
     let alive = true
     void mewBrain.health().then((ok) => {
-      if (alive) setBrainUp(ok)
+      if (!alive) return
+      setBrainUp(ok)
+      setBrainMissed(!ok && mewBrainMissed())
     })
     return () => {
       alive = false
@@ -1575,12 +1594,26 @@ export function PrivacyModelCard() {
              on-device (still helpful), never broken; an OFF brain says the
              on-device floor still learns and applies (#329) */
           effectiveOn && brainUp === false
-            ? 'Not answering right now — MEW is running on your on-device memory; nothing is lost.'
+            ? brainMissed
+              ? NOT_LOADED.brainRow
+              : 'Not answering right now — MEW is running on your on-device memory; nothing is lost.'
             : settings.brainEnabled
               ? `Enriching your on-device memory with cross-session recall — gbrain at ${settings.brainUrl}.`
               : brainSidecar !== 'off'
                 ? 'A built-in brain runs on this machine (status below), enriching your on-device memory. Toggle on to point MEW at your own gbrain instead.'
                 : 'MEW learns and applies on this device. A gbrain adds cross-session recall on top — off means nothing leaves this tab.'
+        }
+        under={
+          /* PERF 2: the brain's chunk did not arrive; a reload brings it
+             (lazy-load rule 7), once the pending writes are saved. It sits
+             under the line, so the line keeps its width (#293). */
+          effectiveOn &&
+          brainUp === false &&
+          brainMissed && (
+            <Button variant="primary" size="sm" onClick={() => void reloadMew(writesSettled)}>
+              reload MEW
+            </Button>
+          )
         }
       >
         {/* the controls wrap onto further lines, right-aligned, when the card is

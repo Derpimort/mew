@@ -129,7 +129,6 @@ import {
   type BrainMove,
   type LedgerTimes,
 } from './brainSync'
-import { createGbrainHttp } from '../adapters/brain/gbrainHttp'
 import type { BrainPage, BrainPort } from '../adapters/brain/types'
 import type { StateRef } from '../domain/memorySync'
 import type { BrainSyncStore, ChatDigest, KeptRule } from '../adapters/brain/syncStore'
@@ -141,23 +140,8 @@ import {
   type ImportReport,
   type RestoreAside,
 } from '../adapters/storage-port'
-import {
-  type BlockEventKind,
-  blockEventPage,
-  chatBatchPage,
-  condenseChatPage,
-  condensedChatSlug,
-  debriefPage,
-  forgottenPrefPage,
-  forgottenRulePage,
-  knownProjectsFrom,
-  learnedRulePage,
-  makeChatBatcher,
-  parsePrefBody,
-  peopleFrom,
-  prefPage,
-  slugify,
-} from '../adapters/brain/senses'
+import type { BlockEventKind } from '../adapters/brain/senses'
+import { knownProjectsFrom, slugify } from '../adapters/brain/senseNames'
 import {
   PREF_CAP,
   brainOnlyPrefKeys,
@@ -332,7 +316,8 @@ import {
 } from '../adapters/calendar/merge'
 import type { RemoteCalendar } from '../adapters/calendar/types'
 import { ReauthRequiredError } from '../adapters/calendar/types'
-import { firstUse, NOT_LOADED, SEED_LANDED } from './firstUse'
+import { BRAIN_LANDED, firstUse, NOT_LOADED, SEED_LANDED } from './firstUse'
+import { lazyBrain, type BrainStack } from './lazyBrain'
 import { trackWrites, writesSettled } from './pendingWrites'
 import { reloadMew, reloadOffer } from './reloadMew'
 import { isSeedRow } from '../domain/seedRow'
@@ -340,12 +325,19 @@ import { printWeek, untouchedSeed } from './seedPrint'
 import { keepWrites, type WriteHooks, type WriteKeeper } from './writeKeeper'
 import { heldLines } from './heldLines'
 import { downloadJson } from '../adapters/download'
+import type { OfferDoor } from './backupCare'
 
 /* PERF 1: the calendar's network side (Google, the two-way sync run, the .ics
    reader) and the first-run seed load on first use, each in its own chunk. A
    caller that finds the module already in goes on in the same turn. */
 const calendarLive = firstUse(() => import('../adapters/calendar/live'), 'runSync')
 const firstRunSeed = firstUse(() => import('./seed'), 'seed')
+/* the backup chunk (state/backupCare): what MEW says about this device's
+   copy and its backups, Settings' restore picker, a held backup's dated copy
+   (#291 J7) and DS-1's answers to the restore offer (PERF 16). hydrate
+   starts it in its one wait; each use waits for that load (withBackupCare),
+   and a tap on the offer before it is in waits in nudgeAction. */
+const backupCare = firstUse(() => import('./backupCare'), 'answerOffer')
 
 /** The settings an owner moved off their defaults: a late seed fills only the
     rest, so a choice made on a start without the seed is kept. */
@@ -397,36 +389,13 @@ const fileOf = (where: string) => where.slice(where.lastIndexOf('/') + 1)
    `settled` marks an earlier open offer as answered by this one */
 let sayBackup: (message: ChatMessage, settled?: string) => void = () => {}
 
-/* #291 J7: the backup side MEW needs only now and then (state/backupCare:
-   what it says about this device's copy and its backups, the restore
-   picker, a held backup's dated copy) is a chunk of its own, off main.
-   hydrate starts it once the week is on screen (its one Promise.all), and
-   each use waits for it here. The keeper's lines and the open-failed line
-   stay in main (heldLines). */
-type BackupCare = typeof import('./backupCare')
-type BackupLines = BackupCare['backupLines']
-let backupCare: BackupCare | null = null
-let backupCareLoad: Promise<void> | null = null
-
-/** Load the backup chunk once; a failed chunk load tries again on the next
-    call. Resolves when the attempt ends (`backupCare` says whether it is in). */
-function loadBackupCare(): Promise<void> {
-  backupCareLoad ??= import('./backupCare').then(
-    (m) => {
-      backupCare = m
-    },
-    () => {
-      backupCareLoad = null
-    }
-  )
-  return backupCareLoad
-}
+/* #291 J7: the backup side MEW needs only now and then is a chunk of its
+   own, off main (the backupCare loader above). The keeper's lines and the
+   open-failed line stay in main (heldLines). */
+type BackupLines = (typeof import('./backupCare'))['backupLines']
 
 /** The backup chunk once it is in; null when it did not arrive. */
-async function withBackupCare(): Promise<BackupCare | null> {
-  await loadBackupCare()
-  return backupCare
-}
+const withBackupCare = () => backupCare.load()
 
 /** Post the line `make` writes from the backup lines (sayBackup's
     `settled` as there). When their chunk did not arrive, the reload line goes
@@ -561,12 +530,23 @@ async function backupToDisk(): Promise<string | null> {
 
 /* the optional knowledge brain — config read per call so Settings edits
    (and the desktop sidecar's handshake) apply live; every method is a no-op
-   while no brain is on. effectiveBrain ranks: Settings opt-in > sidecar > off */
-const brain: BrainPort = createGbrainHttp({
-  url: () => effectiveBrain(useMew.getState().settings).url,
-  token: () => effectiveBrain(useMew.getState().settings).token,
-  enabled: () => effectiveBrain(useMew.getState().settings).on,
-})
+   while no brain is on. effectiveBrain ranks: Settings opt-in > sidecar > off.
+   PERF 2: the HTTP port and the page builders load on first brain use, in
+   their own chunk (state/lazyBrain.ts): with the brain on, hydrate starts it,
+   and every call made before it lands waits in one queue, in order. A chunk
+   that lands after a miss runs `brainBack`, which the store hands in once it
+   exists: what the miss left undone is offered again. */
+let brainBack: () => void = () => {}
+const brainChunk = lazyBrain(
+  {
+    url: () => effectiveBrain(useMew.getState().settings).url,
+    token: () => effectiveBrain(useMew.getState().settings).token,
+    enabled: () => effectiveBrain(useMew.getState().settings).on,
+  },
+  firstUse(() => import('../adapters/brain/brainStack'), 'createGbrainHttp'),
+  { landed: () => brainBack() }
+)
+const brain: BrainPort = brainChunk.port
 /** brain-on truth for the store's own gates — same ranking the port reads */
 const brainOn = () => effectiveBrain(useMew.getState().settings).on
 /* the brain outbox (MEMORY S3): with brainRecords on, every memory write
@@ -810,6 +790,9 @@ const FORGET_THAT = /^(?:forget|drop)\s+(?:that|it|this)(?:\s+one)?[.!]?$/i
 const QUERY_BRAIN_RACE_MS = 2500
 /** exposed for the Settings health dot — same instance the store writes through */
 export const mewBrain = brain
+/** PERF 2: the brain stack's last load ended without the chunk, so a reload
+    is what brings the brain back (lazy-load rule 7) */
+export const mewBrainMissed = () => brainChunk.missed()
 /** re-exported so the UI reads sidecar state through the store, not the adapter */
 export type { SidecarStatus } from '../adapters/brain/sidecar'
 
@@ -847,21 +830,22 @@ function refreshBrainPrefs(connected = false): void {
 let legacyDigestPull: { key: string; promise: Promise<void> } | null = null
 function pullLegacyChatDigests(): void {
   if (!brainOn()) return
-  if (
-    typeof brain.listChanged !== 'function' ||
-    typeof brain.getPage !== 'function' ||
-    typeof storage.getSyncValue !== 'function'
-  )
-    return
+  if (typeof storage.getSyncValue !== 'function') return
   const key = effectiveBrainKey(useMew.getState().settings)
   if (legacyDigestPull?.key === key) return
   const promise = (async () => {
+    /* the digest slugs come with the brain stack, and a port without the
+       feed (a stand-in) has nothing to import */
+    const stack = await brainChunk.load()
+    const port = brainChunk.loaded()
+    if (!stack || typeof port?.listChanged !== 'function' || typeof port.getPage !== 'function')
+      return
     const marker = `${LEGACY_DIGESTS_MARKER}${key}`
     if ((await storage.getSyncValue(marker)) === true) return
     const feed = await brain.listChanged(undefined, { tag: 'chat-digest' })
     if (effectiveBrainKey(useMew.getState().settings) !== key) return
     const local = await storage.loadChatDigests()
-    const known = new Set(local.map((digest) => condensedChatSlug(digest.dayKey)))
+    const known = new Set(local.map((digest) => stack.condensedChatSlug(digest.dayKey)))
     let imported = 0
     let failed = 0
     for (const change of feed.pages) {
@@ -929,17 +913,20 @@ function replayLocalPrefs(fromBrain: PrefPayload[]): void {
   const brainKey = effectiveBrainKey(s.settings)
   const listed = new Set(fromBrain.map(prefKey))
   void (async () => {
-    if (!(await brain.health())) return
+    /* the pages come with the brain stack (PERF 2): a stack that did not
+       arrive claims nothing, and its landing replays (brainBack) */
+    const stack = await brainChunk.load()
+    if (!stack || !(await brain.health())) return
     const todo = [
       ...plan.remember.map((p) => ({
         p,
         id: `${brainKey}|${prefKey(p)}|${p.value}`,
-        page: () => prefPage(p),
+        page: () => stack.prefPage(p),
       })),
       ...plan.forget.map((p) => ({
         p,
         id: `${brainKey}|${prefKey(p)}|forgotten`,
-        page: () => forgottenPrefPage(p),
+        page: () => stack.forgottenPrefPage(p),
       })),
     ].filter((t) => !replayedPrefs.has(t.id))
     if (!todo.length) return
@@ -965,7 +952,8 @@ function replayLocalPrefs(fromBrain: PrefPayload[]): void {
        throws, so the brain is asked whether it is still there after each */
     if (sent === null)
       for (const [i, t] of todo.entries()) {
-        if (!listed.has(prefKey(t.p)) && (await pageHolds(t.page().slug, t.p.value))) continue
+        if (!listed.has(prefKey(t.p)) && (await pageHolds(stack, t.page().slug, t.p.value)))
+          continue
         await brain.ingest(t.page())
         if (!(await brain.health())) return release(i)
         wrote = true
@@ -980,10 +968,10 @@ function replayLocalPrefs(fromBrain: PrefPayload[]): void {
 
 /** Whether the brain's page at `slug` holds a rule with this value (a port
     that cannot read a page holds nothing it can show). */
-async function pageHolds(slug: string, value: string): Promise<boolean> {
+async function pageHolds(stack: BrainStack, slug: string, value: string): Promise<boolean> {
   if (typeof brain.getPage !== 'function') return false
   const page = await brain.getPage(slug).catch(() => null)
-  return !!page?.body && parsePrefBody(page.body)?.value === value
+  return !!page?.body && stack.parsePrefBody(page.body)?.value === value
 }
 
 const prefRef = (p: Pick<PrefPayload, 'kind' | 'match'>): StateRef => ({
@@ -991,9 +979,9 @@ const prefRef = (p: Pick<PrefPayload, 'kind' | 'match'>): StateRef => ({
   key: prefKey(p),
 })
 /** a learned rule's page, for mirrorOff */
-const ruleOff = (rule: LearnedRule): [StateRef[], () => BrainPage[]] => [
+const ruleOff = (rule: LearnedRule): [StateRef[], (k: BrainStack) => BrainPage[]] => [
   [{ rec: 'learned_rule', key: rule.match }],
-  () => [learnedRulePage(rule)],
+  (k) => [k.learnedRulePage(rule)],
 ]
 
 /** Task 72: with the switch off, a rule change still reaches a connected
@@ -1001,16 +989,23 @@ const ruleOff = (rule: LearnedRule): [StateRef[], () => BrainPage[]] => [
     record, as the outbox writes it, at its record's page; a brain never
     moved takes the older page, as before. When the brain does not answer,
     the rule stays here, and a standing rule goes with the next connect's
-    replay. */
-function mirrorOff(refs: StateRef[], older: () => BrainPage[]): Promise<void> {
+    replay. The older pages come with the brain stack (PERF 2). */
+function mirrorOff(refs: StateRef[], older: (k: BrainStack) => BrainPage[]): Promise<void> {
   return records.offWrite(refs).then(
     async (sent) => {
-      if (sent === null) await Promise.all(older().map((p) => brain.ingest(p)))
+      if (sent === null) await olderPages(older)
     },
     (err: unknown) => {
       log.warn('brain/off-write', { note: 'the change is kept on this device' }, err)
     }
   )
+}
+
+/** the older pages, once the brain stack is in; a stack that did not arrive
+    sends none, and the rule stays here for the next connect's replay */
+async function olderPages(older: (k: BrainStack) => BrainPage[]): Promise<void> {
+  const k = await brainChunk.load()
+  if (k) await Promise.all(older(k).map((p) => brain.ingest(p)))
 }
 
 /** newest-first, deduped by kind+match — the standing rulebook, as data */
@@ -1250,13 +1245,20 @@ export interface MewState {
       ("since August 1", "the last three weeks", "this month") — + brain recall
       color. Never mutates — chat is where the reply lands, via the tool. */
   queryBrain(question: string): Promise<string>
+  /** PERF 2: resolves once the brain stack is in and every brain call made
+      before this one has run (at once while the brain is off; never rejects).
+      The brain's own calls wait for the stack by themselves: this is for a
+      caller that turns the brain on and then reads what it did. */
+  brainReady(): Promise<void>
   toggleComplete(blockId: string): void
   /** Record the conversational referent (#320) — the block the user just
       tapped (the detail card already knows its id). Keeps "it/that/this"
       resolving to what they're looking at, the same slot the executors set
       when they act, so a tap-then-"move it earlier" lands on the right block. */
   noteReferent(blockId: string): void
-  nudgeAction(msgId: string, actionId: string): void
+  /** A tap on a nudge's action. An answer to the restore offer gives the
+      promise of its work, done and said (its chunk may load first). */
+  nudgeAction(msgId: string, actionId: string): void | Promise<void>
   /* ── memory console (#330) — see & correct what MEW knows. Edits go through
      the same append-only memory the learn/remember paths write; a forget is
      honest (the rule is really gone from what applies, and recorded so it
@@ -2410,6 +2412,25 @@ export const useMew = create<MewState>((set, get) => {
       mewMsg(l.cleared(isTauri() ? backupPath().replace(/\/[^/]+$/, '') : null))
     )
   })
+  /* PERF 16: what DS-1's answers to the offer (state/backupCare) use of the store */
+  const offerDoor: OfferDoor = {
+    latest: LATEST_FILE,
+    offered: () => get().settings.backupOffer,
+    held: () => heldBackup,
+    hold: (json) => {
+      heldBackup = json
+    },
+    save: saveMachineSettings,
+    queueBackup,
+    say: (body) => post([mewMsg(body)]),
+    offer: (body, retry) => post([restoreNudge(body, retry)]),
+    restore: restoreBackup,
+    settleKeep,
+    waits: (outcome) => {
+      if (outcome === 'needs-reload') get().noteNotLoaded(NOT_LOADED.desktop)
+      post([restoreNudge(RESTORE_WAITS)])
+    },
+  }
 
   /* persistence helpers (fire-and-forget; IndexedDB failures must never block the week) */
 
@@ -2693,11 +2714,20 @@ export const useMew = create<MewState>((set, get) => {
       are inseparable: once offered — even if this send silently fails while
       the sidecar is between deaths — the event is never offered again. `ts`
       must be the ts the matching MemoryEvent is logged with, or a later
-      replay window could half-overlap the event and double it. */
+      replay window could half-overlap the event and double it.
+      PERF 2: the claim goes with a send handed to a LOADED brain stack. While
+      the stack is on its way or missed, the event stays under the mark, and
+      the replay offers it, once, in order with the history it joins: when
+      this load lands, when a later one lands (brainBack), or at the next
+      start. The replay runs a microtask later, after the caller has logged
+      the event (every caller logs it in the same turn). */
   function ingestBlockEvent(b: Block, kind: BlockEventKind, atMin: number, ts: number) {
-    if (brainOn()) claimBrainOffer(effectiveBrainKey(get().settings), ts)
-    const known = knownProjectsFrom(get().blocks.map((x) => x.title)).keys()
-    void brain.ingest(blockEventPage(b, kind, b.dayKey, atMin, known))
+    /* the port sends nothing while no brain is on, so the page waits for one */
+    if (!brainOn()) return
+    if (!brainChunk.loaded()) return queueMicrotask(maybeBackfillBrain)
+    claimBrainOffer(effectiveBrainKey(get().settings), ts)
+    const known = [...knownProjectsFrom(get().blocks.map((x) => x.title)).keys()]
+    void brainChunk.ingestPage((k) => k.blockEventPage(b, kind, b.dayKey, atMin, known))
   }
 
   /* MEMORY S6b: put back the copy from before a restore: the local data,
@@ -3198,6 +3228,11 @@ export const useMew = create<MewState>((set, get) => {
       ]).keys(),
     ]
     void (async () => {
+      /* the pages come with the brain stack: a stack that did not arrive
+         claims nothing, so the history is offered again when it lands
+         (brainBack) or on the next start. A stack already in goes on in this
+         turn, so the first claim lands with the call. */
+      if (!brainChunk.loaded() && !(await brainChunk.load())) return
       for (const ev of events) {
         /* abort while the loop holds the thread, before claiming or sending:
            — a newer pass owns this brain (it re-selected from the advanced
@@ -3224,17 +3259,44 @@ export const useMew = create<MewState>((set, get) => {
           estimateSource: 'user',
         }
         const kind: BlockEventKind = ev.kind === 'completed' ? 'completed' : 'rolled'
-        await brain.ingest(blockEventPage(b, kind, ev.dayKey, minOfDay(new Date(ev.ts)), known))
+        await brainChunk.ingestPage((k) =>
+          k.blockEventPage(b, kind, ev.dayKey, minOfDay(new Date(ev.ts)), known)
+        )
       }
     })()
   }
 
+  /** PERF 2: an open "reload MEW" line for the brain reads as answered once
+      its stack is in */
+  function settleBrainOffers() {
+    if (!brainChunk.loaded()) return
+    for (const m of get().chat)
+      if (m.nudgeType === 'reload' && m.body === NOT_LOADED.brain && !m.resolved)
+        resolveNudge(m.id, BRAIN_LANDED)
+  }
+
+  /* the brain stack landed after a load that missed: what the miss skipped
+     runs now, as when a brain comes on (the rules' read and replay, the
+     legacy digests, the backfill), and its reload lines are answered */
+  brainBack = () => {
+    refreshBrainPrefs(true)
+    maybeBackfillBrain()
+    settleBrainOffers()
+  }
+
   /* chat → brain: user/mew turns batch into one timeline write per quiet
-     minute (nudges stay out — engine chatter isn't the user's story) */
-  const chatBatcher = makeChatBatcher((turns, day) => {
-    const page = chatBatchPage(turns, day)
-    if (page) void brain.ingest(page)
-  })
+     minute (nudges stay out — engine chatter isn't the user's story). The
+     batcher comes with the brain stack (PERF 2): a turn told while it loads
+     waits in the brain's queue, in order, and joins the batch when it lands */
+  let chatBatcher: ReturnType<BrainStack['makeChatBatcher']> | null = null
+  const chatToBrain = (turn: ChatMessage, day: string) =>
+    void brainChunk.load().then((k) => {
+      if (!k) return
+      chatBatcher ??= k.makeChatBatcher((turns, d) => {
+        void brainChunk.ingestPage((stack) => stack.chatBatchPage(turns, d))
+      })
+      chatBatcher.add(turn, day)
+    })
 
   /* ── chat condensation (#250 phase 2) ────────────────────────────────
      At the day-debrief moment, chat older than the horizon distills into one
@@ -3264,6 +3326,9 @@ export const useMew = create<MewState>((set, get) => {
     if (brainRecordsOn() && brainRecordsStatus()?.phase !== 'kept') return
     condenseInFlight = true
     try {
+      /* the digest page comes from the brain stack */
+      const stack = await brainChunk.load()
+      if (!stack) return
       const todayKey = dayKey(new Date(get().nowMs))
       /* everything before the first kept day (today − horizon) condenses */
       const cutoffTs = fromDayKey(addDaysKey(todayKey, -CONDENSE_HORIZON_DAYS)).getTime()
@@ -3278,7 +3343,7 @@ export const useMew = create<MewState>((set, get) => {
       }
       const pruneIds: string[] = []
       for (const [day, msgs] of byDay) {
-        const page = condenseChatPage(msgs, day)
+        const page = stack.condenseChatPage(msgs, day)
         if (page) {
           const lines = (page.body ?? '')
             .split('\n')
@@ -3290,7 +3355,7 @@ export const useMew = create<MewState>((set, get) => {
           /* the proof: the digest's link to its day page is readable back.
              Absent (brain down, write lost), the day stays — next debrief
              retries the same upsert. */
-          const linked = await brain.links(condensedChatSlug(day))
+          const linked = await brain.links(stack.condensedChatSlug(day))
           if (!linked.includes(`week/${day}`)) continue
         }
         /* page === null: the day held only nudges — engine chatter carries
@@ -3345,7 +3410,7 @@ export const useMew = create<MewState>((set, get) => {
     persistChat(msgs)
     if (brainOn()) {
       const day = dayKey(new Date(get().nowMs))
-      for (const m of msgs) if (m.role !== 'nudge') chatBatcher.add(m, day)
+      for (const m of msgs) if (m.role !== 'nudge') chatToBrain(m, day)
     }
     if (opts?.mirror && last.role === 'nudge') {
       /* the rituals announce themselves by name (#285); everything else keeps
@@ -4530,12 +4595,17 @@ export const useMew = create<MewState>((set, get) => {
   const personRecallPending = new Set<string>()
   function primePersonRecall(s: MewState, todayKey: string, nowMin: number) {
     if (!brainOn()) return
+    /* the names come with the brain stack (PERF 2): with it in, this runs on
+       the next microtask; on its way, once it lands */
+    void brainChunk.load().then((k) => k && primeFrom(k, s, todayKey, nowMin))
+  }
+  function primeFrom(k: BrainStack, s: MewState, todayKey: string, nowMin: number) {
     for (const b of week.blocksForDay(s.blocks, todayKey)) {
       if (b.status !== 'open' || b.optional || !week.isFixedTime(b)) continue
       const lead = b.startMin - nowMin
       if (lead < 0 || lead > 15) continue
       if (b.id in personRecall || personRecallPending.has(b.id)) continue
-      const people = peopleFrom(b.title)
+      const people = k.peopleFrom(b.title)
       if (!people.length) continue
       personRecallPending.add(b.id)
       const names = people.map((p) => p.split('/')[1]).join(', ')
@@ -4872,7 +4942,7 @@ export const useMew = create<MewState>((set, get) => {
          The same once-an-evening moment runs the condensation pass: old chat
          distills into digests and prunes (#250 phase 2, brain-gated). */
       if (n.type === 'debrief' && brainOn()) {
-        void brain.ingest(debriefPage(n.body, todayKey))
+        void brainChunk.ingestPage((k) => k.debriefPage(n.body, todayKey))
         void condenseOldChat()
       }
     }
@@ -7692,7 +7762,7 @@ export const useMew = create<MewState>((set, get) => {
        sides (slug = kind+match in the brain; newest event wins locally) */
     logMemory({ kind: 'preference', dayKey: dayKey(new Date(get().nowMs)), pref })
     if (brainOn() && !brainRecordsOn()) {
-      void mirrorOff([prefRef(pref)], () => [prefPage(pref)]).then(() => refreshBrainPrefs())
+      void mirrorOff([prefRef(pref)], (k) => [k.prefPage(pref)]).then(() => refreshBrainPrefs())
     }
     return `Remembered — ${pref.match} ${pref.value}.${standingSaid(before)}`
   }
@@ -7732,7 +7802,7 @@ export const useMew = create<MewState>((set, get) => {
     })
     /* MEMORY S3: with brain records on, the outbox carries the change */
     if (brainOn() && !brainRecordsOn())
-      void mirrorOff([prefRef(pref)], () => [forgottenPrefPage(pref)]).then(() =>
+      void mirrorOff([prefRef(pref)], (k) => [k.forgottenPrefPage(pref)]).then(() =>
         refreshBrainPrefs()
       )
     else refreshBrainPrefs()
@@ -7745,7 +7815,9 @@ export const useMew = create<MewState>((set, get) => {
     const today = dayKey(new Date(get().nowMs))
     for (const pref of prefs) logMemory({ kind: 'preference', dayKey: today, pref })
     if (brainOn() && !brainRecordsOn())
-      void mirrorOff(prefs.map(prefRef), () => prefs.map(prefPage)).then(() => refreshBrainPrefs())
+      void mirrorOff(prefs.map(prefRef), (k) => prefs.map((p) => k.prefPage(p))).then(() =>
+        refreshBrainPrefs()
+      )
   }
 
   /** M11 (task 72): an undo with the switch off and the brain on. The step's
@@ -7782,8 +7854,9 @@ export const useMew = create<MewState>((set, get) => {
     const now = get().nowMs
     const today = dayKey(new Date(now))
     const refs: StateRef[] = []
-    /* for a brain never moved: the older pages */
-    const pages: BrainPage[] = []
+    /* for a brain never moved: the older pages, built once the brain stack
+       is in (PERF 2) */
+    const pages: ((k: BrainStack) => BrainPage)[] = []
     /* the brain's own earlier copies, for their records */
     const theirs: MemoryEvent[] = []
     let cache = brainPrefs
@@ -7796,7 +7869,7 @@ export const useMew = create<MewState>((set, get) => {
       if (cache) cache = [...cache.filter((p) => prefKey(p) !== key), ...(copy ? [copy] : [])]
       if (mine) {
         refs.push(prefRef(mine))
-        pages.push(prefPage(mine))
+        pages.push((k) => k.prefPage(mine))
         prefsBack.push(mine)
       } else if (copy) {
         refs.push(prefRef(copy))
@@ -7807,7 +7880,7 @@ export const useMew = create<MewState>((set, get) => {
           dayKey: today,
           pref: copy,
         })
-        pages.push(prefPage(copy))
+        pages.push((k) => k.prefPage(copy))
       } else {
         if (!tombstoned.has(key))
           logMemory({
@@ -7816,7 +7889,7 @@ export const useMew = create<MewState>((set, get) => {
             pref: { kind: ref.kind, match: ref.match, value: '', stated: '' },
           })
         refs.push(prefRef(ref))
-        pages.push(forgottenPrefPage(ref))
+        pages.push((k) => k.forgottenPrefPage(ref))
       }
     }
     const unheld: string[] = []
@@ -7826,10 +7899,11 @@ export const useMew = create<MewState>((set, get) => {
       )
       refs.push({ rec: 'learned_rule', key: match })
       if (was?.kind === 'learned_rule' && was.rule) {
-        pages.push(learnedRulePage(was.rule))
+        const rule = was.rule
+        pages.push((k) => k.learnedRulePage(rule))
         rulesBack.push(was.rule)
       } else {
-        pages.push(forgottenRulePage(match))
+        pages.push((k) => k.forgottenRulePage(match))
         if (!was) unheld.push(match)
       }
     }
@@ -7837,7 +7911,7 @@ export const useMew = create<MewState>((set, get) => {
     void records
       .offWrite(refs, { rows: theirs })
       .then(async (sent) => {
-        if (sent === null) await Promise.all(pages.map((p) => brain.ingest(p)))
+        if (sent === null) await olderPages((k) => pages.map((build) => build(k)))
       })
       .catch((err: unknown) => {
         keepUndoneHere({ out: unheld, rules: rulesBack, prefs: prefsBack }, today)
@@ -8140,9 +8214,15 @@ export const useMew = create<MewState>((set, get) => {
        an empty history (#249) */
     if (recall.length) return recall.join('\n')
     const brainChecked = brainOn() && brainAnswered ? ' and the brain' : ''
+    /* PERF 2: a brain stack that did not arrive is one reload away; its line
+       and the "reload MEW" chip go to the chat once (lazy-load rule 7) */
+    const missed = brainOn() && !brainAnswered && brainChunk.missed()
+    if (missed) get().noteNotLoaded(NOT_LOADED.brain)
     const brainSilent =
       brainOn() && !brainAnswered
-        ? ` I'm running on what I know on-device — the brain stayed quiet just now, so it may know more; worth asking again in a moment.`
+        ? missed
+          ? ` I'm running on what I know on-device.`
+          : ` I'm running on what I know on-device — the brain stayed quiet just now, so it may know more; worth asking again in a moment.`
         : ''
     if (range.future)
       return `${rangeStartLabel(range, todayKey)} is still ahead, so the look back waits until it has happened.${brainSilent}`
@@ -9429,6 +9509,10 @@ export const useMew = create<MewState>((set, get) => {
       return execQueryBrain(question)
     },
 
+    async brainReady() {
+      await brainChunk.load()
+    },
+
     async hydrate() {
       subscribeUpdateOffers()
       connectSidecarBrain()
@@ -9628,11 +9712,13 @@ export const useMew = create<MewState>((set, get) => {
          beyond releasing whatever this session held */
       if (isTauri()) void syncCaptureHotkey(get().settings.globalCaptureHotkey)
       /* the week is set: the chip reply reader loads in its own chunk now,
-         and so do the backup lines (#291 J7); a line said meanwhile (DS-1's
-         word above, a put-back's) waits on this same load */
+         and so does the backup chunk (#291 J7, PERF 16); a line said
+         meanwhile (DS-1's word above, a put-back's) and a tap on the restore
+         offer wait on this same load. A failed load says nothing here: the
+         next use tries again, and says the reload line if it fails too */
       const reader = loadReplyReader()
       const planner = loadDayPlanner()
-      const lines = loadBackupCare()
+      const care = backupCare.load()
       /* inside the desktop shell its calls load at boot (PERF 6): the close
          flush asked for them at store creation, so this waits on that load */
       const shellCalls = isTauri()
@@ -9652,12 +9738,22 @@ export const useMew = create<MewState>((set, get) => {
       maybeBackfillBrain()
       maybeAskBrainRecords()
       void resumePutBack().catch(() => {})
+      /* PERF 2: with the brain on, its chunk loads now, off the first paint;
+         the brain calls above (the rules' read, the backfill, the tick's
+         person recall) wait for it in its one queue, ahead of this load's
+         own place in it. With the brain off it resolves at once and loads
+         nothing. */
+      const brainStack = brainChunk.load()
       /* nobody waits on hydrate to paint (App fires and forgets it); a caller
          that does (a test, a restore) gets the boot chunks in, and with the
          planner the morning pass that waited for it has run: its re-run is
-         queued on the same load, ahead of this await. This is the one wait
-         every boot shares. */
-      await Promise.all([reader, planner, lines, backupSaid, shellCalls])
+         queued on the same load, ahead of this await. With the brain, every
+         brain call made in hydrate has run. This is the one wait every boot
+         shares. */
+      await Promise.all([reader, planner, care, backupSaid, shellCalls, brainStack])
+      /* a reload line an earlier start left open is answered now the stack
+         is in */
+      settleBrainOffers()
     },
 
     loadChatDigests() {
@@ -9912,7 +10008,7 @@ export const useMew = create<MewState>((set, get) => {
         if (coalesceApology(closed)) return // #325: a repeated apology row is dropped
         spoke = true
         persistChat([closed])
-        if (brainOn()) chatBatcher.add(closed, dayKey(new Date(get().nowMs)))
+        if (brainOn()) chatToBrain(closed, dayKey(new Date(get().nowMs)))
       }
       /* one short, positive label per tool — what MEW is doing right now. The
          thinking row shows it while `thinking`; speak's finally clears it. */
@@ -10005,7 +10101,7 @@ export const useMew = create<MewState>((set, get) => {
                 persistChat([final])
                 /* streamed replies bypass post() — feed the sense directly,
                    same brain-on gate as post() */
-                if (brainOn()) chatBatcher.add(final, dayKey(new Date(get().nowMs)))
+                if (brainOn()) chatToBrain(final, dayKey(new Date(get().nowMs)))
               }
             }
             if (failed.length && adapter.id === 'rules') {
@@ -10063,7 +10159,7 @@ export const useMew = create<MewState>((set, get) => {
                 persistChat([final])
                 /* streamed replies bypass post() — feed the sense directly,
                    same brain-on gate as post() */
-                if (brainOn()) chatBatcher.add(final, dayKey(new Date(get().nowMs)))
+                if (brainOn()) chatToBrain(final, dayKey(new Date(get().nowMs)))
               } else if (final) set((s) => ({ chat: s.chat.filter((m) => m.id !== live.msgId) }))
             }
             if (abort.signal.aborted) {
@@ -10573,12 +10669,23 @@ export const useMew = create<MewState>((set, get) => {
          the offer stays open as it is and the reload line says what brings
          it. "start fresh" keeps the file whatever the disk answers, and its
          line says so, so it goes ahead */
-      if (msg.nudgeType === 'restore' && actionId !== 'decline' && !desktopShellLoaded()) {
-        void desktopShellReady().then((ok) =>
+      if (msg.nudgeType === 'restore' && actionId !== 'decline' && !desktopShellLoaded())
+        return desktopShellReady().then((ok) =>
           ok ? get().nudgeAction(msgId, actionId) : get().noteNotLoaded(NOT_LOADED.desktop)
         )
-        return
-      }
+      /* PERF 16: the offer's answers ride their own chunk (state/backupCare).
+         A tap before it is in waits for that one load and goes on through
+         here, so taps made during the load act once: the first answers the
+         offer, and the rest find it answered. When it does not arrive,
+         nothing is tried: the offer stays open as it is, and the reload line
+         says what brings it */
+      if (msg.nudgeType === 'restore' && !backupCare.ready())
+        return backupCare
+          .load()
+          .then((care) =>
+            care ? get().nudgeAction(msgId, actionId) : get().noteNotLoaded(NOT_LOADED.backupCare)
+          )
+      let answered: Promise<void> | undefined
 
       /* the two notification quick-actions (#305), routed through the doors the
          checkbox and a move already use — never a second mutation path, so a
@@ -11104,117 +11211,14 @@ export const useMew = create<MewState>((set, get) => {
           /* "later" defers the staged update — a pure dismissal, no restore, no
              outcome stats (update is a system offer, not an engine nudge) */
           break
-        /* restore is a system offer, not an engine nudge — no outcome stats */
-        /* DS-1: the backup the offer read and held; after a restart, the file
-           the offer names (settings.backupOffer), which nothing has written
-           since the offer */
-        case 'restore:accept': {
-          void (async () => {
-            const file = get().settings.backupOffer ?? LATEST_FILE
-            const latest = file === LATEST_FILE
-            const json = heldBackup ?? (await readBackup(file))
-            if (json === null) {
-              if (!(await hasBackup(file))) {
-                await saveMachineSettings({ backupHold: undefined, backupOffer: undefined })
-                queueBackup()
-                await sayBackupLine((l) => mewMsg(l.gone(backupPath(file))))
-                return
-              }
-              /* the file is there and did not open just now: it stays as it
-                 is, and the offer stays owed until it opens */
-              if (latest) await saveMachineSettings({ backupHold: 'keep' })
-              await sayBackupLine((l) => restoreNudge(l.outOfReach(backupPath(file), latest), true))
-              return
-            }
-            try {
-              /* a file that holds no MEW backup takes the catch's path: the
-                 file kept, the offer answered, one line naming the file (the
-                 restore posts nothing for it) */
-              const outcome = await restoreBackup(json)
-              if (outcome === 'not-a-backup')
-                throw new Error('the offered file is not a MEW backup')
-              if (outcome !== 'restored') {
-                /* G1: the restore waits for its way back; the offer stays
-                   as it was, with the backup it read, and its card says why */
-                heldBackup = json
-                if (outcome === 'needs-reload') get().noteNotLoaded(NOT_LOADED.desktop)
-                post([restoreNudge(RESTORE_WAITS)])
-                return
-              }
-              heldBackup = null
-            } catch (err) {
-              log.warn('backup/restore', { note: 'the backup stays on disk as it is' }, err)
-              heldBackup = null
-              /* the file stays; mew-backup.json is kept under a dated name
-                 before any next backup */
-              await saveMachineSettings({
-                ...(latest ? { backupHold: 'keep' as const } : {}),
-                backupOffer: undefined,
-              })
-              await sayBackupLine((l) => mewMsg(l.otherThanBackup(backupPath(file), latest)))
-            }
-          })()
+        /* restore is a system offer, not an engine nudge — no outcome stats.
+           DS-1's answers ("bring it back", "start fresh", "try again now")
+           are in their chunk (PERF 16), which the guard above has in */
+        case 'restore:accept':
+        case 'restore:decline':
+        case 'restore:retry':
+          answered = backupCare.ready()?.answerOffer(actionId, offerDoor)
           break
-        }
-        case 'restore:decline': {
-          void (async () => {
-            const file = get().settings.backupOffer ?? LATEST_FILE
-            if (file !== LATEST_FILE) {
-              /* the offer's backup is a kept copy already, and stays one */
-              heldBackup = null
-              await saveMachineSettings({ backupOffer: undefined })
-              await sayBackupLine((l) => mewMsg(l.freshStaysKept(backupPath(file))))
-              return
-            }
-            const json = heldBackup ?? (await readBackup())
-            if (json === null && !(await hasBackup())) {
-              await saveMachineSettings({ backupHold: undefined, backupOffer: undefined })
-              queueBackup()
-              return
-            }
-            await saveMachineSettings({ backupHold: 'keep', backupOffer: undefined })
-            const where = json === null ? null : await keepBackup(json)
-            if (where) {
-              heldBackup = null
-              await saveMachineSettings({ backupHold: undefined })
-              queueBackup()
-              await sayBackupLine((l) => mewMsg(l.freshKeptAs(where)))
-            } else await sayBackupLine((l) => mewMsg(l.freshCopyNext(backupPath())))
-          })()
-          break
-        }
-        /* DS-1: "try again now" on a backup that did not open */
-        case 'restore:retry': {
-          void (async () => {
-            const file = get().settings.backupOffer ?? LATEST_FILE
-            if (file !== LATEST_FILE) {
-              const json = await readBackup(file)
-              if (json !== null) {
-                heldBackup = json
-                await sayBackupLine((l) => restoreNudge(l.opened(backupPath(file))))
-              } else if (await hasBackup(file))
-                await sayBackupLine((l) =>
-                  restoreNudge(l.stillOutOfReach(backupPath(file), false), true)
-                )
-              else {
-                await saveMachineSettings({ backupOffer: undefined })
-                await sayBackupLine((l) => mewMsg(l.gone(backupPath(file))))
-              }
-              return
-            }
-            const kept = await settleKeep()
-            if (kept === 'unread')
-              await sayBackupLine((l) => restoreNudge(l.stillOutOfReach(backupPath(), true), true))
-            else if (kept === 'refused')
-              /* it opens; the copy waits for the disk, and the offer does not */
-              await sayBackupLine((l) => restoreNudge(l.openedCopyWaits(backupPath())))
-            else {
-              if (kept === 'gone') await sayBackupLine((l) => mewMsg(l.gone(backupPath())))
-              queueBackup()
-            }
-          })()
-          break
-        }
         /* start-by proposes the latest start; only an accept starts anything */
         case 'start-by:start': {
           get().startNow(String(payload.blockId))
@@ -11306,6 +11310,7 @@ export const useMew = create<MewState>((set, get) => {
           decline()
       }
       resolveNudge(msgId, label)
+      return answered
     },
 
     focusDay(key) {
