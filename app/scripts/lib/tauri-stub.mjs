@@ -1,6 +1,6 @@
 /* A complete stand-in for the desktop shell's `window.__TAURI__` (withGlobalTauri)
    so the Tauri-only surfaces render in a plain headless browser. It covers the
-   whole surface app/src/adapters/desktop.ts reads: fs, path, opener,
+   whole surface app/src/adapters/desktopShell.ts reads: fs, path, opener,
    window.getCurrentWindow, core.invoke, event.listen. A partial stub used to
    crash hydrate at `t.event.listen` (#31).
    Pass it to page.addInitScript(installTauriStub, options) BEFORE the first goto.
