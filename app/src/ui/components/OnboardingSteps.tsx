@@ -14,7 +14,7 @@ import { useState } from 'react'
 import { useMew } from '../../state/store'
 import { Button } from '../primitives'
 import { KeyProbeField } from './KeyProbeField'
-import { consoleUrl } from '../../adapters/model'
+import { consoleUrl } from '../../adapters/model/validate'
 import { OAUTH_PORTS } from '../../adapters/desktop'
 
 /** Google's own credentials console — where the user makes the OAuth client

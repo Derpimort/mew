@@ -40,6 +40,10 @@ const LAZY: { module: string; loader: string }[] = [
   { module: 'ui/components/allDayLane.ts', loader: 'ui/pages/MainPage.tsx' },
   { module: 'ui/components/lanes.ts', loader: 'ui/pages/MainPage.tsx' },
   { module: 'ui/components/hoverPreview.ts', loader: 'ui/pages/MainPage.tsx' },
+  /* PERF 17: the key probe, which only the key screens (Onboarding, opened from
+     MainPage; Settings) import. The build's `app` group takes every module on
+     the entry's static chain, so this guard is what keeps it in their chunk. */
+  { module: 'adapters/model/validate.ts', loader: 'ui/pages/MainPage.tsx' },
 ]
 
 function sourceFiles(dir: string): string[] {
