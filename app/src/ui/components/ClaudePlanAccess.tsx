@@ -14,6 +14,8 @@ import {
   checkClaude,
   claudeProbeState,
   claudeRouteView,
+  claudeSignInCheck,
+  claudeSignInNote,
   claudeSignedIn,
   isClaudePlanModel,
 } from '../../adapters/model/claudeProbe'
@@ -80,8 +82,8 @@ function fixLine(state: keyof typeof CLAUDE_PROBE_FIXES): ReactNode {
   return CLAUDE_PROBE_FIXES[state]
 }
 
-/* task 195: the line under the sign-in, as chat would say it, with each command and variable
-   name set as code */
+/* tasks 195 and 208: the line under the sign-in, as chat would say it, with each command,
+   variable and setting name set as code */
 const NOTE_CODE = new RegExp(`(${CLAUDE_NOTE_CODES.join('|')})`)
 function codeNote(note: string): ReactNode {
   return note.split(NOTE_CODE).map((part, i) => (i % 2 ? <code key={i}>{part}</code> : part))
@@ -101,7 +103,10 @@ export function ClaudePlanAccessCard({
 }: ClaudePlanAccessCardProps) {
   const state = checked ? claudeProbeState(desktop, probe) : null
   const view = claudeRouteView(probe, keysAside)
-  const note = view.note
+  /* task 208: the route's words first, else those for the sign-in Claude Code reports */
+  const method = probe?.authMethod
+  const note = claudeSignInNote(method, view.note)
+  const check = claudeSignInCheck(method, view)
   /* one chip checks again (MEW also checks when its window gets focus back) */
   const checkChip = onCheck && (
     <Button variant="chip" size="sm" onClick={onCheck} disabled={checking}>
@@ -146,12 +151,13 @@ export function ClaudePlanAccessCard({
       ) : (
         <>
           <p className="rs">
-            Claude Code {version} · {claudeSignedIn(probe?.authMethod, view.said)}.
+            Claude Code {version} · {claudeSignedIn(method, view.said)}.
           </p>
           {note && <p className="rs plan-fix">{codeNote(note)}</p>}
           {routeChip}
-          {/* the line's step sends the owner to a terminal: Check again stays beside it */}
-          {view.check && checkChip}
+          {/* the line's step sends the owner to a terminal or their settings: Check again
+              stays beside it */}
+          {check && checkChip}
           {/* the model choice shows once the route can run, so every pick here is one a
               turn can use */}
           <label className="rs plan-model">
