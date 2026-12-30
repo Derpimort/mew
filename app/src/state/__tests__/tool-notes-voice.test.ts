@@ -361,6 +361,20 @@ describe('PLANNER slice 7 — what tools return says what to do', () => {
       [...held, block({ id: 'paper', startMin: 7 * 60, endMin: 8 * 60 })],
       ['move the paperwork to the next free slot', 'move the gardening to the next free slot']
     )
+    /* task 71's lines, keyless: an end before its start, a time already
+       passed today, and a range past midnight */
+    await run(
+      'stated times',
+      TUE(16, 0),
+      [],
+      [
+        'block 15:00 to 14:00 today for paperwork',
+        'block 14:00 to 15:00 today for paperwork',
+        'block 23:00 to 01:00 today for deploy',
+      ]
+    )
+    expect(said.some((x) => /ends before it starts/.test(x.text))).toBe(true)
+    expect(said.some((x) => /has already passed today/.test(x.text))).toBe(true)
     /* a change, a read turn, then undo: undo reaches one message back, so
        the change stands, and the line says what stands rather than what was
        taken back (#275) */
