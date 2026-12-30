@@ -16,6 +16,7 @@ import {
   type PlannableHours,
   type PrefPayload,
   type Settings,
+  type SourceRef,
   type StoredScenario,
   type Tag,
   type ToolCardState,
@@ -67,7 +68,13 @@ import {
   splitSeriesFrom,
 } from '../domain/recurrence'
 import { liveNow } from '../domain/liveNow'
-import { aggregates, consolidate, interruptionsLastHour } from '../domain/memory'
+import {
+  aggregates,
+  consolidate,
+  interruptionsLastHour,
+  isDayEvent,
+  isoWeekKey,
+} from '../domain/memory'
 import {
   computeInsights,
   dayLoadAssessment,
@@ -314,6 +321,43 @@ const records = createBrainSync({
     return `${b.url}|${b.token}|${s.brainSidecar}`
   },
   memory: () => useMew.getState().memory,
+  mergeEvents: async (day, events) => {
+    const current = useMew.getState().memory
+    const before = current.filter((event) => isDayEvent(event) && event.dayKey === day)
+    if (
+      before.length === events.length &&
+      before.every((event, i) => JSON.stringify(event) === JSON.stringify(events[i]))
+    )
+      return false
+    useMew.setState({
+      memory: [...current.filter((event) => !isDayEvent(event) || event.dayKey !== day), ...events],
+    })
+    await storage.putMemory(events)
+    const kept = new Set(events.map((event) => event.id))
+    const removed = before.filter((event) => !kept.has(event.id)).map((event) => event.id)
+    if (removed.length) await storage.deleteMemory(removed)
+    return true
+  },
+  mergeSummaries: async (week, events) => {
+    const current = useMew.getState().memory
+    const inWeek = (event: MemoryEvent) =>
+      event.kind === 'weekly_summary' && isoWeekKey(event.dayKey) === week
+    const before = current.filter(inWeek)
+    if (
+      before.length === events.length &&
+      before.every((event, i) => JSON.stringify(event) === JSON.stringify(events[i]))
+    )
+      return false
+    useMew.setState({ memory: [...current.filter((event) => !inWeek(event)), ...events] })
+    await storage.putMemory(events)
+    const kept = new Set(events.map((event) => event.id))
+    const removed = before.filter((event) => !kept.has(event.id)).map((event) => event.id)
+    if (removed.length) await storage.deleteMemory(removed)
+    return true
+  },
+  reconciled: async () => {
+    if (isTauri()) await writeBackup(await storage.exportJson())
+  },
   ready: () => useMew.getState().hydrated,
   now: () => Date.now(),
   onClose: registerCloseFlush,
@@ -1195,6 +1239,8 @@ function streamedReply() {
   let msgId: string | null = null
   let buffer = ''
   let reasoning: string | undefined // the model's pre-tool plan (#166)
+  let sources: SourceRef[] | undefined // the pages the reply drew on (PLANNER 4)
+  const extras = () => ({ ...(reasoning ? { reasoning } : {}), ...(sources ? { sources } : {}) })
   const flush = () => {
     if (msgId == null) {
       msgId = uid()
@@ -1203,15 +1249,13 @@ function streamedReply() {
         role: 'mew',
         body: buffer,
         ts: nowFn(),
-        ...(reasoning ? { reasoning } : {}),
+        ...extras(),
       }
       useMew.setState((s) => ({ thinking: false, chat: [...s.chat, msg] }))
     } else {
       const id = msgId
       useMew.setState((s) => ({
-        chat: s.chat.map((m) =>
-          m.id === id ? { ...m, body: buffer, ...(reasoning ? { reasoning } : {}) } : m
-        ),
+        chat: s.chat.map((m) => (m.id === id ? { ...m, body: buffer, ...extras() } : m)),
       }))
     }
   }
@@ -1234,6 +1278,13 @@ function streamedReply() {
       reasoning = note
       if (msgId) flush()
     },
+    /** pin the reply's sources (PLANNER 4) to the open row; they arrive at the
+        end of the turn, so they land on the reply's last row. With no row open
+        they park and ride the next flush, like the reasoning note. */
+    attachSources(refs: SourceRef[]) {
+      sources = refs
+      if (msgId) flush()
+    },
     /** A tool card is about to land after reply text began (#282): detach the
         live row where it stands so post-tool deltas open a NEW mew row and the
         transcript stays strictly chronological (text → card → text). Returns
@@ -1246,6 +1297,7 @@ function streamedReply() {
       msgId = null
       buffer = ''
       reasoning = undefined
+      sources = undefined
       return closed
     },
   }
@@ -7611,8 +7663,15 @@ export const useMew = create<MewState>((set, get) => {
         }
         /* overnight consolidation (PRD §8): compact old raw events per ISO week */
         if (s.settings.overnightConsolidation) {
-          const result = consolidate(get().memory, new Date(nowMs), uid, records.origin().by)
-          if (result.removedIds.length) {
+          const fold = () => {
+            const result = consolidate(
+              get().memory,
+              new Date(nowMs),
+              uid,
+              records.origin().by,
+              (event) => !brainRecordsOn() || records.canFold(event)
+            )
+            if (!result.removedIds.length) return
             set({ memory: result.kept })
             queueBackup()
             const foldFailed = (err: unknown) =>
@@ -7639,6 +7698,10 @@ export const useMew = create<MewState>((set, get) => {
               })().catch(foldFailed)
             }
           }
+          /* A fold starts from the production merged read, including a weekly
+             summary another adopter landed since this install's last sync. */
+          if (brainRecordsOn()) void records.drain(true).then(fold)
+          else fold()
         }
         set({ lastTickDay: todayKey, guardUntilMin: null, guardDayKey: null })
         clearReferent() // a new day: yesterday's "it" no longer means anything (#320)
@@ -7830,6 +7893,12 @@ export const useMew = create<MewState>((set, get) => {
                    chat message. speak's finally clears it with the rest. */
                 if ('activity' in chunk) {
                   working(chunk.activity)
+                  continue
+                }
+                /* the pages or papers the reply drew on (PLANNER 4): data on
+                   the reply's message, shown as a sources row under it */
+                if ('sources' in chunk) {
+                  live.attachSources(chunk.sources)
                   continue
                 }
                 /* a reasoning chunk is the pre-action plan, not reply text — pin
