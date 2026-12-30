@@ -16,7 +16,7 @@ import { createHash } from 'node:crypto'
 import { writeFileSync } from 'node:fs'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { BASE_SCREENS } from './outsideTextScreens'
-import { desktopMock, freshStore, notifyMock, storageMock } from './storeHarness'
+import { desktopMock, fakeDb, freshStore, notifyMock, storageMock } from './storeHarness'
 
 /* the stand-in desktop shell: Claude Code installed and signed in, and MEW's tool
    server, whose requests the test sends as the child would */
@@ -1318,5 +1318,21 @@ describe("SEC 5d: a block placed or retitled under an invite's words keeps the i
       'thanks',
       [SAID, ODD[0]]
     )
+  })
+
+  /* a week an earlier build saved: a block it placed under an invite's words carries no
+     mark (that build marked none). The next start marks it as a place marks one now,
+     against the invites the week holds then, and keeps the mark in storage: the model
+     reads its words quoted from that start on, after the invite goes too */
+  it("a block an earlier build placed under an invite's words, read from the next start", async () => {
+    const saved = block('saved', ODD[0], 9 * 60, 30, undefined, addDaysKey(TODAY, 2))
+    await boot('key', [...oddWeek(), saved])
+    const kept = () => useMew.getState().blocks.find((b) => b.id === 'saved')
+    expect(kept()?.titleFrom).toBe('cal-work')
+    expect(kept()).toMatchObject({ title: ODD[0], startMin: 9 * 60, endMin: 9 * 60 + 30 })
+    await turnSendsQuoted('the start', [['list_blocks', { day: 'week' }]], 'thanks')
+    expect((fakeDb.blocks.get('saved') as Block | undefined)?.titleFrom).toBe('cal-work')
+    useMew.setState((s) => ({ blocks: s.blocks.filter((b) => b.external == null) }))
+    await turnSendsQuoted('the events gone', [['list_blocks', { day: 'week' }]], 'thanks again')
   })
 })

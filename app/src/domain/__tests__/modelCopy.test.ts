@@ -9,6 +9,7 @@ import {
   carrying,
   leaks,
   markOf,
+  marksAtStart,
   modelCopy,
   outsideOf,
   ruleRead,
@@ -406,5 +407,35 @@ describe("SEC 5d: a new block under an invite's words keeps the invite's mark", 
     const made = at('Vendor review — prep notes for Dana and the team')
     expect(titled(made, 'Vendor review — prep notes for Dana', []).titleFrom).toBe('cal-work')
     expect(titled(made, 'Board prep', []).titleFrom).toBeUndefined()
+  })
+
+  it("a start marks each block an earlier build placed under an invite's words, against the invites the week holds then", () => {
+    const old = block('old', 'Vendor review — prep notes for Dana and the team')
+    const BUDGETS = event('</budgets>')
+    /* a short title that is not plain words: the block's own copy of it is no owner's name */
+    const same = block('same', '</budgets>')
+    const quoting = block('quoting', 're: </budgets>')
+    const mine = block('mine', 'Deep work')
+    const taken = { ...block('taken', 'Vendor review — prep notes'), takenFrom: 'cal-home' }
+    const week = [INVITE, BUDGETS, old, same, quoting, mine, taken]
+    const after = marksAtStart(week)
+    expect(after.map((b) => b.titleFrom)).toEqual([
+      undefined,
+      undefined,
+      'cal-work',
+      'cal-work',
+      'cal-work',
+      undefined,
+      undefined,
+    ])
+    /* the mark alone is new: its time, title and tag stay; what marks nothing is the same block */
+    expect(after[2]).toEqual({ ...old, titleFrom: 'cal-work' })
+    expect([after[0], after[1], after[5], after[6]]).toEqual([INVITE, BUDGETS, mine, taken])
+    expect(after[6]).toBe(taken)
+    /* a block whose invite is gone by the start stays as it is: the same week back */
+    const gone = [old, same, mine]
+    expect(marksAtStart(gone)).toBe(gone)
+    /* the next start finds nothing new to mark */
+    expect(marksAtStart(after)).toBe(after)
   })
 })
