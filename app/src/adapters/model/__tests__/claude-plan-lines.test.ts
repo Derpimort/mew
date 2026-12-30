@@ -135,9 +135,20 @@ describe('the card’s Claude Code lines', () => {
     }
   })
 
-  it('word Claude Code’s sign-in: the plan by name, anything else plainly', () => {
+  it('word Claude Code’s sign-in: each kind it reports by name, anything else plainly', () => {
     expect(claudeSignedIn('claude.ai')).toBe('signed in with your Claude plan')
-    for (const raw of ['subscription', 'api_key', 'oauth_token', '', null, undefined])
+    /* task 208: the kinds Claude Code's auth status reports, by name */
+    expect(claudeSignedIn('oauth_token')).toBe(
+      'signed in with your Claude plan, through a token from claude setup-token'
+    )
+    expect(claudeSignedIn('api_key')).toBe('signed in with a Claude Console API key')
+    expect(claudeSignedIn('api_key_helper')).toBe('signed in with the key from apiKeyHelper')
+    expect(claudeSignedIn('third_party')).toBe('signed in through a cloud provider')
+    for (const raw of ['subscription', 'a_later_method', 'toString', '', null, undefined])
       expect(claudeSignedIn(raw)).toBe('signed in')
+    /* the route's own words come first (task 195) */
+    expect(claudeSignedIn('api_key', 'environmentKey')).toBe(
+      'signed in with the key in your environment'
+    )
   })
 })
