@@ -204,7 +204,14 @@ export function useGridDrag(H: number, onArm: () => void): GridDrag {
         reset() // never crossed threshold → a click; the block's onClick pins it
         return
       }
-      suppressClickRef.current = true // swallow the click that trails a real drag
+      /* swallow the click that trails a real drag, and only that one: it comes in this
+         input's turn, on the block, or on the grid when the drop carried the tile to
+         another column; once the turn ends the swallow goes, so the next click on a
+         block opens it (task 89) */
+      suppressClickRef.current = true
+      setTimeout(() => {
+        suppressClickRef.current = false
+      }, 0)
       reset()
       const changed = cur.mode === 'resize' ? isResized(cur) : isMoved(cur)
       if (!changed) return // dropped home → no-op, no chat

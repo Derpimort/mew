@@ -155,8 +155,14 @@ export function WeekColumns() {
   const H = WEEK_H - laneSpacePx(lane.lines)
 
   /* PERF 13: each day's timed blocks and their lanes, worked out once per
-     change of the blocks or the week, not in every render */
+     change of the blocks, the week or the grid's height, not in every render.
+     A block is laid out by what its tile draws (task 89): a tile is never
+     shorter than its 10 px line, or the half hour less 1 px the CSS keeps
+     (.nxb-blk.thin), and leaves 1 px clear after it, so a block shorter than
+     that takes that much of its day, and the block right after it sits beside
+     it, never under its tile. */
   const byDay = useMemo(() => blocksByDay(blocks), [blocks])
+  const drawnMin = Math.ceil(((Math.max(10, Math.min(12, H / 48 - 1)) + 1) * 24 * 60) / H - 1e-9)
   const dayLanes = useMemo(
     () =>
       new Map(
@@ -165,13 +171,13 @@ export function WeekColumns() {
           const slots = layoutLanes(
             day,
             (b) => b.startMin,
-            (b) => b.endMin,
+            (b) => Math.max(b.endMin, b.startMin + drawnMin),
             (b) => b.id
           )
           return [k, { day, slots }] as const
         })
       ),
-    [byDay, keys]
+    [byDay, keys, drawnMin]
   )
 
   /* Clicking a block pins its interactive details in the footer dock — reserved
@@ -481,6 +487,12 @@ export function WeekColumns() {
               }
               style={{ height: H }}
               onClick={(e) => {
+                /* the click that trails a drag dropped here is the drag's: it picks no
+                   day and closes no card */
+                if (consumeSuppressedClick()) {
+                  e.stopPropagation()
+                  return
+                }
                 if (!isSel) {
                   e.stopPropagation()
                   focusDay(isToday ? null : k)
@@ -584,10 +596,31 @@ export function WeekColumns() {
                         />
                       </>
                     )}
-                    <div className={'t' + (isSel ? '' : ' small') + (tiny ? ' tiny' : '')}>
-                      {done ? '✓ ' : ''}
-                      {inlineTime && <span className="ti">{fmtTime(b.startMin)} </span>}
-                      {b.title}
+                    <div
+                      className={
+                        't' +
+                        (isSel ? '' : ' small') +
+                        (tiny ? ' tiny' : '') +
+                        (inlineTime ? ' timed' : '')
+                      }
+                    >
+                      {inlineTime ? (
+                        /* the title first in the line's order, so when the start time
+                           and the title do not both fit, the time is the one that goes
+                           (.t.timed, task 89) */
+                        <>
+                          <span className="tt">
+                            {done ? '✓ ' : ''}
+                            {b.title}
+                          </span>
+                          <span className="ti">{fmtTime(b.startMin)}</span>
+                        </>
+                      ) : (
+                        <>
+                          {done ? '✓ ' : ''}
+                          {b.title}
+                        </>
+                      )}
                     </div>
                     {twoLine && (
                       <div className="m">

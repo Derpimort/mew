@@ -1125,6 +1125,29 @@
 .nxb-blk .t.tiny {
   font-size: 10px;
 }
+/* a one-line tile with room for its start time shows it ahead of the title, and the
+   title wins when both do not fit (task 89): the line is a row that runs right to left
+   and wraps, the title first in its order, so the time is the item that wraps, onto a
+   second line the line's own height hides, and the title, alone on the first line, sits
+   at the left and ends in an ellipsis only when it alone is too long */
+.nxb-blk .t.timed {
+  display: flex;
+  flex-direction: row-reverse;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  align-content: flex-start;
+  column-gap: 0.35em;
+  height: 1.2em;
+}
+.nxb-blk .t.timed .tt {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.nxb-blk .t.timed .ti {
+  flex: none;
+}
 /* inline start time on a wide single-line block — Google's "9:00 Standup" density */
 .nxb-blk .t .ti {
   font-family: 'JetBrains Mono', monospace;
