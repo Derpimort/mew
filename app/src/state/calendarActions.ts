@@ -116,17 +116,8 @@ export function importIcs(d: CalendarDeps, fileName: string, text: string): void
     result.skippedRules > 0
       ? ` (skipped ${result.skippedRules} monthly/yearly-recurring — they don't sit on the day grid)`
       : ''
-  /* a re-import that changes nothing says the events are already here (task 89):
-     "0 events landed" read as a failure */
-  const inWeek = merged.blocks.filter(
-    (b) => b.calendarRefs?.includes(calId) && b.dayKey >= win.startKey && b.dayKey < win.endKey
-  ).length
-  const landed =
-    merged.added || merged.updated || merged.removed || !inWeek
-      ? `${merged.added} event${merged.added === 1 ? '' : 's'} in this window landed in the week${merged.updated ? `, ${merged.updated} updated` : ''}${merged.removed ? `, ${merged.removed} gone since last import` : ''}`
-      : `its ${inWeek} event${inWeek === 1 ? ' in this window is' : 's in this window are'} already in the week, up to date`
   d.say(
-    `Imported ${sourceName} — ${landed}${optionalCount ? `, ${optionalCount} tentative/free (thin tint — they don't hold time)` : ''}${allDayCount ? `, ${allDayCount} all-day (a label on the day — no time held)` : ''}${skipped}. They're calendar facts: I plan around them, never over them.`
+    `Imported ${sourceName} — ${merged.added} event${merged.added === 1 ? '' : 's'} in this window landed in the week${merged.updated ? `, ${merged.updated} updated` : ''}${merged.removed ? `, ${merged.removed} gone since last import` : ''}${optionalCount ? `, ${optionalCount} tentative/free (thin tint — they don't hold time)` : ''}${allDayCount ? `, ${allDayCount} all-day (a label on the day — no time held)` : ''}${skipped}. They're calendar facts: I plan around them, never over them.`
   )
 }
 
