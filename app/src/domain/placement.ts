@@ -27,6 +27,7 @@ import type { PlacementNote } from './preview'
 import { scoreSlots, type SlotCandidate, type SlotQuery } from './scheduler'
 import { dayWord, fmtDowLong, fmtTime, fromDayKey, snapStart } from './time'
 import { conflictsWith, freeWindows, isAllDay, isBackground, isFixedTime } from './week'
+import { rankFor } from './plannerTerms'
 
 const DAY_MIN = 24 * 60
 /** the other-day tier looks this many days past the asked day */
@@ -243,7 +244,7 @@ export function placementTiers(
         (scope.fromMin == null || c.startMin >= scope.fromMin) &&
         c.endMin <= until
     )
-    .map((c) => asPlacement(c, 'fits', []))
+    .map((c) => asPlacement(c, 'fits', c.notes ?? []))
 
   /* 2. past-hours: the earliest human start on the asked day whose free air
      only holds it by running past the owner's usual end */
@@ -305,6 +306,7 @@ export function placementTiers(
               ? `${held} is held, so this is the nearest ${part} with room`
               : 'the nearest day with room',
           },
+          ...(top.notes ?? []),
         ])
       )
     if (scope.dayBound) {
@@ -321,6 +323,7 @@ export function placementTiers(
         otherDay.push({
           ...asPlacement(earliest, 'other-day', [
             { kind: 'other-day', text: 'the nearest day with room' },
+            ...(earliest.notes ?? []),
           ]),
           earliest: true,
         })
@@ -328,7 +331,10 @@ export function placementTiers(
   }
 
   /* 4. shares: inside the owner's hours on the asked day, the slot that shares
-     the fewest minutes with own flexible work (and nothing else) */
+     the fewest minutes with own flexible work (and nothing else). PLANNER 5:
+     rank comes first — the slot whose most important shared block ranks
+     lowest wins (an unranked block lowest of all), so the lower-ranked block
+     is the one that shares; with no priorities this is the fewest minutes. */
   const shares: Placement[] = []
   const shareable = (b: Block) =>
     b.dayKey === askDay && sharable(b, prefs) && !scope.keepIds?.includes(b.id)
@@ -336,18 +342,24 @@ export function placementTiers(
   if (flex.length) {
     const hard = blocks.filter((b) => !shareable(b))
     const end = Math.min(hours.endMin, until)
-    let pick: { startMin: number; overlap: number } | null = null
+    const weight = new Map(flex.map((b) => [b.id, rankFor(b, prefs) ?? Infinity]))
+    let pick: { startMin: number; top: number; overlap: number } | null = null
     for (const w of freeWindows(hard, askDay, from, end, bufferMin)) {
       const starts = new Set<number>()
       const tight = snapStart(w.startMin, w.endMin - dur)
       if (tight != null) starts.add(tight)
       for (let s = Math.ceil(w.startMin / 30) * 30; s + dur <= w.endMin; s += 30) starts.add(s)
       for (const s of [...starts].sort((a, b) => a - b)) {
-        const overlap = flex.reduce(
-          (sum, b) => sum + Math.max(0, Math.min(b.endMin, s + dur) - Math.max(b.startMin, s)),
-          0
+        const shared = (b: Block) =>
+          Math.max(0, Math.min(b.endMin, s + dur) - Math.max(b.startMin, s))
+        const overlap = flex.reduce((sum, b) => sum + shared(b), 0)
+        /* the most important block this start shares time with */
+        const top = Math.min(...flex.filter((b) => shared(b) > 0).map((b) => weight.get(b.id)!))
+        if (
+          overlap > 0 &&
+          (!pick || top > pick.top || (top === pick.top && overlap < pick.overlap))
         )
-        if (overlap > 0 && (!pick || overlap < pick.overlap)) pick = { startMin: s, overlap }
+          pick = { startMin: s, top, overlap }
       }
     }
     if (pick) {
