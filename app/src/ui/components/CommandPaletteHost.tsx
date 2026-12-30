@@ -47,6 +47,8 @@ export function CommandPaletteHost() {
     const onKey = (e: KeyboardEvent) => {
       const mod = e.metaKey || e.ctrlKey
       if (!mod) return
+      /* a following tab's pages take no command (task 77) */
+      if (useMew.getState().writerSeat === 'follower') return
       const k = e.key.toLowerCase()
       if (k === 'k' && !e.shiftKey) {
         e.preventDefault()

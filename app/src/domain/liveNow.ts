@@ -67,7 +67,7 @@ export function liveNow(blocks: Block[], todayKey: string, nowMin: number): Live
 
   if (current) {
     headline = headlineFor(current)
-    minutesLeft = current.endMin - nowMin
+    minutesLeft = current.endMin - nowMin // wall-clock minutes, across the DST hour too (time.ts)
     meta.push(`${minutesLeft} min left in this block`)
     if (current.protected) meta.push(`protected until ${fmtTime(current.endMin)}`)
   } else if (backgroundLive) {
