@@ -8,6 +8,7 @@ import { Button } from './ui/primitives'
 import { OpenFailed } from './ui/components/OpenFailed'
 import Preloader from './ui/react-bits/preloader'
 import { curtainLifted, loadMotionFeaturesAfterCurtain } from './ui/motion/lazyFeatures'
+import { bootTheme, keptTheme, THEME_KEY } from './ui/bootTheme'
 
 /* A following tab's line and the handlers that keep its pages read-only
    (task 77) load when a tab first follows: most tabs never do. Until they
@@ -45,16 +46,6 @@ const SettingsPage = lazy(() =>
    the week, and the inbox mounts only when navigated to. */
 const InboxPage = lazy(() => import('./ui/pages/InboxPage').then((m) => ({ default: m.InboxPage })))
 
-/* Task 235: the theme a start paints before the stored settings are in.
-   public/boot-theme.js reads the owner's choice before the first paint, from
-   the key below, and marks <html> boot-white; the root (and the boot curtain
-   inside it) takes the theme from that mark until the store has loaded. Once
-   it has, the choice is kept under the key: 'white' or 'carbon', nothing
-   else, so a backup and the copy on disk need none of it. */
-const THEME_KEY = 'mew-theme'
-const bootTheme = (): 'carbon' | 'white' =>
-  document.documentElement.classList.contains('boot-white') ? 'white' : 'carbon'
-
 /* 5s keeps liveNow's current/next flips feeling immediate; the dial's own
    1s clock handles the countdown, and sync/nudges self-throttle by time. */
 const TICK_MS = 5_000
@@ -65,7 +56,8 @@ export default function App() {
   const page = useMew((s) => s.page)
   const pet = useMew((s) => s.settings.pet)
   const storedTheme = useMew((s) => s.settings.themeMode)
-  const themeMode = hydrated ? storedTheme : bootTheme()
+  /* task 235: the boot script's mark until the store has loaded (ui/bootTheme.ts) */
+  const themeMode = hydrated ? keptTheme(storedTheme) : bootTheme()
   const uiFont = useMew((s) => s.settings.uiFont)
   const startProfile = useMew((s) => s.startProfile)
   const hydrate = useMew((s) => s.hydrate)
