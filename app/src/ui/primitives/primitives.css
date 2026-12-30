@@ -100,7 +100,7 @@
 }
 .lockcap {
   font-family: 'JetBrains Mono', monospace;
-  font-size: 8.5px;
+  font-size: 10px;
   font-weight: 700;
   letter-spacing: 0.1em;
   text-transform: uppercase;
@@ -481,8 +481,10 @@
   gap: 8px;
   margin-top: 10px;
 }
+/* the science line under a nudge: the same readable tier as the nudge's own
+   text (4.5:1 or more), set apart by its leading '#' */
 .tui-nudge .research {
-  color: var(--faint);
+  color: var(--muted);
 }
 /* option chips under a mew question (#254 · offer_choices) — same row rhythm
    as the nudge actions, indented to the log's 34px text gutter so the chips
@@ -707,7 +709,7 @@
 .nx-card .ctag {
   display: inline-block;
   font-family: 'JetBrains Mono', monospace;
-  font-size: 9px;
+  font-size: 10px;
   font-weight: 700;
   letter-spacing: 0.12em;
   text-transform: uppercase;
@@ -901,7 +903,7 @@
   justify-content: center;
   border: 1px dashed var(--line);
   border-radius: 14px;
-  color: var(--faint);
+  color: var(--muted);
   font-family: 'JetBrains Mono', monospace;
   font-size: 10.5px;
   letter-spacing: 0.05em;
