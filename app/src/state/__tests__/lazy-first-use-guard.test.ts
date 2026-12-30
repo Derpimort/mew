@@ -15,6 +15,8 @@ const ENTRY = path.join(SRC, 'main.tsx')
 
 /** Each lazy module, with the file that loads it through import(). */
 const LAZY: { module: string; loader: string }[] = [
+  { module: 'state/calendarChunk.ts', loader: 'state/store.ts' },
+  { module: 'state/calendarActions.ts', loader: 'state/store.ts' },
   { module: 'adapters/calendar/live.ts', loader: 'state/store.ts' },
   { module: 'adapters/calendar/google.ts', loader: 'state/store.ts' },
   { module: 'adapters/calendar/googleEvent.ts', loader: 'state/store.ts' },

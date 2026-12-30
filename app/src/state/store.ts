@@ -52,6 +52,7 @@ import {
 } from '../domain/time'
 import { rangeDayKeys, rangeStartLabel, readRange, stripRangePhrase } from '../domain/timeRange'
 import * as week from '../domain/week'
+import { lifeNames, livedEvents, placeTag, relabelLife } from '../domain/lifeTag'
 import { nextPartTitle, splitGeometry, SPLIT_MIN_PIECE } from '../domain/split'
 import {
   batchActsNow,
@@ -119,7 +120,6 @@ import {
 } from '../domain/nudges/engine'
 import type { NudgeInstance } from '../domain/nudges/library'
 import { coalesceNudges } from '../domain/nudges/queue'
-import { NEW_CALENDAR_DEFAULTS } from '../domain/project'
 import { createDexieStorage, type StoragePort } from '../adapters/storage'
 import {
   brainRecordsOn,
@@ -317,7 +317,6 @@ import { createNotifier, type NotifyActionId } from '../adapters/notify'
 import { logger } from '../adapters/logger'
 import {
   adoptOrphanedExternals,
-  dropCalendar,
   healAllDayBlocks,
   mergePull,
   syncWindow,
@@ -325,6 +324,7 @@ import {
 import type { RemoteCalendar } from '../adapters/calendar/types'
 import { ReauthRequiredError } from '../adapters/calendar/types'
 import { BRAIN_LANDED, firstUse, NOT_LOADED, SEED_LANDED } from './firstUse'
+import type { CalendarDeps } from './calendarActions'
 import { lazyBrain, type BrainStack } from './lazyBrain'
 import { trackWrites, writesSettled } from './pendingWrites'
 import { reloadMew, reloadOffer } from './reloadMew'
@@ -337,8 +337,11 @@ import type { OfferDoor } from './backupCare'
 
 /* PERF 1: the calendar's network side (Google, the two-way sync run, the .ics
    reader) and the first-run seed load on first use, each in its own chunk. A
-   caller that finds the module already in goes on in the same turn. */
-const calendarLive = firstUse(() => import('../adapters/calendar/live'), 'runSync')
+   caller that finds the module already in goes on in the same turn. PERF 7:
+   the calendar and settings actions' bodies ride the calendar chunk
+   (calendarChunk.ts). */
+const calendarLive = firstUse(() => import('./calendarChunk'), 'runSync')
+type CalendarChunk = typeof import('./calendarChunk')
 const firstRunSeed = firstUse(() => import('./seed'), 'seed')
 /* the backup chunk (state/backupCare): what MEW says about this device's
    copy and its backups, Settings' restore picker, a held backup's dated copy
@@ -741,6 +744,8 @@ const putBackLineId = (which: 'said' | 'wait' | 'again' | 'unread', id: string) 
   `${PUT_BACK_LINE}${which}-${id}`
 /** task 132: the tap that moves a series off what it shares time with */
 const SERIES_CLASH = 'series-clash-'
+/** task 103 R3: the life pass's one tap that puts what it moved back as work */
+const LIFE_BACK = 'life-back'
 
 /** The local data just after a restore, so a put-back can say what changed
     here since: each row printed, and the restore line (chat after it is new). */
@@ -1137,6 +1142,49 @@ export function standingRulebook(s: Pick<MewState, 'memory' | 'settings' | 'brai
   }
 }
 
+/** Task 103: the history the readers count from (the usual, the realistic
+    best, the energy bands, the insights): the events as recorded, read
+    through the rulebook's names (domain/lifeTag.ts livedEvents), so a past
+    session of something the owner keeps apart from work is not counted as
+    work. One selector for the store and the views; it reads again only when
+    memory, the week or the brain's rules change. */
+let livedCache: {
+  memory: MemoryEvent[]
+  blocks: Block[]
+  /** what the week gives the reading: its blocks tagged work by hand */
+  owned: string
+  fromBrain: PrefPayload[] | null
+  records: boolean
+  out: MemoryEvent[]
+} | null = null
+const ownedWork = (blocks: Block[]) =>
+  blocks
+    .filter((b) => b.tagBy === 'owner' && b.tag === 'work')
+    .map((b) => `${b.dayKey}|${b.title}`)
+    .join('\n')
+export function livedMemory(
+  s: Pick<MewState, 'memory' | 'blocks' | 'settings' | 'brainPrefs'>
+): MemoryEvent[] {
+  const fromBrain = brainIsOn(s.settings) ? s.brainPrefs : null
+  const records = brainRecordsOn()
+  const c = livedCache
+  /* a drag changes the week and not its hand tags: the same history, the
+     same array (reviewer-gate's yellow on #299) */
+  const owned = c?.blocks === s.blocks ? c.owned : ownedWork(s.blocks)
+  if (
+    c?.memory === s.memory &&
+    c.owned === owned &&
+    c.fromBrain === fromBrain &&
+    c.records === records
+  ) {
+    c.blocks = s.blocks
+    return c.out
+  }
+  const out = livedEvents(s.memory, activePrefsFrom(s.memory, fromBrain), s.blocks)
+  livedCache = { memory: s.memory, blocks: s.blocks, owned, fromBrain, records, out }
+  return out
+}
+
 /** The rulebook a drag reads (PLANNER 1b): the drop's reply (dragMove) and
     the hover cue (useGridDrag) both take it from here, so the window and the
     held time the cue shows are the ones the reply names. */
@@ -1279,6 +1327,15 @@ export interface MewState {
   syncing: boolean
   lastSyncAt: number
   syncError: string | null
+  /** PERF 7: the reload line a calendar settings tap got when the calendar
+      chunk was cut off; the Settings calendar card shows it with its chip
+      (as it shows a connect's or a sync's NOT_LOADED.calendarSync). Both
+      settle when the chunk lands. */
+  calendarReload: string | null
+  /** PERF 7 round 3: a Settings calendar tap waits for the calendar chunk.
+      The card's chunk controls wait with it (pressed, aria-busy), so a
+      second tap during the wait starts nothing; they free once it acts. */
+  calendarLanding: boolean
   /** Desktop pause (#25): google needs a fresh sign-in and the browser may
       only open on a deliberate click — Settings shows `reconnect` while true. */
   needsReconnect: boolean
@@ -1495,8 +1552,9 @@ export interface MewState {
   placeCapture(captureId: string): void
   clearScroll(): void
   updateSettings(patch: Partial<Settings>): void
-  cycleVisibility(calId: string, tag: VisibleTag): void
-  cycleDefaultTag(calId: string): void
+  /* PERF 7: these calendar actions settle once the calendar chunk is in */
+  cycleVisibility(calId: string, tag: VisibleTag): Promise<void>
+  cycleDefaultTag(calId: string): Promise<void>
   /** Consume an exported .ics snapshot as external events (re-import updates).
       Resolves once the file is in (the .ics reader loads on first use). */
   importIcs(fileName: string, text: string): Promise<void>
@@ -1515,10 +1573,13 @@ export interface MewState {
   /** The deliberate click that ends a `needsReconnect` pause: interactive
       sign-in, then an immediate catch-up sync. The ONLY silent-path exit. */
   reconnectGoogle(): Promise<void>
-  addGoogleCalendar(cal: RemoteCalendar): void
+  addGoogleCalendar(cal: RemoteCalendar): Promise<void>
   dismissPicker(): void
-  disconnectCalendar(calId: string): void
+  disconnectCalendar(calId: string): Promise<void>
   syncNow(): Promise<void>
+  /** PERF 7: the Settings calendar card asks for the calendar chunk when it
+      opens (a first use), so its taps act in the same turn */
+  warmCalendar(): Promise<void>
   /** Dev/scenario seam (#286): drive an inbound calendar listing through the
       REAL pull path — mergePull diffs it against the week exactly as runSync
       does, then the same rescue-offer pass runs — with no network and no
@@ -2332,7 +2393,8 @@ function weekContext(s: MewState, recallLines: string[] = [], recallDegraded = f
   const now = new Date(s.nowMs)
   const todayKey = dayKey(now)
   const live = liveNow(s.blocks, todayKey, minOfDay(now))
-  const agg = aggregates(s.memory, now)
+  const lived = livedMemory(s) // task 103: history read through the rules
+  const agg = aggregates(lived, now)
   const summary: string[] = []
   for (let i = 0; i < 7; i++) {
     const key = addDaysKey(todayKey, i)
@@ -2346,7 +2408,7 @@ function weekContext(s: MewState, recallLines: string[] = [], recallDegraded = f
       .join(' · ')
     summary.push(`${i === 0 ? 'today' : fmtDowLong(key)} (${key}): ${items}`)
   }
-  const insights = computeInsights(s.memory, agg, now)
+  const insights = computeInsights(lived, agg, now)
   /* the conversational referent (#320), named for the keyed model so it
      resolves "it/that/the one after lunch" the SAME way the keyless floor does
      — one slot drives both paths, no drift. Only a live block qualifies (a
@@ -2380,7 +2442,7 @@ function weekContext(s: MewState, recallLines: string[] = [], recallDegraded = f
         events: s.memory,
         ...standingRulebook(s), // #71: the card's rulebook, brain rows only once it answered
         insights,
-        energy: energyProfile(s.memory, agg, now), // #15: rhythm rows, parity with the card
+        energy: energyProfile(lived, agg, now), // #15: rhythm rows, parity with the card
       })
     ),
     recallLines,
@@ -2637,6 +2699,95 @@ export const useMew = create<MewState>((set, get) => {
     storage.deleteCaptures(ids).catch(() => {})
   }
   const dismissedSet = () => new Set(get().settings.dismissedEvents ?? [])
+  /* PERF 7: what the calendar and settings actions' bodies (in the calendar
+     chunk, calendarActions.ts) read and write */
+  const calendarDeps: CalendarDeps = {
+    get,
+    set,
+    say: (body) => post([mewMsg(body)]),
+    persistSettings,
+    persistBlocks,
+    dismissedSet,
+    storage,
+  }
+  /** Calls of loadCalendar between their ask and the end of their act, and
+      what waits for them all: the sync a cut-off chunk owed, and a sync
+      that loaded the chunk itself. */
+  let calendarWaiters = 0
+  let afterCalendarActs: (() => void)[] = []
+  /** Settles once every act that waited on the calendar chunk's load has
+      run; at once when none waits. */
+  const calendarActsRun = () =>
+    new Promise<void>((done) => {
+      if (calendarWaiters === 0) done()
+      else afterCalendarActs.push(done)
+    })
+  /** The calendar chunk's load, then `act` (the tap that asked for it).
+      Once it lands, the card's reload line and a connect's or sync's
+      NOT_LOADED line are settled: what they named is in. Callers ask
+      `calendarLive.ready()` first, so a caller that finds the chunk in goes
+      on in the same turn.
+
+      A sync cut off from the chunk runs once it lands, after every act that
+      waited on the same load: it reads the calendars and the matrix those
+      acts leave, so a disconnect's calendar is out of it and a visibility
+      tap's push goes out with it (round 3). */
+  const loadCalendar = async (act?: (chunk: CalendarChunk) => unknown) => {
+    calendarWaiters++
+    try {
+      const chunk = await calendarLive.load()
+      if (!chunk) return null
+      const { calendarReload, syncError } = get()
+      const syncWaited = syncError === NOT_LOADED.calendarSync
+      if (syncWaited) calendarSyncOwed = true
+      if (calendarReload || syncWaited)
+        set({
+          calendarReload: null,
+          ...(syncWaited ? { syncError: null } : {}),
+        })
+      if (act) await act(chunk)
+      return chunk
+    } finally {
+      if (--calendarWaiters === 0) {
+        const waiting = afterCalendarActs
+        afterCalendarActs = []
+        for (const done of waiting) done()
+        /* the sync cut off from the chunk, now that it is in and the taps
+           have acted (the status line reads the last sync that ran, so this
+           one runs to say it) */
+        if (calendarSyncOwed) {
+          calendarSyncOwed = false
+          void get().syncNow()
+        }
+      }
+    }
+  }
+  let calendarSyncOwed = false
+  /** When a calendar sync was last tried, run or cut off: the tick's back-off
+      clock. lastSyncAt is the last sync that ran, which the card shows. */
+  let syncTriedAt = 0
+  /** One of those actions: in the same turn when the chunk is in, else once
+      it loads, ahead of a sync it owed; a load that fails says `missing`
+      (the reload line) and changes nothing: in the chat, or on the Settings
+      calendar card where the tap was (`onCard`). The promise settles once
+      the action has run. */
+  const withCalendar = async (
+    act: (chunk: CalendarChunk) => unknown,
+    missing: string,
+    onCard = false
+  ) => {
+    const ready = calendarLive.ready()
+    if (ready) return void (await act(ready))
+    /* a card tap: the card's controls wait with it (round 3) */
+    if (onCard && cardWaits++ === 0) set({ calendarLanding: true })
+    try {
+      if (await loadCalendar(act)) return
+    } finally {
+      if (onCard && --cardWaits === 0) set({ calendarLanding: false })
+    }
+    return onCard ? set({ calendarReload: missing }) : get().noteNotLoaded(missing)
+  }
+  let cardWaits = 0
   /* tombstone imported events the user deleted or took ownership of (moved/
      edited) — a re-sync (mergePull reads dismissedEvents) won't resurrect them. */
   const dismissExternal = (blocks: Block[]) => {
@@ -3987,7 +4138,8 @@ export const useMew = create<MewState>((set, get) => {
     if (!days.size) return spoke
     const s = get()
     const now = new Date(s.nowMs)
-    const throughput = dayThroughputMin(s.memory, aggregates(s.memory, now), todayKey)
+    const lived = livedMemory(s)
+    const throughput = dayThroughputMin(lived, aggregates(lived, now), todayKey)
     if (throughput == null) return spoke // data floor: no meter, no claims
     const lastFired = { ...s.engine.lastFired }
     const msgs: ChatMessage[] = []
@@ -5242,7 +5394,7 @@ export const useMew = create<MewState>((set, get) => {
   function computeInboxOffers(s: MewState): InboxOffer[] {
     const open = s.captures.filter((c) => c.status === 'open')
     if (!open.length) return []
-    return fitOffers(open, s.blocks, s.memory, new Date(s.nowMs), {
+    return fitOffers(open, s.blocks, livedMemory(s), new Date(s.nowMs), {
       energyFit: s.settings.energyFit !== 'off',
       hours: plannableOf(s.settings), // #22
     })
@@ -5393,12 +5545,15 @@ export const useMew = create<MewState>((set, get) => {
     /* no learned shape yet ⇒ an honest silence, and the key stays UNBURNED so a
        rhythm learned later this same week can still earn the one offer (the
        learn-offer pattern: the key burns only when an offer actually posts). */
-    if (!weekScaffold(s.memory, s.blocks, target, now, plannableOf(s.settings)).length) return
+    if (!weekScaffold(livedMemory(s), s.blocks, target, now, plannableOf(s.settings)).length) return
     post([scaffoldOfferMsg(target)])
     burnScaffoldKey(target, s.nowMs)
   }
 
   function runTickEngine(opts?: { skipLearn?: boolean }) {
+    /* task 103: the life pass, first, so the brief and every count below read
+       the tags right; it waits while "undo that" could still act */
+    if (!(preMutationSnapshot && (snapshotHolds || turnInFlight))) relabelLifeNow()
     /* the learn offer waits for a regular tick — the boot tick belongs to the
        morning brief (#285); a gentle offer never front-loads the launch. */
     if (!opts?.skipLearn) runLearnPass()
@@ -5414,7 +5569,8 @@ export const useMew = create<MewState>((set, get) => {
     const now = new Date(s.nowMs)
     const todayKey = dayKey(now)
     const nowMin = minOfDay(now)
-    const agg = aggregates(s.memory, now)
+    const lived = livedMemory(s)
+    const agg = aggregates(lived, now)
     const guardActive = s.guardDayKey === todayKey ? s.guardUntilMin : null
     primeBrainLinks(s, todayKey, nowMin, now)
     primeWeekColor(todayKey, now)
@@ -5426,7 +5582,7 @@ export const useMew = create<MewState>((set, get) => {
         todayKey,
         blocks: s.blocks,
         agg,
-        events: s.memory,
+        events: lived,
         captures: s.captures,
         idleMin: (s.nowMs - s.lastActivityMs) / 60000,
         interruptionsLastHour: interruptionsLastHour(s.memory, s.nowMs),
@@ -5477,8 +5633,8 @@ export const useMew = create<MewState>((set, get) => {
         nowMin: minOfDay(now),
         todayKey: dayKey(now),
         blocks: s.blocks,
-        agg: aggregates(s.memory, now),
-        events: s.memory,
+        agg: aggregates(livedMemory(s), now),
+        events: livedMemory(s),
         captures: s.captures,
         idleMin: 0,
         interruptionsLastHour: 0,
@@ -5703,7 +5859,8 @@ export const useMew = create<MewState>((set, get) => {
           learned
         )
         if (spec.startMin != null || spec.rrule || spec.attention === 'background') return
-        const tag = spec.tag ?? p.tag
+        /* task 103: a title the owner keeps apart from work is not work */
+        const tag = placeTag(p.title, spec.tag ?? p.tag, prefs)
         dayless.add(i)
         const id = `${p.title.toLowerCase()}|${tag}`
         const g = groups.get(id)
@@ -5765,7 +5922,7 @@ export const useMew = create<MewState>((set, get) => {
         hist,
         learned
       )
-      const tag = prefd.tag ?? p.tag
+      const tag = placeTag(p.title, prefd.tag ?? p.tag, prefs)
       /* recurring block (#159): a rule expands into one block per occurrence,
          all linked by a shared recurringBlockId, before any one-off logic. The
          expansion reuses the same bounded DAILY/WEEKLY walk (and 800-cap) the
@@ -6269,7 +6426,7 @@ export const useMew = create<MewState>((set, get) => {
     /* one contextual observation, from the user's own numbers */
     let observation = ''
     if (placedDeep) {
-      const agg = aggregates(get().memory, now)
+      const agg = aggregates(livedMemory(get()), now)
       const weekStart = addDaysKey(todayKey, -((now.getDay() + 6) % 7))
       const inWeek = placedDeep.dayKey >= weekStart && placedDeep.dayKey <= addDaysKey(weekStart, 6)
       const deepCount = get().blocks.filter(
@@ -6421,8 +6578,75 @@ export const useMew = create<MewState>((set, get) => {
       mews: new Set(s.memory.filter((e) => e.kind === 'completed').map((e) => e.id)),
     }
   }
+  /* Task 103: stored blocks a rule names apart from work leave work once that
+     rule exists (domain/lifeTag.ts relabelLife), through setBlocks. It runs
+     where a change completes, before the change's mark, so its undo step
+     holds the retags too ("undo that" takes a rule and its retags back
+     together), and at the tick while no undo is pending. A week and rulebook
+     it has read already are not read again. A tag set by hand stays. */
+  let lifeSeen: { blocks: Block[]; print: string } | null = null
+  function relabelLifeNow(): void {
+    const prefs = rulebookNow()
+    const print = JSON.stringify(lifeNames(prefs))
+    const { blocks } = get()
+    if (lifeSeen?.blocks === blocks && lifeSeen.print === print) return
+    const r = relabelLife(blocks, prefs)
+    if (r.changed.length) {
+      setBlocks(r.blocks)
+      /* R3: nothing moves silently. One line says what moved, with one tap
+         that puts it back; after a turn's change it lands after the reply */
+      const msg = lifeMovedMsg(r.changed, r.names)
+      if (turnInFlight) pendingAltMsgs.push(msg)
+      else post([msg])
+    }
+    lifeSeen = { blocks: get().blocks, print }
+  }
+  /** The life pass's line (round-299 R3): what it counts apart from work now
+      and how many blocks moved, with "put them back" (the blocks it moved, as
+      the preview's touches) */
+  function lifeMovedMsg(changed: Block[], names: string[]): ChatMessage {
+    const n = changed.length
+    return choicesMsg(
+      `I count ${andList(names)} apart from work now: ${n} block${n === 1 ? '' : 's'}.`,
+      [
+        {
+          id: LIFE_BACK,
+          label: 'put them back',
+          reply: 'put them back',
+          /* a way back, live whatever is said after it, until it is picked */
+          lasting: true,
+          preview: {
+            ...noChangePreview(dayKey(new Date(get().nowMs))),
+            touches: changed.map((b) => ({ blockId: b.id, label: 'counts as work' })),
+          },
+        },
+      ]
+    )
+  }
+  /** "put them back": the blocks the pass moved that still wear its tag count
+      as work again, as the owner's, so no later pass moves them; one undo step */
+  function putLifeBack(ids: Set<string>): void {
+    snapshotForUndo()
+    const line = runChange('batch', { query: 'put them back' }, () => {
+      const back = new Set(
+        get()
+          .blocks.filter((b) => ids.has(b.id) && b.tag !== 'work' && b.tagBy !== 'owner')
+          .map((b) => b.id)
+      )
+      if (!back.size) return 'Those blocks count as work already, so everything stays as it is.'
+      setBlocks(
+        get().blocks.map((b) =>
+          back.has(b.id) ? { ...b, tag: 'work' as const, tagBy: 'owner' as const } : b
+        )
+      )
+      const n = back.size
+      return `Put back: ${n} block${n === 1 ? '' : 's'} count${n === 1 ? 's' : ''} as work again, and keep${n === 1 ? 's' : ''} that tag as yours.`
+    })
+    post([mewMsg(line)])
+  }
   /** a change is complete: remember the week it left */
   function markUndoLeft() {
+    relabelLifeNow()
     if (preMutationSnapshot) undoLeft = weekMark()
   }
   /** "undo that" in the owner's next message would take a change back: a
@@ -7537,8 +7761,22 @@ export const useMew = create<MewState>((set, get) => {
 
     if (!plan.selected.length)
       return `The search for ${what} comes up empty, so everything stays as it is.`
-    if (!plan.moves.length)
+    /* task 103 R2: a retag is the owner's act on every block it names, also
+       those already that tag, so a rule or a root word taught later leaves
+       them as the owner said */
+    const owner = new Set(
+      retag
+        ? plan.skipped
+            .filter((sk) => sk.reason === 'already' && sk.block.tagBy !== 'owner')
+            .map((sk) => sk.block.id)
+        : []
+    )
+    const ownerMarked = (b: Block): Block =>
+      owner.has(b.id) ? { ...b, tagBy: 'owner' as const } : b
+    if (!plan.moves.length) {
+      if (owner.size) setBlocks(s.blocks.map(ownerMarked))
       return `${retag ? `Tagging ${change} leaves each block there with the tag it has` : `Moving ${change} leaves each block there where it is`}:${staysLine} Everything stays as it is.`
+    }
 
     const n = plan.moves.length
     /* PLANNER 1c: a calendar event the batch moves becomes MEW's own copy */
@@ -7551,9 +7789,9 @@ export const useMew = create<MewState>((set, get) => {
     const byId = new Map(plan.moves.map((m) => [m.block.id, m]))
     const next = s.blocks.map((b) => {
       const m = byId.get(b.id)
-      if (!m) return b
+      if (!m) return ownerMarked(b)
       return m.tag
-        ? { ...b, tag: m.tag }
+        ? { ...b, tag: m.tag, tagBy: 'owner' as const }
         : {
             ...b,
             dayKey: m.dayKey,
@@ -8137,7 +8375,7 @@ export const useMew = create<MewState>((set, get) => {
       endMin,
       ...(b.external ? { external: undefined } : {}),
       ...(patch.title ? { title: patch.title } : {}),
-      ...(patch.tag ? { tag: patch.tag } : {}),
+      ...(patch.tag ? { tag: patch.tag, tagBy: 'owner' as const } : {}),
       ...(patch.attention ? { attention: patch.attention } : {}),
       ...(patch.due != null ? { due: patch.due } : {}),
     }
@@ -8314,7 +8552,7 @@ export const useMew = create<MewState>((set, get) => {
       endMin,
       ...(target.external ? { external: undefined } : {}), // taken over — no longer the calendar's
       ...(patch.title ? { title: patch.title } : {}),
-      ...(patch.tag ? { tag: patch.tag } : {}),
+      ...(patch.tag ? { tag: patch.tag, tagBy: 'owner' as const } : {}),
       ...(patch.attention ? { attention: patch.attention } : {}),
       ...(patch.due != null ? { due: patch.due } : {}),
     }
@@ -8941,15 +9179,16 @@ export const useMew = create<MewState>((set, get) => {
         }
       })
     if (!tasks.length) return 'name the tasks and I will lay out the week.'
-    const agg = aggregates(s.memory, now)
-    const insights = computeInsights(s.memory, agg, now)
+    const lived = livedMemory(s)
+    const agg = aggregates(lived, now)
+    const insights = computeInsights(lived, agg, now)
     /* #321: energy-fit joins the set only when the toggle allows AND either a
        learned rhythm exists (energyProfile past the data floor) or a stated
        rule forces it. Off, or a fresh profile with no rule, ⇒ these are all
        absent and the scenario set stays byte-identical to today. Stated word
        wins: a "deep work anytime" rule overrides a peak-leaning profile. */
     const energyOn = s.settings.energyFit !== 'off'
-    const profile = energyOn ? energyProfile(s.memory, agg, now) : null
+    const profile = energyOn ? energyProfile(lived, agg, now) : null
     const batchAdmin = energyOn && batchAdminRule(prefs)
     const deepFlexible = energyOn && deepWorkAnytime(prefs)
     /* #322 "always": pre-size the whole picker to demonstrated durations, so the
@@ -9315,7 +9554,7 @@ export const useMew = create<MewState>((set, get) => {
     const key = addDaysKey(todayKey, dayOffset)
     const fromMin = key === todayKey ? minOfDay(new Date(s.nowMs)) : 0
     const shape = dayShape(s.blocks, key, fromMin)
-    const agg = aggregates(s.memory, new Date(s.nowMs))
+    const agg = aggregates(livedMemory(s), new Date(s.nowMs))
     const deepH = Math.round((week.plannedDeepMin(s.blocks, key) / 60) * 2) / 2
     const load =
       agg.realisticBestH != null && deepH > agg.realisticBestH * 1.2
@@ -10163,6 +10402,8 @@ export const useMew = create<MewState>((set, get) => {
     syncing: false,
     lastSyncAt: 0,
     syncError: null,
+    calendarReload: null,
+    calendarLanding: false,
     needsReconnect: false,
 
     commandPaletteOpen: false,
@@ -10355,6 +10596,9 @@ export const useMew = create<MewState>((set, get) => {
         if (swept.adopted || swept.relinked || healed.healed || filled.added.length)
           persistBlocks(filled.blocks)
         if (filled.changed) persistSettings(settings)
+        /* task 103: the week as stored meets the rulebook (no undo reaches
+           across a start) */
+        relabelLifeNow()
         if (cards.flipped.length) persistChat(cards.flipped)
         /* restore safety (M3): a saved row MEW cannot read was kept aside,
            and every other row loaded; said once, on the load that did it */
@@ -10554,7 +10798,7 @@ export const useMew = create<MewState>((set, get) => {
 
       /* background calendar sync every ~5 minutes when live calendars exist */
       const hasLive = s.settings.calendars.some((c) => c.kind === 'live')
-      if (hasLive && !s.syncing && nowMs - s.lastSyncAt > 5 * 60_000) {
+      if (hasLive && !s.syncing && nowMs - Math.max(s.lastSyncAt, syncTriedAt) > 5 * 60_000) {
         void get().syncNow()
       }
 
@@ -11047,6 +11291,11 @@ export const useMew = create<MewState>((set, get) => {
         return
       }
       if (choice.id === REMOVE_NAMED) return removeNamed(choice)
+      /* task 103 R3: the life pass's way back */
+      if (choice.id === LIFE_BACK) {
+        putLifeBack(new Set(choice.preview?.touches?.map((t) => t.blockId) ?? []))
+        return
+      }
       /* MEMORY S6: the answer to the once-only ask about your own gbrain */
       if (choice.id === BRAIN_RECORDS_YES || choice.id === BRAIN_RECORDS_HERE) {
         const yes = choice.id === BRAIN_RECORDS_YES
@@ -11288,7 +11537,7 @@ export const useMew = create<MewState>((set, get) => {
       /* the whole draft is one pure, keyless call — confirmed rules + their
          recurrences + learned bands, laid around what already sits in the week
          (external events included). Nothing here mutates the week. */
-      const specs = weekScaffold(s.memory, s.blocks, target, now, plannableOf(s.settings))
+      const specs = weekScaffold(livedMemory(s), s.blocks, target, now, plannableOf(s.settings))
       /* dayOffsets count from todayKey (the scenario contract); drop any place
          already behind us (a mid-week look at the current week), so a preview is
          always appliable and never lands in the past. */
@@ -11735,7 +11984,7 @@ export const useMew = create<MewState>((set, get) => {
         }
         case 'kinder-plan:kinder': {
           accept()
-          const agg = aggregates(s.memory, now)
+          const agg = aggregates(livedMemory(s), now)
           const { moves, summary } = proposeKinderPlan(s.blocks, agg, todayKey, week.findFreeSlot)
           if (!moves.length) {
             post([
@@ -11802,7 +12051,7 @@ export const useMew = create<MewState>((set, get) => {
           break
         case 'fresh-start:shape': {
           accept()
-          const agg = aggregates(s.memory, now)
+          const agg = aggregates(livedMemory(s), now)
           post([
             mewMsg(
               `Good. Give me the one thing that matters most — "block tomorrow morning for the deck" works — and I'll place the rest around it${agg.realisticBestH != null ? `, keeping every day inside ~${agg.realisticBestH}h of deep work` : ''}.`
@@ -12682,39 +12931,19 @@ export const useMew = create<MewState>((set, get) => {
     },
 
     cycleVisibility(calId, tag) {
-      const s = get()
-      const order = ['details', 'busy', 'hidden'] as const
-      const row = s.settings.matrix[calId] ?? { ...NEW_CALENDAR_DEFAULTS }
-      const next = order[(order.indexOf(row[tag]) + 1) % order.length]
-      const settings: Settings = {
-        ...s.settings,
-        matrix: { ...s.settings.matrix, [calId]: { ...row, [tag]: next } },
-      }
-      set({ settings })
-      persistSettings(settings)
-      /* matrix edits apply on next sync (acceptance #6) — pull it forward */
-      if (s.settings.calendars.find((c) => c.id === calId)?.kind === 'live') {
-        set({ lastSyncAt: 0 })
-      }
+      return withCalendar(
+        (c) => c.actions.cycleVisibility(calendarDeps, calId, tag),
+        NOT_LOADED.calendarSettings,
+        true
+      )
     },
 
     cycleDefaultTag(calId) {
-      const s = get()
-      const order: VisibleTag[] = ['work', 'private', 'health']
-      const settings: Settings = {
-        ...s.settings,
-        calendars: s.settings.calendars.map((c) =>
-          c.id === calId
-            ? {
-                ...c,
-                defaultTag: order[(order.indexOf(c.defaultTag ?? 'work') + 1) % order.length],
-              }
-            : c
-        ),
-      }
-      set({ settings })
-      persistSettings(settings)
-      set({ lastSyncAt: 0 })
+      return withCalendar(
+        (c) => c.actions.cycleDefaultTag(calendarDeps, calId),
+        NOT_LOADED.calendarSettings,
+        true
+      )
     },
 
     async exportData() {
@@ -12752,139 +12981,45 @@ export const useMew = create<MewState>((set, get) => {
         : NOT_LOADED.backupLines
     },
 
-    async importIcs(fileName: string, text: string) {
+    importIcs(fileName: string, text: string) {
       /* the .ics reader is in the calendar chunk; a pick while it can't load
          says so once, and the next pick loads it */
-      const live = calendarLive.ready() ?? (await calendarLive.load())
-      if (!live) return get().noteNotLoaded(NOT_LOADED.calendarFile)
-      const s = get()
-      const now = new Date(s.nowMs)
-      const win = syncWindow(now)
-      const windowStart = fromDayKey(win.startKey)
-      const windowEnd = fromDayKey(win.endKey)
-      let result: ReturnType<typeof live.icsToRemoteEvents>
-      try {
-        const probableOwner = /@/.test(fileName) ? fileName.replace(/\.ics$/i, '') : undefined
-        result = live.icsToRemoteEvents(text, '', windowStart, windowEnd, probableOwner) // calId set below
-      } catch {
-        post([mewMsg(`That file didn't read as a calendar (.ics) — is it the right export?`)])
-        return
-      }
-      /* one calendar entry per source name; re-import refreshes it */
-      const sourceName = result.calName ?? fileName.replace(/\.ics$/i, '')
-      const calId = `ics:${sourceName}`
-      const events = result.events.map((e) => ({ ...e, calId }))
-
-      let settings = get().settings
-      let cal = settings.calendars.find((c) => c.id === calId)
-      if (!cal) {
-        cal = {
-          id: calId,
-          name: `ICS · ${sourceName}`,
-          who: 'imported · snapshot',
-          provider: 'ics',
-          kind: 'import',
-          defaultTag: 'work',
-          readOnly: true,
-        }
-        settings = {
-          ...settings,
-          calendars: [...settings.calendars, cal],
-          matrix: { ...settings.matrix, [calId]: { ...NEW_CALENDAR_DEFAULTS } },
-        }
-        set({ settings })
-        persistSettings(settings)
-      }
-
-      const before = get().blocks
-      const merged = mergePull(before, events, [cal], win, dismissedSet())
-      set({ blocks: merged.blocks })
-      persistBlocks(merged.blocks)
-
-      const optionalCount = events.filter((e) => e.optional).length
-      /* all-day entries arrive as day labels now (#27) — only monthly/yearly
-         rules still stay out */
-      const allDayCount = events.filter((e) => e.allDay).length
-      const skipped =
-        result.skippedRules > 0
-          ? ` (skipped ${result.skippedRules} monthly/yearly-recurring — they don't sit on the day grid)`
-          : ''
-      post([
-        mewMsg(
-          `Imported ${sourceName} — ${merged.added} event${merged.added === 1 ? '' : 's'} in this window landed in the week${merged.updated ? `, ${merged.updated} updated` : ''}${merged.removed ? `, ${merged.removed} gone since last import` : ''}${optionalCount ? `, ${optionalCount} tentative/free (thin tint — they don't hold time)` : ''}${allDayCount ? `, ${allDayCount} all-day (a label on the day — no time held)` : ''}${skipped}. They're calendar facts: I plan around them, never over them.`
-        ),
-      ])
+      return withCalendar(
+        (c) => c.actions.importIcs(calendarDeps, fileName, text),
+        NOT_LOADED.calendarFile
+      )
     },
 
     async connectGoogle() {
       const s = get()
       if (!s.settings.googleClientId.trim()) return
+      /* a sync cut off from the chunk stays owed past the line this clears */
+      if (s.syncError === NOT_LOADED.calendarSync) calendarSyncOwed = true
       set({ connecting: true, syncError: null })
-      try {
-        const live = calendarLive.ready() ?? (await calendarLive.load())
-        if (!live) {
-          set({ syncError: NOT_LOADED.calendarSync })
-          return
-        }
-        const acct = live.googleAccount(s.settings.googleClientId.trim())
-        await acct.authorize(true)
-        const all = await acct.listCalendars()
-        const connected = new Set(s.settings.calendars.map((c) => c.id))
-        set({ googlePicker: all.filter((c) => !connected.has(c.id)), needsReconnect: false })
-      } catch (e) {
-        set({ syncError: e instanceof Error ? e.message : 'sign-in failed' })
-      } finally {
-        set({ connecting: false })
-      }
+      const ready = calendarLive.ready()
+      if (ready) return ready.actions.connectGoogle(calendarDeps, s)
+      const live = await loadCalendar((c) => c.actions.connectGoogle(calendarDeps, s))
+      if (!live) set({ syncError: NOT_LOADED.calendarSync, connecting: false })
     },
 
     async reconnectGoogle() {
       const s = get()
       if (!s.settings.googleClientId.trim()) return
+      /* a sync cut off from the chunk stays owed past the line this clears */
+      if (s.syncError === NOT_LOADED.calendarSync) calendarSyncOwed = true
       set({ connecting: true, syncError: null })
-      try {
-        const live = calendarLive.ready() ?? (await calendarLive.load())
-        if (!live) {
-          set({ syncError: NOT_LOADED.calendarSync })
-          return
-        }
-        /* same memoized account (and so the same token slot) connectGoogle
-           uses — the click is the consent, so interactive is honest here */
-        await live.googleAccount(s.settings.googleClientId.trim()).authorize(true)
-        set({ needsReconnect: false })
-        void get().syncNow() // catch the week up right away
-      } catch (e) {
-        set({ syncError: e instanceof Error ? e.message : 'sign-in failed' })
-      } finally {
-        set({ connecting: false })
-      }
+      const ready = calendarLive.ready()
+      if (ready) return ready.actions.reconnectGoogle(calendarDeps, s)
+      const live = await loadCalendar((c) => c.actions.reconnectGoogle(calendarDeps, s))
+      if (!live) set({ syncError: NOT_LOADED.calendarSync, connecting: false })
     },
 
     addGoogleCalendar(cal) {
-      const s = get()
-      const entry = {
-        id: cal.id,
-        /* label by the calendar's real name/email — for a primary that's the
-           account address (e.g. "you@acme.com"), so a work account reads as
-           work, not a generic "Primary" that hid which account it was (#cal). */
-        name: `Google · ${cal.summary}${cal.primary ? ' (primary)' : ''}`,
-        who: cal.readOnly ? 'live · read-only' : 'live · two-way',
-        provider: 'google' as const,
-        kind: 'live' as const,
-        defaultTag: 'work' as const,
-        readOnly: cal.readOnly,
-      }
-      const settings: Settings = {
-        ...s.settings,
-        calendars: [...s.settings.calendars, entry],
-        matrix: { ...s.settings.matrix, [cal.id]: { ...NEW_CALENDAR_DEFAULTS } },
-      }
-      set({
-        settings,
-        googlePicker: s.googlePicker?.filter((c) => c.id !== cal.id) ?? null,
-        lastSyncAt: 0, // sync on the next tick
-      })
-      persistSettings(settings)
+      return withCalendar(
+        (c) => c.actions.addGoogleCalendar(calendarDeps, cal),
+        NOT_LOADED.calendarSettings,
+        true
+      )
     },
 
     dismissPicker() {
@@ -12892,42 +13027,22 @@ export const useMew = create<MewState>((set, get) => {
     },
 
     disconnectCalendar(calId) {
-      const s = get()
-      const wasLiveGoogle = s.settings.calendars.find((c) => c.id === calId)?.kind === 'live'
-      const settings: Settings = {
-        ...s.settings,
-        calendars: s.settings.calendars.filter((c) => c.id !== calId),
-        matrix: Object.fromEntries(Object.entries(s.settings.matrix).filter(([k]) => k !== calId)),
-      }
-      /* drop this calendar's inbound blocks from the week; a meeting another
-         connected calendar also carries stays, following that copy (#80) */
-      const { blocks } = dropCalendar(s.blocks, calId)
-      /* no live google left ⇒ nothing to reconnect to — the pause dies with it */
-      const liveLeft = settings.calendars.some((c) => c.kind === 'live' && c.provider === 'google')
-      set({ settings, blocks, ...(liveLeft ? {} : { needsReconnect: false }) })
-      persistSettings(settings)
-      persistBlocks(blocks)
-      if (!wasLiveGoogle) return // .ics imports have nothing remote to clean up
-      /* best-effort: remove the events MEW pushed there, then forget the ledger */
-      void (async () => {
-        try {
-          const map = (await storage.loadSyncMap()).filter((e) => e.calId === calId)
-          const live = calendarLive.ready() ?? (await calendarLive.load())
-          if (!live) return // offline: the events stay on the remote calendar, like a signed-out cleanup
-          const acct = live.googleAccount(get().settings.googleClientId.trim())
-          await acct.authorize(false)
-          for (const e of map) await acct.deleteEvent(e.calId, e.eventId).catch(() => {})
-        } catch {
-          /* signed out — events stay on the remote calendar, harmless */
-        } finally {
-          await storage.deleteSyncForCalendar(calId).catch(() => {})
-        }
-      })()
+      return withCalendar(
+        (c) => c.actions.disconnectCalendar(calendarDeps, calId),
+        NOT_LOADED.calendarSettings,
+        true
+      )
+    },
+
+    async warmCalendar() {
+      if (!calendarLive.ready()) await loadCalendar()
     },
 
     async syncNow() {
-      const s = get()
-      const live = s.settings.calendars.filter((c) => c.kind === 'live' && c.provider === 'google')
+      let s = get()
+      const liveIn = (st: MewState) =>
+        st.settings.calendars.filter((c) => c.kind === 'live' && c.provider === 'google')
+      let live = liveIn(s)
       if (!live.length || s.syncing || !s.settings.googleClientId.trim()) return
       set({ syncing: true })
       /* the pull's before-snapshot for rescue detection (#286) — captured the
@@ -12938,10 +13053,22 @@ export const useMew = create<MewState>((set, get) => {
       try {
         /* the first sync waits for the calendar chunk; one that can't load
            backs off like any failed sync and says when it picks up */
-        const chunk = calendarLive.ready() ?? (await calendarLive.load())
+        let chunk = calendarLive.ready()
         if (!chunk) {
-          set({ lastSyncAt: nowFn(), syncError: NOT_LOADED.calendarSync })
-          return
+          chunk = await loadCalendar()
+          if (!chunk) {
+            /* no sync ran: the back-off clock moves, the card's "synced"
+               time stays the last sync that did */
+            syncTriedAt = nowFn()
+            set({ syncError: NOT_LOADED.calendarSync })
+            return
+          }
+          /* taps that waited on the same load act first; the sync reads the
+             calendars they leave (a disconnect's calendar is out of it) */
+          await calendarActsRun()
+          s = get()
+          live = liveIn(s)
+          if (!live.length || !s.settings.googleClientId.trim()) return
         }
         const report = await chunk.runSync({
           account: chunk.googleAccount(s.settings.googleClientId.trim()),
@@ -13282,7 +13409,7 @@ export function useLive() {
 
 export function usePixie() {
   const blocks = useMew((s) => s.blocks)
-  const memory = useMew((s) => s.memory)
+  const memory = useMew(livedMemory) // task 103: the realistic best, through the rules
   const nowMs = useMew((s) => s.nowMs)
   const nudgeWaiting = useMew((s) =>
     s.chat.some((m) => m.role === 'nudge' && !m.resolved && (m.actions?.length ?? 0) > 0)

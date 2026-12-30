@@ -4,7 +4,7 @@
    pending-nudge teaser. */
 
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { useMew, useLive } from '../../state/store'
+import { livedMemory, useMew, useLive } from '../../state/store'
 import type { Block } from '../../domain/types'
 import {
   dayKey,
@@ -61,7 +61,8 @@ export function WeekColumns() {
   /* all-day entries are day labels, not time (#27): the timed grid — its
      lanes, totals and tiles — never sees one; the all-day lane draws them */
   const blocks = useMemo(() => allBlocks.filter((b) => !isAllDay(b)), [allBlocks])
-  const memory = useMew((s) => s.memory)
+  /* task 103: the history read through the owner's rules (the usual, the best) */
+  const memory = useMew(livedMemory)
   const noteReferent = useMew((s) => s.noteReferent)
   const nowMs = useMew((s) => s.nowMs)
   const focusedDayKey = useMew((s) => s.focusedDayKey)
