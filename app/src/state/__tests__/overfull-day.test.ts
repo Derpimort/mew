@@ -8,6 +8,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Block, ChatChoice, ChatMessage, MemoryEvent, PrefPayload } from '../../domain/types'
 import { at, block, HOURS, rule } from '../../domain/__tests__/referenceDay'
+import { dayInWords, fmtTime } from '../../domain/time'
 import {
   aiAdapterMock,
   brainMock,
@@ -434,7 +435,7 @@ describe('task 101 — a piece that yields is never deleted', () => {
     })
     expect(inbox()).toEqual([])
     expect(mew().at(-1)!.body).toBe(
-      'Back as it was — reading 15:00–16:00. reading shares 15:00–16:00 with budget review.'
+      'Back as it was — reading Friday 15:00–16:00. reading shares 15:00–16:00 with budget review.'
     )
   })
 
@@ -485,6 +486,112 @@ describe('task 101 — a piece that yields is never deleted', () => {
     })
     expect(inbox()).toEqual([])
   })
+
+  /* round 4 (the manager's rulings 6101 and 6158; reviewer-mem's m1 and m2):
+     the inbox copy and the way back stay in step, the line that says a piece
+     gave its time comes first, and "undo that" takes the whole reply back */
+  const placedFromInbox = async () => {
+    await boot(friday(PIECES), ranked(4, 5))
+    const reading = one('reading', blocks())
+    await say('plan friday: budget review 2h')
+    useMew.getState().placeCapture(`rested-${reading.id}`)
+    await settle((ms) => vi.advanceTimersByTime(ms))
+    const copy = blocks().find((b) => b.title === 'reading' && b.id !== reading.id)!
+    expect(copy).toBeDefined()
+    return { reading, copy, where: `${dayInWords(copy.dayKey, MON)} ${fmtTime(copy.startMin)}` }
+  }
+  /* the reply's own way back (the life pass's "put them back" is another) */
+  const yieldBack = () => chat().find((m) => m.choices?.some((c) => c.id === 'yield-back'))
+  const tapWayBack = async () => {
+    const msg = yieldBack()!
+    await useMew.getState().pickChoice(msg.id, msg.choices!.find((c) => c.lasting)!.id)
+    await settle((ms) => vi.advanceTimersByTime(ms))
+  }
+  const readings = () => blocks().filter((b) => /^reading/.test(b.title))
+
+  it('m1: the piece placed from the inbox since: its way back moves that block back, one block, and says from where', async () => {
+    const { reading, where } = await placedFromInbox()
+    await tapWayBack()
+    expect(readings()).toEqual([
+      expect.objectContaining({
+        id: reading.id,
+        dayKey: FRI,
+        startMin: at(15),
+        endMin: at(15, 30),
+      }),
+    ])
+    expect(useMew.getState().captures.some((c) => c.id === `rested-${reading.id}`)).toBe(false)
+    expect(mew().at(-1)!.body).toBe(
+      `reading moves back from ${where} to Friday 15:00–15:30. reading shares 15:00–15:30 with budget review.`
+    )
+  })
+
+  it('m1: placed, then renamed: the way back says where it is and changes nothing', async () => {
+    const { copy } = await placedFromInbox()
+    useMew.setState({
+      blocks: blocks().map((b) => (b.id === copy.id ? { ...b, title: 'reading notes' } : b)),
+    })
+    const before = blocks()
+    const said = chat().length
+    await tapWayBack()
+    expect(blocks()).toEqual(before)
+    /* the line alone: no receipt card, so "undo that" keeps the last change */
+    expect(chat()).toHaveLength(said + 1)
+    expect(mew().at(-1)!.body).toBe(
+      `reading is on the week at ${dayInWords(copy.dayKey, MON)} ${fmtTime(copy.startMin)}–${fmtTime(copy.endMin)}, as you changed it, so it stays there.`
+    )
+  })
+
+  it('m1: placed, then done: the way back says where it is and changes nothing', async () => {
+    const { copy } = await placedFromInbox()
+    useMew.getState().toggleComplete(copy.id)
+    const before = blocks()
+    const said = chat().length
+    await tapWayBack()
+    expect(blocks()).toEqual(before)
+    /* the line alone: no receipt card, so "undo that" keeps the last change */
+    expect(chat()).toHaveLength(said + 1)
+    expect(mew().at(-1)!.body).toBe(
+      `reading is done at ${dayInWords(copy.dayKey, MON)} ${fmtTime(copy.startMin)}–${fmtTime(copy.endMin)}, so it stays there.`
+    )
+  })
+
+  it('m1: the other option after the piece was placed from the inbox moves that block back too: one block', async () => {
+    const { reading, where } = await placedFromInbox()
+    const ask = chat().find((m) => m.body.startsWith('budget review is held'))!
+    await useMew.getState().pickChoice(ask.id, 'alt')
+    await settle((ms) => vi.advanceTimersByTime(ms))
+    expect(readings()).toEqual([
+      expect.objectContaining({ id: reading.id, dayKey: FRI, startMin: at(15) }),
+    ])
+    expect(mew().at(-1)!.body).toMatch(
+      new RegExp(
+        `^Moved — budget review now lives .*\\. reading moves back from ${where} to Friday 15:00–15:30\\.$`
+      )
+    )
+  })
+
+  it('(d) the line that says the piece gave its time comes before its way back', async () => {
+    await boot(friday(PIECES), ranked(4, 5))
+    await say('plan friday: budget review 2h')
+    const ids = chat().map((m) => m.id)
+    const ask = chat().find((m) => m.body.startsWith('budget review is held'))!
+    expect(ask.body).toContain('reading gives it 15:00–15:30')
+    expect(ids.indexOf(yieldBack()!.id)).toBeGreaterThan(ids.indexOf(ask.id))
+  })
+
+  it('m2: "undo that" after a yielding reply takes it all back: the piece whole, the inbox empty, and the way back then stale', async () => {
+    await boot(friday(PIECES), ranked(4, 5))
+    const before = blocks()
+    await say('plan friday: budget review 2h')
+    expect(inbox()).toHaveLength(1)
+    await say('undo that')
+    expect(blocks()).toEqual(before)
+    expect(inbox()).toEqual([])
+    await tapWayBack()
+    expect(blocks()).toEqual(before)
+    expect(mew().at(-1)!.body).toMatch(/^That way back was for the week as it stood then/)
+  })
 })
 
 describe('task 101 — a bend is always said', () => {
@@ -495,5 +602,24 @@ describe('task 101 — a bend is always said', () => {
     expect(line).toMatch(
       /Friday 20:30–23:30 is held for paperwork \(your standing rule\) — runs 1h 30m past your usual 22:00/
     )
+  })
+
+  it("(a) the late chip's receipt says its bends, as its offer did", async () => {
+    await boot()
+    await say('plan friday: report 2h, budget review 2h, client follow-ups 2h')
+    const ask = chat().find((m) => m.body.startsWith('budget review is held'))!
+    await useMew.getState().pickChoice(ask.id, 'alt')
+    await settle((ms) => vi.advanceTimersByTime(ms))
+    expect(mew().at(-1)!.body).toMatch(
+      /^Moved — budget review now lives Friday at 21:15 — runs 1h 15m past your usual 22:00; after your 16:45 stop\./
+    )
+  })
+
+  it("(b) a range past midnight counts the whole stretch past the day's end, once", async () => {
+    await boot()
+    await say('block budget review from 21:00 to 0:30 friday')
+    const line = mew().find((m) => m.body.includes('is held for budget review'))!.body
+    expect(line).toContain('runs 2h 30m past your usual 22:00')
+    expect(line.match(/past your usual/g)).toHaveLength(1)
   })
 })

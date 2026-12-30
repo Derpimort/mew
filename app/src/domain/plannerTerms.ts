@@ -12,7 +12,7 @@
    the scorer's ranking is byte-identical to before this slice. */
 
 import { dowOf, ledgerLine, minutesOn, spanText, type BudgetSpec } from './ledger'
-import { matchesPref } from './prefs'
+import { matchesPref, parseTimeValue } from './prefs'
 import { rankOf } from './planPrefs'
 import { fmtTime, fromDayKey, weekKeys } from './time'
 import type { Block, Dow, PrefPayload, PrefSpec, Tag } from './types'
@@ -73,6 +73,14 @@ const isWorkStop = (match: string) =>
 export function workStopMin(prefs: readonly PrefPayload[]): number | null {
   const p = prefs.find((x) => x.spec?.t === 'anchor' && isWorkStop(x.match))
   return p?.spec?.t === 'anchor' ? p.spec.atMin : null
+}
+
+/** The work stop with the planner chunk out (task 101, round 4): its anchor,
+    or the plain time a keyless rule holds ("work stop: starts 16:45"), the
+    way asPlannerPrefs reads it. */
+export function plainWorkStop(prefs: readonly PrefPayload[]): number | null {
+  const t = prefs.find((p) => p.kind === 'time-default' && !p.spec && isWorkStop(p.match))
+  return workStopMin(prefs) ?? (t ? parseTimeValue(t.value) : null)
 }
 
 /** The terms for an item, or null when no planner rule speaks for it. */

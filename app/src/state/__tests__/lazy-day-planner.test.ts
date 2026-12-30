@@ -206,6 +206,39 @@ describe('PLANNER slice 6 — the day planner loads after first paint', () => {
     }
   })
 
+  it('with the planner out, a plain work stop the owner taught still says its bend (task 101)', async () => {
+    vi.doMock('../../domain/dayProposal', () => {
+      throw new Error('chunk load failed')
+    })
+    try {
+      const { useMew } = await coldStore(TUE(8, 31), true)
+      useMew.setState({
+        memory: [
+          {
+            id: 'stop',
+            ts: TUE(8).getTime(),
+            kind: 'preference',
+            dayKey: TODAY,
+            pref: {
+              kind: 'time-default',
+              match: 'work stop',
+              value: 'starts 16:45',
+              stated: 'work stop starts 16:45',
+            },
+          },
+        ],
+      })
+      await useMew.getState().speak('block report at 17:00 friday')
+      const receipt = useMew
+        .getState()
+        .chat.filter((m) => m.role === 'mew')
+        .find((m) => /report/.test(m.body))
+      expect(receipt?.body).toContain('after your 16:45 stop')
+    } finally {
+      vi.doUnmock('../../domain/dayProposal')
+    }
+  })
+
   it("a drag's one message rides the planner chunk: with it out, the drag still says its move and offers the way back", async () => {
     vi.doMock('../../domain/dayProposal', () => {
       throw new Error('chunk load failed')
