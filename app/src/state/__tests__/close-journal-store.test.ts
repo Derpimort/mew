@@ -159,7 +159,9 @@ describe('an edit whose write is still open at the close is there at the next st
     close()
     io.hold = false
     const b = await start()
-    expect(said(b)).toEqual(chat)
+    /* the same lines and none more: no line of the journal (two lines of
+       one instant come back in the order storage keeps them, by time) */
+    expect([...said(b)].sort()).toEqual([...chat].sort())
   })
 
   it('the journal goes once its rows are in storage', async () => {

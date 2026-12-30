@@ -257,19 +257,13 @@ export function keepWrites<S extends StoragePort>(
     return JSON.stringify(state) // compact, as the export is (PERF 11)
   }
 
-  /** What is on its way: per row, the newer of what is held and what is sent */
+  /** What is on its way: each row's one intent, held or sent (a send takes
+      its row out of held, and a failure moves it back: never both) */
   function pending(): Pending {
     const out: Pending = {}
-    for (const t of TABLES) {
-      const rows: Record<string, unknown> = {}
-      for (const map of [held[t], sent[t]])
-        for (const [id, i] of map) {
-          const was = held[t].get(id)
-          if (map === sent[t] && was && was.seq > i.seq) continue
-          rows[id] = i.row && t === 'settings' ? settingsOf(i.row) : i.row
-        }
-      if (Object.keys(rows).length) out[t] = rows
-    }
+    for (const t of TABLES)
+      for (const [id, i] of [...held[t], ...sent[t]])
+        (out[t] ??= {})[id] = i.row && t === 'settings' ? settingsOf(i.row) : i.row
     return out
   }
 

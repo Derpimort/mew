@@ -3,15 +3,23 @@
    when a journal waits. Each row the journal holds is written as it was on
    its way (a delete as a delete); settings keep this device's keys, which
    the journal never holds. Once the writes have gone (a failed one is held
-   by the write keeper, which retries it), the journal's job is done. */
+   by the write keeper, which retries it), the journal's job is done. A
+   journal of another version, or one that does not read, is kept aside
+   under its own key and never laid over. */
 
 import {
   SECRET_SETTING_KEYS,
   type PersistedState,
   type StoragePort,
 } from '../adapters/storage-port'
-import type { Settings } from '../domain/types'
-import type { Journal } from './closeJournal'
+import type { ChatChoice, ChatMessage, Settings } from '../domain/types'
+import {
+  CLOSE_ASK_GO,
+  JOURNAL_ASIDE_KEY,
+  JOURNAL_KEY,
+  readJournal,
+  type Journal,
+} from './closeJournal'
 
 type Row = { id: string; ts?: number }
 const ROWS = {
@@ -61,4 +69,43 @@ export async function replay(
   }
   await Promise.allSettled(writes)
   return out
+}
+
+/** Lay the journal waiting over the copy, let it go, and answer what the
+    start says of it once the week is in: only of an ask with no reply (its
+    two chips), or of a journal kept aside. A storage that refuses keeps the
+    journal where it is; the start goes on. */
+export async function lay(
+  port: StoragePort,
+  loaded: PersistedState,
+  say: (body: string) => ChatMessage,
+  offer: (body: string, choices: ChatChoice[]) => ChatMessage
+): Promise<{ loaded: PersistedState; lines: ChatMessage[] }> {
+  const [text, journal] = readJournal()
+  const done = () => {
+    try {
+      if (!journal && text) localStorage.setItem(JOURNAL_ASIDE_KEY, text)
+      localStorage.removeItem(JOURNAL_KEY)
+    } catch {
+      /* kept where it is: it is still never laid over */
+    }
+  }
+  if (!journal) {
+    done()
+    return { loaded, lines: text ? [say(ASIDE_LINE)] : [] }
+  }
+  const laid = await replay(port, loaded, journal)
+  done()
+  const ask = journal.ask
+  return {
+    loaded: laid,
+    lines: ask
+      ? [
+          offer(closeAskLine(ask.text), [
+            { id: `close-ask-${ask.id}`, label: 'ask it again', reply: ask.text },
+            { id: CLOSE_ASK_GO, label: 'let it go', reply: 'let it go' },
+          ]),
+        ]
+      : [],
+  }
 }

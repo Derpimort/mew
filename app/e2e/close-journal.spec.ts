@@ -35,8 +35,9 @@ async function closeAndStart(page: Page) {
   await page.close()
   const next = await context.newPage()
   await next.goto(`/${AT}`)
-  await expect(next.locator('.nx-count')).toBeVisible({ timeout: 15_000 })
+  /* the week is in (with the now-block done there is no countdown to wait for) */
   await expect(next.locator('[aria-label="MEW loading"]')).toHaveCount(0, { timeout: 15_000 })
+  await expect(next.locator('.seg2')).toBeVisible({ timeout: 15_000 })
   return next
 }
 
@@ -65,7 +66,7 @@ test('a done, then the page closes at once: the next start has it', async ({ pag
     .getByRole('button', { name: /done — a mew/i })
     .click()
   const next = await closeAndStart(page)
-  expect(blockTitled(await stored(next, 'blocks'), /^Q3 deck/)?.status).toBe('done')
+  expect(blockTitled(await stored(next, 'blocks'), /^Q3 deck — deep work/)?.status).toBe('done')
 })
 
 test('a typed command, then the page closes at once: its block and both lines are there', async ({
@@ -91,7 +92,7 @@ test("the replay's chunk cut off on its way: the reload line, and its chip lays 
 }) => {
   await boot(page)
   /* a journal a close left: the deck's title as it was on its way */
-  const deck = blockTitled(await stored(page, 'blocks'), /^Q3 deck/)!
+  const deck = blockTitled(await stored(page, 'blocks'), /^Q3 deck — deep work/)!
   const context = page.context()
   await page.evaluate(
     (row: Record<string, unknown>) =>
@@ -99,7 +100,7 @@ test("the replay's chunk cut off on its way: the reload line, and its chip lays 
         'mew-close-journal',
         JSON.stringify({ v: 4, rows: { blocks: { [row.id as string]: row } } })
       ),
-    { ...deck, title: 'Q3 deck, laid from the journal' }
+    { ...deck, title: `${String(deck.title)}, laid from the journal` }
   )
   await page.close()
   const next = await context.newPage()
@@ -109,13 +110,13 @@ test("the replay's chunk cut off on its way: the reload line, and its chip lays 
     hasText: 'Your last edits before MEW closed are one reload away',
   })
   await expect(line).toHaveCount(1, { timeout: 15_000 })
-  expect(blockTitled(await stored(next, 'blocks'), /^Q3 deck/)?.title).toBe('Q3 deck')
+  expect(blockTitled(await stored(next, 'blocks'), /^Q3 deck — deep work/)?.title).toBe(deck.title)
   await next.unroute(/\/closeReplay-[^/]*\.js/)
   await line.getByRole('button', { name: 'reload MEW' }).click()
   await expect(next.locator('.nx-count')).toBeVisible({ timeout: 15_000 })
   await expect
-    .poll(async () => blockTitled(await stored(next, 'blocks'), /^Q3 deck/)?.title, {
+    .poll(async () => blockTitled(await stored(next, 'blocks'), /^Q3 deck — deep work/)?.title, {
       timeout: 15_000,
     })
-    .toBe('Q3 deck, laid from the journal')
+    .toBe(`${String(deck.title)}, laid from the journal`)
 })

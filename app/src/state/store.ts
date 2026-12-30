@@ -344,11 +344,10 @@ import { isSeedRow } from '../domain/seedRow'
 import { printWeek, untouchedSeed } from './seedPrint'
 import { keepWrites, type WriteHooks, type WriteKeeper } from './writeKeeper'
 import {
+  CLOSE_ASK_GO,
   JOURNAL_KEY,
-  journalDone,
   journalSent,
   journalWaits,
-  takeJournal,
   writeJournal,
   type CloseAsk,
 } from './closeJournal'
@@ -372,10 +371,7 @@ const firstRunSeed = firstUse(() => import('./seed'), 'seed')
 const backupCare = firstUse(() => import('./backupCare'), 'answerOffer')
 /* task 139: a close's journal laid over the copy, and its lines: loaded only
    when a start finds a journal */
-const closeReplay = firstUse(() => import('./closeReplay'), 'replay')
-/* the chip that lets an ask from before a close go (its other chip asks it
-   again, as any reply chip does) */
-const CLOSE_ASK_GO = 'close-ask-go'
+const closeReplay = firstUse(() => import('./closeReplay'), 'lay')
 
 /** The settings an owner moved off their defaults: a late seed fills only the
     rest, so a choice made on a start without the seed is kept. */
@@ -405,6 +401,11 @@ const storage: StoragePort & BrainSyncStore & { keeper: WriteKeeper } = keepWrit
   trackWrites(createDexieStorage()),
   writeHooks
 )
+/* task 139: the command a model was asked, while it has no reply yet: a
+   close journals it as text, and the next start offers it again */
+let closeAsk: CloseAsk | null = null
+const closeJournal = () => writeJournal(storage.keeper.pending(), closeAsk)
+const heardJournal = (e: StorageEvent) => e.key === JOURNAL_KEY && journalWaits()
 const notifier = createNotifier() // native on the desktop shell, browser API on web (#168)
 const log = logger.withContext('store')
 
@@ -6848,50 +6849,25 @@ export const useMew = create<MewState>((set, get) => {
      but the turn keeps mutating after that, so an executor firing post-stream
      must still defer. Idle ticks/timers leave it false and post at once. */
   let turnInFlight = false
-  /* task 139: the command a model was asked, while it has no reply yet: a
-     close journals it as text, and the next start offers it again */
-  let closeAsk: CloseAsk | null = null
-  let closeHeard = false
-  /** pagehide writes what is on its way, at once: the page goes after it.
-      Another tab's close that left a journal is heard too, so this tab's
-      later writes outdate its rows. */
-  function listenForClose() {
-    if (closeHeard || typeof addEventListener !== 'function') return
-    closeHeard = true
-    addEventListener('pagehide', () => writeJournal(storage.keeper.pending(), closeAsk))
-    addEventListener('storage', (e) => {
-      const ev = e as StorageEvent
-      if (ev.key === JOURNAL_KEY && ev.newValue) journalWaits()
-    })
-  }
   /** Task 139: the journal a close left, laid over the copy before the week
-      is read, and what the start says of it once the week is in (only of an
-      ask with no reply, or of a journal kept aside). While its chunk is out,
-      the journal waits for the next start and the reload line says so. */
+      is read, and what the start says of it once the week is in (closeReplay).
+      While its chunk is out, the journal waits for the next start and the
+      reload line says so. From the first start on, pagehide writes what is
+      on its way, at once (the page goes after it), and another tab's close
+      that left a journal is heard, so this tab's later writes outdate its
+      rows (a listener added twice is one listener). */
   async function layJournal(
     loaded: PersistedState
   ): Promise<{ loaded: PersistedState; lines: ChatMessage[] }> {
-    listenForClose()
-    const found = takeJournal()
-    if (!found) return { loaded, lines: [] }
-    journalWaits()
-    const chunk = await closeReplay.load()
-    if (!chunk) return { loaded, lines: [reloadOffer(uid(), NOT_LOADED.closeEdits, nowFn())] }
-    if (found === 'aside') return { loaded, lines: [mewMsg(chunk.ASIDE_LINE)] }
-    const laid = await chunk.replay(storage, loaded, found)
-    journalDone()
-    const ask = found.ask
-    return {
-      loaded: laid,
-      lines: ask
-        ? [
-            choicesMsg(chunk.closeAskLine(ask.text), [
-              { id: `close-ask-${ask.id}`, label: 'ask it again', reply: ask.text },
-              { id: CLOSE_ASK_GO, label: 'let it go', reply: 'let it go' },
-            ]),
-          ]
-        : [],
+    if (typeof addEventListener === 'function') {
+      addEventListener('pagehide', closeJournal)
+      addEventListener('storage', heardJournal)
     }
+    if (!journalWaits()) return { loaded, lines: [] }
+    const chunk = await closeReplay.load()
+    return chunk
+      ? chunk.lay(storage, loaded, mewMsg, choicesMsg)
+      : { loaded, lines: [reloadOffer(uid(), NOT_LOADED.closeEdits, nowFn())] }
   }
   /* whenTurnSettles' waiters: each re-checks the gate when a turn settles, so a
      message queued behind the turn (#280) keeps it waiting */

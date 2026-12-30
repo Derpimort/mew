@@ -113,6 +113,7 @@ describe('task 139: the replay chunk, cold', () => {
       .chat.filter((m) => m.body === 'You asked "plan my afternoon" just before MEW closed.')
     expect(line).toHaveLength(1)
     expect(line[0].choices?.map((c) => c.label)).toEqual(['ask it again', 'let it go'])
+    expect(ls.getItem(JOURNAL), 'offered once: the journal goes with it').toBeNull()
   })
 
   it('(c) a failed load says the reload line with its chip; the journal waits, and the next start lays it', async () => {

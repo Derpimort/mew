@@ -81,14 +81,14 @@ describe('the journal a close writes', () => {
     const { writeJournal, readJournal } = await mod()
     ls.refuse = true
     expect(() => writeJournal({ blocks: { b1: { id: 'b1' } as never } }, null)).not.toThrow()
-    expect(readJournal()).toBeNull()
+    expect(readJournal()[1]).toBeNull()
   })
 
   it('with no localStorage at all (a locked-down page), nothing throws', async () => {
     vi.stubGlobal('localStorage', undefined)
     const { writeJournal, readJournal, journalSent } = await mod()
     expect(() => writeJournal({ blocks: { b1: { id: 'b1' } as never } }, null)).not.toThrow()
-    expect(readJournal()).toBeNull()
+    expect(readJournal()[1]).toBeNull()
     expect(() => journalSent('blocks', ['b1'])).not.toThrow()
   })
 })
