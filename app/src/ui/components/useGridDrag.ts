@@ -237,7 +237,9 @@ export function useGridDrag(H: number, onArm: () => void): GridDrag {
     window.addEventListener('keydown', onKey)
     window.addEventListener('dragstart', onDragStart)
     return () => {
-      if (frame) cancelAnimationFrame(frame)
+      /* a new grid height re-runs this effect mid-drag: the move still
+         waiting for its frame lands now, so the next listeners drop at it */
+      settle()
       window.removeEventListener('mousemove', onMove)
       window.removeEventListener('mouseup', onUp)
       window.removeEventListener('keydown', onKey)
