@@ -5639,7 +5639,8 @@ export const useMew = create<MewState>((set, get) => {
     const todayKey = dayKey(now)
     const nowMin = minOfDay(now)
     if (nowMin < s.settings.briefMin) return
-    if (s.engine.lastFired['day-proposal']?.key === todayKey) return
+    /* once a day, forwards only (task 82): a clock set back to a day before asks nothing */
+    if ((s.engine.lastFired['day-proposal']?.key ?? '') >= todayKey) return
     /* the planner loads in its own chunk: the pass runs once it is in, and
        the key burns only then */
     if (!dayPlanner) {

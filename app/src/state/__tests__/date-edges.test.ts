@@ -98,6 +98,37 @@ describe.each(['America/New_York', 'America/Los_Angeles'])('date edges in the st
     expect(st().lastTickDay).toBe('2027-01-14')
   })
 
+  it('a clock set back a day posts no once-a-day line for it, and back on the day none twice', async () => {
+    const wed = new Date(2027, 0, 13, 9, 0)
+    vi.setSystemTime(wed)
+    await freshStore(useMew, {
+      at: wed,
+      pristine,
+      blocks: [block({ id: 'report', title: 'Report', dayKey: '2027-01-13', startMin: 10 * 60 })],
+    })
+    const posted = (type: string) => st().chat.filter((m) => m.nudgeType === type).length
+    const proposalKey = () => st().engine.lastFired['day-proposal']?.key
+    tickAt(new Date(2027, 0, 13, 9, 1)) // Wednesday's brief, after 08:30
+    tickAt(new Date(2027, 0, 13, 17, 31)) // and its wrap, after 17:30
+    expect([posted('morning-brief'), posted('evening-wrap')]).toEqual([1, 1])
+    expect(proposalKey()).toBe('2027-01-13')
+
+    /* the clock goes back to Tuesday: nothing for a day MEW has passed */
+    tickAt(new Date(2027, 0, 12, 9, 1))
+    tickAt(new Date(2027, 0, 12, 17, 31))
+    expect([posted('morning-brief'), posted('evening-wrap')]).toEqual([1, 1])
+    expect(proposalKey()).toBe('2027-01-13')
+
+    /* back on Wednesday: its lines stay said once */
+    tickAt(new Date(2027, 0, 13, 9, 5))
+    tickAt(new Date(2027, 0, 13, 17, 35))
+    expect([posted('morning-brief'), posted('evening-wrap')]).toEqual([1, 1])
+
+    /* Thursday comes: its brief posts */
+    tickAt(new Date(2027, 0, 14, 9, 1))
+    expect(posted('morning-brief')).toBe(2)
+  })
+
   it('the coming week from Sun 2027-03-07 23:30 is 2027-03-08: the offer and its draft name the week ahead', async () => {
     const sunday = new Date(2027, 2, 7, 23, 30)
     vi.setSystemTime(sunday)

@@ -560,8 +560,10 @@ export const NUDGES: NudgeDef[] = [
     cooldownMs: 0, // once-per-day is the persisted key's law, not a clock cooldown
     /* fires the first tick at/after briefMin that hasn't fired TODAY — the
        persisted key survives restarts, and moving briefMin later in the day
-       re-arms only while today's key is still unwritten (#285) */
-    trigger: (c) => c.morningBrief != null && c.lastFired['morning-brief']?.key !== c.todayKey,
+       re-arms only while today's key is still unwritten (#285). Forwards only,
+       as the rollover (task 82): a clock set back to a day before posts nothing */
+    trigger: (c) =>
+      c.morningBrief != null && (c.lastFired['morning-brief']?.key ?? '') < c.todayKey,
     build: (c) => ({
       body: c.morningBrief!.body,
       footnote: `A plan with a when and a where raises follow-through, a medium-to-large effect (d = .65 across 94 studies) — the brief names both before the day starts. (Gollwitzer & Sheeran, 2006)`,
@@ -575,7 +577,7 @@ export const NUDGES: NudgeDef[] = [
     label: 'evening wrap',
     tone: 'closing ritual, kind',
     cooldownMs: 0, // once-per-day is the persisted key's law, not a clock cooldown
-    trigger: (c) => c.eveningWrap != null && c.lastFired['evening-wrap']?.key !== c.todayKey,
+    trigger: (c) => c.eveningWrap != null && (c.lastFired['evening-wrap']?.key ?? '') < c.todayKey,
     build: (c) => ({
       body: c.eveningWrap!.body,
       footnote: `The day's story, told kindly — what landed, what waits, one thing worth noticing. Open work is waiting, never a verdict.`,
@@ -595,7 +597,7 @@ export const NUDGES: NudgeDef[] = [
        the turn does the work (chat-first law): read-only sweep → shaping
        questions → the plan-mode picker → one apply on the user's pick. */
     trigger: (c) =>
-      c.weeklyRitual != null && c.lastFired['weekly-ritual']?.key !== c.weeklyRitual.weekKey,
+      c.weeklyRitual != null && (c.lastFired['weekly-ritual']?.key ?? '') < c.weeklyRitual.weekKey,
     build: (c) => ({
       body: c.weeklyRitual!.body,
       footnote: `An if-then plan with a when and a where raises follow-through, d = .65 across 94 studies — the ritual names both for the whole week. (Gollwitzer & Sheeran, 2006)`,
