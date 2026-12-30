@@ -79,8 +79,10 @@ pub fn version_is_supported(version: &str) -> bool {
 pub const PLAN_MODELS: &[&str] = &["sonnet", "opus", "fable"];
 
 /// The saved plan model, when it is one the card offers. The value comes from settings a
-/// backup can restore, so only these exact names become an argument; anything else gets
-/// the line that sends the owner to the card.
+/// backup can restore, so only these exact names become an argument; anything else (a
+/// flag such as "--bare", a model id, cmd.exe syntax) gets the line that sends the owner
+/// to the card. Every name on the list starts with a letter, so the value after --model
+/// is never read as a flag.
 pub fn check_model(model: &str) -> Result<&'static str, String> {
     PLAN_MODELS
         .iter()

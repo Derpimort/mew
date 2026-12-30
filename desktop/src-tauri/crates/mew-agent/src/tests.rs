@@ -74,6 +74,12 @@ fn the_model_reaches_the_arguments_only_from_the_cards_list() {
         "Sonnet",
         " sonnet",
         "sonnet ",
+        // flags: the never-with --bare rule rests on this list, not on Claude Code's parser
+        "--bare",
+        "--dangerously-skip-permissions",
+        "-p",
+        "-",
+        "--model=opus",
         // values cmd.exe would read as syntax
         "sonnet&calc",
         "%",

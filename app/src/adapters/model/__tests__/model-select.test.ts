@@ -347,16 +347,22 @@ describe('Claude Code plan selection', () => {
     )
   })
 
-  it.each(['claude-3-5-haiku', 'sonnet[1m]', 'Sonnet 4.5', 'sonnet&calc', 'haiku'])(
-    'never starts a turn with a model outside the card’s list: %s',
-    async (claudePlanModel) => {
-      await expectFallback(
-        { claudePlanModel },
-        'Choose a model under Use your Claude plan in Settings, then send your message again.'
-      )
-      expect(shell.start).not.toHaveBeenCalled()
-    }
-  )
+  it.each([
+    'claude-3-5-haiku',
+    'sonnet[1m]',
+    'Sonnet 4.5',
+    'sonnet&calc',
+    'haiku',
+    '--bare',
+    '--dangerously-skip-permissions',
+    '-p',
+  ])('never starts a turn with a model outside the card’s list: %s', async (claudePlanModel) => {
+    await expectFallback(
+      { claudePlanModel },
+      'Choose a model under Use your Claude plan in Settings, then send your message again.'
+    )
+    expect(shell.start).not.toHaveBeenCalled()
+  })
 
   it('an unset model starts the default, Sonnet', async () => {
     answerEveryTurn()
@@ -376,6 +382,8 @@ describe('Claude Code plan selection', () => {
     expect(list).toBeDefined()
     const ids = [...(list ?? '').matchAll(/"([^"]+)"/g)].map((match) => match[1])
     expect(ids).toEqual(CLAUDE_PLAN_MODELS.map((model) => model.id))
+    /* a name after --model that starts with '-' would read as a flag */
+    for (const id of ids) expect(id).toMatch(/^[a-z0-9]/i)
   })
 
   it('with Web research on, the child gets WebSearch and MEW’s research rules', async () => {
