@@ -10730,7 +10730,10 @@ export const useMew = create<MewState>((set, get) => {
       /* task 138: the named chip reads its blocks through the planner chunk.
          Its tap loads it first; while it stays out, the reload line, and the
          chip stays live, so the same tap works once it is in (rule 7) */
-      if (choice.id === REMOVE_NAMED && !dayPlanner) {
+      /* a series clash's chip moves blocks through the same chunk: the same
+         guard, so a chip kept across a restart and tapped before the chunk
+         lands is still live once it does */
+      if ((choice.id === REMOVE_NAMED || choice.id.startsWith(SERIES_CLASH)) && !dayPlanner) {
         await loadDayPlanner()
         if (!dayPlanner) return post([mewMsg(plannerReload('the week'))])
         return get().pickChoice(msgId, choiceId)

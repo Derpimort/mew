@@ -11,6 +11,7 @@ import {
   removedNames,
   seriesClash,
   seriesMove,
+  seriesOffer,
 } from '../seriesWords'
 import type { Block, PrefPayload } from '../types'
 
@@ -299,6 +300,23 @@ describe('the time each day really gets (F3)', () => {
     return [...gym, ...call]
   }
   const early = { todayKey: '2027-01-01', nowMin: 9 * 60 }
+
+  /* reviewer-gate on #320: the line before the tap names no single span when
+     a day was dragged before the offer */
+  it('a Monday dragged before the offer: the line says "shares time", since the days hold different spans', () => {
+    const o = seriesOffer(reproA(), 'g', [], HOURS, early.todayKey, 'series-clash-g', early.nowMin)!
+    expect(o.body).toBe(
+      'Gym shares time with Team call on 3 days, Monday Jan 4, Monday Jan 11 and Monday Jan 18. The nearest free time on each of them is one tap away.'
+    )
+    expect(o.choices.map((c) => c.label)).toEqual(['nearest free time', 'keep them'])
+    /* one span on every day still reads it */
+    const even = reproA().map((b) =>
+      b.id === 'g-1' ? { ...b, startMin: 19 * 60, endMin: 20 * 60 } : b
+    )
+    expect(clashLine(seriesClash(even, 'g', [], HOURS, early)!)).toMatch(
+      /^Gym shares 19:00–20:00 with Team call on 3 days/
+    )
+  })
 
   it('a dragged Monday keeps its own half hour: the line names no shared time, the receipt names each', () => {
     const c = seriesClash(reproA(), 'g', [], HOURS, early)!
