@@ -445,6 +445,15 @@ async function settleKeep(): Promise<'kept' | 'gone' | 'unread' | 'refused'> {
   return where ? 'kept' : 'gone'
 }
 
+/** DS-1's try at each start, except while a put-back whose import landed
+    is still to finish (its mark is there): the start's resume lands it, and
+    that answers the offer, so this start keeps no copy and says no line
+    first. A mark that does not read waits for the next start too (task 118) */
+async function settleKeepAtStart(): Promise<void> {
+  const landed = storage.putBackLanded ? await storage.putBackLanded().catch(() => 'unread') : null
+  if (!landed) await settleKeep()
+}
+
 async function backupToDisk(): Promise<void> {
   if (!isTauri()) return
   let settings = useMew.getState().settings
@@ -9534,14 +9543,15 @@ export const useMew = create<MewState>((set, get) => {
            the sample week is one reload away while the page stays empty */
         if (fresh) get().noteNotLoaded(NOT_LOADED.seed)
         /* DS-1: a backup that did not open at the seeded boot is tried again
-           at each start, and offered once it opens */
+           at each start, and offered once it opens; a put-back still to
+           finish goes first */
         if (
           isTauri() &&
           !importing &&
           settings.backupHold === 'keep' &&
           settings.backupOffer === LATEST_FILE
         )
-          void settleKeep()
+          void settleKeepAtStart()
       }
       /* the persisted binding registers on every desktop boot — and again
          after a restore re-hydrates (#284); null keeps the OS untouched

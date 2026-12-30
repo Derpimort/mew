@@ -1258,22 +1258,29 @@ describe('DS-1 through the one door: a put-back imports as a restore does', () =
     expect(machine()).toEqual({ hold: 'keep', offer: undefined })
   })
 
-  it('(a) cut off after its import, finished at the next start: no start-up offer, no backup write', async () => {
-    await owedThenRestored()
-    h.readFails = false
-    const ask = await askToPutBack()
-    /* cut off after its import (task 118: the next start finishes it, and
-       imports nothing; one cut before it keeps the chip for a fresh tap) */
-    h.failAt = 'imported'
-    await confirm(ask)
-    expect(h.failAt).toBeNull()
-    expect(mewSaid(/^Put back:/)).toEqual([])
-    await relaunch()
-    expect(mewSaid(/^Put back:/)).toHaveLength(1)
-    expect(h.ops).toEqual([])
-    expect(keptLines()).toEqual([])
-    expect(machine()).toEqual({ hold: 'keep', offer: undefined })
-  })
+  it.each(['imported', 'load'] as Step[])(
+    '(a) cut off after its import (at %s), finished at the next start: no start-up offer, no backup write',
+    async (step) => {
+      await owedThenRestored()
+      h.readFails = false
+      const ask = await askToPutBack()
+      /* cut off after its import (task 118: the next start finishes it, and
+       imports nothing; one cut before it keeps the chip for a fresh tap).
+       At 'load' the screen never showed it, so the next start opens on the
+       snapshot's settings, with its copy and offer owed: the put-back's
+       landing answers that offer, so the start keeps nothing and says
+       nothing first (reviewer-mem, m1) */
+      h.failAt = step
+      await confirm(ask)
+      expect(h.failAt).toBeNull()
+      expect(mewSaid(/^Put back:/)).toEqual([])
+      await relaunch()
+      expect(mewSaid(/^Put back:/)).toHaveLength(1)
+      expect(h.ops).toEqual([])
+      expect(keptLines()).toEqual([])
+      expect(machine()).toEqual({ hold: 'keep', offer: undefined })
+    }
+  )
 
   it('(b) a put-back made while a copy is owed leaves it owed, and the next backup keeps mew-backup.json before it writes', async () => {
     await owedThenRestored()
