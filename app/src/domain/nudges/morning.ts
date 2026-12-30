@@ -13,6 +13,7 @@
      is let go;
    · the brief made earlier this morning is built when it posts, from the
      week as it is then (one made on an earlier day stays with that day);
+     with its time moved past the flush since, it waits for that time;
    · one offer of a kind per subject: the later one stands;
    · a moment's line (a heads-up, a start-by, a just-wrapped, a drift or guard
      check-in, a rest asked about) is true for its moment alone: made earlier
@@ -159,7 +160,9 @@ function remade(m: ChatMessage, ctx: NudgeCtx): ChatMessage | null | undefined {
   const p = m.payload ?? {}
   if (m.nudgeType === 'morning-brief') {
     const def = NUDGES.find((d) => d.id === 'morning-brief')!
-    return ctx.morningBrief ? again(m, ctx, def.build(ctx)) : undefined
+    /* built from the week as it is; with its time moved past now, it is let
+       go here and the store frees its key, so it is built at that time */
+    return ctx.morningBrief ? again(m, ctx, def.build(ctx)) : null
   }
   if (m.nudgeType === 'break-smaller') {
     /* the block it was offered for, still open and still the one that stalls */

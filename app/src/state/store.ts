@@ -11252,6 +11252,22 @@ export const useMew = create<MewState>((set, get) => {
       if (s.queuedNudges.length && !inQuietHours(nowMin, s.settings.quietHours)) {
         const due = settleQueued(s.queuedNudges, nudgeCtxNow())
         set({ queuedNudges: [] })
+        /* this morning's brief, let go because its time has moved past now:
+           its key goes too, so the engine builds it at that time */
+        const briefLetGo =
+          s.queuedNudges.some((m) => m.nudgeType === 'morning-brief') &&
+          !due.some((m) => m.nudgeType === 'morning-brief') &&
+          s.engine.lastFired['morning-brief']?.key === todayKey
+        if (briefLetGo) {
+          set((st) => {
+            const { ['morning-brief']: _let, ...lastFired } = st.engine.lastFired
+            return {
+              engine: { ...st.engine, lastFired },
+              settings: { ...st.settings, nudgeLastFired: lastFired },
+            }
+          })
+          persistSettings(get().settings)
+        }
         if (due.length) post(due)
       }
 
@@ -12598,13 +12614,19 @@ export const useMew = create<MewState>((set, get) => {
           const toStart = payload.startMin != null ? Number(payload.startMin) : null
           /* the starter is for a block still open on the week, at a time still
              ahead and free, read at the tap: the card may have waited since
-             it was made. A block gone or done says so; a time gone by or
-             taken offers the next free 25 minutes, as the carry-over does */
-          const target = s.blocks.find((b) => b.id === payload.blockId)
+             it was made. A rolled block lives on in its open copy
+             (rolledToId), so the starter is for that one. A block gone or
+             done says so; a time gone by or taken offers the next free 25
+             minutes, as the carry-over does */
+          let target = s.blocks.find((b) => b.id === payload.blockId)
+          for (let hop = 0; target?.status === 'rolled' && hop < s.blocks.length; hop++) {
+            const to = target.rolledToId
+            target = to ? s.blocks.find((b) => b.id === to) : undefined
+          }
           if (!target || target.status !== 'open') {
             post([
               mewMsg(
-                `"${title}" ${target ? 'is done' : 'has left the week'}, so everything stays as it is.`
+                `"${title}" ${target?.status === 'done' ? 'is done' : 'has left the week'}, so everything stays as it is.`
               ),
             ])
             accept()
