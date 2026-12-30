@@ -3,9 +3,9 @@
    Ollama shares runIntent() so a weak local model gets the same composer. */
 
 import { evidenceAnswer } from '../../domain/evidence'
-import { insightsCard } from '../../domain/insights'
+import { insightsCard, normTitle } from '../../domain/insights'
 import { ritualTasks } from '../../domain/nudges/weekly'
-import { parseCommand as ruleParse } from '../../domain/parse'
+import { inferTag, parseCommand as ruleParse } from '../../domain/parse'
 import { normalizeRrule } from '../../domain/recurrence'
 import { parseSplitAsk, type SplitAsk } from '../../domain/rescue'
 import { planGoesToPicker } from '../../domain/scenarios'
@@ -71,7 +71,23 @@ export function runIntent(
 ): string | Promise<string> {
   switch (intent.kind) {
     case 'plan': {
-      const places = intent.places ?? []
+      /* task 73: "paperwork and partner time" is two blocks when both sides
+         are titles the owner has used (finished, or named in a rule); a
+         phrase like "research and development" stays one */
+      const known = (t: string) =>
+        ctx.knownTitles?.includes(normTitle(t)) ||
+        ctx.prefs?.some((r) => normTitle(r.match) === normTitle(t))
+      const places = (intent.places ?? []).flatMap((p) => {
+        const two = p.title.match(/^(.+?)\s+and\s+(.+)$/i)
+        return two && known(two[1]) && known(two[2])
+          ? [two[1], two[2]].map((title, i) => ({
+              ...p,
+              title,
+              tag: inferTag(title),
+              ...(i ? { startMin: undefined } : {}),
+            }))
+          : [p]
+      })
       const frees = intent.frees ?? []
       /* plan mode's keyless gear (#293): a braindump of separate, un-pinned
          items goes through the scenario picker instead of the one-pass place
@@ -114,12 +130,16 @@ export function runIntent(
             rrule: p.rrule,
             window: p.window,
             afterDinner: p.afterDinner,
+            aWeekOn: p.aWeekOn,
+            fresh: p.fresh,
+            halfDay: p.halfDay,
           })),
           frees: frees.map((f) => ({
             dayOffset: /^\d+$/.test(f.dayKey) ? Number(f.dayKey) : 0,
             startMin: f.startMin,
             endMin: f.endMin,
           })),
+          ...(intent.left ? { left: intent.left } : {}),
         })
       )
     }
@@ -260,9 +280,23 @@ export function runIntent(
       return intent.pref
         ? exec.remember(intent.pref)
         : 'what should I remember? A rule needs a subject and a value'
-    case 'forget':
+    case 'forget': {
       /* PLANNER slice 2: let a standing rule go (one undo step) */
-      return intent.forget ? exec.forget(intent.forget) : 'name the rule to forget by its match'
+      if (intent.forget) return exec.forget(intent.forget)
+      /* task 73: a bare "forget that" asks which rule to let go, with the
+         newest one a tap away, and keeps the words out of the inbox */
+      const newest = ctx.prefs?.[0]
+      if (!newest)
+        /* the example works as typed: a window rule carries its length (ruling 5116) */
+        return `Your standing rules are open for now. Once you set one ("lunch between 11:00 and 13:30 for 45-60 min"), "forget lunch" lets it go.`
+      const ask = `forget ${newest.match}${newest.kind === 'priority' ? ' as a priority' : newest.kind === 'budget' ? ' budget' : ''}`
+      return quietIfChoices(
+        exec.offerChoices({
+          prompt: `Which rule should I let go? The newest is ${newest.match}; "forget" with another rule's name lets that one go.`,
+          options: [{ label: ask, reply: ask }],
+        })
+      )
+    }
     case 'priorities': {
       /* PLANNER slice 2: show, set or move — a move reads today's ranking from
          the turn's rulebook and hands the executor the whole new order */
@@ -273,19 +307,23 @@ export function runIntent(
         /* a rank in words alone ("put dinner last") moves what is already
            ranked; anything else is offered, since it may be about the day */
         const ranked = current.some((m) => m.trim().toLowerCase() === pr.match.toLowerCase())
-        if (pr.named === false && !ranked) {
-          const rank = pr.to === 'last' ? current.length + 1 : Math.min(pr.to, current.length + 1)
-          return quietIfChoices(
-            exec.offerChoices({
-              prompt: `Add ${pr.match} to your priorities at ${rank}?`,
-              options: [{ label: `add it at ${rank}`, reply: `make ${pr.match} priority ${rank}` }],
-            })
-          )
-        }
-        return exec.reorderPriorities({
+        /* task 73, act when asked: the move lands, and its receipt carries the
+           way back; a rank said alone for something unranked ("put work
+           first") also puts that way back one tap away */
+        const out = exec.reorderPriorities({
           order: movedOrder(current, pr.match, pr.to),
           stated: rawText,
         })
+        const moved = out.startsWith('Priorities set')
+        const done = moved ? `${out} "Undo that" puts them back as they were.` : out
+        return moved && pr.named === false && !ranked
+          ? quietIfChoices(
+              exec.offerChoices({
+                prompt: done,
+                options: [{ label: 'keep them as they were', reply: 'undo that' }],
+              })
+            )
+          : done
       }
       return current.length
         ? `Your priorities, in order: ${current.map((m, i) => `${i + 1} ${m}`).join(' · ')}.`

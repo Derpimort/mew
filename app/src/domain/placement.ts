@@ -29,7 +29,7 @@
 import type { Block, PlannableHours, PrefPayload } from './types'
 import type { PlacementNote } from './preview'
 import { scoreSlots, type SlotCandidate, type SlotQuery } from './scheduler'
-import { dayWord, fmtDowLong, fmtTime, fromDayKey, snapStart } from './time'
+import { dayInWords, dayWord, fmtTime, fromDayKey, snapStart } from './time'
 import { conflictsWith, freeWindows, isAllDay, isBackground, isFixedTime } from './week'
 import { rankFor } from './plannerTerms'
 
@@ -86,7 +86,7 @@ export interface AskScope {
 /** "today", "tomorrow", "Thursday": how a placement's day reads. */
 export function dayLabel(key: string, todayKey: string): string {
   const w = dayWord(key, todayKey)
-  return w === 'today' || w === 'tomorrow' ? w : fmtDowLong(key)
+  return w === 'today' || w === 'tomorrow' ? w : dayInWords(key, todayKey)
 }
 
 /** "today 22:00–23:00"; an end at the day's close reads "midnight" */

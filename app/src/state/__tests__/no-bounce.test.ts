@@ -105,7 +105,7 @@ describe('PLANNER slice 1 — an ask lands, the other option one tap away', () =
     expect(
       mewLines(chat()).some((l) =>
         l.includes(
-          'today 22:00–23:00 is held for prod release — runs 30 min past your usual 22:30; the other option is tomorrow 9:00–10:00, one tap away on screen'
+          'today 22:00–23:00 is held for prod release — runs 30 min past your usual 22:30; the other option is one tap away on screen'
         )
       )
     ).toBe(true)
@@ -217,7 +217,7 @@ describe('PLANNER slice 1 — an ask lands, the other option one tap away', () =
       ['user', 'block 1h for taxes today'],
       [
         'mew',
-        "Done — Wednesday 8:00–9:00 is held for taxes — the nearest day with room; the other option is today 22:00–23:00, one tap away on screen. That's your 1st hour-plus work block this week.",
+        "Done — Wednesday 8:00–9:00 is held for taxes — the nearest day with room; the other option is one tap away on screen. That's your 1st hour-plus work block this week.",
       ],
       [
         'mew',
@@ -253,7 +253,7 @@ describe('PLANNER slice 1 — an ask lands, the other option one tap away', () =
       [WED, 8 * 60, 8 * 60 + 30],
     ])
     expect(mewLines(chat().slice(from))).toContain(
-      'Placed — "call the bank" lives Wednesday at 8:00 — the nearest day with room. The other option is today 22:30–23:00, one tap away on screen.'
+      'Placed — "call the bank" lives Wednesday at 8:00 — the nearest day with room. The other option is one tap away on screen.'
     )
     const offer = chipMsgs().at(-1)!
     expect(offer.choices!.map((c) => [c.label, c.appliesPreview ?? false])).toEqual([
@@ -287,7 +287,8 @@ describe('PLANNER slice 1 — an ask lands, the other option one tap away', () =
     ])
     const said = mewLines(chat().slice(from)).join(' | ')
     expect(said).toMatch(/Paperwork now lives today at 22:30 — past your usual 22:30\./)
-    expect(said).toMatch(/The other option is today \d+:\d+–\d+:\d+, one tap away on screen\./)
+    expect(said).toMatch(/The other option is one tap away on screen\./)
+    expect(said).toMatch(/, and today \d+:\d+–\d+:\d+ is the other option/)
     const offer = chipMsgs().at(-1)!
     expect(offer.body).toMatch(/\(shares \d+:\d+–\d+:\d+ with Workshop\)\.$/)
     expect(offer.choices![0]).toMatchObject({ appliesPreview: true })

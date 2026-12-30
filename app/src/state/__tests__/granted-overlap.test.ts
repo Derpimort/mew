@@ -265,7 +265,8 @@ describe('#49 — the grant covers fixed and calendar blocks too, named, with a 
     expect(email()).toMatchObject({ startMin: 14 * 60, endMin: 15 * 60 })
     expect(byId('call')).toMatchObject({ startMin: 14 * 60, endMin: 15 * 60 })
     expect(result).toContain('it shares time with Client call 14:00–15:00, as you said')
-    expect(result).toMatch(/; the other option is today \d+:\d\d–\d+:\d\d, one tap away on screen/)
+    expect(result).toMatch(/; the other option is one tap away on screen/)
+    expect(chipMsgs().at(-1)!.body).toMatch(/, and today \d+:\d\d–\d+:\d\d is the other option/)
     const [alt, keep] = chipMsgs().at(-1)!.choices!
     expect(alt.appliesPreview).toBe(true)
     expect(keep.preview!.notes).toEqual([

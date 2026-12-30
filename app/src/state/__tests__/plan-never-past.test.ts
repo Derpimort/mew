@@ -361,7 +361,7 @@ describe('#116 — a placement MEW times never starts in the past', () => {
     expect(notes.map((b) => b.dayKey)).toEqual([TODAY])
     expect(notes[0].startMin).toBeGreaterThanOrEqual(14 * 60) // still ahead of the clock
     expect(reply).toMatch(
-      /is held for notes — Monday has already gone by; the other option is tomorrow /
+      /is held for notes — Monday has already gone by; the other option is one tap away on screen/
     )
   })
 })
