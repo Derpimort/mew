@@ -5,10 +5,10 @@
    line here, so a new one stays positive too. `path` is where a file sits,
    as backupPath() shows it (Documents/MEW/<file>).
 
-   These ride a chunk of their own (#291 J7): hydrate starts it once the week
-   is on screen, and every line waits for it (store.ts, loadBackupLines). The
-   lines the write keeper and a failed open say live in main (heldLines.ts),
-   so a copy in trouble is never waiting on a chunk to say so. */
+   These ride the backup chunk (#291 J7, backupCare.ts): hydrate starts it
+   once the week is on screen, and every line waits for it (store.ts,
+   loadBackupCare). The lines the write keeper and a failed open say live in
+   main (heldLines.ts), so a copy in trouble never waits on a chunk to say so. */
 
 export const backupLines = {
   /* ── DS-1: the backup a reinstall finds, and the answers to its offer ── */

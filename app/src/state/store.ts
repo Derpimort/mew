@@ -210,7 +210,6 @@ import {
 import {
   applyUpdate,
   backupPath,
-  datedBackupPath,
   brainEndpoint,
   brainStatus,
   isTauri,
@@ -396,41 +395,43 @@ const fileOf = (where: string) => where.slice(where.lastIndexOf('/') + 1)
    `settled` marks an earlier open offer as answered by this one */
 let sayBackup: (message: ChatMessage, settled?: string) => void = () => {}
 
-/* #291 J7: what MEW says about this device's copy and its backups
-   (backupLines: the restore offer, the picker's lines, a copy out of reach
-   or cleared) is a chunk of its own, off main. hydrate starts it once the
-   week is on screen (its one Promise.all), and each line waits for it here.
-   The keeper's lines and the open-failed line stay in main (heldLines). */
-type BackupLines = typeof import('./backupLines').backupLines
-let backupLines: BackupLines | null = null
-let backupLinesLoad: Promise<void> | null = null
+/* #291 J7: the backup side MEW needs only now and then (state/backupCare:
+   what it says about this device's copy and its backups, the restore
+   picker, a held backup's dated copy) is a chunk of its own, off main.
+   hydrate starts it once the week is on screen (its one Promise.all), and
+   each use waits for it here. The keeper's lines and the open-failed line
+   stay in main (heldLines). */
+type BackupCare = typeof import('./backupCare')
+type BackupLines = BackupCare['backupLines']
+let backupCare: BackupCare | null = null
+let backupCareLoad: Promise<void> | null = null
 
-/** Load the backup lines once; a failed chunk load tries again on the next
-    call. Resolves when the attempt ends (`backupLines` says whether they are in). */
-function loadBackupLines(): Promise<void> {
-  backupLinesLoad ??= import('./backupLines').then(
+/** Load the backup chunk once; a failed chunk load tries again on the next
+    call. Resolves when the attempt ends (`backupCare` says whether it is in). */
+function loadBackupCare(): Promise<void> {
+  backupCareLoad ??= import('./backupCare').then(
     (m) => {
-      backupLines = m.backupLines
+      backupCare = m
     },
     () => {
-      backupLinesLoad = null
+      backupCareLoad = null
     }
   )
-  return backupLinesLoad
+  return backupCareLoad
 }
 
-/** The backup lines once they are in; null when their chunk did not arrive. */
-async function withBackupLines(): Promise<BackupLines | null> {
-  await loadBackupLines()
-  return backupLines
+/** The backup chunk once it is in; null when it did not arrive. */
+async function withBackupCare(): Promise<BackupCare | null> {
+  await loadBackupCare()
+  return backupCare
 }
 
 /** Post the line `make` writes from the backup lines (sayBackup's
     `settled` as there). When their chunk did not arrive, the reload line goes
     in its place, with its "reload MEW" chip (lazy-load rule 7). */
 async function sayBackupLine(make: (lines: BackupLines) => ChatMessage, settled?: string) {
-  const lines = await withBackupLines()
-  if (lines) sayBackup(make(lines), settled)
+  const care = await withBackupCare()
+  if (care) sayBackup(make(care.backupLines), settled)
   else useMew.getState().noteNotLoaded(NOT_LOADED.backupLines)
 }
 
@@ -529,21 +530,18 @@ async function backupToDisk(): Promise<string | null> {
     if (kept === 'unread') {
       /* DS-1 ruling 7: mew-backup.json stays as it is, and today's dated
          copy keeps the week on disk meanwhile (an untouched seed's is no
-         one's week, so it writes none) */
+         one's week, so it writes none). The copy rides the backup chunk:
+         while it is out of reach, this backup waits for the next change. */
       const seeded = settings.seedPrint && untouchedSeed(settings.seedPrint, useMew.getState())
       log.warn('backup/write', { note: 'mew-backup.json waits until it is kept' })
       if (seeded) return null
-      /* the dated copy this profile wrote at an earlier start today, kept
-         with the hold, is its own: a restart rewrites it (round 2, R2) */
-      const wrote = await writeBackup(await storage.exportJson(), {
-        datedOnly: true,
-        own: settings.backupDated,
-      })
-      if (wrote !== true) return null
-      const file = fileOf(datedBackupPath())
-      if (file && useMew.getState().settings.backupDated !== file)
-        await saveMachineSettings({ backupDated: file })
-      return datedBackupPath()
+      const dated = await (
+        await withBackupCare()
+      )?.datedCopy(() => storage.exportJson(), settings.backupDated)
+      if (!dated) return null
+      if (dated.file && useMew.getState().settings.backupDated !== dated.file)
+        await saveMachineSettings({ backupDated: dated.file })
+      return dated.path
     }
     if (kept === 'refused') {
       log.warn('backup/write', { note: 'waits until the earlier backup is kept' })
@@ -3064,9 +3062,9 @@ export const useMew = create<MewState>((set, get) => {
         get().tick()
         /* what the put-back set aside is offered back, as its tap offers it */
         const aside = await putBackCopy(p.id)
-        /* a copy out of reach is named from the backup lines' chunk; the
+        /* a copy out of reach is named from the backup chunk; the
            put-back's own line is said either way */
-        const lines = aside === 'unread' ? await withBackupLines() : null
+        const lines = aside === 'unread' ? (await withBackupCare())?.backupLines : null
         post([
           aside === 'unread'
             ? mewMsg(
@@ -9344,6 +9342,10 @@ export const useMew = create<MewState>((set, get) => {
       blocksStored(loaded.blocks)
       /* a fresh profile: the seed loads in its own chunk (PERF 1) */
       const fresh = loaded.blocks.length === 0 && loaded.memory.length === 0
+      /* DS-1's word at the start (the offer, or a held backup tried again):
+         it waits on the backup chunk, and hydrate's one wait below
+         takes it in (lazy-load rule 2) */
+      let backupSaid: Promise<unknown> | undefined
       const seedChunk = fresh ? await firstRunSeed.load() : null
       if (seedChunk) {
         const s = seedChunk.seed(new Date(nowFn()))
@@ -9388,7 +9390,7 @@ export const useMew = create<MewState>((set, get) => {
            week — offer it in chat. Suggest, don't seize: restore only on
            accept, and restore the backup this offer read (DS-1). */
         if (isTauri()) {
-          void (async () => {
+          backupSaid = (async () => {
             const json = await readBackup()
             if (json === null) {
               if (await hasBackup()) {
@@ -9403,7 +9405,9 @@ export const useMew = create<MewState>((set, get) => {
             heldBackup = json
             const when = (await latestBackupDate()) ?? 'earlier'
             await sayBackupLine((l) => restoreNudge(l.offer(when)))
-          })()
+          })().catch((err) =>
+            log.warn('backup/offer', { note: 'the backup stays on disk as it is' }, err)
+          )
         }
       } else {
         /* loaded.chat is the newest window (#250 phase 2); counting after the
@@ -9488,18 +9492,20 @@ export const useMew = create<MewState>((set, get) => {
           settings.backupHold === 'keep' &&
           settings.backupOffer === LATEST_FILE
         )
-          void settleKeep()
+          backupSaid = settleKeep().catch((err) =>
+            log.warn('backup/keep', { note: 'tried again at the next backup' }, err)
+          )
       }
       /* the persisted binding registers on every desktop boot — and again
          after a restore re-hydrates (#284); null keeps the OS untouched
          beyond releasing whatever this session held */
       if (isTauri()) void syncCaptureHotkey(get().settings.globalCaptureHotkey)
       /* the week is set: the chip reply reader loads in its own chunk now,
-         and so do the backup lines (#291 J7); a line said meanwhile (the
-         restore offer above, a put-back's) waits on this same load */
+         and so do the backup lines (#291 J7); a line said meanwhile (DS-1's
+         word above, a put-back's) waits on this same load */
       const reader = loadReplyReader()
       const planner = loadDayPlanner()
-      const lines = loadBackupLines()
+      const lines = loadBackupCare()
       runTickEngine({ skipLearn: true })
       /* an update announced during boot waits for chat to exist */
       if (stagedUpdateVersion) {
@@ -9517,7 +9523,7 @@ export const useMew = create<MewState>((set, get) => {
          planner the morning pass that waited for it has run: its re-run is
          queued on the same load, ahead of this await. This is the one wait
          every boot shares. */
-      await Promise.all([reader, planner, lines])
+      await Promise.all([reader, planner, lines, backupSaid])
     },
 
     loadChatDigests() {
@@ -11835,33 +11841,13 @@ export const useMew = create<MewState>((set, get) => {
     },
 
     async restoreFile(text) {
-      const parses = (t: string) => {
-        try {
-          JSON.parse(t)
-          return true
-        } catch {
-          return false
-        }
-      }
-      /* DATA-SAFETY m2: what the picker says when a file does not come
-         back (a restore is one transaction, so the week stays whole), from
-         the backup lines' chunk; the reload line when it did not arrive */
-      const say = async (line: 'restoreUnopened' | 'restoreUnread' | 'restoreFailed') =>
-        (await withBackupLines())?.[line] ?? NOT_LOADED.backupLines
-      if (text === null) return say('restoreUnopened')
-      if (!parses(text)) return say('restoreUnread')
-      try {
-        /* JSON that holds no MEW backup changes nothing (restore safety M4),
-           and the picker says so where the tap was */
-        if ((await restoreBackup(text)) === 'not-a-backup') return say('restoreUnread')
-        return null
-      } catch (err) {
-        /* the restore landed and its read-back failed: the screen's line says
-           the copy is out of reach (hydrate) */
-        if (get().openFailed) return null
-        log.warn('restore/file', { note: 'the week stays as it is' }, err)
-        return say('restoreFailed')
-      }
+      /* Settings' restore picker rides the backup chunk (#291 J7); while it
+         is out of reach, the picker's line says a reload brings it. A failed
+         read-back says so on the screen instead (hydrate). */
+      const care = await withBackupCare()
+      return care
+        ? care.pickedFile(text, restoreBackup, () => get().openFailed)
+        : NOT_LOADED.backupLines
     },
 
     async importIcs(fileName: string, text: string) {

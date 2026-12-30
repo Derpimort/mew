@@ -2,7 +2,7 @@
    keeper's two lines (DATA-SAFETY M5) and the line a copy that did not open
    shows in place of the week. They stay in main, beside the keeper: a copy in
    trouble is never waiting on a chunk to say so. Every other line about the
-   copy and its backups rides its own chunk (backupLines.ts). The ratchet in
+   copy and its backups rides a chunk of its own (backupCare). The ratchet in
    __tests__/backupLines.test.ts reads these too, so they stay positive. */
 
 export const heldLines = {
