@@ -17,5 +17,5 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
         with: { workspaces: desktop/src-tauri }
-      - run: cargo test --locked -p mew-bridge -p mew-chatgpt
+      - run: cargo test --locked -p mew-bridge -p mew-chatgpt -p mew-agent
         working-directory: desktop/src-tauri

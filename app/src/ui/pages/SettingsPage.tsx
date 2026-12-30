@@ -35,6 +35,7 @@ import SimpleGraph from '../react-bits/simple-graph'
 import { PlannableHoursField } from '../components/PlannableHoursField'
 import { plannableOf } from '../../domain/plannable'
 import { ChatGptPlanAccess } from '../components/PlanAccess'
+import { ClaudePlanAccess } from '../components/ClaudePlanAccess'
 
 const TAGS: VisibleTag[] = ['work', 'private', 'health']
 const VIS_CLASS = { details: 'det', busy: 'busy', hidden: 'hid' } as const
@@ -1340,7 +1341,8 @@ export function PrivacyModelCard() {
   const activeKey = provider === 'openai' ? settings.openaiKey : settings.anthropicKey
   const masked = activeKey ? `sk-••••••••••${activeKey.slice(-4)}` : 'no key yet'
   const activeModel = provider === 'openai' ? settings.openaiModel : settings.anthropicModel
-  const planSelected = provider === 'openai' && settings.modelAccess === 'plan'
+  const planSelected = settings.modelAccess === 'plan'
+  const chatGptPlanSelected = provider === 'openai' && planSelected
 
   return (
     <div className="set-card">
@@ -1390,8 +1392,15 @@ export function PrivacyModelCard() {
           />
         </SetRow>
       )}
-      {settings.modelLocation === 'remote' && provider === 'openai' && (
-        <SetRow t="Model access" s="Use your own API key, or sign in to use your ChatGPT plan.">
+      {settings.modelLocation === 'remote' && (
+        <SetRow
+          t="Model access"
+          s={
+            provider === 'openai'
+              ? 'Use your own API key, or sign in to use your ChatGPT plan.'
+              : 'Use your own API key, or run your installed Claude Code, signed in by you.'
+          }
+        >
           <Segc
             options={[
               { id: 'key', label: 'My key' },
@@ -1402,7 +1411,10 @@ export function PrivacyModelCard() {
           />
         </SetRow>
       )}
-      {settings.modelLocation === 'remote' && planSelected && <ChatGptPlanAccess />}
+      {settings.modelLocation === 'remote' && chatGptPlanSelected && <ChatGptPlanAccess />}
+      {settings.modelLocation === 'remote' && provider === 'anthropic' && planSelected && (
+        <ClaudePlanAccess />
+      )}
       {settings.modelLocation === 'remote' && !planSelected && (
         <SetRow
           t="Model"

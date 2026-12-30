@@ -2,7 +2,10 @@ use super::*;
 
 #[test]
 fn the_agent_registry_accepts_only_known_adapters() {
-    assert_eq!(AgentKind::from_str("claude-code").unwrap(), AgentKind::ClaudeCode);
+    assert_eq!(
+        AgentKind::from_str("claude-code").unwrap(),
+        AgentKind::ClaudeCode
+    );
     assert!(AgentKind::from_str("arbitrary-command").is_err());
     assert_eq!(AgentKind::ClaudeCode.binary(), "claude");
 }
@@ -71,11 +74,14 @@ fn mcp_config_is_private_and_removable() {
         .join(format!("mew-agent-test-{}", std::process::id()))
         .join("mcp.json");
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-    write_private(&path, &mcp_json(43117, "test-child-token")).unwrap();
-    assert_eq!(std::fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o600);
+    let config = PrivateFile::create(path.clone(), &mcp_json(43117, "test-child-token")).unwrap();
+    assert_eq!(
+        std::fs::metadata(&path).unwrap().permissions().mode() & 0o777,
+        0o600
+    );
     let written = std::fs::read_to_string(&path).unwrap();
     assert!(written.contains("127.0.0.1:43117"));
-    std::fs::remove_file(&path).unwrap();
+    drop(config);
     assert!(!path.exists());
     std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
 }

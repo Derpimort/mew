@@ -29,6 +29,7 @@
     "shoot:dayview": "node scripts/shoot-dayview.mjs",
     "shoot:desktop": "node scripts/shoot-desktop.mjs",
     "shoot:chatgpt-plan": "node scripts/shoot-chatgpt-plan.mjs",
+    "shoot:claude-plan": "node scripts/shoot-claude-plan.mjs",
     "shoot:oauth": "node scripts/shoot-oauth.mjs",
     "shoot:review": "node scripts/shoot-review.mjs",
     "shoot:rescue": "node scripts/shoot-rescue.mjs",

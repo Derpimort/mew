@@ -5,7 +5,7 @@
    silent-but-logged — the backup must never block the week. */
 
 import { logger } from './logger'
-import type { McpHttpRequest, McpHttpResponse } from './mcp/server'
+import type { Caller, McpHttpRequest, McpHttpResponse } from './mcp/server'
 
 const log = logger.withContext('desktop')
 
@@ -491,4 +491,85 @@ export async function openChatGptUsage(): Promise<void> {
   const t = api()
   if (!t) return
   await t.opener.openUrl('https://chatgpt.com/settings/usage')
+}
+
+export interface AgentProbe {
+  installed: boolean
+  path: string | null
+  version: string | null
+  loggedIn: boolean
+  authMethod: string | null
+}
+
+export interface ClaudeSession {
+  caller: Caller
+}
+
+export interface ClaudeLine {
+  id: string
+  line: string
+}
+
+export interface ClaudeExit {
+  id: string
+  code: number | null
+  reason: string
+}
+
+export async function claudeProbe(): Promise<AgentProbe> {
+  const t = api()
+  if (!t) return { installed: false, path: null, version: null, loggedIn: false, authMethod: null }
+  return await t.core.invoke('claude_probe')
+}
+
+export async function claudeStart(model: string, voice: string): Promise<ClaudeSession> {
+  const t = api()
+  if (!t) throw new Error('Claude Code needs the desktop app')
+  return await t.core.invoke('claude_start', { model, voice })
+}
+
+export async function claudeSend(id: string, line: string): Promise<void> {
+  const t = api()
+  if (!t) throw new Error('Claude Code needs the desktop app')
+  await t.core.invoke('claude_send', { id, line })
+}
+
+export async function claudeStop(id: string): Promise<void> {
+  const t = api()
+  if (!t) return
+  await t.core.invoke('claude_stop', { id })
+}
+
+export function onClaudeLine(cb: (event: ClaudeLine) => void): () => void {
+  const t = api()
+  if (!t) return () => {}
+  let disposed = false
+  let unlisten: (() => void) | undefined
+  void t.event
+    .listen<ClaudeLine>('mew://claude-line', (event) => cb(event.payload))
+    .then((off) => {
+      if (disposed) off()
+      else unlisten = off
+    })
+  return () => {
+    disposed = true
+    unlisten?.()
+  }
+}
+
+export function onClaudeExit(cb: (event: ClaudeExit) => void): () => void {
+  const t = api()
+  if (!t) return () => {}
+  let disposed = false
+  let unlisten: (() => void) | undefined
+  void t.event
+    .listen<ClaudeExit>('mew://claude-exit', (event) => cb(event.payload))
+    .then((off) => {
+      if (disposed) off()
+      else unlisten = off
+    })
+  return () => {
+    disposed = true
+    unlisten?.()
+  }
 }

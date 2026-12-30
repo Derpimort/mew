@@ -33,6 +33,8 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
 - Condensed chat days now stay on this device, travel in backups, and restore without a brain.
   Digests the brain already holds come home the next time MEW connects to it, and restoring a
   backup from an earlier version keeps the ones on this device.
+- On desktop, Model access → My plan can run MEW through your installed Claude Code, signed in by you.
+  MEW tools still go through the same confirmed actions, and Stop leaves completed changes in place.
 
 ### Use your ChatGPT plan
 - Desktop Settings can connect an eligible ChatGPT plan with OpenAI's signed-in OAuth flow, keep renewal credentials in protected on-device storage, and run MEW's existing tools through the plan.

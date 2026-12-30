@@ -5,7 +5,7 @@
    mocking SDK transport here. So we spy the factory and assert the wiring + the
    empty→stable-default fallback, for all three providers (#152). */
 
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { DEFAULT_SETTINGS, type Settings } from '../../../domain/types'
 import type { AiAdapterSpec } from '../aiAdapter'
 import type { ConverseChunk, ToolExecutor, WeekContext } from '../types'
@@ -22,11 +22,76 @@ vi.mock('../aiAdapter', () => ({
   createAiAdapter: (spec: AiAdapterSpec) => createAiAdapter(spec),
 }))
 
+const shell = vi.hoisted(() => {
+  const lineListeners = new Set<(event: { id: string; line: string }) => void>()
+  const exitListeners = new Set<
+    (event: { id: string; code: number | null; reason: string }) => void
+  >()
+  return {
+    desktop: true,
+    probe: vi.fn(),
+    start: vi.fn(),
+    send: vi.fn(),
+    stop: vi.fn(),
+    sequence: 0,
+    started: [] as string[],
+    emitLine(id: string, line: unknown) {
+      for (const listener of lineListeners) {
+        listener({ id, line: typeof line === 'string' ? line : JSON.stringify(line) })
+      }
+    },
+    emitExit(id: string) {
+      for (const listener of exitListeners) listener({ id, code: 0, reason: 'test' })
+    },
+    lineListeners,
+    exitListeners,
+  }
+})
+
+vi.mock('../../desktop', () => ({
+  isTauri: () => shell.desktop,
+  claudeProbe: shell.probe,
+  claudeStart: shell.start,
+  claudeSend: shell.send,
+  claudeStop: shell.stop,
+  onClaudeLine: (listener: (event: { id: string; line: string }) => void) => {
+    shell.lineListeners.add(listener)
+    return () => shell.lineListeners.delete(listener)
+  },
+  onClaudeExit: (
+    listener: (event: { id: string; code: number | null; reason: string }) => void
+  ) => {
+    shell.exitListeners.add(listener)
+    return () => shell.exitListeners.delete(listener)
+  },
+  onMcpRequest: () => () => {},
+  mcpRespond: vi.fn(),
+  setMcpServerEnabled: vi.fn(),
+}))
+
 const { selectAdapters } = await import('../index')
 
 const NOW = () => new Date(2026, 5, 9, 9, 40)
-const ctx = {} as WeekContext
+const ctx = {
+  todayKey: '2026-06-09',
+  todayLabel: 'Tuesday, June 9',
+  nowLabel: '9:40',
+  weekSummary: [],
+  realisticBestH: null,
+  mewsToday: 0,
+  insightLines: [],
+  prefLines: [],
+  recallLines: [],
+  brainOn: false,
+} as WeekContext
 const exec = {} as ToolExecutor
+const READY = {
+  installed: true,
+  path: '/test/claude',
+  version: '2.1.336 (Claude Code)',
+  loggedIn: true,
+  authMethod: 'subscription',
+}
 
 function settings(patch: Partial<Settings>): Settings {
   return { ...DEFAULT_SETTINGS, modelLocation: 'remote', ...patch }
@@ -38,7 +103,23 @@ async function drain(it: AsyncIterable<ConverseChunk>): Promise<void> {
   for await (const _ of it) void _
 }
 
-afterEach(() => createAiAdapter.mockClear())
+beforeEach(() => {
+  shell.desktop = true
+  shell.probe.mockReset().mockResolvedValue(READY)
+  shell.start.mockReset().mockImplementation(async () => {
+    const id = `child-${++shell.sequence}`
+    shell.started.push(id)
+    return { caller: { kind: 'child', id } }
+  })
+  shell.send.mockReset().mockResolvedValue(undefined)
+  shell.stop.mockReset().mockImplementation(async (id: string) => shell.emitExit(id))
+})
+
+afterEach(() => {
+  createAiAdapter.mockClear()
+  for (const id of shell.started) shell.emitExit(id)
+  shell.started = []
+})
 
 describe('selectAdapters threads the chosen model to the unified adapter', () => {
   it('Anthropic: the picked model id reaches the factory', async () => {
@@ -159,5 +240,105 @@ describe('Ollama routes through the same unified adapter (#152)', () => {
       reasoning: false,
       planMode: 'auto',
     })
+  })
+})
+
+describe('Claude Code plan selection', () => {
+  function planSettings(patch: Partial<Settings> = {}): Settings {
+    return settings({
+      remoteProvider: 'anthropic',
+      modelAccess: 'plan',
+      anthropicKey: '',
+      claudePlanModel: 'sonnet',
+      ...patch,
+    })
+  }
+
+  async function expectFallback(patch: Partial<Settings>, note: string): Promise<void> {
+    const chain = selectAdapters(planSettings(patch), NOW)
+    expect(chain.map((adapter) => adapter.id)).toEqual(['anthropic', 'rules'])
+    await expect(
+      drain(chain[0].converse([{ role: 'user', text: 'hi' }], ctx, exec))
+    ).rejects.toMatchObject({ mewNote: note })
+    expect(chain[1].id).toBe('rules')
+  }
+
+  it('uses the installed Claude Code and the selected plan model on desktop', async () => {
+    shell.send.mockImplementation(async (id: string) => {
+      queueMicrotask(() => {
+        shell.emitLine(id, {
+          type: 'system',
+          subtype: 'init',
+          mcp_servers: [{ name: 'mew', status: 'connected' }],
+        })
+        shell.emitLine(id, {
+          type: 'stream_event',
+          event: { type: 'content_block_delta', delta: { type: 'text_delta', text: 'done.' } },
+        })
+        shell.emitLine(id, { type: 'result', subtype: 'success', is_error: false })
+      })
+    })
+    const chain = selectAdapters(planSettings({ claudePlanModel: 'opus' }), NOW)
+    const chunks: ConverseChunk[] = []
+    for await (const chunk of chain[0].converse([{ role: 'user', text: 'hi' }], ctx, exec)) {
+      chunks.push(chunk)
+    }
+    expect(chunks).toEqual(['done.'])
+    expect(shell.start).toHaveBeenCalledWith('opus', expect.stringContaining('You are MEW'))
+    const sent = JSON.parse(shell.send.mock.calls[0][1])
+    expect(sent).toMatchObject({
+      type: 'user',
+      message: { role: 'user' },
+      parent_tool_use_id: null,
+    })
+    expect(sent.message.content).toContain('hi')
+    expect(createAiAdapter).not.toHaveBeenCalled()
+  })
+
+  it('keeps the web build on the keyless floor with the desktop fixing step', async () => {
+    shell.desktop = false
+    await expectFallback({}, 'Open MEW on your desktop to use your installed Claude Code.')
+  })
+
+  it('keeps a missing install on the floor with the install step', async () => {
+    shell.probe.mockResolvedValue({ ...READY, installed: false, path: null })
+    await expectFallback({}, 'Install Claude Code, then choose My plan again.')
+  })
+
+  it('keeps a signed-out install on the floor with the sign-in step', async () => {
+    shell.probe.mockResolvedValue({ ...READY, loggedIn: false })
+    await expectFallback({}, 'Open Claude Code and sign in, then choose My plan again.')
+  })
+
+  it('keeps a version below the MCP wait support on the floor with the update step', async () => {
+    shell.probe.mockResolvedValue({ ...READY, version: '2.1.220' })
+    await expectFallback({}, 'Update Claude Code to 2.1.221 or newer, then choose My plan again.')
+  })
+
+  it('falls back with one tool-server fix when init lacks mew', async () => {
+    shell.send.mockImplementation(async (id: string) => {
+      queueMicrotask(() => shell.emitLine(id, { type: 'system', subtype: 'init', mcp_servers: [] }))
+    })
+    const chain = selectAdapters(planSettings(), NOW)
+    await expect(
+      drain(chain[0].converse([{ role: 'user', text: 'hi' }], ctx, exec))
+    ).rejects.toMatchObject({
+      mewNote: expect.stringContaining('Turn Local tool server off and on'),
+    })
+    expect(chain[1].id).toBe('rules')
+  })
+
+  it('stops a fake child within a second without touching the week', async () => {
+    const chain = selectAdapters(planSettings(), NOW)
+    const controller = new AbortController()
+    const startedAt = Date.now()
+    const turn = drain(
+      chain[0].converse([{ role: 'user', text: 'hi' }], ctx, exec, controller.signal)
+    )
+    await vi.waitFor(() => expect(shell.send).toHaveBeenCalledOnce())
+    controller.abort()
+    await expect(turn).rejects.toMatchObject({ name: 'AbortError' })
+    expect(Date.now() - startedAt).toBeLessThan(1000)
+    expect(shell.stop).toHaveBeenCalledWith(shell.started[0])
   })
 })

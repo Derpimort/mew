@@ -1,5 +1,8 @@
 use serde::{Deserialize, Serialize};
-use std::{path::Path, str::FromStr};
+use std::{
+    path::{Path, PathBuf},
+    str::FromStr,
+};
 
 pub const MIN_CLAUDE_VERSION: (u64, u64, u64) = (2, 1, 221);
 
@@ -38,6 +41,7 @@ pub struct AuthStatus {
 #[serde(rename_all = "camelCase")]
 pub struct AgentProbe {
     pub installed: bool,
+    pub path: Option<String>,
     pub version: Option<String>,
     pub logged_in: bool,
     pub auth_method: Option<String>,
@@ -47,7 +51,12 @@ pub fn parse_version(value: &str) -> Option<(u64, u64, u64)> {
     let mut parts = value.trim().split('.');
     let major = parts.next()?.parse().ok()?;
     let minor = parts.next()?.parse().ok()?;
-    let patch = parts.next()?.parse().ok()?;
+    let patch = parts
+        .next()?
+        .split(|character: char| !character.is_ascii_digit())
+        .next()?
+        .parse()
+        .ok()?;
     Some((major, minor, patch))
 }
 
@@ -114,6 +123,27 @@ pub fn write_private(path: &Path, contents: &str) -> std::io::Result<()> {
 #[cfg(not(unix))]
 pub fn write_private(path: &Path, contents: &str) -> std::io::Result<()> {
     std::fs::write(path, contents)
+}
+
+pub struct PrivateFile {
+    path: PathBuf,
+}
+
+impl PrivateFile {
+    pub fn create(path: PathBuf, contents: &str) -> std::io::Result<Self> {
+        write_private(&path, contents)?;
+        Ok(Self { path })
+    }
+
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+}
+
+impl Drop for PrivateFile {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.path);
+    }
 }
 
 #[cfg(test)]
