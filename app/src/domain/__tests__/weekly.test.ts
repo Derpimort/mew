@@ -153,7 +153,7 @@ describe('ritualTasks — the keyless defaults', () => {
       'Deep work III',
       'Deep work IV', // 5.5h realistic best ⇒ four 90-min anchors
     ])
-    expect(tasks.find((t) => t.title === 'Gym')?.tag).toBe('private')
+    expect(tasks.find((t) => t.title === 'Gym')?.tag).toBe('health') // fitness is health (task 103)
     expect(tasks.filter((t) => /^Deep work/.test(t.title)).every((t) => t.durationMin === 90)).toBe(
       true
     )
