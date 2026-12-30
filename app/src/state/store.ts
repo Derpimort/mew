@@ -3099,15 +3099,20 @@ export const useMew = create<MewState>((set, get) => {
     /* the sooner of the asks, on a timer armed afresh at each one, so the
        backup that waits always has a live timer (task 188: under a hold the
        way out leaves it waiting; a test harness that discards its pending
-       timers leaves no handle that could hold a later ask back) */
+       timers leaves no handle that could hold a later ask back). A time that
+       has passed while its timer had not run yet (a wake from sleep, a busy
+       thread) is still the sooner one, so that backup writes at once (n1) */
     const now = Date.now()
-    const due = backupTimer && backupDue > now ? Math.min(backupDue, now + wait) : now + wait
+    const due = backupTimer ? Math.min(backupDue, now + wait) : now + wait
     if (backupTimer) clearTimeout(backupTimer)
     backupDue = due
-    backupTimer = setTimeout(() => {
-      backupTimer = null
-      void flushBackup()
-    }, due - now)
+    backupTimer = setTimeout(
+      () => {
+        backupTimer = null
+        void flushBackup()
+      },
+      Math.max(0, due - now)
+    )
   }
   /* every way out (the window's close, the shell's exit, a reload, an
      update's restart) writes the backup that waits. A disk DS-1 holds (an
