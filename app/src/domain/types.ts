@@ -207,6 +207,9 @@ export interface ChatChoice {
       making it: the tool call as the model sent it, and its line. The pick makes
       exactly this call through the executor, with its receipt and undo. */
   appliesTool?: { name: string; input: unknown; line: string }
+  /** a side chip beside a proposal's shapes (task 100: the day's start, an
+      anchor's nearest room): its tap leaves the message's other options live */
+  side?: boolean
 }
 
 /** A plan scenario as chat carries it (#293 · propose_scenarios): the engine's

@@ -1,11 +1,11 @@
 import { readFileSync } from 'node:fs'
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import { DEFAULT_SETTINGS } from '../../../domain/types'
 import { useMew } from '../../../state/store'
 import { PrivacyModelCard } from '../../../ui/pages/SettingsPage'
-import { setMcpServerEnabled } from '../../desktop'
+import { desktopShellReady, setMcpServerEnabled } from '../../desktop'
 import { startMcpBridge } from '../bridge'
 
 const settle = () => new Promise<void>((resolve) => setTimeout(resolve, 0))
@@ -40,6 +40,14 @@ function fakeDesktop(failFirst = false) {
     emit: (name: string, payload: unknown) => listeners.get(name)?.({ payload }),
   }
 }
+
+/* the shell's calls are in (PERF 6: a desktop boot loads them from store
+   creation; lazy-desktop.test.ts covers a cold load) */
+beforeAll(async () => {
+  vi.stubGlobal('window', { __TAURI_INTERNALS__: {} })
+  expect(await desktopShellReady()).toBe(true)
+  vi.unstubAllGlobals()
+})
 
 afterEach(() => vi.unstubAllGlobals())
 

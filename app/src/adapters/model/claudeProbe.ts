@@ -31,6 +31,22 @@ export function claudeProbeState(desktop: boolean, probe?: AgentProbe | null): C
   return 'ready'
 }
 
+/** One check of the install: the probe's answer, or, when the probe did not
+    run (PERF 6: MEW's desktop side one reload away), the line its refusal
+    gives. A probe that did not run says nothing about the install, so the
+    card shows that line, never "install", as the ChatGPT card does. */
+export async function checkClaude(
+  probe: () => Promise<AgentProbe>
+): Promise<{ probe: AgentProbe } | { error: string }> {
+  try {
+    return { probe: await probe() }
+  } catch (reason) {
+    return {
+      error: reason instanceof Error ? reason.message : 'Check again to hear from Claude Code.',
+    }
+  }
+}
+
 /* Each line says what works, and how: where Claude Code comes from, the command that
    updates it, the command that signs it in. The card checks again when MEW gets focus
    back, and the next message checks again in chat, so "come back to MEW" is the step. */

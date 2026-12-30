@@ -1,6 +1,7 @@
 /* Code first paint can do without loads on first use, in its own chunk (PERF 1):
    the calendar's network side, the command palette, the weekly review and the
-   first-run seed. One load at a time; a load that failed (offline on the web,
+   first-run seed; inside the desktop shell, its calls (PERF 6, loaded at boot
+   and never on the web). One load at a time; a load that failed (offline on the web,
    or a chunk gone after an update) is forgotten, so the next use tries again.
    Some browsers keep a failed module fetch for the life of the page (Chrome
    151 does; 159 fetches again), so the next try asks for the same file under
@@ -84,6 +85,7 @@ export function firstUse<T extends object>(
 export const NOT_LOADED = {
   calendarFile: `The calendar file reader is one reload away: reloading MEW brings it, and your week and chats stay as they are.`,
   calendarSync: `Calendar sync is one reload away: reloading MEW brings it, and your week stays as it is.`,
+  desktop: `MEW's desktop side (backups, the tray, updates, sign-in) is one reload away: reloading MEW brings it, and your week and chats stay as they are.`,
   palette: `The command palette is one reload away: reloading MEW brings it, and your week and chats stay as they are.`,
   review: `Your week in review is one reload away: reloading MEW brings it, and your week and chats stay as they are.`,
   offer: `This change is one reload away: reloading MEW brings it, and your week and chats stay as they are.`,

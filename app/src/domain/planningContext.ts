@@ -5,7 +5,7 @@
    and "how is personal time this week?" from the same functions, so the two
    paths say the same thing. Read-only: nothing here changes the week. */
 
-import { fitCheck, type FitPart, type FitReport } from './fit'
+import { fitCheck, type FitPart, type FitReport, type ReadPrefs } from './fit'
 import { budgetFor, budgetLedger, ledgerLine, spanText, standingText } from './ledger'
 import { priorityLine } from './planPrefs'
 import { plannableLabel } from './plannable'
@@ -23,6 +23,8 @@ export interface PlanningInputs {
   /** minutes past midnight now: today's fit measures the rest of the day
       from it (see fitCheck); absent, today reads whole like any other day */
   nowMin?: number
+  /** the planner's reading of the records (task 100), once it is loaded */
+  read?: ReadPrefs
 }
 
 export interface DayLoad {
@@ -48,7 +50,8 @@ export function dayLoad(inp: PlanningInputs, dayKey: string): DayLoad {
       dayKey,
       inp.prefs,
       inp.hours,
-      dayKey === inp.todayKey ? inp.nowMin : undefined
+      dayKey === inp.todayKey ? inp.nowMin : undefined,
+      inp.read
     ),
   }
 }
