@@ -200,7 +200,7 @@ export function offerLine(name: string, input: unknown, today?: string): string 
       const at = hhmm(int(o.toStartMin, 0, 1439))
       return `${join(['move', target(o), toWhen(day, at)])}${
         o.allowOverlap === true ? ', even over what is there' : ''
-      }`
+      }${scoped(o.scope)}`
     }
     case 'move_relative': {
       const how =
@@ -356,6 +356,14 @@ export function offerLine(name: string, input: unknown, today?: string): string 
     }
     case 'undo_last_action':
       return 'take back the last change'
+    case 'plan_budget':
+      /* task 169: the budget's name as runTool reads it, the week words left out */
+      return join([
+        'plan',
+        words(typeof o.title === 'string' ? o.title.replace(/\s+this\s+week$/i, '') : '') ||
+          'a budget',
+        'this week',
+      ])
     case 'propose_day':
       return join(['set', dayName(clampInt(o.dayOffset, 0, 6, 0), today), 'from its shapes'])
     default:

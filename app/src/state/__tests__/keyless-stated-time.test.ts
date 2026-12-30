@@ -90,9 +90,10 @@ describe('keyless: a stated time lands where it says', () => {
     const ids = new Set(useMew.getState().blocks.map((b) => b.id))
     await say('block 23:00 to 01:00 today for deploy')
     expect(added(ids)).toEqual([`deploy ${TODAY} 1380 1440`, `deploy ${TOMORROW} 0 60`])
-    /* the first piece runs to midnight, so the two meet */
+    /* the first piece runs to midnight, so the two meet; the bend is said
+       once, on the first piece (task 101) */
     expect(mewSaid().find((m) => m.body.startsWith('Done — '))!.body).toMatch(
-      /^Done — today 23:00–0:00 is held for deploy, Wednesday 0:00–1:00 is held for deploy\./
+      /^Done — today 23:00–0:00 is held for deploy — past your usual 22:30, Wednesday 0:00–1:00 is held for deploy\./
     )
     await say('undo that')
     expect(week()).toBe(before)

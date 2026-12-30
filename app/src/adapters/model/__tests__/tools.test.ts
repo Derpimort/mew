@@ -332,6 +332,39 @@ describe('duplicate_block tool (#335)', () => {
   })
 })
 
+describe('plan_budget tool (task 169)', () => {
+  it('is registered with the name required, described in the positive voice', () => {
+    const tool = MEW_TOOLS.find((t) => t.name === 'plan_budget')
+    expect(tool).toBeDefined()
+    expect((tool!.parameters as { required: string[] }).required).toEqual(['title'])
+    expect(tool!.description).toMatch(/'plan paperwork this week'/)
+    expect(
+      tool!.description.match(/\b(never|not|no|without|nothing|neither|nor|cannot)\b|\w+n't/gi)
+    ).toBeNull()
+  })
+
+  it('dispatches the name to exec.planBudget, the week words left out', async () => {
+    const planBudget = vi.fn(async () => 'Work: 12h planned this week — within your cap of 20h.')
+    const exec = { planBudget } as unknown as ToolExecutor
+    expect(await runTool('plan_budget', { title: ' paperwork ' }, exec)).toBe(
+      'Work: 12h planned this week — within your cap of 20h.'
+    )
+    expect(planBudget).toHaveBeenLastCalledWith({ title: 'paperwork' })
+    await runTool('plan_budget', { title: 'paperwork this week' }, exec)
+    expect(planBudget).toHaveBeenLastCalledWith({ title: 'paperwork' })
+  })
+
+  it('a missing name asks for it, and the executor stays out of it', async () => {
+    const planBudget = vi.fn(async () => 'ok')
+    const exec = { planBudget } as unknown as ToolExecutor
+    expect(await runTool('plan_budget', {}, exec)).toBe(
+      "to plan a budget's week, name it ('paperwork')"
+    )
+    expect(await runTool('plan_budget', { title: ' this week' }, exec)).toMatch(/name it/)
+    expect(planBudget).not.toHaveBeenCalled()
+  })
+})
+
 describe('move_relative tool (#335)', () => {
   it('is registered with query + direction required (enum of the four nudges)', () => {
     const tool = MEW_TOOLS.find((t) => t.name === 'move_relative')
@@ -375,15 +408,17 @@ describe('get_planning_context tool (PLANNER slice 3)', () => {
     expect(tool).toBeDefined()
     expect((tool!.parameters as { required: string[] }).required).toEqual([])
     expect(tool!.description).toMatch(/the week and the undo history stay exactly as they are/i)
-    expect(tool!.description).toMatch(/fits at your minimums with zero slack/)
+    expect(tool!.description).toMatch(
+      /has room at your minimums, with 30 min free; at your maximums it runs 2 hours over/
+    )
     /* says what to do, with no negation words (the slice 0 ratchet's regex) */
     expect(
       tool!.description.match(/\b(never|not|no|without|nothing|neither|nor|cannot)\b|\w+n't/gi)
     ).toBeNull()
   })
 
-  it('the tool count is 25 with it and propose_day (PLANNER slice 6)', () => {
-    expect(MEW_TOOLS).toHaveLength(25)
+  it('the tool count is 26 with it, propose_day (PLANNER slice 6) and plan_budget (task 169)', () => {
+    expect(MEW_TOOLS).toHaveLength(26)
   })
 
   it('dispatches a clamped day and span to exec.planningContext', async () => {
@@ -395,5 +430,26 @@ describe('get_planning_context tool (PLANNER slice 3)', () => {
     expect(planningContext).toHaveBeenLastCalledWith({ dayOffset: 2, span: 7 })
     await runTool('get_planning_context', { dayOffset: 40, span: 0 }, exec)
     expect(planningContext).toHaveBeenLastCalledWith({ dayOffset: 13, span: 1 })
+  })
+})
+
+/* task 161 round 2 (B2): a keyed move carries the recurring scope, as #343's
+   edit, remove, resize, split and batch do */
+describe('move_task tool: the recurring scope', () => {
+  it('has the scope in its schema, and dispatches it to the executor', async () => {
+    const tool = MEW_TOOLS.find((t) => t.name === 'move_task')!
+    expect(
+      (tool.parameters as { properties: Record<string, unknown> }).properties.scope
+    ).toMatchObject({
+      enum: ['this', 'following', 'series'],
+    })
+    const move = vi.fn(() => 'ok')
+    const exec = { move } as unknown as ToolExecutor
+    await runTool('move_task', { query: 'gym', toStartMin: 1200, scope: 'following' }, exec)
+    expect(move).toHaveBeenCalledWith(
+      expect.objectContaining({ query: 'gym', toStartMin: 1200, scope: 'following' })
+    )
+    await runTool('move_task', { query: 'gym', toStartMin: 1200, scope: 'everything' }, exec)
+    expect(move).toHaveBeenLastCalledWith(expect.not.objectContaining({ scope: expect.anything() }))
   })
 })

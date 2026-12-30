@@ -89,12 +89,16 @@ function mockExec(): ToolExecutor & { calls: string[] } {
     planningContext: vi.fn((args: { reply?: string }) => {
       calls.push('planningContext')
       return args.reply === 'fit'
-        ? 'Today fits at your maximums with 1h to spare.'
+        ? 'Today has room for your maximums: 1 hour free around your blocks.'
         : 'Priorities, in order: 1 fitness'
     }),
     proposeDay: vi.fn(async (args: { dayOffset?: number; apply?: boolean }) => {
       calls.push(`proposeDay:${args.dayOffset ?? 0}:${args.apply ? 'apply' : 'offer'}`)
       return args.apply ? 'Today is set: lunch 12:00–12:45.' : 'CHOICES_POSTED: proposal'
+    }),
+    planBudget: vi.fn(async (args: { title: string }) => {
+      calls.push(`planBudget:${args.title}`)
+      return `With these two, ${args.title} reaches your 3h floor this week.`
     }),
     queryBrain: vi.fn(async (q: string) => {
       calls.push('queryBrain')

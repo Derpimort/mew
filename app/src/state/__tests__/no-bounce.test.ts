@@ -197,8 +197,10 @@ describe('PLANNER slice 1 — an ask lands, the other option one tap away', () =
     const from = chat().length
     await say('block 1h for taxes today')
     await tick()
+    /* task 101: tonight's 30 min hold no hour, so it lands on the nearest day
+       with room, and tonight past 22:30 is the one tap */
     expect(titled('taxes').map((b) => [b.dayKey, b.startMin, b.endMin])).toEqual([
-      [TODAY, 22 * 60, 23 * 60],
+      [WED, 8 * 60, 9 * 60],
     ])
     /* the whole exchange, as the owner reads it */
     const transcript = chat()
@@ -215,13 +217,13 @@ describe('PLANNER slice 1 — an ask lands, the other option one tap away', () =
       ['user', 'block 1h for taxes today'],
       [
         'mew',
-        "Done — today 22:00–23:00 is held for taxes — runs 30 min past your usual 22:30; the other option is one tap away on screen. That's your 1st hour-plus work block this week.",
+        "Done — Wednesday 8:00–9:00 is held for taxes — the nearest day with room; the other option is one tap away on screen. That's your 1st hour-plus work block this week.",
       ],
       [
         'mew',
-        'taxes is held today 22:00–23:00 (runs 30 min past your usual 22:30), and tomorrow 8:00–9:00 is the other option (the nearest day with room).',
-        '[tomorrow 8:00 instead] (applies preview)',
-        '[keep 22:00]',
+        'taxes is held tomorrow 8:00–9:00 (the nearest day with room), and today 22:00–23:00 is the other option (runs 30 min past your usual 22:30).',
+        '[today 22:00 instead] (applies preview)',
+        '[keep 8:00]',
       ],
     ])
   })
@@ -245,16 +247,18 @@ describe('PLANNER slice 1 — an ask lands, the other option one tap away', () =
     const from = chat().length
     useMew.getState().placeCapture(added.item.id)
     await tick()
+    /* task 101: the nearest day with room, and tonight past the usual end
+       one tap away */
     expect(titled('call the bank').map((b) => [b.dayKey, b.startMin, b.endMin])).toEqual([
-      [TODAY, 22 * 60 + 30, 23 * 60],
+      [WED, 8 * 60, 8 * 60 + 30],
     ])
     expect(mewLines(chat().slice(from))).toContain(
-      'Placed — "call the bank" lives today at 22:30 — past your usual 22:30. The other option is one tap away on screen.'
+      'Placed — "call the bank" lives Wednesday at 8:00 — the nearest day with room. The other option is one tap away on screen.'
     )
     const offer = chipMsgs().at(-1)!
     expect(offer.choices!.map((c) => [c.label, c.appliesPreview ?? false])).toEqual([
-      ['tomorrow 8:00 instead', true],
-      ['keep 22:30', false],
+      ['today 22:30 instead', true],
+      ['keep 8:00', false],
     ])
   })
 
