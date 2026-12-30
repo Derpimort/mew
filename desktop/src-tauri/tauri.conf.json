@@ -16,8 +16,8 @@
         "title": "MEW — My Entire Week",
         "width": 1440,
         "height": 900,
-        "minWidth": 1100,
-        "minHeight": 740,
+        "minWidth": 520,
+        "minHeight": 360,
         "center": true,
         "zoomHotkeysEnabled": true
       }

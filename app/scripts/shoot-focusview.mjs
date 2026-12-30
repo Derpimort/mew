@@ -1243,6 +1243,203 @@ await configure(page, { hasSeenOnboarding: false })
 await page.waitForSelector('.ob-scrim', { state: 'visible' })
 await page.screenshot({ path: path.join(outDir, 'focusmode-onboarding-narrow.png') })
 
+/* Task 69: the desktop window goes down to 520x360, the Focus view's minimum
+   (tauri.conf.json, FOCUS_HOLDS). Each view at that size:
+   - the tour's card fits the window and scrolls inside itself, so its last tap
+     is in reach;
+   - the Week on a stage narrower than its 730 px block (WEEK_W) still draws,
+     cut on both sides, and one line at the stage's foot says Focus fits, with
+     the tap that opens it; with that room it shows none;
+   - Settings stacks its cards in one column and scrolls nothing sideways. */
+const WEEK_ROOM_LINE = 'The Week reads best in a wider window. Focus fits this one.'
+const weekRoom = page.locator('[data-week-room]')
+const onScreen = (locator) =>
+  locator.evaluate((element) => {
+    const box = element.getBoundingClientRect()
+    return box.top >= 0 && box.left >= 0 && box.bottom <= innerHeight && box.right <= innerWidth
+  })
+const sideways = () =>
+  page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)
+/* two frames after a resize or a tap, past the switch's 0.18 s transition, so a
+   shot shows the painted state (the first run's tour shot was a black frame) */
+const painted = async () => {
+  await page.evaluate(
+    () => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)))
+  )
+  await page.waitForTimeout(250)
+}
+/* the boot curtain wipes away over 0.8 s after the tour paints (the second
+   run's shot caught it half way, over the card's right side): it is gone first */
+await page.locator('[aria-label="MEW loading"]').waitFor({ state: 'detached', timeout: 15_000 })
+await page.setViewportSize({ width: 520, height: 360 })
+await painted()
+await page.screenshot({ path: path.join(outDir, 'minimum-onboarding.png') })
+const tourCard = page.locator('.ob-card')
+/* what the window shows at the card's centre, named when it is not the card */
+const tourShown = () =>
+  tourCard.evaluate((card) => {
+    const box = card.getBoundingClientRect()
+    const hit = document.elementFromPoint(box.left + box.width / 2, box.top + 40)
+    const name = (el) => (el ? `${el.tagName.toLowerCase()}.${String(el.className)}` : 'nothing')
+    const chain = []
+    for (let el = hit; el && chain.length < 6; el = el.parentElement) chain.push(name(el))
+    const style = getComputedStyle(card)
+    return {
+      inside: card.contains(hit),
+      at: chain.join(' < '),
+      card: `${[box.left, box.top, box.width, box.height].map(Math.round).join(',')} opacity ${style.opacity} ${style.visibility}`,
+    }
+  })
+const tourAt = await tourShown()
+console.log(`tour at 520x360: ${tourAt.inside ? 'the card' : tourAt.at} (card ${tourAt.card})`)
+assert(tourAt.inside, `the tour card is what the window shows at 520x360: ${tourAt.at}`)
+assert(await onScreen(tourCard), 'the tour card fits the window at 520x360')
+const tourNext = page.locator('.ob-nav button').last()
+await tourNext.scrollIntoViewIfNeeded()
+await painted()
+await page.screenshot({ path: path.join(outDir, 'minimum-onboarding-end.png') })
+assert(await onScreen(tourNext), "the tour's next tap is in reach at 520x360")
+const tourEnd = await tourShown()
+assert(tourEnd.inside, `the tour card is what the window shows once scrolled: ${tourEnd.at}`)
+await configure(page, { hasSeenOnboarding: true })
+await page.waitForSelector('.ob-scrim', { state: 'detached' })
+
+const weekWithRoom = async (width, height, why) => {
+  await page.setViewportSize({ width, height })
+  await page.waitForTimeout(300)
+  assert((await weekRoom.count()) === 0, `the Week at ${width}x${height} (${why}) shows no line`)
+}
+await page.setViewportSize({ width: 1200, height: 740 })
+await page.getByRole('button', { name: 'Week', exact: true }).click()
+await page.waitForSelector('.nxb-dl')
+await weekWithRoom(1200, 740, '748 px of stage beside the chat')
+await weekWithRoom(800, 600, '800 px of stage, the chat folded')
+/* the ruling on the look by eye: a stage of 648 to 729 px cuts the 730 px
+   block, so the old minimum, 1100x740 with the chat beside it, says Focus
+   fits too (it showed no line while the room was 648) */
+await page.setViewportSize({ width: 1100, height: 740 })
+await weekRoom
+  .waitFor({ state: 'visible' })
+  .catch(() => assert(false, 'the Week at 1100x740 (648 px of stage) says Focus fits'))
+await page.setViewportSize({ width: 1000, height: 740 })
+await weekRoom
+  .waitFor({ state: 'visible' })
+  .catch(() => assert(false, 'the Week at 1000x740 (548 px of stage) says Focus fits'))
+await painted()
+await page.screenshot({ path: path.join(outDir, 'minimum-week-1000.png') })
+/* R1 (the review): the line covers no row of the Week. What is scrolled into
+   view the nearest way (as a focus scrolls it) lands clear of it, and
+   scrolled to the end the line is still at the stage's foot with every row
+   above it. Each measure is logged before the asserts (after the 520x360
+   one), so one run reads them all. */
+const weekStage = page.locator('.left-stage.week-stage')
+const atCentre = (locator) =>
+  locator.evaluate((element) => {
+    const box = element.getBoundingClientRect()
+    const hit = document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2)
+    const name = (el) => (el ? `${el.tagName.toLowerCase()}.${String(el.className)}` : 'nothing')
+    const chain = []
+    for (let el = hit; el && chain.length < 4; el = el.parentElement) chain.push(name(el))
+    return { shown: !!hit && (element === hit || element.contains(hit)), at: chain.join(' < ') }
+  })
+/* how far above the line's top a box ends (negative: under it), and whether
+   the line is inside the window */
+const aboveLine = (locator) =>
+  locator.evaluate((element) => {
+    const line = document.querySelector('[data-week-room]').getBoundingClientRect()
+    const box = element.getBoundingClientRect()
+    return {
+      gap: Math.round(line.top - box.bottom),
+      lineOnScreen: line.top >= 0 && line.bottom <= innerHeight,
+    }
+  })
+/* a block inside the stage and clear of the line, so the click is the block's */
+await page.evaluate(() => {
+  const stage = document.querySelector('.left-stage').getBoundingClientRect()
+  const line = document.querySelector('[data-week-room]').getBoundingClientRect()
+  const pick = [...document.querySelectorAll('.nxb-blk')].find((block) => {
+    const box = block.getBoundingClientRect()
+    return (
+      box.height > 12 &&
+      box.left >= stage.left &&
+      box.right <= stage.right &&
+      box.top >= stage.top + 80 &&
+      box.bottom <= line.top - 4
+    )
+  })
+  pick?.setAttribute('data-proof-pick', '')
+})
+assert((await page.locator('[data-proof-pick]').count()) === 1, 'a block to click at 1000x740')
+await page.locator('[data-proof-pick]').click()
+const firstAction = page.locator('.wk-dock .ca').first()
+await firstAction
+  .waitFor({ state: 'visible' })
+  .catch(() => assert(false, "a clicked block's details land in the dock at 1000x740"))
+await firstAction.evaluate((element) => element.scrollIntoView({ block: 'nearest' }))
+await painted()
+await page.screenshot({ path: path.join(outDir, 'minimum-week-1000-card.png') })
+const actionAt = await atCentre(firstAction)
+console.log(
+  `week at 1000x740, a clicked block's first action scrolled into view: ${actionAt.shown ? 'shown' : actionAt.at}`
+)
+await page.evaluate(() => document.querySelector('.wk-dock .cx')?.click())
+await weekStage.evaluate((stage) => stage.scrollTo({ top: 0 }))
+await page.setViewportSize({ width: 520, height: 360 })
+await weekRoom
+  .waitFor({ state: 'visible' })
+  .catch(() => assert(false, 'the Week at 520x360 says Focus fits'))
+assert(
+  (await weekRoom.locator('span').first().textContent()) === WEEK_ROOM_LINE,
+  'the line, word for word'
+)
+assert(await onScreen(weekRoom), 'the line is on screen at 520x360')
+await painted()
+await page.screenshot({ path: path.join(outDir, 'minimum-week.png') })
+await weekStage.evaluate((stage) => stage.scrollTo({ top: stage.scrollHeight }))
+await painted()
+await page.screenshot({ path: path.join(outDir, 'minimum-week-end.png') })
+const lastHour = await aboveLine(page.locator('.nxb-hl').last())
+const gridEnd = await aboveLine(page.locator('[role="application"][aria-label^="week grid"]'))
+const dockEnd = await aboveLine(page.locator('.wk-dock'))
+/* the week block's own end: its last row is the week's summary, under the dock */
+const weekEnd = await aboveLine(page.locator('.nxs1'))
+console.log(
+  `week at 520x360 scrolled to the end: the line on screen ${lastHour.lineOnScreen}; px above its top: the last hour's label ${lastHour.gap}, the grid ${gridEnd.gap}, the dock ${dockEnd.gap}, the week block ${weekEnd.gap}`
+)
+assert(
+  actionAt.shown,
+  `at 1000x740 a clicked block's first action, scrolled into view, is what the window shows at its centre: ${actionAt.at}`
+)
+assert(lastHour.lineOnScreen, "at 520x360 scrolled to the end, the line is at the stage's foot")
+assert(
+  lastHour.gap >= 0 && gridEnd.gap >= 0 && dockEnd.gap >= 0 && weekEnd.gap >= 0,
+  `at 520x360 scrolled to the end, the week is above the line: the last hour's label ${lastHour.gap} px, the grid ${gridEnd.gap} px, the dock ${dockEnd.gap} px, the week block ${weekEnd.gap} px`
+)
+await weekRoom.getByRole('button', { name: 'Focus view', exact: true }).click()
+await page
+  .waitForSelector('.focus-view[data-mode="panel"][data-minimised="true"]')
+  .catch(() => assert(false, "the line's tap opens Focus, the minimised strip"))
+assert((await weekRoom.count()) === 0, 'Focus shows no line')
+assert(
+  (await page.getByRole('button', { name: 'Focus', exact: true }).getAttribute('aria-pressed')) ===
+    'true',
+  'the switch reads Focus'
+)
+await painted()
+await page.screenshot({ path: path.join(outDir, 'minimum-focus.png') })
+await page.getByRole('button', { name: 'settings', exact: true }).click()
+await page.waitForSelector('.set-card', { state: 'visible' })
+assert(
+  await page
+    .locator('.set-grid')
+    .evaluate((grid) => getComputedStyle(grid).gridTemplateColumns.split(' ').length === 1),
+  'Settings at 520x360 stacks its cards in one column'
+)
+const settingsSideways = await sideways()
+assert(settingsSideways <= 0, `Settings at 520x360 scrolls ${settingsSideways} px sideways`)
+await painted()
+await page.screenshot({ path: path.join(outDir, 'minimum-settings.png') })
+
 await csp.assertNone('the whole focus proof')
 
 /* A cold load measures the stage before paint, so auto in a half-screen window

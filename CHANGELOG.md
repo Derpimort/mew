@@ -108,6 +108,11 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
 
 ### Changed
 
+- The desktop window now goes down to 520 × 360, as small as the Focus view holds, so MEW can sit
+  beside your work as a strip with what is on now. The Week shows in any size of window, and on a
+  window too narrow for the whole week it says that Focus fits the window, with a tap that opens it.
+  Settings stacks its cards in one column, and the first-run tour scrolls inside its card on a
+  short window.
 - With no model key, a time you state lands where you said it. "Block 14:00 to 15:00 today for
   paperwork" holds 14:00–15:00, and so do "14:00-15:00", "from 2 to 3pm", "2pm to 3:30pm", "at
   14:00 for 1h", "1h at 2pm", "14-15" and "block 2pm today", for today, tomorrow, a weekday or a
