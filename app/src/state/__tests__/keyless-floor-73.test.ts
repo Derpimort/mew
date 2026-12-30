@@ -446,4 +446,33 @@ describe('ruling 5116: three rows from the browser check, typed exactly', () => 
       ['focus', 780, 900],
     ])
   })
+
+  /* reviewer-gate on 5cffc46 (ruling 5222): the chip lands on the line's day */
+  it.each([
+    ['block focus tomorrow 9-11, 1-3', 'focus tomorrow 1-3', TOMORROW, TOMORROW],
+    ['block focus friday 9-11, 1-3', 'focus friday 1-3', '2026-06-12', '2026-06-12'],
+    ['block focus 9-11 tomorrow, 1-3', 'focus tomorrow 1-3', TOMORROW, TOMORROW],
+    // a leftover that names its own day keeps it
+    ['block focus tomorrow 9-11, friday 1-3', 'focus friday 1-3', TOMORROW, '2026-06-12'],
+    // a day past the weekday words reads as its date
+    ['block focus jun 19 9-11, 1-3', 'focus jun 19 1-3', '2026-06-19', '2026-06-19'],
+  ])(
+    '"%s": the chip reads "%s" and its tap lands on that day',
+    async (line, label, first, second) => {
+      await boot(TUE(8))
+      await say(line)
+      expect(fresh().map((b) => [b.title, b.dayKey, b.startMin, b.endMin])).toEqual([
+        ['focus', first, 540, 660],
+      ])
+      // the day's own offers may follow; this is the line's
+      const offer = chat().findLast((m) => m.body === 'The rest of that line, one tap away:')!
+      expect(offer.choices!.map((c) => [c.label, c.reply])).toEqual([[label, `add ${label}`]])
+      await useMew.getState().pickChoice(offer.id, offer.choices![0].id)
+      await flush()
+      expect(fresh().map((b) => [b.title, b.dayKey, b.startMin, b.endMin])).toEqual([
+        ['focus', first, 540, 660],
+        ['focus', second, 780, 900],
+      ])
+    }
+  )
 })
