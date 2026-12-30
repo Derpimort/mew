@@ -161,8 +161,10 @@ export interface OutboxLedger {
   /** The local copy was replaced (a restore): what landed on any brain is
       no guide to it any more, so every base row, cached remote log and retire
       time goes, every brain's change feed starts over, and `marks` (every page
-      the restored copy holds) are set in their place. */
-  restored(marks: DirtyRow[], eventMarks?: EventMark[]): Promise<void>
+      the restored copy holds) are set in their place. `events` are the ids of
+      the day events the backup held (MEMORY S6b keeps them, with the pages,
+      as what the restore brought). */
+  restored(marks: DirtyRow[], eventMarks?: EventMark[], events?: string[]): Promise<void>
   /** Make what the brain held local: memory rows, retire times, what landed
       and any page to send back, in one transaction. */
   adopt(a: Adoption): Promise<void>
@@ -191,12 +193,15 @@ export interface OutboxLedger {
 export interface Brought {
   brainKey: string | null
   refs: string[]
+  /** ids of the day events the backup held */
+  events?: string[]
 }
 
-/** What a restore's marks record as brought. */
-const broughtBy = (marks: DirtyRow[]): Brought => ({
+/** What a restore's marks and backup record as brought. */
+const broughtBy = (marks: DirtyRow[], events: string[]): Brought => ({
   brainKey: marks[0]?.brainKey ?? null,
   refs: marks.map((m) => refId(m.ref)),
+  events,
 })
 
 /** MEMORY S6b: putting back the copy from before a restore, as the ledger
@@ -219,6 +224,9 @@ export interface PutBack {
       what the put-back itself retires and changes */
   retired: Record<string, number>
   changed: Record<string, number>
+  /** removal marks for the day events the backup brought that the snapshot
+      lacks, so no merged read brings them back (MERGED DAY RULES c) */
+  removed?: EventMark[]
 }
 
 /** A device id: `d-` and 8 hex, from the platform's random source. */
@@ -380,14 +388,14 @@ export function createMemoryOutboxLedger(t: OutboxTables): OutboxLedger & {
     async mark(rows) {
       putMarks(rows)
     },
-    async restored(marks, eventMarks = []) {
+    async restored(marks, eventMarks = [], events = []) {
       tables.base.clear()
       tables.dirty.clear()
       tables.kv.delete(RETIRED_KEY)
       tables.kv.delete(REMOTE_LOGS_KEY)
       tables.kv.set(CHANGED_KEY, changesAfter({}, marks))
       tables.kv.set(SYNC_STATE_KEY, fromTheStart(tables.kv.get(SYNC_STATE_KEY)))
-      tables.kv.set(BROUGHT_KEY, broughtBy(marks))
+      tables.kv.set(BROUGHT_KEY, broughtBy(marks, events))
       putMarks(marks)
       writeEventMarks(eventMarks)
     },
@@ -471,6 +479,7 @@ export function createMemoryOutboxLedger(t: OutboxTables): OutboxLedger & {
       for (const u of p.unmark) tables.dirty.delete(rowKey(u.brainKey, u.slug))
       for (const u of p.unbase) tables.base.delete(rowKey(u.brainKey, u.slug))
       putMarks(p.marks)
+      writeEventMarks(p.removed ?? [])
       tables.kv.set(RETIRED_KEY, { ...p.retired })
       tables.kv.set(CHANGED_KEY, { ...p.changed })
       tables.kv.delete(PUT_BACK_KEY)
@@ -559,7 +568,7 @@ export function createDexieOutboxLedger(): OutboxLedger {
     async mark(rows) {
       await db.transaction('rw', [db.brainDirty], () => putMarks(rows))
     },
-    async restored(marks, eventMarks = []) {
+    async restored(marks, eventMarks = [], events = []) {
       await db.transaction('rw', [db.brainDirty, db.brainBase, db.kv], async () => {
         await db.brainBase.clear()
         await db.brainDirty.clear()
@@ -568,7 +577,7 @@ export function createDexieOutboxLedger(): OutboxLedger {
         await db.kv.put({ key: CHANGED_KEY, value: changesAfter({}, marks) })
         const feeds = fromTheStart((await db.kv.get(SYNC_STATE_KEY))?.value)
         await db.kv.put({ key: SYNC_STATE_KEY, value: feeds })
-        await db.kv.put({ key: BROUGHT_KEY, value: broughtBy(marks) })
+        await db.kv.put({ key: BROUGHT_KEY, value: broughtBy(marks, events) })
         await putMarks(marks)
         await writeEventMarks(eventMarks)
       })
@@ -676,6 +685,7 @@ export function createDexieOutboxLedger(): OutboxLedger {
         await db.brainDirty.bulkDelete(p.unmark.map((u): [string, string] => [u.brainKey, u.slug]))
         await db.brainBase.bulkDelete(p.unbase.map((u): [string, string] => [u.brainKey, u.slug]))
         await putMarks(p.marks)
+        await writeEventMarks(p.removed ?? [])
         await db.kv.put({ key: RETIRED_KEY, value: { ...p.retired } })
         await db.kv.put({ key: CHANGED_KEY, value: { ...p.changed } })
         await db.kv.delete(PUT_BACK_KEY)

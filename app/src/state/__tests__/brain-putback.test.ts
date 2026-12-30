@@ -349,7 +349,13 @@ function expectBrainAsBefore(before: Record<string, unknown>) {
     rec: 'preference',
     status: 'retired',
   })
-  expect(onBrain(daySlug('2026-06-03'))).toMatchObject({ rec: 'events', events: [] })
+  /* the day only the backup had: its event goes with a removal mark, so no
+     device's merged read brings it back (MERGED DAY RULES c) */
+  expect(onBrain(daySlug('2026-06-03'))).toMatchObject({
+    rec: 'events',
+    events: [],
+    marks: [{ id: 'e-old', state: 'removed' }],
+  })
   expect(Object.keys(now).sort()).toEqual(
     [...Object.keys(before), prefSlug(pref('piano', '')), daySlug('2026-06-03')].sort()
   )

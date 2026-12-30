@@ -305,18 +305,23 @@ describe('the reconcile on IndexedDB (MEMORY S4)', () => {
 })
 
 describe('the put-back on IndexedDB (MEMORY S6b)', () => {
-  it('a restore records which brain it marked and the pages it brought; the backup carries neither', async () => {
+  it("a restore records which brain it marked, the pages it brought and the backup's day events; the backup carries none of it", async () => {
     const outbox = createDexieOutboxLedger()
     expect(await outbox.brought()).toEqual({ brainKey: null, refs: [] })
     const backup = await storage.exportJson()
     await storage.importJson(backup)
-    await outbox.restored([
-      mark('rule/gym', { brainKey: 'endpoint:http://b.test' }),
-      mark('rule/piano', { brainKey: 'endpoint:http://b.test' }),
-    ])
+    await outbox.restored(
+      [
+        mark('rule/gym', { brainKey: 'endpoint:http://b.test' }),
+        mark('rule/piano', { brainKey: 'endpoint:http://b.test' }),
+      ],
+      [],
+      ['e-old']
+    )
     expect(await createDexieOutboxLedger().brought()).toEqual({
       brainKey: 'endpoint:http://b.test',
       refs: ['learned_rule:gym', 'learned_rule:piano'],
+      events: ['e-old'],
     })
     expect(await storage.exportJson()).not.toContain('brainRestoreBrought')
   })
@@ -336,6 +341,9 @@ describe('the put-back on IndexedDB (MEMORY S6b)', () => {
       unbase: [{ brainKey: 'sidecar', slug: 'rule/swim' }],
       retired: { 'learned_rule:cafe': 2_000 },
       changed: { 'learned_rule:gym': 1_000, 'learned_rule:cafe': 2_000 },
+      removed: [
+        { id: 'e-old', day: '2026-06-03', by: 'd-here', revision: 1, state: 'removed' as const },
+      ],
     }
     await outbox.setPutBack(plan)
     /* the snapshot's import replaces the data; the put-back stays */
@@ -354,6 +362,7 @@ describe('the put-back on IndexedDB (MEMORY S6b)', () => {
       'rule/swim',
     ])
     expect(await outbox.retiredAt()).toEqual({ 'learned_rule:swim': 5_000 })
+    expect(await outbox.eventMarks()).toEqual([])
 
     await outbox.applyPutBack(plan)
     expect(await outbox.putBack()).toBeNull()
@@ -364,6 +373,7 @@ describe('the put-back on IndexedDB (MEMORY S6b)', () => {
     expect((await outbox.base('sidecar')).map((r) => r.slug)).toEqual(['rule/gym'])
     expect(await createDexieOutboxLedger().retiredAt()).toEqual(plan.retired)
     expect(await outbox.changedAt()).toEqual(plan.changed)
+    expect(await createDexieOutboxLedger().eventMarks()).toEqual(plan.removed)
   })
 })
 

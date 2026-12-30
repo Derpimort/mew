@@ -1548,6 +1548,8 @@ export function createBrainOutbox(deps: BrainSyncDeps): BrainSync {
        brain's all along: what landed of it goes, so the next sync takes it
        again. The retire and change times go back to the snapshot's, and a
        rule the restore changed is dated by the put-back, the newest change.
+       A day event the backup brought that the snapshot lacks is removed with
+       a mark, as a removal here is (S5b).
        Until it is done, nothing is sent or read. */
     async planPutBack(id, before, was) {
       const s = st()
@@ -1587,7 +1589,31 @@ export function createBrainOutbox(deps: BrainSyncDeps): BrainSync {
         }
         marks.push(dirtyRow(key, slug, ref, now, now))
       }
-      await s.setPutBack({ id, stage: 'planned', marks, unmark, unbase, retired, changed })
+      /* a day event the backup brought that the snapshot lacks goes with a
+         removal mark, so no merged read brings it back (MERGED DAY RULES c);
+         one the restore's sync took from the brain stays the brain's */
+      const had = new Set(before.map((e) => e.id))
+      const fromBackup = new Set(restoredTo.events ?? [])
+      const known = await s.eventMarks()
+      const removed = after
+        .filter((e) => isDayEvent(e) && fromBackup.has(e.id) && !had.has(e.id))
+        .map((e): EventMark => ({
+          id: e.id,
+          day: e.dayKey,
+          by: device,
+          revision: nextRevision(known, e.id),
+          state: 'removed',
+        }))
+      await s.setPutBack({
+        id,
+        stage: 'planned',
+        marks,
+        unmark,
+        unbase,
+        retired,
+        changed,
+        removed,
+      })
     },
     async putBackImported() {
       const s = st()
@@ -1628,7 +1654,9 @@ export function createBrainOutbox(deps: BrainSyncDeps): BrainSync {
       const now = deps.now()
       const backup = deps.memory()
       await st().restored(
-        refsOf(backup).map((ref) => dirtyRow(key, slugOfRef(ref, device), ref, now, now))
+        refsOf(backup).map((ref) => dirtyRow(key, slugOfRef(ref, device), ref, now, now)),
+        [],
+        backup.filter(isDayEvent).map((e) => e.id)
       )
       await reconcile()
       /* A removal known only to the brain still needs a higher restored mark. */
