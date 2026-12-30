@@ -124,6 +124,7 @@ import { carrySlot, settleQueued, starterSlot } from '../domain/nudges/morning'
 import {
   createDexieStorage,
   createSeatStore,
+  type PersistedState,
   type SeatStore,
   type StoragePort,
 } from '../adapters/storage'
@@ -281,7 +282,7 @@ import { orderGivesWay, orderKeptText } from '../domain/plannerTerms'
 import { linkKeys, wholeEvents } from '../domain/calendarLinks'
 import type { ReplyPreviewCtx } from '../domain/replyPreview'
 import { createNotifier, type NotifyActionId } from '../adapters/notify'
-import { logger } from '../adapters/logger'
+import { keyIn, logger, SIGN_IN_PREFIX } from '../adapters/logger'
 import {
   adoptOrphanedExternals,
   healAllDayBlocks,
@@ -299,6 +300,18 @@ import { claimSeat, seatEnv, type SeatEvents, type WriterSeat } from './writer'
 import { isSeedRow, onNoPage } from '../domain/seedRow'
 import { printWeek, untouchedSeed } from './seedPrint'
 import { keepWrites, type WriteHooks, type WriteKeeper } from './writeKeeper'
+import {
+  CLOSE_ASIDE,
+  CLOSE_ASK_GO,
+  JOURNAL_KEY,
+  adoptJournal,
+  asides,
+  journalReplaced,
+  journalSent,
+  journalWaits,
+  writeJournal,
+  type CloseAsk,
+} from './closeJournal'
 import { heldLines } from './heldLines'
 import { downloadJson } from '../adapters/download'
 import type { OfferDoor } from './backupCare'
@@ -323,6 +336,9 @@ const offerTools = firstUse(() => import('../adapters/model/tools'), 'runTool')
    starts it in its one wait; each use waits for that load (withBackupCare),
    and a tap on the offer before it is in waits in nudgeAction. */
 const backupCare = firstUse(() => import('./backupCare'), 'answerOffer')
+/* task 139: a close's journal laid over the copy, and its lines: loaded only
+   when a start finds a journal */
+const closeReplay = firstUse(() => import('./closeReplay'), 'lay')
 /* task 185: the pass that knows 2026.9.0's sample history by its shape; a
    start loads it only when a row may be one (sampleOwed) */
 const sampleChunk = firstUse(() => import('../domain/sampleHistory'), 'sampleRows')
@@ -388,6 +404,10 @@ let relaunching = false
     claim at launch is out (review n1). Open before it for what opens the
     database with no seat at all (tools, and tests that never start one). */
 let doorsOpen = true
+/** Task 139: a close's journal is laid by the launch read that takes the
+    seat, while the doors are still shut: its own writes go through them
+    (journalPort), and storage checks the seat on each, as on every write */
+let journalDoor = false
 /** what the tab that takes the seat says once (receipts from the other tab
     offer "undo that", which reaches only what was done in this one) */
 const SEAT_HERE_LINE =
@@ -428,6 +448,21 @@ function seatMovedAway(): void {
 }
 /** the seat's row in storage (startProfile), for the reads below */
 let seatStore: SeatStore | null = null
+/** the writer seat this tab took last (task 139: its close's journal
+    carries it, and only that seat lays a journal or adds to it) */
+let seatNo: number | undefined
+/** The seat's row, as startProfile uses it: a claim this tab wins makes the
+    journal the seat before it left this tab's, at once (adoptJournal) */
+function adopting(store: SeatStore): SeatStore {
+  return {
+    ...store,
+    async claim(expected, tab) {
+      const won = await store.claim(expected, tab)
+      if (won) adoptJournal((seatNo = won.n))
+      return won
+    },
+  }
+}
 /** this tab writes: it holds the seat, as far as it has heard, and its
     launch read has landed */
 const seated = () => !following && doorsOpen
@@ -548,7 +583,7 @@ function writerOnly<T extends object>(port: T): SeatedWrites<T> {
       if (typeof args[0] === 'object' && args[0] !== null) refusedRows.add(args[0])
       return undefined
     }
-    if (following || !doorsOpen) return Promise.resolve(refuse())
+    if (following || (!doorsOpen && !journalDoor)) return Promise.resolve(refuse())
     const owners = ownersWrite()
     let p: Promise<unknown>
     try {
@@ -584,11 +619,55 @@ function writerOnly<T extends object>(port: T): SeatedWrites<T> {
    the writer seat (writerOnly, task 77): a write it refuses answers as
    written, so the keeper holds none of a follower's, and a held write tried
    again after the seat moved is refused the same way */
-const writeHooks: WriteHooks = { trouble: () => {}, recovered: () => {}, wrote: () => {} }
+const writeHooks: WriteHooks = {
+  trouble: () => {},
+  recovered: () => {},
+  wrote: () => {},
+  /* task 139: a later write outdates its row in a close's journal, and an
+     import or a wipe that lands takes a waiting journal with the copy. Only
+     a write this tab makes as the writer: a follower's goes nowhere, and
+     the journal's own writes leave it whole until its lay ends (#289) */
+  sent: (table, ids) => {
+    if (seated() && !journalDoor) journalSent(table, ids)
+  },
+  replaced: journalReplaced,
+}
 const storage: SeatedWrites<StoragePort & BrainSyncStore> & { keeper: WriteKeeper } = keepWrites(
   trackWrites(writerOnly(createDexieStorage())),
   writeHooks
 )
+/** storage, for the journal's own writes (journalDoor): each call opens the
+    door for the call alone, which reaches the seat's check at once */
+const journalPort = new Proxy(storage, {
+  get(target, key) {
+    const value: unknown = Reflect.get(target, key)
+    if (typeof value !== 'function') return value
+    return (...args: unknown[]) => {
+      journalDoor = true
+      try {
+        return (value as (...a: unknown[]) => unknown).apply(target, args)
+      } finally {
+        journalDoor = false
+      }
+    }
+  },
+})
+/* task 139: the command a model was asked, while it has no reply yet: a
+   close journals it as text, and the next start offers it again */
+let closeAsk: CloseAsk | null = null
+/* task 139 (browser row 3): a reload or a navigation away cuts a model call
+   before pagehide. A turn cut so says nothing (no floor answer, no "busy"),
+   and its ask stays for the journal, offered at the next start. The mark
+   comes at beforeunload; on a page that stays, it clears */
+let leaving = false
+const leave = () => {
+  leaving = true
+  setTimeout(() => (leaving = false), 3_000)
+}
+const closeJournal = () => {
+  if (!following) writeJournal(storage.keeper.pending(), closeAsk, seatNo)
+}
+const heardJournal = (e: StorageEvent) => e.key === JOURNAL_KEY && journalWaits()
 const notifier = createNotifier() // native on the desktop shell, browser API on web (#168)
 export const log = logger.withContext('store')
 
@@ -1871,6 +1950,11 @@ export interface MewState {
       (as it shows a connect's or a sync's NOT_LOADED.calendarSync). Both
       settle when the chunk lands. */
   calendarReload: string | null
+  /** SEC (task 194, the keys law): the key a held line's "use it as my key"
+      offered. Memory only: Settings fills the field of the provider its
+      prefix names with it, the owner tests and saves it there, and Settings
+      sets this back to null. */
+  keyOffer: string | null
   /** PERF 25 (task 204): the reload line a memory console tap got (a rule
       saved or brought back) while the executors' chunk stayed out; the
       console in Settings shows it with its chip. It settles once the chunk
@@ -2344,6 +2428,18 @@ export function mewNoteOf(err: unknown): string | null {
 export function choicesMsg(body: string, choices: ChatChoice[]): ChatMessage {
   return { id: uid(), role: 'mew', body, ts: nowFn(), choices: withPreviews(choices) }
 }
+
+/* SEC (task 194, the keys law): a line that carries a key is held at the top
+   of speak, before any write. MEW says one line with two chips, and the line
+   waits here, in memory only and under MEW's message, so a reload lets it go.
+   "send it as typed" marks the line to go once as any line does. */
+const KEY_USE = 'use it as my key'
+const KEY_SEND = 'send it as typed'
+const keyKept = (what: string) =>
+  `That looks like ${what}, so I kept it out of chat and your backups.`
+const KEY_GONE = 'That key left with the reload; paste it again whenever you like.'
+const heldKeys = new Map<string, string>()
+let asTyped: string | null = null
 
 /* SEC 3 (task 115): the changes a turn that read the web offers instead of making,
    in ONE message under its reply (B2): each change on its own line (the session
@@ -3253,8 +3349,10 @@ function weekContext(
     to set, no label to show, no row to close, and every read-only query runs
     fresh. What a caller outside a turn gets in general is on makeExecutor. */
 export interface ExecutorHooks {
-  /** a tool that changes the week, or puts an ask on screen, is about to run */
-  onAct?: () => void
+  /** a tool that changes the week, or puts an ask on screen, is about to run.
+      `'offer'`: an offer of a change (SEC 3), which changes nothing; in a
+      turn it waits for the turn's end, so a close takes it with the page */
+  onAct?: (what?: 'offer') => void
   /** the short working label the thinking row shows while a tool runs */
   working?: (label: string) => void
   /** a tool card is about to land: close the live streamed row first (#282) */
@@ -4409,6 +4507,12 @@ export const useMew = create<MewState>((set, get) => {
               await endPutBack(id, kept)
             })
           }
+          /* task 139: a close's journal still waiting is laid first, so what
+             the put-back sets aside holds the owner's last edits. Only the
+             writer lays it (the seat's checks above), and a seat that moved
+             while it laid cuts the put-back (#289 join, a) */
+          await layWaitingJournal()
+          if (cutBySeat()) return
           const copy = await keepPutBackCopy(id, snap, confirmed)
           if (!copy) return
           mine = copy.mine
@@ -4480,6 +4584,19 @@ export const useMew = create<MewState>((set, get) => {
       })()
     )
     return puttingBack
+  }
+
+  /** Task 139: a close's journal still waiting when a restore or a put-back
+      is tapped is laid first, as a start lays it, so the way back the tap
+      keeps holds the owner's last edits. With its chunk out, the journal
+      goes with the copy the import replaces (journalReplaced). */
+  async function layWaitingJournal() {
+    if (!journalWaits()) return
+    const { blocks, captures, chat, memory, settings } = get()
+    const now = { blocks, captures, chat, memory, settings }
+    const laid = await (await closeReplay.load())?.layNow(journalPort, now, seatNo)
+    journalWaits()
+    if (laid) set({ ...laid, settings: laid.settings ?? settings })
   }
 
   /** A put-back's copy of the data as it is now, before its import. With
@@ -4787,6 +4904,14 @@ export const useMew = create<MewState>((set, get) => {
     json: string,
     say: (brain: string | null) => string
   ): Promise<RestoreTo> {
+    if (cutBySeat()) return 'not-here'
+    /* task 139: a close's journal still waiting is the owner's last edits to
+       the state of before the restore. It is laid before the window opens
+       and before the way back's copy, as the put-back lays it before
+       keepPutBackCopy opens its window: the copy holds those edits, and the
+       window holds none of them to lay over the restored row. A seat that
+       moved while it laid cuts the restore (#289 join) */
+    await layWaitingJournal()
     if (cutBySeat()) return 'not-here'
     /* task 171 (m1): the window opens before the way back's copy is taken,
        so a settings change made from here until the import lands is laid
@@ -7487,6 +7612,29 @@ export const useMew = create<MewState>((set, get) => {
   let turnLinks: TurnLinks | null = null
   /* SEC 3: the turn's offers, posted as one message once it ends, under its reply */
   let heldOffers: ToolOffer[] = []
+  /** Task 139: the journal a close left, laid over the copy before the week
+      is read, and what the start says of it once the week is in (closeReplay).
+      While its chunk is out, the journal waits for the next start and the
+      reload line says so. From the first start on, pagehide writes what is
+      on its way, at once (the page goes after it), and another tab's close
+      that left a journal is heard, so this tab's later writes outdate its
+      rows (a listener added twice is one listener). */
+  async function layJournal(
+    loaded: PersistedState
+  ): Promise<{ loaded: PersistedState; lines: ChatMessage[] }> {
+    if (typeof addEventListener === 'function') {
+      addEventListener('pagehide', closeJournal)
+      addEventListener('beforeunload', leave)
+      addEventListener('storage', heardJournal)
+    }
+    /* a journal kept aside brings the chunk too: its 7 days are counted there */
+    const waits = journalWaits()
+    if (!waits && !asides().length) return { loaded, lines: [] }
+    const chunk = await closeReplay.load()
+    return chunk
+      ? chunk.lay(journalPort, loaded, mewMsg, choicesMsg, seatNo)
+      : { loaded, lines: waits ? [reloadOffer(uid(), NOT_LOADED.closeEdits, nowFn())] : [] }
+  }
   /* whenTurnSettles' waiters: each re-checks the gate when a turn settles, so a
      message queued behind the turn (#280) keeps it waiting */
   let settleWaiters: (() => void)[] = []
@@ -8995,7 +9143,7 @@ export const useMew = create<MewState>((set, get) => {
       searched: () => searchedTurn,
       today: () => dayKey(new Date(get().nowMs)),
       offer: (offer) => {
-        onAct()
+        onAct('offer')
         /* a turn posts its offers once it ends, under its reply; outside a
            turn an offer posts at once, as a nudge does */
         if (turnInFlight) heldOffers.push(offer)
@@ -9060,6 +9208,7 @@ export const useMew = create<MewState>((set, get) => {
     consoleReload: null,
     calendarLanding: false,
     needsReconnect: false,
+    keyOffer: null,
 
     commandPaletteOpen: false,
     commandPaletteMode: 'command',
@@ -9101,7 +9250,7 @@ export const useMew = create<MewState>((set, get) => {
         /* the seat row in the profile's storage decides who writes */
         seat = await claimSeat(name, events, {
           ...seatEnv(),
-          store: (seatStore = createSeatStore()),
+          store: (seatStore = adopting(createSeatStore())),
         })
       } catch (err) {
         /* storage's own failures are caught in claimSeat (n2r). Should
@@ -9109,7 +9258,9 @@ export const useMew = create<MewState>((set, get) => {
            neither Web Locks nor a channel: it writes only on a seat storage
            gave it, so a tab that claims after it stops its writes */
         log.warn('writer/claim', { note: 'this tab claims on the seat row alone' }, err)
-        seat = await claimSeat(name, events, { store: (seatStore ??= createSeatStore()) })
+        seat = await claimSeat(name, events, {
+          store: (seatStore ??= adopting(createSeatStore())),
+        })
       }
       if (typeof window !== 'undefined')
         window.addEventListener('pagehide', (e) => {
@@ -9164,6 +9315,18 @@ export const useMew = create<MewState>((set, get) => {
          writer's start runs here (H9), and an import's landing window
          closes (task 171, J1) */
       if (following) return holdDropped()
+      /* task 139: a close's journal is laid over the copy first, at a start.
+         An import's read-back shows the copy the import made, and a journal
+         of the copy before goes, as the keeper's held rows do (review M1):
+         that only drops the journal, so no row is written inside the window */
+      const closed = importing
+        ? (journalReplaced(), { loaded, lines: [] })
+        : await layJournal(loaded)
+      /* the seat moved while it laid: the journal stays for the writer, the
+         follower's read shows the week (#289 join), and an import's landing
+         window closes, as above (task 171, J1) */
+      if (following) return holdDropped()
+      loaded = closed.loaded
       /* PERF 3: what storage holds now, the base every later change is
          compared with (a restore or an import replaced the tables just
          before this load, so its full write is already done) */
@@ -9380,6 +9543,7 @@ export const useMew = create<MewState>((set, get) => {
             if (!ok && !(landing && open)) get().noteNotLoaded(NOT_LOADED.desktop)
           })
         : null
+      if (closed.lines.length) post(closed.lines)
       runTickEngine({ skipLearn: true })
       /* an update announced during boot waits for chat to exist */
       if (stagedUpdateVersion) {
@@ -9603,6 +9767,27 @@ export const useMew = create<MewState>((set, get) => {
     async speak(text: string, opts?: { floor?: boolean }) {
       const trimmed = text.trim()
       if (!trimmed) return
+      /* SEC (task 194): a line that carries a key is held here, before any
+         write, unless the owner tapped "send it as typed" for it */
+      const key = trimmed === asTyped ? (asTyped = null) : keyIn(trimmed)
+      if (key) {
+        const preview = previewOf(dayKey(new Date(get().nowMs)), [])
+        /* a Claude sign-in token (claude setup-token) is held the same way;
+           it belongs to Claude Code, so its line offers "send it as typed"
+           alone */
+        const signIn = key.startsWith(SIGN_IN_PREFIX)
+        const msg = choicesMsg(
+          keyKept(signIn ? 'a Claude sign-in token, which belongs to Claude Code' : 'a key'),
+          [KEY_USE, KEY_SEND].slice(signIn ? 1 : 0).map((label) => ({
+            id: label,
+            label,
+            reply: label,
+            preview,
+          }))
+        )
+        heldKeys.set(msg.id, trimmed)
+        return post([msg])
+      }
       /* #131: a typed answer to a live remove ask is that chip's pick — the
          same path as the tap, #94's pick-time re-check included — never a new
          ask or a thought for the inbox */
@@ -9646,7 +9831,8 @@ export const useMew = create<MewState>((set, get) => {
       /* the line's own id: a turn that waits for the executors' chunk acts
          only while the chat still holds this line (PERF 25, below) */
       const lineId = uid()
-      post([{ id: lineId, role: 'user', body: trimmed, ts: nowFn() }])
+      const asked: ChatMessage = { id: lineId, role: 'user', body: trimmed, ts: nowFn() }
+      post([asked])
       if (typed) {
         /* a count word that doesn't fit the ask ("both" for three) is answered
            plainly: nothing changes, and it's never a thought for the inbox. It
@@ -9739,16 +9925,32 @@ export const useMew = create<MewState>((set, get) => {
         persistChat([closed])
         if (brainOn()) chatToBrain(closed, dayKey(new Date(get().nowMs)))
       }
+      /* task 139 (review M2): a tool that changed something (onAct, the
+         mark that stops a fallback's replay) marks the ask as one whose
+         tools ran, told at the next start and never asked again; its label
+         is the next one shown. Thinking and reading change nothing */
+      let ranNext = false
       /* one short, positive label per tool — what MEW is doing right now. The
          thinking row shows it while `thinking`; speak's finally clears it. */
-      const working = (label: string) => set({ workingStatus: label })
+      const working = (label: string) => {
+        set({ workingStatus: label })
+        const ran = ranNext && closeAsk?.ran
+        ranNext = false
+        if (ran && !ran.includes(label)) ran.push(label)
+      }
       /* the one executor (makeExecutor's door, executorFor): this turn lends
          it the hooks that keep the log chronological and the no-replay law
          (`acted`) exact. Its tools wait for nothing: the turn waits for the
          executors' chunk first (PERF 25, the top of the try below) */
       const exec = executorFor({
-        onAct: () => {
+        onAct: (what) => {
           acted = true
+          /* review F1: an offer changes nothing, and one this turn holds goes
+             with a close, so the ask stays one to ask again. It still counts
+             as acted: a fallback must not post the offer twice */
+          if (what === 'offer') return
+          if (closeAsk) closeAsk.ran ??= []
+          ranNext = true
         },
         working,
         beforeCard: closeStreamRow,
@@ -9838,9 +10040,13 @@ export const useMew = create<MewState>((set, get) => {
              hoisted handle so the tool wrappers can close the live row (#282). */
           const live = streamedReply()
           reply = live
+          /* task 139: a model asked, with no reply yet, is journaled at a close
+             (the rules floor answers at once) */
+          closeAsk = adapter.id === 'rules' ? null : { id: asked.id, text: trimmed, ts: asked.ts }
           try {
             for await (const chunk of adapter.converse(thread, ctx, exec, abort.signal)) {
               if (!chunk) continue
+              if (typeof chunk === 'string') closeAsk = null
               if (typeof chunk !== 'string') {
                 /* an activity chunk is what the model is doing right now while
                    nothing visible streams (#281) — show it on the status line
@@ -9913,7 +10119,12 @@ export const useMew = create<MewState>((set, get) => {
                  none on either side: the SDK never retries a started stream.
                  When the floor was out (task 144, m8), its reload line is the
                  turn's answer and the note says the model's part alone. */
-              const local = failed.includes('ollama')
+              /* the local retry is claimed only when one went out: the SDK
+                 throws its own error after one request, and wraps it in
+                 AI_RetryError once a retry was sent (task 139, row 3) */
+              const local =
+                failed.includes('ollama') &&
+                (lastModelErr as { name?: unknown } | null)?.name === 'AI_RetryError'
               const kind = classifyFailure(lastModelErr)
               /* a transport that knows the fixing step says it itself (ACCESS:
                  not installed, signed out, usage limit) — its ready line wins */
@@ -9969,6 +10180,7 @@ export const useMew = create<MewState>((set, get) => {
               post([mewMsg(`(stopped — what's above stands.)`)])
               return
             }
+            if (leaving) return // task 139: the page is going; the ask waits in the journal
             if (acted || spoke || live.buffer.trim()) {
               /* the week already changed (or MEW already spoke — including a
                  row a tool card closed, #282) — finish honestly, don't replay.
@@ -10005,6 +10217,7 @@ export const useMew = create<MewState>((set, get) => {
            stopSpeaking() can't abort the next turn (#117). */
         set({ thinking: false, workingStatus: null })
         turnInFlight = false
+        if (!leaving) closeAsk = null
         const links = turnLinks as TurnLinks | null // set by the executor, mid-turn
         turnLinks = null
         if (turnAbort === abort) turnAbort = null
@@ -10192,6 +10405,9 @@ export const useMew = create<MewState>((set, get) => {
         if (!dayPlanner) return post([mewMsg(plannerReload('the week'))])
         return get().pickChoice(msgId, choiceId)
       }
+      /* task 139: a journal kept aside is answered in the replay's chunk */
+      if (choice.id.startsWith(CLOSE_ASIDE) && !(await closeReplay.load()))
+        return post([reloadOffer(uid(), NOT_LOADED.closeAside, nowFn())])
       /* MEMORY S6b: put back the copy from before the restore. The chip
          stays until the put-back's own import replaces chat, so a put-back
          cut off before then is finished by the next tap */
@@ -10235,7 +10451,8 @@ export const useMew = create<MewState>((set, get) => {
          started. While it stays out, the reload line, and the chip stays live,
          so the same tap works once it is in (rule 7; task 138's guard) */
       const readsGrammar =
-        choice.id.startsWith('drop-') || dayKey(new Date(msg.ts)) !== dayKey(new Date(s.nowMs))
+        !choice.id.startsWith(CLOSE_ASIDE) && // task 139: its chunk answers it, on any day
+        (choice.id.startsWith('drop-') || dayKey(new Date(msg.ts)) !== dayKey(new Date(s.nowMs)))
       /* task 185: "send them too" runs in the sample chunk, so it loads
          before the chip is spent the same way (a later day's tap needs both,
          one at a time) */
@@ -10259,6 +10476,23 @@ export const useMew = create<MewState>((set, get) => {
       }))
       const updated = get().chat.find((m) => m.id === msgId)
       if (updated) persistChat([updated]) // delta putChat, same as resolveNudge
+      /* SEC (task 194): a held line's chips. Its line waits in memory only */
+      if (choice.id === KEY_SEND || choice.id === KEY_USE) {
+        const line = heldKeys.get(msgId)
+        heldKeys.delete(msgId)
+        if (!line) return post([mewMsg(KEY_GONE)])
+        if (choice.id === KEY_SEND) {
+          asTyped = line
+          return get().speak(line)
+        }
+        /* Settings fills its field with the key; the owner tests and saves it */
+        return set({ page: 'settings', keyOffer: keyIn(line)! })
+      }
+      if (choice.id === CLOSE_ASK_GO) return // task 139: let go, and nothing asked
+      if (choice.id.startsWith(CLOSE_ASIDE))
+        return closeReplay
+          .ready()!
+          .answerAside(choice.id, get(), (b) => post([mewMsg(b)]), writesSettled)
       /* SEC 3 (task 115): keeping things as they are changes nothing */
       if (choice.id.startsWith(OFFER_KEEP)) {
         post([

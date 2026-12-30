@@ -49,10 +49,13 @@ import {
 } from '../components/memoryRecords'
 import { brainRecordsStatus, brainRecordsWanted, onBrainRecordsStatus } from '../../state/brainSync'
 import { NOT_LOADED } from '../../state/firstUse'
+import { keyProvider } from '../../adapters/keyProvider'
 import { reloadMew } from '../../state/reloadMew'
 import { writesSettled } from '../../state/pendingWrites'
 import { memoryConsole } from '../../domain/console'
 import { ApiKeySetupFlow } from '../components/ApiKeySetupFlow'
+import { OfferedKeySetup, OfferedServeKey } from '../components/KeyOfferFields'
+import { BRAIN_KEY_WAITS } from '../components/keyOffer'
 import { keySetupView } from '../components/apiKeySetup'
 import SimpleGraph from '../react-bits/simple-graph'
 import { PlannableHoursField } from '../components/PlannableHoursField'
@@ -1445,6 +1448,16 @@ const SIDECAR_STATE: Record<
 export function PrivacyModelCard() {
   const settings = useMew((s) => s.settings)
   const updateSettings = useMew((s) => s.updateSettings)
+  /* SEC (task 194): a key held from the chat box, offered for the provider its
+     shape names. Its field opens with it, and the owner tests and saves it */
+  const keyOffer = useMew((s) => s.keyOffer)
+  const offeredTo = keyOffer ? keyProvider(keyOffer) : null
+  const brainOffer = offeredTo === 'brain' ? keyOffer : null
+  const serveRow = settings.brainEnabled && settings.brainMode !== 'sidecar'
+  const waitsRef = useRef<HTMLSpanElement>(null)
+  useEffect(() => {
+    if (brainOffer) waitsRef.current?.scrollIntoView?.({ block: 'center' })
+  }, [brainOffer])
   const exportData = useMew((s) => s.exportData)
   const restoreFile = useMew((s) => s.restoreFile)
   /* DATA-SAFETY m2: what the restore picker said, shown where the tap was */
@@ -1767,6 +1780,11 @@ export function PrivacyModelCard() {
           />
         </span>
       </SetRow>
+      {brainOffer && !serveRow && (
+        <SetRow t="Serve key" s={BRAIN_KEY_WAITS}>
+          <span ref={waitsRef} />
+        </SetRow>
+      )}
       {/* the built-in brain's live state — connected / starting / restarting /
           unavailable ("on device only"). Rendered whenever the shell has
           reported a beat and the user hasn't opted into their own endpoint, so
@@ -1793,12 +1811,14 @@ export function PrivacyModelCard() {
           />
         </SetRow>
       )}
-      {settings.brainEnabled && settings.brainMode !== 'sidecar' && (
+      {serveRow && (
         <SetRow
           t="Serve key"
           s="Sent only to your gbrain serve (Authorization: Bearer). Stays on this device — backups never carry it. Blank is fine for a local, unauthed serve."
         >
-          {editingBrainToken ? (
+          {brainOffer ? (
+            <OfferedServeKey offered={brainOffer} />
+          ) : editingBrainToken ? (
             <span className="keyfield">
               <input
                 autoFocus
@@ -1917,6 +1937,7 @@ export function PrivacyModelCard() {
           }}
         />
       )}
+      {keyOffer && <OfferedKeySetup offer={keyOffer} settings={settings} />}
     </div>
   )
 }

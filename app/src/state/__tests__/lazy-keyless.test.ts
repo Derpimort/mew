@@ -262,7 +262,18 @@ describe("PERF 8 — the keyless floor's chunk, cold", () => {
       '(that model was out of reach — check the model name in Settings.)',
     ],
     ['a refused request', { statusCode: 400 }, '(the model rejected that request.)'],
-    ['a busy local model', { statusCode: 503 }, '(the local model was busy, also after a retry.)'],
+    /* the SDK's shape once its retries are spent (a 503 is retryable, so the
+       local adapter's two retries ran first): task 139 claims a retry only then */
+    [
+      'a busy local model',
+      { name: 'AI_RetryError', lastError: { statusCode: 503 } },
+      '(the local model was busy, also after a retry.)',
+    ],
+    [
+      'a local model cut after one request',
+      { name: 'TypeError' },
+      '(the model was busy just now.)',
+    ],
     [
       'a dropped reply',
       { name: 'AI_APICallError', statusCode: 200, isRetryable: true },
