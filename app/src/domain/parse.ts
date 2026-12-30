@@ -5,6 +5,7 @@
 import type { ScheduleIntent, Tag } from './types'
 import { dayKey, fromDayKey, weekdayOffset } from './time'
 import { parseClockRange } from './split'
+import { parseBudget, parseFlex, parsePlannerPref, parsePriorityList } from './planPrefs'
 
 const PARTS: Record<string, { start: number; end: number }> = {
   morning: { start: 9 * 60, end: 12 * 60 },
@@ -232,6 +233,9 @@ function clauses(text: string): string[] {
 function parsePref(raw: string): NonNullable<ScheduleIntent['pref']> {
   const text = raw.trim().replace(/\.+$/, '')
   const stated = text
+  /* PLANNER slice 2: a weekly budget or a flexible shape, said out loud */
+  const planner = parsePlannerPref(text)
+  if (planner) return planner
   const timeM = text.match(
     /^(.*?)\s+(?:is|are|starts?|happens?)\s+always\s+(?:at\s+)?(\d{1,2}(?::(\d{2}))?)\s*(am|pm)?$/i
   )
@@ -260,12 +264,16 @@ function parsePref(raw: string): NonNullable<ScheduleIntent['pref']> {
       stated,
     }
   }
-  const flexM = text.match(/^(.*?)\s+(never|always)\s+(?:moves?|can move|flexes)$/i)
+  const flexM =
+    text.match(/^(.*?)\s+(never|always)\s+(?:moves?|can move|flexes)$/i) ??
+    text.match(/^(.*?)\s+(?:always\s+)?(stays)\s+(?:put|where\s+it\s+is|fixed)$/i)
   if (flexM) {
+    /* PLANNER slice 2: the rule says what MEW does ("stays where it is");
+       older rules that say "never moves" read the same (prefs.flexOverride) */
     return {
       kind: 'flexibility',
       match: flexM[1].replace(/^(the|my)\s+/i, '').trim(),
-      value: flexM[2].toLowerCase() === 'never' ? 'never moves' : 'can always move',
+      value: flexM[2].toLowerCase() === 'always' ? 'can always move' : 'stays where it is',
       stated,
     }
   }
@@ -295,6 +303,162 @@ function parsePref(raw: string): NonNullable<ScheduleIntent['pref']> {
   }
   const subject = cleanTitle(text.split(/\s+(?:is|are|means|=)\s+/i)[0]).slice(0, 40)
   return { kind: 'fact', match: subject || 'note', value: text, stated }
+}
+
+/* PLANNER slice 2: priorities and the planner's standing shapes, by talk.
+   "priorities: fitness, paperwork, work" sets the ranked list; "what are my
+   priorities?" shows it; "put paperwork first" / "make paperwork priority 2"
+   moves one entry; "forget paperwork" (or "take paperwork off my
+   priorities") lets a rule go; "at least 21h of personal time a week" and
+   "lunch between 11:00 and 13:30 for 45-60 min" are standing rules on their
+   own, without "remember". */
+const RANK_WORDS: Record<string, number | 'last'> = {
+  first: 1,
+  top: 1,
+  second: 2,
+  third: 3,
+  fourth: 4,
+  fifth: 5,
+  last: 'last',
+  bottom: 'last',
+}
+const rankWord = (w: string): number | 'last' | null =>
+  RANK_WORDS[w.toLowerCase()] ?? (/^\d+/.test(w) ? Math.max(1, parseInt(w, 10)) : null)
+const ruleSubject = (raw: string): string =>
+  raw
+    .trim()
+    .replace(/^(?:my|the)\s+/i, '')
+    .trim()
+const ASK_VERB = /^(?:block|schedule|add|plan|put|find|move|hold|book|make|set|keep|free)\b/i
+
+/** "today" / "tomorrow" / "tonight" / a weekday → days from today */
+function dayWordOffset(word: string, now: Date): number | null {
+  const w = word.toLowerCase()
+  if (/^(?:today|tonight|my\s+day|the\s+day)$/.test(w)) return 0
+  if (w === 'tomorrow') return 1
+  return /^[a-z]{3,}$/.test(w) ? weekdayOffset(w, now) : null
+}
+
+/* "how is personal time this week?" names its subject; these name the week
+   itself, and stay with the week's own readers */
+const NOT_A_BUDGET =
+  /^(?:it|things|everything|the\s+week|my\s+week|week|today|my\s+day|the\s+day)$/i
+
+function parsePlannerAsk(text: string, now: Date): ScheduleIntent | null {
+  const t = text.trim().replace(/[.!]+$/, '')
+  /* PLANNER slice 3: "does today fit?" · "will thursday fit?" · "fit check" */
+  const fitM =
+    t.match(
+      /^(?:does|will|can)\s+(today|tonight|tomorrow|my\s+day|the\s+day|[a-z]+day)\s+(?:fit|work|hold(?:\s+it\s+all|\s+everything)?)(?:\s+(?:it\s+)?all|\s+everything)?\??$/i
+    ) ??
+    t.match(
+      /^(?:is|will)\s+(today|tomorrow|[a-z]+day)\s+(?:too\s+full|overbooked|over\s*full)\??$/i
+    ) ??
+    t.match(/^fit\s+check(?:\s+(?:for\s+)?(today|tomorrow|[a-z]+day))?\??$/i)
+  if (fitM) {
+    const dayOffset = dayWordOffset(fitM[1] ?? 'today', now)
+    if (dayOffset != null) return { kind: 'fit', fit: { dayOffset } }
+  }
+  /* "how is personal time this week?" · "how am I doing on paperwork?" ·
+     "how are my budgets?" */
+  if (
+    /^how(?:'s|\s+is|\s+are)\s+(?:my\s+)?budgets?(?:\s+(?:going|looking|doing))?(?:\s+this\s+week)?\??$/i.test(
+      t
+    )
+  )
+    return { kind: 'budgets', budgets: {} }
+  const budgetM =
+    t.match(
+      /^how(?:'s|\s+is|\s+are)\s+(.+?)(?:\s+(?:going|looking|doing|coming\s+along))?\s+this\s+week\??$/i
+    ) ?? t.match(/^how\s+am\s+i\s+doing\s+(?:on|with)\s+(.+?)(?:\s+this\s+week)?\??$/i)
+  if (budgetM) {
+    const about = ruleSubject(budgetM[1])
+    if (about && !NOT_A_BUDGET.test(about)) return { kind: 'budgets', budgets: { about } }
+  }
+  const order = parsePriorityList(t)
+  if (order) return { kind: 'priorities', priorities: { op: 'set', order } }
+  if (
+    /^(?:what\s+(?:are|is)|what's|show(?:\s+me)?|list|tell\s+me|remind\s+me\s+of)\s+(?:my\s+|the\s+)?(?:top\s+)?priorit(?:y|ies)\??$/i.test(
+      t
+    ) ||
+    /^(?:my\s+)?priorities\??$/i.test(t)
+  )
+    return { kind: 'priorities', priorities: { op: 'show' } }
+  /* a move names its rank in words ("first", "last") or as a number; a
+     number counts only beside "priority", "place" or "on my priorities", so
+     "put the review on 12th" stays a date. A bare word rank ("put dinner
+     last") carries `named: false`, and the floor acts on it only for an entry
+     already ranked; for anything else it offers to add it (review #255). */
+  const WORD_ORD = '(first|second|third|fourth|fifth|last|top|bottom)'
+  const NUM_ORD = '(\\d+(?:st|nd|rd|th)?)'
+  const LIST = '(?:\\s+(?:on|in|of)\\s+my\\s+(?:priorities|priority\\s+list))'
+  const RANK = '(?:\\s+(?:place|priority))'
+  const LEAD = '(?:at\\s+the\\s+|at\\s+|to\\s+the\\s+|to\\s+)?'
+  const wordM = t.match(
+    new RegExp(`^(put|rank)\\s+(.+?)\\s+${LEAD}${WORD_ORD}(${RANK}?${LIST}?)$`, 'i')
+  )
+  const numM =
+    t.match(new RegExp(`^(put|rank)\\s+(.+?)\\s+${LEAD}${NUM_ORD}${RANK}${LIST}?$`, 'i')) ??
+    t.match(new RegExp(`^(put|rank)\\s+(.+?)\\s+${LEAD}${NUM_ORD}${LIST}$`, 'i'))
+  const makeM = t.match(
+    new RegExp(
+      `^make\\s+(.+?)\\s+(?:my\\s+)?(?:${WORD_ORD}\\s+priority|priority\\s+(?:#|number\\s+)?(\\d+))$`,
+      'i'
+    )
+  )
+  const topM = t.match(/^move\s+(.+?)\s+to\s+the\s+(top|bottom)\s+of\s+my\s+priorities$/i)
+  const move = wordM
+    ? {
+        match: wordM[2],
+        rank: wordM[3],
+        named: wordM[1].toLowerCase() === 'rank' || wordM[4] !== '',
+      }
+    : numM
+      ? { match: numM[2], rank: numM[3], named: true }
+      : makeM
+        ? { match: makeM[1], rank: makeM[2] ?? makeM[3], named: true }
+        : topM
+          ? { match: topM[1], rank: topM[2], named: true }
+          : null
+  if (move) {
+    const to = rankWord(move.rank ?? '')
+    const match = ruleSubject(move.match)
+    /* "put the dentist on the fifth" names a date: the words before the rank
+       end on a preposition, so it stays what it was */
+    const dated = /\s(?:on|on\s+the|by|for|in|at|to)$/i.test(match)
+    if (to != null && match && !dated && !/^(?:it|that|this)$/i.test(match))
+      return {
+        kind: 'priorities',
+        priorities: { op: 'move', match, to, ...(move.named ? {} : { named: false }) },
+      }
+  }
+  const offM = t.match(/^(?:take|remove|drop)\s+(.+?)\s+(?:off|from|out\s+of)\s+my\s+priorities$/i)
+  if (offM) return { kind: 'forget', forget: { kind: 'priority', match: ruleSubject(offM[1]) } }
+  const forgetM = t.match(/^forget\s+(?:about\s+)?(.+)$/i)
+  if (forgetM) {
+    const rest = forgetM[1].trim()
+    /* "forget it" / "forget that" is a shrug, and stays what it was */
+    if (/^(?:it|that|this|everything|all\s+(?:of\s+)?(?:it|that)|about\s+it)$/i.test(rest))
+      return null
+    const asPriority = rest.match(
+      /^(.+?)\s+(?:as\s+a\s+priority|priority|from\s+my\s+priorities)$/i
+    )
+    if (asPriority)
+      return { kind: 'forget', forget: { kind: 'priority', match: ruleSubject(asPriority[1]) } }
+    const asBudget = rest.match(/^(.+?)\s+budget$/i)
+    if (asBudget)
+      return { kind: 'forget', forget: { kind: 'budget', match: ruleSubject(asBudget[1]) } }
+    /* "forget that gym is always at 7am": the rule as it was said */
+    const said = parsePref(rest.replace(/^that\s+/i, ''))
+    if (said.kind !== 'fact')
+      return { kind: 'forget', forget: { kind: said.kind, match: said.match } }
+    return { kind: 'forget', forget: { match: ruleSubject(rest.replace(/\s+rule$/i, '')) } }
+  }
+  if (!ASK_VERB.test(t)) {
+    const pref = parseBudget(t) ?? parseFlex(t, t, true)
+    if (pref) return { kind: 'remember', pref }
+  }
+  return null
 }
 
 /* ── conversational referents (#320) ──────────────────────────────────────
@@ -937,6 +1101,9 @@ function parseCommandInner(text: string, now: Date): ScheduleIntent {
      move and "undo the laundry" stays whatever it was. */
   if (UNDO_ASK.test(lower)) return { kind: 'undo' }
 
+  const plannerAsk = parsePlannerAsk(trimmed, now)
+  if (plannerAsk) return plannerAsk
+
   /* "remember that gym is always at 7am" — a rule for the standing rulebook.
      "remember to <do the thing>" is a TODO in disguise — capture intent, not
      a rule; one-off noise in the rulebook is a failure. */
@@ -1252,6 +1419,26 @@ function parseCommandInner(text: string, now: Date): ScheduleIntent {
       ...(fromDay != null ? { fromDayOffset: fromDay } : {}),
       ...(!refQ && at ? { at } : {}),
     }
+  }
+
+  /* "put paperwork at 22:00 [today|tomorrow]": a move when a block answers to
+     the name, and the inbox capture it always was when none does (the
+     executor checks). The priority grammar reads ranks, never a clock time,
+     so the two stay apart. */
+  const putM = lower.match(
+    /^put\s+(.+?)\s+at\s+(\d{1,2}(?::\d{2})?\s*(?:am|pm)?)(?:\s+(today|tomorrow))?$/
+  )
+  if (putM && !referentQuery(putM[1])) {
+    const time = parseDestTime(`at ${putM[2]}`)
+    const title = cleanTitle(putM[1])
+    if (time != null && title)
+      return {
+        kind: 'move',
+        query: title,
+        toStartMin: time,
+        ...(putM[3] ? { toDayKey: putM[3] === 'tomorrow' ? '1' : '0' } : {}),
+        orCapture: trimmed,
+      }
   }
 
   const places: NonNullable<ScheduleIntent['places']> = []

@@ -247,6 +247,8 @@ const NUMERALS: ReadonlyArray<readonly [string, number]> = [
   ['6', 180],
   ['9', 270],
 ]
+/* SVG units, outward from the centre: clears 12 by at least 2px at the default scale. */
+const REVEAL_NUMERAL_OFFSET = 4
 
 export function FocusOrbit({
   dialScale = 1,
@@ -323,6 +325,7 @@ export function FocusOrbit({
     [isToday, nowH]
   )
   const [kbFocus, setKbFocus] = useState<string | null>(null)
+  const [arcFocus, setArcFocus] = useState<string | null>(null)
   const labels = useMemo(() => {
     if (textMode === 'none') return new Map()
     if (textMode === 'all') return allLabels
@@ -359,7 +362,6 @@ export function FocusOrbit({
   /* declutter: at rest the face shows only arcs + now-hand + the centre. Hovering
      the dial reveals the labels, leader pointers, and the chip — details on
      demand, not always-on. */
-  const dialHover = false
 
   /* a click on any item opens its detail card (centred, with actions —
      Start now / Done / Interrupt / Move). The card is where the week changes. */
@@ -419,6 +421,7 @@ export function FocusOrbit({
       case 'demote':
         e.preventDefault()
         demote()
+        setArcFocus(null)
         break
     }
   }
@@ -440,6 +443,7 @@ export function FocusOrbit({
         break
       case 'demote':
         setCardId(null)
+        setArcFocus(null)
         break
     }
   }
@@ -465,8 +469,12 @@ export function FocusOrbit({
         onFocusBadge={(id) => {
           setKbFocus(id)
           setBadgeFocus(id)
+          setArcFocus(id)
         }}
-        onBlurBadge={(id) => setBadgeFocus((f) => (f === id ? null : f))}
+        onBlurBadge={(id) => {
+          setBadgeFocus((f) => (f === id ? null : f))
+          setArcFocus((f) => (f === id ? null : f))
+        }}
         onOpen={openCard}
         onBadgeKey={(id, e) => onBadgeKeyDown(id)(e)}
         onMore={() => setBadgesOpenDay(viewDayKey)}
@@ -650,7 +658,7 @@ export function FocusOrbit({
           const isF = b.id === focusId
           const isDone = b.status === 'done'
           const r = radii.get(b.id) ?? OG.ro
-          const isKb = kbFocus === b.id
+          const isKb = arcFocus === b.id // actual focus, not the roving tab-stop memory
           const isH = hover === b.id
           const col = isDone ? 'var(--faint)' : orbitColor(b, isF)
           const op = isDone ? 0.34 : isF ? 1 : isH ? 0.95 : 0.42
@@ -734,8 +742,12 @@ export function FocusOrbit({
                 onFocus={() => {
                   setKbFocus(b.id)
                   setFocusLit(b.id, 'dial')
+                  setArcFocus(b.id)
                 }}
-                onBlur={() => clearFocusLit(b.id, 'dial')}
+                onBlur={() => {
+                  clearFocusLit(b.id, 'dial')
+                  setArcFocus((current) => (current === b.id ? null : current))
+                }}
                 style={{ cursor: 'pointer' }}
                 {...handlers}
               />
@@ -799,7 +811,7 @@ export function FocusOrbit({
                           fontFamily: "'JetBrains Mono',monospace",
                           fontSize: textSize(9, 10),
                         }}
-                        opacity={dialHover || isH || isF ? 0.85 : 0}
+                        opacity={isH || isF ? 0.85 : 0}
                       >
                         {fwd ? `→ ${fmtTime(span.endLabelMin)}` : `${fmtTime(span.endLabelMin)} →`}
                       </text>
@@ -816,7 +828,7 @@ export function FocusOrbit({
                   y2={lbl.y}
                   stroke={col}
                   strokeWidth="1"
-                  opacity={dialHover || isH || isF ? op * 0.5 : 0}
+                  opacity={isH || isF ? op * 0.5 : 0}
                   style={{ '--dial-hover-opacity': op * 0.5 } as React.CSSProperties}
                   pointerEvents="none"
                 />
@@ -829,8 +841,8 @@ export function FocusOrbit({
                   y={lbl.y}
                   textAnchor={lbl.right ? 'start' : 'end'}
                   dominantBaseline="central"
-                  opacity={dialHover || isH || isF ? (isF ? 1 : isH ? 0.95 : 0.6) : 0}
-                  pointerEvents={dialHover || isH || isF ? undefined : 'none'}
+                  opacity={isH || isF ? (isF ? 1 : isH ? 0.95 : 0.6) : 0}
+                  pointerEvents={isH || isF ? undefined : 'none'}
                   style={
                     {
                       fill: isF ? 'var(--ink)' : col,
@@ -859,7 +871,10 @@ export function FocusOrbit({
                       /* an edge-hugging anchor is nudged inward until a line
                          can hold ~14 chars — wrapped words, not broken ones */
                       const fittedX = revealAnchorX(lbl.x, lbl.right, font)
-                      const ax = lbl.y < OG.cy ? fittedX + (lbl.right ? 4 : -4) : fittedX
+                      const ax =
+                        lbl.y < OG.cy
+                          ? fittedX + (lbl.right ? REVEAL_NUMERAL_OFFSET : -REVEAL_NUMERAL_OFFSET)
+                          : fittedX
                       const lines = wrapLabel(title, labelBudget(ax, lbl.right, font))
                       const lineH = font * 1.35
                       return (
@@ -1002,7 +1017,7 @@ export function FocusOrbit({
             aria-label={`let ${current.title.split('—')[0].trim()} run in background`}
             /* visible on hover OR keyboard focus, so a keyboard-only user reaches
                it in the tab order and sees it appear (never a hidden control) */
-            style={{ opacity: dialHover || chipFocused ? 1 : 0, pointerEvents: 'auto' }}
+            style={{ opacity: chipFocused ? 1 : 0, pointerEvents: 'auto' }}
             onClick={(e) => {
               e.stopPropagation()
               demote()

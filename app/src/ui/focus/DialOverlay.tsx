@@ -128,10 +128,7 @@ function DialTextOverlay({
                 opacity: lit?.id === block.id ? 1 : 0,
                 color: 'var(--ink)',
                 fontFamily: "'Hanken Grotesk',sans-serif",
-                fontSize:
-                  textMode === 'readable'
-                    ? 'calc(max(11px, 13px * var(--dial-s, 1)) / var(--dial-s, 1))'
-                    : '13px',
+                fontSize: '11px',
                 fontWeight: 760,
                 lineHeight: 1.35,
                 textAlign: label.right ? 'left' : 'right',
@@ -149,10 +146,7 @@ function DialTextOverlay({
                 style={{
                   color: 'var(--muted)',
                   fontFamily: "'JetBrains Mono',monospace",
-                  fontSize:
-                    textMode === 'readable'
-                      ? 'calc(max(10px, 9px * var(--dial-s, 1)) / var(--dial-s, 1))'
-                      : '9px',
+                  fontSize: '10px',
                   lineHeight: 1.5,
                 }}
               >

@@ -15,10 +15,20 @@ page.on('pageerror', (error) => {
 })
 
 await page.addInitScript(() => {
+  /* Clock text has its own idle sample; its periodic layout is not hover work. */
+  window.__mewFocusPauseClock = false
+  const nativeSetInterval = window.setInterval.bind(window)
+  window.setInterval = (handler, timeout = 0, ...args) => {
+    if (timeout !== 1000) return nativeSetInterval(handler, timeout, ...args)
+    return nativeSetInterval(() => {
+      if (!window.__mewFocusPauseClock) handler(...args)
+    }, timeout)
+  }
   const metrics = {
     commits: 0,
     dialCommits: 0,
     svgMutations: 0,
+    clockMutations: 0,
     longTasks: [],
     frames: [],
   }
@@ -77,6 +87,15 @@ await page.evaluate(() => {
     characterData: true,
     subtree: true,
   })
+  window.__mewFocusClockObserver = new MutationObserver((records) => {
+    metrics.clockMutations += records.length
+  })
+  for (const node of document.querySelectorAll('.nx-time, .nx-count'))
+    window.__mewFocusClockObserver.observe(node, {
+      childList: true,
+      characterData: true,
+      subtree: true,
+    })
 })
 await page.evaluate(() => window.__mewConfigure?.({ hasSeenOnboarding: true }))
 await page.waitForTimeout(1400)
@@ -94,6 +113,7 @@ await page.evaluate(() => {
   const metrics = window.__mewFocusPerf
   metrics.dialCommits = 0
   metrics.svgMutations = 0
+  metrics.clockMutations = 0
 })
 await page.mouse.click(arcPoints[0].x, arcPoints[0].y)
 await page.waitForSelector('.nx-card.center', { state: 'visible' })
@@ -140,10 +160,14 @@ await page.evaluate(() => {
   metrics.commits = 0
   metrics.dialCommits = 0
   metrics.svgMutations = 0
+  metrics.clockMutations = 0
   metrics.longTasks.length = 0
   metrics.frames.length = 0
+  window.__mewFocusPauseClock = true
 })
 const before = await cdp.send('Performance.getMetrics')
+const layoutSteps = []
+let previousLayouts = before.metrics.find((item) => item.name === 'LayoutCount')?.value ?? 0
 for (let index = 0; index < count; index++) {
   await scroller.evaluate(
     (element, top) => element.scrollTo({ top, behavior: 'auto' }),
@@ -151,9 +175,16 @@ for (let index = 0; index < count; index++) {
   )
   await page.mouse.move(scrollerBox.x + 20, scrollerBox.y + rowH / 2)
   if (process.env.PERF_ARCS !== '0') await page.mouse.move(arcPoints[index].x, arcPoints[index].y)
+  const pointMetrics = await cdp.send('Performance.getMetrics')
+  const layouts = pointMetrics.metrics.find((item) => item.name === 'LayoutCount')?.value ?? 0
+  layoutSteps.push({ index, layouts: layouts - previousLayouts })
+  previousLayouts = layouts
 }
 const after = await cdp.send('Performance.getMetrics')
 const measured = await page.evaluate(() => window.__mewFocusPerf)
+await page.evaluate(() => {
+  window.__mewFocusPauseClock = false
+})
 await page.waitForTimeout(10_000)
 const idle = await cdp.send('Performance.getMetrics')
 const metric = (metrics, name) => metrics.metrics.find((item) => item.name === name)?.value ?? 0
@@ -163,6 +194,9 @@ const result = {
   arcs: count,
   controlDialCommits,
   controlSvgMutations,
+  layoutSteps,
+  clockMutations: measured.clockMutations,
+  clockPausedForSweep: true,
   framesOverBudget: measured.frames.filter((duration) => duration > 16.7).length,
   longestFrameMs: Math.max(0, ...measured.frames).toFixed(1),
   longTasksOver16Ms: measured.longTasks.filter((duration) => duration > 16).length,

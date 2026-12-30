@@ -4,6 +4,9 @@ version = "0.1.0"
 description = "MEW — My Entire Week, as a desktop shell around the local-first SPA"
 edition = "2021"
 
+[workspace]
+members = ["crates/mew-bridge", "crates/mew-chatgpt"]
+
 [lib]
 name = "mew_desktop_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
@@ -43,7 +46,11 @@ tauri-plugin-global-shortcut = "2"
 # from Rust only — the webview gets an endpoint handshake, never spawn rights
 tauri-plugin-shell = "2"
 serde = { version = "1", features = ["derive"] }
-tokio = { version = "1", features = ["time"] }
+tokio = { version = "1", features = ["sync", "time"] }
+mew-bridge = { path = "crates/mew-bridge" }
+mew-chatgpt = { path = "crates/mew-chatgpt" }
+keyring = { version = "3.6.3", features = ["apple-native", "sync-secret-service", "windows-native"] }
+uuid = { version = "1", features = ["v4"] }
 
 [profile.release]
 strip = true

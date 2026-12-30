@@ -55,8 +55,14 @@ describe('Now panel fields', () => {
       title: 'Nothing on the clock.',
       range: 'The rest of today',
       timeLeft: 'open time',
-      nextLine: '0 mews today',
+      nextLine: '',
     })
+  })
+
+  it('names one mew in the singular', () => {
+    const done = { ...work, status: 'done' as const }
+    const model = nowPanelModel(liveNow([done], DAY, 23 * 60), 23 * 60)
+    expect(model.nextLine).toBe('1 mew today')
   })
 
   it('describes past and future days by date with no live NOW or countdown', () => {

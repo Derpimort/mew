@@ -53,7 +53,7 @@ export function nowPanelModel(live: LiveNow, nowMin: number): NowPanelModel {
     title: live.headline,
     range: 'The rest of today',
     timeLeft: 'open time',
-    nextLine: `${live.doneToday} mew${live.doneToday === 1 ? '' : 's'} today`,
+    nextLine: live.doneToday ? `${live.doneToday} mew${live.doneToday === 1 ? '' : 's'} today` : '',
   }
 }
 

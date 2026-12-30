@@ -103,6 +103,7 @@ const revealFor = async (name, time) => {
         const rect = element.getBoundingClientRect()
         return {
           text: element.textContent,
+          fontSize: parseFloat(getComputedStyle(element).fontSize),
           left: rect.left,
           right: rect.right,
           top: rect.top,
@@ -162,6 +163,10 @@ const standupGap = Math.max(
   standupTime.left - standupReveal.twelve.right
 )
 assert(standupGap >= 2, `standup time leaves 2px clear of 12: ${JSON.stringify(standupReveal)}`)
+assert(
+  standupReveal.lines[0].fontSize === 11 && standupTime.fontSize === 10,
+  `HTML reveal uses 11/10px screen text: ${JSON.stringify(standupReveal.lines)}`
+)
 
 const hiddenReply = page.locator('.pri-lbl').filter({ hasText: 'Reply to Sam' })
 assert((await hiddenReply.count()) === 0, 'the readable fit rule hides the Reply label at rest')
@@ -169,18 +174,33 @@ await page.locator('.nx-stage path[role="button"][aria-label^="Reply to Sam"]').
 await page.waitForFunction(
   () => getComputedStyle(document.querySelector('.pri-readout')).opacity === '1'
 )
+assert((await hiddenReply.count()) === 0, 'a fit-hidden label stays hidden on keyboard focus')
 const keyboardReveal = page.locator('.focus-dial-reveal-label').filter({ hasText: 'Reply to Sam' })
 assert(
   (await keyboardReveal.evaluate((label) => getComputedStyle(label).opacity)) === '1',
   'keyboard focus reveals a fit-hidden label in the overlay'
 )
-const keyboardReadout = await page.locator('.pri-readout').textContent()
+const keyboardReadout = await page.locator('.focus-readout-item[aria-hidden="false"]').textContent()
 assert(
   keyboardReadout?.includes('14:30') &&
     keyboardReadout.includes('15:00') &&
     keyboardReadout.includes('Reply to Sam'),
   'keyboard focus drives the same range and title readout as hover'
 )
+await page.mouse.move(1000, 100)
+for (let index = 0; index < 4; index++) {
+  await page.keyboard.press('Tab')
+  if (
+    await page.evaluate(
+      () => !document.querySelector('.nx-stage')?.contains(document.activeElement)
+    )
+  )
+    break
+}
+await page.waitForFunction(
+  () => getComputedStyle(document.querySelector('.pri-readout')).opacity === '0'
+)
+assert((await hiddenReply.count()) === 0, 'leaving arc focus restores the idle dial')
 
 const keyboard = await page.locator('.focus-row').evaluateAll((rows) =>
   rows.map((row) => ({

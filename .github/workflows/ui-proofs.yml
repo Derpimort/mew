@@ -51,8 +51,8 @@ on:
     # `develop` is ci.yml's fourth entry and is deliberately NOT here: this repo
     # promotes v*-rc* -> main, and ui-overlap.yml's own "develop -> main" comment
     # is known-stale and in the handoff. If develop is revived, it goes here.
-    branches: ["main", "v*-rc*", "v*-rc"]
-    paths: ["app/**", ".github/workflows/ui-proofs.yml"]
+    branches: ['main', 'v*-rc*', 'v*-rc']
+    paths: ['app/**', '.github/workflows/ui-proofs.yml']
   workflow_dispatch:
 
 jobs:
@@ -66,12 +66,7 @@ jobs:
       - uses: pnpm/action-setup@v6
         with: { version: 9 }
       - uses: actions/setup-node@v7
-        with:
-          {
-            node-version: 22,
-            cache: pnpm,
-            cache-dependency-path: app/pnpm-lock.yaml,
-          }
+        with: { node-version: 22, cache: pnpm, cache-dependency-path: app/pnpm-lock.yaml }
       - run: pnpm install --frozen-lockfile
       # version-matched chromium for playwright-core (ephemeral npx — no dep added;
       # keep this pin in lockstep with app/package.json's playwright-core)

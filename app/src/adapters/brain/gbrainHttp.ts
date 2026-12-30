@@ -267,6 +267,18 @@ export function createGbrainHttp(cfg: GbrainConfig): BrainPort {
       }
     },
 
+    async restorePage(slug: string): Promise<void> {
+      if (!cfg.enabled()) throw new Error('brain is not enabled')
+      try {
+        await call('restore_page', { slug }, SYNC_TIMEOUT_MS)
+      } catch (err) {
+        /* nothing to bring back: a put creates the page */
+        if (err instanceof BrainToolError && err.code === 'page_not_found') return
+        if (!(err instanceof BrainRejected)) warnOnce(err)
+        throw err
+      }
+    },
+
     async listChanged(after?: string, opts?: { includeDeleted?: boolean; tag?: string }) {
       if (!cfg.enabled()) throw new Error('brain is not enabled')
       try {

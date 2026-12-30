@@ -97,7 +97,13 @@ import {
   type TimeWindow,
 } from '../domain/scheduler'
 import { eveningStartOf, ownPassDay, plannableLabel, plannableOf } from '../domain/plannable'
-import { correctMeal, mealClassOf, scaffoldDay, scaffoldLine } from '../domain/sustenance'
+import {
+  correctMeal,
+  mealClassOf,
+  mealWindowNote,
+  scaffoldDay,
+  scaffoldLine,
+} from '../domain/sustenance'
 import { CAPTURE_NUDGE_NOTE, DRIFT_OFFER_NOTE } from '../adapters/model/modelNotes'
 import {
   buildCtx,
@@ -110,7 +116,7 @@ import type { NudgeInstance } from '../domain/nudges/library'
 import { coalesceNudges } from '../domain/nudges/queue'
 import { NEW_CALENDAR_DEFAULTS } from '../domain/project'
 import { createDexieStorage, type StoragePort } from '../adapters/storage'
-import { brainRecordsOn, createBrainSync } from './brainSync'
+import { brainRecordsOn, createBrainSync, type BrainAdoption } from './brainSync'
 import { createGbrainHttp } from '../adapters/brain/gbrainHttp'
 import type { BrainPort } from '../adapters/brain/types'
 import type { BrainSyncStore, ChatDigest } from '../adapters/brain/syncStore'
@@ -130,7 +136,14 @@ import {
   prefPage,
   slugify,
 } from '../adapters/brain/senses'
-import { brainOnlyPrefKeys, mergeActivePrefs, prefKey, prefReplayPlan } from '../domain/prefMerge'
+import {
+  PREF_CAP,
+  brainOnlyPrefKeys,
+  localPrefState,
+  mergeActivePrefs,
+  prefKey,
+  prefReplayPlan,
+} from '../domain/prefMerge'
 import {
   adoptSidecarSnapshot,
   effectiveBrain,
@@ -194,8 +207,10 @@ import {
   type DuplicateArgs,
   type EditArgs,
   type FindSlotArgs,
+  type ForgetArgs,
   type ListBlocksArgs,
   type MoveArgs,
+  type PlanningContextArgs,
   type OfferChoicesArgs,
   type ProposeScenariosArgs,
   type RelativeMoveArgs,
@@ -204,6 +219,7 @@ import {
   type PlaceSpec,
   type PlanArgs,
   type RemoveArgs,
+  type ReorderPrioritiesArgs,
   type SplitArgs,
   type ScenarioTaskSpec,
   type ToolExecutor,
@@ -216,6 +232,17 @@ import {
   type ScenarioTask,
 } from '../domain/scenarios'
 import { weekScaffold } from '../domain/scaffold'
+import {
+  plannerContextLines,
+  movedOrder,
+  prefLine,
+  prefValueText,
+  priorityChanges,
+  priorityLine,
+  priorityOrder,
+  rankOf,
+} from '../domain/planPrefs'
+import { budgetsReply, fitReply, planningContextText } from '../domain/planningContext'
 import {
   choicesActive,
   scenariosActive,
@@ -234,6 +261,7 @@ import {
 } from '../domain/preview'
 import {
   dayLabel,
+  heldOverlapNotes,
   notesText,
   placementLabel,
   placementsFor,
@@ -286,6 +314,7 @@ const records = createBrainSync({
   ready: () => useMew.getState().hydrated,
   now: () => Date.now(),
   onClose: registerCloseFlush,
+  adopt: (batch) => useMew.getState().adoptBrainRecords(batch),
 })
 /** the same truth for UI selectors: Settings health must render the EFFECTIVE
     brain (sidecar included), never the bare toggle — a running or dead sidecar
@@ -320,11 +349,18 @@ function setBrainPrefs(prefs: PrefPayload[] | null): void {
 /** `connected`: the brain just came on (boot, a reconnect, a restore's
     hydrate), the one time the legacy chat-digest import looks for pages */
 function refreshBrainPrefs(connected = false): void {
+  if (connected) pullLegacyChatDigests()
+  /* MEMORY S4: with brain records on, what the brain holds becomes local rows
+     through the reconcile, and this cache stays empty */
+  if (brainRecordsOn()) {
+    setBrainPrefs(null)
+    if (brainOn()) void records.reconcile().catch(() => {})
+    return
+  }
   if (!brainOn()) {
     setBrainPrefs(null)
     return
   }
-  if (connected) pullLegacyChatDigests()
   void brain.listPrefs().then((prefs) => {
     setBrainPrefs(prefs)
     replayLocalPrefs(prefs)
@@ -445,7 +481,11 @@ export function activePrefsFrom(
   /* #15: ONE merge rule (domain/prefMerge.ts). Local rules and forgets win, and
      brain-only rules join. The brain's list used to REPLACE local memory whenever
      it held anything, dropping rules told to MEW while it was away and bringing
-     back rules the owner had forgotten. */
+     back rules the owner had forgotten.
+     MEMORY S4: with brain records on, the brain's rules are local rows, and
+     every live rule applies at placement; PREF_CAP limits only the prompt
+     (prefLinesFrom). With it off, exactly the merge above. */
+  if (brainRecordsOn()) return localPrefState(memory).live
   return mergeActivePrefs(memory, fromBrain)
 }
 
@@ -464,11 +504,24 @@ export function standingRulebook(s: Pick<MewState, 'memory' | 'settings' | 'brai
   }
 }
 
-/** the same rulebook, rendered for the context block */
+/** The rulebook a drag reads (PLANNER 1b): the drop's reply (dragMove) and
+    the hover cue (useGridDrag) both take it from here, so the window and the
+    held time the cue shows are the ones the reply names. */
+export function dragRulebook(): PrefPayload[] {
+  return activePrefsFrom(useMew.getState().memory, brainOn() ? brainPrefs : null)
+}
+
+/** the same rulebook, rendered for the context block: "match → value", in
+    the positive wording (PLANNER slice 2). Priorities and budgets ride their
+    own one-line blocks (<priorities>, <budgets>), so they are left out here. */
 export function prefLinesFrom(memory: MemoryEvent[], fromBrain: PrefPayload[] | null): string[] {
-  return activePrefsFrom(memory, fromBrain).map(
-    (p) => `${p.match} → ${p.value} (stated: "${p.stated}")`
-  )
+  /* the prompt carries at most PREF_CAP rules (the merge already caps when
+     brain records are off, so this changes nothing there); priorities and
+     budgets ride their own context lines and take no cap slot */
+  return activePrefsFrom(memory, fromBrain)
+    .filter((p) => p.kind !== 'priority' && p.kind !== 'budget')
+    .slice(0, PREF_CAP)
+    .map(prefLine)
 }
 
 /* Dev/design affordance: `?t=HH:MM` shifts the app clock so any moment of the
@@ -660,6 +713,13 @@ export interface MewState {
   /** Forget a standing rule: delete its preference event(s) so it stops
       applying (and refresh the brain-backed cache). */
   forgetStandingPref(pref: PrefPayload): void
+  /** MEMORY S4: what a reconcile took from the brain, already saved on the
+      device, joins memory; one receipt line offers "undo that". */
+  adoptBrainRecords(batch: BrainAdoption): void
+  /** Set the ranked priorities (PLANNER slice 2), first first: one set per
+      rank that changes, an entry left out is let go, one undo step. The memory
+      console's reorder handles call it. */
+  reorderPriorities(order: string[]): void
   /** Open the weekly review (#346) and return its data — a READ-ONLY presenter,
       like the memory console: it computes weeklyReview() over the local week +
       memory (no key, no I/O, no mutation) and flips the surface open. The offer
@@ -728,13 +788,14 @@ export interface MewState {
       only mutation path for drag (the executor law) — and for the keyboard
       nudge/resize (#303), which commits through this same door: an optional
       durationMin resizes as it lands (keyboard Alt+arrows pass it; drag never
-      does, so drag behavior is byte-unchanged). Self-validating, so the
-      outcome is testable without the DOM: an external (calendar) block is never
-      moved — it returns 'external' with a one-line chat note; a drop onto a
-      time-holding block returns 'conflict' and leaves the week untouched (the
-      view bounces it back); a clear drop commits via week.move and returns
-      'moved' ('resized' when the length changed). A drop onto the block's own
-      slot at its own length is a 'noop'. */
+      does, so drag behavior is byte-unchanged). The drop lands where it falls
+      (PLANNER slice 1b, owner answers Q1-Q3): over a fixed meeting, a calendar
+      event (which becomes MEW's own copy; the calendar itself stays as it was),
+      a protected block or protected rest, with the overlap named and "put it
+      back" on screen. Returns 'moved' ('resized' when the length changed), or
+      'noop' for a drop onto the block's own slot at its own length. 'external'
+      and 'conflict' stay in the type for the view's bounce path, which a drop
+      no longer takes. */
   dragMove(
     blockId: string,
     toDayKey: string,
@@ -1322,6 +1383,32 @@ function clashNote(clash: Block[], prefs: PrefPayload[] = []): string {
   return `${parts.length ? ` — note: it overlaps ${parts.join(' and ')}` : ''}${restRunsOver(rests)}`
 }
 
+/** PLANNER 1b: what a drop shares time with, in owner words and time order.
+    A held block reads as `held` names it ("…, a fixed time"); own flexible
+    work reads by name. A drag is the owner's gesture, so its reply carries
+    these words, never the clash note written for the model. */
+function dropOverlapNotes(
+  blocks: Block[],
+  dayKey: string,
+  startMin: number,
+  endMin: number,
+  selfId: string,
+  prefs: PrefPayload[],
+  held: PlacementNote[]
+): PlacementNote[] {
+  return week
+    .conflictsWith(blocks, dayKey, startMin, endMin, selfId, prefs)
+    .sort((a, b) => a.startMin - b.startMin)
+    .map(
+      (c) =>
+        held.find((n) => n.blockId === c.id) ?? {
+          kind: 'overlaps' as const,
+          text: `shares ${fmtTime(Math.max(c.startMin, startMin))}–${fmtTime(Math.min(c.endMin, endMin))} with ${c.title.split('—')[0].trim()}`,
+          blockId: c.id,
+        }
+    )
+}
+
 /** A protected rest: sacred time protect-rest owns, never moved by a placement
     and never called flexible (#122) */
 function isProtectedRest(b: Block): boolean {
@@ -1367,14 +1454,6 @@ function sharedTimeNote(shares: Block[]): string {
   )
   return ` — it shares time with ${names.join(' and ')}, as you said`
 }
-/** why a granted overlap still didn't land: the fixed or calendar block, named */
-function overlapRefusal(title: string, startMin: number, refuse: Block[]): string {
-  const names = refuse.map(
-    (c) =>
-      `${c.title.split('—')[0].trim()} ${fmtTime(c.startMin)}–${fmtTime(c.endMin)} (${c.external ? 'from your calendar' : 'fixed'})`
-  )
-  return `"${title.split('—')[0].trim()}" stays unplaced at ${fmtTime(startMin)}: it would sit over ${names.join(' and ')}, and those are scheduled around, never over — name another time and I'll place it`
-}
 
 /** #324 own-vs-own collision drift — the placement-time sibling of #345's
     edit-time drift-offer. New explicit-time WORK landing on the user's own
@@ -1390,9 +1469,18 @@ function driftReply(
   placed: Block,
   todayKey: string,
   nowMin: number,
-  prefs: PrefPayload[]
-): { blocks: Block[]; note: string; driftedIds: string[]; stuckIds: string[] } {
-  const res = driftCollisions(blocks, placed, todayKey, nowMin, prefs)
+  prefs: PrefPayload[],
+  /* PLANNER 1b: a drag holds the owner's protected blocks where they are */
+  holdProtected = false
+): {
+  blocks: Block[]
+  note: string
+  /** the drift alone, in owner words (a drag names its overlaps itself) */
+  driftNote: string
+  driftedIds: string[]
+  stuckIds: string[]
+} {
+  const res = driftCollisions(blocks, placed, todayKey, nowMin, prefs, holdProtected)
   let next = blocks
   const driftedIds: string[] = []
   const moved: string[] = []
@@ -1423,6 +1511,7 @@ function driftReply(
   return {
     blocks: next,
     note: `${driftPart}${fixedPart}${stuckPart}${restPart}`,
+    driftNote: driftPart,
     driftedIds,
     stuckIds: res.stuck.map((b) => b.id),
   }
@@ -1487,6 +1576,8 @@ function weekContext(s: MewState, recallLines: string[] = [], recallDegraded = f
     recallDegraded,
     brainOn: brainOn(),
     prefLines: prefLinesFrom(s.memory, brainOn() ? brainPrefs : null),
+    /* PLANNER slice 2: the ranking and the budgets, one line each */
+    ...plannerContextLines(activePrefsFrom(s.memory, brainOn() ? brainPrefs : null)),
     /* the structured rulebook + open captures ride along un-rendered (#304):
        the keyless ritual route derives its default tasks from them */
     prefs: activePrefsFrom(s.memory, brainOn() ? brainPrefs : null),
@@ -1618,6 +1709,17 @@ export const useMew = create<MewState>((set, get) => {
       ...cur,
       dismissedEvents: [...new Set([...(cur.dismissedEvents ?? []), ...keys])],
     }
+    set({ settings: next })
+    persistSettings(next)
+  }
+  /** the way back from dismissExternal: these events read from their calendar
+      again on the next sync (undo, and "put it back" on a moved event) */
+  const liftTombstones = (keys: string[]) => {
+    const lift = new Set(keys)
+    const cur = get().settings
+    const dismissed = cur.dismissedEvents ?? []
+    if (!dismissed.some((k) => lift.has(k))) return
+    const next = { ...cur, dismissedEvents: dismissed.filter((k) => !lift.has(k)) }
     set({ settings: next })
     persistSettings(next)
   }
@@ -2364,7 +2466,7 @@ export const useMew = create<MewState>((set, get) => {
         ? byTitle
         : `move the ${base} at ${at} ${to}`
     const msg = choicesMsg(
-      `${base} is held ${placementLabel(placed, todayKey)}, and ${placementLabel(alt, todayKey)} is the other option${alt.notes.length ? ` (${notesText(alt.notes)})` : ''}.`,
+      `${base} is held ${placementLabel(placed, todayKey)}${keepNotes.length ? ` (${notesText(keepNotes)})` : ''}, and ${placementLabel(alt, todayKey)} is the other option${alt.notes.length ? ` (${notesText(alt.notes)})` : ''}.`,
       [
         {
           id: 'alt',
@@ -2396,20 +2498,85 @@ export const useMew = create<MewState>((set, get) => {
     return true
   }
 
+  /* PLANNER slice 1b (owner answers Q1-Q3): a time the owner named, or a
+     drag, lands even over a fixed meeting, a calendar event, a protected block
+     or protected rest. The reply names what it shares time with, and this one
+     chips message carries the way back: "put it back" applies its own preview
+     (the block returns to where it stood, one undo step); "keep it here" leaves
+     the week as it is, its preview carrying the overlap notes as data. A
+     calendar event the gesture made MEW's own copy comes back as that event:
+     its ghost carries the calendar link (`relinks`), so the pick restores it
+     exactly as undo does. */
+  function offerPutBack(
+    blockId: string,
+    from: { dayKey: string; startMin: number; endMin: number },
+    todayKey: string,
+    notes: PlacementNote[],
+    link?: Block['external']
+  ): boolean {
+    const b = get().blocks.find((x) => x.id === blockId)
+    const word = dayWord(from.dayKey, todayKey)
+    if (!b || !word || !notes.length) return false
+    const base = b.title.split('—')[0].trim()
+    const resized = from.endMin - from.startMin !== week.duration(b)
+    const back = {
+      ...ghostOf(resized ? 'resize' : 'move', b, from),
+      ...(link ? { relinks: { calId: link.calId, eventId: link.eventId } } : {}),
+    }
+    const reply = resized
+      ? `make ${base} at ${fmtTime(b.startMin)} ${from.endMin - from.startMin} min`
+      : `move the ${base} at ${fmtTime(b.startMin)} to ${word} at ${fmtTime(from.startMin)}`
+    const msg = choicesMsg(
+      `${base} sits ${placementLabel(b, todayKey)}, as you asked: it ${notesText(notes)}. It stood ${placementLabel(from, todayKey)} before.`,
+      [
+        {
+          id: 'back',
+          label: 'put it back',
+          reply,
+          preview: previewOf(todayKey, [back]),
+          appliesPreview: true,
+        },
+        {
+          id: 'keep',
+          label: 'keep it here',
+          reply: 'ok, keep it as it is',
+          preview: previewOf(todayKey, [], notes),
+        },
+      ]
+    )
+    if (turnInFlight) pendingAltMsgs.push(msg)
+    else queueMicrotask(() => post([msg]))
+    return true
+  }
+
   /** Apply a picked alternative's preview through the executor (design 1.5):
       each moved block takes the move tail every move takes (ownership, drift,
       the clash note), under one undo snapshot and one receipt card. Returns
       false when the preview holds a kind this pick does not apply, so the
       caller speaks the reply instead. */
   function applyPreview(p: OptionPreview): boolean {
-    if (!p.ghosts.length || p.ghosts.some((g) => g.kind !== 'move' || !g.blockId)) return false
+    if (
+      !p.ghosts.length ||
+      p.ghosts.some((g) => (g.kind !== 'move' && g.kind !== 'resize') || !g.blockId)
+    )
+      return false
     snapshotForUndo()
     try {
       const line = runChange('move', { query: p.ghosts.map((g) => g.title).join(', ') }, () =>
         p.ghosts
           .map((g) => {
             const b = get().blocks.find((x) => x.id === g.blockId)
-            return b ? moveResolved(b, g.dayKey, g.startMin) : ''
+            if (!b) return ''
+            /* slice 1b: a calendar event comes back as that event, as undo
+               brings it: its span, its link, and the next sync reading it */
+            if (g.relinks) return relinkPutBack(b, g, g.relinks)
+            /* a length coming back: the span returns as it stood, nothing else moves */
+            if (g.kind === 'resize') {
+              setBlocks(week.move(get().blocks, b.id, g.dayKey, g.startMin, g.endMin - g.startMin))
+              return `Back as it was — ${b.title.split('—')[0].trim()} runs ${fmtTime(g.startMin)}–${fmtTime(g.endMin)} again.`
+            }
+            /* the way back is the owner's own earlier time: it offers no way back of its own */
+            return moveResolved(b, g.dayKey, g.startMin, undefined, false, 'none')
           })
           .filter(Boolean)
           .join(' ')
@@ -2420,6 +2587,25 @@ export const useMew = create<MewState>((set, get) => {
       log.error('pickChoice/applyPreview', {}, err)
     }
     return true
+  }
+
+  /** "put it back" on a calendar event the owner moved: the block returns to
+      the event's span, takes its calendar link back, and the tombstone lifts,
+      so the next sync follows the event again (the state undo restores). */
+  function relinkPutBack(
+    b: Block,
+    to: { dayKey: string; startMin: number; endMin: number },
+    link: { calId: string; eventId: string }
+  ): string {
+    const back = week
+      .move(get().blocks, b.id, to.dayKey, to.startMin, to.endMin - to.startMin)
+      .map((x) => (x.id === b.id ? { ...x, external: { ...link } } : x))
+    setBlocks(back)
+    liftTombstones([`${link.calId}:${link.eventId}`])
+    noteReferentId(b.id)
+    const prefs = activePrefsFrom(get().memory, brainOn() ? brainPrefs : null)
+    const clash = week.conflictsWith(back, to.dayKey, to.startMin, to.endMin, b.id, prefs)
+    return `Back as it was — ${b.title.split('—')[0].trim()} runs ${fmtTime(to.startMin)}–${fmtTime(to.endMin)} again, as your calendar has it, and its changes there reach MEW again.${clashNote(clash, prefs)}`
   }
 
   let pendingEstimatePad: { ids: string[]; factor: number; focusClass: FocusClass } | null = null
@@ -3110,6 +3296,13 @@ export const useMew = create<MewState>((set, get) => {
     /* PLANNER slice 1: a place whose asked span is held lands at the best
        place the tiers find; the runner-up is offered beside it as one tap */
     const alternatives: { placedId: string; alternative: Placement; notes: PlacementNote[] }[] = []
+    /* slice 1b (owner answers Q1-Q3): a named time re-planned over held time
+       stands, with the way back on screen */
+    const putBacks: {
+      id: string
+      from: { dayKey: string; startMin: number; endMin: number }
+      notes: PlacementNote[]
+    }[] = []
     let placedDeep: Block | null = null
     const touchedDays = new Set<string>() // days a rest-pacing pass should re-check (#103)
     /* #322: blocks this run newly PLACED without a stated duration, by focus
@@ -3313,9 +3506,12 @@ export const useMew = create<MewState>((set, get) => {
          through the SCORER above, so an EXPLICIT meal time (a plan_blocks
          reshape, never the auto floor) bypasses them and the model's own meal
          arithmetic lands uncorrected. Check any meal-classified block placed
-         at a model-derived time and pull it to the nearest sane slot; a time
-         in the USER's own words (startStated) is kept, named once. Pure
-         domain, so keyed and keyless behave identically. */
+         at a model-derived time: since slice 1b (owner answer Q5) one outside
+         its window lands as asked, the reply names the window, and the
+         in-window slot is the one-tap alternative; a time in the USER's own
+         words (startStated) is kept, named once. Pure domain, so keyed and
+         keyless behave identically. */
+      let mealAlt: { alternative: Placement; notes: PlacementNote[] } | null = null
       if (start != null && !bg && p.startMin != null && mealClassOf(p.title)) {
         const occupied = existing ? blocks.filter((b) => b.id !== existing.id) : blocks
         const durationMin = replanLen ?? prefd.durationMin ?? 60
@@ -3328,30 +3524,57 @@ export const useMew = create<MewState>((set, get) => {
           prefs
         )
         if (fix.kind === 'shift') {
-          start = fix.startMin
-          mealNotes.push(fix.reason)
+          /* slice 1b (owner answer Q5): the time lands as asked; the window is
+             named, and the in-window slot waits as the one-tap alternative */
+          mealNotes.push(fix.note)
+          mealAlt = {
+            alternative: {
+              dayKey: key,
+              startMin: fix.startMin,
+              endMin: fix.startMin + durationMin,
+              score: 0,
+              why: 'its usual window',
+              tier: 'fits',
+              notes: [{ kind: 'window', text: `inside ${mealClassOf(p.title)}'s usual window` }],
+            },
+            notes: [{ kind: 'window', text: fix.note }],
+          }
         } else if (fix.kind === 'warn') {
           mealNotes.push(fix.reason)
         }
       }
       if (existing) {
         const landStart = start ?? existing.startMin
-        /* #49: a granted overlap never lands on a fixed or calendar block */
+        /* #49: a granted overlap shares time as the owner said; slice 1b: fixed
+           and calendar blocks too, named, with the way back on screen */
         const grant = p.allowOverlap
           ? grantedOverlap(blocks, key, landStart, landStart + replanLen!, existing.id, prefs)
           : null
-        if (grant?.refuse.length) {
-          lines.push(overlapRefusal(p.title, landStart, grant.refuse))
-          continue
-        }
         blocks = week.move(blocks, existing.id, key, landStart, replanLen)
         const moved = blocks.find((b) => b.id === existing.id)!
         targetedIds.push(moved.id) // #320
         if (week.isDeep(moved)) placedDeep = moved
         if (moved.tag === 'work' && !week.isBackground(moved)) touchedDays.add(key)
-        const clashPart = grant ? sharedTimeNote(grant.shares) : collisionNote(moved, key)
+        const clashPart = grant
+          ? sharedTimeNote([...grant.shares, ...grant.refuse])
+          : collisionNote(moved, key)
+        if (start != null && !bg) {
+          const held = heldOverlapNotes(blocks, key, moved.startMin, moved.endMin, moved.id, prefs)
+          if (held.length)
+            putBacks.push({
+              id: moved.id,
+              from: {
+                dayKey: existing.dayKey,
+                startMin: existing.startMin,
+                endMin: existing.endMin,
+              },
+              notes: held,
+            })
+        }
+        if (mealAlt) alternatives.push({ placedId: moved.id, ...mealAlt })
+        const back = putBacks.at(-1)?.id === moved.id && dayWord(existing.dayKey, todayKey)
         lines.push(
-          `moved ${p.title.split('—')[0].trim()} to ${key === todayKey ? 'today' : fmtDowLong(key)} ${fmtTime(moved.startMin)}–${fmtTime(moved.endMin)}${clashPart}`
+          `moved ${p.title.split('—')[0].trim()} to ${key === todayKey ? 'today' : fmtDowLong(key)} ${fmtTime(moved.startMin)}–${fmtTime(moved.endMin)}${clashPart}${mealAlt ? `; the other option is ${placementLabel(mealAlt.alternative, todayKey)}, one tap away on screen` : ''}${back ? `; putting it back at ${fmtTime(existing.startMin)} is one tap away on screen` : ''}`
         )
         continue
       }
@@ -3430,15 +3653,14 @@ export const useMew = create<MewState>((set, get) => {
         )
         continue
       }
-      /* #49: a granted overlap shares time with the owner's flexible blocks as
-         asked (no drift, no offer) — and never lands on a fixed or calendar one */
+      /* #49: a granted overlap shares time with the owner's blocks as asked (no
+         drift, no offer); slice 1b (owner answers Q1-Q2): fixed and calendar
+         blocks too, named in the reply */
       const grant = p.allowOverlap
         ? grantedOverlap(blocks, key, placed.startMin, placed.endMin, placed.id, prefs)
         : null
-      if (grant?.refuse.length) {
-        lines.push(overlapRefusal(p.title, placed.startMin, grant.refuse))
-        continue
-      }
+      /* slice 1b: a named time over held time lands as asked, and the nearest
+         clean place for it waits as the one-tap alternative */
       blocks = [...blocks, placed]
       targetedIds.push(placed.id) // #320
       if (week.isDeep(placed)) placedDeep = placed
@@ -3448,10 +3670,41 @@ export const useMew = create<MewState>((set, get) => {
          (or vice versa) is the point, never a collision to warn about; a work
          placement over own flexible blocks drifts them clear (#324) */
       const landKey = placed.dayKey // a placement past its asked span may land on another day
-      const clashPart = grant ? sharedTimeNote(grant.shares) : collisionNote(placed, landKey)
-      if (alternative) alternatives.push({ placedId: placed.id, alternative, notes: landNotes })
+      const clashPart = grant
+        ? sharedTimeNote([...grant.shares, ...grant.refuse])
+        : collisionNote(placed, landKey)
+      /* slice 1b (owner answers Q1-Q3): a named time over held time stands, read
+         after any drift (#324) has cleared own flexible work, and the clean
+         place nearest it waits as the one-tap alternative: past the hours,
+         another day or shared time when the day has none */
+      let keepNotes = landNotes
+      if (!auto && !bg) {
+        const at = placed.startMin
+        const held = heldOverlapNotes(blocks, landKey, at, placed.endMin, placed.id, prefs)
+        const tiers = held.length
+          ? placementTiers(
+              blocks.filter((b) => b.id !== placed!.id),
+              { title: p.title, tag, durationMin: placed.endMin - at },
+              { dayKey: landKey },
+              { todayKey, nowMin: minOfDay(now), hours: planHours, prefs, bufferMin }
+            )
+          : []
+        const near = [...(tiers[0] ?? [])].sort(
+          (a, b) => Math.abs(a.startMin - at) - Math.abs(b.startMin - at) || a.startMin - b.startMin
+        )[0]
+        const clean = near ?? tiers.slice(1).find((t) => t.length)?.[0] ?? null
+        if (clean) {
+          alternative = clean
+          keepNotes = held
+        }
+      }
+      if (mealAlt && !alternative) {
+        alternative = mealAlt.alternative
+        keepNotes = mealAlt.notes
+      }
+      if (alternative) alternatives.push({ placedId: placed.id, alternative, notes: keepNotes })
       lines.push(
-        `${landKey === todayKey ? 'today' : fmtDowLong(landKey)} ${fmtTime(placed.startMin)}–${fmtTime(placed.endMin)} is held for ${p.title}${week.isBackground(placed) ? ' (running in the background)' : ''}${credit ? ` — ${credit}` : applied.length ? ' (your standing rule)' : usual ? ' (your usual)' : ''}${placed.due != null ? ` · due ${fmtTime(placed.due)}` : ''}${landNotes.length ? ` — ${notesText(landNotes)}` : ''}${alternative ? `; the other option is ${placementLabel(alternative, todayKey)}${dayWord(alternative.dayKey, todayKey) ? ', one tap away on screen' : ''}` : ''}${clashPart}`
+        `${landKey === todayKey ? 'today' : fmtDowLong(landKey)} ${fmtTime(placed.startMin)}–${fmtTime(placed.endMin)} is held for ${p.title}${week.isBackground(placed) ? ' (running in the background)' : ''}${credit ? ` — ${credit}` : applied.length ? ' (your standing rule)' : usual ? ' (your usual)' : ''}${placed.due != null ? ` · due ${fmtTime(placed.due)}` : ''}${landNotes.length ? ` — ${notesText(landNotes)}` : ''}${clashPart}${alternative ? `; the other option is ${placementLabel(alternative, todayKey)}${dayWord(alternative.dayKey, todayKey) ? ', one tap away on screen' : ''}` : ''}`
       )
     }
     for (const f of frees) {
@@ -3484,6 +3737,7 @@ export const useMew = create<MewState>((set, get) => {
     const restNotes = paced.notes
     setBlocks(blocks)
     for (const a of alternatives) offerAlternative(a.placedId, a.alternative, todayKey, a.notes)
+    for (const b of putBacks) offerPutBack(b.id, b.from, todayKey, b.notes)
     /* #12: any own flexible block left overlapping gets a real choice (chips) */
     const driftAsk = stuckDrifts.length ? offerDriftChoices(stuckDrifts, todayKey) : false
 
@@ -3984,6 +4238,16 @@ export const useMew = create<MewState>((set, get) => {
      sit on these parameters live there now, beside the field each describes.
      Destructured immediately so the body below is unchanged — this is a
      signature refactor and nothing inside it moved. */
+  /** the keyless "put paperwork at 22:00" names no block: its words, for the
+      inbox (null when a block answers to the name, or the ask is a plain move) */
+  function captureInstead(args: MoveArgs): string | null {
+    const s = get()
+    return args.orCapture &&
+      week.findTarget(s.blocks, args.query, dayKey(new Date(s.nowMs))).status === 'none'
+      ? args.orCapture
+      : null
+  }
+
   function execMove(args: MoveArgs): string {
     const {
       query,
@@ -3993,7 +4257,9 @@ export const useMew = create<MewState>((set, get) => {
       at,
       allowOverlap = false,
       fromDayOffset,
+      orCapture,
     } = args
+    if (orCapture && captureInstead(args)) return execCapture(orCapture)
     const s = get()
     const now = new Date(s.nowMs)
     const todayKey = dayKey(now)
@@ -4042,8 +4308,12 @@ export const useMew = create<MewState>((set, get) => {
     toKey: string,
     toStartMin?: number,
     relStartMin?: number,
-    /* #49: the owner said, this turn, that overlapping is fine (flexible only) */
+    /* #49: the owner said, this turn, that overlapping is fine */
     allowOverlap = false,
+    /* slice 1b: a time the owner named that lands over held time offers the
+       way back ('named'); a drag reads protected blocks as held too
+       ('gesture'); the way back itself offers none ('none') */
+    offerBack: 'named' | 'gesture' | 'none' = 'named',
     /* PLANNER slice 1: a caller that already placed through the tiers (next
        free slot) hands in what the landing costs and the runner-up */
     landing?: { notes: PlacementNote[]; alternative: Placement | null }
@@ -4056,8 +4326,9 @@ export const useMew = create<MewState>((set, get) => {
     let landNotes: PlacementNote[] = landing?.notes ?? []
     let landAlt: Placement | null = landing?.alternative ?? null
     const grantPrefs = allowOverlap ? activePrefsFrom(s.memory, brainOn() ? brainPrefs : null) : []
-    /* #49: a granted overlap is checked BEFORE anything changes (an external
-       target's detach included): it never lands on a fixed or calendar block */
+    /* #49: a granted overlap shares time as the owner said; slice 1b (owner
+       answers Q1-Q2): that covers fixed and calendar blocks too, named in the
+       reply with the way back on screen */
     const grantStart =
       toStartMin ??
       (relStartMin != null
@@ -4074,7 +4345,6 @@ export const useMew = create<MewState>((set, get) => {
             grantPrefs
           )
         : null
-    if (grant?.refuse.length) return overlapRefusal(target.title, grantStart!, grant.refuse)
     /* an imported event CAN be moved — moving it takes ownership: detach from
        the source and tombstone it so a re-sync leaves your placement alone (a
        VAGUE referent onto an external event already refused, upstream) */
@@ -4156,11 +4426,20 @@ export const useMew = create<MewState>((set, get) => {
     let clashPart: string
     let moveStuck: string[] = [] // #12
     if (grant) {
-      clashPart = sharedTimeNote(grant.shares) // #49: as the owner said — no drift, no offer
+      clashPart = sharedTimeNote([...grant.shares, ...grant.refuse]) // #49: as the owner said — no drift
     } else if (landedBlock.tag === 'work' && !week.isBackground(landedBlock)) {
-      const d = driftReply(moved, landedBlock, todayKey, minOfDay(now), prefs)
+      /* a drag holds the owner's protected blocks: the drop lands where it
+         fell, they stay, and the reply and put-back name them (browser 4a) */
+      const d = driftReply(
+        moved,
+        landedBlock,
+        todayKey,
+        minOfDay(now),
+        prefs,
+        offerBack === 'gesture'
+      )
       moved = d.blocks
-      clashPart = d.note
+      clashPart = offerBack === 'gesture' ? d.driftNote : d.note
       moveStuck = d.stuckIds
     } else {
       const landed = week.conflictsWith(
@@ -4171,7 +4450,7 @@ export const useMew = create<MewState>((set, get) => {
         target.id,
         prefs
       )
-      clashPart = clashNote(landed, prefs)
+      clashPart = offerBack === 'gesture' ? '' : clashNote(landed, prefs) // a drag words its own
     }
     setBlocks(moved)
     noteReferentId(target.id) // the turn touched one block — "it" now points here
@@ -4179,7 +4458,48 @@ export const useMew = create<MewState>((set, get) => {
       ? offerDriftChoices([{ placedId: target.id, stuckIds: moveStuck }], todayKey)
       : false
     const altOffered = landAlt ? offerAlternative(target.id, landAlt, todayKey, landNotes) : false
-    return `Moved — ${target.title.split('—')[0].trim()} now lives ${landKey === todayKey ? 'today' : fmtDowLong(landKey)} at ${fmtTime(start)}${landNotes.length ? ` — ${notesText(landNotes)}` : ''}.${landAlt ? ` The other option is ${placementLabel(landAlt, todayKey)}${altOffered ? ', one tap away on screen' : ''}.` : ''}${clashPart}${moveAsk ? ' The options for that overlap are on screen.' : ''}`
+    /* slice 1b: the owner's own time over held time stands, with the way back */
+    const held =
+      offerBack !== 'none' && (toStartMin != null || relStartMin != null)
+        ? heldOverlapNotes(
+            moved,
+            landKey,
+            start,
+            start + week.duration(target),
+            target.id,
+            prefs,
+            offerBack === 'gesture'
+          )
+        : []
+    /* browser 4d: a meal the owner moved outside its window lands there, the
+       note names the window, and the way back waits, as for a new meal */
+    const windowNote =
+      offerBack !== 'none' && (toStartMin != null || relStartMin != null)
+        ? mealWindowNote(target.title, start, start + week.duration(target), prefs)
+        : null
+    const backNotes = windowNote ? [...held, windowNote] : held
+    const backOffered = backNotes.length
+      ? offerPutBack(
+          target.id,
+          { dayKey: target.dayKey, startMin: target.startMin, endMin: target.endMin },
+          todayKey,
+          backNotes,
+          target.external
+        )
+      : false
+    /* the reply speaks to the owner: a drag names every overlap in owner words
+       (what it shares, and what kind of time that is); a typed move keeps the
+       clash note the model reads, which the keyless floor trims to owner words */
+    const at = start
+    const until = start + week.duration(target)
+    const sharedWords: PlacementNote[] =
+      offerBack === 'gesture'
+        ? dropOverlapNotes(moved, landKey, at, until, target.id, prefs, held)
+        : []
+    const ownWords = windowNote ? [...sharedWords, windowNote] : sharedWords
+    /* one sentence: where it lives, then what it costs; the period closes it */
+    const notePart = `${landNotes.length ? ` — ${notesText(landNotes)}` : ''}${clashPart}${ownWords.length ? ` — it ${notesText(ownWords)}` : ''}`
+    return `Moved — ${target.title.split('—')[0].trim()} now lives ${landKey === todayKey ? 'today' : fmtDowLong(landKey)} at ${fmtTime(start)}${notePart}.${landAlt ? ` The other option is ${placementLabel(landAlt, todayKey)}${altOffered ? ', one tap away on screen' : ''}.` : ''}${moveAsk ? ' The options for that overlap are on screen.' : ''}${target.external ? ' It is your own copy now; your calendar keeps the original.' : ''}${backOffered ? ` Putting it back at ${fmtTime(target.startMin)} is one tap away on screen.` : ''}`
   }
 
   /* ── granular calendar ops (#335) ────────────────────────────────────────
@@ -4786,11 +5106,20 @@ export const useMew = create<MewState>((set, get) => {
       )
       if (!found.best)
         return `The next two weeks are held hour by hour, tonight past your usual hours too, so ${target.title.split('—')[0].trim()} stays at ${fmtTime(target.startMin)} — name a time and it moves there.`
-      /* the landing names what it costs, and the runner-up is one tap away */
-      return moveResolved(target, found.best.dayKey, found.best.startMin, undefined, false, {
-        notes: found.best.notes,
-        alternative: found.alternative,
-      })
+      /* the landing names what it costs, and the runner-up is one tap away;
+         this is MEW's own pick, so the alternative is the way back */
+      return moveResolved(
+        target,
+        found.best.dayKey,
+        found.best.startMin,
+        undefined,
+        false,
+        'none',
+        {
+          notes: found.best.notes,
+          alternative: found.alternative,
+        }
+      )
     }
     if (slot.dayKey === target.dayKey && slot.startMin === target.startMin)
       return `${target.title.split('—')[0].trim()} already sits in the earliest open slot — nothing to move.`
@@ -5369,6 +5698,17 @@ export const useMew = create<MewState>((set, get) => {
   }
 
   function execRemember(pref: PrefPayload): string {
+    /* a priority at a rank is a move: the others shift around it in the same
+       call, so the whole reorder is one undo step (review #255) */
+    const rank = pref.kind === 'priority' ? rankOf(pref) : null
+    if (rank != null) {
+      const tag = pref.spec?.t === 'priority' ? pref.spec.tag : undefined
+      return reorderCore(
+        movedOrder(priorityOrder(rulebookNow()), pref.match, rank),
+        pref.stated,
+        tag ? { [pref.match.trim().toLowerCase()]: tag } : {}
+      )
+    }
     /* the local memory is the always-on home (single-device floor); the
        brain mirrors it when connected, and a restated rule upserts both
        sides (slug = kind+match in the brain; newest event wins locally) */
@@ -5377,6 +5717,113 @@ export const useMew = create<MewState>((set, get) => {
       void brain.ingest(prefPage(pref)).then(() => refreshBrainPrefs())
     }
     return `Remembered — ${pref.match} ${pref.value}.`
+  }
+
+  /* ── PLANNER slice 2: forget and rank, through the same memory ──────── */
+
+  /** whether a rule is held anywhere: local events, or the brain's copy */
+  function prefHeld(pref: Pick<PrefPayload, 'kind' | 'match'>): boolean {
+    const key = prefKey(pref)
+    return (
+      get().memory.some((e) => e.kind === 'preference' && e.pref && prefKey(e.pref) === key) ||
+      (brainPrefs ?? []).some((p) => prefKey(p) === key)
+    )
+  }
+
+  /** Let one rule go (#15): its local events leave, a tombstone is logged so
+      the forget stays with the brain on, and the brain's page is retired to
+      match. The caller takes the undo snapshot. */
+  function forgetPrefCore(pref: Pick<PrefPayload, 'kind' | 'match'>): void {
+    const key = prefKey(pref)
+    const drop = get()
+      .memory.filter((e) => e.kind === 'preference' && e.pref && prefKey(e.pref) === key)
+      .map((e) => e.id)
+    if (drop.length) {
+      const gone = new Set(drop)
+      set((s) => ({ memory: s.memory.filter((e) => !gone.has(e.id)) }))
+      persistDeleteMemory(drop)
+    }
+    /* #15: the forget is a TOMBSTONE, so it sticks with the brain on. The merge
+       rule lets it win over the brain's copy (listPrefs would otherwise bring
+       the rule straight back), and the brain's page is retired to match. A
+       later remember of the same rule is newer and simply wins again. */
+    logMemory({
+      kind: 'forgotten_pref',
+      dayKey: dayKey(new Date(get().nowMs)),
+      pref: { kind: pref.kind, match: pref.match, value: '', stated: '' },
+    })
+    /* MEMORY S3: with brain records on, the outbox carries the change */
+    if (brainOn() && !brainRecordsOn())
+      void brain.ingest(forgottenPrefPage(pref)).then(() => refreshBrainPrefs())
+    else refreshBrainPrefs()
+  }
+
+  /** Keep several rules at once (a reorder): each is logged as remember logs
+      it, and the brain reads its list again once, after the last page. */
+  function keepPrefs(prefs: PrefPayload[]): void {
+    if (!prefs.length) return
+    const today = dayKey(new Date(get().nowMs))
+    for (const pref of prefs) logMemory({ kind: 'preference', dayKey: today, pref })
+    if (brainOn() && !brainRecordsOn())
+      void Promise.all(prefs.map((p) => brain.ingest(prefPage(p)))).then(() => refreshBrainPrefs())
+  }
+
+  const rulebookNow = () => activePrefsFrom(get().memory, brainOn() ? brainPrefs : null)
+
+  /** The ranking becomes `order`: one set per rank that changes, a forget per
+      entry left out. Returns what it changed. The caller takes the snapshot. */
+  function applyPriorityOrder(
+    order: string[],
+    stated: string,
+    tags: Record<string, Tag> = {}
+  ): { sets: PrefPayload[]; gone: PrefPayload[] } {
+    const { set: sets, forget: gone } = priorityChanges(rulebookNow(), order, stated, tags)
+    for (const p of gone) forgetPrefCore(p)
+    keepPrefs(sets)
+    return { sets, gone }
+  }
+
+  function execReorderPriorities(args: ReorderPrioritiesArgs): string {
+    return reorderCore(args.order, args.stated)
+  }
+
+  /** The ranking becomes `order`, and the reply says how it stands. */
+  function reorderCore(raw: string[], said?: string, tags: Record<string, Tag> = {}): string {
+    const order = raw.map((m) => m.trim()).filter(Boolean)
+    const stated = said?.trim() || `priorities: ${order.join(', ')}`
+    const { sets, gone } = applyPriorityOrder(order, stated, tags)
+    const line = priorityLine(rulebookNow())
+    if (!sets.length && !gone.length)
+      return line
+        ? `Your priorities already stand that way: ${line}.`
+        : `Your priorities are open. Say "priorities: a, b, c" and I'll keep that order.`
+    const off = gone.map((p) => p.match)
+    return `${line ? `Priorities set — ${line}.` : 'Your priorities are open now.'}${
+      off.length
+        ? ` ${off.join(', ')} came off the list; "put ${off[0]} last on my priorities" brings ${off.length === 1 ? 'it' : 'one'} back.`
+        : ''
+    }`
+  }
+
+  function execForget(args: ForgetArgs): string {
+    const k = args.match.trim().toLowerCase()
+    const live = rulebookNow()
+    const hits = live.filter(
+      (p) => p.match.trim().toLowerCase() === k && (!args.kind || p.kind === args.kind)
+    )
+    if (!hits.length)
+      return `Your standing rules stay as they are: none of them is about "${args.match.trim()}". "What do you know about me?" lists them.`
+    const ranked = priorityOrder(live)
+    for (const p of hits) forgetPrefCore(p)
+    /* a priority let go: the ones below it move up, one set each */
+    let moved = ''
+    if (hits.some((p) => p.kind === 'priority')) {
+      const order = ranked.filter((m) => m.trim().toLowerCase() !== k)
+      keepPrefs(priorityChanges(rulebookNow(), order, `${args.match.trim()} let go`).set)
+      const line = priorityLine(rulebookNow())
+      moved = line ? ` Your priorities now: ${line}.` : ''
+    }
+    return `Let go of ${hits.map((p) => `${p.match} (${prefValueText(p)})`).join('; ')}.${moved} "Undo that" brings it back.`
   }
 
   /* Words a single-token subject capture must never be — pronouns,
@@ -5953,6 +6400,27 @@ export const useMew = create<MewState>((set, get) => {
     return `Day shape (${label}, from ${fmtTime(fromMin)}): ${shape.lines.join(' · ')}${load}`
   }
 
+  /* get_planning_context (PLANNER slice 3): priorities, the week's budget
+     ledger, and each day's calendar load and fit — read-only like
+     execAnalyze, no snapshot. The keyless "does today fit?" and "how is
+     personal time this week?" read the same pure functions (`reply`). */
+  function execPlanningContext(args: PlanningContextArgs): string {
+    const s = get()
+    const inp = {
+      blocks: s.blocks,
+      prefs: activePrefsFrom(s.memory, brainIsOn(s.settings) ? s.brainPrefs : null),
+      todayKey: dayKey(new Date(s.nowMs)),
+      hours: plannableOf(s.settings),
+      /* today's fit measures the rest of the day, from now */
+      nowMin: minOfDay(new Date(s.nowMs)),
+    }
+    const dayOffset = Math.min(13, Math.max(0, Math.round(args.dayOffset ?? 0)))
+    if (args.reply === 'fit') return fitReply(inp, dayOffset)
+    if (args.reply === 'budgets') return budgetsReply(inp, args.about)
+    const span = Math.min(7, Math.max(1, Math.round(args.span ?? 1)))
+    return planningContextText(inp, dayOffset, span)
+  }
+
   /* list_blocks (#333): MEW's eyes on the calendar — the itemized, addressable
      readout analyze lacks. Read-only like execAnalyze: reads the live week and
      hands it to the pure formatter, mutating nothing and taking no snapshot. */
@@ -6206,6 +6674,14 @@ export const useMew = create<MewState>((set, get) => {
        with the change so liveNow/the dial reflect the rollback this frame. */
     set({ blocks: snap.blocks, captures: snap.captures, memory: snap.memory, nowMs: nowFn() })
     persistBlocks(snap.blocks)
+    /* slice 1b: a calendar event the owner moved became MEW's own copy and its
+       source was tombstoned; undo brings the event back, so the next sync keeps
+       reading it from the calendar again */
+    liftTombstones(
+      snap.blocks
+        .filter((b) => b.external)
+        .map((b) => `${b.external!.calId}:${b.external!.eventId}`)
+    )
     if (added.length) storage.deleteBlocks(added.map((b) => b.id)).catch(() => {})
     if (snap.captures.length) persistCaptures(snap.captures)
     persistDeleteCaptures(addedCaptureIds)
@@ -6295,16 +6771,42 @@ export const useMew = create<MewState>((set, get) => {
        machinery, not something the owner did. */
     const pickedName = (e: MemoryEvent) => e.rule?.match ?? 'that'
     const droppedSet = new Set(droppedMemIds)
+    /* one clause per RULE, not per event (PLANNER slice 2): a priority
+       re-ranked twice holds three events, and forgetting it drops all three,
+       so undo brings back one rule. A rule that stood before the step and
+       stands after it was CHANGED, not added: a reorder, or the ranks closing
+       up after a forget, is put back as it was. */
+    const oneEach = (xs: MemoryEvent[]) => {
+      const seen = new Set<string>()
+      return xs.filter((e) => {
+        const key = e.pref ? prefKey(e.pref) : e.id
+        if (seen.has(key)) return false
+        seen.add(key)
+        return true
+      })
+    }
+    const stoodBefore = new Set(
+      snap.memory.flatMap((e) => (e.kind === 'preference' && e.pref ? [prefKey(e.pref)] : []))
+    )
+    const droppedPrefs = oneEach(
+      s.memory.filter((e) => droppedSet.has(e.id) && e.kind === 'preference')
+    )
+    const wasChange = (e: MemoryEvent) => !!e.pref && stoodBefore.has(prefKey(e.pref))
     parts.push(
       ...back(
-        s.memory.filter((e) => droppedSet.has(e.id) && e.kind === 'preference'),
+        droppedPrefs.filter((e) => !wasChange(e)),
         (e) => `took back the rule about ${ruleName(e)}`,
         (n) => `took back ${spell(n)} rules`
       ),
       ...back(
-        restoredMem.filter((e) => e.kind === 'preference'),
+        oneEach(restoredMem.filter((e) => e.kind === 'preference')),
         (e) => `brought back the rule about ${ruleName(e)}`,
         (n) => `brought back ${spell(n)} rules`
+      ),
+      ...back(
+        droppedPrefs.filter(wasChange),
+        (e) => `put the rule about ${ruleName(e)} back as it was`,
+        (n) => `put ${spell(n)} rules back as they were`
       ),
       ...back(
         s.memory.filter((e) => droppedSet.has(e.id) && e.kind === 'learned_rule'),
@@ -6387,11 +6889,16 @@ export const useMew = create<MewState>((set, get) => {
       move: (args) => {
         onAct()
         snapshotForUndo()
-        working('moving it…')
+        /* "put paperwork at 22:00" with no block by that name is a thought for
+           the inbox, as it always was: execMove jots it, under its own card */
+        const jot = captureInstead(args)
+        working(jot ? 'jotting it down…' : 'moving it…')
         closeStreamRow()
         return runChange(
-          'move',
-          { query: args.query, toDayOffset: args.toDayOffset, toStartMin: args.toStartMin },
+          jot ? 'capture' : 'move',
+          jot
+            ? { title: jot }
+            : { query: args.query, toDayOffset: args.toDayOffset, toStartMin: args.toStartMin },
           () => execMove(args)
         )
       },
@@ -6428,6 +6935,16 @@ export const useMew = create<MewState>((set, get) => {
         working('reading your week…')
         closeStreamRow()
         return runToolWithCard('analyze', { dayOffset: d }, () => execAnalyze(d)) // read-only: not an action
+      },
+      planningContext: (args) => {
+        working('reading your plan…')
+        closeStreamRow()
+        // read-only: not an action — no acted flag, no undo snapshot
+        return runToolWithCard(
+          'planningContext',
+          { dayOffset: args.dayOffset, span: args.span },
+          () => execPlanningContext(args)
+        )
       },
       listBlocks: (args) => {
         working('listing your blocks…')
@@ -6488,6 +7005,24 @@ export const useMew = create<MewState>((set, get) => {
         closeStreamRow()
         return runChange('remember', { match: pref.match, value: pref.value }, () =>
           execRemember(pref)
+        )
+      },
+      forget: (args) => {
+        onAct()
+        snapshotForUndo()
+        working('letting it go…')
+        closeStreamRow()
+        /* forwarded whole — never rebuilt (#165) */
+        return runChange('forget', { match: args.match }, () => execForget(args))
+      },
+      reorderPriorities: (args) => {
+        onAct()
+        snapshotForUndo()
+        working('ranking your priorities…')
+        closeStreamRow()
+        /* forwarded whole — never rebuilt (#165) */
+        return runChange('reorderPriorities', { order: args.order.join(', ') }, () =>
+          execReorderPriorities(args)
         )
       },
       offerChoices: (args) => {
@@ -6827,11 +7362,33 @@ export const useMew = create<MewState>((set, get) => {
         }
         /* overnight consolidation (PRD §8): compact old raw events per ISO week */
         if (s.settings.overnightConsolidation) {
-          const result = consolidate(get().memory, new Date(nowMs), uid)
+          const result = consolidate(get().memory, new Date(nowMs), uid, records.origin().by)
           if (result.removedIds.length) {
             set({ memory: result.kept })
-            storage.deleteMemory(result.removedIds).catch(() => {})
-            persistMemory(result.summaries)
+            queueBackup()
+            const foldFailed = (err: unknown) =>
+              log.warn(
+                'memory/consolidate',
+                { note: 'the fold will retry on the next launch' },
+                err
+              )
+            if (brainRecordsOn()) {
+              void records.fold(result.summaries, result.removedIds).catch(foldFailed)
+            } else {
+              void (async () => {
+                if (storage.foldMemory)
+                  await storage.foldMemory(result.summaries, result.removedIds)
+                else {
+                  /* saves first, so it must keep what it saves: from a week's
+                     second night removedIds also names the summary's own
+                     deterministic id. A crash in between double-counts until
+                     the next fold and never loses the week. */
+                  const saving = new Set(result.summaries.map((e) => e.id))
+                  await storage.putMemory(result.summaries)
+                  await storage.deleteMemory(result.removedIds.filter((id) => !saving.has(id)))
+                }
+              })().catch(foldFailed)
+            }
           }
         }
         set({ lastTickDay: todayKey, guardUntilMin: null, guardDayKey: null })
@@ -7214,7 +7771,10 @@ export const useMew = create<MewState>((set, get) => {
               e.plannedMin === week.duration(target)
           )
         setBlocks(week.uncomplete(s.blocks, blockId))
-        if (evIdx) set((st) => ({ memory: st.memory.filter((e) => e.id !== evIdx.id) }))
+        if (evIdx) {
+          set((st) => ({ memory: st.memory.filter((e) => e.id !== evIdx.id) }))
+          if (brainRecordsOn()) void records.remove([evIdx.id]).catch(() => {})
+        }
         return
       }
       if (target.status !== 'open') return
@@ -8238,19 +8798,6 @@ export const useMew = create<MewState>((set, get) => {
       const s = get()
       const target = s.blocks.find((b) => b.id === blockId)
       if (!target) return 'noop'
-      /* a synced calendar event is never MEW's to move (product law) — the drag
-         is silently dropped and chat explains, the same voice as every other
-         "not mine to touch" path. The block bounces back in the view. A typed
-         "move my 1:1" still takes ownership through execMove; the GESTURE does
-         not, so the drop bounces here before it can reach the move executor. */
-      if (target.external) {
-        post([
-          mewMsg(
-            `${target.title.split('—')[0].trim()} stays put — that event is from your calendar, so it's not mine to move. Change it where it lives and the next sync brings it across.`
-          ),
-        ])
-        return 'external'
-      }
       const curDur = week.duration(target)
       const dur = durationMin ?? curDur
       const endMin = toStartMin + dur
@@ -8258,34 +8805,58 @@ export const useMew = create<MewState>((set, get) => {
       const moved = toDayKey !== target.dayKey || toStartMin !== target.startMin
       /* dropped exactly where it already sits, at its own length → a click */
       if (!moved && !resized) return 'noop'
-      const prefs = activePrefsFrom(s.memory, brainOn() ? brainPrefs : null)
-      /* Validity gate (#347), the "never over fixed-time" law made pre-commit.
-         A MOVE bounces only off blocks it can't schedule around — external/fixed
-         meetings and the owner's held (protected) blocks; every other conflict
-         is unprotected own-flexible work the move executor drifts (#324). A
-         RESIZE grows in place and shifts nothing, so ANY occupied minute in its
-         new span bounces it. Either way the week is left untouched and the view
-         snaps the block home. */
-      const blocked = resized
-        ? week.conflictsWith(s.blocks, toDayKey, toStartMin, endMin, target.id, prefs)
-        : moveBlockedBy(s.blocks, toDayKey, toStartMin, endMin, target.id, prefs)
-      if (blocked.length) return 'conflict'
-      /* the gesture IS the owner's intent: snapshot so undo_last_action ("undo
-         that") can take it back, and hold that snapshot across the next turn's
-         fresh-exchange reset exactly as a scenario pick does (#293) — the drag
-         commits outside any turn. Then route through the SAME merged executor a
-         chat command uses: a move through moveResolved (#335, its #324 drift and
-         clash note come free), a resize through applyEditPatch (#335, execEdit's
-         own field math) — no second mutation door. */
+      const prefs = dragRulebook()
+      const todayKey = dayKey(new Date(s.nowMs))
+      /* PLANNER slice 1b (owner answers Q1-Q3): the gesture IS the owner's
+         intent, so the drop lands where it falls — over a fixed meeting, a
+         calendar event, a protected block or protected rest too. A dragged
+         calendar event becomes MEW's own copy (the calendar itself stays as it
+         was, and undo brings the event back). The reply names what the drop
+         shares time with, and "put it back" waits on screen with its preview.
+         Snapshot first so undo_last_action ("undo that") takes the gesture
+         back, held across the next turn's fresh-exchange reset exactly as a
+         scenario pick is (#293). Then the SAME merged executor a chat command
+         uses: a move through moveResolved (#335: drift, clash note, ownership),
+         a resize through applyEditPatch (#335, execEdit's own field math). */
+      const from = { dayKey: target.dayKey, startMin: target.startMin, endMin: target.endMin }
       snapshotForUndo()
       let reply: string
       if (resized) {
-        const next = applyEditPatch(target, { startMin: toStartMin, endMin })
-        setBlocks(s.blocks.map((b) => (b.id === target.id ? next : b)))
+        let blocks = s.blocks
+        if (target.external) {
+          dismissExternal([target])
+          blocks = detachExternal(blocks, target.id)
+        }
+        const own = blocks.find((b) => b.id === target.id)!
+        const next = applyEditPatch(own, { startMin: toStartMin, endMin })
+        const after = blocks.map((b) => (b.id === target.id ? next : b))
+        setBlocks(after)
         noteReferentId(target.id)
-        reply = `Resized — ${target.title.split('—')[0].trim()} now runs ${fmtTime(next.startMin)}–${fmtTime(next.endMin)} (${next.endMin - next.startMin} min).`
+        const held = heldOverlapNotes(
+          after,
+          next.dayKey,
+          next.startMin,
+          next.endMin,
+          next.id,
+          prefs,
+          true
+        )
+        const back = held.length
+          ? offerPutBack(target.id, from, todayKey, held, target.external)
+          : false
+        /* the owner's gesture: owner words, one sentence, then the way back */
+        const shared = dropOverlapNotes(
+          after,
+          next.dayKey,
+          next.startMin,
+          next.endMin,
+          next.id,
+          prefs,
+          held
+        )
+        reply = `Resized — ${target.title.split('—')[0].trim()} now runs ${fmtTime(next.startMin)}–${fmtTime(next.endMin)} (${next.endMin - next.startMin} min)${shared.length ? ` — it ${notesText(shared)}` : ''}.${target.external ? ' It is your own copy now; your calendar keeps the original.' : ''}${back ? ' Putting it back is one tap away on screen.' : ''}`
       } else {
-        reply = moveResolved(target, toDayKey, toStartMin)
+        reply = moveResolved(target, toDayKey, toStartMin, undefined, false, 'gesture')
       }
       markUndoLeft()
       post([mewMsg(reply)])
@@ -8431,12 +9002,7 @@ export const useMew = create<MewState>((set, get) => {
       execRemember(pref)
     },
     forgetStandingPref(pref) {
-      const key = prefKey(pref)
-      const drop = get()
-        .memory.filter((e) => e.kind === 'preference' && e.pref && prefKey(e.pref) === key)
-        .map((e) => e.id)
-      const brainHasIt = (brainPrefs ?? []).some((p) => prefKey(p) === key)
-      if (!drop.length && !brainHasIt) return
+      if (!prefHeld(pref)) return
       /* #158: forgetting a rule is undoable, like every other action that takes
          something away. It reaches no tool, so it marks itself the way the other
          tool-less taps do — snapshot before the change, mark the week after.
@@ -8447,24 +9013,42 @@ export const useMew = create<MewState>((set, get) => {
          clause and could not reach it, because nothing restored one. This is what
          reaches it. */
       snapshotForUndo()
-      if (drop.length) {
-        const gone = new Set(drop)
-        set((s) => ({ memory: s.memory.filter((e) => !gone.has(e.id)) }))
-        persistDeleteMemory(drop)
-      }
-      /* #15: the forget is a TOMBSTONE, so it sticks with the brain on. The merge
-         rule lets it win over the brain's copy (listPrefs would otherwise bring
-         the rule straight back), and the brain's page is retired to match. A
-         later remember of the same rule is newer and simply wins again. */
-      logMemory({
-        kind: 'forgotten_pref',
-        dayKey: dayKey(new Date(get().nowMs)),
-        pref: { kind: pref.kind, match: pref.match, value: '', stated: '' },
-      })
+      forgetPrefCore(pref)
       markUndoLeft()
-      if (brainOn() && !brainRecordsOn())
-        void brain.ingest(forgottenPrefPage(pref)).then(() => refreshBrainPrefs())
-      else refreshBrainPrefs()
+    },
+    reorderPriorities(order) {
+      /* PLANNER slice 2: the console's reorder, one undo step; a reorder that
+         changes nothing leaves the undo slot alone (the forget's rule above) */
+      const want = order.map((m) => m.trim()).filter(Boolean)
+      const { set: sets, forget: gone } = priorityChanges(rulebookNow(), want, '')
+      if (!sets.length && !gone.length) return
+      snapshotForUndo()
+      applyPriorityOrder(want, `priorities: ${want.join(', ')}`)
+      markUndoLeft()
+    },
+    adoptBrainRecords({ put, del, receipt, notes }) {
+      /* MEMORY S4: the rows are already on the device (the reconcile wrote
+         them in one transaction), so this shows them. A change the owner can
+         see is undoable like the forget above: snapshot before, mark after,
+         and "undo that" puts back what this device had, which then goes back
+         to the brain as the newer edit. */
+      const msgs = (notes ?? []).map((n) => mewMsg(n))
+      if (put.length || del.length) {
+        if (receipt) snapshotForUndo()
+        const gone = new Set([...del, ...put.map((e) => e.id)])
+        const memory = get().memory.filter((e) => !gone.has(e.id))
+        /* each where a reload puts it: memory loads in ts order */
+        for (const e of put) {
+          let at = memory.length
+          while (at > 0 && memory[at - 1].ts > e.ts) at--
+          memory.splice(at, 0, e)
+        }
+        set({ memory })
+        if (receipt) markUndoLeft()
+      }
+      if (receipt)
+        msgs.push(choicesMsg(receipt, [{ id: 'undo', label: 'undo that', reply: 'undo that' }]))
+      if (msgs.length) post(msgs)
     },
 
     /* ── weekly review (#346) ──────────────────────────────────────────
