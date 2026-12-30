@@ -807,21 +807,116 @@ await page.waitForFunction(
   () => document.querySelector('.pri-idle')?.getAttribute('aria-hidden') === 'false'
 )
 
+/* VIEW 4: the mode switch, remembered, and the dial's actions with the dial hidden. */
+const storedMode = () => page.evaluate(() => localStorage.getItem('mew.focus.mode'))
+const viewCard = '.focus-view > .nx-card.center'
+const closeCard = async () => {
+  await page.locator('.nx-card.center .cx').click()
+  await page.waitForSelector('.nx-card.center', { state: 'detached' })
+}
 await openAt('9:40')
+assert(
+  (await page.locator('.focus-view').getAttribute('data-mode')) === 'dial',
+  'auto shows the dial at 1440x900'
+)
+// with the dial on screen a row opens the dial's own card, never a second one
+await page.locator('.focus-row.next').click()
+await page.waitForSelector('.nx-stage .nx-card.center')
+assert(
+  (await page.locator('.nx-card.center').count()) === 1 &&
+    (await page.locator(viewCard).count()) === 0,
+  'in dial mode a row opens the dial’s one card'
+)
+assert(
+  (await page.locator('.nx-card.center .ct').textContent()) === 'Team standup',
+  'the dial card names the clicked row'
+)
+await closeCard()
+
 await page.getByRole('button', { name: 'list', exact: true }).click()
 await page.waitForSelector('.focus-view[data-mode="list"]')
+assert((await storedMode()) === 'list', 'list choice is stored')
 assert(
-  (await page.evaluate(() => localStorage.getItem('mew.focus.mode'))) === 'list',
-  'list choice is stored'
+  (await page.locator('.focus-mode-switch button[aria-pressed="true"]').textContent()) === 'list',
+  'the switch shows list pressed'
 )
 const nextRow = page.locator('.focus-row.next')
 await nextRow.click()
-await page.waitForSelector('.nx-card.center')
-await page.locator('.nx-card.center .cx').click()
+await page.waitForSelector(viewCard)
+assert(
+  (await page.locator(`${viewCard} .ct`).textContent()) === 'Team standup',
+  'a row click opens its card with the dial hidden'
+)
+await closeCard()
 await nextRow.focus()
 await page.keyboard.press('Enter')
-await page.waitForSelector('.nx-card.center')
-await page.locator('.nx-card.center .cx').click()
+await page.waitForSelector(viewCard)
+await closeCard()
+await nextRow.focus()
+await page.keyboard.press(' ')
+await page.waitForSelector(viewCard)
+await closeCard()
+/* The panel carries the dial centre. Q3 deck is still in the background from the
+   demote phase above, so the panel names the next block, Team standup. */
+const deckRow = page.locator('.focus-row[aria-label^="Q3 deck"]')
+const deckInBackground = async () =>
+  (await deckRow.getAttribute('aria-label'))?.includes('in the background') ?? false
+assert(await deckInBackground(), 'Q3 deck starts in the background (the demote phase above)')
+assert(
+  (await page.locator('.focus-now-demote').count()) === 0,
+  'no demote chip while nothing runs in focus'
+)
+await page.locator('.focus-now-open').click()
+await page.waitForSelector(viewCard)
+assert(
+  (await page.locator(`${viewCard} .ct`).textContent()) === 'Team standup',
+  'the panel title opens the block it names'
+)
+await closeCard()
+// Enter on a background row brings it to focus, as Enter does on the dial
+await deckRow.focus()
+await page.keyboard.press('Enter')
+await page.waitForSelector('.focus-now-demote')
+assert(
+  (await page.locator('.focus-now-title').textContent())?.startsWith('Q3 deck') &&
+    !(await deckInBackground()) &&
+    (await page.locator(viewCard).count()) === 0,
+  'Enter on a background row brings it to focus without opening a card'
+)
+// the panel's chip lets the running block run in the background, as the dial centre's does
+assert(
+  await page
+    .locator('.focus-now-demote')
+    .evaluate((chip) => getComputedStyle(chip).backgroundColor !== 'rgba(0, 0, 0, 0)'),
+  'the demote chip is tinted'
+)
+await page.locator('.focus-now-demote').click()
+await page.waitForSelector('.focus-now[data-kind="gap"]')
+assert(
+  (await deckInBackground()) && (await page.locator('.focus-now-demote').count()) === 0,
+  'the panel chip lets the running block run in the background'
+)
+await deckRow.focus()
+await page.keyboard.press('Enter')
+await page.waitForSelector('.focus-now-demote')
+// the all-day labels sit above the list as chips that open their card. Offsite
+// was pulled in by the badge phase above and is still there after the reload.
+const offsiteChip = page.locator('.focus-allday-chip', { hasText: 'Offsite' })
+assert((await offsiteChip.count()) === 1, 'the all-day label shows as one chip above the list')
+assert(
+  await offsiteChip.evaluate(
+    (chip) => getComputedStyle(chip).backgroundColor !== 'rgba(0, 0, 0, 0)'
+  ),
+  'the all-day chip is tinted'
+)
+await offsiteChip.click()
+await page.waitForSelector(viewCard)
+assert(
+  (await page.locator(`${viewCard} .ct`).textContent()) === 'Offsite',
+  'an all-day chip opens its card'
+)
+await closeCard()
+
 await page.reload()
 await page.evaluate(() => window.__mewConfigure?.({ hasSeenOnboarding: true }))
 await page.waitForSelector('.focus-view[data-mode="list"]')
@@ -834,9 +929,18 @@ assert(
 )
 await page.getByRole('button', { name: 'auto', exact: true }).click()
 await page.waitForSelector('.focus-view[data-arrangement="side"]')
+assert((await storedMode()) === 'auto', 'picking auto is stored')
+await page.reload()
+await page.evaluate(() => window.__mewConfigure?.({ hasSeenOnboarding: true }))
+await page.waitForSelector('.focus-view[data-mode="dial"][data-arrangement="side"]')
+assert(
+  (await page.locator('.focus-mode-switch button[aria-pressed="true"]').textContent()) === 'auto',
+  'reload keeps auto'
+)
+await page.waitForTimeout(1400)
 await page.screenshot({ path: path.join(outDir, 'focusmode-wide.png') })
 await page.setViewportSize({ width: 1440, height: 900 })
-await page.waitForSelector('.focus-view[data-mode="dial"]')
+await page.waitForSelector('.focus-view[data-mode="dial"][data-arrangement="stack"]')
 await page.screenshot({ path: path.join(outDir, 'focusmode-laptop.png') })
 await page.setViewportSize({ width: 960, height: 1080 })
 await page.waitForSelector('.focus-view[data-mode="list"]')
@@ -848,6 +952,7 @@ assert(!(await page.locator('.right-col').isVisible()), 'narrow width folds the 
 await page.screenshot({ path: path.join(outDir, 'focusmode-narrow.png') })
 await page.locator('.main-chat-toggle').click()
 assert(await page.locator('.right-col').isVisible(), 'the toggle opens chat')
+await page.screenshot({ path: path.join(outDir, 'focusmode-narrow-chat.png') })
 await page.locator('.main-chat-toggle').click()
 await page.setViewportSize({ width: 520, height: 360 })
 await page.waitForSelector('.focus-view[data-mode="panel"][data-minimised="true"]')
