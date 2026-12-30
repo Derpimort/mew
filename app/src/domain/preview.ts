@@ -44,6 +44,10 @@ export type PlacementNoteKind =
   | 'length'
   /** PLANNER 8: the place sits before the block the owner's "X after Y" puts first */
   | 'order'
+  /** a stated time today that the clock has already passed (additive) */
+  | 'passed'
+  /** a bare "at 7" read as 19:00 (ruling 3988) */
+  | 'half-day'
 
 export interface PlacementNote {
   kind: PlacementNoteKind

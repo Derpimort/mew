@@ -10,7 +10,7 @@
    from an optional `todayKey` the CALLER puts in args (no Date.now), and
    nothing here imports the store. */
 
-import { addDaysKey, fmtDowLong, fmtTime } from './time'
+import { addDaysKey, dayInWords, fmtTime } from './time'
 
 export interface ToolCardLabel {
   verb: string
@@ -65,7 +65,8 @@ function dayWord(offset: unknown, todayKey: unknown): string | undefined {
   if (n === 0) return 'today'
   if (n === 1) return 'tomorrow'
   const key = typeof todayKey === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(todayKey) ? todayKey : null
-  if (key) return fmtDowLong(addDaysKey(key, n)).toLowerCase()
+  /* weekdays and dates as the receipts write them (round of #287) */
+  if (key) return dayInWords(addDaysKey(key, n), key)
   return n > 1 ? `in ${n} days` : `${-n} days back`
 }
 
