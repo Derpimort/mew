@@ -1,4 +1,4 @@
-import type { NowPanelModel } from './nowPanel'
+import type { NowPanelModel } from './nowPanelModel'
 
 export function NowPanel({ model }: { model: NowPanelModel }) {
   return (
