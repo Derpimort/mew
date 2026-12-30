@@ -32,7 +32,14 @@ import { sidePlacement, type Rect } from './hoverPreview'
 import { layoutLanes } from './lanes'
 import { useGridDrag } from './useGridDrag'
 import { rovingFocusId } from './orbitGeometry'
-import { applyWeekKey, blockAriaLabel, weekFocusOrder, weekKeyIntent } from './weekKeys'
+import {
+  applyWeekKey,
+  blockAriaLabel,
+  commitAnnouncement,
+  dockStep,
+  weekFocusOrder,
+  weekKeyIntent,
+} from './weekKeys'
 import { BlockCard } from './BlockCard'
 import { WeekGhosts } from '../focus/WeekGhosts'
 import {
@@ -304,6 +311,22 @@ export function WeekColumns() {
       moveFocus: focusBlock,
       announce: setAnnounce,
     })
+  }
+  /* the dock's 'longer' and 'shorter' (task 89): the pointer's other way to
+     resize, through the same dragMove door; the live region speaks the result,
+     and a hold hands its short reason back to the card */
+  const stepDocked = (id: string) => (dir: 1 | -1) => {
+    const b = allBlocks.find((x) => x.id === id)
+    if (!b) return null
+    const step = dockStep(b, dir, blocks)
+    if (step.kind === 'hold') {
+      setAnnounce(step.line)
+      return step.why
+    }
+    setAnnounce(
+      commitAnnouncement(b, step, dragMove(b.id, b.dayKey, b.startMin, step.toDurationMin))
+    )
+    return null
   }
 
   /* the week's true hours: timed blocks only — an all-day label holds none */
@@ -784,6 +807,7 @@ export function WeekColumns() {
             block={allBlocks.find((b) => b.id === card.id) ?? card}
             isNow={live.current?.id === card.id}
             pinned={pinnedId === card.id}
+            onStep={stepDocked(card.id)}
             onClose={() => {
               setPinnedId(null)
               setCard(null)

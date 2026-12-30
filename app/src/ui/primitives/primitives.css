@@ -898,6 +898,42 @@
   margin-left: auto;
   flex-wrap: nowrap;
 }
+/* task 89: the dock's 'longer' and 'shorter', the pointer's other way to resize
+   where an hour is about 23 px tall: tinted rounded chips, 24 px targets or
+   more, no border on any one edge. Stacked, they take the width of one chip
+   from the card's row (the dock is as wide as the 730 px Week), and the two
+   fit in the card's own height. */
+.nx-card .csteps {
+  display: flex;
+  flex-direction: column;
+  flex: none;
+  gap: 4px;
+}
+.nx-card .ca.step {
+  min-height: 24px;
+  padding: 4px 12px;
+  border: none;
+  border-radius: 999px;
+  /* ink on the accent's tint clears 4.5:1 in every theme and pet (the memory
+     card's kept rows read the same pair, colorContrast.test.ts) */
+  color: var(--ink);
+  background: var(--ice-soft);
+}
+.nx-card .ca.step:hover {
+  box-shadow: inset 0 0 0 1px var(--ice-bd);
+}
+/* why a step held, in the tag's place and at the tag's height */
+.nx-card .cwhy {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 10px;
+  line-height: 13px;
+  padding: 3px 0;
+  margin-top: 7px;
+  color: var(--ink);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
 
 .wk-dock {
   display: flex;

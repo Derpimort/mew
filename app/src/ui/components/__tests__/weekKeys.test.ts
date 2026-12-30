@@ -12,6 +12,7 @@ import {
   applyWeekKey,
   blockAriaLabel,
   commitAnnouncement,
+  dockStep,
   edgeAnnouncement,
   MIN_BLOCK_MIN,
   stepWeekFocus,
@@ -420,5 +421,83 @@ describe('applyWeekKey — the executor-path pin (a recording fake, no second do
     applyWeekKey([b, other], WEEK, b, { kind: 'focus-move', dir: 'down' }, deps)
     expect(calls).toEqual([])
     expect(focused).toEqual(['later'])
+  })
+})
+
+/* ── task 89: the dock card's 'longer' and 'shorter' ── */
+
+describe("dockStep — the dock's 'longer' and 'shorter' step the end as a one-line drag does", () => {
+  const H = (h: number, m = 0) => h * 60 + m
+
+  it("'longer' ends the block one 5-minute line later, 'shorter' one line sooner", () => {
+    const b = mk({ startMin: H(12, 5), endMin: H(13, 5) })
+    expect(dockStep(b, 1, [b])).toEqual({ kind: 'resize', toDurationMin: 65 })
+    expect(dockStep(b, -1, [b])).toEqual({ kind: 'resize', toDurationMin: 55 })
+  })
+
+  it('an end off the grid steps to the next line in that direction, as a drag snaps it', () => {
+    const b = mk({ startMin: H(12), endMin: H(13, 7) })
+    expect(dockStep(b, 1, [b])).toEqual({ kind: 'resize', toDurationMin: 70 })
+    expect(dockStep(b, -1, [b])).toEqual({ kind: 'resize', toDurationMin: 65 })
+  })
+
+  it("'shorter' keeps the 15-minute floor, and at the floor it holds and says why", () => {
+    const off = mk({ startMin: H(9, 2), endMin: H(9, 20) })
+    expect(dockStep(off, -1, [off])).toEqual({ kind: 'resize', toDurationMin: MIN_BLOCK_MIN })
+    const b = mk({ title: 'Plant care', startMin: H(19), endMin: H(19, 15) })
+    const step = dockStep(b, -1, [b])
+    expect(step).toEqual({
+      kind: 'hold',
+      why: `already at its smallest, ${MIN_BLOCK_MIN} min`,
+      line: edgeAnnouncement(b, 'min-length'),
+    })
+  })
+
+  it("'longer' stops at midnight, and a block that ends there holds and says why", () => {
+    const near = mk({ startMin: H(23), endMin: H(23, 57) })
+    expect(dockStep(near, 1, [near])).toEqual({ kind: 'resize', toDurationMin: 60 })
+    const b = mk({ title: 'Late read', startMin: H(23), endMin: H(24) })
+    const step = dockStep(b, 1, [b])
+    expect(step.kind).toBe('hold')
+    if (step.kind === 'hold') {
+      expect(step.why).toMatch(/end of the day/)
+      expect(step.line).toBe(edgeAnnouncement(b, 'max-length'))
+    }
+  })
+
+  it("'longer' holds against the block right after and names the taken room; a tap never lays a block over another", () => {
+    const b = mk({ title: 'Deck outline', startMin: H(15), endMin: H(16) })
+    const next = mk({ title: 'Budget notes', startMin: H(16), endMin: H(17) })
+    expect(dockStep(b, 1, [b, next])).toEqual({
+      kind: 'hold',
+      why: 'the room past 16:00 is taken',
+      line: commitAnnouncement(b, { kind: 'resize', toDurationMin: 65 }, 'conflict'),
+    })
+    /* a block already running across the end holds it too */
+    const across = mk({ startMin: H(15, 30), endMin: H(16, 30) })
+    expect(dockStep(b, 1, [b, across]).kind).toBe('hold')
+    /* 'shorter' never meets a neighbour */
+    expect(dockStep(b, -1, [b, next])).toEqual({ kind: 'resize', toDurationMin: 55 })
+  })
+
+  it('only what holds the next minutes on that day stops it: a gap of one step, another day, an all-day label and a rolled block do not', () => {
+    const b = mk({ startMin: H(15), endMin: H(16) })
+    const gap = mk({ startMin: H(16, 5), endMin: H(17) })
+    const otherDay = mk({ dayKey: WEEK[2], startMin: H(16), endMin: H(17) })
+    const label = mk({ startMin: 0, endMin: H(24), allDay: true })
+    const rolled = mk({ startMin: H(16), endMin: H(17), status: 'rolled' })
+    expect(dockStep(b, 1, [b, gap, otherDay, label, rolled])).toEqual({
+      kind: 'resize',
+      toDurationMin: 65,
+    })
+  })
+
+  it('an all-day entry holds no clock: both say it stays', () => {
+    const b = mk({ startMin: 0, endMin: H(24), allDay: true })
+    for (const dir of [1, -1] as const)
+      expect(dockStep(b, dir, [b])).toMatchObject({
+        kind: 'hold',
+        line: edgeAnnouncement(b, 'all-day'),
+      })
   })
 })

@@ -19,6 +19,7 @@ export function BlockCard({
   variant,
   pinned,
   offDay,
+  onStep,
 }: {
   block: Block
   isNow: boolean
@@ -36,6 +37,10 @@ export function BlockCard({
       never before it happens, exactly as today and Week never offer Done for an
       upcoming block. */
   offDay?: 'past' | 'future'
+  /** The Week dock's 'longer' and 'shorter' (task 89): one step of the grid's
+      snap at the block's end. Returns why the block holds, or null when it
+      changed. Only a view that passes it shows the two buttons. */
+  onStep?: (dir: 1 | -1) => string | null
 }) {
   const toggleComplete = useMew((s) => s.toggleComplete)
   const reopenBlock = useMew((s) => s.reopenBlock)
@@ -62,6 +67,23 @@ export function BlockCard({
      the chat proposal's "remove it" chip runs (store.removeBlock). External
      (calendar) events aren't ours to delete, so they never show it. */
   const [confirming, setConfirming] = useState(false)
+
+  /* task 89: a step the block could not take says why, in the tag's place,
+     while the block is as it was when the button held */
+  const [held, setHeld] = useState<{
+    id: string
+    startMin: number
+    endMin: number
+    why: string
+  } | null>(null)
+  const holdLine =
+    held && held.id === block.id && held.startMin === block.startMin && held.endMin === block.endMin
+      ? held.why
+      : null
+  const step = (dir: 1 | -1) => () => {
+    const why = onStep?.(dir) ?? null
+    setHeld(why ? { id: block.id, startMin: block.startMin, endMin: block.endMin, why } : null)
+  }
   const removeControl = block.external ? null : confirming ? (
     <>
       <button type="button" className="ca pri" onClick={act(() => removeBlock(block.id))}>
@@ -117,21 +139,49 @@ export function BlockCard({
           {block.optional ? " · tentative — doesn't hold the time" : ''}
           {carried ? ` · ${carried}` : ''}
         </div>
-        <span className={'ctag' + (life ? ' life' : '')}>
-          {block.external
-            ? allDay
-              ? 'calendar · all day'
-              : 'calendar'
-            : allDay
-              ? 'all day'
-              : block.tag === 'work'
-                ? 'work'
-                : block.tag === 'rest'
-                  ? 'rest · earned'
-                  : 'life'}
-          {block.optional ? ' · optional' : ''}
-        </span>
+        {holdLine ? (
+          <div className="cwhy" title={holdLine}>
+            {holdLine}
+          </div>
+        ) : (
+          <span className={'ctag' + (life ? ' life' : '')}>
+            {block.external
+              ? allDay
+                ? 'calendar · all day'
+                : 'calendar'
+              : allDay
+                ? 'all day'
+                : block.tag === 'work'
+                  ? 'work'
+                  : block.tag === 'rest'
+                    ? 'rest · earned'
+                    : 'life'}
+            {block.optional ? ' · optional' : ''}
+          </span>
+        )}
       </div>
+      {/* task 89: the pointer's other way to resize, where an hour is about
+          23 px tall: the same rule a drag of one grid line follows */}
+      {onStep && !done && !allDay && !block.external && (
+        <div className="csteps" role="group" aria-label="length">
+          <button
+            type="button"
+            className="ca step"
+            title="end it 5 minutes later; undo that takes it back"
+            onClick={step(1)}
+          >
+            longer
+          </button>
+          <button
+            type="button"
+            className="ca step"
+            title="end it 5 minutes sooner; undo that takes it back"
+            onClick={step(-1)}
+          >
+            shorter
+          </button>
+        </div>
+      )}
       {/* an all-day label holds no clock: its only action is Remove, when it's MEW's own */}
       {allDay && !done && !block.external && <div className="cacts">{removeControl}</div>}
       {!done && !allDay && (

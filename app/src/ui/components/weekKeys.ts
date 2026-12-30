@@ -10,7 +10,7 @@ import type { Block } from '../../domain/types'
 import { addDaysKey, fmtDowLong, fmtTime } from '../../domain/time'
 import { blocksForDay, duration, isAllDay } from '../../domain/week'
 import { layoutAllDay, type LaneChip } from './allDayLane'
-import { snapMin } from './dragGeometry'
+import { SNAP_MIN, snapMin } from './dragGeometry'
 import { DAY_MIN } from './orbitGeometry'
 
 /** One Shift+arrow nudges this many minutes (the issue's 15-min step). */
@@ -341,4 +341,46 @@ export function applyWeekKey(
   deps.announce(commitAnnouncement(b, cmd, outcome))
   // a committed day hop remounts the tile in its new column — focus follows it
   if (outcome === 'moved' || outcome === 'resized') deps.moveFocus(b.id)
+}
+
+/* ── the dock card's 'longer' and 'shorter' (task 89) ───────────────────────
+   On a laptop Week an hour is about 23 px tall, so the dock's card is the
+   pointer's other way to resize. One tap moves the block's end by one step of
+   the drag's own snap, to where a bottom-edge drag of one grid line lands it
+   (an end off the grid steps to the next line in that direction), through the
+   same dragMove door: one 'undo that' takes one step back. Where the step would
+   run past midnight, into the block right after, or under the 15-minute floor,
+   the button holds and says why: a tap never lays a block over another. */
+
+export type DockStep =
+  | { kind: 'resize'; toDurationMin: number }
+  /** `why` is the card's own short line; `line` is what the live region says */
+  | { kind: 'hold'; why: string; line: string }
+
+export function dockStep(b: Block, dir: 1 | -1, blocks: Block[]): DockStep {
+  const hold = (edge: WeekEdge, why: string): DockStep => ({
+    kind: 'hold',
+    why,
+    line: edgeAnnouncement(b, edge),
+  })
+  if (isAllDay(b)) return hold('all-day', 'it covers the whole day')
+  if (dir < 0) {
+    if (duration(b) <= MIN_BLOCK_MIN)
+      return hold('min-length', `already at its smallest, ${MIN_BLOCK_MIN} min`)
+    const end = (Math.ceil(b.endMin / SNAP_MIN) - 1) * SNAP_MIN
+    return { kind: 'resize', toDurationMin: Math.max(MIN_BLOCK_MIN, end - b.startMin) }
+  }
+  if (b.endMin >= DAY_MIN) return hold('max-length', 'it runs to the end of the day')
+  const end = Math.min(DAY_MIN, (Math.floor(b.endMin / SNAP_MIN) + 1) * SNAP_MIN)
+  const cmd = { kind: 'resize', toDurationMin: end - b.startMin } as const
+  const next = blocksForDay(blocks, b.dayKey).find(
+    (o) => o.id !== b.id && !isAllDay(o) && o.startMin < end && o.endMin > b.endMin
+  )
+  if (next)
+    return {
+      kind: 'hold',
+      why: `the room past ${fmtTime(b.endMin)} is taken`,
+      line: commitAnnouncement(b, cmd, 'conflict'),
+    }
+  return cmd
 }
