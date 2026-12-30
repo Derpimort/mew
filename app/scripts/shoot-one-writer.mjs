@@ -6,6 +6,8 @@
      1440 px), with the chip "use MEW here", the chat's own tinted chip;
    - the follower reads: its chat scrolls, and no typed key or Ctrl+K reaches
      anything; Tab from the top lands on the chip first;
+   - looking is not writing: the follower switches Focus / Week for itself,
+     and the writer's view stays as it was;
    - the line and chip read in carbon and in white (WCAG contrast measured);
    - a change made in the writer reaches the follower;
    - Enter on the chip takes the profile over, and the old writer follows;
@@ -155,6 +157,25 @@ const top1 = await until(async () => {
 console.log(`follower chat: room ${room} px, scrollTop ${top0} -> ${top1 ? top1 - 1 : top0}`)
 check(room > 0 && top1 !== null, 'the follower scrolls its chat')
 await b.setViewportSize({ width: 1280, height: 840 })
+
+/* 2d · looking is not writing: the follower switches Focus / Week for itself
+   (the switch lives in the tab, and nothing is written) */
+const view = (p, name) => p.getByRole('group', { name: 'View' }).getByRole('button', { name })
+const pressed = (p, name) => view(p, name).getAttribute('aria-pressed')
+const writerWeek = await pressed(a, 'Week')
+await view(b, 'Week').click()
+check(
+  !!(await until(async () => (await pressed(b, 'Week')) === 'true', 3000)),
+  'the follower switches to Week'
+)
+await shot(b, `${out}/one-writer-1c-follower-week.png`)
+await view(b, 'Focus').click()
+check(
+  !!(await until(async () => (await pressed(b, 'Focus')) === 'true', 3000)),
+  'and back to Focus'
+)
+check((await pressed(a, 'Week')) === writerWeek, "the writer's view stays as it was")
+check(await shows(b), 'the follower still follows')
 
 /* 3 · the writer's change reaches the follower: the writer turns white */
 await a.evaluate(() => window.__mewConfigure?.({ themeMode: 'white' }))

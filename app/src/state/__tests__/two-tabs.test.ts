@@ -19,7 +19,7 @@ import type { BrainPage, BrainRecordPage } from '../../adapters/brain/types'
 import { META_SLUG, RECORD_V, parseRecord } from '../../adapters/brain/records'
 import { renderRecord } from '../../adapters/brain/recordRender'
 import type { OutboxLedger } from '../../adapters/brain/syncStore'
-import { RECONCILE_EVERY_MS } from '../../domain/memorySync'
+import { RECONCILE_EVERY_MS, STATE_DEBOUNCE_MS } from '../../domain/memorySync'
 import type { Block, ChatMessage, MemoryEvent, Settings } from '../../domain/types'
 import { DEFAULT_SETTINGS } from '../../domain/types'
 import { mealClassOf } from '../../domain/sustenance'
@@ -35,6 +35,8 @@ const slow = vi.hoisted(() => ({
   importing: null as { until: Promise<void>; reached: boolean } | null,
   /** hold every write of tab `tab` before it reaches storage until `until` */
   writes: null as { tab: number; until: Promise<void>; reached: boolean } | null,
+  /** hold tab `tab`'s next export (the copy a put-back takes) until `until` */
+  exporting: null as { tab: number; until: Promise<void>; reached: boolean } | null,
   /** the next launch read of tab `tab` fails */
   failRead: null as number | null,
 }))
@@ -108,6 +110,14 @@ function ownStorage() {
             if (held) await held
             return loaded
           },
+          exportJson: async () => {
+            const held = slow.exporting?.tab === tab ? slow.exporting : null
+            if (held && !held.reached) {
+              held.reached = true
+              await held.until
+            }
+            return port.exportJson()
+          },
           importJson: async (...a: Parameters<typeof port.importJson>) => {
             const held = slow.importing
             if (held && !held.reached) {
@@ -157,7 +167,16 @@ function ownStorage() {
     }
   })
 }
-vi.mock('../../adapters/desktop', () => desktopMock())
+/* the copies kept on the desktop's disk, a file every window reads: which
+   kind each write was (a plain browser keeps them in memory, so null) */
+const copies = vi.hoisted(() => [] as string[])
+vi.mock('../../adapters/desktop', () => ({
+  ...desktopMock(),
+  writeRestoreSnapshot: async (_json: string, which = 'restore') => {
+    copies.push(which)
+    return null
+  },
+}))
 /* the toasts each tab shows: a tab's notifier is made as its store loads */
 const toasts = vi.hoisted(() => [] as { tab: number; title: string }[])
 vi.mock('../../adapters/notify', () => {
@@ -204,6 +223,10 @@ vi.mock('../../adapters/brain/gbrainHttp', () => ({
         const last = pages.at(-1)?.updatedAt
         const cursor = !after ? (last ?? null) : !last || last < after ? after : last
         return { pages, cursor }
+      },
+      /* an ingest resolves as its failures do, as gbrain's does */
+      async ingest() {
+        if (cfg.enabled()) await ask('ingest')
       },
       async restorePage(slug: string) {
         await ask(`restore ${slug}`)
@@ -363,6 +386,20 @@ async function elsewhere() {
   const { createSeatStore } = await import('../../adapters/storage')
   return createSeatStore()
 }
+/** another page takes the seat in storage, and no tab here hears of it.
+    A plain connection, so no module is loaded again: a tab that imports a
+    chunk later gets the instances it would in a page */
+async function seatTakenElsewhere() {
+  const db = new Dexie('mew')
+  await db.open()
+  await db.transaction('rw', db.table('kv'), async () => {
+    const row = (await db.table('kv').get('writerSeat')) as { value?: { n: number } } | undefined
+    await db
+      .table('kv')
+      .put({ key: 'writerSeat', value: { n: (row?.value?.n ?? 0) + 1, tab: 'elsewhere' } })
+  })
+  db.close()
+}
 /* tabs are numbered across the file, so a tab left from an earlier test
    never counts as one of this test's */
 let opened = 0
@@ -406,6 +443,8 @@ beforeEach(async () => {
   slow.importing = null
   slow.writes = null
   slow.failRead = null
+  slow.exporting = null
+  copies.length = 0
   toasts.length = 0
   await new Promise<void>((done) => {
     const req = indexedDB.deleteDatabase('mew')
@@ -646,11 +685,19 @@ describe('two-tabs: one writer per profile', () => {
     await until(() => a.getState().writerSeat === 'follower', 'A follows')
     await a.getState().takeOverHere()
     expect(a.getState().writerSeat).toBe('writer')
-    /* B's read lands late: B stays the follower it is now */
+    /* A takes the review off the week, and B's follower read shows it */
+    a.getState().removeBlock('review')
+    await until(
+      () => !b.getState().blocks.some((x) => x.id === 'review'),
+      "B's follower read shows A's change"
+    )
+    /* B's read lands late: B stays the follower it is now, and shows
+       nothing older than its follower read (H9: no writer's start runs) */
     answer()
     await taking
     await landed()
     expect(b.getState().writerSeat).toBe('follower')
+    expect(b.getState().blocks.map((x) => x.id)).not.toContain('review')
     b.getState().tick()
     a.getState().removeBlock('gym')
     await landed()
@@ -697,6 +744,26 @@ describe('two-tabs: one writer per profile', () => {
     expect(b.getState().writerSeat).toBe('follower')
     await landed()
     expect((await rawBlockIds()).sort()).toEqual(['broken', 'gym', 'report', 'review'])
+  })
+
+  it('a tab writes nothing while its claim at launch is out: the profile stands (n1)', async () => {
+    await profile({ mewName: 'Pip' })
+    vi.resetModules()
+    ownStorage()
+    br.tab = ++opened
+    const { useMew: a } = await import('../store')
+    tabNo.set(a, br.tab)
+    tabs.push(a)
+    const opening = a.getState().startProfile()
+    /* before the claim settles, a write from the page that has read nothing
+       yet: the settings it holds are the defaults */
+    a.getState().updateSettings({ themeMode: 'white' })
+    await opening
+    await landed()
+    const kept = await stored()
+    expect(kept.settings?.mewName, "the profile's settings stand").toBe('Pip')
+    expect(kept.settings?.themeMode).not.toBe('white')
+    expect(a.getState().settings.mewName, 'the launch read shows them').toBe('Pip')
   })
 
   it('a tab that takes the seat writes nothing it queued before its launch read lands', async () => {
@@ -833,6 +900,11 @@ describe('two-tabs: a take-over whose launch read fails (M1), and the line it le
       [a, b],
       [b, a],
     ] as const) {
+      vi.setSystemTime(at(7, ++minute))
+      /* a nudge lands between swaps: MEW's, not the owner's */
+      await (
+        await storage()
+      ).putChat([{ id: `nudge-${minute}`, role: 'nudge', body: 'Gym is next.', ts: Date.now() }])
       vi.setSystemTime(at(7, ++minute))
       await to.getState().takeOverHere()
       await until(() => from.getState().writerSeat === 'follower', 'the other follows')
@@ -1154,6 +1226,50 @@ describe('two-tabs: with brain records on, one tab keeps the brain', () => {
     )
   })
 
+  it('a page whose mark landed before the seat moved is not sent from that tab: the writer sends it (H5)', async () => {
+    const { a, aLedger } = await writerWithRule()
+    const b = await openTab()
+    /* in A the owner moves the gym to nine: the rule and its mark land */
+    const before = aLedger.writes
+    a.getState().saveStandingPref({
+      kind: 'time-default',
+      match: 'gym',
+      value: 'starts 09:00',
+      stated: '',
+    })
+    await until(() => aLedger.writes > before, "A's mark landed")
+    await landed()
+    /* another page takes the seat in storage, and A has not heard; A's
+       outbox comes to the page after its wait */
+    await seatTakenElsewhere()
+    const from = br.calls.length
+    /* (the outbox's wait is a real timer here, and the page is due by the
+       clock, which stands still unless moved) */
+    vi.setSystemTime(Date.now() + STATE_DEBOUNCE_MS)
+    await waitFor(() => a.getState().writerSeat === 'follower')
+    await until(() => a.getState().writerSeat === 'follower', 'A follows')
+    expect(
+      asked(a, from).filter((call) => call.startsWith('put')),
+      'A sends nothing to the brain'
+    ).toEqual([])
+    /* B, queued for the lock, writes now, and its outbox sends the page */
+    await until(() => b.getState().writerSeat === 'writer', 'B writes')
+    await waitFor(() => brainRules().includes('gym starts 09:00'))
+    await until(() => brainRules().includes('gym starts 09:00'), 'the writer sent it')
+  }, 15_000)
+
+  it('a tap in a tab whose seat moved before it heard sends no event to the brain (H5)', async () => {
+    const { a } = await writerWithRule()
+    await openTab()
+    await seatTakenElsewhere()
+    const from = br.calls.length
+    /* the owner marks the review done in A: an event the brain would take */
+    a.getState().toggleComplete('review')
+    await until(() => a.getState().writerSeat === 'follower', 'A follows')
+    await landed()
+    expect(asked(a, from), 'A sends nothing to the brain').toEqual([])
+  })
+
   it("a stale tab's page that lands after the writer's: the next reconcile keeps the writer's rule", async () => {
     await recordsOn([GYM_RULE])
     /* A's boot sends the rule, and the brain is slow to take it */
@@ -1348,6 +1464,32 @@ describe('two-tabs: a restore and its way back are the writer’s', () => {
     expect(await putBackUnderWay(), 'the new writer set the plan aside').toBeNull()
     expect(brainRules()).toEqual(['gym starts 08:00', 'piano starts 18:00'])
     expect(a.getState().seatLostWrite).toBe(true)
+  })
+
+  it('a put-back the seat cuts while it takes its copy keeps none: the file every window reads is left as it is', async () => {
+    const { a } = await restoredInA()
+    const b = await openTab()
+    /* the owner taps "put it back" in A, and the disk is slow with the copy */
+    let answer = () => {}
+    slow.exporting = {
+      tab: tabNo.get(a)!,
+      until: new Promise<void>((r) => (answer = r)),
+      reached: false,
+    }
+    const tapping = tapPutBack(a)
+    await until(() => slow.exporting?.reached === true, "A's copy waits on the disk")
+    const kept = copies.length
+    await b.getState().takeOverHere()
+    await until(() => a.getState().writerSeat === 'follower', 'A follows')
+    answer()
+    await tapping
+    await landed()
+
+    expect(copies.slice(kept), 'A keeps no copy').toEqual([])
+    expect(mewSaid(a.getState().chat, /^Put back/), 'A says nothing of a put-back').toEqual([])
+    /* the restore stands */
+    expect((await stored()).blocks.map((x) => x.id)).toEqual(['old-report'])
+    expect(a.getState().seatLostWrite, "the owner's tap did not land: A says so").toBe(true)
   })
 
   it('a put-back the seat cuts after its import is finished by the new writer, said once, and the brain gets its marks', async () => {

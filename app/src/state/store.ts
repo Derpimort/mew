@@ -371,9 +371,9 @@ let relaunching = false
 /** The write doors: shut from the moment this tab takes the seat until its
     launch read lands (the claim, then the read, then the doors), so a write
     a follower's timer or listener queued never lands with the new seat.
-    Open at page start, before the first claim settles (review n1): nothing
-    writes then, since the store is not hydrated and its passes act on an
-    empty week; storage checks the seat from the claim on. */
+    Shut too from the start of startProfile, so nothing lands while the
+    claim at launch is out (review n1). Open before it for what opens the
+    database with no seat at all (tools, and tests that never start one). */
 let doorsOpen = true
 /** what the tab that takes the seat says once (receipts from the other tab
     offer "undo that", which reaches only what was done in this one) */
@@ -9537,6 +9537,10 @@ export const useMew = create<MewState>((set, get) => {
     },
 
     async startProfile() {
+      /* the doors stay shut from here until the launch read lands, the
+         writer's as after any claim (review n1): a write made before the
+         claim settles would carry a week this page has not read yet */
+      doorsOpen = false
       try {
         /* the lock's name is tied to the profile's storage (MewDb 'mew') */
         seat = await claimSeat(
