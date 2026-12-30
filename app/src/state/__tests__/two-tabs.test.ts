@@ -148,7 +148,15 @@ function ownStorage() {
                   await before.run()
                 }
                 if (slow.failWrites === tab) throw new Error('the disk is full')
-                const out = await (port[key] as (...x: unknown[]) => Promise<unknown>)(...a)
+                const out = await (port[key] as (...x: unknown[]) => Promise<unknown>)(...a).catch(
+                  (err: unknown) => {
+                    if (err instanceof Error && err.name === 'SeatMoved')
+                      console.error(
+                        `[t236] row ${br.test} (${expect.getState().currentTestName}): tab ${tab}'s ${key} refused, seat moved`
+                      )
+                    throw err
+                  }
+                )
                 const after = slow.afterWrite
                 if (after?.tab === tab && after.key === key && after.when(a)) {
                   slow.afterWrite = null
@@ -221,6 +229,14 @@ function ownStorage() {
         const seats = mod.createSeatStore()
         return {
           ...seats,
+          claim: async (...a: Parameters<typeof seats.claim>) => {
+            const won = await seats.claim(...a)
+            if (won && test !== br.test)
+              console.error(
+                `[t236] row ${br.test} (${expect.getState().currentTestName}): tab ${tab} of row ${test} took seat ${won.n}`
+              )
+            return won
+          },
           read: async () => {
             if (slow.failSeatRead === tab) {
               slow.failSeatRead = null
@@ -231,7 +247,13 @@ function ownStorage() {
           holds: async () => {
             const wait = slow.seatHolds?.tab === tab ? slow.seatHolds.until : null
             if (wait) await wait
-            return seats.holds()
+            const where = new Error('t236').stack?.split('\n').slice(2, 9).join(' | ')
+            const held = await seats.holds()
+            if (!held && test !== br.test)
+              console.error(
+                `[t236] row ${br.test} (${expect.getState().currentTestName}): tab ${tab} of row ${test} finds its seat moved, from ${where}`
+              )
+            return held
           },
         }
       },
