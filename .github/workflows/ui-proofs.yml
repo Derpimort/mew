@@ -223,11 +223,6 @@ jobs:
       - name: past/future day view
         if: matrix.group == 'b'
         run: node scripts/shoot-dayview.mjs http://localhost:5198
-      - name: deliberate failure (scratch, removed by the next commit)
-        if: matrix.group == 'b'
-        run: |
-          echo "::error::a deliberate failure in group b, to show the proofs gate goes red with it"
-          exit 1
       - name: day picker
         if: matrix.group == 'c'
         run: node scripts/shoot-daypicker.mjs http://localhost:5198
