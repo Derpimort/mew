@@ -8249,8 +8249,15 @@ export const useMew = create<MewState>((set, get) => {
       if (scope === 'series' && pool0.length && !pool0.some((b) => b.recurringBlockId)) {
         if (day != null || opts.at)
           return (
-            dayPlanner?.oneOffLine(baseOf(query), pool0[0], todayKey) ??
-            'That one is a one-off, so everything stays as it is.'
+            dayPlanner?.oneOffLine(
+              baseOf(query),
+              pool0[0],
+              todayKey,
+              /* the series is named only when one by that name exists */
+              week
+                .resolveRemoval(s.blocks, query, { all: true }, todayKey)
+                .remove.some((b) => b.recurringBlockId)
+            ) ?? 'That one is a one-off, so everything stays as it is.'
           )
         wholeSeries = true
         resolve(true)

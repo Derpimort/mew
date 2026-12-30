@@ -209,14 +209,52 @@ describe('seriesClash', () => {
     const piano = block({ id: 'p', title: 'Piano', dayKey: '2027-01-07', recurringBlockId: 'p' })
     const c = seriesClash([...monday, piano, ...daily('s', '2027-01-04', 4)], 's', [], HOURS)!
     expect(c.days).toEqual(['2027-01-04', '2027-01-07'])
-    expect(c.at).toBeNull()
+    /* the start is searched over the days with room, so Thursday has its own */
+    expect(c.at).toBe(19 * 60)
     expect(c.moves).toEqual([{ id: 's-3', dayKey: '2027-01-07', startMin: 19 * 60 }])
     expect(c.stays).toEqual([{ dayKey: '2027-01-04', holders: ['Gym'] }])
     expect(clashLine(c)).toBe(
-      'Stretch shares 18:00–19:00 with Gym and Piano on 2 days, Monday Jan 4 and Thursday Jan 7. The nearest free time on Thursday Jan 7 is one tap away; Monday Jan 4 is full around it, so that one keeps 18:00.'
+      'Stretch shares 18:00–19:00 with Gym and Piano on 2 days, Monday Jan 4 and Thursday Jan 7. 19:00–20:00 is free on Thursday Jan 7, one tap away; Monday Jan 4 is full around it, so that one keeps 18:00.'
     )
+    expect(clashLabel(c)).toBe('Thursday at 19:00')
     expect(clashMoved(c)).toBe(
-      'Moved — Stretch to the nearest free time on Thursday Jan 7; Monday Jan 4 is full around it and still shares 18:00–19:00 with Gym; the rest of the series keeps 18:00.'
+      'Moved — Stretch to 19:00–20:00 on Thursday Jan 7; Monday Jan 4 is full around it and still shares 18:00–19:00 with Gym; the rest of the series keeps 18:00.'
+    )
+  })
+
+  /* reviewer-gate's nit on 4065eca: one full day leaves the others their shared time */
+  it('one full Monday among five: the other four keep one start, 19:00, and the chip names it', () => {
+    const gym = weeklyGym('2026-06-15', 5)
+    const wall = [
+      block({
+        id: 'w1',
+        title: 'Client call',
+        dayKey: '2026-06-29',
+        startMin: 8 * 60,
+        endMin: 18 * 60,
+      }),
+      block({
+        id: 'w2',
+        title: 'Client call',
+        dayKey: '2026-06-29',
+        startMin: 19 * 60,
+        endMin: 22 * 60 + 30,
+      }),
+    ]
+    const c = seriesClash([...gym, ...wall, ...daily('s', '2026-06-15', 35)], 's', [], HOURS)!
+    expect(c.at).toBe(19 * 60)
+    expect(c.moves.map((m) => m.dayKey)).toEqual([
+      '2026-06-15',
+      '2026-06-22',
+      '2026-07-06',
+      '2026-07-13',
+    ])
+    expect(clashLine(c)).toMatch(
+      /\. 19:00–20:00 is free on 4 of them, one tap away; Monday Jun 29 is full around it, so that one keeps 18:00\.$/
+    )
+    expect(clashLabel(c)).toBe('Mondays at 19:00')
+    expect(clashMoved(c)).toBe(
+      'Moved — Stretch to 19:00–20:00 on 4 of those days; Monday Jun 29 is full around it and still shares 18:00–19:00 with Gym; the rest of the series keeps 18:00.'
     )
   })
 

@@ -52,11 +52,12 @@ export function removedNames(removed: Block[], todayKey: string): string {
 
 /** "across the whole series" with a day or a time named that holds a one-off
     and no series member: the one-off stays, and the line says how to take
-    each (task 132, round 1) */
-export function oneOffLine(base: string, b: Block, todayKey: string): string {
+    it, and the series when one by that name exists (task 132, round 1) */
+export function oneOffLine(base: string, b: Block, todayKey: string, series: boolean): string {
   const day = fmtDowLong(b.dayKey)
   const when = ` on ${dayWord(b.dayKey, todayKey) ? day.toLowerCase() : day} at ${fmtTime(b.startMin)}`
-  return `The ${base}${when} is a one-off, so everything stays as it is: "remove ${base} across the whole series" takes the series, and "remove ${base}${when}" takes that one.`
+  const one = `"remove ${base}${when}" takes that one`
+  return `The ${base}${when} is a one-off, so everything stays as it is: ${series ? `"remove ${base} across the whole series" takes the series, and ${one}` : `${one}`}.`
 }
 
 /** A run that made a series paces only the days it covers (today and the week
@@ -85,7 +86,7 @@ export interface SeriesClash {
   days: string[]
   /** the series' open occurrences, all told */
   of: number
-  /** one start free on every one of those days, nearest the series' own */
+  /** one start free on every one of those days that has room, nearest the series' own */
   at: number | null
   /** where each occurrence with room goes: the common start, else its day's nearest free one */
   moves: { id: string; dayKey: string; startMin: number }[]
@@ -148,11 +149,14 @@ export function seriesClash(
     }
     return null
   }
-  const common = nearest((d) => hits.every((o) => freeBy(o, d)))
+  /* the days with room near it: one start free on all of them when there is
+     one, so a full day elsewhere leaves the rest their shared time */
+  const roomy = hits.filter((o) => nearest((x) => freeBy(o, x)) != null)
+  const common = roomy.length ? nearest((d) => roomy.every((o) => freeBy(o, d))) : null
   const moves: SeriesClash['moves'] = []
   const stays: SeriesClash['stays'] = []
   for (const o of hits) {
-    const d = common ?? nearest((x) => freeBy(o, x))
+    const d = roomy.includes(o) ? (common ?? nearest((x) => freeBy(o, x))) : null
     if (d == null) stays.push({ dayKey: o.dayKey, holders: heldBy.get(o.id) ?? [] })
     else moves.push({ id: o.id, dayKey: o.dayKey, startMin: o.startMin + d })
   }
@@ -171,9 +175,9 @@ export function seriesClash(
 }
 
 /** "the Mondays" / "Thursday" / "those days": the days a clash names */
-function whichDays(c: SeriesClash): string {
-  if (c.days.length === 1) return fmtDowLong(c.days[0])
-  const names = [...new Set(c.days.map((k) => fmtDowLong(k)))]
+function whichDays(days: string[]): string {
+  if (days.length === 1) return fmtDowLong(days[0])
+  const names = [...new Set(days.map((k) => fmtDowLong(k)))]
   return names.length <= 3 ? `the ${listOf(names.map((n) => `${n}s`))}` : 'those days'
 }
 
@@ -186,29 +190,36 @@ export function clashLine(c: SeriesClash): string {
   const where =
     n <= 3
       ? `on ${n} day${n === 1 ? '' : 's'}, ${someDays(c.days, 'days')}`
-      : `on ${n} days, ${whichDays(c)} from ${dated(c.days[0], year)} to ${dated(c.days[n - 1], year)}`
+      : `on ${n} days, ${whichDays(c.days)} from ${dated(c.days[0], year)} to ${dated(c.days[n - 1], year)}`
   const len = c.endMin - c.startMin
   const kept = c.stays.length
+  const keeps = kept
+    ? `; ${someDays(
+        c.stays.map((x) => x.dayKey),
+        'of them'
+      )} ${kept === 1 ? 'is' : 'are'} full around it, so ${kept === 1 ? 'that one keeps' : 'those keep'} ${fmtTime(c.startMin)}`
+    : ''
+  const roomy = kept
+    ? someDays(
+        c.moves.map((m) => m.dayKey),
+        'of them'
+      )
+    : n === 1
+      ? 'that day'
+      : 'each of them'
   const alt = !c.moves.length
     ? ` ${n === 1 ? 'That day is' : 'Each of those days is'} full around it, so it stays as it is.`
     : c.at != null
-      ? ` ${fmtTime(c.at)}–${fmtTime(c.at + len)} is free on ${n === 1 ? 'that day' : 'each of them'}, one tap away.`
-      : !kept
-        ? ` The nearest free time on each of them is one tap away.`
-        : ` The nearest free time on ${someDays(
-            c.moves.map((m) => m.dayKey),
-            'of them'
-          )} is one tap away; ${someDays(
-            c.stays.map((x) => x.dayKey),
-            'of them'
-          )} ${kept === 1 ? 'is' : 'are'} full around it, so ${kept === 1 ? 'that one keeps' : 'those keep'} ${fmtTime(c.startMin)}.`
+      ? ` ${fmtTime(c.at)}–${fmtTime(c.at + len)} is free on ${roomy}, one tap away${keeps}.`
+      : ` The nearest free time on ${roomy} is one tap away${keeps}.`
   return `${c.name.charAt(0).toUpperCase()}${c.name.slice(1)} shares ${span} with ${listOf(c.holders)} ${where}.${alt}`
 }
 
 /** The tap's label: "Mondays at 19:00", "Thursday at 8:00", "nearest free time" */
 export function clashLabel(c: SeriesClash): string {
   if (c.at == null) return 'nearest free time'
-  const which = whichDays(c).replace(/^the /, '')
+  /* the days the tap moves */
+  const which = whichDays(c.moves.map((m) => m.dayKey)).replace(/^the /, '')
   return `${which} at ${fmtTime(c.at)}`
 }
 

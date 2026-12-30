@@ -134,6 +134,16 @@ describe('a scope acts on the series own id (F1)', () => {
     expect(gyms()).toHaveLength(53)
   })
 
+  it('with no series by that name, the line offers only the one-off, and nothing goes', async () => {
+    await fresh([block({ id: 'oneoff', dayKey: '2026-06-12' })])
+    const before = gyms().length
+    await say('remove gym on friday across the whole series')
+    expect(gyms()).toHaveLength(before)
+    expect(lastMew()).toBe(
+      'The gym on friday at 17:00 is a one-off, so everything stays as it is: "remove gym on friday at 17:00" takes that one.'
+    )
+  })
+
   it('the scope chips name the weekday, today and tomorrow too, so a tap reads the same day all week', async () => {
     await fresh()
     useMew.getState().confirmTaskRule({
