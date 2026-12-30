@@ -75,8 +75,9 @@ function hostOf(url: string): string {
 
 /** Task 113: the settings that describe THIS device, not the owner's data:
     DS-1's print of the seed this profile started as, the hold and offer on
-    its own Documents/MEW backup and the copy it kept of one, and the debrief
-    pages it still owes its brains (task 108). A restore, a bring-back and
+    its own Documents/MEW backup, the copy it kept of one and the dated copy
+    it writes while one is owed (backupDated, #291), and the debrief pages
+    it still owes its brains (task 108). A restore, a bring-back and
     the start-up offer's accept never take them from a backup: a backup's
     hold would let a backup be written over one still owed a copy. A
     put-back's copy was taken on this device, so it brings back what it held
@@ -87,6 +88,7 @@ export const MACHINE_KEYS = [
   'backupHold',
   'backupOffer',
   'backupKept',
+  'backupDated',
   'brainDebriefOwed',
 ] as const
 export type MachineKey = (typeof MACHINE_KEYS)[number]
@@ -104,13 +106,16 @@ const LATEST_BACKUP = 'mew-backup.json'
     - once that file has been kept since (backupKept), the offer points at
       the kept copy, and the hold stays lifted.
     Otherwise this device's own stay: mew-backup.json may hold other data by
-    then. A hold this device has on now is never lifted. The seed's print
+    then. A hold this device has on now is never lifted, and the dated copy
+    this device writes while one is owed (backupDated) goes with the hold:
+    this device's own while the hold stays, none once it is lifted. The
+    seed's print
     comes back with the copy it describes, so a put-back to the untouched
     seed is known as the seed again (task 108's gate, backups waiting). */
 export function putBackDisk(
   own: Partial<Settings>,
   then: Partial<Settings>
-): Pick<Settings, 'seedPrint' | 'backupHold' | 'backupOffer'> {
+): Pick<Settings, 'seedPrint' | 'backupHold' | 'backupOffer' | 'backupDated'> {
   const owed = own.backupHold === 'keep' ? ('keep' as const) : undefined
   const named = then.backupOffer
   const disk =
@@ -121,7 +126,8 @@ export function putBackDisk(
         : then.backupHold === 'keep' && named === LATEST_BACKUP && own.backupKept
           ? { backupHold: undefined, backupOffer: own.backupKept }
           : { backupHold: own.backupHold, backupOffer: own.backupOffer }
-  return { seedPrint: then.seedPrint, ...disk }
+  const dated = disk.backupHold === 'keep' ? own.backupDated : undefined
+  return { seedPrint: then.seedPrint, ...disk, backupDated: dated }
 }
 
 /** Task 113, by the ruling on review M1: the backfill ledger
@@ -409,4 +415,18 @@ export interface StoragePort {
   /** Read the migration/validation audit trail, newest first. */
   getAuditLog(): Promise<AuditEntry[]>
   wipe(): Promise<void>
+  /** DATA-SAFETY M6: called when this copy was cleared while the app runs
+      (deleted, evicted); the store is open again, empty. Vehicles that
+      cannot tell omit it. */
+  onLost?(handler: () => void): void
+  /** DATA-SAFETY M5: ask this copy to open again when it is closed (a failed
+      open is kept until it is asked again). Resolves once it is open, and
+      rejects while it stays out of reach. Vehicles that never close omit it. */
+  reopen?(): Promise<void>
 }
+
+/** DATA-SAFETY M5: the waits before each try at a write (or an open) that
+    did not go through, then the wait between the ones after. The write
+    keeper and the reopen after a close share them. */
+export const RETRY_MS = [1_000, 5_000, 15_000] as const
+export const RETRY_EVERY_MS = 30_000

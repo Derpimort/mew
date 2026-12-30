@@ -133,6 +133,7 @@ export type NudgeId =
   | 'update' // system offer (desktop update staged), not an engine nudge
   | 'restore' // system offer (desktop backup found on first boot), not an engine nudge
   | 'reload' // system offer (a part that loads on first use did not arrive; state/reloadMew.ts), not an engine nudge
+  | 'storage' // system line (this device did not take MEW's writes), not an engine nudge
   | 'start-by'
   | 'pref-drift'
   | 'delegate'
@@ -548,6 +549,11 @@ export interface Settings {
       offers the kept copy again. The next import lets it go. Machine state,
       like backupHold. */
   backupKept?: string
+  /** DS-1 ruling 7 (#291 round 2): the dated copy in Documents/MEW this
+      profile writes while mew-backup.json is held, by its file name (the day
+      is in it), so a start later that day rewrites that one. It goes with
+      the hold. Machine state, like backupHold. */
+  backupDated?: string
   /** The standing day-scaffold (#299, v0.5 16b): each morning, after the
       brief, the day's missing meals + paced breathers join the day proposal
       (PLANNER slice 6) and land on the owner's tap, through the executor.

@@ -84,6 +84,7 @@ export function firstUse<T extends object>(
    line is a status line. */
 export const NOT_LOADED = {
   backupCare: `The answers to the backup offer are one reload away: reloading MEW brings them, and the offer stays open, with your week and chats as they are.`,
+  backupLines: `MEW's notes on your backups are one reload away: reloading MEW brings them, and your week and chats stay as they are.`,
   calendarFile: `The calendar file reader is one reload away: reloading MEW brings it, and your week and chats stay as they are.`,
   calendarSync: `Calendar sync is one reload away: reloading MEW brings it, and your week stays as it is.`,
   desktop: `MEW's desktop side (backups, the tray, updates, sign-in) is one reload away: reloading MEW brings it, and your week and chats stay as they are.`,
@@ -94,6 +95,7 @@ export const NOT_LOADED = {
      device's copy meanwhile */
   brain: `Your brain's recall is one reload away: reloading MEW brings it, and your week stays as it is.`,
   brainRow: `Your brain's connection is one reload away: reloading MEW brings it, and MEW plans from your on-device memory meanwhile.`,
+  week: `The Week view is one reload away: reloading MEW brings it, and your blocks and chats stay as they are.`,
 } as const
 
 /** How the seed's reload offer reads once a later start brings the sample

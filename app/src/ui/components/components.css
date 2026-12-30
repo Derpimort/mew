@@ -39,6 +39,34 @@
 .left-stage.week-stage .nxs1 {
   margin-block: auto;
 }
+/* PERF 15: the Week that could not load says so in the stage, at its foot,
+   over the Focus that stays on screen and usable (its day list scrolls past
+   the line); clear of the switch row and the Focus mode switch at the top,
+   which wrap on a narrow window */
+.stage-reload {
+  position: absolute;
+  bottom: 20px;
+  left: 28px;
+  right: 24px;
+  z-index: 10;
+  display: flex;
+  justify-content: center;
+  pointer-events: none;
+}
+.stage-reload-line {
+  pointer-events: auto;
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  flex-wrap: wrap;
+  max-width: 460px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--bg);
+  font-size: 12.5px;
+  color: var(--ice);
+}
 .brand {
   font-weight: 600;
   font-size: 16px;
@@ -1495,6 +1523,29 @@
   font-size: 12px;
   line-height: 1.5;
   color: var(--muted);
+}
+/* DATA-SAFETY M5: the start's copy did not open — one calm line, one tap */
+.open-failed {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  max-width: 360px;
+  margin: 18vh auto 0;
+  padding: 18px 20px;
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--gold) 8%, var(--panel));
+  text-align: center;
+}
+/* a target 24 px tall or more, like the nudge taps (task 79 round 2, R4) */
+.open-failed .open-failed-retry {
+  min-height: 24px;
+}
+.open-failed .open-failed-line {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--ink);
 }
 .err-boundary.err-full {
   flex-direction: column;

@@ -63,6 +63,7 @@ describe("task 113 — this device's machine keys stay its own through a restore
     backupHold: 'keep',
     backupOffer: 'mew-backup-kept-2026-06-10.json',
     backupKept: 'mew-backup-kept-2026-06-11.json',
+    backupDated: 'mew-backup-2026-06-11.json',
     brainDebriefOwed: [{ key: 'sidecar', day: '2026-06-10', body: 'the debrief this device owes' }],
   }
   const THEIRS: Pick<Settings, MachineKey> = {
@@ -70,11 +71,13 @@ describe("task 113 — this device's machine keys stay its own through a restore
     backupHold: 'offer',
     backupOffer: 'mew-backup.json',
     backupKept: 'mew-backup-kept-2026-05-01.json',
+    backupDated: 'mew-backup-2026-05-01-2.json',
     brainDebriefOwed: [{ key: 'sidecar', day: '2026-05-01', body: 'a debrief the backup owed' }],
   }
 
   it("the one list names each key that describes this device's disk and what it owes its brains", () => {
     expect([...MACHINE_KEYS].sort()).toEqual([
+      'backupDated',
       'backupHold',
       'backupKept',
       'backupOffer',
@@ -169,6 +172,29 @@ describe("task 113, the ruling on R1 — a put-back brings back this device's ow
       backupHold: 'keep',
       backupOffer: undefined,
     })
+  })
+
+  /* the join of #291's ruling 7 into R1: the dated copy written while a
+     copy is owed goes with the hold */
+  it("the dated copy this device writes while a copy is owed stays this device's while the hold does, and goes once it is lifted", async () => {
+    const MINE = 'mew-backup-2026-06-11.json'
+    const dated = async (now: Partial<Settings>, then: Partial<Settings>) => {
+      await store.putSettings(device({ ...now }))
+      await store.importJson(backupOf({ ...then }), { putBack: 'r-1' })
+      return (await store.load()).settings!.backupDated
+    }
+    const then = { backupHold: 'keep', backupOffer: 'mew-backup.json' } as const
+    expect(
+      await dated(
+        { backupHold: 'keep', backupDated: MINE },
+        { ...then, backupDated: 'mew-backup-2026-06-10.json' }
+      )
+    ).toBe(MINE)
+    expect(await dated({ backupHold: 'keep' }, { ...then, backupDated: MINE })).toBeUndefined()
+    /* kept since: the hold stays lifted, and its dated copy with it */
+    expect(
+      await dated({ backupKept: KEPT, backupDated: MINE }, { ...then, backupDated: MINE })
+    ).toBeUndefined()
   })
 
   it("the seed's print comes back with the copy it describes, also when this device let it go", async () => {
@@ -468,6 +494,24 @@ describe('MEMORY restore safety (M4) — a file that holds no MEW backup changes
   it('a backup MEW wrote reads as one', async () => {
     const json = await store.exportJson()
     expect(readBackup(json)).not.toBeNull()
+  })
+})
+
+describe('PERF 11 — a backup is compact JSON, and an indented one from an earlier MEW restores the same', () => {
+  it('the export is one line, a third smaller than the indented text it replaces, and that text restores to the same export', async () => {
+    await store.putSettings(device())
+    await store.importJson(
+      JSON.stringify({ blocks: [block('b-1'), block('b-2')], memory: [event('e-1')] })
+    )
+    const json = await store.exportJson()
+    expect(json).not.toContain('\n')
+    /* the earlier MEW's backup of the same data: the same JSON, indented */
+    const indented = JSON.stringify(JSON.parse(json), null, 2)
+    expect(json.length).toBeLessThan(indented.length)
+    await store.wipe()
+    await store.putSettings(device())
+    await store.importJson(indented)
+    expect(await store.exportJson()).toBe(json)
   })
 })
 

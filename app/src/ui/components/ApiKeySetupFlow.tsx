@@ -14,7 +14,8 @@ import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { Button } from '../primitives'
 import { KeyProbeField } from './KeyProbeField'
-import { consoleUrl, validateKey, type RemoteProvider } from '../../adapters/model'
+import type { RemoteProvider } from '../../adapters/model'
+import { consoleUrl, validateKey } from '../../adapters/model/validate'
 
 type Step = 0 | 1 | 2
 const STEPS = ['Why?', 'Get a key', 'Paste & test'] as const
