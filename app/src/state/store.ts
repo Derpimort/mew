@@ -12233,11 +12233,17 @@ export const useMew = create<MewState>((set, get) => {
     },
 
     updateSettings(patch) {
-      const settings = { ...get().settings, ...patch }
+      const before = get().settings
+      const settings = { ...before, ...patch }
       set({ settings })
       persistSettings(settings)
-      /* task 104: a day start before the brief: MEW offers once to bring it there */
-      if ('plannableHours' in patch) offerBriefTime()
+      /* task 104: a day start moved before the brief: MEW offers once to bring
+         it there. A write that leaves the start where it was says nothing */
+      if (
+        'plannableHours' in patch &&
+        plannableOf(settings).startMin !== plannableOf(before).startMin
+      )
+        offerBriefTime()
       /* flipping the brain choice is a connect: the now-effective brain
          (opt-in on, or the sidecar it falls back to) gets its offer (#249).
          URL/token edits alone don't trigger — a half-typed endpoint must not

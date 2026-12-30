@@ -1715,8 +1715,15 @@ describe('the daily rituals (#285)', () => {
       useMew.getState().updateSettings({
         plannableHours: { ...useMew.getState().settings.plannableHours, startMin },
       })
+    /* the nudges quiet hours hold, read past the offer's own lines and the
+       learn pass's offer, which posts on its own once-a-day key as before */
     const sinceWed = (h: number, m = 0) =>
-      nudges().filter((n) => n.ts >= WED(h, m).getTime() && n.nudgeType !== 'brief-time')
+      nudges().filter(
+        (n) =>
+          n.ts >= WED(h, m).getTime() &&
+          n.nudgeType !== 'brief-time' &&
+          n.nudgeType !== 'learn-offer'
+      )
 
     it('a day start before the brief offers once to bring the brief there', async () => {
       await fresh(TUE(9, 40))
