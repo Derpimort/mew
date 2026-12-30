@@ -194,6 +194,11 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
 
 ### Fixed
 
+- A restore lands whole while MEW keeps working. A Settings change, a calendar you disconnect, a
+  nudge or a new day's series fill that comes while it lands is laid on the restored settings and
+  week, once, and a calendar sync waits for it and then runs on the restored calendars. A desktop
+  start offers a backup on the untouched sample week only, and finds an offer still open however
+  long the chat has grown since.
 - Disconnecting a Google calendar removes each event MEW put there in one request: a sync that runs
   at the same moment leaves that calendar to the disconnect, which cleans it up and then forgets it.
 - A budget named for a kind of time counts every block of that kind. "At most 20h of work a week"

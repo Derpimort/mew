@@ -1,23 +1,56 @@
-/* Task 171 (C): a whole-settings write while a restore's import lands.
-   The import replaces the settings row inside its own transaction
-   (storage.ts importJson); putSettings is a whole-row put; the landing's
-   hydrate reads the row after it. A put made from the store's settings of
-   before the restore, between the import's commit and that read (or while
-   the import's transaction runs), would put the old settings back over
-   the restored ones. These run the real store over the real Dexie on
-   fake-indexeddb; a start is a fresh copy of the app's modules over the
-   same database. Fixtures are neutral. */
+/* Task 171 (C) and (A1): a write while a restore's import lands.
+   The import replaces the tables inside its own transaction (storage.ts
+   importJson); putSettings is a whole-row put; the landing's hydrate reads
+   the tables after it. A write made from the store's state of before the
+   restore, between the import's commit and that read (or while the import's
+   transaction runs), would put the old settings back over the restored ones,
+   and a calendar pull would write its rows into the restored week. These run
+   the real store over the real Dexie on fake-indexeddb; a start is a fresh
+   copy of the app's modules over the same database. Fixtures are neutral. */
 
 import 'fake-indexeddb/auto'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { DEFAULT_SETTINGS, type Block, type Settings } from '../../domain/types'
-import { dayKey } from '../../domain/time'
+import type { RemoteEvent } from '../../adapters/calendar/types'
+import { fillSeries } from '../../domain/seriesFill'
+import {
+  DEFAULT_SETTINGS,
+  type Block,
+  type ConnectedCalendar,
+  type Settings,
+} from '../../domain/types'
+import { addDaysKey, dayKey } from '../../domain/time'
 import { aiAdapterMock, brainMock, desktopMock, notifyMock } from './storeHarness'
 
 vi.mock('../../adapters/desktop', () => desktopMock())
 vi.mock('../../adapters/notify', () => notifyMock())
 vi.mock('../../adapters/brain/gbrainHttp', () => brainMock())
 vi.mock('../../adapters/model/aiAdapter', () => aiAdapterMock())
+
+/* the remote calendar: what each calendar lists, the listings asked for, and
+   one listing held open until the test lets it go */
+const remote = vi.hoisted(() => ({
+  events: [] as RemoteEvent[],
+  listed: [] as string[],
+  hold: null as Promise<void> | null,
+  asked: null as (() => void) | null,
+}))
+vi.mock('../../adapters/calendar/google', () => ({
+  googleAccount: () => ({
+    authorize: async () => {},
+    listCalendars: async () => [],
+    listEvents: async (calId: string) => {
+      remote.listed.push(calId)
+      remote.asked?.()
+      const hold = remote.hold
+      remote.hold = null
+      if (hold) await hold
+      return remote.events.filter((e) => e.calId === calId)
+    },
+    createEvent: async () => `pushed-${remote.listed.length}`,
+    updateEvent: async () => {},
+    deleteEvent: async () => {},
+  }),
+}))
 
 const TODAY = dayKey(new Date())
 const block = (id: string, title: string, startMin: number): Block => ({
@@ -32,35 +65,55 @@ const block = (id: string, title: string, startMin: number): Block => ({
   calendarRefs: [],
   estimateSource: 'user',
 })
-const HERE: Settings = { ...DEFAULT_SETTINGS, mewName: 'Pixie', briefMin: 10 }
-const BACKUP = JSON.stringify({
-  blocks: [block('kept-1', 'Plan the quarter', 9 * 60)],
-  captures: [],
-  chat: [],
-  memory: [],
-  settings: {
-    ...DEFAULT_SETTINGS,
-    mewName: 'Mochi',
-    briefMin: 25,
-    quietHours: { startMin: 20 * 60, endMin: 7 * 60 },
-  },
+const inbound = (id: string, title: string, calId: string, startMin: number): Block => ({
+  ...block(id, title, startMin),
+  external: { calId, eventId: id },
 })
+const calendar = (id: string, kind: 'live' | 'import'): ConnectedCalendar => ({
+  id,
+  name: id,
+  who: 'me',
+  provider: kind === 'live' ? 'google' : 'ics',
+  kind,
+  defaultTag: 'work',
+})
+const SHOWN = { work: 'details', private: 'hidden', health: 'hidden' } as const
+const HIDDEN = { work: 'hidden', private: 'hidden', health: 'hidden' } as const
+
+const HERE: Settings = { ...DEFAULT_SETTINGS, mewName: 'Pixie', briefMin: 10 }
+const BACKUP_SETTINGS: Settings = {
+  ...DEFAULT_SETTINGS,
+  mewName: 'Mochi',
+  briefMin: 25,
+  quietHours: { startMin: 20 * 60, endMin: 7 * 60 },
+}
+
+type Week = { settings?: Partial<Settings>; blocks?: Block[] }
+/** The owner's week on this device, as the app reads it. */
+async function device({ settings = {}, blocks = [block('own-1', 'Spec review', 10 * 60)] }: Week) {
+  const { MewDb } = await import('../../adapters/storage')
+  const db = new MewDb()
+  await db.kv.put({ key: 'settings', value: { ...HERE, ...settings } })
+  await db.blocks.bulkPut(blocks)
+  db.close()
+}
+/** A backup taken earlier, of another week. */
+const backup = ({ settings = {}, blocks = [block('kept-1', 'Plan the quarter', 9 * 60)] }: Week) =>
+  JSON.stringify({
+    blocks,
+    captures: [],
+    chat: [],
+    memory: [],
+    settings: { ...BACKUP_SETTINGS, ...settings },
+  })
+const BACKUP = backup({})
 
 /** when, in an import, the hook runs: while its transaction is under way,
     or after it has committed and before the store has read it */
 const hook = vi.hoisted(() => ({
   at: null as 'during' | 'after' | null,
-  run: null as (() => void) | null,
+  run: null as (() => unknown) | null,
 }))
-
-/** The owner's week on this device, as the app reads it. */
-async function ownersWeek() {
-  const { MewDb } = await import('../../adapters/storage')
-  const db = new MewDb()
-  await db.kv.put({ key: 'settings', value: HERE })
-  await db.blocks.bulkPut([block('own-1', 'Spec review', 10 * 60)])
-  db.close()
-}
 
 /** A start: the app's modules, fresh, over the same database, with the
     import's hook in its storage. */
@@ -80,7 +133,7 @@ async function launch() {
                queues behind it (one store, kv, in both) */
             if (hook.at === 'during') await Promise.resolve().then(() => hook.run?.())
             const out = await landing
-            if (hook.at === 'after') hook.run?.()
+            if (hook.at === 'after') await hook.run?.()
             return out
           },
         }
@@ -95,40 +148,48 @@ async function launch() {
   return { useMew, writesSettled }
 }
 
-/** the settings row as storage holds it */
-async function storedSettings(): Promise<Settings> {
+/** the settings row and the blocks table, as storage holds them */
+async function stored(): Promise<{ settings: Settings; blocks: Block[] }> {
   const { MewDb } = await import('../../adapters/storage')
   const db = new MewDb()
-  const row = (await db.kv.get('settings'))?.value as Settings
+  const settings = (await db.kv.get('settings'))?.value as Settings
+  const blocks = await db.blocks.toArray()
   db.close()
-  return row
+  return { settings, blocks }
 }
+const ids = (blocks: Block[]) => blocks.map((b) => b.id).sort()
 
 beforeEach(async () => {
   hook.at = null
   hook.run = null
+  remote.events = []
+  remote.listed = []
+  remote.hold = null
+  remote.asked = null
   await new Promise<void>((done) => {
     const req = indexedDB.deleteDatabase('mew')
     req.onsuccess = req.onerror = req.onblocked = () => done()
   })
-  await ownersWeek()
 })
 afterEach(() => {
+  vi.useRealTimers()
   vi.restoreAllMocks()
 })
 
 describe('task 171 (C): a settings write while a restore lands', () => {
   it('with nothing written meanwhile, the restored settings stand (the control)', async () => {
+    await device({})
     const { useMew, writesSettled } = await launch()
     expect(await useMew.getState().importData(BACKUP)).toBe('restored')
     await writesSettled()
     expect(useMew.getState().settings.mewName).toBe('Mochi')
-    expect((await storedSettings()).mewName).toBe('Mochi')
+    expect((await stored()).settings.mewName).toBe('Mochi')
   })
 
   it.each(['after', 'during'] as const)(
     'a Settings change made %s the import: the restored settings stand, with the change on them',
     async (at) => {
+      await device({})
       const { useMew, writesSettled } = await launch()
       hook.at = at
       hook.run = () => useMew.getState().updateSettings({ browserMirror: true })
@@ -136,7 +197,7 @@ describe('task 171 (C): a settings write while a restore lands', () => {
       await writesSettled()
 
       const shown = useMew.getState().settings
-      const kept = await storedSettings()
+      const kept = (await stored()).settings
       for (const s of [shown, kept]) {
         expect(s.mewName, 'the backup’s name').toBe('Mochi')
         expect(s.briefMin).toBe(25)
@@ -146,6 +207,215 @@ describe('task 171 (C): a settings write while a restore lands', () => {
       /* and the next start reads the same */
       const next = await launch()
       expect(next.useMew.getState().settings.mewName).toBe('Mochi')
+    }
+  )
+
+  it.each(['after', 'during'] as const)(
+    'a calendar disconnected %s the import: the restored settings stand less that calendar, and the restored week less its events',
+    async (at) => {
+      const TEAM = 'team.ics'
+      const FAMILY = 'family.ics'
+      await device({
+        settings: { calendars: [calendar(TEAM, 'import')], matrix: { [TEAM]: SHOWN } },
+      })
+      const { useMew, writesSettled } = await launch()
+      /* the chunk is in: a tap acts in the turn it is made */
+      await useMew.getState().warmCalendar()
+      let tapped: Promise<void> | undefined
+      hook.at = at
+      hook.run = () => {
+        tapped = useMew.getState().disconnectCalendar(TEAM)
+      }
+      const restored = backup({
+        settings: {
+          calendars: [calendar(TEAM, 'import'), calendar(FAMILY, 'import')],
+          matrix: { [TEAM]: SHOWN, [FAMILY]: SHOWN },
+        },
+        blocks: [
+          block('kept-1', 'Plan the quarter', 9 * 60),
+          inbound('team-1', 'Team sync', TEAM, 11 * 60),
+          inbound('family-1', 'School run', FAMILY, 15 * 60),
+        ],
+      })
+      expect(await useMew.getState().importData(restored)).toBe('restored')
+      await tapped
+      await writesSettled()
+
+      const kept = await stored()
+      for (const s of [useMew.getState().settings, kept.settings]) {
+        expect(s.mewName, 'the backup’s name').toBe('Mochi')
+        expect(s.briefMin).toBe(25)
+        expect(s.calendars.map((c) => c.id)).toEqual([FAMILY])
+        expect(Object.keys(s.matrix)).toEqual([FAMILY])
+      }
+      for (const blocks of [useMew.getState().blocks, kept.blocks])
+        expect(ids(blocks), 'the restored week less the team calendar’s event').toEqual([
+          'family-1',
+          'kept-1',
+        ])
+    }
+  )
+
+  it.each(['after', 'during'] as const)(
+    'a nudge the tick fires %s the import: the restored settings stand, with the marks of what fired',
+    async (at) => {
+      /* the brief is due once the clock passes briefMin: at 00:05 it is not
+         yet, at noon it is (this device's at 00:10, the backup's at 00:25) */
+      vi.useFakeTimers({ toFake: ['Date'] })
+      const early = new Date()
+      early.setHours(0, 5, 0, 0)
+      const noon = new Date()
+      noon.setHours(12, 0, 0, 0)
+      vi.setSystemTime(early)
+      await device({})
+      const { useMew, writesSettled } = await launch()
+      hook.at = at
+      hook.run = () => {
+        vi.setSystemTime(noon)
+        useMew.getState().tick()
+      }
+      expect(await useMew.getState().importData(BACKUP)).toBe('restored')
+      await writesSettled()
+
+      const kept = (await stored()).settings
+      for (const s of [useMew.getState().settings, kept]) {
+        expect(s.mewName, 'the backup’s name').toBe('Mochi')
+        expect(s.briefMin).toBe(25)
+        expect(s.quietHours).toEqual({ startMin: 20 * 60, endMin: 7 * 60 })
+      }
+      /* what fired is marked, on screen and on disk alike */
+      expect(kept.nudgeLastFired).toEqual(useMew.getState().engine.lastFired)
+      expect(kept.nudgeLastFired?.['morning-brief']?.key).toBe(dayKey(noon))
+    }
+  )
+
+  it.each(['after', 'during'] as const)(
+    "the day turns %s the import of an older backup: the series fill refills the days between the backup's mark and this device's",
+    async (at) => {
+      const S = 'series-standup'
+      vi.useFakeTimers({ toFake: ['Date'] })
+      const lateYesterday = new Date()
+      lateYesterday.setDate(lateYesterday.getDate() - 1)
+      lateYesterday.setHours(23, 50, 0, 0)
+      const earlyToday = new Date()
+      earlyToday.setHours(0, 10, 0, 0)
+      const today = dayKey(earlyToday)
+      const yesterday = dayKey(lateYesterday)
+      const from = addDaysKey(today, -21)
+      const first: Block = {
+        ...block(`${S}-${from}`, 'Standup', 8 * 60),
+        dayKey: from,
+        recurringBlockId: S,
+        rrule: { freq: 'DAILY', interval: 1 },
+      }
+      /* the backup was taken three weeks ago, filled 52 weeks ahead of then;
+         this device has filled on to yesterday's 52 weeks */
+      const then = fillSeries([first], undefined, from)
+      const here = fillSeries(then.blocks, then.fill, yesterday)
+      expect(here.fill[S].through > then.fill[S].through).toBe(true)
+      vi.setSystemTime(lateYesterday)
+      await device({ settings: { seriesFill: here.fill }, blocks: here.blocks })
+      const { useMew, writesSettled } = await launch()
+      hook.at = at
+      hook.run = () => {
+        vi.setSystemTime(earlyToday)
+        useMew.getState().tick()
+      }
+      const restored = backup({ settings: { seriesFill: then.fill }, blocks: then.blocks })
+      expect(await useMew.getState().importData(restored)).toBe('restored')
+      await writesSettled()
+
+      const want = fillSeries(then.blocks, then.fill, today)
+      const days = (blocks: Block[]) =>
+        blocks
+          .filter((b) => b.recurringBlockId === S)
+          .map((b) => b.dayKey)
+          .sort()
+      const kept = await stored()
+      expect(days(useMew.getState().blocks)).toEqual(days(want.blocks))
+      expect(days(kept.blocks), 'every day up to 52 weeks ahead of today').toEqual(
+        days(want.blocks)
+      )
+      expect(kept.settings.seriesFill?.[S]).toEqual(want.fill[S])
+      expect(kept.settings.mewName).toBe('Mochi')
+    }
+  )
+})
+
+describe('task 171 (A1): a calendar sync while a restore lands', () => {
+  it.each([
+    ['during the import', 'during'],
+    ['after the import', 'after'],
+    ['once the import is on screen', null],
+  ] as const)(
+    'a pull that lands %s: the restored week stands, and one sync runs after it, on the restored calendars',
+    async (_, at) => {
+      const WORK = 'work@example.com'
+      const HOME = 'home@example.com'
+      await device({
+        settings: {
+          googleClientId: 'client-id',
+          calendars: [calendar(WORK, 'live')],
+          matrix: { [WORK]: HIDDEN },
+        },
+      })
+      const { useMew, writesSettled } = await launch()
+      await useMew.getState().warmCalendar()
+      /* the last sync ran a minute ago, so the five-minute one waits */
+      const synced = Date.now() - 60_000
+      useMew.setState({ lastSyncAt: synced })
+      /* a sync starts, and its listing is out while the restore begins */
+      remote.events = [
+        {
+          eventId: 'w1',
+          calId: WORK,
+          title: 'Team standup',
+          dayKey: TODAY,
+          startMin: 11 * 60,
+          endMin: 11 * 60 + 15,
+        },
+      ]
+      let letGo!: () => void
+      remote.hold = new Promise<void>((done) => (letGo = done))
+      const asked = new Promise<void>((done) => (remote.asked = done))
+      const syncing = useMew.getState().syncNow()
+      await asked
+      remote.asked = null
+      /* the listing comes back in the window (or once the import is
+         on screen), and the sync runs on */
+      const listingBack = async () => {
+        letGo()
+        await syncing
+      }
+      hook.at = at
+      hook.run = listingBack
+      const restored = backup({
+        settings: {
+          googleClientId: 'client-id',
+          calendars: [calendar(HOME, 'live')],
+          matrix: { [HOME]: HIDDEN },
+        },
+      })
+      expect(await useMew.getState().importData(restored)).toBe('restored')
+      if (!at) await listingBack()
+      await writesSettled()
+      const kept = await stored()
+      for (const blocks of [useMew.getState().blocks, kept.blocks])
+        expect(ids(blocks), 'the restored week, with nothing of the earlier pull').toEqual([
+          'kept-1',
+        ])
+      expect(kept.settings.calendars.map((c) => c.id)).toEqual([HOME])
+      /* one sync after the landing, on the restored profile's calendar */
+      await vi.waitFor(() => {
+        expect(useMew.getState().lastSyncAt).toBeGreaterThan(synced)
+        expect(useMew.getState().syncing).toBe(false)
+      })
+      await writesSettled()
+      expect(remote.listed, 'the earlier listing, then one on the restored calendar').toEqual([
+        WORK,
+        HOME,
+      ])
+      expect(ids((await stored()).blocks)).toEqual(['kept-1'])
     }
   )
 })
