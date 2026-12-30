@@ -798,8 +798,8 @@ const EX_DOORS: Record<string, string> = {
   nudgeAction: 'exReady, else tapOnceIn',
   bringBackRule: 'exReady, else tapOnceIn (the console line)',
   saveStandingPref: 'exReady, else tapOnceIn (the console line)',
-  pickWiderScope:
-    'task 136: pickChoice waits (exReady, else tapOnceIn) before the chip is spent; its own exReady stands behind',
+  pickChoice:
+    "task 136: a wider-scope tap waits (exReady, else tapOnceIn) before the chip is spent, then runs in the executors' chunk",
 }
 const FACTORY_DOORS: Record<string, string> = {
   speak: 'builds the turn executor; its tools run past the turn wait',

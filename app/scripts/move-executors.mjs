@@ -88,7 +88,6 @@ const EXEC_CTX_ENTRIES = `  get: StoreApi<MewState>['getState']
   forgetPrefCore: (pref: Pick<PrefPayload, 'kind' | 'match'>) => void
   histDurations: (s: MewState) => Map<string, TaskDuration>
   keepPrefs: (prefs: PrefPayload[]) => void
-  kindPatch: (b: Block, kind: ScopeKind) => EditPatch
   learnedRules: (s: MewState) => LearnedRule[]
   liftTombstones: (keys: string[]) => void
   logMemory: (ev: Omit<MewState['memory'][number], 'id' | 'ts'> & { ts?: number }) => void

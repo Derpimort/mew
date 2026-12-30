@@ -61,7 +61,6 @@ import {
   type SearchKind,
 } from '../domain/search'
 import { fillSeries } from '../domain/seriesFill'
-import type { ScopeKind } from '../domain/seriesWords'
 import { liveNow } from '../domain/liveNow'
 import {
   aggregates,
@@ -6016,60 +6015,6 @@ export const useMew = create<MewState>((set, get) => {
     return true
   }
 
-  /** Task 136: the field a pinned change set on one occurrence, as a patch
-      the wider scopes apply to the rest */
-  function kindPatch(b: Block, kind: ScopeKind): EditPatch {
-    return kind === 'title'
-      ? { title: b.title }
-      : kind === 'start'
-        ? { startMin: b.startMin }
-        : kind === 'span'
-          ? { startMin: b.startMin, endMin: b.endMin }
-          : { durationMin: week.duration(b) }
-  }
-
-  /** Task 136: a wider-scope tap. Its id carries the occurrence as the change
-      left it; changed since (moved, renamed, done or gone), it says so and the
-      week stays. Otherwise the same change reaches that scope, one undo step,
-      in the label's own words as the owner's line. */
-  function pickWiderScope(choice: ChatChoice): void {
-    /* pickChoice waited for the executors' chunk before the chip was spent;
-       this stands behind it */
-    if (!exReady()) return void tapOnceIn(() => pickWiderScope(choice))
-    post([{ id: uid(), role: 'user', body: choice.label, ts: nowFn() }])
-    const [head, kind, id, day, start, end, ...rest] = choice.id.split('|')
-    const title = rest.join('|')
-    const scope = head.slice(SERIES_SCOPE.length) as 'following' | 'series'
-    const s = get()
-    const todayKey = dayKey(new Date(s.nowMs))
-    const occ = s.blocks.find((b) => b.id === id)
-    if (
-      !occ ||
-      occ.status !== 'open' ||
-      occ.dayKey !== day ||
-      occ.startMin !== Number(start) ||
-      occ.endMin !== Number(end) ||
-      occ.title !== title
-    )
-      return post([mewMsg(dayPlanner!.scopeStale(title, day, todayKey))])
-    const k = kind as ScopeKind
-    /* the same change reaches the scope through the move and edit executors'
-       own scope path, pinned to this occurrence by its name, day and time */
-    const query = baseOf(occ.title)
-    const at = fmtTime(occ.startMin)
-    const fromDayOffset = Math.round((Date.parse(occ.dayKey) - Date.parse(todayKey)) / 86_400_000)
-    snapshotForUndo()
-    post([
-      mewMsg(
-        runChange(k === 'start' ? 'move' : 'edit', { query }, () =>
-          k === 'start'
-            ? ex().execMove({ query, at, toStartMin: occ.startMin, scope, fromDayOffset })
-            : ex().execEdit({ query, at, patch: kindPatch(occ, k), scope, fromDayOffset })
-        )
-      ),
-    ])
-  }
-
   /** A series' first block and the others, in day order. */
   function seriesParts(
     blocks: readonly Block[],
@@ -8608,7 +8553,6 @@ export const useMew = create<MewState>((set, get) => {
       histDurations,
       ingestBlockEvent,
       keepPrefs,
-      kindPatch,
       learnedRules,
       liftTombstones,
       logMemory,
@@ -8635,6 +8579,7 @@ export const useMew = create<MewState>((set, get) => {
       resolveNudge,
       retireDoneOffers,
       rulebookNow,
+      runChange,
       seriesParts,
       setBlocks,
       setDay,
@@ -10348,7 +10293,9 @@ export const useMew = create<MewState>((set, get) => {
         return
       }
       if (choice.id === REMOVE_NAMED) return removeNamed(choice)
-      if (choice.id.startsWith(SERIES_SCOPE)) return pickWiderScope(choice)
+      /* task 136: a wider-scope tap runs in the executors' chunk, which the
+         wait above brought in */
+      if (choice.id.startsWith(SERIES_SCOPE)) return ex().pickWiderScope(choice)
       /* task 185: the sample history goes to the brain too, as the owner's */
       if (choice.id === SAMPLE_SEND) {
         const { rows, settings, line } = sampleChunk.ready()!.sendAll(get())

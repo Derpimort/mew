@@ -256,7 +256,6 @@ export interface ExecCtx {
     owed?: boolean
   ) => void
   keepPrefs: (prefs: PrefPayload[]) => void
-  kindPatch: (b: Block, kind: ScopeKind) => EditPatch
   learnedRules: (s: MewState) => LearnedRule[]
   liftTombstones: (keys: string[]) => void
   logMemory: (ev: Omit<MewState['memory'][number], 'id' | 'ts'> & { ts?: number }) => void
@@ -320,6 +319,9 @@ export interface ExecCtx {
   resolveNudge: (msgId: string, label: string) => void
   retireDoneOffers: (b: Block) => void
   rulebookNow: () => ReturnType<typeof activePrefsFrom>
+  /** a change made through a tool: its receipt card, then the mark of the
+      week it left (task 136: a wider-scope tap runs here) */
+  runChange: (name: string, args: Record<string, unknown> | undefined, run: () => string) => string
   seriesParts: (
     blocks: readonly Block[],
     seriesId: string
@@ -341,6 +343,18 @@ export interface ExecCtx {
   snapshotHolds: boolean
   turnInFlight: boolean
   undoLeft: WeekMark | null
+}
+
+/** Task 136: the field a pinned change set on one occurrence, as a patch
+    the wider scopes apply to the rest */
+function kindPatch(b: Block, kind: ScopeKind): EditPatch {
+  return kind === 'title'
+    ? { title: b.title }
+    : kind === 'start'
+      ? { startMin: b.startMin }
+      : kind === 'span'
+        ? { startMin: b.startMin, endMin: b.endMin }
+        : { durationMin: week.duration(b) }
 }
 
 export function createExecutors(ctx: ExecCtx) {
@@ -366,7 +380,6 @@ export function createExecutors(ctx: ExecCtx) {
     histDurations,
     ingestBlockEvent,
     keepPrefs,
-    kindPatch,
     learnedRules,
     liftTombstones,
     logMemory,
@@ -393,6 +406,7 @@ export function createExecutors(ctx: ExecCtx) {
     resolveNudge,
     retireDoneOffers,
     rulebookNow,
+    runChange,
     seriesParts,
     set,
     setBlocks,
@@ -466,6 +480,46 @@ export function createExecutors(ctx: ExecCtx) {
     const msg = choicesMsg(o.body, o.choices)
     if (ctx.turnInFlight) ctx.pendingAltMsgs.push(msg)
     else queueMicrotask(() => post([msg]))
+  }
+
+  /** Task 136: a wider-scope tap (pickChoice waits for this chunk before the
+      chip is spent). Its id carries the occurrence as the change left it;
+      changed since (moved, renamed, done or gone), it says so and the week
+      stays. Otherwise the same change reaches that scope through the move
+      and edit executors' own scope path, pinned to the occurrence by its
+      name, day and time: one undo step, in the label's own words as the
+      owner's line. */
+  function pickWiderScope(choice: ChatChoice): void {
+    post([{ id: uid(), role: 'user', body: choice.label, ts: nowFn() }])
+    const [head, kind, id, day, start, end, ...rest] = choice.id.split('|')
+    const title = rest.join('|')
+    const scope = head.slice(SERIES_SCOPE.length) as 'following' | 'series'
+    const s = get()
+    const todayKey = dayKey(new Date(s.nowMs))
+    const occ = s.blocks.find((b) => b.id === id)
+    if (
+      !occ ||
+      occ.status !== 'open' ||
+      occ.dayKey !== day ||
+      occ.startMin !== Number(start) ||
+      occ.endMin !== Number(end) ||
+      occ.title !== title
+    )
+      return post([mewMsg(dayPlanner!.scopeStale(title, day, todayKey))])
+    const k = kind as ScopeKind
+    const query = baseOf(occ.title)
+    const at = fmtTime(occ.startMin)
+    const fromDayOffset = Math.round((Date.parse(occ.dayKey) - Date.parse(todayKey)) / 86_400_000)
+    snapshotForUndo()
+    post([
+      mewMsg(
+        runChange(k === 'start' ? 'move' : 'edit', { query }, () =>
+          k === 'start'
+            ? execMove({ query, at, toStartMin: occ.startMin, scope, fromDayOffset })
+            : execEdit({ query, at, patch: kindPatch(occ, k), scope, fromDayOffset })
+        )
+      ),
+    ])
   }
 
   /** Task 161 (round 5, the manager's ruling): a series the owner typed
@@ -4731,8 +4785,10 @@ export function createExecutors(ctx: ExecCtx) {
     execSuggestSlots,
     execUncomplete,
     execUndo,
+    pickWiderScope,
   }
 }
 
-/** what createExecutors hands back: the 29 executors, once the chunk is in */
+/** what createExecutors hands back: the 29 executors and the wider-scope
+    tap (task 136), once the chunk is in */
 export type Executors = ReturnType<typeof createExecutors>
