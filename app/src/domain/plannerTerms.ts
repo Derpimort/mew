@@ -330,7 +330,14 @@ export function followOrder<C extends SlotCandidate>(
             before: order.before,
           }
         : { ...first, score: best, why: orderKeptText(yOf(order)), after: yOf(order) },
-      ...later
+      /* the ranking breaks a tie for the earlier start, which for "after" is
+         the slot beside Y already; for "before" the earlier slots that tie it
+         rank one step under it, so the pick is the one beside Y */
+      ...(order.before != null
+        ? later.map((c) =>
+            c.score < best ? c : { ...c, score: Number((best - 0.001).toFixed(3)) }
+          )
+        : later)
     )
   }
   return out
