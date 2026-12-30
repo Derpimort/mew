@@ -12,7 +12,7 @@
 
 import { useState } from 'react'
 import { useMew } from '../../state/store'
-import { asDayDump } from '../../domain/parse'
+import { asDayDump } from '../../domain/parseWords'
 import { Button } from '../primitives'
 import { KeyProbeField } from './KeyProbeField'
 import { consoleUrl } from '../../adapters/model/validate'
