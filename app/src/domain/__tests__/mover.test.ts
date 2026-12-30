@@ -392,6 +392,21 @@ describe('task 170 — wayBack reads each field three ways', () => {
     )
   })
 
+  it("SEC 5b: a copy it holds as MEW's own keeps where its words came from, as the copy does now", () => {
+    /* the copy as the change took it (outsideText.ts ownCopy): its title still the invite's */
+    const taken: Block = { ...left, takenFrom: 'work' }
+    const marked = restoreGhosts([was], [taken])
+    const { back } = wayBack([{ ...taken, optional: true }], marked)
+    expect(back.get('plan')).toEqual({ ...copy, optional: true, takenFrom: 'work' })
+    /* renamed in new words since, the copy is the owner's alone */
+    const renamed = { ...taken, title: 'Roadmap session', takenFrom: undefined }
+    const { back: theirs } = wayBack([renamed], marked)
+    expect(back.get('plan')?.external).toBeUndefined()
+    expect(theirs.get('plan')).toMatchObject({ title: 'Roadmap session' })
+    expect(theirs.get('plan')?.takenFrom).toBeUndefined()
+    expect(theirs.get('plan')?.external).toBeUndefined()
+  })
+
   it('a copy linked again since keeps its link: the pick holds back only a link it would make', () => {
     const live = { ...left, title: 'Roadmap session', external: was.external }
     const { back, since } = wayBack([live], ghosts)

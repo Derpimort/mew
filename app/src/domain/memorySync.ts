@@ -10,7 +10,7 @@
 
 import { prefKey } from './prefMerge'
 import { isoWeekKey, PAGE_OF, type PageKind } from './memory'
-import { isSeedRow } from './seedRow'
+import { onNoPage } from './seedRow'
 import type { MemoryEvent } from './types'
 
 export { isoWeekKey, PAGE_OF, type PageKind }
@@ -33,9 +33,10 @@ export function stateKeyOf(ev: MemoryEvent): string | null {
 
 /** The page a row lives on; null for a rulebook row with nothing to key it
     by, a kind this build does not know, or the demo week's history (DS-1: it
-    lives on no page, so a day only the demo filled marks none). */
+    lives on no page, so a day only the demo filled marks none), or the sample
+    history an earlier MEW's seed wrote (task 185, the same rule). */
 export function refOf(ev: MemoryEvent): PageRef | null {
-  if (isSeedRow(ev)) return null
+  if (onNoPage(ev)) return null
   const page = PAGE_OF[ev.kind]
   if (page === 'preference' || page === 'learned_rule') {
     const key = stateKeyOf(ev)
@@ -76,7 +77,7 @@ export function refsOf(events: readonly MemoryEvent[]): PageRef[] {
    or week that was created here (`by` is this device, or absent on a row from
    before origins were stamped), plus rows adopted because their origin has no
    page for that period. The demo week's history is nobody's, so no page holds
-   it (DS-1). */
+   it (DS-1), and the sample history stays on this device (task 185). */
 export function rowsFor(
   ref: PageRef,
   memory: readonly MemoryEvent[],
@@ -91,7 +92,7 @@ export function rowsFor(
     return []
   }
   const owned = (e: MemoryEvent, period: string) => {
-    if (isSeedRow(e)) return false
+    if (onNoPage(e)) return false
     const origin = e.by ?? device
     return (
       origin === device ||

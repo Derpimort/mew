@@ -48,6 +48,9 @@ function fakeShell() {
   const openedUrls: string[] = []
   const invokes: { cmd: string; args?: Record<string, unknown> }[] = []
   const listeners = new Map<string, (e: { payload: unknown }) => void>()
+  /* every listen, in order: Tauri adds a listener per call, where the map
+     above keeps the last one for a name (task 188 B1 counts them) */
+  const listened: string[] = []
   let destroyed = false
   const t = {
     fs: {
@@ -113,6 +116,7 @@ function fakeShell() {
     },
     event: {
       listen: async (name: string, cb: (e: { payload: unknown }) => void) => {
+        listened.push(name)
         listeners.set(name, cb)
         return () => listeners.delete(name)
       },
@@ -127,6 +131,7 @@ function fakeShell() {
     openedUrls,
     invokes,
     listeners,
+    listened,
     isDestroyed: () => destroyed,
     win: { __TAURI_INTERNALS__: {}, __TAURI__: t },
   }
@@ -685,6 +690,89 @@ describe('desktop adapter', () => {
     expect(prevented).toBe(true)
     expect(flush).toHaveBeenCalledOnce()
     expect(shell.isDestroyed()).toBe(false)
+  })
+
+  /* task 188: a real exit asks for the backup that waits before the shell
+     stops the brain, and goes on when the webview answers */
+  it('exit flush: a dirty backup writes once, then the answer goes back; a clean one answers at once', async () => {
+    const shell = fakeShell()
+    vi.stubGlobal('window', shell.win)
+    let dirty = true
+    let release = () => {}
+    const flush = vi.fn(
+      () =>
+        new Promise<void>((resolve) => {
+          release = () => {
+            dirty = false
+            resolve()
+          }
+        })
+    )
+    registerCloseFlush(() => dirty, flush)
+    await Promise.resolve() // listen registration is async
+    const ask = shell.listeners.get('mew://flush-backup')
+    expect(ask).toBeDefined()
+    const answers = () => shell.invokes.filter((i) => i.cmd === 'backup_flushed').length
+
+    ask!({ payload: null })
+    expect(flush).toHaveBeenCalledOnce()
+    await Promise.resolve()
+    expect(answers()).toBe(0) // the copy is still being written
+    release()
+    await vi.waitFor(() => expect(answers()).toBe(1))
+    expect(flush).toHaveBeenCalledOnce()
+
+    /* clean: nothing to write, the answer goes back in the same turn */
+    ask!({ payload: null })
+    expect(flush).toHaveBeenCalledOnce()
+    expect(answers()).toBe(2)
+  })
+
+  /* task 188 B1: the backup and the brain outbox both register; the first
+     answer lets the exit go, so one listener answers for all of them, after
+     the last write that has work lands */
+  it('exit flush: one listener answers once, after every flush with work has landed', async () => {
+    const shell = fakeShell()
+    vi.stubGlobal('window', shell.win)
+    const quick = vi.fn(async () => {})
+    let release = () => {}
+    const writing = vi.fn(
+      () =>
+        new Promise<void>((resolve) => {
+          release = resolve
+        })
+    )
+    const clean = vi.fn(async () => {})
+    registerCloseFlush(() => true, quick)
+    registerCloseFlush(() => true, writing)
+    registerCloseFlush(() => false, clean)
+    await Promise.resolve()
+    expect(shell.listened.filter((name) => name === 'mew://flush-backup')).toHaveLength(1)
+    const answers = () => shell.invokes.filter((i) => i.cmd === 'backup_flushed').length
+
+    shell.listeners.get('mew://flush-backup')!({ payload: null })
+    expect(quick).toHaveBeenCalledOnce()
+    expect(writing).toHaveBeenCalledOnce()
+    expect(clean).not.toHaveBeenCalled()
+    await new Promise((r) => setTimeout(r, 0))
+    expect(answers()).toBe(0) // the quick one landed; the other is still writing
+    release()
+    await vi.waitFor(() => expect(answers()).toBe(1))
+  })
+
+  it('exit flush: a write that fails still answers, so the exit waits no longer than it must', async () => {
+    const shell = fakeShell()
+    vi.stubGlobal('window', shell.win)
+    const flush = vi.fn(async () => {
+      throw new Error('disk full')
+    })
+    registerCloseFlush(() => true, flush)
+    await Promise.resolve()
+    shell.listeners.get('mew://flush-backup')!({ payload: null })
+    await vi.waitFor(() =>
+      expect(shell.invokes.filter((i) => i.cmd === 'backup_flushed')).toHaveLength(1)
+    )
+    expect(flush).toHaveBeenCalledOnce()
   })
 })
 
