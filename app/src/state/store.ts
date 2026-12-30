@@ -65,7 +65,13 @@ import {
   type BatchSelector,
   type BatchSkip,
 } from '../domain/batch'
-import { search as searchDomain, type SearchHit, type SearchKind } from '../domain/search'
+import {
+  searchIndex,
+  searchIndexed,
+  type SearchHit,
+  type SearchIndex,
+  type SearchKind,
+} from '../domain/search'
 import {
   describeRrule,
   expandRrule,
@@ -3052,6 +3058,15 @@ export const useMew = create<MewState>((set, get) => {
     return ok
   }
 
+  /* what searchAll matches against, folded once per blocks, captures and
+     chat (PERF 13) */
+  let searchFolded: {
+    blocks: Block[]
+    captures: Capture[]
+    chat: ChatMessage[]
+    index: SearchIndex
+  } | null = null
+
   /* tray dot + tooltip (#283): recomputed per tick, pushed only on change —
      the shell repaints on block transitions and countdown-minute flips,
      never on the raw 5 s cadence. */
@@ -3567,9 +3582,15 @@ export const useMew = create<MewState>((set, get) => {
     /* SEC 2: what of the backup's this device keeps its own of, for the line */
     const theirs = (JSON.parse(json) as { settings?: Settings | null }).settings
     const aside = theirs ? restoredSettings(theirs, get().settings).aside : {}
+    /* task 151: the brain's pass running stops before the import, and none
+       starts until the restore is told to the outbox (or let go) */
+    if (kept) await records.quiesce().catch(() => {})
     /* the import forgets what landed on the brain in its own transaction,
        and leaves the rest of the restore to the outbox (M1) */
-    const report = await importTables(json, { restore: true })
+    const report = await importTables(json, { restore: true }).catch(async (err: unknown) => {
+      if (kept) await records.resume().catch(() => {})
+      throw err
+    })
     /* MEMORY S3: the brain gets the restored copy as new; nothing is
        retired. With the switch off, it happens when the switch is on. */
     if (kept) await records.restored().catch(() => {})
@@ -6949,26 +6970,22 @@ export const useMew = create<MewState>((set, get) => {
     lifeSeen = { blocks: get().blocks, print }
   }
   /** The life pass's line (round-299 R3): what it counts apart from work now
-      and how many blocks moved, with "put them back" (the blocks it moved, as
-      the preview's touches) */
+      and the titles that moved (task 145), with "put them back" (the blocks it
+      moved, as the preview's touches) */
   function lifeMovedMsg(changed: Block[], names: string[]): ChatMessage {
-    const n = changed.length
-    return choicesMsg(
-      `I count ${andList(names)} apart from work now: ${n} block${n === 1 ? '' : 's'}.`,
-      [
-        {
-          id: LIFE_BACK,
-          label: 'put them back',
-          reply: 'put them back',
-          /* a way back, live whatever is said after it, until it is picked */
-          lasting: true,
-          preview: {
-            ...noChangePreview(dayKey(new Date(get().nowMs))),
-            touches: changed.map((b) => ({ blockId: b.id, label: 'counts as work' })),
-          },
+    return choicesMsg(`I count ${andList(names)} apart from work now: ${movedTitles(changed)}.`, [
+      {
+        id: LIFE_BACK,
+        label: 'put them back',
+        reply: 'put them back',
+        /* a way back, live whatever is said after it, until it is picked */
+        lasting: true,
+        preview: {
+          ...noChangePreview(dayKey(new Date(get().nowMs))),
+          touches: changed.map((b) => ({ blockId: b.id, label: 'counts as work' })),
         },
-      ]
-    )
+      },
+    ])
   }
   /** "put them back": the blocks the pass moved that still wear its tag count
       as work again, as the owner's, so no later pass moves them; one undo step */
@@ -6981,13 +6998,14 @@ export const useMew = create<MewState>((set, get) => {
           .map((b) => b.id)
       )
       if (!back.size) return 'Those blocks count as work already, so everything stays as it is.'
+      const moved = get().blocks.filter((b) => back.has(b.id))
       setBlocks(
         get().blocks.map((b) =>
           back.has(b.id) ? { ...b, tag: 'work' as const, tagBy: 'owner' as const } : b
         )
       )
       const n = back.size
-      return `Put back: ${n} block${n === 1 ? '' : 's'} count${n === 1 ? 's' : ''} as work again, and keep${n === 1 ? 's' : ''} that tag as yours.`
+      return `Put back: ${movedTitles(moved)} count${n === 1 ? 's' : ''} as work again, and keep${n === 1 ? 's' : ''} that tag as yours.`
     })
     post([mewMsg(line)])
   }
@@ -11524,9 +11542,16 @@ export const useMew = create<MewState>((set, get) => {
             }
             if (acted || spoke || live.buffer.trim()) {
               /* the week already changed (or MEW already spoke — including a
-                 row a tool card closed, #282) — finish honestly, don't replay */
+                 row a tool card closed, #282) — finish honestly, don't replay.
+                 A transport that knows why the turn ended says so in its own
+                 line (SEC 6: the plan signed out between two steps). */
+              const own = mewNoteOf(err)
               post([
-                mewMsg(`(The connection hiccuped mid-thought — everything above did go through.)`),
+                mewMsg(
+                  own
+                    ? `(${own}. Everything above did go through.)`
+                    : `(The connection hiccuped mid-thought — everything above did go through.)`
+                ),
               ])
               return
             }
@@ -13682,11 +13707,21 @@ export const useMew = create<MewState>((set, get) => {
 
     searchAll(query: string) {
       const s = get()
-      return searchDomain({
+      /* PERF 13: the palette's first keystroke folds what it searches, and
+         the next ones reuse it while the blocks, captures and chat stay */
+      if (
+        searchFolded?.blocks !== s.blocks ||
+        searchFolded.captures !== s.captures ||
+        searchFolded.chat !== s.chat
+      )
+        searchFolded = {
+          blocks: s.blocks,
+          captures: s.captures,
+          chat: s.chat,
+          index: searchIndex(s.blocks, s.captures, s.chat),
+        }
+      return searchIndexed(searchFolded.index, {
         query,
-        blocks: s.blocks,
-        captures: s.captures,
-        chat: s.chat,
         weekKeys: weekKeys(new Date(s.nowMs)),
         nowMs: s.nowMs,
       })
@@ -13992,6 +14027,20 @@ function restoreAsideLine(aside: RestoreAside): string {
   return `${own}${ready}`
 }
 
+/** Task 145: the blocks the life pass moved, by title: up to three titles (one
+    several blocks hold says how many), then how many blocks more */
+function movedTitles(blocks: Block[]): string {
+  const by = new Map<string, number>()
+  for (const b of blocks) {
+    const t = b.title.split('—')[0].trim()
+    by.set(t, (by.get(t) ?? 0) + 1)
+  }
+  const named = [...by].map(([t, k]) => (k > 1 ? `${t} (${k} blocks)` : t))
+  if (named.length <= 3) return andList(named)
+  const rest = [...by.values()].slice(3).reduce((n, k) => n + k, 0)
+  return `${named.slice(0, 3).join(', ')} and ${rest} more block${rest === 1 ? '' : 's'}`
+}
+
 /** #90: the spoken names of the blocks with `ids`, in id order, each title once */
 function namesOfBlocks(blocks: Block[], ids: string[]): string[] {
   const names: string[] = []
@@ -14074,6 +14123,8 @@ declare global {
     __mewReset?: () => Promise<void>
     /** Dev/scenario helper: patch settings programmatically (e.g. inject a test key). */
     __mewConfigure?: (patch: Partial<Settings>) => void
+    /** Dev/scenario helper: true once hydrate has landed (the proofs configure after it). */
+    __mewHydrated?: () => boolean
     /** Dev/scenario helper: force the #25 sync pause so the paused/reconnect
         Settings state is shootable keylessly (the real trigger is a dead
         desktop token, which no keyless CI lane can produce). */
@@ -14160,6 +14211,7 @@ if (typeof window !== 'undefined') {
   window.__mewConfigure = (patch) => {
     useMew.getState().updateSettings(patch)
   }
+  window.__mewHydrated = () => useMew.getState().hydrated
   window.__mewPauseSync = () => {
     useMew.setState({ needsReconnect: true })
   }

@@ -34,6 +34,7 @@ import { findChromium } from './lib/chromium.mjs'
 import { mkdirSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import { configure } from './lib/configure.mjs'
 
 const base = process.argv[2] ?? 'http://localhost:5199'
 const t = process.argv[3] ?? '9:55'
@@ -62,7 +63,7 @@ await page.waitForSelector('.nx-stage')
    migrating it to the harness the night before a promotion is a bigger change
    than the one that was needed. The WAIT is half the fix — configuring the flag
    without waiting for the scrim to detach just races it. */
-await page.evaluate(() => window.__mewConfigure?.({ hasSeenOnboarding: true }))
+await configure(page, { hasSeenOnboarding: true })
 await page.waitForSelector('.ob-scrim', { state: 'detached', timeout: 5000 }).catch(() => {})
 await page.waitForTimeout(900)
 
