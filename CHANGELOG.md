@@ -163,7 +163,8 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   names. "Next friday" said on a Friday is the Friday a week on, with today one tap away, and
   "add" always makes a new block, with moving the one already there one tap away. A list typed into
   the first-run "plan my day" box ("paperwork 1h, fitness 40 min, …") now lands on today, as the
-  same words after "plan my day:" do in chat.
+  same words after "plan my day:" do in chat. "Block gym at 7" holds 19:00 and says so, with 7:00
+  one tap away, and "2.30pm" reads as 14:30.
 
 ### Use your ChatGPT plan
 
