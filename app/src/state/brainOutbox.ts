@@ -220,32 +220,33 @@ function idsPrint(events: readonly MemoryEvent[]): string {
 
 /** PERF 9: one memory array grouped by day once, instead of read whole for
     each day of a pass: each day's events in memory's order, and where each
-    id is held (its day, or NOT_A_DAY for a row of another kind, or MANY when
-    rows share the id across places). */
-const NOT_A_DAY = '\u0000'
-const MANY = '\u0001'
+    id is held (its day, or null for a row of another kind; `many` holds the
+    ids rows share across places). Neither mark is a string, so no day key
+    can pass for one (review nit). */
 interface DayIndex {
   of: readonly MemoryEvent[]
   slice: (day: string) => DaySlice
 }
 export function indexDays(memory: readonly MemoryEvent[]): DayIndex {
   const days = new Map<string, MemoryEvent[]>()
-  const place = new Map<string, string>()
+  const place = new Map<string, string | null>()
+  const many = new Set<string>()
   for (const event of memory) {
-    const day = isDayEvent(event) ? event.dayKey : NOT_A_DAY
-    if (day !== NOT_A_DAY) {
+    const day = isDayEvent(event) ? event.dayKey : null
+    if (day !== null) {
       const rows = days.get(day)
       if (rows) rows.push(event)
       else days.set(day, [event])
     }
-    place.set(event.id, !place.has(event.id) || place.get(event.id) === day ? day : MANY)
+    if (!place.has(event.id)) place.set(event.id, day)
+    else if (place.get(event.id) !== day) many.add(event.id)
   }
   return {
     of: memory,
     slice: (day) => ({
       of: memory,
       rows: days.get(day) ?? [],
-      elsewhere: (id) => place.has(id) && place.get(id) !== day,
+      elsewhere: (id) => many.has(id) || (place.has(id) && place.get(id) !== day),
     }),
   }
 }

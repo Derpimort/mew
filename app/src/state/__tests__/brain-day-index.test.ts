@@ -404,4 +404,20 @@ describe('PERF 9: the day loop reads memory, marks and pages by day once per pas
       before: [memory[1], moved[2]],
     })
   })
+
+  /* review nit: where an id is held is marked outside the string domain, so
+     no day key passes for "a row of another kind" or "more than one place"
+     (the reader admits only dated slugs today; the index does not rely on it) */
+  it('no day key passes for a mark of where an id is held', () => {
+    const memory: MemoryEvent[] = [
+      { id: 'rule', ts: 1, kind: 'preference', dayKey: '2026-12-01' },
+      { id: 'twice', ts: 2, kind: 'completed', dayKey: '2026-12-28', by: ME },
+      { id: 'twice', ts: 3, kind: 'completed', dayKey: '2026-12-29', by: ME },
+    ]
+    const index = indexDays(memory)
+    for (const day of ['\u0000', '\u0001', '', 'null', '2026-12-28', '2026-12-29'])
+      for (const id of ['rule', 'twice'])
+        expect(index.slice(day).elsewhere(id), `${JSON.stringify(day)} ${id}`).toBe(true)
+    expect(index.slice('2026-12-29').elsewhere('never')).toBe(false)
+  })
 })
