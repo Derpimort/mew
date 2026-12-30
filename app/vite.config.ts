@@ -67,8 +67,13 @@ const vendorPackages = pkg(
 const motionPackages = pkg('motion', 'framer-motion', 'motion-dom', 'motion-utils')
 const motionFirstPaint =
   /[\\/]node_modules[\\/](?:motion[\\/]dist[\\/]es[\\/]react|framer-motion[\\/]dist[\\/]es[\\/](?:render[\\/]components[\\/]m[\\/]proxy|components[\\/](?:LazyMotion|AnimatePresence)[\\/]index|utils[\\/]reduced-motion[\\/]use-reduced-motion))\.mjs$/
+/* Vite's preload helper, which every import() in the build calls. It rode
+   vendor as a dependency of Motion's own import() of layout and drag; with
+   those gone from the build it would land in main (1.6 KB), so vendor names it. */
+const preloadHelper = '\0vite/preload-helper.js'
 const vendorModule = (id: string) =>
-  vendorPackages.test(id) && (!motionPackages.test(id) || motionFirstPaint.test(id))
+  id === preloadHelper ||
+  (vendorPackages.test(id) && (!motionPackages.test(id) || motionFirstPaint.test(id)))
 
 /* `vite preview` serves the build under the web CSP the app ships with
    (docker/security-headers.conf), so every proof run against it meets the same
