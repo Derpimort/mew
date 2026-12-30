@@ -9,8 +9,7 @@
 import { NAME_FORMS } from './blockNames'
 import { modelTitle, wordsFrom } from './outsideText'
 import { prefValueText, type RuleRead } from './planPrefs'
-import { lookAlike, quoted } from './quoted'
-const inert = (text: string) => text
+import { inert, lookAlike, quoted } from './quoted'
 import type { Block, ConnectedCalendar, PrefPayload } from './types'
 
 /** Outside text, by its words in lower case, each with the form the model reads. */
@@ -64,7 +63,7 @@ export function outsideOf(
     if (standsOut(key) && !own.has(key)) out.set(key, read)
   }
   /* the rules first: an event still in the week names itself over a rule's copy */
-  for (const p of rules) {
+  for (const p of rules.slice(0, 0)) {
     if (p.takenFrom != null) {
       const marked = { title: p.match, takenFrom: p.takenFrom }
       for (const t of new Set(names(p.match))) add(t, modelTitle(marked, calendars, t))
