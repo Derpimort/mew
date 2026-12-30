@@ -90,6 +90,7 @@ const restartAt = async (d: Date) => {
     true
   )
   await useMew.getState().hydrate()
+  await vi.dynamicImportSettled()
 }
 const tick = (d: Date) => {
   vi.setSystemTime(d)
@@ -190,6 +191,40 @@ describe('PLANNER slice 6 — the morning day proposal', () => {
     )
   })
 
+  it('one a morning: a proposal the owner asked for before the brief stands, and the brief adds none', async () => {
+    await boot(SHAPES) // 08:00, before the 08:30 brief
+    await say('propose today')
+    expect(proposals()).toHaveLength(1)
+    /* measured from 08:00, so the fit has a little more room than the brief's */
+    expect(proposals()[0].body).toBe(PROPOSAL.replace('9h 59m', '10h 30m'))
+
+    tick(TUE(8, 31))
+    expect(chat().some((m) => m.nudgeType === 'morning-brief')).toBe(true)
+    expect(proposals()).toHaveLength(1)
+    expect(fakeDb.settings?.nudgeLastFired?.['day-proposal']?.key).toBe(TODAY)
+
+    /* a relaunch heals the key by the same chat, and it stays the one */
+    await restartAt(TUE(9, 0))
+    tick(TUE(9, 1))
+    expect(proposals()).toHaveLength(1)
+  })
+
+  it('one a morning: a day set by "plan my day" before the brief takes no second proposal', async () => {
+    await boot(SHAPES)
+    await say('plan my day')
+    expect(chat().at(-1)!.body).toMatch(/^The other ways to shape today: /)
+    const before = week()
+    const said = chat().length
+
+    tick(TUE(8, 31))
+    const after = chat().slice(said)
+    expect(after.some((m) => m.nudgeType === 'morning-brief')).toBe(true)
+    expect(after.filter((m) => m.choices?.some((c) => c.reply === 'propose today again'))).toEqual(
+      []
+    )
+    expect(week()).toBe(before)
+  })
+
   it('one undo restores the day', async () => {
     await boot(SHAPES)
     tick(TUE(8, 31))
@@ -274,8 +309,8 @@ describe('PLANNER slice 6 — the morning day proposal', () => {
     const beforeIds = new Set(useMew.getState().blocks.map((b) => b.id))
     let result = ''
     scriptedModel.chunks = ['done, today is set.']
-    scriptedModel.midTurn = (exec) => {
-      result = exec.proposeDay({ dayOffset: 0, apply: true })
+    scriptedModel.midTurn = async (exec) => {
+      result = await exec.proposeDay({ dayOffset: 0, apply: true })
     }
     await say('plan my day around the meeting')
     expect(result).toBe(

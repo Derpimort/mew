@@ -193,6 +193,7 @@ async function fresh(
     true
   )
   await useMew.getState().hydrate()
+  await vi.dynamicImportSettled() // the day planner's chunk (PLANNER slice 6)
 }
 
 const chat = () => useMew.getState().chat

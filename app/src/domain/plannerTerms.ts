@@ -193,3 +193,13 @@ export function rankFor(
 export function outranks(a: number | null, b: number | null): boolean {
   return a != null && (b == null || a < b)
 }
+
+/** A day's pieces as one line: "lunch 11:00–12:00 · personal time 19:00–21:00"
+    (PLANNER slice 6; the proposal, its receipt and propose_day's result). */
+export function piecesLine(
+  pieces: readonly { title: string; startMin: number; endMin: number }[]
+): string {
+  return pieces
+    .map((x) => `${x.title.toLowerCase()} ${fmtTime(x.startMin)}–${fmtTime(x.endMin)}`)
+    .join(' · ')
+}

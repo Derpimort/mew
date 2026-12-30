@@ -92,7 +92,7 @@ function mockExec(): ToolExecutor & { calls: string[] } {
         ? 'Today fits at your maximums with 1h to spare.'
         : 'Priorities, in order: 1 fitness'
     }),
-    proposeDay: vi.fn((args: { dayOffset?: number; apply?: boolean }) => {
+    proposeDay: vi.fn(async (args: { dayOffset?: number; apply?: boolean }) => {
       calls.push(`proposeDay:${args.dayOffset ?? 0}:${args.apply ? 'apply' : 'offer'}`)
       return args.apply ? 'Today is set: lunch 12:00–12:45.' : 'CHOICES_POSTED: proposal'
     }),

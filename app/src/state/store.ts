@@ -262,7 +262,8 @@ import {
   typedRemoveAnswer,
 } from '../domain/choices'
 import { chipReplyEffect, chipStillMeans } from '../domain/chipEffect'
-import { piecesLine, proposeDay, type DayProposal } from '../domain/dayProposal'
+import type { DayProposal } from '../domain/dayProposal'
+import { piecesLine } from '../domain/plannerTerms'
 import {
   editedSpan,
   ghostOf,
@@ -1128,6 +1129,40 @@ function loadReplyReader(): Promise<void> {
   )
   return replyReaderLoad
 }
+
+/* The day planner (domain/dayProposal.ts, PLANNER slice 6) runs once a
+   morning and on propose_day, so it loads in its own chunk the same way:
+   hydrate starts it, the morning pass waits for it before it burns its key,
+   and propose_day awaits it. */
+let dayPlanner: typeof import('../domain/dayProposal') | null = null
+let dayPlannerLoad: Promise<void> | null = null
+
+/** Load the day planner once; a failed chunk load tries again on the next
+    call. Resolves when the attempt ends (`dayPlanner` says whether it is in). */
+function loadDayPlanner(): Promise<void> {
+  dayPlannerLoad ??= import('../domain/dayProposal').then(
+    (m) => {
+      dayPlanner = m
+    },
+    () => {
+      dayPlannerLoad = null
+    }
+  )
+  return dayPlannerLoad
+}
+
+/** PLANNER slice 6, one a morning: today's chat already holds a proposal for
+    today, whichever path posted it (the morning pass, the owner's "propose
+    today", a model's offer, or the other shapes after a set day). Every such
+    chip asks for today again. The morning pass and hydrate's heal both read it. */
+export function holdsTodayProposal(chat: readonly ChatMessage[], todayKey: string): boolean {
+  return chat.some(
+    (m) =>
+      dayKey(new Date(m.ts)) === todayKey &&
+      (m.choices ?? []).some((c) => DAY_SHAPE_CHIPS.has(c.id) && c.reply === 'propose today again')
+  )
+}
+const DAY_SHAPE_CHIPS = new Set(['day-use', 'day-min', 'day-meals'])
 
 /** What a chip's preview reads besides the week: the owner's hours, meeting
     buffer and plan-mode gear, and execPlan's length resolver. */
@@ -2792,6 +2827,14 @@ export const useMew = create<MewState>((set, get) => {
         ? ('pacing' as const)
         : undefined
 
+  /** "today", "tomorrow", or the weekday's name ("Sunday"), for the
+      proposal's lines; `Cap` starts a sentence with it. */
+  const dayName = (key: string, todayKey: string) => {
+    const w = dayWord(key, todayKey)
+    return w === 'today' || w === 'tomorrow' ? w : fmtDowLong(key)
+  }
+  const Cap = (t: string) => `${t.charAt(0).toUpperCase()}${t.slice(1)}`
+
   /** Whether a day's ghosts still land as drawn: with its removes gone,
       each add sits in free air, and today's are ahead of the clock. */
   function dayLands(p: OptionPreview): boolean {
@@ -2833,8 +2876,7 @@ export const useMew = create<MewState>((set, get) => {
     }
     setBlocks(blocks)
     const key = adds[0]?.dayKey ?? todayKey
-    const day = dayWord(key, todayKey) ?? fmtDowLong(key)
-    return `${day.charAt(0).toUpperCase()}${day.slice(1)} is set: ${piecesLine(adds)}. "undo that" takes it back in one step.`
+    return `${Cap(dayName(key, todayKey))} is set: ${piecesLine(adds)}. "undo that" takes it back in one step.`
   }
 
   /** A tap on a proposal chip: the day it previewed, one undo step. False
@@ -2843,15 +2885,31 @@ export const useMew = create<MewState>((set, get) => {
   function applyDayGhosts(p: OptionPreview): boolean {
     if (!dayLands(p)) return false
     snapshotForUndo()
+    const todayKey = dayKey(new Date(get().nowMs))
+    /* the card names where the day lands, like any placing: "today 11:00–12:00 +3 more" */
+    const places = p.ghosts
+      .filter((g) => g.kind === 'add')
+      .map((g) => ({
+        title: g.title,
+        dayOffset: Math.round(
+          (fromDayKey(g.dayKey).getTime() - fromDayKey(todayKey).getTime()) / 86_400_000
+        ),
+        startMin: g.startMin,
+        endMin: g.endMin,
+      }))
+    const again = `"propose ${dayName(p.ghosts.find((g) => g.kind === 'add')?.dayKey ?? todayKey, todayKey)} again" shapes it from the day as it stands`
     try {
       const line = runChange(
         'plan',
-        { places: p.ghosts.filter((g) => g.kind === 'add').length },
-        () => setDay(p) ?? 'The day moved as MEW set it, so everything stays as it is.'
+        { places, todayKey },
+        () =>
+          setDay(p) ??
+          `The day changed while MEW was setting it, so everything stays as it is; ${again}.`
       )
       post([mewMsg(line)])
     } catch (err) {
       log.error('pickChoice/applyDayGhosts', {}, err)
+      post([mewMsg(`The day stays as it is for now; ${again}.`)])
     }
     return true
   }
@@ -2864,8 +2922,8 @@ export const useMew = create<MewState>((set, get) => {
     todayKey: string,
     applied: Block[] | null = null
   ): ChatMessage {
-    const word = dayWord(pr.dayKey, todayKey) ?? fmtDowLong(pr.dayKey)
-    const Word = `${word.charAt(0).toUpperCase()}${word.slice(1)}`
+    const word = dayName(pr.dayKey, todayKey)
+    const Word = Cap(word)
     const reply = `propose ${word} again`
     const back = (applied ?? []).map((b) => ghostOf('remove', b))
     const chip = (o: DayProposal['recommended']): ChatChoice => ({
@@ -2907,18 +2965,25 @@ export const useMew = create<MewState>((set, get) => {
     )
   }
 
-  /** The live inputs of a proposal for `key`. */
+  /** The live inputs of a proposal for `key` (the planner is in: the pass and
+      propose_day both wait for it). */
   function proposalFor(key: string): DayProposal | null {
     const s = get()
     const now = new Date(s.nowMs)
-    return proposeDay(s.blocks, key, activePrefsFrom(s.memory, brainOn() ? brainPrefs : null), {
-      todayKey: dayKey(now),
-      nowMin: minOfDay(now),
-      hours: plannableOf(s.settings),
-      meals: s.settings.sustenance === 'off' ? null : s.settings.sustenanceMeals,
-      learned: learnedRules(s),
-      bufferMin: s.settings.meetingBufferMin ?? 0,
-    })
+    if (!dayPlanner) return null
+    return dayPlanner.proposeDay(
+      s.blocks,
+      key,
+      activePrefsFrom(s.memory, brainOn() ? brainPrefs : null),
+      {
+        todayKey: dayKey(now),
+        nowMin: minOfDay(now),
+        hours: plannableOf(s.settings),
+        meals: s.settings.sustenance === 'off' ? null : s.settings.sustenanceMeals,
+        learned: learnedRules(s),
+        bufferMin: s.settings.meetingBufferMin ?? 0,
+      }
+    )
   }
 
   /** propose_day: the proposal for a day. Asked for (`apply`), the day is set
@@ -2928,17 +2993,19 @@ export const useMew = create<MewState>((set, get) => {
     const s = get()
     const todayKey = dayKey(new Date(s.nowMs))
     const key = addDaysKey(todayKey, args.dayOffset ?? 0)
-    const word = dayWord(key, todayKey) ?? fmtDowLong(key)
+    const word = dayName(key, todayKey)
+    if (!dayPlanner)
+      return `The day planner is still loading, so ${word} stays as it is for now; ask again in a moment and MEW shapes it.`
     const pr = proposalFor(key)
     if (!pr)
-      return `${word.charAt(0).toUpperCase()}${word.slice(1)} already holds what your rules and meals ask of it, so the day stays as it is.`
+      return `${Cap(word)} already holds what your rules and meals ask of it, so the day stays as it is.`
     if (!args.apply) {
       post([dayProposalMsg(pr, todayKey)])
       return `${CHOICES_POSTED}: the proposal for ${word} is on screen (${piecesLine(pr.recommended.pieces)}). END your turn here; the owner's tap sets the day.`
     }
     const before = new Set(get().blocks.map((b) => b.id))
     if (setDay(pr.recommended.preview) == null)
-      return `${word.charAt(0).toUpperCase()}${word.slice(1)} moved while MEW was shaping it; ask again and MEW shapes it from the day as it stands.`
+      return `${Cap(word)} moved while MEW was shaping it; ask again and MEW shapes it from the day as it stands.`
     const applied = get().blocks.filter((b) => !before.has(b.id))
     if (pr.alternates.length) {
       const msg = dayProposalMsg(pr, todayKey, applied)
@@ -2946,7 +3013,7 @@ export const useMew = create<MewState>((set, get) => {
       else queueMicrotask(() => post([msg]))
     }
     const notes = notesText(pr.recommended.preview.notes)
-    return `${word.charAt(0).toUpperCase()}${word.slice(1)} is set: ${piecesLine(pr.recommended.pieces)}.${notes ? ` ${notes}.` : ''}${pr.alternates.length ? ` The other options, one tap away on screen: ${pr.alternates.map((a) => `${a.label} (${piecesLine(a.pieces)})`).join('; ')}.` : ''} "undo that" takes it back in one step.`
+    return `${Cap(word)} is set: ${piecesLine(pr.recommended.pieces)}.${notes ? ` ${notes}.` : ''}${pr.alternates.length ? ` The other options, one tap away on screen: ${pr.alternates.map((a) => `${a.label} (${piecesLine(a.pieces)})`).join('; ')}.` : ''} "undo that" takes it back in one step.`
   }
 
   /** Apply a picked alternative's preview through the executor (design 1.5):
@@ -3272,7 +3339,18 @@ export const useMew = create<MewState>((set, get) => {
     const nowMin = minOfDay(now)
     if (nowMin < s.settings.briefMin) return
     if (s.engine.lastFired['day-proposal']?.key === todayKey) return
+    /* the planner loads in its own chunk: the pass runs once it is in, and
+       the key burns only then */
+    if (!dayPlanner) {
+      void loadDayPlanner().then(() => {
+        if (dayPlanner) runDayProposalPass()
+      })
+      return
+    }
     burnDayProposalKey(todayKey, s.nowMs)
+    /* one a morning: the owner's ask or a model's offer already put today's
+       proposal on screen, and that one stands */
+    if (holdsTodayProposal(s.chat, todayKey)) return
     const pr = proposalFor(todayKey)
     if (!pr) return // the day already holds it all: checked, and quiet
     const msg = dayProposalMsg(pr, todayKey)
@@ -7465,16 +7543,19 @@ export const useMew = create<MewState>((set, get) => {
         closeStreamRow()
         return runToolWithCard('analyze', { dayOffset: d }, () => execAnalyze(d)) // read-only: not an action
       },
-      proposeDay: (args) => {
+      proposeDay: async (args) => {
         /* PLANNER 6: asked for, the day is set at once (one undo step) and the
            other shapes wait as chips; proposed, the chips message is the visible
-           artifact and the week stays as it is (the #254 discipline) */
+           artifact and the week stays as it is (the #254 discipline). The
+           planner loads in its own chunk, so the call waits for it first. */
         onAct()
         working(args.apply ? 'setting the day…' : 'shaping the day…')
         closeStreamRow()
+        await loadDayPlanner()
+        const todayKey = dayKey(new Date(get().nowMs))
         if (!args.apply) return execProposeDay(args)
         snapshotForUndo()
-        return runChange('proposeDay', { dayOffset: args.dayOffset, apply: true }, () =>
+        return runChange('proposeDay', { dayOffset: args.dayOffset, apply: true, todayKey }, () =>
           execProposeDay(args)
         )
       },
@@ -7802,12 +7883,8 @@ export const useMew = create<MewState>((set, get) => {
            never landed, so drop the key and it re-runs (the re-run writes a
            fresh key, so once-per-day still holds; a day that needs nothing
            stays quiet on the re-run too) */
-        if (lastFired['day-proposal']?.key === bootDay) {
-          const said = loaded.chat.some(
-            (m) => m.choices?.some((c) => c.id === 'day-use') && dayKey(new Date(m.ts)) === bootDay
-          )
-          if (!said) delete lastFired['day-proposal']
-        }
+        if (lastFired['day-proposal']?.key === bootDay && !holdsTodayProposal(loaded.chat, bootDay))
+          delete lastFired['day-proposal']
         /* a `running` tool card in storage means the app closed mid-tool —
            replay it honestly as `interrupted`, never as a live shimmer (#282) */
         const cards = interruptStoredToolCards(loaded.chat)
@@ -7831,6 +7908,7 @@ export const useMew = create<MewState>((set, get) => {
       if (isTauri()) void syncCaptureHotkey(get().settings.globalCaptureHotkey)
       /* the week is set: the chip reply reader loads in its own chunk now */
       const reader = loadReplyReader()
+      void loadDayPlanner()
       runTickEngine({ skipLearn: true })
       /* an update announced during boot waits for chat to exist */
       if (stagedUpdateVersion) {

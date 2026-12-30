@@ -59,7 +59,8 @@ function quietIfChoices(out: string): string {
   return out.startsWith(CHOICES_POSTED) ? '' : out
 }
 
-/** Apply a parsed intent through the executor; returns the reply text.
+/** Apply a parsed intent through the executor; returns the reply text (a
+    promise for the one intent whose executor loads code first: proposeDay).
     Shared by the rules and Ollama adapters. */
 export function runIntent(
   intent: ScheduleIntent,
@@ -67,7 +68,7 @@ export function runIntent(
   ctx: WeekContext,
   rawText: string,
   planMode: PlanMode = 'auto'
-): string {
+): string | Promise<string> {
   switch (intent.kind) {
     case 'plan': {
       const places = intent.places ?? []
@@ -429,7 +430,7 @@ export function createRulesAdapter(now: () => Date, planMode: PlanMode = 'auto')
         }
       }
       /* the floor SPEAKS the tool result, so model-only notes stay out (#119) */
-      yield ownerView(runIntent(intent, exec, ctx, last, planMode))
+      yield ownerView(await runIntent(intent, exec, ctx, last, planMode))
     },
   }
 }

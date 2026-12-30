@@ -420,11 +420,6 @@ export function proposeDay(
   return { dayKey, fit, recommended, alternates: alternates.slice(0, 2), waits: rec.waits }
 }
 
-/** The pieces as one line: "lunch 11:00–12:00 · personal time 19:00–21:00". */
-export function piecesLine(
-  pieces: readonly Pick<DayPiece, 'title' | 'startMin' | 'endMin'>[]
-): string {
-  return pieces
-    .map((x) => `${x.title.toLowerCase()} ${fmtTime(x.startMin)}–${fmtTime(x.endMin)}`)
-    .join(' · ')
-}
+/* the pieces' one line lives in plannerTerms, which the store reads without
+   loading this module (it loads lazily: the morning pass and propose_day) */
+export { piecesLine } from './plannerTerms'
