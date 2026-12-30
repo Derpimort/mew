@@ -87,6 +87,9 @@ const h = vi.hoisted(() => ({
      something run once at the next read of the put-back's copy */
   readTicks: 0,
   inRead: null as null | (() => Promise<void>),
+  /* task 188 m4: the next backup writes wait at the disk, one gate each,
+     in the order they reach it */
+  writeGates: [] as Promise<void>[],
   ingests: [] as string[],
   /* task 141: the way back is read through the shell's own code, over a
      stand-in disk where a copy can be there and not open */
@@ -292,6 +295,8 @@ vi.mock('../../adapters/desktop', () => {
          dated copy alone, which leaves mew-backup.json as it is: the log
          names which. A dated write answers with the name it wrote. */
       writeBackup: async (json: string, opts: { datedOnly?: boolean } = {}) => {
+        const gate = h.writeGates.shift()
+        if (gate) await gate
         if (opts.datedOnly) {
           h.ops.push('dated')
           return 'mew-backup-2026-06-10.json'
@@ -599,6 +604,7 @@ beforeEach(() => {
   h.shellTicks = 0
   h.readTicks = 0
   h.inRead = null
+  h.writeGates = []
   h.ingests = []
   setBrainRecords(true)
   /* a brain MEW has moved into */
@@ -2463,9 +2469,13 @@ describe("task 113 — this device's machine keys, through every door", () => {
     })
     await run(5_000)
   }
+  /* the window closes while it lands: each close hook with work is asked,
+     as the shell asks it, and the landing goes on (task 188 m4: the
+     backup's flush now answers once the write it asked for has landed,
+     which is after the landing) */
   const flushInWindow = () => {
     h.inWindow = async () => {
-      for (const c of h.closers) if (c.dirty()) await c.flush()
+      for (const c of h.closers) if (c.dirty()) void c.flush()
     }
   }
   /* what the disk did from here on: what it kept, and in what order */
@@ -2752,8 +2762,11 @@ describe("task 113 — this device's machine keys, through every door", () => {
       await run(5_000)
       expect(h.failAt).toBeNull()
       expect(mewSaid(/^Put back:/)).toEqual([])
-      /* the backup is flushed while the start's resume reads the put-back's copy */
-      h.inRead = flush
+      /* the backup is flushed while the start's resume reads the put-back's
+         copy: asked, as the shell asks it, while the resume lands */
+      h.inRead = async () => {
+        for (const c of h.closers) if (c.dirty()) void c.flush()
+      }
       await relaunch()
       expect(h.inRead).toBeNull()
       expect(mewSaid(/^Put back:/)).toHaveLength(1)
@@ -3044,5 +3057,88 @@ describe('task 151: a restore tells the outbox before its import', () => {
       .catch(() => {})
     await run(5_000)
     expect(told()).toEqual(['quiesce', 'resume'])
+  })
+})
+
+/* task 188 m4: an exit waits for every backup write under way, whoever
+   asked for it, the write a landing holds until it ends included; and
+   the writes go one at a time, so the newest copy lands last */
+describe('task 188 m4 — the exit waits for the backup write a restore holds', () => {
+  /* the store's backup flush: registered at its module init, before the
+     outbox takes its own at the first boot */
+  const backup = () => h.closers[0]
+  /* the next backup write waits at the disk until the returned call */
+  const holdNextWrite = () => {
+    let land = () => {}
+    h.writeGates.push(
+      new Promise<void>((done) => {
+        land = done
+      })
+    )
+    return () => land()
+  }
+
+  it('a backup asked while a restore lands is written after it; an exit asked while that write is at the disk answers once it lands, and the newest copy lands last', async () => {
+    await boot()
+    useMew.getState().capture('Call the dentist')
+    await run(100)
+    let dirtyInWindow = false
+    h.inWindow = async () => {
+      dirtyInWindow = backup().dirty()
+      void backup().flush() // the 30 s timer, or the window's close, while it lands
+    }
+    const land = holdNextWrite()
+    const writes = h.ops.length
+    await useMew.getState().importData(BACKUP)
+    await run(5_000)
+    expect(h.inWindow).toBeNull()
+    expect(dirtyInWindow).toBe(true)
+    /* the landing is over: the write it held is at the disk, and waits there */
+    expect(h.ops.length).toBe(writes)
+    useMew.getState().capture('Call the plumber')
+    await run(100)
+    expect(backup().dirty()).toBe(true)
+    let answered = false
+    void backup()
+      .flush()
+      .then(() => {
+        answered = true
+      }) // the exit asks
+    await run(1_000)
+    expect(answered).toBe(false)
+    land()
+    await run(1_000)
+    expect(answered).toBe(true)
+    expect(h.ops.slice(writes)).toEqual(['write', 'write'])
+    expect(h.backup).toContain('Call the plumber')
+    expect(backup().dirty()).toBe(false)
+  })
+
+  it('an exit asked while a restore lands counts the write it asks for from the ask, and answers once that write has landed', async () => {
+    await boot()
+    useMew.getState().capture('Call the dentist')
+    await run(100)
+    let dirtyAfterAsk = false
+    let answered = false
+    h.inWindow = async () => {
+      void backup()
+        .flush()
+        .then(() => {
+          answered = true
+        }) // the exit asks while it lands
+      dirtyAfterAsk = backup().dirty()
+    }
+    const land = holdNextWrite()
+    const writes = h.ops.length
+    await useMew.getState().importData(BACKUP)
+    await run(5_000)
+    expect(h.inWindow).toBeNull()
+    expect(dirtyAfterAsk).toBe(true)
+    expect(answered).toBe(false) // the write it asked for is at the disk, held
+    land()
+    await run(1_000)
+    expect(answered).toBe(true)
+    expect(h.ops.slice(writes)).toEqual(['write'])
+    expect(h.backup).toContain('Old review')
   })
 })
