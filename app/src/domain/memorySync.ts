@@ -10,6 +10,7 @@
 
 import { prefKey } from './prefMerge'
 import { isoWeekKey, PAGE_OF, type PageKind } from './memory'
+import { isSeedRow } from './seedRow'
 import type { MemoryEvent } from './types'
 
 export { isoWeekKey, PAGE_OF, type PageKind }
@@ -31,8 +32,10 @@ export function stateKeyOf(ev: MemoryEvent): string | null {
 }
 
 /** The page a row lives on; null for a rulebook row with nothing to key it
-    by, or a kind this build does not know. */
+    by, a kind this build does not know, or the demo week's history (DS-1: it
+    lives on no page, so a day only the demo filled marks none). */
 export function refOf(ev: MemoryEvent): PageRef | null {
+  if (isSeedRow(ev)) return null
   const page = PAGE_OF[ev.kind]
   if (page === 'preference' || page === 'learned_rule') {
     const key = stateKeyOf(ev)
@@ -72,7 +75,8 @@ export function refsOf(events: readonly MemoryEvent[]): PageRef[] {
     next reconcile would bring it back. A log page holds every row of its day
    or week that was created here (`by` is this device, or absent on a row from
    before origins were stamped), plus rows adopted because their origin has no
-   page for that period. */
+   page for that period. The demo week's history is nobody's, so no page holds
+   it (DS-1). */
 export function rowsFor(
   ref: PageRef,
   memory: readonly MemoryEvent[],
@@ -87,6 +91,7 @@ export function rowsFor(
     return []
   }
   const owned = (e: MemoryEvent, period: string) => {
+    if (isSeedRow(e)) return false
     const origin = e.by ?? device
     return (
       origin === device ||

@@ -494,6 +494,58 @@ describe('two-tabs: one writer per profile', () => {
     expect(a.getState().writerSeat).toBe('writer') // the dead page never heard
   })
 
+  it('a tab that takes the seat acts on nothing until its launch read lands', async () => {
+    await profile({ briefMin: 8 * 60 + 30 })
+    const a = await openTab()
+    const b = await openTab()
+    /* the morning brief is due, and B takes the seat with a slow launch read */
+    vi.setSystemTime(at(9))
+    let answer = () => {}
+    slow.tab = tabNo.get(b)!
+    slow.next = new Promise<void>((r) => (answer = r))
+    const taking = b.getState().takeOverHere()
+    await until(() => a.getState().writerSeat === 'follower', 'A follows')
+    /* B's pages are still a follower's, and its clock ticks */
+    expect(b.getState().writerSeat).toBe('follower')
+    b.getState().tick()
+    await landed()
+    const briefs = async () =>
+      (await stored()).chat.filter((m) => m.nudgeType === 'morning-brief').length
+    expect(await briefs()).toBe(0)
+    /* the read lands: B writes, and its next tick gives the one brief */
+    answer()
+    await taking
+    expect(b.getState().writerSeat).toBe('writer')
+    for (let i = 0; i < 2; i++) {
+      b.getState().tick()
+      await landed()
+    }
+    expect(await briefs()).toBe(1)
+  })
+
+  it('a tab whose seat moves on while its launch read is out stays a follower', async () => {
+    await profile()
+    const a = await openTab()
+    const b = await openTab()
+    /* B takes the seat, its launch read is slow, and A takes it back */
+    let answer = () => {}
+    slow.tab = tabNo.get(b)!
+    slow.next = new Promise<void>((r) => (answer = r))
+    const taking = b.getState().takeOverHere()
+    await until(() => a.getState().writerSeat === 'follower', 'A follows')
+    await a.getState().takeOverHere()
+    expect(a.getState().writerSeat).toBe('writer')
+    /* B's read lands late: B stays the follower it is now */
+    answer()
+    await taking
+    await landed()
+    expect(b.getState().writerSeat).toBe('follower')
+    b.getState().tick()
+    a.getState().removeBlock('gym')
+    await landed()
+    expect((await stored()).blocks.map((x) => x.id)).not.toContain('gym')
+  })
+
   it('a tab that gets the lock while it reads as a follower keeps what it loaded as the writer', async () => {
     await profile()
     const a = await openTab()
