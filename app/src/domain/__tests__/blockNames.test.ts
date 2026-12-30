@@ -127,7 +127,7 @@ describe('blockNames: one list of the names MEW gives a block', () => {
 
 /* SEC 5b: a calendar's event taken as the owner's copy keeps where its words came from
    (Block.takenFrom), so the model still reads its title quoted. outsideText.ts's
-   ownCopy does it; the two places that take the link off by destructuring set it
+   ownCopy does it; the three places that take the link off by destructuring set it
    themselves. A new place that drops the link fails here. */
 describe("the owner's copy of a calendar's event keeps where its words came from", () => {
   const ALL = readdirSync(`${APP}src`, { recursive: true, encoding: 'utf8' })
@@ -138,9 +138,10 @@ describe("the owner's copy of a calendar's event keeps where its words came from
     'src/domain/outsideText.ts': 1, // ownCopy itself
     'src/domain/week.ts': 1, // a merge: `...(keep.external ? { takenFrom } : {})`
     'src/adapters/calendar/merge.ts': 1, // a calendar let go
+    'src/domain/mover.ts': 1, // a way back that leaves a changed copy MEW's own
   }
 
-  it('only ownCopy and the two known places drop a calendar link, and those keep takenFrom', () => {
+  it('only ownCopy and the three known places drop a calendar link, and those keep takenFrom', () => {
     const found: Record<string, number> = {}
     for (const f of ALL) {
       const n = (source(f).match(DROPS) ?? []).length
