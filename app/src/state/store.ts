@@ -585,6 +585,8 @@ const BRING_BACK = 'bring-back-'
 const PUT_BACK_LINE = 'putback-'
 const putBackLineId = (which: 'said' | 'wait' | 'again', id: string) =>
   `${PUT_BACK_LINE}${which}-${id}`
+/** task 132: the tap that moves a series off what it shares time with */
+const SERIES_CLASH = 'series-clash-'
 
 /** The local data just after a restore, so a put-back can say what changed
     here since: each row printed, and the restore line (chat after it is new). */
@@ -1588,6 +1590,9 @@ let dayPlanner: typeof import('../domain/dayProposal') | null = null
 const plannerReload = (word: string) =>
   `The day planner is one reload away: reloading MEW brings it, and ${word} stays as it is.`
 let dayPlannerLoad: Promise<void> | null = null
+/** What waits for the planner chunk: each runs once a load lands, the first
+    or a later one (task 132: a series' clash line, when its load failed) */
+const afterPlanner = new Map<string, () => void>()
 
 /** Load the day planner once; a failed chunk load tries again on the next
     call. Resolves when the attempt ends (`dayPlanner` says whether it is in). */
@@ -1595,6 +1600,8 @@ function loadDayPlanner(): Promise<void> {
   dayPlannerLoad ??= import('../domain/dayProposal').then(
     (m) => {
       dayPlanner = m
+      afterPlanner.forEach((run) => run())
+      afterPlanner.clear()
     },
     () => {
       dayPlannerLoad = null
@@ -3814,6 +3821,49 @@ export const useMew = create<MewState>((set, get) => {
     return true
   }
 
+  /** Task 132: a series that lands on another series or on a block that stays
+      put is said once, with one tap for the nearest free time on those days;
+      nothing moves before the tap. The planner chunk reads the clash and its
+      words; when its load fails, the line waits for the next load that lands. */
+  function offerSeriesClash(seriesId: string, todayKey: string): void {
+    /* while the chunk is out, the line waits for the next load that lands
+       (this one, or the next planner ask's), read from the week as it is then */
+    if (!dayPlanner) {
+      afterPlanner.set(SERIES_CLASH + seriesId, () =>
+        offerSeriesClash(seriesId, dayKey(new Date(get().nowMs)))
+      )
+      void loadDayPlanner()
+      return
+    }
+    const s = get()
+    const o = dayPlanner.seriesOffer(
+      s.blocks,
+      seriesId,
+      rulebookNow(),
+      plannableOf(s.settings),
+      todayKey,
+      SERIES_CLASH + seriesId
+    )
+    if (!o) return
+    const msg = o.choices.length ? choicesMsg(o.body, o.choices) : mewMsg(o.body)
+    if (turnInFlight) pendingAltMsgs.push(msg)
+    else queueMicrotask(() => post([msg]))
+  }
+
+  /** The clash tap: what still shares time moves, one undo step, one line. */
+  function moveSeriesClash(seriesId: string): string {
+    if (!dayPlanner) return plannerReload('the week')
+    const s = get()
+    const m = dayPlanner.seriesMove(s.blocks, seriesId, rulebookNow(), plannableOf(s.settings))
+    if (!m.blocks) return m.line
+    const next = m.blocks
+    snapshotForUndo()
+    return runChange('move', { query: m.name }, () => {
+      setBlocks(next)
+      return m.line
+    })
+  }
+
   /* PLANNER slice 1b (owner answers Q1-Q3): a time the owner named, or a
      drag, lands even over a fixed meeting, a calendar event, a protected block
      or protected rest. The reply names what it shares time with, and this one
@@ -5077,6 +5127,8 @@ export const useMew = create<MewState>((set, get) => {
     }[] = []
     let placedDeep: Block | null = null
     const touchedDays = new Set<string>() // days a rest-pacing pass should re-check (#103)
+    const madeSeries: string[] = [] // task 132: the series this run made
+    const covered = new Set([todayKey, ...weekKeys(now, s.weekOffset)])
     /* #322: blocks this run newly PLACED without a stated duration, by focus
        class — the estimate offer's candidate set (moves keep their length, so
        they're never in here; a stated duration is the "stated word wins" veto) */
@@ -5218,6 +5270,7 @@ export const useMew = create<MewState>((set, get) => {
           continue
         }
         const seriesId = uid()
+        madeSeries.push(seriesId)
         const microRest = tag === 'rest' && durationMin <= 20
         for (const occ of occs) {
           const made = week.place(blocks, {
@@ -5235,7 +5288,10 @@ export const useMew = create<MewState>((set, get) => {
           if (!made) continue // that day is full — skip just this occurrence, keep the series
           blocks = [...blocks, made]
           targetedIds.push(made.id) // a series is many blocks → no single referent (#320)
-          if (made.tag === 'work' && !week.isBackground(made)) touchedDays.add(occ.dayKey)
+          /* task 132: a series is paced on the days this plan covers (today
+             and the week on screen); a later week is paced when a plan covers it */
+          if (made.tag === 'work' && !week.isBackground(made) && covered.has(occ.dayKey))
+            touchedDays.add(occ.dayKey)
           if (!week.isBackground(made)) trackForEstimate(made, p.durationStated) // #322
         }
         const placedCount = blocks.filter((b) => b.recurringBlockId === seriesId).length
@@ -5605,8 +5661,11 @@ export const useMew = create<MewState>((set, get) => {
        would need a committed block displaced is only OFFERED, never seized. */
     const paced = paceRest(blocks, touchedDays, todayKey, minOfDay(now), plannableOf(s.settings))
     blocks = paced.blocks
-    const restNotes = paced.notes
+    const restNotes =
+      (madeSeries.length && dayPlanner?.breatherNotes(paced.tucked, paced.offered, todayKey)) ||
+      paced.notes
     setBlocks(blocks)
+    for (const id of madeSeries) offerSeriesClash(id, todayKey)
     for (const a of alternatives) offerAlternative(a.placedId, a.alternative, todayKey, a.notes)
     for (const b of putBacks) offerPutBack(b.id, b.from, todayKey, b.notes)
     /* #12: any own flexible block left overlapping gets a real choice (chips) */
@@ -6522,6 +6581,7 @@ export const useMew = create<MewState>((set, get) => {
       if (!placed) return `the copy waits: every day in that cadence is full — other days?`
       setBlocks(blocks)
       markSeriesFilled(seriesId, toKey, windowEnd)
+      offerSeriesClash(seriesId, todayKey)
       const cadence = describeRrule(opts.rrule, toKey)
       const through = occs[occs.length - 1].dayKey
       return `Copied — ${base} now repeats ${cadence} ${fmtTime(anchorStart)}–${fmtTime(anchorStart + dur)}, ${placed} block${placed === 1 ? '' : 's'} through ${fmtShortDate(through)}.`
@@ -7588,7 +7648,8 @@ export const useMew = create<MewState>((set, get) => {
     persistBlocks(kept)
     const base = target.title.split('—')[0].trim()
     const when = target.dayKey === todayKey ? 'today' : fmtDowLong(target.dayKey)
-    return `Removed — ${base} from ${when} on (${tail.length} block${tail.length === 1 ? '' : 's'}); the earlier ones stay.`
+    const last = tail.reduce((k, b) => (b.dayKey > k ? b.dayKey : k), target.dayKey)
+    return `Removed — ${base} from ${when} on: ${tail.length} block${tail.length === 1 ? '' : 's'} through ${fmtShortDate(last)}; the earlier ones stay.`
   }
 
   /* one named object (#165) — see EditArgs. `at` pins which of several
@@ -8351,6 +8412,12 @@ export const useMew = create<MewState>((set, get) => {
 
   /* one named object (#165) — see RemoveArgs. The body reads its pins through
      the same `opts` name, so nothing below this line moved. */
+  /** " on friday": a series chip names its occurrence's weekday, which reads
+      the same day whenever it is tapped this week; "" past the week, where a
+      weekday reads another day (task 132, round 1) */
+  const onWeekday = (key: string, todayKey: string) =>
+    dayWord(key, todayKey) ? ` on ${fmtDowLong(key).toLowerCase()}` : ''
+
   function execRemove(args: RemoveArgs): string {
     const { query } = args
     const opts: { at?: string; all?: boolean; scope?: RecurScope; dayOffset?: number } = args
@@ -8358,10 +8425,11 @@ export const useMew = create<MewState>((set, get) => {
     const todayKey = dayKey(new Date(s.nowMs))
     /* #62: a named day pins which occurrence; a time alone never reaches across days */
     const day = opts.dayOffset != null ? addDaysKey(todayKey, opts.dayOffset) : undefined
-    /* #343: "the whole series" (scope:'series') sweeps the linked set exactly as
-       an explicit all does — both flow through seriesOf below. */
+    /* #343: an explicit all sweeps every block by that name. Task 132: a scope
+       word acts on the series' own id, so "the whole series" leaves a one-off
+       of the same name where it is (below). */
     const scope = opts.scope
-    const wholeSeries = opts.all || scope === 'series'
+    let wholeSeries = !!opts.all
     /* a referent/positional sentinel points at ONE concrete block (#320): the
        clarifier owns absent/ambiguous, and a hit drops exactly that one (no
        at/all pinning). A plain title keeps resolveRemoval's own matching —
@@ -8376,12 +8444,28 @@ export const useMew = create<MewState>((set, get) => {
       if (ref.block.status === 'done') doneProposal = [ref.block]
       else matches = [ref.block]
     } else {
-      ;({ remove: matches, candidates } = week.resolveRemoval(
-        s.blocks,
-        query,
-        { at: opts.at, all: wholeSeries, day },
-        todayKey
-      ))
+      const resolve = (all: boolean) =>
+        ({ remove: matches, candidates } = week.resolveRemoval(
+          s.blocks,
+          query,
+          { at: opts.at, all, day },
+          todayKey
+        ))
+      resolve(wholeSeries)
+      /* a scope over blocks with no series among them ("all of them" after a
+         list) keeps its old meaning: every block by that name. With a day or a
+         time named, the scope speaks of that day's series member, so a one-off
+         there stays where it is (task 132, round 1). */
+      const pool0 = [...matches, ...candidates]
+      if (scope === 'series' && pool0.length && !pool0.some((b) => b.recurringBlockId)) {
+        if (day != null || opts.at)
+          return (
+            dayPlanner?.oneOffLine(baseOf(query), pool0[0], s.blocks, query, todayKey) ??
+            'That one is a one-off, so everything stays as it is.'
+          )
+        wholeSeries = true
+        resolve(true)
+      }
       /* no OPEN target by that name — it may name DONE block(s). The cage lifts
          for explicit single-target intent (#334): propose a one-tap confirm
          rather than refusing ("mews are protected"). clear_blocks keeps the
@@ -8399,18 +8483,24 @@ export const useMew = create<MewState>((set, get) => {
        occurrence time list or a silent single drop. An explicit scope/all skips
        it: 'following' splits, 'this' drops the next occurrence alone, and
        series/all fall through to the whole-series sweep below. */
-    const seriesTarget = recurringSeriesTarget(matches.length ? matches : candidates)
+    /* task 132: with a scope word, the series members of the pool decide, so a
+       one-off of the same name is never the target */
+    const pool = matches.length ? matches : candidates
+    const seriesTarget = recurringSeriesTarget(
+      scope ? pool.filter((b) => b.recurringBlockId) : pool
+    )
     if (seriesTarget && !scope && !wholeSeries) {
       const base = baseOf(query)
       const at = fmtTime(seriesTarget.startMin)
-      return offerRecurringScope(base, (sc) =>
-        sc === 'series' ? `remove all ${base}` : `remove ${base} at ${at} ${scopeWord(sc)}`
-      )
+      /* each chip names the occurrence's day, so the pick reaches this one */
+      const on = onWeekday(seriesTarget.dayKey, todayKey)
+      return offerRecurringScope(base, (sc) => `remove ${base}${on} at ${at} ${scopeWord(sc)}`)
     }
     if (seriesTarget && scope === 'following') return removeSeriesFollowing(seriesTarget, todayKey)
-    if (seriesTarget && scope === 'this') {
-      matches = [seriesTarget] // "just this one" = the next occurrence, dropped alone
+    if (seriesTarget && scope) {
+      matches = [seriesTarget] // "just this one" = that occurrence alone; 'series' = its own series
       candidates = []
+      if (scope === 'series') wholeSeries = true
     }
     /* several share the title and nothing singled one out — name them with
        their times and ask, rather than dropping a block they didn't mean */
@@ -8528,17 +8618,11 @@ export const useMew = create<MewState>((set, get) => {
     set({ blocks: kept, nowMs: nowFn() })
     persistBlocks(kept)
     const fromCal = removed.filter((b) => b.external).length
-    /* a whole-series sweep reads as "gym × 24", not 24 listed times */
-    const seriesRemoved = removed.filter((b) => b.recurringBlockId).length
+    /* task 132: a series reads once, with how many and through when (the
+       planner chunk's words; a count while it is out) */
     const names =
-      seriesRemoved > 1 && seriesRemoved === removed.length
-        ? `${removed[0].title.split('—')[0].trim()} × ${seriesRemoved} sessions`
-        : removed
-            .map(
-              (b) =>
-                `${b.title.split('—')[0].trim()} (${b.dayKey === todayKey ? 'today' : fmtDowLong(b.dayKey)} ${fmtTime(b.startMin)})`
-            )
-            .join(', ')
+      dayPlanner?.removedNames(removed, todayKey) ??
+      `${removed.length} block${removed.length === 1 ? '' : 's'}`
     return `Removed — ${names}.${fromCal ? ` (${fromCal} from a connected calendar — it stays off the week through the next sync.)` : ''}`
   }
 
@@ -10284,6 +10368,10 @@ export const useMew = create<MewState>((set, get) => {
       }))
       const updated = get().chat.find((m) => m.id === msgId)
       if (updated) persistChat([updated]) // delta putChat, same as resolveNudge
+      if (choice.id.startsWith(SERIES_CLASH)) {
+        post([mewMsg(moveSeriesClash(choice.id.slice(SERIES_CLASH.length)))])
+        return
+      }
       /* MEMORY S6: the answer to the once-only ask about your own gbrain */
       if (choice.id === BRAIN_RECORDS_YES || choice.id === BRAIN_RECORDS_HERE) {
         const yes = choice.id === BRAIN_RECORDS_YES
@@ -12695,8 +12783,10 @@ function paceRest(
   todayKey: string,
   nowMin: number,
   hours: PlannableHours
-): { blocks: Block[]; notes: string[] } {
+): { blocks: Block[]; notes: string[]; tucked: string[]; offered: string[] } {
   const notes: string[] = []
+  const tucked: string[] = []
+  const offered: string[] = []
   for (const key of days) {
     if (key < todayKey) continue // #116: a day already lived gets no breather
     // #22: the pacing pass keeps the owner's own-pass day; #116: today's starts from now
@@ -12715,17 +12805,19 @@ function paceRest(
       })
       if (rest) {
         blocks = [...blocks, rest]
+        tucked.push(key)
         notes.push(
           `tucked a ${rest.endMin - rest.startMin}-min breather into ${when} at ${fmtTime(rest.startMin)}`
         )
       }
     } else {
+      offered.push(key)
       notes.push(
         `${when} runs ${fmtTime(r.startMin)}–${fmtTime(r.endMin)} unbroken — want me to make room for a short breather?`
       )
     }
   }
-  return { blocks, notes }
+  return { blocks, notes, tucked, offered }
 }
 
 /** Asides as sentences (#126): the statements joined into one sentence with its
