@@ -21,8 +21,10 @@ import {
   searchToolFor,
   sourceCollector,
 } from '../webResearch'
+import { searchRefusalsVersion, subscribeSearchRefusals } from '../searchRefusals'
 import { DEFAULT_SETTINGS } from '../../../domain/types'
 import type { ConverseChunk, ToolExecutor, WeekContext } from '../types'
+import type { SourceRef } from '../../../domain/types'
 
 const ctx: WeekContext = {
   todayKey: '2026-06-18',
@@ -270,6 +272,30 @@ describe('a source part yields { sources }', () => {
     const { chunks } = await run(ANTHROPIC('claude-sonnet-5', { webResearch: true }))
     expect(chunks.some((c) => typeof c === 'object' && 'sources' in c)).toBe(false)
   })
+
+  it('a keyed reply that quotes the evidence table, with no pages of its own, pins the paper', async () => {
+    const sourcesOf = (chunks: ConverseChunk[]) =>
+      chunks.find((c): c is { sources: SourceRef[] } => typeof c === 'object' && 'sources' in c)
+    /* search off: the answer comes from the <evidence> note and names the paper */
+    captureFetch(() =>
+      anthropicSse(
+        textTurn(
+          'Keep focus in one stretch sized to the work; two lab experiments agree (Leroy, 2009).'
+        )
+      )
+    )
+    const quoted = await run(ANTHROPIC('claude-sonnet-5', { webResearch: false }))
+    expect(sourcesOf(quoted.chunks)).toEqual({
+      sources: [{ url: 'https://doi.org/10.1016/j.obhdp.2009.04.002', title: 'Leroy, 2009' }],
+    })
+    /* a reply that names no paper pins none; another question pins none */
+    captureFetch(() => anthropicSse(textTurn('Keep focus in one stretch sized to the work.')))
+    expect(sourcesOf((await run(ANTHROPIC('claude-sonnet-5'))).chunks)).toBeUndefined()
+    captureFetch(() => anthropicSse(textTurn('Leroy 2009 is a paper.')))
+    expect(
+      sourcesOf((await run(ANTHROPIC('claude-sonnet-5'), 'what is on today?')).chunks)
+    ).toBeUndefined()
+  })
 })
 
 /* ── a provider that turns the search tool away ────────────────────────── */
@@ -351,6 +377,33 @@ describe('a provider that turns the search tool away', () => {
     expect(captured).toHaveLength(3)
     expect(toolsOf(captured[2]).some((t) => t.type === 'web_search')).toBe(false)
     expect(textOf(next.chunks)).toBe('Shorter blocks suit most people.')
+  })
+
+  it('the refused first request leaves no unhandled rejection behind, as a browser runs it', async () => {
+    /* the SDK settles a turn with no output by rejecting its result promises;
+       outside Node (process.release.name is not "node") its tracing hook
+       leaves one derived promise unobserved unless telemetry is off */
+    const release = process.release
+    Object.defineProperty(process, 'release', {
+      value: { ...release, name: 'browser' },
+      configurable: true,
+    })
+    const unhandled: unknown[] = []
+    const note = (r: unknown) => unhandled.push(r)
+    process.on('unhandledRejection', note)
+    try {
+      captureFetch((n) =>
+        n === 1 ? anthropicRefusal() : anthropicSse(textTurn('Shorter blocks suit most people.'))
+      )
+      const { err, chunks } = await run(ANTHROPIC('claude-sonnet-5', { webResearch: true }))
+      expect(err).toBeNull()
+      expect(textOf(chunks)).toMatch(/^Shorter blocks suit most people\./)
+      for (let i = 0; i < 5; i++) await new Promise((r) => setTimeout(r, 5))
+    } finally {
+      process.off('unhandledRejection', note)
+      Object.defineProperty(process, 'release', { value: release, configurable: true })
+    }
+    expect(unhandled).toEqual([])
   })
 
   it('after a MEW tool ran, a search 400 ends the turn there: no rerun, one honest line', async () => {
@@ -463,6 +516,65 @@ describe('the guidance and the Settings line', () => {
     ).toBe(
       "With your ChatGPT plan, research questions get answers from MEW's built-in evidence table. Switch to your OpenAI key for live, cited web search."
     )
+  })
+
+  it('with the switch off, each line says what answers research questions now, and what the switch brings', () => {
+    const off = { ...DEFAULT_SETTINGS, webResearch: 'off' as const }
+    const keyed = { ...off, anthropicKey: 'sk-ant-x' }
+    expect(webResearchNote(keyed)).toBe(
+      "Research questions get answers from what the model knows and MEW's built-in evidence table. Switch this on and Anthropic runs live, cited web searches, billed to your Anthropic key."
+    )
+    expect(webResearchNote({ ...keyed, remoteProvider: 'openai', openaiKey: 'sk-x' })).toContain(
+      'Switch this on and OpenAI runs live, cited web searches, billed to your OpenAI key.'
+    )
+    expect(webResearchNote(off)).toBe(
+      "Research questions get answers from MEW's built-in evidence table. Add your Anthropic key and switch this on for live, cited web search."
+    )
+    expect(webResearchNote({ ...keyed, modelLocation: 'local' })).toContain(
+      'An Anthropic or OpenAI key, with this switch on, adds live, cited web search.'
+    )
+    expect(
+      webResearchNote({ ...keyed, remoteProvider: 'openai', modelAccess: 'plan' as const })
+    ).toContain('Your OpenAI key, with this switch on, adds live, cited web search.')
+    /* every off line differs from its on line, and says it in positive terms */
+    for (const s of [
+      keyed,
+      off,
+      { ...keyed, modelLocation: 'local' as const },
+      { ...keyed, remoteProvider: 'openai' as const, modelAccess: 'plan' as const },
+    ]) {
+      expect(webResearchNote(s)).not.toBe(webResearchNote({ ...s, webResearch: 'on' }))
+      expect(webResearchNote(s).match(NEGATION)).toBeNull()
+    }
+  })
+
+  it('after a refusal, the line says search is off for this key until the app next opens, and where to switch it on', async () => {
+    const keyed = { ...DEFAULT_SETTINGS, anthropicKey: 'sk-ant-x' }
+    const promise = webResearchNote(keyed)
+    captureFetch((n) =>
+      n === 1 ? anthropicRefusal() : anthropicSse(textTurn('Shorter blocks suit most people.'))
+    )
+    await run(ANTHROPIC('claude-sonnet-5', { webResearch: true }))
+    expect(webResearchNote(keyed)).toBe(
+      "Anthropic turned web search away for this key, so research questions get answers from what the model knows and MEW's built-in evidence table. MEW asks Anthropic again the next time you open the app. An admin can switch web search on in the Claude Console under Settings → Capabilities."
+    )
+    expect(webResearchNote(keyed).match(NEGATION)).toBeNull()
+    /* another key is asked again, and its line is the usual one */
+    expect(webResearchNote({ ...keyed, anthropicKey: 'sk-ant-other-key' })).toBe(promise)
+    /* a 400 that names no switch leaves the admin out */
+    resetSearchRefusals()
+    noteSearchRefused(ANTHROPIC())
+    expect(webResearchNote(keyed)).not.toContain('admin')
+    expect(webResearchNote(keyed)).toContain('turned web search away for this key')
+  })
+
+  it('the Settings page re-renders when a refusal lands', () => {
+    const seen: number[] = []
+    const stop = subscribeSearchRefusals(() => seen.push(searchRefusalsVersion()))
+    noteSearchRefused(OPENAI())
+    noteSearchRefused(OPENAI()) // the same key again: one record
+    stop()
+    expect(seen).toHaveLength(1)
   })
 
   it('web research ships on by default', () => {

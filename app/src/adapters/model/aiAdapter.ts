@@ -27,6 +27,7 @@ import { noteChatGptPlanError } from './planState'
 import {
   RESEARCH_GUIDANCE,
   SEARCH_TOOL,
+  evidenceCited,
   evidenceNote,
   isSearchRefusal,
   noteSearchRefused,
@@ -183,6 +184,9 @@ export function createAiAdapter(spec: AiAdapterSpec): ModelPort {
          context, so every model (local ones included) answers from it */
         const context = `${contextBlock(ctx)}${evidenceNote(thread)}`
         const sources = sourceCollector()
+        /* the reply's words, so a keyed answer that quotes the evidence table
+           can pin its paper when the provider returned no pages */
+        let replyText = ''
         // v7 routes stream errors to onError and ends the stream WITHOUT throwing.
         // Capture it and rethrow after the stream so the store's chain sees the
         // failure (honest classification + failover) — never a silent empty turn.
@@ -294,6 +298,10 @@ export function createAiAdapter(spec: AiAdapterSpec): ModelPort {
            read; tool-loop parts pass through it untouched (smoothing.test.ts). */
           experimental_transform: smoothStream(SMOOTHING),
           abortSignal: signal,
+          /* MEW sends no telemetry. Off, the SDK also skips its tracing hook,
+           which outside Node leaves a turn with no output (a refused first
+           request) holding one unobserved rejected promise */
+          telemetry: { isEnabled: false },
           onError: (e: { error: unknown }) => {
             if (spec.planAccess) noteChatGptPlanError(e.error)
             streamErr = e.error
@@ -310,7 +318,8 @@ export function createAiAdapter(spec: AiAdapterSpec): ModelPort {
         const epilogue = function* (): Generator<ConverseChunk> {
           /* the pages the reply drew on (PLANNER 4), pinned under it whatever
            happens next: a reply that streamed keeps its sources */
-          const refs = sources.take()
+          const found = sources.take()
+          const refs = found.length ? found : evidenceCited(thread, replyText)
           if (refs.length) yield { sources: refs }
           if (streamErr) throw streamErr
           if (signal?.aborted) throw new DOMException('the user stopped this turn', 'AbortError')
@@ -351,6 +360,7 @@ export function createAiAdapter(spec: AiAdapterSpec): ModelPort {
               case 'text-delta':
                 thinkingWindowCloses()
                 markText()
+                replyText += part.text
                 if (part.text) yield part.text
                 break
               case 'tool-call':
@@ -406,6 +416,7 @@ export function createAiAdapter(spec: AiAdapterSpec): ModelPort {
               // first visible token: the plan is settled — emit it before the reply
               thinkingWindowCloses()
               markText()
+              replyText += part.text
               yield* flushReasoning()
               if (part.text) yield part.text
               break

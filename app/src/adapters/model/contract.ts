@@ -9,6 +9,7 @@
    Pure data + types. No SDK, no fetch, no I/O — importable from a unit test. */
 
 import type { Settings } from '../../domain/types'
+import { searchRefusalFor } from './searchRefusals'
 
 /** The provider keys MEW can place a conversational model call through. The
     deterministic `rules` floor isn't a network provider, so it has no contract. */
@@ -159,28 +160,56 @@ export const PROVIDER_CONTRACT: Readonly<Record<ProviderKey, ProviderContract>> 
   ollama: OLLAMA,
 }
 
-/** The Settings line under the web-research switch (PLANNER 4): when MEW
+/** The Settings line under the web-research switch (PLANNER 4), true to
+    what a research question gets right now. Switch on with a key: when MEW
     searches, what it sends (it asks the model for general terms; the provider
     runs the search), and what the key pays: each search plus the tokens its
-    results add. Prices change, so the line names none. A
+    results add. Prices change, so the line names none. Switch off: what
+    answers research questions, and that the switch brings search back. A key
+    whose provider turned search away this session: that, until the app next
+    opens, and where to switch it on when the provider said it is off. A
     transport with its own access path adds its case here. */
 export function webResearchNote(
   s: Pick<
     Settings,
-    'modelLocation' | 'remoteProvider' | 'anthropicKey' | 'openaiKey' | 'modelAccess'
+    | 'modelLocation'
+    | 'remoteProvider'
+    | 'anthropicKey'
+    | 'openaiKey'
+    | 'modelAccess'
+    | 'webResearch'
   >
 ): string {
   const table = "MEW's built-in evidence table"
+  const on = s.webResearch !== 'off'
   if (s.modelLocation === 'local')
-    return `Your local model answers research questions from ${table}. Use an Anthropic or OpenAI key for live, cited web search.`
+    return on
+      ? `Your local model answers research questions from ${table}. Use an Anthropic or OpenAI key for live, cited web search.`
+      : `Your local model answers research questions from ${table}. An Anthropic or OpenAI key, with this switch on, adds live, cited web search.`
   /* the ChatGPT plan's transport (#241) runs MEW's tools only */
   if (s.remoteProvider === 'openai' && s.modelAccess === 'plan')
-    return `With your ChatGPT plan, research questions get answers from ${table}. Switch to your OpenAI key for live, cited web search.`
+    return on
+      ? `With your ChatGPT plan, research questions get answers from ${table}. Switch to your OpenAI key for live, cited web search.`
+      : `With your ChatGPT plan, research questions get answers from ${table}. Your OpenAI key, with this switch on, adds live, cited web search.`
   const openai = s.remoteProvider === 'openai'
+  const provider = openai ? ('openai' as const) : ('anthropic' as const)
   const name = openai ? 'OpenAI' : 'Anthropic'
   const key = (openai ? s.openaiKey : s.anthropicKey).trim()
-  if (!key || !PROVIDER_CONTRACT[openai ? 'openai' : 'anthropic'].hostedSearch)
-    return `Research questions get answers from ${table}. Add your ${name} key for live, cited web search.`
+  if (!key || !PROVIDER_CONTRACT[provider].hostedSearch)
+    return on
+      ? `Research questions get answers from ${table}. Add your ${name} key for live, cited web search.`
+      : `Research questions get answers from ${table}. Add your ${name} key and switch this on for live, cited web search.`
+  if (!on)
+    return `Research questions get answers from what the model knows and ${table}. Switch this on and ${name} runs live, cited web searches, billed to your ${name} key.`
+  const refusal = searchRefusalFor(provider, key)
+  if (refusal) {
+    const where = refusal.switchedOff
+      ? provider === 'anthropic'
+        ? ' An admin can switch web search on in the Claude Console under Settings → Capabilities.'
+        : " Web search for this key follows your OpenAI organization's settings."
+      : ''
+    return `${name} turned web search away for this key, so research questions get answers from what the model knows and ${table}. MEW asks ${name} again the next time you open the app.${where}`
+  }
   return `When you ask what research says, or about something current, MEW can search the web, up to three searches a turn, and lists its sources under the reply. MEW asks for each search in general terms, and ${name} runs it. Each search is billed to your ${name} key, plus the tokens its results add.`
 }
 

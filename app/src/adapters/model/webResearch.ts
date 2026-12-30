@@ -30,6 +30,7 @@ import { evidenceFor, evidenceLine } from '../../domain/evidence'
 import type { SourceRef } from '../../domain/types'
 import type { AiAdapterSpec } from './aiAdapter'
 import { PROVIDER_CONTRACT, anthropicWebSearch } from './contract'
+import { clearSearchRefusals, recordSearchRefusal, searchRefusalFor } from './searchRefusals'
 import type { ChatTurn } from './types'
 
 /** The tool's key in the SDK tool map; both providers name it this on the wire. */
@@ -39,14 +40,12 @@ export const SEARCHES_PER_TURN = 3
 /** The most sources pinned under one reply. */
 export const MAX_SOURCES = 5
 
-/* Keys whose provider turned the search tool away this app session, and
-   whether the owner has heard about it yet. The adapter's spec is rebuilt for
-   every turn (selectAdapters), so the session's answer lives here, beside the
-   spec's own `hostedSearch` flag that `searchOn` reads. A new key, or the
-   next launch, asks the provider again. */
-const refused = new Map<string, { told: boolean; switchedOff: boolean }>()
-const keyOf = (spec: AiAdapterSpec) =>
-  spec.provider === 'ollama' ? spec.provider : `${spec.provider}:${spec.apiKey.slice(-8)}`
+/* The adapter's spec is rebuilt for every turn (selectAdapters), so the
+   session's refusals live in searchRefusals.ts, beside the spec's own
+   `hostedSearch` flag that `searchOn` reads; the Settings line reads the same
+   record. A new key, or the next launch, asks the provider again. */
+const refusalOf = (spec: AiAdapterSpec) =>
+  searchRefusalFor(spec.provider, spec.provider === 'ollama' ? '' : spec.apiKey)
 
 /** True when this turn may search: the user's switch is on, the provider runs
     a hosted search, the transport has not said it offers none, and the
@@ -56,7 +55,7 @@ export function searchOn(spec: AiAdapterSpec): boolean {
     spec.webResearch === true &&
     spec.hostedSearch !== false &&
     PROVIDER_CONTRACT[spec.provider].hostedSearch &&
-    !refused.has(keyOf(spec))
+    !refusalOf(spec)
   )
 }
 
@@ -74,9 +73,12 @@ export function isSearchRefusal(e: unknown): boolean {
     the provider said web search is switched off for it ("not enabled"), the
     one case an admin's setting answers. */
 export function noteSearchRefused(spec: AiAdapterSpec, e?: unknown): void {
-  if (refused.has(keyOf(spec))) return
   const said = APICallError.isInstance(e) ? `${e.message} ${e.responseBody ?? ''}` : ''
-  refused.set(keyOf(spec), { told: false, switchedOff: /\bnot enabled\b/i.test(said) })
+  recordSearchRefusal(
+    spec.provider,
+    spec.provider === 'ollama' ? '' : spec.apiKey,
+    /\bnot enabled\b/i.test(said)
+  )
 }
 
 /** The line that tells the owner, once per refusal, that this key answers
@@ -86,7 +88,7 @@ export function noteSearchRefused(spec: AiAdapterSpec, e?: unknown): void {
     says what stands and what to do next. Empty once said, and for a key the
     provider kept the tool for. */
 export function searchRefusalNotice(spec: AiAdapterSpec, partway = false): string {
-  const r = refused.get(keyOf(spec))
+  const r = refusalOf(spec)
   if (!r || r.told) return ''
   r.told = true
   const where = !r.switchedOff
@@ -103,7 +105,7 @@ export function searchRefusalNotice(spec: AiAdapterSpec, partway = false): strin
 
 /** Test seam: forget this session's refusals. */
 export function resetSearchRefusals(): void {
-  refused.clear()
+  clearSearchRefusals()
 }
 
 /** The provider's own search tool for this turn, capped at the per-turn
@@ -177,6 +179,24 @@ export function evidenceNote(thread: readonly ChatTurn[]): string {
   return `\n\n<evidence>\nMEW's evidence table covers this question. Answer from it, give its strength in plain words, and add newer findings when you search:\n${hits
     .map((e) => `- ${evidenceLine(e)}`)
     .join('\n')}\n</evidence>`
+}
+
+/** The papers a keyed reply quotes from MEW's evidence table, as the sources
+    row shows them: each entry for the question whose author and year
+    ("Leroy, 2009") the reply names. The row falls back to these when the
+    provider returned no pages of its own. */
+export function evidenceCited(thread: readonly ChatTurn[], reply: string): SourceRef[] {
+  const last = [...thread].reverse().find((t) => t.role === 'user')?.text ?? ''
+  return evidenceFor(last)
+    .filter((e) => {
+      const author = e.cite.split(/[\s,]/)[0]
+      const year = e.cite.match(/\b\d{4}\b/)?.[0]
+      if (!author || !year) return false
+      const esc = author.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+      return new RegExp(`\\b${esc}\\b[^\\n]{0,24}?\\b${year}\\b`).test(reply)
+    })
+    .map((e) => ({ url: e.url, title: e.cite }))
+    .slice(0, MAX_SOURCES)
 }
 
 type SourcePart = {
