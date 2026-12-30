@@ -163,7 +163,7 @@ MEW's memory has two homes, each with one job. That memory is the standing rules
   - An edit applies with one chat line and "undo that".
   - A deleted page lets the rule go here too. MEW keeps the rule for 30 days with "bring it back".
   - A page MEW cannot read is left exactly as it is and named once.
-- **Several devices** each write their own day and week pages. The day MEW reads is the union across devices. A removal travels as a revisioned mark, so no clock decides it.
+- **Several devices** each write their own day and week pages. The day MEW reads is the union across devices. A removal travels as a revisioned mark, so no clock decides it. An install that finds its own pages written by another (a copied profile or a cloned disk) takes a new device id of its own and carries on under it.
 - **The move.** The first sync with a brain that has no `mew/meta` moves memory in:
   1. It writes a safety backup (`Documents/MEW/mew-backup-before-brain.json`).
   2. It reads what the brain already holds and merges it.
@@ -171,6 +171,9 @@ MEW's memory has two homes, each with one job. That memory is the standing rules
   4. It writes `mew/meta` last.
 
   Until then the local copy is the authority. A move that stops anywhere picks up on the next sync.
+- **A brain that holds `mew/meta` already** is joined. A device that meets one, moved in from another device, adds what it holds to what the brain holds: each page is weighed by date, and the newer side wins.
+  - A brain whose `mew/meta` names a newer format stays as it is. MEW keeps changes on the device and says so once, until it is updated.
+  - A brain that was reset (its `mew/meta` gone or new) receives every page again.
 - **The switch.** Settings → *Where memory is kept* shows the state, with one toggle. Off, the copy on this device is the record and nothing in the brain is deleted.
 - **First paint carries none of it.** `state/brainSync.ts` is the switch and a door. The outbox (`state/brainOutbox.ts`), the ledger (`adapters/brain/syncStore.ts`) and the page writer (`adapters/brain/recordRender.ts`) load on first use.
 
