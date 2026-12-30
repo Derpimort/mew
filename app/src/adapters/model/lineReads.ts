@@ -109,11 +109,13 @@ function ifFree(
 
 const MONTHS = 'jan feb mar apr may jun jul aug sep oct nov dec'.split(' ')
 
-/** "1h30", "1h30m" and "1:30h" read as minutes, and "on the 3rd" as the
-    next 3rd's date (this month's or the next), in words the grammar reads */
+/** After "at", "from", "by", "until", "till" or "to", "11h30" and "14:30h"
+    are clocks; elsewhere "1h30", "1h30m" and "1:30h" read as minutes, and
+    "on the 3rd" as the next 3rd's date (this month's or the next), in words the grammar reads */
 function reword(line: string, now: Date): string {
   return line
     .replace(/\b(at|from|by|until|till|to)\s+(\d{1,2})h(\d\d)\b/gi, '$1 $2:$3')
+    .replace(/\b(at|from|by|until|till|to)\s+(\d{1,2}):(\d\d)\s*h\b/gi, '$1 $2:$3')
     .replace(
       /\b(\d+)(?:h(\d\d)m?|:(\d\d)\s*h(?:ours?|rs?)?)\b/gi,
       (_, h: string, m1?: string, m2?: string) => `${+h * 60 + Number(m1 ?? m2)} min`

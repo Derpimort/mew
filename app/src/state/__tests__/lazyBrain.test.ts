@@ -50,6 +50,7 @@ function spyStack() {
   const port: BrainPort = {
     ingest: async (page) => {
       sent.push(`ingest ${page.slug}`)
+      return true
     },
     putRecord: async (page) => {
       sent.push(`putRecord ${page.slug}`)
@@ -129,8 +130,9 @@ describe('PERF 2 — the brain port waits for its chunk in one queue', () => {
     const hand = handChunk()
     const brain = lazyBrain(cfg({ value: false }), hand.chunk)
 
-    await expect(brain.port.ingest({ slug: 'task/one' })).resolves.toBeUndefined()
-    await expect(brain.ingestPage((k) => k.debriefPage('x', '2026-06-09'))).resolves.toBeUndefined()
+    /* a page that did not go says so (task 147) */
+    await expect(brain.port.ingest({ slug: 'task/one' })).resolves.toBe(false)
+    await expect(brain.ingestPage((k) => k.debriefPage('x', '2026-06-09'))).resolves.toBe(false)
     await expect(brain.port.recall('the deck')).resolves.toEqual([])
     await expect(brain.port.health()).resolves.toBe(false)
     await expect(brain.port.listPrefs()).resolves.toEqual([])
@@ -159,7 +161,7 @@ describe('PERF 2 — the brain port waits for its chunk in one queue', () => {
     const load = brain.load()
     hand.fail()
 
-    await expect(ingest).resolves.toBeUndefined()
+    await expect(ingest).resolves.toBe(false) // it did not land (task 147)
     await expect(recall).resolves.toBeNull() // the brain didn't answer, not an empty history
     await expect(health).resolves.toBe(false)
     await expect(put).rejects.toThrow('one reload away')
@@ -202,7 +204,7 @@ describe('PERF 2 — the brain port waits for its chunk in one queue', () => {
     expect(brain.missed()).toBe(true)
     expect(answers.filter((_, i) => i % 3 === 0)).toEqual(Array(10).fill(null))
     expect(answers.filter((_, i) => i % 3 === 1)).toEqual(Array(10).fill(false))
-    expect(answers.filter((_, i) => i % 3 === 2)).toEqual(Array(10).fill(undefined))
+    expect(answers.filter((_, i) => i % 3 === 2)).toEqual(Array(10).fill(false))
     await expect(brain.load()).resolves.toBeNull()
     await expect(
       brain.port.putRecord({ slug: 'p', type: 't', title: 't', tags: [], body: '' })

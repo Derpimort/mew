@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { DEFAULT_SETTINGS } from '../../../domain/types'
 import { chatGptAccessToken } from '../../desktop'
 import { listChatGptModels } from '../../chatgpt'
@@ -56,6 +56,10 @@ async function drain(adapter: ModelPort): Promise<string> {
   return text
 }
 
+/* signed in, unless a case signs out: every request reads the token (SEC 6) */
+beforeEach(() => {
+  vi.mocked(chatGptAccessToken).mockResolvedValue({ token: 'test-plan-access', expiresAt: 1 })
+})
 afterEach(() => {
   vi.unstubAllGlobals()
   vi.clearAllMocks()
@@ -144,6 +148,58 @@ describe('ChatGPT plan Responses transport', () => {
     expect(JSON.stringify(requests[1].body.input)).toContain('Jotted deck outline.')
   })
 
+  it('reads the access token for each request (SEC 6): the next step carries the current one', async () => {
+    const tokens = ['first-plan-access', 'refreshed-plan-access']
+    vi.mocked(chatGptAccessToken).mockImplementation(async () => ({
+      token: tokens[0],
+      expiresAt: 1,
+    }))
+    const sent: (string | null)[] = []
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+        sent.push(new Headers(init?.headers).get('authorization'))
+        /* Rust refreshed the token while the first step ran */
+        tokens.shift()
+        return sent.length === 1
+          ? sse([
+              {
+                type: 'response.output_item.done',
+                output_index: 0,
+                item: {
+                  type: 'function_call',
+                  status: 'completed',
+                  id: 'fc_test',
+                  call_id: 'call_test',
+                  name: 'capture_intention',
+                  arguments: '{"title":"deck outline"}',
+                  namespace: 'mew',
+                },
+              },
+              completed(),
+            ])
+          : sse([completed()])
+      })
+    )
+    await drain(await createChatGptPlanAdapter('gpt-test-plan'))
+    expect(sent).toEqual(['Bearer first-plan-access', 'Bearer refreshed-plan-access'])
+  })
+
+  it('a signed-out session sends no request and says the sign-in line (SEC 6)', async () => {
+    vi.mocked(chatGptAccessToken)
+      .mockResolvedValueOnce({ token: 'test-plan-access', expiresAt: 1 })
+      .mockResolvedValue(null)
+    const fetchSpy = vi.fn()
+    vi.stubGlobal('fetch', fetchSpy)
+    const adapter = await createChatGptPlanAdapter('gpt-test-plan')
+    await expect(drain(adapter)).rejects.toMatchObject({
+      mewNote:
+        'Your ChatGPT plan is signed out. Choose Continue with ChatGPT in Settings to sign in again',
+    })
+    expect(fetchSpy).not.toHaveBeenCalled()
+    expect(getChatGptPlanIssue()).toBe('signed-out')
+  })
+
   it('lifts a legacy system item into instructions and rejects a different endpoint', async () => {
     const fetchSpy = vi.fn(
       async (_input: RequestInfo | URL, _init?: RequestInit) => new Response('{}', { status: 400 })
@@ -166,6 +222,9 @@ describe('ChatGPT plan Responses transport', () => {
     expect(body.store).toBe(false)
     expect(body.stream).toBe(true)
     expect(body).not.toHaveProperty('max_output_tokens')
+    expect(new Headers(fetchSpy.mock.calls[0][1]?.headers).get('authorization')).toBe(
+      'Bearer test-plan-access'
+    )
     await expect(
       chatGptPlanFetch('https://example.test/v1/responses', { method: 'POST', body: '{}' })
     ).rejects.toThrow('Responses API')

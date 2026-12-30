@@ -2210,12 +2210,16 @@ export function runToolWithCard(
     name === 'remove' || name === 'move' || name === 'plan' ? useMew.getState().blocks : null
   const done = () => {
     const now = useMew.getState().blocks
-    /* task 144: a plan's row says the span its first block got, a ruled
-       length too, as the block and the receipt do */
+    /* task 144: a plan's row says the day and span its first block got (a
+       ruled length, the nearest day with room), as the block and the receipt do */
     if (name === 'plan') {
       const ps = (args?.places ?? []) as Record<string, unknown>[]
       const old = new Set(was)
       const b = now.find((x) => !old.has(x) && x.title === ps[0]?.title)
+      const todayKey = dayKey(new Date(useMew.getState().nowMs))
+      const dayOffset =
+        b &&
+        Math.round((fromDayKey(b.dayKey).getTime() - fromDayKey(todayKey).getTime()) / 86_400_000)
       return settleToolCard(
         id,
         'done',
@@ -2223,7 +2227,11 @@ export function runToolWithCard(
         b &&
           cardLabel(name, {
             ...args,
-            places: [{ ...ps[0], startMin: b.startMin, endMin: b.endMin }, ...ps.slice(1)],
+            todayKey,
+            places: [
+              { ...ps[0], dayOffset, startMin: b.startMin, endMin: b.endMin },
+              ...ps.slice(1),
+            ],
           }).target
       )
     }
@@ -2768,7 +2776,24 @@ export const useMew = create<MewState>((set, get) => {
   const writeAllNext = () => {
     rewriteAll = true
   }
+  /* Task 147: the seed's print goes the moment the profile is the owner's,
+     on every platform (DS-1 let it go only in the desktop's backup), so no
+     later change prints the week to ask. Asked once a turn after a block,
+     capture or message of the owner's is saved, from the state that saved
+     it; with no print left it costs nothing. */
+  let seedAsked = false
+  const seedMayGo = () => {
+    if (seedAsked || !get().settings.seedPrint) return
+    seedAsked = true
+    queueMicrotask(() => {
+      seedAsked = false
+      const s = get()
+      if (s.hydrated && s.settings.seedPrint && !untouchedSeed(s.settings.seedPrint, s))
+        void saveMachineSettings({ seedPrint: undefined })
+    })
+  }
   const persistBlocks = (blocks: Block[]) => {
+    seedMayGo()
     const next = new Map(blocks.map((b) => [b.id, frozenBlock(b)]))
     const put = rewriteAll ? blocks : blocks.filter((b) => storedBlocks.get(b.id) !== b)
     const gone = [...storedBlocks.keys(), ...deleteAgain].filter((id) => !next.has(id))
@@ -2781,7 +2806,10 @@ export const useMew = create<MewState>((set, get) => {
         for (const id of gone) deleteAgain.add(id)
       })
   }
-  const persistChat = (msgs: ChatMessage[]) => storage.putChat(msgs).catch(() => {})
+  const persistChat = (msgs: ChatMessage[]) => {
+    if (msgs.some((m) => m.role === 'user')) seedMayGo()
+    return storage.putChat(msgs).catch(() => {})
+  }
   /* with brainRecords on, the outbox writes the rows with their marks; if it
      cannot (its chunk failed to load, its ledger failed), the rows are saved
      the plain way, and the next boot's safety net marks again any page that
@@ -2815,6 +2843,7 @@ export const useMew = create<MewState>((set, get) => {
     storage.putSettings(st).catch(() => {})
   }
   const persistCaptures = (cs: Capture[]) => {
+    seedMayGo()
     if (cs.length) storage.putCaptures(cs).catch(() => {})
   }
   /* undo (#162) may take back a capture a tool jotted this turn — the only path
@@ -3905,9 +3934,10 @@ export const useMew = create<MewState>((set, get) => {
   /* task 108: the evening debrief's page is kept owed until a brain takes
      it: a stack that missed or a brain that is down leaves it owed, and it
      goes when the brain comes back (brainBack), at the next connect and at
-     the next start (the backfill's moments). Claimed before its send, as the
-     backfill claims, so it goes once. A debrief of the untouched sample
-     week is nobody's story: it is never owed. */
+     the next start (the backfill's moments). It leaves the owed list once
+     its write has landed (task 147: a timeline write the brain refused,
+     with its health answering, kept it nowhere). A debrief of the untouched
+     sample week is nobody's story: it is never owed. */
   const DEBRIEFS_KEPT = 14
   let debriefsSending = false
   function oweDebrief(day: string, body: string) {
@@ -3932,14 +3962,20 @@ export const useMew = create<MewState>((set, get) => {
       if (!(await brainChunk.load()) || !(await brain.health())) return
       for (let d = mine()[0]; d; d = mine()[0]) {
         if (!brainHears() || effectiveBrainKey(get().settings) !== key) return
+        const { day, body } = d
+        /* task 147: a story leaves the owed list once its timeline write has
+           landed; one that did not stays owed, first in line, for the next
+           connect. A cut between the write and this leaves it owed, so it
+           can go twice, never zero times */
+        if (!(await brainChunk.ingestPage((k) => k.debriefPage(body, day)))) return
         const settings = {
           ...get().settings,
-          brainDebriefOwed: (get().settings.brainDebriefOwed ?? []).filter((x) => x !== d),
+          brainDebriefOwed: (get().settings.brainDebriefOwed ?? []).filter(
+            (x) => x.key !== d.key || x.day !== day || x.body !== body
+          ),
         }
         set({ settings })
         persistSettings(settings)
-        const { day, body } = d
-        await brainChunk.ingestPage((k) => k.debriefPage(body, day))
       }
     } finally {
       debriefsSending = false
@@ -11568,9 +11604,16 @@ export const useMew = create<MewState>((set, get) => {
             }
             if (acted || spoke || live.buffer.trim()) {
               /* the week already changed (or MEW already spoke — including a
-                 row a tool card closed, #282) — finish honestly, don't replay */
+                 row a tool card closed, #282) — finish honestly, don't replay.
+                 A transport that knows why the turn ended says so in its own
+                 line (SEC 6: the plan signed out between two steps). */
+              const own = mewNoteOf(err)
               post([
-                mewMsg(`(The connection hiccuped mid-thought — everything above did go through.)`),
+                mewMsg(
+                  own
+                    ? `(${own}. Everything above did go through.)`
+                    : `(The connection hiccuped mid-thought — everything above did go through.)`
+                ),
               ])
               return
             }
@@ -13867,6 +13910,12 @@ useMew.subscribe(() => {
      it goes now, as when the brain stack comes back. A microtask later, so
      the change that opened it has logged its own event first. */
   if (!useMew.getState().hydrated) return
+  /* task 147: with no brain on, nothing hears, so the gate is not asked
+     (it prints the week while the seed's print is there) */
+  if (!brainOn()) {
+    brainShut = false
+    return
+  }
   const hears = brainHears()
   if (hears && brainShut) queueMicrotask(() => brainBack())
   brainShut = !hears
@@ -14082,6 +14131,8 @@ declare global {
     __mewReset?: () => Promise<void>
     /** Dev/scenario helper: patch settings programmatically (e.g. inject a test key). */
     __mewConfigure?: (patch: Partial<Settings>) => void
+    /** Dev/scenario helper: true once hydrate has landed (the proofs configure after it). */
+    __mewHydrated?: () => boolean
     /** Dev/scenario helper: force the #25 sync pause so the paused/reconnect
         Settings state is shootable keylessly (the real trigger is a dead
         desktop token, which no keyless CI lane can produce). */
@@ -14168,6 +14219,7 @@ if (typeof window !== 'undefined') {
   window.__mewConfigure = (patch) => {
     useMew.getState().updateSettings(patch)
   }
+  window.__mewHydrated = () => useMew.getState().hydrated
   window.__mewPauseSync = () => {
     useMew.setState({ needsReconnect: true })
   }
