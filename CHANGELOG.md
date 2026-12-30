@@ -337,6 +337,23 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   an earlier sync made for it become one. A sync cut off partway picks up the event it already
   created instead of adding a second, and a calendar event you move while a sync is fetching stays
   yours.
+- Your week stays safe when this device's storage has trouble. A change the device turns away is
+  held in the window and saved again after 1, 5 and 15 seconds, then every half minute. If that
+  keeps happening, MEW says so once, with one tap that keeps a copy (on the desktop, the backup in
+  Documents/MEW already holds everything in the window), and says so again once saving works. If
+  the copy on this device is cleared while MEW is open, everything on screen goes back into it,
+  also when the browser takes a while to give it back. If it is out of reach at the start, MEW
+  keeps it exactly as it is, shows one line and "try again now", which asks for it again and opens
+  your week once it answers. Backups, and the copy kept before a restore, are written whole,
+  through a temp file renamed into place, and only you can read them on macOS and Linux; a way back
+  whose copy is out of reach keeps its tap and says so. A chat line now queues a backup like every
+  other change, and a dated copy keeps going while a backup that is out of reach is held (under
+  the next free name when an earlier install wrote today's). A cut-off copy from before the brain
+  is written again, an export is one snapshot, and the restore in Settings says what happened when
+  a file is out of reach or is something other than a backup, or when a restore stops before it
+  changes anything, and what the window holds then keeps saving. What MEW says about backups is
+  worded positively throughout, the lines from a reinstall's backup offer included, and a path or
+  the name MEW keeps its capitals in a card.
 
 ### Use your ChatGPT plan
 
