@@ -8912,6 +8912,9 @@ export const useMew = create<MewState>((set, get) => {
       get ruleToTodoLine() {
         return ruleToTodoLine
       },
+      set ruleToTodoLine(v) {
+        ruleToTodoLine = v
+      },
       get restTap() {
         return restTap
       },

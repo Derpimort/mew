@@ -355,7 +355,7 @@ export interface ExecCtx {
   pendingAltMsgs: ChatMessage[]
   pendingEstimateMsgs: ChatMessage[]
   preMutationSnapshot: UndoSnapshot | null
-  readonly ruleToTodoLine: UndoSnapshot | null
+  ruleToTodoLine: UndoSnapshot | null
   restTap: boolean
   snapFromOffer: boolean
   snapshotHolds: boolean
