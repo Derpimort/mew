@@ -213,9 +213,10 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
 - When a repeating block lands on another one, the offer to move it names the time each day
   really gets. A day you dragged keeps its own place, so the receipt lists each time with its days
   ("Moved — gym to 20:00–21:00 on Monday Jan 4 and Monday Jan 18, and to 20:30–21:30 on Monday
-  Jan 11"). A tap moves only what is still ahead: a block under way stays, and today's lands at or
-  after the time you tap. A repeat you make or copy says the year it runs through when that is
-  next year ("through Jan 3, 2028").
+  Jan 11"), and the rest of the series keeps its own time. A tap moves only what is still ahead: a
+  block under way stays, and today's lands at or after the time you tap; when today's free time has
+  passed, the receipt says so and today keeps its time. A repeat you make or copy says the year it
+  runs through when that is next year ("through Jan 3, 2028").
 - With no model key, a line that says two things does both. "Add fitness at 7am and paperwork
   at 3pm" holds both blocks in one receipt with one undo, "block focus 9-11 then 1-3" puts the
   second span one tap away, and "move standup and lunch to tomorrow" moves both. "Add gym at 6
