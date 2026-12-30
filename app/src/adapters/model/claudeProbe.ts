@@ -88,23 +88,57 @@ export const CLAUDE_NOTE_CODES = [
   'ANTHROPIC_AUTH_TOKEN',
   'ANTHROPIC_BASE_URL',
   'claude auth login',
+  'claude auth logout',
+  'apiKeyHelper',
+  'CLAUDE_CODE_USE_BEDROCK',
+  'CLAUDE_CODE_USE_VERTEX',
+  'CLAUDE_CODE_USE_FOUNDRY',
 ]
+
+/** How the card words the sign-in Claude Code reports for the plan route, where the route
+    has no words of its own (task 208). It reads the status probe's `authMethod`, the one
+    field MEW reads besides `loggedIn`, and never a credential. A sign-in that bills
+    elsewhere carries a line: where its turns are billed, and the step in Claude Code itself
+    that puts them on the plan. The values are Claude Code's own (`claude auth status`); one
+    with no words here reads plainly. */
+export const CLAUDE_SIGN_INS: Record<string, { said: string; note?: string }> = {
+  'claude.ai': { said: 'signed in with your Claude plan' },
+  /* a claude setup-token token authenticates with the Claude subscription */
+  oauth_token: { said: 'signed in with your Claude plan, through a token from claude setup-token' },
+  /* a key Claude Code keeps from a Console sign-in, or one its settings set: a key in MEW's
+     own environment is the environmentKey route's */
+  api_key: {
+    said: 'signed in with a Claude Console API key',
+    note: 'Turns through Claude Code here are billed to that API key. For your Claude plan, run claude auth logout and then claude auth login in a terminal, sign in with your Claude account, and come back to MEW. If your Claude Code settings set ANTHROPIC_API_KEY in their env, take it out there as well.',
+  },
+  api_key_helper: {
+    said: 'signed in with the key from apiKeyHelper',
+    note: 'Claude Code here takes its key from apiKeyHelper in its settings, and turns through it are billed to that key. For your Claude plan, remove apiKeyHelper from your Claude Code settings, then come back to MEW.',
+  },
+  third_party: {
+    said: 'signed in through a cloud provider',
+    note: "Claude Code here runs through Amazon Bedrock, Google Cloud's Agent Platform or Microsoft Foundry, and turns through it are billed there. For your Claude plan, take CLAUDE_CODE_USE_BEDROCK, CLAUDE_CODE_USE_VERTEX or CLAUDE_CODE_USE_FOUNDRY out of your environment and your Claude Code settings, then restart MEW.",
+  },
+}
 
 const routeLine = (route?: ClaudePlanRoute) =>
   route && Object.hasOwn(CLAUDE_ROUTES, route) ? CLAUDE_ROUTES[route] : null
 
+const signIn = (authMethod?: string | null) =>
+  authMethod && Object.hasOwn(CLAUDE_SIGN_INS, authMethod) ? CLAUDE_SIGN_INS[authMethod] : null
+
 /** How the card words Claude Code's sign-in: the route's own words where it has them, else
-    its plan sign-in by name and any other kind (a Console key, a token) plainly. */
+    the sign-in Claude Code reports, by name. */
 export function claudeSignedIn(authMethod?: string | null, route?: ClaudePlanRoute): string {
-  return (
-    routeLine(route)?.said ??
-    (authMethod === 'claude.ai' ? 'signed in with your Claude plan' : 'signed in')
-  )
+  return routeLine(route)?.said ?? signIn(authMethod)?.said ?? 'signed in'
 }
 
-/** The line under the sign-in for the route MEW starts Claude Code on, or null. */
-export function claudeRouteNote(route?: ClaudePlanRoute): string | null {
-  return routeLine(route)?.note ?? null
+/** The line under the sign-in: the route's, else the sign-in's, or null. */
+export function claudeSignInNote(
+  authMethod?: string | null,
+  route?: ClaudePlanRoute
+): string | null {
+  return routeLine(route)?.note ?? signIn(authMethod)?.note ?? null
 }
 
 /* Fix lines Rust's claude_start answers with, passed to the user as written. Tauri rejects

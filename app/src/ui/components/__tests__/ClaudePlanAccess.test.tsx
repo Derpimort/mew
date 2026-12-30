@@ -86,8 +86,8 @@ describe('Claude plan Settings card', () => {
     [
       'api_key',
       'signed in with a Claude Console API key',
-      'Turns through Claude Code here are billed to that API key. For your Claude plan, run claude auth logout and then claude auth login in a terminal, sign in with your Claude account, and come back to MEW.',
-      ['claude auth logout', 'claude auth login'],
+      'Turns through Claude Code here are billed to that API key. For your Claude plan, run claude auth logout and then claude auth login in a terminal, sign in with your Claude account, and come back to MEW. If your Claude Code settings set ANTHROPIC_API_KEY in their env, take it out there as well.',
+      ['claude auth logout', 'claude auth login', 'ANTHROPIC_API_KEY'],
     ],
     [
       'api_key_helper',
@@ -265,5 +265,17 @@ describe('Claude plan Settings card', () => {
     const lines = Object.values(CLAUDE_ROUTES).flatMap((line) => [line.said, line.note])
     expect(lines.filter(Boolean)).toHaveLength(5)
     for (const line of lines) expect((line ?? '').match(NEGATION)).toBeNull()
+  })
+
+  it('the sign-in lines are said in positive words, and the route has the first word', async () => {
+    const { CLAUDE_SIGN_INS } = await import('../../../adapters/model/claudeProbe')
+    const lines = Object.values(CLAUDE_SIGN_INS).flatMap((line) => [line.said, line.note])
+    for (const line of lines) expect((line ?? '').match(NEGATION)).toBeNull()
+    /* a key in MEW's environment is the route's to say, whatever the method */
+    const html = card({
+      probe: { ...READY, authMethod: 'api_key_helper', route: 'environmentKey' },
+    })
+    expect(text(html)).toContain('signed in with the key in your environment.')
+    expect(html).not.toContain('apiKeyHelper')
   })
 })

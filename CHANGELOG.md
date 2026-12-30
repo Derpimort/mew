@@ -223,6 +223,9 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   Claude Code counts toward the plan, also on a computer whose environment holds an Anthropic API
   key or auth token. Settings names what Claude Code runs on: your plan, a key in your environment,
   or the gateway you set, with where those turns are billed and the step that puts them on your plan.
+- Settings also names a Claude Console API key, a key from apiKeyHelper and a cloud provider when
+  Claude Code reports one, with where those turns are billed and the step in Claude Code that puts
+  them on your plan.
 - Dates hold at the day's edges. A copy downloaded from Settings carries your own day in its name.
   An overnight event from your calendar holds the next morning until it ends, the way a range you
   type past midnight does, and one delete takes all of it, with one undo to bring it back. An hour
