@@ -11,7 +11,15 @@
    MEW posts a line (window.__mewSay), and the picture is the real option
    preview store. The follow is wired as SessionLog wires it: the log's
    growth while pinned calls grew(), and each preview change calls
-   previewChanged() with whether the view still follows. */
+   previewChanged() with whether the view still follows.
+
+   Task 231 (folded into task 220): the frame. A browser sends a scroll event
+   one frame after the scroll, and in that frame it sends the scroll event
+   first and the ResizeObserver's after it. So rows that land between the
+   follow's scroll to the end and the next frame have grown the log by the time
+   SessionLog reads the follow's own scroll event. `land` puts a line in the
+   store and the log without the observer's call, and `frame` runs the next
+   frame in that order. */
 
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { useMew } from '../../../state/store'
@@ -43,25 +51,42 @@ const line = (role: ChatMessage['role'], body: string): ChatMessage => ({
 
 /** A pinned log of ten rows; the chip sits in the newest. */
 function pinnedLog() {
-  /* a browser keeps scrollTop between 0 and scrollHeight - clientHeight */
+  /* a browser keeps scrollTop between 0 and scrollHeight - clientHeight, and
+     owes a scroll event once it moves */
   let top = 0
+  let moved = false
   const view = {
     scrollHeight: 0,
+    clientHeight: VIEW_HEIGHT,
     get scrollTop() {
       return top
     },
     set scrollTop(value: number) {
-      top = Math.max(0, Math.min(value, view.scrollHeight - VIEW_HEIGHT))
+      const next = Math.max(0, Math.min(value, view.scrollHeight - VIEW_HEIGHT))
+      if (next !== top) moved = true
+      top = next
     },
   }
+  /* each row's height in rows: a line is one, a six-line reply six */
+  const tall = new Map<string, number>()
+  const logHeight = () =>
+    useMew.getState().chat.reduce((sum, row) => sum + (tall.get(row.id) ?? 1) * ROW, 0)
+  /* a shorter log takes the view with it, as a browser clamps scrollTop */
+  const layout = () => {
+    view.scrollHeight = logHeight()
+    view.scrollTop = top
+  }
   let pinned = true
+  /** the log's height when the ResizeObserver last called */
+  let observed = 0
   const follow = createLogFollow(() => view, {
     chat: () => useMew.getState().chat,
-    thinking: () => useMew.getState().thinking,
+    answer: () => useMew.getState().thinking,
   })
   /* SessionLog: the ResizeObserver, while pinned to the end */
   const grow = () => {
-    view.scrollHeight = useMew.getState().chat.length * ROW
+    layout()
+    observed = view.scrollHeight
     if (pinned) follow.grew()
   }
   /* SessionLog: the preview store's subscription */
@@ -73,6 +98,23 @@ function pinnedLog() {
     grow()
     return next
   }
+  /* a line lands in the store and the log, before the next frame */
+  const land = (role: ChatMessage['role'], body: string, rows = 1) => {
+    const next = line(role, body)
+    tall.set(next.id, rows)
+    useMew.setState((s) => ({ chat: [...s.chat, next] }))
+    layout()
+    return next
+  }
+  /* the next frame: SessionLog's onScroll on the scroll event owed, then the
+     ResizeObserver if the log's height changed since it last called */
+  const frame = () => {
+    if (moved) {
+      moved = false
+      pinned = follow.scrolled(pinned)
+    }
+    if (view.scrollHeight !== observed) grow()
+  }
   for (let i = 0; i < 10; i += 1) post(i % 2 ? 'mew' : 'user', `row ${i}`)
   const chipMsg = useMew.getState().chat.at(-1)!
   const chipKey = optionKey(chipMsg.id, 'c1')
@@ -80,8 +122,20 @@ function pinnedLog() {
   return {
     view,
     post,
+    land,
+    frame,
     chipKey,
     stop,
+    pinned: () => pinned,
+    /** the newest row goes from the store and the log */
+    drop: () => {
+      useMew.setState((s) => ({ chat: s.chat.slice(0, -1) }))
+      layout()
+    },
+    /** the owner scrolls the view by `by` px (up is negative) */
+    ownerScrolls: (by: number) => {
+      view.scrollTop = top + by
+    },
     scrollUp: () => {
       pinned = false
       view.scrollTop -= 3 * ROW
@@ -165,5 +219,55 @@ describe('task 220: a preview stays while the pointer rests', () => {
     const top = log.view.scrollTop
     clearOptionPreview(log.chipKey, 'pointer')
     expect(log.view.scrollTop, 'the owner scrolled away: the view stays').toBe(top)
+  })
+})
+
+describe('task 231: the log stays pinned to its end when rows land within a frame', () => {
+  it('rows that land between the follow’s scroll to the end and the next frame keep the log pinned', () => {
+    /* the observer calls at once: the follow takes the end, and its scroll event is owed */
+    log.post('nudge', 'a line of MEW’s own')
+    /* two more rows land before the next frame: 120 px, past the 80 px band */
+    log.land('mew', 'a second line')
+    log.land('mew', 'a third line')
+    log.frame()
+    expect(log.pinned(), 'the follow’s own scroll event, read late, lets nothing go').toBe(true)
+    expect(log.atEnd(), 'the view is at the new end').toBe(true)
+  })
+
+  it('a turn’s rows, two to a frame (the owner’s line, a tool card, a six-line reply, the learn offer), keep the log at its end', () => {
+    log.land('user', 'what is next today')
+    log.frame()
+    log.land('tool', 'listing your blocks')
+    log.land('mew', 'a six-line reply', 6)
+    log.frame()
+    log.land('nudge', 'want me to just do that from now on?')
+    log.frame()
+    log.frame()
+    expect(log.pinned(), 'pinned through the turn').toBe(true)
+    expect(log.atEnd(), 'the learn offer shows at the end').toBe(true)
+  })
+
+  it('a row that goes clamps the view to the shorter end; rows that land after it in the same frame keep the log pinned', () => {
+    log.drop()
+    log.land('mew', 'a line')
+    log.land('mew', 'another line')
+    log.frame()
+    expect(log.pinned(), 'the clamp is the browser’s, not the owner’s').toBe(true)
+    expect(log.atEnd()).toBe(true)
+  })
+
+  it('the owner’s own scroll up lets the end go, rows landing or not, and back at the end it follows again', () => {
+    log.ownerScrolls(-3 * ROW)
+    const top = log.view.scrollTop
+    log.land('nudge', 'a tick’s nudge')
+    log.frame()
+    expect(log.pinned(), 'the owner scrolled away').toBe(false)
+    expect(log.view.scrollTop, 'nothing yanks the view').toBe(top)
+    log.ownerScrolls(10 * ROW)
+    log.frame()
+    expect(log.pinned(), 'back at the end').toBe(true)
+    log.land('mew', 'a new line')
+    log.frame()
+    expect(log.atEnd(), 'the log follows again').toBe(true)
   })
 })

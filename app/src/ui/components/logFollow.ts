@@ -1,4 +1,5 @@
 import { getShownPreview } from '../focus/optionPreview'
+import { useMew } from '../../state/store'
 
 /* The chat log's follow (SessionLog). While the view is pinned to its end,
    the log growing takes the view to its new end: new rows, streamed tokens,
@@ -18,16 +19,29 @@ import { getShownPreview } from '../focus/optionPreview'
    What the owner does still follows at once: a line they send lands as
    theirs, and a turn runs. Neither is a line MEW posts by itself. */
 
+/** How close to the bottom (px) still counts as "stuck to the bottom": within
+    this band new output auto-scrolls; scroll up past it and MEW stops yanking. */
+export const STICK_THRESHOLD = 80
+
 export interface LogView {
   scrollTop: number
   readonly scrollHeight: number
+  readonly clientHeight: number
 }
 
 export interface LogFollowReads {
   /** the store's chat, newest last */
   chat: () => readonly { id: string; role: string }[]
-  /** a turn is running */
-  thinking: () => boolean
+  /** the log's newest change is part of the owner's answer: their turn's */
+  answer: () => boolean
+}
+
+/** What SessionLog's follow reads from the store. */
+export function followStore(): LogFollowReads {
+  return {
+    chat: () => useMew.getState().chat,
+    answer: () => useMew.getState().thinking,
+  }
 }
 
 export interface LogFollow {
@@ -35,6 +49,8 @@ export interface LogFollow {
   grew(): void
   /** The shown preview changed; `pinned` says whether the view still follows the log. */
   previewChanged(pinned: boolean): void
+  /** A scroll event on the view: whether it follows the log from here (`pinned`: it did). */
+  scrolled(pinned: boolean): boolean
 }
 
 export function createLogFollow(view: () => LogView | null, reads: LogFollowReads): LogFollow {
@@ -60,7 +76,7 @@ export function createLogFollow(view: () => LogView | null, reads: LogFollowRead
   }
   return {
     grew() {
-      if (getShownPreview() && !reads.thinking() && !ownerSpoke()) {
+      if (getShownPreview() && !reads.answer() && !ownerSpoke()) {
         owed = true
         return
       }
@@ -76,6 +92,10 @@ export function createLogFollow(view: () => LogView | null, reads: LogFollowRead
       if (!owed) return
       owed = false
       if (pinned) toEnd()
+    },
+    scrolled() {
+      const el = view()
+      return !el || el.scrollHeight - el.scrollTop - el.clientHeight <= STICK_THRESHOLD
     },
   }
 }
