@@ -98,6 +98,12 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   date ("june 15"). "10am to 2" ends at 14:00, a range past midnight runs on into the next day, an
   end before its start gets one question, and a time that has already passed today lands as asked
   with tomorrow one tap away.
+- Text that someone else wrote reaches MEW's model as a quote that names where it came from, in
+  the week the model reads with each message and in what its planning tools return. A
+  calendar's event reads as `[calendar "Work"] "Quarterly review"` and a line your brain recalls
+  as `[brain] "…"`, so a newline, a quote mark or a tag in an invite's title stays inside its
+  quote, and the model takes what to do from your own message. Your own blocks, every screen and
+  MEW's answers without a model read every title as written.
 - An ask now lands even when the day you named is full. "Block 1h for taxes today" at 22:00 holds
   22:00–23:00, says it runs 30 minutes past your usual end, and puts tomorrow morning beside it as
   one tap; that tap moves the same block, and one undo brings it back. Moves, copies, the inbox,
