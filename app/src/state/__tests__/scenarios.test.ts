@@ -714,7 +714,7 @@ describe('a seeded Tuesday morning', () => {
       expect(msg.choices!.find((c) => c.label === 'today 14:00')!.reply).toBe(
         'remove prod release today at 14:00'
       )
-      expect(msg.choices!.find((c) => c.label === 'both')!.reply).toBe('remove all prod release')
+      expect(msg.choices!.find((c) => c.label === 'both')!.reply).toBe('remove prod release: both')
       /* the floor stayed quiet: exactly one message asks, nothing dropped yet */
       expect(chat().filter((m) => /blocks ahead/.test(m.body))).toHaveLength(1)
       expect(useMew.getState().blocks.filter((b) => /prod release/i.test(b.title))).toHaveLength(2)
@@ -819,7 +819,7 @@ describe('a seeded Tuesday morning', () => {
     await say('block 1h for interview with pooran today at 1:30pm')
     await say('block 15m for pooran prep today at 1:30pm')
     expect(lastDone().body).toMatch(
-      /note: it overlaps .*interview with pooran 13:30–14:30 \(fixed — it holds its time\); the other option is today \d+:\d\d–\d+:\d\d, one tap away on screen\.$/i
+      /note: it overlaps .*interview with pooran 13:30–14:30 \(fixed — it holds its time\); the other option is one tap away on screen\.$/i
     )
     /* the chip after it: the nearest clean slot, applied with one tap */
     expect(lastMsg().choices!.map((c) => c.appliesPreview ?? false)).toEqual([true, false])
@@ -1817,7 +1817,7 @@ describe('#323 — meals stay sane under packing/reshape', () => {
     // dinner at 18:15 sits two hours past the lunch as asked: sane, so no note and no chip
     expect(result).not.toMatch(/dinner (sits|lands)/i)
     expect(chat().some((m) => m.choices?.length && m.body.startsWith('Dinner is held'))).toBe(false)
-    expect(result).toMatch(/the other option is today \d+:\d\d–\d+:\d\d, one tap away on screen/)
+    expect(result).toMatch(/the other option is one tap away on screen/)
 
     // the lunch chip: its pick moves the same block into the noon window
     const offer = chat().find(
@@ -2993,9 +2993,11 @@ describe('entity-aware durations', () => {
     expect(placed).toBeDefined()
     expect(placed!.endMin - placed!.startMin).toBe(40)
     /* the credit rides the plan reply; the day-load meter (#301) follows it
-       on the seeded-heavy tomorrow — find the reply, don't pin "last" */
+       on the seeded-heavy tomorrow — find the reply, don't pin "last". The
+       9:00 those preps began at is taken tomorrow, so the credit is the
+       length (task 73) */
     const reply = chat().find((m) => m.role === 'mew' && /^Done — /.test(m.body))
-    expect(reply?.body).toContain('(your usual)')
+    expect(reply?.body).toContain('(your usual length)')
   })
 
   it('an explicit duration always wins over the usual', async () => {
@@ -5652,7 +5654,7 @@ describe('tool-call activity cards (#282)', () => {
     const cards = toolCards()
     expect(cards).toHaveLength(1)
     expect(cards[0].tool).toMatchObject({ name: 'plan', verb: 'placing blocks', state: 'done' })
-    expect(cards[0].tool!.target).toContain('thursday')
+    expect(cards[0].tool!.target).toContain('Thursday')
     /* the receipt precedes the confirmation — strictly chronological */
     const c = chat()
     const replyIdx = c.findIndex((m) => m.role === 'mew' && /^Done — /.test(m.body))
