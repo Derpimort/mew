@@ -4908,7 +4908,7 @@ export const useMew = create<MewState>((set, get) => {
     /* whether the line is in the week: a write the seat refused is not
        (task 77); one that failed otherwise is said as before. SEC 5b: each line
        keeps the model's copy of its words (keepModelCopy), as persistChat does */
-    const written = storage.putChat(keepModelCopy(msgs)).then(seated, seated)
+    const written = storage.putChat(msgs).then(seated, seated)
     if (brainOn()) {
       const day = dayKey(new Date(get().nowMs))
       for (const m of msgs) if (m.role !== 'nudge') chatToBrain(m, day)
