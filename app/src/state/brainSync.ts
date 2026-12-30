@@ -257,6 +257,11 @@ export interface BrainSync {
   /** The local copy was restored from a backup: every page it holds goes
       again, and nothing it lacks is retired. */
   restored(): Promise<void>
+  /** Task 151: a restore's import is next. The pass running stops, and none
+      starts until restored() or resume(). */
+  quiesce(): Promise<void>
+  /** the import that quiesce() waited for did not land: passes start again */
+  resume(): Promise<void>
   /** Take what the brain changed since the last time (MEMORY S4). */
   reconcile(): Promise<void>
   /** MEMORY S6: the rules a delete in the brain let go here, each with the
@@ -349,6 +354,8 @@ export function createBrainSync(deps: BrainSyncDeps): BrainSync {
     canFold: (event) => outbox?.canFold(event) ?? false,
     drain: async (all) => (await load()).drain(all),
     restored: async () => (await load()).restored(),
+    quiesce: async () => (await load()).quiesce(),
+    resume: async () => (await load()).resume(),
     reconcile: async () => (await load()).reconcile(),
     kept: async () => (recordsOn ? (await load()).kept() : []),
     /* a brain never moved is answered here, so with the switch off the
