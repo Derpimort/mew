@@ -361,6 +361,55 @@ describe('PLANNER slice 7 — what tools return says what to do', () => {
       [...held, block({ id: 'paper', startMin: 7 * 60, endMin: 8 * 60 })],
       ['move the paperwork to the next free slot', 'move the gardening to the next free slot']
     )
+    /* task 71's lines, keyless: an end before its start, a time already
+       passed today, and a range past midnight */
+    await run(
+      'stated times',
+      TUE(16, 0),
+      [],
+      [
+        'block 15:00 to 14:00 today for paperwork',
+        'block 14:00 to 15:00 today for paperwork',
+        'block 23:00 to 01:00 today for deploy',
+      ]
+    )
+    expect(said.some((x) => /ends before it starts/.test(x.text))).toBe(true)
+    expect(said.some((x) => /has already passed today/.test(x.text))).toBe(true)
+    /* task 73's lines, keyless: a bare forget with and without rules, a
+       priority said as a fact, a rank said alone, "add" beside a block of
+       that name, and "next friday" said on a Friday */
+    await run(
+      'first sentences',
+      TUE(9, 0),
+      [
+        block({
+          id: 'pw',
+          dayKey: addDaysKey(TODAY, 1),
+          startMin: 10 * 60 + 30,
+          endMin: 11 * 60 + 30,
+        }),
+      ],
+      [
+        'forget that',
+        'priorities: fitness, paperwork',
+        'forget that',
+        'work is my top priority',
+        'put dinner first',
+        'add paperwork 1h tomorrow',
+        'block gym at 7 tomorrow',
+      ]
+    )
+    await run(
+      'next friday, said on a friday',
+      new Date(2027, 0, 1, 10),
+      [],
+      ['block review next friday at 14:00']
+    )
+    expect(said.some((x) => /Which rule should I let go/.test(x.text))).toBe(true)
+    expect(said.some((x) => /already sits/.test(x.text))).toBe(true)
+    expect(said.some((x) => /move the existing one instead/.test(x.text))).toBe(true)
+    expect(said.some((x) => /Friday 8 January/.test(x.text))).toBe(true)
+    expect(said.some((x) => /"at 7" reads as 19:00/.test(x.text))).toBe(true)
     /* a change, a read turn, then undo: undo reaches one message back, so
        the change stands, and the line says what stands rather than what was
        taken back (#275) */

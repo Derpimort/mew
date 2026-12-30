@@ -399,7 +399,7 @@ describe('RC journey 7: three lunches, a count that does not fit, and one undo',
       ['today 12:00', 'remove lunch today at 12:00'],
       ['tomorrow 12:00', 'remove lunch tomorrow at 12:00'],
       ['thursday 12:00', 'remove lunch on thursday at 12:00'],
-      ['all of them', 'remove all lunch'],
+      ['all of them', 'remove lunch: all of them'],
     ])
 
     /* 2 · a count word that doesn't fit the ask (#140): nothing is removed,
@@ -416,7 +416,7 @@ describe('RC journey 7: three lunches, a count that does not fit, and one undo',
       ['today 12:00', 'remove lunch today at 12:00'],
       ['tomorrow 12:00', 'remove lunch tomorrow at 12:00'],
       ['thursday 12:00', 'remove lunch on thursday at 12:00'],
-      ['all of them', 'remove all lunch'],
+      ['all of them', 'remove lunch: all of them'],
     ])
     expect(blocks().filter((b) => b.title === 'Lunch')).toHaveLength(3)
 

@@ -41,9 +41,10 @@ export type {
 export { CHOICES_POSTED } from './choicesPosted'
 export { classifyFailure, type FailureKind } from './retry'
 export type { RemoteProvider } from './aiAdapter'
-/* The guided-setup key probe (#161) — plain fetch, no SDK, so importing it never
-   drags the lazy AI bundle into a zero-key session. */
-export { validateKey, consoleUrl, probeMessage, defaultModelFor, type KeyProbe } from './validate'
+/* The guided-setup key probe (#161) lives in './validate': plain fetch, no SDK.
+   The key screens import it from there directly, so it stays in their lazy
+   chunk; a re-export here would put it on the entry's static chain, and the
+   build's `app` group (vite.config.ts, PERF 17) would then ship it in main. */
 
 /* The Vercel AI SDK + its provider packages load lazily — the app must not pay
    for them until a conversational model is actually spoken to; a zero-key

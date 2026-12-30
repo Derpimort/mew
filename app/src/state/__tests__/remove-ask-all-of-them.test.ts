@@ -225,7 +225,7 @@ describe('#124 — the remove ask names its all-chip in the chip’s words', () 
       /* #161: one vocabulary — the question reads the chips' labels */
       '3 "lunch" blocks ahead — today 12:00, tomorrow 12:00, or thursday 12:00? Tell me which, or say "all of them" to drop them all.'
     )
-    expect(chipsOf().at(-1)).toEqual(['all of them', 'remove all lunch'])
+    expect(chipsOf().at(-1)).toEqual(['all of them', 'remove lunch: all of them'])
     const msg = chipMsgs().at(-1)!
     await useMew.getState().pickChoice(msg.id, msg.choices!.at(-1)!.id)
     await settle()
@@ -237,7 +237,7 @@ describe('#124 — the remove ask names its all-chip in the chip’s words', () 
     await say('remove the lunch at 12:00')
     await settle()
     expect(lastMew()).toMatch(/Tell me which, or say "both" to drop them all\.$/)
-    expect(chipsOf().at(-1)).toEqual(['both', 'remove all lunch'])
+    expect(chipsOf().at(-1)).toEqual(['both', 'remove lunch: both'])
   })
 
   it('four blocks at different times: "all of them" too', async () => {
@@ -252,6 +252,6 @@ describe('#124 — the remove ask names its all-chip in the chip’s words', () 
     expect(lastMew()).toMatch(
       /^4 "lunch" blocks ahead — .*Tell me which, or say "all of them" to drop them all\.$/
     )
-    expect(chipsOf().at(-1)).toEqual(['all of them', 'remove all lunch'])
+    expect(chipsOf().at(-1)).toEqual(['all of them', 'remove lunch: all of them'])
   })
 })

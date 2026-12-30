@@ -264,6 +264,10 @@ export interface ChatMessage {
      read, or the papers behind a keyless evidence answer. Data only; the row
      under the reply is the VIEW lane's to style. */
   sources?: SourceRef[]
+  /* mew messages: said while the profile was the untouched sample week
+     (task 108). It is no part of the owner's story: the brain's chat digest
+     leaves it out, and it stays in chat on this device. */
+  sample?: true
   /* nudge messages */
   nudgeType?: NudgeId
   nudgeLabel?: string
@@ -596,6 +600,10 @@ export interface Settings {
       that missed it and never re-offers to one that saw it. Absent ⇒ that
       brain has been offered nothing yet. */
   brainBackfillAt?: Record<string, number>
+  /** The evening debrief pages a brain has yet to take (task 108), machine
+      state like brainBackfillAt: kept from the evening until a reachable
+      brain stack takes the page, keyed by effectiveBrainKey. */
+  brainDebriefOwed?: { key: string; day: string; body: string }[]
   /** Quick-capture default (Cmd/Ctrl+Shift+C, #171): 'open' queues a capture
       with no when-where interrupt; 'auto-place' drops it in the first free
       30-min slot today, falling back to 'open' when the day is full. Default
@@ -731,8 +739,18 @@ export interface ScheduleIntent {
     window?: 'evening'
     /** #117: "after dinner" — the evening, and after that day's dinner too */
     afterDinner?: boolean
+    /** "next friday" said on a Friday: a week on, with today one tap away */
+    aWeekOn?: boolean
+    /** "add": a new block, even beside one of the same name that day */
+    fresh?: boolean
+    /** a bare "at 7", read as 19:00, with 7:00 one tap away */
+    halfDay?: boolean
   }[]
   frees?: { dayKey: string; startMin: number; endMin: number; label: string }[]
+  /** the keyless floor's plan: what the line said past the blocks it placed
+      (task 73), each as said, and the same ask again when it is a time, a
+      day or a length alone ("block focus 1-3") */
+  left?: { said: string; again?: string }[]
   /* complete / move / remove */
   query?: string
   /** complete/move/edit: the TARGET block's start time ("19:45") pinning which
