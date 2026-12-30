@@ -79,14 +79,24 @@ export interface Occurrence {
   endMin: number
 }
 
+/** Whole days from a to b (b − a), DST-proof: local midnights, rounded. */
+function daysBetween(a: string, b: string): number {
+  return Math.round((fromDayKey(b).getTime() - fromDayKey(a).getTime()) / 86_400_000)
+}
+
 /** Expand a rule anchored at (anchorDayKey, startMin) of length durationMin into
     the concrete occurrences that fall within [fromDayKey, toDayKey] inclusive.
     Every occurrence keeps the anchor's wall-clock start on its own day.
 
-    The walk mirrors ics.ts's expandRule exactly: step one local day at a time
-    from the anchor, fire on the matching weekday/interval, stop at UNTIL, COUNT,
-    the window end, or RRULE_HARD_CAP — whichever comes first. Pure and
-    deterministic; the caller (execPlan) turns each occurrence into a block. */
+    The walk mirrors ics.ts's expandRule: step one local day at a time, fire on
+    the matching weekday/interval (counted from the anchor), stop at UNTIL,
+    COUNT, the window end, or RRULE_HARD_CAP — whichever comes first. A rule
+    with no COUNT starts its walk at the window (or the anchor, if later), so a
+    series years old fills its window as on its first day (task 81); the cap
+    bounds the days walked from there and the occurrences returned. A COUNT
+    walks from the anchor, since every occurrence before the window counts,
+    and stops at its last occurrence. Pure and deterministic; the caller turns
+    each occurrence into a block. */
 export function expandRrule(
   rule: Rrule,
   anchorDayKey: string,
@@ -109,11 +119,16 @@ export function expandRrule(
 
   const out: Occurrence[] = []
   let occIndex = 0
-  const cap = rule.count != null ? Math.min(rule.count, RRULE_HARD_CAP) : RRULE_HARD_CAP
-  for (let i = 0; i < RRULE_HARD_CAP; i++) {
-    const key = addDaysKey(anchorDayKey, i)
+  const counted = rule.count != null
+  const cap = counted ? Math.min(rule.count!, RRULE_HARD_CAP) : RRULE_HARD_CAP
+  /* the first day walked: the anchor for a COUNT, else the window's start */
+  const start = !counted && fromDayKey > anchorDayKey ? fromDayKey : anchorDayKey
+  const first = daysBetween(anchorDayKey, start)
+  for (let j = 0; counted || j < RRULE_HARD_CAP; j++) {
+    const i = first + j // days from the anchor
+    const key = addDaysKey(start, j)
     if (rule.until && key > rule.until) break
-    if (key > toDayKey && rule.count == null) break // past the window with no count to chase
+    if (key > toDayKey) break // nothing past the window lands
 
     let hit: boolean
     if (rule.freq === 'DAILY') {
@@ -129,7 +144,7 @@ export function expandRrule(
     if (occIndex > cap) break
     /* the occurrence counts toward COUNT even when it sits before the window;
        it only lands in the output if it's inside [fromDayKey, toDayKey]. */
-    if (key >= fromDayKey && key <= toDayKey) out.push({ dayKey: key, startMin, endMin })
+    if (key >= fromDayKey) out.push({ dayKey: key, startMin, endMin })
   }
   return out
 }
