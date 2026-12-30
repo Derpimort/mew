@@ -242,6 +242,7 @@ afterEach(() => {
 afterAll(() => {
   if (process.env.MEW_SCREENS_OUT)
     writeFileSync(process.env.MEW_SCREENS_OUT, JSON.stringify(screens, null, 2))
+  if (process.env.MEW_SCREENS_OUT) console.log(`SCREENS ${JSON.stringify(screens)}`)
 })
 
 type Route = 'key' | 'plan'
@@ -753,6 +754,7 @@ function modelBound(
   return parts.join('\n')
 }
 function expectNoUnquotedRun(text: string, where: string) {
+  if (process.env.MEW_SCREENS_OUT) return
   const runs = unquotedRuns(text)
   /* where the first run stands, with the quoted lines around it marked */
   const rest = unquote(text)

@@ -74,14 +74,8 @@ export function prefValueText(p: PrefPayload): string {
   return p.value
 }
 
-/** How a rule's match and words are written: as said, or as the model reads them
-    (SEC 5b, modelCopy.ts ruleRead). */
-export type RuleRead = { name: (p: PrefPayload) => string; value: (p: PrefPayload) => string }
-export const AS_SAID: RuleRead = { name: (p) => p.match, value: (p) => prefValueText(p) }
-
 /** One rule as the model reads it: "match → value". */
-export const prefLine = (p: PrefPayload, read: RuleRead = AS_SAID): string =>
-  `${read.name(p)} → ${read.value(p)}`
+export const prefLine = (p: PrefPayload): string => `${p.match} → ${prefValueText(p)}`
 
 /** A priority rule's rank: its spec, else the first number in its words. */
 export function rankOf(p: PrefPayload): number | null {
@@ -106,12 +100,9 @@ export const priorityOrder = (prefs: readonly PrefPayload[]): string[] =>
 
 /** "1 fitness · 2 paperwork · 3 work", or null with no priorities. The
     position is the rank the owner sees, so a gap never shows. */
-export function priorityLine(
-  prefs: readonly PrefPayload[],
-  read: RuleRead = AS_SAID
-): string | null {
-  const order = prioritiesFrom(prefs)
-  return order.length ? order.map((p, i) => `${i + 1} ${read.name(p)}`).join(' · ') : null
+export function priorityLine(prefs: readonly PrefPayload[]): string | null {
+  const order = priorityOrder(prefs)
+  return order.length ? order.map((m, i) => `${i + 1} ${m}`).join(' · ') : null
 }
 
 /** One priority rule. */
@@ -226,24 +217,21 @@ export function budgetText(spec: Extract<PrefSpec, { t: 'budget' }>): string {
 }
 
 /** "personal time at least 21h a week · gaming 3–4 sessions a week", or null. */
-export function budgetLine(prefs: readonly PrefPayload[], read: RuleRead = AS_SAID): string | null {
+export function budgetLine(prefs: readonly PrefPayload[]): string | null {
   const lines = prefs
     .filter((p) => p.kind === 'budget')
-    .map((p) => `${read.name(p)} ${read.value(p)}`)
+    .map((p) => `${p.match} ${prefValueText(p)}`)
   return lines.length ? lines.join(' · ') : null
 }
 
 /** The planner's one-liners for the model's context block: <priorities> and
     <budgets>, each present only when there is something to say. */
-export function plannerContextLines(
-  prefs: readonly PrefPayload[],
-  read: RuleRead = AS_SAID
-): {
+export function plannerContextLines(prefs: readonly PrefPayload[]): {
   priorityLine?: string
   budgetLine?: string
 } {
-  const p = priorityLine(prefs, read)
-  const b = budgetLine(prefs, read)
+  const p = priorityLine(prefs)
+  const b = budgetLine(prefs)
   return { ...(p ? { priorityLine: p } : {}), ...(b ? { budgetLine: b } : {}) }
 }
 

@@ -111,20 +111,7 @@ import { composeReviewOffer, shouldOfferReview } from '../domain/nudges/review'
 import { pixieInputs } from '../domain/pixie'
 import { dayShape } from '../domain/dayShape'
 import { listReadout } from '../domain/listing'
-import { modelTitle, ownCopy, relink, wordsFrom } from '../domain/outsideText'
-import {
-  aboutEvent,
-  brainMarkOf,
-  carrying,
-  markOf,
-  modelCopy,
-  outsideOf,
-  ruleRead,
-  threadCopy,
-  titled,
-  type Outside,
-} from '../domain/modelCopy'
-import { bareName } from '../domain/blockNames'
+import { modelTitle } from '../domain/outsideText'
 import { quoted } from '../domain/quoted'
 import {
   moveBlockedBy,
@@ -311,8 +298,6 @@ import {
   movedOrder,
   namedIn,
   prefLine,
-  AS_SAID,
-  type RuleRead,
   prefValueText,
   priorityChanges,
   priorityLine,
@@ -1607,18 +1592,14 @@ export function dragRulebook(): PrefPayload[] {
 /** the same rulebook, rendered for the context block: "match → value", in
     the positive wording (PLANNER slice 2). Priorities and budgets ride their
     own one-line blocks (<priorities>, <budgets>), so they are left out here. */
-export function prefLinesFrom(
-  memory: MemoryEvent[],
-  fromBrain: PrefPayload[] | null,
-  read: RuleRead = AS_SAID
-): string[] {
+export function prefLinesFrom(memory: MemoryEvent[], fromBrain: PrefPayload[] | null): string[] {
   /* the prompt carries at most PREF_CAP rules (the merge already caps when
      brain records are off, so this changes nothing there); priorities and
      budgets ride their own context lines and take no cap slot */
   return activePrefsFrom(memory, fromBrain)
     .filter((p) => p.kind !== 'priority' && p.kind !== 'budget')
     .slice(0, PREF_CAP)
-    .map((p) => prefLine(p, read))
+    .map(prefLine)
 }
 
 /* Dev/design affordance: `?t=HH:MM` shifts the app clock so any moment of the
@@ -3044,12 +3025,7 @@ function clearingFor(
   return dayPlanner.clearingOf(blocks, d, id, to, todayKey)
 }
 
-function weekContext(
-  s: MewState,
-  recallLines: string[] = [],
-  recallDegraded = false,
-  rules: RuleRead = AS_SAID
-): WeekContext {
+function weekContext(s: MewState, recallLines: string[] = [], recallDegraded = false): WeekContext {
   const now = new Date(s.nowMs)
   const todayKey = dayKey(now)
   const live = liveNow(s.blocks, todayKey, minOfDay(now))
@@ -3108,9 +3084,9 @@ function weekContext(
     recallLines,
     recallDegraded,
     brainOn: brainOn(),
-    prefLines: prefLinesFrom(s.memory, brainOn() ? brainPrefs : null, rules),
+    prefLines: prefLinesFrom(s.memory, brainOn() ? brainPrefs : null),
     /* PLANNER slice 2: the ranking and the budgets, one line each */
-    ...plannerContextLines(activePrefsFrom(s.memory, brainOn() ? brainPrefs : null), rules),
+    ...plannerContextLines(activePrefsFrom(s.memory, brainOn() ? brainPrefs : null)),
     /* the structured rulebook + open captures ride along un-rendered (#304):
        the keyless ritual route derives its default tasks from them */
     prefs: activePrefsFrom(s.memory, brainOn() ? brainPrefs : null),
@@ -3458,83 +3434,7 @@ export const useMew = create<MewState>((set, get) => {
   }
   const persistChat = (msgs: ChatMessage[]) => {
     if (msgs.some((m) => m.role === 'user')) seedMayGo()
-    return storage.putChat(keepModelCopy(msgs)).catch(() => {})
-  }
-  /* the brain lines MEW holds for a heads-up and the Monday review */
-  const heldBrain = () => [...Object.values(personRecall).flat(), ...(weekColor?.lines ?? [])]
-  /* SEC 5b (task 163): the outside text the week holds now (outsideOf): each calendar
-     event's names, the brain lines MEW holds, and each standing rule's match that keeps
-     where its words came from. Kept while the week, the calendars, those lines and the
-     rulebook stay as they are, so a turn that changes nothing reads it (and leaks'
-     index of it) once. */
-  let outsideKept: {
-    blocks: Block[]
-    calendars: ConnectedCalendar[]
-    lines: string
-    memory: MemoryEvent[]
-    prefs: PrefPayload[] | null
-    outside: Outside
-  } | null = null
-  const outsideNow = (): Outside => {
-    const { blocks, settings, memory } = get()
-    const brain = heldBrain()
-    const lines = brain.join('\n')
-    const prefs = brainOn() ? brainPrefs : null
-    const kept = outsideKept
-    if (
-      kept?.blocks === blocks &&
-      kept.calendars === settings.calendars &&
-      kept.lines === lines &&
-      kept.memory === memory &&
-      kept.prefs === prefs
-    )
-      return kept.outside
-    const marked = activePrefsFrom(memory, prefs).filter((p) => p.takenFrom != null || p.fromBrain)
-    const outside = outsideOf(blocks, settings.calendars, brain, marked)
-    outsideKept = { blocks, calendars: settings.calendars, lines, memory, prefs, outside }
-    return outside
-  }
-  /* SEC 5b: the brain lines the model was handed (a turn's <brain-recall>, its
-     query_brain answers), so a rule it copies from one keeps the brain's mark. They
-     outlast the turn: the plan route's Claude Code keeps earlier turns' answers in its
-     context. The latest BRAIN_SHOWN of them, in memory only. */
-  const BRAIN_SHOWN = 200
-  let brainShown: string[] = []
-  const showBrain = (lines: readonly string[]) => {
-    if (!lines.length) return
-    brainShown = [...brainShown.filter((l) => !lines.includes(l)), ...lines].slice(-BRAIN_SHOWN)
-  }
-  /** SEC 5b: where a rule's match came from, when it repeats outside text: a
-      calendar's event in the week, else a brain line the model was handed or MEW
-      holds. */
-  const marksFor = (match: string): Pick<PrefPayload, 'takenFrom' | 'fromBrain'> => {
-    const from = markOf(match, get().blocks)
-    if (from != null) return { takenFrom: from }
-    return brainMarkOf(match, [...brainShown, ...heldBrain()]) ? { fromBrain: true } : {}
-  }
-  /* the calendar event a nudge is about, when its block is one; a heads-up carries
-     the brain's lines besides */
-  const aboutOf = (m: ChatMessage) => {
-    const b = get().blocks.find((x) => x.id === m.payload?.blockId)
-    const event = b && wordsFrom(b) != null ? aboutEvent(b, get().settings.calendars) : undefined
-    return m.nudgeType === 'heads-up' ? carrying(event) : event
-  }
-  /* A line MEW saves keeps the model's copy of its words (threadCopy) when they name
-     outside text, so a later turn's thread reads them quoted even after the event is
-     gone */
-  function keepModelCopy(msgs: ChatMessage[]): ChatMessage[] {
-    const lines = msgs.filter((m) => m.role !== 'user' && m.role !== 'tool' && m.modelBody == null)
-    if (!lines.length) return msgs
-    const outside = outsideNow()
-    const copies = new Map<string, string>()
-    for (const m of lines) {
-      const modelBody = threadCopy(m.body, outside, aboutOf(m))
-      if (modelBody !== m.body) copies.set(m.id, modelBody)
-    }
-    if (!copies.size) return msgs
-    const kept = (m: ChatMessage) => (copies.has(m.id) ? { ...m, modelBody: copies.get(m.id)! } : m)
-    set((s) => ({ chat: s.chat.map(kept) }))
-    return msgs.map(kept)
+    return storage.putChat(msgs).catch(() => {})
   }
   /* with brainRecords on, the outbox writes the rows with their marks; if it
      cannot (its chunk failed to load, its ledger failed), the rows are saved
@@ -3701,7 +3601,7 @@ export const useMew = create<MewState>((set, get) => {
   }
   /** detach an imported block from its source so the user's change sticks */
   const detachExternal = (blocks: Block[], id: string): Block[] =>
-    blocks.map((b) => (b.id === id ? ownCopy(b) : b))
+    blocks.map((b) => (b.id === id ? { ...b, external: undefined } : b))
 
   /* desktop self-update: the shell stages the download and announces it;
      MEW offers a restart in chat and installs only on accept — an update
@@ -5142,9 +5042,8 @@ export const useMew = create<MewState>((set, get) => {
       for (const m of msgs) if (m.role === 'mew') m.sample = true
     set((s) => ({ chat: [...s.chat, ...msgs] }))
     /* whether the line is in the week: a write the seat refused is not
-       (task 77); one that failed otherwise is said as before. SEC 5b: each line
-       keeps the model's copy of its words (keepModelCopy), as persistChat does */
-    const written = storage.putChat(keepModelCopy(msgs)).then(seated, seated)
+       (task 77); one that failed otherwise is said as before */
+    const written = storage.putChat(msgs).then(seated, seated)
     if (brainOn()) {
       const day = dayKey(new Date(get().nowMs))
       for (const m of msgs) if (m.role !== 'nudge') chatToBrain(m, day)
@@ -6831,7 +6730,7 @@ export const useMew = create<MewState>((set, get) => {
   ): string {
     const back = week
       .move(get().blocks, b.id, to.dayKey, to.startMin, to.endMin - to.startMin)
-      .map((x) => (x.id === b.id ? relink(x, link) : x))
+      .map((x) => (x.id === b.id ? { ...x, external: { ...link } } : x))
     setBlocks(back)
     liftTombstones(linkKeys(link))
     noteReferentId(b.id)
@@ -8916,10 +8815,14 @@ export const useMew = create<MewState>((set, get) => {
      un-completes), and it is undoable. clear_blocks stays the silent-collateral
      guard: it never sweeps a mew, only surfaces the ones it kept as selectable. */
 
-  /** A query's human base title — em-dash detail and a leading article dropped
-      (blockNames.ts holds every name MEW gives a block, SEC 5b). */
+  /** A query's human base title — em-dash detail and a leading article dropped. */
   function baseOf(text: string): string {
-    return bareName(text)
+    return (
+      text
+        .split('—')[0]
+        .replace(/^\s*(the|my|a|an)\s+/i, '')
+        .trim() || text.trim()
+    )
   }
 
   /** Resolve a plain-title target precisely (#334): the `at` clock string pins
@@ -9723,7 +9626,6 @@ export const useMew = create<MewState>((set, get) => {
       for (const occ of occs) {
         const made = week.place(blocks, {
           title: target.title,
-          takenFrom: wordsFrom(target),
           tag: target.tag,
           dayKey: occ.dayKey,
           startMin: occ.startMin,
@@ -9794,7 +9696,6 @@ export const useMew = create<MewState>((set, get) => {
     }
     const made = week.place(s.blocks, {
       title: target.title,
-      takenFrom: wordsFrom(target),
       tag: target.tag,
       dayKey: copyKey,
       startMin,
@@ -10150,7 +10051,13 @@ export const useMew = create<MewState>((set, get) => {
       if (!m) return ownerMarked(b)
       return m.tag
         ? { ...b, tag: m.tag, tagBy: 'owner' as const }
-        : ownCopy({ ...b, dayKey: m.dayKey, startMin: m.startMin, endMin: m.endMin })
+        : {
+            ...b,
+            dayKey: m.dayKey,
+            startMin: m.startMin,
+            endMin: m.endMin,
+            ...(b.external ? { external: undefined } : {}),
+          }
     })
     /* the blocks that stay put which each move would share time with (a retag
        moves nothing, so it shares nothing new) */
@@ -10449,7 +10356,9 @@ export const useMew = create<MewState>((set, get) => {
        the original */
     const owned = !!t.external
     let blocks = s.blocks.map((b) =>
-      b.id === t.id ? { ...ownCopy(t), endMin: geo.head.endMin } : b
+      b.id === t.id
+        ? { ...t, endMin: geo.head.endMin, ...(owned ? { external: undefined } : {}) }
+        : b
     )
     /* part 2 lands where the owner's split puts it (PLANNER 1c). A fixed,
        calendar or protected block there stays where it is, and the reply names
@@ -10471,7 +10380,6 @@ export const useMew = create<MewState>((set, get) => {
       endMin: geo.tail.endMin,
       protected: t.protected,
       attention: t.attention,
-      takenFrom: wordsFrom(t),
     })!
     blocks = [...blocks, tail]
     let driftNote = ''
@@ -10731,12 +10639,12 @@ export const useMew = create<MewState>((set, get) => {
     /* the span math lives in domain/preview.ts, so an edit chip's preview and
        the edit itself read one rule (a retime keeps the length) */
     const { startMin, endMin } = editedSpan(b, patch)
-    const own = ownCopy(b)
     return {
-      ...own,
+      ...b,
       startMin,
       endMin,
-      ...(patch.title ? titled(own, patch.title) : {}),
+      ...(b.external ? { external: undefined } : {}),
+      ...(patch.title ? { title: patch.title } : {}),
       ...(patch.tag ? { tag: patch.tag, tagBy: 'owner' as const } : {}),
       ...(patch.attention ? { attention: patch.attention } : {}),
       ...(patch.due != null ? { due: patch.due } : {}),
@@ -10915,12 +10823,12 @@ export const useMew = create<MewState>((set, get) => {
       endMin = startMin + week.duration(target) // retime keeps length
     }
     if (endMin <= startMin) endMin = startMin + 15
-    const own = ownCopy(target) // taken over — no longer the calendar's
     const next = {
-      ...own,
+      ...target,
       startMin,
       endMin,
-      ...(patch.title ? titled(own, patch.title) : {}),
+      ...(target.external ? { external: undefined } : {}), // taken over — no longer the calendar's
+      ...(patch.title ? { title: patch.title } : {}),
       ...(patch.tag ? { tag: patch.tag, tagBy: 'owner' as const } : {}),
       ...(patch.attention ? { attention: patch.attention } : {}),
       ...(patch.due != null ? { due: patch.due } : {}),
@@ -10949,10 +10857,7 @@ export const useMew = create<MewState>((set, get) => {
     return before && after && dayPlanner ? dayPlanner.standingChange(before, after) : ''
   }
 
-  function execRemember(said: PrefPayload): string {
-    /* SEC 5b: a match that repeats outside text keeps where its words came from */
-    const marks = marksFor(said.match)
-    const pref = marks.takenFrom == null && !marks.fromBrain ? said : { ...said, ...marks }
+  function execRemember(pref: PrefPayload): string {
     /* the standing times before the change, for its receipt (task 100) */
     const before = standingNow()
     /* a priority at a rank is a move: the others shift around it in the same
@@ -11233,20 +11138,7 @@ export const useMew = create<MewState>((set, get) => {
     tags: Record<string, Tag> = {},
     named?: readonly string[]
   ): { sets: PrefPayload[]; gone: PrefPayload[] } {
-    const live = rulebookNow()
-    const { set, forget: gone } = priorityChanges(live, order, stated, tags, named)
-    /* SEC 5b: a priority keeps the mark it had, or takes one from the outside text its
-       name repeats */
-    const sets = set.map((p) => {
-      const was = live.find((q) => prefKey(q) === prefKey(p))
-      const marks: Pick<PrefPayload, 'takenFrom' | 'fromBrain'> =
-        was?.takenFrom != null
-          ? { takenFrom: was.takenFrom }
-          : was?.fromBrain
-            ? { fromBrain: true }
-            : marksFor(p.match)
-      return marks.takenFrom == null && !marks.fromBrain ? p : { ...p, ...marks }
-    })
+    const { set: sets, forget: gone } = priorityChanges(rulebookNow(), order, stated, tags, named)
     for (const p of gone) forgetPrefCore(p)
     keepPrefs(sets)
     return { sets, gone }
@@ -11410,10 +11302,7 @@ export const useMew = create<MewState>((set, get) => {
         new Promise<null>((resolve) => setTimeout(() => resolve(null), QUERY_BRAIN_RACE_MS)),
       ]).catch(() => null)
       if (got == null) brainAnswered = false
-      else if (forModel) {
-        showBrain(got)
-        recall = got.map((l) => quoted('brain', l))
-      } else recall = got
+      else recall = forModel ? got.map((l) => quoted('brain', l)) : got
     }
 
     if (slug && name && !range.future) {
@@ -12546,28 +12435,21 @@ export const useMew = create<MewState>((set, get) => {
       loop already carried the tool results within their turn, and replaying
       them as prose would double the model's ground truth. */
   function buildThread(chat: ChatMessage[]): ChatTurn[] {
-    const outside = outsideNow()
     return chat
       .filter((m) => m.role !== 'tool')
       .filter((m) => m.body.trim())
       .slice(-16)
-      .map((m) => {
-        /* SEC 5b: MEW's lines as the model reads them, from their saved copy, or made
-           now for a line saved without one; the owner's words as written */
-        const body =
-          m.role === 'user' ? m.body : (m.modelBody ?? threadCopy(m.body, outside, aboutOf(m)))
-        return {
-          role: m.role === 'user' ? ('user' as const) : ('assistant' as const),
-          /* a row of a turn that read the web may carry a page's words: it comes back as
-             quoted material, on both routes (SEC 3) */
-          text:
-            m.role === 'nudge'
-              ? `[nudge · ${m.nudgeLabel ?? m.nudgeType}] ${body}`
-              : m.linkable
-                ? quoted('an earlier reply that drew on web pages', body)
-                : body,
-        }
-      })
+      .map((m) => ({
+        role: m.role === 'user' ? ('user' as const) : ('assistant' as const),
+        /* a row of a turn that read the web may carry a page's words: it comes back as
+           quoted material, on both routes (SEC 3) */
+        text:
+          m.role === 'nudge'
+            ? `[nudge · ${m.nudgeLabel ?? m.nudgeType}] ${m.body}`
+            : m.linkable
+              ? quoted('an earlier reply that drew on web pages', m.body)
+              : m.body,
+      }))
   }
 
   /* ── the tool executor (PLANNER slice 0) ─────────────────────────────────
@@ -12589,19 +12471,6 @@ export const useMew = create<MewState>((set, get) => {
        undo_last_action can take back exactly that one change (#162). The
        read-only tools below never snapshot — there's nothing to reverse. */
     const exec: ToolExecutor = {
-      /* SEC 5b (task 163): the model's one door (runTool) hands each call through
-         here. What a call says is written for the owner; it reaches the model with
-         its outside text quoted (modelCopy), read against the week before the call
-         and after it, so an event the call took out is still known */
-      forModel: (run) => {
-        const before = outsideNow()
-        const read = (said: string) => {
-          const after = outsideNow()
-          return modelCopy(said, after === before ? after : new Map([...before, ...after]))
-        }
-        const said = run()
-        return typeof said === 'string' ? read(said) : said.then(read)
-      },
       plan: (args) => {
         onAct()
         snapshotForUndo()
@@ -13626,16 +13495,9 @@ export const useMew = create<MewState>((set, get) => {
             new Promise<null>((resolve) => setTimeout(() => resolve(null), TURN_RECALL_RACE_MS)),
           ]).catch(() => null)
           if (got == null) recallDegraded = true
-          else {
-            recallLines = got
-            showBrain(got)
-          }
+          else recallLines = got
         }
-        /* SEC 5b: a rule whose match repeats a calendar's title reads it quoted (the
-           rulebook is the model's alone; the floor never shows these lines) */
-        const outside = outsideNow()
-        const { calendars } = get().settings
-        const ctx = weekContext(get(), recallLines, recallDegraded, ruleRead(calendars, outside))
+        const ctx = weekContext(get(), recallLines, recallDegraded)
         const thread = buildThread(get().chat)
         /* #96: the rules floor counts day words ("on thursday") from the SAME clock
            every executor resolves them against — never the wall clock beside it */

@@ -53,11 +53,6 @@ export interface Block {
       iCalUID, or the same start, end and title), so a takeover tombstones
       every copy and a pull matches the block by any of them. */
   external?: CalendarLink & { alsoOn?: CalendarLink[] }
-  /** SEC 5b (task 163): the calendar a block's words came from, once MEW took its
-      event as the owner's own copy (a move, an edit, a split, a merge, a copy, a
-      calendar let go; outsideText.ts's ownCopy). Someone else wrote that title, so
-      the model reads it quoted, as it read the event. A title written anew drops it. */
-  takenFrom?: string
   /** Optional events don't hard-block time: invisible to free-slot search,
       load math, the now-headline and close-the-loop; rendered as a thin tint. */
   optional?: boolean
@@ -291,10 +286,6 @@ export interface ChatMessage {
      (task 108). It is no part of the owner's story: the brain's chat digest
      leaves it out, and it stays in chat on this device. */
   sample?: true
-  /* MEW's lines (SEC 5b, task 163): the words as the model reads them in a later
-     turn's thread, kept from when the line was saved, when they name outside text
-     (a calendar's title, a brain line). The screen reads `body`. */
-  modelBody?: string
   /* nudge messages */
   nudgeType?: NudgeId
   nudgeLabel?: string
@@ -404,12 +395,6 @@ export interface PrefPayload {
   spec?: PrefSpec
   /** told by the owner, or offered from what they do and confirmed */
   source?: 'stated' | 'observed'
-  /** SEC 5b: the calendar whose event's words the match repeats (modelCopy.ts markOf),
-      set when it is remembered; the model reads that match quoted */
-  takenFrom?: string
-  /** SEC 5b: the match repeats a line the brain gave the model, set when it is
-      remembered; the model reads that match quoted as the brain's */
-  fromBrain?: true
 }
 
 export type MemoryKind =

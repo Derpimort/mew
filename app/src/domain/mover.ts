@@ -443,11 +443,7 @@ export function wayBack(
     const b = out as unknown as Block
     const relinks = !!b.external && !cur.external
     if (relinks && SYNC_WRITES.some((k) => (b[k] ?? false) !== (was[k] ?? false))) {
-      /* SEC 5b (task 163): the copy stays MEW's own and keeps where its words came
-         from as it does now: the invite's title still marked, the owner's new
-         words not (outsideText.ts) */
-      const { external: _link, ...rest } = b
-      const own = cur.takenFrom != null ? { ...rest, takenFrom: cur.takenFrom } : rest
+      const { external: _link, ...own } = b
       back.set(g.blockId, own)
       held.push(own)
     } else back.set(g.blockId, b)
