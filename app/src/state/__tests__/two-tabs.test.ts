@@ -108,9 +108,40 @@ const br = vi.hoisted(() => ({
    Each tab has its own instances of both, as each page has: the writer seat a
    page holds lives in its storage module. A hoisted vi.mock's module outlives
    vi.resetModules, so every tab would share one; `ownStorage` registers them
-   again after each reset instead. */
+   again after each reset instead.
+
+   A tab from an earlier test is closed in all but name: its database was
+   deleted under it, and its connections open again onto the next test's
+   (the copy check after a close). So it claims no seat and writes through no
+   door here: its claim, or a write of it that the seat refuses (which lets go
+   of its old Web Lock, and a queued tab of its test claims), would move the
+   seat of the test that runs now (task 236: 19 such claims in one run of this
+   file, and a row's writer that found its seat gone). */
+const SEATED_WRITES = [
+  'putBlocks',
+  'deleteBlocks',
+  'putCaptures',
+  'deleteCaptures',
+  'putChat',
+  'deleteChat',
+  'foldMemory',
+  'putMemory',
+  'deleteMemory',
+  'putSettings',
+  'saveSyncMap',
+  'deleteSyncForCalendar',
+  'importJson',
+  'wipe',
+  'putChatDigest',
+  'putSyncValue',
+  'putBackSaid',
+] as const
 function ownStorage() {
   const test = br.test
+  /* a call of a tab from an earlier test never settles; one of this test's
+     goes on in the same turn, as it did */
+  const here = <T>(call: () => Promise<T>): Promise<T> =>
+    test === br.test ? call() : new Promise<T>(() => {})
   vi.doMock('../../adapters/storage', async (real) => {
     const mod = await real<typeof import('../../adapters/storage')>()
     return {
@@ -118,6 +149,11 @@ function ownStorage() {
       createDexieStorage: () => {
         const tab = br.tab
         const port = mod.createDexieStorage()
+        const doors = port as unknown as Record<string, (...a: unknown[]) => Promise<unknown>>
+        for (const key of SEATED_WRITES) {
+          const write = doors[key]
+          if (typeof write === 'function') doors[key] = (...a) => here(() => write.apply(port, a))
+        }
         return {
           ...port,
           ...Object.fromEntries(
@@ -221,6 +257,7 @@ function ownStorage() {
         const seats = mod.createSeatStore()
         return {
           ...seats,
+          claim: (...a: Parameters<typeof seats.claim>) => here(() => seats.claim(...a)),
           read: async () => {
             if (slow.failSeatRead === tab) {
               slow.failSeatRead = null
