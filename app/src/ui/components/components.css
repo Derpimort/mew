@@ -62,9 +62,11 @@
 /* Task 69: in the Week the stage is the scroller, so the room line rides in
    its flow after the week block and sticks to the stage's visible foot. It
    takes room of its own: scrolled to the end, every row of the week is above
-   it. The stage's scroll padding keeps what is scrolled into view (a focused
-   tap, a clicked block's details) clear of the line at its tallest, two rows
-   plus its 20 px. */
+   it. Its room below matches its 20 px offset: Chromium measures that offset
+   inside the stage's 24 px padding, so without it the line holds 20 px over
+   the week's last row at the end. The stage's scroll padding keeps what is
+   scrolled into view (a focused tap, a clicked block's details) clear of the
+   line at its tallest: two rows (about 78 px), its 20 px and that padding. */
 .left-stage.week-stage > .stage-reload {
   position: sticky;
   left: auto;
@@ -75,9 +77,10 @@
 }
 .left-stage.week-stage > .stage-reload:not(:empty) {
   margin-top: 16px;
+  margin-bottom: 20px;
 }
 .left-stage.week-stage.week-cramped {
-  scroll-padding-bottom: 120px;
+  scroll-padding-bottom: 136px;
 }
 .stage-reload-line {
   pointer-events: auto;
