@@ -2210,12 +2210,16 @@ export function runToolWithCard(
     name === 'remove' || name === 'move' || name === 'plan' ? useMew.getState().blocks : null
   const done = () => {
     const now = useMew.getState().blocks
-    /* task 144: a plan's row says the span its first block got, a ruled
-       length too, as the block and the receipt do */
+    /* task 144: a plan's row says the day and span its first block got (a
+       ruled length, the nearest day with room), as the block and the receipt do */
     if (name === 'plan') {
       const ps = (args?.places ?? []) as Record<string, unknown>[]
       const old = new Set(was)
       const b = now.find((x) => !old.has(x) && x.title === ps[0]?.title)
+      const todayKey = dayKey(new Date(useMew.getState().nowMs))
+      const dayOffset =
+        b &&
+        Math.round((fromDayKey(b.dayKey).getTime() - fromDayKey(todayKey).getTime()) / 86_400_000)
       return settleToolCard(
         id,
         'done',
@@ -2223,7 +2227,11 @@ export function runToolWithCard(
         b &&
           cardLabel(name, {
             ...args,
-            places: [{ ...ps[0], startMin: b.startMin, endMin: b.endMin }, ...ps.slice(1)],
+            todayKey,
+            places: [
+              { ...ps[0], dayOffset, startMin: b.startMin, endMin: b.endMin },
+              ...ps.slice(1),
+            ],
           }).target
       )
     }

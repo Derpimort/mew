@@ -127,6 +127,11 @@ describe("the keyless floor's line reads, cold", () => {
     await say('plan paperwork and partner time')
     expect(added()).toEqual([])
     expect(useMew.getState().chat.at(-1)!.body).toBe(NOT_LOADED.lines)
+    /* a length written "1:30 hours" waits too: the gate reads what the reads
+       reword (reviewer-mem on #326, round 2) */
+    await say('add focus 1:30 hours on friday')
+    expect(added()).toEqual([])
+    expect(useMew.getState().chat.at(-1)!.body).toBe(NOT_LOADED.lines)
     /* a line the chunk has no read for goes to the grammar, as before */
     await say('add gym at 6pm')
     expect(added()).toEqual([['gym', 18 * 60]])

@@ -11,4 +11,4 @@ export const lineReads = firstUse(() => import('./lineReads'), 'readLine')
 
 /** A line the chunk would read: a joiner, a choice, a condition, a length
     like 1h30, or a date like "on the 3rd" */
-export const READS_LINE = /\s(?:and|then|or|if)\s|;|\d+h\d\d|\d:\d\dh|\bthe \d/i
+export const READS_LINE = /\s(?:and|then|or|if)\s|;|\d+h\d\d|\d:\d\d\s*h|\bthe \d/i

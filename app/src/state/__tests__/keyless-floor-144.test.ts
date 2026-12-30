@@ -320,6 +320,9 @@ describe('(3) the words of a time leave the title', () => {
   it.each([
     ['add meeting at 11h30', TODAY, 690],
     ['add meeting at 9h15 tomorrow', THU, 555],
+    /* reviewer-mem on #326, round 2: "14:30h" after "at" is a clock too */
+    ['add meeting at 14:30h', TODAY, 870],
+    ['add meeting at 9:15 h tomorrow', THU, 555],
   ])('"%s": meeting at that time, an hour long', async (line, day, start) => {
     await boot()
     await say(line)
@@ -335,6 +338,17 @@ describe('(4) seen along the way', () => {
     expect(fresh()).toEqual([['standup', TODAY, 570, 600]])
     const row = chat().findLast((m) => m.tool?.name === 'plan')!.tool!
     expect([row.verb, row.target]).toEqual(['placing blocks', 'today 9:30–10:00'])
+  })
+
+  /* reviewer-mem on #326, round 2 (m3): a plan asked for today that lands on
+     the nearest day with room says that day on its row, as the receipt does */
+  it("a plan that lands tomorrow says tomorrow's span on its tool row", async () => {
+    await boot(WED(23, 45))
+    await say('add paperwork')
+    expect(fresh()).toEqual([['paperwork', THU, 480, 540]])
+    expect(mewSaid().at(-1)!.body).toMatch(/^Done — Thursday 8:00–9:00 is held for paperwork/)
+    const row = chat().findLast((m) => m.tool?.name === 'plan')!.tool!
+    expect([row.verb, row.target]).toEqual(['placing blocks', 'tomorrow 8:00–9:00'])
   })
 
   it('a morning braindump places nothing before now: fitness ruled at 5:45 goes later today, tomorrow one tap away', async () => {
