@@ -670,6 +670,10 @@ describe.each(['key', 'plan'] as const)('SEC 3 offers in use on the %s route', (
     expect(said.map((m) => m.body)).toEqual([
       'That change was for the week as it stood then, and since then Paperwork was removed, so everything stays as it is.',
     ])
+    /* the tap left the way back as it found it: "undo that" still takes back the
+       owner's own removal */
+    await undoOnce()
+    expect(week().some(([id]) => id === 'paper')).toBe(true)
   })
 
   it('Y: a tap while a reply runs says so, and is made once that reply is done (review 7)', async () => {

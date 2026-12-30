@@ -4,6 +4,7 @@
 
 import type { ToolExecutor } from './types'
 import { gate } from './webGate'
+import { tapOffer as tap, type OfferHost } from './offerTap'
 export { offerDone } from './webGate'
 import { normalizeRrule, type Rrule } from '../../domain/recurrence'
 import { PREF_KINDS, type PlanMode, type PrefKind } from '../../domain/types'
@@ -895,6 +896,11 @@ export function callLacks(name: string, input: unknown): boolean {
   const o = (input ?? {}) as Record<string, unknown>
   return required.some((k) => o[k] == null || (typeof o[k] === 'string' && !o[k].trim()))
 }
+
+/** SEC 3: the owner's tap on a searched turn's offer (offerTap.ts), with this
+    module's runTool */
+export const tapOffer = (host: OfferHost, msgId: string, choiceId: string) =>
+  tap(host, { runTool, callLacks }, msgId, choiceId)
 
 export async function runTool(name: string, input: unknown, exec: ToolExecutor): Promise<string> {
   /* SEC 3 (task 115): after a web result in this turn, a change is offered to the

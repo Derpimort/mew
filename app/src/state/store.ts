@@ -253,6 +253,7 @@ import {
   type ToolOffer,
   type WeekContext,
 } from '../adapters/model'
+import type { OfferHost } from '../adapters/model/offerTap'
 import {
   generateScenarios,
   validateScenario,
@@ -1610,12 +1611,6 @@ function offerMsg(offers: ToolOffer[]): ChatMessage {
   /* the lines quote the model's words: they show as written (R2) */
   return { ...msg, plain: true }
 }
-/* the executor's methods the gate asks, which do no work of their own */
-const GATE_ONLY = new Set<string | symbol>(['searched', 'markSearched', 'offer', 'today'])
-/* the line for a tap whose call lacks a detail: what runTool wrote for the model
-   stays with the model (B4) */
-const OFFER_INCOMPLETE =
-  "That change is missing a detail it needs, so the week stays as it is. Say it in your own words and I'll make it."
 
 /* The chip reply reader (domain/replyPreview.ts) is code first paint can do
    without, so it loads in its own chunk once the week is on screen (hydrate
@@ -5984,112 +5979,69 @@ export const useMew = create<MewState>((set, get) => {
       return out
     })
   }
-  /** SEC 3 (task 115): make a change a searched turn offered, on the owner's
-      tap: the same call through the same executor (its card, and the snapshot
-      "undo that" takes back), and a line that names what changed. A change
-      outside the week (a rule) answers in the executor's own words. */
-  async function runOffered(
-    tools: typeof import('../adapters/model/tools'),
-    call: { name: string; input: unknown },
-    offeredOn: WeekMark | undefined
-  ): Promise<{ changed: string[]; said: string; undoable: boolean }> {
-    const mark = weekMark()
-    const rows = new Set(get().chat.map((m) => m.id))
-    const was = get()
-    const held = { snap: preMutationSnapshot, left: undoLeft, holds: snapshotHolds }
-    const prior: UndoStep | null =
-      snapFromOffer && undoWouldAct() && preMutationSnapshot && undoLeft
-        ? { snap: preMutationSnapshot, left: undoLeft }
-        : null
-    /* whether the call reached the executor's work at all (the gate's own
-       questions aside): runTool answers a call it cannot run in words for the model */
-    let reached = false
-    const exec = makeExecutor()
-    const watched = new Proxy(exec, {
-      get(target, key, recv) {
-        const v = Reflect.get(target, key, recv) as unknown
-        return typeof v === 'function' && !GATE_ONLY.has(key)
-          ? (...args: unknown[]) => {
-              reached = true
-              return (v as (...a: unknown[]) => unknown).apply(target, args)
-            }
-          : v
-      },
-    })
-    offerTapping = true
-    let said: string
-    try {
-      said = await tools.runTool(call.name, call.input, watched)
-    } finally {
-      offerTapping = false
-    }
-    const changed = changedSince(mark)
-    /* this tap changed something under a snapshot of its own: "undo that" takes
-       it back, then the tap before it. A tap that changed nothing leaves the
-       way back as it found it. */
-    const took = !!preMutationSnapshot && preMutationSnapshot !== held.snap
-    const now = get()
-    const undoable =
-      took && (changed.length > 0 || now.memory !== was.memory || now.settings !== was.settings)
-    if (undoable) {
-      if (prior) offerUndo.push(prior)
-      else offerUndo = []
-      snapFromOffer = true
-    } else if (took) {
-      preMutationSnapshot = held.snap
-      undoLeft = held.left
-      snapshotHolds = held.holds
-    }
-    const added = get().chat.filter((m) => !rows.has(m.id))
-    /* B4: an ask the change put on screen speaks for itself, and a call that
-       reached no executor gets the owner's line; the model's words stay with it */
-    if (changed.length || undoable || added.some((m) => m.role !== 'tool'))
-      return {
-        changed,
-        said: changed.length || said.startsWith(CHOICES_POSTED) ? '' : said,
-        undoable,
-      }
-    /* B3: the tap did nothing. Its card goes, and the line says why: the call
-       lacks a detail, the week has moved on since the offer, or the executor's
-       own reason */
-    const cards = added.map((m) => m.id)
-    if (cards.length) {
-      set((st) => ({ chat: st.chat.filter((m) => !cards.includes(m.id)) }))
-      void storage.deleteChat(cards).catch(() => {})
-    }
-    const since = offeredOn ? changedSince(offeredOn) : []
-    return {
-      changed,
-      said:
-        !reached || tools.callLacks(call.name, call.input)
-          ? OFFER_INCOMPLETE
-          : since.length
-            ? `That change was for the week as it stood then, and since then ${joinHuman(since.length > 3 ? [...since.slice(0, 3), 'more'] : since)}, so everything stays as it is.`
-            : said,
-      undoable,
-    }
-  }
   /* the week as each offer message found it, so a tap the week has moved past
      can say what moved (B3); this session's offers only */
   const offeredOn = new Map<string, WeekMark>()
-  /** SEC 3: the owner's taps on one offer message: each call in turn, each its
-      own undo step, then one line for all of them */
-  async function runOffers(
-    tools: typeof import('../adapters/model/tools'),
-    msgId: string,
-    calls: { name: string; input: unknown }[]
-  ) {
-    const changed: string[] = []
-    const said: string[] = []
-    let undoable = false
-    for (const call of calls) {
-      const r = await runOffered(tools, call, offeredOn.get(msgId))
-      changed.push(...r.changed)
-      if (r.said) said.push(r.said)
-      undoable ||= r.undoable
-    }
-    const line = tools.offerDone(changed, undoable && undoWouldAct(), said, calls.length)
-    if (line) post([mewMsg(line)])
+  /** SEC 3 (task 115): what the tap on an offer (adapters/model/offerTap.ts, in the
+      tools chunk) borrows from the store: its chat, an executor, the week's mark,
+      and the undo step around each call. Offer taps in a row each stay undoable,
+      newest first (B1); a tap that changes nothing leaves the way back as it was. */
+  const offerHost: OfferHost = {
+    chat: () => get().chat,
+    pick(msgId, ids) {
+      set((st) => ({
+        chat: st.chat.map((m) =>
+          m.id === msgId
+            ? { ...m, choices: m.choices!.map((c) => (ids.has(c.id) ? { ...c, picked: true } : c)) }
+            : m
+        ),
+      }))
+      const updated = get().chat.find((m) => m.id === msgId)
+      if (updated) persistChat([updated])
+    },
+    drop(ids) {
+      set((st) => ({ chat: st.chat.filter((m) => !ids.includes(m.id)) }))
+      void storage.deleteChat(ids).catch(() => {})
+    },
+    say: (line) => post([mewMsg(line)]),
+    executor: () => makeExecutor(),
+    mark: () => weekMark(),
+    since: (mark) => changedSince(mark as WeekMark),
+    offeredOn: (msgId) => offeredOn.get(msgId),
+    async step(run) {
+      const was = get()
+      const mark = weekMark()
+      const held = { snap: preMutationSnapshot, left: undoLeft, holds: snapshotHolds }
+      const prior: UndoStep | null =
+        snapFromOffer && undoWouldAct() && preMutationSnapshot && undoLeft
+          ? { snap: preMutationSnapshot, left: undoLeft }
+          : null
+      offerTapping = true
+      let out
+      try {
+        out = await run()
+      } finally {
+        offerTapping = false
+      }
+      const took = !!preMutationSnapshot && preMutationSnapshot !== held.snap
+      const now = get()
+      const undoable =
+        took &&
+        (changedSince(mark).length > 0 ||
+          now.memory !== was.memory ||
+          now.settings !== was.settings)
+      if (undoable) {
+        if (prior) offerUndo.push(prior)
+        else offerUndo = []
+        snapFromOffer = true
+      } else if (took) {
+        preMutationSnapshot = held.snap
+        undoLeft = held.left
+        snapshotHolds = held.holds
+      }
+      return { out, undoable }
+    },
+    undoWouldAct: () => undoWouldAct(),
   }
   /** what changed the week since `mark`, as the owner would name it (empty: nothing) */
   function changedSince(mark: WeekMark): string[] {
@@ -10690,36 +10642,7 @@ export const useMew = create<MewState>((set, get) => {
           return get().noteNotLoaded(NOT_LOADED.offer)
         }
         if (turnInFlight) return get().pickChoice(msgId, choiceId)
-        const now = get().chat.find((m) => m.id === msgId)
-        if (!now || !choicesActive(get().chat, now)) return
-        /* a second tap on the same line while the tools loaded: taken already */
-        if (now.choices!.find((c) => c.id === choiceId)?.picked) return
-        const lines = now.choices!.filter((c) => c.appliesTool)
-        const taps = choice.appliesTool ? [choice] : lines.filter((c) => !c.picked)
-        const done = new Set([...taps, ...lines.filter((c) => c.picked)].map((c) => c.id))
-        /* the last line taken, or "do all": the message is settled */
-        const settled = done.size === lines.length
-        set((st) => ({
-          chat: st.chat.map((m) =>
-            m.id === msgId
-              ? {
-                  ...m,
-                  choices: m.choices!.map((c) =>
-                    done.has(c.id) || c.id === choiceId || (settled && c.id.startsWith(OFFER_ALL))
-                      ? { ...c, picked: true }
-                      : c
-                  ),
-                }
-              : m
-          ),
-        }))
-        const updated = get().chat.find((m) => m.id === msgId)
-        if (updated) persistChat([updated])
-        return runOffers(
-          tools,
-          msgId,
-          taps.map((c) => c.appliesTool!)
-        )
+        return tools.tapOffer(offerHost, msgId, choiceId)
       }
       set((st) => ({
         chat: st.chat.map((m) =>
