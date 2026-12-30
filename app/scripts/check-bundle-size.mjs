@@ -12,8 +12,12 @@
    outside the named families (#80); every other budget rates each chunk alone.
 
    Usage: node scripts/check-bundle-size.mjs [distDir] [--app-group]   (default: ./dist)
-   Exit 0 = within budget, 1 = over budget or the app group moved a module,
-   2 = no manifest (build first) or an app-group build failed.
+   Exit 0 = within budget; 1 = over budget, too many entry preloads, or the
+   app group moved a module; 2 = no manifest (build first) or an app-group
+   build failed.
+
+   It also counts the modulepreload links in dist/index.html, the scripts
+   the entry asks for before MEW runs, and fails past ENTRY_PRELOADS_MAX.
 
    In CI (CI=true), or with --app-group, it also runs the app group's
    standing check (PERF 17, scripts/lib/appGroup.mjs): the app built with
@@ -259,6 +263,31 @@ export function eagerFiles(manifest) {
   return files
 }
 
+/* The entry's static scripts (manager 5183, on #312's first paint): what the
+   built index.html asks for before MEW runs, the entry script and its
+   modulepreload links. On a slow link each batch of about six requests pays a
+   round trip before the first paint: #312 alone took that to 22 scripts and
+   first paint +1.0 s at 4x CPU on Fast 3G. The `app` group (PERF 17) leaves
+   three preloads (the rolldown runtime, vendor and app); the gate fails past
+   that, whatever the bytes. */
+export const ENTRY_PRELOADS_MAX = 3
+
+/** The modulepreload links in a built index.html, by href, in order. */
+export function entryPreloads(html) {
+  return [...html.matchAll(/<link\b[^>]*>/gi)]
+    .map((m) => m[0])
+    .filter((tag) => /\brel=["']?modulepreload\b/i.test(tag))
+    .map((tag) => /\bhref=["']?([^"'\s>]+)/i.exec(tag)?.[1] ?? '(no href)')
+}
+
+/** The preload gate: ok while the entry preloads at most `max` scripts. */
+export function checkPreloads(html, max = ENTRY_PRELOADS_MAX) {
+  const files = entryPreloads(html)
+  const ok = files.length <= max
+  const line = `entry preloads: ${files.length} of ${max}${ok ? '' : ` (${files.join(', ')})`}`
+  return { ok, count: files.length, files, line }
+}
+
 // ---- CLI ----------------------------------------------------------------
 // Run only when invoked directly (`node scripts/check-bundle-size.mjs`), so
 // importing the pure helpers in a test doesn't trigger a build read / exit.
@@ -307,6 +336,16 @@ if (invokedDirectly) {
     appendFileSync(process.env.GITHUB_STEP_SUMMARY, report + '\n')
   }
 
+  /* the scripts index.html asks for before MEW runs */
+  const htmlFile = path.join(distDir, 'index.html')
+  const preloads = existsSync(htmlFile) ? checkPreloads(readFileSync(htmlFile, 'utf8')) : null
+  if (preloads) {
+    console.log(`\n${preloads.line}`)
+    if (process.env.GITHUB_STEP_SUMMARY) {
+      appendFileSync(process.env.GITHUB_STEP_SUMMARY, `\n${preloads.line}\n`)
+    }
+  }
+
   let group = null
   if (args.includes('--app-group') || process.env.CI === 'true') {
     try {
@@ -324,9 +363,13 @@ if (invokedDirectly) {
     console.log('\napp group: checked in CI; --app-group checks it here (two builds)')
   }
 
-  if (!result.ok || (group && !group.ok)) {
+  if (!result.ok || (group && !group.ok) || (preloads && !preloads.ok)) {
     console.error('\ncheck-bundle-size: FAIL')
     for (const line of result.failures) console.error(`  - ${line}`)
+    if (preloads && !preloads.ok)
+      console.error(
+        `  - ${preloads.line}: the entry asks for more scripts before first paint than the app group leaves (ENTRY_PRELOADS_MAX)`
+      )
     if (group && !group.ok) {
       console.error(`  - ${group.summary} (scripts/lib/appGroup.mjs, vite.config.ts):`)
       for (const line of group.lines) console.error(`    ${line}`)
