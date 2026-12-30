@@ -225,9 +225,13 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   moves them all, and "just this one" or a named day moves that one day while the rest keeps its
   time. The reply names the reach and how many blocks moved, a move with neither asks which once,
   with three taps, and "undo that" takes the whole move back. "Add gym every wednesday at 7am"
-  offers gym as a weekly series on Wednesdays at 7:00: one tap makes it, the other holds just that
-  Wednesday. "Every weekday", "every two weeks", "every second week", "every 2nd week", "each
-  wednesday" and a bound such as "for 4 weeks" read the same way, and the title keeps its own name.
+  makes gym a weekly series on Wednesdays at 7:00, as typed: the reply says how far it runs, "undo
+  that" takes it back, and one tap keeps just that Wednesday instead. "Every day", "every weekday"
+  and a bound such as "for 4 weeks" read the same way. "Every other wednesday" (or "every second
+  wednesday", said back as every other), "every two weeks", "every 2nd week" and "each wednesday"
+  are offered first: one tap makes the series, the other holds just that day. "Every 1st monday"
+  or "every last friday" holds that day once, as "every month" does, and the title keeps its own
+  name.
 - Disconnecting a Google calendar removes each event MEW put there in one request: a sync that runs
   at the same moment leaves that calendar to the disconnect, which cleans it up and then forgets it.
 - A budget named for a kind of time counts every block of that kind. "At most 20h of work a week"

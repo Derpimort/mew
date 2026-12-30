@@ -130,6 +130,10 @@ export interface PlaceSpec {
   /** the keyless floor's: the day is a date the owner said ("on the 3rd"),
       so the receipt names the date (task 144) */
   dated?: boolean
+  /** the keyless floor's (task 161, round 5): a series the owner typed is
+      made as typed, and this chip, posted under the receipt, keeps its first
+      day alone and takes the rest back */
+  oneDay?: { label: string; body: string }
 }
 export interface FreeSpec {
   dayOffset: number

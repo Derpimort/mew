@@ -769,6 +769,9 @@ export interface ScheduleIntent {
     }
     /** "every month": the words left the title, and the block is held once */
     repeatOnce?: boolean
+    /** task 161 (round 5): a plain series, made as typed; the chip that keeps
+        its first day alone and takes the rest back */
+    oneDay?: { label: string; body: string }
     /** the day came from a date the owner said ("on the 3rd"): the receipt
         names the date (task 144) */
     dated?: boolean

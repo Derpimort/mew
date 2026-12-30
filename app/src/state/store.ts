@@ -1040,6 +1040,9 @@ const putBackLineId = (which: 'said' | 'wait' | 'again' | 'unread', id: string) 
   `${PUT_BACK_LINE}${which}-${id}`
 /** task 132: the tap that moves a series off what it shares time with */
 const SERIES_CLASH = 'series-clash-'
+/* task 161 (round 5): the chip under a series the owner typed that keeps its
+   first day alone; the series id follows */
+const SERIES_ONE = 'series-one-'
 /** task 144: a rest-of-line chip; its tap is the second half of the line
     the owner typed, so it places without the twin offer */
 const LINE_REST = 'line-rest-'
@@ -5375,6 +5378,60 @@ export const useMew = create<MewState>((set, get) => {
     else queueMicrotask(() => post([msg]))
   }
 
+  /** A series' first block and the others, in day order. */
+  function seriesParts(
+    blocks: readonly Block[],
+    seriesId: string
+  ): { first: Block; others: Block[] } | null {
+    const all = blocks
+      .filter((b) => b.recurringBlockId === seriesId)
+      .sort((a, b) => a.dayKey.localeCompare(b.dayKey) || a.startMin - b.startMin)
+    return all.length ? { first: all[0], others: all.slice(1) } : null
+  }
+
+  /** Task 161 (round 5, the manager's ruling): a series the owner typed
+      ("add gym every wednesday at 7am") is made as typed; this one chip,
+      under its receipt, is the other reading: its first day alone. */
+  function offerOneDay(
+    t: { seriesId: string; label: string; body: string },
+    todayKey: string
+  ): void {
+    const parts = seriesParts(get().blocks, t.seriesId)
+    if (!parts?.others.length) return
+    const msg = choicesMsg(t.body, [
+      {
+        id: SERIES_ONE + t.seriesId,
+        label: t.label,
+        reply: t.label,
+        /* the preview draws the first week of what the tap takes back */
+        preview: previewOf(
+          todayKey,
+          parts.others.slice(0, 7).map((b) => ghostOf('remove', b))
+        ),
+      },
+    ])
+    if (turnInFlight) pendingAltMsgs.push(msg)
+    else queueMicrotask(() => post([msg]))
+  }
+
+  /** The one-day chip: the series' first block stays, on its own, and the
+      rest of the series is taken back. One undo step brings the series back. */
+  function keepOneOfSeries(seriesId: string): string {
+    const s = get()
+    const parts = seriesParts(s.blocks, seriesId)
+    if (!parts) return 'That series has already left the week, so the week stays as it is.'
+    const { first, others } = parts
+    const { recurringBlockId: _series, rrule: _rrule, ...one } = first
+    const gone = new Set(others.map((b) => b.id))
+    const name = baseOf(first.title)
+    snapshotForUndo()
+    return runChange('remove', { query: name }, () => {
+      if (gone.has(s.lastReferent?.blockId ?? '')) clearReferent()
+      setBlocks(s.blocks.filter((b) => !gone.has(b.id)).map((b) => (b.id === first.id ? one : b)))
+      return `${name.charAt(0).toUpperCase()}${name.slice(1)} is held ${placementLabel(one, dayKey(new Date(s.nowMs)))} on its own; the rest of the series (${others.length} block${others.length === 1 ? '' : 's'}) is taken back.`
+    })
+  }
+
   /** The clash tap: what still shares time moves, one undo step, one line. */
   function moveSeriesClash(seriesId: string): string {
     if (!dayPlanner) return plannerReload('the week')
@@ -6874,6 +6931,8 @@ export const useMew = create<MewState>((set, get) => {
     let placedDeep: Block | null = null
     const touchedDays = new Set<string>() // days a rest-pacing pass should re-check (#103)
     const madeSeries: string[] = [] // task 132: the series this run made
+    /* task 161 (round 5): the series the owner typed, each with its one-day chip */
+    const typedSeries: { seriesId: string; label: string; body: string }[] = []
     const covered = new Set([todayKey, ...weekKeys(now, s.weekOffset)])
     /* #322: blocks this run newly PLACED without a stated duration, by focus
        class — the estimate offer's candidate set (moves keep their length, so
@@ -7065,6 +7124,7 @@ export const useMew = create<MewState>((set, get) => {
           continue
         }
         markSeriesFilled(seriesId, key, windowEnd)
+        if (p.oneDay) typedSeries.push({ seriesId, ...p.oneDay })
         const cadence = describeRrule(prefd.rrule, key)
         const through = occs[occs.length - 1].dayKey
         lines.push(
@@ -7486,6 +7546,7 @@ export const useMew = create<MewState>((set, get) => {
       (madeSeries.length && dayPlanner?.breatherNotes(paced.tucked, paced.offered, todayKey)) ||
       paced.notes
     setBlocks(blocks)
+    for (const t of typedSeries) offerOneDay(t, todayKey)
     for (const id of madeSeries) offerSeriesClash(id, todayKey)
     for (const a of alternatives) offerAlternative(a.placedId, a.alternative, todayKey, a.notes)
     for (const [made, kept] of twins) offerTwin(made, kept, todayKey)
@@ -12715,6 +12776,10 @@ export const useMew = create<MewState>((set, get) => {
       if (updated) persistChat([updated]) // delta putChat, same as resolveNudge
       if (choice.id.startsWith(SERIES_CLASH)) {
         post([mewMsg(moveSeriesClash(choice.id.slice(SERIES_CLASH.length)))])
+        return
+      }
+      if (choice.id.startsWith(SERIES_ONE)) {
+        post([mewMsg(keepOneOfSeries(choice.id.slice(SERIES_ONE.length)))])
         return
       }
       if (choice.id === REMOVE_NAMED) return removeNamed(choice)

@@ -58,9 +58,11 @@ const POINTER = /^(?:that|this|it|them|these|those|same)(?:\s+(?:one|ones|block|
 /* round 3: "every second week" is every two weeks */
 const ORDINALS = ['second', 'third', 'fourth', 'fifth', 'sixth']
 const EVERY = new RegExp(
-  `\\b(?:every|each)\\s+(?:(other|\\d+(?:st|nd|rd|th)?|${[...COUNT_WORDS.slice(2), ...ORDINALS].join('|')})\\s+)?(?:${EVERY_UNIT}|${EVERY_WD}(?:\\s*(?:,|and|&)\\s*${EVERY_WD})*)`,
+  `\\b(?:every|each)\\s+(?:(other|first|last|\\d+(?:st|nd|rd|th)?|${[...COUNT_WORDS.slice(2), ...ORDINALS].join('|')})\\s+)?(?:${EVERY_UNIT}|${EVERY_WD}(?:\\s*(?:,|and|&)\\s*${EVERY_WD})*)`,
   'i'
 )
+/* round 5: a bound MEW does not read yet keeps the series an offer */
+const UNREAD_BOUND = /\b(?:until|till|through|thru)\b/i
 const BOUND =
   /\s+(?:for\s+(\d+|an?|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)\s+(weeks?|days?|times?)|this\s+week)\b/i
 const WD_NAMES: Record<string, string> = {
@@ -82,6 +84,10 @@ interface Every {
   /** "every Wednesday", as the chips say it */
   say: string
   bound?: { said: string; days?: number; count?: number; thisWeek?: true }
+  /** round 5 (the manager's ruling): "every <weekday(s)>", "every day" or
+      "every weekday", with no count and no bound left unread: the owner typed
+      the series, so it is made as typed */
+  plain?: true
 }
 /** the series `rest` (the ask past its verb) names, read only past the
     title's first word; its first day is the soonest one it names */
@@ -105,8 +111,18 @@ function everyRepeat(rest: string, now: Date): Every | null {
       /(monday|tuesday|wednesday|thursday|friday|saturday|sunday)/g,
       (d) => d[0].toUpperCase() + d.slice(1)
     )
+    /* round 5 (Y1, ruled): "every second Wednesday" is every other one, said
+       in those words so the reading shows */
+    .replace(/^every second (?=[A-Z])/, 'every other ')
   const unit = m[2]?.toLowerCase()
-  if (unit === 'month' || unit === 'year') return { words, say }
+  /* round 5 (Y1, ruled): an ordinal before a weekday names a place in the
+     month ("every 1st Monday", "every last Friday"), and "first" or "last"
+     names one before a unit too: each is held once, as "every month" is */
+  const placeInMonth =
+    w === 'first' ||
+    w === 'last' ||
+    (!unit && !!w && w !== 'second' && (/\d(?:st|nd|rd|th)$/.test(w) || ORDINALS.includes(w)))
+  if (unit === 'month' || unit === 'year' || placeInMonth) return { words, say }
   const n =
     w == null
       ? 1
@@ -134,12 +150,18 @@ function everyRepeat(rest: string, now: Date): Every | null {
             : { days: /^week/i.test(b[2]) ? 7 * k : k }),
       }
     : undefined
+  const plain =
+    !w &&
+    /^every/i.test(m[0]) &&
+    (!unit || unit === 'day' || unit === 'weekday') &&
+    !UNREAD_BOUND.test(rest)
   const out = (rrule: Rrule, dayOffset?: number): Every => ({
     rrule,
     words: b ? [...words, new RegExp(BOUND.source, 'i')] : words,
     say,
     ...(dayOffset != null ? { dayOffset } : {}),
     ...(bound ? { bound } : {}),
+    ...(plain ? { plain: true as const } : {}),
   })
   const dow = now.getDay()
   if (unit === 'week' || unit === 'fortnight')
@@ -159,8 +181,9 @@ function everyRepeat(rest: string, now: Date): Every | null {
 }
 
 /** What a read repeat puts on its place: the series with its bound, and,
-    unless the verb was "repeat", the offer that makes it (one chip) or holds
-    its first day alone (the other); "every month" is held once */
+    unless the verb was "repeat", either the chip that holds its first day
+    alone (a plain series, made as typed) or the offer that makes it (one
+    chip) or holds that day (the other); "every month" is held once */
 function repeatOf(
   e: Every,
   title: string,
@@ -188,6 +211,16 @@ function repeatOf(
   /* a weekly series' one day is named by its weekday, beside "every Wednesday" */
   const w = rrule.byday?.length ? null : dayWord(first, today)
   const day = w === 'today' || w === 'tomorrow' ? w : WD_NAMES[DOW_KEYS[fromDayKey(first).getDay()]]
+  /* round 5 (the manager's ruling): a plain series is made as typed, and
+     one chip holds the other reading: that day alone, the rest taken back */
+  if (e.plain)
+    return {
+      rrule,
+      oneDay: {
+        label: `just ${day}`,
+        body: `If you meant one day, one tap keeps ${title} ${w === 'today' || w === 'tomorrow' ? w : `on ${day}`} alone and takes the rest of the series back.`,
+      },
+    }
   let once = clause
   for (const x of e.words) once = once.replace(x, ' ')
   once = once
@@ -2039,7 +2072,7 @@ function parseCommandInner(text: string, now: Date): ScheduleIntent {
         const when = `${every.say}${time != null ? ` at ${fmtTime(time)}` : ''}`
         return {
           kind: 'chat',
-          reply: `Which block repeats ${when}? Name it, as in "repeat gym ${when}", and the series is one tap away.`,
+          reply: `Which block repeats ${when}? Name it, as in "repeat gym ${when}", which sets up the series at once.`,
         }
       }
       places.push({
