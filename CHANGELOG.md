@@ -204,6 +204,12 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   sign-in finishes only on the reply that carries the code MEW sent, Claude Code reads each message
   you send as your own words, and MEW's local tool server closes a slow connection after a short
   wait.
+- When a day holds a repeating block and a one-off of the same name, "which do you mean?" keeps
+  what it named: "both" takes exactly those two blocks and leaves the rest of the series and that
+  name's blocks on other days where they are, and "undo that" brings back the two. Each time chip
+  carries the day you named, so "just this one" takes that day's block and "this and following"
+  starts there. A removal receipt that runs into next year says the year ("through Jun 14, 2027"),
+  and "✓ taking it off" or "✓ moving it" shows only when a block went or moved.
 - "Put it back" keeps its copy of what you changed since the restore. A put-back cut off partway
   is finished by your next tap or the next start. Once it has brought back your earlier data, the
   copy it kept first stays as it was; until then, your next tap keeps a fresh copy, with anything
@@ -326,6 +332,23 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   an earlier sync made for it become one. A sync cut off partway picks up the event it already
   created instead of adding a second, and a calendar event you move while a sync is fetching stays
   yours.
+- Your week stays safe when this device's storage has trouble. A change the device turns away is
+  held in the window and saved again after 1, 5 and 15 seconds, then every half minute. If that
+  keeps happening, MEW says so once, with one tap that keeps a copy (on the desktop, the backup in
+  Documents/MEW already holds everything in the window), and says so again once saving works. If
+  the copy on this device is cleared while MEW is open, everything on screen goes back into it,
+  also when the browser takes a while to give it back. If it is out of reach at the start, MEW
+  keeps it exactly as it is, shows one line and "try again now", which asks for it again and opens
+  your week once it answers. Backups, and the copy kept before a restore, are written whole,
+  through a temp file renamed into place, and only you can read them on macOS and Linux; a way back
+  whose copy is out of reach keeps its tap and says so. A chat line now queues a backup like every
+  other change, and a dated copy keeps going while a backup that is out of reach is held (under
+  the next free name when an earlier install wrote today's). A cut-off copy from before the brain
+  is written again, an export is one snapshot, and the restore in Settings says what happened when
+  a file is out of reach or is something other than a backup, or when a restore stops before it
+  changes anything, and what the window holds then keeps saving. What MEW says about backups is
+  worded positively throughout, the lines from a reinstall's backup offer included, and a path or
+  the name MEW keeps its capitals in a card.
 - A restore or a "put it back" tapped while your brain is syncing holds as you chose it. The sync
   that was running stops at its next day or page, and the restore or put-back begins once it has
   stopped, so what the put-back set aside stays aside and what the restore left out stays out.
@@ -380,6 +403,11 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   a year of it. The check now reads each day's own entries instead of the whole year for every day,
   and lets the window take a turn every few weeks of days. On a synthetic year it went from about
   2 s in one go to about 50 ms in all, in steps of about 12 ms.
+- On the desktop, each backup is about a third smaller and the disk sees half the writes. A backup
+  is now one compact line of data. Documents/MEW gets the day's dated copy with the first backup of
+  the day, and mew-backup.json keeps up with every change after it. A backup goes only after a
+  change to what it holds, so an hour with MEW open and nothing changing writes none. A backup
+  written by an earlier MEW, in the roomier layout, restores as before.
 - Every option MEW offers in chat now carries a picture of what picking it would do to the week:
   the blocks it adds, moves, resizes or removes, the blocks it renames, retags or marks done, or a
   plain flag when MEW works the change out only once the option is picked, ready for the dial and
