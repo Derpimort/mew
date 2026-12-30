@@ -332,7 +332,7 @@ import { ReauthRequiredError } from '../adapters/calendar/types'
 import { BRAIN_LANDED, firstUse, NOT_LOADED, SEED_LANDED } from './firstUse'
 import type { CalendarDeps } from './calendarActions'
 import { lazyBrain, type BrainStack } from './lazyBrain'
-import { trackWrites, writesSettled } from './pendingWrites'
+import { beforeLeave, trackWrites, writesSettled } from './pendingWrites'
 import { reloadMew, reloadOffer } from './reloadMew'
 import { isSeedRow } from '../domain/seedRow'
 import { printWeek, untouchedSeed } from './seedPrint'
@@ -2641,6 +2641,8 @@ export const useMew = create<MewState>((set, get) => {
     }, wait)
   }
   registerCloseFlush(() => backupDirty, flushBackup)
+  /* a reload and an update's restart write the backup that waits too */
+  beforeLeave(flushBackup)
   queueBackupSoon = queueBackup
   /* DS-1: the backup door's own lines; a new offer answers any earlier one */
   sayBackup = (message, settled) => {
@@ -12609,13 +12611,17 @@ export const useMew = create<MewState>((set, get) => {
           break
         /* update is a system offer, not an engine nudge — no outcome stats */
         case 'update:restart': {
-          void applyUpdate().catch((err) => {
-            post([
-              mewMsg(
-                `The restart didn't take — ${err instanceof Error ? err.message : 'unknown error'}. The update stays staged; relaunching will pick it up.`
-              ),
-            ])
-          })
+          /* the restart waits for the store's writes and the backup, as a
+             reload does (PERF 22) */
+          void writesSettled()
+            .then(() => applyUpdate())
+            .catch((err) => {
+              post([
+                mewMsg(
+                  `The restart didn't take — ${err instanceof Error ? err.message : 'unknown error'}. The update stays staged; relaunching will pick it up.`
+                ),
+              ])
+            })
           break
         }
         case 'update:later':

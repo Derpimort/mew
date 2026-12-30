@@ -13,11 +13,15 @@ import type { Block, Settings } from '../../domain/types'
 
 /* what the store hands the desktop's writer: each backup, whether it
    asked for the dated copy too, and the chat lines it holds; every export
-   the store asked for; and the hooks it registered for the window's close */
+   the store asked for; the hooks it registered for the window's close; and
+   for an update, the shell's ready call and the backups written when the
+   installer took over */
 const disk = vi.hoisted(() => ({
   writes: [] as { dated: boolean; chat: string[] }[],
   exports: 0,
   close: [] as { dirty: () => boolean; flush: () => Promise<void> }[],
+  updateReady: null as ((version: string) => void) | null,
+  restarts: [] as { chat: string[] }[][],
 }))
 /* the brain outbox's hooks into the store, as the store hands them in */
 const outbox = vi.hoisted(() => ({ deps: null as { reconciled?: () => Promise<void> } | null }))
@@ -62,6 +66,12 @@ vi.mock('../../adapters/desktop', async () => {
     },
     registerCloseFlush: (dirty: () => boolean, flush: () => Promise<void>) => {
       disk.close.push({ dirty, flush })
+    },
+    onUpdateReady: (cb: (version: string) => void) => {
+      disk.updateReady = cb
+    },
+    applyUpdate: async () => {
+      disk.restarts.push(disk.writes.map((w) => ({ chat: w.chat })))
     },
   }
 })
@@ -123,6 +133,8 @@ beforeEach(async () => {
   disk.writes = []
   disk.exports = 0
   disk.close = []
+  disk.updateReady = null
+  disk.restarts = []
   ;({ useMew } = await import('../store'))
 })
 afterEach(() => {
@@ -240,6 +252,33 @@ describe('PERF 22 — a chat line alone waits for its own window; the dated copy
     expect(disk.writes).toHaveLength(1)
     expect(disk.writes[0].chat).toEqual(fakeDb.chatAsc().map((m) => m.id))
     expect(disk.close.filter((hook) => hook.dirty())).toEqual([])
+  })
+
+  it('a reload writes the chat that waited before the page goes', async () => {
+    await boot()
+    await st().speak('thanks')
+    await vi.advanceTimersByTimeAsync(WINDOW + 1_000)
+    expect(disk.writes).toEqual([])
+    const { reloadMew } = await import('../reloadMew')
+    const { writesSettled } = await import('../pendingWrites')
+    const atReload: string[][] = []
+    const reload = reloadMew(writesSettled, () => atReload.push(...disk.writes.map((w) => w.chat)))
+    await vi.advanceTimersByTimeAsync(0)
+    await reload
+    expect(atReload).toEqual([fakeDb.chatAsc().map((m) => m.id)])
+  })
+
+  it("an update's restart writes the chat that waited before the installer runs", async () => {
+    await boot()
+    disk.updateReady!('0.2.0')
+    const offer = st().chat.findLast((m) => m.nudgeType === 'update')!
+    await st().speak('thanks')
+    await vi.advanceTimersByTimeAsync(WINDOW + 1_000)
+    expect(disk.writes).toEqual([])
+    st().nudgeAction(offer.id, 'restart')
+    await vi.advanceTimersByTimeAsync(0)
+    expect(disk.restarts).toHaveLength(1)
+    expect(disk.restarts[0]).toEqual([{ chat: fakeDb.chatAsc().map((m) => m.id) }])
   })
 
   it('a second start on the same day writes no dated copy; the next day writes its own', async () => {
