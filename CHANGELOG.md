@@ -245,6 +245,11 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
 
 ### Fixed
 
+- The events MEW puts on your calendar stay there once their week has passed, as a record of
+  your weeks. A block you remove takes its event with it, and a block you move further out than the
+  three weeks MEW syncs gets its event on its new day once that day is within them. A block you
+  bring forward from a past week gets its event at its new time, and that past week keeps its old
+  event as its record.
 - A finished block opens again in one tap. Its card, in the Week dock too, offers "Open again", and
   typing "reopen spec review" or "undo done on spec review" does the same, also before you add a
   model key. MEW says what opened, and "undo that" marks it done again. "undo that" right after a
@@ -271,6 +276,13 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   week, once, and a calendar sync waits for it and then runs on the restored calendars. A desktop
   start offers a backup on the untouched sample week only, and finds an offer still open however
   long the chat has grown since.
+- A second restore made while the first one's "put it back" is still offered keeps the way back to
+  what you had before the first. MEW keeps that copy under its own name (on the desktop in
+  Documents/MEW/mew-backup-before-earlier-restore.json; in the browser while the tab stays open),
+  the second restore's line says where it is, and "put back the earlier copy" returns it, with the
+  usual one more tap that names what it sets aside; where your brain keeps your memory, the pages
+  both restores brought there go too. Putting back the second restore leaves the first one's "put
+  it back" ready, and a third restore keeps the copy from before the first.
 - On the desktop, MEW runs once. Opening it again while it sits in the tray (the Start menu, a
   shortcut, the Dock, or the installer's "run now") brings the running window forward, and your
   brain keeps one MEW reading and writing it.
@@ -316,8 +328,9 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   change further, one tap each, and "undo that" takes back the tap. A tap on a block that has
   changed since says so and leaves it as it is. Every "which one?" tap for a repeating block names
   its day as well as its time.
-- Disconnecting a Google calendar removes each event MEW put there in one request: a sync that runs
-  at the same moment leaves that calendar to the disconnect, which cleans it up and then forgets it.
+- Disconnecting a Google calendar removes MEW's events there from this week and the two after it in
+  one request, and earlier ones stay as the calendar's own history: a sync that runs at the same
+  moment leaves that calendar to the disconnect, which cleans it up and then forgets it.
 - A budget named for a kind of time counts every block of that kind. "At most 20h of work a week"
   counts each block in your work area, whatever its name, so "how are my budgets?" reads the week
   you planned ("work: 31h planned this week"), and the plan's "hour-plus work block" count reads
@@ -533,7 +546,7 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   an earlier sync made for it become one. A sync cut off partway picks up the event it already
   created instead of adding a second, and a calendar event you move while a sync is fetching stays
   yours.
-- MEW open in two tabs no longer undoes itself. Before, a tab left open put back what you deleted
+- MEW open in two tabs keeps one week. Before, a tab left open put back what you deleted
   or moved in the other, its reminders rewrote settings you changed there, both placed meals, and
   both synced your calendar. Now one tab writes and any other shows your week as it stands, to
   scroll, read and switch between Focus and Week, with a line that says so and one tap, "use MEW
@@ -597,7 +610,7 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   loads waits for it and then acts once. One cut off on its way gets a chat line saying a reload
   brings it, with the "reload MEW" chip; the choice stays ready for the same tap, and your week
   stays as it is.
-- MEW's first load is about 3 KB lighter again: what the calendar settings do (importing an .ics
+- MEW's first load is about 2 KB lighter again: what the calendar settings do (importing an .ics
   file, connecting Google and adding a calendar, a calendar's visibility and default tag, and
   removing a calendar) now loads with the calendar connection, when the Settings calendar card
   opens or at its first use. A tap made while it loads acts once it is in, and the card's
@@ -608,6 +621,10 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   the tap that brought it, with the calendars and visibility as that tap left them. Removing a
   calendar while it is cut off keeps the calendar and its events in the week until the reload
   brings it.
+- MEW's first load is about 4.5 KB lighter again: the model MEW uses for each provider when
+  Settings name none now comes from a small file of its own, so the providers' request rules
+  (token limits, headers and the like) load with the parts that use them: model calls, web
+  research and Settings.
 - The test suite gives the same result at any hour in any time zone: a test that starts MEW again
   keeps the test's own clock, where it had taken the real one, which made eight tests fail on CI
   every morning from 08:30 UTC.
@@ -642,7 +659,7 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   on Week while they are on their way keeps Focus on screen and shows the Week once they
   arrive. A Week cut off on its way says so at the foot of the stage, over Focus, with a
   "reload MEW" chip that finishes saving before it reloads.
-- The web's first load is about 6 KB lighter: the desktop app's own calls (backups, the tray,
+- The web's first load is about 5 KB lighter: the desktop app's own calls (backups, the tray,
   updates, sign-in, Claude Code) now load only inside the desktop app, at its start. If they
   are cut off there, MEW says a reload brings them, with the "reload MEW" chip, and keeps an
   existing backup on disk as it is until a start that reads it. On the desktop a restore starts
@@ -726,7 +743,7 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   release passes again. The desktop app's Linux D-Bus libraries, zbus and zvariant, move to their
   patched releases, together with the two companion crates those releases require. The lint
   tooling's pattern matcher, minimatch, moves to 11.0.25 with the two small helpers it needs; one of
-  them was held a step back by the age pin from the last advisory sweep, and that pin moves up to the
+  them was held a step back by the age pin from the last advisory update, and that pin moves up to the
   version the fix asks for. These releases are less than a week old, which the security fix
   justifies; nothing else in either lockfile changed version.
 - Pull requests get their UI proofs back sooner. The proofs now run in three groups side by side,
