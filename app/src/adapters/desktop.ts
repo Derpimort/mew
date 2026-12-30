@@ -772,10 +772,13 @@ export async function claudeStart(
   return await t.core.invoke('claude_start', { model, voice, webSearch })
 }
 
-export async function claudeSend(id: string, line: string): Promise<void> {
+/** One owner turn for the running child: the text only. Rust builds the user
+    line Claude Code reads (SEC 4), so nothing sent from here is written to the
+    child as a line of its own. */
+export async function claudeSend(id: string, text: string): Promise<void> {
   const t = api()
   if (!t) throw new Error('Claude Code needs the desktop app')
-  await t.core.invoke('claude_send', { id, line })
+  await t.core.invoke('claude_send', { id, text })
 }
 
 export async function claudeStop(id: string): Promise<void> {

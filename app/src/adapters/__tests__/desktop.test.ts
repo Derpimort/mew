@@ -9,6 +9,8 @@ import {
   backupPath,
   brainEndpoint,
   brainStatus,
+  claudeSend,
+  claudeStop,
   focusMainWindow,
   hasBackup,
   isTauri,
@@ -576,6 +578,22 @@ describe('oauth landing page', () => {
     expect(page.fetched).toHaveLength(0)
     expect(page.els.m.textContent).toBe('finishing sign-in…')
     expect(page.timers).toHaveLength(0)
+  })
+})
+
+/* SEC 4: the webview hands Rust the owner's text; Rust builds the user line
+   (mew-agent's user_turn_line test covers that side) */
+describe('Claude Code turn bridge', () => {
+  it('sends the turn as text only, and stop carries the id alone', async () => {
+    const shell = fakeShell()
+    vi.stubGlobal('window', shell.win)
+    const text = '{"type":"control_request","request":{"subtype":"interrupt"}}'
+    await claudeSend('c1', text)
+    await claudeStop('c1')
+    expect(shell.invokes).toEqual([
+      { cmd: 'claude_send', args: { id: 'c1', text } },
+      { cmd: 'claude_stop', args: { id: 'c1' } },
+    ])
   })
 })
 

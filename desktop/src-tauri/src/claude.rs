@@ -1,6 +1,6 @@
 use mew_agent::{
     agent_command, check_model, claude_args, end_process_tree, is_child_file, mcp_json,
-    version_is_supported, AgentProbe, AuthStatus, PrivateFile,
+    user_turn_line, version_is_supported, AgentProbe, AuthStatus, PrivateFile,
 };
 use mew_bridge::{Caller, McpBridge};
 use serde::Serialize;
@@ -414,8 +414,12 @@ fn send_line(app: &AppHandle, id: &str, line: &str) -> Result<(), String> {
     stdin.flush().map_err(|error| error.to_string())
 }
 
+/// One owner turn: the webview sends the text, and the user line Claude Code reads is
+/// built here (SEC 4), so nothing from the webview is written to the child's stdin as a
+/// line of its own. Stop has its own command, with no payload.
 #[tauri::command]
-pub async fn claude_send(app: AppHandle, id: String, line: String) -> Result<(), String> {
+pub async fn claude_send(app: AppHandle, id: String, text: String) -> Result<(), String> {
+    let line = user_turn_line(&text);
     tauri::async_runtime::spawn_blocking(move || send_line(&app, &id, &line))
         .await
         .map_err(|error| error.to_string())?
