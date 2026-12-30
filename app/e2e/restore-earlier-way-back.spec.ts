@@ -12,8 +12,8 @@
      chip is in no row any more, and C's earlier chip lands the week from before A, whole.
    - A copy goes when its offer does: once the earlier copy's put-back has landed, the next restore
      offers its own chip alone; on the web, a reload lets both copies go with the tab (the stored row
-     keeps its chips), and the next restore offers its own chip alone, its line saying it takes the
-     earlier way back's place (review m1).
+     keeps its chips), and the next restore offers its own chip alone, its line saying where the
+     earlier way back was kept and what "put it back" brings here (review m1, reworded in round 2).
    - Putting back the newer copy leaves the older offer standing, and its tap still lands the week
      from before A. That tap asks nothing and keeps no copy: the week is as A's restore left it, so
      nothing changed since that restore.
@@ -30,7 +30,8 @@ import { readFile } from 'node:fs/promises'
 import { test, expect, type BrowserContext, type Locator, type Page } from '@playwright/test'
 import { boot } from './helpers'
 
-/* the words, exact (store.ts, backupCare.ts and backupLines.ts at 4186dd2) */
+/* the words, exact (store.ts, backupCare.ts and backupLines.ts at 4186dd2; earlierReplaced as
+   6e4d29b rewords it) */
 const RESTORED =
   'Restored — the week, captures, chat, and memory are back. Keys stay per-device; check Settings if the brain needs one.'
 const EARLIER_WEB =
@@ -38,9 +39,9 @@ const EARLIER_WEB =
 const EARLIER_FILE = 'Documents/MEW/mew-backup-before-earlier-restore.json'
 const EARLIER_DESKTOP = ` What you had before these restores stays in ${EARLIER_FILE}, and "put back the earlier copy" brings it back.`
 /* backupLines.earlierReplaced: on the web, a restore in a tab that holds no copy of a way back
-   the chat still offers (review m1) */
+   the chat still offers (review m1): where that way back was kept, and what this tab offers */
 const EARLIER_REPLACED =
-  " The earlier restore's way back was kept in the tab where you made it; this restore takes its place."
+  ' The earlier restore\'s way back was kept in the tab where you made it; here, "put it back" brings back what you had just before this restore.'
 const PUT_BACK = 'Put back: your data is as it was before the restore.'
 const KEPT_IN_TAB =
   ' What changed since is kept while this tab stays open, and one tap brings it back.'
@@ -482,7 +483,7 @@ test.describe('#372: a second restore keeps the first way back (the browser walk
     await expect(chipIn(row(page, c.id), EARLIER)).toHaveCount(0)
   })
 
-  test('on the web, a copy goes with the tab: after a reload the stored row keeps its chips, and the next restore offers its own chip alone and says it takes the earlier way back’s place', async ({
+  test('on the web, a copy goes with the tab: after a reload the stored row keeps its chips, and the next restore offers its own chip alone and says where the earlier way back was kept and what its own brings back', async ({
     page,
   }) => {
     const base = await start(page)
@@ -506,9 +507,10 @@ test.describe('#372: a second restore keeps the first way back (the browser walk
     await expect(chipIn(row(page, b.id), EARLIER)).toHaveCount(0)
 
     /* B's stored row still offers both ways back, and this tab holds neither copy: C's line says
-       that C takes the earlier way back's place (review m1), and offers C's own chip alone */
+       the earlier way back was kept in the tab that made it, and that "put it back" here brings
+       back what was there just before C (review m1, round 2's words), and offers C's own chip alone */
     const c = await restore(page, made(base, 'C'), 'C')
-    expect(c.body, "C's line: it takes the earlier way back's place").toBe(
+    expect(c.body, "C's line: where the earlier way back was kept, and what C's own brings").toBe(
       `${RESTORED}${EARLIER_REPLACED}`
     )
     expect(chipIds(c), "C's chip alone").toHaveLength(1)
