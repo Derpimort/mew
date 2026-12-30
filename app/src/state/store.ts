@@ -32,7 +32,6 @@ import {
   rescueOptions,
   withinDayWords,
 } from '../domain/rescue'
-import { parseCommand } from '../domain/parse'
 import {
   addDaysKey,
   dayKey,
@@ -120,6 +119,7 @@ import {
 import { eveningStartOf, ownPassDay, plannableLabel, plannableOf } from '../domain/plannable'
 import { correctMeal, mealClassOf, mealWindowNote } from '../domain/sustenance'
 import { CAPTURE_NUDGE_NOTE, DRIFT_OFFER_NOTE } from '../adapters/model/modelNotes'
+import { keyless } from '../adapters/model/keylessChunk'
 import {
   buildCtx,
   evaluateEvent,
@@ -293,7 +293,6 @@ import {
   typedChipLabel,
   typedRemoveAnswer,
 } from '../domain/choices'
-import { chipReplyEffect, chipStillMeans } from '../domain/chipEffect'
 import type { DayProposal } from '../domain/dayProposal'
 import type { CollisionDrift } from '../domain/mover'
 import { heldOn, piecesLine, proposalDay } from '../domain/plannerTerms'
@@ -782,6 +781,9 @@ const putBackLineId = (which: 'said' | 'wait' | 'again' | 'unread', id: string) 
   `${PUT_BACK_LINE}${which}-${id}`
 /** task 132: the tap that moves a series off what it shares time with */
 const SERIES_CLASH = 'series-clash-'
+/** task 144: a rest-of-line chip; its tap is the second half of the line
+    the owner typed, so it places without the twin offer */
+const LINE_REST = 'line-rest-'
 /** task 103 R3: the life pass's one tap that puts what it moved back as work */
 const LIFE_BACK = 'life-back'
 
@@ -1959,6 +1961,48 @@ function withPreviews(choices: ChatChoice[]): ChatChoice[] {
   return choices.map((c) => (c.preview ? c : { ...c, preview: readReply(s, c.reply, now) }))
 }
 
+/** Task 144 (m8): a turn whose keyless floor was out gets the floor's
+    reload line as its answer. The turn notes it, so the model's note under
+    that line says only the model's own part (modelOutLine). The returned
+    read says whether the floor was out this turn. PERF 8 (B1): the whole
+    floor's chunk, keylessOut, in place of the line reads' alone. */
+function watchFloorOut(exec: ToolExecutor): () => boolean {
+  let out = false
+  const sayOut = exec.keylessOut
+  exec.keylessOut = () => {
+    out = true
+    sayOut?.()
+  }
+  return () => out
+}
+
+/** Task 144 (m8): a model's note on a turn whose keyless floor was out. The
+    floor handled nothing (its reload line says what brings it), so the note
+    says the model's own part, per class, as the handled forms do (#153). */
+function modelOutLine(
+  own: string | null | undefined,
+  kind: ReturnType<typeof classifyFailure>,
+  local: boolean
+): string {
+  if (own) return `(${own}.)`
+  switch (kind) {
+    case 'auth':
+      return `(your API key was rejected — open Settings to check it.)`
+    case 'model':
+      return `(that model was out of reach — check the model name in Settings.)`
+    case 'rejected':
+      return `(the model rejected that request.)`
+    case 'busy':
+      return local
+        ? `(the local model was busy, also after a retry.)`
+        : `(the model was busy just now.)`
+    case 'dropped':
+      return `(the connection to the model hiccuped.)`
+    default:
+      return `(the model was out of reach just now.)`
+  }
+}
+
 /** The drift drop chip's exactness guard (#12): its reply resolves exactly as
     execRemove will (the day pin becomes the resolver's day) to block `id` and
     nothing else. It runs when the chip is offered AND again when it's picked:
@@ -1971,7 +2015,9 @@ function dropReplySinglesOut(
   todayKey: string,
   id: string
 ): boolean {
-  const e = chipReplyEffect(blocks, reply, now, todayKey) // #94: the one chip resolver
+  /* #94: the one chip resolver, in the keyless floor's chunk (PERF 8): with
+     it out, no drop chip is offered, since none can be checked */
+  const e = keyless.ready()?.chipReplyEffect(blocks, reply, now, todayKey)
   return (
     e?.kind === 'remove' &&
     Array.isArray(e.remove) &&
@@ -2150,9 +2196,11 @@ function streamedReply() {
    streamedReply so the lifecycle is one tested unit: speak()'s wrappers feed
    it live, tests feed it a scripted run (the SessionWindow precedent). */
 
+const cardLabel = (name: string, args?: Record<string, unknown>) =>
+  toolCardLabel(name, { todayKey: dayKey(new Date(useMew.getState().nowMs)), ...args })
+
 function openToolCard(name: string, args?: Record<string, unknown>): string {
-  const todayKey = dayKey(new Date(useMew.getState().nowMs))
-  const { verb, target } = toolCardLabel(name, { todayKey, ...(args ?? {}) })
+  const { verb, target } = cardLabel(name, args)
   const card: ChatMessage = {
     id: uid(),
     role: 'tool',
@@ -2168,10 +2216,15 @@ function openToolCard(name: string, args?: Record<string, unknown>): string {
   return card.id
 }
 
-function settleToolCard(id: string, state: 'done' | 'error', note?: string) {
+function settleToolCard(id: string, state: 'done' | 'error', note?: string, target?: string) {
   useMew.setState((s) => ({
     chat: s.chat.map((m) =>
-      m.id === id && m.tool ? { ...m, tool: { ...m.tool, state, ...(note ? { note } : {}) } } : m
+      m.id === id && m.tool
+        ? {
+            ...m,
+            tool: { ...m.tool, state, ...(note ? { note } : {}), ...(target ? { target } : {}) },
+          }
+        : m
     ),
   }))
   const settled = useMew.getState().chat.find((m) => m.id === id)
@@ -2203,9 +2256,36 @@ export function runToolWithCard(
     log.error(`tool/${name}`, { tool: name }, err)
     settleToolCard(id, 'error', TOOL_ERROR_NOTE)
   }
-  const was = name === 'remove' || name === 'move' ? useMew.getState().blocks : null
+  const was =
+    name === 'remove' || name === 'move' || name === 'plan' ? useMew.getState().blocks : null
   const done = () => {
-    if (useMew.getState().blocks !== was) return settleToolCard(id, 'done')
+    const now = useMew.getState().blocks
+    /* task 144: a plan's row says the day and span its first block got (a
+       ruled length, the nearest day with room), as the block and the receipt do */
+    if (name === 'plan') {
+      const ps = (args?.places ?? []) as Record<string, unknown>[]
+      const old = new Set(was)
+      const b = now.find((x) => !old.has(x) && x.title === ps[0]?.title)
+      const todayKey = dayKey(new Date(useMew.getState().nowMs))
+      const dayOffset =
+        b &&
+        Math.round((fromDayKey(b.dayKey).getTime() - fromDayKey(todayKey).getTime()) / 86_400_000)
+      return settleToolCard(
+        id,
+        'done',
+        undefined,
+        b &&
+          cardLabel(name, {
+            ...args,
+            todayKey,
+            places: [
+              { ...ps[0], dayOffset, startMin: b.startMin, endMin: b.endMin },
+              ...ps.slice(1),
+            ],
+          }).target
+      )
+    }
+    if (now !== was) return settleToolCard(id, 'done')
     useMew.setState((s) => ({ chat: s.chat.filter((m) => m.id !== id) }))
     storage.deleteChat([id]).catch(() => {})
   }
@@ -2557,6 +2637,7 @@ function weekContext(s: MewState, recallLines: string[] = [], recallDegraded = f
        the keyless ritual route derives its default tasks from them */
     prefs: activePrefsFrom(s.memory, brainOn() ? brainPrefs : null),
     openCaptures: s.captures.filter((c) => c.status === 'open').map((c) => c.title),
+    blocks: s.blocks,
     knownTitles: [
       ...new Set(
         s.memory.flatMap((e) => (e.kind === 'completed' && e.title ? [normTitle(e.title)] : []))
@@ -3428,16 +3509,25 @@ export const useMew = create<MewState>((set, get) => {
 
   /** While a way back from a restore is open, the typed words for it: its
       tap, also after other messages. "undo that" stays the last change's. */
-  const TYPED_WAY_BACK = /^(?:put it back|undo the restore)[.!]?$/i
-  function typedWayBack(text: string): { msgId: string; choiceId: string } | null {
-    if (!TYPED_WAY_BACK.test(text.replace(/\s+/g, ' '))) return null
+  /* task 144: "bring it back" names a way back too: any live one on screen */
+  const TYPED_WAY_BACK =
+    /^(?:put it back|undo the restore|(bring|get) (?:it|that|them) back)[.!]?$/i
+  function typedWayBack(text: string): { msgId: string; choiceId: string } | 'none' | null {
+    const m = text.replace(/\s+/g, ' ').match(TYPED_WAY_BACK)
+    if (!m) return null
+    const bring = m[1]
     const chat = get().chat
     for (let i = chat.length - 1; i >= 0; i--) {
       const msg = chat[i]
-      const chip = msg.choices?.find((c) => c.id.startsWith(PUT_BACK) || c.id.startsWith(SET_ASIDE))
+      const chip = msg.choices?.find(
+        (c) =>
+          c.id.startsWith(PUT_BACK) ||
+          c.id.startsWith(SET_ASIDE) ||
+          (bring && (c.id.startsWith(BRING_BACK) || c.label === 'put it back'))
+      )
       if (chip && choicesActive(chat, msg)) return { msgId: msg.id, choiceId: chip.id }
     }
-    return null
+    return bring ? 'none' : null
   }
 
   /** Restore a file the owner picked: one that holds no MEW backup changes
@@ -4436,22 +4526,24 @@ export const useMew = create<MewState>((set, get) => {
       const toDay = slot ? dayWord(slot.dayKey, todayKey) : null
       if (slot && toDay) {
         const reply = `move the ${base(placed)} at ${fmtTime(placed.startMin)} to ${toDay} at ${fmtTime(slot.startMin)}`
-        const ask = parseCommand(reply, now)
+        /* PERF 8: the grammar rides the keyless floor's chunk; with it out,
+           the shift chip waits, since its reply cannot be checked */
+        const ask = keyless.ready()?.parseCommand(reply, now)
         const hit =
-          ask.kind === 'move' && ask.at
+          ask?.kind === 'move' && ask.at
             ? week.findTarget(s.blocks, ask.query ?? '', todayKey, {
                 at: parseTimeValue(ask.at),
               })
             : null
         const landsOn =
-          ask.toDayKey != null && /^\d+$/.test(ask.toDayKey)
+          ask?.toDayKey != null && /^\d+$/.test(ask.toDayKey)
             ? addDaysKey(todayKey, Number(ask.toDayKey))
             : null
         if (
           hit?.status === 'ok' &&
           hit.block.id === placed.id &&
           landsOn === slot.dayKey &&
-          ask.toStartMin === slot.startMin
+          ask?.toStartMin === slot.startMin
         )
           choices.push({
             id: 'shift',
@@ -4562,6 +4654,13 @@ export const useMew = create<MewState>((set, get) => {
     if (offer) post([choicesMsg(offer.body, offer.choices)])
   }
 
+  /** PERF 8 (B2): the turn's chain is the keyless floor alone (no model set) */
+  function keylessChain(): boolean {
+    return selectAdapters(get().settings, () => new Date(get().nowMs)).every(
+      (a) => a.id === 'rules'
+    )
+  }
+
   function offerAlternative(
     placedId: string,
     alt: Placement,
@@ -4578,8 +4677,10 @@ export const useMew = create<MewState>((set, get) => {
        pick after the owner nudged it still finds it; otherwise by its time too */
     const to = `to ${toWord} at ${fmtTime(alt.startMin)}`
     const byTitle = `move the ${base} ${to}`
+    /* PERF 8: with the keyless floor's chunk out, the reply names the time too */
     const reply =
-      chipReplyEffect(get().blocks, byTitle, new Date(get().nowMs), todayKey)?.target === placed.id
+      keyless.ready()?.chipReplyEffect(get().blocks, byTitle, new Date(get().nowMs), todayKey)
+        ?.target === placed.id
         ? byTitle
         : `move the ${base} at ${at} ${to}`
     /* task 105: what the tap would move out of the way, by the tap's own
@@ -6370,7 +6471,8 @@ export const useMew = create<MewState>((set, get) => {
       /* task 73: "add" always makes a new block; one of the same name that day
          is named in the receipt, and moving it instead is the one tap */
       const existing = p.fresh ? undefined : sameName
-      const twin = p.fresh ? sameName : undefined
+      /* task 144: the rest of a line lands beside the line's own blocks */
+      const twin = p.fresh && !restTap ? sameName : undefined
       /* #135: a re-plan has ONE length for choosing its slot and for the block
          that lands there: the length the owner stated this turn, else the block's
          own. Scoring with one and moving with the other landed it over the next
@@ -6385,6 +6487,14 @@ export const useMew = create<MewState>((set, get) => {
          conflict-free by construction and rest-aware — so even a model that
          skips suggest_slots can't stack work into a busy gap. */
       let start = bgAutoStart
+      /* task 144: a ruled start gone by today, in a message that named no
+         time, takes the next free time today; the planner chunk names it and
+         offers tomorrow at that time */
+      const gone =
+        p.startMin == null && !bg && key === todayKey && start != null && start < minOfDay(now)
+          ? start
+          : undefined
+      if (gone != null) start = undefined
       /* #117: "tonight" / "this evening" / "after dinner" place from the
          evening's start (the classic day's end, or the owner's own end when it
          comes first), and "after dinner" after that day's dinner too */
@@ -6406,7 +6516,7 @@ export const useMew = create<MewState>((set, get) => {
       /* PLANNER 8: the block MEW's pick follows by the owner's "X after Y" */
       let pickAfter: string | undefined
       /* a time the owner named (in this message, or by a standing time rule) */
-      const named = prefd.startMin != null && !bg
+      const named = start != null && !bg
       /* task 73: the hour the owner's finished history keeps for this title
          (the day planner's chunk reads it) */
       const habit = dayPlanner?.usualStart(s.memory, p.title, s.nowMs)
@@ -6703,6 +6813,7 @@ export const useMew = create<MewState>((set, get) => {
         taken: !!alternative,
         aWeekOn: p.aWeekOn,
         halfDay: p.halfDay,
+        gone,
       })
       if (turns?.notes.length) landNotes = [...landNotes, ...turns.notes]
       if (turns?.alternative) {
@@ -6712,7 +6823,7 @@ export const useMew = create<MewState>((set, get) => {
       if (alternative) alternatives.push({ placedId: placed.id, alternative, notes: keepNotes })
       if (twin) twins.push([placed.id, twin.id])
       lines.push(
-        `${dayInWords(landKey, todayKey)} ${fmtTime(placed.startMin)}–${fmtTime(placed.endMin)} is held for ${p.title}${week.isBackground(placed) ? ' (running in the background)' : ''}${credit ? ` — ${credit}` : applied.length ? ' (your standing rule)' : atHabit || (usual && habit == null) ? ' (your usual)' : usual ? ' (your usual length)' : ''}${placed.due != null ? ` · due ${fmtTime(placed.due)}` : ''}${pickAfter && !named ? ` — ${orderKeptText(pickAfter)}` : ''}${landNotes.length ? ` — ${notesText(landNotes)}` : ''}${twin ? ` — ${p.title} already sits ${placementLabel(twin, todayKey)}` : ''}${clashPart}${alternative ? `; the other option is ${dayWord(alternative.dayKey, todayKey) ? 'one tap away on screen' : placementLabel(alternative, todayKey)}` : ''}`
+        `${dayInWords(landKey, todayKey, p.dated)} ${fmtTime(placed.startMin)}–${fmtTime(placed.endMin)} is held for ${p.title}${week.isBackground(placed) ? ' (running in the background)' : ''}${credit ? ` — ${credit}` : applied.length ? ' (your standing rule)' : atHabit || (usual && habit == null) ? ' (your usual)' : usual ? ' (your usual length)' : ''}${placed.due != null ? ` · due ${fmtTime(placed.due)}` : ''}${pickAfter && !named ? ` — ${orderKeptText(pickAfter)}` : ''}${landNotes.length ? ` — ${notesText(landNotes)}` : ''}${twin ? ` — ${p.title} already sits ${placementLabel(twin, todayKey)}` : ''}${clashPart}${alternative ? `; the other option is ${dayWord(alternative.dayKey, todayKey) ? 'one tap away on screen' : placementLabel(alternative, todayKey)}` : ''}`
       )
     }
     for (const f of frees) {
@@ -6753,13 +6864,19 @@ export const useMew = create<MewState>((set, get) => {
        the receipt, and a time, a day or a length alone is one tap away */
     const left = args.left ?? []
     const again = left.filter((l) => l.again)
-    if (again.length)
-      post([
-        choicesMsg(
-          'The rest of that line, one tap away:',
-          again.map((l) => ({ id: uid(), label: l.again!.replace(/^\S+\s+/, ''), reply: l.again! }))
-        ),
-      ])
+    if (again.length) {
+      /* task 144: parked like the other offers, so it sits under the receipt */
+      const rest = choicesMsg(
+        'The rest of that line, one tap away:',
+        again.map((l, i) => ({
+          id: LINE_REST + i,
+          label: l.again!.replace(/^\S+\s+/, ''),
+          reply: l.again!,
+        }))
+      )
+      if (turnInFlight) pendingAltMsgs.push(rest)
+      else post([rest])
+    }
     for (const b of putBacks) offerPutBack(b.id, b.from, todayKey, b.notes)
     if (driftWas.size) offerDriftBack(driftWas, driftFor, todayKey)
     /* #12: any own flexible block left overlapping gets a real choice (chips) */
@@ -6788,12 +6905,15 @@ export const useMew = create<MewState>((set, get) => {
       const agg = aggregates(livedMemory(get()), now)
       const weekStart = addDaysKey(todayKey, -((now.getDay() + 6) % 7))
       const inWeek = placedDeep.dayKey >= weekStart && placedDeep.dayKey <= addDaysKey(weekStart, 6)
+      /* task 158: the blocks the work budget counts (the tag, not rolled,
+         holding time), an hour or more */
       const deepCount = get().blocks.filter(
         (b) =>
           b.dayKey >= weekStart &&
           b.dayKey <= addDaysKey(weekStart, 6) &&
           week.isDeep(b) &&
-          b.status !== 'rolled'
+          b.status !== 'rolled' &&
+          !b.optional
       ).length
       /* #90: the count names the class in the room offer's own words — the same
          turn's offer says "hour-plus work", so an inbox sweep isn't a "deep-work
@@ -6827,6 +6947,8 @@ export const useMew = create<MewState>((set, get) => {
   /* completions through CHAT celebrate in the reply itself — the celebrate
      nudge stays quiet so one mew speaks once (UI clicks still get the nudge) */
   let chatCompletion = false
+  /* task 144: a rest-of-line chip's tap is running */
+  let restTap = false
 
   /* a nudge is reflection, not an interrupt (#115): while a turn is in flight
      the executors' nudges park here instead of splicing into the live stream;
@@ -7375,7 +7497,11 @@ export const useMew = create<MewState>((set, get) => {
       allowOverlap = false,
       fromDayOffset,
       orCapture,
+      joined,
     } = args
+    /* the undo step: the keyless floor's second title of one line ("move
+       standup and lunch to tomorrow") rides the first one's (task 144) */
+    if (!joined) snapshotForUndo()
     if (orCapture && captureInstead(args)) return execCapture(orCapture)
     const s = get()
     const now = new Date(s.nowMs)
@@ -10110,7 +10236,8 @@ export const useMew = create<MewState>((set, get) => {
     const prefs = activePrefsFrom(s.memory, brainOn() ? brainPrefs : null)
     const q: SlotQuery = {
       title: clean,
-      tag,
+      /* the tag the block will get, as the add path reads it (task 158) */
+      tag: placeTag(clean, tag, prefs),
       durationMin,
       ...(dueMin != null ? { due: dueMin } : {}),
       ...(window ? { window } : {}),
@@ -10559,7 +10686,7 @@ export const useMew = create<MewState>((set, get) => {
          shipped. Nothing here may destructure `args`. */
       move: (args) => {
         onAct()
-        snapshotForUndo()
+        /* execMove takes the snapshot: a joined move rides the one before (task 144) */
         /* "put paperwork at 22:00" with no block by that name is a thought for
            the inbox, as it always was: execMove jots it, under its own card */
         const jot = captureInstead(args)
@@ -10712,6 +10839,7 @@ export const useMew = create<MewState>((set, get) => {
           execReorderPriorities(args)
         )
       },
+      keylessOut: () => get().noteNotLoaded(NOT_LOADED.keyless),
       offerChoices: (args) => {
         /* chat-only, but the ask is now on screen — a fallback replay would
            double it, so the turn counts as acted. Never a snapshot: there is
@@ -11067,6 +11195,10 @@ export const useMew = create<MewState>((set, get) => {
          next use tries again, and says the reload line if it fails too */
       const reader = loadReplyReader()
       const planner = loadDayPlanner()
+      /* the keyless floor (PERF 8: the grammar, the rules floor and its line
+         reads): a line sent meanwhile, and a chip's recheck, wait on this
+         same load, so the first line typed after a start reads with it */
+      const floor = keyless.load()
       const care = backupCare.load()
       /* inside the desktop shell its calls load at boot (PERF 6): the close
          flush asked for them at store creation, so this waits on that load.
@@ -11107,7 +11239,7 @@ export const useMew = create<MewState>((set, get) => {
          queued on the same load, ahead of this await. With the brain, every
          brain call made in hydrate has run. This is the one wait every boot
          shares. */
-      await Promise.all([reader, planner, care, backupSaid, shellCalls, brainStack])
+      await Promise.all([reader, planner, floor, care, backupSaid, shellCalls, brainStack])
       /* a reload line an earlier start left open is answered now the stack
          is in */
       settleBrainOffers()
@@ -11265,7 +11397,7 @@ export const useMew = create<MewState>((set, get) => {
       /* MEMORY S6b: "put it back" or "undo the restore" while a restore's way
          back is open is its tap, whatever was said since */
       const wayBack = typedWayBack(trimmed)
-      if (wayBack) return get().pickChoice(wayBack.msgId, wayBack.choiceId)
+      if (wayBack && wayBack !== 'none') return get().pickChoice(wayBack.msgId, wayBack.choiceId)
       const typed = typedRemoveAnswer(get().chat, trimmed, get().nowMs)
       if (typed && 'choiceId' in typed) return get().pickChoice(typed.msgId, typed.choiceId)
       /* #139: any live chip, typed exactly as it reads on screen, is that chip's
@@ -11299,8 +11431,24 @@ export const useMew = create<MewState>((set, get) => {
         post([typed.choices ? choicesMsg(typed.clarify, typed.choices) : mewMsg(typed.clarify)])
         return
       }
+      /* task 144: "bring it back" with no way back on screen: the blocks stay
+         where they are, and "undo that" is one tap away while an undo would
+         act (this line keeps the undo hold, so the tap still reaches it) */
+      if (wayBack) {
+        const undo = undoWouldAct()
+        return post([
+          choicesMsg(
+            `The week stays as it is: "bring it back" takes a way back shown on screen.${undo ? ' "undo that" takes back your newest change:' : ''}`,
+            undo ? [{ id: uid(), label: 'undo that', reply: 'undo that' }] : []
+          ),
+        ])
+      }
       set({ thinking: true })
       turnInFlight = true // executors' nudges park until this turn finishes (#115)
+      /* PERF 8 (lazy-load rule 3): a send waits for the keyless floor's one
+         loader, which hydrate started, so what reads the grammar in this turn
+         (the floor, the drift offer's chips) finds it in or knows it is out */
+      await keyless.load()
       /* "undo that" reaches MEW's last change through this one message (#120,
          #162, #293): a snapshot taken before this entry survives it once, and
          one older than that clears here */
@@ -11380,6 +11528,7 @@ export const useMew = create<MewState>((set, get) => {
         beforeCard: closeStreamRow,
         dedupReadOnly,
       })
+      const floorOut = watchFloorOut(exec)
 
       try {
         /* hybrid recall rides into context — raced so a slow brain can never
@@ -11474,7 +11623,9 @@ export const useMew = create<MewState>((set, get) => {
                  retries (the SDK's backoff) — remote fails fast to this floor
                  by design (#156), so its copy never claims a retry that didn't
                  happen. A dropped reply (2xx, then the connection broke) claims
-                 none on either side: the SDK never retries a started stream. */
+                 none on either side: the SDK never retries a started stream.
+                 When the floor was out (task 144, m8), its reload line is the
+                 turn's answer and the note says the model's part alone. */
               const local = failed.includes('ollama')
               const kind = classifyFailure(lastModelErr)
               /* a transport that knows the fixing step says it itself (ACCESS:
@@ -11492,21 +11643,23 @@ export const useMew = create<MewState>((set, get) => {
                   : null
               post([
                 mewMsg(
-                  own
-                    ? (handled ?? `(${own} — I handled this one myself.)`)
-                    : kind === 'auth'
-                      ? `(your API key was rejected — open Settings to check it. I handled this one myself.)`
-                      : kind === 'model'
-                        ? `(that model was out of reach — check the model name in Settings. I handled this myself.)`
-                        : kind === 'rejected'
-                          ? `(the model rejected that request — I handled this myself.)`
-                          : kind === 'busy'
-                            ? local
-                              ? `(the local model was busy — I retried, then handled it myself.)`
-                              : `(the model was busy — I handled this one myself.)`
-                            : kind === 'dropped'
-                              ? `(the connection to the model hiccuped — I handled this one myself.)`
-                              : `(the model was out of reach just now — I handled this myself.)`
+                  floorOut()
+                    ? modelOutLine(own, kind, local)
+                    : own
+                      ? (handled ?? `(${own} — I handled this one myself.)`)
+                      : kind === 'auth'
+                        ? `(your API key was rejected — open Settings to check it. I handled this one myself.)`
+                        : kind === 'model'
+                          ? `(that model was out of reach — check the model name in Settings. I handled this myself.)`
+                          : kind === 'rejected'
+                            ? `(the model rejected that request — I handled this myself.)`
+                            : kind === 'busy'
+                              ? local
+                                ? `(the local model was busy — I retried, then handled it myself.)`
+                                : `(the model was busy — I handled this one myself.)`
+                              : kind === 'dropped'
+                                ? `(the connection to the model hiccuped — I handled this one myself.)`
+                                : `(the model was out of reach just now — I handled this myself.)`
                 ),
               ])
             }
@@ -11722,6 +11875,18 @@ export const useMew = create<MewState>((set, get) => {
         return bringBack(msgId, choice.id.slice(BRING_BACK.length)).catch((err) =>
           log.warn('restore/bring-back', { note: 'the next tap tries again' }, err)
         )
+      /* PERF 8 (lazy-load rule 3): a drop chip's guard and the recheck of a
+         chip picked on a later day read the reply with the keyless floor's
+         grammar, so the tap waits for the floor's one loader, which hydrate
+         started. While it stays out, the reload line, and the chip stays live,
+         so the same tap works once it is in (rule 7; task 138's guard) */
+      const readsGrammar =
+        choice.id.startsWith('drop-') || dayKey(new Date(msg.ts)) !== dayKey(new Date(s.nowMs))
+      if (readsGrammar && !keyless.ready()) {
+        await keyless.load()
+        if (!keyless.ready()) return get().noteNotLoaded(NOT_LOADED.keylessTap)
+        return get().pickChoice(msgId, choiceId)
+      }
       set((st) => ({
         chat: st.chat.map((m) =>
           m.id === msgId
@@ -11894,9 +12059,10 @@ export const useMew = create<MewState>((set, get) => {
          says when it was offered, and everything stays as it is. */
       const offeredAt = new Date(msg.ts)
       const pickedAt = new Date(s.nowMs)
+      /* PERF 8: the floor is in here, the guard above waited for it */
       if (
         dayKey(offeredAt) !== dayKey(pickedAt) &&
-        !chipStillMeans(s.blocks, choice.reply, offeredAt, pickedAt)
+        !keyless.ready()?.chipStillMeans(s.blocks, choice.reply, offeredAt, pickedAt)
       ) {
         post([
           mewMsg(
@@ -11905,8 +12071,7 @@ export const useMew = create<MewState>((set, get) => {
         ])
         return
       }
-      /* the pick IS the user's next message — the normal turn does the rest.
-         VIEW 5: what a chip draws is what its tap does, with a key and
+      /* VIEW 5: what a chip draws is what its tap does, with a key and
          without. A chip whose picture shows ghosts or touches, while it still
          describes the live week, speaks its reply on the rules floor: the
          reading the picture was drawn from (domain/replyPreview.ts), the one
@@ -11916,7 +12081,37 @@ export const useMew = create<MewState>((set, get) => {
         !!p &&
         (p.ghosts.length > 0 || !!p.touches?.length) &&
         previewFresh(get().blocks, p, dayKey(new Date(get().nowMs)))
-      await get().speak(choice.reply, drawn ? { floor: true } : undefined)
+      /* PERF 8 (B2): with no model on the chain, the keyless floor reads the
+         chip's reply. While its chunk stays out, the tap is handed back: the
+         chip stays ready for the same tap once the floor is in, and the reload
+         line says so (rule 7) */
+      if (!keyless.ready() && keylessChain()) {
+        await keyless.load()
+        if (!keyless.ready()) {
+          set((st) => ({
+            chat: st.chat.map((m) =>
+              m.id === msgId
+                ? {
+                    ...m,
+                    choices: m.choices!.map((c) =>
+                      c.id === choiceId ? { ...c, picked: undefined } : c
+                    ),
+                  }
+                : m
+            ),
+          }))
+          const back = get().chat.find((m) => m.id === msgId)
+          if (back) persistChat([back])
+          return get().noteNotLoaded(NOT_LOADED.keylessTap)
+        }
+      }
+      /* the pick IS the user's next message — the normal turn does the rest */
+      restTap = choice.id.startsWith(LINE_REST)
+      try {
+        await get().speak(choice.reply, drawn ? { floor: true } : undefined)
+      } finally {
+        restTap = false
+      }
       /* task 105 (round 1): keeping a drag's drop brings its overlap's choices */
       if (choice.id.startsWith(DRAG_KEEP)) offerKeptDropOverlap(choice.id.slice(DRAG_KEEP.length))
     },
