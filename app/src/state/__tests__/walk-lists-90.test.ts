@@ -190,6 +190,9 @@ describe('task 90 item 1: a list typed in chat is a braindump for the day it nam
     ['one task after "I need to do"', 'I need to do paperwork'],
     ['a list whose task names a day of its own', 'paperwork 1h tomorrow, fitness 40 min'],
     ['a day-named line that starts with another ask', 'tomorrow: move the deck to friday'],
+    /* a rule said as a list is the rule's (the walk's taught lunch) */
+    ['a rule said as a list', 'lunch is 45 minutes, any time between 11:00 and 13:30'],
+    ['a list in a rule’s words', 'paperwork 1h every day, fitness 40 min'],
   ])('%s adds no block', async (_, line) => {
     await boot(TUE(9), HISTORY)
     await say(line)

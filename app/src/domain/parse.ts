@@ -787,25 +787,32 @@ const NEED_TO =
 const DAY_TAIL =
   /^([\s\S]+?)\s+(?:on\s+)?(today|tonight|tomorrow|monday|tuesday|wednesday|thursday|friday|saturday|sunday)$/i
 
+/** the words of a standing rule ("lunch is 45 minutes, any time between
+    11:00 and 13:30", "fitness 40 min, three times a week", "paperwork comes
+    after partner time"): a list that says one is the rule's, never tasks */
+const RULE_WORDS =
+  /\b(?:is|are|every|always|each|between|before|after|times?|weeks?|weekly|daily|per|priorit(?:y|ies))\b/i
+
 /** Task 90: a list said without "plan my day:" is that braindump, on the day
     the line ends with, today when it names none: two or more tasks, the
-    route "plan my day: …" takes. `timedEach`: each task gives its own length
-    or time (a bare list); otherwise the lead-in already said these are tasks
+    route "plan my day: …" takes. `lengthEach`: each task gives its own
+    length (a bare list); otherwise the lead-in already said these are tasks
     ("I need to do …"), and the last " and " is the list's own. Null for one
-    task, and for a list whose tasks name a day of their own (the line then
-    names two days, and the grammar reads it as before). */
-function listOnDay(text: string, now: Date, opts: { timedEach: boolean }): ScheduleIntent | null {
+    task; for a list whose tasks name a day of their own (the line then names
+    two days); and for a list in a rule's words. Each of those reads as the
+    grammar read it before. */
+function listOnDay(text: string, now: Date, opts: { lengthEach: boolean }): ScheduleIntent | null {
   const tail = text.match(DAY_TAIL)
   const list = tail ? tail[1] : text
   const dayOffset = tail ? dayWordOffset(tail[2], now) : 0
   if (dayOffset == null || parseDayOffset(list, now) || EVENING_CUE.test(list)) return null
+  if (RULE_WORDS.test(list)) return null
   const places = listPlaces(list, {
-    serial: !opts.timedEach,
+    serial: !opts.lengthEach,
     evening: /^tonight$/i.test(tail?.[2] ?? ''),
   })
   if (places.length < 2) return null
-  if (opts.timedEach && !places.every((p) => p.durationMin != null || p.startMin != null))
-    return null
+  if (opts.lengthEach && !places.every((p) => p.durationMin != null)) return null
   return { kind: 'proposeDay', proposeDay: { dayOffset, apply: true }, places }
 }
 
@@ -880,7 +887,7 @@ function parsePlannerAsk(text: string, now: Date): ScheduleIntent | null {
      it gives one. One task said this way reads as it did before */
   const needM = t.match(NEED_TO)
   if (needM) {
-    const dump = listOnDay(needM[1], now, { timedEach: false })
+    const dump = listOnDay(needM[1], now, { lengthEach: false })
     if (dump) return dump
   }
   /* "how is personal time this week?" · "how am I doing on paperwork?" ·
@@ -2323,13 +2330,14 @@ function parseCommandInner(text: string, now: Date): ScheduleIntent {
     return { kind: 'chat' }
   }
 
-  /* task 90: a bare list of two or more tasks, each with its own length or
-     time ("paperwork 1h, team sync 30m, fitness 40 min"), is the braindump
-     "plan my day: …" takes, on the day it ends with, today when none. It is
-     read after the grammar above and after a question, so a line that
-     places a block or asks something ("can you add gym at 6pm, 2 hours if
-     possible") reads as before */
-  const dump = listOnDay(trimmed.replace(/[.!]+$/, ''), now, { timedEach: true })
+  /* task 90: a bare list of two or more tasks, each with its own length
+     ("paperwork 1h, team sync 30m, fitness 40 min"), is the braindump "plan
+     my day: …" takes, on the day it ends with, today when none. It is read
+     after the grammar above and after a question, so a line that places a
+     block or asks something ("can you add gym at 6pm, 2 hours if possible")
+     reads as before, and a list in a rule's words is left to the rule's
+     readers (RULE_WORDS) */
+  const dump = listOnDay(trimmed.replace(/[.!]+$/, ''), now, { lengthEach: true })
   if (dump) return dump
 
   /* bare intention → capture ("call the bank") */
