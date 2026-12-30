@@ -1,0 +1,342 @@
+/* Task 139: the last edit before a close is kept. ui-tester-drag's c9 run
+   (640 closes): an edit whose IndexedDB transaction was still open at
+   pagehide was lost 91 of 129 times, silently. Here a close is pagehide
+   with the store's writes still open (they never land: the page is gone),
+   and a start is a fresh copy of the app's modules over the same storage
+   and the same localStorage. */
+
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { DEFAULT_SETTINGS, type Block, type Settings } from '../../domain/types'
+import { addDaysKey, dayKey } from '../../domain/time'
+import { SCHEMA_VERSION } from '../../adapters/storage-port'
+import {
+  aiAdapterMock,
+  brainMock,
+  desktopMock,
+  fakeDb,
+  notifyMock,
+  scriptedModel,
+  storageMock,
+} from './storeHarness'
+import { memStorage } from './memStorage'
+
+/* storage's writes, held open while `io.hold` is set: a close cuts them off */
+const io = vi.hoisted(() => ({ hold: false }))
+vi.mock('../../adapters/storage', () => {
+  const real = storageMock()
+  return {
+    ...real,
+    createDexieStorage: () => {
+      const port = real.createDexieStorage() as unknown as Record<string, unknown>
+      for (const [k, v] of Object.entries(port))
+        if (typeof v === 'function' && /^(put|delete|import|wipe)/.test(k))
+          port[k] = async (...a: unknown[]) => {
+            if (io.hold) await new Promise(() => {})
+            return (v as (...x: unknown[]) => unknown)(...a)
+          }
+      return port
+    },
+  }
+})
+vi.mock('../../adapters/desktop', () => desktopMock())
+vi.mock('../../adapters/notify', () => notifyMock())
+vi.mock('../../adapters/brain/gbrainHttp', () => brainMock())
+vi.mock('../../adapters/model/aiAdapter', () => aiAdapterMock())
+
+const AT = new Date(2026, 11, 30, 9, 0) // a Wednesday, 09:00
+const TODAY = dayKey(AT)
+const block = (id: string, title: string, startMin: number, day = TODAY): Block => ({
+  id,
+  title,
+  tag: 'work',
+  dayKey: day,
+  startMin,
+  endMin: startMin + 60,
+  protected: false,
+  status: 'open',
+  calendarRefs: [],
+  estimateSource: 'user',
+})
+const WEEK = [
+  block('walk', 'Walk', 12 * 60),
+  block('deck', 'Q3 deck', 10 * 60),
+  block('sam', 'Reply to Sam', 16 * 60),
+]
+const JOURNAL = 'mew-close-journal'
+
+let ls: ReturnType<typeof memStorage>
+/** the page's window events, one target per start: a closed page's
+    listeners go with it */
+let page: EventTarget
+
+async function start(settings: Partial<Settings> = {}) {
+  vi.resetModules()
+  page = new EventTarget()
+  vi.stubGlobal('addEventListener', page.addEventListener.bind(page))
+  vi.stubGlobal('removeEventListener', page.removeEventListener.bind(page))
+  if (Object.keys(settings).length) fakeDb.settings = { ...fakeDb.settings!, ...settings }
+  const { useMew } = await import('../store')
+  useMew.setState({ lastTickDay: TODAY, nowMs: AT.getTime(), lastActivityMs: AT.getTime() })
+  await useMew.getState().hydrate()
+  return useMew
+}
+/** the page goes: pagehide, with whatever is still open left open */
+function close() {
+  page.dispatchEvent(new Event('pagehide'))
+}
+/** another tab of the profile wrote the journal (a storage event) */
+function journalFromAnotherTab(rows: object) {
+  const value = JSON.stringify({ v: SCHEMA_VERSION, rows })
+  ls.setItem(JOURNAL, value)
+  page.dispatchEvent(Object.assign(new Event('storage'), { key: JOURNAL, newValue: value }))
+}
+const said = (useMew: Awaited<ReturnType<typeof start>>) =>
+  useMew.getState().chat.map((m) => m.body)
+
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ['Date'] })
+  vi.setSystemTime(AT)
+  ls = memStorage()
+  vi.stubGlobal('localStorage', ls)
+  io.hold = false
+  fakeDb.reset()
+  for (const b of WEEK) fakeDb.blocks.set(b.id, b)
+  fakeDb.settings = { ...DEFAULT_SETTINGS, mewName: 'Pixie' }
+  scriptedModel.reset()
+})
+afterEach(() => {
+  io.hold = false
+  vi.unstubAllGlobals()
+  vi.useRealTimers()
+})
+
+describe('an edit whose write is still open at the close is there at the next start', () => {
+  it.each([
+    [
+      'a done',
+      (s: Awaited<ReturnType<typeof start>>) => s.getState().toggleComplete('deck'),
+      (b: Map<string, Block>) => expect(b.get('deck')?.status).toBe('done'),
+    ],
+    [
+      'a drag',
+      (s: Awaited<ReturnType<typeof start>>) =>
+        void s.getState().dragMove('walk', addDaysKey(TODAY, 1), 12 * 60),
+      (b: Map<string, Block>) => expect(b.get('walk')?.dayKey).toBe(addDaysKey(TODAY, 1)),
+    ],
+    [
+      'a delete',
+      (s: Awaited<ReturnType<typeof start>>) => s.getState().removeBlock('sam'),
+      (b: Map<string, Block>) => expect(b.has('sam')).toBe(false),
+    ],
+  ])('%s', async (_what, edit, kept) => {
+    const a = await start()
+    io.hold = true
+    edit(a)
+    close()
+    io.hold = false
+    const b = await start()
+    kept(new Map(b.getState().blocks.map((x) => [x.id, x])))
+    kept(fakeDb.blocks as Map<string, Block>)
+  })
+
+  it('a typed command (keyless): its block and both chat lines', async () => {
+    const a = await start()
+    io.hold = true
+    await a.getState().speak('block paperwork at 15:00 today') // a turn waits on no write
+    const before = said(a)
+    close()
+    io.hold = false
+    const b = await start()
+    expect(b.getState().blocks.some((x) => x.title.toLowerCase() === 'paperwork')).toBe(true)
+    expect(said(b).slice(-2)).toEqual(before.slice(-2))
+  })
+
+  it('says nothing of it: the week is simply as it was left', async () => {
+    const a = await start()
+    io.hold = true
+    a.getState().toggleComplete('deck')
+    const chat = said(a)
+    close()
+    io.hold = false
+    const b = await start()
+    expect(said(b)).toEqual(chat)
+  })
+
+  it('the journal goes once its rows are in storage', async () => {
+    const a = await start()
+    io.hold = true
+    a.getState().toggleComplete('deck')
+    close()
+    expect(ls.getItem(JOURNAL)).not.toBeNull()
+    io.hold = false
+    await start()
+    expect(ls.getItem(JOURNAL)).toBeNull()
+  })
+
+  it('a journal whose rows had landed after all is let go, and nothing is said', async () => {
+    const a = await start()
+    io.hold = true
+    a.getState().toggleComplete('deck')
+    close()
+    /* the transaction committed during the unload after all */
+    fakeDb.blocks.set('deck', { ...WEEK[1], status: 'done', completedAt: AT.getTime() })
+    io.hold = false
+    const b = await start()
+    expect(ls.getItem(JOURNAL)).toBeNull()
+    expect(b.getState().blocks.find((x) => x.id === 'deck')?.status).toBe('done')
+  })
+})
+
+describe('a later write to the same row wins', () => {
+  it('a journal another tab left is outdated row by row by what this tab writes after it', async () => {
+    const a = await start()
+    journalFromAnotherTab({
+      blocks: {
+        deck: { ...WEEK[1], title: 'Q3 deck (old)' },
+        walk: { ...WEEK[0], startMin: 13 * 60 },
+      },
+    })
+    a.getState().toggleComplete('deck')
+    const { writesSettled } = await import('../pendingWrites')
+    await writesSettled()
+    expect(fakeDb.blocks.get('deck')).toMatchObject({ status: 'done' })
+    const b = await start()
+    const deck = b.getState().blocks.find((x) => x.id === 'deck')
+    expect(deck, 'this tab wrote the deck later: its version stays').toMatchObject({
+      title: 'Q3 deck',
+      status: 'done',
+    })
+    expect(
+      b.getState().blocks.find((x) => x.id === 'walk')?.startMin,
+      'the other row is laid'
+    ).toBe(13 * 60)
+  })
+})
+
+describe('a journal is never applied blind', () => {
+  it('one written under another version is kept aside, with one line, and the week stays as stored', async () => {
+    const other = JSON.stringify({
+      v: SCHEMA_VERSION - 1,
+      rows: { blocks: { deck: { ...WEEK[1], status: 'done' } } },
+    })
+    ls.setItem(JOURNAL, other)
+    const b = await start()
+    expect(b.getState().blocks.find((x) => x.id === 'deck')?.status).toBe('open')
+    expect(ls.getItem(JOURNAL)).toBeNull()
+    expect(ls.getItem('mew-close-journal-aside')).toBe(other)
+    const lines = said(b).filter((x) => /another version of MEW/.test(x))
+    expect(lines).toHaveLength(1)
+  })
+
+  it('one that does not parse is kept aside the same way', async () => {
+    ls.setItem(JOURNAL, '{"v":')
+    const b = await start()
+    expect(ls.getItem(JOURNAL)).toBeNull()
+    expect(ls.getItem('mew-close-journal-aside')).toBe('{"v":')
+    expect(b.getState().hydrated).toBe(true)
+  })
+})
+
+describe('keys and tokens never go into the journal', () => {
+  it('a settings change open at the close is kept; the keys stay this device’s', async () => {
+    fakeDb.settings = {
+      ...fakeDb.settings!,
+      anthropicKey: 'sk-test-anthropic-0000',
+      brainToken: 'brain-test-token-0000',
+    }
+    const a = await start()
+    io.hold = true
+    a.getState().updateSettings({ mewName: 'Juniper' })
+    close()
+    expect(ls.dump()).not.toMatch(/sk-test|brain-test-token/)
+    io.hold = false
+    const b = await start()
+    expect(b.getState().settings.mewName).toBe('Juniper')
+    expect(b.getState().settings.anthropicKey).toBe('sk-test-anthropic-0000')
+    expect(b.getState().settings.brainToken).toBe('brain-test-token-0000')
+  })
+})
+
+describe('a localStorage that refuses', () => {
+  it('the close goes on, and the next start starts', async () => {
+    const a = await start()
+    ls.refuse = true
+    io.hold = true
+    a.getState().toggleComplete('deck')
+    expect(() => close()).not.toThrow()
+    io.hold = false
+    const b = await start()
+    expect(b.getState().hydrated).toBe(true)
+  })
+})
+
+describe('a command asked of a model that had no reply when the page went', () => {
+  const model = { modelLocation: 'local' as const }
+  const ASKED = 'plan my afternoon around the deck'
+  const line = `You asked "${ASKED}" just before MEW closed.`
+
+  async function askedThenClosed() {
+    const a = await start(model)
+    let reached = () => {}
+    const atTheModel = new Promise<void>((r) => (reached = r))
+    scriptedModel.midTurn = () => {
+      reached()
+      return new Promise(() => {}) // the reply never comes
+    }
+    void a.getState().speak(ASKED)
+    await atTheModel
+    expect(said(a)).toContain(ASKED)
+    io.hold = true
+    close()
+    io.hold = false
+    scriptedModel.reset()
+  }
+
+  it('the next start says so in one line, with one chip that asks it again and one that lets it go', async () => {
+    await askedThenClosed()
+    const b = await start(model)
+    const offer = b.getState().chat.find((m) => m.body === line)
+    expect(offer?.choices?.map((c) => c.label)).toEqual(['ask it again', 'let it go'])
+  })
+
+  it('"ask it again" runs it once; a second tap does nothing', async () => {
+    await askedThenClosed()
+    const b = await start(model)
+    const offer = b.getState().chat.find((m) => m.body === line)!
+    scriptedModel.chunks = ['Here is your afternoon.']
+    await b.getState().pickChoice(offer.id, offer.choices![0].id)
+    expect(said(b).filter((x) => x === ASKED)).toHaveLength(2)
+    expect(said(b)).toContain('Here is your afternoon.')
+    await b.getState().pickChoice(offer.id, offer.choices![0].id)
+    expect(said(b).filter((x) => x === ASKED)).toHaveLength(2)
+  })
+
+  it('"let it go" asks nothing', async () => {
+    await askedThenClosed()
+    const b = await start(model)
+    const offer = b.getState().chat.find((m) => m.body === line)!
+    const before = said(b).length
+    await b.getState().pickChoice(offer.id, offer.choices![1].id)
+    expect(said(b)).toHaveLength(before)
+    expect(b.getState().chat.find((m) => m.id === offer.id)?.choices?.[1].picked).toBe(true)
+  })
+
+  it('a reply that had landed offers nothing', async () => {
+    const a = await start(model)
+    scriptedModel.chunks = ['Done: the afternoon is planned.']
+    await a.getState().speak(ASKED)
+    close()
+    const b = await start(model)
+    expect(said(b)).not.toContain(line)
+  })
+
+  it('a keyless command is not offered again: the floor answers at once', async () => {
+    const a = await start()
+    io.hold = true
+    void a.getState().speak('block paperwork at 15:00 today')
+    close()
+    io.hold = false
+    const b = await start()
+    expect(said(b).some((x) => /just before MEW closed/.test(x))).toBe(false)
+  })
+})

@@ -29,12 +29,13 @@ import type {
   StoragePort,
   ValidationError,
 } from './storage-port'
+import { SCHEMA_VERSION } from './storage-port'
 export type { AuditEntry, PersistedState, StoragePort, ValidationError } from './storage-port'
 export { CHAT_BOOT_PAGE } from './storage-port'
 
-/** The Dexie schema version this file ships. A bump here adds a `.version(n)`
-    block below and is recorded in the audit log on the load that first sees it. */
-export const SCHEMA_VERSION = 4
+/* The Dexie schema version (storage-port.ts, where a close's journal reads
+   it too without this file): a bump adds a `.version(n)` block below */
+export { SCHEMA_VERSION }
 
 /* ── Schema validation ─────────────────────────────────────────────────────
    A pure check over already-loaded state. Industry migration tools (Flyway,

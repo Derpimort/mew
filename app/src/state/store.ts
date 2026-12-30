@@ -121,7 +121,7 @@ import {
 } from '../domain/nudges/engine'
 import type { NudgeInstance } from '../domain/nudges/library'
 import { coalesceNudges } from '../domain/nudges/queue'
-import { createDexieStorage, type StoragePort } from '../adapters/storage'
+import { createDexieStorage, type PersistedState, type StoragePort } from '../adapters/storage'
 import {
   brainRecordsOn,
   brainRecordsStatus,
@@ -335,6 +335,15 @@ import { reloadMew, reloadOffer } from './reloadMew'
 import { isSeedRow } from '../domain/seedRow'
 import { printWeek, untouchedSeed } from './seedPrint'
 import { keepWrites, type WriteHooks, type WriteKeeper } from './writeKeeper'
+import {
+  JOURNAL_KEY,
+  journalDone,
+  journalSent,
+  journalWaits,
+  takeJournal,
+  writeJournal,
+  type CloseAsk,
+} from './closeJournal'
 import { heldLines } from './heldLines'
 import { downloadJson } from '../adapters/download'
 import type { OfferDoor } from './backupCare'
@@ -353,6 +362,12 @@ const firstRunSeed = firstUse(() => import('./seed'), 'seed')
    starts it in its one wait; each use waits for that load (withBackupCare),
    and a tap on the offer before it is in waits in nudgeAction. */
 const backupCare = firstUse(() => import('./backupCare'), 'answerOffer')
+/* task 139: a close's journal laid over the copy, and its lines: loaded only
+   when a start finds a journal */
+const closeReplay = firstUse(() => import('./closeReplay'), 'replay')
+/* the chip that lets an ask from before a close go (its other chip asks it
+   again, as any reply chip does) */
+const CLOSE_ASK_GO = 'close-ask-go'
 
 /** The settings an owner moved off their defaults: a late seed fills only the
     rest, so a choice made on a start without the seed is kept. */
@@ -371,7 +386,13 @@ function ownSettings(saved: Settings | null | undefined): Partial<Settings> {
    wired where the store is made. The writes are tracked, so "reload MEW"
    waits for what is in flight (state/pendingWrites.ts); the tracker sits
    next to the store, so the keeper's retries are tracked too. */
-const writeHooks: WriteHooks = { trouble: () => {}, recovered: () => {}, wrote: () => {} }
+const writeHooks: WriteHooks = {
+  trouble: () => {},
+  recovered: () => {},
+  wrote: () => {},
+  /* task 139: a later write outdates its row in a close's journal */
+  sent: journalSent,
+}
 const storage: StoragePort & BrainSyncStore & { keeper: WriteKeeper } = keepWrites(
   trackWrites(createDexieStorage()),
   writeHooks
@@ -6740,6 +6761,51 @@ export const useMew = create<MewState>((set, get) => {
      but the turn keeps mutating after that, so an executor firing post-stream
      must still defer. Idle ticks/timers leave it false and post at once. */
   let turnInFlight = false
+  /* task 139: the command a model was asked, while it has no reply yet: a
+     close journals it as text, and the next start offers it again */
+  let closeAsk: CloseAsk | null = null
+  let closeHeard = false
+  /** pagehide writes what is on its way, at once: the page goes after it.
+      Another tab's close that left a journal is heard too, so this tab's
+      later writes outdate its rows. */
+  function listenForClose() {
+    if (closeHeard || typeof addEventListener !== 'function') return
+    closeHeard = true
+    addEventListener('pagehide', () => writeJournal(storage.keeper.pending(), closeAsk))
+    addEventListener('storage', (e) => {
+      const ev = e as StorageEvent
+      if (ev.key === JOURNAL_KEY && ev.newValue) journalWaits()
+    })
+  }
+  /** Task 139: the journal a close left, laid over the copy before the week
+      is read, and what the start says of it once the week is in (only of an
+      ask with no reply, or of a journal kept aside). While its chunk is out,
+      the journal waits for the next start and the reload line says so. */
+  async function layJournal(
+    loaded: PersistedState
+  ): Promise<{ loaded: PersistedState; lines: ChatMessage[] }> {
+    listenForClose()
+    const found = takeJournal()
+    if (!found) return { loaded, lines: [] }
+    journalWaits()
+    const chunk = await closeReplay.load()
+    if (!chunk) return { loaded, lines: [reloadOffer(uid(), NOT_LOADED.closeEdits, nowFn())] }
+    if (found === 'aside') return { loaded, lines: [mewMsg(chunk.ASIDE_LINE)] }
+    const laid = await chunk.replay(storage, loaded, found)
+    journalDone()
+    const ask = found.ask
+    return {
+      loaded: laid,
+      lines: ask
+        ? [
+            choicesMsg(chunk.closeAskLine(ask.text), [
+              { id: `close-ask-${ask.id}`, label: 'ask it again', reply: ask.text },
+              { id: CLOSE_ASK_GO, label: 'let it go', reply: 'let it go' },
+            ]),
+          ]
+        : [],
+    }
+  }
   /* whenTurnSettles' waiters: each re-checks the gate when a turn settles, so a
      message queued behind the turn (#280) keeps it waiting */
   let settleWaiters: (() => void)[] = []
@@ -10788,6 +10854,9 @@ export const useMew = create<MewState>((set, get) => {
       }
       storage.keeper.close(false)
       if (get().openFailed) set({ openFailed: false })
+      /* task 139: a close's journal is laid over the copy first */
+      const closed = await layJournal(loaded)
+      loaded = closed.loaded
       /* PERF 3: what storage holds now, the base every later change is
          compared with (a restore or an import replaced the tables just
          before this load, so its full write is already done) */
@@ -10987,6 +11056,7 @@ export const useMew = create<MewState>((set, get) => {
             if (!ok && !(landing && open)) get().noteNotLoaded(NOT_LOADED.desktop)
           })
         : null
+      if (closed.lines.length) post(closed.lines)
       runTickEngine({ skipLearn: true })
       /* an update announced during boot waits for chat to exist */
       if (stagedUpdateVersion) {
@@ -11191,7 +11261,8 @@ export const useMew = create<MewState>((set, get) => {
         post([mewMsg(runChange('forget', { match: learned.match }, () => execForget(learned)))])
         return
       }
-      post([{ id: uid(), role: 'user', body: trimmed, ts: nowFn() }])
+      const asked: ChatMessage = { id: uid(), role: 'user', body: trimmed, ts: nowFn() }
+      post([asked])
       if (typed) {
         /* a count word that doesn't fit the ask ("both" for three) is answered
            plainly: nothing changes, and it's never a thought for the inbox. It
@@ -11322,9 +11393,13 @@ export const useMew = create<MewState>((set, get) => {
              hoisted handle so the tool wrappers can close the live row (#282). */
           const live = streamedReply()
           reply = live
+          /* task 139: a model asked, with no reply yet, is journaled at a close
+             (the rules floor answers at once) */
+          closeAsk = adapter.id === 'rules' ? null : { id: asked.id, text: trimmed, ts: asked.ts }
           try {
             for await (const chunk of adapter.converse(thread, ctx, exec, abort.signal)) {
               if (!chunk) continue
+              if (typeof chunk === 'string') closeAsk = null
               if (typeof chunk !== 'string') {
                 /* an activity chunk is what the model is doing right now while
                    nothing visible streams (#281) — show it on the status line
@@ -11460,6 +11535,7 @@ export const useMew = create<MewState>((set, get) => {
            stopSpeaking() can't abort the next turn (#117). */
         set({ thinking: false, workingStatus: null })
         turnInFlight = false
+        closeAsk = null
         if (turnAbort === abort) turnAbort = null
         flushPendingNudges()
         /* callers waiting on whenTurnSettles re-check after this tick's queued
@@ -11629,6 +11705,7 @@ export const useMew = create<MewState>((set, get) => {
       }))
       const updated = get().chat.find((m) => m.id === msgId)
       if (updated) persistChat([updated]) // delta putChat, same as resolveNudge
+      if (choice.id === CLOSE_ASK_GO) return // task 139: let go, and nothing asked
       if (choice.id.startsWith(SERIES_CLASH)) {
         post([mewMsg(moveSeriesClash(choice.id.slice(SERIES_CLASH.length)))])
         return

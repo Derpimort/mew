@@ -42,7 +42,14 @@ export interface WriteHooks {
   /** a write of the owner's data went to the store (the backup queue).
       `settings`: the row a settings write puts */
   wrote(table: KeptTable, settings?: Settings): void
+  /** a write went out for these rows (task 139: a later write outdates the
+      row a close's journal holds) */
+  sent?(table: KeptTable, ids: string[]): void
 }
+
+/** What is on its way, per table: each row's newest version, or null for a
+    delete. Settings travel as the settings, under the id 'settings'. */
+export type Pending = Partial<Record<KeptTable, Record<string, unknown>>>
 
 export interface WriteKeeper {
   /** rows held for a retry */
@@ -53,6 +60,9 @@ export interface WriteKeeper {
   /** while closed (the copy has not been read), nothing is written: a write
       then would land over a copy MEW has not seen */
   close(closed: boolean): void
+  /** what is on its way (sent and not landed, or held for a retry), for
+      the journal a close writes (task 139) */
+  pending(): Pending
 }
 
 type Row = { id: string; ts?: number }
@@ -70,9 +80,9 @@ export function keepWrites<S extends StoragePort>(
 ): S & { keeper: WriteKeeper } {
   let seq = 0
   /* the newest write sent for each row, while it is on its way */
-  const sent = Object.fromEntries(TABLES.map((t) => [t, new Map<string, number>()])) as Record<
+  const sent = Object.fromEntries(TABLES.map((t) => [t, new Map<string, Intent>()])) as Record<
     KeptTable,
-    Map<string, number>
+    Map<string, Intent>
   >
   /* what failed and waits for a retry */
   const held = Object.fromEntries(TABLES.map((t) => [t, new Map<string, Intent>()])) as Record<
@@ -99,12 +109,17 @@ export function keepWrites<S extends StoragePort>(
       ...puts.map((r): [string, Row] => [r.id, r]),
       ...dels.map((id): [string, null] => [id, null]),
     ]
-    for (const [id] of intents) {
-      sent[table].set(id, n)
+    for (const [id, row] of intents) {
+      sent[table].set(id, { seq: n, row })
       held[table].delete(id) // this write carries the newer intent
     }
     if (table === 'settings') hooks.wrote(table, settingsOf(puts[0]))
     else if (intents.length) hooks.wrote(table)
+    if (intents.length)
+      hooks.sent?.(
+        table,
+        intents.map(([id]) => id)
+      )
     let p: Promise<void>
     try {
       p = op()
@@ -113,11 +128,11 @@ export function keepWrites<S extends StoragePort>(
     }
     return p.then(
       () => {
-        for (const [id] of intents) if (sent[table].get(id) === n) sent[table].delete(id)
+        for (const [id] of intents) if (sent[table].get(id)?.seq === n) sent[table].delete(id)
       },
       (err: unknown) => {
         for (const [id, row] of intents) {
-          if (sent[table].get(id) !== n) continue // a later write took over
+          if (sent[table].get(id)?.seq !== n) continue // a later write took over
           sent[table].delete(id)
           held[table].set(id, { seq: n, row })
         }
@@ -242,6 +257,22 @@ export function keepWrites<S extends StoragePort>(
     return JSON.stringify(state) // compact, as the export is (PERF 11)
   }
 
+  /** What is on its way: per row, the newer of what is held and what is sent */
+  function pending(): Pending {
+    const out: Pending = {}
+    for (const t of TABLES) {
+      const rows: Record<string, unknown> = {}
+      for (const map of [held[t], sent[t]])
+        for (const [id, i] of map) {
+          const was = held[t].get(id)
+          if (map === sent[t] && was && was.seq > i.seq) continue
+          rows[id] = i.row && t === 'settings' ? settingsOf(i.row) : i.row
+        }
+      if (Object.keys(rows).length) out[t] = rows
+    }
+    return out
+  }
+
   const fold = inner.foldMemory
   const wrapped: S & { keeper: WriteKeeper } = {
     ...inner,
@@ -264,6 +295,7 @@ export function keepWrites<S extends StoragePort>(
       close(c: boolean) {
         closed = c
       },
+      pending,
     },
   }
   /* every row table's puts and deletes go through send */

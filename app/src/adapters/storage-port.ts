@@ -17,6 +17,11 @@ import type { ChatDigest } from './brain/syncStore'
    constant so the list can't drift out from under the redaction. */
 export const SECRET_SETTING_KEYS = ['anthropicKey', 'openaiKey', 'brainToken'] as const
 
+/** The Dexie schema version this app ships. A bump adds a `.version(n)`
+    block in storage.ts and is recorded in the audit log on the load that
+    first sees it; a close's journal is written under it (task 139). */
+export const SCHEMA_VERSION = 4
+
 /** Return a copy of `settings` with every secret field blanked to ''. Null
     passes through. Pure + Dexie-free so both storage vehicles share it and a
     backup can never carry a key. */
