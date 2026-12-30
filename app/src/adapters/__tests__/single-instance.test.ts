@@ -49,9 +49,10 @@ describe('one MEW at a time (task 187)', () => {
     expect(run.indexOf('manage_brain(')).toBeGreaterThan(run.lastIndexOf('.plugin('))
   })
 
+  /* an `if let` in run() or a match arm (task 188's exit match) reads the same */
   it('on macOS, a Dock reopen with no visible window brings the window forward', () => {
     expect(runBody()).toMatch(
-      /#\[cfg\(target_os = "macos"\)\][\s\S]{0,120}tauri::RunEvent::Reopen \{\s*has_visible_windows: false,[\s\S]{0,80}focus_main\(handle\);/
+      /#\[cfg\(target_os = "macos"\)\][\s\S]{0,120}tauri::RunEvent::Reopen \{\s*has_visible_windows: false,[\s\S]{0,80}focus_main\(handle\)[;,]/
     )
   })
 
