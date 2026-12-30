@@ -62,6 +62,15 @@ const slow = vi.hoisted(() => ({
   /** tab `tab` asks storage whether it holds the seat only once `until`
       settles (a disk slow to answer) */
   seatHolds: null as { tab: number; until: Promise<void> } | null,
+  /** runs once before this tab's next write that `when` picks */
+  beforeWrite: null as {
+    tab: number
+    key: string
+    when: (args: unknown[]) => boolean
+    run: () => Promise<void>
+  } | null,
+  /** this tab's writes fail at the disk (#291 M5: the write keeper holds them) */
+  failWrites: null as number | null,
 }))
 /* the brain both tabs reach, and what each tab asked of it and wrote to its
    outbox ledger. A tab's ports are made as its store module loads, so they
@@ -124,6 +133,12 @@ function ownStorage() {
                   held.reached = true
                   await held.until
                 }
+                const before = slow.beforeWrite
+                if (before?.tab === tab && before.key === key && before.when(a)) {
+                  slow.beforeWrite = null
+                  await before.run()
+                }
+                if (slow.failWrites === tab) throw new Error('the disk is full')
                 const out = await (port[key] as (...x: unknown[]) => Promise<unknown>)(...a)
                 const after = slow.afterWrite
                 if (after?.tab === tab && after.key === key && after.when(a)) {
@@ -145,6 +160,10 @@ function ownStorage() {
             if (held) await held
             return loaded
           },
+          /* the database each test deletes is the harness's, never a copy
+             cleared under a running app (#291 M6): a tab left from an
+             earlier test, closed in all but name, puts nothing back */
+          onLost: (handler: () => void) => port.onLost?.(() => br.test === test && handler()),
           putBackLanded: async () => {
             slow.markReads.push(tab)
             return port.putBackLanded?.() ?? null
@@ -622,6 +641,8 @@ beforeEach(async () => {
   slow.saids.length = 0
   slow.afterWrite = null
   slow.seatHolds = null
+  slow.failWrites = null
+  slow.beforeWrite = null
   slow.exporting = null
   copies.length = 0
   toasts.length = 0
@@ -1962,6 +1983,39 @@ describe('two-tabs: what the brain is sent is claimed under the seat, and goes o
     expect(kept.brainDebriefOwed ?? [], 'nothing is owed').toEqual([])
     expect(kept.brainBackfillAt?.[key], 'the mark is at the last event sent').toBe(evTs)
   })
+
+  it('a claim whose own write finds the seat moved sends nothing; the tab that writes then sends it, once', async () => {
+    const brainUrl = BRAIN_ON.brainUrl!
+    const key = effectiveBrainKey({ brainEnabled: true, brainUrl })
+    await profile({
+      brainEnabled: true,
+      brainUrl,
+      brainRecords: false,
+      brainDebriefOwed: [{ key, day: '2026-06-09', body: 'a steady day' }],
+    })
+    br.healthy = true
+    /* the seat moves just before the debrief's claim is written: its own
+       transaction finds the seat another page's */
+    const aTab = opened + 1
+    slow.beforeWrite = {
+      tab: aTab,
+      key: 'putSettings',
+      when: ([written]) => !(written as Settings).brainDebriefOwed?.length,
+      run: seatTakenElsewhere,
+    }
+    const a = await openTab()
+    await until(() => slow.beforeWrite === null, "the seat moved under A's claim")
+    await landed()
+    const sent = () => br.calls.filter((c) => c.call.startsWith('ingest week/2026-06-09'))
+    /* A heard it from the refusal; it holds the lock and no other tab waits,
+       so it claims again, reads storage, and the debrief is still owed */
+    await until(() => a.getState().writerSeat === 'writer', 'A writes again')
+    await until(() => sent().length > 0, 'the debrief reached the brain')
+    await landed()
+    await landed()
+    expect(sent(), 'the debrief went once, from the tab that writes').toHaveLength(1)
+    expect((await stored()).settings!.brainDebriefOwed ?? []).toEqual([])
+  })
 })
 
 describe('two-tabs: on the web, a way back is offered in the tab that holds its copy (H8)', () => {
@@ -2001,5 +2055,84 @@ describe('two-tabs: on the web, a way back is offered in the tab that holds its 
       'The way back from that restore is kept in the tab where you restored it, while that tab stays open: one tap there puts it back.'
     )
     expect(a.getState().restoreSnapshot, 'A still holds it').not.toBeNull()
+  }, 15_000)
+})
+
+/* ── a copy cleared under the app (#291 M6) meets the seat (task 77) ── */
+
+/** a site-data clear: every connection closes under the app, and the
+    database is deleted (as storage-reopen.test.ts clears it) */
+async function clearUnderTheApp() {
+  const open = (Dexie as unknown as { connections: Dexie[] }).connections
+    .filter((c) => c.name === 'mew' && c.isOpen())
+    .map((c) => c.backendDB())
+  for (const idb of open) idb.close()
+  for (const idb of open) idb.onclose?.call(idb, new Event('close'))
+  await new Promise<void>((resolve, reject) => {
+    const req = indexedDB.deleteDatabase('mew')
+    req.onsuccess = () => resolve()
+    req.onerror = () => reject(req.error)
+  })
+}
+describe('two-tabs: a copy cleared under the app (#291 M6)', () => {
+  it('the writer keeps its seat and puts its screen back; the follower puts back nothing and says nothing', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    await profile()
+    const a = await openTab()
+    const b = await openTab()
+    await landed()
+    const seat = await seatRow()
+    const said = b.getState().chat.length
+    await clearUnderTheApp()
+    let ids: string[] = []
+    for (let i = 0; i < 200 && ids.length < WEEK.length; i++) {
+      await new Promise((r) => setTimeout(r, 10))
+      ids = await rawBlockIds().catch(() => [])
+    }
+    expect(ids.sort(), 'A put the week back').toEqual(WEEK.map((x) => x.id).sort())
+    await landed()
+    expect([a.getState().writerSeat, b.getState().writerSeat]).toEqual(['writer', 'follower'])
+    expect(await seatRow(), "the seat is A's, as it was").toEqual(seat)
+    expect(mewSaid(a.getState().chat, /cleared while MEW was open/)).toHaveLength(1)
+    expect(
+      b
+        .getState()
+        .chat.slice(said)
+        .filter((m) => m.role !== 'user')
+    ).toEqual([])
+    /* A writes on, and B reads it */
+    a.getState().removeBlock('gym')
+    await landed()
+    expect(await rawBlockIds()).not.toContain('gym')
+    expect(a.getState().writerSeat).toBe('writer')
+    await until(() => !b.getState().blocks.some((x) => x.id === 'gym'), 'B reads the change')
+    warn.mockRestore()
+  }, 15_000)
+})
+
+describe('two-tabs: a write the disk turned away (#291 M5) meets the seat', () => {
+  it('a tab that follows lets go of what its keeper held: it never lands over the writer, and its line says the change is not in the week', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    await profile()
+    const a = await openTab()
+    const b = await openTab()
+    await landed()
+    /* A's change meets a full disk: the keeper holds it for a retry */
+    slow.failWrites = tabNo.get(a)!
+    a.getState().removeBlock('gym')
+    await landed()
+    expect(await rawBlockIds()).toContain('gym')
+    expect(a.getState().seatLostWrite).toBe(false)
+    /* B takes the seat; the disk answers again */
+    slow.failWrites = null
+    await b.getState().takeOverHere()
+    await until(() => a.getState().writerSeat === 'follower', 'A follows')
+    expect(a.getState().seatLostWrite, "A's line says its change is not in the week").toBe(true)
+    /* the keeper's first retry (1 s) would come here: nothing lands from A */
+    await new Promise((r) => setTimeout(r, 1_300))
+    await landed()
+    expect(await rawBlockIds()).toContain('gym')
+    expect(a.getState().blocks.map((x) => x.id)).toContain('gym')
+    warn.mockRestore()
   }, 15_000)
 })

@@ -129,6 +129,27 @@ describe('the writer seat in storage', () => {
     expect(await storedIds()).toEqual([])
   })
 
+  it('a copy cleared under the writer (#291 M6) is still its own: holds() says so, and its next write puts the seat back and lands', async () => {
+    const a = await tab()
+    const b = await tab()
+    const aSeat = a.s.createSeatStore()
+    const won = await aSeat.claim('any', 'A')
+    /* the copy comes back with no rows at all, the seat's included */
+    const db = await raw()
+    await db.table('kv').clear()
+    db.close()
+    expect(await aSeat.holds()).toBe(true)
+    await a.s.createDexieStorage().putBlocks([block('gym')])
+    expect(await storedIds()).toEqual(['gym'])
+    expect(await aSeat.read()).toEqual(won)
+    /* a tab that claims against an empty seat now finds A's */
+    expect(await b.s.createSeatStore().claim(null, 'B')).toBeNull()
+    /* another tab's seat is never this tab's, cleared or not */
+    expect(await b.s.createSeatStore().claim('any', 'B')).toEqual({ n: 2, tab: 'B' })
+    expect(await aSeat.holds()).toBe(false)
+    await expect(a.s.createDexieStorage().putBlocks([block('stale')])).rejects.toThrow()
+  })
+
   it("the brain outbox's ledger, on its own connection, is held to the seat", async () => {
     const a = await tab()
     const b = await tab()

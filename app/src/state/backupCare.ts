@@ -1,22 +1,69 @@
-/* PERF 16 (task 135): DS-1's answers to the restore offer ("bring it back",
-   "start fresh", and "try again now" on a backup that did not open) and what
-   they say, in a chunk of their own, off main. The offer is on screen only on
-   the desktop, after a first start found a backup there, so on the desktop
-   hydrate starts this chunk in its one wait, and a tap before it is in waits
-   on that one load (store.ts, the backupCare loader and nudgeAction). When it
-   does not arrive, the offer stays open as it is and the reload line says
-   what brings it.
+/* The backup side MEW needs only now and then, in a chunk of its own, off
+   main (#291 J7, PERF 16). hydrate starts it once the week is on screen, and
+   whatever needs it waits on that one load (store.ts, the backupCare loader).
+   It holds what MEW says about this device's copy and its backups
+   (backupLines), Settings' restore picker, the dated copy a held backup
+   writes, and DS-1's answers to the restore offer ("bring it back", "start
+   fresh", and "try again now" on a backup that did not open). When it does
+   not arrive, the offer stays open as it is and the reload line says what
+   brings it.
 
-   What stays in main: the offer itself, the hold on the disk while it is
-   open, and the copy kept before the next write (settleKeep), which the
-   backup timer and the window's close use. */
+   What stays in main, beside the write keeper: the keeper's lines and the
+   open-failed line (heldLines), "download a copy" (the web's one way out
+   while writes are refused, which a reload would drop), the put-back of a
+   cleared copy (its writes never wait on a chunk; only its line does), the
+   offer itself, the hold on the disk while it is open, and the copy kept
+   before the next write (settleKeep), which the backup timer and the
+   window's close use. */
 
-import { backupPath, hasBackup, keepBackup, readBackup } from '../adapters/desktop'
+import { backupPath, hasBackup, keepBackup, readBackup, writeBackup } from '../adapters/desktop'
 import { logger } from '../adapters/logger'
 import type { Settings } from '../domain/types'
+import { backupLines } from './backupLines'
 import type { ImportOutcome } from './store'
 
+export { backupLines }
+
 const log = logger.withContext('store')
+
+/** Settings' restore picker (DATA-SAFETY m2): the line for a file that does
+    not come back, said where the tap was, or null once it is restored. A
+    restore is one transaction, so the week stays whole. `restore` is the
+    store's restore of a backup; `openFailed` says a restore landed and its
+    read-back failed, when the screen's own line speaks instead. */
+export async function pickedFile(
+  text: string | null,
+  restore: (json: string) => Promise<unknown>,
+  openFailed: () => boolean
+): Promise<string | null> {
+  if (text === null) return backupLines.restoreUnopened
+  try {
+    JSON.parse(text)
+  } catch {
+    return backupLines.restoreUnread
+  }
+  try {
+    /* JSON that holds no MEW backup changes nothing (restore safety M4) */
+    return (await restore(text)) === 'not-a-backup' ? backupLines.restoreUnread : null
+  } catch (err) {
+    if (openFailed()) return null
+    log.warn('restore/file', { note: 'the week stays as it is' }, err)
+    return backupLines.restoreFailed
+  }
+}
+
+/** DS-1 ruling 7: while mew-backup.json waits to be kept, today's dated copy
+    keeps the week on disk. The one this profile wrote at an earlier start
+    today (`own`, kept with the hold) is its own, so a restart rewrites it
+    (round 2, R2). The shell answers with the name it wrote: gives that
+    name and its display path, or null. */
+export async function datedCopy(
+  json: () => Promise<string>,
+  own: string | undefined
+): Promise<{ path: string; file: string } | null> {
+  const file = await writeBackup(await json(), { datedOnly: true, own })
+  return typeof file === 'string' ? { path: backupPath(file), file } : null
+}
 
 /** What the answers use of the store (store.ts, offerDoor). */
 export interface OfferDoor {
@@ -60,18 +107,13 @@ async function accept(door: OfferDoor): Promise<void> {
     if (!(await hasBackup(file))) {
       await door.save({ backupHold: undefined, backupOffer: undefined })
       door.queueBackup()
-      door.say(`${backupPath(file)} holds no backup now, so this week stays as it is.`)
+      door.say(backupLines.gone(backupPath(file)))
       return
     }
     /* the file is there and did not open just now: it stays as it is, and
        the offer stays owed until it opens */
     if (latest) await door.save({ backupHold: 'keep' })
-    door.offer(
-      latest
-        ? `${backupPath(file)} did not open just now, so this week stays as it is. I keep that file as it is and write nothing over it, and I try it again at the next start.`
-        : `${backupPath(file)} did not open just now, so this week stays as it is. That file stays as it is.`,
-      true
-    )
+    door.offer(backupLines.outOfReach(backupPath(file), latest), true)
     return
   }
   try {
@@ -100,9 +142,7 @@ async function accept(door: OfferDoor): Promise<void> {
       ...(latest ? { backupHold: 'keep' as const } : {}),
       backupOffer: undefined,
     })
-    door.say(
-      `That file opened as something other than a MEW backup, so this week stays as it is. The backup stays in ${backupPath(file)}${latest ? ', and I keep a copy of it before I write the next backup' : ''}.`
-    )
+    door.say(backupLines.otherThanBackup(backupPath(file), latest))
   }
 }
 
@@ -112,7 +152,7 @@ async function decline(door: OfferDoor): Promise<void> {
     /* the offer's backup is a kept copy already, and stays one */
     door.hold(null)
     await door.save({ backupOffer: undefined })
-    door.say(`Starting fresh. Your earlier backup stays kept as ${backupPath(file)}.`)
+    door.say(backupLines.freshStaysKept(backupPath(file)))
     return
   }
   const json = door.held() ?? (await readBackup())
@@ -127,11 +167,8 @@ async function decline(door: OfferDoor): Promise<void> {
     door.hold(null)
     await door.save({ backupHold: undefined })
     door.queueBackup()
-    door.say(`Starting fresh. Your earlier backup is kept as ${where}.`)
-  } else
-    door.say(
-      `Starting fresh. Your earlier backup stays in ${backupPath()}, and I keep a copy of it before I write the next backup.`
-    )
+    door.say(backupLines.freshKeptAs(where))
+  } else door.say(backupLines.freshCopyNext(backupPath()))
 }
 
 /* DS-1: "try again now" on a backup that did not open */
@@ -141,29 +178,22 @@ async function retry(door: OfferDoor): Promise<void> {
     const json = await readBackup(file)
     if (json !== null) {
       door.hold(json)
-      door.offer(`${backupPath(file)} opened. Want me to bring it back?`)
+      door.offer(backupLines.opened(backupPath(file)))
     } else if (await hasBackup(file))
-      door.offer(`${backupPath(file)} still did not open, so it stays as it is.`, true)
+      door.offer(backupLines.stillOutOfReach(backupPath(file), false), true)
     else {
       await door.save({ backupOffer: undefined })
-      door.say(`${backupPath(file)} holds no backup now, so this week stays as it is.`)
+      door.say(backupLines.gone(backupPath(file)))
     }
     return
   }
   const kept = await door.settleKeep()
-  if (kept === 'unread')
-    door.offer(
-      `${backupPath()} still did not open, so it stays as it is, and I try it again at the next start.`,
-      true
-    )
+  if (kept === 'unread') door.offer(backupLines.stillOutOfReach(backupPath(), true), true)
   else if (kept === 'refused')
     /* it opens; the copy waits for the disk, and the offer does not */
-    door.offer(
-      `${backupPath()} opened. Want me to bring it back? Until then it stays as it is, and I keep a copy of it before I write the next backup.`
-    )
+    door.offer(backupLines.openedCopyWaits(backupPath()))
   else {
-    if (kept === 'gone')
-      door.say(`${backupPath()} holds no backup now, so this week stays as it is.`)
+    if (kept === 'gone') door.say(backupLines.gone(backupPath()))
     door.queueBackup()
   }
 }

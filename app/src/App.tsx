@@ -4,6 +4,7 @@ import { firstUse } from './state/firstUse'
 import { MainPage } from './ui/pages/MainPage'
 import { ErrorBoundary } from './ui/components/ErrorBoundary'
 import { Button } from './ui/primitives'
+import { OpenFailed } from './ui/components/OpenFailed'
 import Preloader from './ui/react-bits/preloader'
 
 /* A following tab's line and the handlers that keep its pages read-only
@@ -48,11 +49,14 @@ const TICK_MS = 5_000
 
 export default function App() {
   const hydrated = useMew((s) => s.hydrated)
+  const openFailed = useMew((s) => s.openFailed)
   const page = useMew((s) => s.page)
   const pet = useMew((s) => s.settings.pet)
   const themeMode = useMew((s) => s.settings.themeMode)
   const uiFont = useMew((s) => s.settings.uiFont)
   const startProfile = useMew((s) => s.startProfile)
+  const hydrate = useMew((s) => s.hydrate)
+  const takeOverHere = useMew((s) => s.takeOverHere)
   const following = useMew((s) => s.writerSeat === 'follower')
   const [followerUi, setFollowerUi] = useState<FollowerUi | 'failed' | null>(null)
   useEffect(() => {
@@ -149,7 +153,7 @@ export default function App() {
         ) : null)}
       <Preloader
         className="min-h-0 flex-1"
-        loading={!hydrated}
+        loading={!hydrated && !openFailed}
         variant="slide"
         position="fixed"
         duration={600}
@@ -160,6 +164,13 @@ export default function App() {
         respectReducedMotion
         ariaLabel="MEW loading"
       >
+        {/* the copy on this device did not open: one line, one tap (M5). A
+            tab that took the seat reads it again the seat's way (task 77, M1) */}
+        {!hydrated && openFailed && (
+          <OpenFailed
+            onRetry={() => (useMew.getState().seatReadFailed ? takeOverHere() : hydrate())}
+          />
+        )}
         {hydrated && (
           <>
             <div className="sys-wash" />
