@@ -232,3 +232,26 @@ describe('task 89: a drag swallows the one click that trails it, never a later o
     expect(drag.consumeSuppressedClick()).toBe(false)
   })
 })
+
+/* Task 89: the tile is drawn 1.5 px below its start line. At a 560 px day that is
+   about 4 minutes, and the 5-minute snap rounded a grab measured from the tile's box
+   into a 5-minute shift: a block carried straight across landed 5 minutes late */
+describe('task 89: a level carry lands where the pointer put it', () => {
+  it('at a 560 px day, a press on the tile and a level move land the block where it was', () => {
+    const H = 560
+    const drag = h.render(() => useGridDrag(H, () => {}))
+    drag.gridRef.current = grid as unknown as HTMLDivElement
+    const line = (BLOCK.startMin / (24 * 60)) * H
+    drag.beginPress(BLOCK, {
+      button: 0,
+      clientX: 50,
+      clientY: line + 8,
+      preventDefault() {},
+      currentTarget: { focus() {}, getBoundingClientRect: () => ({ top: line + 1.5 }) },
+    } as unknown as React.MouseEvent)
+    fire('mousemove', { clientX: 60, clientY: line + 8 })
+    runFrame()
+    fire('mouseup')
+    expect(store.dragMove, 'a level carry within its day moves nothing').not.toHaveBeenCalled()
+  })
+})
