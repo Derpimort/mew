@@ -240,8 +240,10 @@ export function runIntent(
       )
     }
     case 'merge':
-      /* #74: join same-tag blocks on one day into one — the executor refuses (and
-         says why) anything that isn't the owner's own open blocks across free air */
+      /* #74: join same-tag blocks on one day into one — the executor lands it
+         over whatever holds time in the span, named, with the way back
+         (PLANNER 1c), and says why when the parts are done, repeating or two
+         different blocks */
       return exec.merge({
         query: intent.query ?? '',
         dayOffset: intent.merge?.dayOffset,
