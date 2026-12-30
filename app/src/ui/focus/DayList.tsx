@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type CSSProperties } from 'react'
 import { DayRow } from './DayRow'
 import { nearestRowScroll, windowDayRows, type DayRowModel } from './dayRows'
-import { subscribeFocusLink } from './focusLink'
+import { getFocusLinkSnapshot, subscribeFocusLink } from './focusLink'
 import {
   FOLLOWING_NOW,
   isOwnScroll,
@@ -85,36 +85,45 @@ export function DayList({
     follow.current = OWNER_PLACED
   }
 
-  useEffect(
-    () =>
-      subscribeFocusLink(({ lit }) => {
-        const scroller = scrollerRef.current
-        if (!scroller) return
-        if (lit?.source === 'dial') {
-          const index = rows.findIndex((row) => row.id === lit.id)
-          if (index < 0) return
-          const want = nearestRowScroll(
-            scroller.scrollTop,
-            index * rowH,
-            rowH,
-            scroller.clientHeight
-          )
-          const next = onDialLit(follow.current, scroller.scrollTop, want)
-          follow.current = next.state
-          if (next.scrollTo !== null) scrollList(next.scrollTo, 'auto')
-          return
-        }
+  useEffect(() => {
+    /* the hand-back waits a frame: the task that lets go stays small (task 36,
+       A5), and a dial item lit before that frame keeps the list where it is */
+    let handBack: number | undefined
+    const unsubscribe = subscribeFocusLink(({ lit }) => {
+      const scroller = scrollerRef.current
+      if (!scroller) return
+      if (lit?.source === 'dial') {
+        window.cancelAnimationFrame(handBack ?? 0)
+        handBack = undefined
+        const index = rows.findIndex((row) => row.id === lit.id)
+        if (index < 0) return
+        const want = nearestRowScroll(scroller.scrollTop, index * rowH, rowH, scroller.clientHeight)
+        const next = onDialLit(follow.current, scroller.scrollTop, want)
+        follow.current = next.state
+        if (next.scrollTo !== null) scrollList(next.scrollTo, 'auto')
+        return
+      }
+      if (follow.current.returnTo === null && !(lit === null && follow.current.followNow)) return
+      window.cancelAnimationFrame(handBack ?? 0)
+      handBack = window.requestAnimationFrame(() => {
+        handBack = undefined
+        const now = scrollerRef.current
+        if (!now) return
         const next = onDialReleased(
           follow.current,
-          scroller.scrollTop,
+          now.scrollTop,
           anchor.anchorIndex >= 0 ? anchor.startIndex * rowH : null,
-          lit === null
+          getFocusLinkSnapshot().lit === null
         )
         follow.current = next.state
         if (next.scrollTo !== null) scrollList(next.scrollTo, 'auto')
-      }),
-    [anchor.anchorIndex, anchor.startIndex, rowH, rows]
-  )
+      })
+    })
+    return () => {
+      window.cancelAnimationFrame(handBack ?? 0)
+      unsubscribe()
+    }
+  }, [anchor.anchorIndex, anchor.startIndex, rowH, rows])
 
   useEffect(() => {
     const scroller = scrollerRef.current

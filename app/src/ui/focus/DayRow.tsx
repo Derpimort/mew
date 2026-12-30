@@ -1,7 +1,7 @@
 import type { CSSProperties } from 'react'
 import { isBackground } from '../../domain/week'
 import { rowKeyAction, type DayRowModel } from './dayRows'
-import { clearFocusLit, setFocusLit, useFocusLinkSelected } from './focusLink'
+import { clearFocusLit, letGoFocusLit, setFocusLit, useFocusLinkSelected } from './focusLink'
 
 export function DayRow({
   row,
@@ -48,7 +48,7 @@ export function DayRow({
         }}
         onBlur={() => clearFocusLit(row.id, 'row', 'focused')}
         onMouseEnter={() => setFocusLit(row.id, 'row', 'pointer')}
-        onMouseLeave={() => clearFocusLit(row.id, 'row', 'pointer')}
+        onMouseLeave={() => letGoFocusLit(row.id, 'row')}
         onClick={onOpen}
         onKeyDown={(event) => {
           const action = rowKeyAction(event.key, background)

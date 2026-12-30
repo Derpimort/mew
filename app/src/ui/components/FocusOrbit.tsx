@@ -45,7 +45,7 @@ import { ThreadRail } from './ThreadRail'
 import StaggeredText from '../react-bits/staggered-text'
 import type { DialTextMode } from '../focus/focusLayout'
 import { DialOverlay } from '../focus/DialOverlay'
-import { clearFocusLit, setFocusLit } from '../focus/focusLink'
+import { clearFocusLit, letGoFocusLit, setFocusLit } from '../focus/focusLink'
 import { onFocusOpen } from '../focus/focusOpen'
 import { calloutId } from '../focus/revealSheet'
 import {
@@ -469,7 +469,7 @@ export function FocusOrbit({
         onHover={(id) => {
           setHover(id)
           if (id) setFocusLit(id, 'dial', 'pointer')
-          else clearFocusLit(undefined, 'dial', 'pointer')
+          else letGoFocusLit(undefined, 'dial')
         }}
         onFocusBadge={(id) => {
           setKbFocus(id)
@@ -683,7 +683,7 @@ export function FocusOrbit({
           const lbl = labels.get(b.id) // open blocks only; done are quiet markers
           const handlers = {
             onMouseEnter: () => setFocusLit(b.id, 'dial', 'pointer'),
-            onMouseLeave: () => clearFocusLit(b.id, 'dial', 'pointer'),
+            onMouseLeave: () => letGoFocusLit(b.id, 'dial'),
             onClick: (ev: React.MouseEvent) => {
               ev.stopPropagation()
               openCard(b.id) // every item opens its centred card with actions

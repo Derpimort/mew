@@ -64,7 +64,8 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
 - Day-list rows and dial arcs light each other in both directions, including keyboard focus and off-screen rows,
   while the dial avoids extra renders and layout work. A lit arc shows its full title in a tinted chip that stays
   clear of the hour numerals and the clock, and a keyboard-focused item keeps its readout while the mouse
-  passes over another.
+  passes over another. Moving from one arc to the next keeps the item lit across the gap between them, so
+  the dial goes straight from one readout to the next, and the list waits a moment before it scrolls back.
 - Focus offers auto, dial, list and panel modes on the device, down to a minimised panel strip. Rows open the
   same block actions by mouse or keyboard, the loose threads stay at hand in every mode, and at narrow widths
   the chat column folds behind a toggle that counts MEW's new messages.
@@ -107,6 +108,12 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   copied profile takes its own device id once it sees the other copy writing, so both machines' days
   reach the brain. A restore says when the brain's pages match the backup. With your own gbrain connected, MEW asks once
   whether to keep memory there.
+- On desktop, Model access → My plan can run MEW through your installed Claude Code, signed in by you.
+  MEW tools still go through the same confirmed actions, and Stop leaves completed changes in place.
+  The Web research switch decides whether Claude Code may search the web; with it on, MEW asks for
+  general searches, up to three a turn, and lists the pages under the reply. The card offers its
+  models once Claude Code is ready, says where to install it and which command updates it or signs
+  it in, and checks again when you come back to MEW.
 
 ### Use your ChatGPT plan
 
@@ -150,6 +157,9 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   each night's new events into the week's totals, so retries and restores preserve the whole week.
 - Events follow you across devices and brains: days with no origin page are adopted, removals use revisioned
   marks, and MEW reads one merged day without duplicate history.
+- A copied profile used on separate days takes its own device id the first time it reads a page the
+  other copy wrote under their shared id, weeks before either copy folds that week. Each machine then
+  folds only its own blocks, so the week's totals hold on both, also when one folds while its brain is away.
 - The app's animation runtime is now Motion 15.0.3, and its layout and drag code loads only when needed,
   making the first download smaller.
 - The desktop app now hosts a guarded local tool-server foundation with a Settings off switch, ready for upcoming plan sign-in and external connections.
@@ -160,6 +170,10 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
 - The end-to-end test that closes the day picker by pressing empty dial space now finds that space
   from the page itself. The Focus view's day list had moved under the fixed spot it used to press,
   so the test failed though a press anywhere outside the picker still closes it.
+- MEW's live brain tests now run in CI. A new job builds the pinned gbrain and starts a fresh brain
+  for each live test file, so the move, the outbox, the reconcile, the records and the round trip
+  are proven on every pull request that changes the brain code, and by hand on any branch. The job
+  fails if a test skips, so a missing brain cannot pass for a green one.
 
 ## [2026.12.0] — 2026-12-29
 
