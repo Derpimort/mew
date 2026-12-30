@@ -185,9 +185,23 @@ describe('PLANNER slice 6 — the morning day proposal', () => {
       Breather: 'pacing',
       'Personal time': null,
     })
-    expect(chat().at(-1)!.body).toBe(
+    expect(chat().at(-2)!.body).toBe(
       'Today is set: lunch 11:00–12:00 · breather 13:30–13:45 · dinner 18:30–19:30 · personal time 20:00–21:30. "undo that" takes it back in one step.'
     )
+    /* the other shapes stay one tap away, as after "plan my day" */
+    const others = chat().at(-1)!
+    expect(others.body).toBe('Or shape today another way:')
+    expect(others.choices!.map((c) => c.label)).toEqual([
+      'at your minimums',
+      'meals only',
+      'keep the day as it is',
+    ])
+    await pick(others, 'day-min')
+    expect(shape(added(beforeIds))).toEqual([
+      `Dinner ${TODAY} 1110 1170 private`,
+      `Lunch ${TODAY} 660 705 private`,
+      `Personal time ${TODAY} 1200 1230 private`,
+    ])
   })
 
   it('one a morning: a proposal the owner asked for before the brief stands, and the brief adds none', async () => {
@@ -355,7 +369,11 @@ describe('PLANNER slice 6 — the morning day proposal', () => {
     await say('plan my day: paperwork 1h, retreat 30h')
     expect(added(beforeIds).map((b) => b.title)).toContain('paperwork')
     expect(added(beforeIds).map((b) => b.title)).not.toContain('retreat')
-    expect(useMew.getState().captures.map((c) => c.title)).toEqual(['retreat'])
+    expect(useMew.getState().captures.map((c) => [c.title, c.durationMin])).toEqual([
+      ['retreat', 30 * 60],
+    ])
+    /* MEW has just said where retreat stands, so no when-&-where offer follows */
+    expect(chat().some((m) => m.nudgeType === 'when-where')).toBe(false)
     const reply = chat()
       .filter((m) => m.role === 'mew' && / is set: /.test(m.body))
       .at(-1)!

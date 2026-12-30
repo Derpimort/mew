@@ -2974,12 +2974,11 @@ export const useMew = create<MewState>((set, get) => {
     const word = dayName(pr.dayKey, todayKey)
     const Word = Cap(word)
     const reply = `propose ${word} again`
-    const back = (applied ?? []).map((b) => ghostOf('remove', b))
     const chip = (o: DayProposal['recommended']): ChatChoice => ({
       id: o.id,
       label: o.label,
       reply,
-      preview: { ...o.preview, ghosts: [...back, ...o.preview.ghosts] },
+      preview: o.preview,
       appliesPreview: true,
     })
     const notes = notesText(pr.recommended.preview.notes)
@@ -2988,16 +2987,7 @@ export const useMew = create<MewState>((set, get) => {
       : ''
     /* set at once: the receipt above already lists the other shapes, so the
        chips follow with a short lead */
-    if (applied)
-      return choicesMsg(`Or shape ${word} another way:`, [
-        ...pr.alternates.map(chip),
-        {
-          id: 'day-keep',
-          label: 'keep the day as it is',
-          reply: 'ok, keep it as it is',
-          preview: noChangePreview(todayKey),
-        },
-      ])
+    if (applied) return otherShapesMsg(word, todayKey, pr.alternates.map(chip), applied)
     return choicesMsg(
       `${Word} ${pr.fit.line}. A shape for ${word}: ${piecesLine(pr.recommended.pieces)}.${notes ? ` ${notes.charAt(0).toUpperCase()}${notes.slice(1)}.` : ''}${waits} Pick one and it lands; the day stays as it is until then.`,
       [
@@ -3011,6 +3001,30 @@ export const useMew = create<MewState>((set, get) => {
         },
       ]
     )
+  }
+
+  /** A set day's other shapes, offered as chips under "Or shape <day> another
+      way:": each takes the set pieces (`applied`) back first, then lands its
+      own. "plan my day" and a tap on the morning proposal both offer them. */
+  function otherShapesMsg(
+    word: string,
+    todayKey: string,
+    chips: ChatChoice[],
+    applied: Block[]
+  ): ChatMessage {
+    const back = applied.map((b) => ghostOf('remove', b))
+    return choicesMsg(`Or shape ${word} another way:`, [
+      ...chips.map((c) => ({
+        ...c,
+        preview: { ...c.preview!, ghosts: [...back, ...c.preview!.ghosts] },
+      })),
+      {
+        id: 'day-keep',
+        label: 'keep the day as it is',
+        reply: 'ok, keep it as it is',
+        preview: noChangePreview(todayKey),
+      },
+    ])
   }
 
   /** The live inputs of a proposal for `key` (the planner is in: the pass and
@@ -3058,7 +3072,7 @@ export const useMew = create<MewState>((set, get) => {
           .map((b) => b.title.toLowerCase())
       )
       const waiting = places.filter((p) => !landed.has(p.title.toLowerCase()))
-      for (const p of waiting) execCapture(p.title)
+      for (const p of waiting) execCapture(p.title, { durationMin: p.durationMin, quiet: true })
       const inbox = waiting.length
         ? ` ${joinHuman(waiting.map((p) => `"${p.title}"`))} ${waiting.length === 1 ? 'is' : 'are'} in your inbox meanwhile.`
         : ''
@@ -6105,13 +6119,24 @@ export const useMew = create<MewState>((set, get) => {
     return `the rest of ${base} would run past midnight, and a split keeps both pieces on the same day — pick an earlier gap?`
   }
 
-  function execCapture(title: string): string {
+  /** `durationMin`: a length the owner stated; `quiet`: MEW has just said
+      where the item stands, so the when-&-where offer stays out */
+  function execCapture(
+    title: string,
+    opts: { durationMin?: number; quiet?: boolean } = {}
+  ): string {
     const clean = title.trim()
     if (!clean) return 'nothing to capture'
-    const capture: Capture = { id: uid(), title: clean, createdAt: nowFn(), status: 'open' }
+    const capture: Capture = {
+      id: uid(),
+      title: clean,
+      createdAt: nowFn(),
+      status: 'open',
+      ...(opts.durationMin != null ? { durationMin: opts.durationMin } : {}),
+    }
     set((st) => ({ captures: [...st.captures, capture] }))
     persistCaptures([capture])
-    fireEventNudges({ newCapture: capture })
+    if (!opts.quiet) fireEventNudges({ newCapture: capture })
     return `Captured "${clean}".${CAPTURE_NUDGE_NOTE}`
   }
 
@@ -7368,6 +7393,14 @@ export const useMew = create<MewState>((set, get) => {
     if (added.length) storage.deleteBlocks(added.map((b) => b.id)).catch(() => {})
     if (snap.captures.length) persistCaptures(snap.captures)
     persistDeleteCaptures(addedCaptureIds)
+    /* a when-&-where offer for a capture the undo took back is withdrawn */
+    for (const m of get().chat)
+      if (
+        m.nudgeType === 'when-where' &&
+        !m.resolved &&
+        addedCaptureIds.includes(String(m.payload?.captureId))
+      )
+        resolveNudge(m.id, 'taken back with the undo')
     persistDeleteMemory(droppedMemIds)
     if (restoredMem.length) persistMemory(restoredMem) // bring back a deleted completion event (#334)
     /* a reversed `remember` must leave the standing rulebook as it was — the
@@ -8602,8 +8635,22 @@ export const useMew = create<MewState>((set, get) => {
         choice.preview &&
         previewFresh(s.blocks, choice.preview, dayKey(new Date(s.nowMs))) &&
         applyPreview(choice.preview)
-      )
+      ) {
+        /* PLANNER slice 6: a shape tapped on the morning proposal leaves its
+           other shapes one tap away, as "plan my day" does */
+        const proposal = (msg.choices ?? []).some((c) => c.id === 'day-use')
+        const others = (msg.choices ?? []).filter(
+          (c) => DAY_SHAPE_CHIPS.has(c.id) && c.id !== choice.id
+        )
+        const was = new Set(s.blocks.map((b) => b.id))
+        const applied = get().blocks.filter((b) => !was.has(b.id))
+        if (proposal && DAY_SHAPE_CHIPS.has(choice.id) && others.length && applied.length) {
+          const todayKey = dayKey(new Date(s.nowMs))
+          const word = dayName(dayOfChoices(others, todayKey), todayKey)
+          post([otherShapesMsg(word, todayKey, others, applied)])
+        }
         return
+      }
       /* PLANNER slice 6: a day chip offered today whose day changed since */
       if (
         choice.appliesPreview &&
