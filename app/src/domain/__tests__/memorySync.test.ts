@@ -118,6 +118,24 @@ describe('what a page holds', () => {
     ])
   })
 
+  it("DS-1: no page holds the demo week's history, on this device's pages or as adopted rows", () => {
+    const demo = [
+      row('seed-a', 'completed', { by: 'd-here' }),
+      row('seed-b', 'rolled'),
+      row('seed-c', 'completed', { by: 'd-gone' }),
+      row('seed-s', 'weekly_summary', { dayKey: '2026-06-08' }),
+      row('mine', 'completed', { by: 'd-here' }),
+    ]
+    const noPages = new Set<string>()
+    expect(
+      rowsFor({ rec: 'events', day: '2026-06-10' }, demo, 'd-here', noPages).map((e) => e.id)
+    ).toEqual(['mine'])
+    expect(rowsFor({ rec: 'weekly_summary', week: '2026-w24' }, demo, 'd-here')).toEqual([])
+    /* and a day only the demo filled names no page at all */
+    expect(refsOf(demo.slice(0, 4))).toEqual([])
+    expect(refsOf(demo)).toEqual([{ rec: 'events', day: '2026-06-10' }])
+  })
+
   it('a log page holds every row of its day or week', () => {
     expect(
       rowsFor({ rec: 'events', day: '2026-06-10' }, memory, 'd-here').map((e) => e.id)

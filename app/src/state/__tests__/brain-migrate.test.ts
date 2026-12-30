@@ -61,7 +61,20 @@ const h = vi.hoisted(() => ({
      put of this slug; `go` lets it on */
   holdAt: null as string | null,
   go: null as (() => void) | null,
+  /* DS-1: mew-backup.json on disk, the copies kept from it, and how many
+     backups were written */
+  backup: null as string | null,
+  kept: [] as string[],
+  backups: 0,
+  /* the on-close hooks (the store's backup flush among them) */
+  closeFlush: [] as { dirty: () => boolean; flush: () => Promise<void> }[],
 }))
+/* a kept copy by its file name (keepBackup's names below), or undefined for
+   mew-backup.json itself */
+const keptAt = (file: string) => {
+  const n = /^mew-backup-kept-2026-06-10(?:-(\d+))?\.json$/.exec(file)
+  return n ? (h.kept[Number(n[1] ?? 1) - 1] ?? null) : undefined
+}
 /* the move reaches the hold, and waits there until the test lets it on */
 const holdHere = (at: string) => {
   if (h.holdAt !== at) return
@@ -77,6 +90,14 @@ vi.mock('../../adapters/storage', () => {
     createDexieStorage: () => ({
       ...real.createDexieStorage(),
       exportJson: async () => JSON.stringify({ memory: [...fakeDb.memory.values()] }),
+      /* DS-1: a restore brings the backup's blocks and memory back */
+      importJson: async (json: string) => {
+        const state = JSON.parse(json)
+        fakeDb.reset()
+        for (const b of state.blocks ?? []) fakeDb.blocks.set(b.id, b)
+        for (const e of state.memory ?? []) fakeDb.memory.set(e.id, e)
+        fakeDb.settings = state.settings ?? null
+      },
     }),
   }
 })
@@ -113,6 +134,22 @@ vi.mock('../../adapters/desktop', () => ({
     h.calls.push('safety backup')
     if (h.safetyKept === true) h.safety ??= await json()
     return h.safetyKept
+  },
+  registerCloseFlush: (dirty: () => boolean, flush: () => Promise<void>) => {
+    h.closeFlush.push({ dirty, flush })
+  },
+  /* DS-1: one disk for the backup, and the copies kept from it by name */
+  readBackup: async (file = 'mew-backup.json') => keptAt(file) ?? h.backup,
+  hasBackup: async (file = 'mew-backup.json') => (keptAt(file) ?? h.backup) !== null,
+  latestBackupDate: async () => '2026-06-08',
+  backupPath: (file = 'mew-backup.json') => `Documents/MEW/${file}`,
+  writeBackup: async (json: string) => {
+    h.backup = json
+    h.backups++
+  },
+  keepBackup: async (json: string) => {
+    h.kept.push(json)
+    return `Documents/MEW/mew-backup-kept-2026-06-10${h.kept.length > 1 ? `-${h.kept.length}` : ''}.json`
   },
 }))
 vi.mock('../../adapters/notify', () => notifyMock())
@@ -181,6 +218,8 @@ vi.mock('../../adapters/brain/gbrainHttp', () => {
 vi.mock('../../adapters/model/aiAdapter', () => aiAdapterMock())
 
 import { activePrefsFrom, useMew } from '../store'
+import { isSeedRow } from '../../domain/seedRow'
+import { setSidecarBrain } from '../../adapters/brain/sidecar'
 import { brainRecordsStatus } from '../brainSync'
 
 const pristine = useMew.getState()
@@ -355,6 +394,9 @@ beforeEach(() => {
   h.safety = null
   h.holdAt = null
   h.go = null
+  h.backup = null
+  h.kept = []
+  h.backups = 0
 })
 afterEach(() => {
   vi.clearAllTimers()
@@ -686,5 +728,206 @@ describe('MEMORY S6 — the move into a brain with no mew/meta', () => {
     expect(brainRecordsStatus()).toMatchObject({ phase: 'kept' })
     expect(mewSaid(RECEIPT)).toEqual([])
     expect(mewSaid(/^Done: your brain keeps my memory/)).toHaveLength(1)
+  })
+})
+
+describe('DS-1: a seeded boot and the built-in brain, moved into already or not yet', () => {
+  /* a webview data reset leaves the desktop's own brain as it is: it holds the
+     owner's memory, written by the device that was here before */
+  const OWNER_DAY = dayKey(new Date(YESTERDAY))
+  const theirs = {
+    id: 'e-theirs',
+    ts: YESTERDAY,
+    kind: 'completed',
+    dayKey: OWNER_DAY,
+    title: 'Standup',
+    by: 'd-before',
+  } as MemoryEvent
+  function plantMovedIn() {
+    h.pages.set(META_SLUG, {
+      body: renderRecord({ rec: 'meta', format: RECORD_V, brainId: 'owners', migratedAt: T0 }).body,
+      tags: ['mew', 'mew-record'],
+      updatedAt: T0,
+      deletedAt: null,
+    })
+    const page = renderRecord({
+      rec: 'events',
+      period: OWNER_DAY,
+      by: 'd-before',
+      events: [theirs],
+    })
+    h.pages.set(page.slug, { body: page.body, tags: page.tags, updatedAt: T0, deletedAt: null })
+  }
+  /* the owner's backup on disk: their week and their memory */
+  const backed = {
+    id: 'e-backed',
+    ts: YESTERDAY + 3_600_000,
+    kind: 'completed',
+    dayKey: OWNER_DAY,
+    title: 'Weekly review',
+    by: 'd-before',
+  } as MemoryEvent
+  const ownerBackup = () =>
+    JSON.stringify({ blocks: [REVIEW], memory: [theirs, backed], settings: null })
+  /* the reinstall: an empty profile on the desktop, the built-in brain up */
+  async function seededBoot() {
+    setSidecarBrain({ url: BRAIN, token: 'built-in' })
+    h.backup = ownerBackup()
+    await freshStore(useMew, { at: WED, pristine })
+    await run(0)
+  }
+  const offer = () => useMew.getState().chat.filter((m) => m.nudgeType === 'restore' && !m.resolved)
+  /* every row any page of the brain holds */
+  const brainRows = () =>
+    [...h.pages.values()]
+      .filter((p) => p.deletedAt === null)
+      .flatMap((p) => {
+        const r = parseRecord(p.body)
+        return r && (r.rec === 'events' || r.rec === 'weekly_summary') ? r.events : []
+      })
+  /* the brain's day and week pages that hold no row */
+  const emptyLogPages = () =>
+    [...h.pages.entries()].flatMap(([slug, p]) => {
+      const r = parseRecord(p.body)
+      return (r?.rec === 'events' || r?.rec === 'weekly_summary') && !r.events.length ? [slug] : []
+    })
+  /* every row and every mark any page of the brain holds, by id (a mark
+     that puts a row back carries the row as well) */
+  const brainIds = () =>
+    [...h.pages.values()]
+      .filter((p) => p.deletedAt === null)
+      .flatMap((p) => {
+        const r = parseRecord(p.body)
+        if (r?.rec !== 'events' && r?.rec !== 'weekly_summary') return []
+        return [
+          ...r.events.map((e) => e.id),
+          ...(r.marks ?? []).flatMap((m) => [m.id, ...(m.event ? [m.event.id] : [])]),
+        ]
+      })
+  afterEach(() => setSidecarBrain(null))
+  /* the window closes: every hook with something waiting flushes */
+  const closeWindow = async () => {
+    for (const hook of h.closeFlush) if (hook.dirty()) await hook.flush()
+  }
+
+  it('reads and sends nothing while the offer is open, and after "bring it back" the brain holds none of the demo', async () => {
+    plantMovedIn()
+    await seededBoot()
+    expect(offer()).toHaveLength(1)
+    expect(memory().some(isSeedRow)).toBe(true) // the seed's three weeks of history
+    await run(120_000)
+    expect(h.asked).toBe(0) // not one page read or written
+    expect(writes()).toEqual([])
+
+    useMew.getState().nudgeAction(offer()[0].id, 'accept')
+    await vi.waitFor(() => expect(mewSaid(/^Restored —/)).toHaveLength(1))
+    await run(120_000)
+    /* the device holds the owner's week; the brain the owner's memory, and
+       none of the demo's (a row another device wrote stays that device's) */
+    expect(memory().some(isSeedRow)).toBe(false)
+    expect(
+      memory()
+        .map((e) => e.id)
+        .sort()
+    ).toEqual(['e-backed', 'e-theirs'])
+    expect(brainRows().some(isSeedRow)).toBe(false)
+    expect(brainRows().map((e) => e.id)).toContain('e-theirs')
+  })
+
+  it('after "start fresh" this device joins with the brain\'s memory, and the demo history stays off it', async () => {
+    plantMovedIn()
+    await seededBoot()
+    await run(60_000)
+    expect(h.asked).toBe(0)
+
+    useMew.getState().nudgeAction(offer()[0].id, 'decline')
+    await vi.waitFor(() => expect(mewSaid(/^Starting fresh/)).toHaveLength(1))
+    await run(120_000)
+    expect(h.asked).toBeGreaterThan(0) // the brain runs again
+    expect(brainRows().some(isSeedRow)).toBe(false)
+    /* the device holds the brain's memory, and none of the demo's */
+    expect(memory().some(isSeedRow)).toBe(false)
+    expect(memory().map((e) => e.id)).toContain('e-theirs')
+    /* the demo week itself stays to plan in */
+    expect(useMew.getState().blocks.length).toBeGreaterThan(1)
+  })
+
+  it('once the owner works on the demo week with the offer open, the brain runs again and the demo stays off it', async () => {
+    plantMovedIn()
+    await seededBoot()
+    await useMew.getState().speak('block 1h for spec review tomorrow at 15')
+    await settle((ms) => vi.advanceTimersByTime(ms))
+    await closeWindow() // the offered backup is kept, the hold lifts
+    expect(h.kept).toEqual([ownerBackup()])
+    expect(useMew.getState().settings.backupHold).toBeUndefined()
+    await run(120_000)
+    expect(h.asked).toBeGreaterThan(0)
+    expect(brainRows().some(isSeedRow)).toBe(false)
+    expect(memory().map((e) => e.id)).toContain('e-theirs')
+  })
+
+  it('on a brain MEW has not moved into yet, working on the demo week and then "bring it back" leaves no demo row in the brain or on the device', async () => {
+    await seededBoot() // no mew/meta: the move brings this device's memory in
+    await useMew.getState().speak('block 1h for spec review tomorrow at 15')
+    await settle((ms) => vi.advanceTimersByTime(ms))
+    await closeWindow() // the offered backup is kept, the hold lifts
+    expect(h.kept).toEqual([ownerBackup()])
+    await run(120_000)
+    expect(h.pages.has(META_SLUG)).toBe(true) // the move ran, the offer still open
+    expect(brainRows().some(isSeedRow)).toBe(false)
+    expect(emptyLogPages()).toEqual([]) // and no page for a day only the demo filled
+
+    expect(offer()).toHaveLength(1)
+    useMew.getState().nudgeAction(offer()[0].id, 'accept')
+    await vi.waitFor(() => expect(mewSaid(/^Restored —/)).toHaveLength(1))
+    await run(120_000)
+    expect(brainRows().some(isSeedRow)).toBe(false)
+    expect(memory().some(isSeedRow)).toBe(false)
+    expect(
+      memory()
+        .map((e) => e.id)
+        .sort()
+    ).toEqual(['e-backed', 'e-theirs'])
+  })
+
+  it("a demo completion undone and then put back by a restore: when that day's page is written, it carries no demo row and no mark for one", async () => {
+    await seededBoot() // no mew/meta: the move brings this device's memory in
+    await useMew.getState().speak('block 1h for spec review tomorrow at 15')
+    await settle((ms) => vi.advanceTimersByTime(ms))
+    await closeWindow() // the offered backup is kept, the hold lifts
+    await run(120_000)
+    expect(h.pages.has(META_SLUG)).toBe(true)
+    /* the backup written meanwhile holds the demo week and its history */
+    const backup = JSON.stringify({
+      blocks: useMew.getState().blocks,
+      memory: memory(),
+      settings: null,
+    })
+    /* two demo blocks done yesterday; the first one's length is its own, so
+       its un-mew takes its own completion */
+    const done = useMew
+      .getState()
+      .blocks.filter((b) => b.dayKey === OWNER_DAY && b.status === 'done')
+    const len = (b: (typeof done)[number]) => b.endMin - b.startMin
+    const first = done.find((b) => done.filter((o) => len(o) === len(b)).length === 1)!
+    const second = done.find((b) => len(b) !== len(first))!
+    /* un-mewed: its demo completion goes, with a mark */
+    const before = memory().map((e) => e.id)
+    useMew.getState().toggleComplete(first.id)
+    const gone = before.filter((id) => !memory().some((e) => e.id === id))
+    expect(gone).toHaveLength(1)
+    expect(isSeedRow({ id: gone[0] })).toBe(true)
+    await run(60_000)
+    /* the backup puts it back, with a mark that carries it */
+    await useMew.getState().importData(backup)
+    await run(60_000)
+    expect(memory().map((e) => e.id)).toContain(gone[0])
+    /* the owner un-mews another block of that day and marks it done again:
+       the completion is theirs, and the day's page is written */
+    useMew.getState().toggleComplete(second.id)
+    useMew.getState().toggleComplete(second.id)
+    await run(120_000)
+    expect(brainRows().some((e) => e.dayKey === OWNER_DAY && !isSeedRow(e))).toBe(true)
+    expect(brainIds().filter((id) => isSeedRow({ id }))).toEqual([])
   })
 })
