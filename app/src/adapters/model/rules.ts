@@ -20,6 +20,7 @@ import {
 } from '../../domain/types'
 import { movedOrder, priorityOrder } from '../../domain/planPrefs'
 import { CHOICES_POSTED } from './choicesPosted'
+import { lineReads, READS_LINE } from './lineReadsChunk'
 import { ownerView } from './modelNotes'
 import type { ChatTurn, ModelPort, ToolExecutor, WeekContext } from './types'
 
@@ -464,8 +465,14 @@ export function createRulesAdapter(now: () => Date, planMode: PlanMode = 'auto')
       /* task 144: the floor's own reads of a line ride their own chunk. A
          choice between two times or a condition on a plain ask goes to the
          owner, and a line that says two things reads in its comma form.
-         While the chunk stays out, the grammar reads the line as before. */
-      const reads = await import('./lineReads').catch(() => null)
+         While the chunk stays out, a line it would read gets the reload line
+         and its chip, and the week stays as it is (lazy-load rule 7); every
+         other line reads with the grammar as before. */
+      const reads = await lineReads.load()
+      if (!reads && READS_LINE.test(last)) {
+        exec.lineReadsOut?.()
+        return
+      }
       const read = reads?.readLine(last, now(), exec, ctx, (i, t) =>
         runIntent(i, exec, ctx, t, planMode)
       )

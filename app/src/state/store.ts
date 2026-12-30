@@ -111,6 +111,7 @@ import {
 import { eveningStartOf, ownPassDay, plannableLabel, plannableOf } from '../domain/plannable'
 import { correctMeal, mealClassOf, mealWindowNote } from '../domain/sustenance'
 import { CAPTURE_NUDGE_NOTE, DRIFT_OFFER_NOTE } from '../adapters/model/modelNotes'
+import { lineReads } from '../adapters/model/lineReadsChunk'
 import {
   buildCtx,
   evaluateEvent,
@@ -9763,6 +9764,7 @@ export const useMew = create<MewState>((set, get) => {
           execReorderPriorities(args)
         )
       },
+      lineReadsOut: () => get().noteNotLoaded(NOT_LOADED.lines),
       offerChoices: (args) => {
         /* chat-only, but the ask is now on screen — a fallback replay would
            double it, so the turn counts as acted. Never a snapshot: there is
@@ -10097,6 +10099,8 @@ export const useMew = create<MewState>((set, get) => {
       /* the week is set: the chip reply reader loads in its own chunk now */
       const reader = loadReplyReader()
       const planner = loadDayPlanner()
+      /* the keyless floor's line reads, so the first line typed finds them in */
+      const lines = lineReads.load()
       /* inside the desktop shell its calls load at boot (PERF 6): the close
          flush asked for them at store creation, so this waits on that load.
          The start says the reload line; the hydrate that lands an import
@@ -10135,7 +10139,7 @@ export const useMew = create<MewState>((set, get) => {
          queued on the same load, ahead of this await. With the brain, every
          brain call made in hydrate has run. This is the one wait every boot
          shares. */
-      await Promise.all([reader, planner, care, shellCalls, brainStack])
+      await Promise.all([reader, planner, lines, care, shellCalls, brainStack])
       /* a reload line an earlier start left open is answered now the stack
          is in */
       settleBrainOffers()
@@ -10333,7 +10337,7 @@ export const useMew = create<MewState>((set, get) => {
         const undo = undoWouldAct()
         return post([
           choicesMsg(
-            `There's nothing on screen to bring back right now, so the week stays as it is.${undo ? ' "undo that" takes back your newest change:' : ''}`,
+            `The week stays as it is: "bring it back" takes a way back shown on screen.${undo ? ' "undo that" takes back your newest change:' : ''}`,
             undo ? [{ id: uid(), label: 'undo that', reply: 'undo that' }] : []
           ),
         ])

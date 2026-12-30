@@ -1,0 +1,141 @@
+/* Task 144, the cold path of the keyless floor's line reads (lazy-load rules
+   1, 2, 5 and 7). adapters/model/lineReads.ts rides its own chunk, loaded by
+   adapters/model/lineReadsChunk.ts; hydrate starts it. Each case starts the
+   store's modules afresh, with the chunk's import answered as the case says.
+   Keyless, on Wednesday 2026-12-30 at 08:30. Neutral fixtures. */
+
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import type { Block } from '../../domain/types'
+import { NOT_LOADED } from '../firstUse'
+import {
+  aiAdapterMock,
+  brainMock,
+  desktopMock,
+  freshStore,
+  notifyMock,
+  settle,
+  storageMock,
+} from './storeHarness'
+
+vi.mock('../../adapters/storage', () => storageMock())
+vi.mock('../../adapters/desktop', () => desktopMock())
+vi.mock('../../adapters/notify', () => notifyMock())
+vi.mock('../../adapters/brain/gbrainHttp', () => brainMock())
+vi.mock('../../adapters/model/aiAdapter', () => aiAdapterMock())
+
+const CHUNK = '../../adapters/model/lineReads'
+/* lazy-load rule 7: the line says what stays and that a reload brings it */
+const NEGATION = /\b(never|not|no|without|nothing|neither|nor|cannot)\b|\w+n't/i
+const AT = new Date(2026, 11, 30, 8, 30)
+const TWO = 'add fitness at 7am and paperwork at 3pm'
+
+/* one block of the owner's on Monday, so the start seeds no sample week */
+const desk: Block = {
+  id: 'desk',
+  title: 'Desk tidy',
+  tag: 'work',
+  dayKey: '2026-12-28',
+  startMin: 16 * 60,
+  endMin: 16 * 60 + 30,
+  protected: false,
+  status: 'open',
+  calendarRefs: [],
+  estimateSource: 'user',
+}
+
+/** The store's modules afresh, booted, with each ask for the chunk answered
+    by `answer` (the real module comes from `real`). */
+async function boot(answer: (real: () => Promise<unknown>) => Promise<unknown>) {
+  vi.doMock(CHUNK, async (importOriginal) => answer(importOriginal))
+  vi.resetModules()
+  const { useMew } = await import('../store')
+  vi.setSystemTime(AT)
+  await freshStore(useMew, { at: AT, blocks: [desk], pristine: useMew.getState() })
+  const flush = () => settle((ms) => vi.advanceTimersByTime(ms))
+  return {
+    useMew,
+    say: async (t: string) => {
+      await useMew.getState().speak(t)
+      await flush()
+    },
+    added: () =>
+      useMew
+        .getState()
+        .blocks.filter((b) => b.id !== 'desk' && !b.placedBy)
+        .map((b) => [b.title, b.startMin])
+        .sort((a, b) => +a[1] - +b[1]),
+  }
+}
+
+beforeEach(() => vi.useFakeTimers())
+afterEach(() => {
+  vi.doUnmock(CHUNK)
+  vi.useRealTimers()
+})
+
+describe("the keyless floor's line reads, cold", () => {
+  it('(a) the start asks for the chunk once, and the first line typed after it reads with it', async () => {
+    let asked = 0
+    const { say, added } = await boot((real) => {
+      asked++
+      return real()
+    })
+    expect(asked).toBe(1)
+    await say(TWO)
+    expect(added()).toEqual([
+      ['fitness', 420],
+      ['paperwork', 900],
+    ])
+    expect(asked).toBe(1)
+  })
+
+  it('(b) a line typed while the load is on its way is answered once it lands', async () => {
+    let open: () => void = () => {}
+    const gate = new Promise<void>((r) => (open = r))
+    let asked = 0
+    const { useMew, say, added } = await boot(async (real) => {
+      /* the start's load fails; the line's own ask waits at the gate */
+      if (++asked === 1) throw new Error('chunk load failed')
+      await gate
+      return real()
+    })
+    const saying = useMew.getState().speak(TWO)
+    await Promise.resolve()
+    expect(added()).toEqual([])
+    open()
+    await saying
+    await say('')
+    expect(added()).toEqual([
+      ['fitness', 420],
+      ['paperwork', 900],
+    ])
+  })
+
+  it('(c) a failed load: a line the chunk would read gets the reload line and its chip, and places nothing; a plain line reads as before; the next ask retries and reads it', async () => {
+    let fail = true
+    const { useMew, say, added } = await boot((real) => {
+      if (fail) throw new Error('chunk load failed')
+      return real()
+    })
+    await say(TWO)
+    expect(added()).toEqual([])
+    const offer = useMew.getState().chat.at(-1)!
+    expect(offer).toMatchObject({ role: 'nudge', nudgeType: 'reload', body: NOT_LOADED.lines })
+    expect(offer.actions!.map((a) => a.label)).toEqual(['reload MEW'])
+    expect(offer.body).not.toMatch(NEGATION)
+    /* task 73's two titles in one line wait for the chunk the same way */
+    await say('plan paperwork and partner time')
+    expect(added()).toEqual([])
+    expect(useMew.getState().chat.at(-1)!.body).toBe(NOT_LOADED.lines)
+    /* a line the chunk has no read for goes to the grammar, as before */
+    await say('add gym at 6pm')
+    expect(added()).toEqual([['gym', 18 * 60]])
+    fail = false
+    await say(TWO)
+    expect(added()).toEqual([
+      ['fitness', 420],
+      ['paperwork', 900],
+      ['gym', 18 * 60],
+    ])
+  })
+})

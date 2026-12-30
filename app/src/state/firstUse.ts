@@ -95,6 +95,8 @@ export const NOT_LOADED = {
   brain: `Your brain's recall is one reload away: reloading MEW brings it, and your week stays as it is.`,
   brainRow: `Your brain's connection is one reload away: reloading MEW brings it, and MEW plans from your on-device memory meanwhile.`,
   week: `The Week view is one reload away: reloading MEW brings it, and your blocks and chats stay as they are.`,
+  /* task 144: the keyless floor's line reads (adapters/model/lineReads.ts) */
+  lines: `Reading that line in full is one reload away: reloading MEW brings it, and your week stays as it is.`,
 } as const
 
 /** How the seed's reload offer reads once a later start brings the sample

@@ -23,6 +23,8 @@ vi.mock('../../adapters/model/aiAdapter', () => aiAdapterMock())
 import { useMew } from '../store'
 
 const pristine = useMew.getState()
+/* the positive-voice ratchet's reading of a negation */
+const NEGATION = /\b(never|not|no|without|nothing|neither|nor|cannot)\b|\w+n't/i
 const WED = (h: number, m = 0) => new Date(2026, 11, 30, h, m) // Wednesday, Dec 30
 const TODAY = '2026-12-30'
 const THU = '2026-12-31'
@@ -193,7 +195,10 @@ describe('(5) "bring it back" names a way back, and the blocks stay where they a
     await say('bring it back')
     expect(fresh()).toEqual(before)
     const reply = mewSaid().at(-1)!
-    expect(reply.body).toMatch(/^There's nothing on screen to bring back right now/)
+    expect(reply.body).toBe(
+      'The week stays as it is: "bring it back" takes a way back shown on screen. "undo that" takes back your newest change:'
+    )
+    expect(reply.body).not.toMatch(NEGATION)
     expect(reply.choices!.map((c) => [c.label, c.reply])).toEqual([['undo that', 'undo that']])
     await tap(reply, 'undo that')
     expect(fresh()).toEqual([['paperwork', TODAY, 900, 960]])
@@ -230,7 +235,7 @@ describe('(5) "bring it back" names a way back, and the blocks stay where they a
         .find((m) => m.id === offer.id)!
         .choices!.find((c) => c.label === 'put it back')!.picked
     ).toBe(true)
-    expect(chat().some((m) => m.body.startsWith("There's nothing on screen"))).toBe(false)
+    expect(chat().some((m) => m.body.startsWith('The week stays as it is'))).toBe(false)
   })
 
   it.each(['bring it back', 'bring that back', 'Bring it back.'])(
@@ -244,8 +249,9 @@ describe('(5) "bring it back" names a way back, and the blocks stay where they a
       expect(fresh()).toEqual(before)
       const reply = mewSaid().at(-1)!
       expect(reply.body).toBe(
-        "There's nothing on screen to bring back right now, so the week stays as it is."
+        'The week stays as it is: "bring it back" takes a way back shown on screen.'
       )
+      expect(reply.body).not.toMatch(NEGATION)
       expect(reply.choices ?? []).toEqual([])
     }
   )
@@ -309,6 +315,16 @@ describe('(3) the words of a time leave the title', () => {
       expect(fresh()).toEqual([['study', SAT, 600, 690]])
     }
   )
+
+  /* reviewer-gate on #326: after "at", "11h30" is a clock, as many write it */
+  it.each([
+    ['add meeting at 11h30', TODAY, 690],
+    ['add meeting at 9h15 tomorrow', THU, 555],
+  ])('"%s": meeting at that time, an hour long', async (line, day, start) => {
+    await boot()
+    await say(line)
+    expect(fresh()).toEqual([['meeting', day, start, start + 60]])
+  })
 })
 
 describe('(4) seen along the way', () => {
@@ -346,44 +362,5 @@ describe('(4) seen along the way', () => {
     const reply = mewSaid().at(-1)!
     expect(reply.body).toMatch(/gym at 18:00/)
     expect(reply.choices!.map((c) => c.reply)).toContain('add gym at 18:00')
-  })
-})
-
-/* lazy-load rule 7: the floor's line reads ride their own chunk */
-describe('while the line-reads chunk is out', () => {
-  it('the grammar reads the line as before, and once the chunk lands the same line holds both', async () => {
-    let fail = true
-    vi.doMock('../../adapters/model/lineReads', async (importOriginal) => {
-      if (fail) throw new Error('chunk load failed')
-      return importOriginal()
-    })
-    try {
-      vi.resetModules()
-      const { useMew: cold } = await import('../store')
-      const at = WED(8, 30)
-      vi.setSystemTime(at)
-      await freshStore(cold, { at, blocks: [desk], pristine: cold.getState() })
-      const added = () =>
-        cold
-          .getState()
-          .blocks.filter((b) => b.id !== 'desk' && !b.placedBy)
-          .map((b) => [b.title, b.startMin])
-          .sort((a, b) => +a[1] - +b[1])
-      const sayCold = async (t: string) => {
-        await cold.getState().speak(t)
-        await flush()
-      }
-      await sayCold('add fitness at 7am and paperwork at 3pm')
-      expect(added()).toEqual([['fitness and paperwork', 420]])
-      fail = false
-      await sayCold('add fitness at 7am and paperwork at 3pm')
-      expect(added()).toEqual([
-        ['fitness and paperwork', 420],
-        ['fitness', 420],
-        ['paperwork', 900],
-      ])
-    } finally {
-      vi.doUnmock('../../adapters/model/lineReads')
-    }
   })
 })
