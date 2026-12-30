@@ -17,6 +17,7 @@ import { isSeedRow } from '../../domain/seedRow'
 import { dayKey } from '../../domain/time'
 import {
   aiAdapterMock,
+  clearTimersKeepClock,
   desktopMock,
   freshStore,
   notifyMock,
@@ -242,7 +243,7 @@ describe('task 108: the sample week never reaches the brain', () => {
     await quietMinutes()
     expect(pages().some((p) => /spec review/i.test(p))).toBe(true)
     /* the next start replays the recent history, the owner's only */
-    vi.clearAllTimers()
+    clearTimersKeepClock()
     useMew.setState(pristine, true)
     await useMew.getState().hydrate()
     await useMew.getState().brainReady()

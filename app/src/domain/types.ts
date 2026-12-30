@@ -261,6 +261,10 @@ export interface ChatMessage {
      read, or the papers behind a keyless evidence answer. Data only; the row
      under the reply is the VIEW lane's to style. */
   sources?: SourceRef[]
+  /* mew messages: said while the profile was the untouched sample week
+     (task 108). It is no part of the owner's story: the brain's chat digest
+     leaves it out, and it stays in chat on this device. */
+  sample?: true
   /* nudge messages */
   nudgeType?: NudgeId
   nudgeLabel?: string
@@ -593,6 +597,10 @@ export interface Settings {
       that missed it and never re-offers to one that saw it. Absent ⇒ that
       brain has been offered nothing yet. */
   brainBackfillAt?: Record<string, number>
+  /** The evening debrief pages a brain has yet to take (task 108), machine
+      state like brainBackfillAt: kept from the evening until a reachable
+      brain stack takes the page, keyed by effectiveBrainKey. */
+  brainDebriefOwed?: { key: string; day: string; body: string }[]
   /** Quick-capture default (Cmd/Ctrl+Shift+C, #171): 'open' queues a capture
       with no when-where interrupt; 'auto-place' drops it in the first free
       30-min slot today, falling back to 'open' when the day is full. Default

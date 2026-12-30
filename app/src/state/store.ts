@@ -2982,6 +2982,7 @@ export const useMew = create<MewState>((set, get) => {
     const s = get()
     /* task 108: a shut gate claims nothing; its opening runs this again */
     if (!brainHears() || !effectiveBrain(s.settings).on) return
+    void sendDebriefs()
     const key = effectiveBrainKey(s.settings)
     const mark = s.settings.brainBackfillAt?.[key]
     const since = Math.max(mark ?? 0, nowFn() - BACKFILL_WINDOW_MS)
@@ -3044,6 +3045,50 @@ export const useMew = create<MewState>((set, get) => {
         )
       }
     })()
+  }
+
+  /* task 108: the evening debrief's page is kept owed until a brain takes
+     it: a stack that missed or a brain that is down leaves it owed, and it
+     goes when the brain comes back (brainBack), at the next connect and at
+     the next start (the backfill's moments). Claimed before its send, as the
+     backfill claims, so it goes once. A debrief of the untouched sample
+     week is nobody's story: it is never owed. */
+  const DEBRIEFS_KEPT = 14
+  let debriefsSending = false
+  function oweDebrief(day: string, body: string) {
+    const s = get()
+    if (untouchedSeed(s.settings.seedPrint, s)) return
+    const key = effectiveBrainKey(s.settings)
+    const owed = [
+      ...(s.settings.brainDebriefOwed ?? []).filter((d) => d.key !== key || d.day !== day),
+      { key, day, body },
+    ].slice(-DEBRIEFS_KEPT)
+    const settings = { ...s.settings, brainDebriefOwed: owed }
+    set({ settings })
+    persistSettings(settings)
+    void sendDebriefs()
+  }
+  async function sendDebriefs() {
+    const key = effectiveBrainKey(get().settings)
+    const mine = () => (get().settings.brainDebriefOwed ?? []).filter((d) => d.key === key)
+    if (debriefsSending || !mine().length || !brainOn() || !brainHears()) return
+    debriefsSending = true
+    try {
+      if (!(await brainChunk.load()) || !(await brain.health())) return
+      for (let d = mine()[0]; d; d = mine()[0]) {
+        if (!brainHears() || effectiveBrainKey(get().settings) !== key) return
+        const settings = {
+          ...get().settings,
+          brainDebriefOwed: (get().settings.brainDebriefOwed ?? []).filter((x) => x !== d),
+        }
+        set({ settings })
+        persistSettings(settings)
+        const { day, body } = d
+        await brainChunk.ingestPage((k) => k.debriefPage(body, day))
+      }
+    } finally {
+      debriefsSending = false
+    }
   }
 
   /** PERF 2: an open "reload MEW" line for the brain reads as answered once
@@ -3116,7 +3161,8 @@ export const useMew = create<MewState>((set, get) => {
       const todayKey = dayKey(new Date(get().nowMs))
       /* everything before the first kept day (today − horizon) condenses */
       const cutoffTs = fromDayKey(addDaysKey(todayKey, -CONDENSE_HORIZON_DAYS)).getTime()
-      const old = await storage.loadChatOlderThan(cutoffTs)
+      /* task 108: MEW's lines on the sample week stay on this device */
+      const old = (await storage.loadChatOlderThan(cutoffTs)).filter((m) => !m.sample)
       if (!old.length) return
       const byDay = new Map<string, ChatMessage[]>()
       for (const m of old) {
@@ -3190,6 +3236,10 @@ export const useMew = create<MewState>((set, get) => {
        lands the click on a card that carries them — parity, never an error. */
     const quick = opts?.mirror && last.role === 'nudge' ? blockQuickActions(last) : null
     if (quick) last.actions = [...(last.actions ?? []), ...quick]
+    /* task 108: MEW's lines on the untouched sample week are marked, so no
+       later digest carries them to the brain */
+    if (!msgs.some((m) => m.role === 'user') && untouchedSeed(get().settings.seedPrint, get()))
+      for (const m of msgs) if (m.role === 'mew') m.sample = true
     set((s) => ({ chat: [...s.chat, ...msgs] }))
     persistChat(msgs)
     if (brainOn()) {
@@ -4689,7 +4739,7 @@ export const useMew = create<MewState>((set, get) => {
          The same once-an-evening moment runs the condensation pass: old chat
          distills into digests and prunes (#250 phase 2, brain-gated). */
       if (n.type === 'debrief' && brainOn()) {
-        void brainChunk.ingestPage((k) => k.debriefPage(n.body, todayKey))
+        oweDebrief(todayKey, n.body)
         void condenseOldChat()
       }
     }
