@@ -159,6 +159,19 @@ export function learnedRulePage(r: LearnedRule): BrainPage {
   }
 }
 
+/** A learned rule let go (task 72, M11): the SAME slug as its
+    learnedRulePage, so the upsert replaces the brain's copy. It drops the
+    'learned' tag and keeps the line an older MEW writes on a rule it let go,
+    which the move reads as that rule let go. */
+export function forgottenRulePage(match: string): BrainPage {
+  return {
+    slug: ruleSlug(match),
+    type: 'pref',
+    tags: ['mew', 'forgotten-rule'],
+    body: `${match} — let go of this rule; MEW no longer applies it.\n`,
+  }
+}
+
 /** Parse a pref page body back into its payload (null on anything off). Reads
     the pages above and the v1 record pages alike; a retired v1 record is null. */
 export function parsePrefBody(body: string): PrefPayload | null {

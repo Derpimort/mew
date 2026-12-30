@@ -474,6 +474,12 @@ export interface Settings {
   /** `calId:eventId` of imported events the user deleted or took ownership of
       (moved/edited). A re-sync must not resurrect them. Optional — absent ⇒ []. */
   dismissedEvents?: string[]
+  /** Task 81: how far each recurring series is filled, by series id: the day
+      its rule counts from and the last day filled (domain/seriesFill.ts).
+      Machine state like dismissedEvents: a day at or before `through` is
+      never filled again, so an occurrence the owner deleted or moved stays
+      as they left it. Absent for a series ⇒ read from its blocks. */
+  seriesFill?: Record<string, import('./seriesFill').SeriesFill>
   /** Theme follows pet (PRD §3b): the pet swaps only the accent pair. */
   pet: PetId
   themeMode: 'carbon' | 'white'

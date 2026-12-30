@@ -104,7 +104,8 @@ export const LANDMARKS = [
   { needle: '"err-head"', file: 'app/src/ui/components/ErrorBoundary.tsx', why: 'the fallback\'s heading, quoted in the failure' },
   { needle: "' err-full'", file: 'app/src/ui/components/ErrorBoundary.tsx', why: 'the full-page fallback, named as such' },
   { needle: 'ariaLabel="MEW loading"', file: 'app/src/App.tsx', why: 'the boot curtain' },
-  { needle: '"seg2"', file: 'app/src/ui/pages/MainPage.tsx', why: 'the Focus / Week switch' },
+  { needle: "'seg2'", file: 'app/src/ui/primitives/index.tsx', why: 'the Focus / Week switch: the Segc primitive in its top-bar look' },
+  { needle: 'look="nav"', file: 'app/src/ui/pages/MainPage.tsx', why: 'the week page renders the Focus / Week switch in that look' },
   { needle: '"nx-stage"', file: 'app/src/ui/components/FocusOrbit.tsx', why: 'the Focus dial' },
   { needle: '"nxs1"', file: 'app/src/ui/components/WeekColumns.tsx', why: 'the Week grid' },
 ]
