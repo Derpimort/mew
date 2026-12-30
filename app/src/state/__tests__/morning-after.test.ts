@@ -32,6 +32,7 @@ const st = () => useMew.getState()
 
 const WED = '2026-06-10'
 const THU = '2026-06-11'
+const FRI = '2026-06-12'
 const SUN = '2026-06-14'
 const MON = '2026-06-15'
 const at = (day: string, h: number, m = 0) => {
@@ -489,6 +490,19 @@ describe('the same morning: a starter and the brief made in quiet hours are true
     expect(brief.body).toContain('today: 3 blocks')
     expect(brief.body).not.toContain('no overlaps')
   })
+
+  it('the brief made at 7:35, its time moved to 9:00 at 7:40: nothing at 8:30, and the brief at 9:00', async () => {
+    await thursdayAtSeven({ briefMin: 7 * 60 + 30 })
+    minutes(THU, 7, 30, 35)
+    expect(st().queuedNudges.map((m) => m.nudgeType)).toContain('morning-brief')
+    st().updateSettings({ briefMin: 9 * 60 })
+    tickAt(at(THU, 8, 30))
+    expect(nudges('morning-brief')).toEqual([])
+    minutes(THU, 9, 0, 5)
+    const briefs = nudges('morning-brief')
+    expect(briefs.map(madeOn)).toEqual([THU])
+    expect(new Date(briefs[0].ts).getHours()).toBe(9)
+  })
 })
 
 describe('the starter’s tap places a starter for a block still open, at a time still ahead', () => {
@@ -559,5 +573,56 @@ describe('the starter’s tap places a starter for a block still open, at a time
     expect(starterBlocks().map((b) => [b.dayKey, b.startMin, b.endMin])).toEqual([
       [THU, 8 * 60, 8 * 60 + 25],
     ])
+  })
+
+  it('tapped after its block rolled to Friday: the starter is for the open copy, and lands at 8:00', async () => {
+    const card = await cardThenAt(7, 30, [
+      { ...sweep, status: 'rolled', rolledToId: 'sweep-fri' },
+      { ...sweep, id: 'sweep-fri', dayKey: FRI },
+    ])
+    st().nudgeAction(card.id, 'starter')
+    expect(starterBlocks().map((b) => [b.dayKey, b.startMin, b.endMin])).toEqual([
+      [THU, 8 * 60, 8 * 60 + 25],
+    ])
+    expect(said().at(-1)).toBe(
+      'Placed — a 25-minute starter for "inbox sweep" today at 8:00. Crack it open; the rest follows.'
+    )
+  })
+
+  it('tapped at 8:30 after its block rolled: the next free time is offered for the open copy', async () => {
+    const card = await cardThenAt(8, 30, [
+      { ...sweep, status: 'rolled', rolledToId: 'sweep-fri' },
+      { ...sweep, id: 'sweep-fri', dayKey: FRI },
+    ])
+    st().nudgeAction(card.id, 'starter')
+    expect(starterBlocks()).toEqual([])
+    expect(nudges('break-smaller').at(-1)!.payload).toMatchObject({
+      blockId: 'sweep-fri',
+      dayKey: THU,
+      startMin: 8 * 60 + 45,
+    })
+  })
+
+  it('tapped after its block is done: it says so, and nothing is placed', async () => {
+    const card = await cardThenAt(7, 30, [{ ...sweep, status: 'done' }])
+    st().nudgeAction(card.id, 'starter')
+    expect(starterBlocks()).toEqual([])
+    expect(said().at(-1)).toBe('"inbox sweep" is done, so everything stays as it is.')
+  })
+
+  it('tapped at 8:30 with today and tomorrow full: nothing is placed, and the line says the block stays whole', async () => {
+    const full = (id: string, day: string) =>
+      block({ id, title: 'Offsite', dayKey: day, startMin: 6 * 60, endMin: 23 * 60 + 45 })
+    const card = await cardThenAt(8, 30, [
+      sweep,
+      full('offsite-thu', THU),
+      full('offsite-fri', FRI),
+    ])
+    st().nudgeAction(card.id, 'starter')
+    expect(starterBlocks()).toEqual([])
+    expect(said().at(-1)).toBe(
+      'Today at 8:00 has gone by. Today and tomorrow are full, so "inbox sweep" stays whole.'
+    )
+    expect(nudges('break-smaller')).toHaveLength(1)
   })
 })
