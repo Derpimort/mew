@@ -14,7 +14,17 @@
        would otherwise become an inbox capture; after a reload the held value is gone, and a
        chip tapped then says so and sends nothing;
    (5) ordinary lines go through untouched: a long word (a commit hash), a URL, and prose that
-       names the "sk-" prefix are each stored once and sent once, word for word, with no hold.
+       names the "sk-" prefix are each stored once and sent once, word for word, with no hold;
+   (6) an offered key is a draft (review Y2): with the brain on My gbrain and a serve key stored,
+       a gbrain_ key's [use it as my key] opens Settings' Serve key field with the key in it.
+       Escape, closing Settings and a blank saved each keep the stored key, and write the
+       offered one nowhere: no stored row, no brain call. Enter stores the offered key;
+   (7) the same draft, left in its field by a click elsewhere, then the page left for another
+       and MEW opened again: the stored key stays, and the offer left with the page;
+   (8) with the brain off, the offer says where the key goes and that it waits until a reload
+       (review Y1); a reload lets it go;
+   (9) a Claude sign-in token (sk-ant-oat01-, sk-ant-oat02-) is held with its own line, which
+       offers [send it as typed] alone.
 
    FIXTURES: the three tokens below are made up for this spec. They are NOT keys and were never
    issued by any provider: each is a provider's prefix, the word e2eFixture, and zeros, low-entropy
@@ -24,7 +34,10 @@
 
    The model is a stand-in at the local model's own address (http://localhost:11434, which the
    shipped CSP lets the web build reach; csp-model-turn.spec.ts's stand-in), answered here, and
-   every request it is sent is kept for reading.
+   every request it is sent is kept for reading. The brain in (6) and (7) is
+   sample-history-185.spec.ts's gbrain stand-in on MEW's own origin (/brainstub, which the
+   shipped CSP's connect-src lets the web build reach as 'self'), and every call it gets is kept
+   too, its Authorization header included.
 
    Seeds proved first: the seeded week is stored at the shifted clock; with the model on, an
    ordinary line reaches the stand-in and its answer shows before any key is pasted. Shifted Date
@@ -33,7 +46,7 @@
    ui-tester-view while local runs were paused: CI's e2e job is its first run. */
 
 import { readFile } from 'node:fs/promises'
-import { expect, test, type BrowserContext, type Page } from '@playwright/test'
+import { expect, test, type BrowserContext, type Page, type Route } from '@playwright/test'
 
 const OFFSET_KEY = '__e2eClockOffset'
 const WED_0940 = new Date(2027, 0, 13, 9, 40).getTime() // a Wednesday
@@ -50,13 +63,27 @@ const GBRAIN_SHAPE = ['gbrain', RUN].join('_')
 /* what no stored row, request, export or console line may carry while a line is held: the
    fixtures' common middle, so a trace with its prefix cut off is caught too */
 const TRACE = 'e2eFixture0000'
+/* a serve key already stored (made up, built from parts; it shares nothing with TRACE) */
+const STORED_SERVE = ['gbrain', ['e2eStoredServe', '7'.repeat(28)].join('')].join('_')
+/* Claude sign-in tokens, as claude setup-token prints them, both prefixes (logger.ts
+   SIGN_IN_PREFIX); made up and built from parts like the rest */
+const SIGN_IN_SHAPES = ['oat01', 'oat02'].map((v) => ['sk', 'ant', v, RUN].join('-'))
 
 /* MEW's line for a held key, its two chips, and its line for a chip tapped after a reload
-   (store.ts KEY_HELD, KEY_GONE; matched without case, as the log may set a card in lower case) */
+   (store.ts keyKept, KEY_GONE; matched without case, as the log may set a card in lower case) */
 const HELD_LINE = /that looks like a key, so i kept it out of chat and your backups\./i
 const KEY_GONE = /that key left with the reload; paste it again whenever you like\./i
 const USE_AS_KEY = /use it as my key/i
 const SEND_AS_TYPED = /send it as typed/i
+/* MEW's line for a held Claude sign-in token (store.ts keyKept, its sign-in words) */
+const SIGN_IN_LINE = new RegExp(
+  'that looks like a claude sign-in token, which belongs to claude code, ' +
+    'so i kept it out of chat and your backups\\.',
+  'i'
+)
+/* the Serve key row's line while that row is out of view (keyOffer.ts BRAIN_KEY_WAITS) */
+const BRAIN_KEY_WAITS =
+  'This key goes in Serve key, which shows once Brain is on with My gbrain or Supabase. It waits here until you reload.'
 
 /* ordinary lines that must go through untouched */
 const PROVE_LINE = 'how does my morning look?'
@@ -151,6 +178,119 @@ async function profile(context: BrowserContext) {
   })
   await shiftedClock(context, WED_0940)
   return { refused, sent }
+}
+
+/* ── the gbrain stand-in, as sample-history-185.spec.ts has it: MCP over JSON on this origin's
+   /brainstub, pages by slug; here every call is kept, with its Authorization header ── */
+interface BrainPage {
+  content: string
+  tags: string[]
+  updatedAt: number
+  deletedAt: number | null
+}
+interface BrainCall {
+  path: string
+  auth: string
+  body: string
+}
+function standInBrain() {
+  const pages = new Map<string, BrainPage>()
+  const calls: BrainCall[] = []
+  let clock = 0
+  const stamp = () => (clock = Math.max(clock + 1000, Date.now()))
+  const iso = (ms: number) => new Date(ms).toISOString()
+  const text = (t: string) => ({ content: [{ type: 'text', text: t }] })
+  const notFound = (slug: string) => ({
+    isError: true,
+    content: [{ type: 'text', text: JSON.stringify({ error: 'page_not_found', message: slug }) }],
+  })
+  const tagsOf = (content: string) => {
+    const line = content.match(/^---\n[\s\S]*?^tags:\s*\[([^\]]*)\]/m)
+    return line
+      ? line[1]
+          .split(',')
+          .map((t) => t.trim().replace(/^"|"$/g, ''))
+          .filter(Boolean)
+      : []
+  }
+  const json = (route: Route, id: unknown, result: unknown, headers: Record<string, string> = {}) =>
+    route.fulfill({
+      status: 200,
+      headers: { 'content-type': 'application/json', ...headers },
+      body: JSON.stringify({ jsonrpc: '2.0', id, result }),
+    })
+  async function handler(route: Route) {
+    const req = route.request()
+    calls.push({
+      path: new URL(req.url()).pathname,
+      auth: req.headers()['authorization'] ?? '',
+      body: req.postData() ?? '',
+    })
+    if (new URL(req.url()).pathname.endsWith('/health'))
+      return route.fulfill({ status: 200, body: 'ok' })
+    const rpc = JSON.parse(req.postData() ?? '{}') as {
+      id?: unknown
+      method?: string
+      params?: { name?: string; arguments?: Record<string, unknown> }
+    }
+    if (rpc.method === 'initialize') return json(route, rpc.id, {}, { 'mcp-session-id': 'e2e' })
+    if (rpc.id == null) return route.fulfill({ status: 202, body: '' })
+    const name = rpc.params?.name
+    const a = rpc.params?.arguments ?? {}
+    const slug = String(a.slug ?? '')
+    if (name === 'put_page') {
+      const content = String(a.content ?? '')
+      pages.set(slug, { content, tags: tagsOf(content), updatedAt: stamp(), deletedAt: null })
+      return json(route, rpc.id, text(JSON.stringify({ slug, status: 'ok' })))
+    }
+    if (name === 'get_page') {
+      const p = pages.get(slug)
+      if (!p) return json(route, rpc.id, notFound(slug))
+      const body = p.content.replace(/^---\n[\s\S]*?\n---\n?/, '')
+      return json(
+        route,
+        rpc.id,
+        text(
+          JSON.stringify({
+            slug,
+            tags: p.tags,
+            compiled_truth: body,
+            updated_at: iso(p.updatedAt),
+            deleted_at: p.deletedAt == null ? null : iso(p.deletedAt),
+          })
+        )
+      )
+    }
+    if (name === 'list_pages') {
+      const after = typeof a.updated_after === 'string' ? Date.parse(a.updated_after) : -Infinity
+      const rows = [...pages.entries()]
+        .filter(([, p]) => !a.tag || p.tags.includes(String(a.tag)))
+        .filter(([, p]) => a.include_deleted || p.deletedAt == null)
+        .filter(([, p]) => p.updatedAt > after)
+        .sort(([, x], [, y]) => x.updatedAt - y.updatedAt)
+        .slice(0, Number(a.limit ?? 100))
+        .map(([s, p]) => ({
+          slug: s,
+          updated_at: iso(p.updatedAt),
+          deleted_at: p.deletedAt == null ? null : iso(p.deletedAt),
+          tags: p.tags,
+        }))
+      return json(
+        route,
+        rpc.id,
+        text(JSON.stringify(a.tag === 'preference' ? rows.map((r) => r.slug) : rows))
+      )
+    }
+    if (name === 'restore_page') {
+      const p = pages.get(slug)
+      if (!p) return json(route, rpc.id, notFound(slug))
+      p.deletedAt = null
+      p.updatedAt = stamp()
+      return json(route, rpc.id, text(JSON.stringify({ slug, status: 'restored' })))
+    }
+    return json(route, rpc.id, text('[]'))
+  }
+  return { calls, handler }
 }
 
 /** the chat calls the stand-in was sent */
@@ -372,6 +512,71 @@ function clean(at: string, w: ReturnType<typeof watch>, refused: string[]) {
   expect(refused, 'requests to any host but this machine').toEqual([])
 }
 
+/* ── (6) to (8): the offer in Settings, and the serve key as it is stored ── */
+
+/** the settings as stored on disk (the kv row 'settings') */
+const storedSettings = async (p: Page) =>
+  ((await stored(p, 'kv')).find((r) => r.key === 'settings')?.value ?? {}) as Row
+
+const toSettings = (p: Page) => p.getByRole('button', { name: 'settings', exact: true }).click()
+const backToTheWeek = (p: Page) => p.getByRole('button', { name: /back to your week/ })
+/* the row titled Serve key: the field while a key is offered, else the stored key, masked */
+const serveRow = (p: Page) =>
+  p.locator('.set-row', { has: p.locator('.rt', { hasText: /^Serve key$/ }) })
+/* the row's field (aria-label "Serve key" since e223ac4), found by its row, as before it */
+const serveField = (p: Page) => serveRow(p).locator('input')
+const storedShown = (p: Page) => serveRow(p).locator('button.keyfield')
+/** how Settings shows a stored serve key: eight dots and its last four */
+const masked = (key: string) => `••••••••${key.slice(-4)}`
+
+/** the brain on, My gbrain at the stand-in, with a serve key already stored, on disk */
+async function brainOn(page: Page, brainUrl: string) {
+  await page.evaluate((patch) => (window as unknown as Hooks).__mewConfigure?.(patch), {
+    brainEnabled: true,
+    brainMode: 'endpoint',
+    brainUrl,
+    brainToken: STORED_SERVE,
+  })
+  await expect
+    .poll(
+      async () => {
+        const s = await storedSettings(page)
+        return `${s.brainEnabled} ${s.brainMode} ${s.brainUrl} ${s.brainToken === STORED_SERVE}`
+      },
+      { message: '(precondition) the brain is on, My gbrain at the stand-in, a serve key stored' }
+    )
+    .toBe(`true endpoint ${brainUrl} true`)
+}
+
+/** a fresh offer: from the chat box, the gbrain_ key pasted and held (the `n`th held line),
+    its [use it as my key] tapped, and Settings' Serve key field open with the key as its draft */
+async function offerServeKey(page: Page, n: number, at: string) {
+  if (await backToTheWeek(page).count()) await backToTheWeek(page).click()
+  await expect(box(page), `${at}: (precondition) the chat box is on screen`).toBeVisible()
+  await paste(page, GBRAIN_SHAPE)
+  await expect(held(page), `${at}: the key is held`).toHaveCount(n, { timeout: 10_000 })
+  await expect(liveChip(page, USE_AS_KEY), `${at}: its line offers it`).toHaveCount(1)
+  await liveChip(page, USE_AS_KEY).click()
+  await expect(
+    serveField(page),
+    `${at}: Settings opens the Serve key field with the key as its draft`
+  ).toHaveValue(GBRAIN_SHAPE, { timeout: 10_000 })
+}
+
+/** a decline wrote nothing: the stored serve key is the one from before, no stored row holds
+    the offered key, and no brain call carried it */
+async function storedKeyStays(page: Page, calls: BrainCall[], at: string) {
+  await page.waitForTimeout(1_500) // a write would have landed by now
+  expect((await storedSettings(page)).brainToken, `${at}: the stored serve key stays`).toBe(
+    STORED_SERVE
+  )
+  expect(await storedTraces(page, TRACE), `${at}: no stored row holds the offered key`).toEqual([])
+  expect(
+    calls.filter((c) => c.auth.includes(TRACE) || c.body.includes(TRACE)).map((c) => c.path),
+    `${at}: no brain call carries the offered key`
+  ).toEqual([])
+}
+
 test.describe('task 194: a key typed or pasted into the chat box is held (the keys law)', () => {
   test.setTimeout(120_000)
 
@@ -576,5 +781,188 @@ test.describe('task 194: a key typed or pasted into the chat box is held (the ke
         `"${line}" is stored once, word for word`
       ).toHaveLength(1)
     clean('the ordinary lines', w, refused)
+  })
+
+  test('an offered serve key is a draft: Escape, closing Settings and a blank saved keep the stored key; Enter stores it', async ({
+    page,
+    context,
+  }) => {
+    await context.grantPermissions(['clipboard-read', 'clipboard-write'])
+    const { refused, sent } = await profile(context)
+    const brain = standInBrain()
+    await context.route('**/brainstub/**', brain.handler)
+    const w = watch(page)
+    await open(page, false)
+    await seedProved(page)
+    await brainOn(page, `${new URL(page.url()).origin}/brainstub`)
+
+    /* (a) Escape in the field */
+    await offerServeKey(page, 1, '(a)')
+    await expect
+      .poll(() => brain.calls.some((c) => c.path.endsWith('/health')), {
+        message: '(precondition) Settings probes the stand-in brain',
+      })
+      .toBe(true)
+    await serveField(page).press('Escape')
+    await expect(serveField(page), '(a) Escape settles the offer').toHaveCount(0)
+    await expect(storedShown(page), '(a) the row shows the stored key').toHaveText(
+      masked(STORED_SERVE)
+    )
+    await storedKeyStays(page, brain.calls, '(a) Escape')
+
+    /* (c) closing Settings, the draft in its field */
+    await offerServeKey(page, 2, '(c)')
+    await backToTheWeek(page).click()
+    await expect(box(page), '(c) Settings is closed').toBeVisible()
+    await storedKeyStays(page, brain.calls, '(c) closing Settings')
+
+    /* (d) the field cleared, then "save" */
+    await offerServeKey(page, 3, '(d)')
+    await serveField(page).fill('')
+    await serveRow(page).getByRole('button', { name: 'save', exact: true }).click()
+    await expect(serveField(page), '(d) the blank saved settles the offer').toHaveCount(0)
+    await expect(storedShown(page), '(d) the row shows the stored key').toHaveText(
+      masked(STORED_SERVE)
+    )
+    await storedKeyStays(page, brain.calls, '(d) a blank saved')
+
+    /* (e) Enter in the field: the field's own save act stores the offered key */
+    await offerServeKey(page, 4, '(e)')
+    await serveField(page).press('Enter')
+    await expect
+      .poll(async () => (await storedSettings(page)).brainToken, {
+        message: '(e) Enter stores the offered key',
+      })
+      .toBe(GBRAIN_SHAPE)
+    await expect(serveField(page), '(e) the offer settles').toHaveCount(0)
+    await expect(storedShown(page), '(e) the row shows the offered key, stored').toHaveText(
+      masked(GBRAIN_SHAPE)
+    )
+    expect(sent, 'nothing goes to a model').toEqual([])
+    clean('the serve key offer', w, refused)
+  })
+
+  test('an offered serve key left in its field: the page left and MEW opened again keeps the stored key', async ({
+    page,
+    context,
+  }) => {
+    await context.grantPermissions(['clipboard-read', 'clipboard-write'])
+    const { refused, sent } = await profile(context)
+    const brain = standInBrain()
+    await context.route('**/brainstub/**', brain.handler)
+    /* another page on this origin, for the owner to go to */
+    await context.route('**/__elsewhere', (route) =>
+      route.fulfill({ contentType: 'text/html', body: '<!doctype html><title>elsewhere</title>' })
+    )
+    const w = watch(page)
+    await open(page, false)
+    await seedProved(page)
+    await brainOn(page, `${new URL(page.url()).origin}/brainstub`)
+
+    /* (b) a click elsewhere: the field loses focus, its draft stays, and nothing is written */
+    await offerServeKey(page, 1, '(b)')
+    await serveRow(page).locator('.rt').click()
+    await expect(page.locator('input:focus'), '(b) the field has lost focus').toHaveCount(0)
+    await storedKeyStays(page, brain.calls, '(b) a click elsewhere')
+    await expect(serveField(page), '(b) the draft stays on screen').toHaveValue(GBRAIN_SHAPE)
+
+    /* then another page, then MEW again */
+    await page.goto('/__elsewhere')
+    await expect(page, '(precondition) the other page is open').toHaveTitle('elsewhere')
+    await page.goto('/')
+    await started(page)
+    await storedKeyStays(page, brain.calls, '(b) the page left and MEW opened again')
+    await toSettings(page)
+    await expect(storedShown(page), '(b) the row shows the stored key').toHaveText(
+      masked(STORED_SERVE)
+    )
+    await expect(serveField(page), '(b) the offer left with the page').toHaveCount(0)
+    expect(sent, 'nothing goes to a model').toEqual([])
+    clean('the draft left in its field', w, refused)
+  })
+
+  test("with the brain off, a brain key's offer says where it goes and that it waits until a reload", async ({
+    page,
+    context,
+  }) => {
+    await context.grantPermissions(['clipboard-read', 'clipboard-write'])
+    const { refused, sent } = await profile(context)
+    const w = watch(page)
+    await open(page, false)
+    await seedProved(page)
+    const before = await storedSettings(page)
+    expect(before.brainEnabled, '(precondition) the brain is off').toBe(false)
+
+    await paste(page, GBRAIN_SHAPE)
+    await expect(held(page), 'the key is held').toHaveCount(1, { timeout: 10_000 })
+    await liveChip(page, USE_AS_KEY).click()
+    await expect(
+      serveRow(page).locator('.rs'),
+      'the Serve key row says where the key goes, and that it waits'
+    ).toHaveText(BRAIN_KEY_WAITS, { timeout: 10_000 })
+    await expect(serveField(page), 'and holds no field while the brain is off').toHaveCount(0)
+    await page.waitForTimeout(1_500) // a write would have landed by now
+    expect((await storedSettings(page)).brainToken, 'the stored serve key is as it was').toBe(
+      before.brainToken
+    )
+    expect(await storedTraces(page, TRACE), 'no stored row holds the offered key').toEqual([])
+
+    /* a reload lets it go */
+    await page.reload()
+    await started(page)
+    await toSettings(page)
+    await expect(
+      page.locator('.rt', { hasText: /^Brain$/ }),
+      '(precondition) Settings is open'
+    ).toBeVisible()
+    await expect(serveRow(page), 'after the reload, no Serve key row waits').toHaveCount(0)
+    expect(await storedTraces(page, TRACE), 'nothing stored holds it').toEqual([])
+    expect(sent, 'nothing goes to a model').toEqual([])
+    clean('the offer with the brain off', w, refused)
+  })
+
+  test('a Claude sign-in token is held with its own line, which offers [send it as typed] alone', async ({
+    page,
+    context,
+  }) => {
+    await context.grantPermissions(['clipboard-read', 'clipboard-write'])
+    const { refused, sent } = await profile(context)
+    const w = watch(page)
+    await open(page, true)
+    await seedProved(page)
+    await modelProved(page, sent)
+
+    const signIns = log(page).locator('[data-msg]', { hasText: SIGN_IN_LINE })
+    for (const [i, token] of SIGN_IN_SHAPES.entries()) {
+      await paste(page, token)
+      await expect(signIns, `token ${i + 1}: MEW says the sign-in token's line`).toHaveCount(
+        i + 1,
+        { timeout: 10_000 }
+      )
+      const row = signIns.nth(i)
+      await expect(
+        row.getByRole('button', { name: SEND_AS_TYPED, disabled: false }),
+        `token ${i + 1}: its line offers [send it as typed]`
+      ).toHaveCount(1)
+      await expect(
+        row.getByRole('button', { name: USE_AS_KEY }),
+        `token ${i + 1}: and no [use it as my key]`
+      ).toHaveCount(0)
+      await expect(box(page), `token ${i + 1}: the composer is clear`).toHaveValue('')
+    }
+    await expect(held(page), "neither is said as a key of MEW's own").toHaveCount(0)
+    await page.waitForTimeout(2_000) // a write or a call would have gone by now
+    expect(await storedTraces(page, TRACE), 'no stored row holds either').toEqual([])
+    expect(turns(sent).length, 'no chat call for either').toBe(1)
+    expect(
+      sent.filter((s) => s.body.includes(TRACE) || s.url.includes(TRACE)).map((s) => s.url),
+      'the model is never sent either'
+    ).toEqual([])
+    expect(
+      w.console.filter((l) => l.includes(TRACE)),
+      'no console line carries either'
+    ).toEqual([])
+    await expect(log(page).getByText(TRACE), 'the chat shows neither').toHaveCount(0)
+    clean('the sign-in tokens', w, refused)
   })
 })
