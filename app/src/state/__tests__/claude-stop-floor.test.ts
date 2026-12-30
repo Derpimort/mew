@@ -60,7 +60,7 @@ vi.mock('../../adapters/desktop', () => {
       authMethod: 'claude.ai',
     }),
     claudeStart: (...args: unknown[]) => shell.start(...args),
-    claudeSend: (id: string, line?: string) => shell.send(id, line),
+    claudeSend: (id: string, text?: string) => shell.send(id, text),
     claudeStop: async (id: string) => shell.exit(id),
     onClaudeLine: (listener: (event: { id: string; line: string }) => void) => {
       shell.lines.add(listener)

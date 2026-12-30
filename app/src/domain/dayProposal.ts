@@ -567,3 +567,5 @@ export { piecesLine } from './plannerTerms'
 export { habitFree, statedTimeTurns, usualStart } from './timeAsk'
 /* the store reads these through the loaded planner, so they stay off main */
 export { asPlannerPrefs, standingTimes, standingChange } from './standing'
+/* task 132: a series' receipts and where it lands on another standing thing */
+export { breatherNotes, oneOffLine, removedNames, seriesMove, seriesOffer } from './seriesWords'
