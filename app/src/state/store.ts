@@ -372,9 +372,7 @@ const sampleOwed = (memory: readonly MemoryEvent[], settings: Settings) =>
   !settings.sampleSent &&
   memory.some(
     (e) =>
-      !onNoPage(e) &&
-      /^(rest_|weekly_s)/.test(e.kind) &&
-      e.ts === fromDayKey(e.dayKey).setHours(21)
+      !onNoPage(e) && /^(rest_|weekly_s)/.test(e.kind) && e.ts === fromDayKey(e.dayKey).setHours(21)
   )
 /** the line at the move: the sample history stays here, one tap sends it */
 const SAMPLE_SEND = 'sample-send'

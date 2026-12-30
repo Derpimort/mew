@@ -5,7 +5,6 @@
    feeds the RC are the rows those releases wrote, not a copy of the shape
    domain/sampleHistory.ts recognises. */
 
-
 import type {
   Block,
   ChatMessage,
