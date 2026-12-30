@@ -1270,20 +1270,34 @@ const painted = async () => {
 }
 await page.setViewportSize({ width: 520, height: 360 })
 await painted()
+await page.screenshot({ path: path.join(outDir, 'minimum-onboarding.png') })
 const tourCard = page.locator('.ob-card')
+/* what the window shows at the card's centre, named when it is not the card */
+const tourShown = () =>
+  tourCard.evaluate((card) => {
+    const box = card.getBoundingClientRect()
+    const hit = document.elementFromPoint(box.left + box.width / 2, box.top + 40)
+    const name = (el) => (el ? `${el.tagName.toLowerCase()}.${String(el.className)}` : 'nothing')
+    const chain = []
+    for (let el = hit; el && chain.length < 6; el = el.parentElement) chain.push(name(el))
+    const style = getComputedStyle(card)
+    return {
+      inside: card.contains(hit),
+      at: chain.join(' < '),
+      card: `${[box.left, box.top, box.width, box.height].map(Math.round).join(',')} opacity ${style.opacity} ${style.visibility}`,
+    }
+  })
+const tourAt = await tourShown()
+console.log(`tour at 520x360: ${tourAt.inside ? 'the card' : tourAt.at} (card ${tourAt.card})`)
+assert(tourAt.inside, `the tour card is what the window shows at 520x360: ${tourAt.at}`)
 assert(await onScreen(tourCard), 'the tour card fits the window at 520x360')
 const tourNext = page.locator('.ob-nav button').last()
 await tourNext.scrollIntoViewIfNeeded()
-assert(await onScreen(tourNext), "the tour's next tap is in reach at 520x360")
-assert(
-  await tourCard.evaluate((card) => {
-    const box = card.getBoundingClientRect()
-    return card.contains(document.elementFromPoint(box.left + box.width / 2, box.top + 40))
-  }),
-  'the tour card is what the window shows at 520x360'
-)
 await painted()
-await page.screenshot({ path: path.join(outDir, 'minimum-onboarding.png') })
+await page.screenshot({ path: path.join(outDir, 'minimum-onboarding-end.png') })
+assert(await onScreen(tourNext), "the tour's next tap is in reach at 520x360")
+const tourEnd = await tourShown()
+assert(tourEnd.inside, `the tour card is what the window shows once scrolled: ${tourEnd.at}`)
 await configure(page, { hasSeenOnboarding: true })
 await page.waitForSelector('.ob-scrim', { state: 'detached' })
 
