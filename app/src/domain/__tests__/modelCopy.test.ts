@@ -438,6 +438,87 @@ describe("SEC 5d: a new block under an invite's words keeps the invite's mark", 
     /* the next start finds nothing new to mark */
     expect(marksAtStart(after)).toBe(after)
   })
+
+  /* review round 2, Y5: a chain is marked in one start, as place marks each link once
+     the one before it is marked */
+  it('a start marks a whole chain at once: a block titled from a block titled from an invite; a second start changes nothing', () => {
+    const invite = event('Vendor review')
+    const b = block('b', 'Vendor review — budget offsite planning')
+    const c = block('c', 'budget offsite planning day 2')
+    const d = block('d', 'planning day 2 — travel booked')
+    const once = marksAtStart([invite, b, c, d])
+    expect(once.map((x) => x.titleFrom)).toEqual([undefined, 'cal-work', 'cal-work', 'cal-work'])
+    expect(marksAtStart(once)).toBe(once)
+  })
+
+  /* review round 2, Y4: the pass runs at every start before the week shows, so its
+     work is linear: the marked words go into one index, built once, and each block's
+     title is read once */
+  it("the start's pass builds its index once and reads each block once", () => {
+    const week = [
+      event('Vendor review'),
+      event('</budgets>'),
+      block('b', 'Vendor review — budget offsite planning'),
+      block('c', 'budget offsite planning day 2'),
+      block('q', 're: </budgets>'),
+      ...Array.from({ length: 40 }, (_, i) => block(`own${i}`, `Deep work ${i}`)),
+    ]
+    const tally = { index: 0, reads: 0 }
+    const after = marksAtStart(week, tally)
+    expect(after.filter((x) => x.titleFrom != null).map((x) => x.id)).toEqual(['b', 'c', 'q'])
+    expect(tally).toEqual({ index: 1, reads: week.length })
+  })
+
+  /* review round 2, Y4: a year, at the review's size: 5,000 of the owner's blocks and 300
+     distinct invites of about 30 characters, two days each, as the calendar sends them
+     (`external.calId`). Every 100th own block repeats an invite. CI prints the line; the
+     row holds the pass to markOf's choice, block by block. */
+  it('a year at a start: 5,000 own blocks against 300 invites (BENCH line)', () => {
+    const KIND = ['Quarterly', 'Weekly', 'Vendor', 'Budget', 'Design', 'Hiring', 'Roadmap']
+    const WHAT = ['review', 'sync', 'planning', 'retro', 'kickoff', 'deep dive', 'workshop']
+    const WHO = ['Dana', 'Priya', 'Marco', 'Lee', 'Sam', 'Ana', 'Tom', 'Mei', 'Omar', 'Kim']
+    const titles = Array.from(
+      { length: 300 },
+      (_, i) => `${KIND[i % 7]} ${WHAT[Math.floor(i / 7) % 7]} with ${WHO[i % 10]} #${i}`
+    )
+    const invites = titles.flatMap((t, i) =>
+      [0, 1].map((n) => ({
+        ...event(t),
+        id: `ev${i}-${n}`,
+        external: { calId: 'cal-work', eventId: `e${i}-${n}` },
+      }))
+    )
+    const OWN = ['Deep work', 'Gym', 'Lunch', 'Write the spec', 'Inbox zero', 'Walk', 'Read']
+    const own = Array.from({ length: 5000 }, (_, i) =>
+      block(`own${i}`, i % 100 === 0 ? `${titles[i % 300]} — prep` : `${OWN[i % 7]} ${i}`)
+    )
+    const week = [...invites, ...own]
+    const median = (run: () => unknown, n: number) => {
+      const ms: number[] = []
+      for (let i = 0; i < n; i++) {
+        const t = performance.now()
+        run()
+        ms.push(performance.now() - t)
+      }
+      return ms.sort((a, b) => a - b)[Math.floor(n / 2)]
+    }
+    const after = marksAtStart(week)
+    const sources = week.filter((x) => wordsFrom(x) != null)
+    const byMarkOf = week.map(
+      (x) => x.titleFrom ?? (wordsFrom(x) == null ? markOf(x.title, sources) : undefined)
+    )
+    expect(after.map((x) => x.titleFrom)).toEqual(byMarkOf)
+    expect(after.filter((x) => x.titleFrom != null)).toHaveLength(50)
+    const pass = median(() => marksAtStart(week), 7)
+    /* round 1's pass: the marked blocks taken once, then markOf for each block */
+    const perBlock = median(() => {
+      const marked = week.filter((x) => wordsFrom(x) != null)
+      return week.map((x) => (wordsFrom(x) == null ? markOf(x.title, marked) : undefined))
+    }, 3)
+    console.log(
+      `BENCH task 222, a start's marking pass on a year (${own.length} own blocks, ${titles.length} invites, ${invites.length} events): ${pass.toFixed(1)} ms (median of 7); markOf block by block, round 1's way: ${perBlock.toFixed(1)} ms (median of 3)`
+    )
+  }, 60_000)
 })
 
 /* SEC 5c (task 218): an inbox capture keeps where its words came from, as a block
