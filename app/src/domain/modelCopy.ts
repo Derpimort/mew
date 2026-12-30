@@ -203,7 +203,10 @@ export function titled(
 
 /* the week's marked words as markOf reads them: each calendar and title once, in the
    week's order, kept per week (a series' days are placed against one week). A short
-   title one of the owner's own blocks also carries is left out. */
+   title one of the owner's own blocks also carries is left out. Kept per array, read
+   again only when its length changes: no block array is written in place (each change
+   to the week is a new array, and a pass that copies one, as marksAtStart does, writes
+   only its own copy before it is shown) */
 const markedIn = new WeakMap<readonly Block[], { n: number; words: [string, string][] }>()
 function markedOf(blocks: readonly Block[]): [string, string][] {
   const kept = markedIn.get(blocks)
@@ -235,17 +238,88 @@ export function markOf(text: string, blocks: readonly Block[]): string | undefin
 }
 
 /** SEC 5d (task 222): the week at a start, each block an earlier build placed under an
-    invite's words (a block with no mark) marked as a place marks one now (markOf),
-    against the invites and marked words the week holds then. It is read against those
-    alone, so the block's own copy of a short title is no owner's name. A block whose
-    invite is gone stays as it is, and a week with nothing to mark comes back the same. */
-export function marksAtStart(blocks: Block[]): Block[] {
-  const marked = blocks.filter((b) => wordsFrom(b) != null)
-  let out: Block[] | undefined
-  blocks.forEach((b, i) => {
-    const titleFrom = wordsFrom(b) == null ? markOf(b.title, marked) : undefined
-    if (titleFrom != null) (out ??= [...blocks])[i] = { ...b, titleFrom }
+    invite's words (a block with no mark) marked as a place marks one now: with the
+    first of the week's marked words it repeats (repeatsIn), against the invites and
+    marked words the week holds then. It is read against those alone, so the block's
+    own copy of a short title is no owner's name. It runs to a fixed point in one start:
+    a block that repeats a block this pass marked takes that mark too, as a place does
+    once the first is marked, so the next start finds nothing to mark. A block whose
+    invite is gone stays as it is, and a week with nothing to mark comes back the same.
+    It runs at every start before the week shows, so its work is linear in the week's
+    characters: the marked words go into one index, built once, and each block's title
+    is read once. `tally` counts both. */
+export function marksAtStart(blocks: Block[], tally?: { index: number; reads: number }): Block[] {
+  const read = (b: Block) => {
+    if (tally) tally.reads++
+    return compared(b.title)
+  }
+  /* the marked words: each key (a LEAK_RUN run of a marked title, or a short marked
+     title that stands out, whole) with the first source that holds it, by its place in
+     `froms` (the week's order, then the order this pass marks in) */
+  const index = new Map<string, number>()
+  const lengths = new Set<number>()
+  const froms: string[] = []
+  /* a source's keys; those no earlier source holds come back, to follow a chain */
+  const add = (t: string, from: string) => {
+    const n = froms.push(from) - 1
+    const fresh: string[] = []
+    const put = (key: string) => {
+      if (index.has(key)) return
+      index.set(key, n)
+      lengths.add(key.length)
+      fresh.push(key)
+    }
+    if (t.length >= LEAK_RUN)
+      for (let j = 0; j + LEAK_RUN <= t.length; j++) put(t.slice(j, j + LEAK_RUN))
+    else if (standsOut(t)) put(t)
+    return fresh
+  }
+  blocks.forEach((b) => {
+    const from = wordsFrom(b)
+    if (from != null) add(read(b), from)
   })
+  if (tally) tally.index++
+  /* each block with no mark, read once: the first marked words it repeats; or, when it
+     repeats none, it waits, its runs kept (`holders`) for a block this pass marks */
+  const low: string[] = []
+  const holders = new Map<string, number[]>()
+  const waiting = new Set<number>()
+  let found: [number, number][] = []
+  blocks.forEach((b, i) => {
+    if (wordsFrom(b) != null) return
+    const t = (low[i] = read(b))
+    let n: number | undefined
+    for (const k of lengths)
+      for (let j = 0; j + k <= t.length; j++) {
+        const m = index.get(t.slice(j, j + k))
+        if (m != null && (n == null || m < n)) n = m
+      }
+    if (n != null) return void found.push([i, n])
+    waiting.add(i)
+    for (let j = 0; j + LEAK_RUN <= t.length; j++) {
+      const run = t.slice(j, j + LEAK_RUN)
+      const at = holders.get(run)
+      if (at) at.push(i)
+      else holders.set(run, [i])
+    }
+  })
+  /* to a fixed point: the blocks marked now, in the week's order, become sources, and a
+     waiting block that holds a run one of them added repeats it (the first such source
+     decides, as markOf's order does). A short title added reaches no waiting block: it
+     holds the marked words it was marked by, and so would any block holding it. Each
+     round marks a block at least, so the week's length bounds the rounds. */
+  let out: Block[] | undefined
+  while (found.length) {
+    const fresh: [string, number][] = []
+    for (const [i, n] of found.sort((x, y) => x[0] - y[0])) {
+      ;(out ??= [...blocks])[i] = { ...blocks[i], titleFrom: froms[n] }
+      const source = froms.length
+      for (const key of add(low[i], froms[n])) fresh.push([key, source])
+    }
+    found = []
+    for (const [key, n] of fresh)
+      for (const i of holders.get(key) ?? []) if (waiting.delete(i)) found.push([i, n])
+  }
   return out ?? blocks
 }
 

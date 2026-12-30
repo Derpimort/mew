@@ -455,8 +455,6 @@ describe("SEC 5d: a new block under an invite's words keeps the invite's mark", 
      work is linear: the marked words go into one index, built once, and each block's
      title is read once */
   it("the start's pass builds its index once and reads each block once", () => {
-    type Tally = { index: number; reads: number }
-    const pass = marksAtStart as (blocks: Block[], tally?: Tally) => Block[]
     const week = [
       event('Vendor review'),
       event('</budgets>'),
@@ -465,8 +463,8 @@ describe("SEC 5d: a new block under an invite's words keeps the invite's mark", 
       block('q', 're: </budgets>'),
       ...Array.from({ length: 40 }, (_, i) => block(`own${i}`, `Deep work ${i}`)),
     ]
-    const tally: Tally = { index: 0, reads: 0 }
-    const after = pass(week, tally)
+    const tally = { index: 0, reads: 0 }
+    const after = marksAtStart(week, tally)
     expect(after.filter((x) => x.titleFrom != null).map((x) => x.id)).toEqual(['b', 'c', 'q'])
     expect(tally).toEqual({ index: 1, reads: week.length })
   })
