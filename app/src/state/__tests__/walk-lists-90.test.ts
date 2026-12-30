@@ -31,10 +31,11 @@ const TODAY = '2026-06-09'
 const TOMORROW = '2026-06-10'
 
 let n = 0
-/** a session finished `d` days before Tuesday the 9th */
+/** a session finished `d` days before Tuesday the 9th, marked done as it
+    ended (the length a history reads is the span to that mark) */
 const done = (d: number, title: string, tag: Tag, startMin: number, min: number): MemoryEvent => ({
   id: `e${n++}`,
-  ts: TUE(9).getTime() - d * 86_400_000,
+  ts: new Date(2026, 5, 9 - d, 0, startMin + min).getTime(),
   kind: 'completed',
   dayKey: `2026-06-${String(9 - d).padStart(2, '0')}`,
   title,
@@ -136,11 +137,17 @@ describe('task 90 item 1: a list typed in chat is a braindump for the day it nam
     }
   )
 
-  it('"tonight: partner time" lands today in the evening', async () => {
+  /* budget review is work, which MEW places in the day, so its evening comes
+     from "tonight" alone */
+  it.each([
+    ['tonight: partner time', 'partner time'],
+    ['tonight: budget review', 'budget review'],
+    ['plan tonight: budget review', 'budget review'],
+  ])('"%s" lands today in the evening', async (line, title) => {
     await boot(TUE(9), HISTORY)
-    await say('tonight: partner time')
+    await say(line)
     const made = added().filter((b) => !b.placedBy)
-    expect(made.map((b) => [b.title, b.dayKey])).toEqual([['partner time', TODAY]])
+    expect(made.map((b) => [b.title, b.dayKey])).toEqual([[title, TODAY]])
     expect(made[0].startMin, 'from the evening on').toBeGreaterThanOrEqual(18 * 60 + 30)
   })
 
@@ -196,7 +203,7 @@ describe('task 90 item 6: a block in a taught meal window says so, and where the
     expect(added(), 'the week starts empty').toEqual([])
     await say('block paperwork 1h tomorrow at 12:00')
     expect(receipt()).toContain(
-      'tomorrow 12:00–13:00 is held for paperwork — it sits in your 11:00–13:30 window for lunch, and lunch still fits there at 11:00–12:00'
+      'Wednesday 12:00–13:00 is held for paperwork — it sits in your 11:00–13:30 window for lunch, and lunch still fits there at 11:00–12:00'
     )
   })
 
@@ -211,7 +218,7 @@ describe('task 90 item 6: a block in a taught meal window says so, and where the
     )
     await say('plan paperwork 1h tomorrow')
     expect(receipt()).toContain(
-      'tomorrow 12:00–13:00 is held for paperwork — it sits in your 11:00–13:30 window for lunch, and that window is full that day'
+      'Wednesday 12:00–13:00 is held for paperwork — it sits in your 11:00–13:30 window for lunch, and that window is full that day'
     )
   })
 
