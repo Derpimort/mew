@@ -3831,7 +3831,7 @@ export const useMew = create<MewState>((set, get) => {
 
   /** A tap on a way back whose copy is on disk and out of reach: the week
       and the copy stay as they are, the chip stays, one line says so. */
-  function snapshotUnread(which: 'restore' | 'put-back', tapId?: string) {
+  function snapshotUnread(which: Snapshot, tapId?: string) {
     /* task 141's tap carries a put-back line's id (task 118), so a later tap
        counts it as no change since the restore; a copy that does not parse
        (#291 J2) says it as a chat line, as its own test pins */
