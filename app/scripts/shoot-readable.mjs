@@ -10,6 +10,12 @@
    B · In every state shot, every visible text run is 10 px or more as drawn: its font
        size times the scale it is drawn at (an SVG label's screen matrix, a transformed
        box's ratio). Under 10 px fails, and the line names the run.
+   C · Room for the glyphs (task 89, round 2), from pixels at 2x. Each one-line Week
+       tile in view, at 1440x900 and 1280x720: its title is painted one vivid colour
+       and shot as drawn and with nothing clipping it up or down; the two must show
+       the same glyph height (none cut), and the glyphs sit 0.5 px or more inside the
+       tile. The first-run dial: 'MIN LEFT' clears the needle's hub by 4 px or more
+       and does not touch the ring.
    Shots: shots/readable/<state>-<theme>.png.
    Usage: node scripts/shoot-readable.mjs [baseUrl] */
 
@@ -206,6 +212,129 @@ const SMALL_TEXT = (min) => {
   return out
 }
 
+/** C: the device pixels an element's own paint owns inside clip (at `scale`): the
+    element painted vivid (so it shows on any background), then with `hide` applied.
+    `deep` paints its descendants too. */
+const VIVID = {
+  color: '#ff00ff',
+  '-webkit-text-fill-color': '#ff00ff',
+  fill: '#ff00ff',
+  opacity: '1',
+}
+const NO_TEXT = {
+  color: 'transparent',
+  '-webkit-text-fill-color': 'transparent',
+  fill: 'transparent',
+}
+const inkOf = async (
+  on,
+  el,
+  clip,
+  { hide = NO_TEXT, paint = VIVID, deep = false, scale = SCALE } = {}
+) => {
+  const style = (props) =>
+    el.evaluate(
+      (n, [p, d]) => {
+        for (const m of d ? [n, ...n.querySelectorAll('*')] : [n]) {
+          if (m.dataset.inkWas === undefined) m.dataset.inkWas = m.getAttribute('style') ?? ''
+          for (const [k, v] of Object.entries(p)) m.style.setProperty(k, v, 'important')
+        }
+      },
+      [props, deep]
+    )
+  await style(paint)
+  const drawn = await on.screenshot({ clip })
+  await style(hide)
+  const bare = await on.screenshot({ clip })
+  await el.evaluate((n) => {
+    for (const m of [n, ...n.querySelectorAll('[data-ink-was]')]) {
+      const was = m.dataset.inkWas
+      if (was === undefined) continue
+      if (was) m.setAttribute('style', was)
+      else m.removeAttribute('style')
+      delete m.dataset.inkWas
+    }
+  })
+  const [a, b] = await Promise.all([pixels(drawn), pixels(bare)])
+  const w = Math.round(clip.width * scale)
+  const out = []
+  for (let i = 0; i < a.length; i += 4) {
+    if (Math.abs(a[i] - b[i]) + Math.abs(a[i + 1] - b[i + 1]) + Math.abs(a[i + 2] - b[i + 2]) < 12)
+      continue
+    out.push([(i / 4) % w, Math.floor(i / 4 / w)])
+  }
+  return out
+}
+const rowsOf = (pts) => {
+  if (!pts.length) return null
+  const ys = pts.map(([, y]) => y)
+  const lo = Math.min(...ys)
+  const hi = Math.max(...ys)
+  return { lo, hi, h: hi - lo + 1 }
+}
+const nearest = (a, b, scale = SCALE) => {
+  let best = Infinity
+  for (const [x1, y1] of a)
+    for (const [x2, y2] of b) best = Math.min(best, (x1 - x2) ** 2 + (y1 - y2) ** 2)
+  return Math.sqrt(best) / scale
+}
+
+/** C: every one-line Week tile in view keeps its title's glyphs whole and inside it */
+const glyphRoom = async (label, on) => {
+  const tiles = on.locator('.nxb-blk.thin')
+  const vp = on.viewportSize()
+  let worstCut = 0
+  let least = { clear: Infinity, text: '' }
+  let n = 0
+  for (let i = 0; i < (await tiles.count()); i++) {
+    const tile = tiles.nth(i)
+    const title = tile.locator('.t')
+    if (!(await title.count()) || !(await tile.isVisible())) continue
+    const box = await tile.boundingBox()
+    if (!box || box.y < 60 || box.y + box.height > vp.height - 4) continue
+    const clip = {
+      x: Math.max(0, Math.floor(box.x) - 2),
+      y: Math.floor(box.y) - 8,
+      width: Math.ceil(box.width) + 4,
+      height: Math.ceil(box.height) + 16,
+    }
+    const drawn = rowsOf(await inkOf(on, title, clip, { deep: true }))
+    /* the same title with nothing clipping it up or down (it still ends in its
+       ellipsis across) */
+    await tile.evaluate((t) => {
+      for (const [m, props] of [
+        [t, { overflow: 'visible', 'z-index': '60' }],
+        [t.querySelector('.t'), { 'overflow-x': 'clip', 'overflow-y': 'visible' }],
+      ]) {
+        m.dataset.roomWas = m.getAttribute('style') ?? ''
+        for (const [k, v] of Object.entries(props)) m.style.setProperty(k, v, 'important')
+      }
+    })
+    const free = rowsOf(await inkOf(on, title, clip, { deep: true }))
+    await tile.evaluate((t) => {
+      for (const m of [t, t.querySelector('.t')]) {
+        if (m.dataset.roomWas) m.setAttribute('style', m.dataset.roomWas)
+        else m.removeAttribute('style')
+        delete m.dataset.roomWas
+      }
+    })
+    if (!drawn || !free) continue
+    n++
+    const text = ((await title.textContent()) ?? '').trim()
+    worstCut = Math.max(worstCut, free.h - drawn.h)
+    const top = (box.y - clip.y) * SCALE
+    const bottom = (box.y + box.height - clip.y) * SCALE
+    const clear = Math.min(drawn.lo - top, bottom - (drawn.hi + 1)) / SCALE
+    if (clear < least.clear) least = { clear, text }
+  }
+  check(
+    n > 0 && worstCut <= 1 && least.clear >= 0.5,
+    n
+      ? `${label}: ${n} one-line tiles, every title whole (the most any loses: ${worstCut} device px), its glyphs ${least.clear.toFixed(2)} px or more inside the tile ("${least.text.slice(0, 24)}")`
+      : `${label}: no one-line tile in view to measure`
+  )
+}
+
 const sizes = async (label, on = page) => {
   const small = await on.evaluate(SMALL_TEXT, MIN_PX)
   check(
@@ -216,9 +345,39 @@ const sizes = async (label, on = page) => {
   )
 }
 
+/** C: the first-run dial's caption clears the needle's hub and the ring */
+const dialRoom = async (mode, on) => {
+  const art = await on.locator('.ob-art').first().boundingBox()
+  const clip = {
+    x: Math.floor(art.x),
+    y: Math.floor(art.y),
+    width: Math.ceil(art.width),
+    height: Math.ceil(art.height),
+  }
+  const svg = '.ob-art-svg'
+  const cap = await inkOf(on, on.locator('.ob-art-cap'), clip)
+  const hub = await inkOf(on, on.locator(`${svg} circle[r="4"]`).first(), clip, {
+    hide: { fill: 'transparent' },
+    paint: { fill: '#ff00ff' },
+  })
+  const ring = await inkOf(on, on.locator(`${svg} circle[r="34"]`).first(), clip, {
+    hide: { stroke: 'transparent' },
+    paint: { stroke: '#ff00ff', opacity: '1' },
+  })
+  const toHub = nearest(cap, hub)
+  const toRing = nearest(cap, ring)
+  check(
+    cap.length > 0 && hub.length > 0 && toHub >= 4 && toRing > 0.5,
+    `${mode} onboarding dial: 'MIN LEFT' is ${toHub.toFixed(2)} px from the needle's hub (4 or more) and ${toRing.toFixed(2)} px from the ring`
+  )
+}
+
 /* B on a fresh profile: the first-run tour's three cards and its three guided steps */
 const onboarding = async (mode) => {
-  const fresh = await browser.newContext({ viewport: { width: 1440, height: 900 } })
+  const fresh = await browser.newContext({
+    viewport: { width: 1440, height: 900 },
+    deviceScaleFactor: SCALE,
+  })
   const tour = await fresh.newPage()
   tour.on('pageerror', (e) => pageErrors.push(e.message))
   await tour.goto(clockUrl(base, '9:40'))
@@ -227,6 +386,7 @@ const onboarding = async (mode) => {
   for (const step of ['tour 1', 'tour 2', 'tour 3']) {
     await tour.waitForTimeout(400)
     await sizes(`${mode} onboarding ${step}`, tour)
+    if (step === 'tour 1') await dialRoom(mode, tour)
     await tour.click('.ob-nav .btn-primary')
   }
   for (const step of ['step 1', 'step 2']) {
@@ -295,6 +455,27 @@ for (const mode of ['carbon', 'white']) {
   await measure(`${mode} the Week dock's hint`, '.wk-dock-hint')
   await sizes(`${mode} week`)
   await page.screenshot({ path: `${outDir}/week-${mode}.png` })
+  await glyphRoom(`${mode} week 1440x900`, page)
+  /* the same tiles at laptop size */
+  const laptop = await browser.newContext({
+    viewport: { width: 1280, height: 720 },
+    deviceScaleFactor: SCALE,
+    bypassCSP: true,
+  })
+  const small = await laptop.newPage()
+  small.on('pageerror', (e) => pageErrors.push(e.message))
+  await small.goto(clockUrl(base, '11:09'))
+  await small.waitForSelector('.nx-stage', { timeout: 15000 })
+  await small.evaluate(
+    (m) => window.__mewConfigure?.({ hasSeenOnboarding: true, themeMode: m }),
+    mode
+  )
+  await small.waitForSelector('.ob-scrim', { state: 'detached', timeout: 5000 }).catch(() => {})
+  await small.click('.seg2 button:has-text("Week")')
+  await small.waitForSelector('.nxb-hl')
+  await small.waitForTimeout(800)
+  await glyphRoom(`${mode} week 1280x720`, small)
+  await laptop.close()
 
   /* the search palette: its group heads ("blocks", "captures", "chat") */
   await page.keyboard.press('Control+Shift+F')
