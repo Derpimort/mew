@@ -5414,21 +5414,34 @@ export const useMew = create<MewState>((set, get) => {
     else queueMicrotask(() => post([msg]))
   }
 
-  /** The one-day chip: the series' first block stays, on its own, and the
-      rest of the series is taken back. One undo step brings the series back. */
+  /** The one-day chip: the series' first block stays, on its own, and what
+      is still open of the rest is taken back, as a series removal takes it
+      (removeSeriesFollowing): one already done stays as it is, and the line
+      says so. One undo step brings the series back. */
   function keepOneOfSeries(seriesId: string): string {
     const s = get()
     const parts = seriesParts(s.blocks, seriesId)
     if (!parts) return 'That series has already left the week, so the week stays as it is.'
     const { first, others } = parts
+    const open = others.filter((b) => b.status === 'open')
+    const stays = others.filter((b) => b.status === 'done').length
     const { recurringBlockId: _series, rrule: _rrule, ...one } = first
-    const gone = new Set(others.map((b) => b.id))
+    const gone = new Set(open.map((b) => b.id))
     const name = baseOf(first.title)
     snapshotForUndo()
     return runChange('remove', { query: name }, () => {
       if (gone.has(s.lastReferent?.blockId ?? '')) clearReferent()
       setBlocks(s.blocks.filter((b) => !gone.has(b.id)).map((b) => (b.id === first.id ? one : b)))
-      return `${name.charAt(0).toUpperCase()}${name.slice(1)} is held ${placementLabel(one, dayKey(new Date(s.nowMs)))} on its own; the rest of the series (${others.length} block${others.length === 1 ? '' : 's'}) is taken back.`
+      const said = [
+        open.length
+          ? `the rest of the series (${open.length} block${open.length === 1 ? '' : 's'}) is taken back`
+          : '',
+        stays
+          ? `the ${stays === 1 ? 'one' : stays} already done ${stays === 1 ? 'stays as it is' : 'stay as they are'}`
+          : '',
+      ].filter(Boolean)
+      const held = `${name.charAt(0).toUpperCase()}${name.slice(1)} is held ${placementLabel(one, dayKey(new Date(s.nowMs)))} on its own`
+      return said.length ? `${held}; ${said.join(', and ')}.` : `${held}.`
     })
   }
 
