@@ -1538,6 +1538,8 @@ function offerMsg(offer: ToolOffer): ChatMessage {
       label: 'do it',
       reply: 'do it',
       appliesTool: { name: offer.name, input: offer.input, line: offer.line },
+      /* an offer stays live through later turns until it is taken (ui-tester 6) */
+      lasting: true,
       /* "do it" holds nothing a reply reader can draw: its preview says so, and
          the line above names the change */
       preview: previewOf(today, [], [], { unresolved: true }),
@@ -1546,6 +1548,7 @@ function offerMsg(offer: ToolOffer): ChatMessage {
       id: `${OFFER_KEEP}${n}`,
       label: 'keep things as they are',
       reply: 'keep things as they are',
+      lasting: true,
       preview: previewOf(today, []),
     },
   ])
@@ -5532,6 +5535,8 @@ export const useMew = create<MewState>((set, get) => {
      pages its search returned: none until they arrive, then those (review R2) */
   type TurnLinks = { urls: string[]; rows: string[] }
   let turnLinks: TurnLinks | null = null
+  /* SEC 3: the turn's offers, posted once it ends, under its reply */
+  let heldOffers: ChatMessage[] = []
   /* whenTurnSettles' waiters: each re-checks the gate when a turn settles, so a
      message queued behind the turn (#280) keeps it waiting */
   let settleWaiters: (() => void)[] = []
@@ -5576,7 +5581,12 @@ export const useMew = create<MewState>((set, get) => {
      message only: the entry after that clears it, and a change made in the
      meantime replaces it, so an undo always takes back the newest change. */
   let snapshotHolds = false
+  /* SEC 3: offer taps in a row share the first tap's snapshot (runOffered) */
+  let keepSnapshot = false
+  let offerTaps = 0
   function snapshotForUndo() {
+    if (keepSnapshot && preMutationSnapshot) return
+    offerTaps = 0
     const s = get()
     preMutationSnapshot = {
       blocks: s.blocks,
@@ -5665,8 +5675,23 @@ export const useMew = create<MewState>((set, get) => {
     call: { name: string; input: unknown }
   ) {
     const mark = weekMark()
-    const said = await tools.runTool(call.name, call.input, makeExecutor())
-    post([mewMsg(tools.offerDone(changedSince(mark), undoWouldAct(), said))])
+    /* taps in a row are one undo step (ui-tester 2): while the week stands as
+       the last tap left it, this tap keeps that tap's snapshot, so one "undo
+       that" takes back every tap since the first */
+    const chained = offerTaps > 0 && undoWouldAct()
+    keepSnapshot = chained
+    let said: string
+    try {
+      said = await tools.runTool(call.name, call.input, makeExecutor())
+    } finally {
+      keepSnapshot = false
+    }
+    offerTaps = chained ? offerTaps + 1 : 1
+    const changed = changedSince(mark)
+    /* an ask the change put on screen (which block?) speaks for itself; its
+       words for the model stay with the model (ui-tester 10) */
+    if (said.startsWith(CHOICES_POSTED) && !changed.length) return
+    post([mewMsg(tools.offerDone(changed, undoWouldAct(), said, offerTaps))])
   }
   /** what changed the week since `mark`, as the owner would name it (empty: nothing) */
   function changedSince(mark: WeekMark): string[] {
@@ -9285,8 +9310,10 @@ export const useMew = create<MewState>((set, get) => {
       today: () => dayKey(new Date(get().nowMs)),
       offer: (offer) => {
         onAct()
-        closeStreamRow()
-        post([offerMsg(offer)])
+        /* a turn posts its offers once it ends, under its reply; outside a
+           turn an offer posts at once, as a nudge does */
+        if (turnInFlight) heldOffers.push(offerMsg(offer))
+        else post([offerMsg(offer)])
       },
     }
     return exec
@@ -9739,6 +9766,7 @@ export const useMew = create<MewState>((set, get) => {
       set({ thinking: true })
       turnInFlight = true // executors' nudges park until this turn finishes (#115)
       turnLinks = null
+      heldOffers = []
       /* "undo that" reaches MEW's last change through this one message (#120,
          #162, #293): a snapshot taken before this entry survives it once, and
          one older than that clears here */
@@ -10012,9 +10040,17 @@ export const useMew = create<MewState>((set, get) => {
            stopSpeaking() can't abort the next turn (#117). */
         set({ thinking: false, workingStatus: null })
         turnInFlight = false
+        const links = turnLinks as TurnLinks | null // set by the executor, mid-turn
         turnLinks = null
         if (turnAbort === abort) turnAbort = null
         flushPendingNudges()
+        /* SEC 3: the turn's offers come last, under its reply and any nudge it
+           held, where the eye is (ui-tester 3) */
+        if (heldOffers.length) {
+          const offers = heldOffers
+          heldOffers = []
+          post(links ? offers.map((m) => ({ ...m, linkable: links.urls })) : offers)
+        }
         /* callers waiting on whenTurnSettles re-check after this tick's queued
            send (#280, below) has had its chance to start the next turn */
         if (settleWaiters.length) {
@@ -10134,7 +10170,16 @@ export const useMew = create<MewState>((set, get) => {
          authority (same gate send() queues on, #280): `thinking` alone is too
          narrow — it flips off at the first streamed token while the turn
          keeps running. */
-      if (turnInFlight) return
+      if (turnInFlight) {
+        /* SEC 3 (review 7): an offer tapped while a reply runs is made once
+           that reply is done */
+        const c = get()
+          .chat.find((m) => m.id === msgId)
+          ?.choices?.find((x) => x.id === choiceId)
+        if (c?.appliesTool || c?.id.startsWith(OFFER_KEEP))
+          return whenTurnSettles().then(() => get().pickChoice(msgId, choiceId))
+        return
+      }
       /* #96: a pick starts a turn, so its pick-time checks (#89) read the same
          synced clock the spoken reply will — right after midnight, before a
          tick, the check and the executor both say Wednesday */
@@ -10166,7 +10211,8 @@ export const useMew = create<MewState>((set, get) => {
       if (choice.appliesTool) {
         if (!tools) return get().noteNotLoaded(NOT_LOADED.offer)
         const now = get().chat.find((m) => m.id === msgId)
-        if (turnInFlight || !now || !choicesActive(get().chat, now)) return
+        if (turnInFlight) return whenTurnSettles().then(() => get().pickChoice(msgId, choiceId))
+        if (!now || !choicesActive(get().chat, now)) return
       }
       set((st) => ({
         chat: st.chat.map((m) =>

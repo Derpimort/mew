@@ -316,6 +316,10 @@ describe("the offer's lines", () => {
       'Done: Paperwork was removed, Q3 deck was removed.'
     )
     expect(offerDone([], true, 'Kept the rule "gym: 07:00".')).toBe('Kept the rule "gym: 07:00".')
+    /* taps in a row are one undo step (ui-tester check 2) */
+    expect(offerDone(['Q3 deck changed'], true, 'x', 3)).toBe(
+      'Done: Q3 deck changed. "undo that" takes back these 3 taps together.'
+    )
   })
 })
 
@@ -420,8 +424,11 @@ describe('how each route learns that its turn searched', () => {
       ])
     ).toEqual(['text-delta', 'tool-call*', 'tool-result*', 'tool-call*'])
     expect(await run([{ type: 'source' }])).toEqual(['source*'])
-    /* MEW's own tool call is no search */
+    /* MEW's own tool call is no search, and nor is its result (review nit 8: one
+       predicate for the provider's stream and the SDK's) */
     expect(await run([{ type: 'tool-call' }, { type: 'finish' }])).toEqual(['tool-call', 'finish'])
+    expect(await run([{ type: 'tool-result' }])).toEqual(['tool-result'])
+    expect(await run([{ type: 'tool-result', providerExecuted: true }])).toEqual(['tool-result*'])
   })
 
   it('the plan route: the WebSearch tool use, partial or whole, and nothing else', () => {

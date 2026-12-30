@@ -29,7 +29,7 @@ import type { PlanMode } from '../../domain/types'
 import type { ChatTurn, ConverseChunk, ModelPort, ToolExecutor, WeekContext } from './types'
 import { contextBlock, MEW_VOICE } from './types'
 import { mewTools, runTool } from './tools'
-import { searchWatch } from './webGate'
+import { isWebPart, searchWatch } from './webGate'
 import { PROVIDER_CONTRACT, anthropicThinking } from './contract'
 import { logger } from '../logger'
 import { noteChatGptPlanError } from './planState'
@@ -202,10 +202,6 @@ export function createAiAdapter(spec: AiAdapterSpec): ModelPort {
           linkableSent = urls.length
           yield { linkable: urls }
         }
-        const webPart = (part: { type: string; providerExecuted?: boolean }) =>
-          part.type === 'source' ||
-          ((part.type === 'tool-call' || part.type === 'tool-result') &&
-            part.providerExecuted === true)
         /* the reply's words, so a keyed answer that quotes the evidence table
            can pin its paper when the provider returned no pages */
         let replyText = ''
@@ -404,7 +400,7 @@ export function createAiAdapter(spec: AiAdapterSpec): ModelPort {
                 finishReason = part.finishReason
                 break
             }
-            if (webPart(part)) yield* linkableNow()
+            if (isWebPart(part)) yield* linkableNow()
           }
           yield* epilogue()
           return
@@ -464,7 +460,7 @@ export function createAiAdapter(spec: AiAdapterSpec): ModelPort {
               finishReason = part.finishReason
               break
           }
-          if (webPart(part)) yield* linkableNow()
+          if (isWebPart(part)) yield* linkableNow()
         }
         // a thinking-only turn (no text, no tool) still surfaces its plan
         yield* flushReasoning()

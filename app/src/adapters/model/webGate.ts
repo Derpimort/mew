@@ -386,12 +386,14 @@ export function offerBody(line: string): string {
 }
 
 /** The line after the owner's tap: what changed the week, or the executor's own
-    words for a change outside it (a rule). */
-export function offerDone(changed: string[], undo: boolean, said: string): string {
+    words for a change outside it (a rule). `taps`: the offer taps in a row that
+    one "undo that" takes back together. */
+export function offerDone(changed: string[], undo: boolean, said: string, taps = 1): string {
   if (!changed.length) return said
   const named =
     changed.length > 1 ? `${changed.slice(0, -1).join(', ')}, ${changed.at(-1)}` : changed[0]
-  return `Done: ${named}.${undo ? ' "undo that" takes it back.' : ''}`
+  const back = taps > 1 ? `takes back these ${taps} taps together` : 'takes it back'
+  return `Done: ${named}.${undo ? ` "undo that" ${back}.` : ''}`
 }
 
 /** What the model reads in place of the change: the offer is on screen. */
@@ -427,12 +429,14 @@ export function gate(
 
 type StreamPart = { type: string; providerExecuted?: boolean }
 
-/** A part of the provider's own stream that means the turn has read the web: a
-    tool the provider ran (its search), that tool's result, or a source. */
+/** A stream part that means the turn has read the web: a source, or a call or
+    result of a tool the provider ran (its search). One test for both streams it
+    reads: the provider's own (searchWatch below, where the search's call comes
+    first and carries the flag) and the SDK's full stream (aiAdapter), where
+    MEW's own tools' results pass too, unflagged. */
 export const isWebPart = (part: StreamPart): boolean =>
   part.type === 'source' ||
-  part.type === 'tool-result' ||
-  (part.type === 'tool-call' && part.providerExecuted === true)
+  ((part.type === 'tool-call' || part.type === 'tool-result') && part.providerExecuted === true)
 
 /** A model middleware that calls `onSearch` as a web part passes, before the SDK's
     tool runner sees the parts after it: a change the model calls after a search,

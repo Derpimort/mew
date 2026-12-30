@@ -87,7 +87,9 @@ vi.mock('../../adapters/desktop', () => ({
   setCaptureHotkey: async () => {},
 }))
 
-import { makeExecutor, useMew } from '../store'
+import { makeExecutor, turnInFlightNow, useMew } from '../store'
+import { choicesActive } from '../../domain/choices'
+import { CHOICES_POSTED } from '../../adapters/model/choicesPosted'
 import { runTool } from '../../adapters/model/tools'
 import { startMcpBridge } from '../../adapters/mcp/bridge'
 import { LogLine } from '../../ui/components/SessionLog'
@@ -439,6 +441,105 @@ describe.each(Object.keys(ROUTES) as (keyof typeof ROUTES)[])('SEC 3 on the %s r
     expect(reply.linkable).toBeUndefined()
     const html = renderToStaticMarkup(<LogLine msg={reply} />)
     expect(html).toContain(`href="${LEAK}"`)
+  })
+})
+
+/* a turn with no search that only answers, on either route */
+const plainReply = (route: 'key' | 'plan') => {
+  if (route === 'key')
+    wire.replies = [[start(), ...citedText(0, 'Noted.', []), ...finish('end_turn')]]
+  else
+    shell.send.mockImplementation(async (id: string) =>
+      queueMicrotask(() => {
+        shell.say(id, INIT)
+        shell.say(id, delta('text_delta', 'Noted.'))
+        shell.say(id, RESULT)
+      })
+    )
+}
+/* a searched turn whose model makes these calls, on either route */
+const searchedWith = (route: 'key' | 'plan', calls: [string, unknown][]) => {
+  if (route === 'key')
+    wire.replies = [
+      [
+        start(),
+        ...searchBlocks(0, 'srvtoolu_1', [{ url: PAGE.url, title: ATTACK }]),
+        ...calls.flatMap(([name, input], i) => toolUse(i + 2, `toolu_${i}`, name, input)),
+        ...finish('tool_use'),
+      ],
+      [start(), ...citedText(0, 'It is on screen.', []), ...finish('end_turn')],
+    ]
+  else
+    shell.send.mockImplementation(async (id: string) =>
+      queueMicrotask(async () => {
+        shell.say(id, INIT)
+        for (const line of search('toolu_ws')) shell.say(id, line)
+        shell.say(id, answered('toolu_ws', [PAGE], true, 'a question', ATTACK))
+        for (const [name, input] of calls) await callMew(id, name, input)
+        shell.say(id, delta('text_delta', 'It is on screen.'))
+        shell.say(id, RESULT)
+      })
+    )
+}
+const indexOf = (m: ChatMessage) => useMew.getState().chat.findIndex((x) => x.id === m.id)
+
+/* ui-tester-putback's run of #302 (rlx team show 4717): the offers as the owner meets
+   them, on both routes */
+describe.each(['key', 'plan'] as const)('SEC 3 offers in use on the %s route', (route) => {
+  it('the offers come under the reply, where the eye is (check 3)', async () => {
+    await ROUTES[route].run(true)
+    const reply = indexOf(replyRow())
+    for (const o of offers()) expect(indexOf(o.msg)).toBeGreaterThan(reply)
+  })
+
+  it('taps in a row are one undo step: one "undo that" takes back the clear and the rule (check 2)', async () => {
+    const { before } = await ROUTES[route].run(true)
+    await tap(offerOf('clear_blocks'))
+    await tap(offerOf('remember'))
+    expect(week()).not.toEqual(before)
+    expect(memoryRows()).toBe(1)
+    await undoOnce()
+    expect(week()).toEqual(before)
+    expect(memoryRows()).toBe(0)
+  })
+
+  it('an offer stays live through a later turn, and its tap acts (check 6)', async () => {
+    await ROUTES[route].run(true)
+    plainReply(route)
+    await turn('thanks')
+    const o = offerOf('clear_blocks')
+    expect(choicesActive(useMew.getState().chat, o.msg)).toBe(true)
+    expect(o.msg.choices!.every((c) => c.lasting)).toBe(true) // focus goes to the composer after a tap
+    await tap(o)
+    expect(week().filter(([id]) => id === 'paper' || id === 'deck')).toEqual([])
+  })
+
+  it('a tap while a reply runs is made once that reply is done (review 7)', async () => {
+    await ROUTES[route].run(true)
+    plainReply(route)
+    const next = turn('thanks')
+    for (let i = 0; i < 200 && !turnInFlightNow(); i++) await Promise.resolve()
+    expect(turnInFlightNow()).toBe(true)
+    const tapped = tap(offerOf('clear_blocks'))
+    await next
+    await tapped
+    expect(week().filter(([id]) => id === 'paper' || id === 'deck')).toEqual([])
+    expect(lastLine()).toMatch(/^Done: /)
+  })
+
+  it('a tap whose change asks first shows the ask, and the model’s words stay with the model (check 10)', async () => {
+    await boot(route)
+    useMew.setState((st) => ({
+      blocks: st.blocks.map((b) => (b.id === 'paper' ? { ...b, status: 'done' as const } : b)),
+    }))
+    searchedWith(route, [['remove_blocks', { query: 'Paperwork' }]])
+    await turn('should I drop the paperwork?')
+    await tap(offerOf('remove_blocks'))
+    const chat = useMew.getState().chat
+    expect(chat.some((m) => m.nudgeType === 'remove-done')).toBe(true)
+    expect(
+      chat.filter((m) => m.body.includes(CHOICES_POSTED) || /END your turn/.test(m.body))
+    ).toEqual([])
   })
 })
 
