@@ -1,0 +1,795 @@
+/* The desktop shell's side of the desktop adapter (PERF 6): the Tauri calls
+   behind adapters/desktop.ts, in their own chunk. desktop.ts loads it only
+   inside the shell, so the web's first load carries none of it. The shell
+   exposes its API on `window.__TAURI__` (withGlobalTauri), so the web bundle
+   carries zero @tauri-apps packages in its module graph. Backup writes are
+   silent-but-logged — the backup must never block the week. */
+
+import { logger } from './logger'
+import type { Caller, McpHttpRequest, McpHttpResponse } from './mcp/server'
+import { CLAUDE_SETUP_URL, isTauri, OAUTH_PORTS, SNAPSHOT_FILE, type Snapshot } from './desktop'
+
+const log = logger.withContext('desktop')
+
+interface TauriFs {
+  mkdir(path: string, opts: { baseDir: number; recursive?: boolean }): Promise<void>
+  writeTextFile(
+    path: string,
+    contents: string,
+    opts: { baseDir: number; mode?: number }
+  ): Promise<void>
+  readTextFile(path: string, opts: { baseDir: number }): Promise<string>
+  readDir(path: string, opts: { baseDir: number }): Promise<{ name: string }[]>
+  remove(path: string, opts: { baseDir: number }): Promise<void>
+}
+
+/* SEC 2: every copy MEW writes to Documents/MEW is the owner's alone to
+   read: the fs plugin opens a new file with this mode on unix (Windows
+   ignores it). A file already there keeps the mode it has. */
+const PRIVATE = { mode: 0o600 } as const
+
+interface TauriApi {
+  fs: TauriFs
+  path: {
+    BaseDirectory: { Document: number }
+    documentDir(): Promise<string>
+    join(...parts: string[]): Promise<string>
+  }
+  opener: { openPath(path: string): Promise<void>; openUrl(url: string): Promise<void> }
+  window: {
+    getCurrentWindow(): {
+      onCloseRequested(
+        cb: (e: { preventDefault(): void }) => void | Promise<void>
+      ): Promise<unknown>
+    }
+  }
+  core: { invoke<T>(cmd: string, args?: Record<string, unknown>): Promise<T> }
+  event: { listen<T>(name: string, cb: (e: { payload: T }) => void): Promise<() => void> }
+}
+
+const api = (): TauriApi | null =>
+  isTauri() ? ((window as unknown as { __TAURI__?: TauriApi }).__TAURI__ ?? null) : null
+
+const DIR = 'MEW'
+const LATEST = `${DIR}/mew-backup.json`
+const KEEP = 14
+const DATED = /^mew-backup-(\d{4}-\d{2}-\d{2})\.json$/
+/* DS-1: the files a restore offer may read: mew-backup.json, or a copy kept
+   from it. A name from settings is checked here, so it never reaches outside
+   the folder */
+const OFFERABLE = /^mew-backup(-kept-\d{4}-\d{2}-\d{2}(-\d+)?)?\.json$/
+const LATEST_NAME = 'mew-backup.json'
+
+/* local calendar date — backups rotate on the user's day, not UTC's */
+const localDay = (): string => {
+  const d = new Date()
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+}
+
+/** Latest snapshot + a dated rotation, pruned to the newest KEEP days. */
+export async function writeBackup(json: string): Promise<void> {
+  const t = api()
+  if (!t) return
+  try {
+    const baseDir = t.path.BaseDirectory.Document
+    await t.fs.mkdir(DIR, { baseDir, recursive: true })
+    await t.fs.writeTextFile(LATEST, json, { baseDir, ...PRIVATE })
+    await t.fs.writeTextFile(`${DIR}/mew-backup-${localDay()}.json`, json, { baseDir, ...PRIVATE })
+    const entries = await t.fs.readDir(DIR, { baseDir })
+    const dated = entries
+      .map((e) => e.name)
+      .filter((n) => DATED.test(n))
+      .sort() // ISO dates sort chronologically
+    for (const stale of dated.slice(0, Math.max(0, dated.length - KEEP))) {
+      await t.fs.remove(`${DIR}/${stale}`, { baseDir })
+    }
+  } catch (err) {
+    log.warn('backup/write', { note: 'will retry on the next change' }, err)
+  }
+}
+
+/** MEMORY S6: the copy kept from before the brain became where memory is
+    kept. Undated, so the rotation above never prunes it. */
+const BEFORE_BRAIN = `${DIR}/mew-backup-before-brain.json`
+
+/** Keep the local copy as it is before memory moves into the brain. The
+    first one written is the one kept: a later move (another brain, or a move
+    picked up again) leaves it as it is. true once it is on disk, false when
+    it could not be written, null in a plain browser (no disk to keep it on). */
+export async function writeSafetyBackup(json: () => Promise<string>): Promise<boolean | null> {
+  const t = api()
+  if (!t) return null
+  const baseDir = t.path.BaseDirectory.Document
+  try {
+    await t.fs.readTextFile(BEFORE_BRAIN, { baseDir })
+    return true
+  } catch {
+    /* not there yet: write it */
+  }
+  try {
+    await t.fs.mkdir(DIR, { baseDir, recursive: true })
+    await t.fs.writeTextFile(BEFORE_BRAIN, await json(), { baseDir, ...PRIVATE })
+    return true
+  } catch (err) {
+    log.warn('backup/before-brain', { note: 'the move waits for this copy' }, err)
+    return false
+  }
+}
+
+/** MEMORY S6b: keep the copy from before a restore (or a put-back), in
+    place of the last one (desktop.ts names the two files). true once it is on
+    disk, false when it could not be written, null in a plain browser (no
+    disk: the store keeps it in memory instead). */
+export async function writeRestoreSnapshot(
+  json: string,
+  which: Snapshot = 'restore'
+): Promise<boolean | null> {
+  const t = api()
+  if (!t) return null
+  try {
+    const baseDir = t.path.BaseDirectory.Document
+    await t.fs.mkdir(DIR, { baseDir, recursive: true })
+    await t.fs.writeTextFile(`${DIR}/${SNAPSHOT_FILE[which]}`, json, { baseDir, ...PRIVATE })
+    return true
+  } catch (err) {
+    log.warn(`backup/before-${which}`, { note: 'the copy is kept in memory until a reload' }, err)
+    return false
+  }
+}
+
+/** The copy from before the last restore (or put-back), or null when there
+    is none (or no disk). */
+export async function readRestoreSnapshot(which: Snapshot = 'restore'): Promise<string | null> {
+  const t = api()
+  if (!t) return null
+  try {
+    return await t.fs.readTextFile(`${DIR}/${SNAPSHOT_FILE[which]}`, {
+      baseDir: t.path.BaseDirectory.Document,
+    })
+  } catch {
+    return null
+  }
+}
+
+/** DS-1: the backup a declined restore offer named, kept as
+    mew-backup-kept-<day>.json (a second one that day takes -2, -3, …). The
+    rotation above only prunes mew-backup-<day>.json, so it never reaches
+    these. The display path once the copy is on disk, null when it could not
+    be written (in a plain browser too). */
+export async function keepBackup(json: string): Promise<string | null> {
+  const t = api()
+  if (!t) return null
+  const baseDir = t.path.BaseDirectory.Document
+  try {
+    await t.fs.mkdir(DIR, { baseDir, recursive: true })
+    const names = new Set((await t.fs.readDir(DIR, { baseDir })).map((e) => e.name))
+    const day = localDay()
+    let name = `mew-backup-kept-${day}.json`
+    for (let n = 2; names.has(name); n++) name = `mew-backup-kept-${day}-${n}.json`
+    await t.fs.writeTextFile(`${DIR}/${name}`, json, { baseDir, ...PRIVATE })
+    return `Documents/${DIR}/${name}`
+  } catch (err) {
+    log.warn('backup/keep', { note: 'the earlier backup stays as it is until a copy is kept' }, err)
+    return null
+  }
+}
+
+/** DS-1: whether mew-backup.json (or the kept copy named) is on disk. When
+    the folder cannot be read the answer is yes, so a caller that keeps an
+    existing backup keeps it. */
+export async function hasBackup(file: string = LATEST_NAME): Promise<boolean> {
+  const t = api()
+  if (!t || !OFFERABLE.test(file)) return false
+  try {
+    const entries = await t.fs.readDir(DIR, { baseDir: t.path.BaseDirectory.Document })
+    return entries.some((e) => e.name === file)
+  } catch {
+    return true
+  }
+}
+
+/** mew-backup.json, or the kept copy named; null when it does not read. */
+export async function readBackup(file: string = LATEST_NAME): Promise<string | null> {
+  const t = api()
+  if (!t || !OFFERABLE.test(file)) return null
+  try {
+    return await t.fs.readTextFile(`${DIR}/${file}`, { baseDir: t.path.BaseDirectory.Document })
+  } catch {
+    return null
+  }
+}
+
+/** Date of the newest rotation — what "found a backup from <date>" says. */
+export async function latestBackupDate(): Promise<string | null> {
+  const t = api()
+  if (!t) return null
+  try {
+    const entries = await t.fs.readDir(DIR, { baseDir: t.path.BaseDirectory.Document })
+    const dates = entries
+      .map((e) => DATED.exec(e.name)?.[1])
+      .filter((d): d is string => !!d)
+      .sort()
+    return dates[dates.length - 1] ?? null
+  } catch {
+    return null
+  }
+}
+
+export async function openBackupFolder(): Promise<void> {
+  const t = api()
+  if (!t) return
+  try {
+    await t.opener.openPath(await t.path.join(await t.path.documentDir(), DIR))
+  } catch (err) {
+    log.warn('backup/open-folder', {}, err)
+  }
+}
+
+/** Close = hide-to-tray (#283): the shell intercepts CloseRequested and hides
+    the window, so the process (and this webview) lives on — quit is the tray
+    menu's job. The close is claimed FIRST, unconditionally: the guest wrapper
+    destroys the window whenever a handler returns unclaimed, which would tear
+    down what the shell just hid. Then a dirty backup flushes in the
+    background — the snapshot lands at the "I closed it" moment instead of
+    waiting out the 30s coalescer under a hidden window's throttled timers. */
+export function registerCloseFlush(isDirty: () => boolean, flush: () => Promise<void>): void {
+  const t = api()
+  if (!t) return
+  try {
+    const w = t.window.getCurrentWindow()
+    void w.onCloseRequested((e) => {
+      e.preventDefault()
+      if (!isDirty()) return
+      flush().catch((err) => log.warn('backup/close-time', {}, err))
+    })
+  } catch (err) {
+    log.warn('close-hook/unavailable', {}, err)
+  }
+}
+
+/** Raise the MEW window — show if hidden, unminimize, focus — for a
+    notification click that must land back on the week. The window ops live
+    behind one shell command (`focus_main_window`), so the webview needs no
+    core:window capability grants. Outside the shell, or if the shell
+    refuses, this quietly does nothing: the nudge still lives in chat. */
+export async function focusMainWindow(): Promise<void> {
+  const t = api()
+  if (!t) return
+  try {
+    await t.core.invoke('focus_main_window')
+  } catch (err) {
+    log.warn('focus/unavailable', {}, err)
+  }
+}
+
+/* ── OAuth loopback (Google blocks sign-in inside embedded webviews) ──── */
+
+/* Served by the loopback for every hit. The token arrives in the URL
+   FRAGMENT (implicit grant), which never reaches a server — this page
+   forwards it as a query string so the listener can see it. Everything is
+   inline (the one-shot listener serves no assets, and nothing on the key
+   path may load off-machine), so the carbon/default-pet terminal values are
+   frozen literals here. The script branches BEFORE claiming success: an
+   error= outcome must never read as connected — but its fragment is still
+   forwarded, so the app-side flow settles the same way a token does. */
+const OAUTH_RESPONSE_HTML = [
+  '<!doctype html><html><head><meta charset="utf-8"><meta name="color-scheme" content="dark"><title>MEW</title></head>',
+  "<body style=\"margin:0;min-height:100vh;display:grid;place-items:center;background:#060708;color:#8f97a3;font-family:'JetBrains Mono',ui-monospace,'SF Mono',monospace;font-size:13px;line-height:1.9\">",
+  '<main>',
+  '<p style="margin:0"><span style="color:#e9b96b;font-weight:600">mew</span> <span style="color:#555c66">❯</span> <span id="m">finishing sign-in…</span></p>',
+  '<p id="p" style="margin:6px 0 0;padding-left:6ch;color:#555c66;display:none">the key went straight to MEW on this device — this tab holds nothing</p>',
+  '</main>',
+  '<script>',
+  'var h = location.hash.slice(1)',
+  "var r = h + '&' + location.search.slice(1)",
+  "var m = document.getElementById('m')",
+  'function done() {',
+  '  if (/(^|&)error=/.test(r)) {',
+  '    m.textContent = "that didn\'t go through — head back to MEW and try again"',
+  "    m.style.color = '#ecedef'",
+  '  } else if (/(^|&)(access_token|code)=/.test(r)) {',
+  "    m.textContent = '✓ connected — you can close this tab'",
+  "    m.style.color = '#d4c8a8'",
+  "    document.getElementById('p').style.display = 'block'",
+  '    setTimeout(() => window.close(), 400)',
+  '  }',
+  '}',
+  "if (h) fetch('/?' + h).finally(done)",
+  'else done()',
+  '</scr' + 'ipt></body></html>',
+].join('\n')
+
+/** The state a loopback hit carries: from its query, or from a fragment (the
+    landing page re-posts a fragment as a query). Null when it carries none. */
+export function loopbackState(url: string): string | null {
+  try {
+    const u = new URL(url)
+    return u.searchParams.get('state') ?? new URLSearchParams(u.hash.slice(1)).get('state')
+  } catch {
+    return null
+  }
+}
+
+/** Run an OAuth round-trip through the system browser: start the loopback,
+    open the auth URL built for the bound port, resolve with the redirect URL
+    that carries the response. Times out rather than hang the Settings flow.
+    `state` is the value the auth URL sends: only a hit that brings it back
+    settles the sign-in (SEC 4). Any other hit on the loopback port (a local
+    process posting ?error=x, a page with another state) gets the landing page
+    and changes nothing. */
+export async function oauthLoopback(
+  state: string,
+  buildAuthUrl: (port: number) => string | Promise<string>,
+  timeoutMs = 120_000
+): Promise<string> {
+  const t = api()
+  if (!t) throw new Error('sign-in via the system browser needs the desktop shell')
+  const port = await t.core.invoke<number>('plugin:oauth|start', {
+    config: { ports: OAUTH_PORTS, response: OAUTH_RESPONSE_HTML },
+  })
+  const cleanups: Array<() => void> = []
+  try {
+    const redirect = new Promise<string>((resolve) => {
+      void t.event
+        .listen<string>('oauth://url', (e) => {
+          const url = String(e.payload)
+          /* first hit is the bare redirect (fragment stayed in the browser);
+             only the re-posted, response-bearing URL with this sign-in's own
+             state settles the flow (SEC 4). A hit the loopback could not read
+             is answered by the plugin and changes nothing here either. */
+          if (/[?&#](access_token|code|error)=/.test(url) && loopbackState(url) === state)
+            resolve(url)
+        })
+        .then((un) => cleanups.push(un))
+    })
+    const timeout = new Promise<never>((_, reject) => {
+      const id = setTimeout(
+        () =>
+          reject(
+            new Error(
+              `sign-in timed out after ${Math.round(timeoutMs / 1000)}s — the browser tab may have been closed`
+            )
+          ),
+        timeoutMs
+      )
+      cleanups.push(() => clearTimeout(id))
+    })
+    await Promise.resolve(buildAuthUrl(port)).then((url) => t.opener.openUrl(url))
+    /* a settled redirect (token OR error) means the human is done in the
+       browser — raise MEW so the leftover tab isn't their problem. Never on
+       timeout: nobody came back. Best-effort per focusMainWindow's contract. */
+    return await Promise.race([
+      redirect.then(
+        (url) => {
+          void focusMainWindow()
+          return url
+        },
+        (err: unknown) => {
+          void focusMainWindow()
+          throw err
+        }
+      ),
+      timeout,
+    ])
+  } finally {
+    for (const c of cleanups) c()
+    void t.core.invoke('plugin:oauth|cancel', { port }).catch(() => {})
+  }
+}
+
+/* ── managed brain sidecar (the shell spawns gbrain; MEW just listens) ── */
+
+export interface BrainEndpoint {
+  url: string
+  token: string
+}
+
+/** The sidecar's current endpoint — null in a browser, before the first
+    handshake completes, or after the shell gave up on restarts. */
+export async function brainEndpoint(): Promise<BrainEndpoint | null> {
+  const t = api()
+  if (!t) return null
+  try {
+    return (await t.core.invoke<BrainEndpoint | null>('brain_endpoint')) ?? null
+  } catch {
+    return null
+  }
+}
+
+/** Fires on every (re)spawn handshake — a restart means a new port+token. */
+export function onBrainEndpoint(cb: (e: BrainEndpoint) => void): void {
+  const t = api()
+  if (!t) return
+  void t.event.listen<BrainEndpoint>('mew://brain-endpoint', (e) => cb(e.payload))
+}
+
+/** Fires on the sidecar's lifecycle beats — "starting" on each spawn,
+    "retrying" after a death, "unavailable" once the shell gives up (#249).
+    Connected is not a beat: it arrives as the onBrainEndpoint handshake,
+    which alone carries credentials. Payload stays a plain string so the
+    webview needs no shared type with the shell. */
+export function onBrainStatus(cb: (status: string) => void): void {
+  const t = api()
+  if (!t) return
+  void t.event.listen<string>('mew://brain-status', (e) => cb(String(e.payload)))
+}
+
+/** The last beat the shell kept — pull side of onBrainStatus, for a webview
+    that mounted after "starting" fired (React boots slower than the manager
+    thread) or reloaded after the give-up, when no beat will ever re-fire.
+    Null in a browser or before the shell's first beat. */
+export async function brainStatus(): Promise<string | null> {
+  const t = api()
+  if (!t) return null
+  try {
+    return (await t.core.invoke<string>('brain_status')) || null
+  } catch {
+    return null
+  }
+}
+
+/* ── self-update (the shell stages, the human decides) ────────────────── */
+
+/** Fires when the shell has an update downloaded and parked, with its version. */
+export function onUpdateReady(cb: (version: string) => void): void {
+  const t = api()
+  if (!t) return
+  void t.event.listen<string>('mew://update-ready', (e) => cb(String(e.payload)))
+}
+
+/** Hand the staged update to the installer — exits the app by design. */
+export async function applyUpdate(): Promise<void> {
+  const t = api()
+  if (!t) throw new Error('updates need the desktop shell')
+  await t.core.invoke('apply_update')
+}
+
+/* ── system tray (#283: the app you never open — it's already there) ──── */
+
+/** What the tray icon's dot says at a glance — decided webview-side
+    (domain/tray.ts) and pushed to the shell, never computed in Rust. */
+export type TrayDot = 'focus' | 'rest' | 'idle'
+
+/** Tray routes the shell can send. The webview owns every payload's
+    semantics; the shell only raises the window for open/quick-capture. */
+export type TrayAction = 'start-next' | 'done' | 'open' | 'quick-capture'
+
+/** Fires on every tray remote-control: menu picks and the icon left-click
+    (which the shell sends as quick-capture). No-op off the shell. */
+export function onTrayAction(cb: (action: TrayAction) => void): void {
+  const t = api()
+  if (!t) return
+  void t.event.listen<string>('mew://tray', (e) => cb(String(e.payload) as TrayAction))
+}
+
+/** Fires on the shell's 60s metronome. Webview timers can be throttled while
+    the window is hidden/occluded (WebView2 especially), so anything that must
+    keep a cadence through hide-to-tray — the 5-min-gated syncNow, block
+    transitions — hangs off this, never off webview scheduler mercy. */
+export function onShellTick(cb: () => void): void {
+  const t = api()
+  if (!t) return
+  void t.event.listen('mew://tick', () => cb())
+}
+
+/** Register the OS-global quick-capture hotkey, or release it (null) — #284.
+    The shell validates by registering: false means the OS refused (the
+    binding is owned elsewhere, or the accelerator didn't parse) and the
+    previous binding kept working. Off the shell this resolves true without
+    doing anything — the in-app ⌘/Ctrl+Shift+C carries quick capture there. */
+export async function setCaptureHotkey(accel: string | null): Promise<boolean> {
+  const t = api()
+  if (!t) return true
+  try {
+    await t.core.invoke('set_capture_hotkey', { accel })
+    return true
+  } catch (err) {
+    log.warn('hotkey/refused', { accel }, err)
+    return false
+  }
+}
+
+/** Push the tray's dot + tooltip. Callers diff before invoking — the tray
+    repaints on change, not every tick. Best-effort past the seam too: tray
+    chrome the platform refuses must never surface as an error. */
+export async function updateTray(state: TrayDot, tooltip: string): Promise<void> {
+  const t = api()
+  if (!t) return
+  try {
+    await t.core.invoke('update_tray', { state, tooltip })
+  } catch (err) {
+    log.warn('tray/unavailable', {}, err)
+  }
+}
+
+/* ── local MCP bridge: Rust guards HTTP; the webview owns the protocol ── */
+
+export interface McpEndpoint {
+  port: number
+}
+
+export function onMcpRequest(cb: (req: McpHttpRequest) => void): () => void {
+  const t = api()
+  if (!t) return () => {}
+  let disposed = false
+  let unlisten: (() => void) | undefined
+  void t.event
+    .listen<McpHttpRequest>('mew://mcp-request', (e) => cb(e.payload))
+    .then((off) => {
+      if (disposed) off()
+      else unlisten = off
+    })
+  return () => {
+    disposed = true
+    unlisten?.()
+  }
+}
+
+export async function setMcpServerEnabled(enabled: boolean): Promise<McpEndpoint | null> {
+  const t = api()
+  if (!t) return null
+  try {
+    return await t.core.invoke<McpEndpoint | null>('mcp_server_set_enabled', { enabled })
+  } catch (err) {
+    log.warn('mcp/toggle', { enabled }, err)
+    return null
+  }
+}
+
+export async function mcpRespond(id: string, reply: McpHttpResponse): Promise<void> {
+  const t = api()
+  if (!t) return
+  await t.core.invoke('mcp_respond', { id, status: reply.status, body: reply.body })
+}
+
+export interface ChatGptAccount {
+  email: string | null
+  planUsage: boolean
+  storage: string
+}
+
+export interface ChatGptAccessToken {
+  token: string
+  expiresAt: number
+}
+
+export interface ChatGptSignOutResult {
+  remoteRevoked: boolean
+}
+
+export async function chatGptStatus(): Promise<ChatGptAccount | null> {
+  const t = api()
+  if (!t) return null
+  return await t.core.invoke('chatgpt_status')
+}
+
+export async function chatGptBegin(input: {
+  redirectUri: string
+  stateValue: string
+  nonce: string
+  challenge: string
+}): Promise<string> {
+  const t = api()
+  if (!t) throw new Error('ChatGPT sign-in needs the desktop app')
+  return await t.core.invoke('chatgpt_begin', input)
+}
+
+export async function chatGptExchange(input: {
+  code: string
+  clientId: string | null
+  redirectUri: string
+  verifier: string
+  nonce: string
+}): Promise<ChatGptAccount> {
+  const t = api()
+  if (!t) throw new Error('ChatGPT sign-in needs the desktop app')
+  return await t.core.invoke('chatgpt_exchange', input)
+}
+
+export async function chatGptAccessToken(): Promise<ChatGptAccessToken | null> {
+  const t = api()
+  if (!t) return null
+  return await t.core.invoke('chatgpt_access_token')
+}
+
+export async function chatGptSignOut(): Promise<ChatGptSignOutResult | null> {
+  const t = api()
+  if (!t) return null
+  return await t.core.invoke('chatgpt_sign_out')
+}
+
+export async function openChatGptUsage(): Promise<void> {
+  const t = api()
+  if (!t) return
+  await t.opener.openUrl('https://chatgpt.com/settings/usage')
+}
+
+export async function openClaudeSetup(): Promise<void> {
+  const t = api()
+  if (!t) return
+  await t.opener.openUrl(CLAUDE_SETUP_URL)
+}
+
+/* Links clicked in chat (a reply's markdown links, its sources row) open in
+   the system browser, and this hook alone decides which: the opener plugin's
+   own click script is switched off in lib.rs. A link that asks for a new
+   window (target=_blank, or Ctrl/Shift held) and leaves the app's origin is
+   held back from the webview; an http or https one opens in the default
+   browser, and every other scheme (file:, a custom scheme, javascript:,
+   data:, mailto:, tel:) opens nothing. The capability matches it:
+   opener:allow-open-url allows http://* and https://*, default browser only. */
+const BROWSER_SCHEMES = new Set(['http:', 'https:'])
+
+/** The address a link click hands to the system browser: an absolute http or
+    https URL, normalised; null for any other scheme or an unparsable href. */
+export function browserUrl(href: string): string | null {
+  try {
+    const url = new URL(href)
+    return BROWSER_SCHEMES.has(url.protocol) ? url.href : null
+  } catch {
+    return null
+  }
+}
+
+/** The parts of a click the hook reads — a DOM MouseEvent fits as is. */
+export interface LinkClick {
+  defaultPrevented: boolean
+  button: number
+  metaKey: boolean
+  altKey: boolean
+  ctrlKey: boolean
+  shiftKey: boolean
+  composedPath(): unknown[]
+  preventDefault(): void
+}
+
+type LinkLike = { nodeName: string; href?: unknown; target?: unknown }
+const isLink = (node: unknown): node is LinkLike =>
+  typeof node === 'object' &&
+  node !== null &&
+  String((node as { nodeName?: unknown }).nodeName ?? '').toUpperCase() === 'A'
+
+/* scheme://host, which equals location.origin for the app's own pages on
+   every platform (URL.origin reads "null" for tauri://, a custom scheme) */
+const siteOf = (href: string): string | null => {
+  try {
+    const url = new URL(href)
+    return `${url.protocol}//${url.host}`
+  } catch {
+    return null
+  }
+}
+
+/** The click hook: a left click on a link that asks for a new window
+    (target=_blank, or Ctrl/Shift held) opens it in the system browser when
+    `browserUrl` accepts it, and otherwise stays put. A link to the app's own
+    origin and a plain in-page click are left to the webview. */
+export function linkClickHook(
+  open: (url: string) => unknown,
+  appOrigin: string
+): (event: LinkClick) => void {
+  return (event) => {
+    if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.altKey) return
+    const link = event.composedPath().find(isLink)
+    if (!link || typeof link.href !== 'string' || !link.href) return
+    if (link.target !== '_blank' && !event.ctrlKey && !event.shiftKey) return
+    if (siteOf(link.href) === appOrigin) return
+    event.preventDefault()
+    const url = browserUrl(link.href)
+    if (!url) return
+    void Promise.resolve()
+      .then(() => open(url))
+      .catch((err) => log.warn('link/open', {}, err))
+  }
+}
+
+/** Install the click hook in the desktop shell; a no-op in a browser tab,
+    where a link opens in a new tab as usual. Returns its removal. */
+export function installLinkHook(): () => void {
+  const t = api()
+  if (!t) return () => {}
+  const hook = linkClickHook((url) => t.opener.openUrl(url), window.location.origin)
+  const onClick = (event: MouseEvent) => hook(event)
+  window.addEventListener('click', onClick)
+  return () => window.removeEventListener('click', onClick)
+}
+
+export interface AgentProbe {
+  installed: boolean
+  path: string | null
+  version: string | null
+  /** The version meets the floor; Rust owns it (mew-agent MIN_CLAUDE_VERSION). */
+  supported: boolean
+  loggedIn: boolean
+  authMethod: string | null
+}
+
+export interface ClaudeSession {
+  caller: Caller
+}
+
+export interface ClaudeLine {
+  id: string
+  line: string
+}
+
+export interface ClaudeExit {
+  id: string
+  code: number | null
+  reason: string
+}
+
+export async function claudeProbe(): Promise<AgentProbe> {
+  const t = api()
+  if (!t)
+    return {
+      installed: false,
+      path: null,
+      version: null,
+      supported: false,
+      loggedIn: false,
+      authMethod: null,
+    }
+  return await t.core.invoke('claude_probe')
+}
+
+/** Start the installed Claude Code. `webSearch` is the Web research switch: on, the
+    child's one built-in tool is WebSearch; off, it has MEW's tools only. */
+export async function claudeStart(
+  model: string,
+  voice: string,
+  webSearch: boolean
+): Promise<ClaudeSession> {
+  const t = api()
+  if (!t) throw new Error('Claude Code needs the desktop app')
+  return await t.core.invoke('claude_start', { model, voice, webSearch })
+}
+
+/** One owner turn for the running child: the text only. Rust builds the user
+    line Claude Code reads (SEC 4), so nothing sent from here is written to the
+    child as a line of its own. */
+export async function claudeSend(id: string, text: string): Promise<void> {
+  const t = api()
+  if (!t) throw new Error('Claude Code needs the desktop app')
+  await t.core.invoke('claude_send', { id, text })
+}
+
+export async function claudeStop(id: string): Promise<void> {
+  const t = api()
+  if (!t) return
+  await t.core.invoke('claude_stop', { id })
+}
+
+export function onClaudeLine(cb: (event: ClaudeLine) => void): () => void {
+  const t = api()
+  if (!t) return () => {}
+  let disposed = false
+  let unlisten: (() => void) | undefined
+  void t.event
+    .listen<ClaudeLine>('mew://claude-line', (event) => cb(event.payload))
+    .then((off) => {
+      if (disposed) off()
+      else unlisten = off
+    })
+  return () => {
+    disposed = true
+    unlisten?.()
+  }
+}
+
+export function onClaudeExit(cb: (event: ClaudeExit) => void): () => void {
+  const t = api()
+  if (!t) return () => {}
+  let disposed = false
+  let unlisten: (() => void) | undefined
+  void t.event
+    .listen<ClaudeExit>('mew://claude-exit', (event) => cb(event.payload))
+    .then((off) => {
+      if (disposed) off()
+      else unlisten = off
+    })
+  return () => {
+    disposed = true
+    unlisten?.()
+  }
+}
