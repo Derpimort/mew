@@ -242,7 +242,7 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   MEW" chip that finishes saving before it reloads; a new profile cut off from its sample
   week starts on an empty page and gets the sample on a later start while the page is still
   empty, settings kept.
-- MEW's first load is about 14 KB lighter again. The brain connection, the pages MEW writes to
+- MEW's first load is about 13 KB lighter again. The brain connection, the pages MEW writes to
   the brain and their record format now load the first time a brain is used, and with a brain on
   they load while MEW opens. A profile with the brain off keeps the lighter load. What MEW sends
   the brain while they arrive waits its turn and goes once, in the order it was said. If they are
