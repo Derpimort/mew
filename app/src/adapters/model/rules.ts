@@ -20,8 +20,9 @@ import {
 } from '../../domain/types'
 import { movedOrder, priorityOrder } from '../../domain/planPrefs'
 import { CHOICES_POSTED } from './choicesPosted'
-import { lineReads, READS_LINE } from './lineReadsChunk'
+import { after as readAfter, readLine } from './lineReads'
 import { ownerView } from './modelNotes'
+import { clampInt, optInt, parseListDay } from './ruleArgs'
 import type { ChatTurn, ModelPort, ToolExecutor, WeekContext } from './types'
 
 const CHAT_REPLIES: [RegExp, (ctx: WeekContext) => string][] = [
@@ -462,25 +463,16 @@ export function createRulesAdapter(now: () => Date, planMode: PlanMode = 'auto')
         yield ownerView(runRitual(ctx, exec))
         return
       }
-      /* task 144: the floor's own reads of a line ride their own chunk. A
-         choice between two times or a condition on a plain ask goes to the
-         owner, and a line that says two things reads in its comma form.
-         While the chunk stays out, a line it would read gets the reload line
-         and its chip, and the week stays as it is (lazy-load rule 7); every
-         other line reads with the grammar as before. */
-      const reads = await lineReads.load()
-      if (!reads && READS_LINE.test(last)) {
-        exec.lineReadsOut?.()
-        return
-      }
-      const read = reads?.readLine(last, now(), exec, ctx, (i, t) =>
-        runIntent(i, exec, ctx, t, planMode)
-      )
-      if (read?.reply != null) {
+      /* task 144: the floor's own reads of a line. A choice between two
+         times or a condition on a plain ask goes to the owner, and a line
+         that says two things reads in its comma form. They ride this chunk
+         with the grammar (PERF 8). */
+      const read = readLine(last, now(), exec, ctx, (i, t) => runIntent(i, exec, ctx, t, planMode))
+      if (read.reply != null) {
         yield ownerView(await read.reply)
         return
       }
-      const intent = read?.intent ?? ruleParse(last, now())
+      const intent = read.intent ?? ruleParse(last, now())
       /* a research question the grammar reads as plain chat ("is a 90-minute
          focus block better?") gets the evidence table's answer with its
          strength, and the papers ride along as the reply's sources
@@ -497,7 +489,7 @@ export function createRulesAdapter(now: () => Date, planMode: PlanMode = 'auto')
       /* task 144: a question left with the owner names the block it read,
          and a move of two titles moves each */
       yield ownerView(
-        reads?.after(intent, last, now(), exec, ctx) ??
+        readAfter(intent, last, now(), exec, ctx) ??
           (await runIntent(intent, exec, ctx, last, planMode))
       )
     },
@@ -707,31 +699,4 @@ export function sanitizeIntent(raw: unknown): ScheduleIntent | null {
     return { kind, list: { day: parseListDay(l.day), ...(tag ? { tag } : {}) } }
   }
   return null
-}
-
-export function clampInt(v: unknown, min: number, max: number, dflt: number): number {
-  const n = typeof v === 'number' ? Math.round(v) : Number.NaN
-  return Number.isFinite(n) ? Math.max(min, Math.min(max, n)) : dflt
-}
-
-/** A list_blocks `day` arg (from a tool call or a model intent) → the scope
-    execListBlocks reads: a 0–13 day offset, or the whole week ahead. 'week' →
-    the week; 'today'/'' → 0; 'tomorrow' → 1; a number (or numeric string) is a
-    day offset; anything unrecognized falls to today (#333). */
-export function parseListDay(v: unknown): number | 'week' {
-  if (v === 'week') return 'week'
-  if (typeof v === 'number') return clampInt(v, 0, 13, 0)
-  if (typeof v === 'string') {
-    const s = v.trim().toLowerCase()
-    if (s === 'week' || s === 'this week') return 'week'
-    if (s === '' || s === 'today') return 0
-    if (s === 'tomorrow') return 1
-    const n = Number(s)
-    if (Number.isFinite(n)) return clampInt(n, 0, 13, 0)
-  }
-  return 0
-}
-export function optInt(v: unknown, min: number, max: number): number | undefined {
-  const n = typeof v === 'number' ? Math.round(v) : Number.NaN
-  return Number.isFinite(n) ? Math.max(min, Math.min(max, n)) : undefined
 }

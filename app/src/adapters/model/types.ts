@@ -542,9 +542,9 @@ export interface ToolExecutor {
       (CHOICES_POSTED…) tells the model the options are on screen and the
       turn should end. */
   offerChoices(args: OfferChoicesArgs): string
-  /** The keyless floor's line reads did not load (task 144, lazy-load rule
-      7): the reload line with its "reload MEW" chip; the week stays as it is */
-  lineReadsOut?(): void
+  /** The keyless floor's chunk did not load (PERF 8, lazy-load rule 7): the
+      reload line with its "reload MEW" chip; the week stays as it is */
+  keylessOut?(): void
   /** Chat-only plan mode (#293): run the scenario engine over the classified
       tasks and post ONE mew message carrying named week-placement cards — the
       human picks, and the pick (pickScenario, store-side) applies the stored

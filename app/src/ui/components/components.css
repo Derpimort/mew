@@ -3156,3 +3156,22 @@
   --mem-gold: color-mix(in srgb, var(--gold) 75%, var(--ink));
   --mem-muted: color-mix(in srgb, var(--muted) 75%, var(--ink));
 }
+
+/* one writer per profile (task 77): a following tab's line, in its own band
+   above the pages (App), so it covers nothing they show at any width, set off
+   by its own panel fill (no rule line: rows go by spacing); tokens only, so
+   carbon and white both read it. Its chip is the chat's own tinted chip (the
+   btn-chip primitive). */
+.follower-line {
+  flex: none;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 6px 12px;
+  padding: 6px 16px;
+  background: var(--panel);
+  color: var(--ink);
+  font-size: 13px;
+  text-align: center;
+}
