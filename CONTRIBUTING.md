@@ -101,6 +101,10 @@ they are not merge gates.
 A failing gate is a bug in your change, not the harness. Read the error, fix it,
 re-run. Never ship red.
 
+**Rehearse the move into the brain on a copy of a backup** (MEMORY S6; needs Docker): download a backup (Settings →
+Backup & restore), copy it, then `node app/scripts/rehearse-brain-move.mjs --backup <copy> --report <out.json>`. It
+only reads the copy, removes its throwaway brain and profile, and prints counts, kinds, dates and verdicts; exit 0: all six checks passed.
+
 ---
 
 ## 3. Branch flow & CI

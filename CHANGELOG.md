@@ -153,6 +153,13 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
 - The end-to-end test that closes the day picker by pressing empty dial space now finds that space
   from the page itself. The Focus view's day list had moved under the fixed spot it used to press,
   so the test failed though a press anywhere outside the picker still closes it.
+- Moving memory into the brain can be rehearsed on a copy of a backup first, with one command
+  (`app/scripts/rehearse-brain-move.mjs`). It restores the copy into a throwaway profile, moves it
+  into a throwaway gbrain at the pin, and checks that nothing was lost, doubled or written twice:
+  the local copy, one brain page per record with every week's totals, a quiet second launch, the
+  switch off and on, the same backup restored again, and the move's receipts. It shows counts,
+  kinds, dates and verdicts only, only reads the backup, and removes the brain and the profile at
+  the end, also when a check fails.
 
 ## [2026.12.0] — 2026-12-29
 
