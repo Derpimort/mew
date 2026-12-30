@@ -484,7 +484,7 @@ describe('task 169 (round 4): a budget asked by a looser name, or one with "and"
   const minutes = (bs: Block[]) => bs.reduce((s, b) => s + b.endMin - b.startMin, 0)
   const said = () =>
     mew()
-      .map((m) => m.text)
+      .map((m) => m.body)
       .join('\n')
 
   it('"plan research & development and gym this week" plans research & development once, whole, and gym', async () => {
