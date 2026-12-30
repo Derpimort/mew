@@ -446,6 +446,78 @@ describe('keys and tokens never go into the journal', () => {
   })
 })
 
+/* Task 195 x task 139: the journal is this device's own storage, laid back over
+   this device, so it keeps what this device alone decides (DEVICE_ONLY_KEYS):
+   the owner's tap that runs Claude Code here on the plan, with the key or
+   token in MEW's environment set aside. Only a chip takes that back. The keys
+   and tokens still stay out. The probe in Settings and each turn's start read
+   the choice from these settings (ClaudePlanAccess, adapters/model/index.ts) */
+describe("the journal keeps this device's choice to run on the plan here", () => {
+  const ASIDE = 'mew-close-journal-aside'
+  let reloads = 0
+  beforeEach(() => {
+    reloads = 0
+    vi.stubGlobal('location', { reload: () => reloads++ })
+  })
+  const onHere = (s: Awaited<ReturnType<typeof start>>) => {
+    expect(s.getState().settings.claudeKeysAside, 'the start has it on').toBe(true)
+    expect(fakeDb.settings?.claudeKeysAside, 'the copy has it on').toBe(true)
+  }
+
+  it('a settings write still open at the close, with the choice on: the next start still has it on, and the journal holds no key or token', async () => {
+    fakeDb.settings = {
+      ...fakeDb.settings!,
+      claudeKeysAside: true,
+      anthropicKey: 'sk-test-anthropic-0000',
+      brainToken: 'brain-test-token-0000',
+    }
+    const a = await start()
+    io.hold = true
+    a.getState().updateSettings({ mewName: 'Juniper' })
+    close()
+    expect(ls.dump()).not.toMatch(/sk-test|brain-test-token/)
+    io.hold = false
+    const b = await start()
+    expect(b.getState().settings.mewName).toBe('Juniper')
+    onHere(b)
+    expect(b.getState().settings.anthropicKey).toBe('sk-test-anthropic-0000')
+  })
+
+  it('"run on your plan here" tapped just before the close, its write still open: the next start has it on', async () => {
+    const a = await start()
+    io.hold = true
+    a.getState().updateSettings({ claudeKeysAside: true }) // the tap's own write
+    close()
+    io.hold = false
+    onHere(await start())
+  })
+
+  it('a journal kept aside and brought in: the choice stays on', async () => {
+    fakeDb.settings = { ...fakeDb.settings!, claudeKeysAside: true }
+    ls.setItem(
+      JOURNAL,
+      JSON.stringify({
+        v: SCHEMA_VERSION + 1,
+        rows: {
+          settings: {
+            settings: { ...DEFAULT_SETTINGS, mewName: 'Pixie', briefMin: 7 * 60 + 30 },
+          },
+        },
+      })
+    )
+    const b = await start()
+    const line = b.getState().chat.find((m) => /another version of MEW/.test(m.body))!
+    await b
+      .getState()
+      .pickChoice(line.id, line.choices!.find((c) => c.label === 'bring them in')!.id)
+    expect(reloads).toBe(1)
+    expect(ls.getItem(ASIDE)).toBeNull()
+    const c = await start()
+    expect(c.getState().settings.briefMin).toBe(7 * 60 + 30)
+    onHere(c)
+  })
+})
+
 describe('a localStorage that refuses', () => {
   it('the close goes on, and the next start starts', async () => {
     const a = await start()
