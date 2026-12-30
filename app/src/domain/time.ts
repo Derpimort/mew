@@ -27,6 +27,15 @@ export function addDaysKey(key: string, n: number): string {
   return dayKey(d)
 }
 
+/** A once-a-period key already spent for `current` (task 82): this period's
+    own, or the next one's, which a clock set back across the turn of a day (or
+    a week, `periodDays` 7) left behind. A key further ahead came from a shifted
+    clock, a `?d=` preview ahead of today, and reads as unspent, so the line
+    posts on the real day and writes that day's key over it. */
+export function spentFor(key: string | undefined, current: string, periodDays = 1): boolean {
+  return key != null && key >= current && key <= addDaysKey(current, periodDays)
+}
+
 /** Monday of the week containing `d`. */
 export function mondayOf(d: Date): Date {
   const out = new Date(d)

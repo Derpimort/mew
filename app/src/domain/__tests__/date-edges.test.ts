@@ -8,7 +8,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { backupDownloadName } from '../../adapters/download'
 import { mapGoogleEvent, type GEvent } from '../../adapters/calendar/googleEvent'
 import { icsToRemoteEvents } from '../../adapters/calendar/ics'
-import { comingWeekKey, dayKey, minOfDay, weekKey } from '../time'
+import { comingWeekKey, dayKey, minOfDay, spentFor, weekKey } from '../time'
 import { liveNow } from '../liveNow'
 import { placementLabel } from '../placement'
 import { dayLine, spokenDay } from '../../ui/components/dialDay'
@@ -151,6 +151,23 @@ describe.each(['America/New_York', 'America/Los_Angeles'])(
     })
   }
 )
+
+describe('a once-a-period key is spent forwards, within a bound', () => {
+  it('today’s and tomorrow’s keys are spent today; a key further ahead (a ?d= preview’s) and an earlier one are unspent', () => {
+    expect(spentFor('2027-01-13', '2027-01-13')).toBe(true)
+    expect(spentFor('2027-01-14', '2027-01-13')).toBe(true) // a clock set back a day
+    expect(spentFor('2027-01-18', '2027-01-13')).toBe(false) // a preview five days ahead
+    expect(spentFor('2027-01-12', '2027-01-13')).toBe(false)
+    expect(spentFor(undefined, '2027-01-13')).toBe(false)
+    /* across a month's end */
+    expect(spentFor('2027-02-01', '2027-01-31')).toBe(true)
+  })
+  it('a week key: this week’s and the next are spent; two weeks ahead is unspent', () => {
+    expect(spentFor('2027-01-11', '2027-01-11', 7)).toBe(true)
+    expect(spentFor('2027-01-18', '2027-01-11', 7)).toBe(true)
+    expect(spentFor('2027-01-25', '2027-01-11', 7)).toBe(false)
+  })
+})
 
 describe.each(['America/New_York', 'America/Los_Angeles'])(
   'a countdown across the DST hour reads the wall clock, by design (%s)',

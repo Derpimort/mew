@@ -49,6 +49,7 @@ import {
   minOfDay,
   snapStart,
   spell,
+  spentFor,
   uid,
   weekKey,
   weekKeys,
@@ -5639,8 +5640,9 @@ export const useMew = create<MewState>((set, get) => {
     const todayKey = dayKey(now)
     const nowMin = minOfDay(now)
     if (nowMin < s.settings.briefMin) return
-    /* once a day, forwards only (task 82): a clock set back to a day before asks nothing */
-    if ((s.engine.lastFired['day-proposal']?.key ?? '') >= todayKey) return
+    /* once a day, forwards only within a bound (spentFor, task 82): a clock set
+       back a day asks nothing, and a key a ?d= preview left ahead reads as unspent */
+    if (spentFor(s.engine.lastFired['day-proposal']?.key, todayKey)) return
     /* the planner loads in its own chunk: the pass runs once it is in, and
        the key burns only then */
     if (!dayPlanner) {

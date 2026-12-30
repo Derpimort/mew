@@ -129,6 +129,34 @@ describe.each(['America/New_York', 'America/Los_Angeles'])('date edges in the st
     expect(posted('morning-brief')).toBe(2)
   })
 
+  it('keys a ?d= preview left four days ahead read as unspent: each day between hears its brief, wrap and proposal', async () => {
+    const wed = new Date(2027, 0, 13, 9, 0)
+    vi.setSystemTime(wed)
+    /* a preview of Sunday 01-17 spent that day's keys, and they were stored */
+    const ahead = { ts: wed.getTime(), key: '2027-01-17' }
+    await freshStore(useMew, {
+      at: wed,
+      pristine,
+      blocks: [block({ id: 'report', title: 'Report', dayKey: '2027-01-13', startMin: 10 * 60 })],
+      settings: {
+        nudgeLastFired: {
+          'morning-brief': ahead,
+          'evening-wrap': ahead,
+          'day-proposal': ahead,
+        },
+      },
+    })
+    const posted = (type: string) => st().chat.filter((m) => m.nudgeType === type).length
+    /* Wednesday to Saturday, the days between the real one and the preview's */
+    for (const [i, d] of [13, 14, 15, 16].entries()) {
+      tickAt(new Date(2027, 0, d, 9, 1))
+      expect(posted('morning-brief')).toBe(i + 1)
+      expect(st().engine.lastFired['day-proposal']?.key).toBe(`2027-01-${d}`)
+      tickAt(new Date(2027, 0, d, 17, 31))
+      expect(posted('evening-wrap')).toBe(i + 1)
+    }
+  })
+
   it('the coming week from Sun 2027-03-07 23:30 is 2027-03-08: the offer and its draft name the week ahead', async () => {
     const sunday = new Date(2027, 2, 7, 23, 30)
     vi.setSystemTime(sunday)
