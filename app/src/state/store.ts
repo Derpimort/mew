@@ -2364,13 +2364,20 @@ export const useMew = create<MewState>((set, get) => {
     const chunk = await calendarLive.load()
     if (!chunk) return null
     const { calendarReload, syncError } = get()
-    if (calendarReload || syncError === NOT_LOADED.calendarSync)
+    const syncWaited = syncError === NOT_LOADED.calendarSync
+    if (calendarReload || syncWaited)
       set({
         calendarReload: null,
-        ...(syncError === NOT_LOADED.calendarSync ? { syncError: null } : {}),
+        ...(syncWaited ? { syncError: null } : {}),
       })
+    /* a sync cut off from the chunk runs now that it is in (round 2: the
+       status line reads the last sync that ran, so this one runs to say it) */
+    if (syncWaited) void get().syncNow()
     return chunk
   }
+  /** When a calendar sync was last tried, run or cut off: the tick's back-off
+      clock. lastSyncAt is the last sync that ran, which the card shows. */
+  let syncTriedAt = 0
   /** One of those actions: in the same turn when the chunk is in, else once
       it loads; a load that fails says `missing` (the reload line) and
       changes nothing: in the chat, or on the Settings calendar card where
@@ -9620,7 +9627,7 @@ export const useMew = create<MewState>((set, get) => {
 
       /* background calendar sync every ~5 minutes when live calendars exist */
       const hasLive = s.settings.calendars.some((c) => c.kind === 'live')
-      if (hasLive && !s.syncing && nowMs - s.lastSyncAt > 5 * 60_000) {
+      if (hasLive && !s.syncing && nowMs - Math.max(s.lastSyncAt, syncTriedAt) > 5 * 60_000) {
         void get().syncNow()
       }
 
@@ -11934,7 +11941,10 @@ export const useMew = create<MewState>((set, get) => {
            backs off like any failed sync and says when it picks up */
         const chunk = calendarLive.ready() ?? (await loadCalendar())
         if (!chunk) {
-          set({ lastSyncAt: nowFn(), syncError: NOT_LOADED.calendarSync })
+          /* no sync ran: the back-off clock moves, the card's "synced"
+             time stays the last sync that did */
+          syncTriedAt = nowFn()
+          set({ syncError: NOT_LOADED.calendarSync })
           return
         }
         const report = await chunk.runSync({

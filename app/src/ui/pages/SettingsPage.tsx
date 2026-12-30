@@ -879,26 +879,28 @@ function CalendarsCard() {
           </Button>
         )}
       </div>
-      {reloadLine && (
-        <div
-          role="status"
-          data-calendar-reload
-          style={{
-            marginTop: 12,
-            display: 'flex',
-            gap: 10,
-            alignItems: 'center',
-            flexWrap: 'wrap',
-            fontSize: 12.5,
-            color: 'var(--ice)',
-          }}
-        >
-          <span style={{ flex: '1 1 260px' }}>{reloadLine}</span>
-          <Button variant="ghost" size="md" onClick={() => void reloadMew(writesSettled)}>
-            reload MEW
-          </Button>
-        </div>
-      )}
+      {/* the live region stays mounted, so a line that arrives in it is read */}
+      <div role="status">
+        {reloadLine && (
+          <div
+            data-calendar-reload
+            style={{
+              marginTop: 12,
+              display: 'flex',
+              gap: 10,
+              alignItems: 'center',
+              flexWrap: 'wrap',
+              fontSize: 12.5,
+              color: 'var(--ice)',
+            }}
+          >
+            <span style={{ flex: '1 1 260px' }}>{reloadLine}</span>
+            <Button variant="ghost" size="md" onClick={() => void reloadMew(writesSettled)}>
+              reload MEW
+            </Button>
+          </div>
+        )}
+      </div>
     </div>
   )
 }

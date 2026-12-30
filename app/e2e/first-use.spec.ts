@@ -256,9 +256,12 @@ test.describe('PERF 7 — the calendar settings with the chunk cold', () => {
     page,
   }) => {
     let offline = false
-    await page.route(CALENDAR_CHUNK, (route) =>
-      offline ? route.abort('internetdisconnected') : route.continue()
-    )
+    let aborted = 0
+    await page.route(CALENDAR_CHUNK, (route) => {
+      if (!offline) return route.continue()
+      aborted++
+      return route.abort('internetdisconnected')
+    })
     await boot(page)
     await settingsLink(page).click()
     await page.locator('input[type="file"][accept=".ics,text/calendar"]').setInputFiles({
@@ -279,6 +282,8 @@ test.describe('PERF 7 — the calendar settings with the chunk cold', () => {
     const card = page.locator('.set-card', { hasText: 'Calendars & what they see' })
     const cardLine = card.locator('[data-calendar-reload]')
     await expect(studioWork(page)).toHaveText('busy')
+    /* the card's own warm-up load has been cut off, and it leaves no line */
+    await expect.poll(() => aborted).toBeGreaterThan(0)
     await expect(cardLine).toHaveCount(0)
     await studioWork(page).click()
     await expect(studioWork(page)).toHaveText('busy')

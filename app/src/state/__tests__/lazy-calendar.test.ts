@@ -344,6 +344,32 @@ describe('PERF 7 — the calendar and settings actions, cold', () => {
     expect(chunk.loads).toBe(1)
   })
 
+  it('a sync cut off from the chunk keeps the last sync time, backs off, and runs once the chunk lands', async () => {
+    await returning()
+    /* the last sync that ran, at 9:00 */
+    const synced = new Date(2026, 5, 9, 9, 0).getTime()
+    useMew.setState({ lastSyncAt: synced })
+    chunk.failNext = true
+    await st().syncNow()
+    expect(st().syncError).toBe(NOT_LOADED.calendarSync)
+    /* no sync ran: the card's "synced" time stays 9:00 */
+    expect(st().lastSyncAt).toBe(synced)
+    expect(chunk.loads).toBe(1)
+
+    /* the tick backs off from the try, as from a sync */
+    vi.setSystemTime(AT.getTime() + 60_000)
+    st().tick()
+    await Promise.resolve()
+    expect(chunk.loads).toBe(1)
+
+    /* the card opens: the chunk lands, the line settles, the sync runs */
+    remote.events = []
+    await st().warmCalendar()
+    await vi.waitFor(() => expect(st().lastSyncAt).toBe(AT.getTime() + 60_000))
+    expect(st().syncError).toBeNull()
+    expect(chunk.loads).toBe(2)
+  })
+
   it('a card line is settled when the chunk lands, whichever use brings it', async () => {
     await returning()
     chunk.failNext = true
