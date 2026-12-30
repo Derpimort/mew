@@ -205,6 +205,14 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   just before it.
 - Disconnecting a Google calendar removes each event MEW put there in one request: a sync that runs
   at the same moment leaves that calendar to the disconnect, which cleans it up and then forgets it.
+- A budget named for a kind of time counts every block of that kind. "At most 20h of work a week"
+  counts each block in your work area, whatever its name, so "how are my budgets?" reads the week
+  you planned ("work: 31h planned this week"), and the plan's "hour-plus work block" count reads
+  the same blocks. A new work block that takes the week past your cap says so, with a slot next
+  week one tap away. A block you tagged yourself counts where you put it, the time MEW keeps apart
+  from work stays apart, and health, life and rest budgets read their kind the same way. A budget
+  named for a thing ("paperwork", "gym") counts the blocks by that name, as before, and it is the
+  one the planner weighs for them: a gym session meets your gym limit.
 - When MEW moves a block to make room for a new one, the block lands where its own rules hold:
   lunch stays in its lunch window, deep work ends by your work stop, and a block with a usual time
   keeps that time, with the shared time named. The line that moved a block carries "put Lunch
@@ -259,6 +267,22 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   block under way stays, and today's lands at or after the time you tap; when today's free time has
   passed, the receipt says so and today keeps its time. A repeat you make or copy says the year it
   runs through when that is next year ("through Jan 3, 2028").
+- With no model key, a line that says two things does both. "Add fitness at 7am and paperwork
+  at 3pm" holds both blocks in one receipt with one undo, "block focus 9-11 then 1-3" puts the
+  second span one tap away, and "move standup and lunch to tomorrow" moves both. "Add gym at 6
+  or 7" offers both times as taps and places nothing until you pick one, and "add gym at 6 if
+  I'm free" holds it when the time is free, or says what holds it and offers the nearest free
+  time. "On the 3rd" is the next 3rd, named as a date in the receipt, "1h30", "1h30m" and "1:30h"
+  are lengths ("shorten focus to 1:30h" too), and "at 11h30", "at 14:30h" and "at 14:30 hrs"
+  are 11:30 and 14:30. "Change focus to 14h" moves Focus to 14:00, and "change focus from 9h
+  to 11h", "from 9h30 to 11h30" or "from 9:30 to 11:30" gives it that span. A plan's activity row shows the day and span the block really got. A
+  time your rules set that has already passed today goes to the next free time, with
+  tomorrow at that time one tap away. A question MEW leaves with you names the block it read in
+  it, one tap away. The rest of a line sits under its receipt, and its tap places beside the
+  line's own block. "Bring it back" is the tap on a way back on screen; with none, the week stays
+  as it is, and "undo that" is offered when there is a change to take back. The part of MEW that
+  reads these lines loads as it starts; if it has yet to arrive, such a line gets a "reload MEW"
+  tap that brings it, and your week stays as it is.
 - A ChatGPT-plan reply still at work when you sign out stops at its next step: MEW reads the sign-in
   for every request it sends, so nothing goes to OpenAI after the sign-out. What the reply already
   changed stays and one undo takes it back, and its last line says "Your ChatGPT plan is signed out.
@@ -400,6 +424,16 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   an earlier sync made for it become one. A sync cut off partway picks up the event it already
   created instead of adding a second, and a calendar event you move while a sync is fetching stays
   yours.
+- MEW open in two tabs no longer undoes itself. Before, a tab left open put back what you deleted
+  or moved in the other, its reminders rewrote settings you changed there, both placed meals, and
+  both synced your calendar. Now one tab writes and any other shows your week as it stands, to
+  scroll, read and switch between Focus and Week, with a line that says so and one tap, "use MEW
+  here", to write from that tab instead; a restore or a put-back under way finishes first. Close
+  the writing tab and the next one takes over, and a tab that slept while another took over writes
+  nothing over it, here, in your calendar or in your brain. In a browser, the way back from a
+  restore or a put-back is kept in the tab where you made it: one tap there brings it back, also
+  after another tab has written, and the other tabs say where it is. After updating MEW in a
+  browser, reload any other MEW tab that was left open.
 - Your week stays safe when this device's storage has trouble. A change the device turns away is
   held in the window and saved again after 1, 5 and 15 seconds, then every half minute. If that
   keeps happening, MEW says so once, with one tap that keeps a copy (on the desktop, the backup in
@@ -437,6 +471,9 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   Paperwork, housework and chores stay life wherever they appear. The line that says what now
   counts apart from work names the blocks it moved ("I count training apart from work now: leg
   training"), up to three and then how many more, and "put them back" names what it puts back.
+- A restore or a "put it back" tapped while your brain is syncing holds as you chose it. The sync
+  that was running stops at its next day or page, and the restore or put-back begins once it has
+  stopped, so what the put-back set aside stays aside and what the restore left out stays out.
 
 ### Use your ChatGPT plan
 
@@ -444,6 +481,12 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
 
 ### Under the hood
 
+- MEW's first load is about 46 KB lighter again: the part that reads your lines on MEW's own
+  rules (the command grammar, its replies and the check on a choice tapped a day later) now
+  loads as MEW opens, right after the first screen. A line sent or a choice tapped while it
+  loads waits for it and then acts once. One cut off on its way gets a chat line saying a reload
+  brings it, with the "reload MEW" chip; the choice stays ready for the same tap, and your week
+  stays as it is.
 - MEW's first load is about 3 KB lighter again: what the calendar settings do (importing an .ics
   file, connecting Google and adding a calendar, a calendar's visibility and default tag, and
   removing a calendar) now loads with the calendar connection, when the Settings calendar card

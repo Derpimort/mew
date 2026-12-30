@@ -6,6 +6,7 @@
    import() (the guard in __tests__/lazy-first-use-guard.test.ts). */
 
 import { googleAccount } from '../adapters/calendar/google'
+import { seatedAccount } from '../adapters/calendar/seated'
 import { icsToRemoteEvents } from '../adapters/calendar/ics'
 import { dropCalendar, mergePull, syncWindow } from '../adapters/calendar/merge'
 import type { RemoteCalendar } from '../adapters/calendar/types'
@@ -25,6 +26,9 @@ export interface CalendarDeps {
   persistBlocks: (blocks: Block[]) => void
   dismissedSet: () => Set<string>
   storage: Pick<StoragePort, 'loadSyncMap' | 'deleteSyncForCalendar'>
+  /** whether storage says this tab holds the writer seat (task 77): the
+      calendar's remote writes are made only by the tab that writes */
+  seatHeld: () => Promise<boolean>
 }
 
 export function cycleVisibility(d: CalendarDeps, calId: string, tag: VisibleTag): void {
@@ -199,7 +203,8 @@ export function disconnectCalendar(d: CalendarDeps, calId: string): void {
   void (async () => {
     try {
       const map = (await d.storage.loadSyncMap()).filter((e) => e.calId === calId)
-      const acct = googleAccount(d.get().settings.googleClientId.trim())
+      /* task 77 (H5): each delete is made only by the tab that writes */
+      const acct = seatedAccount(googleAccount(d.get().settings.googleClientId.trim()), d.seatHeld)
       await acct.authorize(false)
       for (const e of map) await acct.deleteEvent(e.calId, e.eventId).catch(() => {})
     } catch {

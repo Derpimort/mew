@@ -211,11 +211,20 @@ vi.mock('../brainSync', async (importOriginal) => {
     createBrainSync: (...a: Parameters<typeof real.createBrainSync>) => {
       const sync = real.createBrainSync(...a)
       const state = sync.putBackState
+      /* task 151: when the outbox is told of a restore, among the imports */
+      const told =
+        (step: 'quiesce' | 'resume' | 'restored', fn: () => Promise<void>) => async () => {
+          h.calls.push(step)
+          return fn()
+        }
       return Object.assign(sync, {
         putBackState: async () => {
           cut('state')
           return state()
         },
+        quiesce: told('quiesce', sync.quiesce),
+        resume: told('resume', sync.resume),
+        restored: told('restored', sync.restored),
       })
     },
   }
@@ -401,7 +410,7 @@ vi.mock('../../adapters/brain/gbrainHttp', () => {
 })
 vi.mock('../../adapters/model/aiAdapter', () => aiAdapterMock())
 
-import { activePrefsFrom, useMew } from '../store'
+import { activePrefsFrom, useMew, wayBackHere } from '../store'
 import { setBrainRecords } from '../brainSync'
 import { createGbrainHttp } from '../../adapters/brain/gbrainHttp'
 import { NO_SYNC_STATE, createMemoryOutboxLedger } from '../../adapters/brain/syncStore'
@@ -521,8 +530,21 @@ const restore = async () => {
   await useMew.getState().importData(BACKUP)
   await run(5_000)
 }
+/** a row as this tab shows it (SessionLog: wayBackHere). On the web a way
+    back's copy lives in the memory of the tab that made it: a reload holds
+    none, so it shows no chip, while the stored row keeps its own (H8) */
+const shown = (m: ChatMessage) =>
+  wayBackHere(m, {
+    web: !h.tauri,
+    restore: useMew.getState().restoreSnapshot?.id ?? null,
+    putBack: useMew.getState().putBackSnapshot?.id ?? null,
+  })
+const storedChip = (prefix: string) =>
+  chat().some((m) => m.choices?.some((c) => c.id.startsWith(prefix)))
 const chip = () => {
-  const msg = chat().findLast((m) => m.choices?.some((c) => c.id.startsWith('put-back-')))
+  const msg = chat()
+    .map(shown)
+    .findLast((m) => m.choices?.some((c) => c.id.startsWith('put-back-')))
   return msg ? { msg, choice: msg.choices!.find((c) => c.id.startsWith('put-back-'))! } : null
 }
 const putBack = async () => {
@@ -718,6 +740,7 @@ describe('MEMORY S6b — a restore keeps a way back', () => {
     expect(chip()).not.toBeNull()
     await relaunch()
     expect(chip()).toBeNull()
+    expect(storedChip('put-back-'), 'the stored row stays as it was').toBe(true)
     expect(memory().map((e) => e.id)).toContain('p-piano')
   })
 
@@ -914,10 +937,13 @@ describe('MEMORY S6b — a restore keeps a way back', () => {
       `${PUT_BACK_LINE} What changed since is kept while this tab stays open, and one tap brings it back.`
     )
     const bringing = () =>
-      chat().some((m) => m.choices?.some((c) => c.id.startsWith('bring-back-')))
+      chat()
+        .map(shown)
+        .some((m) => m.choices?.some((c) => c.id.startsWith('bring-back-')))
     expect(bringing()).toBe(true)
     await relaunch()
     expect(bringing()).toBe(false)
+    expect(storedChip('bring-back-'), 'the stored row stays as it was').toBe(true)
   })
 
   it('on the desktop, a copy whose file write fails is kept until MEW closes, and the line says so', async () => {
@@ -1798,7 +1824,8 @@ describe('PERF 6 — without the desktop side, every way back is kept', () => {
     const now = await tablesNow()
     await expect(useMew.getState().importData(BACKUP)).resolves.toBe('restored')
     await run(5_000)
-    expect(h.calls.slice(0, 2)).toEqual(['snapshot', 'import'])
+    /* the way back first; the outbox is quiet before the import (task 151) */
+    expect(h.calls.slice(0, 3)).toEqual(['snapshot', 'quiesce', 'import'])
     expect(wayBackOnDisk()).toEqual(now)
     expect(mewSaid(/^Restored/)).toHaveLength(1)
     expect(chip()).not.toBeNull()
@@ -2992,5 +3019,30 @@ describe('task 141 — a way back that does not open stays, and the minute retry
     expect(await exported()).toEqual(before.local)
     expectBrainAsBefore(before.brain)
     expect(mewSaid(/^Put back:/).map((m) => m.body)).toEqual([PUT_BACK_LINE])
+  })
+})
+
+describe('task 151: a restore tells the outbox before its import', () => {
+  const told = () => h.calls.filter((c) => ['quiesce', 'import', 'resume', 'restored'].includes(c))
+
+  it('the outbox quiesces before the import and hears restored() after it', async () => {
+    await boot()
+    h.calls.length = 0
+    await restore()
+    expect(told()).toEqual(['quiesce', 'import', 'restored'])
+  })
+
+  it('an import that does not land lets the outbox go again (resume), and restored() never comes', async () => {
+    await boot()
+    h.calls.length = 0
+    /* the restore's own import is cut off */
+    h.imports = 1
+    h.failAt = 'import'
+    await useMew
+      .getState()
+      .importData(BACKUP)
+      .catch(() => {})
+    await run(5_000)
+    expect(told()).toEqual(['quiesce', 'resume'])
   })
 })
