@@ -648,20 +648,26 @@ describe('task 199: an empty profile, restored or put back, lands as it is', () 
     },
   })
 
-  it('an empty restore, then a restart: still empty on screen and on disk, and its first sync sends nothing', async () => {
+  it('an empty restore, then a restart: still empty on screen and on disk, and its syncs send nothing', async () => {
     await device({})
     const app = await launch()
     expect(await app.useMew.getState().importData(EMPTY_LIVE)).toBe('restored')
+    /* the restore's own tick syncs the live calendar it brought */
+    await vi.waitFor(() => {
+      expect(app.useMew.getState().lastSyncAt).toBeGreaterThan(0)
+      expect(app.useMew.getState().syncing).toBe(false)
+    })
     await app.writesSettled()
     const want: Seen = { blocks: [], memory: 0, captures: ['kept-note'] }
     expect(await held(), 'the restore landed empty').toEqual(want)
+    expect(remote.listed, 'the restore’s sync, on the restored calendar').toEqual([HOME])
 
     const next = await launch()
-    /* the start's first tick syncs the live calendar the restore brought */
+    /* and so does the start's first tick */
     await next.useMew.getState().warmCalendar()
     await next.useMew.getState().syncNow()
     await next.writesSettled()
-    expect(remote.listed, 'the sync ran, on the restored calendar').toEqual([HOME])
+    expect(remote.listed, 'the start’s sync, on the same calendar').toEqual([HOME, HOME])
     expect.soft(shown(next), 'on screen').toEqual(want)
     expect.soft(await held(), 'on disk').toEqual(want)
     expect.soft(remote.created, 'sent to the calendar').toEqual([])
