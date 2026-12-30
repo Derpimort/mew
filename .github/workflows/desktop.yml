@@ -80,7 +80,10 @@ jobs:
       # 500 kB" class of regression at PR time. Breakdown goes to the job summary.
       - name: Bundle size budget
         run: node app/scripts/check-bundle-size.mjs app/dist
-      - run: cargo check --manifest-path desktop/src-tauri/Cargo.toml
+      # --locked: Cargo.lock must already say what builds. Without it cargo quietly
+      # rewrites a lock that does not match Cargo.toml (or a hand-edited entry whose
+      # requirements do not hold), and the release builds what the rewrite chose.
+      - run: cargo check --locked --manifest-path desktop/src-tauri/Cargo.toml
 
   # Coverage gate + visibility. Pure-JS, so it skips the Rust/bun/apt setup the
   # `check` job needs and runs fast & independent. `pnpm coverage` enforces the

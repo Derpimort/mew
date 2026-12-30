@@ -261,11 +261,11 @@ describe('#75 — a wide batch is offered first, and the pick moves exactly what
     expect(offer.body).toBe(
       'move 5 blocks 60 min later today? Deck 15:00→16:00 · Client call 15:30→16:30 · Email 17:00→18:00 · Notes 18:00→19:00 · Quarterly planning 20:00→21:00. Quarterly planning becomes your own copy; your calendar keeps the original.'
     )
-    expect(offer.choices!.map((c) => c.label)).toEqual(['do it', 'not now'])
+    expect(offer.choices!.map((c) => c.label)).toEqual(['do it', 'keep them as they are'])
     expect(offer.choices![0].reply).toMatch(
       /^push everything after 15:00 today later by 60 min — yes, all 5 · [a-z0-9]+$/
     )
-    expect(offer.choices![1].reply).toBe('ok, leave them as they are')
+    expect(offer.choices![1].reply).toBe('ok, keep them as they are')
   })
 
   it('the pick moves exactly the listed blocks, the fixed call and the calendar event too (PLANNER 1c)', async () => {
@@ -284,12 +284,12 @@ describe('#75 — a wide batch is offered first, and the pick moves exactly what
     )
   })
 
-  it('"not now" changes nothing', async () => {
+  it('"keep them as they are" changes nothing', async () => {
     await fresh(afternoon())
     const before = snapshot()
     await say('push everything after 3pm back an hour')
     await settle()
-    await pick('not now')
+    await pick('keep them as they are')
     expect(snapshot()).toBe(before)
   })
 
@@ -666,7 +666,7 @@ describe('#75 — the batch_blocks tool', () => {
     const { MEW_TOOLS } = await import('../../adapters/model/tools')
     const tool = MEW_TOOLS.find((x) => x.name === 'batch_blocks')!
     expect((tool.parameters as { required: string[] }).required).toEqual(['op'])
-    expect(tool.description).toMatch(/nothing changes until the user says yes/)
+    expect(tool.description).toMatch(/the week changes when the user says yes/)
     const calls: unknown[][] = []
     const exec = {
       batch: (...args: unknown[]) => {
@@ -716,7 +716,7 @@ describe('#75 — the batch_blocks tool', () => {
         },
       ],
     ])
-    expect(await runTool('batch_blocks', { op: 'shift' }, exec)).toMatch(/^nothing to shift/)
+    expect(await runTool('batch_blocks', { op: 'shift' }, exec)).toMatch(/^to shift, pass deltaMin/)
     const { sanitizeIntent } = await import('../../adapters/model/rules')
     expect(
       sanitizeIntent({

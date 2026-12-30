@@ -309,7 +309,7 @@ describe('#121 — a split pair merges back into one block', () => {
     await say('merge my two deck polish blocks')
     await settle()
     expect(lastMew()).toBe(
-      'Deck polish at 9:00 today is the only "deck polish" there, so there\'s nothing to merge it with.'
+      'Deck polish at 9:00 today is the only "deck polish" there, so it stays as one block.'
     )
   })
 
