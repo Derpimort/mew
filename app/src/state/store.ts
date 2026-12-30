@@ -3490,53 +3490,12 @@ export const useMew = create<MewState>((set, get) => {
   }
 
   /** "add" made a block beside one of the same name that day (task 73): the
-      one tap takes the new one back and moves the existing one to its time */
+      one tap, built by the reader chunk (`twinOffer`) */
   function offerTwin(madeId: string, keptId: string, todayKey: string) {
     const made = get().blocks.find((b) => b.id === madeId)
     const kept = get().blocks.find((b) => b.id === keptId)
-    const to = made && dayWord(made.dayKey, todayKey)
-    if (!made || !kept || !to) return
-    const base = made.title.split('—')[0].trim()
-    post([
-      choicesMsg(
-        `The new ${base} is held ${placementLabel(made, todayKey)}, and the one already there sits ${placementLabel(kept, todayKey)}.`,
-        [
-          {
-            id: 'alt',
-            label: 'move the existing one instead',
-            reply: `move the ${base} at ${fmtTime(kept.startMin)} to ${to} at ${fmtTime(made.startMin)}`,
-            preview: previewOf(todayKey, [
-              ghostOf('remove', made),
-              ghostOf('move', kept, {
-                dayKey: made.dayKey,
-                startMin: made.startMin,
-                endMin: made.startMin + week.duration(kept),
-              }),
-            ]),
-            appliesPreview: true,
-          },
-          {
-            id: 'keep',
-            label: 'keep both',
-            reply: 'ok, keep both',
-            preview: previewOf(todayKey, []),
-          },
-        ]
-      ),
-    ])
-  }
-
-  /** the same span on another day, as a placement's one-tap alternative */
-  function sameSpanOn(b: Block, dayKey: string, shift = 0): Placement {
-    return {
-      dayKey,
-      startMin: b.startMin + shift,
-      endMin: b.endMin + shift,
-      score: 0,
-      why: '',
-      tier: 'other-day',
-      notes: [],
-    }
+    const offer = made && kept ? replyReader?.twinOffer(made, kept, todayKey) : null
+    if (offer) post([choicesMsg(offer.body, offer.choices)])
   }
 
   function offerAlternative(
@@ -5059,8 +5018,9 @@ export const useMew = create<MewState>((set, get) => {
       let pickAfter: string | undefined
       /* a time the owner named (in this message, or by a standing time rule) */
       const named = prefd.startMin != null && !bg
-      /* task 73: the hour the owner's finished history keeps for this title */
-      const habit = hist.get(normTitle(p.title))?.start
+      /* task 73: the hour the owner's finished history keeps for this title
+         (the day planner's chunk reads it) */
+      const habit = dayPlanner?.usualStart(s.memory, p.title, s.nowMs)
       let atHabit = false
       if (start == null && !bg) {
         const occupied = existing ? blocks.filter((b) => b.id !== existing.id) : blocks
@@ -5102,13 +5062,15 @@ export const useMew = create<MewState>((set, get) => {
           p.window == null &&
           !pick?.after &&
           !pick?.notes?.length &&
-          !prefs.some(
-            (r) =>
-              !/^(priority|ordering|duration-default|budget|fact)$/.test(r.kind) &&
-              matchesPref(p.title, r.match)
-          ) &&
-          (key !== todayKey || habit >= minOfDay(now)) &&
-          !week.conflictsWith(occupied, key, habit, habit + q.durationMin, undefined, prefs).length
+          !!dayPlanner?.habitFree(habit, {
+            title: p.title,
+            dayKey: key,
+            todayKey,
+            nowMin: minOfDay(now),
+            durationMin: q.durationMin,
+            occupied,
+            prefs,
+          })
         const best = atHabit
           ? { dayKey: key, startMin: habit!, after: undefined, notes: undefined }
           : pick
@@ -5340,36 +5302,21 @@ export const useMew = create<MewState>((set, get) => {
           keepNotes = [...keepNotes.filter((n) => n.kind !== 'order'), orderAlt.note]
         }
       }
-      /* a stated time already passed today lands as asked, named, and the same
-         span tomorrow waits as the one-tap alternative */
-      if (!auto && !bg && !alternative && landKey === todayKey && placed.startMin < minOfDay(now)) {
-        landNotes = [
-          ...landNotes,
-          { kind: 'passed', text: `${fmtTime(placed.startMin)} has already passed today` },
-        ]
-        alternative = sameSpanOn(placed, addDaysKey(todayKey, 1))
+      /* a stated time's turns and their one tap: gone by today, "next friday"
+         on a Friday, a bare "at 7" read as 19:00 (the planner chunk says them) */
+      const turns = dayPlanner?.statedTimeTurns(placed, {
+        landKey,
+        todayKey,
+        nowMin: minOfDay(now),
+        asked: !auto && !bg,
+        taken: !!alternative,
+        aWeekOn: p.aWeekOn,
+        halfDay: p.halfDay,
+      })
+      if (turns?.notes.length) landNotes = [...landNotes, ...turns.notes]
+      if (turns?.alternative) {
+        alternative = turns.alternative
         keepNotes = []
-      }
-      /* "next friday" said on a Friday lands a week on, and today's same time,
-         while it is still ahead, waits as the one-tap alternative (task 73) */
-      if (!alternative && p.aWeekOn && placed.startMin >= minOfDay(now)) {
-        alternative = sameSpanOn(placed, todayKey)
-        keepNotes = []
-      }
-      /* a bare "at 7" read as 19:00 says so, and the morning's same time,
-         while it is still ahead, is the one tap (ruling 3988) */
-      if (p.halfDay && placed.startMin >= 720) {
-        landNotes = [
-          ...landNotes,
-          {
-            kind: 'half-day',
-            text: `"at ${placed.startMin % 60 ? fmtTime(placed.startMin - 720) : placed.startMin / 60 - 12}" reads as ${fmtTime(placed.startMin)}`,
-          },
-        ]
-        if (!alternative && (landKey !== todayKey || placed.startMin - 720 >= minOfDay(now))) {
-          alternative = sameSpanOn(placed, landKey, -720)
-          keepNotes = []
-        }
       }
       if (alternative) alternatives.push({ placedId: placed.id, alternative, notes: keepNotes })
       if (twin) twins.push([placed.id, twin.id])

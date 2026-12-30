@@ -429,3 +429,4 @@ export function proposeDay(
 /* the pieces' one line lives in plannerTerms, which the store reads without
    loading this module (it loads lazily: the morning pass and propose_day) */
 export { piecesLine } from './plannerTerms'
+export { habitFree, statedTimeTurns, usualStart } from './timeAsk'
