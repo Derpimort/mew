@@ -37,6 +37,7 @@ import { Button, Segc, Tgl } from '../primitives'
 import { SwitchLabelContext } from '../primitives/switchLabel'
 import { PETS, petById } from '../primitives/pets'
 import { backupPath, isTauri, openBackupFolder } from '../../adapters/desktop'
+import { backupDownloadName, downloadJson } from '../../adapters/download'
 import { usePetPalette } from '../components/petPalette'
 import { NoticedCard } from '../components/NoticedCard'
 import { MemoryConsole } from '../components/MemoryConsole'
@@ -1460,13 +1461,7 @@ export function PrivacyModelCard() {
   }, [effectiveOn, settings.brainUrl, settings.brainToken, brainSidecar])
 
   const downloadBackup = async () => {
-    const json = await exportData()
-    const url = URL.createObjectURL(new Blob([json], { type: 'application/json' }))
-    const a = document.createElement('a')
-    a.href = url
-    a.download = `mew-backup-${new Date().toISOString().slice(0, 10)}.json`
-    a.click()
-    URL.revokeObjectURL(url)
+    downloadJson(await exportData(), backupDownloadName(new Date()))
   }
 
   const provider = settings.remoteProvider
