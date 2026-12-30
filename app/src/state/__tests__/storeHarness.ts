@@ -41,7 +41,7 @@
    fixtures, its own clock and its own `beforeEach` — this replaces the copied
    plumbing, not the test's own setup. */
 
-import { vi } from 'vitest'
+import { expect, vi } from 'vitest'
 import { chatOrder } from '../../adapters/storage-port'
 import { dayKey } from '../../domain/time'
 import { isSeedRow, SEED_ROW } from '../../domain/seedRow'
@@ -88,37 +88,61 @@ export const fakeDb = {
 
 /* ── the five adapter factories, byte-for-byte what the copies carry ── */
 
+/** A store made inside one test is that test's app session: once the test
+    is over, its late timers write nothing into a later test's disk, as a
+    reloaded page writes nothing (task 125: the start's pass waits for idle,
+    a real 1 s timer in node, and its whole-settings write landed in the next
+    test under load). A store a file imports once, outside any test, writes
+    in every test. */
+function ownTest<T extends object>(storage: T): T {
+  const born = expect.getState().currentTestName
+  if (born === undefined) return storage
+  const writes = /^(put|delete|save|wipe|import)/
+  return Object.fromEntries(
+    Object.entries(storage).map(([k, f]) => [
+      k,
+      writes.test(k)
+        ? async (...args: unknown[]) =>
+            expect.getState().currentTestName === born
+              ? (f as (...a: unknown[]) => unknown)(...args)
+              : undefined
+        : f,
+    ])
+  ) as T
+}
+
 export const storageMock = () => ({
-  createDexieStorage: () => ({
-    load: async () => ({
-      blocks: [...fakeDb.blocks.values()],
-      captures: [...fakeDb.captures.values()],
-      chat: fakeDb.chatAsc(),
-      memory: [...fakeDb.memory.values()],
-      settings: fakeDb.settings,
+  createDexieStorage: () =>
+    ownTest({
+      load: async () => ({
+        blocks: [...fakeDb.blocks.values()],
+        captures: [...fakeDb.captures.values()],
+        chat: fakeDb.chatAsc(),
+        memory: [...fakeDb.memory.values()],
+        settings: fakeDb.settings,
+      }),
+      putBlocks: async (bs: { id: string }[]) => bs.forEach((b) => fakeDb.blocks.set(b.id, b)),
+      deleteBlocks: async (ids: string[]) => ids.forEach((i) => fakeDb.blocks.delete(i)),
+      putCaptures: async (cs: { id: string }[]) => cs.forEach((c) => fakeDb.captures.set(c.id, c)),
+      deleteCaptures: async (ids: string[]) => ids.forEach((i) => fakeDb.captures.delete(i)),
+      putChat: async (ms: { id: string }[]) => ms.forEach((m) => fakeDb.chat.set(m.id, m)),
+      countChat: async () => fakeDb.chat.size,
+      loadChatBefore: async () => [],
+      loadChatOlderThan: async () => [],
+      deleteChat: async (ids: string[]) => ids.forEach((i) => fakeDb.chat.delete(i)),
+      putMemory: async (es: { id: string }[]) => es.forEach((e) => fakeDb.memory.set(e.id, e)),
+      deleteMemory: async (ids: string[]) => ids.forEach((i) => fakeDb.memory.delete(i)),
+      putSettings: async (s: Settings) => {
+        fakeDb.settings = s
+      },
+      loadSyncMap: async () => [],
+      saveSyncMap: async () => {},
+      deleteSyncForCalendar: async () => {},
+      exportJson: async () => '{}',
+      importJson: async () => {},
+      getAuditLog: async () => [],
+      wipe: async () => fakeDb.reset(),
     }),
-    putBlocks: async (bs: { id: string }[]) => bs.forEach((b) => fakeDb.blocks.set(b.id, b)),
-    deleteBlocks: async (ids: string[]) => ids.forEach((i) => fakeDb.blocks.delete(i)),
-    putCaptures: async (cs: { id: string }[]) => cs.forEach((c) => fakeDb.captures.set(c.id, c)),
-    deleteCaptures: async (ids: string[]) => ids.forEach((i) => fakeDb.captures.delete(i)),
-    putChat: async (ms: { id: string }[]) => ms.forEach((m) => fakeDb.chat.set(m.id, m)),
-    countChat: async () => fakeDb.chat.size,
-    loadChatBefore: async () => [],
-    loadChatOlderThan: async () => [],
-    deleteChat: async (ids: string[]) => ids.forEach((i) => fakeDb.chat.delete(i)),
-    putMemory: async (es: { id: string }[]) => es.forEach((e) => fakeDb.memory.set(e.id, e)),
-    deleteMemory: async (ids: string[]) => ids.forEach((i) => fakeDb.memory.delete(i)),
-    putSettings: async (s: Settings) => {
-      fakeDb.settings = s
-    },
-    loadSyncMap: async () => [],
-    saveSyncMap: async () => {},
-    deleteSyncForCalendar: async () => {},
-    exportJson: async () => '{}',
-    importJson: async () => {},
-    getAuditLog: async () => [],
-    wipe: async () => fakeDb.reset(),
-  }),
 })
 
 export const desktopMock = () => ({

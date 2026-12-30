@@ -501,6 +501,12 @@ export interface Settings {
       never filled again, so an occurrence the owner deleted or moved stays
       as they left it. Absent for a series ⇒ read from its blocks. */
   seriesFill?: Record<string, import('./seriesFill').SeriesFill>
+  /** Task 125: the day of the last overnight pass (the rest verdict on the
+      day MEW last ran, then the fold as of this day). A start whose mark is
+      before today runs the pass once, at idle. It follows the memory it
+      describes, so a restore brings the backup's. Absent ⇒ the pass runs
+      with no verdict. */
+  lastFoldDay?: string
   /** Theme follows pet (PRD §3b): the pet swaps only the accent pair. */
   pet: PetId
   themeMode: 'carbon' | 'white'

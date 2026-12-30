@@ -141,6 +141,24 @@ export function isoWeekKey(day: string): string {
   return `${thursday.getUTCFullYear()}-w${String(week).padStart(2, '0')}`
 }
 
+/* state, not history: a standing or learned rule (or a recorded dismissal)
+   never ages out; compacting it would un-teach MEW (#327) */
+const STATE_KINDS = new Set<string>([
+  'weekly_summary',
+  'preference',
+  'learned_rule',
+  'dismissed_rule',
+  'forgotten_pref', // #15: a forget must outlive compaction, or the brain's copy returns
+])
+const pastHorizon = (e: MemoryEvent, floor: string) => !STATE_KINDS.has(e.kind) && e.dayKey < floor
+
+/** Task 125: whether a fold at `today` has history past the horizon to take,
+    before any say on which device writes it (consolidate's `canFold`). */
+export function foldDue(events: MemoryEvent[], today: Date): boolean {
+  const floor = addDaysKey(dayKey(today), -CONSOLIDATE_AFTER_DAYS)
+  return events.some((e) => pastHorizon(e, floor))
+}
+
 export interface ConsolidationResult {
   kept: MemoryEvent[]
   removedIds: string[]
@@ -157,18 +175,9 @@ export function consolidate(
   const floor = addDaysKey(dayKey(today), -CONSOLIDATE_AFTER_DAYS)
   const kept: MemoryEvent[] = []
   const old: MemoryEvent[] = []
-  const STATE_KINDS = new Set([
-    'weekly_summary',
-    'preference',
-    'learned_rule',
-    'dismissed_rule',
-    'forgotten_pref', // #15: a forget must outlive compaction, or the brain's copy returns
-  ])
   const dropped: string[] = []
   for (const e of events) {
-    /* state, not history — a standing/learned rule (or a recorded dismissal)
-       never ages out; compacting it would un-teach MEW (#327). */
-    if (STATE_KINDS.has(e.kind) || e.dayKey >= floor) kept.push(e)
+    if (!pastHorizon(e, floor)) kept.push(e)
     else if (isSeedRow(e)) dropped.push(e.id)
     else if (canFold(e)) old.push(e)
     else kept.push(e)
