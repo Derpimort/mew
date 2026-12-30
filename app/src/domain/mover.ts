@@ -382,6 +382,22 @@ function everyOf(parts: readonly string[]): string {
     : `${parts.slice(0, -1).join(', ')} and ${parts.at(-1)}`
 }
 
+/* task 170: the owner's own edits a way-back pick keeps, named for its
+   receipt (the planner chunk's words; store.ts applyRestore) */
+const KEPT: Record<string, string> = {
+  title: 'its new name',
+  tag: 'its tag',
+  protected: 'its protection',
+  due: 'its deadline',
+  attention: 'its focus setting',
+  recurringBlockId: 'its series',
+  rrule: 'its series',
+}
+export function keptSince(fields: readonly string[]): string {
+  const words = [...new Set(fields.map((k) => KEPT[k] ?? 'your other edits'))]
+  return words.length ? ` Your changes since stay: ${andList(words)}.` : ''
+}
+
 /** The way back after a receipt that moved blocks to make room: its line,
     its chip and the restore ghosts that draw it. `was` holds each moved
     block as it stood before the act; `blocks` is the week now. The new
@@ -556,8 +572,8 @@ export function dragMessage(d: {
     /* "put it back" goes where the drag began; when that start bends the
        rule too, the chip says where it goes */
     const startBent = d.bent ? ruleBentBy(target, target.startMin, d.prefs) : null
-    /* with blocks the drag moved out of its way, the way back restores
-       every block it touched exactly as it stood (PLANNER 1c's restore) */
+    /* with blocks the drag moved out of its way, the way back puts every
+       block it touched back in its slot (PLANNER 1c's restore) */
     const whole = d.before ? restoreGhosts(d.before, d.after) : null
     for (const c of ask.choices ?? []) {
       if (c.id === 'keep') chips.push({ ...c, id: d.keepId })

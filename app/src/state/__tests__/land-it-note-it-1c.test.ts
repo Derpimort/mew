@@ -25,7 +25,8 @@ vi.mock('../../adapters/notify', () => notifyMock())
 vi.mock('../../adapters/brain/gbrainHttp', () => brainMock())
 vi.mock('../../adapters/model/aiAdapter', () => aiAdapterMock())
 
-import { useMew } from '../store'
+import { makeExecutor, useMew } from '../store'
+import { runTool } from '../../adapters/model/tools'
 
 const pristine = useMew.getState()
 const TUE = new Date(2026, 5, 9, 9, 0) // Tuesday, June 9, 09:00
@@ -336,5 +337,110 @@ describe('PLANNER 1c — a merge, split or batch the owner asks for lands, noted
     await tick()
     expect(replyLine()).toBe('Moved 1 block 60 min later today — Partner time 18:00→19:00.')
     expect(backs()).toEqual([])
+  })
+})
+
+describe('task 170 — the way back takes back what the change did; what the owner changed since stays', () => {
+  const edit = async (args: Record<string, unknown>) => {
+    await runTool('edit_block', args, makeExecutor())
+    await tick()
+  }
+  /** the week before the change, with `id`'s fields as the owner set them since */
+  const withEdit = (was: Block[], id: string, edit: Partial<Block>) =>
+    was.map((b) => (b.id === id ? { ...b, ...edit } : b))
+  /** the receipt: back in place, and what the owner changed since stays */
+  const kept = (words: string) =>
+    expect(chat().at(-1)!.body).toMatch(
+      new RegExp(`^Back where it was — .*\\. Your changes since stay: ${words}\\.`)
+    )
+  const STALE =
+    'That way back was for the week as it stood then, and those blocks have changed since, so everything stays as it is.'
+
+  it('merge: protected, set on the merged block since, stays; the parts and the calendar link come back', async () => {
+    await boot([
+      block({ id: 'p1', startMin: 10 * 60, endMin: 11 * 60 }),
+      call(11 * 60, 11 * 60 + 30),
+      event('p2', 'Paperwork', 12 * 60, 13 * 60),
+    ])
+    const before = week()
+    await say('merge my two paperwork blocks')
+    await tick()
+    useMew.getState().toggleProtected('p1')
+    await tick()
+    expect(byId('p1')!.protected).toBe(true)
+    await pickBack()
+    expect(week()).toEqual(withEdit(before, 'p1', { protected: true }))
+    expect(dismissed()).not.toContain('work:p2-ev')
+    kept('its protection')
+  })
+
+  it('merge: "undo that" after the tap returns to just before it, the edit included', async () => {
+    await boot([
+      block({ id: 'p1', startMin: 10 * 60, endMin: 11 * 60 }),
+      call(11 * 60, 11 * 60 + 30),
+      block({ id: 'p2', startMin: 12 * 60, endMin: 13 * 60 }),
+    ])
+    await say('merge my two paperwork blocks')
+    await tick()
+    useMew.getState().toggleProtected('p1')
+    await tick()
+    const edited = week()
+    await pickBack()
+    await say('undo that')
+    await tick()
+    expect(week()).toEqual(edited)
+  })
+
+  it('split: a rename of the first piece since stays; the second piece goes, and the calendar link comes back', async () => {
+    await boot([
+      event('plan', 'Planning session', 14 * 60, 16 * 60),
+      block({ id: 'paper', startMin: 16 * 60, endMin: 17 * 60, protected: true }),
+    ])
+    const before = week()
+    await say('split the planning session around 15:00-15:30')
+    await tick()
+    await edit({ query: 'planning session', at: '14:00', title: 'Roadmap session' })
+    expect(byId('plan')!.title).toBe('Roadmap session')
+    await pickBack()
+    const back = withEdit(before, 'plan', { title: 'Roadmap session' })
+    expect(week().map(({ tagBy: _by, ...b }) => b)).toEqual(back)
+    expect(dismissed()).not.toContain('work:plan-ev')
+    kept('its new name')
+  })
+
+  it('split: a second piece edited since cannot go without losing the edit: the way back counts as stale and says so', async () => {
+    await boot([
+      event('plan', 'Planning session', 14 * 60, 16 * 60),
+      block({ id: 'paper', startMin: 16 * 60, endMin: 17 * 60, protected: true }),
+    ])
+    await say('split the planning session around 15:00-15:30')
+    await tick()
+    const offer = lastChips()
+    await edit({ query: 'part 2', at: '15:30', title: 'Roadmap review' })
+    expect(useMew.getState().blocks.some((b) => b.title === 'Roadmap review')).toBe(true)
+    const now = week()
+    await useMew.getState().pickChoice(offer.id, offer.choices![0].id)
+    await tick()
+    expect(week()).toEqual(now)
+    expect(chat().at(-1)!.body.startsWith(STALE)).toBe(true)
+  })
+
+  it('batch: a rename of a moved block since stays; the slots and the calendar link come back', async () => {
+    await boot([
+      block({ id: 'paper', startMin: 15 * 60, endMin: 16 * 60 }),
+      call(16 * 60, 16 * 60 + 30),
+      event('partner', 'Partner time', 18 * 60, 19 * 60),
+    ])
+    const before = week()
+    await say('push all private after 3pm back an hour')
+    await tick()
+    await edit({ query: 'paperwork', at: '16:00', title: 'Tax paperwork' })
+    expect(byId('paper')!.title).toBe('Tax paperwork')
+    await pickBack()
+    expect(week().map(({ tagBy: _by, ...b }) => b)).toEqual(
+      withEdit(before, 'paper', { title: 'Tax paperwork' })
+    )
+    expect(dismissed()).not.toContain('work:partner-ev')
+    kept('its new name')
   })
 })

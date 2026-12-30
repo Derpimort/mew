@@ -194,6 +194,11 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
 
 ### Fixed
 
+- "Put it back" after MEW moved a block to make room, or after a merge, split or batch you asked
+  for, puts the block back in its slot and keeps what you changed since: a new name, a tag,
+  protection, a deadline or a series edit stays, and the receipt names it. When you have edited a
+  piece the change added, the way back says the week has moved on and leaves it as it is. "Undo
+  that" after the tap returns to just before it.
 - Disconnecting a Google calendar removes each event MEW put there in one request: a sync that runs
   at the same moment leaves that calendar to the disconnect, which cleans it up and then forgets it.
 - When MEW moves a block to make room for a new one, the block lands where its own rules hold:
