@@ -887,6 +887,15 @@ export function mewTools(planMode: PlanMode = 'auto'): NeutralTool[] {
   return MEW_TOOLS
 }
 
+/** SEC 3: a call that leaves out a field its tool requires (an empty name
+    counts as left out). Its tap changes nothing, and the owner reads that the
+    change is missing a detail, in place of the words written for the model. */
+export function callLacks(name: string, input: unknown): boolean {
+  const required = (MEW_TOOLS.find((t) => t.name === name)?.parameters.required ?? []) as string[]
+  const o = (input ?? {}) as Record<string, unknown>
+  return required.some((k) => o[k] == null || (typeof o[k] === 'string' && !o[k].trim()))
+}
+
 export async function runTool(name: string, input: unknown, exec: ToolExecutor): Promise<string> {
   /* SEC 3 (task 115): after a web result in this turn, a change is offered to the
      owner (webGate.ts); a read runs as usual */

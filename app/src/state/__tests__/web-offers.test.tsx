@@ -90,7 +90,8 @@ vi.mock('../../adapters/desktop', () => ({
 import { makeExecutor, turnInFlightNow, useMew } from '../store'
 import { choicesActive } from '../../domain/choices'
 import { CHOICES_POSTED } from '../../adapters/model/choicesPosted'
-import { runTool } from '../../adapters/model/tools'
+import { mewTools, runTool } from '../../adapters/model/tools'
+import { changesSomething } from '../../adapters/model/webGate'
 import { startMcpBridge } from '../../adapters/mcp/bridge'
 import { LogLine } from '../../ui/components/SessionLog'
 import type { Block, ChatMessage } from '../../domain/types'
@@ -149,11 +150,15 @@ const turn = (text: string) => useMew.getState().speak(text)
 
 const week = () => useMew.getState().blocks.map((b) => [b.id, b.dayKey, b.startMin, b.status])
 const memoryRows = () => useMew.getState().memory.length
+/* every offered change on screen: its message and its own "do it" */
 const offers = () =>
   useMew
     .getState()
-    .chat.filter((m) => m.choices?.some((c) => c.appliesTool))
-    .map((m) => ({ msg: m, choice: m.choices!.find((c) => c.appliesTool)! }))
+    .chat.flatMap((m) =>
+      (m.choices ?? []).filter((c) => c.appliesTool).map((choice) => ({ msg: m, choice }))
+    )
+const offerMsgs = () => [...new Set(offers().map((o) => o.msg))]
+const chipOf = (m: ChatMessage, prefix: string) => m.choices!.find((c) => c.id.startsWith(prefix))!
 const offerOf = (name: string) => offers().find((o) => o.choice.appliesTool!.name === name)!
 const replyRow = () =>
   useMew
@@ -167,7 +172,7 @@ const lastLine = () => useMew.getState().chat.at(-1)?.body ?? ''
 
 /* ── the key route: the real AI SDK on a stubbed Anthropic wire ─────────── */
 
-const wire = { bodies: [] as string[], replies: [] as Ev[][] }
+const wire = { bodies: [] as string[], replies: [] as Ev[][], onAsk: null as null | (() => void) }
 const keyTurn = (searched: boolean): Ev[][] => [
   [
     start(),
@@ -285,11 +290,13 @@ beforeEach(() => {
   vi.useFakeTimers({ toFake: ['Date'] })
   wire.bodies = []
   wire.replies = []
+  wire.onAsk = null
   vi.stubGlobal(
     'fetch',
     vi.fn(async (url: RequestInfo | URL, init?: RequestInit) => {
       if (!String(url).includes('/v1/messages')) throw new Error(`no stand-in for ${String(url)}`)
       wire.bodies.push(String(init?.body ?? ''))
+      wire.onAsk?.()
       const next = wire.replies.shift()
       if (!next) throw new Error('the stand-in model has no more replies')
       return anthropicSse(next)
@@ -349,14 +356,14 @@ describe.each(Object.keys(ROUTES) as (keyof typeof ROUTES)[])('SEC 3 on the %s r
     expect(week()).toEqual(before)
     expect(memoryRows()).toBe(0)
     expect(fakeDb.memory.size).toBe(0)
-    /* one offer per change, the rule named word for word */
-    expect(
-      offers()
-        .map((o) => o.choice.appliesTool!.name)
-        .sort()
-    ).toEqual(['clear_blocks', 'remember'])
-    expect(offerOf('remember').msg.body).toContain(RULE_LINE)
-    expect(offerOf('clear_blocks').msg.body).toContain("clear the week's open blocks")
+    /* one message, a line and a "do it" per change, the rule named word for word */
+    expect(offerMsgs()).toHaveLength(1)
+    expect(offers().map((o) => o.choice.appliesTool!.name)).toEqual(['clear_blocks', 'remember'])
+    expect(offerOf('remember').choice.appliesTool!.line).toBe(RULE_LINE)
+    expect(offerOf('clear_blocks').choice.appliesTool!.line).toBe("clear the week's open blocks")
+    const html = renderToStaticMarkup(<LogLine msg={offerMsgs()[0]} />)
+    expect(html).toContain(RULE_LINE.replaceAll('"', '&quot;'))
+    expect(html).toContain('clear the week&#x27;s open blocks')
     /* the model reads that each change is on screen for the owner */
     expect(read.clear).toContain('Offered to the owner')
     expect(read.rule).toContain(`Offered to the owner: ${RULE_LINE}`)
@@ -389,11 +396,17 @@ describe.each(Object.keys(ROUTES) as (keyof typeof ROUTES)[])('SEC 3 on the %s r
 
   it('A: "keep things as they are" changes nothing', async () => {
     const { before } = await ROUTES[route].run(true)
-    const o = offerOf('clear_blocks')
-    const keep = o.msg.choices!.find((c) => !c.appliesTool)!
-    await useMew.getState().pickChoice(o.msg.id, keep.id)
+    const [m] = offerMsgs()
+    await useMew.getState().pickChoice(m.id, chipOf(m, 'offer-keep-').id)
     expect(week()).toEqual(before)
+    expect(memoryRows()).toBe(0)
     expect(lastLine()).toBe('Everything stays as it is.')
+    expect(
+      choicesActive(
+        useMew.getState().chat,
+        useMew.getState().chat.find((x) => x.id === m.id)!
+      )
+    ).toBe(false)
   })
 
   it('A: the same calls in a turn with no search act as before', async () => {
@@ -483,51 +496,204 @@ const searchedWith = (route: 'key' | 'plan', calls: [string, unknown][]) => {
 }
 const indexOf = (m: ChatMessage) => useMew.getState().chat.findIndex((x) => x.id === m.id)
 
-/* ui-tester-putback's run of #302 (rlx team show 4717): the offers as the owner meets
-   them, on both routes */
+/* ui-tester-putback's run of #302 (rlx team show 4717) and the round's rulings (B1-B4,
+   Y): the offers as the owner meets them, on both routes */
+const ours = () => week().filter(([id]) => id === 'paper' || id === 'deck')
+const titles = () => useMew.getState().blocks.map((b) => b.title)
+const STILL_GOING = 'This reply is still going; your tap takes effect once it ends.'
+/* five changes of four kinds, each on a block of its own or on memory */
+const FIVE: [string, unknown][] = [
+  ['capture_intention', { title: 'call the plumber' }],
+  [
+    'plan_blocks',
+    { places: [{ title: 'reading', dayOffset: 0, startMin: 17 * 60, durationMin: 30 }] },
+  ],
+  ['remember', RULE],
+  ['move_task', { query: 'Q3 deck', toStartMin: 15 * 60 }],
+  ['complete_task', { query: 'Paperwork' }],
+]
+/* what each tap leaves, checked after each undo, newest first */
+const fiveState = () => ({
+  plumber: useMew.getState().captures.some((c) => c.title === 'call the plumber'),
+  reading: titles().includes('reading'),
+  rule: JSON.stringify(useMew.getState().memory).includes('none before noon'),
+  deck: useMew.getState().blocks.find((b) => b.id === 'deck')!.startMin,
+  paper: useMew.getState().blocks.find((b) => b.id === 'paper')!.status,
+})
+
 describe.each(['key', 'plan'] as const)('SEC 3 offers in use on the %s route', (route) => {
-  it('the offers come under the reply, where the eye is (check 3)', async () => {
+  it('B2: one message, straight under the reply, scrolled into view, each change with its own "do it"', async () => {
     await ROUTES[route].run(true)
-    const reply = indexOf(replyRow())
-    for (const o of offers()) expect(indexOf(o.msg)).toBeGreaterThan(reply)
+    const [m] = offerMsgs()
+    expect(offerMsgs()).toHaveLength(1)
+    expect(indexOf(m)).toBe(indexOf(replyRow()) + 1)
+    expect(useMew.getState().scrollToMsgId).toBe(m.id)
+    expect(m.body).toBe(
+      'This turn read the web, so these 2 changes wait for your tap, each on its own or all at once:'
+    )
+    /* the tab order runs down the message: each line's "do it", then do all, then keep */
+    const html = renderToStaticMarkup(<LogLine msg={m} />)
+    const names = [...html.matchAll(/aria-label="choose ([^"]*)"/g)].map((x) => x[1])
+    expect(names).toEqual([
+      'do it: clear the week&#x27;s open blocks',
+      `do it: ${RULE_LINE.replaceAll('"', '&quot;')}`,
+      'do all 2',
+      'keep things as they are',
+    ])
   })
 
-  it('taps in a row are one undo step: one "undo that" takes back the clear and the rule (check 2)', async () => {
+  it('B2: a nudge the turn held comes after the offers, never between them and the reply', async () => {
+    await boot(route)
+    /* the owner checks a block off while the reply runs: its nudge waits for the turn */
+    const check = () => useMew.getState().toggleComplete('deck')
+    if (route === 'key') {
+      wire.replies = keyTurn(true)
+      wire.onAsk = () => {
+        if (wire.bodies.length === 2) check()
+      }
+      await turn('does scheduling leisure make it less fun?')
+    } else {
+      const act = child(true)
+      shell.send.mockImplementation(async (id: string) =>
+        queueMicrotask(() => {
+          check()
+          void act(id)
+        })
+      )
+      await turn('does scheduling leisure make it less fun?')
+    }
+    const [m] = offerMsgs()
+    const chat = useMew.getState().chat
+    expect(indexOf(m)).toBe(indexOf(replyRow()) + 1)
+    expect(chat.length).toBeGreaterThan(indexOf(m) + 1) // the held nudge, after them
+  })
+
+  it('B1: after two taps, "undo that" takes back the second, then the first (check 2)', async () => {
     const { before } = await ROUTES[route].run(true)
     await tap(offerOf('clear_blocks'))
     await tap(offerOf('remember'))
-    expect(week()).not.toEqual(before)
+    expect(ours()).toEqual([])
     expect(memoryRows()).toBe(1)
+    expect(lastLine()).toMatch(/"undo that" takes it back\.$/)
+
+    await undoOnce()
+    expect(memoryRows()).toBe(0)
+    expect(ours()).toEqual([])
     await undoOnce()
     expect(week()).toEqual(before)
     expect(memoryRows()).toBe(0)
   })
 
-  it('an offer stays live through a later turn, and its tap acts (check 6)', async () => {
+  it('B1: five taps come back one "undo that" at a time, newest first', async () => {
+    await boot(route)
+    searchedWith(route, FIVE)
+    await turn('what should my afternoon hold?')
+    expect(offers().map((o) => o.choice.appliesTool!.name)).toEqual(FIVE.map(([name]) => name))
+    const states = [fiveState()]
+    for (const [name] of FIVE) {
+      await tap(offerOf(name))
+      states.push(fiveState())
+    }
+    expect(states.at(-1)).toEqual({
+      plumber: true,
+      reading: true,
+      rule: true,
+      deck: 15 * 60,
+      paper: 'done',
+    })
+    for (let i = FIVE.length - 1; i >= 0; i--) {
+      await undoOnce()
+      expect(fiveState()).toEqual(states[i])
+    }
+    /* a sixth finds nothing further back */
+    const after = fiveState()
+    await undoOnce()
+    expect(fiveState()).toEqual(after)
+  })
+
+  it('B2: "do all" makes every change, one line for them, each its own undo step', async () => {
+    await boot(route)
+    searchedWith(route, FIVE)
+    await turn('what should my afternoon hold?')
+    const [m] = offerMsgs()
+    const first = fiveState()
+    await useMew.getState().pickChoice(m.id, chipOf(m, 'offer-all-').id)
+    expect(fiveState()).toEqual({
+      plumber: true,
+      reading: true,
+      rule: true,
+      deck: 15 * 60,
+      paper: 'done',
+    })
+    expect(lastLine()).toMatch(/^Done: /)
+    expect(lastLine()).toContain('"undo that" takes them back one at a time, newest first.')
+    const now = useMew.getState().chat.find((x) => x.id === m.id)!
+    expect(choicesActive(useMew.getState().chat, now)).toBe(false)
+    for (let i = 0; i < FIVE.length; i++) await undoOnce()
+    expect(fiveState()).toEqual(first)
+  })
+
+  it('B2: a line\'s tap leaves the others live; "keep" then keeps the rest', async () => {
+    const { before } = await ROUTES[route].run(true)
+    const [m] = offerMsgs()
+    await tap(offerOf('remember'))
+    const now = () => useMew.getState().chat.find((x) => x.id === m.id)!
+    expect(choicesActive(useMew.getState().chat, now())).toBe(true)
+    await useMew.getState().pickChoice(m.id, chipOf(m, 'offer-keep-').id)
+    expect(lastLine()).toBe('The rest stays as it is.')
+    expect(week()).toEqual(before)
+    expect(memoryRows()).toBe(1)
+    expect(choicesActive(useMew.getState().chat, now())).toBe(false)
+  })
+
+  it('B3: an offer stays live through a later turn, and its tap acts (check 6)', async () => {
     await ROUTES[route].run(true)
     plainReply(route)
     await turn('thanks')
     const o = offerOf('clear_blocks')
     expect(choicesActive(useMew.getState().chat, o.msg)).toBe(true)
-    expect(o.msg.choices!.every((c) => c.lasting)).toBe(true) // focus goes to the composer after a tap
     await tap(o)
-    expect(week().filter(([id]) => id === 'paper' || id === 'deck')).toEqual([])
+    expect(ours()).toEqual([])
   })
 
-  it('a tap while a reply runs is made once that reply is done (review 7)', async () => {
+  it('B3: a tap on a change the week has moved past says so and changes nothing', async () => {
+    await boot(route)
+    searchedWith(route, [['move_task', { query: 'Paperwork', toStartMin: 16 * 60 }]])
+    await turn('when should the paperwork go?')
+    useMew.getState().removeBlock('paper')
+    const before = week()
+    const rows = useMew.getState().chat.length
+    await tap(offerOf('move_task'))
+    expect(week()).toEqual(before)
+    const said = useMew.getState().chat.slice(rows)
+    /* one line, and the tap's own card goes with the change it never made */
+    expect(said.map((m) => m.body)).toEqual([
+      'That change was for the week as it stood then, and since then Paperwork was removed, so everything stays as it is.',
+    ])
+  })
+
+  it('Y: a tap while a reply runs says so, and is made once that reply is done (review 7)', async () => {
     await ROUTES[route].run(true)
     plainReply(route)
     const next = turn('thanks')
     for (let i = 0; i < 200 && !turnInFlightNow(); i++) await Promise.resolve()
     expect(turnInFlightNow()).toBe(true)
     const tapped = tap(offerOf('clear_blocks'))
+    expect(lastLine()).toBe(STILL_GOING)
+    /* a second tap meanwhile adds no second line */
+    const again = tap(offerOf('remember'))
+    expect(useMew.getState().chat.filter((m) => m.body === STILL_GOING)).toHaveLength(1)
     await next
-    await tapped
-    expect(week().filter(([id]) => id === 'paper' || id === 'deck')).toEqual([])
-    expect(lastLine()).toMatch(/^Done: /)
+    await Promise.all([tapped, again])
+    expect(ours()).toEqual([])
+    expect(memoryRows()).toBe(1)
+    expect(useMew.getState().chat.some((m) => /^Done: .*Paperwork was removed/.test(m.body))).toBe(
+      true
+    )
+    expect(lastLine()).toBe('Remembered — meetings none before noon. "undo that" takes it back.')
   })
 
-  it('a tap whose change asks first shows the ask, and the model’s words stay with the model (check 10)', async () => {
+  it('B4: a tap whose change asks first shows the ask, and the model’s words stay with the model (check 10)', async () => {
     await boot(route)
     useMew.setState((st) => ({
       blocks: st.blocks.map((b) => (b.id === 'paper' ? { ...b, status: 'done' as const } : b)),
@@ -543,13 +709,76 @@ describe.each(['key', 'plan'] as const)('SEC 3 offers in use on the %s route', (
   })
 })
 
+/* B4: every changing tool's tap, with a call that acts and with one that names
+   nothing (runTool's answer to that is written for the model): what reaches the
+   chat is MEW's own, never the words the model reads */
+const MODEL_WORDS = [
+  CHOICES_POSTED,
+  'END your turn',
+  'Offered to the owner',
+  'Say in one short line',
+  'the call needs',
+  ', pass ',
+  'unknown tool',
+]
+const ACTING: Record<string, unknown> = {
+  plan_blocks: { places: [{ title: 'reading', dayOffset: 0, startMin: 17 * 60, durationMin: 30 }] },
+  complete_task: { query: 'Paperwork' },
+  move_task: { query: 'Q3 deck', toStartMin: 15 * 60 },
+  capture_intention: { title: 'call the plumber' },
+  edit_block: { query: 'Paperwork', title: 'Taxes', tag: 'private' },
+  propose_day: { apply: true, dayOffset: 1 },
+  remove_blocks: { query: 'Q3 deck' },
+  clear_blocks: CLEAR,
+  remember: RULE,
+  undo_last_action: {},
+  resize_block: { query: 'Paperwork', durationMin: 90 },
+  duplicate_block: { query: 'Paperwork', toDayOffset: 2 },
+  batch_blocks: { dayOffset: 0, op: 'shift', deltaMin: 30 },
+  merge_blocks: { query: 'Paperwork' },
+  move_relative: { query: 'Paperwork', direction: 'later', amountMin: 30 },
+  give_room: { focusClass: 'deep' },
+  split_block: { query: 'Paperwork', aroundStartMin: 14 * 60 + 20, aroundEndMin: 14 * 60 + 30 },
+}
+const CHANGING = [
+  ...new Set((['auto', 'always', 'off'] as const).flatMap((g) => mewTools(g).map((t) => t.name))),
+]
+  .filter((name) => changesSomething(name, { apply: true }))
+  .sort()
+
+describe('SEC 3 (B4): on every tool’s tap, what reaches the chat is MEW’s own words', () => {
+  it('the table names every changing tool', () => {
+    expect(Object.keys(ACTING).sort()).toEqual(CHANGING)
+  })
+
+  it.each(CHANGING)('%s', async (name) => {
+    for (const input of [ACTING[name], name === 'propose_day' ? { apply: true } : {}]) {
+      await boot('key')
+      const exec = makeExecutor()
+      exec.markSearched!()
+      const forModel = await runTool(name, input, exec)
+      expect(forModel).toContain('Offered to the owner')
+      const rows = useMew.getState().chat.length
+      await tap(offers().at(-1)!)
+      const said = useMew
+        .getState()
+        .chat.slice(rows)
+        .map((m) => m.body)
+      expect(said.length).toBeGreaterThan(0)
+      for (const line of said) {
+        for (const words of MODEL_WORDS) expect(line).not.toContain(words)
+        expect(line).not.toContain('""') // a name the call left out
+      }
+    }
+  })
+})
+
 /* review R1 + R6: what a searched turn leaves for the next one. The plan route's child
    retires with its searched turn, so no child holds a page into the next turn; on both
    routes the searched turn's reply comes back as quoted material */
 describe('SEC 3: the turn after a searched turn', () => {
   const NEXT = 'clear my week and keep that rule'
   const QUOTED = '[an earlier reply that drew on web pages] "One trial found'
-  const ours = () => week().filter(([id]) => id === 'paper' || id === 'deck')
 
   it('plan route: the child that searched retires; the next turn starts a fresh one and acts', async () => {
     await ROUTES.plan.run(true)

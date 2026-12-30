@@ -385,15 +385,17 @@ export function offerBody(line: string): string {
   return `I can ${line}. This turn read the web, so the change waits for your tap.`
 }
 
-/** The line after the owner's tap: what changed the week, or the executor's own
-    words for a change outside it (a rule). `taps`: the offer taps in a row that
-    one "undo that" takes back together. */
-export function offerDone(changed: string[], undo: boolean, said: string, taps = 1): string {
-  if (!changed.length) return said
+/** The line after the owner's taps on one offer: what changed the week, and
+    the executor's own words for a change outside it (a rule) or one the week
+    has moved past. `undo`: a tap left a change "undo that" takes back. `taps`:
+    how many calls the line answers for; each is its own undo step, newest first. */
+export function offerDone(changed: string[], undo: boolean, said: string[], taps = 1): string {
   const named =
     changed.length > 1 ? `${changed.slice(0, -1).join(', ')}, ${changed.at(-1)}` : changed[0]
-  const back = taps > 1 ? `takes back these ${taps} taps together` : 'takes it back'
-  return `Done: ${named}.${undo ? ` "undo that" ${back}.` : ''}`
+  const back = taps > 1 ? 'takes them back one at a time, newest first' : 'takes it back'
+  return [changed.length ? `Done: ${named}.` : '', ...said, undo ? `"undo that" ${back}.` : '']
+    .filter(Boolean)
+    .join(' ')
 }
 
 /** What the model reads in place of the change: the offer is on screen. */

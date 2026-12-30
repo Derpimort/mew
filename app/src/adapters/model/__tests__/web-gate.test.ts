@@ -309,16 +309,22 @@ describe('R3: the offer names every field the change sets', () => {
 
 describe("the offer's lines", () => {
   it('names what the tap changed, with the undo hint only when undo would act', () => {
-    expect(offerDone(['Paperwork was removed'], true, 'x')).toBe(
+    expect(offerDone(['Paperwork was removed'], true, [])).toBe(
       'Done: Paperwork was removed. "undo that" takes it back.'
     )
-    expect(offerDone(['Paperwork was removed', 'Q3 deck was removed'], false, 'x')).toBe(
+    expect(offerDone(['Paperwork was removed', 'Q3 deck was removed'], false, [])).toBe(
       'Done: Paperwork was removed, Q3 deck was removed.'
     )
-    expect(offerDone([], true, 'Kept the rule "gym: 07:00".')).toBe('Kept the rule "gym: 07:00".')
-    /* taps in a row are one undo step (ui-tester check 2) */
-    expect(offerDone(['Q3 deck changed'], true, 'x', 3)).toBe(
-      'Done: Q3 deck changed. "undo that" takes back these 3 taps together.'
+    expect(offerDone([], false, ['Kept the rule "gym: 07:00".'])).toBe(
+      'Kept the rule "gym: 07:00".'
+    )
+    /* a change outside the week (a rule) is a change undo takes back too */
+    expect(offerDone([], true, ['Kept the rule "gym: 07:00".'])).toBe(
+      'Kept the rule "gym: 07:00". "undo that" takes it back.'
+    )
+    /* "do all": each tap its own undo step, newest first (B1) */
+    expect(offerDone(['Q3 deck changed', 'gym was added'], true, ['Kept the rule "x".'], 3)).toBe(
+      'Done: Q3 deck changed, gym was added. Kept the rule "x". "undo that" takes them back one at a time, newest first.'
     )
   })
 })

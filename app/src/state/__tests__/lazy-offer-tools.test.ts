@@ -124,6 +124,45 @@ describe('SEC 3 — MEW’s tools on the tap of an offer, cold', () => {
     expect(ours()).toEqual([])
   })
 
+  it('two taps on one line while the tools load make its change once; the other line waits', async () => {
+    const m = offer(
+      'plan_blocks',
+      { places: [{ title: 'reading', startMin: 1020 }] },
+      'put "reading"'
+    )
+    /* the line beside a second, as a searched turn's one message holds them */
+    const clear = {
+      name: 'clear_blocks',
+      input: { scope: 'week' },
+      line: "clear the week's open blocks",
+    }
+    const two: ChatMessage = {
+      ...m,
+      id: 'two',
+      choices: [
+        { ...doIt(m), id: 'offer-do-x-0', side: true },
+        { ...doIt(m), id: 'offer-do-x-1', side: true, appliesTool: clear },
+        ...m.choices!.filter((c) => !c.appliesTool),
+      ],
+    }
+    useMew.setState((s) => ({ chat: [...s.chat, two] }))
+    const rows = st().chat.length
+    await Promise.all([
+      st().pickChoice('two', 'offer-do-x-0'),
+      st().pickChoice('two', 'offer-do-x-0'),
+    ])
+    expect(chunk.loads).toBe(1)
+    expect(st().blocks.filter((b) => b.title === 'reading')).toHaveLength(1)
+    /* one run: its card and its one line */
+    expect(
+      st()
+        .chat.slice(rows)
+        .filter((x) => x.role !== 'tool')
+    ).toHaveLength(1)
+    expect(st().chat.at(-1)?.body).toMatch(/^Done: reading was added/)
+    expect(ours()).toHaveLength(2)
+  })
+
   it('a failed load says a reload brings it, with the chip; the offer stays live, and the next tap makes it', async () => {
     const m = offer('clear_blocks', { scope: 'week' }, "clear the week's open blocks")
     const offline = () => st().chat.filter((x) => x.body === NOT_LOADED.offer)

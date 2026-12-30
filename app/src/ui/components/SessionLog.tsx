@@ -24,7 +24,7 @@ import { motion, useReducedMotion } from 'motion/react'
 import { useMew, useLive, clockNow } from '../../state/store'
 import { Button } from '../primitives/Button'
 import { Markdown } from './Markdown'
-import type { ChatMessage } from '../../domain/types'
+import type { ChatChoice, ChatMessage } from '../../domain/types'
 import { choicePicked, choicesLast, lastUserIndex } from '../../domain/choices'
 import { dayKey, fmtDowLong, fmtTime, minOfDay } from '../../domain/time'
 import { TOOL_ERROR_NOTE, TOOL_INTERRUPTED_NOTE } from '../../domain/toolCard'
@@ -321,9 +321,13 @@ const LogList = memo(function LogList() {
       const raf = requestAnimationFrame(() => setPages(Math.ceil((boundary - idx) / PAGE)))
       return () => cancelAnimationFrame(raf)
     }
-    logRef.current
-      ?.querySelector(`[data-msg="${scrollToMsgId}"]`)
-      ?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+    /* a row taller than the view shows from its first line (SEC 3, B2) */
+    const row = logRef.current?.querySelector<HTMLElement>(`[data-msg="${scrollToMsgId}"]`)
+    const view = logRef.current?.closest<HTMLElement>('.session-scroll')
+    row?.scrollIntoView({
+      behavior: 'smooth',
+      block: view && row.offsetHeight > view.clientHeight ? 'start' : 'center',
+    })
     clearScroll()
   }, [scrollToMsgId, chat, start, boundary, clearScroll])
 
@@ -787,26 +791,60 @@ function ChoiceChips({
 }) {
   const pickChoice = useMew((s) => s.pickChoice)
   const active = !superseded && !thinking && !choicePicked(msg)
+  /* SEC 3 (B2): the changes a searched turn offers, each on its own line with
+     its own "do it"; the line is plain text, so a link in it stays words */
+  const lines = msg.choices!.filter((c) => c.side && c.appliesTool)
+  const chip = (c: ChatChoice) => {
+    const said = c.side && c.appliesTool ? `${c.label}: ${c.appliesTool.line}` : c.label
+    return (
+      <Button
+        key={c.id}
+        variant="chip"
+        size="sm"
+        disabled={!active || (!!c.appliesTool && !!c.picked)}
+        aria-label={c.picked ? `${said} — picked` : `choose ${said}`}
+        onClick={() => {
+          const picked = pickChoice(msg.id, c.id)
+          if (c.appliesTool || c.id.startsWith('offer-')) void picked.then(focusAfterOffer)
+          else if (c.lasting) void picked.then(focusAfterWayBack)
+        }}
+      >
+        {c.picked && <span className="ok">✓ </span>}
+        {c.label.toLowerCase()}
+      </Button>
+    )
+  }
   return (
     <div className="chip-choices" role="group" aria-label="choices">
-      {msg.choices!.map((c) => (
-        <Button
-          key={c.id}
-          variant="chip"
-          size="sm"
-          disabled={!active}
-          aria-label={c.picked ? `${c.label} — picked` : `choose ${c.label}`}
-          onClick={() => {
-            const picked = pickChoice(msg.id, c.id)
-            if (c.lasting) void picked.then(focusAfterWayBack)
-          }}
-        >
-          {c.picked && <span className="ok">✓ </span>}
-          {c.label.toLowerCase()}
-        </Button>
-      ))}
+      {lines.length > 0 && (
+        <ol className="offer-lines">
+          {lines.map((c) => (
+            <li key={c.id}>
+              <span>{c.appliesTool!.line}</span> {chip(c)}
+            </li>
+          ))}
+        </ol>
+      )}
+      {msg.choices!.filter((c) => !lines.includes(c)).map(chip)}
     </div>
   )
+}
+
+/** SEC 3 (B5, B7): after an offer's tap, by mouse or Enter, focus returns to
+    the chat input. A tap the reload line answered goes to its reload button,
+    which keeps that line in view. */
+function focusAfterOffer() {
+  if (typeof document === 'undefined') return
+  requestAnimationFrame(() => {
+    const last = useMew.getState().chat.at(-1)
+    const reload =
+      last?.nudgeType === 'reload'
+        ? document.querySelector<HTMLButtonElement>(
+            `[data-msg="${CSS.escape(last.id)}"] .tui-acts button`
+          )
+        : null
+    ;(reload ?? document.querySelector<HTMLTextAreaElement>('.prompt-card textarea'))?.focus()
+  })
 }
 
 /** MEMORY S6b: after a way back acts, focus goes to what MEW offers next:
