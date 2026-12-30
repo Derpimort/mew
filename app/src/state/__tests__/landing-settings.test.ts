@@ -21,7 +21,13 @@ import {
 import { addDaysKey, dayKey } from '../../domain/time'
 import { aiAdapterMock, brainMock, desktopMock, notifyMock } from './storeHarness'
 
-vi.mock('../../adapters/desktop', () => desktopMock())
+/* the desktop side's answer to the way back's write: null in a plain
+   browser (the store keeps the copy), false for a disk that took none */
+const disk = vi.hoisted(() => ({ wrote: null as boolean | null }))
+vi.mock('../../adapters/desktop', () => ({
+  ...desktopMock(),
+  writeRestoreSnapshot: async () => disk.wrote,
+}))
 vi.mock('../../adapters/notify', () => notifyMock())
 vi.mock('../../adapters/brain/gbrainHttp', () => brainMock())
 vi.mock('../../adapters/model/aiAdapter', () => aiAdapterMock())
@@ -171,6 +177,7 @@ async function stored(): Promise<{ settings: Settings; blocks: Block[] }> {
 const ids = (blocks: Block[]) => blocks.map((b) => b.id).sort()
 
 beforeEach(async () => {
+  disk.wrote = null
   hook.at = null
   hook.run = null
   remote.events = []
@@ -402,6 +409,53 @@ describe('task 171 (m1): a settings write while the way back is kept', () => {
       expect(s.briefMin).toBe(10)
       expect(s.wrapMin, 'the change made while the put-back kept its copy').toBe(18 * 60)
     }
+  })
+
+  /* each exit before the import closes the window it opened (holdLetGo):
+     a change made after it is written at once, as with no restore at all */
+  async function writesAtOnce({ useMew, writesSettled }: Awaited<ReturnType<typeof launch>>) {
+    useMew.getState().updateSettings({ wrapMin: 18 * 60 })
+    await writesSettled()
+    expect((await stored()).settings.wrapMin, 'a change made after it is written').toBe(18 * 60)
+  }
+  const copyFails = () => {
+    hook.at = 'copy'
+    hook.run = () => {
+      throw new Error('the disk did not answer')
+    }
+  }
+
+  it('a restore whose copy fails: the window closes', async () => {
+    await device({})
+    const app = await launch()
+    copyFails()
+    await expect(app.useMew.getState().importData(BACKUP)).rejects.toThrow(
+      'the disk did not answer'
+    )
+    expect((await stored()).settings.mewName, 'nothing was restored').toBe('Pixie')
+    await writesAtOnce(app)
+  })
+
+  it('a restore whose way back the disk did not take (copy-waits): the window closes', async () => {
+    await device({})
+    const app = await launch()
+    disk.wrote = false
+    expect(await app.useMew.getState().importData(BACKUP)).toBe('copy-waits')
+    expect((await stored()).settings.mewName, 'nothing was restored').toBe('Pixie')
+    await writesAtOnce(app)
+  })
+
+  it('a put-back whose copy of now fails: the window closes', async () => {
+    await device({})
+    const app = await launch()
+    expect(await app.useMew.getState().importData(BACKUP)).toBe('restored')
+    await app.writesSettled()
+    copyFails()
+    await tapPutBack(app.useMew).catch(() => {})
+    await app.writesSettled()
+    expect(hook.at, 'the copy was read, and failed').toBeNull()
+    expect((await stored()).settings.mewName, 'nothing was put back').toBe('Mochi')
+    await writesAtOnce(app)
   })
 })
 

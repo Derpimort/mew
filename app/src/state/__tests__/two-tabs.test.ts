@@ -2437,6 +2437,51 @@ describe('two-tabs: an import’s landing window closes where the seat cuts it (
     await backInA(a)
   })
 
+  /* task 171 (m1): a way back opens the window before its copy is taken;
+     the seat moving while it is taken closes it (follow, and holdLetGo) */
+  const holdCopy = (tab: Store) => {
+    let answer = () => {}
+    slow.exporting = {
+      tab: tabNo.get(tab)!,
+      until: new Promise<void>((r) => (answer = r)),
+      reached: false,
+    }
+    return { reached: () => slow.exporting?.reached === true, answer: () => answer() }
+  }
+
+  it("restoreNow: the seat moves while the way back's copy is taken; A takes the seat back and works", async () => {
+    await profile()
+    const a = await openTab()
+    const b = await openTab()
+    const copy = holdCopy(a)
+    const restoring = a.getState().importData(BACKUP)
+    await until(copy.reached, "A's way back waits on the disk")
+    await b.getState().takeOverHere()
+    await until(() => a.getState().writerSeat === 'follower', 'A follows')
+    copy.answer()
+    expect(await restoring).toBe('not-here')
+    await landed()
+    await backInA(a)
+  })
+
+  it("keepPutBackCopy: the seat moves while the put-back's copy is taken; A takes the seat back and works", async () => {
+    await profile()
+    const a = await openTab()
+    expect(await a.getState().importData(BACKUP)).toBe('restored')
+    await landed()
+    const b = await openTab()
+    const copy = holdCopy(a)
+    const tapping = tapPutBack(a)
+    await until(copy.reached, "A's copy of now waits on the disk")
+    await b.getState().takeOverHere()
+    await until(() => a.getState().writerSeat === 'follower', 'A follows')
+    copy.answer()
+    await tapping
+    await landed()
+    expect(mewSaid(a.getState().chat, /^Put back/), 'A says nothing of a put-back').toEqual([])
+    await backInA(a)
+  })
+
   it('landTables: the import landed and the seat moved before its landing: a change made while A follows is never laid', async () => {
     await profile()
     const a = await openTab()
