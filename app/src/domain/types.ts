@@ -543,6 +543,11 @@ export interface Settings {
       is open or still owed: mew-backup.json, or the dated copy kept from it.
       Absent ⇒ no offer is open. Machine state, like backupHold. */
   backupOffer?: string
+  /** DS-1 (task 113): the dated copy kept of mew-backup.json after an
+      import answered the offer it was owed to, so a put-back of that import
+      offers the kept copy again. The next import lets it go. Machine state,
+      like backupHold. */
+  backupKept?: string
   /** The standing day-scaffold (#299, v0.5 16b): each morning, after the
       brief, the day's missing meals + paced breathers join the day proposal
       (PLANNER slice 6) and land on the owner's tap, through the executor.

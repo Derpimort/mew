@@ -21,6 +21,7 @@ import { RECONCILE_EVERY_MS } from '../../domain/memorySync'
 import type { ChatMessage, MemoryEvent, PrefPayload, Settings } from '../../domain/types'
 import { DEFAULT_SETTINGS } from '../../domain/types'
 import { PUT_BACK_LANDED_KEY, restoredSettings } from '../../adapters/storage-port'
+import { untouchedSeed } from '../seedPrint'
 import {
   aiAdapterMock,
   brainMock,
@@ -134,7 +135,9 @@ vi.mock('../../adapters/storage', () => {
             for (const row of state[t] ?? []) fakeDb[t].set(row.id, row)
           }
           if (state.settings)
-            fakeDb.settings = restoredSettings(state.settings, fakeDb.settings).settings
+            fakeDb.settings = restoredSettings(state.settings, fakeDb.settings, {
+              putBack: !!opts.putBack,
+            }).settings
           if (opts.putBack) h.kv.set(PUT_BACK_LANDED_KEY, opts.putBack)
           else h.kv.delete(PUT_BACK_LANDED_KEY)
           if (h.imports > 1) cut('committed')
@@ -1182,8 +1185,11 @@ describe('MEMORY S6b — the round after the browser check', () => {
 /* #263's forward, ruled: DS-1 through one door. A put-back and its resume at
    start import the way a restore does (importTables): a copy still owed
    stays owed; the hydrate inside the import is no start, so it makes no
-   start-up offer and writes no backup; after it, any open offer is answered,
-   and an offer's hold never comes back with the copy. */
+   start-up offer and writes no backup. After a restore, any open offer is
+   answered, and an offer's hold never comes back with the copy. A put-back
+   (task 113, R1) brings back this device's own hold and offer from before
+   the restore where the disk still matches them, and keeps and offers a
+   copy owed once its own line is said. */
 describe('DS-1 through the one door: a put-back imports as a restore does', () => {
   /* the owner's backup on disk, as their last session wrote it */
   const OWNERS = JSON.stringify({
@@ -1284,18 +1290,36 @@ describe('DS-1 through the one door: a put-back imports as a restore does', () =
     expect(h.kept).toEqual([])
   }
 
-  it('(a) a put-back runs its hydrate as an import: no start-up offer, no backup write', async () => {
+  /* task 113, R1: the copy owed before the restore is owed again, with its
+     offer: it is kept after the put-back's line, and offered in one line */
+  const expectOwedCopyOffered = () => {
+    const said = chat().map((m) => m.body)
+    const kept = keptLines()
+    expect(kept).toHaveLength(1)
+    expect(kept[0].body).toBe(
+      "Your earlier backup is kept as Documents/MEW/mew-backup-kept-2026-06-10.json, and this week's backups go on from here. Want me to bring it back?"
+    )
+    expect(kept[0].actions!.map((a) => a.id)).toEqual(['accept', 'decline'])
+    expect(said.indexOf(kept[0].body)).toBeGreaterThan(said.findIndex((b) => /^Put back:/.test(b)))
+    /* the card from before the restore is settled by it, not by the data */
+    expect(offers().filter((m) => m.resolved === 'answered by the data brought back')).toEqual([])
+    expect(offers().filter((m) => !m.resolved)).toEqual([kept[0]])
+    expect(h.kept).toEqual([OWNERS])
+    expect(machine()).toEqual({ hold: undefined, offer: 'mew-backup-kept-2026-06-10.json' })
+  }
+
+  it('(a) a put-back runs its hydrate as an import: no start-up offer and no backup in it; once said, the copy owed before the restore is kept and offered', async () => {
     await owedThenRestored()
     h.readFails = false // the file opens now
     await confirm(await askToPutBack())
     expect(mewSaid(/^Put back:/)).toHaveLength(1)
-    expect(h.ops).toEqual([])
-    expect(keptLines()).toEqual([])
-    expect(machine()).toEqual({ hold: 'keep', offer: undefined })
+    expectOwedCopyOffered()
+    /* the put-back is the untouched seed: nothing is written over the file */
+    expect(h.ops).toEqual(['keep'])
   })
 
   it.each(['imported', 'load'] as Step[])(
-    '(a) cut off after its import (at %s), finished at the next start: no start-up offer, no backup write',
+    '(a) cut off after its import (at %s), finished at the next start: no start-up offer and no backup in it; once said, the copy owed before the restore is kept and offered',
     async (step) => {
       await owedThenRestored()
       h.readFails = false
@@ -1310,29 +1334,35 @@ describe('DS-1 through the one door: a put-back imports as a restore does', () =
       await confirm(ask)
       expect(h.failAt).toBeNull()
       expect(mewSaid(/^Put back:/)).toEqual([])
-      await relaunch()
-      expect(mewSaid(/^Put back:/)).toHaveLength(1)
       expect(h.ops).toEqual([])
       expect(keptLines()).toEqual([])
-      expect(machine()).toEqual({ hold: 'keep', offer: undefined })
+      await relaunch()
+      expect(mewSaid(/^Put back:/)).toHaveLength(1)
+      expectOwedCopyOffered()
+      expect(h.ops).toEqual(['keep'])
     }
   )
 
-  it('(b) a put-back made while a copy is owed leaves it owed, and the next backup keeps mew-backup.json before it writes', async () => {
+  it('(b) a put-back made while a copy is owed leaves it owed, with the offer it had before the restore, and the next backup keeps mew-backup.json before it writes', async () => {
     await owedThenRestored()
     await confirm(await askToPutBack()) // the file still does not open
     expect(mewSaid(/^Put back:/)).toHaveLength(1)
-    expect(machine()).toEqual({ hold: 'keep', offer: undefined })
+    expect(machine()).toEqual({ hold: 'keep', offer: 'mew-backup.json' })
     expect(h.ops).toEqual([])
-    /* the file opens: the next backup keeps it under a dated name, then
-       writes; the restore answered the offer, so no offer comes with it */
+    /* the card from before the restore stays open, to try again */
+    expect(
+      offers()
+        .filter((m) => !m.resolved)
+        .map((m) => m.actions!.map((a) => a.id))
+    ).toEqual([['retry']])
+    expect(keptLines()).toEqual([])
+    /* the file opens: the next backup keeps it under a dated name, offers
+       it, then writes */
     h.readFails = false
     useMew.getState().capture('Water the plants')
     await closeWindow()
-    expect(h.kept).toEqual([OWNERS])
     expect(h.ops).toEqual(['keep', 'write'])
-    expect(machine()).toEqual({ hold: undefined, offer: undefined })
-    expect(keptLines()).toEqual([])
+    expectOwedCopyOffered()
   })
 
   it('(c) offer, accept, put it back: the hold and the offer stay clear, the copy holds the restored profile byte for byte, and "bring it back" returns it', async () => {
@@ -2308,6 +2338,150 @@ describe("task 113 — this device's machine keys, through every door", () => {
       expect(sent()).toHaveLength(2)
       /* the offers claim this sidecar's own mark */
       expect(useMew.getState().settings.brainBackfillAt).toEqual({ sidecar: at(12) })
+    })
+  })
+
+  /* the ruling on ui-tester-putback's browser check (R1, R2, item 9) */
+  describe("a put-back brings back this device's offer as it was, and a copy kept is said once", () => {
+    const KEPT_AS = 'Documents/MEW/mew-backup-kept-2026-06-10.json'
+    const SAID_KEPT = `Your earlier backup is kept as ${KEPT_AS}, and this week's backups go on from here.`
+    const OFFERED_KEPT = `${SAID_KEPT} Want me to bring it back?`
+    const lines = (body: string) => chat().filter((m) => m.body === body)
+    const open = () => offers().filter((m) => !m.resolved && !!m.actions?.length)
+    const waitCard = () => offers().find((m) => m.actions?.some((a) => a.id === 'retry'))
+    const flush = async () => {
+      for (const c of h.closers) if (c.dirty()) await c.flush()
+    }
+    /* "put it back" after a change since the restore: the ask, then the
+       confirming tap (with a backup flush forced inside its landing) */
+    const putBackConfirmed = async (inWindow = false) => {
+      const ask = chip()!
+      await useMew.getState().pickChoice(ask.msg.id, ask.choice.id)
+      await run(1_000)
+      const confirmAsk = chat().at(-1)!
+      expect(confirmAsk.body).toMatch(/^Putting it back sets aside what changed here/)
+      if (inWindow) flushInWindow()
+      await useMew.getState().pickChoice(confirmAsk.id, confirmAsk.choices![0].id)
+      await run(5_000)
+      expect(mewSaid(/^Put back:/)).toHaveLength(1)
+    }
+    /* a seeded boot whose backup did not open (a copy owed, offered once it
+       opens), then a restore of a file of the owner's while it still does
+       not open: the restore answers the offer, and the copy stays owed */
+    const owedThenRestored = async () => {
+      h.backup = OWNERS
+      h.readFails = true
+      await seededBoot()
+      expect(machine()).toEqual({ hold: 'keep', offer: 'mew-backup.json' })
+      expect(waitCard()?.resolved).toBeUndefined()
+      await useMew.getState().importData(withSettings(BACKUP))
+      await run(5_000)
+      expect(machine()).toEqual({ hold: 'keep', offer: undefined })
+    }
+    const accept = async () => {
+      useMew.getState().nudgeAction(open()[0].id, 'accept')
+      await run(5_000)
+      expect(useMew.getState().blocks.map((b) => b.title)).toContain('Planning from the disk')
+    }
+
+    it("R1, the browser check's case 3: a put-back with a copy owed and a flush in its window keeps the copy after it, and offers it in one line with its card, at this start and the next", async () => {
+      await owedThenRestored()
+      h.readFails = false // it comes online
+      useMew.getState().capture('Call the dentist')
+      const disk = fromHere()
+      await putBackConfirmed(true)
+      expect(h.inWindow).toBeNull()
+      expect(disk.kept()).toEqual([OWNERS])
+      /* the put-back is the untouched seed: nothing is written over the file */
+      expect(disk.ops()).toEqual(['keep'])
+      expect(lines(OFFERED_KEPT)).toHaveLength(1)
+      expect(open().map((m) => m.body)).toEqual([OFFERED_KEPT])
+      /* the card from before the restore is settled by the copy, not by data
+         that was just put back */
+      expect(waitCard()?.resolved).toBe('kept as a dated copy')
+      expect(machine()).toEqual({ hold: undefined, offer: 'mew-backup-kept-2026-06-10.json' })
+      /* the next start offers it as it is, once, and its tap brings it back */
+      await relaunch()
+      expect(lines(OFFERED_KEPT)).toHaveLength(1)
+      expect(open().map((m) => m.body)).toEqual([OFFERED_KEPT])
+      await accept()
+    })
+
+    it('R2 then R1: a copy kept after the restore is said once, where; a put-back then offers that kept copy in one line with its card', async () => {
+      await owedThenRestored()
+      h.readFails = false
+      const disk = fromHere()
+      useMew.getState().capture('Call the dentist')
+      await flush()
+      expect(disk.ops()).toEqual(['keep', 'write'])
+      expect(disk.kept()).toEqual([OWNERS])
+      /* R2: the restore answered the offer, so the line says where, with no card */
+      expect(lines(SAID_KEPT)).toHaveLength(1)
+      expect(lines(SAID_KEPT)[0].role).toBe('mew')
+      expect(open()).toEqual([])
+      useMew.getState().capture('Water the plants')
+      await flush()
+      expect(lines(SAID_KEPT)).toHaveLength(1)
+      /* R1: the offer from before the restore comes back on the copy kept of
+         its file; the file itself now holds the restored week, which is kept
+         nowhere and offered as nothing */
+      await putBackConfirmed()
+      expect(lines(OFFERED_KEPT)).toHaveLength(1)
+      expect(open().map((m) => m.body)).toEqual([OFFERED_KEPT])
+      expect(waitCard()?.resolved).toBe('kept as a dated copy')
+      expect(machine()).toEqual({ hold: undefined, offer: 'mew-backup-kept-2026-06-10.json' })
+      expect(useMew.getState().settings.backupKept).toBeUndefined()
+      expect(h.kept).toEqual([OWNERS])
+      await accept()
+    })
+
+    it("R2, the browser check's case 1: a restore that answers the offer, with a copy owed and a flush in its window, says once where the copy is kept", async () => {
+      h.backup = OWNERS
+      h.readFails = true
+      await seededBoot()
+      h.readFails = false
+      const disk = fromHere()
+      useMew.getState().capture('Call the dentist')
+      flushInWindow()
+      await useMew.getState().importData(withSettings(BACKUP))
+      await run(5_000)
+      expect(h.inWindow).toBeNull()
+      expect(disk.ops().slice(0, 2)).toEqual(['keep', 'write'])
+      expect(disk.kept()).toEqual([OWNERS])
+      expect(lines(SAID_KEPT)).toHaveLength(1)
+      expect(open()).toEqual([])
+      useMew.getState().capture('Water the plants')
+      await flush()
+      expect(lines(SAID_KEPT)).toHaveLength(1)
+    })
+
+    it("item 9: a put-back to a copy taken while a seeded offer was open lands the untouched seed known as the seed: task 108's gate holds, and nothing is written over the backup on disk", async () => {
+      h.backup = OWNERS
+      await seededBoot()
+      expect(machine()).toEqual({ hold: 'offer', offer: 'mew-backup.json' })
+      const print = useMew.getState().settings.seedPrint
+      expect(print).toBeDefined()
+      /* a file of the owner's answers the offer, and its backups go on: the
+         profile is theirs, so the seed's print goes */
+      await useMew.getState().importData(withSettings(BACKUP))
+      await run(5_000)
+      useMew.getState().capture('Call the dentist')
+      await flush()
+      expect(useMew.getState().settings.seedPrint).toBeUndefined()
+      const onDisk = h.backup
+      await putBackConfirmed()
+      /* the sample week is back, and known as the sample week */
+      expect(useMew.getState().settings.seedPrint).toBe(print)
+      expect(untouchedSeed(useMew.getState().settings.seedPrint, useMew.getState())).toBe(true)
+      const disk = fromHere()
+      useMew.getState().updateSettings({ mewName: 'Pixie' })
+      await run(31_000)
+      await flush()
+      expect(disk.ops()).toEqual([])
+      expect(h.backup).toBe(onDisk)
+      /* the restore lifted the offer's hold, and backups wrote the file since:
+         the offer stays answered (putBackDisk) */
+      expect(machine()).toEqual({ hold: undefined, offer: undefined })
     })
   })
 })

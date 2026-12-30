@@ -73,15 +73,56 @@ function hostOf(url: string): string {
   }
 }
 
-/** Task 113: the settings that describe THIS device's disk, not the owner's
-    data: DS-1's print of the seed this profile started as, and the hold and
-    offer on its own Documents/MEW backup. A restore, a put-back, a
-    bring-back and the start-up offer's accept never take them from a backup
-    or a snapshot: a backup's hold would let a backup be written over one
-    still owed a copy. The backfill ledger follows the brain it names
-    instead (restoredBackfill). */
-export const MACHINE_KEYS = ['seedPrint', 'backupHold', 'backupOffer'] as const
+/** Task 113: the settings that describe THIS device, not the owner's data:
+    DS-1's print of the seed this profile started as, the hold and offer on
+    its own Documents/MEW backup and the copy it kept of one, and the debrief
+    pages it still owes its brains (task 108). A restore, a bring-back and
+    the start-up offer's accept never take them from a backup: a backup's
+    hold would let a backup be written over one still owed a copy. A
+    put-back's copy was taken on this device, so it brings back what it held
+    of DS-1's where the disk still matches it (putBackDisk). The backfill
+    ledger follows the brain it names instead (restoredBackfill). */
+export const MACHINE_KEYS = [
+  'seedPrint',
+  'backupHold',
+  'backupOffer',
+  'backupKept',
+  'brainDebriefOwed',
+] as const
 export type MachineKey = (typeof MACHINE_KEYS)[number]
+
+/** The file every backup writes, and the one DS-1's hold keeps */
+const LATEST_BACKUP = 'mew-backup.json'
+
+/** Task 113, by the ruling on the browser check (R1): a put-back's copy was
+    taken on this device just before the restore it undoes, so the hold and
+    offer it holds are this device's own from then. They come back with it
+    while the disk still holds what they name:
+    - an offer on a kept copy (a dated file, which no backup writes over);
+    - a hold or an offer on mew-backup.json while this device's hold is
+      still 'keep', so nothing has been written over that file since;
+    - once that file has been kept since (backupKept), the offer points at
+      the kept copy, and the hold stays lifted.
+    Otherwise this device's own stay: mew-backup.json may hold other data by
+    then. A hold this device has on now is never lifted. The seed's print
+    comes back with the copy it describes, so a put-back to the untouched
+    seed is known as the seed again (task 108's gate, backups waiting). */
+export function putBackDisk(
+  own: Partial<Settings>,
+  then: Partial<Settings>
+): Pick<Settings, 'seedPrint' | 'backupHold' | 'backupOffer'> {
+  const owed = own.backupHold === 'keep' ? ('keep' as const) : undefined
+  const named = then.backupOffer
+  const disk =
+    named && named !== LATEST_BACKUP
+      ? { backupHold: owed, backupOffer: named }
+      : owed && (named === LATEST_BACKUP || then.backupHold === 'keep')
+        ? { backupHold: owed, backupOffer: named }
+        : then.backupHold === 'keep' && named === LATEST_BACKUP && own.backupKept
+          ? { backupHold: undefined, backupOffer: own.backupKept }
+          : { backupHold: own.backupHold, backupOffer: own.backupOffer }
+  return { seedPrint: then.seedPrint, ...disk }
+}
 
 /** Task 113, by the ruling on review M1: the backfill ledger
     (brainBackfillAt) is each brain's, keyed by the brain it names, and a
@@ -121,11 +162,14 @@ export function restoredBackfill(
     - its Ollama address, always;
     - its capture shortcut, when the backup's has no Ctrl, Alt or Cmd key;
     - its machine keys (MACHINE_KEYS), always, and none when it holds none;
+      a put-back (`putBack`) brings back DS-1's where the disk matches
+      (putBackDisk);
     - its backfill marks by the brain each names (restoredBackfill).
     `aside` names what the backup held that this device kept its own of. */
 export function restoredSettings(
   backup: Settings,
-  here: Partial<Settings> | null | undefined
+  here: Partial<Settings> | null | undefined,
+  opts: { putBack?: boolean } = {}
 ): { settings: Settings; aside: RestoreAside } {
   const own = { ...DEFAULT_SETTINGS, ...(here ?? {}) }
   const keepsBrain = own.brainEnabled || own.brainToken !== ''
@@ -156,9 +200,13 @@ export function restoredSettings(
     ollamaUrl: own.ollamaUrl,
     globalCaptureHotkey: hotkey,
   }
+  const mine: Partial<Pick<Settings, MachineKey>> = {
+    ...own,
+    ...(opts.putBack ? putBackDisk(own, backup) : {}),
+  }
   for (const key of MACHINE_KEYS) {
-    if (own[key] === undefined) delete settings[key]
-    else (settings as Record<MachineKey, unknown>)[key] = own[key]
+    if (mine[key] === undefined) delete settings[key]
+    else (settings as Record<MachineKey, unknown>)[key] = mine[key]
   }
   const backfill = restoredBackfill(own.brainBackfillAt, backup.brainBackfillAt)
   if (backfill) settings.brainBackfillAt = backfill

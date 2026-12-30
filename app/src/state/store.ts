@@ -395,14 +395,14 @@ function restoreNudge(body: string, retry = false): ChatMessage {
   }
 }
 
-/** Machine state in settings (seedPrint, backupHold, backupOffer): set in the
-    store and on disk before the caller goes on, so the export that follows
-    carries it. */
+/** Machine state in settings (seedPrint, backupHold, backupOffer,
+    backupKept): set in the store and on disk before the caller goes on, so
+    the export that follows carries it. */
 async function saveMachineSettings(
-  patch: Pick<Settings, 'seedPrint' | 'backupHold' | 'backupOffer'>
+  patch: Pick<Settings, 'seedPrint' | 'backupHold' | 'backupOffer' | 'backupKept'>
 ) {
   const settings: Settings = { ...useMew.getState().settings, ...patch }
-  for (const key of ['seedPrint', 'backupHold', 'backupOffer'] as const)
+  for (const key of ['seedPrint', 'backupHold', 'backupOffer', 'backupKept'] as const)
     if (key in patch && patch[key] === undefined) delete settings[key]
   useMew.setState({ settings })
   await storage.putSettings(settings)
@@ -411,9 +411,12 @@ async function saveMachineSettings(
 
 /** DS-1: keep mew-backup.json under a dated name, then lift the hold. When an
     offer is open or owed on that file, it points at the copy from then on,
-    and MEW offers it again in one line. 'unread': the file is there and did
-    not open; 'refused': the copy could not be written; 'gone': no backup to
-    keep. Either of the first two leaves the hold as it is. */
+    and MEW offers it again in one line. With no offer on it (an import or
+    "start fresh" answered it), MEW says once where it is kept, and a
+    put-back of that import offers it again (backupKept, task 113). 'unread':
+    the file is there and did not open; 'refused': the copy could not be
+    written; 'gone': no backup to keep. Either of the first two leaves the
+    hold as it is. */
 async function settleKeep(): Promise<'kept' | 'gone' | 'unread' | 'refused'> {
   const offered = useMew.getState().settings.backupOffer === LATEST_FILE
   const json = (offered ? heldBackup : null) ?? (await readBackup())
@@ -429,6 +432,11 @@ async function settleKeep(): Promise<'kept' | 'gone' | 'unread' | 'refused'> {
       ),
       'kept as a dated copy'
     )
+  } else if (where) {
+    await saveMachineSettings({ backupHold: undefined, backupKept: fileOf(where) })
+    sayBackup(
+      mewMsg(`Your earlier backup is kept as ${where}, and this week's backups go on from here.`)
+    )
   } else
     await saveMachineSettings({
       backupHold: undefined,
@@ -439,8 +447,9 @@ async function settleKeep(): Promise<'kept' | 'gone' | 'unread' | 'refused'> {
 
 /** DS-1's try at each start, except while a put-back whose import landed
     is still to finish (its mark is there): the start's resume lands it, and
-    that answers the offer, so this start keeps no copy and says no line
-    first. A mark that does not read waits for the next start too (task 118) */
+    the copy owed is kept once the put-back is said (task 113, R1), so this
+    start keeps no copy and says no line first. A mark that does not read
+    waits for the next start too (task 118) */
 async function settleKeepAtStart(): Promise<void> {
   const landed = storage.putBackLanded ? await storage.putBackLanded().catch(() => 'unread') : null
   if (!landed) await settleKeep()
@@ -2784,14 +2793,12 @@ export const useMew = create<MewState>((set, get) => {
         if (snap === UNREAD) return
         if (!snap) return dropPutBackChip(msgId)
         const kept = brainRecordsOn() && snap.times !== null
-        /* DS-1: a copy still owed to a declined offer stays owed */
-        const keepOwed = get().settings.backupHold === 'keep'
         /* task 110: its import landed before a cut (the mark commits in the
            import's own transaction): the tables are the snapshot's, so it
            is finished from here, with the copy its first tap kept */
         if ((await storage.putBackLanded?.()) === id) {
           landed = true
-          await landImport(keepOwed)
+          await landImport('put-back')
           return await endPutBack(id, kept)
         }
         const copy = await keepPutBackCopy(id, snap, confirmed)
@@ -2810,11 +2817,11 @@ export const useMew = create<MewState>((set, get) => {
               throw err
             }
             landed = true
-            await landImport(keepOwed)
+            await landImport('put-back')
             throw err
           }
           landed = true
-          await landImport(keepOwed, kept ? () => records.putBackImported() : undefined)
+          await landImport('put-back', kept ? () => records.putBackImported() : undefined)
         })
         await endPutBack(id, kept)
       } catch (err) {
@@ -2948,23 +2955,35 @@ export const useMew = create<MewState>((set, get) => {
        compares with */
     return whileLanding(async () => {
       const report = await storage.importJson(json, opts.restore ? { restore: true } : undefined)
-      await landImport(keepOwed)
+      await landImport({ keepOwed })
       return report
     })
   }
 
   /** DS-1: the label an offer's card takes when an import answers it */
   const OFFER_ANSWERED = 'answered by the data brought back'
+  /** DS-1's part in an import that landed: a restore's (a restore, a file,
+      a bring-back), with whether a copy was owed before its import, or a
+      put-back's */
+  type Landing = { keepOwed: boolean } | 'put-back'
   /** What follows an import that landed, the one way it lands (a restore, a
       put-back's tap, and a put-back's resume after a cut): `imported` (the
       brain's put-back mark), then the hydrate and DS-1's lines in a finally
       (task 118), so the screen shows the tables the import landed even when
-      the mark fails, and no offer's hold or card comes back with them.
-      `keepOwed` is read before the import. */
-  function landImport(keepOwed: boolean, imported?: () => Promise<void>): Promise<void> {
-    return whileLanding(() => landTables(keepOwed, imported))
+      the mark fails. */
+  function landImport(landing: Landing, imported?: () => Promise<void>): Promise<void> {
+    return whileLanding(() => landTables(landing, imported))
   }
-  async function landTables(keepOwed: boolean, imported?: () => Promise<void>) {
+  /** an open offer's card in the chat names `file` */
+  const offerOn = (file: string) =>
+    get().chat.some(
+      (m) =>
+        m.nudgeType === 'restore' &&
+        !m.resolved &&
+        !!m.actions?.length &&
+        m.body.includes(backupPath(file))
+    )
+  async function landTables(landing: Landing, imported?: () => Promise<void>) {
     try {
       if (imported) await imported()
     } finally {
@@ -2974,19 +2993,46 @@ export const useMew = create<MewState>((set, get) => {
       } finally {
         importing = false
       }
-      /* DS-1: a profile brought back by a tap (a restore, a put-back, a
-         file) is the owner's choice, so it answers any offer, and an
-         offer's hold never comes back with it, even in a copy taken while
-         one was open */
-      const hold = keepOwed ? ('keep' as const) : undefined
       heldBackup = null
       const machine = get().settings
-      if (machine.backupHold !== hold || machine.backupOffer !== undefined)
-        await saveMachineSettings({ backupHold: hold, backupOffer: undefined })
-      /* the offer's card a copy brings with it reads as answered too */
-      for (const m of get().chat)
-        if (m.nudgeType === 'restore' && !m.resolved && m.actions?.length)
-          resolveNudge(m.id, OFFER_ANSWERED)
+      if (landing === 'put-back') {
+        /* task 113, R1: the put-back's import brought back this device's
+           own hold and offer from before the restore, where the disk still
+           matches them (putBackDisk). A copy owed is kept, and offered, once
+           the put-back is said (endPutBack); an offer on a kept copy whose
+           card is not in the chat is said once, with its card */
+        if (machine.backupKept) await saveMachineSettings({ backupKept: undefined })
+        const offer = machine.backupOffer
+        if (offer && offer !== LATEST_FILE && !offerOn(offer))
+          sayBackup(
+            restoreNudge(
+              `Your earlier backup is kept as ${backupPath(offer)}, and this week's backups go on from here. Want me to bring it back?`
+            ),
+            'kept as a dated copy'
+          )
+      } else {
+        /* DS-1: a profile brought back by a tap (a restore, a file, a
+           bring-back) is the owner's choice, so it answers any offer, and
+           an offer's hold never comes back with it, even in a copy taken
+           while one was open */
+        const hold = landing.keepOwed ? ('keep' as const) : undefined
+        if (
+          machine.backupHold !== hold ||
+          machine.backupOffer !== undefined ||
+          machine.backupKept !== undefined
+        )
+          await saveMachineSettings({
+            backupHold: hold,
+            backupOffer: undefined,
+            backupKept: undefined,
+          })
+      }
+      /* the offer's card a copy brings with it reads as answered too, unless
+         a put-back brought its offer back */
+      if (landing !== 'put-back' || !get().settings.backupOffer)
+        for (const m of get().chat)
+          if (m.nudgeType === 'restore' && !m.resolved && m.actions?.length)
+            resolveNudge(m.id, OFFER_ANSWERED)
     }
   }
 
@@ -3070,6 +3116,12 @@ export const useMew = create<MewState>((set, get) => {
       post([{ ...line, id: said }])
     }
     await storage.putBackSaid?.(id)
+    /* task 113, R1: a copy owed, as it was before the restore, is kept now,
+       and its offer comes after the put-back's line (settleKeep) */
+    if (get().settings.backupHold === 'keep')
+      void backupToDisk().catch((err: unknown) =>
+        log.warn('backup/write', { note: 'will retry on the next change' }, err)
+      )
   }
 
   /** PERF 6 with task 118: a read that needs MEW's desktop side while it is
@@ -3177,7 +3229,7 @@ export const useMew = create<MewState>((set, get) => {
         /* its import landed: it lands on screen as the tap's does (the
            hydrate, DS-1's lines), whether or not the tap got that far, and
            with the desktop side out too (ui-tester-putback, B) */
-        await landImport(get().settings.backupHold === 'keep')
+        await landImport('put-back')
         /* with records on and the ledger let go, the snapshot says whether
            the brain had a part; one that does not read keeps the line for
            the next start */
