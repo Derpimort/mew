@@ -430,11 +430,4 @@ export function proposeDay(
    loading this module (it loads lazily: the morning pass and propose_day) */
 export { piecesLine } from './plannerTerms'
 /* task 132: a series' receipts and where it lands on another standing thing */
-export {
-  breatherNotes,
-  clashLabel,
-  clashLine,
-  clashMoved,
-  removedNames,
-  seriesClash,
-} from './seriesWords'
+export { breatherNotes, removedNames, seriesMove, seriesOffer } from './seriesWords'

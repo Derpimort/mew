@@ -3565,64 +3565,44 @@ export const useMew = create<MewState>((set, get) => {
 
   /** Task 132: a series that lands on another series or on a block that stays
       put is said once, with one tap for the nearest free time on those days;
-      nothing moves before the tap. */
+      nothing moves before the tap. The planner chunk reads the clash and its
+      words; a load that failed is tried again, and the line follows once in. */
   function offerSeriesClash(seriesId: string, todayKey: string): void {
-    const s = get()
-    const prefs = activePrefsFrom(s.memory, brainOn() ? brainPrefs : null)
-    /* the planner chunk brings the words; a load that failed is tried again,
-       and the line follows once it is in */
     if (!dayPlanner) {
       void loadDayPlanner().then(() => dayPlanner && offerSeriesClash(seriesId, todayKey))
       return
     }
-    const c = dayPlanner.seriesClash(s.blocks, seriesId, prefs, plannableOf(s.settings))
-    if (!c) return
-    const line = dayPlanner.clashLine(c)
-    const len = c.endMin - c.startMin
-    const ghosts = c.moves.slice(0, 7).flatMap((m) => {
-      const b = s.blocks.find((x) => x.id === m.id)
-      return b
-        ? [ghostOf('move', b, { dayKey: b.dayKey, startMin: m.startMin, endMin: m.startMin + len })]
-        : []
-    })
-    const msg = c.moves.length
-      ? choicesMsg(line, [
-          {
-            id: SERIES_CLASH + seriesId,
-            label: dayPlanner.clashLabel(c),
-            reply: `move ${c.name} to the nearest free time on the days it shares with ${c.holders[0]}`,
-            preview: previewOf(todayKey, ghosts),
-          },
-          {
-            id: 'keep',
-            label: 'keep them',
-            reply: 'ok, keep it as it is',
-            preview: previewOf(todayKey, []),
-          },
-        ])
-      : mewMsg(line)
+    const s = get()
+    const o = dayPlanner.seriesOffer(
+      s.blocks,
+      seriesId,
+      activePrefsFrom(s.memory, brainOn() ? brainPrefs : null),
+      plannableOf(s.settings),
+      todayKey,
+      SERIES_CLASH + seriesId
+    )
+    if (!o) return
+    const msg = o.choices.length ? choicesMsg(o.body, o.choices) : mewMsg(o.body)
     if (turnInFlight) pendingAltMsgs.push(msg)
     else queueMicrotask(() => post([msg]))
   }
 
-  /** The clash tap: read the series as it is now and move what still shares
-      time, one undo step, one line. */
+  /** The clash tap: what still shares time moves, one undo step, one line. */
   function moveSeriesClash(seriesId: string): string {
-    const s = get()
     if (!dayPlanner) return plannerReload('the week')
-    const prefs = activePrefsFrom(s.memory, brainOn() ? brainPrefs : null)
-    const c = dayPlanner.seriesClash(s.blocks, seriesId, prefs, plannableOf(s.settings))
-    if (!c?.moves.length) return 'Those days are clear now, so everything stays as it is.'
-    const to = new Map(c.moves.map((m) => [m.id, m.startMin]))
+    const s = get()
+    const m = dayPlanner.seriesMove(
+      s.blocks,
+      seriesId,
+      activePrefsFrom(s.memory, brainOn() ? brainPrefs : null),
+      plannableOf(s.settings)
+    )
+    if (!m.blocks) return m.line
+    const next = m.blocks
     snapshotForUndo()
-    return runChange('move', { query: c.name }, () => {
-      setBlocks(
-        s.blocks.map((b) => {
-          const t = to.get(b.id)
-          return t == null ? b : { ...b, startMin: t, endMin: t + b.endMin - b.startMin }
-        })
-      )
-      return dayPlanner!.clashMoved(c)
+    return runChange('move', { query: m.name }, () => {
+      setBlocks(next)
+      return m.line
     })
   }
 

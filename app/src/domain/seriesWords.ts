@@ -3,9 +3,10 @@
    it), so the words cost the first paint nothing; while the chunk is out the
    store says a count. Pure. */
 
+import { ghostOf, previewOf } from './preview'
 import { fmtDowLong, fmtShortDate, fmtTime } from './time'
 import { isAllDay, isBackground, isFixedTime, overlaps } from './week'
-import type { Block, PlannableHours, PrefPayload } from './types'
+import type { Block, ChatChoice, PlannableHours, PrefPayload } from './types'
 
 const nameOf = (b: Block) => b.title.split('—')[0].trim()
 const dayOf = (k: string, todayKey: string) => (k === todayKey ? 'today' : fmtDowLong(k))
@@ -185,4 +186,72 @@ export function clashMoved(c: SeriesClash): string {
       : 'to the nearest free time'
   const rest = n < c.of ? `; the rest of the series keeps ${fmtTime(c.startMin)}` : ''
   return `Moved — ${c.name} ${to} ${on}${rest}.`
+}
+
+/** The clash as the store posts it: the line, and (when a free time exists)
+    the tap, whose id `chipId` the store answers, and "keep them". Null when
+    the series shares time with nothing that stays put. */
+export function seriesOffer(
+  blocks: Block[],
+  seriesId: string,
+  prefs: PrefPayload[],
+  hours: PlannableHours,
+  todayKey: string,
+  chipId: string
+): { body: string; choices: ChatChoice[] } | null {
+  const c = seriesClash(blocks, seriesId, prefs, hours)
+  if (!c) return null
+  const len = c.endMin - c.startMin
+  /* the preview draws the first week of moves; the tap reads them all afresh */
+  const ghosts = c.moves.slice(0, 7).flatMap((m) => {
+    const b = blocks.find((x) => x.id === m.id)
+    return b
+      ? [ghostOf('move', b, { dayKey: b.dayKey, startMin: m.startMin, endMin: m.startMin + len })]
+      : []
+  })
+  return {
+    body: clashLine(c),
+    choices: c.moves.length
+      ? [
+          {
+            id: chipId,
+            label: clashLabel(c),
+            reply: `move ${c.name} to the nearest free time on the days it shares with ${c.holders[0]}`,
+            preview: previewOf(todayKey, ghosts),
+          },
+          {
+            id: 'keep',
+            label: 'keep them',
+            reply: 'ok, keep it as it is',
+            preview: previewOf(todayKey, []),
+          },
+        ]
+      : [],
+  }
+}
+
+/** The tap: the series read as it is now, and what still shares time moved
+    to the nearest free time. `blocks` is null when nothing is left to move. */
+export function seriesMove(
+  blocks: Block[],
+  seriesId: string,
+  prefs: PrefPayload[],
+  hours: PlannableHours
+): { name: string; blocks: Block[] | null; line: string } {
+  const c = seriesClash(blocks, seriesId, prefs, hours)
+  if (!c?.moves.length)
+    return {
+      name: c?.name ?? '',
+      blocks: null,
+      line: 'Those days are clear now, so everything stays as it is.',
+    }
+  const to = new Map(c.moves.map((m) => [m.id, m.startMin]))
+  return {
+    name: c.name,
+    blocks: blocks.map((b) => {
+      const t = to.get(b.id)
+      return t == null ? b : { ...b, startMin: t, endMin: t + b.endMin - b.startMin }
+    }),
+    line: clashMoved(c),
+  }
 }
