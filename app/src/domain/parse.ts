@@ -32,27 +32,33 @@ const PRIVATE_WORDS =
 /* fitness is health, whether or not a rule names it (ruling 4309): a tag that
    flipped when a rule was taught would recolour the owner's blocks */
 const HEALTH_WORDS = /\b(doctor|dentist|therapy|checkup|meditat|health|gym|yoga)\b/i
-/* a run, a swim, fitness, a workout, exercise and training are health, and
-   gaming and games private, when the title (its head before a dash) is the
-   activity itself: "morning run", "run 5k", "leg training", "training at 6",
-   "exercise 30 min", "gaming after work", "board games". "Release dry run",
-   "Run payroll", "Training plan for new hires", "Exercise the release
-   checklist" and "Security training" keep their root tag (round-299 R1;
-   task 145 gives the rule to the root's own activity words) */
+/* a run or a swim is health when the title is the activity itself ("run",
+   "morning run", "run 5k", "evening swim"); "Release dry run", "Run payroll"
+   and "Test run" keep their root tag (round-299 R1) */
 const ACTIVITY =
-  /^(?:(?:early|morning|lunch(?:time)?|afternoon|evening|night|long|easy|quick|short|slow|tempo|go\s+for\s+a|legs?|arms?|core|back|\w+[\s-]body|strength|weights?|cardio|hiit|interval|circuit|home|personal|board|video|\d+(?:\.\d+)?[\s-]*(?:km?|mi(?:les?|n(?:s|utes?)?)?))\s+)*(?:((?:runn?|jogg?|swimm?)(?:ing)?|fitness|workouts?|exercises?|training)|gaming|games)(?:\s+(?:\d+(?:\.\d+)?\s*(?:km?|m|mi(?:les?|n(?:s|utes?)?)?|laps?|h(?:rs?|ours?)?)|laps?|session|class|night|at\s+\d[\d:\sapm]*|(?:with|after|before)\s+[\w'-]+))*$/i
-/** The tag of a title that is one of the root's activities, else null. */
-function activityTag(title: string): Tag | null {
-  const m = ACTIVITY.exec(title.split('—')[0].trim())
-  return m ? (m[1] ? 'health' : 'private') : null
-}
+  /^(?:(?:early|morning|lunch(?:time)?|afternoon|evening|night|long|easy|quick|short|slow|tempo|go\s+for\s+a|\d+(?:\.\d+)?\s*(?:k|km|mi|miles?))\s+)*(?:run|running|jog|jogging|swim|swimming)(?:\s+(?:\d+(?:\.\d+)?\s*(?:k|km|mi|miles?|m|laps?|min|mins|minutes?|h|hrs?|hours?)|laps?))*(?:\s+with\s+[\w'-]+)?$/i
+/* fitness, a workout, exercise and training are health, and gaming and games
+   private, wherever they stand, unless the title reads as work (task 145): a
+   work object right after the word ("training budget review", "Fitness
+   tracker data review", "Games analytics review"), a work audience ("Training
+   plan for new hires"), the word as a verb ("Exercise the release checklist",
+   "Training the new hires") or a work area right before it ("Security
+   training"). "Workout plan" and "Fitness tracker" stay the owner's */
+const ACTS = '(fitness|workouts?|exercis\\w*|training)|gaming|games'
+const AREAS =
+  'security|compliance|onboarding|sales|product|staff|employees?|customers?|clients?|safety|leadership|management|vendor|privacy|new[\\s-]hires?'
+const LIFE_ACTS = new RegExp(`\\b(?:${ACTS})\\b`, 'i')
+const WORK_READING = new RegExp(
+  `\\b(?:${ACTS})\\s+(?:(?:plan|tracker)s?\\s+)?(?:(?:budget|review|checklist|report|doc|deck|material|module)s?|data|analytics|polic(?:y|ies))\\b|\\b(?:exercis\\w*|training)\\s+(?:the|an?|our)\\s|\\b(?:for\\s+(?:${AREAS})|(?:${AREAS})\\s+(?:${ACTS}))\\b`,
+  'i'
+)
 const REST_WORDS = /\b(rest|break|recover|nap|unwind|off)\b/i
 
 export function inferTag(title: string): Tag {
   if (REST_WORDS.test(title)) return 'rest'
-  if (HEALTH_WORDS.test(title)) return 'health'
-  const activity = activityTag(title)
-  if (activity) return activity
+  if (HEALTH_WORDS.test(title) || ACTIVITY.test(title.trim())) return 'health'
+  const act = LIFE_ACTS.exec(title)
+  if (act && !WORK_READING.test(title)) return act[1] ? 'health' : 'private'
   if (PRIVATE_WORDS.test(title)) return 'private'
   return 'work'
 }
