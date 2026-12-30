@@ -360,10 +360,12 @@ export function orderAsk(
         ).filter(
           (c) => c.dayKey !== askDay && inScope(c) && !late(c) && isReal(c, q, ctx, [], blocks)
         )
-  const nearest = [...new Set(cleanAway.map((c) => c.dayKey))].sort(
-    (a, b) =>
-      Math.abs(daysBetween(askDay, a)) - Math.abs(daysBetween(askDay, b)) || a.localeCompare(b)
-  )[0]
+  const nearestOf = (cs: readonly SlotCandidate[]) =>
+    [...new Set(cs.map((c) => c.dayKey))].sort(
+      (a, b) =>
+        Math.abs(daysBetween(askDay, a)) - Math.abs(daysBetween(askDay, b)) || a.localeCompare(b)
+    )[0]
+  const nearest = nearestOf(cleanAway)
   const away = cleanAway
     .filter((c) => c.dayKey === nearest)
     .slice(0, 1)
@@ -392,11 +394,18 @@ export function orderAsk(
   const best = bent(top)
   const real = (p: Placement) => isReal(p, q, ctx, taken, blocks)
   /* a clean fit with a note (a budget, an anchor) offers the first clean
-     place with none, as the scorer's pick always has */
+     place with none, as the scorer's pick always has: on its day, then on
+     the nearest day that has one (a weekly cap's next week), then the
+     nearest day with room */
+  const bare = cleanAway
+    .filter((c) => !c.notes?.length)
+    .map((c): Placement => ({ ...c, tier: 'other-day', notes: [] }))
+    .filter(real)
   const alternative: Placement | null =
     at === 0
       ? best.notes.length
         ? (groups[0].find((p) => p !== top && !p.notes.length && real(p)) ??
+          bare.find((p) => p.dayKey === nearestOf(bare)) ??
           away.find(real) ??
           null)
         : null
