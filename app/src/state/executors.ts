@@ -277,7 +277,8 @@ export interface ExecCtx {
     placedId: string,
     alt: Placement,
     todayKey: string,
-    keepNotes: PlacementNote[]
+    keepNotes: PlacementNote[],
+    rested?: Block[]
   ) => boolean
   offerDayLoadGuard: (days: Set<string>, todayKey: string) => Set<string>
   offerDriftBack: (

@@ -111,7 +111,8 @@ const EXEC_CTX_ENTRIES = `  get: StoreApi<MewState>['getState']
     placedId: string,
     alt: Placement,
     todayKey: string,
-    keepNotes: PlacementNote[]
+    keepNotes: PlacementNote[],
+    rested?: Block[]
   ) => boolean
   offerDayLoadGuard: (days: Set<string>, todayKey: string) => Set<string>
   offerDriftBack: (
