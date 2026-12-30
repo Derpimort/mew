@@ -455,8 +455,9 @@ const marked = async (p: Page) =>
     .filter((e) => e.sample)
     .map((e) => e.id)
     .sort()
+/** the chat row whose body (its paragraph: the row's text starts with "mew ❯") holds `text` */
 const lineWith = (p: Page, text: string | RegExp): Locator =>
-  p.locator('.session-scroll [data-msg]', { hasText: text }).last()
+  p.locator('.session-scroll [data-msg]', { has: p.locator('p', { hasText: text }) }).last()
 const chipIn = (r: Locator, label: string) => r.getByRole('button', { name: `choose ${label}` })
 
 /** what the brain was sent: the slugs, and which of `ids` any page carries */
