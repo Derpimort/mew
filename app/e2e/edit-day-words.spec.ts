@@ -5,7 +5,7 @@
      a move said of "pottery next friday" change nothing (the soonest, Thursday's, took them
      before the fix);
    - a possessive today's or tomorrow's names that day: "rename tomorrow's sketch to doodle"
-     renames Wednesday's alone, and "move today's sketch to 12:00" moves today's alone, each
+     renames Wednesday's alone, and "move today's sketch to 15:00" moves today's alone, each
      then offering the two wider scopes;
    - a pronoun keeps the day said with it: "it" pointed at today's sketch (a tap on its row),
      "rename it on friday to doodle" renames Friday's alone and offers the scopes; "it" pointed
@@ -23,7 +23,14 @@
    is tomorrow, Friday three days on, and the Friday after this one ten. The seed holds a
    Stretch, a Walk and two reviews, so this spec's names are its own (sketch, doodle, pottery)
    and no seed block shares one. 19:30 is clear of the seed on every weekday, and so are
-   today's 12:00, Thursday's and the next Friday's 14:00-15:00, and Friday's 19:30 to 20:15.
+   today's 15:00, Thursday's and the next Friday's 14:00-15:00, and Friday's 19:30 to 20:15.
+   Not today's 12:00: "sketch" is in no word list, so it is work (domain/parseWords.ts:52), and
+   the plan that makes the series paces each day of this week it lands on (executors.ts:826,
+   :1016, :1488). Today's seed runs work from 9:00 to 12:00 (state/seed.ts:32-33), over the 90
+   min cap, so that plan tucks a 15 min Breather in at 12:00 (domain/scheduler.ts:71, :446).
+   Pacing has no setting (sustenance off would not stop it), and a move does not pace (paceRest's
+   callers: executors.ts:1488, :2979, :3087). 15:00 to 16:00 stays clear: Reply to Sam ends at
+   15:00, and the Walk starts at 16:00.
 
    Every line and label below is the head's own (7f55b47):
    - the day phrases: domain/parse.ts:273 (removeDayPin) and :316 (editDayPin), read by a
@@ -105,7 +112,6 @@ const AFTER = 'this & the ones after'
 const WHOLE = 'the whole series'
 /* the ask an edit with no day makes on a series (#343, task 161): a pinned one never does */
 const OLD_ASK = `"${NAME}" repeats — which do you mean?`
-const AT_1200 = 12 * 60
 const AT_1400 = 14 * 60
 const AT_1500 = 15 * 60
 const AT_1930 = 19 * 60 + 30
@@ -377,7 +383,7 @@ const potteries = async (p: Page) =>
 /** The weekday series, made in the chat, and the seed around it, proved before any change:
     keyless; one series id; the receipt's count is what storage holds; every one at 19:30,
     open and on a weekday; today, a Tuesday, first; one on Wednesday and one on Friday;
-    nothing else named sketch or doodle; today's 12:00 and Friday's 19:30 to 20:15 clear.
+    nothing else named sketch or doodle; today's 15:00 and Friday's 19:30 to 20:15 clear.
     Returns the week as stored, held still. */
 async function makeSeries(page: Page) {
   await keyless(page)
@@ -435,14 +441,15 @@ async function makeSeries(page: Page) {
     [...before.values()].filter((b) => !ids.has(b.id) && /sketch|doodle/i.test(b.title)).map(shape),
     'SPEC: no other block is named sketch or doodle'
   ).toEqual([])
-  /* where a case moves or stretches one: clear, so its receipt carries no overlap note */
+  /* where a case moves or stretches one: clear, so its receipt carries no overlap note (today's
+     15:00, not 12:00, where the series' own plan tucked a Breather: see the header) */
   const clear = (day: string, from: number, to: number, own: string) =>
     [...before.values()]
       .filter((b) => b.dayKey === day && b.id !== own && b.startMin < to && from < b.endMin)
       .map(shape)
   const todayId = on(today)[0].id
   const friId = on(fri)[0].id
-  expect(clear(today, AT_1200, AT_1200 + len, todayId), "SPEC: today's 12:00 is clear").toEqual([])
+  expect(clear(today, AT_1500, AT_1500 + len, todayId), "SPEC: today's 15:00 is clear").toEqual([])
   expect(
     clear(fri, AT_1930, AT_1930 + len + 15, friId),
     "SPEC: Friday's 19:30 is clear for 15 min more"
@@ -617,17 +624,17 @@ test.describe('an edit or a move reads the day it names, and nothing more, keyle
     expect(mid.get(s.wedId)!.title).toBe(NEW)
   })
 
-  test(`"move today's ${NAME} to 12:00": today's alone, then the offer`, async ({ page }) => {
+  test(`"move today's ${NAME} to 15:00": today's alone, then the offer`, async ({ page }) => {
     const s = await makeSeries(page)
-    const line = `move today's ${NAME} to 12:00`
+    const line = `move today's ${NAME} to 15:00`
     await say(page, line)
     /* the receipt's head: "today's" read as the day, not the name. What follows it (a note on
-       what 12:00 sits next to, the rest line once the planner chunk is in) is logged */
+       what 15:00 sits next to, the rest line once the planner chunk is in) is logged */
     const said = await saidAfter(page, line, /^Moved — /, 'APP')
     expect(
       said.filter((x) => /^Moved — /.test(x)),
       `APP: one move, of today's ${NAME}, said as "${NAME}" (not "today's ${NAME}")`
-    ).toEqual([expect.stringMatching(new RegExp(`^Moved — ${NAME} now lives today at 12:00\\b`))])
+    ).toEqual([expect.stringMatching(new RegExp(`^Moved — ${NAME} now lives today at 15:00\\b`))])
     await offered(
       page,
       line,
@@ -639,7 +646,7 @@ test.describe('an edit or a move reads the day it names, and nothing more, keyle
       changed: [{ id: s.todayId, keys: ['endMin', 'startMin'] }],
     })
     expect(shape(mid.get(s.todayId)!)).toBe(
-      shape({ ...s.before.get(s.todayId)!, startMin: AT_1200, endMin: AT_1200 + s.len })
+      shape({ ...s.before.get(s.todayId)!, startMin: AT_1500, endMin: AT_1500 + s.len })
     )
   })
 
