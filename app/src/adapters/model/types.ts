@@ -66,6 +66,9 @@ export interface WeekContext {
       keyless floor: "paperwork and partner time" is two blocks when both
       sides are titles the owner has used (task 73). Never rendered. */
   knownTitles?: string[]
+  /** The week's blocks, for the keyless floor's own reads: which titles the
+      week holds, and whether a span is free (task 144). Never rendered. */
+  blocks?: import('../../domain/types').Block[]
 }
 
 export interface ChatTurn {
@@ -124,6 +127,9 @@ export interface PlaceSpec {
   /** a bare "at 1" to "at 7" (ruling 3988): read as the afternoon, with the
       morning's same time as the one-tap alternative */
   halfDay?: boolean
+  /** the keyless floor's: the day is a date the owner said ("on the 3rd"),
+      so the receipt names the date (task 144) */
+  dated?: boolean
 }
 export interface FreeSpec {
   dayOffset: number
@@ -200,6 +206,9 @@ export interface MoveArgs {
   /** the keyless floor's "put paperwork at 22:00": with no block by that name,
       these words go to the inbox as a capture instead */
   orCapture?: string
+  /** the keyless floor's: the second title of one line ("move standup and
+      lunch to tomorrow"), moved inside the first one's undo step (task 144) */
+  joined?: boolean
 }
 
 /** Everything `merge` needs, by name (#165). Same rule as MoveArgs: the wrapper
@@ -545,6 +554,9 @@ export interface ToolExecutor {
       (CHOICES_POSTED…) tells the model the options are on screen and the
       turn should end. */
   offerChoices(args: OfferChoicesArgs): string
+  /** The keyless floor's chunk did not load (PERF 8, lazy-load rule 7): the
+      reload line with its "reload MEW" chip; the week stays as it is */
+  keylessOut?(): void
   /** Chat-only plan mode (#293): run the scenario engine over the classified
       tasks and post ONE mew message carrying named week-placement cards — the
       human picks, and the pick (pickScenario, store-side) applies the stored
