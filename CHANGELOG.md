@@ -196,6 +196,13 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   copy it kept first stays as it was; until then, your next tap keeps a fresh copy, with anything
   you changed in between, and asks first when something changed. Either way, "bring it back"
   returns all of your changes.
+- A put-back cut off before it brought back your earlier data leaves everything you did since as
+  it is: the next start lets that put-back go and offers "put it back" again, and a tap keeps a
+  fresh copy first. One cut off after it is finished from there, with brain records on or off, and
+  its line offers "bring it back". The week on screen is always the data underneath it, a backup
+  offer that came back with your earlier data reads as answered, also at the start that finishes
+  the put-back, and when a step has to wait, MEW says so in one line and tries that step again a
+  minute later.
 - MEW's count of how much work rolls over keeps working across the new year. From Monday 4 January
   it would have read the four weeks before as empty for a month, and with more than a year of
   history it mixed each week with the same week a year earlier. Weeks are now told apart by date.
