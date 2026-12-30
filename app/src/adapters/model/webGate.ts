@@ -200,7 +200,7 @@ export function offerLine(name: string, input: unknown, today?: string): string 
       const at = hhmm(int(o.toStartMin, 0, 1439))
       return `${join(['move', target(o), toWhen(day, at)])}${
         o.allowOverlap === true ? ', even over what is there' : ''
-      }`
+      }${scoped(o.scope)}`
     }
     case 'move_relative': {
       const how =

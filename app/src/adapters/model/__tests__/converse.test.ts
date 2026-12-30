@@ -89,7 +89,7 @@ function mockExec(): ToolExecutor & { calls: string[] } {
     planningContext: vi.fn((args: { reply?: string }) => {
       calls.push('planningContext')
       return args.reply === 'fit'
-        ? 'Today fits at your maximums with 1h to spare.'
+        ? 'Today has room for your maximums: 1 hour free around your blocks.'
         : 'Priorities, in order: 1 fitness'
     }),
     proposeDay: vi.fn(async (args: { dayOffset?: number; apply?: boolean }) => {
