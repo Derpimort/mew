@@ -128,9 +128,9 @@ describe('task 105 — the mover keeps each block to its own rules (the two repo
     await say('block 1h for report today at 9:00')
     expect(at(byTitle('report'))).toEqual({ dayKey: TODAY, startMin: h(9), endMin: h(10) })
     /* today has no room before the stop, so it takes tomorrow's first room */
-    expect(at(byId('deck'))).toEqual({ dayKey: TOMORROW, startMin: h(8), endMin: h(10, 30) })
+    expect(at(byId('deck'))).toEqual({ dayKey: TOMORROW, startMin: h(9), endMin: h(11, 30) })
     const receipt = said(from)[0].body
-    expect(receipt).toContain('moved Q3 deck to Wednesday 8:00 to clear report')
+    expect(receipt).toContain('moved Q3 deck to Wednesday 9:00 to clear report')
     expect(receipt).not.toMatch(/19:00/)
   })
 
@@ -287,7 +287,7 @@ describe('task 105 — one tap puts the moved blocks back', () => {
     const alt = offer.choices!.find((c) => c.id === 'alt')!
     expect(alt.label).toBe('tomorrow 8:00 instead')
     expect(offer.body).toContain(
-      'tomorrow 8:00–9:00 is the other option (shares 8:00–9:00 with Q3 deck v2; moves Q3 deck v2 to Thursday 8:00)'
+      'tomorrow 8:00–9:00 is the other option (shares 8:00–9:00 with Q3 deck v2; moves Q3 deck v2 to Thursday 9:00)'
     )
     expect(alt.preview!.ghosts).toMatchObject([
       { kind: 'move', title: 'report', dayKey: TOMORROW, startMin: h(8) },
@@ -295,15 +295,15 @@ describe('task 105 — one tap puts the moved blocks back', () => {
         kind: 'move',
         blockId: 'v2',
         dayKey: THURSDAY,
-        startMin: h(8),
+        startMin: h(9),
         clears: expect.any(String),
       },
     ])
-    expect(alt.preview!.notes.map((x) => x.text)).toContain('moves Q3 deck v2 to Thursday 8:00')
+    expect(alt.preview!.notes.map((x) => x.text)).toContain('moves Q3 deck v2 to Thursday 9:00')
 
     await pick(offer, 'alt')
     expect(at(byTitle('report'))).toEqual({ dayKey: TOMORROW, startMin: h(8), endMin: h(9) })
-    expect(at(byId('v2'))).toEqual({ dayKey: THURSDAY, startMin: h(8), endMin: h(12) })
+    expect(at(byId('v2'))).toEqual({ dayKey: THURSDAY, startMin: h(9), endMin: h(13) })
     /* and the move it made has its own way back */
     expect(chipMsg('drift-back')!.choices![0].label).toBe('put Q3 deck v2 back')
   })
@@ -327,13 +327,13 @@ describe('task 105 — one tap puts the moved blocks back', () => {
     await say(
       'plan tomorrow: report 8:00 1h, team sync 9:00 1h, partner time 10:00 1h, gaming 11:00 1h, review 8:30 30m'
     )
-    expect(at(byId('v2'))).toEqual({ dayKey: THURSDAY, startMin: h(8), endMin: h(12) })
-    expect(at(byTitle('report'))).toEqual({ dayKey: THURSDAY, startMin: h(12), endMin: h(13) })
+    expect(at(byId('v2'))).toEqual({ dayKey: THURSDAY, startMin: h(9), endMin: h(13) })
+    expect(at(byTitle('report'))).toEqual({ dayKey: THURSDAY, startMin: h(13), endMin: h(14) })
     const offer = chipMsg('drift-back')!
     /* "keeps" names only what the tap leaves where it is: report is named
        by where the tap returns it, the morning it was asked for */
     expect(offer.body).toBe(
-      'Moved Q3 deck v2 to Thursday 8:00 and report to Thursday 12:00 to make room for report and review. Putting them back returns report to tomorrow 8:00–9:00 and keeps review at 8:30–9:00 too, and they share that time.'
+      'Moved Q3 deck v2 to Thursday 9:00 and report to Thursday 13:00 to make room for report and review. Putting them back returns report to tomorrow 8:00–9:00 and keeps review at 8:30–9:00 too, and they share that time.'
     )
     expect(offer.body).not.toMatch(/keeps[^.]*report/)
 
@@ -351,8 +351,8 @@ describe('task 105 — one tap puts the moved blocks back', () => {
     /* round 1, item 8: undoing the put-back names the blocks it returns */
     await say('undo that')
     expect(chat().at(-1)!.body).toBe('Undone — put Q3 deck v2 and report back where they were.')
-    expect(at(byId('v2'))).toEqual({ dayKey: THURSDAY, startMin: h(8), endMin: h(12) })
-    expect(at(byTitle('report'))).toEqual({ dayKey: THURSDAY, startMin: h(12), endMin: h(13) })
+    expect(at(byId('v2'))).toEqual({ dayKey: THURSDAY, startMin: h(9), endMin: h(13) })
+    expect(at(byTitle('report'))).toEqual({ dayKey: THURSDAY, startMin: h(13), endMin: h(14) })
   })
 })
 

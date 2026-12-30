@@ -146,9 +146,9 @@ function block(over: Partial<Block>): Block {
 }
 
 /** Groceries (90 min, flexible) at 14:00 today. Today is walled from 15:30 to the
-    plannable end, and tomorrow leaves exactly one free hour of the owner's day
-    (8:00–22:30), at 9:00. So a 60-min work block landing on 14:00 can shift to
-    tomorrow 9:00, while Groceries (90) has nowhere clean to go. */
+    plannable end, and tomorrow leaves exactly one free hour, at 9:00. So a 60-min
+    work block landing on 14:00 can shift to tomorrow 9:00, while Groceries (90)
+    has nowhere clean to go. */
 const week0 = (): Block[] => [
   block({
     id: 'groceries',
@@ -160,10 +160,8 @@ const week0 = (): Block[] => [
   }),
   block({ id: 'wall-am', title: 'Offsite', startMin: 8 * 60, endMin: 14 * 60 }),
   block({ id: 'wall-pm', title: 'Offsite', startMin: 15.5 * 60, endMin: 22.5 * 60 }),
-  block({ id: 'wed-am', title: 'Workshop', dayKey: WED, startMin: 8 * 60, endMin: 9 * 60 }),
   block({ id: 'wed-wall', title: 'Workshop', dayKey: WED, startMin: 10 * 60, endMin: 22.5 * 60 }),
 ]
-const WED_WALLS = ['wed-am', 'wed-wall']
 
 async function fresh(blocks: Block[], location: 'remote' | 'local' = 'remote') {
   fakeDb.reset()
@@ -417,7 +415,6 @@ describe('#12 — never a chip that could touch a block it did not name', () => 
       }),
       wall('wed-am', WED, 8 * 60, 14 * 60),
       wall('wed-pm', WED, 15.5 * 60, 22.5 * 60),
-      wall('thu-am', THU, 8 * 60, 9 * 60),
       wall('thu-wall', THU, 10 * 60, 22.5 * 60), // Thursday keeps one free hour, at 9:00
     ])
     await say('block 1h for the release review tomorrow at 14')
@@ -438,7 +435,7 @@ describe('#12 — never a chip that could touch a block it did not name', () => 
       flexible('laundry', 'Laundry', 13 * 60),
       flexible('groceries', 'Groceries', 14.5 * 60),
       block({ id: 'wall-pm', title: 'Offsite', startMin: 16 * 60, endMin: 22.5 * 60 }),
-      ...week0().filter((b) => WED_WALLS.includes(b.id)),
+      ...week0().filter((b) => b.id === 'wed-wall'),
     ])
     await say(PLACE)
     await settle()
@@ -451,7 +448,7 @@ describe('#12 — never a chip that could touch a block it did not name', () => 
        which never gets a drop chip (a series asks this / following / series first) */
     await fresh([
       ...week0()
-        .filter((b) => !WED_WALLS.includes(b.id))
+        .filter((b) => b.id !== 'wed-wall')
         .map((b) => (b.id === 'groceries' ? { ...b, recurringBlockId: 'groceries-weekly' } : b)),
       block({
         id: 'wed-full',

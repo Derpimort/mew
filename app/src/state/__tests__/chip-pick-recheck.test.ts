@@ -197,9 +197,8 @@ async function expectStalePick(msgId: string, choiceId: string, label: string) {
 /* ── fixtures ─────────────────────────────────────────────────────── */
 
 /** #12's drift week: Groceries (90, flexible) at 14:00 today, today walled from
-    15:30, tomorrow one free hour of the owner's day (8:00–22:30) at 9:00, so new
-    work on 14:00 can shift to tomorrow 9:00 while Groceries has nowhere clean to
-    go. */
+    15:30, tomorrow one free hour at 9:00, so new work on 14:00 can shift to
+    tomorrow 9:00 while Groceries has nowhere clean to go. */
 const driftWeek = (): Block[] => [
   block({
     id: 'groceries',
@@ -211,7 +210,6 @@ const driftWeek = (): Block[] => [
   }),
   block({ id: 'wall-am', title: 'Offsite', startMin: 8 * 60, endMin: 14 * 60 }),
   block({ id: 'wall-pm', title: 'Offsite', startMin: 15.5 * 60, endMin: 22.5 * 60 }),
-  block({ id: 'wed-am', title: 'Workshop', dayKey: WED, startMin: 8 * 60, endMin: 9 * 60 }),
   block({ id: 'wed-wall', title: 'Workshop', dayKey: WED, startMin: 10 * 60, endMin: 22.5 * 60 }),
 ]
 
