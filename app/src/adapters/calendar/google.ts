@@ -194,8 +194,7 @@ export class GoogleAccount implements CalendarAccount {
         `/calendars/${encodeURIComponent(calId)}/events?${params}`
       )
       for (const e of data.items ?? []) {
-        const ev = mapGoogleEvent(e, calId) // pure + tested: all-day arrives, never dropped
-        if (ev) out.push(ev)
+        out.push(...mapGoogleEvent(e, calId)) // pure + tested: all-day arrives, never dropped
       }
       pageToken = data.nextPageToken
     } while (pageToken)

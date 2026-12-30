@@ -410,7 +410,7 @@ vi.mock('../../adapters/brain/gbrainHttp', () => {
 })
 vi.mock('../../adapters/model/aiAdapter', () => aiAdapterMock())
 
-import { activePrefsFrom, useMew } from '../store'
+import { activePrefsFrom, useMew, wayBackHere } from '../store'
 import { setBrainRecords } from '../brainSync'
 import { createGbrainHttp } from '../../adapters/brain/gbrainHttp'
 import { NO_SYNC_STATE, createMemoryOutboxLedger } from '../../adapters/brain/syncStore'
@@ -530,8 +530,21 @@ const restore = async () => {
   await useMew.getState().importData(BACKUP)
   await run(5_000)
 }
+/** a row as this tab shows it (SessionLog: wayBackHere). On the web a way
+    back's copy lives in the memory of the tab that made it: a reload holds
+    none, so it shows no chip, while the stored row keeps its own (H8) */
+const shown = (m: ChatMessage) =>
+  wayBackHere(m, {
+    web: !h.tauri,
+    restore: useMew.getState().restoreSnapshot?.id ?? null,
+    putBack: useMew.getState().putBackSnapshot?.id ?? null,
+  })
+const storedChip = (prefix: string) =>
+  chat().some((m) => m.choices?.some((c) => c.id.startsWith(prefix)))
 const chip = () => {
-  const msg = chat().findLast((m) => m.choices?.some((c) => c.id.startsWith('put-back-')))
+  const msg = chat()
+    .map(shown)
+    .findLast((m) => m.choices?.some((c) => c.id.startsWith('put-back-')))
   return msg ? { msg, choice: msg.choices!.find((c) => c.id.startsWith('put-back-'))! } : null
 }
 const putBack = async () => {
@@ -727,6 +740,7 @@ describe('MEMORY S6b — a restore keeps a way back', () => {
     expect(chip()).not.toBeNull()
     await relaunch()
     expect(chip()).toBeNull()
+    expect(storedChip('put-back-'), 'the stored row stays as it was').toBe(true)
     expect(memory().map((e) => e.id)).toContain('p-piano')
   })
 
@@ -923,10 +937,13 @@ describe('MEMORY S6b — a restore keeps a way back', () => {
       `${PUT_BACK_LINE} What changed since is kept while this tab stays open, and one tap brings it back.`
     )
     const bringing = () =>
-      chat().some((m) => m.choices?.some((c) => c.id.startsWith('bring-back-')))
+      chat()
+        .map(shown)
+        .some((m) => m.choices?.some((c) => c.id.startsWith('bring-back-')))
     expect(bringing()).toBe(true)
     await relaunch()
     expect(bringing()).toBe(false)
+    expect(storedChip('bring-back-'), 'the stored row stays as it was').toBe(true)
   })
 
   it('on the desktop, a copy whose file write fails is kept until MEW closes, and the line says so', async () => {

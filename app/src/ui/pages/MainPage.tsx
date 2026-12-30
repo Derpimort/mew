@@ -123,16 +123,19 @@ export function MainPage() {
             maxWidth: 'calc(50% - 150px)',
           }}
         >
-          <Segc
-            look="nav"
-            label="View"
-            options={[
-              { id: 'focus', label: 'Focus' },
-              { id: 'week', label: 'Week' },
-            ]}
-            value={view}
-            onChange={(id) => setView(id === 'week' ? 'week' : 'focus')}
-          />
+          {/* looking is not writing: a following tab switches it too (task 77) */}
+          <span data-reads style={{ display: 'contents' }}>
+            <Segc
+              look="nav"
+              label="View"
+              options={[
+                { id: 'focus', label: 'Focus' },
+                { id: 'week', label: 'Week' },
+              ]}
+              value={view}
+              onChange={(id) => setView(id === 'week' ? 'week' : 'focus')}
+            />
+          </span>
           <span style={{ display: 'flex', gap: 14, alignItems: 'baseline' }}>
             <button type="button" className="navlink" onClick={() => setPage('inbox')}>
               inbox{inboxCount > 0 ? ` · ${inboxCount}` : ''}

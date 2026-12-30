@@ -40,6 +40,14 @@ export interface LazyBrain {
       let go. It is no history of the sample week, so `hears` does not hold
       it (task 108); the outbox sends the same rule as a record. */
   ingestWord(page: BrainPage): Promise<boolean>
+  /** Send a page whose claim the store has written and seen land (task 77
+      × task 108, F3): the claim was made with the gate open, and its write
+      was storage's own check of the writer seat, so neither stops the send
+      now. It goes through the port as built, not its `wrap`, which would ask
+      the seat again: a seat that moved after the claim landed is the new
+      writer's from there on, and it read the claim. Answers whether it
+      landed, as ingestPage does. */
+  ingestClaimed(build: (stack: BrainStack) => BrainPage | null): Promise<boolean>
   /** Load the chunk (the queue runs when it lands). Resolves with the stack,
       or null when the brain is off or the chunk did not arrive; never
       rejects. A brain that is off loads nothing. */
@@ -60,6 +68,10 @@ export interface LazyBrainHooks {
   /** a load brought the chunk after an earlier one missed; runs once the
       calls that waited for it have gone */
   landed?: () => void
+  /** wraps the HTTP port once, where it is built: every call, page and
+      `loaded()` goes through it (the store's writer seat, task 77), but a
+      page sent by `ingestClaimed`, whose claim already met the seat */
+  wrap?: (port: BrainPort) => BrainPort
   /** task 108: while it answers false, no call that carries content (a page
       with its timeline and links, a link read, a recall query) reaches the
       brain: each answers as a disabled port, and nothing is kept to send
@@ -78,6 +90,8 @@ export function lazyBrain(
 ): LazyBrain {
   const hears = hooks.hears ?? (() => true)
   let http: BrainPort | null = null
+  /** the port as built, before `wrap` */
+  let built: BrainPort | null = null
   let missed = false
   let missedAt = 0
   const queue: Waiting[] = []
@@ -87,7 +101,10 @@ export function lazyBrain(
   const live = (): { port: BrainPort; stack: BrainStack } | null => {
     const stack = chunk.ready()
     if (!stack) return null
-    http ??= stack.createGbrainHttp(cfg)
+    if (!http) {
+      built = stack.createGbrainHttp(cfg)
+      http = hooks.wrap ? hooks.wrap(built) : built
+    }
     return { port: http, stack }
   }
 
@@ -200,6 +217,15 @@ export function lazyBrain(
         async () => null
       ),
     ingestWord: (page) => call((p) => p.ingest(page), unsent, unsent),
+    ingestClaimed: (build) =>
+      call(
+        (_p, stack) => {
+          const page = build(stack)
+          return !page ? Promise.resolve(true) : built ? built.ingest(page) : unsent()
+        },
+        unsent,
+        unsent
+      ),
     loaded: () => live()?.port ?? null,
     missed: () => missed,
   }
