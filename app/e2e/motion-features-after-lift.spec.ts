@@ -209,16 +209,48 @@ const featuresEntry = (p: Page) =>
         }))[0] ?? null,
     FEATURES.source
   )
-/** a tap on the first screen: Q3 deck's row opens its card, and Escape closes it */
+/** a tap on the first screen: Q3 deck's row opens its card (the dial's, at this width), and the
+    card's own "close" closes it (FocusOrbit's BlockCard onClose). Not Escape: from a focused row
+    nothing closes the dial's card on Escape, features or not (rowKeyAction maps Enter and Space;
+    the dial's Escape lives on its arcs) */
 async function tapWorks(page: Page) {
   await page.locator('.focus-row-hit[aria-label^="Q3 deck,"]').first().click()
-  await expect(page.locator('.nx-card.center').first(), "Q3 deck's card opens").toBeVisible()
+  const card = page.locator('.nx-card.center').first()
+  await expect(card, "Q3 deck's card opens").toBeVisible()
   const at = await page.evaluate(() => performance.now())
-  await page.keyboard.press('Escape')
-  await expect(page.locator('.nx-card.center')).toHaveCount(0)
+  await card.getByRole('button', { name: 'close', exact: true }).click()
+  await expect(page.locator('.nx-card.center'), "the card's close closes it").toHaveCount(0)
   await page.mouse.move(1, 1)
   return at
 }
+/** The tour's answer is on disk (curtain-features.spec.ts's tourSaved): boot()'s "Skip all" is
+    saved a moment after the scrim goes, and a plain reload aborts a write still on its way, so the
+    next start would open on the tour again */
+const tourSaved = (page: Page) =>
+  page.waitForFunction(
+    () =>
+      new Promise<boolean>((done) => {
+        const open = indexedDB.open('mew')
+        /* a missing database is not made here */
+        open.onupgradeneeded = () => open.transaction?.abort()
+        open.onerror = () => done(false)
+        open.onsuccess = () => {
+          const db = open.result
+          const get = db.transaction('kv', 'readonly').objectStore('kv').get('settings')
+          get.onsuccess = () => {
+            db.close()
+            const kv = get.result as { value?: { hasSeenOnboarding?: boolean } } | undefined
+            done(!!kv?.value?.hasSeenOnboarding)
+          }
+          get.onerror = () => {
+            db.close()
+            done(false)
+          }
+        }
+      }),
+    undefined,
+    { timeout: 10_000 }
+  )
 
 function watch(p: Page) {
   const w = { pageErrors: [] as string[], consoleErrors: [] as { text: string; url: string }[] }
@@ -280,8 +312,10 @@ test.describe('task 209: the animation features load after the curtain has lifte
     })
     await page.addInitScript(liftWatch, CURTAIN)
     errs = watch(page)
-    /* the first start: onboarding is done, so the next start is a returning profile's */
+    /* the first start: onboarding is done, and saved before any reload, so the next start is a
+       returning profile's */
     await boot(page, { at: '' })
+    await tourSaved(page)
     await expect
       .poll(() => page.evaluate(() => new Date().getHours()), { message: 'the clock took: 9:xx' })
       .toBe(9)
