@@ -269,6 +269,11 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
 - On the desktop, MEW runs once. Opening it again while it sits in the tray (the Start menu, a
   shortcut, the Dock, or the installer's "run now") brings the running window forward, and your
   brain keeps one MEW reading and writing it.
+- The sample history MEW 2026.9 and 2026.12 started each new profile with stays on this device when
+  your memory moves into your brain. The move, a second device joining the same brain and the
+  catch-up at connect leave those entries out; the overnight summary keeps them as they are; every
+  backup keeps them. One line at the move says how many entries stay, and "send them too" sends
+  them. MEW knows them by the exact entries that version wrote, so your own history goes as before.
 - Dates hold at the day's edges. A copy downloaded from Settings carries your own day in its name.
   An overnight event from your calendar holds the next morning until it ends, the way a range you
   type past midnight does, and one delete takes all of it, with one undo to bring it back. An hour
