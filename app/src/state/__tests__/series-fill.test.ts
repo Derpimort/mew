@@ -443,7 +443,11 @@ describe("task 186: the first start's fill says what it added", () => {
   it('a series split here, then a start a week later: the tail fills on, and no line', async () => {
     await makeGym()
     const was = gyms()[0].recurringBlockId
-    await runTool('edit_block', { query: 'Gym', at: '18:00', scope: 'following' }, makeExecutor())
+    await runTool(
+      'edit_block',
+      { query: 'Gym', at: '18:00', scope: 'following' },
+      await makeExecutor()
+    )
     /* the split was made: a series of its own, at 18:00 */
     expect(gyms().some((b) => b.recurringBlockId !== was)).toBe(true)
     await startAt(WEEKS(1))

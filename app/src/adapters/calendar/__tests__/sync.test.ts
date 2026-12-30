@@ -489,7 +489,7 @@ describe('staleSyncEntries — the ledger vs the listing', () => {
     expect(staleSyncEntries([entry({ calId: 'other@cal' })], [], [b], W2, [CAL])).toHaveLength(0)
   })
 
-  it('leaves gone/external/out-of-window blocks to the delete sweep', () => {
+  it('leaves gone/external blocks to the delete sweep, and out-of-window ones to the plan to forget (task 198)', () => {
     const external = mk({ id: 'b', external: { calId: 'work@acme', eventId: 'z' } })
     const outOfWindow = mk({ id: 'b', dayKey: '2026-07-20' })
     expect(staleSyncEntries([entry({})], [], [], W2, [CAL])).toHaveLength(0) // block gone

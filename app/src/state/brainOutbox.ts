@@ -124,13 +124,13 @@ function changeWords(
 const joinWords = (xs: string[]) =>
   xs.length < 2 ? xs.join('') : `${xs.slice(0, -1).join(', ')} and ${xs[xs.length - 1]}`
 
-/** The one receipt line an adoption posts; its chip says "undo that". */
+/** The one receipt line an adoption posts; its chip says "keep what I had". */
 function receiptLine(items: string[]): string {
   const list =
     items.length <= 3
       ? joinWords(items)
       : `${items.slice(0, 2).join(', ')} and ${items.length - 2} more`
-  return `From your brain: ${list}. I plan with ${items.length === 1 ? 'that' : 'these'} from now on; say "undo that" to keep what I had.`
+  return `From your brain: ${list}. I plan with ${items.length === 1 ? 'that' : 'these'} from now on, and one tap keeps what I had.`
 }
 
 /** The note for a page left exactly as the brain holds it. */
@@ -1905,8 +1905,9 @@ export function createBrainOutbox(deps: BrainSyncDeps): BrainSync {
   /** MEMORY S6b: the put-back's plan (see planPutBack) */
   async function plan(id: string, before: readonly MemoryEvent[], was: LedgerTimes) {
     const s = st()
-    /* the brain the restore wrote to, whichever is on now */
-    const restoredTo = await s.brought()
+    /* the brain the restore wrote to, whichever is on now; for a way back a
+       later restore kept, what every restore since brought (task 197) */
+    const restoredTo = await s.brought(id)
     const key = restoredTo.brainKey ?? deps.brainKey()
     const device = await by()
     const now = deps.now()
@@ -2089,6 +2090,11 @@ export function createBrainOutbox(deps: BrainSyncDeps): BrainSync {
       return sent
     },
     times: async () => ({ changed: await st().changedAt(), retired: await st().retiredAt() }),
+    /* task 197: a later restore keeps way back `id`: what the last restore
+       brought is kept for it, so its plan lets go of that too */
+    async keepBrought(id) {
+      await st().keepBrought(id)
+    },
     /* MEMORY S6b: plan putting back the copy from before a restore. Every
        page the restore or the snapshot touches goes again as the snapshot
        renders it. A page the backup brought that the snapshot lacks goes

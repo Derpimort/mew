@@ -358,14 +358,15 @@ describe('MEMORY S4 — reconcile', () => {
     expect(fakeDb.memory.get(adopted.id)).toStrictEqual(adopted)
     expect(activePrefsFrom(memory(), null)).toEqual([adopted.pref])
 
-    /* one receipt line, with undo */
+    /* one receipt line, with its own way back (task 78 M10: a chip of its
+       own, apart from the owner's "undo that") */
     const receipts = mewSaid(/^From your brain/)
     expect(receipts).toHaveLength(1)
     expect(receipts[0].body).toBe(
-      'From your brain: gym → starts 08:00. I plan with that from now on; say "undo that" to keep what I had.'
+      'From your brain: gym → starts 08:00. I plan with that from now on, and one tap keeps what I had.'
     )
     expect(receipts[0].choices).toMatchObject([
-      { id: 'undo', label: 'undo that', reply: 'undo that' },
+      { id: 'adopt-back', label: 'keep what I had', reply: 'keep what I had' },
     ])
 
     /* the brain gets the page back as MEW writes it, dated by the edit */
@@ -388,13 +389,18 @@ describe('MEMORY S4 — reconcile', () => {
     expect(useMew.getState().chat.length).toBe(said)
   })
 
-  it('"undo that" after an adoption keeps what MEW had, here and on the brain', async () => {
+  /* task 78 (M10) changed this row: it typed "undo that" right after the
+     owner's own "remember gym", whose undo is still pending, so that undo
+     now takes back the owner's remember. The adoption's own way back is the
+     chip on its receipt, which this row taps. */
+  it("the receipt's chip after an adoption keeps what MEW had, here and on the brain", async () => {
     const { slug } = await gymAtSeven()
     brainSide.edit(slug, (body) => body.replaceAll('starts 07:00', 'starts 08:00'))
     await nextSync()
     expect(activePrefsFrom(memory(), null)).toMatchObject([{ value: 'starts 08:00' }])
 
-    await say('undo that')
+    const receipt = mewSaid(/^From your brain/).at(-1)!
+    await useMew.getState().pickChoice(receipt.id, 'adopt-back')
     expect(activePrefsFrom(memory(), null)).toMatchObject([{ value: 'starts 07:00' }])
     await run(2_000)
     expect(onBrain(slug)).toMatchObject({ event: { pref: { value: 'starts 07:00' } } })
@@ -404,6 +410,109 @@ describe('MEMORY S4 — reconcile', () => {
     expect(activePrefsFrom(memory(), null)).toMatchObject([{ value: 'starts 07:00' }])
     await say('add gym tomorrow')
     expect(placed(/gym/i)?.startMin).toBe(7 * 60)
+  })
+
+  it("task 78 (M10): an adoption receipt leaves the undo of the owner's earlier remove in place", async () => {
+    const { slug } = await gymAtSeven()
+    /* the owner removes a block; its undo is pending */
+    useMew.getState().removeBlock('b1')
+    await run(0)
+    expect(useMew.getState().blocks.some((b) => b.id === 'b1')).toBe(false)
+    /* the brain's edit lands before the owner's next message */
+    brainSide.edit(slug, (body) => body.replaceAll('starts 07:00', 'starts 08:00'))
+    await nextSync()
+    expect(mewSaid(/^From your brain/)).toHaveLength(1)
+    await say('undo that')
+    /* the owner's remove is what comes back; the brain's rule stays */
+    expect(useMew.getState().blocks.some((b) => b.id === 'b1')).toBe(true)
+    expect(activePrefsFrom(memory(), null)).toMatchObject([{ value: 'starts 08:00' }])
+  })
+
+  /* task 78 (M10): the adoption's way back, in its own limits */
+  const NO_UNDO =
+    "undo reaches the change from your message just before this one, and everything on the week stays as it stands — name what to put back and I'll move it directly."
+  const STALE_WAY_BACK =
+    'That way back was for your rules as they stood then, so they stay as they are now.'
+  const lastSaid = () =>
+    useMew
+      .getState()
+      .chat.filter((m) => m.role !== 'user')
+      .at(-1)!.body
+  /** gym at 07:00, with the owner's own undo for it let go (two messages on) */
+  const settledGym = async () => {
+    const out = await gymAtSeven()
+    await say('thanks')
+    await say('thanks')
+    return out
+  }
+
+  it("task 78 (M10): a typed 'undo that' reaches an adoption in the owner's next message only", async () => {
+    const { slug } = await settledGym()
+    brainSide.edit(slug, (body) => body.replaceAll('starts 07:00', 'starts 08:00'))
+    await nextSync()
+    await say('thanks')
+    await say('undo that')
+    expect(lastSaid()).toBe(NO_UNDO)
+    expect(activePrefsFrom(memory(), null)).toMatchObject([{ value: 'starts 08:00' }])
+  })
+
+  it("task 78 (M10): the first receipt's chip after a second adoption leaves the rules as they are, and says why", async () => {
+    const { slug } = await settledGym()
+    brainSide.edit(slug, (body) => body.replaceAll('starts 07:00', 'starts 08:00'))
+    await nextSync()
+    const first = mewSaid(/^From your brain/).at(-1)!
+    brainSide.edit(slug, (body) => body.replaceAll('starts 08:00', 'starts 09:00'))
+    await nextSync()
+    expect(mewSaid(/^From your brain/)).toHaveLength(2)
+    await useMew.getState().pickChoice(first.id, 'adopt-back')
+    expect(lastSaid()).toBe(STALE_WAY_BACK)
+    expect(activePrefsFrom(memory(), null)).toMatchObject([{ value: 'starts 09:00' }])
+  })
+
+  it("task 78 (M10): after a start, the receipt's chip leaves the rules as they are (no undo reaches across a start)", async () => {
+    const { slug } = await settledGym()
+    brainSide.edit(slug, (body) => body.replaceAll('starts 07:00', 'starts 08:00'))
+    await nextSync()
+    const receipt = mewSaid(/^From your brain/).at(-1)!
+    await relaunch()
+    await useMew.getState().pickChoice(receipt.id, 'adopt-back')
+    expect(lastSaid()).toBe(STALE_WAY_BACK)
+    expect(activePrefsFrom(memory(), null)).toMatchObject([{ value: 'starts 08:00' }])
+  })
+
+  it("task 78 (M10): 'keep what I had' takes back one adoption once: an 'undo that' after it leaves the rules", async () => {
+    const { slug } = await settledGym()
+    brainSide.edit(slug, (body) => body.replaceAll('starts 07:00', 'starts 08:00'))
+    await nextSync()
+    const receipt = mewSaid(/^From your brain/).at(-1)!
+    await useMew.getState().pickChoice(receipt.id, 'adopt-back')
+    expect(activePrefsFrom(memory(), null)).toMatchObject([{ value: 'starts 07:00' }])
+    await say('undo that')
+    expect(lastSaid()).toBe(NO_UNDO)
+    expect(activePrefsFrom(memory(), null)).toMatchObject([{ value: 'starts 07:00' }])
+  })
+
+  it("task 78 (M10): 'keep what I had' after a learned rule's page was deleted in gbrain puts the rule back on disk too", async () => {
+    await boot()
+    useMew.getState().confirmTaskRule(rule('deep work', 90))
+    await run(2_000)
+    const learned = newest('learned_rule')
+    brainSide.softDelete(pageOf(learned))
+    await relaunch()
+    expect(fakeDb.memory.has(learned.id)).toBe(false)
+    const receipt = mewSaid(/^From your brain/).at(-1)!
+    await useMew.getState().pickChoice(receipt.id, 'adopt-back')
+    await run(2_000)
+    expect(memory().filter((e) => e.kind === 'learned_rule')).toEqual([learned])
+    expect(fakeDb.memory.get(learned.id)).toStrictEqual(learned)
+    expect(
+      [...fakeDb.memory.values()].some((e) => (e as MemoryEvent).kind === 'dismissed_rule')
+    ).toBe(false)
+    /* the brain's page lives again at the next sync, and a start keeps it */
+    await nextSync()
+    expect(h.pages.get(pageOf(learned))!.deletedAt).toBeNull()
+    await relaunch()
+    expect(memory().filter((e) => e.kind === 'learned_rule')).toEqual([learned])
   })
 
   it('a reset brain is re-seeded, never read as deletion', async () => {
@@ -567,7 +676,7 @@ describe('MEMORY S4 — reconcile', () => {
       pref: { match: 'gym' },
     })
     expect(mewSaid(/^From your brain/).map((m) => m.body)).toEqual([
-      'From your brain: let go of gym, whose page was deleted there. I plan with that from now on; say "undo that" to keep what I had.',
+      'From your brain: let go of gym, whose page was deleted there. I plan with that from now on, and one tap keeps what I had.',
     ])
     /* the rule's rows are kept on the device for the undo, and Settings
        offers it back for 30 days (MEMORY S6) */
@@ -605,7 +714,7 @@ describe('MEMORY S4 — reconcile', () => {
     expect(activePrefsFrom(memory(), null)).toEqual([])
     expect(newest('forgotten_pref')).toMatchObject({ ts: pref.ts + 1, pref: { match: 'gym' } })
     expect(mewSaid(/^From your brain/).map((m) => m.body)).toEqual([
-      'From your brain: let go of gym, whose page was deleted there. I plan with that from now on; say "undo that" to keep what I had.',
+      'From your brain: let go of gym, whose page was deleted there. I plan with that from now on, and one tap keeps what I had.',
     ])
     expect((await offeredBack(pref.ts + 1)).map((k) => k.match)).toEqual(['gym'])
     await say('add gym tomorrow')
@@ -740,7 +849,7 @@ describe('MEMORY S4 — reconcile', () => {
     expect(activePrefsFrom(memory(), null)).toMatchObject([{ match: 'gym', value: 'starts 08:00' }])
     expect(newest('preference').ts).toBe(editedAt)
     expect(mewSaid(/^From your brain/).map((m) => m.body)).toEqual([
-      'From your brain: gym → starts 08:00. I plan with that from now on; say "undo that" to keep what I had.',
+      'From your brain: gym → starts 08:00. I plan with that from now on, and one tap keeps what I had.',
     ])
     expect(onBrain(slug)).toMatchObject({
       status: 'active',

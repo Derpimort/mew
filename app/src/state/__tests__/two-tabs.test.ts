@@ -2229,6 +2229,36 @@ describe('two-tabs: on the web, a way back is offered in the tab that holds its 
     expect(mewSaid((await stored()).chat, /^Put back: /), 'said once').toHaveLength(1)
   })
 
+  /* task 197 (review m1): a later restore made in a tab that holds no copy.
+     A web tab cannot tell another open tab that holds it from a copy that
+     went with a reload, so the line says where it was kept and what this
+     tab offers: its own way back */
+  it('task 197: a restore in a tab that holds no copy of the earlier way back says where it was kept, and offers its own', async () => {
+    await profile()
+    const a = await openTab()
+    expect(await a.getState().importData(BACKUP)).toBe('restored')
+    await landed()
+    const b = await openTab()
+    await b.getState().takeOverHere()
+    await until(() => a.getState().writerSeat === 'follower', 'A follows')
+    await landed()
+    const other = JSON.stringify({
+      blocks: [block('other-plan', 'Other plan', 11 * 60)],
+      captures: [],
+      chat: [],
+      memory: [],
+    })
+    expect(await b.getState().importData(other)).toBe('restored')
+    await landed()
+    const line = lineWith((await stored()).chat, 'put-back-')!
+    expect(line.body).toContain(
+      ' The earlier restore\'s way back was kept in the tab where you made it; here, "put it back" brings back what you had just before this restore.'
+    )
+    expect(line.choices!.map((c) => [c.id, c.label])).toEqual([
+      [`put-back-${b.getState().restoreSnapshot!.id}`, 'put it back'],
+    ])
+  })
+
   it('typed "bring it back" in the tab that holds the copy acts as its chip, and takes the seat first', async () => {
     const a = await putBackInA(openTab)
     const b = await openTab()
@@ -2341,6 +2371,108 @@ describe('two-tabs: a write the disk turned away (#291 M5) meets the seat', () =
     expect(a.getState().blocks.map((x) => x.id)).toContain('gym')
     warn.mockRestore()
   }, 15_000)
+})
+
+/* PERF 25 (task 204): the tool executors ride their own chunk. A line sent
+   before it is in waits for it inside its turn, and a tap that runs an
+   executor waits for it before it acts. A tab whose seat moves while it
+   waits acts on nothing once the chunk lands (cutBySeat, as a restore does):
+   the page says its change is not in the week, and the week is the one the
+   new writer reads. */
+describe("two-tabs: a line or a tap waiting for the executors' chunk when the seat moves (PERF 25)", () => {
+  /** the chunk for two tabs: A's start fails, so A is cold; B's start loads
+      it as usual; once armed, each ask waits at the gate until `open()` */
+  function chunkForTwo() {
+    let starts = 0
+    let armed = false
+    let waiting = 0
+    let open: () => void = () => {}
+    const gate = new Promise<void>((done) => (open = done))
+    vi.doMock('../executors', async (importOriginal) => {
+      if (!armed) {
+        if (++starts === 1) throw new Error('chunk load failed')
+        return importOriginal()
+      }
+      waiting++
+      await gate
+      return importOriginal()
+    })
+    return {
+      arm: () => (armed = true),
+      waiting: () => waiting,
+      open: () => open(),
+    }
+  }
+  const HAND_OFF: ChatMessage = {
+    id: 'hand-off',
+    role: 'nudge',
+    nudgeType: 'delegate',
+    body: 'the billing thread has been with you a while — hand it to Sam?',
+    ts: at(7).getTime(),
+    actions: [
+      { id: 'capture', label: 'capture it', kind: 'primary' },
+      { id: 'later', label: 'later', kind: 'secondary' },
+    ],
+    payload: { label: 'billing', personLabel: 'Sam' },
+  }
+
+  it('a line: the turn acts on nothing once the chunk lands; the follower shows the week as storage holds it, and says the change is not in it', async () => {
+    const chunk = chunkForTwo()
+    try {
+      await profile()
+      const a = await openTab()
+      const b = await openTab()
+      chunk.arm()
+      const paperwork = (s: Store) => s.getState().blocks.some((x) => /paperwork/i.test(x.title))
+      const turn = a.getState().speak('block paperwork at 15:00 today')
+      await until(() => chunk.waiting() === 1, "A's line asks for the chunk")
+      expect(paperwork(a)).toBe(false)
+      /* the owner says "use MEW here" in B while A's line waits */
+      const taking = b.getState().takeOverHere()
+      await until(() => a.getState().writerSeat === 'follower', 'A follows')
+      chunk.open()
+      await turn
+      await taking
+      await landed()
+      expect(b.getState().writerSeat).toBe('writer')
+      expect(paperwork(a)).toBe(false)
+      expect(a.getState().seatLostWrite).toBe(true)
+      expect(paperwork(b)).toBe(false)
+      expect((await stored()).blocks.some((x) => /paperwork/i.test(x.title))).toBe(false)
+    } finally {
+      vi.doUnmock('../executors')
+    }
+  })
+
+  it("a tap: a hand-off's capture made cold acts on nothing once the chunk lands in a tab that lost the seat", async () => {
+    const chunk = chunkForTwo()
+    try {
+      await profile()
+      const a = await openTab()
+      const b = await openTab()
+      chunk.arm()
+      a.setState({ chat: [...a.getState().chat, HAND_OFF] })
+      const handOff = (s: { title: string }[]) =>
+        s.some((c) => c.title === 'Hand the billing thread to Sam')
+      const tap = a.getState().nudgeAction(HAND_OFF.id, 'capture')
+      await until(() => chunk.waiting() === 1, "A's tap asks for the chunk")
+      expect(handOff(a.getState().captures)).toBe(false)
+      const taking = b.getState().takeOverHere()
+      await until(() => a.getState().writerSeat === 'follower', 'A follows')
+      chunk.open()
+      await tap
+      await taking
+      await landed()
+      expect(b.getState().writerSeat).toBe('writer')
+      expect(handOff(a.getState().captures)).toBe(false)
+      expect(a.getState().chat.find((m) => m.id === HAND_OFF.id)?.resolved).toBeFalsy()
+      expect(a.getState().seatLostWrite).toBe(true)
+      expect(handOff(b.getState().captures)).toBe(false)
+      expect(handOff((await stored()).captures)).toBe(false)
+    } finally {
+      vi.doUnmock('../executors')
+    }
+  })
 })
 
 /* ── task 171 x task 77: an import's landing window, and the seat ──────
