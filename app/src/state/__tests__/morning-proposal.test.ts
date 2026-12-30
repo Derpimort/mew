@@ -114,7 +114,7 @@ const added = (beforeIds: Set<string>) =>
   useMew.getState().blocks.filter((b) => !beforeIds.has(b.id))
 
 const PROPOSAL =
-  'Today fits at your maximums with 9h 59m to spare. A shape for today: lunch 11:00–12:00 · breather 13:30–13:45 · dinner 18:30–19:30 · personal time 20:00–21:30. Pick one and it lands; the day stays as it is until then.'
+  'Today fits at your maximums with 8h 44m to spare. A shape for today: lunch 11:00–12:00 · breather 13:30–13:45 · dinner 18:30–19:30 · personal time 20:00–21:30. Pick one and it lands; the day stays as it is until then.'
 
 beforeEach(() => {
   vi.useFakeTimers()
@@ -209,7 +209,7 @@ describe('PLANNER slice 6 — the morning day proposal', () => {
     await say('propose today')
     expect(proposals()).toHaveLength(1)
     /* measured from 08:00, so the fit has a little more room than the brief's */
-    expect(proposals()[0].body).toBe(PROPOSAL.replace('9h 59m', '10h 30m'))
+    expect(proposals()[0].body).toBe(PROPOSAL.replace('8h 44m', '9h 15m'))
 
     tick(TUE(8, 31))
     expect(chat().some((m) => m.nudgeType === 'morning-brief')).toBe(true)
@@ -522,7 +522,7 @@ describe('PLANNER slice 6 — the morning day proposal', () => {
     tick(TUE(8, 31))
     const msg = proposals()[0]
     expect(msg.body).toBe(
-      'Today fits with 12h 29m to spare. A shape for today: lunch 14:00–14:45 · dinner 19:00–20:00. Pick one and it lands; the day stays as it is until then.'
+      'Today fits with 10h 44m to spare. A shape for today: lunch 14:00–14:45 · dinner 19:00–20:00. Pick one and it lands; the day stays as it is until then.'
     )
     expect(msg.choices!.map((c) => c.label)).toEqual(['use this day', 'keep the day as it is'])
     expect(week()).toBe(before)

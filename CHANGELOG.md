@@ -188,6 +188,11 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
 
 ### Fixed
 
+- "Put it back" keeps its copy of what you changed since the restore. A put-back cut off partway
+  is finished by your next tap or the next start. Once it has brought back your earlier data, the
+  copy it kept first stays as it was; until then, your next tap keeps a fresh copy, with anything
+  you changed in between, and asks first when something changed. Either way, "bring it back"
+  returns all of your changes.
 - MEW's count of how much work rolls over keeps working across the new year. From Monday 4 January
   it would have read the four weeks before as empty for a month, and with more than a year of
   history it mixed each week with the same week a year earlier. Weeks are now told apart by date.
@@ -196,6 +201,26 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   backup comes back from your brain. A saved row missing a field MEW reads is kept aside on this
   device while everything else loads, and one line says how many. Picking a file other than a MEW
   backup leaves your week, keys and calendars just as they were, and MEW says which file to pick.
+- A standing time you taught is on every day it applies. Fitness taught as "always at 5:45", "takes
+  60 min" and ranked first is now in "plan my day", "propose tomorrow" and "plan <weekday>" at
+  5:45–6:45, and the reply that completes it says so ("So I hold 5:45 for fitness each day"). A
+  taught time with a length stands like this once the thing matters to you: it is in your
+  priorities, you said it stays put, or it has a budget. A work thing stands on your work days and
+  the rest of your life every day, and the reply says which ("So I hold 14:00 for sprint planning on
+  your work days"). A thing is work when you put it in your work area, else by its name: gaming,
+  partner time, personal time, paperwork, housework and chores are life, and fitness,
+  workout, exercise and training are health, wherever MEW reads a block's kind. A budget keeps to its
+  days and its count, and letting go of one of its parts says the daily hold has ended, with the
+  blocks already placed left where they are. With a day that begins at 8:00 the
+  proposal says so, and "start my day at 5:45" is one tap away: the tap keeps the proposal's shapes
+  ready to pick, and "undo that" puts the old start back. When something already holds 5:45, the
+  reply says what holds it and offers the nearest free hour in one tap. Dinner taught at 18:45 is
+  proposed at 18:45, and when the evening holds something then, dinner takes the nearest free hour
+  on either side, inside your dinner window first and then anywhere in your day, and the line names
+  where it went and what holds the hour from 18:45, with its hours. The time
+  a proposal says is left to spare counts everything that shape places, meals and breathers
+  included. A meeting that runs past your work stop is named in the day's proposal, with what waits
+  for it.
 - After a reinstall, "bring it back" brings back your own week. When the desktop app starts on an
   empty profile and offers the backup it found in Documents/MEW, it holds that backup and restores
   the very copy it offered. While the demo week is untouched, it writes no backup over yours and
@@ -212,6 +237,23 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   one row, and on a window shorter than the week the week starts below that row and scrolls, so
   the row stays clear of every day header from 1366x768 up. In Pet white, the labels a hovered
   dial shows are solid, so they read at 4.6:1 or better instead of 2.4:1.
+- With no model key, MEW understands the first things you type. A bare "forget that" asks which rule
+  to let go, with the newest one tap away, and adds nothing to your inbox. "Work is my top
+  priority", "work matters most" and "put work first" put work first, say so, and "undo that" puts
+  the order back. "Your usual" now means your own finished history: partner time you have finished
+  at 18:00 three times lands at 18:00, and personal, partner and family time, me-time and time with
+  your partner stay out of the work-block count. "Plan paperwork and partner time" makes two blocks
+  when you have used both names. "Next friday" said on a Friday is the Friday a week on, with today
+  one tap away, and "add" always makes a new block, with moving the one already there one tap away.
+  A list typed into the first-run "plan my day" box ("paperwork 1h, fitness 40 min, …") now lands on
+  today, as the same words after "plan my day:" do in chat. "Block gym at 7" holds 19:00 and says
+  so, with 7:00 one tap away; "at 7 tomorrow morning", "at 7:30 a.m." and "at 07:30" stay in the
+  morning; "2.30pm" and "7:30p.m." read as 14:30 and 19:30. "May I block …", "could you schedule …"
+  and "let's plan …" read as the ask itself when they name a block and a time; a question such as
+  "can I add something?", or one that offers a choice ("… at 6pm or 7pm?"), gets the reply it always
+  did, and "please" or "to my calendar" stays out of the block's name. A block more than this week
+  away says its date ("Tuesday 15 June", with the year when it is another year's), and tool rows
+  write weekdays as receipts do.
 - Switching "Where memory is kept" off and on again keeps every rule in step with your brain. While
   it is off, a rule you change still reaches a brain MEW has moved into, now as the same page MEW
   keeps there, and a launch with nothing changed writes nothing, also past 30 rules. Before, those
@@ -231,20 +273,17 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   made 53 weeks ago is still there next week. An occurrence you deleted or moved stays as you left
   it, a series with an end date or a count ends where it says, and a series you removed whole, or
   cleared everything ahead of, stays that way.
-- With no model key, MEW understands the first things you type. A bare "forget that" asks which
-  rule to let go, with the newest one tap away, and adds nothing to your inbox. "Work is my top
-  priority", "work matters most" and "put work first" put work first, say so, and "undo that"
-  puts the order back. "Your usual" now means your own finished history: partner time you have
-  finished at 18:00 three times lands at 18:00, and personal, partner and family time stay out of
-  the work-block count. "Plan paperwork and partner time" makes two blocks when you have used both
-  names. "Next friday" said on a Friday is the Friday a week on, with today one tap away, and
-  "add" always makes a new block, with moving the one already there one tap away. A list typed into
-  the first-run "plan my day" box ("paperwork 1h, fitness 40 min, …") now lands on today, as the
-  same words after "plan my day:" do in chat. "Block gym at 7" holds 19:00 and says so, with 7:00
-  one tap away; "at 7 tomorrow morning" and "at 7 a.m." stay in the morning; "2.30pm" reads as
-  14:30. "May I block …", "could you schedule …" and "let's plan …" read as the ask itself. A block
-  more than this week away says its date ("Tuesday 15 June", with the year when it is another
-  year's), and tool rows write weekdays as receipts do.
+- With your Claude plan, a change you ask for lands once. When Claude Code stops before finishing
+  a turn, ends it with an error, sends a reply MEW can't read, or its model, start or Local tool
+  server needs a fix, MEW handles the message itself and its note now says the change is done and
+  names it ("it's done: Paperwork changed"), with the fixing step and what your next message does
+  ("your next message starts it fresh"). Before, the note asked you to send the message again, and
+  sending it moved a block a second time or put a second copy in your inbox.
+- Calendar sync keeps one copy of everything. A meeting on two of your calendars is one block that
+  names both (long names end in an ellipsis on the card and show in full on hover), and two blocks
+  an earlier sync made for it become one. A sync cut off partway picks up the event it already
+  created instead of adding a second, and a calendar event you move while a sync is fetching stays
+  yours.
 - What you keep apart from work now stays apart from work. Anything you rank, budget, or give a
   fixed time, a flexible window or a float (gaming, partner time, paperwork, an evening float) is
   tagged as life, with the area a priority gives it, and fitness, gym, runs, swims and yoga are
@@ -261,6 +300,9 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
 
 ### Under the hood
 
+- The test suite gives the same result at any hour in any time zone: a test that starts MEW again
+  keeps the test's own clock, where it had taken the real one, which made eight tests fail on CI
+  every morning from 08:30 UTC.
 - The main-bundle CI budget rises from 440 KB to 520 KB for v2026.12-rc2, making room for
   the planner, memory flip, plan access and Focus view. The next RC splits the planner into
   a chunk loaded after first paint and lowers the gate again.
@@ -271,6 +313,12 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   MEW" chip that finishes saving before it reloads; a new profile cut off from its sample
   week starts on an empty page and gets the sample on a later start while the page is still
   empty, settings kept.
+- The web's first load is about 6 KB lighter: the desktop app's own calls (backups, the tray,
+  updates, sign-in, Claude Code) now load only inside the desktop app, at its start. If they
+  are cut off there, MEW says a reload brings them, with the "reload MEW" chip, and keeps an
+  existing backup on disk as it is until a start that reads it. On the desktop a restore starts
+  only once its way back is on disk; until then the week stays as it is, and the place you
+  restored from says what the restore waits for.
 - Every option MEW offers in chat now carries a picture of what picking it would do to the week:
   the blocks it adds, moves, resizes or removes, the blocks it renames, retags or marks done, or a
   plain flag when MEW works the change out only once the option is picked, ready for the dial and

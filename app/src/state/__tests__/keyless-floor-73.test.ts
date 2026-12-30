@@ -350,19 +350,22 @@ describe('ruling 3988: a bare hour is a guess, and the other half of the day is 
 describe('round of #287 (round-287.md, items 2, 3 and 5)', () => {
   const receipt = () => mewSaid().find((m) => m.body.startsWith('Done — '))!.body
 
-  /* fitness is health at the root (task 103, ruling 4309): one tag whether or
-     not a rule names it */
+  /* fitness is health at the root (ruling 4309, round-299 R1): one tag whether
+     or not a rule names it; the other two are life */
   it.each([
     ['block fitness 2pm to 3:30pm friday', 'fitness', 'health'],
     ['block partner time on june 15 at 18:00 for 1h', 'partner time', 'private'],
     ['11-1 personal time tomorrow', 'personal time', 'private'],
-  ])('the tester\'s row "%s" is life, and its receipt counts no work', async (text, title, tag) => {
-    await boot(TUE(9))
-    await say(text)
-    expect(useMew.getState().blocks.find((b) => b.title === title)?.tag).toBe(tag)
-    expect(receipt()).toMatch(new RegExp(`^Done — .* is held for ${title}`))
-    expect(receipt()).not.toMatch(/work block/)
-  })
+  ])(
+    'the tester\'s row "%s" is apart from work, and its receipt counts no work',
+    async (text, title, tag) => {
+      await boot(TUE(9))
+      await say(text)
+      expect(useMew.getState().blocks.find((b) => b.title === title)?.tag).toBe(tag)
+      expect(receipt()).toMatch(new RegExp(`^Done — .* is held for ${title}`))
+      expect(receipt()).not.toMatch(/work block/)
+    }
+  )
 
   it('a block in a later week says its date, and the count line stays for this week', async () => {
     await boot(TUE(9))
@@ -379,8 +382,9 @@ describe('round of #287 (round-287.md, items 2, 3 and 5)', () => {
 
   it('a block this week keeps its weekday and its count line', async () => {
     await boot(TUE(9))
-    await say('block 14:00 to 15:00 friday for paperwork')
-    expect(receipt()).toMatch(/^Done — Friday 14:00–15:00 is held for paperwork/)
+    /* a work title: paperwork is life since #298's root words */
+    await say('block 14:00 to 15:00 friday for deck review')
+    expect(receipt()).toMatch(/^Done — Friday 14:00–15:00 is held for deck review/)
     expect(receipt()).toMatch(/hour-plus work block this week\./)
   })
 

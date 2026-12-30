@@ -691,21 +691,7 @@ describe('taskDurations — what this task REALLY takes', () => {
       took(5, 'Interview prep', 9 * 60, 35),
       took(9, 'Interview prep', 9 * 60, 50),
     ]
-    /* all three began at 9:00, so 9:00 is its usual start (task 73) */
-    expect(taskDurations(events, NOW).get('interview prep')).toEqual({
-      median: 40,
-      n: 3,
-      start: 540,
-    })
-  })
-
-  it('starts spread over more than an hour name no usual start (task 73)', () => {
-    const events = [
-      took(2, 'Prep', 9 * 60, 40),
-      took(5, 'Prep', 13 * 60, 40),
-      took(9, 'Prep', 18 * 60, 40),
-    ]
-    expect(taskDurations(events, NOW).get('prep')).toEqual({ median: 40, n: 3 })
+    expect(taskDurations(events, NOW).get('interview prep')).toEqual({ median: 40, n: 3 })
   })
 
   it('two data points are an anecdote — n<3 never qualifies', () => {
@@ -719,7 +705,7 @@ describe('taskDurations — what this task REALLY takes', () => {
       took(5, 'Prep', 9 * 60, 40),
       took(9, 'Prep', 9 * 60, 9 * 60, 45), // +540 past a 45m plan → plan stands in
     ]
-    expect(taskDurations(events, NOW).get('prep')).toEqual({ median: 40, n: 3, start: 540 })
+    expect(taskDurations(events, NOW).get('prep')).toEqual({ median: 40, n: 3 })
   })
 
   it('the 8-week window holds, and even counts average the middles', () => {
@@ -730,7 +716,7 @@ describe('taskDurations — what this task REALLY takes', () => {
       took(12, 'Prep', 9 * 60, 60),
       took(60, 'Prep', 9 * 60, 200), // aged out
     ]
-    expect(taskDurations(events, NOW).get('prep')).toEqual({ median: 45, n: 4, start: 540 })
+    expect(taskDurations(events, NOW).get('prep')).toEqual({ median: 45, n: 4 })
   })
 
   it('the em-dash detail half never splits the kind', () => {

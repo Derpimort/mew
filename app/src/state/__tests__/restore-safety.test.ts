@@ -31,6 +31,7 @@ import type { ConnectedCalendar, MemoryEvent, PrefPayload, Settings } from '../.
 import {
   aiAdapterMock,
   brainMock,
+  clearTimersKeepClock,
   desktopMock,
   fakeDb,
   freshStore,
@@ -174,7 +175,7 @@ const TEAM: ConnectedCalendar = {
 }
 /* the next launch: every timer gone, the store emptied, then hydrated */
 const relaunch = async () => {
-  vi.clearAllTimers()
+  clearTimersKeepClock()
   useMew.setState(pristine, true)
   await useMew.getState().hydrate()
   await run(5_000)

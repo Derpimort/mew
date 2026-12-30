@@ -87,7 +87,7 @@ describe('the root: fitness is health, whether or not a rule names it (ruling 43
     ['nap', 'rest'],
     ['dentist', 'health'],
     ['team sync', 'work'],
-    ['paperwork', 'work'],
+    ['paperwork', 'private'],
   ])('%s is %s', (title, tag) => {
     expect(inferTag(title)).toBe(tag)
   })
