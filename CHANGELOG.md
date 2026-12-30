@@ -52,6 +52,15 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   "is a 90-minute focus block better?" gets a straight answer either way, and a keyed answer that
   quotes one of those papers links it under the reply. OpenAI replies get room for 4,096 tokens so a searched answer
   finishes, and the morning brief's follow-through footnote now quotes what its study found.
+- MEW picks the day when you leave it open. Ask for three sessions of personal time and they land
+  on three days, inside your weekly cap whenever the days ahead have room. Placement follows
+  your planner rules: a block lands near its usual time, starts inside its window, work after the
+  time you stop work ranks low, and a day behind its daily floor comes first. When a pick goes past
+  a cap or outside a window, MEW says so and puts the best slot your rules are happy with one tap
+  away, with a preview. When a time you name lands on flexible work you rank higher, that block
+  keeps its time, MEW says why ("personal time comes before paperwork in your priorities"), and
+  offers to move the new block, drop the other, or keep both. A day MEW picks is always a new
+  session; name the day to re-plan a block that is already on the week.
 - Day-list rows and dial arcs light each other in both directions, including keyboard focus and off-screen rows,
   while the dial avoids extra renders and layout work. A lit arc shows its full title in a tinted chip that stays
   clear of the hour numerals and the clock, and a keyboard-focused item keeps its readout while the mouse
@@ -83,6 +92,18 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
 - Condensed chat days now stay on this device, travel in backups, and restore without a brain.
   Digests the brain already holds come home the next time MEW connects to it, and restoring a
   backup from an earlier version keeps the ones on this device.
+- On the desktop, MEW now keeps its memory in its brain. The first launch saves a copy of memory as
+  it is to Documents/MEW/mew-backup-before-brain.json, then moves every rule and day of history in:
+  rules an earlier MEW wrote there are upgraded in place, a rule only the brain holds becomes yours
+  here, and one line says what moved. Every change is saved on the device first and reaches the
+  brain as soon as it answers, so the week plans as before while the brain is away, and a move cut
+  off partway picks up where it stopped. Settings shows where memory is kept and how many changes
+  are waiting, with one switch to keep it on this device, and offers back for 30 days a rule whose
+  page was deleted in the brain. A device joining the brain later weighs such a page by date: a delete
+  newer than its own change lets the rule go there too, and a newer change brings the page back. A
+  copied profile takes its own device id once it sees the other copy writing, so both machines' days
+  reach the brain. A restore says when the brain's pages match the backup. With your own gbrain connected, MEW asks once
+  whether to keep memory there.
 
 ### Use your ChatGPT plan
 
@@ -133,6 +154,9 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   module had names that differed only in case, which those systems read as one file, so the data
   module is now `nowPanelModel.ts`. A new lint check fails whenever two names in one folder differ
   only in case, so Linux CI catches this before a desktop build does.
+- The end-to-end test that closes the day picker by pressing empty dial space now finds that space
+  from the page itself. The Focus view's day list had moved under the fixed spot it used to press,
+  so the test failed though a press anywhere outside the picker still closes it.
 
 ## [2026.12.0] — 2026-12-29
 

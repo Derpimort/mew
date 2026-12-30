@@ -90,20 +90,28 @@ vi.mock('../../adapters/brain/syncStore', async (importOriginal) => {
 })
 vi.mock('../../adapters/desktop', () => desktopMock())
 vi.mock('../../adapters/notify', () => notifyMock())
-vi.mock('../../adapters/brain/gbrainHttp', () => ({
-  createGbrainHttp: (cfg: { enabled: () => boolean }) => ({
-    ...brainMock().createGbrainHttp(),
-    /* MEMORY S4's reconcile reads an empty brain */
-    getPage: async () => null,
-    listChanged: async () => ({ pages: [], cursor: null }),
-    restorePage: async () => {},
-    async putRecord(page: BrainPage) {
-      if (!cfg.enabled()) throw new Error('brain is not enabled')
-      h.sends.push(page.slug)
-      h.pages.set(page.slug, page.body ?? '')
-    },
-  }),
-}))
+vi.mock('../../adapters/brain/gbrainHttp', async () => {
+  /* a brain MEW has moved into (S6 writes mew/meta), so the move does not
+     run and these cases are the outbox alone */
+  const { renderRecord } = await import('../../adapters/brain/recordRender')
+  const { META_SLUG, RECORD_V } = await import('../../adapters/brain/records')
+  const meta = renderRecord({ rec: 'meta', format: RECORD_V, brainId: 'moved-in', migratedAt: 0 })
+  const movedIn = async (slug: string) =>
+    slug === META_SLUG ? { slug, body: meta.body, updatedAt: '2026-06-01T00:00:00.000Z' } : null
+  return {
+    createGbrainHttp: (cfg: { enabled: () => boolean }) => ({
+      ...brainMock().createGbrainHttp(),
+      getPage: movedIn,
+      listChanged: async () => ({ pages: [], cursor: null }),
+      restorePage: async () => {},
+      async putRecord(page: BrainPage) {
+        if (!cfg.enabled()) throw new Error('brain is not enabled')
+        h.sends.push(page.slug)
+        h.pages.set(page.slug, page.body ?? '')
+      },
+    }),
+  }
+})
 vi.mock('../../adapters/model/aiAdapter', () => aiAdapterMock())
 
 import { useMew } from '../store'
@@ -134,7 +142,13 @@ const boot = async () => {
   await freshStore(useMew, {
     at: WED,
     blocks: [DECK] as never,
-    settings: { sustenance: 'off', brainEnabled: true, brainUrl: BRAIN } as never,
+    /* your own gbrain, and you said yes to keeping memory there */
+    settings: {
+      sustenance: 'off',
+      brainEnabled: true,
+      brainUrl: BRAIN,
+      brainRecords: true,
+    } as never,
     pristine,
   })
   await run(0)
