@@ -305,6 +305,24 @@ function stripRemoveDayPhrases(text: string): string {
   )
 }
 
+/** task 88's browser walk, finding B, as ruled: the day a reopen names, read
+    inside this week (Monday to Sunday), past days included, so the offset may
+    be negative. The phrases are remove's (#62): today / tomorrow, "on
+    <weekday>", "<weekday>'s", plus yesterday. A weekday at the front of a
+    title ("the friday demo") stays the title's. */
+function reopenDayPin(text: string, now: Date): number | null {
+  const lower = text.toLowerCase()
+  if (/\btoday\b/.test(lower)) return 0
+  if (/\byesterday\b/.test(lower)) return -1
+  if (/\btomorrow\b/.test(lower)) return 1
+  const m =
+    lower.match(new RegExp(`\\bon\\s+${REMOVE_DOW}\\b`)) ??
+    lower.match(new RegExp(`(?<!\\bnext\\s+)\\b${REMOVE_DOW}['’]s\\b`))
+  const ahead = m ? weekdayOffset(m[1], now) : null
+  if (ahead == null) return null
+  return ((now.getDay() + 6) % 7) + ahead > 6 ? ahead - 7 : ahead
+}
+
 /** #72 peer review: "next <weekday>" names a day MEW never pins (this week's or
     the one after is the owner's call), so it may never WIDEN a remove — with it,
     "all"/"every" is dropped and the ask takes the day-chip path, exactly as
@@ -730,6 +748,18 @@ const NOT_A_BUDGET =
 
 function parsePlannerAsk(text: string, now: Date): ScheduleIntent | null {
   const t = text.trim().replace(/[.!]+$/, '')
+  /* task 101 item 5: "does my week fit?" · "is my week too full?" · "fit
+     check for the week" ask about the week as a week */
+  if (
+    /^(?:does|will|can)\s+(?:my|this|the)\s+week\s+(?:fit|work|hold(?:\s+it\s+all|\s+everything)?)(?:\s+(?:it\s+)?all|\s+everything)?\??$/i.test(
+      t
+    ) ||
+    /^(?:is|will)\s+(?:my|this|the)\s+week\s+(?:be\s+)?(?:too\s+full|overbooked|over\s*full)\??$/i.test(
+      t
+    ) ||
+    /^fit\s+check\s+(?:for\s+)?(?:my|this|the)\s+week\??$/i.test(t)
+  )
+    return { kind: 'fit', fit: { dayOffset: 0, week: true } }
   /* PLANNER slice 3: "does today fit?" · "will thursday fit?" · "fit check" */
   const fitM =
     t.match(
@@ -916,6 +946,29 @@ function parsePlannerAsk(text: string, now: Date): ScheduleIntent | null {
 /** Deictic sentinel: "it/that/this" with no other noun → the last-touched
     block. week.resolveReferent swaps it for the session's lastReferent id. */
 export const REFERENT = '@referent'
+
+/** Plural sentinel (task 88, review r1 on #345): "them", "these", "those"
+    point to more than one block, so the reopen grammar asks which rather than
+    reading a title. week.resolveReferent finds none for it, and the store
+    answers with its own question. */
+export const PLURAL_REFERENT = '@them'
+const PLURAL_POINTER = /^(?:them|these|those)(?:\s+(?:ones|blocks))?$/i
+function pluralQuery(phrase: string): string | null {
+  const p = phrase
+    .trim()
+    .replace(/^please\s+/i, '')
+    .replace(/[?.!]+$/, '')
+    .trim()
+  return PLURAL_POINTER.test(p) ? PLURAL_REFERENT : null
+}
+
+/** Done-pick sentinel (task 88, review r1 on #345): "the one", "the block"
+    and "the thing" describe, and a day or a time after them is the
+    description ("reopen the one at 9", "the block on monday", "the 9am
+    one"). The reopen picks among this week's done blocks by that day and
+    time (the intent's `fromDayOffset` and `at`), or asks. */
+export const DONE_PICK = '@done'
+const DESCRIPTIVE_HEAD = /^(?:the|that|this)\s+(?:one|block|thing)$/i
 
 const DEICTIC =
   /^(it|that|this|that one|this one|the one|the block|the thing|it again|the same( one)?|the last (one|thing)( i (added|made|placed|created|did))?|the (one|thing) i just (added|made|placed|created|did))$/i
@@ -1832,6 +1885,59 @@ function parseCommandInner(text: string, now: Date): ScheduleIntent {
       }
   }
 
+  /* task 88: a completion taken back ("not done with the deck", "the deck is
+     not done", "reopen the deck", "undo done on the deck", "mark the deck as
+     not done"): the named done block opens again, with a receipt and "undo
+     that". A name+time handle pins which, as for done (#334) */
+  const undoneM =
+    lower.match(
+      /^(?:not\s+done\s+with|undo\s+(?:the\s+)?done\s+(?:on|for|with)|re-?open|un-?complete|unmark)\s+(.+)$/
+    ) ??
+    lower.match(/^(.+?)\s+(?:is|was)(?:\s+not|n't)\s+done(?:\s+yet)?$/) ??
+    lower.match(/^mark\s+(.+?)\s+(?:as\s+)?(?:not\s+done|undone|open)$/)
+  if (undoneM) {
+    /* finding B: a day of this week pins which done block opens again. The
+       pointer is read after each thing that comes off the line, the day
+       (review r1 Y1) and then the time (push 4): "reopen it on monday at 9"
+       is the block "it" points to, which knows its own day and time. Them,
+       these and those point to more than one, so they ask which. Only it,
+       that and this point (push 5): "the one at 9", "the block on monday"
+       and "the 9am one" are descriptions, a DONE_PICK by their day and time */
+    const day = reopenDayPin(undoneM[1], now)
+    const named =
+      day == null
+        ? undoneM[1]
+        : stripRemoveDayPhrases(undoneM[1]).replace(/\b(?:today|yesterday|tomorrow)\b/g, ' ')
+    const { at, rest } = extractTargetAt(named)
+    const whole = referentQuery(named)
+    const atRef = whole?.match(/^@at:(\d+)$/)
+    const head = rest
+      .trim()
+      .replace(/^please\s+/i, '')
+      .replace(/[?.!]+$/, '')
+      .trim()
+    if (atRef || ((at || day != null) && DESCRIPTIVE_HEAD.test(head))) {
+      const min = atRef ? Number(atRef[1]) : null
+      const pinAt =
+        min != null ? `${Math.floor(min / 60)}:${String(min % 60).padStart(2, '0')}` : at
+      return {
+        kind: 'uncomplete',
+        query: DONE_PICK,
+        ...(pinAt ? { at: pinAt } : {}),
+        ...(day != null ? { fromDayOffset: day } : {}),
+      }
+    }
+    const refQ = whole ?? referentQuery(rest) ?? pluralQuery(rest)
+    const query = refQ ?? cleanTitle(rest)
+    if (query)
+      return {
+        kind: 'uncomplete',
+        query,
+        ...(!refQ && at ? { at } : {}),
+        ...(!refQ && day != null ? { fromDayOffset: day } : {}),
+      }
+  }
+
   /* completions: "done with the deck", "finished the walk", "done with it",
      "done with the release at 19:45" (a name+time handle pins which, #334) */
   const doneM = lower.match(/^(?:done(?:\s+with)?|finished?|completed?)\s+(.+)$/)
@@ -2112,6 +2218,7 @@ function parseCommandInner(text: string, now: Date): ScheduleIntent {
           startMin: 0,
           durationMin: st.next,
           protected: true,
+          continues: true,
         })
       continue
     }

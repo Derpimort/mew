@@ -44,6 +44,8 @@ export type PlacementNoteKind =
   | 'length'
   /** PLANNER 8: the place sits before the block the owner's "X after Y" puts first */
   | 'order'
+  /** task 101: a lower-ranked or skippable piece rests so the ask fits */
+  | 'yields'
   /** task 105: the option moves other blocks out of its way ("moves Q3 deck to 18:00") */
   | 'moves'
   /** a stated time today that the clock has already passed (additive) */
@@ -66,7 +68,7 @@ export interface FitReport {
   maxDemandMin: number
   slackAtMinMin: number
   overAtMaxMin: number
-  /** the fit in one line ("fits at your minimums with 30 min to spare") */
+  /** the fit in one line ("has room for your maximums: 30 min free around your blocks") */
   line: string
 }
 

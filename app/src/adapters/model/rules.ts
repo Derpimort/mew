@@ -133,6 +133,7 @@ export function runIntent(
             aWeekOn: p.aWeekOn,
             fresh: p.fresh,
             halfDay: p.halfDay,
+            continues: p.continues,
             dated: p.dated,
             oneDay: p.oneDay,
           })),
@@ -157,6 +158,15 @@ export function runIntent(
       /* an ambiguous name (#334) posts chips and returns CHOICES_POSTED — the
          floor then stays quiet, the chips ARE the reply (the remove precedent) */
       return quietIfChoices(exec.complete({ query: intent.query ?? '', at: intent.at }))
+    case 'uncomplete':
+      /* task 88: the done block named opens again, with its receipt */
+      return quietIfChoices(
+        exec.uncomplete?.({
+          query: intent.query ?? '',
+          at: intent.at,
+          fromDayOffset: intent.fromDayOffset, // finding B: a day of this week pins which
+        }) ?? ''
+      )
     case 'move':
       return quietIfChoices(
         exec.move({
@@ -343,7 +353,10 @@ export function runIntent(
     }
     case 'fit':
       /* PLANNER slice 3: "does today fit?" — the same fit check the model reads */
-      return exec.planningContext({ dayOffset: intent.fit?.dayOffset ?? 0, reply: 'fit' })
+      return exec.planningContext({
+        dayOffset: intent.fit?.dayOffset ?? 0,
+        reply: intent.fit?.week ? 'week' : 'fit',
+      })
     case 'proposeDay': {
       /* PLANNER slice 6: "plan my day" sets it; "propose today" offers it,
          and then the chips ARE the reply: the floor stays quiet on the
@@ -559,7 +572,7 @@ export function sanitizeIntent(raw: unknown): ScheduleIntent | null {
      as-is for edit/remove, ignored elsewhere. */
   const scopeOf = (v: unknown): 'this' | 'following' | 'series' | undefined =>
     v === 'this' || v === 'following' || v === 'series' ? v : undefined
-  if (kind === 'complete' && typeof o.query === 'string')
+  if ((kind === 'complete' || kind === 'uncomplete') && typeof o.query === 'string')
     return { kind, query: o.query, ...(atOf(o.at) ? { at: atOf(o.at) } : {}) }
   if (kind === 'move' && typeof o.query === 'string')
     return {

@@ -66,6 +66,18 @@ describe("task 113 — this device's machine keys stay its own through a restore
     backupDated: 'mew-backup-2026-06-11.json',
     backupDatedDay: '2026-06-11',
     brainDebriefOwed: [{ key: 'sidecar', day: '2026-06-10', body: 'the debrief this device owes' }],
+    brainEventsOwed: [
+      {
+        key: 'sidecar',
+        kind: 'reopened',
+        ts: 0,
+        title: 'Spec review',
+        tag: 'work',
+        dayKey: '2026-06-10',
+        startMin: 540,
+        endMin: 600,
+      },
+    ],
   }
   const THEIRS: Pick<Settings, MachineKey> = {
     seedPrint: 'print-of-the-backup',
@@ -75,6 +87,18 @@ describe("task 113 — this device's machine keys stay its own through a restore
     backupDated: 'mew-backup-2026-05-01-2.json',
     backupDatedDay: '2026-05-01',
     brainDebriefOwed: [{ key: 'sidecar', day: '2026-05-01', body: 'a debrief the backup owed' }],
+    brainEventsOwed: [
+      {
+        key: 'sidecar',
+        kind: 'reopened',
+        ts: 0,
+        title: 'Old review',
+        tag: 'work',
+        dayKey: '2026-05-01',
+        startMin: 540,
+        endMin: 600,
+      },
+    ],
   }
 
   it("the one list names each key that describes this device's disk and what it owes its brains", () => {
@@ -85,6 +109,7 @@ describe("task 113 — this device's machine keys stay its own through a restore
       'backupKept',
       'backupOffer',
       'brainDebriefOwed',
+      'brainEventsOwed',
       'seedPrint',
     ])
   })

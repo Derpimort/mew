@@ -220,21 +220,21 @@ describe("#139 — a typed chip label is that chip's pick, in every family", () 
 
   it('the other-option offer: typing its label moves the block there', async () => {
     /* the plannable day is 8:00–22:30 (#22) and a wall covers all of it, so
-       the report lands tonight past the usual end and tomorrow is the other
-       option (PLANNER slice 1) */
+       the report lands on the nearest day with room and tonight past the
+       usual end is the other option (task 101) */
     await fresh([block({ id: 'wall', title: 'Workshop', startMin: 8 * 60, endMin: 22 * 60 + 30 })])
     await say('block 1h for the report today')
     await settle()
     const placed = blocks().filter((b) => /report/i.test(b.title))
-    expect(placed.map((b) => [b.dayKey, fmtT(b.startMin)])).toEqual([[TODAY, '22:30']])
-    const offered = labels().find((l) => l.startsWith('tomorrow '))!
-    expect(offered).toMatch(/^tomorrow \d+:\d\d instead$/)
+    expect(placed.map((b) => [b.dayKey, fmtT(b.startMin)])).toEqual([[WED, '8:00']])
+    const offered = labels().find((l) => l.startsWith('today '))!
+    expect(offered).toBe('today 22:30 instead')
     await say(offered)
     await settle()
     const report = blocks().filter((b) => /report/i.test(b.title))
-    /* the same block moved: one report, now tomorrow at the offered time */
+    /* the same block moved: one report, now tonight at the offered time */
     expect(report.map((b) => [b.id, b.dayKey, fmtT(b.startMin)])).toEqual([
-      [placed[0].id, WED, offered.replace('tomorrow ', '').replace(' instead', '')],
+      [placed[0].id, TODAY, '22:30'],
     ])
     expect(captures()).toEqual([])
   })
