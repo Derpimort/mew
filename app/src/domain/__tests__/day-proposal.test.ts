@@ -320,4 +320,19 @@ describe('otherShapes — a set day', () => {
     expect(ids(o!.set)).not.toContain('own-lunch')
     expect(ids(o!.set)).toEqual(ids(laid))
   })
+
+  it('a laid piece the owner renamed, still marked, stays out of the set and stands in every shape’s draw', () => {
+    /* Personal time, renamed "Reading" where it was laid */
+    const personal = set.find((b) => b.title.toLowerCase() === 'personal time')
+    expect(personal, 'the set day has its personal time').toBeDefined()
+    const reading: Block = { ...personal!, title: 'Reading' }
+    expect(reading.setBy, 'still marked').toBe('shape')
+    /* a draw with it out lays personal time across it */
+    expect(overlaps(first.recommended, reading), 'the first draw lays across it').toBe(true)
+    const renamed = set.map((b) => (b.id === reading.id ? reading : b))
+    const o = otherShapes([...day, ...renamed], TUE, rules, ctx())
+    expect(o, 'the day still has other shapes').not.toBeNull()
+    expect(ids(o!.set)).toEqual(ids(set.filter((b) => b.id !== reading.id)))
+    expect(o!.shapes.filter((s) => overlaps(s, reading)).map((s) => s.id)).toEqual([])
+  })
 })
