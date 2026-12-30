@@ -483,6 +483,10 @@ describe('(B) a typed reopen reaches a done block on a past day of this week', (
     ],
     ['reopen notes tidy on sunday', { query: 'notes tidy', fromDayOffset: 4 }],
     ['reopen the friday demo', { query: 'friday demo' }],
+    /* review r1 Y1: the pronoun is read after the day comes off */
+    ['reopen it on monday', { query: '@referent' }],
+    ['not done with that on tuesday', { query: '@referent' }],
+    ['not done with it yesterday', { query: '@referent' }],
   ])('"%s" reads its day inside this week', (line, want) => {
     expect(parseCommand(line, WED)).toEqual({ kind: 'uncomplete', ...want })
   })
