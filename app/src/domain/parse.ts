@@ -1711,13 +1711,15 @@ function parseCommandInner(text: string, now: Date): ScheduleIntent {
     lower.match(/^(.+?)\s+(?:is|was)(?:\s+not|n't)\s+done(?:\s+yet)?$/) ??
     lower.match(/^mark\s+(.+?)\s+(?:as\s+)?(?:not\s+done|undone|open)$/)
   if (undoneM) {
-    const refQ = referentQuery(undoneM[1])
-    /* finding B: a day of this week pins which done block opens again */
-    const day = refQ ? null : reopenDayPin(undoneM[1], now)
+    /* finding B: a day of this week pins which done block opens again. The
+       pronoun is read after the day comes off (review r1 Y1): "reopen it on
+       monday" is the block "it" points to, which knows its own day */
+    const day = reopenDayPin(undoneM[1], now)
     const named =
       day == null
         ? undoneM[1]
         : stripRemoveDayPhrases(undoneM[1]).replace(/\b(?:today|yesterday|tomorrow)\b/g, ' ')
+    const refQ = referentQuery(named)
     const { at, rest } = extractTargetAt(named)
     const query = refQ ?? cleanTitle(rest)
     if (query)
@@ -1725,7 +1727,7 @@ function parseCommandInner(text: string, now: Date): ScheduleIntent {
         kind: 'uncomplete',
         query,
         ...(!refQ && at ? { at } : {}),
-        ...(day != null ? { fromDayOffset: day } : {}),
+        ...(!refQ && day != null ? { fromDayOffset: day } : {}),
       }
   }
 
