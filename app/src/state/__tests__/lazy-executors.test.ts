@@ -300,10 +300,11 @@ describe("PERF 25 — the tool executors' chunk, cold", () => {
     }
   )
 
-  it('(e) a restore that lands while the chunk is on its way: the line acts once, on the restored week', async () => {
+  it('(e) a restore that lands while the chunk is on its way replaces the chat, the waiting line with it: that line acts on nothing, and the next line acts on the restored week', async () => {
     const chunk = onItsWay()
-    const { st, flush, titled } = await boot(chunk.answer)
-    const saying = st().speak('add paperwork at 1pm')
+    const { store, st, say, flush, titled } = await boot(chunk.answer)
+    const LINE = 'add paperwork at 1pm'
+    const saying = st().speak(LINE)
     await vi.waitFor(() => expect(chunk.asks()).toBe(2))
     await flush()
     const kept = block('kept', 'Budget review', TODAY, 10 * 60, 11 * 60)
@@ -321,10 +322,17 @@ describe("PERF 25 — the tool executors' chunk, cold", () => {
     await saying
     await restoring
     await flush()
+    /* the restored week as the backup holds it, and the gate down: the line
+       the restore replaced placed nothing, and no older line answered */
+    expect(titled('paperwork')).toEqual([])
+    expect(titled('budget review')).toHaveLength(1)
+    expect(st().blocks.some((b) => b.id === 'deck' || b.id === 'notes')).toBe(false)
+    expect(st().chat.some((m) => m.role === 'user' && m.body === LINE)).toBe(false)
+    expect(store.turnInFlightNow()).toBe(false)
+    /* the same line sent now acts once, on the restored week */
+    await say(LINE)
     expect(titled('paperwork').map((b) => [b.dayKey, b.startMin])).toEqual([[TODAY, 13 * 60]])
     expect(titled('budget review')).toHaveLength(1)
-    /* the restore replaced the week: the blocks it did not hold are gone */
-    expect(st().blocks.some((b) => b.id === 'deck' || b.id === 'notes')).toBe(false)
   })
 })
 

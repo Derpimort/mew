@@ -8481,7 +8481,10 @@ export const useMew = create<MewState>((set, get) => {
         ])
         return
       }
-      post([{ id: uid(), role: 'user', body: trimmed, ts: nowFn() }])
+      /* the line's own id: a turn that waits for the executors' chunk acts
+         only while the chat still holds this line (PERF 25, below) */
+      const lineId = uid()
+      post([{ id: lineId, role: 'user', body: trimmed, ts: nowFn() }])
       if (typed) {
         /* a count word that doesn't fit the ask ("both" for three) is answered
            plainly: nothing changes, and it's never a thought for the inbox. It
@@ -8602,6 +8605,10 @@ export const useMew = create<MewState>((set, get) => {
         if (!exReady()) {
           if (!(await loadExecutors())) return get().noteNotLoaded(NOT_LOADED.executors)
           if (cutBySeat()) return
+          /* a restore that landed during the wait replaced the chat, this
+             line with it: the turn answers nothing the chat no longer holds,
+             so the model reads no older line in its place */
+          if (!get().chat.some((m) => m.id === lineId)) return
         }
         /* "undo that" reaches MEW's last change through this one message (#120,
            #162, #293): a snapshot taken before this entry survives it once, and
