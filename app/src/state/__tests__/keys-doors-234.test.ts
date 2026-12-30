@@ -148,6 +148,34 @@ describe('task 234: a key is held at every door that stores typed text', () => {
   })
 })
 
+/* the inbox doors cut a line to a title's 120 characters; the door reads
+   the line as typed, so a key that starts late in a long one is held whole,
+   and none of it is kept. 97 characters of words, a space, then the key:
+   the cut keeps the key's first 22, "sk-" and 19 more, one short of the 20
+   after a prefix that keyIn needs, so a check of the cut lets them in */
+describe('task 234: a key late in a long line is held at the inbox doors', () => {
+  const WORDS = 'word '.repeat(20).slice(0, 97)
+  describe.each(DOORS.filter(([, place]) => place === 'your inbox'))(
+    '%s',
+    (_door, place, enter) => {
+      it.each([
+        ['a key', ANTHROPIC, 'key' as const],
+        ['a Claude sign-in token', SIGN_IN_TOKEN, 'token' as const],
+      ])('%s after 97 characters: held, and none of it is kept', async (_what, key, what) => {
+        await boot()
+        const before = counts()
+        const out = enter(`${WORDS} ${key}`)
+        await flush()
+        expect(said(out)).toBe(held(what, place))
+        /* the prefix and its kind (sk-ant-api03, sk-ant-oat01): a fragment
+           left by the cut still carries them */
+        expect(kept()).not.toContain(key.slice(0, 12))
+        expect(counts()).toEqual(before)
+      })
+    }
+  )
+})
+
 /* the rule door while the executors' chunk is on its way (PERF 25): the save
    waits for that one load and comes back past the door, which has read the
    line once already */
