@@ -471,6 +471,36 @@ describe('task 105 — a drag that takes a block away from its own rule asks onc
     expect(byId('br').startMin).toBe(h(13, 45))
   })
 
+  it('a drag over held time with no rule: one line says the move, the shared time and the way back (ui-tester-drag, 4676)', async () => {
+    /* the tip's walk: Walk dragged from 16:00 onto a protected 17:00 call
+       posted "Walk sits today 17:05–18:05, as you asked …" beside "Moved —
+       Walk now lives today at 17:05 …": the same move, twice */
+    await boot(
+      [
+        block({ id: 'walk', title: 'Walk', tag: 'health', startMin: h(16), endMin: h(17) }),
+        block({
+          id: 'call',
+          title: 'Client call',
+          startMin: h(17),
+          endMin: h(18),
+          protected: true,
+        }),
+      ],
+      [],
+      TUE(14)
+    )
+    const from = chat().length
+    expect(useMew.getState().dragMove('walk', TODAY, h(17, 5))).toBe('moved')
+    await flush()
+    const lines = said(from)
+    expect(lines).toHaveLength(1)
+    expect(lines[0].body).toMatch(/^Moved — Walk now lives today at 17:05/)
+    expect(lines[0].body).toContain('Client call')
+    expect(lines[0].body).toContain('Putting it back at 16:00 is one tap away on screen.')
+    expect(lines[0].body).not.toContain('as you asked')
+    expect(lines[0].choices!.map((c) => c.label)).toEqual(['put it back', 'keep it here'])
+  })
+
   it("the overlap's choices come only once the owner keeps the drop (c5)", async () => {
     await c5()
     useMew.getState().dragMove('fit', TODAY, h(12, 5))
