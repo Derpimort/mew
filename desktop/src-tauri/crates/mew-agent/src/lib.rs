@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 use std::{
     path::{Path, PathBuf},
-    process::{Child, Command},
+    process::{Child, Command, Stdio},
     str::FromStr,
 };
 
@@ -52,6 +52,14 @@ pub struct AuthStatus {
     pub auth_method: Option<String>,
 }
 
+impl AuthStatus {
+    /// Claude Code reports a Claude plan: the sign-in from `claude auth login`, or a token
+    /// from `claude setup-token`, which authenticates with the subscription.
+    pub fn is_plan(&self) -> bool {
+        self.logged_in && matches!(self.auth_method.as_deref(), Some("claude.ai" | "oauth_token"))
+    }
+}
+
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AgentProbe {
@@ -62,6 +70,8 @@ pub struct AgentProbe {
     pub supported: bool,
     pub logged_in: bool,
     pub auth_method: Option<String>,
+    /// How MEW starts Claude Code for the plan route; Settings says it (task 195).
+    pub route: PlanRoute,
 }
 
 pub fn parse_version(value: &str) -> Option<(u64, u64, u64)> {
@@ -234,18 +244,125 @@ pub fn agent_command(path: &Path) -> Command {
 
 /// The two credentials Claude Code ranks above the owner's plan sign-in, in its documented
 /// authentication order: `ANTHROPIC_AUTH_TOKEN`, then `ANTHROPIC_API_KEY`, which `-p` uses
-/// whenever it is present. The plan child runs without them, so a turn on the plan counts
-/// toward the plan, as Settings says (task 195). MEW reads neither value: it only names them.
+/// whenever it is present. MEW reads neither value: it only asks whether each is set.
 pub const PLAN_ROUTE_UNSET: [&str; 2] = ["ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_API_KEY"];
 
-/// `agent_command` for the plan child: the same command, with every variable MEW has except
-/// the two in `PLAN_ROUTE_UNSET`. Claude Code itself runs as installed (task 195).
-pub fn plan_command(path: &Path) -> Command {
+/// The address Claude Code sends its turns to when the owner runs it through a gateway.
+pub const PLAN_ROUTE_GATEWAY: &str = "ANTHROPIC_BASE_URL";
+
+/// How MEW starts Claude Code for the plan route (task 195), by one rule: the child runs
+/// without the two credentials in `PLAN_ROUTE_UNSET` only when that gives the plan and sends
+/// nothing anywhere new. Otherwise it runs with MEW's environment exactly as it is, and
+/// Settings says which credential it runs on.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum PlanRoute {
+    /// Nothing in MEW's environment ranks above the sign-in Claude Code reports.
+    AsIs,
+    /// The plan is signed in, and a key or token in MEW's environment would rank above it:
+    /// the child runs without the two, on the plan.
+    WithoutKeys,
+    /// Claude Code has no plan sign-in to run on without the key or token in MEW's
+    /// environment: the child runs with the environment as it is, on that credential.
+    EnvironmentKey,
+    /// `ANTHROPIC_BASE_URL` is set: the child runs with the environment as it is, through
+    /// that gateway, so a sign-in never goes to a host it did not go to before.
+    Gateway,
+}
+
+fn set_in_environment(name: &str) -> bool {
+    std::env::var_os(name).is_some_and(|value| !value.is_empty())
+}
+
+/// `agent_command` for the plan child on `route`: without the two credentials in
+/// `PLAN_ROUTE_UNSET` on `WithoutKeys`, and every other variable MEW has, as before. Claude
+/// Code itself runs as installed.
+pub fn route_command(path: &Path, route: PlanRoute) -> Command {
     let mut command = agent_command(path);
-    for name in PLAN_ROUTE_UNSET {
-        command.env_remove(name);
+    if route == PlanRoute::WithoutKeys {
+        for name in PLAN_ROUTE_UNSET {
+            command.env_remove(name);
+        }
     }
     command
+}
+
+/// `claude auth status --json`: MEW reads two fields of its answer, `loggedIn` and
+/// `authMethod` (`AuthStatus`), and never a credential.
+pub const AUTH_STATUS_ARGS: [&str; 3] = ["auth", "status", "--json"];
+
+/// The status probe for `route`, in the environment that route's child gets, so the sign-in
+/// it reports is the one the child runs on (task 208).
+pub fn status_command(path: &Path, route: PlanRoute) -> Command {
+    let mut command = route_command(path, route);
+    command.args(AUTH_STATUS_ARGS).stdin(Stdio::null());
+    command
+}
+
+/// Runs a status probe. Claude Code exits 1 when it is not signed in, and then this, like a
+/// probe that gave no readable answer, is `None`.
+pub fn read_status(mut command: Command) -> Option<AuthStatus> {
+    let output = command.output().ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    serde_json::from_slice(&output.stdout).ok()
+}
+
+/// The route the plan child takes, and the sign-in Claude Code reports for it.
+pub struct PlanProbe {
+    pub route: PlanRoute,
+    pub status: Option<AuthStatus>,
+}
+
+/// Asks Claude Code at `path` which route the plan child takes (task 195). `status` runs a
+/// status probe: `read_status`, or a test's stand-in.
+pub fn probe_plan_route(
+    path: &Path,
+    status: impl Fn(Command) -> Option<AuthStatus>,
+) -> PlanProbe {
+    let route = PlanRoute::WithoutKeys;
+    PlanProbe {
+        route,
+        status: status(status_command(path, route)),
+    }
+}
+
+/// What the probe tells the webview, from Claude Code's own answers.
+pub fn agent_probe(path: &Path, version: Option<String>, plan: PlanProbe) -> AgentProbe {
+    AgentProbe {
+        installed: true,
+        path: Some(path.to_string_lossy().into_owned()),
+        supported: version.as_deref().is_some_and(version_is_supported),
+        version,
+        logged_in: plan.status.as_ref().is_some_and(|status| status.logged_in),
+        auth_method: plan.status.and_then(|status| status.auth_method),
+        route: plan.route,
+    }
+}
+
+/// The start's fix lines; the app's CLAUDE_PROBE_FIXES has the same words
+/// (model-select.test.ts reads this file).
+pub const INSTALL_FIX: &str =
+    "Install Claude Code from code.claude.com/docs/en/setup, then come back to MEW.";
+pub const UPDATE_FIX: &str =
+    "Update Claude Code to 2.1.221 or newer: run claude update in a terminal, then come back to MEW.";
+pub const SIGN_IN_FIX: &str =
+    "Sign in to Claude Code: run claude auth login in a terminal, then come back to MEW.";
+
+/// What a start needs from the probe, in order: Claude Code installed, new enough, and
+/// signed in on the route its child takes. The binary, or the line that says the step.
+pub fn start_binary(probe: &AgentProbe) -> Result<PathBuf, &'static str> {
+    let Some(path) = probe.path.as_deref().filter(|_| probe.installed) else {
+        return Err(INSTALL_FIX);
+    };
+    if !probe.supported {
+        return Err(UPDATE_FIX);
+    }
+    if !probe.logged_in {
+        return Err(SIGN_IN_FIX);
+    }
+    Ok(PathBuf::from(path))
 }
 
 /// Ends `child` and everything it started, then reaps it and returns its exit code.
@@ -256,7 +373,7 @@ pub fn plan_command(path: &Path) -> Command {
 pub fn end_process_tree(child: &mut Child) -> Option<i32> {
     #[cfg(windows)]
     {
-        use std::{os::windows::process::CommandExt, process::Stdio};
+        use std::os::windows::process::CommandExt;
         if matches!(child.try_wait(), Ok(None)) {
             let system = std::env::var_os("SystemRoot")
                 .map(PathBuf::from)

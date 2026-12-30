@@ -837,6 +837,11 @@ export function installLinkHook(): () => void {
   return () => window.removeEventListener('click', onClick)
 }
 
+/** How MEW starts Claude Code for the plan route (mew-agent PlanRoute, task 195): with the
+    owner's environment as it is, or with ANTHROPIC_API_KEY and ANTHROPIC_AUTH_TOKEN set
+    aside because that gives the plan. */
+export type ClaudePlanRoute = 'asIs' | 'withoutKeys' | 'environmentKey' | 'gateway'
+
 export interface AgentProbe {
   installed: boolean
   path: string | null
@@ -845,6 +850,8 @@ export interface AgentProbe {
   supported: boolean
   loggedIn: boolean
   authMethod: string | null
+  /** Sent by every desktop side since task 195. */
+  route?: ClaudePlanRoute
 }
 
 export interface ClaudeSession {
