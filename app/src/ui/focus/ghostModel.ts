@@ -24,6 +24,17 @@ export type GhostShape = 'fixed' | 'range' | 'float'
 const shapeOf = (ghost: GhostBlock): GhostShape =>
   ghost.range ? 'range' : ghost.float ? 'float' : 'fixed'
 
+/** A ranged ghost's window: MEW picks the time inside it at the tap, so every
+    view draws the whole window, from the earliest start to the latest end,
+    and names it ("between 8:00 and 22:30"). */
+function windowOf(ghost: GhostBlock): { startMin: number; endMin: number; words: string } | null {
+  if (!ghost.range) return null
+  const { earliestStartMin, latestStartMin, maxMin } = ghost.range
+  const endMin = latestStartMin + maxMin
+  const words = `between ${fmtTime(earliestStartMin)} and ${fmtTime(endMin % 1440)}`
+  return { startMin: earliestStartMin, endMin, words }
+}
+
 const titleOf = (title: string) => title.split('—')[0].trim()
 
 /** "12:00–13:00", the end folded past midnight as the dial and the rows show it. */
@@ -69,6 +80,15 @@ const arcOf = (block: Pick<Block, 'startMin' | 'endMin'>) => {
   return { d0: clockDeg(span.drawStart / 60), d1: clockDeg(span.drawEnd / 60) }
 }
 
+/** A window's band on the 12-hour face: twelve hours or more cover the whole
+    ring, so the band is the whole ring and its label names the window. */
+const windowArc = (within: { startMin: number; endMin: number }) => {
+  const end = Math.min(within.endMin, 24 * 60)
+  if (end - within.startMin < 12 * 60) return arcOf({ startMin: within.startMin, endMin: end })
+  const d0 = clockDeg(within.startMin / 60)
+  return { d0, d1: d0 + 359 }
+}
+
 /** The arcs the dial draws for a preview on the day in view. A ghost takes the
     lane the dial would give it in the day as it would be (radiiFor over that
     day); the span a block leaves and the blocks it removes or touches stay on
@@ -88,14 +108,16 @@ export function dialGhosts(
   for (const block of after) {
     const ghost = ids.get(block.id)
     if (!ghost || ghost.kind === 'remove') continue
+    const within = windowOf(ghost)
     out.push({
       key: `${ghost.kind}:${block.id}`,
       kind: ghost.kind,
       shape: shapeOf(ghost),
       tag: block.tag,
-      ...arcOf(block),
+      ...(within ? windowArc(within) : arcOf(block)),
       r: afterRadii.get(block.id) ?? OG.ro,
       title: titleOf(block.title),
+      ...(within ? { label: within.words } : {}),
     })
   }
   for (const ghost of preview.ghosts) {
@@ -161,8 +183,13 @@ export function previewRows(
     const kind = removed.has(row.id) ? 'remove' : own?.kind
     const touch = touches.get(row.id)
     if (!kind && !touch) return row
+    const within = own && windowOf(own)
     return {
       ...row,
+      /* a window's row reads the window, on its hatched chip */
+      ...(within
+        ? { range: `${fmtTime(within.startMin)} – ${fmtTime(within.endMin % 1440)}` }
+        : {}),
       chip: { kind: own ? shapeOf(own) : row.chip.kind },
       ghost: { ...(kind ? { kind } : {}), ...(touch ? { touch } : {}) },
     }
@@ -191,11 +218,11 @@ function ghostText(ghost: GhostBlock): string {
   if (ghost.kind === 'remove') return `clears ${title} ${spanText(ghost.startMin, ghost.endMin)}`
   if (ghost.kind === 'resize') return `${title} runs ${spanText(ghost.startMin, ghost.endMin)}`
   /* a window, not a point: MEW picks the time inside it at the tap */
-  if (ghost.range) {
-    const { earliestStartMin, latestStartMin, maxMin } = ghost.range
-    const within = `between ${fmtTime(earliestStartMin)} and ${fmtTime((latestStartMin + maxMin) % 1440)}`
-    return ghost.kind === 'move' ? `${title} moves to a time ${within}` : `${title} ${within}`
-  }
+  const within = windowOf(ghost)
+  if (within)
+    return ghost.kind === 'move'
+      ? `${title} moves to a time ${within.words}`
+      : `${title} ${within.words}`
   if (ghost.kind === 'move') return `${title} moves to ${spanText(ghost.startMin, ghost.endMin)}`
   const span = `${title} ${spanText(ghost.startMin, ghost.endMin)}`
   return ghost.float ? `${span}, held for ${ghost.float.uses.join(' or ')}` : span
@@ -252,6 +279,8 @@ export interface WeekGhost {
   title: string
   startMin: number
   endMin: number
+  /** a window's words, in place of the span ("between 12:00 and 18:00") */
+  label?: string
 }
 
 /** The ghosts one day of the Week grid shows: the blocks the option adds,
@@ -262,6 +291,7 @@ export function weekGhostsForDay(preview: OptionPreview, key: string): WeekGhost
   const out: WeekGhost[] = []
   preview.ghosts.forEach((ghost, index) => {
     const title = titleOf(ghost.title)
+    const within = windowOf(ghost)
     if (ghost.dayKey === key)
       out.push({
         key: `${index}`,
@@ -269,8 +299,9 @@ export function weekGhostsForDay(preview: OptionPreview, key: string): WeekGhost
         shape: shapeOf(ghost),
         tag: ghost.tag,
         title,
-        startMin: ghost.startMin,
-        endMin: ghost.endMin,
+        startMin: within?.startMin ?? ghost.startMin,
+        endMin: within?.endMin ?? ghost.endMin,
+        ...(within ? { label: within.words } : {}),
       })
     if (ghost.from?.dayKey === key)
       out.push({

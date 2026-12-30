@@ -622,8 +622,11 @@
 .focus-ghost-arc.life {
   stroke: var(--teal);
 }
+/* a window: a wide tinted band over the hours MEW picks from at the tap */
 .focus-ghost-arc.range {
-  stroke-dasharray: 2 6;
+  stroke-width: 11;
+  stroke-dasharray: none;
+  opacity: 0.3;
 }
 .focus-ghost-arc.from,
 .focus-ghost-arc.remove {

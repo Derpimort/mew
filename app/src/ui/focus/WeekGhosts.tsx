@@ -39,7 +39,9 @@ export function WeekGhostLayer({ ghosts, H }: { ghosts: WeekGhost[]; H: number }
           >
             <span className="wk-preview-title">{ghost.title}</span>
             {height >= 24 && (
-              <span className="wk-preview-time">{spanText(ghost.startMin, ghost.endMin)}</span>
+              <span className="wk-preview-time">
+                {ghost.label ?? spanText(ghost.startMin, ghost.endMin)}
+              </span>
             )}
           </div>
         )

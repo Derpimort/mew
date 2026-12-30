@@ -35,13 +35,21 @@
   border-color: var(--ice);
   background: linear-gradient(var(--ice-soft), var(--ice-soft)), var(--panel);
 }
+/* a time MEW picks at the tap: its window, a hatched band the day's blocks
+   show through, its words on a solid chip at the top */
 .wk-preview-ghost.range {
-  background:
-    repeating-linear-gradient(135deg, var(--teal-soft) 0 4px, transparent 4px 8px), var(--panel);
+  justify-content: flex-start;
+  background: repeating-linear-gradient(135deg, var(--teal-soft) 0 4px, transparent 4px 8px);
 }
 .wk-preview-ghost.work.range {
-  background:
-    repeating-linear-gradient(135deg, var(--ice-soft) 0 4px, transparent 4px 8px), var(--panel);
+  background: repeating-linear-gradient(135deg, var(--ice-soft) 0 4px, transparent 4px 8px);
+}
+.wk-preview-ghost.range > span {
+  align-self: flex-start;
+  max-width: 100%;
+  padding: 0 4px;
+  border-radius: 6px;
+  background: var(--panel);
 }
 .wk-preview-ghost.from,
 .wk-preview-ghost.remove {
