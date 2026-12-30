@@ -1372,12 +1372,15 @@ const textBoxes = (selector) =>
         height: rect.height - 4,
       }))
   )
-const checkGhostText = async (selector, where) => {
+/* measured inside a read (readWhole below), judged after it held */
+const ghostText = async (selector) => {
   const boxes = await textBoxes(selector)
-  assert(boxes.length > 0, `${where}: a ghost carries text (${selector})`)
   const ratios = []
   for (const box of boxes) ratios.push(await contrastIn(box))
-  const least = Math.min(...ratios)
+  return { selector, boxes: boxes.length, least: ratios.length ? Math.min(...ratios) : 0 }
+}
+const checkGhostText = ({ selector, boxes, least }, where) => {
+  assert(boxes > 0, `${where}: a ghost carries text (${selector})`)
   assert(least >= 4.5, `${where}: ghost text contrast ${least}:1 is under 4.5:1 (${selector})`)
   return least
 }
@@ -1413,6 +1416,66 @@ const listAdds = () =>
   )
 const lineAdds = '.focus-preview-item[data-ghost="add"]:not([data-ghost-day])'
 const ghostCount = (selector) => ghostPage.locator(selector).count()
+/* A pixel read of what a hovered chip draws. It starts once the ghosts are
+   whole: drawn, their words in, and no animation running on them (each fades
+   in over 0.16 s, and a re-render starts the fade again). It counts only if
+   the chip stayed under the pointer and the chat did not move across it;
+   otherwise the pointer follows the chip and the read starts again. CI read
+   a ghost mid-fade (the band at 4.07:1), and read the Week ghosts as the chat
+   moved under the still pointer: the learn offer posts on whichever 5 s tick
+   first finds one, quiet hours do not hold it, and the chip slid out from
+   under the pointer, which took the picture away as a real pointer's leave
+   does ('a ghost carries text'; 1.01:1). */
+const OFF = 'not under the pointer'
+const chipAt = (chip) =>
+  chip.evaluate(
+    (element, off) =>
+      element.matches(':hover')
+        ? `${Math.round(element.getBoundingClientRect().top)}px, ` +
+          `${document.querySelectorAll('[data-msg]').length} chat lines`
+        : off,
+    OFF
+  )
+const readWhole = async (chip, ghosts, words, read) => {
+  for (let tries = 1; ; tries += 1) {
+    await chip.hover()
+    const whole = await ghostPage
+      .waitForFunction(
+        ([drawn, said]) => {
+          const shown = [...document.querySelectorAll(drawn)]
+          const text = said ? [...document.querySelectorAll(said)] : shown
+          return (
+            shown.length > 0 &&
+            text.length > 0 &&
+            (!said || text.every((element) => element.textContent.trim() !== '')) &&
+            shown.every((ghost) =>
+              ghost.getAnimations({ subtree: true }).every((a) => a.playState !== 'running')
+            )
+          )
+        },
+        [ghosts, words],
+        { timeout: 3000 }
+      )
+      .then(
+        () => true,
+        () => false
+      )
+    const before = await chipAt(chip)
+    /* a chip still under the pointer whose ghosts never come whole is the app's */
+    assert(whole || before === OFF, `the hovered chip's ghosts are whole within 3 s (${ghosts})`)
+    let after = before
+    if (whole) {
+      const result = await read()
+      after = await chipAt(chip)
+      if (before === after && after !== OFF && (await ghostCount(ghosts)) > 0) return result
+    }
+    assert(tries < 3, `the chat moved under the pointer on ${tries} reads (${before}; ${after})`)
+    console.log(
+      `ghost read ${tries} did not hold, read again: ${before}; then ${after} (${ghosts})`
+    )
+    await away()
+  }
+}
 
 /* dial mode (1440x900 auto): the dial, the list and the panel's line */
 await ghostPage.waitForSelector('.focus-view[data-mode="dial"]')
@@ -1441,15 +1504,19 @@ await noGhosts()
 const contrast = {}
 for (const theme of ['carbon', 'white']) {
   await configure(ghostPage, { themeMode: theme })
-  await hoverDay('.focus-dial-ghosts path[data-ghost="add"]')
-  await ghostPage.waitForTimeout(400)
-  await ghostPage.screenshot({ path: path.join(outDir, `focusview-ghosts-${theme}.png`) })
-  contrast[`${theme} line`] = await checkGhostText(lineAdds, `${theme} panel line`)
-  await ghostPage.locator('.focus-row.ghost-add').first().scrollIntoViewIfNeeded()
-  contrast[`${theme} rows`] = await checkGhostText(
-    '.focus-row.ghost-add .focus-row-title',
-    `${theme} ghost rows`
+  const [line, rows] = await readWhole(
+    useDay,
+    `.focus-dial-ghosts [data-ghost="add"], .focus-row.ghost-add, ${lineAdds}`,
+    `.focus-row.ghost-add .focus-row-title, ${lineAdds}`,
+    async () => {
+      await ghostPage.screenshot({ path: path.join(outDir, `focusview-ghosts-${theme}.png`) })
+      const lineRead = await ghostText(lineAdds)
+      await ghostPage.locator('.focus-row.ghost-add').first().scrollIntoViewIfNeeded()
+      return [lineRead, await ghostText('.focus-row.ghost-add .focus-row-title')]
+    }
   )
+  contrast[`${theme} line`] = checkGhostText(line, `${theme} panel line`)
+  contrast[`${theme} rows`] = checkGhostText(rows, `${theme} ghost rows`)
   await away()
 }
 await configure(ghostPage, { themeMode: 'carbon' })
@@ -1481,12 +1548,16 @@ for (const theme of ['carbon', 'white']) {
     (await ghostCount(`${todayColumn} .wk-preview-ghost[data-ghost="add"]`)) === adds,
     `${theme}: the Week grid draws each add on today's column`
   )
-  await ghostPage.waitForTimeout(400)
-  await ghostPage.screenshot({ path: path.join(outDir, `weekview-ghosts-${theme}.png`) })
-  contrast[`${theme} week`] = await checkGhostText(
-    '.wk-preview-ghost[data-ghost="add"] .wk-preview-title',
-    `${theme} Week ghosts`
+  const week = await readWhole(
+    useDay,
+    `${todayColumn} .wk-preview-ghost[data-ghost="add"]`,
+    `${todayColumn} .wk-preview-ghost[data-ghost="add"] .wk-preview-title`,
+    async () => {
+      await ghostPage.screenshot({ path: path.join(outDir, `weekview-ghosts-${theme}.png`) })
+      return ghostText('.wk-preview-ghost[data-ghost="add"] .wk-preview-title')
+    }
   )
+  contrast[`${theme} week`] = checkGhostText(week, `${theme} Week ghosts`)
   await away()
 }
 await configure(ghostPage, { themeMode: 'carbon' })
@@ -1618,8 +1689,11 @@ assert(
   drawnBand.words === 'between 12:00 and 18:00',
   `the band names its window ("${drawnBand.words}")`
 )
-contrast['window band'] = await checkGhostText(`${band} .wk-preview-time`, 'the Week window band')
-await ghostPage.screenshot({ path: path.join(outDir, 'weekview-ghost-window.png') })
+const bandWords = await readWhole(rangedChip, band, `${band} .wk-preview-time`, async () => {
+  await ghostPage.screenshot({ path: path.join(outDir, 'weekview-ghost-window.png') })
+  return ghostText(`${band} .wk-preview-time`)
+})
+contrast['window band'] = checkGhostText(bandWords, 'the Week window band')
 await away()
 await ghostPage.getByRole('button', { name: 'Focus', exact: true }).click()
 await ghostPage.waitForSelector('.focus-view[data-mode="dial"]')
