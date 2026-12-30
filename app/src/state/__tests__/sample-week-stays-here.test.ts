@@ -171,7 +171,9 @@ describe('task 233: the sample week stays on this device', () => {
       const said = (await connect()).filter((b) => /sample/i.test(b))
       expect(said, 'one line of the sample').toHaveLength(1)
       expect(said[0], 'what is true first').toMatch(/the sample week stays on this device/i)
-      expect(said[0], 'what goes there second').toMatch(/each block you add goes there/i)
+      expect(said[0], 'what goes there second').toMatch(
+        /each work, private or health block you add goes there/i
+      )
       /* nothing is held back unsaid: a sample block the owner changes goes */
       expect(said[0], 'and a changed sample block').toMatch(/a sample block once you change it/i)
     })

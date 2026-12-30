@@ -246,11 +246,11 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
 ### Fixed
 
 - The sample week MEW starts you with stays on this device. Connecting a calendar no longer sends
-  its blocks there as Busy: the calendar gets what you add, and any sample block you move, resize,
-  rename or mark done, which makes it yours. A sample week an earlier MEW started you with is told
-  apart the same way, block by block. A sample block an earlier version already sent keeps its
-  event until you change or remove the block, and one you take off your calendar stays off. When
-  you add a calendar while the sample is there, MEW says so in one line.
+  its blocks there as Busy: the calendar gets the work, private and health blocks you add, and any
+  sample block you move, resize, rename or mark done, which makes it yours. A sample week an earlier
+  MEW started you with is told apart the same way, block by block. A sample block an earlier version
+  already sent keeps its event until you change or remove the block, and one you take off your
+  calendar stays off. When you add a calendar while the sample is there, MEW says so in one line.
 - The events MEW puts on your calendar stay there once their week has passed, as a record of
   your weeks. A block you remove takes its event with it, and a block you move further out than the
   three weeks MEW syncs gets its event on its new day once that day is within them. A block you
