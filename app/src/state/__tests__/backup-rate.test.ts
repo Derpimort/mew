@@ -261,6 +261,23 @@ describe('PERF 22 — a chat line alone waits for its own window; the dated copy
     expect(disk.writes).toHaveLength(1)
   })
 
+  /* task 188, review n1: a backup whose time came while its timer had not run yet (a
+     wake from sleep, a busy thread) writes at once, at the next ask, a chat line's
+     included: the ask keeps the sooner time, which has passed, and waits no window of
+     its own. setSystemTime moves the clock and leaves the timer its own 29 s, as a
+     sleep does */
+  it("a backup overdue on its live timer writes at the next ask, a chat line's too, without its 10 minutes", async () => {
+    await boot()
+    st().capture('Call the dentist')
+    await vi.advanceTimersByTimeAsync(1_000)
+    vi.setSystemTime(Date.now() + WINDOW + 60_000)
+    expect(disk.writes).toEqual([])
+    await st().speak('thanks')
+    await vi.advanceTimersByTimeAsync(1_000)
+    expect(disk.writes).toHaveLength(1)
+    expect(disk.writes[0].chat).toEqual(fakeDb.chatAsc().map((m) => m.id))
+  })
+
   it('closing the window writes the chat that waited', async () => {
     await boot()
     await st().speak('thanks')
