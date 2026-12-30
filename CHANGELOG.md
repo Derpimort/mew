@@ -293,6 +293,15 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   MEW" chip that finishes saving before it reloads; a new profile cut off from its sample
   week starts on an empty page and gets the sample on a later start while the page is still
   empty, settings kept.
+- MEW's first load is about 13 KB lighter again. The brain connection, the pages MEW writes to
+  the brain and their record format now load the first time a brain is used, and with a brain on
+  they load while MEW opens. A profile with the brain off keeps the lighter load. What MEW sends
+  the brain while they arrive waits its turn and goes once, in the order it was said. If they are
+  cut off on their way, the Brain row in Settings says a reload brings the brain, with its
+  "reload MEW" button under the line, and MEW plans from your on-device memory meanwhile, asking
+  for them again after a short pause. Once they arrive, the history and rules the brain missed,
+  blocks finished meanwhile included, reach it once, and the reload line in the chat reads as
+  answered.
 - The web's first load is about 6 KB lighter: the desktop app's own calls (backups, the tray,
   updates, sign-in, Claude Code) now load only inside the desktop app, at its start. If they
   are cut off there, MEW says a reload brings them, with the "reload MEW" chip, and keeps an
