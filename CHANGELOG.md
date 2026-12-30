@@ -217,6 +217,13 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   for each live test file, so the move, the outbox, the reconcile, the records and the round trip
   are proven on every pull request that changes the brain code, and by hand on any branch. The job
   fails if a test skips, so a missing brain cannot pass for a green one.
+- Moving memory into the brain can be rehearsed on a copy of a backup first, with one command
+  (`app/scripts/rehearse-brain-move.mjs`). It restores the copy into a throwaway profile, moves it
+  into a throwaway gbrain at the pin, and checks that nothing was lost, doubled or written twice:
+  the local copy, one brain page per record with every week's totals, a quiet second launch, the
+  switch off and on, the same backup restored again, and the move's receipts. It shows counts,
+  kinds, dates and verdicts only, only reads the backup, and removes the brain and the profile at
+  the end, also when a check fails.
 - Three security advisories that came out on 29 December are cleared, so the scan in front of a
   release passes again. The desktop app's Linux D-Bus libraries, zbus and zvariant, move to their
   patched releases, together with the two companion crates those releases require. The lint
