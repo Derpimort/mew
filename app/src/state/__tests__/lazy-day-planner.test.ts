@@ -123,7 +123,7 @@ describe('PLANNER slice 6 — the day planner loads after first paint', () => {
       await useMew.getState().speak('plan my day')
       /* lazy-load rule 7: what happened, and that a reload brings it */
       expect(mewSaid().at(-1)).toBe(
-        'The day planner did not load this time, so today stays as it is. Everything is saved, and reloading MEW brings it.'
+        'The day planner did not load this time, so today stays as it is. Your week is saved, and reloading MEW brings it.'
       )
       expect(useMew.getState().blocks).toEqual([])
       /* the loader: the failed load is forgotten, so this ask loads it afresh */
@@ -165,7 +165,7 @@ describe('PLANNER slice 6 — the day planner loads after first paint', () => {
       await useMew.getState().pickChoice(proposal.id, 'day-use')
       const said = useMew.getState().chat.filter((m) => m.role === 'mew')
       expect(said.at(-1)!.body).toBe(
-        'Today changed since this shape was drawn, so everything stays as it is. The day planner did not load this time. Everything is saved, and reloading MEW brings it.'
+        'Today changed since this shape was drawn, so everything stays as it is. The day planner did not load this time. Your week is saved, and reloading MEW brings it.'
       )
       expect(useMew.getState().blocks).toEqual([paperwork])
     } finally {

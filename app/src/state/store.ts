@@ -1135,9 +1135,11 @@ function loadReplyReader(): Promise<void> {
    hydrate starts it, the morning pass waits for it before it burns its key,
    and propose_day awaits it. */
 let dayPlanner: typeof import('../domain/dayProposal') | null = null
-/** what a failed planner load tells the owner (lazy-load rule 7): nothing is
-    lost, and a reload is the way through */
-const RELOAD_BRINGS_IT = 'Everything is saved, and reloading MEW brings it.'
+/** what a failed planner load tells the owner (lazy-load rule 7): the week
+    is saved (a reload keeps the week and the chats; text typed and not yet
+    sent is the one thing it would lose, so the line claims the week alone),
+    and a reload is the way through */
+const RELOAD_BRINGS_IT = 'Your week is saved, and reloading MEW brings it.'
 let dayPlannerLoad: Promise<void> | null = null
 
 /** Load the day planner once; a failed chunk load tries again on the next
