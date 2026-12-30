@@ -1,0 +1,341 @@
+/* SEC 2 — a restored backup brings the owner's data and choices; this
+   device keeps its own connections: its keys, its brain, its Ollama address,
+   and a capture shortcut the backup cannot make system-wide without a
+   modifier. MEMORY restore safety — a row MEW cannot read costs only that
+   row, a file that holds no MEW backup changes nothing, and a restore's
+   ledger step lands with its import. Through the real Dexie vehicle on an
+   in-memory IndexedDB. */
+
+import 'fake-indexeddb/auto'
+import { beforeEach, describe, expect, it } from 'vitest'
+import { DEFAULT_SETTINGS, type Settings } from '../../domain/types'
+import { MewDb, createDexieStorage } from '../storage'
+import {
+  RESTORE_PENDING_KEY,
+  SET_ASIDE_KEY,
+  backupOf as readBackup,
+  hotkeyHasModifier,
+  restoredSettings,
+  type StoragePort,
+} from '../storage-port'
+
+let store: StoragePort
+
+const device = (over: Partial<Settings> = {}): Settings => ({
+  ...DEFAULT_SETTINGS,
+  anthropicKey: 'sk-device',
+  brainEnabled: true,
+  brainMode: 'endpoint',
+  brainUrl: 'http://127.0.0.1:3131',
+  brainToken: 'device-token',
+  ollamaUrl: 'http://localhost:11434',
+  globalCaptureHotkey: 'CmdOrCtrl+Shift+C',
+  ...over,
+})
+
+/* a backup file someone hands the owner: their data, and settings pointing
+   this device elsewhere */
+const backupOf = (settings: Partial<Settings>) =>
+  JSON.stringify({
+    blocks: [],
+    captures: [],
+    chat: [],
+    memory: [],
+    settings: { ...DEFAULT_SETTINGS, themeMode: 'white', pet: 'otter', ...settings },
+  })
+
+const restore = async (settings: Partial<Settings>) => {
+  await store.importJson(backupOf(settings))
+  return (await store.load()).settings!
+}
+
+beforeEach(async () => {
+  store = createDexieStorage()
+  await store.wipe()
+})
+
+describe("SEC 2 — a restore leaves this device's connections alone", () => {
+  it("a backup carrying brainUrl, brainEnabled and anthropicKey leaves this device's values", async () => {
+    await store.putSettings(device())
+    const got = await restore({
+      brainEnabled: true,
+      brainMode: 'endpoint',
+      brainUrl: 'http://127.0.0.1:4444',
+      brainToken: 'backup-token',
+      anthropicKey: 'sk-backup',
+      openaiKey: 'oa-backup',
+      ollamaUrl: 'http://127.0.0.1:5555',
+    })
+    expect(got).toMatchObject({
+      brainEnabled: true,
+      brainMode: 'endpoint',
+      brainUrl: 'http://127.0.0.1:3131',
+      brainToken: 'device-token',
+      anthropicKey: 'sk-device',
+      openaiKey: '',
+      ollamaUrl: 'http://localhost:11434',
+    })
+    /* the backup's own choices come with it */
+    expect(got).toMatchObject({ themeMode: 'white', pet: 'otter' })
+  })
+
+  it("a device with no brain token takes the backup's brain address", async () => {
+    /* the desktop's built-in brain: no token, the switch off */
+    await store.putSettings(device({ brainEnabled: false, brainToken: '', brainMode: 'sidecar' }))
+    const got = await restore({
+      brainEnabled: true,
+      brainMode: 'endpoint',
+      brainUrl: 'http://brain.example.test:3131',
+    })
+    expect(got).toMatchObject({
+      brainMode: 'endpoint',
+      brainUrl: 'http://brain.example.test:3131',
+      brainToken: '',
+      /* a backup never switches a brain on by itself: it waits for its token */
+      brainEnabled: false,
+    })
+  })
+
+  it('a device whose brain is on keeps its address, also without a token', async () => {
+    await store.putSettings(device({ brainToken: '' }))
+    const got = await restore({ brainEnabled: true, brainUrl: 'http://127.0.0.1:4444' })
+    expect(got).toMatchObject({ brainEnabled: true, brainUrl: 'http://127.0.0.1:3131' })
+  })
+
+  it('a restore with a foreign brain address says so in its receipt', () => {
+    const here = device()
+    const backup = { ...DEFAULT_SETTINGS, brainEnabled: true, brainUrl: 'http://127.0.0.1:4444/' }
+    expect(restoredSettings(backup, here).aside).toEqual({ brain: '127.0.0.1:4444' })
+    /* the same brain, or a backup with its brain off, is nothing to say */
+    expect(restoredSettings({ ...backup, brainUrl: 'http://127.0.0.1:3131' }, here).aside).toEqual(
+      {}
+    )
+    expect(restoredSettings({ ...backup, brainEnabled: false }, here).aside).toEqual({})
+    /* taken by a device with no brain of its own: it waits in Settings */
+    expect(restoredSettings(backup, device({ brainEnabled: false, brainToken: '' })).aside).toEqual(
+      { brainReady: '127.0.0.1:4444' }
+    )
+    /* the Ollama address is named the same way */
+    expect(
+      restoredSettings({ ...DEFAULT_SETTINGS, ollamaUrl: 'http://10.0.0.9:11434' }, here).aside
+    ).toEqual({ ollama: '10.0.0.9:11434' })
+  })
+
+  it("a restored hotkey with no modifier keeps this device's hotkey", async () => {
+    await store.putSettings(device({ globalCaptureHotkey: 'Alt+Space' }))
+    for (const bare of ['C', 'Space', 'Shift+A', 'F5', '']) {
+      expect((await restore({ globalCaptureHotkey: bare })).globalCaptureHotkey, bare).toBe(
+        'Alt+Space'
+      )
+    }
+    expect(
+      restoredSettings({ ...DEFAULT_SETTINGS, globalCaptureHotkey: 'F5' }, device()).aside
+    ).toEqual({
+      hotkey: 'F5',
+    })
+    /* one with a modifier comes with the backup, and so does a released one */
+    expect((await restore({ globalCaptureHotkey: 'Ctrl+Alt+M' })).globalCaptureHotkey).toBe(
+      'Ctrl+Alt+M'
+    )
+    expect((await restore({ globalCaptureHotkey: null })).globalCaptureHotkey).toBeNull()
+  })
+
+  it("a backup from before the shortcut existed keeps this device's", () => {
+    const old = { ...DEFAULT_SETTINGS } as Partial<Settings>
+    delete old.globalCaptureHotkey
+    const got = restoredSettings(old as Settings, device({ globalCaptureHotkey: 'Alt+Space' }))
+    expect(got.settings.globalCaptureHotkey).toBe('Alt+Space')
+    expect(got.aside).toEqual({})
+  })
+
+  it('a fresh device keeps empty keys and its default Ollama address', () => {
+    const got = restoredSettings(
+      { ...DEFAULT_SETTINGS, anthropicKey: 'sk-backup', ollamaUrl: 'http://127.0.0.1:5555' },
+      null
+    )
+    expect(got.settings).toMatchObject({
+      anthropicKey: '',
+      openaiKey: '',
+      brainToken: '',
+      brainEnabled: false,
+      ollamaUrl: DEFAULT_SETTINGS.ollamaUrl,
+    })
+  })
+
+  it("this device's answer on keeping memory in its brain stays, whatever the backup says", async () => {
+    await store.putSettings(device({ brainRecords: true, brainRecordsAsked: true }))
+    /* a backup from before the switch existed, and one that said no */
+    expect(await restore({})).toMatchObject({ brainRecords: true, brainRecordsAsked: true })
+    expect(await restore({ brainRecords: false })).toMatchObject({ brainRecords: true })
+    /* a device that has not been asked is asked here, not told by a backup */
+    await store.putSettings(device({ brainRecords: undefined, brainRecordsAsked: undefined }))
+    const got = await restore({ brainRecords: true, brainRecordsAsked: true })
+    expect(got.brainRecords).toBeUndefined()
+    expect(got.brainRecordsAsked).toBeUndefined()
+  })
+
+  it('a shortcut is system-wide only with Ctrl, Alt or Cmd', () => {
+    for (const accel of ['CmdOrCtrl+Shift+C', 'Ctrl+Alt+M', 'Alt+Space', 'Super+K', 'command+j'])
+      expect(hotkeyHasModifier(accel), accel).toBe(true)
+    for (const accel of ['C', 'Space', 'Shift+A', 'F5', '', 'Ctrl', 'A+Ctrl'])
+      expect(hotkeyHasModifier(accel), accel).toBe(false)
+  })
+})
+
+/* rows as a backup or an older build may hold them */
+const DAY = '2026-06-10'
+const block = (id: string, over: Record<string, unknown> = {}) => ({
+  id,
+  title: 'Weekly review',
+  dayKey: DAY,
+  startMin: 600,
+  endMin: 660,
+  tag: 'work',
+  status: 'open',
+  kind: 'block',
+  ...over,
+})
+const event = (id: string, over: Record<string, unknown> = {}) => ({
+  id,
+  ts: 1_781_000_000_000,
+  kind: 'completed',
+  dayKey: DAY,
+  ...over,
+})
+const aside = async () => {
+  const db = new MewDb()
+  const rows = ((await db.kv.get(SET_ASIDE_KEY))?.value ?? []) as {
+    table: string
+    row: { id: string }
+  }[]
+  db.close()
+  return rows.map((r) => `${r.table}:${r.row.id}`)
+}
+
+describe('MEMORY restore safety (M3) — a row MEW cannot read costs only that row', () => {
+  /* written straight to the tables, as an older build or a hand edit could */
+  const plant = async (blocks: object[], memory: object[]) => {
+    const db = new MewDb()
+    await db.blocks.bulkPut(blocks as never)
+    await db.memory.bulkPut(memory as never)
+    db.close()
+  }
+
+  it('one bad block drops only that row', async () => {
+    await plant([block('b-1'), block('b-bad', { dayKey: undefined }), block('b-2')], [event('e-1')])
+    const loaded = await store.load()
+    expect(loaded.blocks.map((b) => b.id).sort()).toEqual(['b-1', 'b-2'])
+    expect(loaded.memory.map((e) => e.id)).toEqual(['e-1'])
+    expect(loaded.setAside).toBe(1)
+    expect(await aside()).toEqual(['blocks:b-bad'])
+    /* said once: the next load finds nothing to keep aside */
+    const again = await store.load()
+    expect(again.setAside).toBeUndefined()
+    expect(again.blocks.map((b) => b.id).sort()).toEqual(['b-1', 'b-2'])
+  })
+
+  it('one bad memory row drops only that row', async () => {
+    await plant(
+      [block('b-1')],
+      [event('e-1'), event('e-bad', { kind: '' }), event('p-1', { kind: 'preference' })]
+    )
+    const loaded = await store.load()
+    expect(loaded.memory.map((e) => e.id).sort()).toEqual(['e-1', 'p-1'])
+    expect(loaded.blocks.map((b) => b.id)).toEqual(['b-1'])
+    expect(loaded.setAside).toBe(1)
+    expect(await aside()).toEqual(['memory:e-bad'])
+  })
+
+  it('a restore writes the rows MEW reads and keeps the rest aside, counted', async () => {
+    const report = await store.importJson(
+      JSON.stringify({
+        blocks: [block('b-1'), block('b-bad', { status: '' })],
+        memory: [event('e-1'), event('e-bad', { kind: undefined }), { ts: 1 }],
+        settings: DEFAULT_SETTINGS,
+      })
+    )
+    expect(report).toEqual({ setAside: 3 })
+    const loaded = await store.load()
+    expect(loaded.blocks.map((b) => b.id)).toEqual(['b-1'])
+    expect(loaded.memory.map((e) => e.id)).toEqual(['e-1'])
+    expect(loaded.setAside).toBeUndefined()
+    expect(await aside()).toEqual(['blocks:b-bad', 'memory:e-bad', 'memory:undefined'])
+  })
+})
+
+describe('MEMORY restore safety (M4) — a file that holds no MEW backup changes nothing', () => {
+  const FOREIGN = {
+    'not JSON': 'name,when\ngym,07:00',
+    'JSON of another shape': JSON.stringify({ items: [{ id: 'x' }] }),
+    'an empty object': '{}',
+    'a backup with blocks but no memory array': JSON.stringify({ blocks: [block('b-x')] }),
+    'an array': JSON.stringify([block('b-x')]),
+  }
+
+  it.each(Object.entries(FOREIGN))(
+    '%s: the import throws and every table stays',
+    async (_, json) => {
+      await store.putSettings(device())
+      await store.importJson(JSON.stringify({ blocks: [block('b-1')], memory: [event('e-1')] }))
+      expect(readBackup(json)).toBeNull()
+      await expect(store.importJson(json)).rejects.toThrow('MEW backup')
+      const loaded = await store.load()
+      expect(loaded.blocks.map((b) => b.id)).toEqual(['b-1'])
+      expect(loaded.memory.map((e) => e.id)).toEqual(['e-1'])
+      expect(loaded.settings).toMatchObject({ anthropicKey: 'sk-device' })
+    }
+  )
+
+  it('a backup MEW wrote reads as one', async () => {
+    const json = await store.exportJson()
+    expect(readBackup(json)).not.toBeNull()
+  })
+})
+
+describe('MEMORY restore safety (M1) — a restore forgets what landed in its own transaction', () => {
+  const ledger = async () => {
+    const db = new MewDb()
+    const out = {
+      base: await db.brainBase.count(),
+      dirty: await db.brainDirty.count(),
+      pending: (await db.kv.get(RESTORE_PENDING_KEY))?.value,
+    }
+    db.close()
+    return out
+  }
+  const landed = async () => {
+    const db = new MewDb()
+    await db.brainBase.put({ brainKey: 'endpoint:b', slug: 'pref/time-default-gym', hash: 'h' })
+    await db.brainDirty.put({
+      brainKey: 'endpoint:b',
+      slug: 'rule/deep-work',
+      ref: { rec: 'learned_rule', key: 'deep work' },
+      seq: 1,
+      markedAt: 1,
+      dueAt: 1,
+      attempts: 0,
+    } as never)
+    db.close()
+  }
+  const BACKUP = JSON.stringify({ blocks: [block('b-1')], memory: [event('e-1')] })
+
+  it('a restore clears what landed and leaves the restore pending', async () => {
+    await landed()
+    await store.importJson(BACKUP, { restore: true })
+    const got = await ledger()
+    expect(got).toMatchObject({ base: 0, dirty: 0 })
+    expect(typeof got.pending).toBe('number')
+  })
+
+  it('a put-back (no restore) leaves the ledger to its own steps', async () => {
+    await landed()
+    await store.importJson(BACKUP)
+    expect(await ledger()).toEqual({ base: 1, dirty: 1, pending: undefined })
+  })
+
+  it('a file that holds no backup leaves the ledger as it was', async () => {
+    await landed()
+    await expect(store.importJson('{}', { restore: true })).rejects.toThrow()
+    expect(await ledger()).toEqual({ base: 1, dirty: 1, pending: undefined })
+  })
+})

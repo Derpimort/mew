@@ -23,6 +23,7 @@ import type { MemoryEvent } from '../../domain/types'
 import type { EventMark, LogRecord } from './records'
 import { isStateRef, refId, remark, type PageRef } from '../../domain/memorySync'
 import { MewDb } from '../storage'
+import { RESTORE_PENDING_KEY } from '../storage-port'
 
 export interface DirtyRow {
   brainKey: string
@@ -163,8 +164,13 @@ export interface OutboxLedger {
       time goes, every brain's change feed starts over, and `marks` (every page
       the restored copy holds) are set in their place. `events` are the ids of
       the day events the backup held (MEMORY S6b keeps them, with the pages,
-      as what the restore brought). */
+      as what the restore brought). A restore waiting here
+      (`restorePending`) is done. */
   restored(marks: DirtyRow[], eventMarks?: EventMark[], events?: string[]): Promise<void>
+  /** When the last restore was imported, while the outbox has yet to treat
+      it as one (`restored`); null otherwise. The import sets it in its own
+      transaction (storage-port `RESTORE_PENDING_KEY`). */
+  restorePending(): Promise<number | null>
   /** Make what the brain held local: memory rows, retire times, what landed
       and any page to send back, in one transaction. */
   adopt(a: Adoption): Promise<void>
@@ -414,6 +420,7 @@ export function createMemoryOutboxLedger(t: OutboxTables): OutboxLedger & {
       tables.dirty.clear()
       tables.kv.delete(RETIRED_KEY)
       tables.kv.delete(REMOTE_LOGS_KEY)
+      tables.kv.delete(RESTORE_PENDING_KEY)
       tables.kv.set(CHANGED_KEY, changesAfter({}, marks))
       tables.kv.set(SYNC_STATE_KEY, fromTheStart(tables.kv.get(SYNC_STATE_KEY)))
       tables.kv.set(BROUGHT_KEY, broughtBy(marks, events))
@@ -495,6 +502,10 @@ export function createMemoryOutboxLedger(t: OutboxTables): OutboxLedger & {
     },
     async brought() {
       return (tables.kv.get(BROUGHT_KEY) as Brought | undefined) ?? { brainKey: null, refs: [] }
+    },
+    async restorePending() {
+      const at = tables.kv.get(RESTORE_PENDING_KEY)
+      return typeof at === 'number' ? at : null
     },
     async dropped() {
       return (tables.kv.get(DROPPED_KEY) as Dropped | null | undefined) ?? null
@@ -599,6 +610,7 @@ export function createDexieOutboxLedger(): OutboxLedger {
         await db.brainDirty.clear()
         await db.kv.delete(RETIRED_KEY)
         await db.kv.delete(REMOTE_LOGS_KEY)
+        await db.kv.delete(RESTORE_PENDING_KEY)
         await db.kv.put({ key: CHANGED_KEY, value: changesAfter({}, marks) })
         const feeds = fromTheStart((await db.kv.get(SYNC_STATE_KEY))?.value)
         await db.kv.put({ key: SYNC_STATE_KEY, value: feeds })
@@ -704,6 +716,10 @@ export function createDexieOutboxLedger(): OutboxLedger {
           refs: [],
         }
       )
+    },
+    async restorePending() {
+      const at = (await db.kv.get(RESTORE_PENDING_KEY))?.value
+      return typeof at === 'number' ? at : null
     },
     async dropped() {
       return ((await db.kv.get(DROPPED_KEY))?.value as Dropped | null | undefined) ?? null

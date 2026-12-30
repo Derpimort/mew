@@ -29,6 +29,7 @@ import { choicePicked, choicesLast, lastUserIndex } from '../../domain/choices'
 import { dayKey, fmtDowLong, fmtTime, minOfDay } from '../../domain/time'
 import { TOOL_ERROR_NOTE, TOOL_INTERRUPTED_NOTE } from '../../domain/toolCard'
 import { blocksForDay } from '../../domain/week'
+import { safeHref } from './markdownParser'
 import { streamAnnouncement } from './sessionAnnounce'
 import {
   PAGE,
@@ -698,14 +699,23 @@ export const LogLine = memo(function LogLine({
         {(msg.sources?.length ?? 0) > 0 && (
           <div className="cm sources" style={{ paddingLeft: 34 }}>
             # sources:{' '}
-            {msg.sources!.map((src, i) => (
-              <span key={src.url}>
-                {i > 0 && ' · '}
-                <a className="md-link" href={src.url} target="_blank" rel="noopener noreferrer">
-                  {src.title || sourceHost(src.url)}
-                </a>
-              </span>
-            ))}
+            {msg.sources!.map((src, i) => {
+              /* SEC 2: a link only for a web address (a restored chat can carry any) */
+              const href = safeHref(src.url)
+              const label = src.title || sourceHost(src.url)
+              return (
+                <span key={src.url}>
+                  {i > 0 && ' · '}
+                  {href ? (
+                    <a className="md-link" href={href} target="_blank" rel="noopener noreferrer">
+                      {label}
+                    </a>
+                  ) : (
+                    label
+                  )}
+                </span>
+              )
+            })}
           </div>
         )}
         {(msg.choices?.length ?? 0) > 0 && (
@@ -819,7 +829,7 @@ function focusAfterWayBack() {
 /** A source's site name, for a link the provider sent without a title. */
 function sourceHost(url: string): string {
   try {
-    return new URL(url).hostname.replace(/^www\./, '')
+    return new URL(url).hostname.replace(/^www\./, '') || url
   } catch {
     return url
   }
@@ -880,12 +890,14 @@ function Prompt({ inputRef }: { inputRef: React.RefObject<HTMLTextAreaElement | 
 
   /* auto-grow: the box follows the content up to ~6 comfortable rows, then
      scrolls internally — multi-line asks (and pastes) stop fighting a
-     single-line slit. Runs after every value change, paste included. */
+     single-line slit. Runs after every value change, paste included. A
+     composer mounted folded (the chat column below 860 px) measures nothing:
+     it keeps its one-row height instead of a 0 px slit. */
   useLayoutEffect(() => {
     const el = inputRef.current
     if (!el) return
     el.style.height = 'auto'
-    el.style.height = `${Math.min(el.scrollHeight, 150)}px`
+    if (el.scrollHeight) el.style.height = `${Math.min(el.scrollHeight, 150)}px`
   }, [text, inputRef])
 
   const submit = () => {
