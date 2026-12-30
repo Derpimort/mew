@@ -99,6 +99,11 @@ const localDay = (): string => {
     once it is on disk, false when a write failed (logged; the next change
     tries again), null in a plain browser.
 
+    `dated: false` (PERF 11): the latest snapshot alone. The store writes the
+    dated copy with its first backup of each local day, and the rest of that
+    day's backups keep mew-backup.json current, so the folder is read and
+    pruned once a day too.
+
     `datedOnly` (DS-1 ruling 7): while mew-backup.json is held as it is,
     today's dated copy alone, so backups keep going; it answers with the file
     name it wrote. It never replaces a dated copy this run did not write:
@@ -110,7 +115,7 @@ const localDay = (): string => {
     owner's way back. */
 export async function writeBackup(
   json: string,
-  opts: { datedOnly?: boolean; own?: string } = {}
+  opts: { datedOnly?: boolean; own?: string; dated?: boolean } = {}
 ): Promise<boolean | string | null> {
   const t = api()
   if (!t) return null
@@ -134,6 +139,7 @@ export async function writeBackup(
       return held.file
     }
     await writeWhole(t, LATEST, json)
+    if (opts.dated === false) return true
     await writeWhole(t, `${DIR}/${dated}`, json)
     const entries = await t.fs.readDir(DIR, { baseDir })
     const rotation = entries
@@ -207,7 +213,10 @@ export async function writeRestoreSnapshot(
 }
 
 /** The copy from before the last restore (or put-back), or null when there
-    is none (or no disk). */
+    is none (or no disk). Task 141: a copy that is there and does not open
+    (a mode change, a file another process holds, a cloud-only file while
+    offline) rejects, so the way back it holds stays offered and is read
+    again; null is only a copy the folder lists without. */
 export async function readRestoreSnapshot(which: Snapshot = 'restore'): Promise<string | null> {
   const t = api()
   if (!t) return null
@@ -215,8 +224,29 @@ export async function readRestoreSnapshot(which: Snapshot = 'restore'): Promise<
     return await t.fs.readTextFile(`${DIR}/${SNAPSHOT_FILE[which]}`, {
       baseDir: t.path.BaseDirectory.Document,
     })
+  } catch (err) {
+    if (await copyGone(t, SNAPSHOT_FILE[which])) return null
+    throw err
+  }
+}
+
+/** Whether `file` is gone from Documents/MEW: the folder lists without it.
+    A folder that does not list is made again (every backup write makes it
+    too) and listed once more, so one that is gone lists empty; one that is
+    there and does not list keeps the copy as there. */
+async function copyGone(t: TauriApi, file: string): Promise<boolean> {
+  const baseDir = t.path.BaseDirectory.Document
+  const without = async () =>
+    !(await t.fs.readDir(DIR, { baseDir })).some((entry) => entry.name === file)
+  try {
+    return await without()
   } catch {
-    return null
+    try {
+      await t.fs.mkdir(DIR, { baseDir, recursive: true })
+      return await without()
+    } catch {
+      return false
+    }
   }
 }
 

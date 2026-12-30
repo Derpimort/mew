@@ -17,6 +17,10 @@ export const backupLines = {
   /** the offered backup kept under a dated name, and offered from there */
   keptAndOffered: (where: string) =>
     `Your earlier backup is kept as ${where}, and this week's backups go on from here. Want me to bring it back?`,
+  /** task 113, R2: kept under a dated name once an import answered the
+      offer it was owed to */
+  kept: (where: string) =>
+    `Your earlier backup is kept as ${where}, and this week's backups go on from here.`,
   /** at the start: the file is there and out of reach (a cloud file still
       offline, a locked file); it is kept as it is, and "try again now" */
   outOfReachAtStart: (path: string) =>

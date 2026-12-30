@@ -209,9 +209,30 @@ describe('a write that fails is kept until it lands', () => {
     db.refuse.clear()
     await wait(RETRY_MS[0])
     expect(db.settings).toEqual({ mewName: 'B' })
-    expect(h.wrote.mock.calls.map(([t]) => t)).toEqual(['settings', 'settings', 'settings'])
+    /* each settings write hands the hook its row (PERF 11: the store queues
+       a backup only when what a backup carries changed) */
+    expect(h.wrote.mock.calls).toEqual([
+      ['settings', { mewName: 'A' }],
+      ['settings', { mewName: 'B' }],
+      ['settings', { mewName: 'B' }],
+    ])
     await s.putChat([{ id: 'm', ts: 1 } as never])
     expect(h.wrote).toHaveBeenLastCalledWith('chat')
+  })
+})
+
+describe('PERF 11 — only a write that sends rows reaches the backup queue', () => {
+  it('a put or a delete of no rows writes nothing the backup holds, so the hook stays quiet', async () => {
+    const { port } = fakeStore()
+    const h = hooks()
+    const s = keepWrites(port, h)
+    await s.putBlocks([])
+    await s.deleteBlocks([])
+    await s.putChat([])
+    await s.deleteMemory([])
+    expect(h.wrote).not.toHaveBeenCalled()
+    await s.putBlocks([{ id: 'b' } as never])
+    expect(h.wrote.mock.calls).toEqual([['blocks']])
   })
 })
 
@@ -227,7 +248,9 @@ describe('what is held travels in an export, and goes with a restore', () => {
     await quiet(s.putChat([{ id: 'm0', ts: 0 } as never, { id: 'm2', ts: 2 } as never]))
     await quiet(s.deleteMemory(['gone']))
     await quiet(s.putSettings({ mewName: 'B', anthropicKey: 'sk-secret' } as Settings))
-    const out = JSON.parse(await s.exportJson())
+    const json = await s.exportJson()
+    expect(json).not.toContain('\n') // compact, as the store's export is (PERF 11)
+    const out = JSON.parse(json)
     expect(out.chat.map((m: Row) => m.id)).toEqual(['m0', 'm1', 'm2'])
     expect(out.memory).toEqual([])
     expect(out.settings.mewName).toBe('B')
