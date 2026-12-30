@@ -10,6 +10,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Block, MemoryEvent, PrefPayload, PrefSpec } from '../../domain/types'
 import { parseCommand } from '../../domain/parse'
+import { budgetFor, countsFor } from '../../domain/ledger'
 import { dayInWords, fmtTime } from '../../domain/time'
 import {
   aiAdapterMock,
@@ -462,6 +463,92 @@ describe('task 169 (round 3): two budgets in one line, a name with "&", and "ano
     expect(useMew.getState().blocks.some((b) => /another/i.test(b.title))).toBe(false)
     expect(gym()).toHaveLength(2)
   })
+})
+
+describe('task 169 (round 4): a budget asked by a looser name, or one with "and" in its own name', () => {
+  /* 1h of paperwork done and one gym session done: both floors still short */
+  const SHORT = (): Block[] => [
+    block('paperwork', MON, 10, 1, { status: 'done' }),
+    block('Gym', MON, 7, 1, { tag: 'health', status: 'done' }),
+    ...[TODAY, WED, THU].map((d) => block('Feature build', d, 13, 4, { tag: 'work' })),
+  ]
+  const MORE = (): MemoryEvent[] => [
+    ...RULES(),
+    rule('research & development', { t: 'budget', unit: 'min', floor: 180 }),
+    rule('personal time', { t: 'budget', unit: 'min', floor: 120 }),
+    rule('deep work', { t: 'budget', unit: 'min', floor: 120 }),
+    rule('R&D', { t: 'budget', unit: 'min', floor: 120 }),
+    rule('reading', { t: 'budget', unit: 'min', target: 90 }),
+  ]
+  const gym = () => open('Gym').concat(open('gym'))
+  const minutes = (bs: Block[]) => bs.reduce((s, b) => s + b.endMin - b.startMin, 0)
+  const said = () =>
+    mew()
+      .map((m) => m.text)
+      .join('\n')
+
+  it('"plan research & development and gym this week" plans research & development once, whole, and gym', async () => {
+    await boot(NOW, SHORT(), MORE())
+    await say('plan research & development and gym this week')
+    expect(minutes(open('research & development'))).toBe(180)
+    expect(useMew.getState().blocks.some((b) => /^(research|development)$/i.test(b.title))).toBe(
+      false
+    )
+    expect(gym()).toHaveLength(2)
+    expect(said().match(/research & development reaches/g)).toHaveLength(1)
+  })
+
+  it('"plan personal and personal time this week" plans personal time once', async () => {
+    await boot(NOW, SHORT(), MORE())
+    await say('plan personal and personal time this week')
+    expect(minutes(open('personal time'))).toBe(120)
+    expect(open('personal')).toEqual([])
+    expect(said().match(/personal time reaches/g)).toHaveLength(1)
+  })
+
+  it('"plan personal this week" places what personal time counts, and asked again places nothing', async () => {
+    await boot(NOW, SHORT(), MORE())
+    await say('plan personal this week')
+    expect(minutes(open('personal time'))).toBe(120)
+    const after = week()
+    await say('plan personal this week')
+    expect(week()).toEqual(after)
+  })
+
+  /* the class, not the lines: every name the planner's own budgetFor resolves to a
+     budget, as the parser reads it, places only what that budget's ledger counts, and
+     the same ask again finds the week as it wants it */
+  it('every name a budget is asked by: each block placed counts toward it, and the same ask again places nothing', async () => {
+    const prefs = MORE().map((e) => e.pref!)
+    const asks = prefs.flatMap((budget) =>
+      [
+        ...new Set([
+          budget.match,
+          budget.match.toUpperCase(),
+          ...budget.match.split(/\s+/).filter((w) => w.length > 2),
+        ]),
+      ]
+        .filter((name) => budgetFor(prefs, name)?.match === budget.match)
+        .filter((name) => {
+          const read = parseCommand(`plan ${name} this week`, NOW)
+          return read.kind === 'planBudget' && read.planBudget?.title === name
+        })
+        .map((name) => ({ name, match: budget.match }))
+    )
+    expect(asks.map((a) => a.name)).toEqual(
+      expect.arrayContaining(['personal', 'development', 'deep', 'research & development'])
+    )
+    for (const { name, match } of asks) {
+      await boot(NOW, SHORT(), MORE())
+      const before = new Set(useMew.getState().blocks.map((b) => b.id))
+      await say(`plan ${name} this week`)
+      const placed = useMew.getState().blocks.filter((b) => !before.has(b.id))
+      for (const b of placed) expect(countsFor(match)(b), `${name}: ${b.title}`).toBe(true)
+      const after = week()
+      await say(`plan ${name} this week`)
+      expect(week(), `${name}, asked again`).toEqual(after)
+    }
+  }, 60_000)
 })
 
 describe('task 169: the keyed route reads it the same', () => {
