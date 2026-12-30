@@ -15,15 +15,17 @@ page.on('pageerror', (error) => {
 })
 
 await page.addInitScript(() => {
-  /* The sweep pauses every 1000 ms interval (the seconds clock, the countdown):
-     their text changes lay out once a tick, which is not hover work. This also
-     hides any one-second work a hover might start, so the sweep measures hover
-     work only. The 10 s idle sample after it reports the clock's script time
-     and asserts nothing. */
+  /* The sweep pauses every periodic timer of a second or more: the seconds
+     clock and countdown (1 s) and the store clock (App.tsx TICK_MS, 5 s, which
+     re-renders the dial with the new time). Their ticks are not hover work, and
+     a 5 s tick landing inside the multi-second sweep read as a dial commit.
+     This also hides any periodic work a hover might start, so the sweep
+     measures hover work only. The 10 s idle sample after it reports the
+     clocks' script time and asserts nothing. */
   window.__mewFocusPauseClock = false
   const nativeSetInterval = window.setInterval.bind(window)
   window.setInterval = (handler, timeout = 0, ...args) => {
-    if (timeout !== 1000) return nativeSetInterval(handler, timeout, ...args)
+    if (timeout < 1000) return nativeSetInterval(handler, timeout, ...args)
     return nativeSetInterval(() => {
       if (!window.__mewFocusPauseClock) handler(...args)
     }, timeout)

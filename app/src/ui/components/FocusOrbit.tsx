@@ -414,6 +414,7 @@ export function FocusOrbit({
         e.preventDefault()
         demote()
         setArcFocus(null)
+        clearFocusLit(id, 'dial') // Escape lets go: the readout, reveal and lit row clear
         break
     }
   }
@@ -436,6 +437,7 @@ export function FocusOrbit({
       case 'demote':
         setCardId(null)
         setArcFocus(null)
+        clearFocusLit(id, 'dial')
         break
     }
   }

@@ -55,6 +55,16 @@ describe('Focus link store', () => {
     expect(getFocusLinkSnapshot().lit).toBeNull()
   })
 
+  it('Escape lets go of an item in both slots, and leaves another item alone', () => {
+    setFocusLit('arc-y', 'dial', 'focused')
+    setFocusLit('arc-y', 'dial', 'pointer')
+    clearFocusLit('arc-y', 'dial')
+    expect(getFocusLinkSnapshot().lit).toBeNull()
+    setFocusLit('row-1', 'row', 'focused')
+    clearFocusLit('arc-y', 'dial')
+    expect(getFocusLinkSnapshot().lit).toEqual({ id: 'row-1', source: 'row' })
+  })
+
   it('notifies only when a slot changes', () => {
     const listener = vi.fn()
     const unsubscribe = subscribeFocusLink(listener)
