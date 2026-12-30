@@ -11,7 +11,15 @@
    Every term is zero when no planner rule applies, so with no planner prefs
    the scorer's ranking is byte-identical to before this slice. */
 
-import { budgetTag, countsFor, dowOf, ledgerLine, minutesOn, spanText, type BudgetSpec } from './ledger'
+import {
+  budgetTag,
+  countsFor,
+  dowOf,
+  ledgerLine,
+  minutesOn,
+  spanText,
+  type BudgetSpec,
+} from './ledger'
 import { matchesPref } from './prefs'
 import { rankOf } from './planPrefs'
 import { fmtTime, fromDayKey, weekKeys } from './time'
