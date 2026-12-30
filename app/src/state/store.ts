@@ -1844,15 +1844,13 @@ const OFFER_ALL = 'offer-all-'
 const OFFER_KEEP = 'offer-keep-'
 /* T2: "do all" counts the lines not yet taken; with one left it names that one */
 const doAllLabel = (left: number) => (left === 1 ? 'do the last one' : `do all ${left}`)
-/** an offer's chips with these taken; a "do all" still live counts what is left (T2) */
-function offerPicked(choices: ChatChoice[], ids: Set<string>): ChatChoice[] {
-  const marked = choices.map((c) => (ids.has(c.id) ? { ...c, picked: true } : c))
-  const left = marked.filter((c) => c.appliesTool && !c.picked).length
-  return marked.map((c) =>
-    c.id.startsWith(OFFER_ALL) && !c.picked
-      ? { ...c, label: doAllLabel(left), reply: doAllLabel(left) }
-      : c
-  )
+/** one chip of an offer as a tap leaves it: taken, or a "do all" still live that
+    counts the `left` lines not yet taken (T2) */
+function offerPicked(c: ChatChoice, ids: Set<string>, left: number): ChatChoice {
+  if (ids.has(c.id)) return { ...c, picked: true }
+  if (c.id.startsWith(OFFER_ALL) && !c.picked)
+    return { ...c, label: doAllLabel(left), reply: doAllLabel(left) }
+  return c
 }
 function offerMsg(offers: ToolOffer[]): ChatMessage {
   const n = uid()
@@ -7135,9 +7133,13 @@ export const useMew = create<MewState>((set, get) => {
   const offerHost: OfferHost = {
     chat: () => get().chat,
     pick(msgId, ids) {
+      const left = (m: ChatMessage) =>
+        m.choices!.filter((c) => c.appliesTool && !c.picked && !ids.has(c.id)).length
       set((st) => ({
         chat: st.chat.map((m) =>
-          m.id === msgId ? { ...m, choices: offerPicked(m.choices!, ids) } : m
+          m.id === msgId
+            ? { ...m, choices: m.choices!.map((c) => offerPicked(c, ids, left(m))) }
+            : m
         ),
       }))
       const updated = get().chat.find((m) => m.id === msgId)
