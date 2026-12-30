@@ -190,10 +190,13 @@ function stripAttentionWords(s: string): string {
 }
 
 function parseDuration(text: string): number | null {
-  const h = text.match(/\b(\d+(?:\.\d+)?)\s*h(?:ours?)?\b/i)
+  const h = text.match(/\b(\d+(?:\.\d+)?)\s*h(?:ours?|rs?)?\b/i)
   if (h) return Math.round(Number(h[1]) * 60)
-  const m = text.match(/\b(\d+)\s*m(?:in(?:utes?)?)?\b/i)
+  const m = text.match(/\b(\d+)\s*m(?:ins?|inutes?)?\b/i)
   if (m) return Number(m[1])
+  /* a length in words: "half an hour", "an hour" (review of #292 at b0a4772) */
+  if (/\bhalf\s+an\s+hour\b/i.test(text)) return 30
+  if (/\b(?:an|one)\s+hour\b/i.test(text)) return 60
   return null
 }
 
@@ -290,7 +293,9 @@ function readStated(text: string, now: Date): Stated {
       if (!ap && h.length === 1 && +h >= 1 && +h <= 7 && /^at\b/i.test(one[0])) out.halfDay = true
     }
   }
-  const f = out.rest.match(/\bfor\s+(\d+(?:\.\d+)?\s*(?:h|hours?|m|min|minutes?))\b/i)
+  const f = out.rest.match(
+    /\bfor\s+(\d+(?:\.\d+)?\s*(?:h|hrs?|hours?|m|mins?|minutes?)|half\s+an\s+hour|(?:an|one)\s+hour)\b/i
+  )
   if (f) {
     out.dur ??= parseDuration(f[1]) ?? undefined
     out.rest = out.rest.replace(f[0], ' ')
@@ -347,26 +352,70 @@ function stripTimeWords(s: string): string {
       ' '
     )
     .replace(/\bat\s+\d{1,2}(?::\d{2})?(?!\d)(?:\s*[ap]\.?m\b\.?)?/gi, ' ')
-    .replace(/\b\d+(?:\.\d+)?\s*h(?:ours?)?\b/gi, ' ')
+    .replace(/\b\d+(?:\.\d+)?\s*h(?:ours?|rs?)?\b/gi, ' ')
     .replace(/\b\d+\s*m(?:ins?|inutes?)?\b/gi, ' ')
+    .replace(/\b(?:for\s+)?(?:half\s+an|an|one)\s+hour\b/gi, ' ')
     .replace(/\bon\s*$/i, ' ')
 }
 
-/** Split a multi-clause command on commas / " and " (but not inside short titles).
-    A part that only says a time, a day or a length ("…, tomorrow", "…, 2
-    hours") belongs to the clause before it (review of #292 at b68569f). */
-function clauses(text: string): string[] {
-  return text
-    .split(/,| and (?=(?:block|keep|move|add|schedule|free|hold)\b)/i)
+/** The evening cue, and the "next" or "this" before a weekday or a part of
+    the day, are day words in a block's title ("block review next friday") */
+const unEvening = (s: string) =>
+  s
+    .replace(new RegExp(EVENING_CUE.source, 'gi'), ' ')
+    .replace(/\b(?:next|this)\s+(?=(?:mon|tue|wed|thu|fri|sat|sun)[a-z]*\b)/gi, ' ')
+    .replace(/\b(?:in\s+the|this)\s+(?=(?:morning|afternoon|evening)\b)/gi, ' ')
+
+/** What a clause says of its day, clock time, part of the day and length,
+    read by the plan grammar's own readers, and the words they leave: the
+    title a block from it would carry */
+function specOf(text: string, now: Date) {
+  const st = readStated(text, now)
+  return {
+    day: st.offset ?? parseDayOffset(text, now)?.offset,
+    clock: st.start ?? parseTime(text) ?? undefined,
+    part: parsePart(text) ?? (EVENING_CUE.test(text) ? PARTS.evening : null),
+    len: st.dur ?? parseDuration(text) ?? undefined,
+    words: cleanTitle(
+      stripTails(stripTimeWords(stripAttentionWords(unEvening(st.rest)))).replace(/^\s*for\s+/i, '')
+    ),
+  }
+}
+
+/** A part joins the clause before it when the parser reads a day, a time or
+    a length in it, it leaves no title words, and the clause before says none
+    of the same kind ("…, tomorrow", "…, for 45 mins"; "block focus 9-11, 1-3"
+    stays two). The plan grammar and the lead-in's comma test both ask this,
+    so neither joins what the parser cannot read (review of #292 at b0a4772). */
+function joinsSpec(before: string, part: string, now: Date): boolean {
+  const b = specOf(part, now)
+  if (b.words || (b.day == null && b.clock == null && b.part == null && b.len == null)) return false
+  const a = specOf(before, now)
+  return !(
+    (b.day != null && a.day != null) ||
+    (b.clock != null && a.clock != null) ||
+    (b.len != null && a.len != null)
+  )
+}
+
+/** Each part joined to the clause before it when it only says when or how long */
+const joinSpecs = (parts: string[], now: Date): string[] =>
+  parts
     .map((s) => s.trim())
     .filter(Boolean)
     .reduce<string[]>(
       (out, part) =>
-        out.length && onlySpec(part)
+        out.length && joinsSpec(out[out.length - 1], part, now)
           ? [...out.slice(0, -1), `${out[out.length - 1]} ${part}`]
           : [...out, part],
       []
     )
+
+/** Split a multi-clause command on commas / " and " (but not inside short titles).
+    A part that only says a time, a day or a length ("…, tomorrow", "…, 2
+    hours") belongs to the clause before it (review of #292 at b68569f). */
+function clauses(text: string, now: Date): string[] {
+  return joinSpecs(text.split(/,| and (?=(?:block|keep|move|add|schedule|free|hold)\b)/i), now)
 }
 
 /* "gym is always at 7am" → a structured rule. Deliberate shapes only;
@@ -1283,18 +1332,10 @@ const PARTICLE = /^(?:around|up|out|over|through|about|ahead|back|off)\b/i
 /** a choice ("or") or a second clause after the ask: the sentence is a
     question, and reads as it did before (ruling 4473) */
 const CHOICE = /\b(?:or|if|so|because|but|unless|since|while|when)\b/i
-/** the words a time, a day or a length is said with */
-const SPEC_WORDS =
-  /\b(?:for|at|on|in|from|to|until|till|by|the|next|this|a|an|and|about|around|half|hours?|hrs?|mins?|minutes?|week|noon|midnight|[ap]m)\b|[\d:.\-–]+/gi
 /** a comma starts a second clause when what follows it says more than a
-    time, a day or a length: ", 2 hours" and ", tomorrow" belong to the ask
-    (review of #292 at b68569f) */
-const onlySpec = (part: string) => stripTimeWords(part).replace(SPEC_WORDS, ' ').trim() === ''
-const secondClause = (ask: string) =>
-  ask
-    .split(',')
-    .slice(1)
-    .some((part) => !onlySpec(part))
+    time, a day or a length the parser reads: ", 2 hours" and ", tomorrow"
+    belong to the ask (review of #292 at b68569f and b0a4772) */
+const secondClause = (ask: string, now: Date) => joinSpecs(ask.split(','), now).length > 1
 
 /** What closes a block ask and names nothing (review of #292 at aab12ed):
     "please"/"thanks" at the end, and where it goes ("to my calendar"). "in my
@@ -1325,7 +1366,7 @@ export function parseCommand(text: string, now: Date): ScheduleIntent {
   if (!lead?.[0].trim()) return parseSaid(said, now)
   const rest = said.slice(lead[0].length).replace(/\s*\?+\s*$/, '')
   const asked = stripTails(rest)
-  if (CHOICE.test(asked) || secondClause(asked)) return parseSaid(said, now)
+  if (CHOICE.test(asked) || secondClause(asked, now)) return parseSaid(said, now)
   const ask = parseSaid(rest, now)
   const real = (title: string) => {
     const t = title.replace(/[^\w\s]/g, '').trim()
@@ -1719,7 +1760,7 @@ function parseCommandInner(text: string, now: Date): ScheduleIntent {
   const places: NonNullable<ScheduleIntent['places']> = []
   const frees: { dayOffset: number; startMin: number; endMin: number; label: string }[] = []
 
-  for (const clause of clauses(trimmed)) {
+  for (const clause of clauses(trimmed, now)) {
     const cl = clause.toLowerCase()
 
     /* "keep friday afternoon free" / "keep friday free" */
@@ -1758,13 +1799,6 @@ function parseCommandInner(text: string, now: Date): ScheduleIntent {
       let title: string
       const forM = rest.match(/^(.*?)\s+for\s+(.+)$/)
       const eveningM = clause.match(EVENING_CUE)
-      /* the evening cue, and the "next" or "this" before a weekday, are day
-         words in a block's title ("block review next friday") */
-      const unEvening = (s: string) =>
-        s
-          .replace(new RegExp(EVENING_CUE.source, 'gi'), ' ')
-          .replace(/\b(?:next|this)\s+(?=(?:mon|tue|wed|thu|fri|sat|sun)[a-z]*\b)/gi, ' ')
-          .replace(/\b(?:in\s+the|this)\s+(?=(?:morning|afternoon|evening)\b)/gi, ' ')
       if (forM && blockM) {
         title = stripTails(stripTimeWords(stripAttentionWords(unEvening(forM[2])))) // "spec review tomorrow at 9" → "spec review"
         rest = forM[1]
