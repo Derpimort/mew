@@ -190,15 +190,8 @@ export function createClaudeCodeAdapter(options: ClaudeAdapterOptions): ModelPor
       const stop = () => void stopSession(id)
       signal?.addEventListener('abort', stop, { once: true })
       try {
-        const content = turnText(thread, ctx, fresh)
-        await claudeSend(
-          id,
-          JSON.stringify({
-            type: 'user',
-            message: { role: 'user', content },
-            parent_tool_use_id: null,
-          })
-        )
+        /* the turn's text; Rust wraps it as the user line Claude Code reads (SEC 4) */
+        await claudeSend(id, turnText(thread, ctx, fresh))
         yield* readClaudeStream(eventLines(id, signal), {
           reasoning: options.reasoning,
           /* the next turn starts a child without WebSearch, and Settings says why */

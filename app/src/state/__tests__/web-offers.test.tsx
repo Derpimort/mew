@@ -791,7 +791,7 @@ describe('SEC 3: the turn after a searched turn', () => {
     expect(shell.start).toHaveBeenCalledTimes(starts + 1)
     const [id, sent] = shell.send.mock.calls.at(-1)!
     expect(id).not.toBe(first)
-    const content = (JSON.parse(sent!) as { message: { content: string } }).message.content
+    const content = sent! // the turn's text; Rust wraps it as Claude Code's user line (SEC 4)
     expect(content).toContain('<recent-conversation>')
     expect(content).toContain(`assistant: ${QUOTED}`)
     expect(content).not.toContain('assistant: One trial found')

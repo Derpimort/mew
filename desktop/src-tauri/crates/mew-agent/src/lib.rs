@@ -155,6 +155,19 @@ pub fn mcp_json(port: u16, token: &str) -> String {
     .to_string()
 }
 
+/// One user turn on Claude Code's stream-json input, built here from the owner's text
+/// (SEC 4): the webview hands over text, never a line, so whatever the text says it
+/// reaches Claude Code as the content of a user message. JSON escaping keeps it on one
+/// line: a newline or a whole control_request inside the text is text.
+pub fn user_turn_line(text: &str) -> String {
+    serde_json::json!({
+        "type": "user",
+        "message": { "role": "user", "content": text },
+        "parent_tool_use_id": null,
+    })
+    .to_string()
+}
+
 #[cfg(unix)]
 pub fn write_private(path: &Path, contents: &str) -> std::io::Result<()> {
     use std::{

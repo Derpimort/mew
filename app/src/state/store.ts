@@ -125,9 +125,11 @@ import {
   brainRecordsStatus,
   brainRecordsWanted,
   createBrainSync,
+  mergedSlice,
   setBrainRecords,
   type BrainAdoption,
   type BrainMove,
+  type DaySlice,
   type LedgerTimes,
 } from './brainSync'
 import type { BrainPage, BrainPort } from '../adapters/brain/types'
@@ -323,6 +325,7 @@ import { trackWrites, writesSettled } from './pendingWrites'
 import { reloadMew, reloadOffer } from './reloadMew'
 import { isSeedRow } from '../domain/seedRow'
 import { printWeek, untouchedSeed } from './seedPrint'
+import type { OfferDoor } from './backupCare'
 
 /* PERF 1: the calendar's network side (Google, the two-way sync run, the .ics
    reader) and the first-run seed load on first use, each in its own chunk. A
@@ -333,6 +336,10 @@ const firstRunSeed = firstUse(() => import('./seed'), 'seed')
    web offered. A turn that searched loaded them already; an offer kept from an
    earlier session loads them on its tap. */
 const offerTools = firstUse(() => import('../adapters/model/tools'), 'runTool')
+/* PERF 16: DS-1's answers to the restore offer (state/backupCare). On the
+   desktop hydrate starts it in its one wait; a tap on the offer before it is
+   in waits for it (nudgeAction). */
+const backupCare = firstUse(() => import('./backupCare'), 'answerOffer')
 
 /** The settings an owner moved off their defaults: a late seed fills only the
     rest, so a choice made on a start without the seed is kept. */
@@ -492,6 +499,24 @@ const brainChunk = lazyBrain(
 const brain: BrainPort = brainChunk.port
 /** brain-on truth for the store's own gates — same ranking the port reads */
 const brainOn = () => effectiveBrain(useMew.getState().settings).on
+/** A merged read of one slice of memory (a day, a week) applied to the
+    store and to storage: the rows it now holds are written, the rows it
+    dropped are deleted. False when it is as it was. */
+async function mergeInto(
+  inSlice: (event: MemoryEvent) => boolean,
+  merged: MemoryEvent[],
+  slice?: DaySlice
+): Promise<boolean> {
+  const current = useMew.getState().memory
+  const next = mergedSlice(current, inSlice, merged, slice)
+  if (!next) return false
+  useMew.setState({ memory: [...current.filter((event) => !inSlice(event)), ...next.events] })
+  await storage.putMemory(next.events)
+  const kept = new Set(next.events.map((event) => event.id))
+  const removed = next.before.filter((event) => !kept.has(event.id)).map((event) => event.id)
+  if (removed.length) await storage.deleteMemory(removed)
+  return true
+}
 /* the brain outbox (MEMORY S3): with brainRecords on, every memory write
    lands with its dirty mark in one local transaction and the drain sends the
    page. Off (today), memory writes go exactly where they always went. */
@@ -505,46 +530,15 @@ const records = createBrainSync({
     return `${b.url}|${b.token}|${s.brainSidecar}`
   },
   memory: () => useMew.getState().memory,
-  mergeEvents: async (day, merged) => {
-    /* The day keeps only its own events. A row of another kind or day, or
-       one reusing the id of a row kept elsewhere (a rule, a forget, another
-       day's event), is not its to write: storage keeps one row per id. */
-    const inDay = (event: MemoryEvent) => isDayEvent(event) && event.dayKey === day
-    const current = useMew.getState().memory
-    const elsewhere = new Set(current.filter((event) => !inDay(event)).map((event) => event.id))
-    const events = merged.filter((event) => inDay(event) && !elsewhere.has(event.id))
-    const before = current.filter(inDay)
-    if (
-      before.length === events.length &&
-      before.every((event, i) => JSON.stringify(event) === JSON.stringify(events[i]))
-    )
-      return false
-    useMew.setState({ memory: [...current.filter((event) => !inDay(event)), ...events] })
-    await storage.putMemory(events)
-    const kept = new Set(events.map((event) => event.id))
-    const removed = before.filter((event) => !kept.has(event.id)).map((event) => event.id)
-    if (removed.length) await storage.deleteMemory(removed)
-    return true
-  },
-  mergeSummaries: async (week, merged) => {
-    const current = useMew.getState().memory
-    const inWeek = (event: MemoryEvent) =>
-      event.kind === 'weekly_summary' && isoWeekKey(event.dayKey) === week
-    const elsewhere = new Set(current.filter((event) => !inWeek(event)).map((event) => event.id))
-    const events = merged.filter((event) => inWeek(event) && !elsewhere.has(event.id))
-    const before = current.filter(inWeek)
-    if (
-      before.length === events.length &&
-      before.every((event, i) => JSON.stringify(event) === JSON.stringify(events[i]))
-    )
-      return false
-    useMew.setState({ memory: [...current.filter((event) => !inWeek(event)), ...events] })
-    await storage.putMemory(events)
-    const kept = new Set(events.map((event) => event.id))
-    const removed = before.filter((event) => !kept.has(event.id)).map((event) => event.id)
-    if (removed.length) await storage.deleteMemory(removed)
-    return true
-  },
+  /* the day keeps only its own events, the week its own summaries
+     (mergedSlice) */
+  mergeEvents: (day, merged, slice) =>
+    mergeInto((event) => isDayEvent(event) && event.dayKey === day, merged, slice),
+  mergeSummaries: (week, merged) =>
+    mergeInto(
+      (event) => event.kind === 'weekly_summary' && isoWeekKey(event.dayKey) === week,
+      merged
+    ),
   reconciled: () => backupToDisk(),
   /* DS-1: while a seeded boot's restore offer is open on the untouched seed,
      the brain waits: no page is read into or sent from the demo week */
@@ -1197,7 +1191,9 @@ export interface MewState {
       resolving to what they're looking at, the same slot the executors set
       when they act, so a tap-then-"move it earlier" lands on the right block. */
   noteReferent(blockId: string): void
-  nudgeAction(msgId: string, actionId: string): void
+  /** A tap on a nudge's action. An answer to the restore offer gives the
+      promise of its work, done and said (its chunk may load first). */
+  nudgeAction(msgId: string, actionId: string): void | Promise<void>
   /* ── memory console (#330) — see & correct what MEW knows. Edits go through
      the same append-only memory the learn/remember paths write; a forget is
      honest (the rule is really gone from what applies, and recorded so it
@@ -2380,6 +2376,25 @@ export const useMew = create<MewState>((set, get) => {
         if (m.nudgeType === 'restore' && !m.resolved && m.actions?.length)
           resolveNudge(m.id, settled)
     post([message])
+  }
+  /* PERF 16: what DS-1's answers to the offer (state/backupCare) use of the store */
+  const offerDoor: OfferDoor = {
+    latest: LATEST_FILE,
+    offered: () => get().settings.backupOffer,
+    held: () => heldBackup,
+    hold: (json) => {
+      heldBackup = json
+    },
+    save: saveMachineSettings,
+    queueBackup,
+    say: (body) => post([mewMsg(body)]),
+    offer: (body, retry) => post([restoreNudge(body, retry)]),
+    restore: restoreBackup,
+    settleKeep,
+    waits: (outcome) => {
+      if (outcome === 'needs-reload') get().noteNotLoaded(NOT_LOADED.desktop)
+      post([restoreNudge(RESTORE_WAITS)])
+    },
   }
 
   /* persistence helpers (fire-and-forget; IndexedDB failures must never block the week) */
@@ -9994,6 +10009,10 @@ export const useMew = create<MewState>((set, get) => {
             if (!ok && !landing) get().noteNotLoaded(NOT_LOADED.desktop)
           })
         : null
+      /* the restore offer is the desktop's alone: its answers' chunk loads
+         there now, so a tap on it goes on in the same turn (PERF 16). A load
+         that fails says nothing here; a tap tries it again */
+      const care = isTauri() ? backupCare.load() : null
       runTickEngine({ skipLearn: true })
       /* an update announced during boot waits for chat to exist */
       if (stagedUpdateVersion) {
@@ -10018,7 +10037,7 @@ export const useMew = create<MewState>((set, get) => {
          queued on the same load, ahead of this await. With the brain, every
          brain call made in hydrate has run. This is the one wait every boot
          shares. */
-      await Promise.all([reader, planner, shellCalls, brainStack])
+      await Promise.all([reader, planner, care, shellCalls, brainStack])
       /* a reload line an earlier start left open is answered now the stack
          is in */
       settleBrainOffers()
@@ -11041,12 +11060,23 @@ export const useMew = create<MewState>((set, get) => {
          the offer stays open as it is and the reload line says what brings
          it. "start fresh" keeps the file whatever the disk answers, and its
          line says so, so it goes ahead */
-      if (msg.nudgeType === 'restore' && actionId !== 'decline' && !desktopShellLoaded()) {
-        void desktopShellReady().then((ok) =>
+      if (msg.nudgeType === 'restore' && actionId !== 'decline' && !desktopShellLoaded())
+        return desktopShellReady().then((ok) =>
           ok ? get().nudgeAction(msgId, actionId) : get().noteNotLoaded(NOT_LOADED.desktop)
         )
-        return
-      }
+      /* PERF 16: the offer's answers ride their own chunk (state/backupCare).
+         A tap before it is in waits for that one load and goes on through
+         here, so taps made during the load act once: the first answers the
+         offer, and the rest find it answered. When it does not arrive,
+         nothing is tried: the offer stays open as it is, and the reload line
+         says what brings it */
+      if (msg.nudgeType === 'restore' && !backupCare.ready())
+        return backupCare
+          .load()
+          .then((care) =>
+            care ? get().nudgeAction(msgId, actionId) : get().noteNotLoaded(NOT_LOADED.backupCare)
+          )
+      let answered: Promise<void> | undefined
 
       /* the two notification quick-actions (#305), routed through the doors the
          checkbox and a move already use — never a second mutation path, so a
@@ -11572,152 +11602,14 @@ export const useMew = create<MewState>((set, get) => {
           /* "later" defers the staged update — a pure dismissal, no restore, no
              outcome stats (update is a system offer, not an engine nudge) */
           break
-        /* restore is a system offer, not an engine nudge — no outcome stats */
-        /* DS-1: the backup the offer read and held; after a restart, the file
-           the offer names (settings.backupOffer), which nothing has written
-           since the offer */
-        case 'restore:accept': {
-          void (async () => {
-            const file = get().settings.backupOffer ?? LATEST_FILE
-            const latest = file === LATEST_FILE
-            const json = heldBackup ?? (await readBackup(file))
-            if (json === null) {
-              if (!(await hasBackup(file))) {
-                await saveMachineSettings({ backupHold: undefined, backupOffer: undefined })
-                queueBackup()
-                post([
-                  mewMsg(`${backupPath(file)} holds no backup now, so this week stays as it is.`),
-                ])
-                return
-              }
-              /* the file is there and did not open just now: it stays as it
-                 is, and the offer stays owed until it opens */
-              if (latest) await saveMachineSettings({ backupHold: 'keep' })
-              post([
-                restoreNudge(
-                  latest
-                    ? `${backupPath(file)} did not open just now, so this week stays as it is. I keep that file as it is and write nothing over it, and I try it again at the next start.`
-                    : `${backupPath(file)} did not open just now, so this week stays as it is. That file stays as it is.`,
-                  true
-                ),
-              ])
-              return
-            }
-            try {
-              /* a file that holds no MEW backup takes the catch's path: the
-                 file kept, the offer answered, one line naming the file (the
-                 restore posts nothing for it) */
-              const outcome = await restoreBackup(json)
-              if (outcome === 'not-a-backup')
-                throw new Error('the offered file is not a MEW backup')
-              if (outcome !== 'restored') {
-                /* G1: the restore waits for its way back; the offer stays
-                   as it was, with the backup it read, and its card says why */
-                heldBackup = json
-                if (outcome === 'needs-reload') get().noteNotLoaded(NOT_LOADED.desktop)
-                post([restoreNudge(RESTORE_WAITS)])
-                return
-              }
-              heldBackup = null
-            } catch (err) {
-              log.warn('backup/restore', { note: 'the backup stays on disk as it is' }, err)
-              heldBackup = null
-              /* the file stays; mew-backup.json is kept under a dated name
-                 before any next backup */
-              await saveMachineSettings({
-                ...(latest ? { backupHold: 'keep' as const } : {}),
-                backupOffer: undefined,
-              })
-              post([
-                mewMsg(
-                  `That file opened as something other than a MEW backup, so this week stays as it is. The backup stays in ${backupPath(file)}${latest ? ', and I keep a copy of it before I write the next backup' : ''}.`
-                ),
-              ])
-            }
-          })()
+        /* restore is a system offer, not an engine nudge — no outcome stats.
+           DS-1's answers ("bring it back", "start fresh", "try again now")
+           are in their chunk (PERF 16), which the guard above has in */
+        case 'restore:accept':
+        case 'restore:decline':
+        case 'restore:retry':
+          answered = backupCare.ready()?.answerOffer(actionId, offerDoor)
           break
-        }
-        case 'restore:decline': {
-          void (async () => {
-            const file = get().settings.backupOffer ?? LATEST_FILE
-            if (file !== LATEST_FILE) {
-              /* the offer's backup is a kept copy already, and stays one */
-              heldBackup = null
-              await saveMachineSettings({ backupOffer: undefined })
-              post([
-                mewMsg(`Starting fresh. Your earlier backup stays kept as ${backupPath(file)}.`),
-              ])
-              return
-            }
-            const json = heldBackup ?? (await readBackup())
-            if (json === null && !(await hasBackup())) {
-              await saveMachineSettings({ backupHold: undefined, backupOffer: undefined })
-              queueBackup()
-              return
-            }
-            await saveMachineSettings({ backupHold: 'keep', backupOffer: undefined })
-            const where = json === null ? null : await keepBackup(json)
-            if (where) {
-              heldBackup = null
-              await saveMachineSettings({ backupHold: undefined })
-              queueBackup()
-              post([mewMsg(`Starting fresh. Your earlier backup is kept as ${where}.`)])
-            } else
-              post([
-                mewMsg(
-                  `Starting fresh. Your earlier backup stays in ${backupPath()}, and I keep a copy of it before I write the next backup.`
-                ),
-              ])
-          })()
-          break
-        }
-        /* DS-1: "try again now" on a backup that did not open */
-        case 'restore:retry': {
-          void (async () => {
-            const file = get().settings.backupOffer ?? LATEST_FILE
-            if (file !== LATEST_FILE) {
-              const json = await readBackup(file)
-              if (json !== null) {
-                heldBackup = json
-                post([restoreNudge(`${backupPath(file)} opened. Want me to bring it back?`)])
-              } else if (await hasBackup(file))
-                post([
-                  restoreNudge(
-                    `${backupPath(file)} still did not open, so it stays as it is.`,
-                    true
-                  ),
-                ])
-              else {
-                await saveMachineSettings({ backupOffer: undefined })
-                post([
-                  mewMsg(`${backupPath(file)} holds no backup now, so this week stays as it is.`),
-                ])
-              }
-              return
-            }
-            const kept = await settleKeep()
-            if (kept === 'unread')
-              post([
-                restoreNudge(
-                  `${backupPath()} still did not open, so it stays as it is, and I try it again at the next start.`,
-                  true
-                ),
-              ])
-            else if (kept === 'refused')
-              /* it opens; the copy waits for the disk, and the offer does not */
-              post([
-                restoreNudge(
-                  `${backupPath()} opened. Want me to bring it back? Until then it stays as it is, and I keep a copy of it before I write the next backup.`
-                ),
-              ])
-            else {
-              if (kept === 'gone')
-                post([mewMsg(`${backupPath()} holds no backup now, so this week stays as it is.`)])
-              queueBackup()
-            }
-          })()
-          break
-        }
         /* start-by proposes the latest start; only an accept starts anything */
         case 'start-by:start': {
           get().startNow(String(payload.blockId))
@@ -11795,6 +11687,7 @@ export const useMew = create<MewState>((set, get) => {
           decline()
       }
       resolveNudge(msgId, label)
+      return answered
     },
 
     focusDay(key) {
