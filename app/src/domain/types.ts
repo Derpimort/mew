@@ -571,6 +571,11 @@ export interface Settings {
       is in it), so a start later that day rewrites that one. It goes with
       the hold. Machine state, like backupHold. */
   backupDated?: string
+  /** PERF 22: the local day this device last wrote its dated copy of a
+      backup (Documents/MEW/mew-backup-<day>.json). The day's first backup
+      writes one, the rest keep mew-backup.json current, and a start later
+      that day writes none. Machine state, like backupHold. */
+  backupDatedDay?: string
   /** The standing day-scaffold (#299, v0.5 16b): each morning, after the
       brief, the day's missing meals + paced breathers join the day proposal
       (PLANNER slice 6) and land on the owner's tap, through the executor.

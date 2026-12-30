@@ -10,7 +10,7 @@
    shapes are read back through the SAME classifyFailure the live turn uses, so
    the Test verdict and a real failure speak with one voice. */
 
-import { PROVIDER_CONTRACT } from './contract'
+import { PROVIDER_CONTRACT, REMOTE_ORIGIN } from './contract'
 import { classifyFailure } from './retry'
 import type { RemoteProvider } from './aiAdapter'
 
@@ -45,12 +45,12 @@ function probeRequest(
 ): { url: string; headers: Record<string, string> } {
   if (provider === 'openai') {
     return {
-      url: 'https://api.openai.com/v1/models',
+      url: `${REMOTE_ORIGIN.openai}/v1/models`,
       headers: { Authorization: `Bearer ${apiKey}` },
     }
   }
   return {
-    url: 'https://api.anthropic.com/v1/models',
+    url: `${REMOTE_ORIGIN.anthropic}/v1/models`,
     headers: {
       'x-api-key': apiKey,
       'anthropic-version': '2023-06-01',
