@@ -7888,12 +7888,31 @@ describe('task 221: quiet hours hold the offers a tick makes', () => {
     expect(nudges('weekly-review')).toHaveLength(1)
   })
 
-  it('a hold that runs into the next week makes none: that week has its own review', async () => {
+  /** the review's held mark, in the store and on disk */
+  const heldMark = () => [
+    (useMew.getState().engine.lastFired as Record<string, unknown>)['review-held'],
+    (fakeDb.settings?.nudgeLastFired as Record<string, unknown> | undefined)?.['review-held'],
+  ]
+
+  it('a hold that runs into the next week makes none, and its mark is gone', async () => {
     await reviewWeek()
     at(FRI(19, 0))
     at(new Date(2026, 5, 15, 8, 31)) // Monday: MEW was asleep all weekend
     at(new Date(2026, 5, 15, 9, 0))
     expect(nudges('weekly-review')).toEqual([])
+    expect(heldMark()).toEqual([undefined, undefined])
+  })
+
+  it('no double: a review made after a hold is not made again that week, across a restart', async () => {
+    await reviewWeek()
+    at(FRI(19, 0))
+    at(SAT(8, 31))
+    expect(nudges('weekly-review')).toHaveLength(1)
+    expect(heldMark()).toEqual([undefined, undefined])
+    await restartAt(SAT(12, 0))
+    at(SAT(12, 1))
+    at(new Date(2026, 5, 14, 10, 0)) // Sunday
+    expect(nudges('weekly-review')).toHaveLength(1)
   })
 
   it('the week-scaffold offer found inside quiet hours waits for the morning', async () => {
