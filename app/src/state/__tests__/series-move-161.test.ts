@@ -356,4 +356,34 @@ describe('task 161: "every <day>" reads as the series, in parse', () => {
     })
     expect(place('add every day carry podcast at 5pm')).not.toHaveProperty('rrule')
   })
+
+  /* round 3 (B1): "repeat" is the series chip's verb: a line that names no
+     series reads as before it (each of these waited in the inbox) */
+  it.each(['repeat that', 'repeat last week', 'repeat yesterday', 'repeat the quiz at 3pm'])(
+    '"%s" names no series, so it waits in the inbox, as before',
+    (ask) => {
+      expect(parseCommand(ask, now)).toMatchObject({ kind: 'capture' })
+    }
+  )
+
+  /* round 3 (Y1): a number word, an ordinal, or "each" reads as the series too */
+  it.each([
+    ['add gym every two weeks at 7am', { freq: 'WEEKLY', interval: 2 }],
+    ['add gym every second week at 7am', { freq: 'WEEKLY', interval: 2 }],
+    ['add gym every third day at 7am', { freq: 'DAILY', interval: 3 }],
+    ['add gym each wednesday at 7am', { freq: 'WEEKLY', interval: 1, byday: ['WE'] }],
+    ['add gym each day at 7am', { freq: 'DAILY', interval: 1 }],
+  ])('%s: titled gym, offered as %j', (ask, rrule) => {
+    expect(place(ask)).toMatchObject({ title: 'gym', rrule })
+    expect(place(ask)).toHaveProperty('offer')
+  })
+
+  it('"each wednesday" is offered in the words "every" uses', () => {
+    expect(place('add gym each wednesday at 7am')).toMatchObject({
+      offer: {
+        prompt: 'One tap makes gym repeat every Wednesday at 7:00, or holds just Wednesday.',
+        series: { label: 'every Wednesday' },
+      },
+    })
+  })
 })
