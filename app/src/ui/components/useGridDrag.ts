@@ -125,10 +125,24 @@ export function useGridDrag(H: number, onArm: () => void): GridDrag {
   }
 
   useEffect(() => {
+    /* PERF 13: the drag's work (its drop, the blocks it lands beside, the
+       ghost) runs once per animation frame, on the frame's last pointer
+       position; a release, or Escape, settles the frame still waiting */
+    let pending: { x: number; y: number } | null = null
+    let frame = 0
+    const settle = () => {
+      if (frame) cancelAnimationFrame(frame)
+      frame = 0
+      const at = pending
+      pending = null
+      if (at) track(at.x, at.y)
+    }
     const onMove = (e: MouseEvent) => {
       const press = pressRef.current
       const seed = pressSeedRef.current
       if (!press || !seed) return
+      /* the press becomes a drag on the move that crosses the threshold,
+         as it did per move; only the work after it waits for the frame */
       if (!press.armed) {
         const far = Math.hypot(e.clientX - press.startX, e.clientY - press.startY) >= DRAG_THRESHOLD
         if (!far) return
@@ -136,6 +150,13 @@ export function useGridDrag(H: number, onArm: () => void): GridDrag {
         onArmRef.current()
         setDrag(seed)
       }
+      pending = { x: e.clientX, y: e.clientY }
+      frame ||= requestAnimationFrame(settle)
+    }
+    const track = (clientX: number, clientY: number) => {
+      const press = pressRef.current
+      const seed = pressSeedRef.current
+      if (!press?.armed || !seed) return
       const grid = gridRef.current
       if (!grid) return
       const gr = grid.getBoundingClientRect()
@@ -143,10 +164,10 @@ export function useGridDrag(H: number, onArm: () => void): GridDrag {
       let next: DragState
       if (cur.mode === 'resize') {
         // an edge follows the cursor; the day and the anchored edge stay put
-        const r = resizeTo(cur, e.clientY, gr.top, H)
+        const r = resizeTo(cur, clientY, gr.top, H)
         next = { ...cur, toStartMin: r.toStartMin, durationMin: r.durationMin }
       } else {
-        const t = dropTarget(cur, e.clientX, gr.top, e.clientY, H, colRectsRef.current)
+        const t = dropTarget(cur, clientX, gr.top, clientY, H, colRectsRef.current)
         next = { ...cur, toDayKey: t.dayKey, toStartMin: t.startMin }
       }
       dragRef.current = next
@@ -175,6 +196,7 @@ export function useGridDrag(H: number, onArm: () => void): GridDrag {
       pressSeedRef.current = null
     }
     const onUp = () => {
+      settle() // the drop lands where the pointer last was
       const cur = dragRef.current
       const armed = pressRef.current?.armed === true
       finishPress()
@@ -197,6 +219,9 @@ export function useGridDrag(H: number, onArm: () => void): GridDrag {
       // Escape aborts a drag mid-flight without mutation (acceptance)
       if (e.key === 'Escape' && (dragRef.current || pressRef.current)) {
         e.preventDefault()
+        if (frame) cancelAnimationFrame(frame)
+        frame = 0
+        pending = null
         finishPress()
         reset()
       }
@@ -212,6 +237,7 @@ export function useGridDrag(H: number, onArm: () => void): GridDrag {
     window.addEventListener('keydown', onKey)
     window.addEventListener('dragstart', onDragStart)
     return () => {
+      if (frame) cancelAnimationFrame(frame)
       window.removeEventListener('mousemove', onMove)
       window.removeEventListener('mouseup', onUp)
       window.removeEventListener('keydown', onKey)
