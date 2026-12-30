@@ -440,6 +440,12 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
 
 ### Under the hood
 
+- MEW's first load is about 46 KB lighter again: the part that reads your lines on MEW's own
+  rules (the command grammar, its replies and the check on a choice tapped a day later) now
+  loads as MEW opens, right after the first screen. A line sent or a choice tapped while it
+  loads waits for it and then acts once. One cut off on its way gets a chat line saying a reload
+  brings it, with the "reload MEW" chip; the choice stays ready for the same tap, and your week
+  stays as it is.
 - MEW's first load is about 3 KB lighter again: what the calendar settings do (importing an .ics
   file, connecting Google and adding a calendar, a calendar's visibility and default tag, and
   removing a calendar) now loads with the calendar connection, when the Settings calendar card
