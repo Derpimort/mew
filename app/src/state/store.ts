@@ -68,6 +68,7 @@ import {
   RRULE_DEFAULT_WEEKS,
   splitSeriesFrom,
 } from '../domain/recurrence'
+import { fillSeries } from '../domain/seriesFill'
 import { liveNow } from '../domain/liveNow'
 import {
   aggregates,
@@ -313,12 +314,14 @@ import {
   type Placement,
 } from '../domain/placement'
 import { orderGivesWay, orderKeptText } from '../domain/plannerTerms'
+import { linkKeys } from '../domain/calendarLinks'
 import { planAcross, type PlanItem } from '../domain/planAcross'
 import type { ReplyPreviewCtx } from '../domain/replyPreview'
 import { createNotifier, type NotifyActionId } from '../adapters/notify'
 import { logger } from '../adapters/logger'
 import {
   adoptOrphanedExternals,
+  dropCalendar,
   healAllDayBlocks,
   mergePull,
   syncWindow,
@@ -2317,9 +2320,8 @@ export const useMew = create<MewState>((set, get) => {
   /* tombstone imported events the user deleted or took ownership of (moved/
      edited) — a re-sync (mergePull reads dismissedEvents) won't resurrect them. */
   const dismissExternal = (blocks: Block[]) => {
-    const keys = blocks
-      .filter((b) => b.external)
-      .map((b) => `${b.external!.calId}:${b.external!.eventId}`)
+    /* every copy of the meeting (#80): one on two calendars stays taken over whole */
+    const keys = blocks.flatMap((b) => linkKeys(b.external))
     if (!keys.length) return
     const cur = get().settings
     const next = {
@@ -3569,7 +3571,7 @@ export const useMew = create<MewState>((set, get) => {
     const resized = from.endMin - from.startMin !== week.duration(b)
     const back = {
       ...ghostOf(resized ? 'resize' : 'move', b, from),
-      ...(link ? { relinks: { calId: link.calId, eventId: link.eventId } } : {}),
+      ...(link ? { relinks: { ...link } } : {}),
     }
     const reply = resized
       ? `make ${base} at ${fmtTime(b.startMin)} ${from.endMin - from.startMin} min`
@@ -3655,9 +3657,7 @@ export const useMew = create<MewState>((set, get) => {
             .map((b) => back.get(b.id) ?? b),
           ...adds,
         ])
-        const links = restored
-          .filter((b) => b.external)
-          .map((b) => `${b.external!.calId}:${b.external!.eventId}`)
+        const links = restored.flatMap((b) => linkKeys(b.external))
         if (links.length) liftTombstones(links)
         const first = restored[0]
         if (first) noteReferentId(first.id)
@@ -4024,13 +4024,13 @@ export const useMew = create<MewState>((set, get) => {
   function relinkPutBack(
     b: Block,
     to: { dayKey: string; startMin: number; endMin: number },
-    link: { calId: string; eventId: string }
+    link: NonNullable<Block['external']>
   ): string {
     const back = week
       .move(get().blocks, b.id, to.dayKey, to.startMin, to.endMin - to.startMin)
       .map((x) => (x.id === b.id ? { ...x, external: { ...link } } : x))
     setBlocks(back)
-    liftTombstones([`${link.calId}:${link.eventId}`])
+    liftTombstones(linkKeys(link))
     noteReferentId(b.id)
     const prefs = activePrefsFrom(get().memory, brainOn() ? brainPrefs : null)
     const clash = week.conflictsWith(back, to.dayKey, to.startMin, to.endMin, b.id, prefs)
@@ -4686,6 +4686,33 @@ export const useMew = create<MewState>((set, get) => {
     persistBlocks(blocks)
   }
 
+  /** Task 81: a series removed whole ends where it stops. Its occurrences
+      left behind (the done ones) keep a rule that ends on the last of them,
+      so the fill never brings the series back. */
+  function endSeries(blocks: Block[], removed: Block[]): Block[] {
+    const ended = new Set(removed.flatMap((b) => (b.recurringBlockId ? [b.recurringBlockId] : [])))
+    if (!ended.size) return blocks
+    const last = new Map<string, string>()
+    for (const b of blocks) {
+      const sid = b.recurringBlockId
+      if (sid && ended.has(sid) && b.dayKey > (last.get(sid) ?? '')) last.set(sid, b.dayKey)
+    }
+    return blocks.map((b) => {
+      const end = b.recurringBlockId && b.rrule ? last.get(b.recurringBlockId) : undefined
+      if (!end || (b.rrule!.until && b.rrule!.until <= end)) return b
+      return { ...b, rrule: { ...b.rrule!, until: end } }
+    })
+  }
+
+  /** Task 81: a new series is filled from its anchor through its window, so
+      the next fill goes on from there and never fills a day of it again. */
+  function markSeriesFilled(seriesId: string, from: string, through: string) {
+    const cur = get().settings
+    const settings = { ...cur, seriesFill: { ...cur.seriesFill, [seriesId]: { from, through } } }
+    set({ settings })
+    persistSettings(settings)
+  }
+
   /* ── the tool executor — the only path from a model to the week ─────
      Each function mutates the live week and returns a short factual line.
      Whatever model is talking, these strings are the ground truth it must
@@ -4908,6 +4935,7 @@ export const useMew = create<MewState>((set, get) => {
           )
           continue
         }
+        markSeriesFilled(seriesId, key, windowEnd)
         const cadence = describeRrule(prefd.rrule, key)
         const through = occs[occs.length - 1].dayKey
         lines.push(
@@ -6181,6 +6209,7 @@ export const useMew = create<MewState>((set, get) => {
       const placed = blocks.filter((b) => b.recurringBlockId === seriesId).length
       if (!placed) return `the copy waits: every day in that cadence is full — other days?`
       setBlocks(blocks)
+      markSeriesFilled(seriesId, toKey, windowEnd)
       const cadence = describeRrule(opts.rrule, toKey)
       const through = occs[occs.length - 1].dayKey
       return `Copied — ${base} now repeats ${cadence} ${fmtTime(anchorStart)}–${fmtTime(anchorStart + dur)}, ${placed} block${placed === 1 ? '' : 's'} through ${fmtShortDate(through)}.`
@@ -8153,7 +8182,10 @@ export const useMew = create<MewState>((set, get) => {
        resurrect them; everything else just deletes */
     dismissExternal(removed)
     const keep = new Set(removed.map((b) => b.id))
-    const kept = s.blocks.filter((b) => !keep.has(b.id))
+    const kept = endSeries(
+      s.blocks.filter((b) => !keep.has(b.id)),
+      wholeSeries ? removed : []
+    )
     set({ blocks: kept, nowMs: nowFn() })
     persistBlocks(kept)
     const fromCal = removed.filter((b) => b.external).length
@@ -8441,7 +8473,20 @@ export const useMew = create<MewState>((set, get) => {
     const doneInScope = s.blocks.filter((b) => b.status === 'done' && !b.external && inDayScope(b))
     if (!removed.length && !doneInScope.length)
       return `${scope === 'upcoming' ? 'Everything ahead' : scope === 'week' ? 'The week' : `${scope.charAt(0).toUpperCase()}${scope.slice(1)}`} is already a blank page.`
-    const kept = s.blocks.filter((b) => !inScope(b))
+    /* task 81: a series this clear leaves with nothing open from today on is
+       over, so its rule ends on its last block left (endSeries), and the fill
+       never grows it back, even after a long absence. A clear of today or of
+       the week leaves a series going. */
+    const left = s.blocks.filter((b) => !inScope(b))
+    const ended = removed.filter(
+      (r) =>
+        r.recurringBlockId &&
+        !left.some(
+          (b) =>
+            b.recurringBlockId === r.recurringBlockId && b.status === 'open' && b.dayKey >= todayKey
+        )
+    )
+    const kept = endSeries(left, ended)
     const keptExternal = s.blocks.filter(
       (b) => b.external && b.status === 'open' && b.dayKey >= todayKey
     ).length
@@ -8536,11 +8581,7 @@ export const useMew = create<MewState>((set, get) => {
     /* slice 1b: a calendar event the owner moved became MEW's own copy and its
        source was tombstoned; undo brings the event back, so the next sync keeps
        reading it from the calendar again */
-    liftTombstones(
-      snap.blocks
-        .filter((b) => b.external)
-        .map((b) => `${b.external!.calId}:${b.external!.eventId}`)
-    )
+    liftTombstones(snap.blocks.flatMap((b) => linkKeys(b.external)))
     if (snap.captures.length) persistCaptures(snap.captures)
     persistDeleteCaptures(addedCaptureIds)
     /* a when-&-where offer for a capture the undo took back is withdrawn */
@@ -9154,7 +9195,7 @@ export const useMew = create<MewState>((set, get) => {
            load keeps the flag exact even if load's recovery cleared the table */
         const chatTotal = await storage.countChat().catch(() => loaded.chat.length)
         // merge so settings keys added in newer versions (pet, themeMode, …) backfill
-        const settings = { ...DEFAULT_SETTINGS, ...(loaded.settings ?? {}) }
+        let settings = { ...DEFAULT_SETTINGS, ...(loaded.settings ?? {}) }
         /* the persisted dedupe keys come back before the first tick — a brief
            that fired this morning must not fire again (#285). One heal: a
            ritual that fired INTO the quiet-hours queue dies with the queue on
@@ -9189,6 +9230,9 @@ export const useMew = create<MewState>((set, get) => {
         /* heal blocks whose source calendar is gone (restored backup, cleared
            connections): adopt them as MEW's own so sync can place them again */
         const swept = adoptOrphanedExternals(healed.blocks, settings.calendars)
+        /* task 81: every live series reaches SERIES_AHEAD_WEEKS ahead again */
+        const filled = fillSeries(swept.blocks, settings.seriesFill, bootDay)
+        if (filled.changed) settings = { ...settings, seriesFill: filled.fill }
         /* the day-proposal key (PLANNER slice 6) heals by the same chat-as-truth
            rule: today's key with no proposal in today's chat means the pass
            never landed, so drop the key and it re-runs (the re-run writes a
@@ -9200,7 +9244,7 @@ export const useMew = create<MewState>((set, get) => {
            replay it honestly as `interrupted`, never as a live shimmer (#282) */
         const cards = interruptStoredToolCards(loaded.chat)
         set({
-          blocks: swept.blocks,
+          blocks: filled.blocks,
           captures: loaded.captures,
           chat: cards.msgs,
           chatHasEarlier: chatTotal > loaded.chat.length,
@@ -9210,7 +9254,9 @@ export const useMew = create<MewState>((set, get) => {
           hydrated: true,
           nowMs: nowFn(),
         })
-        if (swept.adopted || healed.healed) persistBlocks(swept.blocks)
+        if (swept.adopted || swept.relinked || healed.healed || filled.added.length)
+          persistBlocks(filled.blocks)
+        if (filled.changed) persistSettings(settings)
         if (cards.flipped.length) persistChat(cards.flipped)
         /* restore safety (M3): a saved row MEW cannot read was kept aside,
            and every other row loaded; said once, on the load that did it */
@@ -9346,6 +9392,21 @@ export const useMew = create<MewState>((set, get) => {
              summary another adopter landed since this install's last sync. */
           if (brainRecordsOn()) void records.drain(true).then(fold)
           else fold()
+        }
+        /* task 81: each new day, every live series reaches a day further. While
+           the owner's next message could still undo a change, the fill waits:
+           a block it added would read as "something else changed" and the
+           undo would decline. The next rollover, or the next start, fills the
+           days it waited, since it fills on from the mark. */
+        const undoOpen = !!preMutationSnapshot && (snapshotHolds || turnInFlight)
+        const filled = undoOpen
+          ? null
+          : fillSeries(get().blocks, get().settings.seriesFill, todayKey)
+        if (filled?.added.length) setBlocks(filled.blocks)
+        if (filled?.changed) {
+          const settings = { ...get().settings, seriesFill: filled.fill }
+          set({ settings })
+          persistSettings(settings)
         }
         set({ lastTickDay: todayKey, guardUntilMin: null, guardDayKey: null })
         clearReferent() // a new day: yesterday's "it" no longer means anything (#320)
@@ -9536,6 +9597,9 @@ export const useMew = create<MewState>((set, get) => {
         const failed: string[] = []
         let lastModelErr: unknown = null // why a model adapter threw, for honest fallback copy
 
+        /* the week as this turn found it: the floor's line names what the floor
+           changed since (task 95) */
+        const turnMark = weekMark()
         for (const adapter of adapters) {
           /* the one per-chunk paint path (streamedReply, #281) — each text
              delta repaints the same growing message row. Assigned to speak's
@@ -9602,10 +9666,20 @@ export const useMew = create<MewState>((set, get) => {
               /* a transport that knows the fixing step says it itself (ACCESS:
                  not installed, signed out, usage limit) — its ready line wins */
               const own = mewNoteOf(lastModelErr)
+              /* task 95 (D-M1): when the floor acted, the change is done, and the
+                 line says so by name. A transport's own line says only its fixing
+                 step: asked to send the message again, the owner would have the
+                 floor act on it a second time (a relative move twice, a capture
+                 doubled). */
+              const done = acted ? changedSince(turnMark) : []
+              const handled =
+                own && acted
+                  ? `(${own}. I handled this one myself, and ${done.length ? `it's done: ${joinHuman(done)}` : `what's above stands`}.)`
+                  : null
               post([
                 mewMsg(
                   own
-                    ? `(${own} — I handled this one myself.)`
+                    ? (handled ?? `(${own} — I handled this one myself.)`)
                     : kind === 'auth'
                       ? `(your API key was rejected — open Settings to check it. I handled this one myself.)`
                       : kind === 'model'
@@ -11709,8 +11783,9 @@ export const useMew = create<MewState>((set, get) => {
         calendars: s.settings.calendars.filter((c) => c.id !== calId),
         matrix: Object.fromEntries(Object.entries(s.settings.matrix).filter(([k]) => k !== calId)),
       }
-      /* drop this calendar's inbound blocks from the week */
-      const blocks = s.blocks.filter((b) => b.external?.calId !== calId)
+      /* drop this calendar's inbound blocks from the week; a meeting another
+         connected calendar also carries stays, following that copy (#80) */
+      const { blocks } = dropCalendar(s.blocks, calId)
       /* no live google left ⇒ nothing to reconnect to — the pause dies with it */
       const liveLeft = settings.calendars.some((c) => c.kind === 'live' && c.provider === 'google')
       set({ settings, blocks, ...(liveLeft ? {} : { needsReconnect: false }) })
@@ -11757,7 +11832,8 @@ export const useMew = create<MewState>((set, get) => {
           calendars: live,
           matrix: get().settings.matrix,
           now: new Date(nowFn()),
-          dismissed: dismissedSet(),
+          /* read once the listing is in (#80): a takeover mid-fetch stays one */
+          dismissed: dismissedSet,
           getBlocks: () => get().blocks,
           setBlocks: (blocks) => {
             prePull ??= get().blocks
@@ -11814,20 +11890,29 @@ export const useMew = create<MewState>((set, get) => {
       const s = get()
       const todayKey = dayKey(new Date(s.nowMs))
       const calId = events[0]?.calId ?? 'demo@sim'
-      /* a synthetic source calendar so mergePull tags/keys the events exactly
+      const listing = events.map((e) => ({ calId, dayKey: todayKey, ...e }))
+      /* each event's own calendar: one in Settings keeps its name, tag and
+         order, so a meeting on two calendars is one simulated pull (#80). Any
+         other is a synthetic source, so mergePull tags/keys the events exactly
          as a live pull would; it never enters Settings, so a later hydrate's
          orphan sweep adopts anything left behind — self-healing by design */
-      const cal: ConnectedCalendar = {
-        id: calId,
-        name: 'Simulated',
-        who: 'dev seam',
-        provider: 'google',
-        kind: 'simulated',
-        defaultTag: 'work',
-      }
-      const listing = events.map((e) => ({ calId, dayKey: todayKey, ...e }))
+      const ids = new Set(listing.map((e) => e.calId))
+      const known = s.settings.calendars.filter((c) => ids.has(c.id))
+      const cals: ConnectedCalendar[] = [
+        ...known,
+        ...[...ids]
+          .filter((id) => !known.some((c) => c.id === id))
+          .map((id): ConnectedCalendar => ({
+            id,
+            name: 'Simulated',
+            who: 'dev seam',
+            provider: 'google',
+            kind: 'simulated',
+            defaultTag: 'work',
+          })),
+      ]
       const prev = s.blocks
-      const pulled = mergePull(prev, listing, [cal], syncWindow(new Date(s.nowMs)), dismissedSet())
+      const pulled = mergePull(prev, listing, cals, syncWindow(new Date(s.nowMs)), dismissedSet())
       if (pulled.added || pulled.updated || pulled.removed) {
         setBlocks(pulled.blocks)
         offerRescues(prev)
