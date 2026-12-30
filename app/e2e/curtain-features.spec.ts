@@ -94,9 +94,39 @@ function unlike(looks: Look[], reference: Look[]): string[] {
   })
 }
 
+/** The tour's answer is on disk. boot()'s "Skip all" is saved a moment after
+    the scrim goes, and a plain reload aborts a write still on its way, so the
+    second visit would open on the tour again. */
+const tourSaved = (page: Page) =>
+  page.waitForFunction(
+    () =>
+      new Promise<boolean>((done) => {
+        const open = indexedDB.open('mew')
+        /* a missing database is not made here */
+        open.onupgradeneeded = () => open.transaction?.abort()
+        open.onerror = () => done(false)
+        open.onsuccess = () => {
+          const db = open.result
+          const get = db.transaction('kv', 'readonly').objectStore('kv').get('settings')
+          get.onsuccess = () => {
+            db.close()
+            const kv = get.result as { value?: { hasSeenOnboarding?: boolean } } | undefined
+            done(!!kv?.value?.hasSeenOnboarding)
+          }
+          get.onerror = () => {
+            db.close()
+            done(false)
+          }
+        }
+      }),
+    undefined,
+    { timeout: 10_000 }
+  )
+
 /** The first visit seeds the week and closes the tour; the second is the one read. */
 async function secondVisit(page: Page, route?: Parameters<Page['route']>[1]) {
   await boot(page)
+  await tourSaved(page)
   if (route) await page.route(FEATURES, route)
   await page.addInitScript(watchLift)
   await page.reload()
