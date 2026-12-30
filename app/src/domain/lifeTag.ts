@@ -3,7 +3,9 @@
    something of the owner's says otherwise: the rule's own tag (a priority's
    area) or the owner's hand (tagBy 'owner'). Teaching a rule never changes a
    tag by itself (round-299 R1, replacing ruling 4340 A): a name the root
-   reads as work ("team review", "deck prep") stays work. One source decides
+   reads as work ("team review", "deck prep") stays work, and a name whose
+   tag is the root's speaks only where the title's own root agrees, so a
+   "run" rule leaves "Run payroll" as the root reads it. One source decides
    (workThing's, in parse.ts). A float's own name is apart from work: it takes
    its use's tag, else private. Every count that says "work" reads tag 'work'
    only, so with the tags right the counts are right: new blocks take the tag
@@ -18,10 +20,13 @@ import type { Block, MemoryEvent, PrefPayload, Tag } from './types'
 /** the planner kinds that name a part of the owner's life */
 const NAMING = new Set<PrefPayload['kind']>(['priority', 'budget', 'anchor', 'flex', 'float'])
 
-/** A name the rulebook keeps and the tag a block it names takes (null: work). */
+/** A name the rulebook keeps and the tag a block it names takes (null:
+    work). `root`: that tag is the root's reading of the name, not the owner's
+    word or a float's own, so it speaks only where the title's root agrees. */
 export interface LifeName {
   key: string
   tag: Tag | null
+  root: boolean
 }
 
 /** Every name the rulebook keeps, the most specific (longest) first. */
@@ -32,7 +37,12 @@ export function lifeNames(prefs: readonly PrefPayload[]): LifeName[] {
     if (!key || out.has(key)) return
     const own = ownTag(name, prefs)
     const tag = own ?? inferTag(name)
-    out.set(key, { key, tag: tag !== 'work' ? tag : float && !own ? 'private' : null })
+    const floatOwn = tag === 'work' && float && !own
+    out.set(key, {
+      key,
+      tag: tag !== 'work' ? tag : floatOwn ? 'private' : null,
+      root: !own && !floatOwn,
+    })
   }
   for (const p of prefs) {
     if (!NAMING.has(p.kind)) continue
@@ -50,10 +60,15 @@ export function lifeTagIn(title: string, names: readonly LifeName[]): Tag | null
   return lifeNameIn(title, names)?.tag ?? null
 }
 
-/** The most specific name in `names` that holds `title`. */
+/** The most specific name in `names` that holds `title`. A name whose tag
+    is the root's holds it only where the title's own root reads the same
+    (reviewer-gate on c836970: a "run" rule took "Run payroll" to health). */
 function lifeNameIn(title: string, names: readonly LifeName[]): LifeName | undefined {
   const t = ` ${prefMatchKey(title)} `
-  return names.find((n) => t.includes(` ${n.key} `))
+  let root: Tag | undefined
+  return names.find(
+    (n) => t.includes(` ${n.key} `) && (!n.root || (n.tag ?? 'work') === (root ??= inferTag(title)))
+  )
 }
 
 /** The tag a title takes when a rule names it apart from work; null otherwise. */

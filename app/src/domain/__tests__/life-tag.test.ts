@@ -117,6 +117,61 @@ describe('round-299 R1: a run or a swim is health when the title is the activity
   })
 })
 
+describe('round-299 R1, both doors: a taught rule of the same word leaves the near misses as the root reads them', () => {
+  /* reviewer-gate on c836970: a rule named "run" or "swim" (a standing time,
+     a budget) took every title holding the word to health. A name whose tag
+     comes from the root speaks only where the title's own root agrees. */
+  const TAUGHT: PrefPayload[] = [
+    rule('anchor', 'run', { t: 'anchor', atMin: 7 * 60, durationMin: 45, toleranceMin: 30 }),
+    rule('budget', 'swim', { t: 'budget', unit: 'min', floor: 60 }),
+  ]
+  const NEAR = [
+    'Release dry run',
+    'Run payroll',
+    'Test run',
+    'run the numbers',
+    'Dry run of the demo',
+    'Swim lane review',
+  ]
+  const ACTIVE = ['run', 'Morning run', 'run 5k', 'Evening swim', 'swim 20 laps']
+
+  it.each(NEAR)('%s stays work with a rule of the same word taught', (title) => {
+    expect(inferTag(title)).toBe('work')
+    expect(lifeTag(title, TAUGHT)).toBeNull()
+    expect(placeTag(title, 'work', TAUGHT)).toBe('work')
+  })
+
+  it.each(ACTIVE)('%s is health through the rule as through the root', (title) => {
+    expect(inferTag(title)).toBe('health')
+    expect(placeTag(title, 'work', TAUGHT)).toBe('health')
+  })
+
+  it('stored near misses are left as they are and their history counts as work; the activity moves', () => {
+    const blocks = [...NEAR, 'Morning run'].map((title) => block({ id: title, title }))
+    const out = relabelLife(blocks, TAUGHT)
+    expect(out.changed.map((b) => [b.title, b.tag])).toEqual([['Morning run', 'health']])
+    expect(out.names).toEqual(['run'])
+    const events: MemoryEvent[] = NEAR.map((title, i) => ({
+      id: `n${i}`,
+      ts: i,
+      kind: 'completed',
+      dayKey: TUE,
+      title,
+      tag: 'work',
+      deep: true,
+      plannedMin: 60,
+      startMin: 9 * 60,
+      endMin: 10 * 60,
+    }))
+    expect(livedEvents(events, TAUGHT, [])).toBe(events)
+  })
+
+  it("the owner's word still moves one: a priority that gives run the health area takes Run payroll too", () => {
+    const own = [...TAUGHT, rule('priority', 'run', { t: 'priority', rank: 1, tag: 'health' })]
+    expect(placeTag('Run payroll', 'work', own)).toBe('health')
+  })
+})
+
 describe('round-299 R1: teaching a rule never changes a tag by itself', () => {
   const anchor = (match: string, atMin: number) =>
     rule('anchor', match, { t: 'anchor', atMin, durationMin: 60, toleranceMin: 30 })
