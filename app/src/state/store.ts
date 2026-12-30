@@ -3496,12 +3496,13 @@ export const useMew = create<MewState>((set, get) => {
   /* the brain lines MEW holds for a heads-up and the Monday review */
   const heldBrain = () => [...Object.values(personRecall).flat(), ...(weekColor?.lines ?? [])]
   /* SEC 5b (task 163): the outside text the week holds now (outsideOf): each calendar
-     event's names, the brain lines MEW holds, and each standing rule's match that keeps
-     where its words came from. Kept while the week, the calendars, those lines and the
-     rulebook stay as they are, so a turn that changes nothing reads it (and leaks'
-     index of it) once. */
+     event's names, the brain lines MEW holds, each standing rule's match and (SEC 5c)
+     each inbox capture's title that keeps where its words came from. Kept while the
+     week, the inbox, the calendars, those lines and the rulebook stay as they are, so
+     a turn that changes nothing reads it (and leaks' index of it) once. */
   let outsideKept: {
     blocks: Block[]
+    captures: Capture[]
     calendars: ConnectedCalendar[]
     lines: string
     memory: MemoryEvent[]
@@ -3509,13 +3510,14 @@ export const useMew = create<MewState>((set, get) => {
     outside: Outside
   } | null = null
   const outsideNow = (): Outside => {
-    const { blocks, settings, memory } = get()
+    const { blocks, captures, settings, memory } = get()
     const brain = heldBrain()
     const lines = brain.join('\n')
     const prefs = brainOn() ? brainPrefs : null
     const kept = outsideKept
     if (
       kept?.blocks === blocks &&
+      kept.captures === captures &&
       kept.calendars === settings.calendars &&
       kept.lines === lines &&
       kept.memory === memory &&
@@ -3523,8 +3525,8 @@ export const useMew = create<MewState>((set, get) => {
     )
       return kept.outside
     const marked = activePrefsFrom(memory, prefs).filter((p) => p.takenFrom != null || p.fromBrain)
-    const outside = outsideOf(blocks, settings.calendars, brain, marked)
-    outsideKept = { blocks, calendars: settings.calendars, lines, memory, prefs, outside }
+    const outside = outsideOf(blocks, settings.calendars, brain, marked, captures)
+    outsideKept = { blocks, captures, calendars: settings.calendars, lines, memory, prefs, outside }
     return outside
   }
   /* SEC 5b: the brain lines the model was handed (a turn's <brain-recall>, its
@@ -7461,6 +7463,10 @@ export const useMew = create<MewState>((set, get) => {
     const now = new Date(s.nowMs)
     const todayKey = dayKey(now)
     let blocks = s.blocks
+    /* SEC 5c (task 218): a place in an inbox capture's words (plan my week's picks)
+       keeps the capture's mark, as a place in an invite's words does */
+    const placeIn: typeof week.place = (on, spec, ...more) =>
+      week.place(on, { titleFrom: markOf(spec.title, s.captures), ...spec }, ...more)
     const lines: string[] = []
     const mealNotes: string[] = [] // #323: one aside per meal the guardrail moved or named
     /* PLANNER slice 1: a place whose asked span is held lands at the best
@@ -7664,7 +7670,7 @@ export const useMew = create<MewState>((set, get) => {
         madeSeries.push(seriesId)
         const microRest = tag === 'rest' && durationMin <= 20
         for (const occ of occs) {
-          const made = week.place(blocks, {
+          const made = placeIn(blocks, {
             title: p.title,
             tag,
             dayKey: occ.dayKey,
@@ -7942,7 +7948,7 @@ export const useMew = create<MewState>((set, get) => {
       const rested = pick ? (ordered?.yields ?? []) : []
       if (rested.length) blocks = blocks.filter((b) => !rested.some((y) => y.id === b.id))
       let placed = pick
-        ? week.place(blocks, {
+        ? placeIn(blocks, {
             title: p.title,
             tag,
             dayKey: pick.dayKey,
@@ -7954,7 +7960,7 @@ export const useMew = create<MewState>((set, get) => {
           })
         : auto && key < todayKey
           ? null
-          : week.place(
+          : placeIn(
               blocks,
               {
                 title: p.title,
@@ -7998,7 +8004,7 @@ export const useMew = create<MewState>((set, get) => {
           { todayKey, nowMin: minOfDay(now), hours: planHours, prefs, bufferMin }
         )
         if (found.best) {
-          placed = week.place(blocks, {
+          placed = placeIn(blocks, {
             title: p.title,
             tag,
             dayKey: found.best.dayKey,
@@ -8182,6 +8188,7 @@ export const useMew = create<MewState>((set, get) => {
         status: 'open',
         tag: b.tag,
         durationMin: week.duration(b),
+        ...keptMarks(b), // SEC 5c (task 218): its words keep where they came from
       }))
       set((st) => ({ captures: [...st.captures, ...caps] }))
       persistCaptures(caps)
@@ -10573,6 +10580,7 @@ export const useMew = create<MewState>((set, get) => {
       createdAt: nowFn(),
       status: 'open',
       ...(opts.durationMin != null ? { durationMin: opts.durationMin } : {}),
+      titleFrom: markOf(clean, get().blocks), // SEC 5c (task 218): an invite's words
     }
     set((st) => ({ captures: [...st.captures, capture] }))
     persistCaptures([capture])
@@ -11829,6 +11837,7 @@ export const useMew = create<MewState>((set, get) => {
       durationMin,
       ...(prefd.protected != null ? { protected: prefd.protected } : {}),
       ...(prefd.attention != null ? { attention: prefd.attention } : {}),
+      ...keptMarks(cap), // SEC 5c (task 218): the capture's words keep their mark
     })
     if (!placed) return false
     const todayKey = dayKey(new Date(s.nowMs))
@@ -15046,6 +15055,7 @@ export const useMew = create<MewState>((set, get) => {
                 dayKey: todayKey,
                 startMin: minOfDay(now),
                 durationMin: Math.max(15, Number(payload.durMin) || 30),
+                ...keptMarks(cap), // SEC 5c (task 218)
               })
               if (placed) {
                 setBlocks([...s.blocks, placed])
@@ -16195,6 +16205,7 @@ export const useMew = create<MewState>((set, get) => {
               createdAt: nowFn(),
               status: 'placed',
               placedBlockId: placed.id,
+              ...keptMarks(placed), // SEC 5c (task 218)
             }
             setBlocks([...s.blocks, placed])
             set((st) => ({ captures: [...st.captures, cap] }))
@@ -16210,7 +16221,13 @@ export const useMew = create<MewState>((set, get) => {
         /* no free slot today — keep it, don't drop it: an open capture, with
            copy that says exactly what happened (acceptance: "No free slot
            today—captured as open"). */
-        const cap: Capture = { id: uid(), title: clean, createdAt: nowFn(), status: 'open' }
+        const cap: Capture = {
+          id: uid(),
+          title: clean,
+          createdAt: nowFn(),
+          status: 'open',
+          titleFrom: markOf(clean, s.blocks), // SEC 5c (task 218): an invite's words
+        }
         set((st) => ({ captures: [...st.captures, cap] }))
         persistCaptures([cap])
         return {
@@ -16223,7 +16240,13 @@ export const useMew = create<MewState>((set, get) => {
          turn — it waits quietly in the rail/search until you place it. This is
          the one capture path that deliberately skips fireEventNudges, because a
          quick-capture is "jot it and move on", not "let's find a slot now". */
-      const cap: Capture = { id: uid(), title: clean, createdAt: nowFn(), status: 'open' }
+      const cap: Capture = {
+        id: uid(),
+        title: clean,
+        createdAt: nowFn(),
+        status: 'open',
+        titleFrom: markOf(clean, get().blocks), // SEC 5c (task 218): an invite's words
+      }
       set((st) => ({ captures: [...st.captures, cap] }))
       persistCaptures([cap])
       return { kind: 'open' as const, message: `Captured: ${clean}` }
@@ -16241,6 +16264,7 @@ export const useMew = create<MewState>((set, get) => {
         ...(opts?.tag ? { tag: opts.tag } : {}),
         ...(opts?.durationMin != null ? { durationMin: opts.durationMin } : {}),
         ...(opts?.energy ? { energy: opts.energy } : {}),
+        titleFrom: markOf(clean, get().blocks), // SEC 5c (task 218): an invite's words
       }
       set((st) => ({ captures: [...st.captures, item] }))
       persistCaptures([item])

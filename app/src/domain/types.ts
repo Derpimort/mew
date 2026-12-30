@@ -121,6 +121,13 @@ export interface Capture {
       proactive offer fires at most once per item per day. "not now" sets it too —
       a dismissal keeps the item waiting without re-nagging the same day. */
   lastOfferedDay?: string
+  /** SEC 5c (task 218): where the capture's words came from, as on a block: the
+      calendar whose event it was (takenFrom), or whose invite its words repeat
+      (titleFrom). A capture made from a block keeps the block's marks and the block
+      placed from it takes them back, so the model reads the words quoted on the way
+      through the inbox; what the owner reads is unchanged. */
+  takenFrom?: string
+  titleFrom?: string
 }
 
 /** #348: the inbox's name for a captured intent that holds no time (MEW law:

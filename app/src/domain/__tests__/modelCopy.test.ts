@@ -19,7 +19,7 @@ import {
 import { keptMarks, modelTitle, wordsFrom, wordsMark } from '../outsideText'
 import { budgetLine, prefLine, priorityLine } from '../planPrefs'
 import { inert, quoted } from '../quoted'
-import type { Block, ConnectedCalendar, PrefPayload } from '../types'
+import type { Block, Capture, ConnectedCalendar, PrefPayload } from '../types'
 import { place } from '../week'
 
 const CALENDARS: ConnectedCalendar[] = [
@@ -519,4 +519,59 @@ describe("SEC 5d: a new block under an invite's words keeps the invite's mark", 
       `BENCH task 222, a start's marking pass on a year (${own.length} own blocks, ${titles.length} invites, ${invites.length} events): ${pass.toFixed(1)} ms (median of 7); markOf block by block, round 1's way: ${perBlock.toFixed(1)} ms (median of 3)`
     )
   }, 60_000)
+})
+
+/* SEC 5c (task 218): an inbox capture keeps where its words came from, as a block
+   does: its marks pass from the block it was made of and back to the block placed
+   from it, its title is outside text while the mark stands, and a place in its words
+   takes its mark. */
+describe("SEC 5c: an inbox capture's words keep their mark", () => {
+  const capture = (title: string, mark: Pick<Capture, 'takenFrom' | 'titleFrom'> = {}) =>
+    ({ id: `cap-${title}`, title, createdAt: 1, status: 'open', ...mark }) as Capture
+
+  it("keptMarks passes a block's marks to a capture and a capture's back", () => {
+    const own = { ...block('own', 'Vendor review — prep notes'), takenFrom: 'cal-work' }
+    expect(keptMarks(event('Vendor review'))).toEqual({
+      takenFrom: 'cal-work',
+      titleFrom: undefined,
+    })
+    expect(keptMarks(own)).toEqual({ takenFrom: 'cal-work', titleFrom: undefined })
+    expect(keptMarks(capture('Vendor review', { titleFrom: 'cal-work' }))).toEqual({
+      takenFrom: undefined,
+      titleFrom: 'cal-work',
+    })
+    expect(keptMarks(capture('call the bank'))).toEqual({
+      takenFrom: undefined,
+      titleFrom: undefined,
+    })
+  })
+
+  it("a marked capture's title is outside text while it stands; a capture of the owner's own words is not", () => {
+    const marked = capture('Vendor review — prep notes for Dana', { takenFrom: 'cal-work' })
+    const outside = outsideOf(
+      [],
+      CALENDARS,
+      [],
+      [],
+      [marked, capture('call the bank, then the vendor')]
+    )
+    expect(modelCopy('Vendor review — prep notes for Dana waits in your inbox.', outside)).toBe(
+      '[calendar "Work"] "Vendor review — prep notes for Dana" waits in your inbox.'
+    )
+    expect(modelCopy('call the bank, then the vendor waits too.', outside)).toBe(
+      'call the bank, then the vendor waits too.'
+    )
+    expect(modelTitle(marked, CALENDARS)).toBe(
+      '[calendar "Work"] "Vendor review — prep notes for Dana"'
+    )
+  })
+
+  it("a title in a marked capture's words takes its mark; one in other words takes none", () => {
+    const words = [capture('Vendor review — prep notes for Dana', { titleFrom: 'cal-work' })]
+    expect(markOf('Vendor review — prep notes', words)).toBe('cal-work')
+    expect(markOf('Board prep', words)).toBeUndefined()
+    expect(
+      markOf('Vendor review — prep notes', [capture('Vendor review — prep notes')])
+    ).toBeUndefined()
+  })
 })

@@ -129,6 +129,10 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   still plans and gives way like any of your own pieces, and what you read on screen is the same.
   A block an earlier version placed that way takes the quote at the next start, while its invite
   is still in your week.
+- An item in your inbox keeps that quote too. An event's own copy now gives its time on an
+  over-full day like any of your pieces and waits in the inbox as the calendar's words; an item you
+  or the model capture in an invite's words is the invite's as well. Placed again from the inbox,
+  the block keeps the quote. What you read on screen is the same.
 - An ask now lands even when the day you named is full. "Block 1h for taxes today" at 22:00 holds
   tomorrow morning and puts 22:00–23:00 beside it as one tap, saying it runs 30 minutes past your
   usual end; that tap moves the same block, and one undo brings it back. Moves, copies, the inbox,

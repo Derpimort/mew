@@ -259,19 +259,27 @@ export const scriptedModel = {
   chunks: [] as string[],
   midTurn: null as null | ((exec: ToolExecutor) => void | Promise<void>),
   ctxToday: null as string | null,
+  /** the thread the last turn handed the model: the words it reads */
+  thread: null as null | { role: string; text: string }[],
   reset() {
     this.chunks = []
     this.midTurn = null
     this.ctxToday = null
+    this.thread = null
   },
 }
 
 export const aiAdapterMock = () => ({
   createAiAdapter: (spec: { provider: string }) => ({
     id: spec.provider,
-    async *converse(_thread: unknown, ctx: { todayKey: string }, exec: ToolExecutor) {
+    async *converse(
+      thread: { role: string; text: string }[],
+      ctx: { todayKey: string },
+      exec: ToolExecutor
+    ) {
       if (spec.provider !== 'ollama') throw Object.assign(new Error('offline'), { statusCode: 503 })
       scriptedModel.ctxToday = ctx.todayKey
+      scriptedModel.thread = thread
       const [first, ...rest] = scriptedModel.chunks
       if (first) yield first
       await scriptedModel.midTurn?.(exec)
