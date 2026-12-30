@@ -528,6 +528,35 @@ describe('MEMORY S4 — reconcile', () => {
     expect(onBrain(slug)).toMatchObject({ status: 'active', event: { id: pref.id } })
   })
 
+  it('a page deleted in gbrain by a clock behind this one is still a forget, and the line says so truly', async () => {
+    const { pref, slug } = await gymAtSeven()
+
+    /* the brain's clock runs a minute behind: its delete is dated before
+       the rule it let go */
+    brainSide.softDelete(slug)
+    h.pages.get(slug)!.deletedAt = pref.ts - 60_000
+    await relaunch()
+
+    /* the page held this device's copy when it was deleted: the rule goes,
+       dated just after that copy, and the one line says what happened */
+    expect(activePrefsFrom(memory(), null)).toEqual([])
+    expect(newest('forgotten_pref')).toMatchObject({ ts: pref.ts + 1, pref: { match: 'gym' } })
+    expect(mewSaid(/^From your brain/).map((m) => m.body)).toEqual([
+      'From your brain: let go of gym, whose page was deleted there. I plan with that from now on; say "undo that" to keep what I had.',
+    ])
+    expect((await offeredBack(pref.ts + 1)).map((k) => k.match)).toEqual(['gym'])
+    await say('add gym tomorrow')
+    expect(placed(/gym/i)?.startMin).not.toBe(7 * 60)
+
+    /* and the next sync agrees: nothing more is said or sent */
+    const calls = h.calls.length
+    await nextSync()
+    expect(mewSaid(/^From your brain/)).toHaveLength(1)
+    expect(
+      h.calls.slice(calls).filter((c) => c.startsWith('put') || c.startsWith('restore'))
+    ).toEqual([])
+  })
+
   it('a learned rule whose page was deleted in gbrain comes back with one tap from Settings', async () => {
     await boot()
     useMew.getState().confirmTaskRule(rule('deep work', 90))

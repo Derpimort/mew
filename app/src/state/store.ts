@@ -330,8 +330,7 @@ const records = createBrainSync({
   adopt: (batch) => useMew.getState().adoptBrainRecords(batch),
   /* MEMORY S6: the way back, kept before the move sends anything */
   safetyBackup: () => writeSafetyBackup(() => storage.exportJson()),
-  movedIn: (move) =>
-    useMew.getState().adoptBrainRecords({ put: [], del: [], notes: [movedInLine(move)] }),
+  movedIn: (move) => useMew.getState().brainMovedIn(move),
 })
 
 /* MEMORY S6: the two answers to the once-only ask about your own gbrain */
@@ -785,6 +784,9 @@ export interface MewState {
   /** MEMORY S4: what a reconcile took from the brain, already saved on the
       device, joins memory; one receipt line offers "undo that". */
   adoptBrainRecords(batch: BrainAdoption): void
+  /** MEMORY S6: the move's one receipt; it takes the place of the answer to
+      "keep it in my brain" when that answer is still waiting for it. */
+  brainMovedIn(move: BrainMove): void
   /** MEMORY S6: the rules a delete in the brain let go here, with the rows
       each had, for the memory console to offer back (none while brain
       records are off). */
@@ -1983,9 +1985,6 @@ export const useMew = create<MewState>((set, get) => {
     void brain.ingest(blockEventPage(b, kind, b.dayKey, atMin, known))
   }
 
-  /* MEMORY S6: with your own gbrain, MEW asks once whether the brain keeps
-     its memory, since memory would then leave this device. The built-in
-     brain needs no ask: it runs on this machine. */
   /* MEMORY S6b: put back the copy from before a restore: the local data,
      and with brain records on, the brain's pages as they were. The steps
      are kept in the brain ledger, so one cut off anywhere is finished by
@@ -2070,6 +2069,13 @@ export const useMew = create<MewState>((set, get) => {
       log.warn('restore/put-back', { note: 'the next start finishes it' }, err)
     )
   }
+
+  /* MEMORY S6: with your own gbrain, MEW asks once whether the brain keeps
+     its memory, since memory would then leave this device. The built-in
+     brain needs no ask: it runs on this machine. */
+  /* the answer to "keep it in my brain", until the move's receipt takes its
+     place (one line, not two) */
+  let yesLine: string | null = null
 
   function maybeAskBrainRecords() {
     const s = get()
@@ -8038,13 +8044,13 @@ export const useMew = create<MewState>((set, get) => {
       if (choice.id === BRAIN_RECORDS_YES || choice.id === BRAIN_RECORDS_HERE) {
         const yes = choice.id === BRAIN_RECORDS_YES
         get().updateSettings({ brainRecords: yes })
-        post([
-          mewMsg(
-            yes
-              ? 'Done: your brain keeps my memory from now on, and every change is saved here first.'
-              : 'Done: my memory stays on this device. Switch it to your brain anytime in Settings.'
-          ),
-        ])
+        const answer = mewMsg(
+          yes
+            ? 'Done: your brain keeps my memory from now on, and every change is saved here first.'
+            : 'Done: my memory stays on this device. Switch it to your brain anytime in Settings.'
+        )
+        yesLine = yes ? answer.id : null
+        post([answer])
         return
       }
       /* a drift drop chip (#12) re-runs its exactness guard with the pick's own
@@ -9290,6 +9296,15 @@ export const useMew = create<MewState>((set, get) => {
       if (receipt)
         msgs.push(choicesMsg(receipt, [{ id: 'undo', label: 'undo that', reply: 'undo that' }]))
       if (msgs.length) post(msgs)
+    },
+    brainMovedIn(move) {
+      const line = movedInLine(move)
+      const answer = yesLine ? get().chat.find((m) => m.id === yesLine) : undefined
+      yesLine = null
+      if (!answer) return post([mewMsg(line)])
+      const updated = { ...answer, body: line }
+      set((s) => ({ chat: s.chat.map((m) => (m.id === answer.id ? updated : m)) }))
+      persistChat([updated])
     },
 
     /* ── weekly review (#346) ──────────────────────────────────────────

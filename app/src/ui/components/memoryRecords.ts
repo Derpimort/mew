@@ -77,8 +77,47 @@ export const KEPT_FOR_MS = 30 * 86_400_000
 /** A rule a delete in the brain let go here: when, and the rows it had
     (MEMORY S4 keeps them in the ledger; syncStore's KeptRule). */
 export interface KeptRuleRows {
+  /** refId of the rule (the ledger's KeptRule carries it) */
+  ref?: string
   at: number
   rows: readonly MemoryEvent[]
+}
+
+/** The won't-learn list as the owner made it. A delete in the brain retires a
+    learned rule here with a dismissal of its own, dated when it was let go
+    (the ledger keeps that time); that rule is listed once, under "let go",
+    never as the owner's call. A bring-back or "let me learn it" removes that
+    dismissal, so there is at most one per rule. */
+export function ownDismissals(
+  dismissed: readonly string[],
+  kept: readonly KeptRuleRows[],
+  memory: readonly MemoryEvent[]
+): string[] {
+  const letGoAt = new Map<string, number>()
+  for (const k of kept)
+    if (k.ref?.startsWith('learned_rule:')) letGoAt.set(k.ref.slice('learned_rule:'.length), k.at)
+  return dismissed.filter((m) =>
+    memory.some(
+      (e) => e.kind === 'dismissed_rule' && e.rule?.match === m && e.ts !== letGoAt.get(m)
+    )
+  )
+}
+
+/** Where focus goes once a bring-back takes its row away: the next "bring it
+    back", or after the last one the rule's own row, else the card heading;
+    never the page body. */
+export function focusAfterBringBack(
+  card: Pick<ParentNode, 'querySelectorAll' | 'querySelector'>,
+  match: string,
+  index: number
+): void {
+  const buttons = [...card.querySelectorAll<HTMLElement>('[data-claim="kept"] button')]
+  const rows = [...card.querySelectorAll<HTMLElement>('[data-match]')]
+  const target =
+    buttons[Math.min(index, buttons.length - 1)] ??
+    rows.find((el) => el.dataset.match === match) ??
+    card.querySelector<HTMLElement>('h2')
+  target?.focus()
 }
 
 /** A rule the console offers back: let go by a delete in the brain in the
