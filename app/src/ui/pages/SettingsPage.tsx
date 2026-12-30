@@ -28,7 +28,7 @@ import { backupPath, isTauri, openBackupFolder } from '../../adapters/desktop'
 import { usePetPalette } from '../components/petPalette'
 import { NoticedCard } from '../components/NoticedCard'
 import { MemoryConsole } from '../components/MemoryConsole'
-import { keptRules, recordsView } from '../components/memoryRecords'
+import { keptRules, recordsView, type KeptRuleRows } from '../components/memoryRecords'
 import { brainRecordsStatus, brainRecordsWanted, onBrainRecordsStatus } from '../../state/brainSync'
 import { memoryConsole } from '../../domain/console'
 import { ApiKeySetupFlow } from '../components/ApiKeySetupFlow'
@@ -274,13 +274,25 @@ function MemoryConsoleFromStore() {
       energy: energyProfile(memory, agg, now), // #15: the band × task-type rows
     })
   }, [memory, nowMs, settings, brainPrefs])
-  /* MEMORY S6: rules let go in the last 30 days, offered back */
-  const kept = useMemo(() => keptRules(memory, nowMs), [memory, nowMs])
+  /* MEMORY S6: rules a delete in the brain let go in the last 30 days,
+     offered back; read again whenever memory changes (a sync can add one) */
+  const loadKept = useMew((s) => s.keptRules)
+  const bringBackRule = useMew((s) => s.bringBackRule)
+  const [keptRows, setKeptRows] = useState<KeptRuleRows[]>([])
+  useEffect(() => {
+    let live = true
+    void loadKept().then((k) => live && setKeptRows(k))
+    return () => {
+      live = false
+    }
+  }, [loadKept, memory, recordsOn])
+  const kept = useMemo(() => keptRules(keptRows, memory, nowMs), [keptRows, memory, nowMs])
   return (
     <MemoryConsole
       data={data}
       records={records}
       kept={kept}
+      onBringBack={bringBackRule}
       onConfirm={confirmTaskRule}
       onForget={forgetRule}
       onReEnable={reEnableRule}

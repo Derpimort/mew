@@ -76,7 +76,7 @@
    carries none of it. */
 
 import type { BrainPort } from '../adapters/brain/types'
-import type { OutboxLedger } from '../adapters/brain/syncStore'
+import type { KeptRule, OutboxLedger } from '../adapters/brain/syncStore'
 import type { MemoryEvent } from '../domain/types'
 
 /* The switch, set from the setting (brainRecordsWanted) on every store
@@ -184,6 +184,10 @@ export interface BrainSync {
   restored(): Promise<void>
   /** Take what the brain changed since the last time (MEMORY S4). */
   reconcile(): Promise<void>
+  /** MEMORY S6: the rules a delete in the brain let go here, each with the
+      rows it had (S4 keeps them), for Settings to offer back; none while the
+      switch is off. */
+  kept(): Promise<KeptRule[]>
 }
 
 /* MEMORY S6: where memory stands, for Settings; null until the outbox has
@@ -232,6 +236,7 @@ export function createBrainSync(deps: BrainSyncDeps): BrainSync {
     drain: async (all) => (await load()).drain(all),
     restored: async () => (await load()).restored(),
     reconcile: async () => (await load()).reconcile(),
+    kept: async () => (recordsOn ? (await load()).kept() : []),
     observe() {
       /* off, a loaded outbox still hears it, so switching on boots afresh */
       if (!recordsOn) return outbox?.observe()

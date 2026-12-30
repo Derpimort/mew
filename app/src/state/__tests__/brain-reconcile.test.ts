@@ -244,6 +244,9 @@ const mewSaid = (re: RegExp) =>
 const placed = (title: RegExp) =>
   useMew.getState().blocks.find((b) => b.dayKey === TOMORROW && title.test(b.title))
 const rule = (match: string, durationMin = 30): LearnedRule => ({ match, durationMin })
+/* what Settings offers back (MEMORY S6), as of `at` */
+const offeredBack = async (at: number) =>
+  keptRules(await useMew.getState().keptRules(), memory(), at)
 
 /* the outbox loads on first use; a module load is real time, which fake
    timers cannot advance, so it loads once here, as a running app has it */
@@ -506,7 +509,7 @@ describe('MEMORY S4 — reconcile', () => {
     /* the rule's rows are kept on the device for the undo, and Settings
        offers it back for 30 days (MEMORY S6) */
     expect(fakeDb.memory.get(pref.id)).toBeDefined()
-    expect(keptRules(memory(), deletedAt).map((k) => [k.match, k.value, k.when])).toEqual([
+    expect((await offeredBack(deletedAt)).map((k) => [k.match, k.value, k.when])).toEqual([
       ['gym', 'starts 07:00', 'let go today'],
     ])
     expect(h.calls.filter((c) => c.endsWith(slug))).toEqual([`put ${slug}`])
@@ -514,7 +517,7 @@ describe('MEMORY S4 — reconcile', () => {
     /* undo brings the rule back here, and on the brain: restored before the put */
     await say('undo that')
     expect(activePrefsFrom(memory(), null)).toEqual([pref.pref])
-    expect(keptRules(memory(), deletedAt)).toEqual([])
+    expect(await offeredBack(deletedAt)).toEqual([])
     await run(2_000)
     expect(h.calls.filter((c) => c.endsWith(slug))).toEqual([
       `put ${slug}`,
@@ -523,6 +526,47 @@ describe('MEMORY S4 — reconcile', () => {
     ])
     expect(h.pages.get(slug)!.deletedAt).toBeNull()
     expect(onBrain(slug)).toMatchObject({ status: 'active', event: { id: pref.id } })
+  })
+
+  it('a learned rule whose page was deleted in gbrain comes back with one tap from Settings', async () => {
+    await boot()
+    useMew.getState().confirmTaskRule(rule('deep work', 90))
+    await run(2_000)
+    const learned = newest('learned_rule')
+    const slug = pageOf(learned)
+    expect(onBrain(slug)).toMatchObject({ status: 'active' })
+
+    brainSide.softDelete(slug)
+    const deletedAt = h.pages.get(slug)!.deletedAt!
+    await relaunch()
+    expect(memory().some((e) => e.kind === 'learned_rule')).toBe(false)
+    const [back, ...more] = await offeredBack(deletedAt)
+    expect(more).toEqual([])
+    expect(back).toMatchObject({
+      match: 'deep work',
+      value: '90 min',
+      when: 'let go today',
+      rule: rule('deep work', 90),
+    })
+    /* past 30 days it is no longer offered */
+    expect(await offeredBack(deletedAt + 31 * 86_400_000)).toEqual([])
+
+    /* one tap: confirmed again, off the "not learning" list, and the page is
+       live in the brain again (restored before the put) */
+    useMew.getState().bringBackRule(back)
+    await run(2_000)
+    expect(
+      memory()
+        .filter((e) => e.kind === 'learned_rule')
+        .map((e) => e.rule)
+    ).toEqual([rule('deep work', 90)])
+    expect(memory().some((e) => e.kind === 'dismissed_rule')).toBe(false)
+    expect(h.pages.get(slug)!.deletedAt).toBeNull()
+    expect(onBrain(slug)).toMatchObject({
+      status: 'active',
+      event: { rule: rule('deep work', 90) },
+    })
+    expect(await offeredBack(deletedAt)).toEqual([])
   })
 
   it('a rule removed here while the ledger could not mark it reaches the brain let go, dated when it landed', async () => {

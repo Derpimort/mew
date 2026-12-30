@@ -58,9 +58,10 @@ export interface MemoryConsoleProps {
   /** MEMORY S6: where memory is kept and its switch; absent where there is
       no brain to keep it in */
   records?: RecordsView & { onToggle: () => void }
-  /** MEMORY S6: standing rules let go in the last 30 days whose copy is
-      kept here (keptRules); bringing one back saves it again */
+  /** MEMORY S6: rules a delete in the brain let go in the last 30 days
+      (keptRules), each with one tap to bring it back */
   kept?: KeptRuleView[]
+  onBringBack?: (rule: KeptRuleView) => void
   onConfirm: (rule: LearnedRule) => void
   onForget: (match: string) => void
   onReEnable: (match: string) => void
@@ -72,6 +73,7 @@ export function MemoryConsole({
   data,
   records,
   kept,
+  onBringBack,
   onConfirm,
   onForget,
   onReEnable,
@@ -230,7 +232,7 @@ export function MemoryConsole({
             let go, kept for 30 days
           </div>
           {kept.map((k) => (
-            <div key={`${k.pref.kind}:${k.match}`} data-claim="kept" style={KEPT}>
+            <div key={`${k.pref?.kind ?? 'learned'}:${k.match}`} data-claim="kept" style={KEPT}>
               <div style={{ minWidth: 0 }}>
                 <div style={{ fontSize: 13.5, fontWeight: 500 }}>{k.match}</div>
                 <div style={{ fontSize: 11.5, color: 'var(--muted)', marginTop: 1 }}>
@@ -241,7 +243,7 @@ export function MemoryConsole({
                 type="button"
                 className="mono"
                 style={{ ...PRIMARY, marginLeft: 'auto', flex: 'none' }}
-                onClick={() => onSavePref(k.pref)}
+                onClick={() => onBringBack?.(k)}
               >
                 bring it back
               </button>

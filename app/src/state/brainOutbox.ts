@@ -1150,6 +1150,7 @@ export function createBrainOutbox(deps: BrainSyncDeps): BrainSync {
     },
     drain,
     reconcile,
+    kept: () => st().kept(),
     /* A restore replaced the local copy. What landed before is no guide to
        it: an older backup would read as rules let go, and a mark for a page
        the backup lacks would render retired. So the brain is treated as

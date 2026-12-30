@@ -127,7 +127,7 @@ import {
 } from './brainSync'
 import { createGbrainHttp } from '../adapters/brain/gbrainHttp'
 import type { BrainPort } from '../adapters/brain/types'
-import type { BrainSyncStore, ChatDigest } from '../adapters/brain/syncStore'
+import type { BrainSyncStore, ChatDigest, KeptRule } from '../adapters/brain/syncStore'
 import { LEGACY_DIGESTS_MARKER } from '../adapters/storage-port'
 import {
   type BlockEventKind,
@@ -744,6 +744,14 @@ export interface MewState {
   /** MEMORY S4: what a reconcile took from the brain, already saved on the
       device, joins memory; one receipt line offers "undo that". */
   adoptBrainRecords(batch: BrainAdoption): void
+  /** MEMORY S6: the rules a delete in the brain let go here, with the rows
+      each had, for the memory console to offer back (none while brain
+      records are off). */
+  keptRules(): Promise<KeptRule[]>
+  /** MEMORY S6: bring back a rule let go by a delete in the brain, one undo
+      step: a standing rule is told again; a learned rule is confirmed again
+      and its "not learning" entry lifted. */
+  bringBackRule(rule: { pref?: PrefPayload; rule?: LearnedRule }): void
   /** Set the ranked priorities (PLANNER slice 2), first first: one set per
       rank that changes, an entry left out is let go, one undo step. The memory
       console's reorder handles call it. */
@@ -9009,6 +9017,27 @@ export const useMew = create<MewState>((set, get) => {
       const gone = new Set(drop)
       set((s) => ({ memory: s.memory.filter((e) => !gone.has(e.id)) }))
       persistDeleteMemory(drop)
+      markUndoLeft()
+    },
+    keptRules() {
+      return records.kept().catch(() => [])
+    },
+    bringBackRule({ pref, rule }) {
+      if (!pref && !rule) return
+      snapshotForUndo()
+      if (pref) execRemember(pref)
+      if (rule) {
+        const drop = get()
+          .memory.filter((e) => e.kind === 'dismissed_rule' && e.rule?.match === rule.match)
+          .map((e) => e.id)
+        if (drop.length) {
+          const gone = new Set(drop)
+          set((s) => ({ memory: s.memory.filter((e) => !gone.has(e.id)) }))
+          persistDeleteMemory(drop)
+        }
+        logMemory({ kind: 'learned_rule', dayKey: dayKey(new Date(get().nowMs)), rule })
+        if (brainOn() && !brainRecordsOn()) void brain.ingest(learnedRulePage(rule))
+      }
       markUndoLeft()
     },
     saveStandingPref(pref) {

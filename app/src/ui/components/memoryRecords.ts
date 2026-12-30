@@ -1,8 +1,10 @@
 /* MEMORY S6: where memory is kept, as the memory console shows it. Pure,
    so the console's markup test and Settings read the same words. */
 
+import { confirmedRulesFrom, ruleLabel } from '../../domain/learn'
 import { prefKey } from '../../domain/prefMerge'
 import { prefValueText } from '../../domain/planPrefs'
+import type { LearnedRule } from '../../domain/prefs'
 import type { MemoryEvent, PrefPayload } from '../../domain/types'
 import type { BrainRecordsStatus } from '../../state/brainSync'
 
@@ -64,10 +66,20 @@ export function recordsView(
 /** How long the console offers a rule back after it is let go. */
 export const KEPT_FOR_MS = 30 * 86_400_000
 
-/** A standing rule let go in the last 30 days whose copy this device still
-    holds (a page deleted in the brain lets the rule go and keeps the copy). */
+/** A rule a delete in the brain let go here: when, and the rows it had
+    (MEMORY S4 keeps them in the ledger; syncStore's KeptRule). */
+export interface KeptRuleRows {
+  at: number
+  rows: readonly MemoryEvent[]
+}
+
+/** A rule the console offers back: let go by a delete in the brain in the
+    last 30 days, and not told or confirmed again since. */
 export interface KeptRuleView {
-  pref: PrefPayload
+  /** a standing rule, as it last stood */
+  pref?: PrefPayload
+  /** a learned rule, as it last stood */
+  rule?: LearnedRule
   match: string
   value: string
   /** when it was let go */
@@ -76,32 +88,39 @@ export interface KeptRuleView {
   when: string
 }
 
-/** The rules the console offers back, newest first: each one's newest row is
-    a let-go from the last 30 days, and the rule as it last stood is still
-    here. A rule told again since is live, so it is not listed. */
-export function keptRules(memory: readonly MemoryEvent[], now: number): KeptRuleView[] {
+/** The rules the console offers back, newest first. */
+export function keptRules(
+  kept: readonly KeptRuleRows[],
+  memory: readonly MemoryEvent[],
+  now: number
+): KeptRuleView[] {
+  /* what holds now: the newest standing-rule row per rule, and every match
+     with a learned rule */
   const newest = new Map<string, MemoryEvent>()
-  const copy = new Map<string, MemoryEvent>()
-  for (const e of memory) {
-    if ((e.kind !== 'preference' && e.kind !== 'forgotten_pref') || !e.pref) continue
-    const key = prefKey(e.pref)
-    const was = newest.get(key)
-    if (!was || e.ts >= was.ts) newest.set(key, e)
-    const had = copy.get(key)
-    if (e.kind === 'preference' && (!had || e.ts >= had.ts)) copy.set(key, e)
+  for (const e of memory)
+    if ((e.kind === 'preference' || e.kind === 'forgotten_pref') && e.pref) {
+      const was = newest.get(prefKey(e.pref))
+      if (!was || e.ts >= was.ts) newest.set(prefKey(e.pref), e)
+    }
+  const learned = new Set(confirmedRulesFrom(memory).map((r) => r.match))
+  const views: KeptRuleView[] = []
+  for (const k of kept) {
+    if (now - k.at > KEPT_FOR_MS) continue
+    const last = (kind: MemoryEvent['kind']) =>
+      k.rows
+        .filter((e) => e.kind === kind)
+        .reduce<MemoryEvent | null>((a, e) => (!a || e.ts >= a.ts ? e : a), null)
+    const days = Math.max(0, Math.floor((now - k.at) / 86_400_000))
+    const when = days === 0 ? 'let go today' : `let go ${days} day${days === 1 ? '' : 's'} ago`
+    const pref = last('preference')?.pref
+    const rule = last('learned_rule')?.rule
+    if (pref) {
+      if (newest.get(prefKey(pref))?.kind === 'preference') continue
+      views.push({ pref, match: pref.match, value: prefValueText(pref), at: k.at, when })
+    } else if (rule) {
+      if (learned.has(rule.match)) continue
+      views.push({ rule, match: rule.match, value: ruleLabel(rule), at: k.at, when })
+    }
   }
-  const kept: KeptRuleView[] = []
-  for (const [key, e] of newest) {
-    const rule = copy.get(key)?.pref
-    if (e.kind !== 'forgotten_pref' || !rule || now - e.ts > KEPT_FOR_MS) continue
-    const days = Math.max(0, Math.floor((now - e.ts) / 86_400_000))
-    kept.push({
-      pref: rule,
-      match: rule.match,
-      value: prefValueText(rule),
-      at: e.ts,
-      when: days === 0 ? 'let go today' : `let go ${days} day${days === 1 ? '' : 's'} ago`,
-    })
-  }
-  return kept.sort((a, b) => b.at - a.at)
+  return views.sort((a, b) => b.at - a.at)
 }
