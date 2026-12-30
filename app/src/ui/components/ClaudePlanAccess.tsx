@@ -3,6 +3,12 @@ import { claudeProbe, isTauri, type AgentProbe } from '../../adapters/desktop'
 import { claudeProbeFix } from '../../adapters/model/claudeProbe'
 import { useMew } from '../../state/store'
 
+const PLAN_MODELS = [
+  { id: 'sonnet', label: 'Sonnet' },
+  { id: 'opus', label: 'Opus' },
+  { id: 'fable', label: 'Fable' },
+]
+
 export interface ClaudePlanAccessCardProps {
   desktop: boolean
   checked: boolean
@@ -19,6 +25,9 @@ export function ClaudePlanAccessCard({
   onModel,
 }: ClaudePlanAccessCardProps) {
   const fix = checked ? claudeProbeFix(desktop, probe ?? undefined) : null
+  /* A restored backup can hold a model this list does not offer: show it as unchosen, so
+     picking any model is a change that saves. */
+  const listed = PLAN_MODELS.some((model) => model.id === selectedModel)
   return (
     <section className="set-card" aria-label="Use your Claude plan">
       <h2>Use your Claude plan</h2>
@@ -44,9 +53,16 @@ export function ClaudePlanAccessCard({
           value={selectedModel}
           onChange={(event) => onModel(event.target.value)}
         >
-          <option value="sonnet">Sonnet</option>
-          <option value="opus">Opus</option>
-          <option value="fable">Fable</option>
+          {!listed && (
+            <option value={selectedModel} disabled>
+              Choose a model
+            </option>
+          )}
+          {PLAN_MODELS.map((model) => (
+            <option key={model.id} value={model.id}>
+              {model.label}
+            </option>
+          ))}
         </select>
       </label>
     </section>

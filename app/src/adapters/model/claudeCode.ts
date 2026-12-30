@@ -11,7 +11,7 @@ import {
 } from '../desktop'
 import { registerMcpExecutor } from '../mcp/bridge'
 import type { Caller } from '../mcp/server'
-import { claudeNote, claudeProbeFix } from './claudeProbe'
+import { claudeNote, claudeProbeFix, claudeStartNote } from './claudeProbe'
 import { readClaudeStream } from './claudeStream'
 import {
   contextBlock,
@@ -79,12 +79,14 @@ async function stopSession(id: string): Promise<void> {
 }
 
 async function ensureSession(model: string, planMode?: PlanMode) {
-  const fix = claudeProbeFix(isTauri(), await claudeProbe())
-  if (fix) throw claudeNote(fix)
   const key = `${model}:${planMode ?? 'auto'}`
   if (live?.key === key) return { session: live, fresh: false }
   if (starting) await starting.catch(() => {})
   if (live?.key === key) return { session: live, fresh: false }
+  /* Probe only when a child has to start: the probe runs Claude Code twice, and a warm
+     child already passed it. claude_start probes again before it spawns. */
+  const fix = claudeProbeFix(isTauri(), await claudeProbe())
+  if (fix) throw claudeNote(fix)
 
   starting = (async () => {
     listen()
@@ -95,12 +97,7 @@ async function ensureSession(model: string, planMode?: PlanMode) {
       live = session
       return { session, fresh: true }
     } catch (error) {
-      const message = error instanceof Error ? error.message : ''
-      throw claudeNote(
-        message.includes('Local tool server')
-          ? 'Turn on Local tool server in Settings, then try again.'
-          : 'Claude Code could not start. Restart MEW, then choose My plan again.'
-      )
+      throw claudeStartNote(error)
     }
   })()
   try {

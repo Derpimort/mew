@@ -497,6 +497,8 @@ export interface AgentProbe {
   installed: boolean
   path: string | null
   version: string | null
+  /** The version meets the floor; Rust owns it (mew-agent MIN_CLAUDE_VERSION). */
+  supported: boolean
   loggedIn: boolean
   authMethod: string | null
 }
@@ -518,7 +520,15 @@ export interface ClaudeExit {
 
 export async function claudeProbe(): Promise<AgentProbe> {
   const t = api()
-  if (!t) return { installed: false, path: null, version: null, loggedIn: false, authMethod: null }
+  if (!t)
+    return {
+      installed: false,
+      path: null,
+      version: null,
+      supported: false,
+      loggedIn: false,
+      authMethod: null,
+    }
   return await t.core.invoke('claude_probe')
 }
 

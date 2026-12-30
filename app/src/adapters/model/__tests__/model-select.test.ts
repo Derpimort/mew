@@ -5,6 +5,9 @@
    mocking SDK transport here. So we spy the factory and assert the wiring + the
    empty→stable-default fallback, for all three providers (#152). */
 
+import { readFileSync } from 'node:fs'
+import { dirname, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { DEFAULT_SETTINGS, type Settings } from '../../../domain/types'
 import type { AiAdapterSpec } from '../aiAdapter'
@@ -89,6 +92,7 @@ const READY = {
   installed: true,
   path: '/test/claude',
   version: '2.1.336 (Claude Code)',
+  supported: true,
   loggedIn: true,
   authMethod: 'subscription',
 }
@@ -311,7 +315,7 @@ describe('Claude Code plan selection', () => {
   })
 
   it('keeps a version below the MCP wait support on the floor with the update step', async () => {
-    shell.probe.mockResolvedValue({ ...READY, version: '2.1.220' })
+    shell.probe.mockResolvedValue({ ...READY, version: '2.1.220', supported: false })
     await expectFallback({}, 'Update Claude Code to 2.1.221 or newer, then choose My plan again.')
   })
 
@@ -326,6 +330,56 @@ describe('Claude Code plan selection', () => {
       mewNote: expect.stringContaining('Turn Local tool server off and on'),
     })
     expect(chain[1].id).toBe('rules')
+  })
+
+  function answerEveryTurn(): void {
+    shell.send.mockImplementation(async (id: string) => {
+      queueMicrotask(() => {
+        shell.emitLine(id, {
+          type: 'system',
+          subtype: 'init',
+          mcp_servers: [{ name: 'mew', status: 'connected' }],
+        })
+        shell.emitLine(id, { type: 'result', subtype: 'success', is_error: false, result: 'ok' })
+      })
+    })
+  }
+
+  it('probes only when a child has to start, not on every turn of a warm child', async () => {
+    answerEveryTurn()
+    const chain = selectAdapters(planSettings(), NOW)
+    await drain(chain[0].converse([{ role: 'user', text: 'hi' }], ctx, exec))
+    await drain(chain[0].converse([{ role: 'user', text: 'and again' }], ctx, exec))
+    expect(shell.probe).toHaveBeenCalledOnce()
+    expect(shell.start).toHaveBeenCalledOnce()
+    expect(shell.send).toHaveBeenCalledTimes(2)
+  })
+
+  it.each([
+    'Choose a model under Use your Claude plan in Settings, then send your message again.',
+    'Turn on Local tool server in Settings, then try again.',
+    'Open Claude Code and sign in, then choose My plan again.',
+  ])('passes Rust’s start fix line through as written: %s', async (fix) => {
+    // Tauri rejects a command's Err(String) with the bare string.
+    shell.start.mockRejectedValue(fix)
+    await expectFallback({}, fix)
+  })
+
+  it('answers any other start failure with the restart step', async () => {
+    shell.start.mockRejectedValue('The system cannot find the file specified. (os error 2)')
+    await expectFallback({}, 'Claude Code could not start. Restart MEW, then choose My plan again.')
+  })
+
+  it('keeps each start fix line the same text Rust sends', async () => {
+    const { CLAUDE_START_FIXES } = await import('../claudeProbe')
+    const root = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..', '..', '..', '..')
+    const rust = [
+      'desktop/src-tauri/src/claude.rs',
+      'desktop/src-tauri/crates/mew-agent/src/lib.rs',
+    ]
+      .map((file) => readFileSync(resolve(root, file), 'utf8'))
+      .join('\n')
+    for (const fix of CLAUDE_START_FIXES) expect(rust).toContain(`"${fix}"`)
   })
 
   it('stops a fake child within a second without touching the week', async () => {

@@ -23,6 +23,7 @@ try {
     installed: true,
     path: '/test/claude',
     version: '2.1.336',
+    supported: true,
     loggedIn: true,
     authMethod: 'subscription',
   }
@@ -30,7 +31,7 @@ try {
     ['ready', {}],
     ['web', { desktop: false, probe: null }],
     ['signed-out', { probe: { ...ready, loggedIn: false } }],
-    ['update-needed', { probe: { ...ready, version: '2.1.220' } }],
+    ['update-needed', { probe: { ...ready, version: '2.1.220', supported: false } }],
   ]
   const base = {
     desktop: true,

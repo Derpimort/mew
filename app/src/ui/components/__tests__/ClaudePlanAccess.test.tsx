@@ -6,6 +6,7 @@ const READY = {
   installed: true,
   path: '/test/claude',
   version: '2.1.336',
+  supported: true,
   loggedIn: true,
   authMethod: 'subscription',
 }
@@ -37,10 +38,20 @@ describe('Claude plan Settings card', () => {
   })
 
   it('names the update step for an old install', () => {
-    expect(card({ probe: { ...READY, version: '2.1.220' } })).toContain('2.1.221 or newer')
+    expect(card({ probe: { ...READY, version: '2.1.220', supported: false } })).toContain(
+      '2.1.221 or newer'
+    )
   })
 
   it('names the sign-in step for a signed-out install', () => {
     expect(card({ probe: { ...READY, loggedIn: false } })).toContain('Open Claude Code and sign in')
+  })
+
+  it('shows a restored model it does not offer as unchosen, so any pick saves', () => {
+    const html = card({ selectedModel: 'sonnet&calc' })
+    expect(html).toContain(
+      '<option value="sonnet&amp;calc" disabled="" selected="">Choose a model</option>'
+    )
+    expect(card()).not.toContain('Choose a model')
   })
 })
