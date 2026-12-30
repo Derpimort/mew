@@ -294,7 +294,7 @@ describe('task 108 — what the brain may hear', () => {
   }
 
   it('every port method is placed: held while the gate is shut, or passing', async () => {
-    const brain = lazyBrain(cfg({ value: true }), handChunk().chunk, () => false)
+    const brain = lazyBrain(cfg({ value: true }), handChunk().chunk, { hears: () => false })
     expect(Object.keys(brain.port).sort()).toEqual([...HELD, ...PASSES].sort())
   })
 
@@ -302,7 +302,7 @@ describe('task 108 — what the brain may hear', () => {
     const hand = handChunk()
     const rec = recordingStack()
     const open = { value: false }
-    const brain = lazyBrain(cfg({ value: true }), hand.chunk, () => open.value)
+    const brain = lazyBrain(cfg({ value: true }), hand.chunk, { hears: () => open.value })
     /* one asked before the chunk lands is held as well */
     const early = brain.port.ingest({ slug: 'week/2026-06-08' })
     const loading = brain.load()
