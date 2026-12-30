@@ -99,7 +99,10 @@ export const backupLines = {
       : ' What you had before these restores is kept in the tab where you restored them, while that tab stays open, and "put back the earlier copy" there brings it back.',
   /** the same on the web, made in a tab that holds no copy of the earlier
       way back (it went with a reload, or stays in the tab this one took the
-      seat from) */
+      seat from). Where it was kept, in the past tense, and what this tab
+      offers: its own way back from this restore. A file written after the
+      earlier restore can bring its chip back, and that tab shows it, so the
+      line leaves the earlier way back as it stands (review round 2) */
   earlierReplaced:
-    " The earlier restore's way back was kept in the tab where you made it; this restore takes its place.",
+    ' The earlier restore\'s way back was kept in the tab where you made it; here, "put it back" brings back what you had just before this restore.',
 }
