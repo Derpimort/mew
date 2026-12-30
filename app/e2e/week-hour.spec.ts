@@ -10,6 +10,10 @@
    - A block shorter than 30 min with another right after it never paints over that block, at
      1440x900 and 1280x720 (20 min then 40, and 15 then 30).
    - A block carried straight across to another day keeps its time.
+   - The dock's card offers 'longer' and 'shorter', the pointer's other way to resize: 24 px
+     targets, one step of the grid's snap each, taken back by one 'undo that'. At the day's
+     end, against the block right after it, or at its smallest, the button says why the block
+     holds.
 
    The rows read what a pointer reaches and where the tiles are drawn, so they hold whichever way
    the tile is built. The clock: Wednesday 2026-09-16 at 09:40, on a shifted Date set by an init
@@ -55,6 +59,7 @@ const SEEDED = [
   own('e89-low', 'Budget notes', THU, H(16), H(17)),
   own('e89-click', 'Design review', FRI, H(10), H(11)),
   own('e89-move', 'Grant draft', FRI, H(13, 30), H(14, 30)),
+  own('e89-late', 'Late read', FRI, H(23), H(24)),
 ]
 
 const LOCAL = new Set(['localhost', '127.0.0.1', '[::1]'])
@@ -390,6 +395,61 @@ test.describe('task 89: the Week holds an hour at laptop size', () => {
     await expect
       .poll(() => stored(page, 'e89-paper'), { message: 'the body carried Paperwork two hours on' })
       .toBe(span(THU, H(14, 5), H(15, 5)))
+  })
+
+  test("the dock's 'longer' and 'shorter' change a block by one step each, as 24 px targets, and 'undo that' takes one step back", async ({
+    page,
+    context,
+  }) => {
+    await weekOf(page, context, { width: 1440, height: 900 })
+    await tile(page, 'Paperwork').click()
+    await expect(dockCard(page), 'seed: the dock is open on Paperwork').toContainText('Paperwork')
+    const longer = dockCard(page).getByRole('button', { name: /^longer/i })
+    const shorter = dockCard(page).getByRole('button', { name: /^shorter/i })
+    for (const [name, button] of [
+      ['longer', longer],
+      ['shorter', shorter],
+    ] as const) {
+      const box = await button.boundingBox()
+      expect(box?.height ?? 0, `'${name}' is a target 24 px tall or more`).toBeGreaterThanOrEqual(
+        24
+      )
+    }
+    await longer.click()
+    await expect
+      .poll(() => stored(page, 'e89-paper'), { message: "'longer' adds one step (5 min)" })
+      .toBe(span(THU, H(12, 5), H(13, 10)))
+    await shorter.click()
+    await expect
+      .poll(() => stored(page, 'e89-paper'), { message: "'shorter' takes one step off" })
+      .toBe(span(THU, H(12, 5), H(13, 5)))
+    await longer.click()
+    await expect
+      .poll(() => stored(page, 'e89-paper'), { message: "'longer' again" })
+      .toBe(span(THU, H(12, 5), H(13, 10)))
+    const input = page.locator('.prompt-row textarea')
+    await input.fill('undo that')
+    await input.press('Enter')
+    await expect
+      .poll(() => stored(page, 'e89-paper'), { message: "'undo that' takes that one step back" })
+      .toBe(span(THU, H(12, 5), H(13, 5)))
+  })
+
+  test("the dock's buttons say why a block holds: at the day's end, against the block right after it, and at its smallest", async ({
+    page,
+    context,
+  }) => {
+    await weekOf(page, context, { width: 1440, height: 900 })
+    const holds = async (title: string, button: RegExp, why: RegExp, id: string, was: string) => {
+      await tile(page, title).click()
+      await expect(dockCard(page), `seed: the dock is open on ${title}`).toContainText(title)
+      await dockCard(page).getByRole('button', { name: button }).click()
+      await expect(dockCard(page), `${title}: the card says why it holds`).toContainText(why)
+      expect(await stored(page, id), `${title} as it was`).toBe(was)
+    }
+    await holds('Late read', /^longer/i, /end of the day/i, 'e89-late', span(FRI, H(23), H(24)))
+    await holds('Deck outline', /^longer/i, /taken/i, 'e89-up', span(THU, H(15), H(16)))
+    await holds('Plant care', /^shorter/i, /smallest/i, 'e89-s15', span(THU, H(19), H(19, 15)))
   })
 
   for (const size of [
