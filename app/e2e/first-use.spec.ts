@@ -70,6 +70,88 @@ test.describe('PERF 1 — first use with the chunk cold', () => {
     expect(fetched).toBe(1)
   })
 
+  /* the fast path: no key is lost however soon the chunk lands. Each case
+     types straight on after the hotkey, with no wait for the palette. */
+  test('keys typed as the chunk lands all reach the palette', async ({ page }) => {
+    let release!: () => void
+    const held = new Promise<void>((resolve) => (release = resolve))
+    await page.route(PALETTE_CHUNK, async (route) => {
+      await held
+      await route.continue()
+    })
+    await boot(page)
+    await composer(page).focus()
+    await page.keyboard.press('ControlOrMeta+k')
+    await page.keyboard.type('w')
+    release()
+    await page.keyboard.type('eekly review')
+    await expect(palette(page).locator('.cmdk-input')).toHaveValue('weekly review')
+    await expect(composer(page)).toHaveValue('')
+  })
+
+  test('a key that lands between the palette mounting and taking focus is kept', async ({
+    page,
+  }) => {
+    let release!: () => void
+    const held = new Promise<void>((resolve) => (release = resolve))
+    await page.route(PALETTE_CHUNK, async (route) => {
+      await held
+      await route.continue()
+    })
+    await boot(page)
+    await composer(page).focus()
+    await page.keyboard.press('ControlOrMeta+k')
+    await page.keyboard.type('week')
+    /* the moment the palette's input is in the page, before its effects run:
+       one more key, the way a fast typist's lands there */
+    await page.evaluate(() => {
+      const watch = new MutationObserver(() => {
+        if (!document.querySelector('.cmdk-input')) return
+        watch.disconnect()
+        window.dispatchEvent(new KeyboardEvent('keydown', { key: 'l', bubbles: true }))
+      })
+      watch.observe(document.body, { childList: true, subtree: true })
+    })
+    release()
+    const input = palette(page).locator('.cmdk-input')
+    await expect(input).toBeFocused()
+    await expect(input).toHaveValue('weekl')
+    await page.keyboard.type('y review')
+    await expect(input).toHaveValue('weekly review')
+  })
+
+  test('with the chunk already in, keys typed right after the hotkey reach the palette', async ({
+    page,
+  }) => {
+    await boot(page)
+    await page.keyboard.press('ControlOrMeta+k')
+    await expect(palette(page)).toBeVisible()
+    await page.keyboard.press('Escape')
+    await expect(palette(page)).toHaveCount(0)
+    await composer(page).focus()
+    await page.keyboard.press('ControlOrMeta+k')
+    await page.keyboard.type('weekly review')
+    await expect(palette(page).locator('.cmdk-input')).toHaveValue('weekly review')
+    await expect(composer(page)).toHaveValue('')
+  })
+
+  test('after a reload, the chunk comes from the cache and every key typed meanwhile is kept', async ({
+    page,
+  }) => {
+    await boot(page)
+    await page.keyboard.press('ControlOrMeta+k')
+    await expect(palette(page)).toBeVisible()
+    await page.keyboard.press('Escape')
+    await page.reload()
+    await expect(page.locator('.nx-count')).toBeVisible({ timeout: 15_000 })
+    await expect(page.locator('[aria-label="MEW loading"]')).toHaveCount(0, { timeout: 15_000 })
+    await composer(page).focus()
+    await page.keyboard.press('ControlOrMeta+k')
+    await page.keyboard.type('weekly review')
+    await expect(palette(page).locator('.cmdk-input')).toHaveValue('weekly review')
+    await expect(composer(page)).toHaveValue('')
+  })
+
   test('the weekly review opens from its chip', async ({ page }) => {
     /* Friday 2026-06-12 at 18:15: after the 17:30 wrap, so the boot tick offers
        the review; the seed's "Rest — earned" block is running */

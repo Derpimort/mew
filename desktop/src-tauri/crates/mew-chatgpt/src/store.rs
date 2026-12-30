@@ -30,7 +30,7 @@ impl FileCredentialStore {
     #[cfg(unix)]
     fn write_private(&self, json: &[u8]) -> Result<(), String> {
         use std::io::Write;
-        use std::os::unix::fs::OpenOptionsExt;
+        use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
         if let Some(parent) = self.path.parent() {
             fs::create_dir_all(parent).map_err(|error| error.to_string())?;
         }
@@ -41,6 +41,11 @@ impl FileCredentialStore {
             .write(true)
             .mode(0o600)
             .open(&temporary)
+            .map_err(|error| error.to_string())?;
+        /* `mode` applies only when the file is created: a temp file an earlier
+           run left behind keeps its old mode, so set it on every open, before
+           the token is written (as mew-agent's write_private does) */
+        file.set_permissions(fs::Permissions::from_mode(0o600))
             .map_err(|error| error.to_string())?;
         file.write_all(json).map_err(|error| error.to_string())?;
         file.sync_all().map_err(|error| error.to_string())?;

@@ -185,7 +185,7 @@ export function CommandPalette({ typed = '' }: { typed?: string }) {
     <PaletteSurface
       key={requestedMode}
       initialMode={requestedMode}
-      initialQuery={typed}
+      typed={typed}
       onClose={closePalette}
       api={{
         setPromptDraft,
@@ -202,12 +202,12 @@ export function CommandPalette({ typed = '' }: { typed?: string }) {
    the `open` gate (no hooks run while the palette is closed). */
 function PaletteSurface({
   initialMode,
-  initialQuery,
+  typed,
   onClose,
   api,
 }: {
   initialMode: Mode
-  initialQuery: string
+  typed: string
   onClose: () => void
   api: {
     setPromptDraft: (t: string) => void
@@ -224,8 +224,19 @@ function PaletteSurface({
   const captureMode = useMew((s) => s.settings.quickCaptureMode)
 
   const [mode, setMode] = useState<Mode>(initialMode)
-  const [query, setQuery] = useState(initialQuery)
+  const [query, setQuery] = useState(typed)
   const [sel, setSel] = useState(0)
+  /* The host keeps the keys until this surface's focus effect runs (its
+     listener goes in the same effect flush), so a key can land after this
+     mounted and before the input has focus. Until then the query follows what
+     the host holds: no key is lost, however soon the chunk lands. Once the
+     input has focus the host holds nothing new, and this never fires. */
+  const [held, setHeld] = useState(typed)
+  if (typed !== held) {
+    setHeld(typed)
+    setQuery(typed)
+    setSel(0)
+  }
   const [toast, setToast] = useState<string | null>(null)
 
   const inputRef = useRef<HTMLInputElement>(null)

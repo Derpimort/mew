@@ -92,3 +92,7 @@ export const NOT_LOADED = {
   brain: `Your brain's recall is one reload away: reloading MEW brings it, and your week stays as it is.`,
   brainRow: `Your brain's connection is one reload away: reloading MEW brings it, and MEW plans from your on-device memory meanwhile.`,
 } as const
+
+/** How the seed's reload offer reads once a later start brings the sample
+    week: settled, so its chip is gone and the line stays true. */
+export const SEED_LANDED = 'the sample week is here'

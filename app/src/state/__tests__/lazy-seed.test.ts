@@ -38,7 +38,7 @@ const countedChunk = async (importOriginal: () => Promise<unknown>) => {
   return importOriginal()
 }
 
-import { NOT_LOADED } from '../firstUse'
+import { NOT_LOADED, SEED_LANDED } from '../firstUse'
 import { writesSettled } from '../pendingWrites'
 
 /* the positive-voice ratchet's negation pattern (positive-voice.test.ts) */
@@ -113,8 +113,13 @@ describe('PERF 1 — the seed chunk, cold', () => {
     expect(st().blocks.length).toBeGreaterThan(0)
     expect(st().settings).toMatchObject({ themeMode: 'white', hasSeenOnboarding: true })
     expect(fakeDb.settings).toMatchObject({ themeMode: 'white', hasSeenOnboarding: true })
-    /* the first start's line stays in the chat, ahead of the sample week's */
-    expect(st().chat.findIndex((m) => m.body === NOT_LOADED.seed)).toBe(0)
+    /* the first start's line stays in the chat, ahead of the sample week's,
+       and is settled: the sample week it offered is here, so no chip is left */
+    const offer = st().chat.find((m) => m.body === NOT_LOADED.seed)
+    expect(st().chat.indexOf(offer!)).toBe(0)
+    expect(offer).toMatchObject({ nudgeType: 'reload', resolved: SEED_LANDED })
+    await writesSettled()
+    expect(fakeDb.chat.get(offer!.id)).toMatchObject({ resolved: SEED_LANDED })
   })
 
   it('a week the owner has started is theirs: a later start never seeds over it', async () => {
