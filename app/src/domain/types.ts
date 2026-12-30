@@ -734,6 +734,10 @@ export interface Settings {
   /** ACCESS: use the owner's provider key or their existing plan sign-in. */
   modelAccess: 'key' | 'plan'
   claudePlanModel: string
+  /** Task 195: the owner chose, in Settings, to run this device's Claude Code on the plan
+      with any ANTHROPIC_API_KEY or ANTHROPIC_AUTH_TOKEN in MEW's environment set aside.
+      This device's own: a restore keeps it, and a backup carries none. Absent until chosen. */
+  claudeKeysAside?: true
   chatgptPlanModel: string
   /** The desktop loopback tool listener; no bearer is valid until MEW mints one. */
   mcpServer: boolean
