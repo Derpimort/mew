@@ -127,6 +127,10 @@ So: open feature work against `develop` and iterate fast; open a `develop → ma
 PR when you're ready to ship and let the full suite vouch for it; tag from `main`
 to release. Same green-everywhere bar — just measured at the right moment.
 
+**Live brain tests (`brain-live.yml`).** It builds the pinned gbrain (`desktop/gbrain.version`), starts a fresh brain for each of the five `*-live.test.ts` files, and fails unless every live case runs and passes.
+It runs on PRs into `main` or a `v*-rc*` branch that touch the brain adapters, state's brain/sync modules, `state/store.ts`, `adapters/storage*.ts`, `domain/memory*.ts` or the pin.
+Run it by hand with `gh workflow run brain-live.yml --ref <branch>` (until the file is on `main` that name answers 404: use the id, `gh workflow run 473806159 --ref <branch>`); `-f control=no-brain` or `-f control=skipped` runs a negative control that must fail.
+
 ---
 
 ## 4. Bundle size budget
