@@ -276,8 +276,9 @@ describe('task 161: a keyed move on a series takes the scope its call carries', 
     expect(out).toMatch(/^Moved — gym to 20:00 from Thursday on: /)
     expect(hours('gym', useMew.getState().blocks)).toEqual({ 18: 1, 20: n - 1 })
     await boot()
+    const pots = useMew.getState().blocks.filter((b) => b.title === 'pottery').length
     await runTool('move_task', { query: 'pottery', toStartMin: 20 * 60 }, makeExecutor())
-    expect(hours('pottery', useMew.getState().blocks)).toEqual({ 17: 8 })
+    expect(hours('pottery', useMew.getState().blocks)).toEqual({ 17: pots })
     expect(said().body).toBe('"pottery" repeats — which do you mean?')
   })
 })

@@ -65,27 +65,141 @@ export function workThing(match: string, prefs: readonly PrefPayload[] = []): bo
   return (ownTag(match, prefs) ?? inferTag(match)) === 'work'
 }
 
-/* task 161: "every wednesday", "every mon and thu", "every day": the place
-   repeats, and the words are never part of its title */
+/* task 161: "every wednesday", "every mon and thu", "every day", "every
+   weekday", "every other week", "every 2 weeks": the place repeats, and the
+   words are never part of its title. Round 2: the series is offered before it
+   is made ("repeat …" makes it), "for 4 weeks", "for 10 days" and "this week"
+   bound it, "every" leading a title is the title's, and "every month" or
+   "every year" leaves the title and the block is held once. */
 const EVERY_WD =
   '(monday|tuesday|wednesday|thursday|friday|saturday|sunday|mon|tues?|wed|thu(?:rs?)?|fri|sat|sun)s?\\b'
+const EVERY_UNIT =
+  '(day|morning|evening|night|afternoon|weekday|weekend|week|fortnight|month|year)s?\\b'
 const EVERY = new RegExp(
-  `\\bevery\\s+(?:day\\b|${EVERY_WD}(?:\\s*(?:,|and|&)\\s*${EVERY_WD})*)`,
+  `\\bevery\\s+(?:(other|\\d+)\\s+)?(?:${EVERY_UNIT}|${EVERY_WD}(?:\\s*(?:,|and|&)\\s*${EVERY_WD})*)`,
   'i'
 )
-/** the series, the words to lift, and its first day: the soonest one it names */
-function everyRrule(
-  text: string,
-  now: Date
-): { rrule: Rrule; words: RegExp; dayOffset?: number } | null {
-  const m = text.match(EVERY)
-  if (!m) return null
-  const words = new RegExp(EVERY.source, 'i')
-  if (/^every\s+day$/i.test(m[0])) return { rrule: { freq: 'DAILY', interval: 1 }, words }
+const COUNT_WORDS = ['a', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten', 'eleven', 'twelve']
+const BOUND =
+  /\s+(?:for\s+(\d+|an?|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)\s+(weeks?|days?|times?)|this\s+week)\b/i
+const WD_NAMES: Record<string, string> = {
+  mo: 'Monday',
+  tu: 'Tuesday',
+  we: 'Wednesday',
+  th: 'Thursday',
+  fr: 'Friday',
+  sa: 'Saturday',
+  su: 'Sunday',
+}
+const DOW_KEYS = ['su', 'mo', 'tu', 'we', 'th', 'fr', 'sa']
+interface Every {
+  /** absent: a repeat MEW does not make ("every month"), held once */
+  rrule?: Rrule
+  /** the words to lift from the title: the phrase, and its bound */
+  words: RegExp[]
+  dayOffset?: number
+  /** "every Wednesday", as the chips say it */
+  say: string
+  bound?: { said: string; days?: number; count?: number; thisWeek?: true }
+}
+/** the series `rest` (the ask past its verb) names, read only past the
+    title's first word; its first day is the soonest one it names */
+function everyRepeat(rest: string, now: Date): Every | null {
+  const m = rest.match(EVERY)
+  if (!m || !/\w/.test(rest.slice(0, m.index))) return null
+  const words = [new RegExp(EVERY.source, 'i')]
+  const say = m[0]
+    .replace(new RegExp(EVERY_WD, 'gi'), (d) => WD_NAMES[d.slice(0, 2).toLowerCase()])
+    .replace(/\s*&\s*/g, ' and ')
+    .replace(/\s+/g, ' ')
+    .toLowerCase()
+    .replace(/(monday|tuesday|wednesday|thursday|friday|saturday|sunday)/g, (d) => d[0].toUpperCase() + d.slice(1))
+  const unit = m[2]?.toLowerCase()
+  if (unit === 'month' || unit === 'year') return { words, say }
+  const n = m[1] == null ? 1 : /other/i.test(m[1]) ? 2 : Math.max(1, Math.min(52, +m[1]))
+  const b = rest.match(BOUND)
+  const k = b?.[1] ? (/^\d+$/.test(b[1]) ? +b[1] : Math.max(1, COUNT_WORDS.indexOf(b[1].toLowerCase()))) : 0
+  const bound: Every['bound'] = b
+    ? {
+        said: b[0].trim().toLowerCase(),
+        ...(!b[2]
+          ? { thisWeek: true as const }
+          : /^time/i.test(b[2])
+            ? { count: k }
+            : { days: /^week/i.test(b[2]) ? 7 * k : k }),
+      }
+    : undefined
+  const out = (rrule: Rrule, dayOffset?: number): Every => ({
+    rrule,
+    words: b ? [...words, new RegExp(BOUND.source, 'i')] : words,
+    say,
+    ...(dayOffset != null ? { dayOffset } : {}),
+    ...(bound ? { bound } : {}),
+  })
+  const dow = now.getDay()
+  if (unit === 'week' || unit === 'fortnight')
+    return out({ freq: 'WEEKLY', interval: unit === 'fortnight' ? 2 : n })
+  if (unit === 'weekday')
+    return out(
+      { freq: 'WEEKLY', interval: 1, byday: ['MO', 'TU', 'WE', 'TH', 'FR'] },
+      dow === 0 ? 1 : dow === 6 ? 2 : 0
+    )
+  if (unit === 'weekend')
+    return out({ freq: 'WEEKLY', interval: 1, byday: ['SA', 'SU'] }, dow === 0 ? 0 : 6 - dow)
+  if (unit) return out({ freq: 'DAILY', interval: n })
   const days = [...m[0].matchAll(new RegExp(EVERY_WD, 'gi'))].map((d) => d[1].toLowerCase())
   const byday = days.map((d) => d.slice(0, 2).toUpperCase() as Weekday)
   const dayOffset = Math.min(...days.map((d) => weekdayOffset(d.slice(0, 3), now) ?? 7))
-  return { rrule: { freq: 'WEEKLY', interval: 1, byday }, words, dayOffset }
+  return out({ freq: 'WEEKLY', interval: n, byday }, dayOffset)
+}
+
+/** What a read repeat puts on its place: the series with its bound, and,
+    unless the verb was "repeat", the offer that makes it (one chip) or holds
+    its first day alone (the other); "every month" is held once */
+function repeatOf(
+  e: Every,
+  title: string,
+  clause: string,
+  dayOffset: number | undefined,
+  time: number | null | undefined,
+  verb: string | undefined,
+  now: Date
+) {
+  if (!e.rrule) return { repeatOnce: true as const }
+  const today = dayKey(now)
+  const first = addDaysKey(today, dayOffset ?? 0)
+  const b = e.bound
+  const rrule: Rrule = {
+    ...e.rrule,
+    ...(b?.count
+      ? { count: b.count }
+      : b?.days
+        ? { until: addDaysKey(first, b.days - 1) }
+        : b?.thisWeek
+          ? { until: addDaysKey(today, (7 - now.getDay()) % 7) }
+          : {}),
+  }
+  if (verb === 'repeat') return { rrule }
+  /* a weekly series' one day is named by its weekday, beside "every Wednesday" */
+  const w = rrule.byday?.length ? null : dayWord(first, today)
+  const day = w === 'today' || w === 'tomorrow' ? w : WD_NAMES[DOW_KEYS[fromDayKey(first).getDay()]]
+  let once = clause
+  for (const x of e.words) once = once.replace(x, ' ')
+  once = once.replace(/^\s*(?:block|schedule|add|hold|plan)\b/i, '').replace(/\s+/g, ' ').trim()
+  return {
+    rrule,
+    offer: {
+      prompt: `One tap makes ${title} repeat ${e.say}${time != null ? ` at ${fmtTime(time)}` : ''}${b ? ` ${b.said}` : ''}, or holds just ${day}.`,
+      series: {
+        label: e.say,
+        reply: `repeat ${clause.replace(/^\s*(?:block|schedule|add|hold|plan)\b/i, '').trim()}`,
+      },
+      once: {
+        label: `just ${day}`,
+        reply: `add ${once} ${w === 'today' || w === 'tomorrow' ? w : `on ${day.toLowerCase()}`}`,
+      },
+    },
+  }
 }
 
 function parseDayOffset(
@@ -1858,7 +1972,7 @@ function parseCommandInner(text: string, now: Date): ScheduleIntent {
     const blockM = st.rest
       .trim()
       .toLowerCase()
-      .match(/^(block|schedule|add|hold|plan)(?:\s+(.+))?$/)
+      .match(/^(block|schedule|add|hold|plan|repeat)(?:\s+(.+))?$/)
     /* a stated range, or a time with its length ("1h at 2pm paperwork"), is
        a block too, said without the verb */
     const cueM =
@@ -1868,8 +1982,8 @@ function parseCommandInner(text: string, now: Date): ScheduleIntent {
           (parseTime(cl) != null || BG_CUE.test(cl) || DUE_CUE.test(cl))))
     if (blockM || cueM) {
       let rest = blockM ? (blockM[2] ?? '') : st.rest
-      const every = everyRrule(clause, now)
-      if (every) rest = rest.replace(every.words, ' ')
+      const every = everyRepeat(rest, now)
+      if (every) for (const w of every.words) rest = rest.replace(w, ' ')
       let title: string
       const forM = rest.match(/^(.*?)\s+for\s+(.+)$/)
       const eveningM = clause.match(EVENING_CUE)
@@ -1937,7 +2051,7 @@ function parseCommandInner(text: string, now: Date): ScheduleIntent {
         ...(halfDay ? { halfDay: true } : {}),
         /* "add" always makes a new block (task 73) */
         ...(blockM?.[1] === 'add' ? { fresh: true } : {}),
-        ...(every ? { rrule: every.rrule } : {}),
+        ...(every ? repeatOf(every, title, clause, dayOffset, time, blockM?.[1], now) : {}),
       })
       /* the second span is a block of its own: "add" always makes one */
       ask = `add ${title}`

@@ -7393,11 +7393,8 @@ export const useMew = create<MewState>((set, get) => {
     const toKey = toDayOffset != null ? addDaysKey(todayKey, toDayOffset) : target.dayKey
     /* task 161: a new time for a live series takes the scope its words gave;
        with none and no day named, it asks once (the chips name the scope) */
-    const to =
-      toStartMin ??
-      (relStartMin != null
-        ? Math.max(0, Math.min(24 * 60 - week.duration(target), target.startMin + relStartMin))
-        : undefined)
+    /* a relative move ("30 min later") is the relative-move path: one block */
+    const to = toStartMin
     const membership = week.seriesMembership(s.blocks, target)
     if (
       to != null &&
@@ -7420,7 +7417,7 @@ export const useMew = create<MewState>((set, get) => {
           scope,
           (moved) =>
             dayPlanner?.scopeMoveLine(target, moved, to, scope, earlier, todayKey) ??
-            `Moved — ${baseOf(query)} to ${fmtTime(to)}: ${moved.length} blocks.`
+            `Moved — ${target.title.split('—')[0].trim()} to ${fmtTime(to)}: ${moved.length} block${moved.length === 1 ? '' : 's'}.`
         )
       }
       if (!scope && !fromDay) {
