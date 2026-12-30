@@ -699,7 +699,8 @@ function heldSettings(st: Settings): boolean {
     a change of the owner's was held, its line says that change is not in
     the week (H11). Taps waiting on `shown` go on; the writer syncs. Every
     exit between holdForImport and the hydrate's holdLaid closes it this
-    way or with holdReleased (review J1). */
+    way or with holdReleased (review J1), and a tab that starts to follow
+    closes whatever is open (follow). */
 function holdDropped(): void {
   const h = landingHold
   if (!h) return
@@ -3296,6 +3297,10 @@ export const useMew = create<MewState>((set, get) => {
        writer's read replaces, and the line says a change here is not in it */
     const lost = storage.keeper.held() > 0
     storage.keeper.reset()
+    /* task 171 (J1): an import's landing window goes with the seat, also
+       one a failed read-back left open for the read that shows the import:
+       a tab that follows writes nothing, and holds nothing for later */
+    holdDropped()
     set({ writerSeat: 'follower', seatReadFailed: false, ...(lost ? { seatLostWrite: true } : {}) })
     return readStored()
   }
