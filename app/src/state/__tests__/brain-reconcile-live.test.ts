@@ -148,11 +148,16 @@ describe.skipIf(!LIVE)('the reconcile, live on the pinned gbrain', () => {
         migratedAt: Date.now(),
       })
     )
+    /* a launch's first sync reads mew/meta; pages go to a brain once it has
+       (MEMORY S6) */
+    await outbox.reconcile()
   })
   afterAll(() => setBrainRecords(false))
 
   it('a rule told here lands, and the first sweep takes it as it is', async () => {
-    memory = [pref]
+    /* beside what the first sync took from other runs: a page this device
+       landed and holds no row for reads as one it let go */
+    memory = [...memory, pref]
     await outbox.save([pref])
     await outbox.drain(true)
     slug = slugOfRef(refsOf([pref])[0], await ledger.deviceId())
@@ -223,7 +228,7 @@ describe.skipIf(!LIVE)('the reconcile, live on the pinned gbrain', () => {
     calls.length = 0
     await outbox.remove([forgot[0].id])
     await outbox.drain(true)
-    expect(calls).toEqual([`restore ${slug}`, `put ${slug}`])
+    expect(calls, calls.join(', ')).toEqual([`restore ${slug}`, `put ${slug}`])
     expect(await pageOn(slug)).toMatchObject({
       status: 'active',
       event: { pref: { value: 'starts 08:00' } },
