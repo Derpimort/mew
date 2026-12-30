@@ -14,7 +14,9 @@ import {
   ghostsForDay,
   leavesWeekAsIs,
   noChangePreview,
+  previewFresh,
   previewOf,
+  restoreGhosts,
   scenarioPreview,
   type OptionPreview,
 } from '../preview'
@@ -145,6 +147,60 @@ describe('applyGhosts — the week as it would be', () => {
     applyGhosts(week, mixed)
     expect(JSON.stringify(week)).toBe(before)
     expect(applyGhosts(week, noChangePreview(TODAY))).toEqual(week)
+  })
+})
+
+describe('restoreGhosts — the way back after a merge, split or batch (PLANNER 1c)', () => {
+  /* a merge: paperwork grows over personal time's slot, and a calendar part
+     (partner time) joins it and goes; a split's new part 2 is added */
+  const linked = { ...partner, external: { calId: 'work', eventId: 'e1' } }
+  const before = [paperwork, personal, linked]
+  const after = [
+    { ...paperwork, endMin: 16 * 60 },
+    { ...personal, dayKey: WED, startMin: 9 * 60, endMin: 10 * 60 },
+    block({ id: 'part2', title: 'Paperwork (part 2)', startMin: 16 * 60 + 30, endMin: 17 * 60 }),
+  ]
+
+  it('a changed block returns as it stood, a removed block comes back, an added block goes', () => {
+    const ghosts = restoreGhosts(before, after)
+    expect(ghosts.map((g) => [g.kind, g.blockId ?? g.restores?.id])).toEqual([
+      ['resize', 'paper'],
+      ['move', 'personal'],
+      ['remove', 'part2'],
+      ['add', 'partner'],
+    ])
+    /* drawn where each block lands on the way back, from where it is now */
+    expect(ghosts[0]).toMatchObject({
+      startMin: 14 * 60,
+      endMin: 15 * 60,
+      from: { dayKey: TODAY, startMin: 14 * 60, endMin: 16 * 60 },
+    })
+    expect(ghosts[1]).toMatchObject({ dayKey: TODAY, startMin: 17 * 60, from: { dayKey: WED } })
+    expect(ghosts[3]).toMatchObject({ dayKey: WED, startMin: 19 * 60, endMin: 21 * 60 })
+  })
+
+  it('applying them gives back the exact week, every field and the calendar link', () => {
+    const back = applyGhosts(after, previewOf(TODAY, restoreGhosts(before, after)))
+    const byId = (bs: Block[]) => [...bs].sort((a, b) => a.id.localeCompare(b.id))
+    expect(byId(back)).toEqual(byId(before))
+    expect(back.find((b) => b.id === 'partner')!.external).toEqual({ calId: 'work', eventId: 'e1' })
+  })
+
+  it('an unchanged week has no way back to draw; a block changed only in a field still returns', () => {
+    expect(restoreGhosts(before, before)).toEqual([])
+    const retitled = [{ ...paperwork, title: 'Taxes' }, personal, linked]
+    expect(restoreGhosts(before, retitled)).toMatchObject([
+      { kind: 'resize', blockId: 'paper', restores: paperwork },
+    ])
+  })
+
+  it('fresh while the week is as the change left it; stale once a block it returns has moved, or its id is taken', () => {
+    const p = previewOf(TODAY, restoreGhosts(before, after))
+    expect(previewFresh(after, p, TODAY)).toBe(true)
+    const nudged = after.map((b) => (b.id === 'paper' ? { ...b, startMin: b.startMin + 15 } : b))
+    expect(previewFresh(nudged, p, TODAY)).toBe(false)
+    expect(previewFresh([...after, linked], p, TODAY)).toBe(false)
+    expect(previewFresh(after, p, WED)).toBe(false)
   })
 })
 

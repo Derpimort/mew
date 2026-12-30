@@ -47,6 +47,12 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   move outside its usual window lands there, the reply names the window, and "put it back" waits;
   a meal the model times outside its window lands as placed, with its in-window slot one tap away.
   MEW's own picks still go around all of these.
+- A merge, split or batch you ask for now lands as asked. Merging across a meeting or a calendar
+  event joins the parts and the meeting stays where it is; a calendar event you split or batch-move
+  becomes your own copy while your calendar stays as it was; and a batch move onto a meeting lands
+  there. Each time MEW names what the block shares time with and puts "put it back" one tap away:
+  its preview shows the week as it stood, the tap restores it exactly, calendar links included, and
+  one undo takes back the whole change. MEW's own picks still go around all of these.
 - Condensed chat days now stay on this device, travel in backups, and restore without a brain.
   Digests the brain already holds come home the next time MEW connects to it, and restoring a
   backup from an earlier version keeps the ones on this device.
