@@ -8,6 +8,7 @@
      what a pointer there reaches. Its body still moves it, and the block under it stays reachable.
    - A block shorter than 30 min with another right after it never paints over that block, at
      1440x900 and 1280x720 (20 min then 40, and 15 then 30).
+   - A block carried straight across to another day keeps its time.
 
    The rows read what a pointer reaches and where the tiles are drawn, so they hold whichever way
    the tile is built. The clock: Wednesday 2026-09-16 at 09:40, on a shifted Date set by an init
@@ -45,10 +46,10 @@ const own = (id: string, title: string, dayKey: string, startMin: number, endMin
 })
 const SEEDED = [
   own('e89-paper', 'Paperwork', THU, H(12, 5), H(13, 5)),
-  own('e89-s20', 'Stretch', THU, H(8), H(8, 20)),
-  own('e89-s40', 'Inbox sweep', THU, H(8, 20), H(9)),
-  own('e89-s15', 'Water plants', THU, H(19), H(19, 15)),
-  own('e89-s30', 'Call mum', THU, H(19, 15), H(19, 45)),
+  own('e89-s20', 'Warm-up', THU, H(8), H(8, 20)),
+  own('e89-s40', 'Mail triage', THU, H(8, 20), H(9)),
+  own('e89-s15', 'Plant care', THU, H(19), H(19, 15)),
+  own('e89-s30', 'Phone check-in', THU, H(19, 15), H(19, 45)),
   own('e89-up', 'Deck outline', THU, H(15), H(16)),
   own('e89-low', 'Budget notes', THU, H(16), H(17)),
   own('e89-click', 'Design review', FRI, H(10), H(11)),
@@ -254,14 +255,34 @@ test.describe('task 89: the Week holds an hour at laptop size', () => {
       to!.x + to!.width / 2,
       from!.y + from!.height / 2
     )
+    /* the day is this case's seed; the time it lands at is the next case's */
     await expect
-      .poll(() => stored(page, 'e89-move'), { message: 'the drag carried Grant draft to Thursday' })
-      .toBe(span(THU, H(13, 30), H(14, 30)))
+      .poll(async () => (await stored(page, 'e89-move')).slice(0, THU.length), {
+        message: 'the drag carried Grant draft to Thursday',
+      })
+      .toBe(THU)
     await page.waitForTimeout(300)
     await tile(page, 'Design review').click()
     await expect(dockCard(page), 'one click opens Design review').toContainText('Design review', {
       timeout: 2_000,
     })
+  })
+
+  test('a block carried straight across to another day keeps its time: the drop is where the pointer put it', async ({
+    page,
+    context,
+  }) => {
+    await weekOf(page, context, { width: 1440, height: 900 })
+    const from = await tile(page, 'Grant draft').boundingBox()
+    const to = await page.locator(`.nxb-col[data-daykey="${THU}"]`).boundingBox()
+    expect(from && to).toBeTruthy()
+    const y = from!.y + from!.height / 2
+    await dragFrom(page, from!.x + from!.width / 2, y, to!.x + to!.width / 2, y)
+    await expect
+      .poll(() => stored(page, 'e89-move'), {
+        message: 'a level drag lands Grant draft on Thursday at 13:30, as it was on Friday',
+      })
+      .toBe(span(THU, H(13, 30), H(14, 30)))
   })
 
   test('at 1440x900 a 1 h block shows its title whole and resizes by a 24 px grip at each edge', async ({
@@ -370,8 +391,8 @@ test.describe('task 89: the Week holds an hour at laptop size', () => {
     }) => {
       await weekOf(page, context, size)
       for (const [first, next] of [
-        ['Stretch', 'Inbox sweep'],
-        ['Water plants', 'Call mum'],
+        ['Warm-up', 'Mail triage'],
+        ['Plant care', 'Phone check-in'],
       ]) {
         const a = await tile(page, first).boundingBox()
         const b = await tile(page, next).boundingBox()
