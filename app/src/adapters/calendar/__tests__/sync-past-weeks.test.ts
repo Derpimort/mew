@@ -5,7 +5,11 @@
    (the backup round-trip sweep, in passing). The ruling (decision 59, the
    protective side): a block that still exists keeps its event; leaving the
    window forgets the ledger row and deletes nothing; a block the owner
-   removed still takes its event with it.
+   removed still takes its event with it. Ruled on the PR: "keeps its event"
+   is for a block that stayed where its event is. One moved from inside the
+   window to outside it takes its event off (an event where nothing is
+   planned is a false entry), and its new day gets one when it enters the
+   window.
 
    The calendar here is a fake that keeps MEW's events as the provider does: a
    DELETE takes the event off it, and a listing gives the events inside the
@@ -115,11 +119,12 @@ function mew(cal: ReturnType<typeof fakeCalendar>, blocks: Block[]) {
       },
       loadSyncMap: async () => state.ledger,
       saveSyncMap: async (put, removeIds) => {
-        /* a put is an upsert, then the removals, as storage does */
-        const putIds = new Set(put.map((x) => x.id))
-        state.ledger = state.ledger
-          .filter((e) => !putIds.has(e.id) && !removeIds.includes(e.id))
-          .concat(put)
+        /* as storage does: a bulk put by id (a later row of the same id
+           replaces an earlier one), then the removals */
+        const rows = new Map(state.ledger.map((e) => [e.id, e]))
+        for (const p of put) rows.set(p.id, p)
+        for (const id of removeIds) rows.delete(id)
+        state.ledger = [...rows.values()]
       },
     })
   const move = (id: string, over: Partial<Block>) => {
@@ -175,7 +180,7 @@ describe("task 198: MEW's own events stay on the owner's calendar after their we
     expect(m.state.ledger).toEqual([])
   })
 
-  it('a block moved out of the window keeps its event, and brought back while that event is listed, the event is updated: one event, no second copy', async () => {
+  it('a block moved from inside the window to outside it takes its event off, and its new day gets one when it enters the window: one event', async () => {
     const cal = fakeCalendar()
     const m = mew(cal, [mk({ dayKey: '2026-06-11' })])
     await m.syncAt(WEEK_0)
@@ -183,16 +188,30 @@ describe("task 198: MEW's own events stay on the owner's calendar after their we
 
     m.move('b1', { dayKey: '2026-08-06' }) // weeks past the window's end
     await m.syncAt(WEEK_0)
-    expect(cal.sent.deleted, 'the block still exists, so its event stays').toEqual([])
-    expect(at(cal.events.get('g1'))).toBe('2026-06-11 540-600')
+    expect(cal.sent.deleted, 'an event where nothing is planned is a false entry').toEqual(['g1'])
+    expect([...cal.events.keys()]).toEqual([])
+    expect(m.state.ledger).toEqual([])
 
-    m.move('b1', { dayKey: '2026-06-12' }) // back inside, while g1 is listed
+    /* the block's new day enters the window */
+    await m.syncAt(new Date(2026, 7, 4, 12, 0))
+    expect(cal.sent.created).toEqual(['g1', 'g2'])
+    expect([...cal.events.values()].map(at)).toEqual(['2026-08-06 540-600'])
+    expect(m.state.ledger.map((s) => `${s.id} ${s.eventId}`)).toEqual(['b1:work@acme g2'])
+  })
+
+  it('a block brought back into the window while its event is listed is updated: the claim by mewBlockId, one event', async () => {
+    const cal = fakeCalendar()
+    const m = mew(cal, [mk({})])
     await m.syncAt(WEEK_0)
-    expect(cal.sent.created, 'the claim by mewBlockId takes g1 back: no second copy').toEqual([
-      'g1',
-    ])
-    expect(cal.sent.updated).toEqual(['g1'])
-    expect(at(cal.events.get('g1'))).toBe('2026-06-12 540-600')
+    await m.syncAt(WEEK_4) // its week has passed: the row is forgotten, the event stays
+    expect(m.state.ledger).toEqual([])
+
+    /* the device's clock set back to week 0, and the block moved a day on
+       inside it: g1 is listed and names the block */
+    m.move('b1', { dayKey: '2026-06-11' })
+    await m.syncAt(WEEK_0)
+    expect(cal.sent).toEqual({ created: ['g1'], updated: ['g1'], deleted: [] })
+    expect(at(cal.events.get('g1'))).toBe('2026-06-11 540-600')
     expect(m.state.ledger.map((s) => `${s.id} ${s.eventId}`)).toEqual(['b1:work@acme g1'])
   })
 
@@ -227,7 +246,7 @@ describe("task 198: MEW's own events stay on the owner's calendar after their we
     expect(m.state.ledger.map((s) => `${s.id} ${s.eventId}`)).toEqual(['b1:work@acme g1'])
   })
 
-  it('planPush: a row whose block is outside the window plans nothing; a removed block’s row and a hidden one’s still plan their DELETE', () => {
+  it('planPush: a row whose block stayed where its event is, outside the window, plans nothing (a new title too); a moved, removed or hidden one plans its DELETE', () => {
     const W = { startKey: '2026-07-06', endKey: '2026-07-27' }
     const row = (blockId: string, eventId: string, hash: string): SyncEntry => ({
       id: `${blockId}:work@acme`,
@@ -238,19 +257,22 @@ describe("task 198: MEW's own events stay on the owner's calendar after their we
     })
     const ledger = [
       row('past', 'g1', 'Q3 deck|2026-06-10|540|600'),
-      row('ahead', 'g2', 'Q3 deck|2026-07-08|540|600'),
       row('gone', 'g3', 'Q3 deck|2026-07-08|540|600'),
       row('hidden', 'g4', 'Dentist|2026-07-08|720|780'),
+      row('renamed', 'g5', 'Q3 deck|2026-06-10|540|600'),
+      row('moved', 'g6', 'Q3 deck|2026-07-08|540|600'),
     ]
     const blocks = [
       mk({ id: 'past' }),
-      mk({ id: 'ahead', dayKey: '2026-08-12' }),
       mk({ id: 'hidden', tag: 'health', title: 'Dentist', dayKey: '2026-07-08' }),
+      mk({ id: 'renamed', title: 'Q3 deck, final' }), // still where its event is
+      mk({ id: 'moved', dayKey: '2026-08-12' }), // moved out from where its event is
     ]
     const { ops } = planPush(blocks, MATRIX, [CAL], W, ledger)
     expect(ops.map((o) => `${o.kind} ${o.blockId}`).sort()).toEqual([
       'delete gone',
       'delete hidden',
+      'delete moved',
     ])
   })
 })
