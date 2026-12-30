@@ -227,7 +227,7 @@ describe('round of #298: what a real morning trips on', () => {
     await say('my priorities are fitness, paperwork')
     await say('does tomorrow fit?')
     expect(mew().at(-1)!.body).toMatch(
-      /^Tomorrow fits at your maximums with .* to spare \(measured/
+      /^Tomorrow has room for your maximums: .* free around your blocks \(measured/
     )
   })
 

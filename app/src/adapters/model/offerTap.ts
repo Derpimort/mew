@@ -108,6 +108,10 @@ async function runOne(
   const exec = host.executor()
   const watched = new Proxy(exec, {
     get(target, key, recv) {
+      /* SEC 5b (task 163): a tap is the owner's act, and its words are the owner's
+         to read, so the model's door (forModel) stays shut here: what the tap says
+         names an event as written, and the door is no reach into the work */
+      if (key === 'forModel') return undefined
       const v = Reflect.get(target, key, recv) as unknown
       return typeof v === 'function' && !GATE_ONLY.has(key)
         ? (...args: unknown[]) => {
