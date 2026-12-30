@@ -26,6 +26,11 @@ const LAZY: { module: string; loader: string }[] = [
   { module: 'ui/components/GlobalSearch.tsx', loader: 'ui/components/CommandPaletteHost.tsx' },
   { module: 'ui/components/QuickCapture.tsx', loader: 'ui/components/CommandPaletteHost.tsx' },
   { module: 'ui/components/WeeklyReview.tsx', loader: 'ui/pages/MainPage.tsx' },
+  /* PERF 2: the brain stack, loaded on first brain use (state/lazyBrain.ts) */
+  { module: 'adapters/brain/brainStack.ts', loader: 'state/store.ts' },
+  { module: 'adapters/brain/gbrainHttp.ts', loader: 'state/store.ts' },
+  { module: 'adapters/brain/senses.ts', loader: 'state/store.ts' },
+  { module: 'adapters/brain/records.ts', loader: 'state/store.ts' },
 ]
 
 function sourceFiles(dir: string): string[] {

@@ -25,24 +25,19 @@
 
    This module is the format and its reader: the types, the slugs today's
    pages already use, and the parser. The writer (rendering, the hash, the
-   gate, every other slug) is recordRender.ts, which loads with the outbox
-   and never on first paint. */
+   gate, every other slug) is recordRender.ts, which loads with the outbox.
+   Neither is on first paint: this module loads with the brain stack
+   (brainStack.ts, PERF 2) or the outbox, whichever comes first. */
 
 import { isDayEvent, isoWeekKey } from '../../domain/memory'
 import type { LearnedRule } from '../../domain/prefs'
 import { prefKey } from '../../domain/prefMerge'
 import type { MemoryEvent, PrefPayload } from '../../domain/types'
+import { slugify } from './senseNames'
 
-/** brain-safe slugs: lowercase alnum + hyphens, collapsed and trimmed */
-export function slugify(text: string): string {
-  return text
-    .toLowerCase()
-    .replace(/['’]/g, '')
-    .replace(/[^a-z0-9]+/g, '-')
-    .replace(/^-+|-+$/g, '')
-    .slice(0, 64)
-    .replace(/-+$/g, '')
-}
+/* slugify lives with the names the store reads on first paint (senseNames.ts,
+   PERF 2); the page format keeps exporting it, so every caller reads the same */
+export { slugify }
 
 /** the record format this build writes and fully understands */
 export const RECORD_V = 1

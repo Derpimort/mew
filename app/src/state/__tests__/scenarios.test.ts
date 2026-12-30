@@ -1811,6 +1811,7 @@ describe('brain senses', () => {
   it('brain on: a completion ingests the task page with the day timeline', async () => {
     await fresh(TUE(9, 40))
     useMew.getState().updateSettings({ brainEnabled: true })
+    await useMew.getState().brainReady() // PERF 2: its stack loads on first brain use
     const deck = useMew
       .getState()
       .blocks.find((b) => /Q3 deck/.test(b.title) && b.dayKey === dayKey(TUE(9, 40)))!
@@ -1823,6 +1824,7 @@ describe('brain senses', () => {
   it('chat turns batch into one quiet-minute write, nudges stay out', async () => {
     await fresh(TUE(9, 40))
     useMew.getState().updateSettings({ brainEnabled: true })
+    await useMew.getState().brainReady() // PERF 2: its stack loads on first brain use
     brainFake.reset()
     await say('block 30m for inbox today at 15')
     expect(brainFake.ingests.filter((p) => p.slug.startsWith('week/'))).toHaveLength(0) // debounce open

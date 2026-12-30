@@ -127,25 +127,11 @@ import {
   type BrainAdoption,
   type BrainMove,
 } from './brainSync'
-import { createGbrainHttp } from '../adapters/brain/gbrainHttp'
 import type { BrainPort } from '../adapters/brain/types'
 import type { BrainSyncStore, ChatDigest, KeptRule } from '../adapters/brain/syncStore'
 import { LEGACY_DIGESTS_MARKER } from '../adapters/storage-port'
-import {
-  type BlockEventKind,
-  blockEventPage,
-  chatBatchPage,
-  condenseChatPage,
-  condensedChatSlug,
-  debriefPage,
-  forgottenPrefPage,
-  knownProjectsFrom,
-  learnedRulePage,
-  makeChatBatcher,
-  peopleFrom,
-  prefPage,
-  slugify,
-} from '../adapters/brain/senses'
+import type { BlockEventKind } from '../adapters/brain/senses'
+import { knownProjectsFrom, slugify } from '../adapters/brain/senseNames'
 import {
   PREF_CAP,
   brainOnlyPrefKeys,
@@ -310,6 +296,7 @@ import {
 import type { RemoteCalendar } from '../adapters/calendar/types'
 import { ReauthRequiredError } from '../adapters/calendar/types'
 import { firstUse, NOT_LOADED } from './firstUse'
+import { lazyBrain, type BrainStack } from './lazyBrain'
 import { trackWrites, writesSettled } from './pendingWrites'
 import { reloadMew, reloadOffer } from './reloadMew'
 
@@ -338,12 +325,19 @@ const log = logger.withContext('store')
 
 /* the optional knowledge brain — config read per call so Settings edits
    (and the desktop sidecar's handshake) apply live; every method is a no-op
-   while no brain is on. effectiveBrain ranks: Settings opt-in > sidecar > off */
-const brain: BrainPort = createGbrainHttp({
-  url: () => effectiveBrain(useMew.getState().settings).url,
-  token: () => effectiveBrain(useMew.getState().settings).token,
-  enabled: () => effectiveBrain(useMew.getState().settings).on,
-})
+   while no brain is on. effectiveBrain ranks: Settings opt-in > sidecar > off.
+   PERF 2: the HTTP port and the page builders load on first brain use, in
+   their own chunk (state/lazyBrain.ts): with the brain on, hydrate starts it,
+   and every call made before it lands waits in one queue, in order. */
+const brainChunk = lazyBrain(
+  {
+    url: () => effectiveBrain(useMew.getState().settings).url,
+    token: () => effectiveBrain(useMew.getState().settings).token,
+    enabled: () => effectiveBrain(useMew.getState().settings).on,
+  },
+  firstUse(() => import('../adapters/brain/brainStack'), 'createGbrainHttp')
+)
+const brain: BrainPort = brainChunk.port
 /** brain-on truth for the store's own gates — same ranking the port reads */
 const brainOn = () => effectiveBrain(useMew.getState().settings).on
 /* the brain outbox (MEMORY S3): with brainRecords on, every memory write
@@ -445,6 +439,9 @@ const FORGET_THAT = /^(?:forget|drop)\s+(?:that|it|this)(?:\s+one)?[.!]?$/i
 const QUERY_BRAIN_RACE_MS = 2500
 /** exposed for the Settings health dot — same instance the store writes through */
 export const mewBrain = brain
+/** PERF 2: the brain stack's last load ended without the chunk, so a reload
+    is what brings the brain back (lazy-load rule 7) */
+export const mewBrainMissed = () => brainChunk.missed()
 /** re-exported so the UI reads sidecar state through the store, not the adapter */
 export type { SidecarStatus } from '../adapters/brain/sidecar'
 
@@ -482,21 +479,22 @@ function refreshBrainPrefs(connected = false): void {
 let legacyDigestPull: { key: string; promise: Promise<void> } | null = null
 function pullLegacyChatDigests(): void {
   if (!brainOn()) return
-  if (
-    typeof brain.listChanged !== 'function' ||
-    typeof brain.getPage !== 'function' ||
-    typeof storage.getSyncValue !== 'function'
-  )
-    return
+  if (typeof storage.getSyncValue !== 'function') return
   const key = effectiveBrainKey(useMew.getState().settings)
   if (legacyDigestPull?.key === key) return
   const promise = (async () => {
+    /* the digest slugs come with the brain stack, and a port without the
+       feed (a stand-in) has nothing to import */
+    const stack = await brainChunk.load()
+    const port = brainChunk.loaded()
+    if (!stack || typeof port?.listChanged !== 'function' || typeof port.getPage !== 'function')
+      return
     const marker = `${LEGACY_DIGESTS_MARKER}${key}`
     if ((await storage.getSyncValue(marker)) === true) return
     const feed = await brain.listChanged(undefined, { tag: 'chat-digest' })
     if (effectiveBrainKey(useMew.getState().settings) !== key) return
     const local = await storage.loadChatDigests()
-    const known = new Set(local.map((digest) => condensedChatSlug(digest.dayKey)))
+    const known = new Set(local.map((digest) => stack.condensedChatSlug(digest.dayKey)))
     let imported = 0
     let failed = 0
     for (const change of feed.pages) {
@@ -559,7 +557,8 @@ function replayLocalPrefs(fromBrain: PrefPayload[]): void {
   if (!plan.remember.length && !plan.forget.length) return
   const brainKey = effectiveBrainKey(s.settings)
   void (async () => {
-    if (!(await brain.health())) return
+    const stack = await brainChunk.load()
+    if (!stack || !(await brain.health())) return
     let wrote = false
     /* claim before the write (a concurrent replay can't double it), then confirm
        the brain is still there: ingest never throws, so a brain that went away
@@ -574,9 +573,9 @@ function replayLocalPrefs(fromBrain: PrefPayload[]): void {
       return false
     }
     for (const p of plan.remember)
-      if (!(await replay(`${brainKey}|${prefKey(p)}|${p.value}`, prefPage(p)))) return
+      if (!(await replay(`${brainKey}|${prefKey(p)}|${p.value}`, stack.prefPage(p)))) return
     for (const p of plan.forget)
-      if (!(await replay(`${brainKey}|${prefKey(p)}|forgotten`, forgottenPrefPage(p)))) return
+      if (!(await replay(`${brainKey}|${prefKey(p)}|forgotten`, stack.forgottenPrefPage(p)))) return
     // re-read the brain's copy; no second replay, the ledger already holds these
     if (wrote)
       void brain.listPrefs().then((prefs) => {
@@ -795,6 +794,11 @@ export interface MewState {
       ("since August 1", "the last three weeks", "this month") — + brain recall
       color. Never mutates — chat is where the reply lands, via the tool. */
   queryBrain(question: string): Promise<string>
+  /** PERF 2: resolves once the brain stack is in and every brain call made
+      before this one has run (at once while the brain is off; never rejects).
+      The brain's own calls wait for the stack by themselves: this is for a
+      caller that turns the brain on and then reads what it did. */
+  brainReady(): Promise<void>
   toggleComplete(blockId: string): void
   /** Record the conversational referent (#320) — the block the user just
       tapped (the detail card already knows its id). Keeps "it/that/this"
@@ -2124,9 +2128,11 @@ export const useMew = create<MewState>((set, get) => {
       must be the ts the matching MemoryEvent is logged with, or a later
       replay window could half-overlap the event and double it. */
   function ingestBlockEvent(b: Block, kind: BlockEventKind, atMin: number, ts: number) {
-    if (brainOn()) claimBrainOffer(effectiveBrainKey(get().settings), ts)
-    const known = knownProjectsFrom(get().blocks.map((x) => x.title)).keys()
-    void brain.ingest(blockEventPage(b, kind, b.dayKey, atMin, known))
+    /* the port sends nothing while no brain is on, so the page waits for one */
+    if (!brainOn()) return
+    claimBrainOffer(effectiveBrainKey(get().settings), ts)
+    const known = [...knownProjectsFrom(get().blocks.map((x) => x.title)).keys()]
+    void brainChunk.ingestPage((k) => k.blockEventPage(b, kind, b.dayKey, atMin, known))
   }
 
   /* MEMORY S6: with your own gbrain, MEW asks once whether the brain keeps
@@ -2218,17 +2224,26 @@ export const useMew = create<MewState>((set, get) => {
           estimateSource: 'user',
         }
         const kind: BlockEventKind = ev.kind === 'completed' ? 'completed' : 'rolled'
-        await brain.ingest(blockEventPage(b, kind, ev.dayKey, minOfDay(new Date(ev.ts)), known))
+        await brainChunk.ingestPage((k) =>
+          k.blockEventPage(b, kind, ev.dayKey, minOfDay(new Date(ev.ts)), known)
+        )
       }
     })()
   }
 
   /* chat → brain: user/mew turns batch into one timeline write per quiet
-     minute (nudges stay out — engine chatter isn't the user's story) */
-  const chatBatcher = makeChatBatcher((turns, day) => {
-    const page = chatBatchPage(turns, day)
-    if (page) void brain.ingest(page)
-  })
+     minute (nudges stay out — engine chatter isn't the user's story). The
+     batcher comes with the brain stack (PERF 2): a turn told while it loads
+     waits in the brain's queue, in order, and joins the batch when it lands */
+  let chatBatcher: ReturnType<BrainStack['makeChatBatcher']> | null = null
+  const chatToBrain = (turn: ChatMessage, day: string) =>
+    void brainChunk.load().then((k) => {
+      if (!k) return
+      chatBatcher ??= k.makeChatBatcher((turns, d) => {
+        void brainChunk.ingestPage((stack) => stack.chatBatchPage(turns, d))
+      })
+      chatBatcher.add(turn, day)
+    })
 
   /* ── chat condensation (#250 phase 2) ────────────────────────────────
      At the day-debrief moment, chat older than the horizon distills into one
@@ -2258,6 +2273,9 @@ export const useMew = create<MewState>((set, get) => {
     if (brainRecordsOn() && brainRecordsStatus()?.phase !== 'kept') return
     condenseInFlight = true
     try {
+      /* the digest page comes from the brain stack */
+      const stack = await brainChunk.load()
+      if (!stack) return
       const todayKey = dayKey(new Date(get().nowMs))
       /* everything before the first kept day (today − horizon) condenses */
       const cutoffTs = fromDayKey(addDaysKey(todayKey, -CONDENSE_HORIZON_DAYS)).getTime()
@@ -2272,7 +2290,7 @@ export const useMew = create<MewState>((set, get) => {
       }
       const pruneIds: string[] = []
       for (const [day, msgs] of byDay) {
-        const page = condenseChatPage(msgs, day)
+        const page = stack.condenseChatPage(msgs, day)
         if (page) {
           const lines = (page.body ?? '')
             .split('\n')
@@ -2284,7 +2302,7 @@ export const useMew = create<MewState>((set, get) => {
           /* the proof: the digest's link to its day page is readable back.
              Absent (brain down, write lost), the day stays — next debrief
              retries the same upsert. */
-          const linked = await brain.links(condensedChatSlug(day))
+          const linked = await brain.links(stack.condensedChatSlug(day))
           if (!linked.includes(`week/${day}`)) continue
         }
         /* page === null: the day held only nudges — engine chatter carries
@@ -2339,7 +2357,7 @@ export const useMew = create<MewState>((set, get) => {
     persistChat(msgs)
     if (brainOn()) {
       const day = dayKey(new Date(get().nowMs))
-      for (const m of msgs) if (m.role !== 'nudge') chatBatcher.add(m, day)
+      for (const m of msgs) if (m.role !== 'nudge') chatToBrain(m, day)
     }
     if (opts?.mirror && last.role === 'nudge') {
       /* the rituals announce themselves by name (#285); everything else keeps
@@ -3488,12 +3506,17 @@ export const useMew = create<MewState>((set, get) => {
   const personRecallPending = new Set<string>()
   function primePersonRecall(s: MewState, todayKey: string, nowMin: number) {
     if (!brainOn()) return
+    /* the names come with the brain stack (PERF 2): with it in, this runs on
+       the next microtask; on its way, once it lands */
+    void brainChunk.load().then((k) => k && primeFrom(k, s, todayKey, nowMin))
+  }
+  function primeFrom(k: BrainStack, s: MewState, todayKey: string, nowMin: number) {
     for (const b of week.blocksForDay(s.blocks, todayKey)) {
       if (b.status !== 'open' || b.optional || !week.isFixedTime(b)) continue
       const lead = b.startMin - nowMin
       if (lead < 0 || lead > 15) continue
       if (b.id in personRecall || personRecallPending.has(b.id)) continue
-      const people = peopleFrom(b.title)
+      const people = k.peopleFrom(b.title)
       if (!people.length) continue
       personRecallPending.add(b.id)
       const names = people.map((p) => p.split('/')[1]).join(', ')
@@ -3830,7 +3853,7 @@ export const useMew = create<MewState>((set, get) => {
          The same once-an-evening moment runs the condensation pass: old chat
          distills into digests and prunes (#250 phase 2, brain-gated). */
       if (n.type === 'debrief' && brainOn()) {
-        void brain.ingest(debriefPage(n.body, todayKey))
+        void brainChunk.ingestPage((k) => k.debriefPage(n.body, todayKey))
         void condenseOldChat()
       }
     }
@@ -6600,7 +6623,7 @@ export const useMew = create<MewState>((set, get) => {
        sides (slug = kind+match in the brain; newest event wins locally) */
     logMemory({ kind: 'preference', dayKey: dayKey(new Date(get().nowMs)), pref })
     if (brainOn() && !brainRecordsOn()) {
-      void brain.ingest(prefPage(pref)).then(() => refreshBrainPrefs())
+      void brainChunk.ingestPage((k) => k.prefPage(pref)).then(() => refreshBrainPrefs())
     }
     return `Remembered — ${pref.match} ${pref.value}.`
   }
@@ -6640,7 +6663,7 @@ export const useMew = create<MewState>((set, get) => {
     })
     /* MEMORY S3: with brain records on, the outbox carries the change */
     if (brainOn() && !brainRecordsOn())
-      void brain.ingest(forgottenPrefPage(pref)).then(() => refreshBrainPrefs())
+      void brainChunk.ingestPage((k) => k.forgottenPrefPage(pref)).then(() => refreshBrainPrefs())
     else refreshBrainPrefs()
   }
 
@@ -6651,7 +6674,9 @@ export const useMew = create<MewState>((set, get) => {
     const today = dayKey(new Date(get().nowMs))
     for (const pref of prefs) logMemory({ kind: 'preference', dayKey: today, pref })
     if (brainOn() && !brainRecordsOn())
-      void Promise.all(prefs.map((p) => brain.ingest(prefPage(p)))).then(() => refreshBrainPrefs())
+      void Promise.all(prefs.map((p) => brainChunk.ingestPage((k) => k.prefPage(p)))).then(() =>
+        refreshBrainPrefs()
+      )
   }
 
   const rulebookNow = () => activePrefsFrom(get().memory, brainOn() ? brainPrefs : null)
@@ -6928,7 +6953,9 @@ export const useMew = create<MewState>((set, get) => {
     const brainChecked = brainOn() && brainAnswered ? ' and the brain' : ''
     const brainSilent =
       brainOn() && !brainAnswered
-        ? ` I'm running on what I know on-device — the brain stayed quiet just now, so it may know more; worth asking again in a moment.`
+        ? brainChunk.missed()
+          ? ` I'm running on what I know on-device. ${NOT_LOADED.brain}`
+          : ` I'm running on what I know on-device — the brain stayed quiet just now, so it may know more; worth asking again in a moment.`
         : ''
     if (range.future)
       return `${rangeStartLabel(range, todayKey)} is still ahead, so the look back waits until it has happened.${brainSilent}`
@@ -8179,6 +8206,10 @@ export const useMew = create<MewState>((set, get) => {
       return execQueryBrain(question)
     },
 
+    async brainReady() {
+      await brainChunk.load()
+    },
+
     async hydrate() {
       subscribeUpdateOffers()
       connectSidecarBrain()
@@ -8318,12 +8349,19 @@ export const useMew = create<MewState>((set, get) => {
          adopted before memory loaded) gets its offer now that memory exists */
       maybeBackfillBrain()
       maybeAskBrainRecords()
+      /* PERF 2: with the brain on, its chunk loads now, off the first paint;
+         the brain calls above (the rules' read, the backfill, the tick's
+         person recall) wait for it in its one queue, ahead of this load's
+         own place in it. With the brain off it resolves at once and loads
+         nothing. */
+      const brainStack = brainChunk.load()
       /* nobody waits on hydrate to paint (App fires and forgets it); a caller
-         that does (a test, a restore) gets both lazy chunks in, and with the
+         that does (a test, a restore) gets the lazy chunks in, and with the
          planner the morning pass that waited for it has run: its re-run is
-         queued on the same load, ahead of this await. This is the one wait
-         every boot shares. */
-      await Promise.all([reader, planner])
+         queued on the same load, ahead of this await. With the brain, every
+         brain call made in hydrate has run. This is the one wait every boot
+         shares. */
+      await Promise.all([reader, planner, brainStack])
     },
 
     loadChatDigests() {
@@ -8558,7 +8596,7 @@ export const useMew = create<MewState>((set, get) => {
         if (coalesceApology(closed)) return // #325: a repeated apology row is dropped
         spoke = true
         persistChat([closed])
-        if (brainOn()) chatBatcher.add(closed, dayKey(new Date(get().nowMs)))
+        if (brainOn()) chatToBrain(closed, dayKey(new Date(get().nowMs)))
       }
       /* one short, positive label per tool — what MEW is doing right now. The
          thinking row shows it while `thinking`; speak's finally clears it. */
@@ -8648,7 +8686,7 @@ export const useMew = create<MewState>((set, get) => {
                 persistChat([final])
                 /* streamed replies bypass post() — feed the sense directly,
                    same brain-on gate as post() */
-                if (brainOn()) chatBatcher.add(final, dayKey(new Date(get().nowMs)))
+                if (brainOn()) chatToBrain(final, dayKey(new Date(get().nowMs)))
               }
             }
             if (failed.length && adapter.id === 'rules') {
@@ -8696,7 +8734,7 @@ export const useMew = create<MewState>((set, get) => {
                 persistChat([final])
                 /* streamed replies bypass post() — feed the sense directly,
                    same brain-on gate as post() */
-                if (brainOn()) chatBatcher.add(final, dayKey(new Date(get().nowMs)))
+                if (brainOn()) chatToBrain(final, dayKey(new Date(get().nowMs)))
               } else if (final) set((s) => ({ chat: s.chat.filter((m) => m.id !== live.msgId) }))
             }
             if (abort.signal.aborted) {
@@ -9227,7 +9265,8 @@ export const useMew = create<MewState>((set, get) => {
                changes nothing and spends no undo slot. */
             snapshotForUndo()
             logMemory({ kind: 'learned_rule', dayKey: todayKey, rule })
-            if (brainOn() && !brainRecordsOn()) void brain.ingest(learnedRulePage(rule))
+            if (brainOn() && !brainRecordsOn())
+              void brainChunk.ingestPage((k) => k.learnedRulePage(rule))
             post([mewMsg("Got it — I'll just do that from now on.")])
             markUndoLeft()
           }
@@ -10066,7 +10105,7 @@ export const useMew = create<MewState>((set, get) => {
          unlike the forget below, where there is. */
       snapshotForUndo()
       logMemory({ kind: 'learned_rule', dayKey: dayKey(new Date(get().nowMs)), rule })
-      if (brainOn() && !brainRecordsOn()) void brain.ingest(learnedRulePage(rule))
+      if (brainOn() && !brainRecordsOn()) void brainChunk.ingestPage((k) => k.learnedRulePage(rule))
       markUndoLeft()
     },
     forgetRule(match) {
@@ -10155,7 +10194,8 @@ export const useMew = create<MewState>((set, get) => {
           persistDeleteMemory(drop)
         }
         logMemory({ kind: 'learned_rule', dayKey: dayKey(new Date(get().nowMs)), rule })
-        if (brainOn() && !brainRecordsOn()) void brain.ingest(learnedRulePage(rule))
+        if (brainOn() && !brainRecordsOn())
+          void brainChunk.ingestPage((k) => k.learnedRulePage(rule))
       }
       markUndoLeft()
     },

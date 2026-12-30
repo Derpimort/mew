@@ -1,0 +1,213 @@
+/* PERF 2, the brain stack's cold path (lazy-load-rule.md §5). The gbrain port
+   and the page builders (adapters/brain/brainStack.ts) load on first brain
+   use; with the brain on at start, hydrate starts them. Each test starts with
+   a fresh module registry, so the chunk is cold while the store hydrates (the
+   reply reader and the day planner, which hydrate awaits, load as usual).
+   Every case awaits the action it drives; none waits by time. The brain is a
+   spy that records each call in order; nothing touches the network. */
+
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { aiAdapterMock, desktopMock, fakeDb, notifyMock, storageMock } from './storeHarness'
+import type { PrefPayload } from '../../adapters/brain/types'
+
+vi.mock('../../adapters/storage', () => storageMock())
+vi.mock('../../adapters/desktop', () => desktopMock())
+vi.mock('../../adapters/notify', () => notifyMock())
+vi.mock('../../adapters/model/aiAdapter', () => aiAdapterMock())
+
+/* the brain, as a spy: every call that reaches it, in order */
+const spy = vi.hoisted(() => ({
+  calls: [] as string[],
+  pages: [] as { slug: string; text: string }[],
+}))
+vi.mock('../../adapters/brain/gbrainHttp', () => ({
+  createGbrainHttp: () => ({
+    ingest: async (page: { slug: string; body?: string; timeline?: { summary: string }[] }) => {
+      spy.calls.push(`ingest ${page.slug}`)
+      /* what the page says: its body and its timeline lines */
+      const text = [page.body ?? '', ...(page.timeline ?? []).map((t) => t.summary)].join('\n')
+      spy.pages.push({ slug: page.slug, text })
+    },
+    recall: async (q: string) => {
+      spy.calls.push('recall')
+      return [`· the deck review moved to Thursday (asked: ${q})`]
+    },
+    health: async () => true,
+    listPrefs: async () => {
+      spy.calls.push('listPrefs')
+      return []
+    },
+    links: async () => [],
+  }),
+}))
+
+import type { Block } from '../../domain/types'
+import { NOT_LOADED } from '../firstUse'
+
+/* the positive-voice ratchet's negation pattern (positive-voice.test.ts) */
+const NEGATION = /\b(never|not|no|without|nothing|neither|nor|cannot)\b|\w+n't/i
+
+/* the chunk, counted, with a switch that makes its next load fail the way a
+   browser fails to fetch a chunk while offline, and one that holds it on its
+   way until the test lets it land. Registered per test (doMock, after
+   resetModules), so each test's first import runs it afresh. */
+const chunk = { loads: 0, failNext: false, held: null as Promise<void> | null }
+const countedChunk = async (importOriginal: () => Promise<unknown>) => {
+  chunk.loads++
+  if (chunk.failNext) {
+    chunk.failNext = false
+    throw new TypeError('Failed to fetch dynamically imported module')
+  }
+  if (chunk.held) await chunk.held
+  return importOriginal()
+}
+
+type Store = typeof import('../store')
+let useMew: Store['useMew']
+let mewBrainMissed: Store['mewBrainMissed']
+const st = () => useMew.getState()
+
+const AT = new Date(2026, 5, 9, 9, 40) // Tuesday, June 9
+const TODAY = '2026-06-09'
+
+const deck: Block = {
+  id: 'deck',
+  title: 'Deck review',
+  tag: 'work',
+  dayKey: TODAY,
+  startMin: 600,
+  endMin: 660,
+  protected: false,
+  status: 'open',
+  calendarRefs: [],
+  estimateSource: 'user',
+}
+
+const rule = (match: string, value: string): PrefPayload => ({
+  kind: 'time-default',
+  match,
+  value,
+  stated: `${match} ${value}`,
+})
+
+/** A returning profile (one stored block); `brain` turns a brain on in its
+    saved settings, so hydrate meets it. */
+async function returning(brain = false) {
+  fakeDb.reset()
+  fakeDb.blocks.set(deck.id, deck)
+  if (brain)
+    fakeDb.settings = {
+      ...st().settings,
+      brainEnabled: true,
+      brainUrl: 'http://127.0.0.1:4242',
+    }
+  await st().hydrate()
+}
+
+beforeEach(async () => {
+  vi.setSystemTime(AT)
+  vi.resetModules()
+  vi.doMock('../../adapters/brain/brainStack', countedChunk)
+  chunk.loads = 0
+  chunk.failNext = false
+  chunk.held = null
+  spy.calls = []
+  spy.pages = []
+  ;({ useMew, mewBrainMissed } = await import('../store'))
+})
+afterEach(() => {
+  vi.useRealTimers()
+})
+
+describe('PERF 2 — the brain stack, cold', () => {
+  it('a brain-off profile never requests the brain chunk', async () => {
+    await returning()
+    st().toggleComplete(deck.id)
+    await st().speak('add a 30m walk today at 15')
+    st().saveStandingPref(rule('gym', 'starts 07:00'))
+    await st().queryBrain('what happened with the deck')
+    await st().brainReady()
+    st().tick()
+
+    expect(chunk.loads).toBe(0)
+    expect(spy.calls).toEqual([])
+  })
+
+  it('a brain on at start: hydrate resolves with the stack in and the calls it made answered', async () => {
+    await returning(true)
+    expect(chunk.loads).toBe(1)
+    /* the rules' read hydrate made waited for the stack and ran */
+    expect(spy.calls).toContain('listPrefs')
+    /* the stack is in: the next write goes straight to the brain */
+    st().saveStandingPref(rule('gym', 'starts 07:00'))
+    expect(spy.calls.filter((c) => c.startsWith('ingest'))).toHaveLength(1)
+  })
+
+  it('brain writes issued before the chunk loads arrive in the order they were made', async () => {
+    await returning()
+    st().updateSettings({ brainEnabled: true, brainUrl: 'http://127.0.0.1:4242' })
+    st().saveStandingPref(rule('gym', 'starts 07:00'))
+    st().saveStandingPref(rule('swim', 'starts 08:00'))
+    st().saveStandingPref(rule('piano', 'starts 18:00'))
+    expect(spy.calls.filter((c) => c.startsWith('ingest'))).toEqual([]) // on their way
+
+    await st().brainReady()
+    expect(chunk.loads).toBe(1)
+    const pages = spy.calls.filter((c) => c.startsWith('ingest'))
+    expect(pages).toHaveLength(3) // once each
+    expect(pages.map((p) => /gym|swim|piano/.exec(p)?.[0])).toEqual(['gym', 'swim', 'piano'])
+  })
+
+  it('chat turns told while the stack loads join one batch when it lands, in order', async () => {
+    vi.useFakeTimers({ now: AT })
+    await returning()
+    let land!: () => void
+    chunk.held = new Promise<void>((resolve) => (land = resolve))
+    st().updateSettings({ brainEnabled: true, brainUrl: 'http://127.0.0.1:4242' })
+    /* the turn is told at once; its reply waits on the brain's recall, which
+       waits in the queue with the turn (the turn's own race bounds it) */
+    const first = st().speak('add a 30m walk today at 15')
+    expect(st().chat.some((m) => m.body === 'add a 30m walk today at 15')).toBe(true)
+    expect(spy.calls).toEqual([]) // the stack is on its way
+
+    land()
+    await first
+    await st().speak('add a 20m stretch today at 16')
+    await vi.advanceTimersByTimeAsync(60_000) // the batch's quiet minute
+    const weeks = spy.pages.filter((p) => p.slug.startsWith('week/')).map((p) => p.text)
+    expect(weeks).toHaveLength(1) // both turns and the replies, one write
+    expect(weeks[0].indexOf('30m walk')).toBeGreaterThan(-1)
+    expect(weeks[0].indexOf('30m walk')).toBeLessThan(weeks[0].indexOf('20m stretch'))
+    expect(chunk.loads).toBe(1)
+  })
+
+  it('an ask that arrives before the load is answered after it', async () => {
+    await returning()
+    st().updateSettings({ brainEnabled: true, brainUrl: 'http://127.0.0.1:4242' })
+    const answer = st().queryBrain('what happened with the deck')
+    expect(spy.calls).not.toContain('recall') // the stack is on its way
+
+    expect(await answer).toContain('the deck review moved to Thursday')
+    expect(chunk.loads).toBe(1)
+  })
+
+  it('a failed load says a reload brings the brain back; the loader still retries on the next ask', async () => {
+    await returning()
+    chunk.failNext = true
+    st().updateSettings({ brainEnabled: true, brainUrl: 'http://127.0.0.1:4242' })
+
+    const reply = await st().queryBrain('what happened with the deck')
+    expect(reply).toContain(NOT_LOADED.brain)
+    expect(reply).not.toMatch(/asking again/)
+    expect(NOT_LOADED.brain).not.toMatch(NEGATION)
+    expect(NOT_LOADED.brainRow).not.toMatch(NEGATION)
+    expect(mewBrainMissed()).toBe(true)
+    expect(spy.calls).toEqual([])
+
+    /* the loader itself still retries: the next ask loads the stack */
+    const again = await st().queryBrain('what happened with the deck')
+    expect(chunk.loads).toBe(2)
+    expect(again).toContain('the deck review moved to Thursday')
+    expect(mewBrainMissed()).toBe(false)
+  })
+})

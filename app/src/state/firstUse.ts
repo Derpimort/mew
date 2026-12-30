@@ -87,4 +87,8 @@ export const NOT_LOADED = {
   palette: `The command palette is one reload away: reloading MEW brings it, and your week and chats stay as they are.`,
   review: `Your week in review is one reload away: reloading MEW brings it, and your week and chats stay as they are.`,
   seed: `Your week starts as a clean page. The sample week is one reload away while the page stays empty: reloading MEW brings it, and your settings stay as they are.`,
+  /* PERF 2: the brain stack (state/lazyBrain.ts); the week plans from this
+     device's copy meanwhile */
+  brain: `Your brain's recall is one reload away: reloading MEW brings it, and your week stays as it is.`,
+  brainRow: `Your brain's connection is one reload away: reloading MEW brings it, and MEW plans from your on-device memory meanwhile.`,
 } as const

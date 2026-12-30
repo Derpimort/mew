@@ -6,10 +6,12 @@ import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactN
 import {
   brainIsOn,
   mewBrain,
+  mewBrainMissed,
   standingRulebook,
   useMew,
   type SidecarStatus,
 } from '../../state/store'
+import { NOT_LOADED } from '../../state/firstUse'
 import {
   DEFAULT_SETTINGS,
   type PetId,
@@ -1355,6 +1357,8 @@ export function PrivacyModelCard() {
   /* brain health: probed while ANY brain is live (sidecar included), re-probed
      on edits and on each sidecar beat — a reconnect means a new port */
   const [brainUp, setBrainUp] = useState<boolean | null>(null)
+  /* PERF 2: the probe answered "no" because the brain's chunk did not arrive */
+  const [brainMissed, setBrainMissed] = useState(false)
   useEffect(() => {
     if (!effectiveOn) {
       // Clearing the probe result when the row goes inert syncs UI state with an
@@ -1366,7 +1370,9 @@ export function PrivacyModelCard() {
     }
     let alive = true
     void mewBrain.health().then((ok) => {
-      if (alive) setBrainUp(ok)
+      if (!alive) return
+      setBrainUp(ok)
+      setBrainMissed(!ok && mewBrainMissed())
     })
     return () => {
       alive = false
@@ -1563,7 +1569,9 @@ export function PrivacyModelCard() {
              on-device (still helpful), never broken; an OFF brain says the
              on-device floor still learns and applies (#329) */
           effectiveOn && brainUp === false
-            ? 'Not answering right now — MEW is running on your on-device memory; nothing is lost.'
+            ? brainMissed
+              ? NOT_LOADED.brainRow
+              : 'Not answering right now — MEW is running on your on-device memory; nothing is lost.'
             : settings.brainEnabled
               ? `Enriching your on-device memory with cross-session recall — gbrain at ${settings.brainUrl}.`
               : brainSidecar !== 'off'
