@@ -314,6 +314,31 @@ describe('PERF 22 — a chat line alone waits for its own window; the dated copy
     expect(st().settings).toMatchObject({ backupHold: 'keep', backupOffer: 'mew-backup.json' })
   })
 
+  it('a reload with the seeded offer open, on a sample week the owner touched, keeps no copy and writes nothing through the shell', async () => {
+    /* a first start with a backup on disk: the sample week, and the offer
+       of that backup, which holds the disk as it is (DS-1's offer) */
+    disk.held = JSON.stringify({ blocks: [], chat: [] })
+    await st().hydrate()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(st().settings).toMatchObject({ backupHold: 'offer', backupOffer: 'mew-backup.json' })
+    disk.writes = []
+    /* the owner checks off a sample block, so the week is theirs now, and
+       taps "reload MEW" inside the backup's window */
+    const sample = st().blocks.find((b) => b.status === 'open' && !b.placedBy)!
+    st().toggleComplete(sample.id)
+    await vi.advanceTimersByTimeAsync(1_000)
+    const { reloadMew } = await import('../reloadMew')
+    const { writesSettled } = await import('../pendingWrites')
+    const reload = reloadMew(writesSettled, () => {})
+    await vi.advanceTimersByTimeAsync(0)
+    await reload
+    /* the start after the reload answers the offer: the page that goes
+       keeps no copy, moves no offer and writes nothing */
+    expect(disk.kept).toEqual([])
+    expect(disk.writes).toEqual([])
+    expect(st().settings).toMatchObject({ backupHold: 'offer', backupOffer: 'mew-backup.json' })
+  })
+
   it("an update's restart writes the chat that waited before the installer runs", async () => {
     await boot()
     disk.updateReady!('0.2.0')
