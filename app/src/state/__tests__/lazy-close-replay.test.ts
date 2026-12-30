@@ -101,7 +101,7 @@ describe('task 139: the replay chunk, cold', () => {
     const useMew = await start()
     expect(chunk.loads).toBe(1)
     expect(deckIn(useMew)).toBe('done')
-    expect(fakeDb.blocks.get('deck')?.status).toBe('done')
+    expect((fakeDb.blocks.get('deck') as Block | undefined)?.status).toBe('done')
     expect(ls.getItem(JOURNAL)).toBeNull()
   })
 

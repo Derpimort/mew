@@ -28,6 +28,7 @@ import { mkdirSync, readFileSync } from 'node:fs'
 import path from 'node:path'
 import { findChromium } from './lib/chromium.mjs'
 import { PROBING, SHOOT_DATE, clockUrl } from './lib/shootClock.mjs'
+import { configure } from './lib/configure.mjs'
 
 const base = process.argv[2] ?? 'http://localhost:5199'
 const outDir = path.resolve('shots')
@@ -145,7 +146,7 @@ const collisions = (rootSel = '.nxs1') =>
 /* 1 · stage: the seeded week, in the Week view */
 phase = 'stage'
 await page.waitForSelector('.nx-stage', { timeout: 15000 })
-await page.evaluate(() => window.__mewConfigure?.({ hasSeenOnboarding: true }))
+await configure(page, { hasSeenOnboarding: true })
 await page.waitForSelector('.ob-scrim', { state: 'detached', timeout: 5000 }).catch(() => {})
 await page.click('.seg2 button:has-text("Week")')
 await page.waitForSelector('.wk-grid [data-daykey]', { timeout: 10000 })
@@ -425,13 +426,13 @@ await page.screenshot({ path: `${outDir}/allday-card.png` })
 
 /* 6 · Pet White: the same lane on the light tokens — still collision-free */
 phase = 'white'
-await page.evaluate(() => window.__mewConfigure?.({ themeMode: 'white' }))
+await configure(page, { themeMode: 'white' })
 await page.click('.week-summary') // a click on the week's own surface unpins the card
 await page.waitForTimeout(500)
 const whiteHits = await collisions()
 assert(whiteHits.length === 0, `text collisions (Pet White): ${whiteHits.join('; ')}`)
 await page.screenshot({ path: `${outDir}/allday-week-white.png` })
-await page.evaluate(() => window.__mewConfigure?.({ themeMode: 'carbon' }))
+await configure(page, { themeMode: 'carbon' })
 
 /* 7 · the dial (slice 3): today's all-day entries are pill badges above the
    centre — never ring wedges, never the countdown — and one lights the WHOLE

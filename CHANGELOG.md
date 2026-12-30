@@ -98,6 +98,12 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   date ("june 15"). "10am to 2" ends at 14:00, a range past midnight runs on into the next day, an
   end before its start gets one question, and a time that has already passed today lands as asked
   with tomorrow one tap away.
+- Text that someone else wrote reaches MEW's model as a quote that names where it came from, in
+  the week the model reads with each message and in what its planning tools return. A
+  calendar's event reads as `[calendar "Work"] "Quarterly review"` and a line your brain recalls
+  as `[brain] "…"`, so a newline, a quote mark or a tag in an invite's title stays inside its
+  quote, and the model takes what to do from your own message. Your own blocks, every screen and
+  MEW's answers without a model read every title as written.
 - An ask now lands even when the day you named is full. "Block 1h for taxes today" at 22:00 holds
   22:00–23:00, says it runs 30 minutes past your usual end, and puts tomorrow morning beside it as
   one tap; that tap moves the same block, and one undo brings it back. Moves, copies, the inbox,
@@ -188,6 +194,8 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
 
 ### Fixed
 
+- Disconnecting a Google calendar removes each event MEW put there in one request: a sync that runs
+  at the same moment leaves that calendar to the disconnect, which cleans it up and then forgets it.
 - When MEW moves a block to make room for a new one, the block lands where its own rules hold:
   lunch stays in its lunch window, deep work ends by your work stop, and a block with a usual time
   keeps that time, with the shared time named. The line that moved a block carries "put Lunch
@@ -196,6 +204,16 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   its usual time asks once: "keep it at 12:05 today?" with "just today" and "put it back", in the
   same one message as the move. A move that takes a block off its usual time says the time it
   leaves, and undoing a put-back names the blocks it returns.
+- The sample week's history stays the sample's. Past the eight-week mark it is let go, so the weekly
+  summaries MEW keeps (and sends to your brain) count your own days alone. A day's story stays owed
+  until the brain takes its timeline entry: a brain that answers yet refuses that write gets the
+  story at the next connect, once. Once the sample week is yours, MEW lets go of its print on the
+  web as on the desktop, so later changes skip that check.
+- On the desktop, the offer to bring back your earlier backup comes with the reload its line
+  promises: when the offer's words were still on their way at the first start, the next start says
+  the offer once, with its two answers. The line for a way back that is out of reach just now reads
+  the same wherever MEW says it. After a put-back, its line comes first, then the card for the
+  earlier backup it kept.
 - "The whole series" and "this & the ones after" act on that series alone: a one-off block with the
   same name stays where it is. Each answer to "which do you mean?" names the day you asked about, so
   "just this one" takes that day's block. A series' receipt is one or two lines whatever its length
@@ -205,9 +223,15 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   is named as keeping its time, and a span into the next year carries its years. "Across the whole
   series" with a day named that holds a one-off leaves that one-off where it is and says how to
   take each.
+- Signing out of ChatGPT clears the saved sign-in at once, even while a renewal waits on a network
+  that stops answering, so quitting MEW right after leaves this device signed out. A renewal that
+  ends after a sign-out saves nothing, in this window or in a second MEW window, and a renewal
+  leaves alone a sign-in that another window saved meanwhile. Signing out waits at most 3 seconds
+  for OpenAI to confirm the revoke; past that, Settings asks you to confirm in ChatGPT and the
+  revoke goes on in the background.
 - Signing out of ChatGPT always signs this device out. MEW clears the saved sign-in first and then
   tells OpenAI. A renewal still under way at that moment, or a sign-in that finishes after it,
-  leaves the device signed out, and on a stalled network the sign-out waits 30 seconds at most. The
+  leaves the device signed out, and on a stalled network the sign-out waits 3 seconds at most. The
   desktop app also holds firmer against other programs on your computer: a Google or ChatGPT
   sign-in finishes only on the reply that carries the code MEW sent, Claude Code reads each message
   you send as your own words, and MEW's local tool server closes a slow connection after a short
@@ -225,6 +249,10 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   block under way stays, and today's lands at or after the time you tap; when today's free time has
   passed, the receipt says so and today keeps its time. A repeat you make or copy says the year it
   runs through when that is next year ("through Jan 3, 2028").
+- A ChatGPT-plan reply still at work when you sign out stops at its next step: MEW reads the sign-in
+  for every request it sends, so nothing goes to OpenAI after the sign-out. What the reply already
+  changed stays and one undo takes it back, and its last line says "Your ChatGPT plan is signed out.
+  Choose Continue with ChatGPT in Settings to sign in again."
 - "Put it back" keeps its copy of what you changed since the restore. A put-back cut off partway
   is finished by your next tap or the next start. Once it has brought back your earlier data, the
   copy it kept first stays as it was; until then, your next tap keeps a fresh copy, with anything
@@ -391,6 +419,14 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   after the rule takes those moves back with it, and your usual and your best stop counting past
   sessions of them as work. A block you tagged yourself keeps its tag, also when you tag a block
   that already had it.
+- Training, exercise, a workout and fitness count as health, and gaming and games as life, however
+  you write them ("Workout - legs", "Football training", "Training run", "Exercise the dog",
+  "Gaming - Elden Ring"). A work block that names one, such as "Training plan for new hires",
+  "Exercise the release checklist", "Security training" or "Compliance training", stays work, also
+  once you teach a rule of the same name.
+  Paperwork, housework and chores stay life wherever they appear. The line that says what now
+  counts apart from work names the blocks it moved ("I count training apart from work now: leg
+  training"), up to three and then how many more, and "put them back" names what it puts back.
 
 ### Use your ChatGPT plan
 
@@ -415,6 +451,9 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
 - The brain-replay test that failed about one CI run in eight now passes every run: two earlier
   scenarios' memory saves finished late and landed in its data, and now each scenario's save
   finishes within that scenario.
+- The UI proofs set MEW up only once it has opened its saved data. The onboarding proof had needed
+  a second try about one CI run in three, and now passes on the first. Each proof that sets MEW up
+  waits for MEW to say it is ready, and stops with a clear message if it never does.
 - The main-bundle CI budget rises from 440 KB to 520 KB for v2026.12-rc2, making room for
   the planner, memory flip, plan access and Focus view. The next RC splits the planner into
   a chunk loaded after first paint and lowers the gate again.
@@ -539,6 +578,11 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
 - The build check counts the scripts MEW loads before its first screen from the build's own map of
   what loads what, and asks for one preload link for each of them and for them alone, so a build
   that drops those links, or preloads a screen MEW opens later, shows up as the slower start it is.
+- The Week stays quick on a long history. Moving the pointer over the grid redraws only the time
+  marker and the hover card, a drag works out where it lands once per frame, and the command
+  palette folds what it searches once, so each keystroke reads only the new text. An Enter typed
+  right after Ctrl+K, while the palette is still on its way, runs the row the text selects, in
+  the order it was typed.
 
 ## [2026.12.0] — 2026-12-29
 
