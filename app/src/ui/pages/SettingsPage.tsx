@@ -35,6 +35,7 @@ import SimpleGraph from '../react-bits/simple-graph'
 import { PlannableHoursField } from '../components/PlannableHoursField'
 import { plannableOf } from '../../domain/plannable'
 import { webResearchNote } from '../../adapters/model/contract'
+import { ChatGptPlanAccess } from '../components/PlanAccess'
 
 const TAGS: VisibleTag[] = ['work', 'private', 'health']
 const VIS_CLASS = { details: 'det', busy: 'busy', hidden: 'hid' } as const
@@ -1291,7 +1292,7 @@ const SIDECAR_STATE: Record<
   },
 }
 
-function PrivacyModelCard() {
+export function PrivacyModelCard() {
   const settings = useMew((s) => s.settings)
   const updateSettings = useMew((s) => s.updateSettings)
   const exportData = useMew((s) => s.exportData)
@@ -1340,6 +1341,7 @@ function PrivacyModelCard() {
   const activeKey = provider === 'openai' ? settings.openaiKey : settings.anthropicKey
   const masked = activeKey ? `sk-••••••••••${activeKey.slice(-4)}` : 'no key yet'
   const activeModel = provider === 'openai' ? settings.openaiModel : settings.anthropicModel
+  const planSelected = provider === 'openai' && settings.modelAccess === 'plan'
 
   return (
     <div className="set-card">
@@ -1353,6 +1355,17 @@ function PrivacyModelCard() {
           title="Always on. Your week stays on this device. Nothing to switch off, nothing to leak."
         />
       </SetRow>
+      {isTauri() && (
+        <SetRow
+          t="Local tool server"
+          s="Lets apps you connect later plan with MEW on this computer, only with your permission."
+        >
+          <Tgl
+            on={settings.mcpServer}
+            onToggle={() => updateSettings({ mcpServer: !settings.mcpServer })}
+          />
+        </SetRow>
+      )}
       <SetRow t="Where the model runs" s="Fully local keeps every word on your machine (Ollama).">
         <Segc
           options={[
@@ -1378,7 +1391,20 @@ function PrivacyModelCard() {
           />
         </SetRow>
       )}
-      {settings.modelLocation === 'remote' && (
+      {settings.modelLocation === 'remote' && provider === 'openai' && (
+        <SetRow t="Model access" s="Use your own API key, or sign in to use your ChatGPT plan.">
+          <Segc
+            options={[
+              { id: 'key', label: 'My key' },
+              { id: 'plan', label: 'My plan' },
+            ]}
+            value={settings.modelAccess}
+            onChange={(id) => updateSettings({ modelAccess: id as 'key' | 'plan' })}
+          />
+        </SetRow>
+      )}
+      {settings.modelLocation === 'remote' && planSelected && <ChatGptPlanAccess />}
+      {settings.modelLocation === 'remote' && !planSelected && (
         <SetRow
           t="Model"
           s={
@@ -1420,59 +1446,61 @@ function PrivacyModelCard() {
           }
         />
       </SetRow>
-      <SetRow
-        t="Bring your own key"
-        s={`Sent only to ${provider === 'openai' ? 'api.openai.com' : 'api.anthropic.com'}.`}
-      >
-        {keySetupView(activeKey, editingKey) === 'edit' ? (
-          <span className="keyfield">
-            <input
-              autoFocus
-              type="password"
-              placeholder={provider === 'openai' ? 'sk-…' : 'sk-ant-…'}
-              defaultValue={activeKey}
-              onBlur={(e) => {
-                const v = e.target.value.trim()
-                updateSettings(provider === 'openai' ? { openaiKey: v } : { anthropicKey: v })
-                setEditingKey(false)
-              }}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter') (e.target as HTMLInputElement).blur()
-              }}
-            />
-          </span>
-        ) : keySetupView(activeKey, editingKey) === 'masked' ? (
-          /* key already set — the normal masked field to edit/swap it */
-          <button type="button" className="keyfield" onClick={() => setEditingKey(true)}>
-            {masked}
-          </button>
-        ) : (
-          /* first run: the guided flow replaces the dense field (#161). A small
+      {!planSelected && (
+        <SetRow
+          t="Bring your own key"
+          s={`Sent only to ${provider === 'openai' ? 'api.openai.com' : 'api.anthropic.com'}.`}
+        >
+          {keySetupView(activeKey, editingKey) === 'edit' ? (
+            <span className="keyfield">
+              <input
+                autoFocus
+                type="password"
+                placeholder={provider === 'openai' ? 'sk-…' : 'sk-ant-…'}
+                defaultValue={activeKey}
+                onBlur={(e) => {
+                  const v = e.target.value.trim()
+                  updateSettings(provider === 'openai' ? { openaiKey: v } : { anthropicKey: v })
+                  setEditingKey(false)
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') (e.target as HTMLInputElement).blur()
+                }}
+              />
+            </span>
+          ) : keySetupView(activeKey, editingKey) === 'masked' ? (
+            /* key already set — the normal masked field to edit/swap it */
+            <button type="button" className="keyfield" onClick={() => setEditingKey(true)}>
+              {masked}
+            </button>
+          ) : (
+            /* first run: the guided flow replaces the dense field (#161). A small
              escape hatch keeps the raw paste for power users — the dense form is
              one click away, never lost. */
-          <span
-            style={{
-              display: 'flex',
-              alignItems: 'center',
-              gap: 8,
-              flexWrap: 'wrap',
-              justifyContent: 'flex-end',
-            }}
-          >
-            <Button variant="primary" size="sm" onClick={() => setSetupOpen(true)}>
-              Set up AI
-            </Button>
-            <button
-              type="button"
-              className="navlink mono"
-              style={{ fontSize: 10 }}
-              onClick={() => setEditingKey(true)}
+            <span
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                gap: 8,
+                flexWrap: 'wrap',
+                justifyContent: 'flex-end',
+              }}
             >
-              paste a key
-            </button>
-          </span>
-        )}
-      </SetRow>
+              <Button variant="primary" size="sm" onClick={() => setSetupOpen(true)}>
+                Set up AI
+              </Button>
+              <button
+                type="button"
+                className="navlink mono"
+                style={{ fontSize: 10 }}
+                onClick={() => setEditingKey(true)}
+              >
+                paste a key
+              </button>
+            </span>
+          )}
+        </SetRow>
+      )}
       <SetRow
         t="Brain"
         s={

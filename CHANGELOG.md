@@ -23,6 +23,13 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
 ## [Unreleased]
 
 ### Added
+- Tell MEW what matters most and it keeps the order: "priorities: fitness, paperwork, work",
+  "put paperwork first", "what are my priorities?" and "forget paperwork" all work without a model
+  key, and one undo brings back the last change. Weekly budgets ("at least 21h of personal time a
+  week") and flexible shapes ("lunch between 11:00 and 13:30 for 45-60 min") are remembered the
+  same way, MEW keeps up to 40 standing rules (up from 15), and a rule that said "never moves" now
+  reads "stays where it is". A rank said alone ("put dinner last") moves what is already on the
+  list and offers to add anything else, and "put paperwork at 22:00" moves the block by that name.
 - MEW can look up what research says, right inside a chat. With an Anthropic or OpenAI key it runs
   up to three web searches a turn, lists the pages it used under the reply, and says how strong the
   evidence is in plain words. It is on by default, and Settings → Web research switches it off; the
@@ -53,6 +60,9 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   Digests the brain already holds come home the next time MEW connects to it, and restoring a
   backup from an earlier version keeps the ones on this device.
 
+### Use your ChatGPT plan
+- Desktop Settings can connect an eligible ChatGPT plan with OpenAI's signed-in OAuth flow, keep renewal credentials in protected on-device storage, and run MEW's existing tools through the plan.
+
 ### Under the hood
 - The main-bundle CI budget rises from 440 KB to 520 KB for v2026.12-rc2, making room for
   the planner, memory flip, plan access and Focus view. The next RC splits the planner into
@@ -78,8 +88,17 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   launch after a crash or a quit sends whatever was still waiting. Restoring a backup sends the
   restored memory afresh and leaves alone whatever the backup lacks. It loads only when switched on,
   and stays off until the brain becomes MEW's memory of record, so MEW behaves exactly as today.
+- MEW can take what changes in its brain as its own memory. An edit made in the brain, by hand or
+  by another agent, reaches placement after the next sync, with one line saying what changed and
+  "undo that" beside it. A page deleted in the brain is let go here too, and undo brings it back on
+  both sides. A brain that was reset gets every rule again, a page that does not read is left
+  exactly as it is and named once, and an older MEW leaves a newer brain as it is. A restore or an
+  undo is the newest change, so it reaches the brain over an older edit made there. Every rule then
+  applies when MEW places a block, while the model's prompt carries a set number of them. It stays
+  off until the brain becomes MEW's memory of record.
 - The app's animation runtime is now Motion 15.0.3, and its layout and drag code loads only when needed,
   making the first download smaller.
+- The desktop app now hosts a guarded local tool-server foundation with a Settings off switch, ready for upcoming plan sign-in and external connections.
 
 ## [2026.12.0] — 2026-12-29
 

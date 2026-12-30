@@ -48,6 +48,11 @@ export interface WeekContext {
   knownLines?: string[]
   /** Standing preferences — always on, every turn, newest first. */
   prefLines: string[]
+  /** The ranked priorities as one line ("1 fitness · 2 paperwork · 3 work",
+      PLANNER slice 2). Optional: absent renders nothing. */
+  priorityLine?: string
+  /** The weekly budgets as one line (PLANNER slice 2). Optional. */
+  budgetLine?: string
   /** The structured rulebook behind prefLines (#304): the keyless ritual
       route derives habit tasks from time-default rules. Optional — absent
       reads as none; contextBlock never renders it (prefLines already do). */
@@ -174,6 +179,9 @@ export interface MoveArgs {
       wednesday to 15:00"), pinning which of several same-titled blocks moves —
       the same pin remove has read since #72. */
   fromDayOffset?: number
+  /** the keyless floor's "put paperwork at 22:00": with no block by that name,
+      these words go to the inbox as a capture instead */
+  orCapture?: string
 }
 
 /** Everything `merge` needs, by name (#165). Same rule as MoveArgs: the wrapper
@@ -360,6 +368,22 @@ export interface DuplicateArgs {
 }
 
 /** Everything `batch` needs, by name (#165). */
+/** PLANNER slice 2: let a standing rule go, by its match. With `kind`, the
+    one rule of that kind; without it, every rule with that match. */
+export interface ForgetArgs {
+  kind?: import('../../domain/types').PrefKind
+  match: string
+}
+
+/** PLANNER slice 2: the ranked priority list as it should stand, first first.
+    Each entry whose rank changes (or that joins) is set, an entry left out is
+    let go, and the whole reorder is one undo step. `stated` is the owner's
+    words, kept on each rule it writes. */
+export interface ReorderPrioritiesArgs {
+  order: string[]
+  stated?: string
+}
+
 export interface BatchArgs {
   /** which blocks the sweep picks */
   selector: {
@@ -443,6 +467,13 @@ export interface ToolExecutor {
   /** Persist a standing rule the user stated. Brain-off it falls back to a
       local MemoryEvent — the feature works single-device; gbrain upgrades it. */
   remember(pref: import('../brain/types').PrefPayload): string
+  /** Let go of a standing rule (PLANNER slice 2): a tombstone, so it stays
+      gone with the brain on, undoable in one step. Letting a priority go moves
+      the ones below it up. */
+  forget(args: ForgetArgs): string
+  /** Set the ranked priority list (PLANNER slice 2): one set per rank that
+      changes, one undo step. */
+  reorderPriorities(args: ReorderPrioritiesArgs): string
   /** Chat-only (#254): post `prompt` as a mew message carrying clickable
       choice chips — MEW's ask-a-question and suggestions engine in one. It
       mutates NOTHING on the week; a pick posts the option's reply as an
@@ -619,6 +650,7 @@ When you can't find something or the data isn't there, say so plainly — "I can
 A <brain-recall off/> marker means no brain is connected this session: asked about memory or what you recall, say you're running on what you know on-device — the pattern lines and the live week still answer, so this is still-helpful, never broken — never imply recall ran.
 A <brain-recall degraded/> marker means a brain is connected but didn't answer this turn: asked about memory, say you're running on what you know on-device this turn — the brain's silence is missing recall, never an empty history.
 When the user corrects you or states a standing rule ("gym is always 7am", "order lunch is an errand, not the meal", "from now on hold fridays light"), call remember with the structured shape (kind, match, value, their words) — being re-taught the same thing twice is a failure, and so is recording a one-off as a rule. The <preferences> block is the standing rulebook; <brain-recall> is history that informs; the live week still decides. A recall line ending "· via <page>" came from another agent's notes — cite that source when the line carries your claim, and never claim recalled facts without one.
+When the user ranks what matters ("priorities: fitness, paperwork, work"), moves one ("put paperwork first"), or states a weekly budget or the shape of a day, call remember with kind priority, budget, anchor, flex, float or if-then plus its spec — one call per priority you move (the others shift around it), and op forget to let a rule go. <priorities> and <budgets> in the context show where they stand now.
 When the user corrects you or states a standing preference ("gym is always 7am", "order lunch is an errand, not the meal"), call remember with one present-tense sentence — being re-taught the same thing twice is a failure. A <brain-recall> block in the context is history that informs; the live week still decides.
 History and entity questions ("how much has X eaten this week", "how were my gym sessions last week", "when did I last meet Y") go through query_brain — its numbers are summed from real blocks of the week the question names, past weeks included, so never estimate them yourself. "What's now/next" needs no tool; the week context already says.
 </grounding>
@@ -666,6 +698,16 @@ export function contextBlock(ctx: WeekContext): string {
           `<patterns note="computed on-device from the user's own history — it informs; the live week decides">`,
           ...ctx.insightLines.map((l) => `  ${l}`),
           `</patterns>`,
+        ]
+      : []),
+    ...(ctx.priorityLine
+      ? [
+          `<priorities note="what matters most to the user, first first — when time is short, the higher one gets it">${ctx.priorityLine}</priorities>`,
+        ]
+      : []),
+    ...(ctx.budgetLine
+      ? [
+          `<budgets note="the user's weekly budgets — plan toward each one">${ctx.budgetLine}</budgets>`,
         ]
       : []),
     ...(ctx.prefLines.length

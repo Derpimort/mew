@@ -23,6 +23,7 @@ import { contextBlock, MEW_VOICE } from './types'
 import { mewTools, runTool } from './tools'
 import { PROVIDER_CONTRACT, anthropicThinking } from './contract'
 import { logger } from '../logger'
+import { noteChatGptPlanError } from './planState'
 import {
   RESEARCH_GUIDANCE,
   SEARCH_TOOL,
@@ -52,6 +53,8 @@ export type AiAdapterSpec = {
   planMode?: PlanMode
   webResearch?: boolean
   hostedSearch?: boolean
+  planAccess?: boolean
+  fetch?: typeof fetch
 } & ({ provider: RemoteProvider; apiKey: string } | { provider: 'ollama'; baseUrl: string })
 
 /** One upfront sweep should place a day in ≤2 rounds (#102); 14 is headroom for a
@@ -82,7 +85,9 @@ const THINKING_ACTIVITY: ConverseChunk = { activity: 'thinking it through…' }
 function buildModel(spec: AiAdapterSpec) {
   switch (spec.provider) {
     case 'openai':
-      return createOpenAI({ apiKey: spec.apiKey })(spec.model)
+      return createOpenAI({ apiKey: spec.apiKey, ...(spec.fetch ? { fetch: spec.fetch } : {}) })(
+        spec.model
+      )
     case 'ollama':
       /* Ollama's OpenAI-compatible surface (`/v1`) through the official
          @ai-sdk/openai-compatible provider — maintained in the vercel/ai
@@ -148,6 +153,19 @@ export function createAiAdapter(spec: AiAdapterSpec): ModelPort {
               description: t.description,
               inputSchema: jsonSchema(t.parameters as Parameters<typeof jsonSchema>[0]),
               execute: (args: unknown) => runTool(t.name, args, exec),
+              ...(spec.planAccess
+                ? {
+                    providerOptions: {
+                      openai: {
+                        namespace: {
+                          name: 'mew',
+                          description:
+                            'Read and shape the owner’s week through MEW’s confirmed tools.',
+                        },
+                      },
+                    },
+                  }
+                : {}),
             }),
           ]),
           ...(search ? [[SEARCH_TOOL, search]] : []),
@@ -192,8 +210,9 @@ export function createAiAdapter(spec: AiAdapterSpec): ModelPort {
            block sits after it, uncached. Other providers take the same prompt
            as one plain string; only Anthropic needs the split, because the
            breakpoint must land between frozen and per-turn content. */
-          instructions:
-            spec.provider === 'anthropic'
+          instructions: spec.planAccess
+            ? undefined
+            : spec.provider === 'anthropic'
               ? [
                   {
                     role: 'system',
@@ -213,7 +232,9 @@ export function createAiAdapter(spec: AiAdapterSpec): ModelPort {
           // max_completion_tokens. Ceiling from the shared contract (#149); Ollama
           // declares none (contract null), so the local server default governs,
           // exactly as the retired hand-rolled adapter left it.
-          maxOutputTokens: PROVIDER_CONTRACT[spec.provider].tokenCeiling ?? undefined,
+          maxOutputTokens: spec.planAccess
+            ? undefined
+            : (PROVIDER_CONTRACT[spec.provider].tokenCeiling ?? undefined),
           /* Anthropic-only request options (namespaced; other providers get none):
            · cacheControl at the call level → the request's top-level
              cache_control, which auto-marks the last message — so history and
@@ -233,9 +254,22 @@ export function createAiAdapter(spec: AiAdapterSpec): ModelPort {
                   },
                 },
               }
-            : search
-              ? { providerOptions: searchCallOptions(spec) }
-              : {}),
+            : spec.planAccess
+              ? {
+                  /* the ChatGPT plan's Responses transport (#241): MEW's voice
+                     and context ride the instructions, and a search cap, when
+                     the transport searches, joins the same options */
+                  providerOptions: {
+                    openai: {
+                      store: false,
+                      instructions: `${voice}\n\n${context}`,
+                      ...(search ? searchCallOptions(spec).openai : {}),
+                    },
+                  },
+                }
+              : search
+                ? { providerOptions: searchCallOptions(spec) }
+                : {}),
           /* Two retry policies, split by what stands behind the adapter (#152):
            · remote (anthropic/openai) — OFF. Resilience is the store's chain
              (remote → local → rules floor); failing FAST hands the turn to the
@@ -253,6 +287,7 @@ export function createAiAdapter(spec: AiAdapterSpec): ModelPort {
           experimental_transform: smoothStream(SMOOTHING),
           abortSignal: signal,
           onError: (e: { error: unknown }) => {
+            if (spec.planAccess) noteChatGptPlanError(e.error)
             streamErr = e.error
           },
         })

@@ -5,6 +5,7 @@
    silent-but-logged — the backup must never block the week. */
 
 import { logger } from './logger'
+import type { McpHttpRequest, McpHttpResponse } from './mcp/server'
 
 const log = logger.withContext('desktop')
 
@@ -45,7 +46,7 @@ export function isTauri(): boolean {
   return !!w && '__TAURI_INTERNALS__' in w
 }
 
-const api = (): TauriApi | null => shell()?.__TAURI__ ?? null
+const api = (): TauriApi | null => (isTauri() ? (shell()?.__TAURI__ ?? null) : null)
 
 const DIR = 'MEW'
 const LATEST = `${DIR}/mew-backup.json`
@@ -205,7 +206,7 @@ const OAUTH_RESPONSE_HTML = [
     open the auth URL built for the bound port, resolve with the redirect URL
     that carries the response. Times out rather than hang the Settings flow. */
 export async function oauthLoopback(
-  buildAuthUrl: (port: number) => string,
+  buildAuthUrl: (port: number) => string | Promise<string>,
   timeoutMs = 120_000
 ): Promise<string> {
   const t = api()
@@ -233,12 +234,16 @@ export async function oauthLoopback(
     const timeout = new Promise<never>((_, reject) => {
       const id = setTimeout(
         () =>
-          reject(new Error('sign-in timed out after 120s — the browser tab may have been closed')),
+          reject(
+            new Error(
+              `sign-in timed out after ${Math.round(timeoutMs / 1000)}s — the browser tab may have been closed`
+            )
+          ),
         timeoutMs
       )
       cleanups.push(() => clearTimeout(id))
     })
-    void t.opener.openUrl(buildAuthUrl(port))
+    await Promise.resolve(buildAuthUrl(port)).then((url) => t.opener.openUrl(url))
     /* a settled redirect (token OR error) means the human is done in the
        browser — raise MEW so the leftover tab isn't their problem. Never on
        timeout: nobody came back. Best-effort per focusMainWindow's contract. */
@@ -384,4 +389,106 @@ export async function updateTray(state: TrayDot, tooltip: string): Promise<void>
   } catch (err) {
     log.warn('tray/unavailable', {}, err)
   }
+}
+
+/* ── local MCP bridge: Rust guards HTTP; the webview owns the protocol ── */
+
+export interface McpEndpoint {
+  port: number
+}
+
+export function onMcpRequest(cb: (req: McpHttpRequest) => void): () => void {
+  const t = api()
+  if (!t) return () => {}
+  let disposed = false
+  let unlisten: (() => void) | undefined
+  void t.event
+    .listen<McpHttpRequest>('mew://mcp-request', (e) => cb(e.payload))
+    .then((off) => {
+      if (disposed) off()
+      else unlisten = off
+    })
+  return () => {
+    disposed = true
+    unlisten?.()
+  }
+}
+
+export async function setMcpServerEnabled(enabled: boolean): Promise<McpEndpoint | null> {
+  const t = api()
+  if (!t) return null
+  try {
+    return await t.core.invoke<McpEndpoint | null>('mcp_server_set_enabled', { enabled })
+  } catch (err) {
+    log.warn('mcp/toggle', { enabled }, err)
+    return null
+  }
+}
+
+export async function mcpRespond(id: string, reply: McpHttpResponse): Promise<void> {
+  const t = api()
+  if (!t) return
+  await t.core.invoke('mcp_respond', { id, status: reply.status, body: reply.body })
+}
+
+export interface ChatGptAccount {
+  email: string | null
+  planUsage: boolean
+  storage: string
+}
+
+export interface ChatGptAccessToken {
+  token: string
+  expiresAt: number
+}
+
+export interface ChatGptSignOutResult {
+  remoteRevoked: boolean
+}
+
+export async function chatGptStatus(): Promise<ChatGptAccount | null> {
+  const t = api()
+  if (!t) return null
+  return await t.core.invoke('chatgpt_status')
+}
+
+export async function chatGptBegin(input: {
+  redirectUri: string
+  stateValue: string
+  nonce: string
+  challenge: string
+}): Promise<string> {
+  const t = api()
+  if (!t) throw new Error('ChatGPT sign-in needs the desktop app')
+  return await t.core.invoke('chatgpt_begin', input)
+}
+
+export async function chatGptExchange(input: {
+  code: string
+  clientId: string | null
+  redirectUri: string
+  verifier: string
+  nonce: string
+}): Promise<ChatGptAccount> {
+  const t = api()
+  if (!t) throw new Error('ChatGPT sign-in needs the desktop app')
+  return await t.core.invoke('chatgpt_exchange', input)
+}
+
+export async function chatGptAccessToken(): Promise<ChatGptAccessToken | null> {
+  const t = api()
+  if (!t) return null
+  return await t.core.invoke('chatgpt_access_token')
+}
+
+export async function chatGptSignOut(): Promise<ChatGptSignOutResult | null> {
+  const t = api()
+  if (!t) return null
+  return await t.core.invoke('chatgpt_sign_out')
+}
+
+export async function openChatGptUsage(): Promise<void> {
+  const t = api()
+  if (!t) return
+  await t.opener.openUrl('https://chatgpt.com/settings/usage')
 }

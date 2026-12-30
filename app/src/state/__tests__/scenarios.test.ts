@@ -2114,7 +2114,8 @@ describe('remember (the standing rulebook)', () => {
     const ev = useMew.getState().memory.findLast((e: MemoryEvent) => e.kind === 'preference')!
     expect(ev.pref).toMatchObject({ kind: 'time-default', match: 'gym', value: 'starts 07:00' })
     const lines = prefLinesFrom(useMew.getState().memory, null)
-    expect(lines).toEqual(['gym → starts 07:00 (stated: "gym is always at 7am")'])
+    /* PLANNER slice 2: "match → value"; the owner's words stay in memory */
+    expect(lines).toEqual(['gym → starts 07:00'])
   })
 
   it('upsert: restating replaces — one line, newest value wins', async () => {

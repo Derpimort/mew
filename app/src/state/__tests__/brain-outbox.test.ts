@@ -101,6 +101,11 @@ vi.mock('../../adapters/notify', () => notifyMock())
 vi.mock('../../adapters/brain/gbrainHttp', () => ({
   createGbrainHttp: (cfg: { url: () => string; enabled: () => boolean }) => ({
     ...brainMock().createGbrainHttp(),
+    /* no mew/meta: a brain MEW has not moved into, so the reconcile (S4)
+       takes nothing from it and these cases are the outbox alone */
+    getPage: async () => null,
+    listChanged: async () => ({ pages: [], cursor: null }),
+    restorePage: async () => {},
     async putRecord(page: BrainPage) {
       if (!cfg.enabled()) throw new Error('brain is not enabled')
       /* addressed now, like a request on the wire */
