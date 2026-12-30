@@ -238,6 +238,24 @@ describe('fillSeries: a series an older MEW made (task 186)', () => {
     expect(marked.fresh).toEqual([])
   })
 
+  /* review M1: a split made here gives its tail a new id and no mark */
+  it("a split's tail is fresh only when no series has a mark: one made here is not", () => {
+    const head = made(20)
+      .filter((b) => b.dayKey < keyIn(-1))
+      .map((b) => ({ ...b, rrule: { ...WEEKLY, until: addDaysKey(keyIn(-1), -1) } }))
+    const tail = made(20)
+      .filter((b) => b.dayKey >= keyIn(-1))
+      .map((b) => ({ ...b, id: `t${b.id}`, recurringBlockId: 't' }))
+    const here = fillSeries([...head, ...tail], mark(20), MON)
+    expect(here.added.map((b) => b.dayKey)).toEqual(
+      Array.from({ length: 20 }, (_, n) => keyIn(33 + n))
+    )
+    expect(here.fresh).toEqual([])
+    const older = fillSeries([...head, ...tail], undefined, MON)
+    expect(older.fresh).toEqual(older.added)
+    expect(older.fresh).toHaveLength(20)
+  })
+
   it('a series made today with no mark already reaches 52 weeks ahead: nothing is added', () => {
     const out = fillSeries(made(0), undefined, MON)
     expect(out.added).toEqual([])

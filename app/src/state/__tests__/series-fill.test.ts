@@ -23,7 +23,8 @@ vi.mock('../../adapters/notify', () => notifyMock())
 vi.mock('../../adapters/brain/gbrainHttp', () => brainMock())
 vi.mock('../../adapters/model/aiAdapter', () => aiAdapterMock())
 
-import { useMew } from '../store'
+import { makeExecutor, useMew } from '../store'
+import { runTool } from '../../adapters/model/tools'
 import { addDaysKey, dayKey } from '../../domain/time'
 import type { Rrule } from '../../domain/recurrence'
 import type { Block } from '../../domain/types'
@@ -436,6 +437,43 @@ describe("task 186: the first start's fill says what it added", () => {
     await say('undo that')
     expect(gymDays().at(-1)).toBe(keyIn(52))
     expect(gymDays()).toHaveLength(63)
+  })
+
+  /* review M1: "this & following" gives the tail a new id and no mark */
+  it('a series split here, then a start a week later: the tail fills on, and no line', async () => {
+    await makeGym()
+    const was = gyms()[0].recurringBlockId
+    await runTool('edit_block', { query: 'Gym', at: '18:00', scope: 'following' }, makeExecutor())
+    /* the split was made: a series of its own, at 18:00 */
+    expect(gyms().some((b) => b.recurringBlockId !== was)).toBe(true)
+    await startAt(WEEKS(1))
+    await vi.dynamicImportSettled()
+    await settle((ms) => vi.advanceTimersByTime(ms))
+    expect(gymDays().at(-1)).toBe(keyIn(53))
+    expect(gyms().at(-1)!.startMin).toBe(18 * 60)
+    expect(fillLines()).toEqual([])
+  })
+
+  /* review m1: two series, in the line and in its tap's reply */
+  it('two series: the line starts with a capital, and the tap says "they were"', async () => {
+    const swim = (n: number): Block => ({
+      ...occurrence(n),
+      id: `swim-${n}`,
+      title: 'Swim',
+      startMin: 18 * 60,
+      endMin: 19 * 60,
+      recurringBlockId: 'swim',
+    })
+    await boot([...madeAgo(3), ...Array.from({ length: 53 }, (_, n) => swim(n - 3))])
+    expect(fillLines().map((m) => m.body)).toEqual([
+      'Two series from before this update now run through Monday 7 June 2027, with six more blocks.',
+    ])
+    const [chip] = fillLines()[0].choices!
+    expect(chip.label).toBe('end them where they were')
+    await useMew.getState().pickChoice(fillLines()[0].id, chip.id)
+    expect(useMew.getState().chat.at(-1)!.body).toBe(
+      'Ended where they were: six blocks came off, and "undo that" brings them back.'
+    )
   })
 })
 

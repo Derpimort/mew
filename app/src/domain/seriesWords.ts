@@ -473,8 +473,9 @@ export function fillLine(
   const n = fresh.length
   const last = fresh.reduce((d, b) => (b.dayKey > d ? b.dayKey : d), todayKey)
   const end = k === 1 ? 'end it where it was' : 'end them where they were'
+  const several = spell(k)
   return {
-    body: `${k === 1 ? 'A series' : `${spell(k)} series`} from before this update now ${k === 1 ? 'runs' : 'run'} through ${dayInWords(last, todayKey, true)}, with ${spell(n)} more block${n === 1 ? '' : 's'}.`,
+    body: `${k === 1 ? 'A series' : `${several.charAt(0).toUpperCase()}${several.slice(1)} series`} from before this update now ${k === 1 ? 'runs' : 'run'} through ${dayInWords(last, todayKey, true)}, with ${spell(n)} more block${n === 1 ? '' : 's'}.`,
     choices: [
       {
         id,
@@ -490,8 +491,11 @@ export function fillLine(
   }
 }
 
-/** Task 186: what that tap says when `n` blocks came off. */
-export const endFillLine = (n: number) =>
-  n
-    ? `Ended where it was: ${spell(n)} block${n === 1 ? '' : 's'} came off, and "undo that" brings ${n === 1 ? 'it' : 'them'} back.`
+/** Task 186: what that tap says when the blocks `gone` came off. */
+export function endFillLine(gone: Block[]): string {
+  const n = gone.length
+  const one = new Set(gone.map((b) => b.recurringBlockId)).size === 1
+  return n
+    ? `Ended where ${one ? 'it was' : 'they were'}: ${spell(n)} block${n === 1 ? '' : 's'} came off, and "undo that" brings ${n === 1 ? 'it' : 'them'} back.`
     : 'Those blocks are off your week already, so it stays as it is.'
+}

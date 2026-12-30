@@ -14327,7 +14327,7 @@ export const useMew = create<MewState>((set, get) => {
           )
           markUndoLeft()
         }
-        return post([mewMsg(dayPlanner!.endFillLine(gone.length))])
+        return post([mewMsg(dayPlanner!.endFillLine(gone))])
       }
       /* MEMORY S6: the answer to the once-only ask about your own gbrain */
       if (choice.id === BRAIN_RECORDS_YES || choice.id === BRAIN_RECORDS_HERE) {

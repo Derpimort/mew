@@ -50,8 +50,8 @@ export interface SeriesFillResult {
   blocks: Block[]
   /** the occurrences this pass made */
   added: Block[]
-  /** task 186: the ones it made for a series with no mark, which the first
-      start that fills says */
+  /** task 186: the ones it made on a start that found no mark at all (an
+      older MEW's profile, or its backup restored), which that start says */
   fresh: Block[]
   /** every live series' mark after the pass; series with no block left drop out */
   fill: Record<string, SeriesFill>
@@ -94,6 +94,10 @@ export function fillSeries(
     const head = heads.get(day)
     return head && head !== sid && hops ? firstOf(head, hops - 1) : day
   }
+  /* review M1: an older MEW kept no mark at all. Once any series has one,
+     this MEW made or filled them, and one with none is a split's tail made
+     here ("this & following" gives it a new id), so nothing is fresh */
+  const older = !fill || !Object.keys(fill).length
   for (const [sid, members] of series) {
     const mark = fill?.[sid]
     const openAhead = members.some((b) => b.status === 'open' && b.dayKey >= todayKey)
@@ -143,7 +147,7 @@ export function fillSeries(
       if (!placed) continue
       const block = { ...placed, id }
       added.push(block)
-      if (!mark) fresh.push(block)
+      if (older) fresh.push(block)
       ids.add(id)
     }
     next[sid] = { from, through: horizon }
