@@ -41,8 +41,9 @@ vi.mock('../../adapters/brain/gbrainHttp', () => ({
   }),
 }))
 
-import type { Block } from '../../domain/types'
-import { NOT_LOADED } from '../firstUse'
+import type { Block, MemoryEvent } from '../../domain/types'
+import { BRAIN_LANDED, NOT_LOADED } from '../firstUse'
+import { RETRY_PAUSE_MS } from '../lazyBrain'
 
 /* the positive-voice ratchet's negation pattern (positive-voice.test.ts) */
 const NEGATION = /\b(never|not|no|without|nothing|neither|nor|cannot)\b|\w+n't/i
@@ -90,11 +91,29 @@ const rule = (match: string, value: string): PrefPayload => ({
   stated: `${match} ${value}`,
 })
 
-/** A returning profile (one stored block); `brain` turns a brain on in its
-    saved settings, so hydrate meets it. */
-async function returning(brain = false) {
+/* the owner's recent history: two finished blocks a brain's backfill offers */
+const finished = (id: string, title: string, day: number, hour: number): MemoryEvent =>
+  ({
+    id,
+    ts: new Date(2026, 5, day, hour).getTime(),
+    kind: 'completed',
+    dayKey: `2026-06-0${day}`,
+    title,
+    tag: 'work',
+    startMin: (hour - 1) * 60,
+    endMin: hour * 60,
+  }) as MemoryEvent
+const HISTORY = [
+  finished('e-plan', 'Quarterly planning', 5, 11),
+  finished('e-spec', 'Spec walkthrough', 8, 15),
+]
+
+/** A returning profile (one stored block, and `history`); `brain` turns a
+    brain on in its saved settings, so hydrate meets it. */
+async function returning(brain = false, history: MemoryEvent[] = []) {
   fakeDb.reset()
   fakeDb.blocks.set(deck.id, deck)
+  for (const e of history) fakeDb.memory.set(e.id, e)
   if (brain)
     fakeDb.settings = {
       ...st().settings,
@@ -191,7 +210,7 @@ describe('PERF 2 — the brain stack, cold', () => {
     expect(chunk.loads).toBe(1)
   })
 
-  it('a failed load says a reload brings the brain back; the loader still retries on the next ask', async () => {
+  it('a failed load says a reload brings the brain back; the loader retries on the next ask after the pause', async () => {
     await returning()
     chunk.failNext = true
     st().updateSettings({ brainEnabled: true, brainUrl: 'http://127.0.0.1:4242' })
@@ -208,10 +227,95 @@ describe('PERF 2 — the brain stack, cold', () => {
     expect(mewBrainMissed()).toBe(true)
     expect(spy.calls).toEqual([])
 
-    /* the loader itself still retries: the next ask loads the stack */
+    /* within the pause, an ask answers from the device and fetches nothing */
+    const soon = await st().queryBrain('what happened with the deck')
+    expect(soon).toContain("I'm running on what I know on-device.")
+    expect(chunk.loads).toBe(1)
+
+    /* the loader itself still retries: an ask after the pause loads the stack */
+    vi.setSystemTime(AT.getTime() + RETRY_PAUSE_MS)
     const again = await st().queryBrain('what happened with the deck')
     expect(chunk.loads).toBe(2)
     expect(again).toContain('the deck review moved to Thursday')
     expect(mewBrainMissed()).toBe(false)
+  })
+
+  /* the pages the backfill sent, by the history they carry */
+  const offered = () =>
+    HISTORY.map((e) => spy.pages.filter((p) => p.text.includes(e.title!)).length)
+
+  it('the brain on while its chunk is cut off claims none of the history; when the stack lands, it goes once', async () => {
+    await returning(false, HISTORY)
+    chunk.failNext = true
+    st().updateSettings({ brainEnabled: true, brainUrl: 'http://127.0.0.1:4242' })
+    await st().brainReady()
+    expect(mewBrainMissed()).toBe(true)
+    /* the miss claimed nothing: the mark stands where it was, saved too */
+    expect(st().settings.brainBackfillAt ?? {}).toEqual({})
+    expect(fakeDb.settings?.brainBackfillAt ?? {}).toEqual({})
+    expect(spy.pages).toEqual([])
+
+    /* after the pause, the next brain use brings the stack, and the history
+       goes once */
+    vi.setSystemTime(AT.getTime() + RETRY_PAUSE_MS)
+    await st().brainReady()
+    await vi.waitFor(() => expect(offered()).toEqual([1, 1]))
+    expect(Object.values(st().settings.brainBackfillAt ?? {})).toEqual([HISTORY[1].ts])
+    await st().brainReady()
+    st().updateSettings({ brainUrl: 'http://127.0.0.1:4242' })
+    await st().brainReady()
+    expect(offered()).toEqual([1, 1])
+    expect(chunk.loads).toBe(2)
+  })
+
+  it('after a miss, "reload MEW" brings the stack and the history goes once', async () => {
+    await returning(false, HISTORY)
+    chunk.failNext = true
+    st().updateSettings({ brainEnabled: true, brainUrl: 'http://127.0.0.1:4242' })
+    await st().brainReady()
+    expect(mewBrainMissed()).toBe(true)
+    expect(fakeDb.settings?.brainBackfillAt ?? {}).toEqual({})
+
+    /* the reload: a fresh page over the same storage */
+    vi.resetModules()
+    vi.doMock('../../adapters/brain/brainStack', countedChunk)
+    ;({ useMew, mewBrainMissed } = await import('../store'))
+    await st().hydrate()
+    await vi.waitFor(() => expect(offered()).toEqual([1, 1]))
+    expect(mewBrainMissed()).toBe(false)
+    expect(Object.values(fakeDb.settings?.brainBackfillAt ?? {})).toEqual([HISTORY[1].ts])
+  })
+
+  it('a reload chip reads as answered once the stack is in: when it lands after the pause, and on the next start', async () => {
+    await returning()
+    chunk.failNext = true
+    st().updateSettings({ brainEnabled: true, brainUrl: 'http://127.0.0.1:4242' })
+    await st().queryBrain('what happened with the deck')
+    const offer = () => st().chat.find((m) => m.nudgeType === 'reload')!
+    expect(offer()).toMatchObject({ body: NOT_LOADED.brain })
+    expect(offer().resolved).toBeUndefined()
+
+    vi.setSystemTime(AT.getTime() + RETRY_PAUSE_MS)
+    await st().brainReady()
+    expect(offer().resolved).toBe(BRAIN_LANDED)
+    expect(fakeDb.chat.get(offer().id)).toMatchObject({ resolved: BRAIN_LANDED })
+    expect(BRAIN_LANDED).not.toMatch(NEGATION)
+  })
+
+  it('a reload chip left open by an earlier start reads as answered once this start brings the stack', async () => {
+    await returning()
+    chunk.failNext = true
+    st().updateSettings({ brainEnabled: true, brainUrl: 'http://127.0.0.1:4242' })
+    await st().queryBrain('what happened with the deck')
+    const id = st().chat.find((m) => m.nudgeType === 'reload')!.id
+    expect(fakeDb.chat.get(id)).not.toHaveProperty('resolved')
+
+    /* the owner reloads before the pause is out: the new start brings it */
+    vi.resetModules()
+    vi.doMock('../../adapters/brain/brainStack', countedChunk)
+    ;({ useMew, mewBrainMissed } = await import('../store'))
+    await st().hydrate()
+    expect(st().chat.find((m) => m.id === id)?.resolved).toBe(BRAIN_LANDED)
+    expect(fakeDb.chat.get(id)).toMatchObject({ resolved: BRAIN_LANDED })
   })
 })

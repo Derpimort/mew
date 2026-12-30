@@ -298,7 +298,7 @@ import {
 } from '../adapters/calendar/merge'
 import type { RemoteCalendar } from '../adapters/calendar/types'
 import { ReauthRequiredError } from '../adapters/calendar/types'
-import { firstUse, NOT_LOADED, SEED_LANDED } from './firstUse'
+import { BRAIN_LANDED, firstUse, NOT_LOADED, SEED_LANDED } from './firstUse'
 import { lazyBrain, type BrainStack } from './lazyBrain'
 import { trackWrites, writesSettled } from './pendingWrites'
 import { reloadMew, reloadOffer } from './reloadMew'
@@ -444,14 +444,18 @@ async function backupToDisk(): Promise<void> {
    while no brain is on. effectiveBrain ranks: Settings opt-in > sidecar > off.
    PERF 2: the HTTP port and the page builders load on first brain use, in
    their own chunk (state/lazyBrain.ts): with the brain on, hydrate starts it,
-   and every call made before it lands waits in one queue, in order. */
+   and every call made before it lands waits in one queue, in order. A chunk
+   that lands after a miss runs `brainBack`, which the store hands in once it
+   exists: what the miss left undone is offered again. */
+let brainBack: () => void = () => {}
 const brainChunk = lazyBrain(
   {
     url: () => effectiveBrain(useMew.getState().settings).url,
     token: () => effectiveBrain(useMew.getState().settings).token,
     enabled: () => effectiveBrain(useMew.getState().settings).on,
   },
-  firstUse(() => import('../adapters/brain/brainStack'), 'createGbrainHttp')
+  firstUse(() => import('../adapters/brain/brainStack'), 'createGbrainHttp'),
+  { landed: () => brainBack() }
 )
 const brain: BrainPort = brainChunk.port
 /** brain-on truth for the store's own gates — same ranking the port reads */
@@ -2388,6 +2392,10 @@ export const useMew = create<MewState>((set, get) => {
       ]).keys(),
     ]
     void (async () => {
+      /* the pages come with the brain stack: a stack that did not arrive
+         claims nothing, so the history is offered again when it lands
+         (brainBack) or on the next start */
+      if (!(await brainChunk.load())) return
       for (const ev of events) {
         /* abort while the loop holds the thread, before claiming or sending:
            — a newer pass owns this brain (it re-selected from the advanced
@@ -2419,6 +2427,24 @@ export const useMew = create<MewState>((set, get) => {
         )
       }
     })()
+  }
+
+  /** PERF 2: an open "reload MEW" line for the brain reads as answered once
+      its stack is in */
+  function settleBrainOffers() {
+    if (!brainChunk.loaded()) return
+    for (const m of get().chat)
+      if (m.nudgeType === 'reload' && m.body === NOT_LOADED.brain && !m.resolved)
+        resolveNudge(m.id, BRAIN_LANDED)
+  }
+
+  /* the brain stack landed after a load that missed: what the miss skipped
+     runs now, as when a brain comes on (the rules' read and replay, the
+     legacy digests, the backfill), and its reload lines are answered */
+  brainBack = () => {
+    refreshBrainPrefs(true)
+    maybeBackfillBrain()
+    settleBrainOffers()
   }
 
   /* chat → brain: user/mew turns batch into one timeline write per quiet
@@ -8587,6 +8613,9 @@ export const useMew = create<MewState>((set, get) => {
          brain call made in hydrate has run. This is the one wait every boot
          shares. */
       await Promise.all([reader, planner, brainStack])
+      /* a reload line an earlier start left open is answered now the stack
+         is in */
+      settleBrainOffers()
     },
 
     loadChatDigests() {

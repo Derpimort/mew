@@ -96,3 +96,7 @@ export const NOT_LOADED = {
 /** How the seed's reload offer reads once a later start brings the sample
     week: settled, so its chip is gone and the line stays true. */
 export const SEED_LANDED = 'the sample week is here'
+
+/** How the brain's reload offer reads once its stack is in (a later load in
+    this page, or the next start): settled, so its chip is gone. */
+export const BRAIN_LANDED = "your brain's recall is here"

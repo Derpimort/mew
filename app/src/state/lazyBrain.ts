@@ -13,9 +13,13 @@
      the same turn, exactly as when the port was built at module load.
    - The chunk did not arrive: each waiting call answers the way the port
      answers a brain that stayed quiet (a write is the outbox's to send again;
-     the records in its ledger keep it), and the next call asks again. Some
-     engines keep a failed import for the life of the page, so `missed()`
-     tells the one line that names it to offer a reload (lazy-load rule 7). */
+     the records in its ledger keep it). So does every call for the pause
+     that follows, without a fetch: a loop of calls costs the one request
+     that missed. The first call after the pause asks again, and so does a
+     reload (the owner's tap). Some engines keep a failed import for the life
+     of the page, so `missed()` tells the one line that names it to offer a
+     reload (lazy-load rule 7), and `landed` tells the store when a later
+     load brings the chunk after all. */
 
 import type { GbrainConfig } from '../adapters/brain/gbrainHttp'
 import type { BrainPage, BrainPort } from '../adapters/brain/types'
@@ -42,13 +46,30 @@ export interface LazyBrain {
 
 type Waiting = { run: (port: BrainPort, stack: BrainStack) => void; miss: () => void }
 
+/** After a load that missed, how long calls answer quietly before the next
+    one asks for the chunk again. */
+export const RETRY_PAUSE_MS = 30_000
+
+export interface LazyBrainHooks {
+  /** a load brought the chunk after an earlier one missed; runs once the
+      calls that waited for it have gone */
+  landed?: () => void
+}
+
 const notEnabled = () => Promise.reject(new Error('brain is not enabled'))
 const stayedQuiet = () => Promise.reject(new Error('the brain stack is one reload away'))
 
-export function lazyBrain(cfg: GbrainConfig, chunk: FirstUse<BrainStack>): LazyBrain {
+export function lazyBrain(
+  cfg: GbrainConfig,
+  chunk: FirstUse<BrainStack>,
+  hooks: LazyBrainHooks = {}
+): LazyBrain {
   let http: BrainPort | null = null
   let missed = false
+  let missedAt = 0
   const queue: Waiting[] = []
+  /** a load missed a moment ago: calls answer quietly for the pause */
+  const resting = () => missed && Date.now() - missedAt < RETRY_PAUSE_MS
 
   const live = (): { port: BrainPort; stack: BrainStack } | null => {
     const stack = chunk.ready()
@@ -61,18 +82,22 @@ export function lazyBrain(cfg: GbrainConfig, chunk: FirstUse<BrainStack>): LazyB
   const start = () => {
     void chunk.load().then(() => {
       const now = live()
+      const back = missed && !!now
       missed = !now
+      if (missed) missedAt = Date.now()
       /* one at a time off the front: a call made while the queue runs joins
          its end, so it still runs after every call made before it */
       for (let w = queue.shift(); w; w = queue.shift()) {
         if (now) w.run(now.port, now.stack)
         else w.miss()
       }
+      if (back) hooks.landed?.()
     })
   }
 
   /** one call: straight to the port when it is in and nothing waits ahead of
-      it; else in the queue; the brain off and the chunk out answers `off` */
+      it; else in the queue; the brain off and the chunk out answers `off`;
+      in the pause after a miss, `quiet` */
   function call<T>(
     send: (port: BrainPort, stack: BrainStack) => Promise<T>,
     off: () => Promise<T>,
@@ -81,6 +106,7 @@ export function lazyBrain(cfg: GbrainConfig, chunk: FirstUse<BrainStack>): LazyB
     const now = live()
     if (now && !queue.length) return send(now.port, now.stack)
     if (!now && !cfg.enabled()) return off()
+    if (!now && !queue.length && resting()) return quiet()
     return new Promise<T>((resolve, reject) => {
       queue.push({
         run: (port, stack) => {
