@@ -3716,8 +3716,13 @@ describe('DATA-SAFETY: storage trouble is seen and survived (M5, M6, m2, m5)', (
         useMew.getState().memory,
       ])
     ).toBe(was) // only the chat changed
+    /* PERF 22: a chat line alone takes the chat window (10 minutes), not
+       the week's 30 s, and the backup then holds it */
     await vi.advanceTimersByTimeAsync(31_000)
-    expect(desktopFake.written).toHaveLength(before + 1)
+    expect(desktopFake.written).toHaveLength(before)
+    await vi.advanceTimersByTimeAsync(10 * 60_000)
+    expect(desktopFake.written.length).toBeGreaterThan(before)
+    expect(desktopFake.written.at(-1)).toContain('thanks, that is all for now')
   })
 })
 

@@ -496,6 +496,15 @@
   gap: 8px;
   margin: 8px 0 2px 34px;
 }
+/* SEC 3: a searched turn's offered changes, one numbered line each with its
+   own chip, above the chips for all of them */
+.chip-choices .offer-lines {
+  flex-basis: 100%;
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  padding-left: 1.4em;
+}
 /* a nudge's action chips. Scoped under .tui-acts so they outrank the app's
    `.stl button` reset (0,1,1), which used to strip the bare .tui-btn of its
    padding, edge and fill: the secondary chip read as plain text and both were
