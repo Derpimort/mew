@@ -526,13 +526,97 @@ export async function openChatGptUsage(): Promise<void> {
   await t.opener.openUrl('https://chatgpt.com/settings/usage')
 }
 
-/** Claude Code's own install page (an exact opener scope in capabilities/default.json). */
+/** Claude Code's own install page, the setup link on its Settings card. */
 export const CLAUDE_SETUP_URL = 'https://code.claude.com/docs/en/setup'
 
 export async function openClaudeSetup(): Promise<void> {
   const t = api()
   if (!t) return
   await t.opener.openUrl(CLAUDE_SETUP_URL)
+}
+
+/* Links clicked in chat (a reply's markdown links, its sources row) open in
+   the system browser, and this hook alone decides which: the opener plugin's
+   own click script is switched off in lib.rs. A link that asks for a new
+   window (target=_blank, or Ctrl/Shift held) and leaves the app's origin is
+   held back from the webview; an http or https one opens in the default
+   browser, and every other scheme (file:, a custom scheme, javascript:,
+   data:, mailto:, tel:) opens nothing. The capability matches it:
+   opener:allow-open-url allows http://* and https://*, default browser only. */
+const BROWSER_SCHEMES = new Set(['http:', 'https:'])
+
+/** The address a link click hands to the system browser: an absolute http or
+    https URL, normalised; null for any other scheme or an unparsable href. */
+export function browserUrl(href: string): string | null {
+  try {
+    const url = new URL(href)
+    return BROWSER_SCHEMES.has(url.protocol) ? url.href : null
+  } catch {
+    return null
+  }
+}
+
+/** The parts of a click the hook reads — a DOM MouseEvent fits as is. */
+export interface LinkClick {
+  defaultPrevented: boolean
+  button: number
+  metaKey: boolean
+  altKey: boolean
+  ctrlKey: boolean
+  shiftKey: boolean
+  composedPath(): unknown[]
+  preventDefault(): void
+}
+
+type LinkLike = { nodeName: string; href?: unknown; target?: unknown }
+const isLink = (node: unknown): node is LinkLike =>
+  typeof node === 'object' &&
+  node !== null &&
+  String((node as { nodeName?: unknown }).nodeName ?? '').toUpperCase() === 'A'
+
+/* scheme://host, which equals location.origin for the app's own pages on
+   every platform (URL.origin reads "null" for tauri://, a custom scheme) */
+const siteOf = (href: string): string | null => {
+  try {
+    const url = new URL(href)
+    return `${url.protocol}//${url.host}`
+  } catch {
+    return null
+  }
+}
+
+/** The click hook: a left click on a link that asks for a new window
+    (target=_blank, or Ctrl/Shift held) opens it in the system browser when
+    `browserUrl` accepts it, and otherwise stays put. A link to the app's own
+    origin and a plain in-page click are left to the webview. */
+export function linkClickHook(
+  open: (url: string) => unknown,
+  appOrigin: string
+): (event: LinkClick) => void {
+  return (event) => {
+    if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.altKey) return
+    const link = event.composedPath().find(isLink)
+    if (!link || typeof link.href !== 'string' || !link.href) return
+    if (link.target !== '_blank' && !event.ctrlKey && !event.shiftKey) return
+    if (siteOf(link.href) === appOrigin) return
+    event.preventDefault()
+    const url = browserUrl(link.href)
+    if (!url) return
+    void Promise.resolve()
+      .then(() => open(url))
+      .catch((err) => log.warn('link/open', {}, err))
+  }
+}
+
+/** Install the click hook in the desktop shell; a no-op in a browser tab,
+    where a link opens in a new tab as usual. Returns its removal. */
+export function installLinkHook(): () => void {
+  const t = api()
+  if (!t) return () => {}
+  const hook = linkClickHook((url) => t.opener.openUrl(url), window.location.origin)
+  const onClick = (event: MouseEvent) => hook(event)
+  window.addEventListener('click', onClick)
+  return () => window.removeEventListener('click', onClick)
 }
 
 export interface AgentProbe {

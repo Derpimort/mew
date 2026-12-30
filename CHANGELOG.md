@@ -142,6 +142,10 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   names it and "undo that", so a rule you let go stays let go. An event that another device's page
   lists under this device's name stays that page's, and lines recalled from the brain reach the
   model as plain text, at most 120 characters each.
+- On desktop, a link in a reply or in the sources under it opens in your default browser. MEW
+  opens only http and https links this way. The desktop's content policy names one Google
+  address, the Calendar API, since sign-in runs in your browser, and the file holding your ChatGPT
+  sign-in is set to owner-only access each time MEW writes it.
 
 ### Fixed
 
