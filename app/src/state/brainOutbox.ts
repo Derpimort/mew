@@ -124,13 +124,13 @@ function changeWords(
 const joinWords = (xs: string[]) =>
   xs.length < 2 ? xs.join('') : `${xs.slice(0, -1).join(', ')} and ${xs[xs.length - 1]}`
 
-/** The one receipt line an adoption posts; its chip says "undo that". */
+/** The one receipt line an adoption posts; its chip says "keep what I had". */
 function receiptLine(items: string[]): string {
   const list =
     items.length <= 3
       ? joinWords(items)
       : `${items.slice(0, 2).join(', ')} and ${items.length - 2} more`
-  return `From your brain: ${list}. I plan with ${items.length === 1 ? 'that' : 'these'} from now on; say "undo that" to keep what I had.`
+  return `From your brain: ${list}. I plan with ${items.length === 1 ? 'that' : 'these'} from now on, and one tap keeps what I had.`
 }
 
 /** The note for a page left exactly as the brain holds it. */

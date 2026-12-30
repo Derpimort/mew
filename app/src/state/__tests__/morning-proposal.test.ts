@@ -564,3 +564,228 @@ describe('PLANNER slice 6 — the morning day proposal', () => {
     expect(proposals()).toHaveLength(1)
   })
 })
+
+/* Task 84: on a day already set, "propose today again" offers the shapes it
+   did not take, as the morning tap does: the planner reads the pieces MEW set
+   as its own, each chip takes them back first, and what the owner placed by
+   hand stays put. */
+describe('task 84 — "propose today again" on a set day', () => {
+  const NEGATION = /\b(never|not|no|without|nothing|neither|nor|cannot)\b|\w+n't/i
+  /* the owner's own block, placed by hand */
+  const OWN: Block = {
+    id: 'own',
+    title: 'Call the bank',
+    tag: 'private',
+    dayKey: TODAY,
+    startMin: 16 * 60,
+    endMin: 16 * 60 + 30,
+    protected: false,
+    status: 'open',
+    calendarRefs: [],
+    estimateSource: 'user',
+  }
+  const SET =
+    'Today is set: lunch 11:00–12:00 · breather 13:30–13:45 · dinner 18:30–19:30 · personal time 20:00–21:30.'
+  const setDay = async () => {
+    vi.setSystemTime(TUE(8))
+    await freshStore(useMew, { at: TUE(8), memory: SHAPES, blocks: [MEETING, OWN], pristine })
+    await say('plan my day')
+    expect(chat().at(-2)!.body.startsWith(SET)).toBe(true)
+  }
+  const mine = () => useMew.getState().blocks.filter((b) => b.estimateSource === 'mew')
+  const theirs = () => useMew.getState().blocks.filter((b) => b.estimateSource !== 'mew')
+
+  it('says the day is set and offers the shapes it did not take, each taking the set pieces back first; the week stays as it is', async () => {
+    await setDay()
+    const before = week()
+    const pieces = mine()
+      .map((b) => b.id)
+      .sort()
+    await say('propose today again')
+    const offer = chat().at(-1)!
+    expect(offer.body).toBe(`${SET} Or shape today another way:`)
+    expect(offer.body).not.toMatch(NEGATION)
+    expect(offer.choices!.map((c) => [c.id, c.label, c.reply])).toEqual([
+      ['day-min', 'at your minimums', 'propose today again'],
+      ['day-meals', 'meals only', 'propose today again'],
+      ['day-keep', 'keep the day as it is', 'ok, keep it as it is'],
+    ])
+    for (const c of offer.choices!.slice(0, 2)) {
+      const ghosts = c.preview!.ghosts
+      expect(
+        ghosts
+          .filter((g) => g.kind === 'remove')
+          .map((g) => g.blockId)
+          .sort()
+      ).toEqual(pieces)
+      expect(ghosts.some((g) => g.blockId === 'own' || g.blockId === 'meet')).toBe(false)
+    }
+    /* keyless, the chips are the reply: no line written for a model */
+    expect(chat().some((m) => m.body.includes('clickable chips'))).toBe(false)
+    expect(week()).toBe(before)
+  })
+
+  it('a tap on one replaces the set pieces, and what the owner placed stays as it was', async () => {
+    await setDay()
+    const own = theirs()
+    await say('propose today again')
+    await pick(chat().at(-1)!, 'day-min')
+    expect(shape(mine())).toEqual([
+      `Dinner ${TODAY} 1110 1170 private`,
+      `Lunch ${TODAY} 660 705 private`,
+      `Personal time ${TODAY} 1200 1230 private`,
+    ])
+    expect(theirs()).toEqual(own)
+  })
+
+  it('one undo returns the first shape', async () => {
+    await setDay()
+    const first = week()
+    await say('propose today again')
+    await pick(chat().at(-1)!, 'day-min')
+    expect(week()).not.toBe(first)
+    await say('undo that')
+    expect(week()).toBe(first)
+  })
+
+  it('after a restart the day holds one shape, on disk too', async () => {
+    await setDay()
+    await say('propose today again')
+    await pick(chat().at(-1)!, 'day-min')
+    expect(shape(mine())).toEqual([
+      `Dinner ${TODAY} 1110 1170 private`,
+      `Lunch ${TODAY} 660 705 private`,
+      `Personal time ${TODAY} 1200 1230 private`,
+    ])
+    const now = shape(useMew.getState().blocks)
+    await restartAt(TUE(9))
+    expect(shape(useMew.getState().blocks)).toEqual(now)
+    expect(shape([...fakeDb.blocks.values()] as Block[])).toEqual(now)
+    expect(mine().filter((b) => b.title === 'Lunch')).toHaveLength(1)
+  })
+
+  it('asked again after a tap, it offers the shapes that tap left', async () => {
+    await setDay()
+    await say('propose today again')
+    await pick(chat().at(-1)!, 'day-min')
+    await say('propose today again')
+    const offer = chat().at(-1)!
+    expect(offer.body).toBe(
+      'Today is set: lunch 11:00–11:45 · dinner 18:30–19:30 · personal time 20:00–20:30. Or shape today another way:'
+    )
+    expect(offer.choices!.map((c) => c.id)).toEqual(['day-use', 'day-meals', 'day-keep'])
+    /* the tap on this list leaves no second list behind it */
+    const said = chat().length
+    await pick(offer, 'day-use')
+    expect(
+      chat()
+        .slice(said)
+        .filter((m) => m.choices?.length)
+    ).toEqual([])
+    expect(shape(mine())).toEqual([
+      `Breather ${TODAY} 810 825 rest`,
+      `Dinner ${TODAY} 1110 1170 private`,
+      `Lunch ${TODAY} 660 720 private`,
+      `Personal time ${TODAY} 1200 1290 private`,
+    ])
+  })
+
+  it('a day whose pieces the owner placed by hand keeps them: the reply says the day holds its shapes', async () => {
+    await setDay()
+    useMew.setState({
+      blocks: useMew
+        .getState()
+        .blocks.map(({ setBy: _laid, ...b }) => ({ ...b, estimateSource: 'user' as const })),
+    })
+    const before = week()
+    await say('propose today again')
+    expect(chat().at(-1)!.body).toBe(
+      'Today already holds what your rules and meals ask of it, so the day stays as it is.'
+    )
+    expect(chat().at(-1)!.choices).toBeUndefined()
+    expect(week()).toBe(before)
+  })
+
+  /* review M1: a roll stamps `estimateSource: 'mew'` on the owner's own
+     work, so what a shape laid is read from its own mark (`setBy`) */
+  const offerOn = async (owners: Block) => {
+    vi.setSystemTime(TUE(8))
+    await freshStore(useMew, { at: TUE(8), memory: SHAPES, blocks: [MEETING, owners], pristine })
+    await say('plan my day')
+    const laid = mine().filter((b) => b.id !== owners.id)
+    expect(laid.length, 'the day was set').toBeGreaterThan(0)
+    await say('propose today again')
+    const offer = chat().at(-1)!
+    const chips = (offer.choices ?? []).filter((c) => c.id !== 'day-keep')
+    expect(chips.length, 'the other shapes are offered').toBeGreaterThan(0)
+    return { offer, chips }
+  }
+
+  it("an owner's block MEW rolled onto the day stands in the other shapes: no preview lays a piece across it, and a tap lands", async () => {
+    /* the owner's deck, its rest parked at 20:00 by MEW before the day was set */
+    const DECK: Block = {
+      ...OWN,
+      id: 'deck',
+      title: 'Q3 deck',
+      tag: 'work',
+      startMin: 20 * 60,
+      endMin: 21 * 60,
+      estimateSource: 'mew',
+    }
+    const { offer, chips } = await offerOn(DECK)
+    const across = (g: { kind: string; startMin: number; endMin: number }) =>
+      g.kind === 'add' && g.startMin < DECK.endMin && DECK.startMin < g.endMin
+    expect(chips.filter((c) => c.preview!.ghosts.some(across)).map((c) => c.id)).toEqual([])
+    expect(chips.some((c) => c.preview!.ghosts.some((g) => g.blockId === 'deck'))).toBe(false)
+    const before = week()
+    await pick(offer, chips[0].id)
+    expect(chat().some((m) => m.body.includes('changed since this shape was drawn'))).toBe(false)
+    expect(week(), 'the tap lands').not.toBe(before)
+    expect(useMew.getState().blocks.find((b) => b.id === 'deck')).toMatchObject({
+      title: 'Q3 deck',
+      startMin: 20 * 60,
+      endMin: 21 * 60,
+      status: 'open',
+    })
+  })
+
+  it("an owner's lunch MEW rolled onto the day stays theirs: no chip takes it back", async () => {
+    const LUNCH: Block = {
+      ...OWN,
+      id: 'own-lunch',
+      title: 'Lunch',
+      startMin: 11 * 60,
+      endMin: 12 * 60,
+      estimateSource: 'mew',
+    }
+    const { chips } = await offerOn(LUNCH)
+    expect(
+      chips
+        .filter((c) =>
+          c.preview!.ghosts.some((g) => g.kind === 'remove' && g.blockId === 'own-lunch')
+        )
+        .map((c) => c.id)
+    ).toEqual([])
+  })
+
+  /* review m1: the tap guard that keeps a set day's list from a second one
+     covers the morning tap's follow-up list too, whose chips take the first
+     tap's pieces back (slice 6): a tap there posts no further list */
+  it("a tap on the morning proposal's follow-up list posts no further list", async () => {
+    await boot(SHAPES)
+    tick(TUE(8, 31))
+    await pick(proposals()[0], 'day-min')
+    const others = chat().at(-1)!
+    expect(others.body).toBe('Or shape today another way:')
+    expect(others.choices!.map((c) => c.id)).toContain('day-use')
+    const firstTap = week()
+    const said = chat().length
+    await pick(others, 'day-use')
+    expect(week(), 'the tap lands').not.toBe(firstTap)
+    expect(
+      chat()
+        .slice(said)
+        .filter((m) => m.choices?.length)
+    ).toEqual([])
+  })
+})

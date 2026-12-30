@@ -229,6 +229,12 @@ jobs:
       - name: past/future day view
         if: matrix.group == 'b'
         run: node scripts/shoot-dayview.mjs http://localhost:5198
+      # task 195: the Settings card in every state, its route states included, so its look
+      # can be read from the artifact ui-proof-shots-b (claude-plan-access.png). It renders
+      # the card itself and needs no served app.
+      - name: Claude plan Settings card, every state
+        if: matrix.group == 'b'
+        run: node scripts/shoot-claude-plan.mjs
       - name: day picker
         if: matrix.group == 'c'
         run: node scripts/shoot-daypicker.mjs http://localhost:5198
@@ -262,6 +268,9 @@ jobs:
       - name: calendar-pull rescue chips
         if: matrix.group == 'c'
         run: node scripts/shoot-rescue.mjs http://localhost:5198
+      - name: boot curtain frames
+        if: matrix.group == 'c'
+        run: node scripts/shoot-curtain.mjs http://localhost:5198
       # THE PROOFS MUST NOT DIRTY THE TREE, AND THIS IS THE GUARD THAT COVERS EVERY
       # ROUTE, and it is verified with all SEVENTEEN rather than the twelve-proof run
       # this line used to cite — seventeen is not twelve plus a guess. CI run

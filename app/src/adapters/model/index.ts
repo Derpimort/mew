@@ -98,6 +98,7 @@ function createLazyClaude(options: {
   reasoning?: boolean
   planMode?: Settings['planMode']
   webResearch?: boolean
+  keysAside?: boolean
 }): ModelPort {
   let real: Promise<ModelPort> | null = null
   const get = () => {
@@ -161,6 +162,7 @@ export function selectAdapters(settings: Settings, now: () => Date): ModelPort[]
           reasoning,
           planMode,
           webResearch,
+          keysAside: settings.claudeKeysAside === true,
         })
       )
     } else if (settings.remoteProvider === 'openai' && settings.modelAccess === 'plan') {

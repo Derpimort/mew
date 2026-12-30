@@ -23,7 +23,8 @@ vi.mock('../../adapters/notify', () => notifyMock())
 vi.mock('../../adapters/brain/gbrainHttp', () => brainMock())
 vi.mock('../../adapters/model/aiAdapter', () => aiAdapterMock())
 
-import { useMew } from '../store'
+import { makeExecutor, useMew } from '../store'
+import { runTool } from '../../adapters/model/tools'
 import { addDaysKey, dayKey } from '../../domain/time'
 import type { Rrule } from '../../domain/recurrence'
 import type { Block } from '../../domain/types'
@@ -313,6 +314,190 @@ describe('task 81: series made before the fill existed', () => {
     await freshStore(useMew, { at: MON, blocks: [desk, ...left], pristine })
     expect(gymDays()).toEqual([keyIn(-3), keyIn(-2)])
     expect(useMew.getState().settings.seriesFill?.old).toBeUndefined()
+  })
+})
+
+/* Task 186: the upgrade path. The first start that fills a series an older
+   MEW made says so once, with one tap that ends it where it was; "undo that"
+   in the next message takes the fill back; what the owner removed stays
+   removed; a start that adds nothing says nothing. */
+describe("task 186: the first start's fill says what it added", () => {
+  const RULE: Rrule = { freq: 'WEEKLY', interval: 1, byday: ['MO'] }
+  const occurrence = (n: number): Block => ({
+    ...desk,
+    id: `old-${n}`,
+    title: 'Gym',
+    tag: 'private',
+    dayKey: keyIn(n),
+    startMin: 7 * 60,
+    endMin: 8 * 60,
+    recurringBlockId: 'old',
+    rrule: RULE,
+  })
+  /* an older MEW made it `ago` weeks back: 53 Mondays from that day */
+  const madeAgo = (ago: number) => Array.from({ length: 53 }, (_, n) => occurrence(n - ago))
+  const LINE =
+    'A series from before this update now runs through Monday 7 June 2027, with ten more blocks.'
+  const fillLines = () =>
+    useMew.getState().chat.filter((m) => m.choices?.some((c) => c.id === 'end-fill'))
+  /* the line's words ride the planner chunk, which hydrate loads */
+  const boot = async (
+    blocks: Block[],
+    seriesFill?: Record<string, { from: string; through: string }>
+  ) => {
+    await freshStore(useMew, {
+      at: MON,
+      blocks: [desk, ...blocks],
+      settings: { sustenance: 'off', ...(seriesFill ? { seriesFill } : {}) },
+      pristine,
+    })
+    await vi.dynamicImportSettled()
+    await settle((ms) => vi.advanceTimersByTime(ms))
+  }
+  const say = async (text: string) => {
+    await useMew.getState().speak(text)
+    await settle((ms) => vi.advanceTimersByTime(ms))
+  }
+  const stored = () =>
+    ([...fakeDb.blocks.values()] as Block[])
+      .filter((b) => b.title === 'Gym')
+      .map((b) => b.dayKey)
+      .sort()
+
+  it('the first start says it once, names the series, the blocks and the last day, and carries its tap', async () => {
+    await boot(madeAgo(10))
+    expect(gymDays().at(-1)).toBe(keyIn(52))
+    expect(fillLines().map((m) => m.body)).toEqual([LINE])
+    const [chip] = fillLines()[0].choices!
+    expect([chip.label, chip.lasting]).toEqual(['end it where it was', true])
+    /* the next start fills from the mark, and says nothing */
+    await startAt(WEEKS(1))
+    expect(gymDays().at(-1)).toBe(keyIn(53))
+    expect(fillLines()).toHaveLength(1)
+  })
+
+  it('the last two occurrences, removed one at a time, stay removed; the fill goes on after them', async () => {
+    await boot(madeAgo(10).filter((b) => b.dayKey < keyIn(41)))
+    expect(gymDays()).not.toContain(keyIn(41))
+    expect(gymDays()).not.toContain(keyIn(42))
+    expect(gymDays().filter((d) => d > keyIn(40))).toEqual(
+      Array.from({ length: 10 }, (_, n) => keyIn(43 + n))
+    )
+    expect(fillLines().map((m) => m.body)).toEqual([LINE])
+  })
+
+  it('a start that adds nothing says nothing: a series made today, and one with its mark', async () => {
+    await boot(madeAgo(0))
+    expect(gymDays().at(-1)).toBe(keyIn(52))
+    expect(fillLines()).toEqual([])
+    await boot(madeAgo(10), { old: { from: keyIn(-10), through: keyIn(52) } })
+    expect(fillLines()).toEqual([])
+  })
+
+  it('"undo that" in the next message takes the fill back, and the series ends where it was', async () => {
+    await boot(madeAgo(10))
+    expect(gymDays().at(-1)).toBe(keyIn(52))
+    await say('undo that')
+    expect(gymDays().at(-1)).toBe(keyIn(42))
+    expect(gymDays()).toHaveLength(53)
+    expect(stored().at(-1)).toBe(keyIn(42))
+    /* the series ends on its last Monday, so no later start fills it again */
+    expect(useMew.getState().blocks.find((b) => b.id === 'old-42')!.rrule!.until).toBe(keyIn(42))
+    await startAt(WEEKS(3))
+    expect(gymDays().at(-1)).toBe(keyIn(42))
+    expect(fillLines()).toHaveLength(1)
+  })
+
+  /* review M2: the fill's undo reaches across the start, to the owner's first
+     message. A row MEW logs in between, with the week as the fill left it,
+     stays: here an interruption, logged when the owner leaves the tab in the
+     middle of a work block */
+  it('"undo that" takes the fill back and leaves a row logged since the start, on disk too', async () => {
+    await boot(madeAgo(10))
+    useMew.setState({ nowMs: new Date(2026, 5, 8, 16, 10).getTime() }) // in Desk tidy
+    useMew.getState().interruption()
+    const row = useMew.getState().memory.find((e) => e.kind === 'interruption')!
+    expect(row).toBeDefined()
+    await settle((ms) => vi.advanceTimersByTime(ms))
+    expect(fakeDb.memory.has(row.id)).toBe(true)
+    await say('undo that')
+    expect(gymDays().at(-1)).toBe(keyIn(42))
+    expect(useMew.getState().memory.map((e) => e.id)).toContain(row.id)
+    expect(fakeDb.memory.has(row.id)).toBe(true)
+  })
+
+  it('"end it where it was" takes off the blocks the fill added, ends the series, and "undo that" brings them back', async () => {
+    await boot(madeAgo(10))
+    const line = fillLines()[0]
+    await useMew.getState().pickChoice(line.id, 'end-fill')
+    expect(gymDays().at(-1)).toBe(keyIn(42))
+    expect(stored().at(-1)).toBe(keyIn(42))
+    const said = useMew.getState().chat.at(-1)!.body
+    expect(said).toBe('Ended where it was: ten blocks came off, and "undo that" brings them back.')
+    await startAt(WEEKS(3))
+    expect(gymDays().at(-1)).toBe(keyIn(42))
+  })
+
+  it('a tap after the added blocks came off another way says the week stays as it is', async () => {
+    await boot(madeAgo(10))
+    useMew.setState({ blocks: useMew.getState().blocks.filter((b) => b.dayKey <= keyIn(42)) })
+    await useMew.getState().pickChoice(fillLines()[0].id, 'end-fill')
+    expect(useMew.getState().chat.at(-1)!.body).toBe(
+      'Those blocks are off your week already, so it stays as it is.'
+    )
+    expect(gymDays().at(-1)).toBe(keyIn(42))
+  })
+
+  it('"undo that" right after the tap brings the ten back', async () => {
+    await boot(madeAgo(10))
+    await useMew.getState().pickChoice(fillLines()[0].id, 'end-fill')
+    expect(gymDays().at(-1)).toBe(keyIn(42))
+    await say('undo that')
+    expect(gymDays().at(-1)).toBe(keyIn(52))
+    expect(gymDays()).toHaveLength(63)
+  })
+
+  /* review M1: "this & following" gives the tail a new id and no mark. Made
+     at the first Monday, the head keeps no block, the case a reading through
+     the head's first day would miss */
+  it('a series split here, then a start a week later: the tail fills on, and no line', async () => {
+    await makeGym()
+    const was = gyms()[0].recurringBlockId
+    await runTool(
+      'edit_block',
+      { query: 'Gym', startMin: 18 * 60, endMin: 19 * 60, scope: 'following' },
+      await makeExecutor()
+    )
+    /* the split was made: a series of its own, at 18:00 */
+    expect(gyms().some((b) => b.recurringBlockId !== was)).toBe(true)
+    await startAt(WEEKS(1))
+    await vi.dynamicImportSettled()
+    await settle((ms) => vi.advanceTimersByTime(ms))
+    expect(gymDays().at(-1)).toBe(keyIn(53))
+    expect(gyms().at(-1)!.startMin).toBe(18 * 60)
+    expect(fillLines()).toEqual([])
+  })
+
+  /* review m1: two series, in the line and in its tap's reply */
+  it('two series: the line starts with a capital, and the tap says "they were"', async () => {
+    const swim = (n: number): Block => ({
+      ...occurrence(n),
+      id: `swim-${n}`,
+      title: 'Swim',
+      startMin: 18 * 60,
+      endMin: 19 * 60,
+      recurringBlockId: 'swim',
+    })
+    await boot([...madeAgo(3), ...Array.from({ length: 53 }, (_, n) => swim(n - 3))])
+    expect(fillLines().map((m) => m.body)).toEqual([
+      'Two series from before this update now run through Monday 7 June 2027, with six more blocks.',
+    ])
+    const [chip] = fillLines()[0].choices!
+    expect(chip.label).toBe('end them where they were')
+    await useMew.getState().pickChoice(fillLines()[0].id, chip.id)
+    expect(useMew.getState().chat.at(-1)!.body).toBe(
+      'Ended where they were: six blocks came off, and "undo that" brings them back.'
+    )
   })
 })
 
