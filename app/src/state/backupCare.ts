@@ -65,7 +65,7 @@ export async function keepEarlier(
   get: () => HeldCopies,
   set: (held: { restoreEarlier: Copy }) => void,
   brought: ((id: string) => Promise<void>) | false
-): Promise<{ words: string; choice: ChatChoice } | null | false> {
+): Promise<{ words: string; choices: ChatChoice[] } | null | false> {
   const offered = new Set(
     (chat ?? []).flatMap((m) =>
       (m.choices ?? []).flatMap((c) =>
@@ -93,7 +93,13 @@ export async function keepEarlier(
        not, so a file the chat no longer offers never holds a restore up */
     const kept = [...offered].some((o) => o !== last?.id) ? await copyOf('earlier') : null
     const keep = kept && offered.has(kept.id) ? kept : last && offered.has(last.id) ? last : null
-    if (!keep) return null
+    /* on the web a copy lives in the tab that made it (task 77, H8): one
+       offered that this tab does not hold went with a reload, or stays in
+       a tab this one took the seat from, and a tab cannot tell the two
+       apart. This restore takes the place of that way back, and its line
+       says so (review m1) */
+    if (!keep)
+      return isTauri() || !offered.size ? null : { words: backupLines.earlierReplaced, choices: [] }
     if (keep === last) {
       if ((await writeRestoreSnapshot(keep.json, 'earlier')) === false) return false
       set({ restoreEarlier: keep })
@@ -106,7 +112,7 @@ export async function keepEarlier(
       )
     return {
       words: backupLines.earlierKept(isTauri() ? restoreSnapshotPath('earlier') : null),
-      choice: { id: `${PUT_BACK}${keep.id}`, label: EARLIER, reply: EARLIER, lasting: true },
+      choices: [{ id: `${PUT_BACK}${keep.id}`, label: EARLIER, reply: EARLIER, lasting: true }],
     }
   } catch {
     return false

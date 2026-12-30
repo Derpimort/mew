@@ -4434,7 +4434,7 @@ export const useMew = create<MewState>((set, get) => {
       `${say(brain)}${restoreAsideLine(aside)}${keptAsideLine(landed.report)}${earlier ? earlier.words : ''}`,
       [
         { id: `${PUT_BACK}${id}`, label: 'put it back', reply: 'put it back', lasting: true },
-        ...(earlier ? [earlier.choice] : []),
+        ...(earlier ? earlier.choices : []),
       ]
     )
     post([line])

@@ -63,6 +63,7 @@ const forms: Record<keyof typeof backupLines | keyof typeof heldLines, () => str
     backupLines.earlierKept('Documents/MEW/mew-backup-before-earlier-restore.json'),
     backupLines.earlierKept(null),
   ],
+  earlierReplaced: () => [backupLines.earlierReplaced],
 }
 
 describe('what MEW says about this device and its backups is positive', () => {

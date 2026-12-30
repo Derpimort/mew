@@ -97,4 +97,9 @@ export const backupLines = {
     path
       ? ` What you had before these restores stays in ${path}, and "put back the earlier copy" brings it back.`
       : ' What you had before these restores is kept in the tab where you restored them, while that tab stays open, and "put back the earlier copy" there brings it back.',
+  /** the same on the web, made in a tab that holds no copy of the earlier
+      way back (it went with a reload, or stays in the tab this one took the
+      seat from) */
+  earlierReplaced:
+    " The earlier restore's way back was kept in the tab where you made it; this restore takes its place.",
 }
