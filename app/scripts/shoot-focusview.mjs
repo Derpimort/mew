@@ -1238,6 +1238,9 @@ await page.getByRole('button', { name: 'settings', exact: true }).click()
 await page.waitForSelector('.set-card', { state: 'visible' })
 await page.screenshot({ path: path.join(outDir, 'focusmode-settings-narrow.png') })
 await page.goto(clockUrl(base, '12:12'))
+/* the week reads in first: a write made before the launch read lands is
+   refused, so the profile stands (task 77, review n1) */
+await page.waitForSelector('.sys-wash', { state: 'attached' })
 await page.evaluate(() => window.__mewConfigure?.({ hasSeenOnboarding: false }))
 await page.waitForSelector('.ob-scrim', { state: 'visible' })
 await page.screenshot({ path: path.join(outDir, 'focusmode-onboarding-narrow.png') })

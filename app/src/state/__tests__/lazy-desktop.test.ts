@@ -129,6 +129,7 @@ beforeEach(() => {
   chunk.failing = false
 })
 afterEach(() => {
+  vi.doUnmock('../brainOutbox') // held in one test below
   vi.unstubAllGlobals()
   vi.useRealTimers()
 })
@@ -210,6 +211,15 @@ describe('PERF 6 — the desktop calls, cold, inside the shell', () => {
   it('a desktop start loads them once, and hydrate has them in', async () => {
     const shell = fakeShell()
     vi.stubGlobal('window', shell.win)
+    /* the brain outbox hooks the close too, when it boots; its chunk loads
+       in real time beside hydrate, so which lands first is a race. It is
+       held here until the store's own close flush is counted */
+    let outboxIn = () => {}
+    const outboxHeld = new Promise<void>((resolve) => (outboxIn = resolve))
+    vi.doMock('../brainOutbox', async (importOriginal) => {
+      await outboxHeld
+      return importOriginal()
+    })
     const { useMew }: Store = await import('../store')
     const d: Desktop = await import('../../adapters/desktop')
     await useMew.getState().hydrate()
@@ -218,6 +228,9 @@ describe('PERF 6 — the desktop calls, cold, inside the shell', () => {
     expect(chunk.loads).toBe(1)
     /* asked before the chunk was in, added once it arrived */
     expect(shell.closeHandlers).toHaveLength(1)
+    /* the outbox's, once its chunk is in: the shell's is in, so it is added */
+    outboxIn()
+    await vi.waitFor(() => expect(shell.closeHandlers).toHaveLength(2))
     expect([...shell.listeners.keys()]).toEqual(
       expect.arrayContaining(['mew://update-ready', 'mew://tick', 'mew://tray'])
     )
