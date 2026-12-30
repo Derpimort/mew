@@ -9,7 +9,9 @@
    Pure data + types. No SDK, no fetch, no I/O — importable from a unit test. */
 
 import type { Settings } from '../../domain/types'
+import type { RemoteProvider } from './aiAdapter'
 import { claudePlanSearchRefusal, searchRefusalFor } from './searchRefusals'
+import { DEFAULT_MODEL } from './defaultModels'
 
 /** The provider keys MEW can place a conversational model call through. The
     deterministic `rules` floor isn't a network provider, so it has no contract. */
@@ -77,7 +79,7 @@ const ANTHROPIC: ProviderContract = {
   // the one header MEW must add itself (key stays on-device, sent only to
   // api.anthropic.com — the privacy law this header exists to serve).
   requiredHeaders: { 'anthropic-dangerous-direct-browser-access': 'true' },
-  defaultModel: 'claude-sonnet-5',
+  defaultModel: DEFAULT_MODEL.anthropic, // the id lives in ./defaultModels (PERF 14)
   /* extended thinking (#166): the AI SDK surfaces it as a reasoning stream.
      HOW to request it is model-dependent (see anthropicThinking below); the
      budget here only reaches pre-4.6 models. 1500 is just above Anthropic's
@@ -133,7 +135,7 @@ const OPENAI: ProviderContract = {
   tokenLimitParam: 'max_output_tokens',
   tokenCeiling: 4096,
   requiredHeaders: {}, // SDK sets Authorization + Content-Type
-  defaultModel: 'gpt-5.4-mini',
+  defaultModel: DEFAULT_MODEL.openai, // the id lives in ./defaultModels (PERF 14)
   /* MEW doesn't request reasoning summaries on the Responses path; leave it
      off rather than ship a half-feature (#166). */
   reasoning: null,
@@ -147,13 +149,28 @@ const OLLAMA: ProviderContract = {
   tokenLimitParam: null,
   tokenCeiling: null,
   requiredHeaders: {}, // SDK sets Content-Type; a local server needs no auth
-  defaultModel: 'llama3.2',
+  defaultModel: DEFAULT_MODEL.ollama, // the id lives in ./defaultModels (PERF 14)
   reasoning: null, // local path: no reasoning stream wired (#166)
   hostedSearch: false, // a local server has no hosted search; the evidence table answers
 }
 
 /** The single source of truth. The adapter READS from this; it never
     re-declares the ceiling, headers, or default model. */
+/** The remote providers Settings offers, on the web and the desktop alike, in its
+    order. Settings draws its choice from this list, and csp.test.ts reads it: each
+    one's origin must be in both builds' connect-src, so a provider added here and
+    not to the policy fails there before it ships. */
+export const REMOTE_OFFERS: ReadonlyArray<{ id: RemoteProvider; label: string }> = [
+  { id: 'anthropic', label: 'Anthropic' },
+  { id: 'openai', label: 'OpenAI' },
+]
+
+/** Where the browser reaches each remote provider: the key's probe and its turns. */
+export const REMOTE_ORIGIN: Readonly<Record<RemoteProvider, string>> = {
+  anthropic: 'https://api.anthropic.com',
+  openai: 'https://api.openai.com',
+}
+
 export const PROVIDER_CONTRACT: Readonly<Record<ProviderKey, ProviderContract>> = {
   anthropic: ANTHROPIC,
   openai: OPENAI,

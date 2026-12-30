@@ -21,6 +21,8 @@ export interface NudgeCtx {
   guardUntilMin: number | null
   /* computed by the engine's context builder */
   heavyDay: { dayKey: string; plannedH: number } | null
+  /** the minute the owner's day ends (engine.ts dayEndOf) */
+  eodMin: number
   pastDayEnd: boolean
   eodOpen: Block | null
   eodProposal: { toDayKey: string; toStartMin: number } | null
@@ -110,6 +112,68 @@ export interface NudgeDef {
 }
 
 const H = 60 * 60 * 1000
+
+/** The word for the day a slot lives on, seen from today. */
+export function slotDayWord(toDayKey: string, todayKey: string): string {
+  if (toDayKey === todayKey) return 'today'
+  return toDayKey === addDaysKey(todayKey, 1) ? 'tomorrow' : fmtDowLong(toDayKey)
+}
+
+/** The close-the-loop offer for an open block and the slot it could live in.
+    In the evening it closes with letting the day go; made again in the
+    morning (a queued one, settleQueued), it names the slot alone. */
+export function closeLoopOffer(
+  b: Block,
+  p: { toDayKey: string; toStartMin: number },
+  todayKey: string,
+  tonight: boolean
+): Omit<NudgeInstance, 'type' | 'label'> {
+  const base = b.title.split('—')[0].trim()
+  /* tomorrow may have been full — name the day the slot actually lives on */
+  const dayLabel = slotDayWord(p.toDayKey, todayKey)
+  return {
+    body: `${base} isn't done — shall it live ${dayLabel} at ${fmtTime(p.toStartMin)}?${tonight ? ' Then let it go for tonight.' : ''}`,
+    footnote: `Unfinished tasks intrude on the mind until they have a concrete plan — then it lets go. (Zeigarnik, 1927; Masicampo & Baumeister, 2011)`,
+    actions: [
+      {
+        id: 'roll',
+        label: `${dayLabel[0].toUpperCase()}${dayLabel.slice(1)} at ${fmtTime(p.toStartMin)}`,
+        kind: 'primary',
+      },
+      { id: 'leave', label: 'Leave it open', kind: 'secondary' },
+    ],
+    payload: { blockId: b.id, toDayKey: p.toDayKey, toStartMin: p.toStartMin },
+    key: todayKey,
+  }
+}
+
+/** The starter offer's chips and payload for its slot: the chip names the
+    slot's day and time; with no slot, "Leave it whole" alone. The offer, the
+    morning's settle and the chip's tap after a slot went by all make it. */
+export function starterChips(
+  s: { blockId: string; title: string },
+  slot: { dayKey: string; startMin: number } | null,
+  todayKey: string
+): Pick<NudgeInstance, 'actions' | 'payload'> {
+  const leave: NudgeAction = { id: 'leave', label: 'Leave it whole', kind: 'secondary' }
+  return {
+    actions: slot
+      ? [
+          {
+            id: 'starter',
+            label: `Starter ${slot.dayKey === todayKey ? 'today' : fmtDowLong(slot.dayKey)} ${fmtTime(slot.startMin)}`,
+            kind: 'primary',
+          },
+          leave,
+        ]
+      : [leave],
+    payload: {
+      blockId: s.blockId,
+      title: s.title,
+      ...(slot ? { dayKey: slot.dayKey, startMin: slot.startMin } : {}),
+    },
+  }
+}
 
 export const NUDGES: NudgeDef[] = [
   {
@@ -231,28 +295,7 @@ export const NUDGES: NudgeDef[] = [
     tone: 'calming, end-of-day',
     cooldownMs: 8 * H,
     trigger: (c) => c.pastDayEnd && c.eodOpen != null && c.eodProposal != null,
-    build: (c) => {
-      const b = c.eodOpen!
-      const p = c.eodProposal!
-      const base = b.title.split('—')[0].trim()
-      /* tomorrow may have been full — name the day the slot actually lives on */
-      const dayLabel =
-        p.toDayKey === addDaysKey(c.todayKey, 1) ? 'tomorrow' : fmtDowLong(p.toDayKey)
-      return {
-        body: `${base} isn't done — shall it live ${dayLabel} at ${fmtTime(p.toStartMin)}? Then let it go for tonight.`,
-        footnote: `Unfinished tasks intrude on the mind until they have a concrete plan — then it lets go. (Zeigarnik, 1927; Masicampo & Baumeister, 2011)`,
-        actions: [
-          {
-            id: 'roll',
-            label: `${dayLabel[0].toUpperCase()}${dayLabel.slice(1)} at ${fmtTime(p.toStartMin)}`,
-            kind: 'primary',
-          },
-          { id: 'leave', label: 'Leave it open', kind: 'secondary' },
-        ],
-        payload: { blockId: b.id, toDayKey: p.toDayKey, toStartMin: p.toStartMin },
-        key: c.todayKey,
-      }
-    },
+    build: (c) => closeLoopOffer(c.eodOpen!, c.eodProposal!, c.todayKey, true),
   },
   {
     id: 'debrief',
@@ -534,21 +577,7 @@ export const NUDGES: NudgeDef[] = [
       return {
         body: `"${s.title}" has rolled forward ${spell(s.rolls)} times now. Want a 25-minute starter — just to crack it open?`,
         footnote: `On stalled, unappealing work, near-term subgoals built mastery, confidence, and even liking for the task; distant goals did nothing. (Bandura & Schunk, 1981)`,
-        actions: s.proposal
-          ? [
-              {
-                id: 'starter',
-                label: `Starter ${s.proposal.dayKey === c.todayKey ? 'today' : fmtDowLong(s.proposal.dayKey)} ${fmtTime(s.proposal.startMin)}`,
-                kind: 'primary',
-              },
-              { id: 'leave', label: 'Leave it whole', kind: 'secondary' },
-            ]
-          : [{ id: 'leave', label: 'Leave it whole', kind: 'secondary' }],
-        payload: {
-          blockId: s.blockId,
-          title: s.title,
-          ...(s.proposal ? { dayKey: s.proposal.dayKey, startMin: s.proposal.startMin } : {}),
-        } as Record<string, string | number>,
+        ...starterChips(s, s.proposal, c.todayKey),
         key: s.title,
       }
     },
@@ -616,7 +645,7 @@ export const NUDGES: NudgeDef[] = [
     cooldownMs: 7 * 24 * H, // max once per week (PRD §5)
     trigger: (c) => heavyCarryWeeks(c.agg),
     build: () => ({
-      body: `Fourth week of heavy carry-over. Can we look at the load together? I have a kinder shape for next week — proposed, not imposed.`,
+      body: `Fourth week of heavy carry-over. Can we look at the load together? I have a kinder shape for the week ahead — proposed, not imposed.`,
       footnote: `Burnt-out employees are nearly 3× more likely to plan to leave within the year. Strain is met with help, never judgment. (Eagle Hill, 2025)`,
       actions: [
         { id: 'kinder', label: "Let's look", kind: 'primary' },

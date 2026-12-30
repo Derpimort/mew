@@ -28,11 +28,17 @@ const restoreOffer = (page: Page) => page.locator('.tui-nudge', { hasText: 'nudg
 
 /** The shell at its window.__TAURI__ seam, before the first script runs; what
     the app writes through it is counted on window.__shellWrites. A reload
-    starts it again with the same disk. */
+    starts it again with the same disk, so the count the page before it ended
+    with is kept across it (sessionStorage) as window.__shellWritesBefore. */
 function stubShell(backup: string) {
   const files = new Map([['MEW/mew-backup.json', backup]])
   const w = window as unknown as Record<string, unknown>
   w.__shellWrites = 0
+  const before = sessionStorage.getItem('e2e-shell-writes')
+  w.__shellWritesBefore = before === null ? null : Number(before)
+  addEventListener('pagehide', () =>
+    sessionStorage.setItem('e2e-shell-writes', String(w.__shellWrites))
+  )
   w.__TAURI_INTERNALS__ = {}
   w.__TAURI__ = {
     fs: {
@@ -115,6 +121,14 @@ test.describe('PERF 6 — the desktop shell calls, cut off at boot', () => {
     await expect(restoreOffer(page)).toContainText(
       'your earlier backup is kept as Documents/MEW/mew-backup-kept-'
     )
+    /* the page that tapped wrote nothing through the shell before it went:
+       the held backup is kept by the start after the reload, which alone
+       asks for the chunk again */
+    expect(
+      await page.evaluate(
+        () => (window as unknown as { __shellWritesBefore: number | null }).__shellWritesBefore
+      )
+    ).toBe(0)
     expect(fetched).toBe(before + 1)
   })
 })

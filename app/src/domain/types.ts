@@ -207,6 +207,13 @@ export interface ChatChoice {
       what follows it): live until it is picked or withdrawn, whatever is said
       in between */
   lasting?: boolean
+  /** SEC 3 (task 115): the change a turn that read the web offered instead of
+      making it: the tool call as the model sent it, and its line. The pick makes
+      exactly this call through the executor, with its receipt and undo. */
+  appliesTool?: { name: string; input: unknown; line: string }
+  /** SEC 3: a taken line whose change was not made says what happened instead of
+      ✓: 'asked' (the change asks first, below), 'unchanged' (it stays as it is) */
+  result?: 'asked' | 'unchanged'
   /** a side chip beside a proposal's shapes (task 100: the day's start, an
       anchor's nearest room): its tap leaves the message's other options live */
   side?: boolean
@@ -268,6 +275,13 @@ export interface ChatMessage {
      read, or the papers behind a keyless evidence answer. Data only; the row
      under the reply is the VIEW lane's to style. */
   sources?: SourceRef[]
+  /* mew messages of a turn that searched the web (SEC 3): every page that search
+     returned. A link in the message opens only to one of these; any other shows
+     as plain text with its address. Absent on a turn that did not search. */
+  linkable?: string[]
+  /** SEC 3: the body shows as written, with no Markdown read in it: an offer's line
+      quotes the model's words, and they show as plain text. */
+  plain?: boolean
   /* mew messages: said while the profile was the untouched sample week
      (task 108). It is no part of the owner's story: the brain's chat digest
      leaves it out, and it stays in chat on this device. */
@@ -557,6 +571,11 @@ export interface Settings {
       is in it), so a start later that day rewrites that one. It goes with
       the hold. Machine state, like backupHold. */
   backupDated?: string
+  /** PERF 22: the local day this device last wrote its dated copy of a
+      backup (Documents/MEW/mew-backup-<day>.json). The day's first backup
+      writes one, the rest keep mew-backup.json current, and a start later
+      that day writes none. Machine state, like backupHold. */
+  backupDatedDay?: string
   /** The standing day-scaffold (#299, v0.5 16b): each morning, after the
       brief, the day's missing meals + paced breathers join the day proposal
       (PLANNER slice 6) and land on the owner's tap, through the executor.
