@@ -102,6 +102,10 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   whether to keep memory there.
 - On desktop, Model access → My plan can run MEW through your installed Claude Code, signed in by you.
   MEW tools still go through the same confirmed actions, and Stop leaves completed changes in place.
+  The Web research switch decides whether Claude Code may search the web; with it on, MEW asks for
+  general searches, up to three a turn, and lists the pages under the reply. The card offers its
+  models once Claude Code is ready, says where to install it and which command updates it or signs
+  it in, and checks again when you come back to MEW.
 
 ### Fixed
 
@@ -160,6 +164,9 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   module had names that differed only in case, which those systems read as one file, so the data
   module is now `nowPanelModel.ts`. A new lint check fails whenever two names in one folder differ
   only in case, so Linux CI catches this before a desktop build does.
+- The end-to-end test that closes the day picker by pressing empty dial space now finds that space
+  from the page itself. The Focus view's day list had moved under the fixed spot it used to press,
+  so the test failed though a press anywhere outside the picker still closes it.
 
 ## [2026.12.0] — 2026-12-29
 

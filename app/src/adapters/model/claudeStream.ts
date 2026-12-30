@@ -1,11 +1,28 @@
+import type { SourceRef } from '../../domain/types'
 import { CLAUDE_MCP_FIX, claudeNote } from './claudeProbe'
+import { MAX_SOURCES } from './research'
 import type { ConverseChunk } from './types'
 
 type JsonObject = Record<string, unknown>
 
 export interface ClaudeStreamOptions {
   reasoning?: boolean
+  /** Claude Code's own WebSearch answered that web search is off or unavailable for
+      this sign-in; `switchedOff` when it said an organization setting turned it off. */
+  onSearchRefused?: (switchedOff: boolean) => void
+  /** The sources row when the turn's searches returned no pages (MEW's evidence table
+      papers the reply quotes). */
+  fallbackSources?: (reply: string) => SourceRef[]
 }
+
+/** Claude Code's built-in search tool, as its tool_use blocks name it. */
+export const CLAUDE_SEARCH_TOOL = 'WebSearch'
+
+/* What Claude Code's WebSearch answers when search is turned away for this sign-in: an
+   organization that has it switched off, or a deployment or policy that offers none. */
+const SEARCH_SWITCHED_OFF = /\bnot enabled for (this|your) organi[sz]ation\b/i
+const SEARCH_REFUSED =
+  /\bnot enabled for (this|your) organi[sz]ation\b|\bweb search is not available\b|\bweb search, web fetch, and browser tools are unavailable\b/i
 
 function object(value: unknown): JsonObject | null {
   return value && typeof value === 'object' && !Array.isArray(value) ? (value as JsonObject) : null
@@ -24,6 +41,53 @@ function hasMewServer(event: JsonObject): boolean {
   return !!byName && Object.hasOwn(byName, 'mew')
 }
 
+/** The text of a tool_result's content: a string, or text blocks. */
+function resultText(content: unknown): string {
+  if (typeof content === 'string') return content
+  if (!Array.isArray(content)) return ''
+  return content
+    .map((part) => {
+      const block = object(part)
+      return block?.type === 'text' && typeof block.text === 'string' ? block.text : ''
+    })
+    .join('\n')
+}
+
+/** The pages one WebSearch result returned. Claude Code puts its structured output on the
+    user message as `tool_use_result` ({ query, results: [{ content: [{ title, url }] }] });
+    the tool_result the model reads lists the same pages as `Links: [...]` lines, or as
+    search_result blocks. All three are read, one entry per URL. */
+function searchPages(event: JsonObject, block: JsonObject): SourceRef[] {
+  const pages: SourceRef[] = []
+  const add = (url: unknown, title: unknown) => {
+    if (typeof url !== 'string' || !/^https?:\/\//i.test(url)) return
+    pages.push({ url, ...(typeof title === 'string' && title ? { title } : {}) })
+  }
+  const output = object(event.tool_use_result)
+  if (Array.isArray(output?.results)) {
+    for (const result of output.results) {
+      const hits = object(result)?.content
+      if (Array.isArray(hits)) for (const hit of hits) add(object(hit)?.url, object(hit)?.title)
+    }
+  }
+  for (const match of resultText(block.content).matchAll(/^Links: (\[.*\])\s*$/gm)) {
+    try {
+      const links: unknown = JSON.parse(match[1])
+      if (Array.isArray(links))
+        for (const link of links) add(object(link)?.url, object(link)?.title)
+    } catch {
+      /* a line that only looks like the list adds nothing */
+    }
+  }
+  if (Array.isArray(block.content)) {
+    for (const part of block.content) {
+      const hit = object(part)
+      if (hit?.type === 'search_result') add(hit.source, hit.title)
+    }
+  }
+  return pages
+}
+
 function resultFailure(event: JsonObject): Error {
   const detail = JSON.stringify(event).toLowerCase()
   if (
@@ -38,6 +102,11 @@ function resultFailure(event: JsonObject): Error {
   return claudeNote('Claude Code could not finish this turn. Restart MEW and try again.')
 }
 
+/** A turn that ends before Claude Code's result: the child is stopped, and the next
+    message starts a fresh one. */
+export const CLAUDE_STOPPED =
+  'Claude Code stopped before finishing this turn. Send your message again to start it fresh.'
+
 export async function* readClaudeStream(
   lines: AsyncIterable<string>,
   options: ClaudeStreamOptions = {}
@@ -47,6 +116,28 @@ export async function* readClaudeStream(
   let thinking = false
   let sawText = false
   let finished = false
+  let replyText = ''
+  /* the turn's WebSearch calls, and the pages they returned, in order */
+  const searches = new Set<string>()
+  const pages = new Map<string, SourceRef>()
+
+  const noteSearch = (block: JsonObject | null) => {
+    if (
+      block?.type === 'tool_use' &&
+      block.name === CLAUDE_SEARCH_TOOL &&
+      typeof block.id === 'string'
+    )
+      searches.add(block.id)
+  }
+  /* the sources row: pages the reply links come first; a reply that links none shows the
+     pages its searches returned; a turn with no pages falls back to the evidence table */
+  const sourcesChunk = function* (): Generator<ConverseChunk> {
+    const found = [...pages.values()]
+    const cited = found.filter((page) => replyText.includes(page.url))
+    const picked = (cited.length ? cited : found).slice(0, MAX_SOURCES)
+    const sources = picked.length ? picked : (options.fallbackSources?.(replyText) ?? [])
+    if (sources.length) yield { sources }
+  }
 
   const flushReasoning = function* (): Generator<ConverseChunk> {
     if (!options.reasoning || reasoningSent) return
@@ -90,6 +181,7 @@ export async function* readClaudeStream(
         if (streamEvent.type === 'content_block_start') {
           const block = object(streamEvent.content_block)
           if (block?.type === 'thinking') yield* openThinking()
+          noteSearch(block)
           if (block?.type === 'tool_use') {
             thinking = false
             yield* flushReasoning()
@@ -107,6 +199,7 @@ export async function* readClaudeStream(
             thinking = false
             yield* flushReasoning()
             sawText = true
+            replyText += delta.text
             if (delta.text) yield delta.text
           }
           continue
@@ -118,12 +211,49 @@ export async function* readClaudeStream(
         continue
       }
 
+      /* the whole assistant message, after its partial events: its tool_use blocks name
+         the turn's searches even where the partial events were missed */
+      if (event.type === 'assistant') {
+        const content = object(event.message)?.content
+        if (Array.isArray(content)) for (const part of content) noteSearch(object(part))
+        continue
+      }
+
+      /* a tool's answer: for a WebSearch call, its pages, or the line that search is
+         turned away for this sign-in */
+      if (event.type === 'user') {
+        const content = object(event.message)?.content
+        if (!Array.isArray(content)) continue
+        for (const part of content) {
+          const block = object(part)
+          if (block?.type !== 'tool_result' || !searches.has(String(block.tool_use_id))) continue
+          if (block.is_error === true) {
+            const said = resultText(block.content)
+            if (SEARCH_REFUSED.test(said)) options.onSearchRefused?.(SEARCH_SWITCHED_OFF.test(said))
+            continue
+          }
+          for (const page of searchPages(event, block))
+            if (!pages.has(page.url)) pages.set(page.url, page)
+        }
+        continue
+      }
+
       if (event.type === 'result') {
         finished = true
         thinking = false
         yield* flushReasoning()
+        if (
+          event.is_error !== true &&
+          !sawText &&
+          typeof event.result === 'string' &&
+          event.result
+        ) {
+          replyText = event.result
+          yield event.result
+        }
+        /* a reply that streamed keeps its sources, whatever happens next */
+        yield* sourcesChunk()
         if (event.is_error === true) throw resultFailure(event)
-        if (!sawText && typeof event.result === 'string' && event.result) yield event.result
         return
       }
     }
@@ -134,10 +264,8 @@ export async function* readClaudeStream(
     ) {
       throw error
     }
-    throw claudeNote('Claude Code stopped before finishing this turn. Choose My plan to try again.')
+    throw claudeNote(CLAUDE_STOPPED)
   }
 
-  if (!finished) {
-    throw claudeNote('Claude Code stopped before finishing this turn. Choose My plan to try again.')
-  }
+  if (!finished) throw claudeNote(CLAUDE_STOPPED)
 }

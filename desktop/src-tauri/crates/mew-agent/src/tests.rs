@@ -10,61 +10,77 @@ fn the_agent_registry_accepts_only_known_adapters() {
     assert_eq!(AgentKind::ClaudeCode.binary(), "claude");
 }
 
-#[test]
-fn claude_uses_the_measured_stream_and_guarded_mcp_flags() {
-    let args = claude_args(
+/// Every argument but the tool flags, in order, around the slot they fill.
+fn with_tools(tools: &[&str]) -> Vec<String> {
+    let mut args = vec![
+        "-p",
+        "--input-format",
+        "stream-json",
+        "--output-format",
+        "stream-json",
+        "--verbose",
+        "--include-partial-messages",
+        "--model",
         "sonnet",
-        Path::new("/app-data/claude/voice.txt"),
-        Path::new("/app-data/claude/mcp.json"),
-    )
-    .unwrap();
-    assert_eq!(
-        args,
-        [
-            "-p",
-            "--input-format",
-            "stream-json",
-            "--output-format",
-            "stream-json",
-            "--verbose",
-            "--include-partial-messages",
-            "--model",
-            "sonnet",
-            "--system-prompt-file",
-            "/app-data/claude/voice.txt",
-            "--mcp-config",
-            "/app-data/claude/mcp.json",
-            "--strict-mcp-config",
-            "--tools",
-            "WebSearch",
-            "--allowedTools",
-            "mcp__mew",
-            "WebSearch",
-            "--permission-mode",
-            "dontAsk",
-            "--disable-slash-commands",
-            "--no-session-persistence",
-        ]
-    );
-    assert!(!args.contains(&"--bare".into()));
+        "--system-prompt-file",
+        "/app-data/claude/voice.txt",
+        "--mcp-config",
+        "/app-data/claude/mcp.json",
+        "--strict-mcp-config",
+    ];
+    args.extend(tools);
+    args.extend([
+        "--permission-mode",
+        "dontAsk",
+        "--disable-slash-commands",
+        "--no-session-persistence",
+    ]);
+    args.into_iter().map(String::from).collect()
 }
 
 #[test]
-fn the_model_reaches_the_arguments_only_from_the_allow_list() {
-    for model in [
-        "sonnet",
-        "opus",
-        "fable",
-        "sonnet[1m]",
-        "claude-sonnet-4-5-20250929",
-        "claude-3.7_x",
-        &"a".repeat(64),
-    ] {
-        assert_eq!(check_model(model), Ok(model));
+fn claude_uses_the_measured_stream_and_guarded_mcp_flags() {
+    let voice = Path::new("/app-data/claude/voice.txt");
+    let config = Path::new("/app-data/claude/mcp.json");
+    // Web research on: WebSearch is the one built-in tool, and it is allowed.
+    let on = claude_args("sonnet", voice, config, true).unwrap();
+    assert_eq!(
+        on,
+        with_tools(&["--tools", "WebSearch", "--allowedTools", "mcp__mew", "WebSearch"])
+    );
+    // Web research off: no built-in tools at all; MEW's own tools only.
+    let off = claude_args("sonnet", voice, config, false).unwrap();
+    assert_eq!(off, with_tools(&["--tools", "", "--allowedTools", "mcp__mew"]));
+    assert!(!off.contains(&"WebSearch".into()));
+    for args in [on, off] {
+        assert!(!args.contains(&"--bare".into()));
+    }
+}
+
+#[test]
+fn the_model_reaches_the_arguments_only_from_the_cards_list() {
+    assert_eq!(PLAN_MODELS, ["sonnet", "opus", "fable"]);
+    for model in PLAN_MODELS {
+        assert_eq!(check_model(model), Ok(*model));
     }
     let voice = Path::new("voice.txt");
     let config = Path::new("mcp.json");
     for model in [
+        // shape-valid names outside the card's list, as a restored backup can hold them
+        "claude-3-5-haiku",
+        "claude-sonnet-4-5-20250929",
+        "sonnet[1m]",
+        "haiku",
+        "Sonnet",
+        " sonnet",
+        "sonnet ",
+        // flags: the never-with --bare rule rests on this list, not on Claude Code's parser
+        "--bare",
+        "--dangerously-skip-permissions",
+        "-p",
+        "-",
+        "--model=opus",
+        // values cmd.exe would read as syntax
         "sonnet&calc",
         "%",
         "%PATH%",
@@ -79,10 +95,12 @@ fn the_model_reaches_the_arguments_only_from_the_allow_list() {
         &"a".repeat(65),
     ] {
         assert_eq!(check_model(model), Err(MODEL_FIX.to_string()), "{model:?}");
-        assert_eq!(
-            claude_args(model, voice, config),
-            Err(MODEL_FIX.to_string())
-        );
+        for web_search in [true, false] {
+            assert_eq!(
+                claude_args(model, voice, config, web_search),
+                Err(MODEL_FIX.to_string())
+            );
+        }
     }
     assert!(MODEL_FIX.starts_with("Choose a model"));
 }
@@ -121,11 +139,11 @@ fn the_mcp_wait_needs_the_documented_version() {
 #[test]
 fn auth_probe_reads_only_the_status_fields() {
     let status: AuthStatus = serde_json::from_str(
-        "{\"loggedIn\":true,\"authMethod\":\"subscription\",\"ignored\":\"not-read\"}",
+        "{\"loggedIn\":true,\"authMethod\":\"claude.ai\",\"ignored\":\"not-read\"}",
     )
     .unwrap();
     assert!(status.logged_in);
-    assert_eq!(status.auth_method.as_deref(), Some("subscription"));
+    assert_eq!(status.auth_method.as_deref(), Some("claude.ai"));
 }
 
 #[cfg(unix)]
@@ -183,32 +201,40 @@ fn spaced_directory(name: &str) -> PathBuf {
 fn a_batch_install_in_a_spaced_folder_reads_every_argument_back_intact() {
     let directory = spaced_directory("args");
     let fixture = directory.join("claude.cmd");
-    // One argument per line, as cmd.exe splits them. %1 keeps the quotes std added, which
-    // also keeps the '&' in the folder name inside them; the test takes them off below.
+    // One argument per line, as cmd.exe splits them, up to the "--end" the test adds (the
+    // list with Web research off holds an empty argument). %1 keeps the quotes std added,
+    // which also keeps the '&' in the folder name inside them; the test takes them off below.
     std::fs::write(
         &fixture,
-        "@echo off\r\n:next\r\nif \"%~1\"==\"\" goto end\r\necho(%1\r\nshift\r\ngoto next\r\n:end\r\n",
+        "@echo off\r\nset n=0\r\n:next\r\nif \"%~1\"==\"--end\" goto end\r\nset /a n+=1\r\nif %n% gtr 64 goto end\r\necho(%1\r\nshift\r\ngoto next\r\n:end\r\n",
     )
     .unwrap();
-    let args = claude_args(
-        "sonnet[1m]",
-        &directory.join("voice-1.txt"),
-        &directory.join("mcp-1.json"),
-    )
-    .unwrap();
-    let output = agent_command(&fixture).args(&args).output().unwrap();
-    assert!(output.status.success(), "{output:?}");
-    let seen: Vec<String> = String::from_utf8_lossy(&output.stdout)
-        .lines()
-        .map(|line| {
-            let line = line.trim_end();
-            line.strip_prefix('"')
-                .and_then(|quoted| quoted.strip_suffix('"'))
-                .unwrap_or(line)
-                .to_string()
-        })
-        .collect();
-    assert_eq!(seen, args);
+    for web_search in [true, false] {
+        let args = claude_args(
+            "sonnet",
+            &directory.join("voice-1.txt"),
+            &directory.join("mcp-1.json"),
+            web_search,
+        )
+        .unwrap();
+        let output = agent_command(&fixture)
+            .args(&args)
+            .arg("--end")
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        let seen: Vec<String> = String::from_utf8_lossy(&output.stdout)
+            .lines()
+            .map(|line| {
+                let line = line.trim_end();
+                line.strip_prefix('"')
+                    .and_then(|quoted| quoted.strip_suffix('"'))
+                    .unwrap_or(line)
+                    .to_string()
+            })
+            .collect();
+        assert_eq!(seen, args, "web_search {web_search}");
+    }
     std::fs::remove_dir_all(directory.parent().unwrap()).unwrap();
 }
 

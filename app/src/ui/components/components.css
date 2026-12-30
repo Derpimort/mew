@@ -3035,6 +3035,12 @@
   margin-top: 10px;
 }
 
+/* the Claude plan card's commands (claude update, claude auth login) read as one
+   unit: a line breaks around a command, never inside it */
+.plan-fix code {
+  white-space: nowrap;
+}
+
 .plan-actions {
   display: flex;
   flex-wrap: wrap;

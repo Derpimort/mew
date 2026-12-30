@@ -19,7 +19,7 @@ use uuid::Uuid;
 use crate::mcp::McpServerState;
 
 const IDLE_TIMEOUT: Duration = Duration::from_secs(15 * 60);
-const START_FIX: &str = "Claude Code could not start. Restart MEW, then choose My plan again.";
+const START_FIX: &str = "Claude Code could not start. Restart MEW, then send your message again.";
 
 #[derive(Default)]
 pub struct ClaudeState {
@@ -244,6 +244,7 @@ struct StartPlan {
     bridge: McpBridge,
     model: String,
     voice: String,
+    web_search: bool,
 }
 
 struct Spawned {
@@ -260,7 +261,7 @@ fn spawn_child(plan: StartPlan, id: &str, token: &str) -> Result<Spawned, String
         &mcp_json(plan.port, token),
     )
     .map_err(|error| error.to_string())?;
-    let args = claude_args(&plan.model, voice.path(), config.path())?;
+    let args = claude_args(&plan.model, voice.path(), config.path(), plan.web_search)?;
     let mut process = agent_command(&plan.binary)
         .args(args)
         .current_dir(&plan.directory)
@@ -342,18 +343,28 @@ pub async fn claude_start(
     state: tauri::State<'_, ClaudeState>,
     model: String,
     voice: String,
+    web_search: bool,
 ) -> Result<ClaudeSession, String> {
     check_model(&model)?;
     let _one_start = state.starting.lock().await;
     let probe = probe_off_main().await;
     let Some(binary) = probe.path.filter(|_| probe.installed).map(PathBuf::from) else {
-        return Err("Install Claude Code, then choose My plan again.".into());
+        return Err(
+            "Install Claude Code from code.claude.com/docs/en/setup, then come back to MEW."
+                .into(),
+        );
     };
     if !probe.supported {
-        return Err("Update Claude Code to 2.1.221 or newer, then choose My plan again.".into());
+        return Err(
+            "Update Claude Code to 2.1.221 or newer: run claude update in a terminal, then come back to MEW."
+                .into(),
+        );
     }
     if !probe.logged_in {
-        return Err("Open Claude Code and sign in, then choose My plan again.".into());
+        return Err(
+            "Sign in to Claude Code: run claude auth login in a terminal, then come back to MEW."
+                .into(),
+        );
     }
     let (port, bridge) = {
         let server = mcp.0.lock().await;
@@ -374,6 +385,7 @@ pub async fn claude_start(
         bridge,
         model,
         voice,
+        web_search,
     };
     let starter = app.clone();
     tauri::async_runtime::spawn_blocking(move || start_child(&starter, plan))

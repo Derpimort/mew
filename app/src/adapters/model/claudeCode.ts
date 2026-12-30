@@ -11,8 +11,16 @@ import {
 } from '../desktop'
 import { registerMcpExecutor } from '../mcp/bridge'
 import type { Caller } from '../mcp/server'
-import { claudeNote, claudeProbeFix, claudeStartNote } from './claudeProbe'
+import {
+  CLAUDE_MODEL_FIX,
+  claudeNote,
+  claudeProbeFix,
+  claudeStartNote,
+  isClaudePlanModel,
+} from './claudeProbe'
 import { readClaudeStream } from './claudeStream'
+import { evidenceCited, evidenceNote, RESEARCH_GUIDANCE } from './research'
+import { claudePlanSearchRefusal, recordClaudePlanSearchRefusal } from './searchRefusals'
 import {
   contextBlock,
   MEW_VOICE,
@@ -27,6 +35,8 @@ export interface ClaudeAdapterOptions {
   model: string
   reasoning?: boolean
   planMode?: PlanMode
+  /** The owner's Web research switch (Settings.webResearch). */
+  webResearch?: boolean
 }
 
 interface LiveSession {
@@ -78,8 +88,17 @@ async function stopSession(id: string): Promise<void> {
   await claudeStop(id).catch(() => {})
 }
 
-async function ensureSession(model: string, planMode?: PlanMode) {
-  const key = `${model}:${planMode ?? 'auto'}`
+/* Web search for this turn's child: the owner's switch is on, and Claude Code has kept
+   search for this sign-in this session. With it, the child's only built-in tool is
+   WebSearch and its prompt carries MEW's research rules; without it, the child has MEW's
+   tools only. */
+const searchFor = (options: ClaudeAdapterOptions) =>
+  options.webResearch === true && !claudePlanSearchRefusal()
+
+async function ensureSession(options: ClaudeAdapterOptions) {
+  const { model, planMode } = options
+  const search = searchFor(options)
+  const key = `${model}:${planMode ?? 'auto'}:${search ? 'search' : 'tools'}`
   if (live?.key === key) return { session: live, fresh: false }
   if (starting) await starting.catch(() => {})
   if (live?.key === key) return { session: live, fresh: false }
@@ -87,12 +106,17 @@ async function ensureSession(model: string, planMode?: PlanMode) {
      child already passed it. claude_start probes again before it spawns. */
   const fix = claudeProbeFix(isTauri(), await claudeProbe())
   if (fix) throw claudeNote(fix)
+  /* The card's list is the one source: a value a restored backup holds outside it never
+     reaches claude_start (Rust checks the same list again). The card shows its model
+     choice once Claude Code is ready, so the lines above come first. */
+  if (!isClaudePlanModel(model)) throw claudeNote(CLAUDE_MODEL_FIX)
 
   starting = (async () => {
     listen()
     if (live) await stopSession(live.caller.id)
     try {
-      const { caller } = await claudeStart(model, MEW_VOICE)
+      const voice = search ? `${MEW_VOICE}\n\n${RESEARCH_GUIDANCE}` : MEW_VOICE
+      const { caller } = await claudeStart(model, voice, search)
       const session = { caller, key }
       live = session
       return { session, fresh: true }
@@ -138,7 +162,9 @@ function turnText(thread: ChatTurn[], ctx: WeekContext, fresh: boolean): string 
         .map((turn) => `${turn.role}: ${turn.text}`)
         .join('\n')}\n</recent-conversation>\n\n`
     : ''
-  return `${preface}${contextBlock(ctx)}\n\n${thread[latest].text}`
+  /* the evidence table's entry for a research question rides the turn, as on every
+     other route */
+  return `${preface}${contextBlock(ctx)}${evidenceNote(thread)}\n\n${thread[latest].text}`
 }
 
 export function createClaudeCodeAdapter(options: ClaudeAdapterOptions): ModelPort {
@@ -150,7 +176,7 @@ export function createClaudeCodeAdapter(options: ClaudeAdapterOptions): ModelPor
       exec: ToolExecutor,
       signal?: AbortSignal
     ): AsyncGenerator<ConverseChunk> {
-      const { session, fresh } = await ensureSession(options.model, options.planMode)
+      const { session, fresh } = await ensureSession(options)
       const id = session.caller.id
       const unregister = registerMcpExecutor(session.caller, exec)
       const stop = () => void stopSession(id)
@@ -165,7 +191,12 @@ export function createClaudeCodeAdapter(options: ClaudeAdapterOptions): ModelPor
             parent_tool_use_id: null,
           })
         )
-        yield* readClaudeStream(eventLines(id, signal), { reasoning: options.reasoning })
+        yield* readClaudeStream(eventLines(id, signal), {
+          reasoning: options.reasoning,
+          /* the next turn starts a child without WebSearch, and Settings says why */
+          onSearchRefused: recordClaudePlanSearchRefusal,
+          fallbackSources: (reply) => evidenceCited(thread, reply),
+        })
         if (signal?.aborted) throw new DOMException('the user stopped this turn', 'AbortError')
       } catch (error) {
         await stopSession(id)

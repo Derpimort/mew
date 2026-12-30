@@ -7,7 +7,7 @@ use std::{
 
 pub const MIN_CLAUDE_VERSION: (u64, u64, u64) = (2, 1, 221);
 
-/// The fix line when the saved plan model is not a model name Claude Code takes.
+/// The fix line when the saved plan model is outside the card's list (PLAN_MODELS).
 pub const MODEL_FIX: &str =
     "Choose a model under Use your Claude plan in Settings, then send your message again.";
 
@@ -74,49 +74,68 @@ pub fn version_is_supported(version: &str) -> bool {
     parse_version(version).is_some_and(|version| version >= MIN_CLAUDE_VERSION)
 }
 
-/// A model alias or id as Claude Code takes it ("sonnet", "opus", "sonnet[1m]",
-/// "claude-sonnet-4-5"): letters, digits, '.', '_', '[', ']' and '-', 1 to 64 characters.
-/// The value comes from settings a backup can restore, so it is checked before it
-/// becomes an argument; on Windows that argument passes through cmd.exe.
-pub fn check_model(model: &str) -> Result<&str, String> {
-    let allowed = |character: char| {
-        character.is_ascii_alphanumeric() || matches!(character, '.' | '_' | '[' | ']' | '-')
-    };
-    if (1..=64).contains(&model.len()) && model.chars().all(allowed) {
-        Ok(model)
-    } else {
-        Err(MODEL_FIX.into())
-    }
+/// The models the Settings card offers, as Claude Code takes them. The card's list in
+/// app/src/adapters/model/claudeProbe.ts is the same list (a drift test reads this one).
+pub const PLAN_MODELS: &[&str] = &["sonnet", "opus", "fable"];
+
+/// The saved plan model, when it is one the card offers. The value comes from settings a
+/// backup can restore, so only these exact names become an argument; anything else (a
+/// flag such as "--bare", a model id, cmd.exe syntax) gets the line that sends the owner
+/// to the card. Every name on the list starts with a letter, so the value after --model
+/// is never read as a flag.
+pub fn check_model(model: &str) -> Result<&'static str, String> {
+    PLAN_MODELS
+        .iter()
+        .find(|offered| **offered == model)
+        .copied()
+        .ok_or_else(|| MODEL_FIX.into())
 }
 
-pub fn claude_args(model: &str, voice: &Path, mcp_config: &Path) -> Result<Vec<String>, String> {
+/// The arguments for one Claude Code child. `web_search` is the owner's Web research switch:
+/// on, the child's only built-in tool is WebSearch; off, it has none, and MEW's own tools
+/// (mcp__mew) are all it can use either way.
+pub fn claude_args(
+    model: &str,
+    voice: &Path,
+    mcp_config: &Path,
+    web_search: bool,
+) -> Result<Vec<String>, String> {
     let model = check_model(model)?;
-    Ok([
-        "-p".into(),
-        "--input-format".into(),
-        "stream-json".into(),
-        "--output-format".into(),
-        "stream-json".into(),
-        "--verbose".into(),
-        "--include-partial-messages".into(),
-        "--model".into(),
-        model.into(),
-        "--system-prompt-file".into(),
-        voice.to_string_lossy().into_owned(),
-        "--mcp-config".into(),
-        mcp_config.to_string_lossy().into_owned(),
-        "--strict-mcp-config".into(),
-        "--tools".into(),
-        "WebSearch".into(),
-        "--allowedTools".into(),
-        "mcp__mew".into(),
-        "WebSearch".into(),
-        "--permission-mode".into(),
-        "dontAsk".into(),
-        "--disable-slash-commands".into(),
-        "--no-session-persistence".into(),
+    let mut args: Vec<String> = [
+        "-p",
+        "--input-format",
+        "stream-json",
+        "--output-format",
+        "stream-json",
+        "--verbose",
+        "--include-partial-messages",
+        "--model",
+        model,
+        "--system-prompt-file",
     ]
-    .into())
+    .map(String::from)
+    .into();
+    args.push(voice.to_string_lossy().into_owned());
+    args.push("--mcp-config".into());
+    args.push(mcp_config.to_string_lossy().into_owned());
+    args.push("--strict-mcp-config".into());
+    // `--tools ""` is Claude Code's documented "no built-in tools".
+    let tools: &[&str] = if web_search {
+        &["--tools", "WebSearch", "--allowedTools", "mcp__mew", "WebSearch"]
+    } else {
+        &["--tools", "", "--allowedTools", "mcp__mew"]
+    };
+    args.extend(tools.iter().map(|arg| arg.to_string()));
+    args.extend(
+        [
+            "--permission-mode",
+            "dontAsk",
+            "--disable-slash-commands",
+            "--no-session-persistence",
+        ]
+        .map(String::from),
+    );
+    Ok(args)
 }
 
 pub fn mcp_json(port: u16, token: &str) -> String {

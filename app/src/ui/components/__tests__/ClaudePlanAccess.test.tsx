@@ -1,57 +1,165 @@
+import { readFileSync } from 'node:fs'
+import { isValidElement, type ReactElement, type ReactNode } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
-import { describe, expect, it } from 'vitest'
-import { ClaudePlanAccessCard } from '../ClaudePlanAccess'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+
+const opened = vi.hoisted(() => ({ setup: vi.fn() }))
+vi.mock('../../../adapters/desktop', async (original) => ({
+  ...(await original<typeof import('../../../adapters/desktop')>()),
+  openClaudeSetup: opened.setup,
+}))
+
+const { ClaudePlanAccessCard } = await import('../ClaudePlanAccess')
+const { recheckOnFocus } = await import('../recheckOnFocus')
+const { CLAUDE_PROBE_FIXES } = await import('../../../adapters/model/claudeProbe')
+const { Button } = await import('../../primitives')
 
 const READY = {
   installed: true,
   path: '/test/claude',
-  version: '2.1.336',
+  version: '2.1.336 (Claude Code)',
   supported: true,
   loggedIn: true,
-  authMethod: 'subscription',
+  authMethod: 'claude.ai',
 }
 
-function card(patch: Partial<Parameters<typeof ClaudePlanAccessCard>[0]> = {}) {
-  return renderToStaticMarkup(
-    <ClaudePlanAccessCard
-      desktop
-      checked
-      probe={READY}
-      selectedModel="sonnet"
-      onModel={() => {}}
-      {...patch}
-    />
-  )
+type CardProps = Parameters<typeof ClaudePlanAccessCard>[0]
+
+const props = (patch: Partial<CardProps> = {}): CardProps => ({
+  desktop: true,
+  checked: true,
+  probe: READY,
+  selectedModel: 'sonnet',
+  onModel: () => {},
+  onCheck: () => {},
+  ...patch,
+})
+
+const card = (patch: Partial<CardProps> = {}) =>
+  renderToStaticMarkup(<ClaudePlanAccessCard {...props(patch)} />)
+
+/** Every element in the card's tree (the card itself uses no hooks, so calling it gives
+    the tree a click would act on). */
+function elements(node: ReactNode, out: ReactElement[] = []): ReactElement[] {
+  if (Array.isArray(node)) node.forEach((child) => elements(child, out))
+  else if (isValidElement(node)) {
+    out.push(node)
+    elements((node.props as { children?: ReactNode }).children, out)
+  }
+  return out
 }
+const tree = (patch: Partial<CardProps> = {}) => elements(ClaudePlanAccessCard(props(patch)))
+
+const text = (html: string) => html.replace(/<[^>]+>/g, '').replace(/&#x27;/g, "'")
+
+const STATES: [string, Partial<CardProps>][] = [
+  ['web', { desktop: false, probe: null }],
+  ['not installed', { probe: { ...READY, installed: false, path: null } }],
+  ['update needed', { probe: { ...READY, version: '2.1.220', supported: false } }],
+  ['signed out', { probe: { ...READY, loggedIn: false } }],
+]
+
+beforeEach(() => opened.setup.mockReset())
 
 describe('Claude plan Settings card', () => {
-  it('uses the approved installed-and-signed-in copy and offers the plan model', () => {
+  it('ready: Claude Code’s version once, the plan sign-in in words, and the model choice', () => {
     const html = card()
     expect(html).toContain('Runs your installed Claude Code, signed in by you.')
-    expect(html).toContain('2.1.336')
+    expect(text(html)).toContain('Claude Code 2.1.336 · signed in with your Claude plan.')
     expect(html).toContain('aria-label="Claude plan model"')
     expect(html).toContain('class="rs plan-model"')
+    expect(html).not.toContain('Check again')
   })
 
-  it('keeps the web state desktop-only', () => {
-    expect(card({ desktop: false, probe: null })).toContain('Open MEW on your desktop')
-  })
-
-  it('names the update step for an old install', () => {
-    expect(card({ probe: { ...READY, version: '2.1.220', supported: false } })).toContain(
-      '2.1.221 or newer'
+  it('ready with any other sign-in: plainly signed in', () => {
+    expect(text(card({ probe: { ...READY, authMethod: 'api_key' } }))).toContain(
+      'Claude Code 2.1.336 · signed in.'
     )
   })
 
-  it('names the sign-in step for a signed-out install', () => {
-    expect(card({ probe: { ...READY, loggedIn: false } })).toContain('Open Claude Code and sign in')
+  it.each(STATES)('%s: the line only, with no model choice to save', (_, state) => {
+    const html = card(state)
+    expect(html).not.toContain('<select')
+    expect(html).not.toContain('Claude plan model')
+    expect(tree(state).some((element) => element.type === 'select')).toBe(false)
+  })
+
+  it('the lines read as chat says them, with the setup page as a link and commands as code', () => {
+    expect(text(card(STATES[0][1]))).toContain(CLAUDE_PROBE_FIXES.web)
+    expect(text(card(STATES[1][1]))).toContain(CLAUDE_PROBE_FIXES.missing)
+    expect(text(card(STATES[2][1]))).toContain(CLAUDE_PROBE_FIXES.update)
+    expect(text(card(STATES[3][1]))).toContain(CLAUDE_PROBE_FIXES['signed-out'])
+    expect(card(STATES[1][1])).toContain(
+      '<a class="md-link" href="https://code.claude.com/docs/en/setup">code.claude.com/docs/en/setup</a>'
+    )
+    expect(card(STATES[2][1])).toContain('<code>claude update</code>')
+    expect(card(STATES[3][1])).toContain('<code>claude auth login</code>')
+  })
+
+  it('the setup link opens Claude Code’s page through the desktop opener', () => {
+    const link = tree(STATES[1][1]).find((element) => element.type === 'a')
+    const preventDefault = vi.fn()
+    ;(link?.props as { onClick: (event: { preventDefault(): void }) => void }).onClick({
+      preventDefault,
+    })
+    expect(preventDefault).toHaveBeenCalledOnce()
+    expect(opened.setup).toHaveBeenCalledOnce()
+  })
+
+  it('the desktop opener may open that exact page and no other Claude Code page', () => {
+    const capabilities = JSON.parse(
+      readFileSync(
+        new URL('../../../../../desktop/src-tauri/capabilities/default.json', import.meta.url),
+        'utf8'
+      )
+    ) as { permissions: { identifier?: string; allow?: { url?: string }[] }[] }
+    const urls = capabilities.permissions
+      .filter((permission) => permission.identifier === 'opener:allow-open-url')
+      .flatMap((permission) => permission.allow?.map((entry) => entry.url) ?? [])
+    expect(urls.filter((url) => url?.includes('claude.com'))).toEqual([
+      'https://code.claude.com/docs/en/setup',
+    ])
+  })
+
+  it.each(STATES.slice(1))('%s: one Check again chip runs the check', (_, state) => {
+    const onCheck = vi.fn()
+    const chips = tree({ ...state, onCheck }).filter((element) => element.type === Button)
+    expect(chips).toHaveLength(1)
+    expect((chips[0].props as { children: string }).children).toBe('Check again')
+    ;(chips[0].props as { onClick: () => void }).onClick()
+    expect(onCheck).toHaveBeenCalledOnce()
+    expect(card({ ...state, checking: true })).toContain('disabled=""')
+  })
+
+  it('the web build has nothing to check, so it offers no chip', () => {
+    expect(tree(STATES[0][1]).some((element) => element.type === Button)).toBe(false)
+  })
+
+  it('checks again each time the window gets focus back, until the card closes', () => {
+    const target = new EventTarget()
+    const check = vi.fn()
+    const stop = recheckOnFocus(target, check)
+    target.dispatchEvent(new Event('focus'))
+    target.dispatchEvent(new Event('focus'))
+    expect(check).toHaveBeenCalledTimes(2)
+    stop()
+    target.dispatchEvent(new Event('focus'))
+    expect(check).toHaveBeenCalledTimes(2)
   })
 
   it('shows a restored model it does not offer as unchosen, so any pick saves', () => {
-    const html = card({ selectedModel: 'sonnet&calc' })
+    const html = card({ selectedModel: 'claude-3-5-haiku' })
     expect(html).toContain(
-      '<option value="sonnet&amp;calc" disabled="" selected="">Choose a model</option>'
+      '<option value="claude-3-5-haiku" disabled="" selected="">Choose a model</option>'
     )
     expect(card()).not.toContain('Choose a model')
+    const onModel = vi.fn()
+    const select = tree({ selectedModel: 'claude-3-5-haiku', onModel }).find(
+      (element) => element.type === 'select'
+    )
+    ;(select?.props as { onChange: (event: { target: { value: string } }) => void }).onChange({
+      target: { value: 'opus' },
+    })
+    expect(onModel).toHaveBeenCalledWith('opus')
   })
 })

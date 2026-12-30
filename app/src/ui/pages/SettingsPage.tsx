@@ -50,7 +50,7 @@ import { keySetupView } from '../components/apiKeySetup'
 import SimpleGraph from '../react-bits/simple-graph'
 import { PlannableHoursField } from '../components/PlannableHoursField'
 import { plannableOf } from '../../domain/plannable'
-import { webResearchNote } from '../../adapters/model/contract'
+import { reasoningNote, webResearchNote } from '../../adapters/model/contract'
 import { searchRefusalsVersion, subscribeSearchRefusals } from '../../adapters/model/searchRefusals'
 import { ChatGptPlanAccess } from '../components/PlanAccess'
 import { ClaudePlanAccess } from '../components/ClaudePlanAccess'
@@ -1498,10 +1498,7 @@ export function PrivacyModelCard() {
       {/* pre-tool reasoning snapshot (#166) — Anthropic-only, where the SDK
           surfaces a thinking stream. Off keeps every turn exactly as before. */}
       {settings.modelLocation === 'remote' && provider === 'anthropic' && (
-        <SetRow
-          t="Show the plan first"
-          s="Claude thinks before it acts; see that plan, collapsed under each reply. A little slower, costs a touch more on your key."
-        >
+        <SetRow t="Show the plan first" s={reasoningNote(settings)}>
           <Tgl
             on={settings.showReasoning}
             onToggle={() => updateSettings({ showReasoning: !settings.showReasoning })}
@@ -1510,7 +1507,7 @@ export function PrivacyModelCard() {
       )}
       {/* cited web research (PLANNER 4): on by default; the line says what
           answers research questions now, and who pays for the searches */}
-      <SetRow t="Web research" s={webResearchNote(settings)}>
+      <SetRow t="Web research" s={webResearchNote(settings, isTauri())}>
         <Tgl
           title="web research on/off"
           on={settings.webResearch !== 'off'}
