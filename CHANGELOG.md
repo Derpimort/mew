@@ -217,6 +217,17 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
 
 ### Fixed
 
+- A finished block opens again in one tap. Its card, in the Week dock too, offers "Open again", and
+  typing "reopen spec review" or "undo done on spec review" does the same, also before you add a
+  model key. MEW says what opened, and "undo that" marks it done again. "undo that" right after a
+  Done takes it back, also when MEW has posted a line since. A nudge offers Done for a block of
+  today's that has started, and +15 for one still to come. Checking off a block of another day
+  counts for that day ("That's a mew for Monday"), and each day's count holds what stays done. A
+  Done on a nudge for a block still to come says when the block starts and leaves it open. Your
+  brain's page for the block's day records a reopen under that day, and a reopen made while the
+  brain is away reaches it once it is back. A typed reopen reaches a block done earlier this week
+  too, and when two match, MEW asks which day. What a Done offers next (pulling in the next block, a
+  short break) settles once that block is open again.
 - After you sign in to Google from the desktop app, the browser's address bar and back button hold
   no sign-in token: the page the browser lands on clears its own address before it hands the
   sign-in to MEW.
