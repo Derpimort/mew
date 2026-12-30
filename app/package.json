@@ -30,6 +30,7 @@
     "shoot:dayview": "node scripts/shoot-dayview.mjs",
     "shoot:desktop": "node scripts/shoot-desktop.mjs",
     "shoot:chatgpt-plan": "node scripts/shoot-chatgpt-plan.mjs",
+    "shoot:claude-plan": "node scripts/shoot-claude-plan.mjs",
     "shoot:oauth": "node scripts/shoot-oauth.mjs",
     "shoot:review": "node scripts/shoot-review.mjs",
     "shoot:rescue": "node scripts/shoot-rescue.mjs",
@@ -82,8 +83,9 @@
   "packageManager": "pnpm@9.15.9",
   "pnpm": {
     "overrides": {
-      "@isaacs/nonrecursive-glob-match": "1.1.9",
-      "hookified@3": "3.3.0"
+      "@isaacs/nonrecursive-glob-match": "1.1.13",
+      "hookified@3": "3.3.0",
+      "minimatch@>=11.0.0 <11.0.25": "11.0.25"
     }
   }
 }

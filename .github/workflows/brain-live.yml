@@ -16,7 +16,11 @@ name: brain-live
 # Paths: the brain adapters (the port, the record codec, the sync store and
 # two of the files), state's brain and sync modules (the outbox, the sync and
 # the other three files), the memory domain they import (memory.ts,
-# memorySync.ts), the pin and the script that builds it, and this file.
+# memorySync.ts), the pin and the script that builds it, and this file. Also
+# the store and the storage adapter: much of the brain behaviour lives there
+# (event merges and the outbox's deps, import and restore, the put-back, the
+# legacy pref replay, importJson), so a PR that changes only those still gets
+# the live run. The job takes about a minute.
 
 on:
   pull_request:
@@ -26,6 +30,8 @@ on:
       - 'app/src/state/**/*brain*'
       - 'app/src/state/**/*[sS]ync*'
       - 'app/src/domain/memory*.ts'
+      - 'app/src/state/store.ts'
+      - 'app/src/adapters/storage*.ts'
       - 'desktop/gbrain.version'
       - 'desktop/scripts/build-sidecar.mjs'
       - '.github/workflows/brain-live.yml'

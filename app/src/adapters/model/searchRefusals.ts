@@ -49,6 +49,22 @@ export function subscribeSearchRefusals(listener: () => void): () => void {
 
 export const searchRefusalsVersion = (): number => version
 
+/* The Claude plan route: the installed Claude Code runs the search, under the
+   owner's own sign-in, so the record has one entry for it, beside the keys'.
+   searchKeyOf gives 'ollama' or 'provider:…', so no key's entry is this one. */
+const CLAUDE_PLAN = 'claude-plan'
+
+export const claudePlanSearchRefusal = (): SearchRefusal | undefined => refused.get(CLAUDE_PLAN)
+
+/** Record that Claude Code turned web search away this session (its own
+    WebSearch answered with an error that says search is off or unavailable). */
+export function recordClaudePlanSearchRefusal(switchedOff: boolean): void {
+  if (refused.has(CLAUDE_PLAN)) return
+  refused.set(CLAUDE_PLAN, { told: false, switchedOff })
+  version++
+  listeners.forEach((l) => l())
+}
+
 /** Test seam: forget this session's refusals. */
 export function clearSearchRefusals(): void {
   refused.clear()
