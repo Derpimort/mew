@@ -61,11 +61,15 @@ const RULEBOOK = new Set(['learned_rule', 'dismissed_rule', 'preference'])
       than the step's copy (a dismissal for a learned rule it let go, a fresh
       row for a rule or preference it put back). A snapshot of its own would
       make the next "undo that" take back the undo's bookkeeping.
+    - `undoAdoption` is a brain adoption's own undo (task 78, M10), as
+      `execUndo` is the owner's: the adoption keeps the rows it replaced, and
+      this puts them back. A snapshot of its own would take the owner's
+      pending undo, which is the bug M10 fixed.
     - `reopenDone` (task 88) deletes a `completed` event, MEW's own
       bookkeeping by kind, when a done block opens again. Its callers guard
       it one level up: the checkbox and the card take a snapshot and a mark
       around it, and the floor's uncomplete runs through runChange. */
-const EXEMPT = ['execRemember', 'execUndo', 'keepUndoneHere', 'reopenDone']
+const EXEMPT = ['execRemember', 'execUndo', 'keepUndoneHere', 'undoAdoption', 'reopenDone']
 
 /** PLANNER slice 2: the shared cores behind forget and reorder. A core writes
     unguarded on purpose (its callers take the one snapshot for the whole

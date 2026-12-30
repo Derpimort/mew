@@ -909,7 +909,7 @@ describe('MEMORY S6 fix (task 72): a page an older MEW wrote over a record', () 
     expect(mewSaid(/leaving your brain's page/)).toEqual([])
     expect(activePrefsFrom(memory(), null)).toEqual([gym('starts 08:00')])
     expect(mewSaid(/^From your brain/).map((m) => m.body)).toEqual([
-      'From your brain: gym → starts 08:00. I plan with that from now on; say "undo that" to keep what I had.',
+      'From your brain: gym → starts 08:00. I plan with that from now on, and one tap keeps what I had.',
     ])
     /* and the page is rewritten in this build's format */
     expect(onBrain(SLUG)).toMatchObject({

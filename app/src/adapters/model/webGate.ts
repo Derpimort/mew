@@ -12,7 +12,7 @@
 
 import type { LanguageModelMiddleware } from 'ai'
 import type { ToolExecutor } from './types'
-import { PREF_KINDS, type PrefKind, type PrefSpec } from '../../domain/types'
+import { CLEAR_SCOPES, PREF_KINDS, type PrefKind, type PrefSpec } from '../../domain/types'
 import { normalizeSpec, specValueText } from '../../domain/planPrefs'
 import { normalizeRrule } from '../../domain/recurrence'
 import { addDaysKey, fmtDowLong, fmtShortDate, fmtTime } from '../../domain/time'
@@ -401,6 +401,13 @@ export function gate(
   exec: ToolExecutor
 ): { offered: string } | { input: unknown } | null {
   if (!exec.searched?.()) return null
+  /* task 78 (m7): a clear with no scope it reads clears nothing and asks
+     which, so it runs: an offer's line would name a clear the tap never makes */
+  if (
+    name === 'clear_blocks' &&
+    !CLEAR_SCOPES.includes((input as { scope?: unknown })?.scope as never)
+  )
+    return null
   if (changesSomething(name, input)) {
     const line = offerLine(name, input, exec.today?.())
     exec.offer?.({ name, input, line, body: offerBody(line) })
