@@ -8921,13 +8921,16 @@ export const useMew = create<MewState>((set, get) => {
         return runChange('capture', { title: t }, () => ex().execCapture(t))
       },
       /* task 86: "make it a to-do": the rule goes and the words go to the
-         inbox under one snapshot, so one "undo that" takes the tap back */
+         inbox under one snapshot, so one "undo that" takes the tap back. The
+         line's snapshot rides too: with the switch off, it alone holds the
+         brain's copy from before that line */
       ruleToTodo: (args) => {
         onAct()
+        const line = preMutationSnapshot
         snapshotForUndo()
         working('jotting it down…')
         closeStreamRow()
-        return runChange('capture', { title: args.title }, () => ex().execRuleToTodo(args))
+        return runChange('capture', { title: args.title }, () => ex().execRuleToTodo(args, line))
       },
       clear: (scope) => {
         onAct()

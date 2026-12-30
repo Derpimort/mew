@@ -3089,7 +3089,7 @@ export function createExecutors(ctx: ExecCtx) {
       exactly the row their line wrote, so what stood under that name before
       the line decides again, as after "undo that" (round 2, m2), and the
       words go to the inbox, in the one step the wrapper's snapshot holds */
-  function execRuleToTodo(args: RuleToTodoArgs): string {
+  function execRuleToTodo(args: RuleToTodoArgs, lineSnap: UndoSnapshot | null): string {
     const r = args.rule
     const key = prefKey(r)
     const row = get().memory.findLast(
@@ -3101,6 +3101,10 @@ export function createExecutors(ctx: ExecCtx) {
         e.pref.stated === r.stated
     )
     if (row) {
+      /* the chip ends at the next typed line, so the snapshot the wrapper just
+         replaced is the line's own when its row is live now and was absent
+         then. Its brain list holds what only the brain held before the line */
+      const beforeLine = lineSnap && !lineSnap.memory.some((e) => e.id === row.id) ? lineSnap : null
       dropPrefRows([row.id])
       /* with the switch off, the brain's mirror holds the line's copy: it is
          put back as the undo puts it back (with records on, the outbox
@@ -3109,7 +3113,8 @@ export function createExecutors(ctx: ExecCtx) {
         undoOffMirror(
           {
             memory: get().memory,
-            brainPrefs: (brainPrefs ?? []).filter((p) => prefKey(p) !== key),
+            brainPrefs:
+              beforeLine?.brainPrefs ?? (brainPrefs ?? []).filter((p) => prefKey(p) !== key),
           },
           new Map([[key, r]])
         )
