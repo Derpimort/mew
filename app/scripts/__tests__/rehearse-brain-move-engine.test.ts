@@ -134,10 +134,9 @@ describe('the rehearsal engine, on the in-memory brain', () => {
      preference pages and the switch off, the older replay rewrites rule
      pages the listing leaves out in the rc1 format, and on again leaves them
      unreadable (check 4: pagesChangedWhileOff 8; check 5: brainUnread 8).
-     It runs with MEW_S6_PREF_CAP=1 until the manager rules how it lands on
-     CI (plain once S6 is fixed, or expected-fail with the fix's task). */
-  it.runIf(process.env.MEW_S6_PREF_CAP === '1')(
-    'a profile with more than 30 preference pages passes every check',
+     Expected to fail until task 72 lands; its fix PR flips it to a plain it(). */
+  it.fails(
+    'task 72: a profile with more than 30 preference pages passes every check',
     async () => {
       /* the brain lists at most 30 preference pages (let-go ones too); with the
        switch off the older replay reads that list */
