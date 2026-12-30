@@ -457,6 +457,16 @@ describe('PERF 7 — the calendar and settings actions, cold', () => {
     expect(st().blocks.filter((b) => b.external?.calId === WORK)).toEqual([])
   }
 
+  it('task 171 (A2): with no import landing, the sync the chunk owed runs once when it lands', async () => {
+    await returning()
+    await cutOffSync()
+    await st().warmCalendar()
+    await syncRan()
+    await writesSettled()
+    expect(remote.listed).toEqual([CAL])
+    expect(st().syncError).toBeNull()
+  })
+
   it('a disconnect that brings the chunk acts before the sync it owed: nothing of that calendar returns, and nothing of it is written to another', async () => {
     await twoCalendars()
     await cutOffSync()

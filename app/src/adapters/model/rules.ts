@@ -79,6 +79,18 @@ export function runIntent(
          floor's other line reads (lineReads.ts, task 144) */
       const places = intent.places ?? []
       const frees = intent.frees ?? []
+      /* task 161 (round 2): a series read from "every …" is offered before it
+         is made (offer-then-confirm): one chip makes it, the other holds its
+         first day alone; the rest of the line goes in as it would */
+      const offered = places.filter((p) => p.offer)
+      if (offered.length) {
+        const rest = places.filter((p) => !p.offer)
+        for (const p of offered)
+          exec.offerChoices({ prompt: p.offer!.prompt, options: [p.offer!.series, p.offer!.once] })
+        return rest.length || frees.length
+          ? runIntent({ ...intent, places: rest }, exec, ctx, rawText, planMode)
+          : ''
+      }
       /* plan mode's keyless gear (#293): a braindump of separate, un-pinned
          items goes through the scenario picker instead of the one-pass place
          (domain/scenarios.ts planGoesToPicker, the rule the option preview
@@ -100,7 +112,7 @@ export function runIntent(
       }
       /* #116: an ask that no longer fits today posts its tomorrow offer as chips;
          the floor stays quiet then, the chips ARE the reply */
-      return quietIfChoices(
+      const out = quietIfChoices(
         exec.plan({
           places: places.map((p) => ({
             title: p.title,
@@ -123,7 +135,9 @@ export function runIntent(
             aWeekOn: p.aWeekOn,
             fresh: p.fresh,
             halfDay: p.halfDay,
+            continues: p.continues,
             dated: p.dated,
+            oneDay: p.oneDay,
           })),
           frees: frees.map((f) => ({
             dayOffset: /^\d+$/.test(f.dayKey) ? Number(f.dayKey) : 0,
@@ -133,6 +147,14 @@ export function runIntent(
           ...(intent.left ? { left: intent.left } : {}),
         })
       )
+      /* "every month": held once, and the line says how a series is made */
+      const once = places
+        .filter((p) => p.repeatOnce)
+        .map(
+          (p) =>
+            ` ${p.title.charAt(0).toUpperCase()}${p.title.slice(1)} is held once: a repeat by the day or the week ("every Monday", "every day") sets up a series.`
+        )
+      return once.length && out ? `${out}${once.join('')}` : out
     }
     case 'complete':
       /* an ambiguous name (#334) posts chips and returns CHOICES_POSTED — the
@@ -162,6 +184,8 @@ export function runIntent(
           // absent rather than passed as undefined; the executor's default stands either way
           fromDayOffset: intent.fromDayOffset, // #160: a day the ask named pins WHICH block moves
           ...(intent.orCapture ? { orCapture: intent.orCapture } : {}),
+          // task 161: the scope word a move on a series carried
+          ...(intent.seriesScope ? { scope: intent.seriesScope } : {}),
         })
       )
     case 'capture':
@@ -331,7 +355,10 @@ export function runIntent(
     }
     case 'fit':
       /* PLANNER slice 3: "does today fit?" — the same fit check the model reads */
-      return exec.planningContext({ dayOffset: intent.fit?.dayOffset ?? 0, reply: 'fit' })
+      return exec.planningContext({
+        dayOffset: intent.fit?.dayOffset ?? 0,
+        reply: intent.fit?.week ? 'week' : 'fit',
+      })
     case 'proposeDay': {
       /* PLANNER slice 6: "plan my day" sets it; "propose today" offers it,
          and then the chips ARE the reply: the floor stays quiet on the

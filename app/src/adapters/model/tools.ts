@@ -49,7 +49,8 @@ export interface NeutralTool {
 
 const TAG_SCHEMA = { type: 'string', enum: ['work', 'private', 'health', 'rest'] } as const
 
-/** #343: the recurring-edit scope for edit_block/remove_blocks. Pass it only
+/** #343: the recurring-edit scope for edit_block/remove_blocks (and
+    move_task, task 161). Pass it only
     when the user's ask makes the scope explicit ("just this one", "from now on",
     "all of them"); omit it on a repeating block and the executor asks with
     this/following/series chips rather than guessing. */
@@ -283,6 +284,7 @@ export const MEW_TOOLS: NeutralTool[] = [
           description:
             "The block's CURRENT start time ('19:45', '7am') — pins which of several same-named blocks to move. Distinct from toStartMin (its new start).",
         },
+        scope: SCOPE_SCHEMA,
         allowOverlap: {
           type: 'boolean',
           description:
@@ -395,7 +397,7 @@ export const MEW_TOOLS: NeutralTool[] = [
   {
     name: 'get_planning_context',
     description:
-      'Read what planning needs in one call: the user\'s ranked priorities, each weekly budget against the live week (done, planned, what reaches the floor and the target, what each day left is asked for), and for each day its calendar load and its fit — held time against the plannable hours, with every flexible piece at its shortest and at its longest ("fits at your minimums with zero slack; at your maximums it runs 2h over"). A pure read: the week and the undo history stay exactly as they are. Call it before planning a day or a week, before proposing a plan, and when the user asks whether a day fits or how a budget stands; then place with the other tools, giving way from the lowest priority first.',
+      'Read what planning needs in one call: the user\'s ranked priorities, each weekly budget against the live week (done, planned, what reaches the floor and the target, what each day left is asked for), and for each day its calendar load and its fit — held time against the plannable hours, with every flexible piece at its shortest and at its longest ("has room at your minimums, with 30 min free; at your maximums it runs 2 hours over"), and any time a block holds past the hours or two blocks share, said first. A pure read: the week and the undo history stay exactly as they are. Call it before planning a day or a week, before proposing a plan, and when the user asks whether a day or the week fits or how a budget stands; then place with the other tools, giving way from the lowest priority first.',
     parameters: {
       type: 'object',
       properties: {
@@ -909,6 +911,13 @@ export const tapOffer = (host: OfferHost, msgId: string, choiceId: string) =>
   tap(host, { runTool, callLacks }, msgId, choiceId)
 
 export async function runTool(name: string, input: unknown, exec: ToolExecutor): Promise<string> {
+  /* SEC 5b (task 163): the model reads what the call says through the executor's door,
+     with the outside text in it quoted */
+  const call = () => callTool(name, input, exec)
+  return exec.forModel ? exec.forModel(call) : call()
+}
+
+function callTool(name: string, input: unknown, exec: ToolExecutor): string | Promise<string> {
   /* SEC 3 (task 115): after a web result in this turn, a change is offered to the
      owner (webGate.ts); a read runs as usual */
   const gated = gate(name, input, exec)
@@ -959,6 +968,8 @@ export async function runTool(name: string, input: unknown, exec: ToolExecutor):
         // executor's default stands — the same call as before, without the positional
         // spread that used to be needed to leave one argument out of the middle
         ...(o.allowOverlap === true ? { allowOverlap: true } : {}),
+        /* task 161: a new time for a series reaches the scope the call names */
+        ...(recurScope(o.scope) ? { scope: recurScope(o.scope) } : {}),
       })
     case 'capture_intention':
       return exec.capture(String(o.title ?? ''))

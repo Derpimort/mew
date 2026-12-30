@@ -167,10 +167,12 @@ export function consolidate(
   const dropped: string[] = []
   for (const e of events) {
     /* state, not history — a standing/learned rule (or a recorded dismissal)
-       never ages out; compacting it would un-teach MEW (#327). */
+       never ages out; compacting it would un-teach MEW (#327). The sample
+       history stays raw (task 185): no summary the brain holds counts it,
+       and every backup keeps each row. */
     if (STATE_KINDS.has(e.kind) || e.dayKey >= floor) kept.push(e)
     else if (isSeedRow(e)) dropped.push(e.id)
-    else if (canFold(e)) old.push(e)
+    else if (canFold(e) && !e.sample) old.push(e)
     else kept.push(e)
   }
   if (!old.length) return { kept, removedIds: dropped, summaries: [] }

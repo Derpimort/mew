@@ -47,6 +47,7 @@ vi.mock('../../adapters/desktop', async () => {
   }
 })
 
+import { CHAT_BOOT_PAGE } from '../../adapters/storage-port'
 import { NOT_LOADED } from '../firstUse'
 import { writesSettled } from '../pendingWrites'
 
@@ -152,6 +153,8 @@ beforeEach(async () => {
 afterEach(() => {
   vi.unstubAllGlobals()
   vi.useRealTimers()
+  /* the storage every test starts on (task 171's rows read a windowed one) */
+  vi.doMock('../../adapters/storage', () => storageMock())
 })
 
 describe('PERF 16 — the answers to the restore offer, cold', () => {
@@ -288,6 +291,96 @@ describe('task 153 — a start that still owes the offer says it again', () => {
     await nextStart()
     await nextStart()
     expect(offers().map((m) => m.body)).toEqual([OFFER])
+  })
+
+  /* Task 171 (B): what a later start reads before it says the offer again. */
+  /** a start that reads chat as storage does: the newest CHAT_BOOT_PAGE
+      rows, older ones on request */
+  async function nextStartWindowed() {
+    vi.resetModules()
+    vi.doMock('../backupCare', countedChunk)
+    vi.doMock('../../adapters/storage', () => {
+      const real = storageMock()
+      return {
+        createDexieStorage: () => {
+          const port = real.createDexieStorage()
+          return {
+            ...port,
+            load: async () => ({
+              ...(await port.load()),
+              chat: fakeDb.chatAsc().slice(-CHAT_BOOT_PAGE),
+            }),
+            loadChatOlderThan: async (ts: number) => fakeDb.chatAsc().filter((m) => m.ts < ts),
+          }
+        },
+      }
+    })
+    ;({ useMew } = await import('../store'))
+    await st().hydrate()
+  }
+  /** weeks of MEW's own lines, more than a start reads, and none of the owner's */
+  function mewLines() {
+    for (let i = 0; i < CHAT_BOOT_PAGE + 50; i++)
+      fakeDb.chat.set(`line-${i}`, {
+        id: `line-${i}`,
+        role: 'mew',
+        body: `a line of MEW's, ${i}`,
+        ts: AT + 60_000 + i,
+      })
+  }
+
+  it("(B1) the owner's change, then a start before any backup: nothing is offered, and the hold settles 'keep', so the next backup keeps the file under a dated name first", async () => {
+    await firstStartWithTheChunkOut()
+    /* the sample week is the owner's now */
+    st().removeBlock(st().blocks[0].id)
+    await writesSettled()
+    expect(fakeDb.settings?.seedPrint).toBeUndefined()
+    /* MEW is closed before its next backup, and starts again */
+    await nextStart()
+    expect(offers()).toEqual([])
+    expect(fakeDb.settings?.backupHold).toBe('keep')
+    expect(fakeDb.settings?.backupOffer).toBe('mew-backup.json')
+    expect(disk.kept).toEqual([])
+    /* and a start after that keeps the file first, and says where */
+    await nextStart()
+    expect(disk.kept).toEqual([THEIR_WEEK])
+    expect(offers().map((m) => m.body)).toEqual([
+      "Your earlier backup is kept as Documents/MEW/mew-backup-kept-2026-06-09.json, and this week's backups go on from here. Want me to bring it back?",
+    ])
+  })
+
+  it("(B1) the owner's change with the offer's card open, then a start: the card stays the answer, and its accept keeps no second copy of the file it brings back", async () => {
+    await firstStartWithTheChunkOut()
+    await nextStart()
+    expect(offers().map((m) => m.body)).toEqual([OFFER])
+    st().removeBlock(st().blocks[0].id)
+    await writesSettled()
+    await nextStart()
+    expect(fakeDb.settings?.backupHold).toBe('offer')
+    expect(offers().map((m) => m.body)).toEqual([OFFER])
+    await st().nudgeAction(offers()[0].id, 'accept')
+    expect(chat().at(-1)?.body).toMatch(/^Restored/)
+    expect(disk.kept).toEqual([])
+  })
+
+  it('(B2) an open card older than the chat a start reads: the start finds it, and says no second one', async () => {
+    await firstStartWithTheChunkOut()
+    await nextStart()
+    expect(offers().map((m) => m.body)).toEqual([OFFER])
+    mewLines()
+    await nextStartWindowed()
+    /* the card is past the start's window, and none is said in its place */
+    expect(offers()).toEqual([])
+    expect(fakeDb.chatAsc().filter((m) => m.nudgeType === 'restore')).toHaveLength(1)
+    expect(st().settings.backupHold).toBe('offer')
+  })
+
+  it('(B3) with more chat than a start reads and no card anywhere, an untouched sample still hears the offer once', async () => {
+    await firstStartWithTheChunkOut()
+    mewLines()
+    await nextStartWindowed()
+    expect(offers().map((m) => m.body)).toEqual([OFFER])
+    expect(fakeDb.chatAsc().filter((m) => m.nudgeType === 'restore')).toHaveLength(1)
   })
 
   it.each(['accept', 'decline'] as const)(
