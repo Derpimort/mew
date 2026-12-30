@@ -64,7 +64,8 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
 - Day-list rows and dial arcs light each other in both directions, including keyboard focus and off-screen rows,
   while the dial avoids extra renders and layout work. A lit arc shows its full title in a tinted chip that stays
   clear of the hour numerals and the clock, and a keyboard-focused item keeps its readout while the mouse
-  passes over another.
+  passes over another. Moving from one arc to the next keeps the item lit across the gap between them, so
+  the dial goes straight from one readout to the next, and the list waits a moment before it scrolls back.
 
 ### Changed
 

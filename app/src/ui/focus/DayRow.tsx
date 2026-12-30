@@ -1,6 +1,6 @@
 import type { CSSProperties } from 'react'
 import type { DayRowModel } from './dayRows'
-import { clearFocusLit, setFocusLit, useFocusLinkSelected } from './focusLink'
+import { clearFocusLit, letGoFocusLit, setFocusLit, useFocusLinkSelected } from './focusLink'
 
 export function DayRow({
   row,
@@ -35,7 +35,7 @@ export function DayRow({
       }}
       onBlur={() => clearFocusLit(row.id, 'row', 'focused')}
       onMouseEnter={() => setFocusLit(row.id, 'row', 'pointer')}
-      onMouseLeave={() => clearFocusLit(row.id, 'row', 'pointer')}
+      onMouseLeave={() => letGoFocusLit(row.id, 'row')}
       aria-current={current ? 'time' : undefined}
       aria-label={`${row.title}, ${row.range}${current ? ', now' : ''}${row.note ? `, ${row.note}` : ''}`}
       data-block-id={row.id}

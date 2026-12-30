@@ -14,9 +14,6 @@ import {
 import { numeralBoxes, placeReveal, REVEAL_PAD_X } from './revealPlacement'
 import { revealOwnClass, setRevealRules } from './revealSheet'
 
-/** About the callouts' own fade: long enough to cross the gap between two arcs. */
-const REVEAL_LET_GO_MS = 160
-
 type DialLabels = ReadonlyMap<string, { x: number; y: number; right: boolean }>
 
 function readoutText(item: Block, viewDayKey: string) {
@@ -75,29 +72,20 @@ function DialTextOverlay({
   const litReveal = lit && reveals.some(({ block }) => block.id === lit.id) ? lit.id : null
   const revealing = litReveal !== null
   const revealRef = useRef<HTMLDivElement>(null)
-  const letGo = useRef<number | undefined>(undefined)
-  /* while a reveal shows, the lit block's resting callout hides and the callouts
-     a pointer over the dial brings up step back, so no fragment of a neighbour
-     peeks out beside the chip (at rest they stay hidden). An attribute on the
-     stage for focus.css's step-back, and a class on the stage that one of
-     revealSheet.ts's rules keys on for the own callout: the shipped CSP refuses
-     a <style> element, and a hover writes nothing into the dial's svg. Layout
-     effects, so both land in the frame the chip shows. */
+  /* while a reveal shows, from an arc or a row, the lit block's resting callout
+     hides and the other callouts step back, so no fragment of a neighbour peeks
+     out beside the chip. An attribute on the stage for focus.css's step-back,
+     and a class on the stage that one of revealSheet.ts's rules keys on for the
+     own callout: the shipped CSP refuses a <style> element, and a hover writes
+     nothing into the dial's svg. Layout effects, so both land in the frame the
+     chip shows. The lit item itself holds through the gap between two arcs
+     (focusLink.ts LET_GO_MS), so this follows it with no timer of its own: the
+     step-back lets go in the same frame as the row, the chip and the readout. */
   useLayoutEffect(() => {
     const stage = revealRef.current?.closest<HTMLElement>('.nx-stage')
     if (!stage) return
-    window.clearTimeout(letGo.current)
-    if (revealing) {
-      stage.dataset.revealLit = 'true'
-      return
-    }
-    if (stage.dataset.revealLit !== 'true') return
-    /* a pointer going arc to arc crosses the gaps between them: letting go a
-       beat late keeps the other callouts from rising and stepping back again
-       (and every callout from restyling) at each gap */
-    letGo.current = window.setTimeout(() => {
-      stage.dataset.revealLit = 'false'
-    }, REVEAL_LET_GO_MS)
+    if (revealing) stage.dataset.revealLit = 'true'
+    else if (stage.dataset.revealLit === 'true') stage.dataset.revealLit = 'false'
   }, [revealing])
   useLayoutEffect(() => {
     const stage = revealRef.current?.closest<HTMLElement>('.nx-stage')
@@ -111,13 +99,7 @@ function DialTextOverlay({
   useLayoutEffect(() => {
     setRevealRules(revealIds ? revealIds.split('\n') : [])
   }, [revealIds])
-  useEffect(
-    () => () => {
-      window.clearTimeout(letGo.current)
-      setRevealRules([])
-    },
-    []
-  )
+  useEffect(() => () => setRevealRules([]), [])
 
   return (
     <>

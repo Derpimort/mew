@@ -315,11 +315,20 @@
   opacity: var(--dial-rest-opacity, 0.6);
   pointer-events: auto;
 }
-/* while a reveal chip shows, the callouts a pointer over the dial brings up step
-   back, so no fragment peeks out beside the chip. DialOverlay sets the stage's
-   data-reveal-lit; the lit block's own callout hides through revealSheet.ts */
-.nx-stage[data-dial-hover='true'][data-reveal-lit='true'] .pri-lbl {
+/* while a reveal chip shows, from an arc or a row, the other callouts step back,
+   so no fragment peeks out beside the chip: over the dial every callout (a
+   pointer there brings them all up), from a row the ones showing at rest (the
+   others stay hidden). DialOverlay sets the stage's data-reveal-lit; the lit
+   block's own callout hides through revealSheet.ts */
+.nx-stage[data-dial-hover='true'][data-reveal-lit='true'] .pri-lbl,
+.nx-stage[data-reveal-lit='true'] .pri-lbl:not([opacity='0']) {
   opacity: 0.22 !important;
+}
+/* the readout's idle hint shows and hides on every lit change. A layer of its own
+   for good keeps that a repaint: an opacity going 1 to 0 on a box with no layer
+   adds one, and that lays the page out again (task 36, A5) */
+.nx-stage .pri-idle {
+  will-change: opacity;
 }
 .nx-stage[data-dial-hover='true'] .pri-demote {
   opacity: 1 !important;
