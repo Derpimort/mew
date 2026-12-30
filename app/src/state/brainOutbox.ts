@@ -28,6 +28,7 @@ import {
 import {
   NO_SYNC_STATE,
   createDexieOutboxLedger,
+  mintDeviceId,
   type BaseRow,
   type DirtyRow,
   type KeptRule,
@@ -361,6 +362,12 @@ export function createBrainOutbox(deps: BrainSyncDeps): BrainSync {
     const cached = new Map(previous.records.map((record) => [recordSlug(record), record]))
     const present = new Set(cached.keys())
     let readFailed = false
+    const landed = new Map((await s.base(key)).map((b) => [b.slug, b]))
+    const waiting = new Set((await s.dirty(key)).map((row) => row.slug))
+    /* MERGED DAY RULES f: this install's own page changed since it last
+       landed there, with nothing of its own on the way: another install
+       writes under the same id */
+    let shared = false
 
     for (const change of listed.pages) {
       const day = /^mew\/log\/(\d{4}-\d{2}-\d{2})-(.+)$/.exec(change.slug)
@@ -383,6 +390,16 @@ export function createBrainOutbox(deps: BrainSyncDeps): BrainSync {
         ) {
           cached.set(change.slug, record)
           present.add(change.slug)
+          const was = landed.get(change.slug)
+          if (
+            match[2] === device &&
+            !waiting.has(change.slug) &&
+            was?.hash &&
+            !was.deleted &&
+            was.held === undefined &&
+            renderRecord(record).hash !== was.hash
+          )
+            shared = true
         } else {
           present.add(change.slug)
           log.warn('brain-outbox/read', { note: 'one unreadable log page stayed unchanged' })
@@ -421,6 +438,10 @@ export function createBrainOutbox(deps: BrainSyncDeps): BrainSync {
       record.rec === 'events' ? (record.marks ?? []) : []
     )
     if (remoteMarks.length) await s.putMemory([], () => [], remoteMarks)
+    if (shared) {
+      await takeNewId(key, device, remote)
+      return undefined
+    }
     const marks = await s.eventMarks()
     const queued = new Set((await s.dirty(key)).map((row) => row.slug))
     let changed = false
@@ -502,6 +523,51 @@ export function createBrainOutbox(deps: BrainSyncDeps): BrainSync {
     return originPages
   }
 
+  /** MERGED DAY RULES f: two installs share this device id (a cloned disk
+      or a copied profile), and the other one writes its pages. This install
+      takes a new id. Its rows under the old id that the brain's pages for
+      that id do not hold, and that no mark removed, were made here since the
+      copy: they carry the new id onto this install's own pages. Rows those
+      pages hold stay the shared id's, read from its pages like any other
+      device's. */
+  async function takeNewId(key: string, old: string, remote: MemRecord[]) {
+    const s = st()
+    const id = mintDeviceId()
+    const marks = await s.eventMarks()
+    const onShared = new Set(
+      remote.flatMap((r) => (r.rec === 'events' && r.by === old ? r.events.map((e) => e.id) : []))
+    )
+    const put: MemoryEvent[] = []
+    for (const e of deps.memory()) {
+      if (!isDayEvent(e) || (e.by ?? old) !== old) continue
+      const mine = !onShared.has(e.id) && !removedAtTop(marks, e.id)
+      /* a row from before origins says which id it is under */
+      if (mine || !e.by) put.push({ ...e, by: mine ? id : old })
+    }
+    const now = deps.now()
+    const ownLog = (row: DirtyRow) => !isStateRef(row.ref) && row.slug === slugOfRef(row.ref, old)
+    const drop = (await s.dirty(key)).filter(ownLog)
+    const refs = new Map<string, PageRef>()
+    for (const row of drop) refs.set(slugOfRef(row.ref, id), row.ref)
+    for (const e of put)
+      if (e.by === id) {
+        const ref: PageRef = { rec: 'events', day: e.dayKey }
+        refs.set(slugOfRef(ref, id), ref)
+      }
+    await s.takeDeviceId({
+      id,
+      brainKey: key,
+      put,
+      drop: drop.map((row) => row.slug),
+      marks: [...refs].map(([slug, ref]) => dirtyRow(key, slug, ref, now, now)),
+    })
+    device = id
+    log.warn('brain-outbox/device', {
+      note: 'another install writes under this device id; this one takes a new id',
+    })
+    if (put.length) deps.adopt?.({ put, del: [] })
+  }
+
   async function refresh(key: string, device: string) {
     try {
       return await syncRemote(key, device)
@@ -521,6 +587,12 @@ export function createBrainOutbox(deps: BrainSyncDeps): BrainSync {
     if (!sends(await s.syncState(key))) return
     const device = await by()
     const originPages = await refresh(key, device)
+    /* the read found another install under this id, and this one took a
+       new id: the next pass sends under it */
+    if ((await by()) !== device) {
+      rerun = { all: all || (rerun?.all ?? false) }
+      return
+    }
     const eventMarks = await s.eventMarks()
     const rows = drainPlan(await s.dirty(key), deps.now(), all)
     if (!rows.length) return
@@ -686,6 +758,10 @@ export function createBrainOutbox(deps: BrainSyncDeps): BrainSync {
        them. A slug in both is the record's. */
     const records = await deps.brain.listChanged(undefined, { includeDeleted: true })
     if (moved()) return 'wait'
+    /* another device moved this brain in since mew/meta read empty here:
+       this device joins it on the next sync, where JOIN weighs each page by
+       date, and a delete made there since is no page to restore */
+    if (records.pages.some((c) => c.slug === META_SLUG && !c.deletedAt)) return 'wait'
     const older = await deps.brain.listChanged(undefined, { includeDeleted: true, tag: 'mew' })
     if (moved()) return 'wait'
     const listed = new Map(records.pages.map((c) => [c.slug, c]))

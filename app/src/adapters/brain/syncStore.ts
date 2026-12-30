@@ -146,6 +146,18 @@ export interface OutboxLedger {
   changedAt(): Promise<Record<string, number>>
   /** This device's id, minted once and kept. */
   deviceId(): Promise<string>
+  /** Another install writes this device's pages under the same id (a cloned
+      disk or a copied profile; MERGED DAY RULES f). In one transaction this
+      install keeps `id` from now on, holds `put` (its rows, now under that
+      id), lets go of the marks queued for `drop` (its log pages under the old
+      id) and marks `marks` (the same days under the new one). */
+  takeDeviceId(a: {
+    id: string
+    brainKey: string
+    put: MemoryEvent[]
+    drop: string[]
+    marks: DirtyRow[]
+  }): Promise<void>
   /** The local copy was replaced (a restore): what landed on any brain is
       no guide to it any more, so every base row, cached remote log and retire
       time goes, every brain's change feed starts over, and `marks` (every page
@@ -362,6 +374,12 @@ export function createMemoryOutboxLedger(t: OutboxTables): OutboxLedger & {
       }
       return id
     },
+    async takeDeviceId(a) {
+      tables.kv.set('deviceId', a.id)
+      for (const e of a.put) tables.memory.set(e.id, e)
+      for (const slug of a.drop) tables.dirty.delete(rowKey(a.brainKey, slug))
+      putMarks(a.marks)
+    },
     async adopt(a) {
       for (const id of a.del) tables.memory.delete(id)
       for (const e of a.put) tables.memory.set(e.id, e)
@@ -522,6 +540,14 @@ export function createDexieOutboxLedger(): OutboxLedger {
         const id = mintDeviceId()
         await db.kv.put({ key: 'brainDeviceId', value: id })
         return id
+      })
+    },
+    async takeDeviceId(a) {
+      await db.transaction('rw', [db.memory, db.brainDirty, db.kv], async () => {
+        await db.kv.put({ key: 'brainDeviceId', value: a.id })
+        await db.memory.bulkPut(a.put)
+        await db.brainDirty.bulkDelete(a.drop.map((slug): [string, string] => [a.brainKey, slug]))
+        await putMarks(a.marks)
       })
     },
     async adopt(a) {

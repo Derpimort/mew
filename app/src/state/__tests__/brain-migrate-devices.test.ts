@@ -11,8 +11,9 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { BrainPage, BrainRecordPage } from '../../adapters/brain/types'
 import { META_SLUG, parseRecord } from '../../adapters/brain/records'
-import { stateKey, stateSlug } from '../../adapters/brain/recordRender'
-import { createMemoryOutboxLedger } from '../../adapters/brain/syncStore'
+import { dayLogSlug, stateKey, stateSlug } from '../../adapters/brain/recordRender'
+import { createMemoryOutboxLedger, type OutboxTables } from '../../adapters/brain/syncStore'
+import { isDayEvent } from '../../domain/memory'
 import type { MemoryEvent, PrefPayload } from '../../domain/types'
 import { createBrainOutbox } from '../brainOutbox'
 import { setBrainRecords, type BrainAdoption, type BrainSyncDeps } from '../brainSync'
@@ -48,30 +49,60 @@ const fromNewerMew = (slug: string) => {
 }
 const iso = (ms: number) => new Date(ms).toISOString()
 
-function device(name: string, rows: MemoryEvent[]) {
+/* a block done on the shared day */
+const DAY = '2026-06-10'
+const done = (id: string, ts: number): MemoryEvent => ({
+  id,
+  ts,
+  kind: 'completed',
+  dayKey: DAY,
+  title: id,
+})
+
+/* `copyOf`: a copied profile (a cloned disk): the same rows and the same
+   ledger, so the same device id and what it landed */
+function device(name: string, rows: MemoryEvent[], copyOf?: { tables: OutboxTables }) {
+  const from = copyOf?.tables
+  const copy = <K, V>(m?: Map<K, V>) =>
+    new Map([...(m ?? [])].map(([k, v]) => [k, structuredClone(v)]))
+  const tables = {
+    memory: from ? copy(from.memory) : new Map(rows.map((e) => [e.id, e])),
+    dirty: copy(from?.dirty),
+    base: copy(from?.base),
+    kv: from ? copy(from.kv) : new Map<string, unknown>([['deviceId', `d-${name.padEnd(8, '0')}`]]),
+  }
   const d = {
     name,
-    memory: [...rows],
+    tables: tables as OutboxTables,
+    memory: from ? [...tables.memory.values()].sort((a, b) => a.ts - b.ts) : [...rows],
     /* this device's brain stops answering when it writes mew/meta, or
        just after, before the move reads it back */
     noMeta: false,
     noReadBack: false,
     /* this device's brain reads, and takes no page */
     noPuts: false,
+    /* runs once, as this device's brain is first listed */
+    beforeList: null as null | (() => Promise<void>),
+    /* the next put waits at the brain until `release` */
+    holdPut: null as null | (() => void),
+    release: () => {},
     adopted: [] as BrainAdoption[],
     ledger: null as unknown as ReturnType<typeof createMemoryOutboxLedger>,
     outbox: null as unknown as ReturnType<typeof createBrainOutbox>,
     relaunch: () => {},
   }
-  const ledger = createMemoryOutboxLedger({
-    memory: new Map(rows.map((e) => [e.id, e])),
-    kv: new Map([['deviceId', `d-${name.padEnd(8, '0')}`]]),
-  })
+  const ledger = createMemoryOutboxLedger(d.tables)
   d.ledger = ledger
   const brain: BrainSyncDeps['brain'] = {
     async putRecord(page: BrainRecordPage) {
       if (d.noPuts || (page.slug === META_SLUG && d.noMeta))
         throw new Error('the brain is not answering')
+      if (d.holdPut) {
+        const reached = d.holdPut
+        d.holdPut = null
+        reached()
+        await new Promise<void>((r) => (d.release = r))
+      }
       const was = pages.get(page.slug)
       writes.push(`${name} put ${page.slug}${was?.deletedAt ? ' onto a deleted page' : ''}`)
       if (was?.body === page.body) return
@@ -89,6 +120,11 @@ function device(name: string, rows: MemoryEvent[]) {
       return p && p.deletedAt === null ? { slug, body: p.body, updatedAt: iso(p.updatedAt) } : null
     },
     async listChanged(after?: string, opts?: { tag?: string; includeDeleted?: boolean }) {
+      if (d.beforeList) {
+        const meanwhile = d.beforeList
+        d.beforeList = null
+        await meanwhile()
+      }
       const since = after ? Date.parse(after) - 60_000 : Number.NEGATIVE_INFINITY
       const listed = [...pages.entries()]
         .filter(
@@ -126,6 +162,16 @@ function device(name: string, rows: MemoryEvent[]) {
       memory: () => d.memory,
       ready: () => true,
       now: () => stamp,
+      /* the store's merged read of a day */
+      mergeEvents: async (day, events) => {
+        d.memory = [...d.memory.filter((e) => !isDayEvent(e) || e.dayKey !== day), ...events].sort(
+          (a, b) => a.ts - b.ts
+        )
+        for (const [id, e] of d.tables.memory)
+          if (isDayEvent(e) && e.dayKey === day) d.tables.memory.delete(id)
+        for (const e of events) d.tables.memory.set(e.id, e)
+        return true
+      },
       /* what the store's adoptBrainRecords does with the rows */
       adopt: (batch) => {
         d.adopted.push(batch)
@@ -175,6 +221,21 @@ const onBrain = (slug: string) => {
   return r?.rec === 'preference' && r.status === 'active' ? r.event!.pref!.value : null
 }
 const said = (d: { adopted: BrainAdoption[] }) => d.adopted.flatMap((x) => x.receipt ?? [])
+/* a block done here, stamped as the store stamps it */
+const log = async (d: ReturnType<typeof device>, e: MemoryEvent) => {
+  const row = { ...e, ...d.outbox.origin() }
+  d.memory = [...d.memory, row]
+  await d.outbox.save([row])
+}
+const dayOn = (d: { memory: MemoryEvent[] }) =>
+  d.memory
+    .filter(isDayEvent)
+    .map((e) => e.id)
+    .sort()
+const onDayPage = (by: string) => {
+  const r = parseRecord(pages.get(dayLogSlug(DAY, by))?.body ?? '')
+  return r?.rec === 'events' ? r.events.map((e) => e.id).sort() : null
+}
 const noted = (d: { adopted: BrainAdoption[] }, slug: string) =>
   d.adopted.flatMap((x) => x.notes ?? []).filter((n) => n.includes(slug))
 
@@ -349,6 +410,79 @@ describe('MEMORY S6 — two devices move into one brain at once', () => {
     expect(onBrain(GYM)).toBe('starts 08:00')
     expect(ruleOn(a, 'gym')).toBe('starts 08:00')
     expect(said(a)).toEqual([])
+  })
+
+  it('a move that finds mew/meta in its own listing joins instead, so a delete made meanwhile is weighed by date', async () => {
+    const a = device('a', [pref('a-gym', 'starts 07:00', T0 - 2_000)])
+    const b = device('b', [pref('b-gym', 'starts 08:00', T0 - 1_000)])
+    /* B reads no mew/meta; before its listing, A moves in and gym's page is
+       deleted there, after B last changed it */
+    b.beforeList = async () => {
+      await sync(a)
+      softDelete(GYM)
+    }
+    writes.length = 0
+    await sync(b)
+    expect(pages.get(GYM)!.deletedAt).not.toBeNull()
+    expect(writes.filter((w) => w.startsWith('b '))).toEqual([])
+
+    /* B's next sync joins: the delete is newer, so gym is let go here and
+       nothing is put */
+    await sync(b)
+    expect(ruleOn(b, 'gym')).toBeNull()
+    expect(said(b)).toEqual([
+      expect.stringContaining('let go of gym, whose page was deleted there'),
+    ])
+    expect(writes.filter((w) => w.startsWith('b ') && w.endsWith(GYM))).toEqual([])
+    expect(pages.get(GYM)!.deletedAt).not.toBeNull()
+  })
+
+  it('MERGED DAY RULES f: a copied profile whose own page holds what it never put takes a new device id, and every block done reaches both', async () => {
+    const x = device('x', [pref('x-gym', 'starts 07:00', T0 - 2_000), done('e0', T0 - 1_000)])
+    await sync(x)
+    const id = await x.ledger.deviceId()
+    expect(onDayPage(id)).toEqual(['e0'])
+    /* the profile is copied to a second machine: one id, one ledger */
+    const y = device('y', [], x)
+    expect(await y.ledger.deviceId()).toBe(id)
+    await log(x, done('e1', stamp + 1_000))
+    await log(y, done('e2', stamp + 2_000))
+
+    /* Y reads the brain and its put waits there; X's page lands, then Y's
+       lands over it */
+    const yAtPut = new Promise<void>((r) => (y.holdPut = r))
+    const yDrain = y.outbox.drain(true)
+    await yAtPut
+    await x.outbox.drain(true)
+    expect(onDayPage(id)).toEqual(['e0', 'e1'])
+    y.release()
+    await yDrain
+    expect(onDayPage(id)).toEqual(['e0', 'e2'])
+
+    /* X finds its own page holding what it never put: it takes a new id,
+       and the block it did since the copy goes under it */
+    await sync(x)
+    const fresh = await x.ledger.deviceId()
+    expect(fresh).not.toBe(id)
+    expect(x.outbox.origin()).toEqual({ by: fresh })
+    expect(x.memory.find((e) => e.id === 'e1')?.by).toBe(fresh)
+    expect(onDayPage(fresh)).toEqual(['e1'])
+    await sync(y)
+    await sync(x)
+
+    /* each block done is on one page and on both machines; Y keeps the id */
+    expect(await y.ledger.deviceId()).toBe(id)
+    expect(onDayPage(id)).toEqual(['e0', 'e2'])
+    expect(onDayPage(fresh)).toEqual(['e1'])
+    expect(dayOn(x)).toEqual(['e0', 'e1', 'e2'])
+    expect(dayOn(y)).toEqual(['e0', 'e1', 'e2'])
+    /* and it settles: the next syncs and launches keep both ids */
+    x.relaunch()
+    y.relaunch()
+    await sync(x)
+    await sync(y)
+    expect(await x.ledger.deviceId()).toBe(fresh)
+    expect(await y.ledger.deviceId()).toBe(id)
   })
 
   it('JOIN: no page is put while it is deleted there, and no later launch lets a rule go', async () => {

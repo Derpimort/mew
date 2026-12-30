@@ -14,7 +14,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { createGbrainHttp } from '../../adapters/brain/gbrainHttp'
 import { parseRecord } from '../../adapters/brain/records'
 import { recordHash, slugOfRef } from '../../adapters/brain/recordRender'
-import { createMemoryOutboxLedger } from '../../adapters/brain/syncStore'
+import { NO_SYNC_STATE, createMemoryOutboxLedger } from '../../adapters/brain/syncStore'
 import type { BrainRecordPage } from '../../adapters/brain/types'
 import { consolidate, isDayEvent, isoWeekKey } from '../../domain/memory'
 import { refsOf } from '../../domain/memorySync'
@@ -44,6 +44,11 @@ describe.skipIf(!LIVE)('the brain outbox, live on the pinned gbrain', () => {
   let memory: MemoryEvent[] = []
   const disk = new Map<string, MemoryEvent>()
   const ledger = createMemoryOutboxLedger({ memory: disk })
+  /* an install that has read this brain's mew/meta, as after its first
+     launch: S6 sends pages only to a brain whose meta it has read */
+  const joined = (l: typeof ledger) =>
+    void l.setSyncState(`endpoint:${URL_}`, { ...NO_SYNC_STATE, brainId: `live-${run}` })
+  joined(ledger)
   const outbox = createBrainOutbox({
     openLedger: () => ledger,
     brain,
@@ -187,6 +192,7 @@ describe.skipIf(!LIVE)('the brain outbox, live on the pinned gbrain', () => {
       const disk = new Map<string, MemoryEvent>()
       const ledger = createMemoryOutboxLedger({ memory: disk })
       ledger.deviceId = async () => id
+      joined(ledger)
       const outbox = createBrainOutbox({
         openLedger: () => ledger,
         brain,

@@ -77,7 +77,8 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   are waiting, with one switch to keep it on this device, and offers back for 30 days a rule whose
   page was deleted in the brain. A device joining the brain later weighs such a page by date: a delete
   newer than its own change lets the rule go there too, and a newer change brings the page back. A
-  restore says when the brain's pages match the backup. With your own gbrain connected, MEW asks once
+  copied profile takes its own device id once it sees the other copy writing, so both machines' days
+  reach the brain. A restore says when the brain's pages match the backup. With your own gbrain connected, MEW asks once
   whether to keep memory there.
 
 ### Use your ChatGPT plan
