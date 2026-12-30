@@ -117,9 +117,6 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
 - MEW's count of how much work rolls over keeps working across the new year. From Monday 4 January
   it would have read the four weeks before as empty for a month, and with more than a year of
   history it mixed each week with the same week a year earlier. Weeks are now told apart by date.
-
-### Fixed
-
 - Switching "Where memory is kept" off and on again keeps every rule in step with your brain. While
   it is off, a rule you change still reaches a brain MEW has moved into, now as the same page MEW
   keeps there, and a launch with nothing changed writes nothing, also past 30 rules. Before, those
