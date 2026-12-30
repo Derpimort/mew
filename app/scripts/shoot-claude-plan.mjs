@@ -68,7 +68,7 @@ try {
     [
       'after that tap',
       { probe: setAside, keysAside: true },
-      ['so these turns count toward your plan'],
+      ['Claude Code then signs in with your plan wherever its own settings send it'],
       ['Use the environment as it is'],
     ],
     [
