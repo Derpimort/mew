@@ -3060,8 +3060,12 @@ export const useMew = create<MewState>((set, get) => {
     }, wait)
   }
   registerCloseFlush(() => backupDirty, flushBackup)
-  /* a reload and an update's restart write the backup that waits too */
-  beforeLeave(flushBackup)
+  /* a reload and an update's restart write the backup that waits too. A
+     disk DS-1 holds (an offer open, or a backup kept first) stays as it is
+     for the start that reads it: the page that goes keeps no copy and moves
+     no offer through the shell (PERF 6: a reload is what brings the shell's
+     calls, and the start after it keeps and offers the backup) */
+  beforeLeave(() => (get().settings.backupHold ? Promise.resolve() : flushBackup()))
   queueBackupSoon = queueBackup
   /* DS-1: the backup door's own lines; a new offer answers any earlier one */
   sayBackup = (message, settled) => {

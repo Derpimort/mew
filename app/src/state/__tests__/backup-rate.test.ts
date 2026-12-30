@@ -22,6 +22,11 @@ const disk = vi.hoisted(() => ({
   close: [] as { dirty: () => boolean; flush: () => Promise<void> }[],
   updateReady: null as ((version: string) => void) | null,
   restarts: [] as { chat: string[] }[][],
+  /* DS-1's held backup: the file on disk, the dated copies kept of it, and
+     whether the shell's calls are out (PERF 6: a start that read none) */
+  held: null as string | null,
+  kept: [] as string[],
+  shellOut: false,
 }))
 /* the brain outbox's hooks into the store, as the store hands them in */
 const outbox = vi.hoisted(() => ({ deps: null as { reconciled?: () => Promise<void> } | null }))
@@ -60,6 +65,14 @@ vi.mock('../../adapters/desktop', async () => {
     isTauri: () => true,
     setCaptureHotkey: async () => true,
     hasBackup: async () => true,
+    readBackup: async () => (disk.shellOut ? null : disk.held),
+    keepBackup: async (json: string) => {
+      if (disk.shellOut) return null
+      disk.kept.push(json)
+      return 'Documents/MEW/mew-backup-kept-2026-06-09.json'
+    },
+    desktopShellReady: async () => !disk.shellOut,
+    desktopShellLoaded: () => !disk.shellOut,
     writeBackup: async (json: string, opts: { dated?: boolean } = {}) => {
       disk.writes.push({ dated: opts.dated !== false, chat: JSON.parse(json).chat })
       return true
@@ -135,6 +148,9 @@ beforeEach(async () => {
   disk.close = []
   disk.updateReady = null
   disk.restarts = []
+  disk.held = null
+  disk.kept = []
+  disk.shellOut = false
   ;({ useMew } = await import('../store'))
 })
 afterEach(() => {
@@ -266,6 +282,36 @@ describe('PERF 22 — a chat line alone waits for its own window; the dated copy
     await vi.advanceTimersByTimeAsync(0)
     await reload
     expect(atReload).toEqual([fakeDb.chatAsc().map((m) => m.id)])
+  })
+
+  it('a reload with the backup on disk held writes nothing through the shell: the start after it keeps it', async () => {
+    /* a start whose shell's calls were out holds the backup on disk as it
+       is, its offer on mew-backup.json still owed (PERF 6, DS-1's keep) */
+    disk.held = JSON.stringify({ blocks: [], chat: [] })
+    disk.shellOut = true
+    fakeDb.blocks.set('b1', block('b1', '2026-06-10', 600, 660))
+    fakeDb.settings = {
+      brainRecords: false,
+      hasSeenOnboarding: true,
+      backupHold: 'keep',
+      backupOffer: 'mew-backup.json',
+    } as Settings
+    await st().hydrate()
+    await vi.advanceTimersByTimeAsync(2 * WINDOW)
+    expect(st().settings.backupHold).toBe('keep')
+    /* the shell's calls are in by the tap on "reload MEW" */
+    disk.shellOut = false
+    disk.writes = []
+    await st().speak('thanks')
+    await vi.advanceTimersByTimeAsync(WINDOW + 1_000)
+    const { reloadMew } = await import('../reloadMew')
+    const { writesSettled } = await import('../pendingWrites')
+    const reload = reloadMew(writesSettled, () => {})
+    await vi.advanceTimersByTimeAsync(0)
+    await reload
+    expect(disk.kept).toEqual([])
+    expect(disk.writes).toEqual([])
+    expect(st().settings).toMatchObject({ backupHold: 'keep', backupOffer: 'mew-backup.json' })
   })
 
   it("an update's restart writes the chat that waited before the installer runs", async () => {
