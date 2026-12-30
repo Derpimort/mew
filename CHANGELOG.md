@@ -219,8 +219,10 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   the same before the installer starts. A Windows shutdown or a Quit from the macOS Dock stops them
   too, and there the backup is the copy MEW last wrote. On Windows, ending MEW from Task Manager ends
   its brain and Claude Code with it.
-- With your Claude plan chosen in Settings, every turn through Claude Code counts toward the plan,
-  as Settings says, also on a computer whose environment holds an Anthropic API key or auth token.
+- With your Claude plan chosen in Settings and Claude Code signed in to it, every turn through
+  Claude Code counts toward the plan, also on a computer whose environment holds an Anthropic API
+  key or auth token. Settings names what Claude Code runs on: your plan, a key in your environment,
+  or the gateway you set, with where those turns are billed and the step that puts them on your plan.
 - Dates hold at the day's edges. A copy downloaded from Settings carries your own day in its name.
   An overnight event from your calendar holds the next morning until it ends, the way a range you
   type past midnight does, and one delete takes all of it, with one undo to bring it back. An hour

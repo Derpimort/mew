@@ -1,4 +1,4 @@
-import type { AgentProbe } from '../desktop'
+import type { AgentProbe, ClaudePlanRoute } from '../desktop'
 
 export function claudeNote(message: string): Error {
   return Object.assign(new Error(message), { mewNote: message })
@@ -64,10 +64,47 @@ export function claudeProbeFix(desktop: boolean, probe?: AgentProbe | null): str
   return state === 'ready' ? null : CLAUDE_PROBE_FIXES[state]
 }
 
-/** How the card words Claude Code's sign-in: its plan sign-in by name, any other kind
-    (a Console key, a token) plainly. */
-export function claudeSignedIn(authMethod?: string | null): string {
-  return authMethod === 'claude.ai' ? 'signed in with your Claude plan' : 'signed in'
+/** How the card says the route MEW starts Claude Code on (task 195): what its turns run on,
+    where they are billed, and the step that puts them on the plan. A route with no words
+    here leaves the sign-in Claude Code reports as the line. */
+export const CLAUDE_ROUTES: Record<ClaudePlanRoute, { said?: string; note?: string }> = {
+  asIs: {},
+  withoutKeys: {
+    note: 'MEW sets the ANTHROPIC_API_KEY and ANTHROPIC_AUTH_TOKEN in its environment aside for Claude Code here, so these turns count toward your plan.',
+  },
+  environmentKey: {
+    said: 'signed in with the key in your environment',
+    note: 'Claude Code here runs on the ANTHROPIC_API_KEY or ANTHROPIC_AUTH_TOKEN in the environment MEW starts from, and turns through it are billed to that key. For your Claude plan, run claude auth login in a terminal, sign in with your Claude account, and come back to MEW: MEW then sets that key aside for Claude Code here.',
+  },
+  gateway: {
+    said: 'running through your gateway',
+    note: 'Claude Code here sends its turns through the gateway in ANTHROPIC_BASE_URL, with the environment MEW starts from as it is, and they are billed where that gateway sends them. For your Claude plan, unset ANTHROPIC_BASE_URL in the environment MEW starts from, then restart MEW.',
+  },
+}
+
+/** The commands and variable names in the card's notes, which it sets as code. */
+export const CLAUDE_NOTE_CODES = [
+  'ANTHROPIC_API_KEY',
+  'ANTHROPIC_AUTH_TOKEN',
+  'ANTHROPIC_BASE_URL',
+  'claude auth login',
+]
+
+const routeLine = (route?: ClaudePlanRoute) =>
+  route && Object.hasOwn(CLAUDE_ROUTES, route) ? CLAUDE_ROUTES[route] : null
+
+/** How the card words Claude Code's sign-in: the route's own words where it has them, else
+    its plan sign-in by name and any other kind (a Console key, a token) plainly. */
+export function claudeSignedIn(authMethod?: string | null, route?: ClaudePlanRoute): string {
+  return (
+    routeLine(route)?.said ??
+    (authMethod === 'claude.ai' ? 'signed in with your Claude plan' : 'signed in')
+  )
+}
+
+/** The line under the sign-in for the route MEW starts Claude Code on, or null. */
+export function claudeRouteNote(route?: ClaudePlanRoute): string | null {
+  return routeLine(route)?.note ?? null
 }
 
 /* Fix lines Rust's claude_start answers with, passed to the user as written. Tauri rejects

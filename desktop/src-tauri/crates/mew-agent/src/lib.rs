@@ -316,15 +316,39 @@ pub struct PlanProbe {
 }
 
 /// Asks Claude Code at `path` which route the plan child takes (task 195). `status` runs a
-/// status probe: `read_status`, or a test's stand-in.
+/// status probe: `read_status`, or a test's stand-in. MEW asks only whether each variable is
+/// set, and reads only `loggedIn` and `authMethod` of Claude Code's answers.
 pub fn probe_plan_route(
     path: &Path,
     status: impl Fn(Command) -> Option<AuthStatus>,
 ) -> PlanProbe {
-    let route = PlanRoute::WithoutKeys;
-    PlanProbe {
+    let on = |route| PlanProbe {
         route,
         status: status(status_command(path, route)),
+    };
+    // A gateway: setting the two aside could send the plan sign-in to the gateway's host.
+    if set_in_environment(PLAN_ROUTE_GATEWAY) {
+        return on(PlanRoute::Gateway);
+    }
+    if !PLAN_ROUTE_UNSET.into_iter().any(set_in_environment) {
+        return on(PlanRoute::AsIs);
+    }
+    let set_aside = on(PlanRoute::WithoutKeys);
+    if set_aside.status.as_ref().is_some_and(AuthStatus::is_plan) {
+        return set_aside;
+    }
+    // No plan without the two: the child runs on what the environment holds. A cloud provider
+    // ranks above both, and then Claude Code's own answer names it.
+    let as_it_is = on(PlanRoute::EnvironmentKey);
+    let cloud = as_it_is.status.as_ref().and_then(|found| found.auth_method.as_deref())
+        == Some("third_party");
+    if cloud {
+        PlanProbe {
+            route: PlanRoute::AsIs,
+            ..as_it_is
+        }
+    } else {
+        as_it_is
     }
 }
 

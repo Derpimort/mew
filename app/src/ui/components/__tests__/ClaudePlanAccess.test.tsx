@@ -218,10 +218,8 @@ describe('Claude plan Settings card', () => {
   })
 
   it('the route lines are said in positive words', async () => {
-    const { CLAUDE_ROUTES } = (await import('../../../adapters/model/claudeProbe')) as unknown as {
-      CLAUDE_ROUTES?: Record<string, { said?: string; note?: string }>
-    }
-    const lines = Object.values(CLAUDE_ROUTES ?? {}).flatMap((line) => [line.said, line.note])
+    const { CLAUDE_ROUTES } = await import('../../../adapters/model/claudeProbe')
+    const lines = Object.values(CLAUDE_ROUTES).flatMap((line) => [line.said, line.note])
     expect(lines.filter(Boolean)).toHaveLength(5)
     for (const line of lines) expect((line ?? '').match(NEGATION)).toBeNull()
   })
