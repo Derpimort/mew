@@ -171,9 +171,9 @@
   top: 12px;
   left: 14px;
   font-family: 'JetBrains Mono', monospace;
-  font-size: 9px;
+  font-size: 10px;
   letter-spacing: 0.06em;
-  color: var(--faint);
+  color: var(--muted);
   border: 1px dashed var(--line);
   border-radius: 6px;
   padding: 3px 8px;
@@ -186,7 +186,7 @@
   align-items: center;
   gap: 6px;
   font-family: 'JetBrains Mono', monospace;
-  font-size: 9px;
+  font-size: 10px;
   color: var(--gold);
 }
 .stage-live::before {
@@ -708,7 +708,7 @@
   margin-top: 11px;
   white-space: nowrap;
   font-family: 'JetBrains Mono', monospace;
-  font-size: 9.5px;
+  font-size: 10px;
   color: var(--faint);
   border: 1px solid var(--line);
   border-radius: 999px;
@@ -758,7 +758,7 @@
 }
 .pri-range .xd {
   margin-left: 0.4em;
-  font-size: 9px;
+  font-size: 10px;
   font-weight: 700;
   letter-spacing: 0.06em;
   color: var(--gold);
@@ -812,10 +812,12 @@
 }
 .frail .vlabel {
   font-family: 'JetBrains Mono', monospace;
-  font-size: 8.5px;
+  font-size: 10px;
   letter-spacing: 0.16em;
   text-transform: uppercase;
-  color: var(--faint);
+  /* text that names something reads at 4.5:1 or more in both themes; --faint
+     is for hints you can skip */
+  color: var(--muted);
 }
 /* the thread box the pill expands into */
 .tbox {
@@ -851,11 +853,12 @@
 }
 .tgrp {
   font-family: 'JetBrains Mono', monospace;
-  font-size: 8px;
+  font-size: 10px;
   font-weight: 700;
   letter-spacing: 0.14em;
   text-transform: uppercase;
-  color: var(--faint);
+  /* a head names its group: --muted, as .frail .vlabel */
+  color: var(--muted);
   margin: 11px 0 6px;
   display: flex;
   align-items: center;
@@ -888,7 +891,7 @@
 }
 .trow .mm {
   font-family: 'JetBrains Mono', monospace;
-  font-size: 9px;
+  font-size: 10px;
   color: var(--muted);
   margin-top: 1px;
 }
@@ -1018,7 +1021,7 @@
 }
 .nxb-dl .n {
   font-family: 'JetBrains Mono', monospace;
-  font-size: 9px;
+  font-size: 10px;
   color: var(--muted);
   margin-top: 1px;
 }
@@ -1032,8 +1035,9 @@
 }
 .nxb-hl {
   font-family: 'JetBrains Mono', monospace;
-  font-size: 9px;
-  color: var(--faint);
+  font-size: 10px;
+  /* the hours are how the grid is read: 4.5:1 or more in both themes */
+  color: var(--muted);
 }
 .nxb-now {
   position: absolute;
@@ -1066,14 +1070,23 @@
   display: flex;
   flex-direction: column;
   justify-content: center;
+  /* a tile too short for its title and its time keeps the title whole: the time
+     wraps into a second column, past the tile's right edge, where the tile clips
+     it away (task 89) */
+  flex-wrap: wrap;
+  align-content: flex-start;
   gap: 1px;
   padding: 3px 8px;
   cursor: pointer;
 }
-/* thin slices (no room for a second line): trim padding so one clamped line still fits */
+/* thin slices (no room for a second line): trim padding so one clamped line still fits.
+   The shortest tile is 12 px, the 10 px title's whole line with a pixel to spare
+   above and below its glyphs (task 89); the grid draws a block under 31 minutes at
+   that height, so one starting right after it meets it a third of a pixel early */
 .nxb-blk.thin {
   padding: 0 7px;
   gap: 0;
+  min-height: 12px;
 }
 /* a focusable time block (tabbable in WeekColumns; Enter/Space opens its card).
    Blocks pack tightly in a lane, so the ring is a crisp 2px outline at a small
@@ -1093,25 +1106,32 @@
   text-overflow: ellipsis;
   line-height: 1.2;
 }
+/* each line keeps its whole box: a line that may not shrink is never clipped by its
+   own overflow, and a full-width line puts the next column outside the tile */
+.nxb-blk .t,
+.nxb-blk .m {
+  width: 100%;
+  flex-shrink: 0;
+}
 .nxb-blk .t.small {
-  font-size: 9.5px;
+  font-size: 10px;
   font-weight: 650;
 }
-/* the smallest blocks (≈≤35 min): shrink so a single line is still legible in ~10px */
+/* the smallest blocks (under 15 px): one 10 px line, in its whole 1.2 line box so
+   no glyph is cut (task 89) */
 .nxb-blk .t.tiny {
-  font-size: 8px;
-  line-height: 1;
+  font-size: 10px;
 }
 /* inline start time on a wide single-line block — Google's "9:00 Standup" density */
 .nxb-blk .t .ti {
   font-family: 'JetBrains Mono', monospace;
-  font-size: 0.86em;
+  font-size: 10px;
   font-weight: 600;
   opacity: 0.7;
 }
 .nxb-blk .m {
   font-family: 'JetBrains Mono', monospace;
-  font-size: 8.5px;
+  font-size: 10px;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -1235,7 +1255,7 @@
   width: 32px;
   text-align: right;
   font-family: 'JetBrains Mono', monospace;
-  font-size: 9.5px;
+  font-size: 10px;
   font-weight: 700;
   color: var(--gold);
   pointer-events: none;
@@ -1395,7 +1415,7 @@
   background: var(--panel);
   color: var(--ink);
   font-family: 'Hanken Grotesk', sans-serif;
-  font-size: 8.5px;
+  font-size: 10px;
   font-weight: 700;
   line-height: 12px;
   white-space: nowrap;
@@ -1411,7 +1431,7 @@
 }
 .wk-ghost-m {
   font-family: 'JetBrains Mono', monospace;
-  font-size: 8.5px;
+  font-size: 10px;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -1462,7 +1482,7 @@
 }
 .wk-preview-m {
   font-family: 'JetBrains Mono', monospace;
-  font-size: 9.5px;
+  font-size: 10px;
   color: var(--muted);
   margin-top: 3px;
   white-space: nowrap;
@@ -1582,7 +1602,8 @@
 .k {
   font-family: 'JetBrains Mono', monospace;
   font-weight: 700;
-  font-size: 0.92em;
+  /* a keycap is a touch smaller than its line, and never under 10 px (task 89) */
+  font-size: max(10px, 0.92em);
   color: var(--muted);
   border: 1px solid var(--line);
   border-radius: 4px;
@@ -1709,10 +1730,11 @@
   margin-top: 6px;
 }
 .cmdk-group-h {
-  font-size: 9.5px;
+  font-size: 10px;
   letter-spacing: 0.08em;
   text-transform: uppercase;
-  color: var(--faint);
+  /* a head names its group: --muted, as .frail .vlabel */
+  color: var(--muted);
   padding: 6px 10px 3px;
 }
 
@@ -1921,7 +1943,7 @@
   height: 17px;
   border-radius: 50%;
   border: 1px solid var(--line);
-  font-size: 9.5px;
+  font-size: 10px;
   flex: none;
 }
 .aks-dot.on {
@@ -2081,8 +2103,11 @@
 }
 .ob-art-cap {
   font-family: 'JetBrains Mono', monospace;
-  font-size: 7px;
-  letter-spacing: 0.14em;
+  font-size: 10px;
+  /* 'MIN LEFT' sits 5 units lower and a little tighter, so it clears the hub by
+     4.6 px and stays inside the ring (task 89) */
+  letter-spacing: 0.06em;
+  transform: translateY(5px);
   text-transform: uppercase;
   fill: var(--muted);
 }
@@ -2641,7 +2666,7 @@
   border: 0;
   background: none;
   font-family: var(--font-mono);
-  font-size: 9px;
+  font-size: 10px;
   line-height: 1.2;
   color: var(--muted);
   text-align: left;
@@ -2735,7 +2760,7 @@
   box-shadow: none;
   padding: 0 4px;
   font-family: var(--font-mono);
-  font-size: 9.5px;
+  font-size: 10px;
   font-weight: 600;
   color: var(--muted);
 }
@@ -3014,7 +3039,7 @@
 }
 .nx-clock .dp-grid th {
   padding: 3px 0;
-  font-size: 9.5px;
+  font-size: 10px;
   font-weight: 400;
   letter-spacing: 0.08em;
   text-transform: uppercase;
