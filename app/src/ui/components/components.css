@@ -21,6 +21,24 @@
   min-width: 0;
   min-height: 0;
 }
+/* Week: the week block (768 px tall) is centred in the stage while it fits
+   inside a 24 px band at top and bottom, so on a window 816 px tall or more
+   nothing moves. On a shorter window it starts below the top band instead of
+   rising into it, where the Focus/Week switch and the page links sit over the
+   day headers, and the stage scrolls to the rest of the week (auto margins
+   centre only while there is room). Across, nothing changes: a narrow
+   window's overflow stays clipped at the stage's edge, as before. */
+.left-stage.week-stage {
+  align-items: flex-start;
+  padding-block: 24px;
+  overflow-y: auto;
+  overflow-x: hidden;
+}
+/* the stage's ErrorBoundary wraps the week in a display: contents div, so the
+   week block is the flex item without being a direct child */
+.left-stage.week-stage .nxs1 {
+  margin-block: auto;
+}
 .brand {
   font-weight: 600;
   font-size: 16px;

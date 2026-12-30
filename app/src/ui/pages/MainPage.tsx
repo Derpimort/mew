@@ -46,7 +46,7 @@ export function MainPage() {
           </Suspense>
         </ErrorBoundary>
       )}
-      <div className="left-stage">
+      <div className={'left-stage' + (view === 'week' ? ' week-stage' : '')}>
         <div style={{ position: 'absolute', top: 20, left: 28, zIndex: 10 }}>
           {/* crisp wordmark — the GlitchText canvas mangled "MEW" at bold weight
               (autoFit + scatter in an 88px box); brand text renders clean */}

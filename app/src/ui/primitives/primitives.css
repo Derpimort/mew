@@ -887,9 +887,10 @@
 .set-grid {
   display: grid;
   /* minmax(0, …): a card's widest row can never push its column (and the page)
-     past the window. The row's text wraps; its controls (.rc) keep their width,
-     and the overlap proof (shoot-overlap.mjs, 961 to 1440 px, web and desktop)
-     checks they stay inside the card */
+     past the window. A row too narrow for its text and its controls puts the
+     controls on their own line (.set-row.fit below), and the overlap proof
+     (shoot-overlap.mjs, 961 to 1440 px, web and desktop) checks they stay
+     inside the card */
   grid-template-columns: minmax(0, 1.18fr) minmax(0, 1fr);
   gap: 18px;
   padding: 22px 28px 26px;
@@ -939,10 +940,26 @@
   font-size: 11.5px;
   color: var(--muted);
   margin-top: 1px;
+  /* a long address in a description (the brain's URL) breaks inside the card */
+  overflow-wrap: anywhere;
+}
+/* a Settings row (SetRow, .fit): its text keeps a readable measure, 24
+   characters a line or more, and controls that do not fit beside it take
+   their own line inside the card, right-aligned. A set of controls wider than
+   the card wraps itself (max-width), so nothing reaches past the card and the
+   page never scrolls sideways. shoot-overlap.mjs measures both. */
+.set-row.fit {
+  flex-wrap: wrap;
+  row-gap: 8px;
+}
+.set-row .rx {
+  flex: 1 1 24ch;
+  min-width: min(24ch, 100%);
 }
 .set-row .rc {
   margin-left: auto;
   flex: none;
   display: flex;
   align-items: center;
+  max-width: 100%;
 }

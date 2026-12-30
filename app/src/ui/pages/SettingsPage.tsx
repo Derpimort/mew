@@ -62,8 +62,8 @@ const VIS_LABEL = { details: 'details', busy: 'busy', hidden: 'hidden' } as cons
 function SetRow({ t, s, children }: { t: string; s?: string; children: ReactNode }) {
   const titleId = useId()
   return (
-    <div className="set-row">
-      <div style={{ minWidth: 0 }}>
+    <div className="set-row fit">
+      <div className="rx">
         <div className="rt" id={titleId}>
           {t}
         </div>
@@ -1586,7 +1586,18 @@ export function PrivacyModelCard() {
                 : 'MEW learns and applies on this device. A gbrain adds cross-session recall on top — off means nothing leaves this tab.'
         }
       >
-        <span style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+        {/* the controls wrap onto further lines, right-aligned, when the card is
+            narrower than all of them (brain on, 'My gbrain' with its URL field) */}
+        <span
+          style={{
+            display: 'flex',
+            flexWrap: 'wrap',
+            justifyContent: 'flex-end',
+            alignItems: 'center',
+            gap: 8,
+            minWidth: 0,
+          }}
+        >
           {/* the dot + word follow the EFFECTIVE brain — a live sidecar shows
               health here even with the toggle off; a dead one honestly shows
               nothing. The word states the mode so it's seen, not only hovered:
