@@ -104,7 +104,15 @@ export function useGridDrag(H: number, onArm: () => void): GridDrag {
     const el = e.currentTarget as HTMLElement
     el.focus({ preventScroll: true })
     pressRef.current = { startX: e.clientX, startY: e.clientY, armed: false }
-    const grabOffsetPx = e.clientY - el.getBoundingClientRect().top
+    /* the grab is measured from the block's start line, where the drop reads its
+       top (dropTarget), not from the tile's box: the tile is drawn 1.5 px below that
+       line, about 4 minutes of a 560 px day, which the 5-minute snap rounded into a
+       level carry landing 5 minutes late (task 89) */
+    const gridTop = gridRef.current?.getBoundingClientRect().top
+    const grabOffsetPx =
+      gridTop === undefined
+        ? e.clientY - el.getBoundingClientRect().top
+        : e.clientY - gridTop - (b.startMin / (24 * 60)) * H
     captureColumns()
     pressSeedRef.current = startDrag(b, grabOffsetPx)
   }
