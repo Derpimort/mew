@@ -6,7 +6,7 @@
    paperwork, partner time. */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import type { ChatMessage, MemoryEvent, PrefPayload, Tag } from '../types'
+import type { Block, ChatMessage, MemoryEvent, PrefPayload, Tag } from '../types'
 import {
   aiAdapterMock,
   brainMock,
@@ -29,11 +29,15 @@ import {
   dismissedMatchesFrom,
   observedCovered,
   parseObservedPref,
+  planDismissLine,
   planOfferPhrase,
+  relearnLine,
   taskRuleCovered,
 } from '../learn'
 import { ruleSource } from '../console'
 import { priorityOrder, priorityPref } from '../planPrefs'
+import { orderFor, orderGivesWay } from '../plannerTerms'
+import { scoreSlots } from '../scheduler'
 import { addDaysKey } from '../time'
 
 const TODAY = '2026-06-09' // a Tuesday
@@ -229,11 +233,163 @@ describe('PLANNER slice 8 — what the last four weeks say (pure)', () => {
   })
 })
 
+/* ── PLANNER 8 round 3: the manager's ruling on #268 ───────────────────
+   A kept "X after Y" is honoured by placement, keyless, in the domain: when
+   MEW picks X's time on a day that holds Y, X goes into the first fitting
+   slot after Y ends and the reply says why; a time the owner names for X
+   holds, and before Y the line says so with the slot after Y one tap away; a
+   day without Y places X as usual; with no room after Y inside the owner's
+   hours X goes where it fits and the line says the order gives way. Stated
+   and observed orders alike; fixed-time blocks stay where they are. */
+
+const SAT = '2026-06-13'
+const SUN = '2026-06-14'
+const MON = '2026-06-15'
+const THU = '2026-06-11'
+
+let b = 0
+const block = (day: string, title: string, tag: Tag, startMin: number, min: number): Block => ({
+  id: `b${b++}`,
+  title,
+  tag,
+  dayKey: day,
+  startMin,
+  endMin: startMin + min,
+  protected: false,
+  status: 'open',
+  calendarRefs: [],
+  estimateSource: 'user',
+})
+
+const ORDER_OBSERVED: PrefPayload = {
+  kind: 'ordering',
+  match: 'paperwork',
+  value: 'after partner time',
+  stated: 'on 3 days these four weeks you did paperwork right after partner time',
+  spec: { t: 'if-then', when: 'partner time is done', then: 'paperwork' },
+  source: 'observed',
+}
+const ORDER_STATED: PrefPayload = {
+  kind: 'ordering',
+  match: 'paperwork',
+  value: 'after partner time',
+  stated: 'paperwork after partner time',
+  source: 'stated',
+}
+
+const PAPERWORK = { title: 'paperwork', tag: 'work' as Tag, durationMin: 30 }
+const slotsWith = (blocks: Block[], prefs: PrefPayload[]) =>
+  scoreSlots(blocks, PAPERWORK, TODAY, 9 * 60 + 40, prefs)
+const pickOn = (day: string, blocks: Block[], prefs: PrefPayload[]) =>
+  slotsWith(blocks, prefs).find((c) => c.dayKey === day)
+
+const NEGATION = /\b(never|not|no|without|nothing|neither|nor|cannot)\b|\w+n't/gi
+
+describe('PLANNER 8 round 3 — a kept "X after Y" in placement (pure)', () => {
+  it('on a day that holds Y, MEW picks the first fitting slot after Y ends, and says why', () => {
+    const blocks = [block(SUN, 'partner time', 'private', 18 * 60, 60)]
+    expect(pickOn(SUN, blocks, [ORDER_OBSERVED])).toMatchObject({
+      startMin: 19 * 60,
+      endMin: 19 * 60 + 30,
+      why: 'after partner time, as you prefer',
+      after: 'partner time',
+    })
+    /* the slots before partner time step aside that day */
+    expect(
+      slotsWith(blocks, [ORDER_OBSERVED]).filter((c) => c.dayKey === SUN && c.startMin < 19 * 60)
+    ).toEqual([])
+    /* the day ranks as it did: its best score moves to the slot after Y */
+    const plain = slotsWith(blocks, []).filter((c) => c.dayKey === SUN)
+    expect(pickOn(SUN, blocks, [ORDER_OBSERVED])!.score).toBe(
+      Math.max(...plain.map((c) => c.score))
+    )
+  })
+
+  it('a stated order and one kept on a tap place alike', () => {
+    const blocks = [block(SUN, 'partner time', 'private', 18 * 60, 60)]
+    expect(slotsWith(blocks, [ORDER_STATED])).toEqual(slotsWith(blocks, [ORDER_OBSERVED]))
+    expect(orderFor('paperwork', [ORDER_STATED])).toEqual({
+      match: 'paperwork',
+      after: 'partner time',
+    })
+  })
+
+  it('a day without Y places X as usual', () => {
+    const blocks = [block(SUN, 'partner time', 'private', 18 * 60, 60)]
+    const day = (prefs: PrefPayload[]) => slotsWith(blocks, prefs).filter((c) => c.dayKey === SAT)
+    expect(day([ORDER_OBSERVED])).toEqual(day([]))
+    expect(day([ORDER_OBSERVED]).some((c) => c.after)).toBe(false)
+  })
+
+  it('with no room after Y inside the owner’s hours, X goes where it fits and says the order gives way', () => {
+    const blocks = [block(SUN, 'partner time', 'private', 21 * 60 + 30, 60)]
+    const pick = pickOn(SUN, blocks, [ORDER_OBSERVED])!
+    expect(pick.startMin).toBeLessThan(21 * 60 + 30)
+    expect(pick.after).toBeUndefined()
+    expect(pick.notes).toContainEqual({
+      kind: 'order',
+      text: 'before partner time, since your hours after it are full',
+    })
+  })
+
+  it('the first fitting slot after Y steps past a fixed-time block, which keeps its time', () => {
+    const call = block(SUN, 'team call', 'work', 19 * 60, 60)
+    const blocks = [block(SUN, 'partner time', 'private', 18 * 60, 60), call]
+    expect(pickOn(SUN, blocks, [ORDER_OBSERVED])).toMatchObject({
+      startMin: 20 * 60,
+      after: 'partner time',
+    })
+    expect(blocks[1]).toEqual(call)
+  })
+
+  it('a time named for X before Y gets one line; at or after Y, or on a day without Y, it holds quietly', () => {
+    const blocks = [block(SUN, 'partner time', 'private', 18 * 60, 60)]
+    const at = (day: string, startMin: number) =>
+      orderGivesWay(blocks, { title: 'paperwork', dayKey: day, startMin }, [ORDER_STATED])
+    expect(at(SUN, 10 * 60)?.note).toEqual({
+      kind: 'order',
+      text: 'before partner time, and you like paperwork after it',
+    })
+    expect(at(SUN, 19 * 60)).toBeNull()
+    expect(at(SUN, 20 * 60)).toBeNull()
+    expect(at(SAT, 10 * 60)).toBeNull()
+  })
+
+  it('reads an "after" order only: a batching rule, or another item, has nothing to follow', () => {
+    expect(
+      orderFor('admin', [
+        { kind: 'ordering', match: 'admin', value: 'batch', stated: 'batch my admin' },
+      ])
+    ).toBeNull()
+    expect(orderFor('partner time', [ORDER_STATED])).toBeNull()
+  })
+
+  it('every line the order and the offers say is positive', () => {
+    const blocks = [block(SUN, 'partner time', 'private', 21 * 60 + 30, 60)]
+    const lines = [
+      pickOn(SUN, [block(SUN, 'partner time', 'private', 18 * 60, 60)], [ORDER_OBSERVED])!.why,
+      ...pickOn(SUN, blocks, [ORDER_OBSERVED])!.notes!.map((n) => n.text),
+      orderGivesWay(blocks, { title: 'paperwork', dayKey: SUN, startMin: 9 * 60 }, [ORDER_STATED])!
+        .note.text,
+      planDismissLine(ORDER_OBSERVED),
+      planDismissLine(priorityPref('work', 3, 'evidence', 'work')),
+      relearnLine('work as a priority'),
+    ]
+    for (const line of lines) expect(line.match(NEGATION)).toBeNull()
+  })
+})
+
 const pristine = useMew.getState()
 
-const boot = async (memory: MemoryEvent[]) => {
+const boot = async (memory: MemoryEvent[], blocks: Block[] = []) => {
   vi.setSystemTime(TUE(9, 40))
-  await freshStore(useMew, { at: TUE(9, 40), memory, settings: { sustenance: 'off' }, pristine })
+  await freshStore(useMew, {
+    at: TUE(9, 40),
+    memory,
+    blocks,
+    settings: { sustenance: 'off' },
+    pristine,
+  })
 }
 /* the learn pass rides a regular tick, never the boot tick */
 const tickAt = (d: Date) => {
@@ -378,6 +534,24 @@ describe('PLANNER slice 8 — offered, then confirmed, through the real store', 
     })
   })
 
+  it('a name inside the one the owner said is only renumbered: "deep work" leaves work observed', async () => {
+    await boot([...workWeeks(), stated(priorityPref('fitness', 1, 'priorities: fitness'), 0)])
+    tickAt(TUE(9, 41))
+    tap(offers()[0], 'confirm')
+    const evidence = observedWork()!.stated
+    expect(observedWork()).toMatchObject({ value: 'priority 2' })
+    useMew.getState().saveStandingPref(priorityPref('deep work', 3, 'deep work matters too'))
+
+    await say('put deep work first')
+    expect(priorityOrder(rulebook())).toEqual(['deep work', 'fitness', 'work'])
+    expect(observedWork()).toMatchObject({ value: 'priority 3', stated: evidence })
+    expect(rulebook().find((p) => p.match === 'deep work')).toMatchObject({
+      value: 'priority 1',
+      source: 'stated',
+      stated: 'put deep work first',
+    })
+  })
+
   it('"forget that" anywhere else stays a shrug', async () => {
     await boot(workWeeks())
     tickAt(TUE(9, 41))
@@ -431,5 +605,158 @@ describe('PLANNER slice 8 — offered, then confirmed, through the real store', 
     expect(rulebook().some((p) => p.kind === 'ordering')).toBe(false)
     await say('undo that')
     expect(rulebook().find((p) => p.kind === 'ordering')?.source).toBe('observed')
+  })
+})
+
+describe('PLANNER 8 round 3 — the kept order when MEW plans, keyless (real store)', () => {
+  const keepOrder = async (blocks: Block[] = []) => {
+    await boot(eveningsInOrder(), blocks)
+    tickAt(TUE(9, 41))
+    tap(offers()[0], 'confirm')
+  }
+  const on = (day: string, title: string) =>
+    useMew.getState().blocks.find((x) => x.dayKey === day && x.title === title)
+  const mewBodies = () =>
+    useMew
+      .getState()
+      .chat.filter((m) => m.role === 'mew')
+      .map((m) => m.body)
+
+  it('the tester’s case: partner time moved to 18:00 Sunday, then "plan paperwork on sunday" lands after 19:00', async () => {
+    await keepOrder()
+    await say('plan partner time on sunday')
+    await say('move partner time on sunday to 18:00')
+    expect(on(SUN, 'partner time')).toMatchObject({ startMin: 18 * 60, endMin: 19 * 60 })
+
+    await say('plan paperwork on sunday')
+    expect(on(SUN, 'paperwork')).toMatchObject({ startMin: 19 * 60, endMin: 19 * 60 + 30 })
+    expect(lastMew()).toBe(
+      'Done — Sunday 19:00–19:30 is held for paperwork (your usual) — after partner time, as you prefer.'
+    )
+    /* partner time keeps the time the owner gave it */
+    expect(on(SUN, 'partner time')).toMatchObject({ startMin: 18 * 60, endMin: 19 * 60 })
+  })
+
+  it('a time the owner names before Y holds; the line says so and the slot after Y is one tap away', async () => {
+    await keepOrder([block(MON, 'partner time', 'private', 18 * 60, 60)])
+    await say('plan paperwork on monday at 10am')
+    expect(on(MON, 'paperwork')).toMatchObject({ startMin: 10 * 60 })
+    expect(mewBodies().at(-2)).toBe(
+      'Done — Monday 10:00–10:30 is held for paperwork (your usual) — before partner time, and you like paperwork after it; the other option is Monday 19:00–19:30, one tap away on screen.'
+    )
+    const offer = useMew.getState().chat.at(-1)!
+    expect(offer.body).toBe(
+      'paperwork is held Monday 10:00–10:30 (before partner time, and you like paperwork after it), and Monday 19:00–19:30 is the other option.'
+    )
+    /* the one tap puts it after partner time */
+    await useMew.getState().pickChoice(offer.id, offer.choices!.find((c) => c.id === 'alt')!.id)
+    await settle((ms) => vi.advanceTimersByTime(ms))
+    expect(on(MON, 'paperwork')).toMatchObject({ startMin: 19 * 60 })
+  })
+
+  it('a move to a named time before Y holds too, with the same line and the same one tap', async () => {
+    await keepOrder([
+      block(SUN, 'partner time', 'private', 18 * 60, 60),
+      block(SUN, 'paperwork', 'work', 19 * 60, 30),
+    ])
+    await say('move paperwork on sunday to 10:00')
+    expect(on(SUN, 'paperwork')).toMatchObject({ startMin: 10 * 60 })
+    expect(mewBodies().at(-2)).toBe(
+      'Moved — paperwork now lives Sunday at 10:00 — before partner time, and you like paperwork after it. The other option is Sunday 19:00–19:30, one tap away on screen.'
+    )
+  })
+
+  it('with the hours after Y full, X goes where it fits and the line says the order gives way', async () => {
+    await keepOrder([block(THU, 'partner time', 'private', 21 * 60 + 30, 60)])
+    await say('plan paperwork on thursday')
+    expect(on(THU, 'paperwork')!.startMin).toBeLessThan(21 * 60 + 30)
+    expect(mewBodies().find((m) => m.startsWith('Done — Thursday'))).toContain(
+      '— before partner time, since your hours after it are full'
+    )
+  })
+
+  it('a stated order holds the same way, and a fixed-time block after Y keeps its time', async () => {
+    const partner = block(SUN, 'partner time', 'private', 18 * 60, 60)
+    const call = block(SUN, 'team call', 'work', 19 * 60, 60)
+    await boot([], [partner, call])
+    useMew.getState().saveStandingPref(ORDER_STATED)
+    await say('plan paperwork on sunday')
+    expect(on(SUN, 'paperwork')).toMatchObject({ startMin: 20 * 60 })
+    expect(lastMew()).toContain('— after partner time, as you prefer')
+    expect(on(SUN, 'team call')).toEqual(call)
+    expect(on(SUN, 'partner time')).toEqual(partner)
+  })
+
+  it('a day without Y places X as usual', async () => {
+    const plan = async (kept: boolean) => {
+      if (kept) await keepOrder([block(SUN, 'partner time', 'private', 18 * 60, 60)])
+      else await boot(eveningsInOrder(), [block(SUN, 'partner time', 'private', 18 * 60, 60)])
+      await say('plan paperwork on saturday')
+      return { at: on(SAT, 'paperwork')!.startMin, line: lastMew() }
+    }
+    const usual = await plan(false)
+    expect(await plan(true)).toEqual(usual)
+    expect(usual.line).not.toContain('partner time')
+  })
+})
+
+describe('PLANNER 8 round 3 — the offer, the chips and the receipt (real store)', () => {
+  it('after "let me learn it" the offer comes back: only an offer made after it counts', async () => {
+    await boot(workWeeks())
+    tickAt(TUE(9, 41))
+    const [first] = offers()
+    tap(first, 'dismiss')
+    tickAt(new Date(2026, 5, 10, 9, 40))
+    expect(offers()).toHaveLength(1)
+
+    useMew.getState().reEnableRule('work as a priority')
+    expect(lastMew()).toBe(relearnLine('work as a priority'))
+    tickAt(new Date(2026, 5, 11, 9, 40))
+    const again = offers()
+    expect(again).toHaveLength(2)
+    expect(again[1].payload?.match).toBe('work as a priority')
+    expect(again[1].body).toBe(first.body)
+    /* the new offer counts: still one offer for the pattern from here */
+    tickAt(new Date(2026, 5, 12, 9, 40))
+    expect(offers()).toHaveLength(2)
+  })
+
+  it('"undo that" after "let me learn it" sets the pattern aside again, and the pass stays quiet', async () => {
+    await boot(workWeeks())
+    tickAt(TUE(9, 41))
+    tap(offers()[0], 'dismiss')
+    useMew.getState().reEnableRule('work as a priority')
+    await say('undo that')
+    expect(dismissedMatchesFrom(useMew.getState().memory)).toContain('work as a priority')
+    tickAt(new Date(2026, 5, 10, 9, 40))
+    expect(offers()).toHaveLength(1)
+  })
+
+  it('"leave it off" and "keep it loose" each say what happens next', async () => {
+    await boot(workWeeks())
+    tickAt(TUE(9, 41))
+    tap(offers()[0], 'dismiss')
+    expect(lastMew()).toBe(
+      'Okay — work stays off your priorities, and I\'ll leave it there. "Let me learn it" in Settings, under what I\'ve picked up about you, brings the offer back.'
+    )
+
+    await boot(eveningsInOrder())
+    tickAt(TUE(9, 41))
+    tap(offers()[0], 'dismiss')
+    expect(lastMew()).toBe(
+      'Okay — paperwork stays loose, placed wherever it fits best. "Let me learn it" in Settings, under what I\'ve picked up about you, brings the offer back.'
+    )
+    expect(relearnLine('paperwork after partner time')).toBe(
+      "Learning paperwork after partner time again: when what you do shows it, I'll offer it once more, and a tap keeps it."
+    )
+  })
+
+  it('kept as the first priority, the receipt says what is true and names no way up', async () => {
+    await boot(workWeeks())
+    tickAt(TUE(9, 41))
+    tap(offers()[0], 'confirm')
+    expect(lastMew()).toBe(
+      'Got it — work is your first priority: 1 work. "Forget that" lets it go.'
+    )
   })
 })

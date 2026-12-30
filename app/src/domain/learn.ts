@@ -479,6 +479,24 @@ export function observedCovered(
   return null
 }
 
+/** Where the owner lets MEW learn a pattern again: the memory console's
+    section in Settings. */
+const RELEARN_PLACE = `"Let me learn it" in Settings, under what I've picked up about you,`
+
+/** The line after "leave it off" / "keep it loose" on a planner offer: what
+    MEW does from here, and the one tap that brings the offer back. */
+export function planDismissLine(pref: PrefPayload): string {
+  return pref.kind === 'priority'
+    ? `Okay — ${pref.match} stays off your priorities, and I'll leave it there. ${RELEARN_PLACE} brings the offer back.`
+    : `Okay — ${pref.match} stays loose, placed wherever it fits best. ${RELEARN_PLACE} brings the offer back.`
+}
+
+/** The line after "let me learn it": the pattern is open to learn again, and
+    what the owner sees next. */
+export function relearnLine(match: string): string {
+  return `Learning ${match} again: when what you do shows it, I'll offer it once more, and a tap keeps it.`
+}
+
 /** The one-tap offer for a planner pattern: the evidence, then the ask. */
 export function planOfferPhrase(c: PlanCandidate): string {
   const ask =

@@ -256,8 +256,21 @@ describe('PLANNER slice 2 — the ranking a reorder needs', () => {
         'deep work',
         'reading list',
       ])
-    ).toEqual(['paperwork', 'work', 'deep work'])
+    ).toEqual(['paperwork', 'deep work'])
     expect(namedIn('put reading first', ['reading list', 'read'])).toEqual([])
+  })
+
+  it('a shorter entry inside a longer one said is left with the longer one, both ways', () => {
+    /* a longer entry, against a shorter word that was said */
+    expect(namedIn('put reading first', ['reading list', 'reading'])).toEqual(['reading'])
+    /* a shorter entry, inside a longer phrase that was said */
+    expect(namedIn('put deep work first', ['work', 'deep work'])).toEqual(['deep work'])
+    expect(namedIn('deep work, then deep work again', ['work', 'deep work'])).toEqual(['deep work'])
+    /* said on its own as well, the shorter entry is named too */
+    expect(namedIn('deep work first, then work', ['work', 'deep work'])).toEqual([
+      'work',
+      'deep work',
+    ])
   })
 
   it('moving one entry keeps the others in order; a new entry joins at its rank', () => {

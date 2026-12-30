@@ -194,7 +194,9 @@ import {
   detectPlanPrefs,
   observedCovered,
   parseObservedPref,
+  planDismissLine,
   planOfferPhrase,
+  relearnLine,
   taskRuleCovered,
   type PlanCandidate,
   type RuleCandidate,
@@ -296,6 +298,7 @@ import {
   placementTiers,
   type Placement,
 } from '../domain/placement'
+import { orderGivesWay, orderKeptText } from '../domain/plannerTerms'
 import { planAcross, type PlanItem } from '../domain/planAcross'
 import type { ReplyPreviewCtx } from '../domain/replyPreview'
 import { createNotifier, type NotifyActionId } from '../adapters/notify'
@@ -2634,6 +2637,39 @@ export const useMew = create<MewState>((set, get) => {
      a pick after the week moved still means the same thing through the rules
      floor. Parked like the drift ask, so it lands right after the turn's reply. */
   let pendingAltMsgs: ChatMessage[] = []
+  /* PLANNER 8 (the manager's ruling on #268): a block at a time the owner
+     named (in words, by a standing time rule, or by a drag), before the Y
+     their "X after Y" puts first that day. The time stands: this gives the
+     line that says so, and the first fitting slot after Y as the one-tap
+     alternative (null when the owner's hours after Y are full). Null when the
+     order holds or the day has no Y. */
+  function orderAfterNamed(
+    all: Block[],
+    landed: Block,
+    prefs: PrefPayload[]
+  ): { note: PlacementNote; alternative: Placement | null } | null {
+    const gives = orderGivesWay(all, landed, prefs)
+    if (!gives) return null
+    const s = get()
+    const now = new Date(s.nowMs)
+    const kept = scoreSlots(
+      all.filter((b) => b.id !== landed.id),
+      { title: landed.title, tag: landed.tag, durationMin: week.duration(landed) },
+      dayKey(now),
+      minOfDay(now),
+      prefs,
+      undefined,
+      undefined,
+      undefined,
+      s.settings.meetingBufferMin ?? 0,
+      plannableOf(s.settings)
+    ).find((c) => c.dayKey === landed.dayKey && c.after != null)
+    return {
+      note: gives.note,
+      alternative: kept ? { ...kept, tier: 'fits', notes: [] } : null,
+    }
+  }
+
   function offerAlternative(
     placedId: string,
     alt: Placement,
@@ -3190,8 +3226,13 @@ export const useMew = create<MewState>((set, get) => {
     const rulebook = activePrefsFrom(s.memory, brainOn() ? brainPrefs : null)
     const covered = taskRuleCovered(confirmedRulesFrom(s.memory), rulebook)
     const dismissed = dismissedMatchesFrom(s.memory)
+    /* an offer already in the log is never made twice; one the owner opened
+       again with "let me learn it" (payload.relearn) has stopped counting */
     const offered = (match: string) =>
-      s.chat.some((m) => m.nudgeType === 'learn-offer' && m.payload?.match === match)
+      s.chat.some(
+        (m) =>
+          m.nudgeType === 'learn-offer' && m.payload?.match === match && m.payload.relearn == null
+      )
     const candidate = detectTaskRules(s.memory, covered, dismissed).find((c) => !offered(c.match))
     if (candidate) {
       post([learnOfferMsg(candidate)])
@@ -3813,6 +3854,10 @@ export const useMew = create<MewState>((set, get) => {
          picked, and the best slot they say nothing about, as the one tap */
       let pickNotes: PlacementNote[] = []
       let pickAlt: Placement | null = null
+      /* PLANNER 8: the block MEW's pick follows by the owner's "X after Y" */
+      let pickAfter: string | undefined
+      /* a time the owner named (in this message, or by a standing time rule) */
+      const named = prefd.startMin != null && !bg
       if (start == null && !bg) {
         const occupied = existing ? blocks.filter((b) => b.id !== existing.id) : blocks
         q = {
@@ -3845,6 +3890,7 @@ export const useMew = create<MewState>((set, get) => {
           (c) => c.dayKey === key && (p.window == null || c.startMin >= eveningFrom(key))
         )
         if (best) start = best.startMin
+        pickAfter = best?.after
         if (best?.notes?.length) {
           pickNotes = best.notes
           const clean = slots.find((c) => !c.notes?.length)
@@ -3922,9 +3968,16 @@ export const useMew = create<MewState>((set, get) => {
             })
         }
         if (mealAlt) alternatives.push({ placedId: moved.id, ...mealAlt })
+        const orderAlt = !mealAlt && named ? orderAfterNamed(blocks, moved, prefs) : null
+        if (orderAlt?.alternative)
+          alternatives.push({
+            placedId: moved.id,
+            alternative: orderAlt.alternative,
+            notes: [orderAlt.note],
+          })
         const back = putBacks.at(-1)?.id === moved.id && dayWord(existing.dayKey, todayKey)
         lines.push(
-          `moved ${p.title.split('—')[0].trim()} to ${key === todayKey ? 'today' : fmtDowLong(key)} ${fmtTime(moved.startMin)}–${fmtTime(moved.endMin)}${clashPart}${mealAlt ? `; the other option is ${placementLabel(mealAlt.alternative, todayKey)}, one tap away on screen` : ''}${back ? `; putting it back at ${fmtTime(existing.startMin)} is one tap away on screen` : ''}`
+          `moved ${p.title.split('—')[0].trim()} to ${key === todayKey ? 'today' : fmtDowLong(key)} ${fmtTime(moved.startMin)}–${fmtTime(moved.endMin)}${pickAfter && !named ? ` — ${orderKeptText(pickAfter)}` : ''}${orderAlt ? ` — ${orderAlt.note.text}` : ''}${clashPart}${mealAlt ? `; the other option is ${placementLabel(mealAlt.alternative, todayKey)}, one tap away on screen` : ''}${orderAlt?.alternative ? `; the other option is ${placementLabel(orderAlt.alternative, todayKey)}, one tap away on screen` : ''}${back ? `; putting it back at ${fmtTime(existing.startMin)} is one tap away on screen` : ''}`
         )
         continue
       }
@@ -3994,6 +4047,7 @@ export const useMew = create<MewState>((set, get) => {
               : []),
             ...found.best.notes,
           ]
+          pickAfter = found.best.after
           alternative = found.alternative
         }
       }
@@ -4052,9 +4106,20 @@ export const useMew = create<MewState>((set, get) => {
         alternative = mealAlt.alternative
         keepNotes = mealAlt.notes
       }
+      /* PLANNER 8 (the manager's ruling on #268): a time the owner names for X
+         stands; when it lands before the Y their order puts first, the line
+         says so and the first slot after Y is the one-tap alternative */
+      const orderAlt = !mealAlt && named ? orderAfterNamed(blocks, placed, prefs) : null
+      if (orderAlt) {
+        landNotes = [...landNotes, orderAlt.note]
+        if (orderAlt.alternative) {
+          alternative = orderAlt.alternative
+          keepNotes = [...keepNotes.filter((n) => n.kind !== 'order'), orderAlt.note]
+        }
+      }
       if (alternative) alternatives.push({ placedId: placed.id, alternative, notes: keepNotes })
       lines.push(
-        `${landKey === todayKey ? 'today' : fmtDowLong(landKey)} ${fmtTime(placed.startMin)}–${fmtTime(placed.endMin)} is held for ${p.title}${week.isBackground(placed) ? ' (running in the background)' : ''}${credit ? ` — ${credit}` : applied.length ? ' (your standing rule)' : usual ? ' (your usual)' : ''}${placed.due != null ? ` · due ${fmtTime(placed.due)}` : ''}${landNotes.length ? ` — ${notesText(landNotes)}` : ''}${clashPart}${alternative ? `; the other option is ${placementLabel(alternative, todayKey)}${dayWord(alternative.dayKey, todayKey) ? ', one tap away on screen' : ''}` : ''}`
+        `${landKey === todayKey ? 'today' : fmtDowLong(landKey)} ${fmtTime(placed.startMin)}–${fmtTime(placed.endMin)} is held for ${p.title}${week.isBackground(placed) ? ' (running in the background)' : ''}${credit ? ` — ${credit}` : applied.length ? ' (your standing rule)' : usual ? ' (your usual)' : ''}${placed.due != null ? ` · due ${fmtTime(placed.due)}` : ''}${pickAfter && !named ? ` — ${orderKeptText(pickAfter)}` : ''}${landNotes.length ? ` — ${notesText(landNotes)}` : ''}${clashPart}${alternative ? `; the other option is ${placementLabel(alternative, todayKey)}${dayWord(alternative.dayKey, todayKey) ? ', one tap away on screen' : ''}` : ''}`
       )
     }
     for (const f of frees) {
@@ -4707,6 +4772,8 @@ export const useMew = create<MewState>((set, get) => {
        contradict its siblings about whether the other side can shift */
     const prefs = activePrefsFrom(s.memory, brainOn() ? brainPrefs : null)
     let start = toStartMin
+    /* PLANNER 8: the block a slot MEW picked follows by the owner's order */
+    let moveAfter: string | undefined
     /* relative shift against the block's current start, clamped to the day so
        "an hour earlier" can't push it below midnight or past its end (#320) */
     if (start == null && relStartMin != null) {
@@ -4738,8 +4805,10 @@ export const useMew = create<MewState>((set, get) => {
         bufferMin, // #302: keep the moved block shy of external meetings
         hours // #22: the owner's plannable day
       ).find((c) => c.dayKey === toKey)
-      if (best) start = best.startMin
-      else {
+      if (best) {
+        start = best.startMin
+        moveAfter = best.after
+      } else {
         const slot = week.findFreeSlot(
           blocks.filter((b) => b.id !== target.id),
           toKey,
@@ -4765,6 +4834,7 @@ export const useMew = create<MewState>((set, get) => {
           landKey = found.best.dayKey
           landNotes = found.best.notes
           landAlt = found.alternative
+          moveAfter = found.best.after
         }
       }
     }
@@ -4813,6 +4883,15 @@ export const useMew = create<MewState>((set, get) => {
             todayKey
           )
         : false
+    /* PLANNER 8 (the manager's ruling on #268): the owner's own time before
+       the Y their order puts first stands; the line says so, and the slot
+       after Y is the one tap */
+    const ownTime = offerBack !== 'none' && (toStartMin != null || relStartMin != null)
+    const orderAlt = ownTime ? orderAfterNamed(moved, landedBlock, prefs) : null
+    if (orderAlt) {
+      landNotes = [...landNotes, orderAlt.note]
+      landAlt ??= orderAlt.alternative
+    }
     const altOffered = landAlt ? offerAlternative(target.id, landAlt, todayKey, landNotes) : false
     /* slice 1b: the owner's own time over held time stands, with the way back */
     const held =
@@ -4854,7 +4933,7 @@ export const useMew = create<MewState>((set, get) => {
         : []
     const ownWords = windowNote ? [...sharedWords, windowNote] : sharedWords
     /* one sentence: where it lives, then what it costs; the period closes it */
-    const notePart = `${landNotes.length ? ` — ${notesText(landNotes)}` : ''}${clashPart}${ownWords.length ? ` — it ${notesText(ownWords)}` : ''}`
+    const notePart = `${moveAfter ? ` — ${orderKeptText(moveAfter)}` : ''}${landNotes.length ? ` — ${notesText(landNotes)}` : ''}${clashPart}${ownWords.length ? ` — it ${notesText(ownWords)}` : ''}`
     return `Moved — ${target.title.split('—')[0].trim()} now lives ${landKey === todayKey ? 'today' : fmtDowLong(landKey)} at ${fmtTime(start)}${notePart}.${landAlt ? ` The other option is ${placementLabel(landAlt, todayKey)}${altOffered ? ', one tap away on screen' : ''}.` : ''}${moveAsk ? ' The options for that overlap are on screen.' : ''}${target.external ? ' It is your own copy now; your calendar keeps the original.' : ''}${backOffered ? ` Putting it back at ${fmtTime(target.startMin)} is one tap away on screen.` : ''}`
   }
 
@@ -6245,10 +6324,16 @@ export const useMew = create<MewState>((set, get) => {
   /** The receipt for a kept observed rule. It carries the rule, so "forget
       that" as the very next message lets exactly this one go. */
   function learnedReceipt(pref: PrefPayload): ChatMessage {
+    const ranked = rulebookNow()
+    const line = priorityLine(ranked) ?? `1 ${pref.match}`
+    /* PLANNER 8 round 3: a priority that is already first has no way up to name */
+    const first = priorityOrder(ranked)[0]?.trim().toLowerCase() === pref.match.trim().toLowerCase()
     const body =
-      pref.kind === 'priority'
-        ? `Got it — ${pref.match} is on your priorities: ${priorityLine(rulebookNow()) ?? `1 ${pref.match}`}. "Put ${pref.match} first" moves it up; "forget that" lets it go.`
-        : `Got it — I'll plan ${pref.match} ${pref.value}. "Forget that" lets it go.`
+      pref.kind !== 'priority'
+        ? `Got it — I'll plan ${pref.match} ${pref.value}. "Forget that" lets it go.`
+        : first
+          ? `Got it — ${pref.match} is your first priority: ${line}. "Forget that" lets it go.`
+          : `Got it — ${pref.match} is on your priorities: ${line}. "Put ${pref.match} first" moves it up; "forget that" lets it go.`
     return { ...mewMsg(body), payload: { learnedKind: pref.kind, learnedMatch: pref.match } }
   }
 
@@ -8683,6 +8768,10 @@ export const useMew = create<MewState>((set, get) => {
                take a snapshot either. */
             snapshotForUndo()
             logMemory({ kind: 'dismissed_rule', dayKey: todayKey, rule: { match } })
+            /* PLANNER 8 round 3: a planner offer set aside says what happens
+               next, and where the offer comes back from */
+            const pref = typeof payload.pref === 'string' ? parseObservedPref(payload.pref) : null
+            if (pref) post([mewMsg(planDismissLine(pref))])
             markUndoLeft()
           }
           resolveNudge(msgId, label)
@@ -9550,6 +9639,22 @@ export const useMew = create<MewState>((set, get) => {
       const gone = new Set(drop)
       set((s) => ({ memory: s.memory.filter((e) => !gone.has(e.id)) }))
       persistDeleteMemory(drop)
+      /* PLANNER 8 round 3: the offer turned away is still in the chat, and the
+         learn pass makes no offer the log already holds, so it stops counting
+         here: only an offer made from now on keeps the pass from asking */
+      const at = get().nowMs
+      const reopened: ChatMessage[] = []
+      set((s) => ({
+        chat: s.chat.map((m) => {
+          if (m.nudgeType !== 'learn-offer' || m.payload?.match !== match) return m
+          if (m.payload.relearn != null) return m
+          const next = { ...m, payload: { ...m.payload, relearn: at } }
+          reopened.push(next)
+          return next
+        }),
+      }))
+      if (reopened.length) persistChat(reopened)
+      post([mewMsg(relearnLine(match))])
       markUndoLeft()
     },
     keptRules() {

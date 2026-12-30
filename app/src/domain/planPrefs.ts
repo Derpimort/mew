@@ -158,16 +158,27 @@ export function priorityChanges(
 
 /** The entries of `order` the owner's words name, each as a whole word or
     phrase ("put reading first" names reading, and leaves "reading list" alone
-    unless it says it). */
+    unless it says it). The longest entries read first, and the words each one
+    names are spent: "then deep work" names deep work, and the work inside it
+    stays with deep work. Returned in `order`'s own order. */
 export function namedIn(said: string, order: readonly string[]): string[] {
-  const words = ` ${said.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ')} `
-  return order.filter((m) => {
-    const w = m
+  const norm = (t: string) =>
+    t
       .toLowerCase()
       .replace(/[^\p{L}\p{N}]+/gu, ' ')
       .trim()
-    return !!w && words.includes(` ${w} `)
-  })
+  let words = ` ${norm(said)} `
+  const named = new Set<string>()
+  const longestFirst = [...order].sort((a, b) => norm(b).length - norm(a).length)
+  for (const m of longestFirst) {
+    const w = norm(m)
+    if (!w || !words.includes(` ${w} `)) continue
+    named.add(m)
+    /* spend every place it is said, so a shorter entry reads only its own
+       (`w` holds letters, digits and single spaces only) */
+    words = words.replace(new RegExp(`(?<= )${w}(?= )`, 'gu'), '\u0000')
+  }
+  return order.filter((m) => named.has(m))
 }
 
 /** `order` with `match` at rank `to` (1 = first; 'last' = the end). A match

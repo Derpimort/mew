@@ -218,7 +218,17 @@ export function memoryConsole(input: ConsoleInputs): MemoryConsoleData {
 
   const brainMark = (p: PrefPayload) =>
     brainOnly?.has(prefKey(p)) ? { fromBrain: true as const } : {}
-  const standingRules: StandingRuleView[] = prefs.map((p) => ({
+  /* PLANNER 8 round 3: the priorities read as one run in rank order, 1 first,
+     where the first of them sits; every other rule keeps its place (newest
+     first, as the rulebook comes) */
+  const ranked = prioritiesFrom(prefs)
+  const firstRanked = prefs.findIndex((p) => ranked.includes(p))
+  const unranked = prefs.filter((p) => !ranked.includes(p))
+  const listed =
+    firstRanked < 0
+      ? prefs
+      : [...unranked.slice(0, firstRanked), ...ranked, ...unranked.slice(firstRanked)]
+  const standingRules: StandingRuleView[] = listed.map((p) => ({
     match: p.match,
     value: prefValueText(p),
     stated: p.stated,
@@ -226,7 +236,7 @@ export function memoryConsole(input: ConsoleInputs): MemoryConsoleData {
     ...brainMark(p),
   }))
   /* PLANNER slice 2: the planner's rules, grouped for the console's sections */
-  const priorities: PriorityView[] = prioritiesFrom(prefs).map((p, i) => ({
+  const priorities: PriorityView[] = ranked.map((p, i) => ({
     rank: i + 1,
     match: p.match,
     pref: p,
