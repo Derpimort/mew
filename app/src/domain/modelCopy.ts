@@ -15,6 +15,9 @@ import type { Block, ConnectedCalendar, PrefPayload } from './types'
 /** Outside text, by its words in lower case, each with the form the model reads. */
 export type Outside = ReadonlyMap<string, string>
 
+/* a block or an inbox capture (SEC 5c): a title and the marks of where it came from */
+type Worded = Pick<Block, 'title' | 'external' | 'takenFrom' | 'titleFrom'>
+
 /** The run of outside text that counts as reaching the model: 12 characters in a row
     of it, outside the quoted lines the renderer wrote. */
 export const LEAK_RUN = 12
@@ -30,7 +33,7 @@ const standsOut = (name: string) =>
 
 /* the names the owner's own blocks carry, in lower case (the owner wrote those words);
    each distinct title once: a year holds thousands of blocks and a few hundred names */
-function ownNamesOf(blocks: readonly Block[]): Set<string> {
+function ownNamesOf(blocks: readonly Worded[]): Set<string> {
   const titles = new Set(
     blocks.filter((b) => wordsFrom(b) == null).map((b) => b.title.toLowerCase())
   )
@@ -47,12 +50,14 @@ function ownNamesOf(blocks: readonly Block[]): Set<string> {
     - a name under three characters.
     A brain line MEW holds reads as the brain's. A standing rule's match that keeps
     where its words came from (markOf, brainMarkOf) reads quoted the same way for as
-    long as the rule stands, after the event or the line is gone. */
+    long as the rule stands, after the event or the line is gone. So (SEC 5c) does an
+    inbox capture's title that keeps its mark, while the capture stands. */
 export function outsideOf(
   blocks: readonly Block[],
   calendars: readonly ConnectedCalendar[],
   brainLines: readonly string[] = [],
-  rules: readonly PrefPayload[] = []
+  rules: readonly PrefPayload[] = [],
+  captures: readonly Worded[] = []
 ): Map<string, string> {
   const names = (title: string) => NAME_FORMS.map((form) => form(title))
   const own = ownNamesOf(blocks)
@@ -69,7 +74,7 @@ export function outsideOf(
       for (const t of new Set(names(p.match))) add(t, modelTitle(marked, calendars, t))
     } else if (p.fromBrain) add(p.match, quoted('brain', p.match))
   }
-  for (const b of blocks) {
+  for (const b of [...blocks, ...captures]) {
     const from = wordsFrom(b)
     if (from == null || seen.has(`${from}\n${b.title}`)) continue
     seen.add(`${from}\n${b.title}`)
@@ -204,8 +209,8 @@ export function titled(
 /* the week's marked words as markOf reads them: each calendar and title once, in the
    week's order, kept per week (a series' days are placed against one week). A short
    title one of the owner's own blocks also carries is left out. */
-const markedIn = new WeakMap<readonly Block[], { n: number; words: [string, string][] }>()
-function markedOf(blocks: readonly Block[]): [string, string][] {
+const markedIn = new WeakMap<readonly Worded[], { n: number; words: [string, string][] }>()
+function markedOf(blocks: readonly Worded[]): [string, string][] {
   const kept = markedIn.get(blocks)
   if (kept && kept.n === blocks.length) return kept.words
   let own: Set<string> | undefined
@@ -228,8 +233,9 @@ function markedOf(blocks: readonly Block[]): [string, string][] {
     as its mark, so its match reads quoted after the event goes; so does (SEC 5d) a
     block placed or retitled under those words, whoever chose them. A short title one
     of the owner's own blocks also carries reads as written in the week, and marks
-    nothing. */
-export function markOf(text: string, blocks: readonly Block[]): string | undefined {
+    nothing. `blocks` may be inbox captures too (SEC 5c): their marked titles count
+    as an event's. */
+export function markOf(text: string, blocks: readonly Worded[]): string | undefined {
   const low = compared(text)
   return markedOf(blocks).find(([, old]) => repeatsIn(old, low))?.[0]
 }

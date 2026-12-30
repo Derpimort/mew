@@ -34,9 +34,11 @@ export const wordsFrom = (
 
 /** SEC 5d (task 222): the marks a copy or a split's next part keeps of `b`: an event's
     words stay the calendar's as an event's own copy (takenFrom, as before SEC 5d), and
-    words that only repeat an invite stay that (titleFrom), so the new piece plans and
-    yields as `b` does. */
-export const keptMarks = (b: Block): Pick<Block, 'takenFrom' | 'titleFrom'> => ({
+    words that only repeat an invite stay that (titleFrom). SEC 5c (task 218): the same
+    two marks pass from a block to the inbox capture made of it, and back. */
+export const keptMarks = (
+  b: Pick<Block, 'external' | 'takenFrom' | 'titleFrom'>
+): Pick<Block, 'takenFrom' | 'titleFrom'> => ({
   takenFrom: b.external?.calId ?? b.takenFrom,
   titleFrom: b.titleFrom,
 })
