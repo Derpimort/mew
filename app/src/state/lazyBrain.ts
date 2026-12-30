@@ -34,6 +34,10 @@ export interface LazyBrain {
       in the same queue as every other call, from the values it closed over
       when it was asked for. */
   ingestPage(build: (stack: BrainStack) => BrainPage | null): Promise<void>
+  /** Send a page that is the owner's own word: a rule they set, confirmed or
+      let go. It is no history of the sample week, so `hears` does not hold
+      it (task 108); the outbox sends the same rule as a record. */
+  ingestWord(page: BrainPage): Promise<void>
   /** Load the chunk (the queue runs when it lands). Resolves with the stack,
       or null when the brain is off or the chunk did not arrive; never
       rejects. A brain that is off loads nothing. */
@@ -57,8 +61,8 @@ export interface LazyBrainHooks {
   /** task 108: while it answers false, no call that carries content (a page
       with its timeline and links, a link read, a recall query) reaches the
       brain: each answers as a disabled port, and nothing is kept to send
-      later. The records' calls are the outbox's, which waits on its own
-      `ready`. */
+      later. The owner's word goes by `ingestWord`, and the records' calls
+      are the outbox's, which waits on its own `ready`. */
   hears?: () => boolean
 }
 
@@ -192,6 +196,7 @@ export function lazyBrain(
         async () => null,
         async () => null
       ),
+    ingestWord: (page) => call((p) => p.ingest(page), done, done),
     loaded: () => live()?.port ?? null,
     missed: () => missed,
   }
