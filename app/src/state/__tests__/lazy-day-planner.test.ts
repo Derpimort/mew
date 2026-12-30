@@ -362,6 +362,48 @@ describe('PLANNER slice 6 — the day planner loads after first paint', () => {
     }
   })
 
+  it('"plan paperwork this week" while the planner chunk is out says a reload brings it, and the week stays as it is (task 169)', async () => {
+    vi.doMock('../../domain/dayProposal', () => {
+      throw new Error('chunk load failed')
+    })
+    try {
+      const { useMew } = await coldStore(TUE(9, 0), true)
+      useMew.setState({
+        memory: [
+          {
+            id: 'pref-paperwork',
+            ts: TUE(8, 0).getTime(),
+            kind: 'preference',
+            dayKey: TODAY,
+            pref: {
+              kind: 'budget',
+              match: 'paperwork',
+              value: 'at least 3h a week',
+              stated: 'at least 3h of paperwork a week',
+              spec: { t: 'budget', unit: 'min', floor: 180 },
+              source: 'stated',
+            },
+          },
+        ],
+      })
+      await useMew.getState().speak('plan paperwork this week')
+      const line = useMew
+        .getState()
+        .chat.filter((m) => m.role === 'mew')
+        .at(-1)!.body
+      expect(line).toBe(
+        'The day planner is one reload away: reloading MEW brings it, and the week stays as it is.'
+      )
+      expect(line).not.toMatch(NEGATION)
+      expect(useMew.getState().blocks).toEqual([])
+      /* a name with no budget keeps today's path, which needs no planner */
+      await useMew.getState().speak('plan reading this week')
+      expect(useMew.getState().blocks.map((b) => b.title)).toEqual(['reading'])
+    } finally {
+      vi.doUnmock('../../domain/dayProposal')
+    }
+  })
+
   it('while the planner chunk is out: "this and following" says it short, and the which-block ask\'s "both" stays live until the chunk lands (task 138)', async () => {
     let fail = true
     vi.doMock('../../domain/dayProposal', async (importOriginal) => {
