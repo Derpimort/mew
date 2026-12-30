@@ -152,17 +152,20 @@ describe('task 86 (b): a length and a window, said as a fact', () => {
   })
 
   /* lunch is a meal, so a single placement reads the meal window ahead of a
-     flex window (scheduler.ts); the planner's fit check reads the flex rule */
-  it('weighed in: "does today fit?" reads lunch as the documented rule has it', async () => {
+     flex window (scheduler.ts); the planner's fit check reads the flex rule.
+     Today's first-run week already holds "Lunch, away from screen", and the
+     fit check leaves a rule out on a day that holds its block, so the check
+     reads tomorrow, which holds none */
+  it('weighed in: "will tomorrow fit?" reads lunch as the documented rule has it', async () => {
     await documented('remember lunch between 11:00 and 13:30 for 45 min')
-    await say('does today fit?')
+    await say('will tomorrow fit?')
     const asDocumented = receipt()
     expect(asDocumented, 'the fit check weighs a rule in').not.toMatch(
       /Tell me the shape of your day/
     )
     await boot()
     await say('lunch is 45 minutes, any time between 11:00 and 13:30')
-    await say('does today fit?')
+    await say('will tomorrow fit?')
     expect(receipt()).toBe(asDocumented)
   })
 })
