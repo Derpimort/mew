@@ -1005,6 +1005,20 @@ export interface MewState {
 
 /* ── helpers ──────────────────────────────────────────────────────── */
 
+/** PERF 3: in dev builds and tests every block the store writes or loads is
+    frozen, with the lists and objects it holds, so a change made in place
+    throws where it is made instead of slipping past persistBlocks, which
+    compares blocks by object. A production build drops this. */
+function frozenBlock(b: Block): Block {
+  if (import.meta.env.DEV) deepFreeze(b)
+  return b
+}
+function deepFreeze(v: unknown): void {
+  if (!v || typeof v !== 'object' || Object.isFrozen(v)) return
+  Object.freeze(v)
+  for (const x of Object.values(v)) deepFreeze(x)
+}
+
 function mewMsg(body: string, observation?: string): ChatMessage {
   return { id: uid(), role: 'mew', body, ts: nowFn(), ...(observation ? { observation } : {}) }
 }
@@ -1764,8 +1778,40 @@ export const useMew = create<MewState>((set, get) => {
   registerCloseFlush(() => backupDirty, flushBackup)
 
   /* persistence helpers (fire-and-forget; IndexedDB failures must never block the week) */
+
+  /* PERF 3 (S1): the block rows storage holds, by id, as the very objects last
+     written or loaded. The store never changes a block in place (every change
+     is a new object; dev builds freeze each one, see frozenBlocks), so a block
+     whose object is the one stored is unchanged: a change writes the rows it
+     touched and deletes the ones that left, never the whole history. A write
+     that fails writes everything on the next change, and a delete that fails
+     goes again with it, so storage heals as it did when every change wrote
+     every row. */
+  let storedBlocks = new Map<string, Block>()
+  let rewriteAll = false
+  const deleteAgain = new Set<string>()
+  /** Storage was just loaded with or wholly replaced by `blocks` (a launch, a
+      restore or an import, the first seed): they are its rows now. */
+  const blocksStored = (blocks: readonly Block[]) => {
+    storedBlocks = new Map(blocks.map((b) => [b.id, frozenBlock(b)]))
+    rewriteAll = false
+    deleteAgain.clear()
+  }
   const persistBlocks = (blocks: Block[]) => {
-    storage.putBlocks(blocks).catch(() => {})
+    const next = new Map(blocks.map((b) => [b.id, frozenBlock(b)]))
+    const put = rewriteAll ? blocks : blocks.filter((b) => storedBlocks.get(b.id) !== b)
+    const gone = [...storedBlocks.keys(), ...deleteAgain].filter((id) => !next.has(id))
+    storedBlocks = next
+    rewriteAll = false
+    deleteAgain.clear()
+    if (put.length)
+      storage.putBlocks(put).catch(() => {
+        rewriteAll = true
+      })
+    if (gone.length)
+      storage.deleteBlocks([...new Set(gone)]).catch(() => {
+        for (const id of gone) deleteAgain.add(id)
+      })
     queueBackup()
   }
   const persistChat = (msgs: ChatMessage[]) => storage.putChat(msgs).catch(() => {})
@@ -2760,7 +2806,6 @@ export const useMew = create<MewState>((set, get) => {
             .map((b) => back.get(b.id) ?? b),
           ...adds,
         ])
-        if (gone.size) storage.deleteBlocks([...gone]).catch(() => {})
         const links = restored
           .filter((b) => b.external)
           .map((b) => `${b.external!.calId}:${b.external!.eventId}`)
@@ -4484,7 +4529,6 @@ export const useMew = create<MewState>((set, get) => {
       nowMs: nowFn(),
     })
     persistBlocks(kept)
-    storage.deleteBlocks(ids).catch(() => {})
     if (dropEv.size) persistDeleteMemory([...dropEv])
     markUndoLeft()
     dismissExternal(targets) // an external we deleted stays gone across a re-sync
@@ -5088,7 +5132,6 @@ export const useMew = create<MewState>((set, get) => {
       .filter((b) => !removeIds.has(b.id))
       .map((b) => (b.id === keep.id ? run.merged : b))
     setBlocks(next)
-    storage.deleteBlocks(run.removeIds).catch(() => {})
     noteReferentId(keep.id) // the merged block is now "it"
     const n = run.removeIds.length + 1
     const base = baseOf(keep.title)
@@ -5976,7 +6019,6 @@ export const useMew = create<MewState>((set, get) => {
       )
     set({ blocks: kept, nowMs: nowFn() })
     persistBlocks(kept)
-    storage.deleteBlocks([...drop]).catch(() => {})
     const base = target.title.split('—')[0].trim()
     const when = target.dayKey === todayKey ? 'today' : fmtDowLong(target.dayKey)
     return `Removed — ${base} from ${when} on (${tail.length} block${tail.length === 1 ? '' : 's'}); the earlier ones stay.`
@@ -6669,7 +6711,6 @@ export const useMew = create<MewState>((set, get) => {
     const kept = s.blocks.filter((b) => !keep.has(b.id))
     set({ blocks: kept, nowMs: nowFn() })
     persistBlocks(kept)
-    storage.deleteBlocks(removed.map((b) => b.id)).catch(() => {})
     const fromCal = removed.filter((b) => b.external).length
     /* a whole-series sweep reads as "gym × 24", not 24 listed times */
     const seriesRemoved = removed.filter((b) => b.recurringBlockId).length
@@ -6962,7 +7003,6 @@ export const useMew = create<MewState>((set, get) => {
     if (removed.length) {
       set({ blocks: kept })
       persistBlocks(kept)
-      storage.deleteBlocks(removed.map((b) => b.id)).catch(() => {})
     }
     const scopeLabel =
       scope === 'today'
@@ -7056,7 +7096,6 @@ export const useMew = create<MewState>((set, get) => {
         .filter((b) => b.external)
         .map((b) => `${b.external!.calId}:${b.external!.eventId}`)
     )
-    if (added.length) storage.deleteBlocks(added.map((b) => b.id)).catch(() => {})
     if (snap.captures.length) persistCaptures(snap.captures)
     persistDeleteCaptures(addedCaptureIds)
     persistDeleteMemory(droppedMemIds)
@@ -7549,6 +7588,10 @@ export const useMew = create<MewState>((set, get) => {
       connectSidecarBrain()
       connectShellTray()
       const loaded = await storage.load()
+      /* PERF 3: what storage holds now, the base every later change is
+         compared with (a restore or an import replaced the tables just
+         before this load, so its full write is already done) */
+      blocksStored(loaded.blocks)
       if (loaded.blocks.length === 0 && loaded.memory.length === 0) {
         const s = seed(new Date(nowFn()))
         set({
@@ -7560,6 +7603,8 @@ export const useMew = create<MewState>((set, get) => {
           hydrated: true,
           nowMs: nowFn(),
         })
+        /* the first seed fills empty tables: a full write */
+        blocksStored(s.blocks)
         await Promise.all([
           storage.putBlocks(s.blocks),
           storage.putMemory(s.memory),
@@ -9825,11 +9870,8 @@ export const useMew = create<MewState>((set, get) => {
 
       const before = get().blocks
       const merged = mergePull(before, events, [cal], win, dismissedSet())
-      const kept = new Set(merged.blocks.map((b) => b.id))
-      const removedIds = before.filter((b) => !kept.has(b.id)).map((b) => b.id)
       set({ blocks: merged.blocks })
       persistBlocks(merged.blocks)
-      if (removedIds.length) storage.deleteBlocks(removedIds).catch(() => {})
 
       const optionalCount = events.filter((e) => e.optional).length
       /* all-day entries arrive as day labels now (#27) — only monthly/yearly
@@ -9920,13 +9962,11 @@ export const useMew = create<MewState>((set, get) => {
         matrix: Object.fromEntries(Object.entries(s.settings.matrix).filter(([k]) => k !== calId)),
       }
       /* drop this calendar's inbound blocks from the week */
-      const removed = s.blocks.filter((b) => b.external?.calId === calId).map((b) => b.id)
       const blocks = s.blocks.filter((b) => b.external?.calId !== calId)
       /* no live google left ⇒ nothing to reconnect to — the pause dies with it */
       const liveLeft = settings.calendars.some((c) => c.kind === 'live' && c.provider === 'google')
       set({ settings, blocks, ...(liveLeft ? {} : { needsReconnect: false }) })
       persistSettings(settings)
-      if (removed.length) storage.deleteBlocks(removed).catch(() => {})
       persistBlocks(blocks)
       if (!wasLiveGoogle) return // .ics imports have nothing remote to clean up
       /* best-effort: remove the events MEW pushed there, then forget the ledger */
@@ -9962,11 +10002,11 @@ export const useMew = create<MewState>((set, get) => {
           now: new Date(nowFn()),
           dismissed: dismissedSet(),
           getBlocks: () => get().blocks,
-          setBlocks: (blocks, removedIds) => {
+          setBlocks: (blocks) => {
             prePull ??= get().blocks
             set({ blocks })
+            /* the rows a pull removed leave storage with this write */
             persistBlocks(blocks)
-            if (removedIds.length) storage.deleteBlocks(removedIds).catch(() => {})
           },
           loadSyncMap: () => storage.loadSyncMap(),
           saveSyncMap: (put, removeIds) => storage.saveSyncMap(put, removeIds),
@@ -10032,10 +10072,7 @@ export const useMew = create<MewState>((set, get) => {
       const prev = s.blocks
       const pulled = mergePull(prev, listing, [cal], syncWindow(new Date(s.nowMs)), dismissedSet())
       if (pulled.added || pulled.updated || pulled.removed) {
-        const kept = new Set(pulled.blocks.map((b) => b.id))
-        const removedIds = prev.filter((b) => !kept.has(b.id)).map((b) => b.id)
         setBlocks(pulled.blocks)
-        if (removedIds.length) storage.deleteBlocks(removedIds).catch(() => {})
         offerRescues(prev)
       }
     },
