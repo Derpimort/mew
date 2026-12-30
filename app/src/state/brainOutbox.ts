@@ -64,6 +64,7 @@ import { isDayEvent } from '../domain/memory'
 import { dayKey } from '../domain/time'
 import type { LearnedRule } from '../domain/prefs'
 import type { MemoryEvent, PrefPayload } from '../domain/types'
+import { isSeedRow } from '../domain/seedRow'
 import { BrainRejected } from '../adapters/brain/types'
 import { logger } from '../adapters/logger'
 import { brainRecordsOn, type BrainSync, type BrainSyncDeps } from './brainSync'
@@ -276,10 +277,12 @@ export function createBrainOutbox(deps: BrainSyncDeps): BrainSync {
     if (ref.rec === 'weekly_summary')
       return { rec: ref.rec, period: ref.week, by: device, events: rows }
     /* A restored mark carries the event onto this install's page even when
-       its origin has already dropped its own copy. */
-    for (const mark of eventMarks) {
+       its origin has already dropped its own copy. A demo row (DS-1) never
+       reaches a page, as a row or as a mark: an undo or a restore on the demo
+       week marks it here, and those marks stay on this device. */
+    const marks = eventMarks.filter((mark) => mark.day === ref.day && !isSeedRow(mark))
+    for (const mark of marks) {
       if (
-        mark.day === ref.day &&
         mark.by === device &&
         mark.state === 'restored' &&
         mark.event &&
@@ -293,7 +296,7 @@ export function createBrainOutbox(deps: BrainSyncDeps): BrainSync {
       period: ref.day,
       by: device,
       events: rows,
-      marks: eventMarks.filter((mark) => mark.day === ref.day),
+      marks,
     }
   }
 
@@ -511,9 +514,11 @@ export function createBrainOutbox(deps: BrainSyncDeps): BrainSync {
       const ownIds = new Set(own?.rec === 'events' ? own.events.map((event) => event.id) : [])
       const ref: PageRef = { rec: 'events', day }
       const slug = slugOfRef(ref, device)
+      /* a row of this device's that its page lacks; the demo week's history
+         is on no page (DS-1), so it marks none */
       if (
         !queued.has(slug) &&
-        events.some((event) => event.by === device && !ownIds.has(event.id))
+        events.some((event) => event.by === device && !ownIds.has(event.id) && !isSeedRow(event))
       ) {
         const now = deps.now()
         await s.mark([dirtyRow(key, slug, ref, now, now + debounceFor(ref))])
@@ -1087,6 +1092,9 @@ export function createBrainOutbox(deps: BrainSyncDeps): BrainSync {
       await reseed(key, device)
       state = { ...NO_SYNC_STATE }
     }
+    /* DS-1: a first read of a brain moved in elsewhere, not this device's
+       own move picked up again (that one may have sent its rows already) */
+    const joiningElsewhere = state.brainId === null && !state.moving
     if (state.moving) {
       /* the move wrote mew/meta and stopped before it read it back, or
          another device moved this brain in meanwhile: either way it is done.
@@ -1110,8 +1118,14 @@ export function createBrainOutbox(deps: BrainSyncDeps): BrainSync {
       deps.movedIn?.({ rules: refs.length - days, days })
     }
     /* this device's first read of a brain moved in elsewhere: what it
-       holds joins what the brain holds */
-    if (state.brainId === null) await markUnlanded(key, device)
+       holds joins what the brain holds (a seed's demo history let go first) */
+    if (state.brainId === null) {
+      if (joiningElsewhere) {
+        await deps.joining?.()
+        if (moved()) return
+      }
+      await markUnlanded(key, device)
+    }
     state = { ...state, brainId: meta.brainId, readOnly: false }
 
     /* the change feed from the cursor; once a boot, from the start with the
