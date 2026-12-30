@@ -277,10 +277,12 @@ export function createBrainOutbox(deps: BrainSyncDeps): BrainSync {
     if (ref.rec === 'weekly_summary')
       return { rec: ref.rec, period: ref.week, by: device, events: rows }
     /* A restored mark carries the event onto this install's page even when
-       its origin has already dropped its own copy. */
-    for (const mark of eventMarks) {
+       its origin has already dropped its own copy. A demo row (DS-1) never
+       reaches a page, as a row or as a mark: an undo or a restore on the demo
+       week marks it here, and those marks stay on this device. */
+    const marks = eventMarks.filter((mark) => mark.day === ref.day && !isSeedRow(mark))
+    for (const mark of marks) {
       if (
-        mark.day === ref.day &&
         mark.by === device &&
         mark.state === 'restored' &&
         mark.event &&
@@ -294,7 +296,7 @@ export function createBrainOutbox(deps: BrainSyncDeps): BrainSync {
       period: ref.day,
       by: device,
       events: rows,
-      marks: eventMarks.filter((mark) => mark.day === ref.day),
+      marks,
     }
   }
 
