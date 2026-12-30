@@ -1256,6 +1256,12 @@ export const SERIES_ONE = 'series-one-'
     nothing, for the rest of the week), '|', and the rule's name (or nothing,
     for every rule) follow */
 export const RULE_FIT = 'rule-fit-'
+/** Task 106 (review M2): the count in place once a tap answered it: the
+    tap's line takes the count's place, and the taps go (the same options,
+    none, as option-previews' guard lists) */
+function fitAnswered(here: RuleFitHere, line: string): RuleFitHere {
+  return { ...here, body: line, choices: [] }
+}
 /** Task 106 (review M2): where a rule changed outside chat shows its count */
 export type RuleFitPlace = 'meal' | 'console'
 export interface RuleFitHere {
@@ -12206,7 +12212,7 @@ export const useMew = create<MewState>((set, get) => {
          undo step, and its line takes the count's place */
       set({
         ruleFitHere: choiceId.startsWith(RULE_FIT)
-          ? { ...here, body: fitToRule(choiceId.slice(RULE_FIT.length)), choices: [] }
+          ? fitAnswered(here, fitToRule(choiceId.slice(RULE_FIT.length)))
           : null,
       })
     },
