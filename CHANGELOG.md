@@ -199,8 +199,9 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   one MEW reading and writing it.
 - Quitting MEW from the tray or the macOS app menu writes the backup that waits first, then stops
   MEW's brain and Claude Code, so nothing of MEW's keeps running after it. Installing an update does
-  the same before the installer starts. On Windows, ending MEW from Task Manager ends its brain and
-  Claude Code with it.
+  the same before the installer starts. A Windows shutdown or a Quit from the macOS Dock stops them
+  too, and there the backup is the copy MEW last wrote. On Windows, ending MEW from Task Manager ends
+  its brain and Claude Code with it.
 - Disconnecting a Google calendar removes each event MEW put there in one request: a sync that runs
   at the same moment leaves that calendar to the disconnect, which cleans it up and then forgets it.
 - A budget named for a kind of time counts every block of that kind. "At most 20h of work a week"
