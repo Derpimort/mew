@@ -16,16 +16,25 @@ const dir = mkdtempSync(join(tmpdir(), 'mew-release-guard-'))
 after(() => rmSync(dir, { recursive: true, force: true }))
 let n = 0
 
-// wix === undefined -> no bundle.windows.wix.version at all
-function conf(version, wix) {
+// wix === undefined -> no bundle.windows.wix.version at all; pubkey -> plugins.updater.pubkey
+function conf(version, wix, pubkey) {
   const file = join(dir, `tauri.${n++}.conf.json`)
   const bundle = wix === undefined ? {} : { windows: { wix: { version: wix } } }
-  writeFileSync(file, JSON.stringify({ productName: 'MEW', version, bundle }))
+  const plugins = pubkey === undefined ? undefined : { updater: { pubkey, endpoints: [] } }
+  writeFileSync(file, JSON.stringify({ productName: 'MEW', version, bundle, plugins }))
   return file
 }
-function run(file, ...args) {
-  const r = spawnSync(process.execPath, [SCRIPT, '--conf', file, ...args], { encoding: 'utf8' })
+// the signing variables come from the case alone, never from the shell that runs it
+const { HAS_SIGNING_KEY: _has, TAURI_SIGNING_PRIVATE_KEY: _key, ...QUIET_ENV } = process.env
+function runWith(env, file, ...args) {
+  const r = spawnSync(process.execPath, [SCRIPT, '--conf', file, ...args], {
+    encoding: 'utf8',
+    env: { ...QUIET_ENV, ...env },
+  })
   return { code: r.status, out: r.stdout + r.stderr }
+}
+function run(file, ...args) {
+  return runWith({}, file, ...args)
 }
 function passes(r, ...needles) {
   assert.equal(r.code, 0, r.out)
@@ -150,4 +159,52 @@ test('unknown mode, unreadable config and a config without a version fail', () =
 
 test('the committed tauri.conf.json passes --shape (version + MSI version agree)', () => {
   passes(run(COMMITTED_CONF, '--shape'), /is CalVer/, /matches/)
+})
+
+// The updater's signing (task 189). desktop.yml resolves HAS_SIGNING_KEY from the
+// TAURI_SIGNING_PRIVATE_KEY secret ('true' or 'false').
+const PLACEHOLDER = 'REPLACE_WITH_TAURI_SIGNER_PUBLIC_KEY'
+const SIGNING = { HAS_SIGNING_KEY: 'true' }
+
+test('the placeholder pubkey with a signing key configured fails --promotion and --tag, saying what to do', () => {
+  const f = conf('2026.9.0', '26.9.0', PLACEHOLDER)
+  for (const args of [['--promotion'], ['--tag', 'v2026.9.0']]) {
+    const r = runWith(SIGNING, f, ...args)
+    fails(r, /plugins\.updater\.pubkey/, /placeholder/, /\.key\.pub/)
+  }
+  // the signing key itself in the environment counts the same
+  fails(runWith({ TAURI_SIGNING_PRIVATE_KEY: 'k' }, f, '--promotion'), /placeholder/)
+  // --shape checks the shape alone
+  passes(runWith(SIGNING, f, '--shape'), /is CalVer/)
+})
+
+test('the placeholder pubkey with no signing key passes and says this build cannot self-update', () => {
+  const f = conf('2026.9.0', '26.9.0', PLACEHOLDER)
+  for (const env of [{}, { HAS_SIGNING_KEY: 'false' }]) {
+    const promoted = runWith(env, f, '--promotion')
+    passes(promoted, /clean release version/, /cannot self-update/)
+    assert.equal(promoted.out.match(/cannot self-update/g).length, 1, promoted.out)
+    passes(runWith(env, f, '--tag', 'v2026.9.0'), /matches tag/, /cannot self-update/)
+  }
+})
+
+test('an empty pubkey is named as empty, with a signing key and without', () => {
+  const f = conf('2026.9.0', '26.9.0', '')
+  for (const args of [['--promotion'], ['--tag', 'v2026.9.0']]) {
+    const r = runWith(SIGNING, f, ...args)
+    fails(r, /plugins\.updater\.pubkey is empty while a signing key is configured/, /\.key\.pub/)
+    assert.doesNotMatch(r.out, /placeholder/)
+  }
+  const quiet = runWith({}, f, '--promotion')
+  passes(quiet, /plugins\.updater\.pubkey is empty and no signing key is configured/, /cannot self-update/)
+  assert.doesNotMatch(quiet.out, /placeholder/)
+})
+
+test('a real pubkey passes with a signing key configured, and says nothing about self-update', () => {
+  const f = conf('2026.9.0', '26.9.0', 'dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk=')
+  for (const args of [['--promotion'], ['--tag', 'v2026.9.0']]) {
+    const r = runWith(SIGNING, f, ...args)
+    passes(r)
+    assert.doesNotMatch(r.out, /self-update|placeholder/)
+  }
 })
