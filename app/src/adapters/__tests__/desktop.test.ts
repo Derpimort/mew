@@ -1,6 +1,8 @@
 /* Desktop adapter — the rotation/prune/offer logic is ours, so it gets the
    tests; the Tauri runtime is faked at the window.__TAURI__ seam exactly as
-   the shell (withGlobalTauri) provides it. */
+   the shell (withGlobalTauri) provides it. Each call goes through desktop.ts
+   to its function in desktopShell.ts, the chunk a desktop boot loads in
+   hydrate (lazy-desktop.test.ts covers the chunk's own load). */
 
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import {
@@ -8,6 +10,7 @@ import {
   applyUpdate,
   backupPath,
   brainEndpoint,
+  desktopShellReady,
   brainStatus,
   datedBackupPath,
   focusMainWindow,
@@ -132,6 +135,13 @@ const day = () => {
   const d = new Date()
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
 }
+
+/* the shell's calls are in, as hydrate has them at a desktop boot */
+beforeAll(async () => {
+  vi.stubGlobal('window', fakeShell().win)
+  expect(await desktopShellReady()).toBe(true)
+  vi.unstubAllGlobals()
+})
 
 afterEach(() => vi.unstubAllGlobals())
 

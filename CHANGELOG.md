@@ -265,6 +265,9 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
 
 ### Under the hood
 
+- The test suite gives the same result at any hour in any time zone: a test that starts MEW again
+  keeps the test's own clock, where it had taken the real one, which made eight tests fail on CI
+  every morning from 08:30 UTC.
 - The main-bundle CI budget rises from 440 KB to 520 KB for v2026.12-rc2, making room for
   the planner, memory flip, plan access and Focus view. The next RC splits the planner into
   a chunk loaded after first paint and lowers the gate again.
@@ -275,6 +278,12 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   MEW" chip that finishes saving before it reloads; a new profile cut off from its sample
   week starts on an empty page and gets the sample on a later start while the page is still
   empty, settings kept.
+- The web's first load is about 6 KB lighter: the desktop app's own calls (backups, the tray,
+  updates, sign-in, Claude Code) now load only inside the desktop app, at its start. If they
+  are cut off there, MEW says a reload brings them, with the "reload MEW" chip, and keeps an
+  existing backup on disk as it is until a start that reads it. On the desktop a restore starts
+  only once its way back is on disk; until then the week stays as it is, and the place you
+  restored from says what the restore waits for.
 - Every option MEW offers in chat now carries a picture of what picking it would do to the week:
   the blocks it adds, moves, resizes or removes, the blocks it renames, retags or marks done, or a
   plain flag when MEW works the change out only once the option is picked, ready for the dial and

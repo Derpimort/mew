@@ -14,10 +14,14 @@ import {
 import {
   brainIsOn,
   mewBrain,
+  RESTORE_WAITS,
   standingRulebook,
   useMew,
   type SidecarStatus,
 } from '../../state/store'
+import { NOT_LOADED } from '../../state/firstUse'
+import { reloadMew } from '../../state/reloadMew'
+import { writesSettled } from '../../state/pendingWrites'
 import {
   DEFAULT_SETTINGS,
   type PetId,
@@ -1346,6 +1350,8 @@ export function PrivacyModelCard() {
   const restoreFile = useMew((s) => s.restoreFile)
   /* DATA-SAFETY m2: what the restore picker said, shown where the tap was */
   const [restoreNote, setRestoreNote] = useState<string | null>(null)
+  /* PERF 6 G1: a restore that waits for its way back says so on its row */
+  const restoreWait = useMew((s) => s.restoreWait)
   const brainSidecar = useMew((s) => s.brainSidecar)
   /* the EFFECTIVE brain (Settings opt-in OR live sidecar) drives the health
      row — the bare toggle lies on desktop, where a sidecar runs with it off */
@@ -1768,6 +1774,22 @@ export function PrivacyModelCard() {
         <p className="restore-note" role="status">
           {restoreNote}
         </p>
+      )}
+      {restoreWait && (
+        <div className="set-row fit" role="status" data-restore-wait={restoreWait}>
+          <div className="rx">
+            <div className="rs">
+              {restoreWait === 'needs-reload' ? NOT_LOADED.desktop : RESTORE_WAITS}
+            </div>
+          </div>
+          {restoreWait === 'needs-reload' && (
+            <div className="rc">
+              <Button variant="ghost" size="sm" onClick={() => void reloadMew(writesSettled)}>
+                reload MEW
+              </Button>
+            </div>
+          )}
+        </div>
       )}
       {isTauri() && (
         <SetRow
