@@ -72,3 +72,46 @@
   font-family: 'JetBrains Mono', monospace;
   font-size: 10px;
 }
+/* A window's words read whole at every width MEW lays the Week out at. The
+   words ("between 12:00 and 18:00", 23 mono characters) need a column of
+   172 px; the Week's 730 px block gives today 173.5 px, and a narrower
+   window shrinks the block. A column too narrow for them shows the window's
+   two times with a dash instead, which wrap after the dash before they would
+   ever be cut, and the narrowest columns (an 800 px window with the chat
+   open) tighten the band's padding and the times' size. The title may still
+   end in an ellipsis there, as a tile's does. Without container queries the
+   words show, as before. */
+.wk-preview-ghosts {
+  container: wk-ghosts / inline-size;
+}
+.wk-preview-short {
+  display: none;
+}
+@container wk-ghosts (width < 172px) {
+  .wk-preview-ghost.range .wk-preview-time {
+    display: none;
+  }
+  .wk-preview-ghost.range .wk-preview-time.wk-preview-short {
+    display: block;
+    white-space: normal;
+  }
+}
+@container wk-ghosts (width < 99px) {
+  .wk-preview-ghost.range {
+    padding: 2px 3px;
+  }
+  .wk-preview-ghost.range > span {
+    padding: 0 2px;
+  }
+}
+@container wk-ghosts (width < 60px) {
+  .wk-preview-ghost.range {
+    padding: 2px;
+  }
+  .wk-preview-ghost.range > span {
+    padding: 0 1px;
+  }
+  .wk-preview-ghost.range .wk-preview-time.wk-preview-short {
+    font-size: 9px;
+  }
+}

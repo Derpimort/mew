@@ -43,6 +43,14 @@ export function WeekGhostLayer({ ghosts, H }: { ghosts: WeekGhost[]; H: number }
                 {ghost.label ?? spanText(ghost.startMin, ghost.endMin)}
               </span>
             )}
+            {/* a window's words read whole at every width: a column too
+                narrow for them shows the same window as its two times
+                (ghostWeek.css picks one by the column's width) */}
+            {height >= 24 && ghost.label && (
+              <span className="wk-preview-time wk-preview-short">
+                {spanText(ghost.startMin, ghost.endMin)}
+              </span>
+            )}
           </div>
         )
       })}
