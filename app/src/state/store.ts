@@ -7569,6 +7569,18 @@ export const useMew = create<MewState>((set, get) => {
     await executorsChunk.load()
     return exReady() != null
   }
+  /** A tap that runs an executor, made before their chunk is in: it waits
+      for that one load, then comes back through `again`, the tap itself, so
+      every gate the tap reads is read again once the chunk is (H3). A tab
+      whose seat moved meanwhile acts on nothing and follows, as a turn that
+      waited does (task 77: cutBySeat). When the chunk stays out, the tap's
+      reload line says what brings it, and what the tap would answer stays
+      open for the same tap. */
+  async function tapOnceIn(again: () => void | Promise<void>): Promise<void> {
+    if (!(await loadExecutors())) return get().noteNotLoaded(NOT_LOADED.executorsTap)
+    if (cutBySeat()) return
+    return again()
+  }
 
   /* ── the tool executor (PLANNER slice 0) ─────────────────────────────────
      The ONE ToolExecutor, built through executorFor (below the store): speak()
@@ -9217,10 +9229,7 @@ export const useMew = create<MewState>((set, get) => {
          first applies and the second finds the picker settled. When it does
          not arrive, the picker stays open as it is and the reload line says
          what brings it */
-      if (!exReady())
-        return void loadExecutors().then((ok) =>
-          ok ? get().pickScenario(msgId, scenarioId) : get().noteNotLoaded(NOT_LOADED.executorsTap)
-        )
+      if (!exReady()) return void tapOnceIn(() => get().pickScenario(msgId, scenarioId))
 
       const now = new Date(s.nowMs)
       const todayKey = dayKey(now)
@@ -9372,10 +9381,7 @@ export const useMew = create<MewState>((set, get) => {
       const runsExecutor = ['pref-drift:update', 'delegate:capture'].includes(
         `${msg.nudgeType}:${actionId}`
       )
-      if (runsExecutor && !exReady())
-        return loadExecutors().then((ok) =>
-          ok ? get().nudgeAction(msgId, actionId) : get().noteNotLoaded(NOT_LOADED.executorsTap)
-        )
+      if (runsExecutor && !exReady()) return tapOnceIn(() => get().nudgeAction(msgId, actionId))
       const label = msg.actions?.find((a) => a.id === actionId)?.label ?? actionId
       const now = new Date(s.nowMs)
       const todayKey = dayKey(now)
@@ -10520,10 +10526,7 @@ export const useMew = create<MewState>((set, get) => {
          in the executors' chunk. A tap before it is in waits for that one
          load and comes back through here; when it does not arrive, the
          console stays as it is and the reload line says what brings it */
-      if (pref && !exReady())
-        return void loadExecutors().then((ok) =>
-          ok ? get().bringBackRule({ pref, rule }) : get().noteNotLoaded(NOT_LOADED.executorsTap)
-        )
+      if (pref && !exReady()) return void tapOnceIn(() => get().bringBackRule({ pref, rule }))
       snapshotForUndo()
       if (pref) ex().execRemember(pref)
       if (rule) {
@@ -10546,10 +10549,7 @@ export const useMew = create<MewState>((set, get) => {
          PERF 25 (task 204): that path is in the executors' chunk; a save
          before it is in waits for that one load and comes back through here,
          and when it does not arrive, the reload line says what brings it */
-      if (!exReady())
-        return void loadExecutors().then((ok) =>
-          ok ? get().saveStandingPref(pref) : get().noteNotLoaded(NOT_LOADED.executorsTap)
-        )
+      if (!exReady()) return void tapOnceIn(() => get().saveStandingPref(pref))
       ex().execRemember(pref)
     },
     forgetStandingPref(pref) {

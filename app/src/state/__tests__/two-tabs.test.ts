@@ -2336,35 +2336,64 @@ describe('two-tabs: a write the disk turned away (#291 M5) meets the seat', () =
   }, 15_000)
 })
 
-/* PERF 25 (task 204): the tool executors ride their own chunk, and a line
-   sent before it is in waits for it inside its turn. A tab whose seat moves
-   while it waits acts on nothing once the chunk lands (cutBySeat, as a
-   restore does): the page says its change is not in the week, and the week
-   is the one the new writer reads. */
-describe("two-tabs: a turn waiting for the executors' chunk when the seat moves (PERF 25)", () => {
-  it('the turn acts on nothing once the chunk lands: the follower shows the week as storage holds it, and says the change is not in it', async () => {
-    let asks = 0
+/* PERF 25 (task 204): the tool executors ride their own chunk. A line sent
+   before it is in waits for it inside its turn, and a tap that runs an
+   executor waits for it before it acts. A tab whose seat moves while it
+   waits acts on nothing once the chunk lands (cutBySeat, as a restore does):
+   the page says its change is not in the week, and the week is the one the
+   new writer reads. */
+describe("two-tabs: a line or a tap waiting for the executors' chunk when the seat moves (PERF 25)", () => {
+  /** the chunk for two tabs: A's start fails, so A is cold; B's start loads
+      it as usual; once armed, each ask waits at the gate until `open()` */
+  function chunkForTwo() {
+    let starts = 0
+    let armed = false
+    let waiting = 0
     let open: () => void = () => {}
     const gate = new Promise<void>((done) => (open = done))
     vi.doMock('../executors', async (importOriginal) => {
-      /* A's start asks first and that load fails, so A's line asks again;
-         that ask, and any after it, wait at the gate */
-      if (++asks === 1) throw new Error('chunk load failed')
+      if (!armed) {
+        if (++starts === 1) throw new Error('chunk load failed')
+        return importOriginal()
+      }
+      waiting++
       await gate
       return importOriginal()
     })
+    return {
+      arm: () => (armed = true),
+      waiting: () => waiting,
+      open: () => open(),
+    }
+  }
+  const HAND_OFF: ChatMessage = {
+    id: 'hand-off',
+    role: 'nudge',
+    nudgeType: 'delegate',
+    body: 'the billing thread has been with you a while — hand it to Sam?',
+    ts: at(7).getTime(),
+    actions: [
+      { id: 'capture', label: 'capture it', kind: 'primary' },
+      { id: 'later', label: 'later', kind: 'secondary' },
+    ],
+    payload: { label: 'billing', personLabel: 'Sam' },
+  }
+
+  it('a line: the turn acts on nothing once the chunk lands; the follower shows the week as storage holds it, and says the change is not in it', async () => {
+    const chunk = chunkForTwo()
     try {
       await profile()
       const a = await openTab()
       const b = await openTab()
+      chunk.arm()
       const paperwork = (s: Store) => s.getState().blocks.some((x) => /paperwork/i.test(x.title))
       const turn = a.getState().speak('block paperwork at 15:00 today')
-      await until(() => asks === 2, "A's line asks for the chunk")
+      await until(() => chunk.waiting() === 1, "A's line asks for the chunk")
       expect(paperwork(a)).toBe(false)
       /* the owner says "use MEW here" in B while A's line waits */
       const taking = b.getState().takeOverHere()
       await until(() => a.getState().writerSeat === 'follower', 'A follows')
-      open()
+      chunk.open()
       await turn
       await taking
       await landed()
@@ -2373,6 +2402,36 @@ describe("two-tabs: a turn waiting for the executors' chunk when the seat moves 
       expect(a.getState().seatLostWrite).toBe(true)
       expect(paperwork(b)).toBe(false)
       expect((await stored()).blocks.some((x) => /paperwork/i.test(x.title))).toBe(false)
+    } finally {
+      vi.doUnmock('../executors')
+    }
+  })
+
+  it("a tap: a hand-off's capture made cold acts on nothing once the chunk lands in a tab that lost the seat", async () => {
+    const chunk = chunkForTwo()
+    try {
+      await profile()
+      const a = await openTab()
+      const b = await openTab()
+      chunk.arm()
+      a.setState({ chat: [...a.getState().chat, HAND_OFF] })
+      const handOff = (s: { title: string }[]) =>
+        s.some((c) => c.title === 'Hand the billing thread to Sam')
+      const tap = a.getState().nudgeAction(HAND_OFF.id, 'capture')
+      await until(() => chunk.waiting() === 1, "A's tap asks for the chunk")
+      expect(handOff(a.getState().captures)).toBe(false)
+      const taking = b.getState().takeOverHere()
+      await until(() => a.getState().writerSeat === 'follower', 'A follows')
+      chunk.open()
+      await tap
+      await taking
+      await landed()
+      expect(b.getState().writerSeat).toBe('writer')
+      expect(handOff(a.getState().captures)).toBe(false)
+      expect(a.getState().chat.find((m) => m.id === HAND_OFF.id)?.resolved).toBeFalsy()
+      expect(a.getState().seatLostWrite).toBe(true)
+      expect(handOff(b.getState().captures)).toBe(false)
+      expect(handOff((await stored()).captures)).toBe(false)
     } finally {
       vi.doUnmock('../executors')
     }
