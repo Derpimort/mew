@@ -14,7 +14,7 @@
    Voice: positive, plain, lower-case tty — "jot it down", "find a slot",
    never "no results"/"failed". */
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from 'react'
 import { useMew } from '../../state/store'
 import { flatten, totalHits, type SearchHit } from '../../domain/search'
 import { GlobalSearch } from './GlobalSearch'
@@ -163,10 +163,26 @@ function filterCommands(query: string): Command[] {
   return COMMANDS.filter((c) => foldLite(`${c.label} ${c.keys}`).includes(q))
 }
 
+/** An Enter the host held while the palette loaded (Shift+Enter included). */
+const isHeldEnter = (key: string | undefined) => key === 'Enter' || key === 'Shift+Enter'
+
+/** The letters and Backspaces held from `from` up to the next Enter, typed
+    onto `query`: the query they make, and where they stop. */
+function typedRun(
+  held: readonly string[],
+  from: number,
+  query: string
+): { query: string; to: number } {
+  let to = from
+  for (; to < held.length && !isHeldEnter(held[to]); to++)
+    query = held[to] === 'Backspace' ? query.slice(0, -1) : query + held[to]
+  return { query, to }
+}
+
 /* Loads on first open (PERF 1): CommandPaletteHost keeps the global hotkeys
-   and mounts this once the chunk is in, passing what was typed while it
-   loaded. */
-export function CommandPalette({ typed = '' }: { typed?: string }) {
+   and mounts this once the chunk is in, passing the keys pressed while it
+   loaded, in order. */
+export function CommandPalette({ held = [] }: { held?: readonly string[] }) {
   const closePalette = useMew((s) => s.closeCommandPalette)
   const setPromptDraft = useMew((s) => s.setPromptDraft)
   const setView = useMew((s) => s.setView)
@@ -180,12 +196,18 @@ export function CommandPalette({ typed = '' }: { typed?: string }) {
      controls share one source of truth. Keying the surface by it below means
      a NEW requested pane lands fresh even if the palette is already open. */
   const requestedMode = useMew((s) => s.commandPaletteMode)
+  /* how many of the held keys a surface has applied: a pane opened after
+     (a new requestedMode remounts the surface) starts after them, so each
+     held key acts once, in the pane it was typed for */
+  const [spent, setSpent] = useState(0)
 
   return (
     <PaletteSurface
       key={requestedMode}
       initialMode={requestedMode}
-      typed={typed}
+      held={held}
+      heldFrom={spent}
+      onHeldApplied={setSpent}
       onClose={closePalette}
       api={{
         setPromptDraft,
@@ -202,12 +224,19 @@ export function CommandPalette({ typed = '' }: { typed?: string }) {
    the `open` gate (no hooks run while the palette is closed). */
 function PaletteSurface({
   initialMode,
-  typed,
+  held,
+  heldFrom,
+  onHeldApplied,
   onClose,
   api,
 }: {
   initialMode: Mode
-  typed: string
+  held: readonly string[]
+  /** the first held key this surface applies: those before it ran in the
+      surface before it */
+  heldFrom: number
+  /** how far this surface has applied the held keys */
+  onHeldApplied: (at: number) => void
   onClose: () => void
   api: {
     setPromptDraft: (t: string) => void
@@ -224,17 +253,24 @@ function PaletteSurface({
   const captureMode = useMew((s) => s.settings.quickCaptureMode)
 
   const [mode, setMode] = useState<Mode>(initialMode)
-  const [query, setQuery] = useState(typed)
+  /* The keys the host held while this loaded, applied in the order they were
+     pressed: letters and Backspace go into the query as it renders, and an
+     Enter runs (below) once the query before it is on screen. The host keeps
+     holding keys until this surface's focus effect runs (its listener goes in
+     the same effect flush), so a key can land after this mounted and before
+     the input has focus: it is applied the same way, and no key is lost,
+     however soon the chunk lands. Once the input has focus the host holds
+     nothing new. `at` is the first held key still to apply; a surface
+     mounted for a later pane starts where the one before it stopped. */
+  const [first] = useState(() => typedRun(held, heldFrom, ''))
+  const [at, setAt] = useState(first.to)
+  useEffect(() => onHeldApplied(at), [at, onHeldApplied])
+  const [query, setQuery] = useState(first.query)
   const [sel, setSel] = useState(0)
-  /* The host keeps the keys until this surface's focus effect runs (its
-     listener goes in the same effect flush), so a key can land after this
-     mounted and before the input has focus. Until then the query follows what
-     the host holds: no key is lost, however soon the chunk lands. Once the
-     input has focus the host holds nothing new, and this never fires. */
-  const [held, setHeld] = useState(typed)
-  if (typed !== held) {
-    setHeld(typed)
-    setQuery(typed)
+  if (at < held.length && !isHeldEnter(held[at])) {
+    const run = typedRun(held, at, query)
+    setAt(run.to)
+    setQuery(run.query)
     setSel(0)
   }
   const [toast, setToast] = useState<string | null>(null)
@@ -343,6 +379,32 @@ function PaletteSurface({
     [quickCapture, query]
   )
 
+  /* Enter runs the selected row, or files the capture */
+  const enter = (shift: boolean) => {
+    if (mode === 'capture') {
+      // Enter uses the user's default; Shift+Enter forces place-now
+      submitCapture(shift ? true : captureMode === 'auto-place')
+      return
+    }
+    if (mode === 'command' && commands[clampedSel]) runCommand(commands[clampedSel])
+    else if (mode === 'search' && searchFlat[clampedSel]) openHit(searchFlat[clampedSel])
+  }
+
+  /* F8 (lazy-load rule 5b): an Enter held while the palette loaded runs once
+     the query typed before it is on screen, as a live Enter would; the keys
+     held after it apply next. It runs once, also when an effect runs twice. */
+  const heldEnter = isHeldEnter(held[at]) ? held[at] : null
+  const ranEnter = useRef(-1)
+  const runHeldEnter = useEffectEvent((i: number, shift: boolean) => {
+    setAt(i + 1)
+    enter(shift)
+  })
+  useEffect(() => {
+    if (!heldEnter || ranEnter.current === at) return
+    ranEnter.current = at
+    runHeldEnter(at, heldEnter === 'Shift+Enter')
+  }, [heldEnter, at])
+
   /* ── the dialog's own keyboard map ────────────────────────────────── */
   const onKeyDown = (e: React.KeyboardEvent) => {
     if (e.key === 'Escape') {
@@ -366,13 +428,7 @@ function PaletteSurface({
     }
     if (e.key === 'Enter') {
       e.preventDefault()
-      if (mode === 'capture') {
-        // Enter uses the user's default; Shift+Enter forces place-now
-        submitCapture(e.shiftKey ? true : captureMode === 'auto-place')
-        return
-      }
-      if (mode === 'command' && commands[clampedSel]) runCommand(commands[clampedSel])
-      else if (mode === 'search' && searchFlat[clampedSel]) openHit(searchFlat[clampedSel])
+      enter(e.shiftKey)
     }
   }
 

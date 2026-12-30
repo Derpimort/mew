@@ -419,6 +419,14 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   after the rule takes those moves back with it, and your usual and your best stop counting past
   sessions of them as work. A block you tagged yourself keeps its tag, also when you tag a block
   that already had it.
+- Training, exercise, a workout and fitness count as health, and gaming and games as life, however
+  you write them ("Workout - legs", "Football training", "Training run", "Exercise the dog",
+  "Gaming - Elden Ring"). A work block that names one, such as "Training plan for new hires",
+  "Exercise the release checklist", "Security training" or "Compliance training", stays work, also
+  once you teach a rule of the same name.
+  Paperwork, housework and chores stay life wherever they appear. The line that says what now
+  counts apart from work names the blocks it moved ("I count training apart from work now: leg
+  training"), up to three and then how many more, and "put them back" names what it puts back.
 - A restore or a "put it back" tapped while your brain is syncing holds as you chose it. The sync
   that was running stops at its next day or page, and the restore or put-back begins once it has
   stopped, so what the put-back set aside stays aside and what the restore left out stays out.
@@ -573,6 +581,11 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
 - The build check counts the scripts MEW loads before its first screen from the build's own map of
   what loads what, and asks for one preload link for each of them and for them alone, so a build
   that drops those links, or preloads a screen MEW opens later, shows up as the slower start it is.
+- The Week stays quick on a long history. Moving the pointer over the grid redraws only the time
+  marker and the hover card, a drag works out where it lands once per frame, and the command
+  palette folds what it searches once, so each keystroke reads only the new text. An Enter typed
+  right after Ctrl+K, while the palette is still on its way, runs the row the text selects, in
+  the order it was typed.
 
 ## [2026.12.0] — 2026-12-29
 
