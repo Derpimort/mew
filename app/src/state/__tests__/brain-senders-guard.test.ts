@@ -23,7 +23,7 @@ const SRC = path.resolve(__dirname, '../..')
 const PASSING = new Set(['ingestWord', 'putRecord', 'restorePage'])
 
 /** Every place a passing call is made from, and why it carries none of the
-    sample week. `fn`: the nearest named function, or '*' for the whole file. */
+    sample week. `fn`: the nearest named function. */
 const NAMED: { file: string; fn: string; call: string; why: string }[] = [
   {
     file: 'state/store.ts',
@@ -39,17 +39,49 @@ const NAMED: { file: string; fn: string; call: string; why: string }[] = [
   },
   {
     file: 'state/brainOutbox.ts',
-    fn: '*',
+    fn: 'drainOnce',
     call: 'putRecord',
-    why: "the outbox runs once DS-1's hold lifts (its `ready`), and its rows are never seed rows",
+    why: "the marked records, once DS-1's hold lifts (it checks `ready` first); a seed row is never marked (refOf)",
   },
   {
     file: 'state/brainOutbox.ts',
-    fn: '*',
+    fn: 'drainOnce',
     call: 'restorePage',
-    why: 'the same outbox, bringing back a record it deleted',
+    why: 'the same drain, bringing back a record it deleted',
+  },
+  {
+    file: 'state/brainOutbox.ts',
+    fn: 'reconcileOnce',
+    call: 'putRecord',
+    why: 'the reconcile of the rulebook pages, which checks `ready` first',
+  },
+  {
+    file: 'state/brainOutbox.ts',
+    fn: 'moveIn',
+    call: 'putRecord',
+    why: 'the move into a brain, reached only from reconcileOnce (below)',
+  },
+  {
+    file: 'state/brainOutbox.ts',
+    fn: 'finishMove',
+    call: 'putRecord',
+    why: "the move's last step, reached only from moveIn (below)",
+  },
+  {
+    file: 'state/brainOutbox.ts',
+    fn: 'offWrite',
+    call: 'putRecord',
+    why: "the owner's rule change with the switch off, at any time (the offer may be open): its refs are rule refs only (StateRef: a preference or a learned rule), and the sample week holds no rule (below)",
   },
 ]
+
+/** The outbox writers above whose reason rests on `ready`: each checks it
+    first, and the move's two steps are reached only through them. */
+const READY_FIRST = ['drainOnce', 'reconcileOnce']
+const REACHED_FROM: Record<string, string[]> = {
+  moveIn: ['reconcileOnce'],
+  finishMove: ['moveIn'],
+}
 
 /** The port itself (it forwards each call) and the adapters it is built
     from are where the calls are answered, not made. */
@@ -118,10 +150,7 @@ function unnamed(uses: Use[]): string[] {
   return uses
     .filter(
       (u) =>
-        !u.called ||
-        !NAMED.some(
-          (n) => n.file === u.file && n.call === u.call && (n.fn === '*' || n.fn === u.fn)
-        )
+        !u.called || !NAMED.some((n) => n.file === u.file && n.call === u.call && n.fn === u.fn)
     )
     .map((u) => `${u.file}:${u.line} ${u.fn} ${u.call}${u.called ? '' : ' (kept, not called)'}`)
 }
@@ -141,9 +170,27 @@ describe('task 108 — every brain sender goes through the gate, or is named her
        place a later sender could fill unseen */
     for (const n of NAMED)
       expect(
-        uses.some((u) => u.file === n.file && u.call === n.call && (n.fn === '*' || u.fn === n.fn)),
+        uses.some((u) => u.file === n.file && u.call === n.call && u.fn === n.fn),
         `${n.file} ${n.fn} ${n.call}`
       ).toBe(true)
+  })
+
+  it("the outbox writers named for `ready` check it first, and the move's steps are reached only through them", () => {
+    const text = readFileSync(path.join(SRC, 'state/brainOutbox.ts'), 'utf8')
+    const sf = ts.createSourceFile('brainOutbox.ts', text, ts.ScriptTarget.Latest, true)
+    const firsts: Record<string, string> = {}
+    const callers: Record<string, string[]> = {}
+    const visit = (node: ts.Node) => {
+      if (ts.isFunctionDeclaration(node) && node.name && READY_FIRST.includes(node.name.text))
+        firsts[node.name.text] = node.body?.statements[0]?.getText() ?? ''
+      if (ts.isCallExpression(node) && ts.isIdentifier(node.expression))
+        if (node.expression.text in REACHED_FROM)
+          (callers[node.expression.text] ??= []).push(enclosingName(node))
+      ts.forEachChild(node, visit)
+    }
+    visit(sf)
+    for (const fn of READY_FIRST) expect(firsts[fn], fn).toContain('!deps.ready()')
+    expect(callers).toEqual(REACHED_FROM)
   })
 
   it("the store hands the port its gate, and the gate is the store's brainHears", () => {
@@ -178,13 +225,23 @@ describe('task 108 — every brain sender goes through the gate, or is named her
       function olderPages() { return brainChunk.ingestWord(page) }
     `
     const senses = `export async function drain(deps, page) { await deps.brain.putRecord(page) }`
+    /* a new outbox writer that skips `ready`, beside the named ones */
+    const outbox = `
+      async function drainOnce(page) { await deps.brain.putRecord(page) }
+      async function sendTheWeek(page) { await deps.brain.putRecord(page) }
+    `
     expect(
-      unnamed([...passingUses('state/store.ts', store), ...passingUses('state/senses.ts', senses)])
+      unnamed([
+        ...passingUses('state/store.ts', store),
+        ...passingUses('state/senses.ts', senses),
+        ...passingUses('state/brainOutbox.ts', outbox),
+      ])
     ).toEqual([
       'state/store.ts:2 sayTheWeek ingestWord',
       'state/store.ts:3 replayLocalPrefs ingestWord (kept, not called)',
       'state/store.ts:4 send putRecord (kept, not called)',
       'state/senses.ts:1 drain putRecord',
+      'state/brainOutbox.ts:3 sendTheWeek putRecord',
     ])
   })
 })
