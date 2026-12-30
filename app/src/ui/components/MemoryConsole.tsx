@@ -451,7 +451,16 @@ function StandingRuleRow({
               <button type="button" className="mono" style={PRIMARY} onClick={save}>
                 save
               </button>
-              <button type="button" className="mono" style={BTN} onClick={() => setEditing(false)}>
+              <button
+                type="button"
+                className="mono"
+                style={BTN}
+                onClick={() => {
+                  /* a held line belongs to the edit it came with */
+                  setHeld('')
+                  setEditing(false)
+                }}
+              >
                 cancel
               </button>
             </div>
