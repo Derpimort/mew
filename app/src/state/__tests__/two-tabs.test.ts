@@ -42,6 +42,8 @@ const slow = vi.hoisted(() => ({
   exporting: null as { tab: number; until: Promise<void>; reached: boolean } | null,
   /** the next launch read of tab `tab` fails */
   failRead: null as number | null,
+  /** the next import of tab `tab` fails before it reaches storage */
+  failImport: null as number | null,
   /** the next read of tab `tab`'s seat row fails (review n2r) */
   failSeatRead: null as number | null,
   /** tab `tab`'s next put-back mark removal (#303's last step) waits for
@@ -194,6 +196,10 @@ function ownStorage() {
             return port.exportJson()
           },
           importJson: async (...a: Parameters<typeof port.importJson>) => {
+            if (slow.failImport === tab) {
+              slow.failImport = null
+              throw new Error('the disk did not take it')
+            }
             const held = slow.importing
             if (held && !held.reached && !held.after) {
               held.reached = true
@@ -667,6 +673,7 @@ beforeEach(async () => {
   slow.importing = null
   slow.writes = null
   slow.failRead = null
+  slow.failImport = null
   slow.failSeatRead = null
   slow.failSaid = null
   slow.markReads.length = 0
@@ -2222,6 +2229,36 @@ describe('two-tabs: on the web, a way back is offered in the tab that holds its 
     expect(mewSaid((await stored()).chat, /^Put back: /), 'said once').toHaveLength(1)
   })
 
+  /* task 197 (review m1): a later restore made in a tab that holds no copy.
+     A web tab cannot tell another open tab that holds it from a copy that
+     went with a reload, so the line says where it was kept and what this
+     tab offers: its own way back */
+  it('task 197: a restore in a tab that holds no copy of the earlier way back says where it was kept, and offers its own', async () => {
+    await profile()
+    const a = await openTab()
+    expect(await a.getState().importData(BACKUP)).toBe('restored')
+    await landed()
+    const b = await openTab()
+    await b.getState().takeOverHere()
+    await until(() => a.getState().writerSeat === 'follower', 'A follows')
+    await landed()
+    const other = JSON.stringify({
+      blocks: [block('other-plan', 'Other plan', 11 * 60)],
+      captures: [],
+      chat: [],
+      memory: [],
+    })
+    expect(await b.getState().importData(other)).toBe('restored')
+    await landed()
+    const line = lineWith((await stored()).chat, 'put-back-')!
+    expect(line.body).toContain(
+      ' The earlier restore\'s way back was kept in the tab where you made it; here, "put it back" brings back what you had just before this restore.'
+    )
+    expect(line.choices!.map((c) => [c.id, c.label])).toEqual([
+      [`put-back-${b.getState().restoreSnapshot!.id}`, 'put it back'],
+    ])
+  })
+
   it('typed "bring it back" in the tab that holds the copy acts as its chip, and takes the seat first', async () => {
     const a = await putBackInA(openTab)
     const b = await openTab()
@@ -2334,4 +2371,304 @@ describe('two-tabs: a write the disk turned away (#291 M5) meets the seat', () =
     expect(a.getState().blocks.map((x) => x.id)).toContain('gym')
     warn.mockRestore()
   }, 15_000)
+})
+
+/* PERF 25 (task 204): the tool executors ride their own chunk. A line sent
+   before it is in waits for it inside its turn, and a tap that runs an
+   executor waits for it before it acts. A tab whose seat moves while it
+   waits acts on nothing once the chunk lands (cutBySeat, as a restore does):
+   the page says its change is not in the week, and the week is the one the
+   new writer reads. */
+describe("two-tabs: a line or a tap waiting for the executors' chunk when the seat moves (PERF 25)", () => {
+  /** the chunk for two tabs: A's start fails, so A is cold; B's start loads
+      it as usual; once armed, each ask waits at the gate until `open()` */
+  function chunkForTwo() {
+    let starts = 0
+    let armed = false
+    let waiting = 0
+    let open: () => void = () => {}
+    const gate = new Promise<void>((done) => (open = done))
+    vi.doMock('../executors', async (importOriginal) => {
+      if (!armed) {
+        if (++starts === 1) throw new Error('chunk load failed')
+        return importOriginal()
+      }
+      waiting++
+      await gate
+      return importOriginal()
+    })
+    return {
+      arm: () => (armed = true),
+      waiting: () => waiting,
+      open: () => open(),
+    }
+  }
+  const HAND_OFF: ChatMessage = {
+    id: 'hand-off',
+    role: 'nudge',
+    nudgeType: 'delegate',
+    body: 'the billing thread has been with you a while — hand it to Sam?',
+    ts: at(7).getTime(),
+    actions: [
+      { id: 'capture', label: 'capture it', kind: 'primary' },
+      { id: 'later', label: 'later', kind: 'secondary' },
+    ],
+    payload: { label: 'billing', personLabel: 'Sam' },
+  }
+
+  it('a line: the turn acts on nothing once the chunk lands; the follower shows the week as storage holds it, and says the change is not in it', async () => {
+    const chunk = chunkForTwo()
+    try {
+      await profile()
+      const a = await openTab()
+      const b = await openTab()
+      chunk.arm()
+      const paperwork = (s: Store) => s.getState().blocks.some((x) => /paperwork/i.test(x.title))
+      const turn = a.getState().speak('block paperwork at 15:00 today')
+      await until(() => chunk.waiting() === 1, "A's line asks for the chunk")
+      expect(paperwork(a)).toBe(false)
+      /* the owner says "use MEW here" in B while A's line waits */
+      const taking = b.getState().takeOverHere()
+      await until(() => a.getState().writerSeat === 'follower', 'A follows')
+      chunk.open()
+      await turn
+      await taking
+      await landed()
+      expect(b.getState().writerSeat).toBe('writer')
+      expect(paperwork(a)).toBe(false)
+      expect(a.getState().seatLostWrite).toBe(true)
+      expect(paperwork(b)).toBe(false)
+      expect((await stored()).blocks.some((x) => /paperwork/i.test(x.title))).toBe(false)
+    } finally {
+      vi.doUnmock('../executors')
+    }
+  })
+
+  it("a tap: a hand-off's capture made cold acts on nothing once the chunk lands in a tab that lost the seat", async () => {
+    const chunk = chunkForTwo()
+    try {
+      await profile()
+      const a = await openTab()
+      const b = await openTab()
+      chunk.arm()
+      a.setState({ chat: [...a.getState().chat, HAND_OFF] })
+      const handOff = (s: { title: string }[]) =>
+        s.some((c) => c.title === 'Hand the billing thread to Sam')
+      const tap = a.getState().nudgeAction(HAND_OFF.id, 'capture')
+      await until(() => chunk.waiting() === 1, "A's tap asks for the chunk")
+      expect(handOff(a.getState().captures)).toBe(false)
+      const taking = b.getState().takeOverHere()
+      await until(() => a.getState().writerSeat === 'follower', 'A follows')
+      chunk.open()
+      await tap
+      await taking
+      await landed()
+      expect(b.getState().writerSeat).toBe('writer')
+      expect(handOff(a.getState().captures)).toBe(false)
+      expect(a.getState().chat.find((m) => m.id === HAND_OFF.id)?.resolved).toBeFalsy()
+      expect(a.getState().seatLostWrite).toBe(true)
+      expect(handOff(b.getState().captures)).toBe(false)
+      expect(handOff((await stored()).captures)).toBe(false)
+    } finally {
+      vi.doUnmock('../executors')
+    }
+  })
+})
+
+/* ── task 171 x task 77: an import's landing window, and the seat ──────
+
+   From an import's start until the hydrate that shows its tables, the tick
+   waits and a settings write is held as a patch for the imported row (task
+   171). Each exit #289 added between the two, where the tab stops writing,
+   closes the window too: what it held goes (a tab that follows writes
+   nothing, and its line says a change of the owner's is not in the week),
+   so a tab that takes the seat back ticks and writes as before, and a
+   change made while it followed is never laid later. */
+describe('two-tabs: an import’s landing window closes where the seat cuts it (task 171, J1)', () => {
+  /** A takes the seat back: its tick runs, and a settings change lands */
+  async function backInA(a: Store) {
+    await a.getState().takeOverHere()
+    await until(() => a.getState().writerSeat === 'writer', 'A writes again')
+    a.getState().updateSettings({ wrapMin: 18 * 60 })
+    await landed()
+    expect((await stored()).settings?.wrapMin, 'the change is in storage').toBe(18 * 60)
+    vi.setSystemTime(at(9))
+    a.getState().tick()
+    expect(a.getState().nowMs, 'the tick runs').toBe(at(9).getTime())
+  }
+  const briefIn = async () => (await stored()).settings?.briefMin
+
+  it("importTables: the seat refuses a restore's import; A takes the seat back and works", async () => {
+    await profile()
+    const a = await openTab()
+    const b = await openTab()
+    const disk = holdImport()
+    const restoring = a.getState().importData(BACKUP)
+    await until(disk.reached, "A's import waits on the disk")
+    await b.getState().takeOverHere()
+    await until(() => a.getState().writerSeat === 'follower', 'A follows')
+    disk.answer()
+    expect(await restoring).toBe('not-here')
+    await landed()
+    await backInA(a)
+  })
+
+  it("putBack: the seat refuses a put-back's import; A takes the seat back and works", async () => {
+    await profile()
+    const a = await openTab()
+    expect(await a.getState().importData(BACKUP)).toBe('restored')
+    await landed()
+    vi.setSystemTime(at(7, 5))
+    await a.getState().speak('block paperwork at 15:00 today')
+    await landed()
+    await tapPutBack(a)
+    const ask = lineWith(a.getState().chat, 'set-aside-')!
+    const b = await openTab()
+    const importing = holdImport()
+    const confirming = a.getState().pickChoice(ask.id, chipOf(ask, 'set-aside-')!.id)
+    await until(importing.reached, "A's import waits on the disk, before storage")
+    await b.getState().takeOverHere()
+    await until(() => a.getState().writerSeat === 'follower', 'A follows')
+    importing.answer()
+    await confirming
+    await landed()
+    await backInA(a)
+  })
+
+  /* the exits #289 did not add, each with its release (holdReleased): the
+     window closes on the store's own settings, and the tab works on */
+  it("a restore's import fails: the window closes, and A works on", async () => {
+    await profile()
+    const a = await openTab()
+    slow.failImport = tabNo.get(a)!
+    await a
+      .getState()
+      .importData(BACKUP)
+      .catch(() => {})
+    expect(slow.failImport, 'the import failed').toBeNull()
+    await backInA(a)
+  })
+
+  it("a put-back's import fails: the window closes, and A works on", async () => {
+    await profile()
+    const a = await openTab()
+    expect(await a.getState().importData(BACKUP)).toBe('restored')
+    await landed()
+    vi.setSystemTime(at(7, 5))
+    await a.getState().speak('block paperwork at 15:00 today')
+    await landed()
+    await tapPutBack(a)
+    const ask = lineWith(a.getState().chat, 'set-aside-')!
+    slow.failImport = tabNo.get(a)!
+    await a
+      .getState()
+      .pickChoice(ask.id, chipOf(ask, 'set-aside-')!.id)
+      .catch(() => {})
+    await landed()
+    expect(slow.failImport, 'the import failed').toBeNull()
+    await backInA(a)
+  })
+
+  /* task 171 (m1): a way back opens the window before its copy is taken;
+     the seat moving while it is taken closes it (follow, and holdLetGo) */
+  const holdCopy = (tab: Store) => {
+    let answer = () => {}
+    slow.exporting = {
+      tab: tabNo.get(tab)!,
+      until: new Promise<void>((r) => (answer = r)),
+      reached: false,
+    }
+    return { reached: () => slow.exporting?.reached === true, answer: () => answer() }
+  }
+
+  it("restoreNow: the seat moves while the way back's copy is taken; A takes the seat back and works", async () => {
+    await profile()
+    const a = await openTab()
+    const b = await openTab()
+    const copy = holdCopy(a)
+    const restoring = a.getState().importData(BACKUP)
+    await until(copy.reached, "A's way back waits on the disk")
+    await b.getState().takeOverHere()
+    await until(() => a.getState().writerSeat === 'follower', 'A follows')
+    copy.answer()
+    expect(await restoring).toBe('not-here')
+    await landed()
+    await backInA(a)
+  })
+
+  it("keepPutBackCopy: the seat moves while the put-back's copy is taken; A takes the seat back and works", async () => {
+    await profile()
+    const a = await openTab()
+    expect(await a.getState().importData(BACKUP)).toBe('restored')
+    await landed()
+    const b = await openTab()
+    const copy = holdCopy(a)
+    const tapping = tapPutBack(a)
+    await until(copy.reached, "A's copy of now waits on the disk")
+    await b.getState().takeOverHere()
+    await until(() => a.getState().writerSeat === 'follower', 'A follows')
+    copy.answer()
+    await tapping
+    await landed()
+    expect(mewSaid(a.getState().chat, /^Put back/), 'A says nothing of a put-back').toEqual([])
+    await backInA(a)
+  })
+
+  it('landTables: the import landed and the seat moved before its landing: a change made while A follows is never laid', async () => {
+    await profile()
+    const a = await openTab()
+    await openTab()
+    const disk = holdImport(true)
+    const restoring = a.getState().importData(BACKUP)
+    await until(disk.reached, "A's import landed, and has not answered A")
+    await seatTakenElsewhere() // A has not heard
+    disk.answer()
+    await restoring
+    await landed()
+    expect(a.getState().writerSeat, 'A found the seat moved').toBe('follower')
+    a.getState().updateSettings({ briefMin: 7 * 60 })
+    await landed()
+    await backInA(a)
+    expect(await briefIn(), 'the change A made while it followed').toBe(8 * 60 + 30)
+  })
+
+  it("hydrate: the seat moves while the landing reads the tables: A's change in the window is let go, and said", async () => {
+    await profile()
+    const a = await openTab()
+    const b = await openTab()
+    let read = () => {}
+    slow.tab = tabNo.get(a)!
+    slow.next = new Promise<void>((r) => (read = r))
+    const restoring = a.getState().importData(BACKUP)
+    await until(() => slow.next === null, "A's landing reads the tables")
+    /* the owner changes a setting while it lands: held for the imported row */
+    a.getState().updateSettings({ briefMin: 7 * 60 })
+    await b.getState().takeOverHere()
+    await until(() => a.getState().writerSeat === 'follower', 'A follows')
+    read()
+    await restoring
+    await landed()
+    expect(a.getState().seatLostWrite, 'the line: a change here is not in the week').toBe(true)
+    await backInA(a)
+    expect(await briefIn(), 'the change held in the window').toBe(8 * 60 + 30)
+  })
+
+  it("the landing's read fails, and the seat moves before it is read again: a change made while A follows is never laid", async () => {
+    await profile()
+    const a = await openTab()
+    const b = await openTab()
+    slow.failRead = tabNo.get(a)!
+    await a
+      .getState()
+      .importData(BACKUP)
+      .catch(() => {})
+    /* the window stays open for the read that shows the import (holdLaid) */
+    expect(a.getState().openFailed, "A's read-back did not open").toBe(true)
+    await b.getState().takeOverHere()
+    await until(() => a.getState().writerSeat === 'follower', 'A follows')
+    a.getState().updateSettings({ briefMin: 7 * 60 })
+    await landed()
+    await backInA(a)
+    expect(await briefIn(), 'the change A made while it followed').toBe(8 * 60 + 30)
+  })
 })

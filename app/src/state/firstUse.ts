@@ -102,6 +102,11 @@ export const NOT_LOADED = {
   keyless: `Reading that line is one reload away: reloading MEW brings it, and your week stays as it is.`,
   /* PERF 8 (task 119): a tap whose reply the keyless floor reads */
   keylessTap: `That choice is one reload away: reloading MEW brings it, and the choice stays here for the same tap.`,
+  /* PERF 25 (task 204): the tool executors (state/executors.ts), for a line */
+  executors: `Acting on that is one reload away: reloading MEW brings it, and your week and chats stay as they are.`,
+  /* PERF 25 (task 204): a tap that runs an executor (a scenario pick, a
+     nudge's "update it" or capture, a rule kept from the console) */
+  executorsTap: `That step is one reload away: reloading MEW brings it, and the choice stays here for the same tap.`,
 } as const
 
 /** How the seed's reload offer reads once a later start brings the sample

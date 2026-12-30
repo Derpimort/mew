@@ -162,7 +162,12 @@ export function describeRrule(rule: Rrule, anchorDayKey: string): string {
   const names = ordered.map(dayName)
   const joined =
     names.length === 1 ? names[0] : `${names.slice(0, -1).join(', ')} & ${names[names.length - 1]}`
-  return rule.interval > 1 ? `${joined} every ${rule.interval} weeks` : joined
+  /* task 161 (round 5): two weeks reads as "every other", as the owner says it */
+  return rule.interval === 2
+    ? `every other ${joined}`
+    : rule.interval > 1
+      ? `${joined} every ${rule.interval} weeks`
+      : joined
 }
 
 /** A day-key in the anchor's week whose weekday is `w` — purely so describeRrule

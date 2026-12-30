@@ -28,6 +28,12 @@ import { Button } from '../primitives/Button'
 import { Markdown } from './Markdown'
 import type { ChatChoice, ChatMessage } from '../../domain/types'
 import { choicePicked, choicesLast, lastUserIndex } from '../../domain/choices'
+import {
+  clearOptionPreview,
+  optionKey,
+  optionPreviewHandlers,
+  useClearSpentPreviews,
+} from '../focus/optionPreview'
 import { dayKey, fmtDowLong, fmtTime, minOfDay } from '../../domain/time'
 import { TOOL_ERROR_NOTE, TOOL_INTERRUPTED_NOTE } from '../../domain/toolCard'
 import { blocksForDay } from '../../domain/week'
@@ -637,14 +643,16 @@ const ROLE_WORD: Record<ChatMessage['role'], string> = {
    tabs read where the copy is. The row in storage stays as it is. */
 function useWayBackHere(msg: ChatMessage): ChatMessage {
   const restore = useMew((s) => s.restoreSnapshot?.id ?? null)
+  /* task 197: an earlier restore's copy, held beside the last */
+  const earlier = useMew((s) => s.restoreEarlier?.id)
   const putBack = useMew((s) => s.putBackSnapshot?.id ?? null)
   /* the words for a way back held elsewhere ride the backup chunk: a row
      that needs them asks, and reads them once they are in */
   const [wordsIn, setWordsIn] = useState(false)
   const shown = useMemo(
-    () => wayBackHere(msg, { web: !isTauri(), restore, putBack }),
+    () => wayBackHere(msg, { web: !isTauri(), restore, earlier, putBack }),
     // eslint-disable-next-line react-hooks/exhaustive-deps -- wordsIn: the chunk landed
-    [msg, restore, putBack, wordsIn]
+    [msg, restore, earlier, putBack, wordsIn]
   )
   const asks = shown !== msg && !wordsIn
   useEffect(() => {
@@ -807,28 +815,42 @@ export const LogLine = memo(function LogLine({
       <Markdown source={cardCase(msg.body)} />
       {showScience && msg.footnote && <div className="research"># {cardCase(msg.footnote)}</div>}
       {(msg.actions?.length ?? 0) > 0 && !msg.resolved && (
-        <div className="tui-acts">
-          {msg.actions!.map((a) => (
-            <button
-              key={a.id}
-              type="button"
-              className={'tui-btn' + (a.kind === 'primary' ? ' pri' : '')}
-              onClick={(e) => {
-                const tapped = e.currentTarget
-                nudgeAction(msg.id, a.id)
-                /* the answered card drops its taps: focus goes to the input */
-                focusAfterTap(tapped)
-              }}
-            >
-              {cardCase(a.label)}
-            </button>
-          ))}
-        </div>
+        <NudgeActions msg={msg} onAction={(id) => nudgeAction(msg.id, id)} />
       )}
       {msg.resolved && <div className="ok">✓ {cardCase(msg.resolved)}</div>}
     </div>
   )
 })
+
+/* A nudge's actions. VIEW 5: hover or focus on one shows the day it would
+   make, while the nudge is unresolved (a resolved one renders none). */
+function NudgeActions({ msg, onAction }: { msg: ChatMessage; onAction: (id: string) => void }) {
+  useClearSpentPreviews(
+    msg.actions!.map((a) => optionKey(msg.id, a.id)),
+    !msg.resolved
+  )
+  return (
+    <div className="tui-acts">
+      {msg.actions!.map((a) => (
+        <button
+          key={a.id}
+          type="button"
+          className={'tui-btn' + (a.kind === 'primary' ? ' pri' : '')}
+          {...optionPreviewHandlers(optionKey(msg.id, a.id), msg.resolved ? undefined : a.preview)}
+          onClick={(e) => {
+            const tapped = e.currentTarget
+            clearOptionPreview(optionKey(msg.id, a.id))
+            onAction(a.id)
+            /* the answered card drops its taps: focus goes to the input */
+            focusAfterTap(tapped)
+          }}
+        >
+          {cardCase(a.label)}
+        </button>
+      ))}
+    </div>
+  )
+}
 
 /** Where a jump puts the view: a row that fits sits in the middle, a taller one
     shows from its first line. Measured from the row's place in the log, not from
@@ -871,6 +893,11 @@ function ChoiceChips({
 }) {
   const pickChoice = useMew((s) => s.pickChoice)
   const active = !superseded && !thinking && !choicePicked(msg)
+  /* VIEW 5: hover or focus shows the day the pick would make */
+  useClearSpentPreviews(
+    msg.choices!.map((c) => optionKey(msg.id, c.id)),
+    active
+  )
   /* SEC 3 (B2): the changes a searched turn offers, each on its own line with
      its own "do it"; the line is plain text, so a link in it stays words */
   const lines = msg.choices!.filter((c) => c.side && c.appliesTool)
@@ -887,9 +914,11 @@ function ChoiceChips({
         aria-label={
           result ? `${said} — ${result}` : c.picked ? `${said} — picked` : `choose ${said}`
         }
+        {...optionPreviewHandlers(optionKey(msg.id, c.id), active ? c.preview : undefined)}
         /* a following tab lets a way back's tap through (task 77) */
         data-takes-seat={takesSeat(c.id) || undefined}
         onClick={() => {
+          clearOptionPreview(optionKey(msg.id, c.id))
           const picked = pickChoice(msg.id, c.id)
           if (c.appliesTool || c.id.startsWith('offer-')) void picked.then(focusAfterOffer)
           else if (c.lasting) void picked.then(focusAfterWayBack)

@@ -15,6 +15,7 @@ vi.mock('../../../state/store', () => ({
   useMew: (sel: (s: Record<string, () => void>) => unknown) =>
     sel({
       toggleComplete: () => {},
+      reopenBlock: () => {},
       startNow: () => {},
       interruptBlock: () => {},
       moveToNextFree: () => {},
@@ -69,8 +70,11 @@ describe('BlockCard on a lived day', () => {
     ).toEqual(['Done — a mew'])
   })
 
-  it('a done block keeps only Remove, as on today', () => {
-    expect(actions(render(mk({ status: 'done' }), { offDay: 'past' }))).toEqual(['Remove'])
+  it('a done block keeps Open again and Remove, as on today (task 88)', () => {
+    expect(actions(render(mk({ status: 'done' }), { offDay: 'past' }))).toEqual([
+      'Open again',
+      'Remove',
+    ])
   })
 })
 

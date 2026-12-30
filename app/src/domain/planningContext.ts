@@ -77,7 +77,7 @@ function inDayOrder(parts: readonly FitPart[]): FitPart[] {
 }
 
 /** "today" / "tomorrow" / "Thursday" / "Mon Jun 15" */
-function dayName(dayKey: string, todayKey: string): string {
+export function dayName(dayKey: string, todayKey: string): string {
   const w = dayWord(dayKey, todayKey)
   return w ? w[0].toUpperCase() + w.slice(1) : `${fmtDow(dayKey)} ${fmtShortDate(dayKey)}`
 }
