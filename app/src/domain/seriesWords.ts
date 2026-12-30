@@ -3,7 +3,7 @@
    it), so the words cost the first paint nothing; while the chunk is out the
    store says a count. Pure. */
 
-import { ghostOf, previewOf } from './preview'
+import { ghostOf, previewOf, type GhostBlock } from './preview'
 import { dayWord, fmtDowLong, fmtShortDate, fmtTime } from './time'
 import { isAllDay, isBackground, isFixedTime, overlaps, resolveRemoval } from './week'
 import type { Block, ChatChoice, PlannableHours, PrefPayload } from './types'
@@ -42,12 +42,40 @@ export function removedNames(removed: Block[], todayKey: string): string {
       if (said.has(b.recurringBlockId!)) continue
       said.add(b.recurringBlockId!)
       const last = group.reduce((k, x) => (x.dayKey > k ? x.dayKey : k), b.dayKey)
+      /* the year when the last one is in another year (task 138) */
       parts.push(
-        `${nameOf(b)}, the whole series: ${group.length} blocks through ${fmtShortDate(last)}`
+        `${nameOf(b)}, the whole series: ${group.length} blocks through ${dated(last, last.slice(0, 4) !== todayKey.slice(0, 4))}`
       )
     } else parts.push(`${nameOf(b)} (${dayOf(b.dayKey, todayKey)} ${fmtTime(b.startMin)})`)
   }
   return parts.join(', ')
+}
+
+/** A series from one day on: "Removed — gym from Monday on: 53 blocks through
+    Jun 14, 2027; the earlier ones stay." The year when the last one is in
+    another year (task 138). */
+export function followingLine(target: Block, tail: Block[], todayKey: string): string {
+  const last = tail.reduce((k, b) => (b.dayKey > k ? b.dayKey : k), target.dayKey)
+  return `Removed — ${nameOf(target)} from ${dayOf(target.dayKey, todayKey)} on: ${tail.length} block${tail.length === 1 ? '' : 's'} through ${dated(last, last.slice(0, 4) !== todayKey.slice(0, 4))}; the earlier ones stay.`
+}
+
+/** The which-block ask's "both" (task 138): the blocks its preview named, in
+    the ask's order, while each is still open where the ask saw it; the line
+    to say when any of them has changed since. */
+export function namedStill(blocks: Block[], ghosts: GhostBlock[]): Block[] | string {
+  const named = ghosts.flatMap((g) =>
+    blocks.filter(
+      (b) =>
+        b.id === g.blockId &&
+        b.status === 'open' &&
+        b.dayKey === g.dayKey &&
+        b.startMin === g.startMin &&
+        b.endMin === g.endMin
+    )
+  )
+  return named.length && named.length === ghosts.length
+    ? named
+    : 'Those blocks have changed since the ask, so everything stays as it is.'
 }
 
 /** "across the whole series" with a day or a time named that holds a one-off
