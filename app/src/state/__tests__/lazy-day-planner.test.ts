@@ -158,19 +158,19 @@ describe('PLANNER slice 6 — the day planner loads after first paint', () => {
         estimateSource: 'user' as const,
       }
       useMew.setState({ blocks: [lunch] })
-      await useMew.getState().speak('block 1h for paperwork today at 12:00')
+      await useMew.getState().speak('block 1h for report today at 12:00')
       const s = useMew.getState()
       /* task 105's cut: the lunch stays where it is, and the receipt says so */
       expect(s.blocks.find((b) => b.id === 'lunch')).toMatchObject({ startMin: 12 * 60 })
-      expect(s.blocks.find((b) => b.title === 'paperwork')).toMatchObject({ startMin: 12 * 60 })
-      const receipt = s.chat.filter((m) => m.role === 'mew').find((m) => /paperwork/.test(m.body))
+      expect(s.blocks.find((b) => b.title === 'report')).toMatchObject({ startMin: 12 * 60 })
+      const receipt = s.chat.filter((m) => m.role === 'mew').find((m) => /report/.test(m.body))
       expect(receipt?.body).toContain('Lunch still shares that time')
       expect(s.chat.some((m) => m.choices?.some((c) => c.id === 'drift-back'))).toBe(false)
       /* task 105 round 1 (lazy-load rule 7): the line names the overlap and
          that a reload brings the planner, with the "reload MEW" chip; it
          gives no reason the mover never weighed */
       const line =
-        'Lunch and paperwork share 12:00–12:45 for now. The day planner is one reload away: reloading MEW brings it, and Lunch stays as it is.'
+        'Lunch and report share 12:00–12:45 for now. The day planner is one reload away: reloading MEW brings it, and Lunch stays as it is.'
       const reload = s.chat.find((m) => m.nudgeType === 'reload')
       expect(reload?.body).toBe(line)
       expect(reload?.actions?.map((a) => a.label)).toEqual(['reload MEW'])
@@ -195,10 +195,10 @@ describe('PLANNER slice 6 — the day planner loads after first paint', () => {
       throw new Error('chunk load failed')
     })
     try {
-      /* a reload: the chat comes back, paperwork now sits on lunch, and
+      /* a reload: the chat comes back, report now sits on lunch, and
          this boot's planner chunk fails */
       const { useMew } = await coldStore(TUE(9, 0), true)
-      const paperwork = {
+      const report = {
         id: 'pw',
         title: 'Paperwork',
         tag: 'work' as const,
@@ -210,14 +210,14 @@ describe('PLANNER slice 6 — the day planner loads after first paint', () => {
         calendarRefs: [],
         estimateSource: 'user' as const,
       }
-      useMew.setState({ chat: [proposal], blocks: [paperwork] })
+      useMew.setState({ chat: [proposal], blocks: [report] })
       await useMew.getState().pickChoice(proposal.id, 'day-use')
       const said = useMew.getState().chat.filter((m) => m.role === 'mew')
       expect(said.at(-1)!.body).toBe(
         'Today changed since this shape was drawn. The day planner is one reload away: reloading MEW brings it, and today stays as it is.'
       )
       expect(said.at(-1)!.body).not.toMatch(NEGATION)
-      expect(useMew.getState().blocks).toEqual([paperwork])
+      expect(useMew.getState().blocks).toEqual([report])
     } finally {
       vi.doUnmock('../../domain/dayProposal')
     }
