@@ -14,25 +14,15 @@ import { DEFAULT_MODEL } from '../defaultModels'
 
 const MODEL = path.resolve(__dirname, '..')
 
-/** the module specifiers a file binds at run time (type-only ones erase) */
-function runtimeImports(file: string): string[] {
-  const sf = ts.createSourceFile(
-    file,
-    readFileSync(path.join(MODEL, file), 'utf8'),
-    ts.ScriptTarget.Latest,
-    true
-  )
+/** the module specifiers a source binds at run time. Only `import type …`
+    erases: under verbatimModuleSyntax an inline `import { type X } from …`
+    keeps the import (the build writes `import '…'`), so it counts */
+function importsIn(source: string, file = 'inline.ts'): string[] {
+  const sf = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true)
   const out: string[] = []
   const visit = (n: ts.Node) => {
     if (ts.isImportDeclaration(n) && !n.importClause?.isTypeOnly) {
-      const named = n.importClause?.namedBindings
-      const allTypes =
-        !n.importClause?.name &&
-        named != null &&
-        ts.isNamedImports(named) &&
-        named.elements.length > 0 &&
-        named.elements.every((e) => e.isTypeOnly)
-      if (!allTypes) out.push((n.moduleSpecifier as ts.StringLiteral).text)
+      out.push((n.moduleSpecifier as ts.StringLiteral).text)
     } else if (ts.isExportDeclaration(n) && n.moduleSpecifier && !n.isTypeOnly) {
       out.push((n.moduleSpecifier as ts.StringLiteral).text)
     } else if (
@@ -48,6 +38,8 @@ function runtimeImports(file: string): string[] {
   visit(sf)
   return out
 }
+const runtimeImports = (file: string) =>
+  importsIn(readFileSync(path.join(MODEL, file), 'utf8'), file)
 
 describe('PERF 14 (task 203): the default model ids leave the contract import', () => {
   it("every provider's default id in the contract is the small module's", () => {
@@ -64,5 +56,10 @@ describe('PERF 14 (task 203): the default model ids leave the contract import', 
 
   it('./defaultModels binds no module at run time', () => {
     expect(runtimeImports('defaultModels.ts')).toEqual([])
+  })
+
+  it('an inline type-only import binds its module; only `import type` erases', () => {
+    expect(importsIn("import { type ProviderKey } from './contract'")).toEqual(['./contract'])
+    expect(importsIn("import type { ProviderKey } from './contract'")).toEqual([])
   })
 })
