@@ -7781,6 +7781,118 @@ describe('#346 — weekly review + roll-forward', () => {
   })
 })
 
+/* ── task 221: quiet hours hold the offers a tick makes ─────────────────
+   Settings says of quiet hours: "Queued nudges wait for morning." The learn,
+   weekly-review, week-scaffold and inbox offers are nudges a tick posts, and
+   they wait as the rest do: found inside quiet hours, none posts then, and
+   each is offered once after they end, true for the week as it is then. */
+describe('task 221: quiet hours hold the offers a tick makes', () => {
+  const WED = (h: number, m = 0) => new Date(2026, 5, 10, h, m)
+  const FRI = (h: number, m = 0) => new Date(2026, 5, 12, h, m)
+  const SAT = (h: number, m = 0) => new Date(2026, 5, 13, h, m)
+  /* three past mornings on "the deck": the learn pass's candidate */
+  const deckHistory = (): MemoryEvent[] =>
+    [1, 2, 3].map((d): MemoryEvent => ({
+      id: uid(),
+      ts: TUE(9, 0).getTime() - d * 86_400_000,
+      kind: 'completed',
+      dayKey: addDaysKey(dayKey(TUE(9, 40)), -d),
+      title: 'the deck',
+      tag: 'work',
+      plannedMin: 90,
+      startMin: 9 * 60,
+      endMin: 10 * 60 + 30,
+      deep: true,
+      attention: 'focus',
+    }))
+  const RHYTHM: LearnedRule = {
+    match: 'weekly review',
+    tag: 'work',
+    durationMin: 60,
+    window: 'afternoon',
+  }
+
+  it('a learn offer found inside quiet hours waits, and is offered once when they end', async () => {
+    await fresh(TUE(19, 0))
+    useMew.setState({ memory: deckHistory() })
+    at(TUE(19, 1))
+    at(TUE(23, 0))
+    expect(nudges('learn-offer')).toEqual([])
+    at(WED(8, 31))
+    expect(nudges('learn-offer')).toHaveLength(1)
+    at(WED(9, 0))
+    expect(nudges('learn-offer')).toHaveLength(1)
+  })
+
+  it('outside quiet hours, a learn offer posts at the tick that finds it, as before', async () => {
+    await fresh(TUE(9, 40))
+    useMew.setState({ memory: deckHistory() })
+    at(TUE(9, 41))
+    expect(nudges('learn-offer')).toHaveLength(1)
+  })
+
+  it("the weekly review, due on a Friday evening inside quiet hours, waits for Saturday's morning and is offered once", async () => {
+    await fresh(FRI(10))
+    const day = (over: Partial<Block>): Block => ({
+      id: uid(),
+      title: 'x',
+      tag: 'work',
+      dayKey: '2026-06-08',
+      startMin: 9 * 60,
+      endMin: 10 * 60,
+      protected: false,
+      status: 'open',
+      calendarRefs: [],
+      estimateSource: 'user',
+      ...over,
+    })
+    useMew.setState({
+      blocks: [
+        day({ title: 'Q3 deck', status: 'done' }),
+        day({ title: 'Roadmap draft', dayKey: '2026-06-10' }),
+      ],
+    })
+    at(FRI(19, 0))
+    at(FRI(22, 0))
+    expect(nudges('weekly-review')).toEqual([])
+    at(SAT(8, 31))
+    expect(nudges('weekly-review')).toHaveLength(1)
+    at(SAT(9, 0))
+    expect(nudges('weekly-review')).toHaveLength(1)
+  })
+
+  it('the week-scaffold offer found inside quiet hours waits for the morning', async () => {
+    await fresh(TUE(19, 0))
+    useMew.getState().confirmTaskRule(RHYTHM)
+    at(TUE(19, 1))
+    expect(nudges('scaffold-week')).toEqual([])
+    at(WED(8, 31))
+    expect(nudges('scaffold-week')).toHaveLength(1)
+  })
+
+  it('an inbox offer found inside quiet hours waits, and is offered once in the morning', async () => {
+    await fresh(TUE(19, 0))
+    useMew.getState().capture('call the bank')
+    at(TUE(19, 1))
+    expect(nudges('inbox-offer')).toEqual([])
+    at(WED(8, 31))
+    expect(nudges('inbox-offer')).toHaveLength(1)
+  })
+
+  it('an inbox item placed overnight is not offered in the morning: an offer gone stale is never made', async () => {
+    await fresh(TUE(19, 0))
+    const { item } = useMew.getState().capture('call the bank')
+    at(TUE(19, 1))
+    const offer = useMew
+      .getState()
+      .inboxOffers()
+      .find((o) => o.itemId === item!.id)!
+    expect(useMew.getState().placeFromInbox(item!.id, offer)).toBe(true)
+    at(WED(8, 31))
+    expect(nudges('inbox-offer')).toEqual([])
+  })
+})
+
 /* ── quick-capture inbox (#348) ───────────────────────────────────────
    The inbox holds intents that hold NO time; gbrain OFFERS a fitting slot the
    owner confirms; placement routes through the executor — never auto-scheduled.
