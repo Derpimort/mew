@@ -1905,8 +1905,9 @@ export function createBrainOutbox(deps: BrainSyncDeps): BrainSync {
   /** MEMORY S6b: the put-back's plan (see planPutBack) */
   async function plan(id: string, before: readonly MemoryEvent[], was: LedgerTimes) {
     const s = st()
-    /* the brain the restore wrote to, whichever is on now */
-    const restoredTo = await s.brought()
+    /* the brain the restore wrote to, whichever is on now; for a way back a
+       later restore kept, what every restore since brought (task 197) */
+    const restoredTo = await s.brought(id)
     const key = restoredTo.brainKey ?? deps.brainKey()
     const device = await by()
     const now = deps.now()
@@ -2089,6 +2090,11 @@ export function createBrainOutbox(deps: BrainSyncDeps): BrainSync {
       return sent
     },
     times: async () => ({ changed: await st().changedAt(), retired: await st().retiredAt() }),
+    /* task 197: a later restore keeps way back `id`: what the last restore
+       brought is kept for it, so its plan lets go of that too */
+    async keepBrought(id) {
+      await st().keepBrought(id)
+    },
     /* MEMORY S6b: plan putting back the copy from before a restore. Every
        page the restore or the snapshot touches goes again as the snapshot
        renders it. A page the backup brought that the snapshot lacks goes
