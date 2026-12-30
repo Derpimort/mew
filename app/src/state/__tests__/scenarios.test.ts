@@ -3,7 +3,7 @@
    faked (in-memory storage, captured notifications); the brain is the
    keyless rules floor, so every scenario is deterministic and offline. */
 
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { DEFAULT_SETTINGS } from '../../domain/types'
 import type { Block, ChatMessage, MemoryEvent, PrefPayload, Settings } from '../../domain/types'
 import { addDaysKey, dayKey, uid, weekKey, weekKeys as domainWeekKeys } from '../../domain/time'
@@ -40,7 +40,7 @@ const fakeDb = {
   },
 }
 
-/* DS-1: the dated copies the fake keeps, named as desktop.ts names them */
+/* DS-1: the dated copies the fake keeps, named as desktopShell.ts names them */
 function keptName(n: number) {
   return `mew-backup-kept-2026-06-09${n > 1 ? `-${n}` : ''}.json`
 }
@@ -168,6 +168,8 @@ vi.mock('../../adapters/storage', () => ({
 
 vi.mock('../../adapters/desktop', () => ({
   isTauri: () => desktopFake.tauri,
+  desktopShellReady: async () => true,
+  desktopShellLoaded: () => true,
   /* mew-backup.json, or a kept copy by its name (the n-th kept is kept[n-1]) */
   readBackup: async (file = 'mew-backup.json') => {
     if (file === 'mew-backup.json') return desktopFake.readFails ? null : desktopFake.backup
@@ -484,7 +486,7 @@ const askedChips = () => chat().filter((m) => (m.choices?.length ?? 0) > 0 && !i
     to place unasked land now on the owner's tap (PLANNER slice 6) */
 /** what the seeded Tuesday's morning proposes (it already holds a lunch) */
 const PROPOSED_SEED =
-  'Today fits with 7h 15m to spare. A shape for today: breather 12:00–12:15 · dinner 19:00–20:00. Pick one and it lands; the day stays as it is until then.'
+  'Today fits with 6h to spare. A shape for today: breather 12:00–12:15 · dinner 19:00–20:00. Pick one and it lands; the day stays as it is until then.'
 async function useTheDay() {
   const msg = chat().filter(isDayProposal).at(-1)!
   await useMew.getState().pickChoice(msg.id, 'day-use')
@@ -518,6 +520,18 @@ function act(msg: ChatMessage, actionId: string) {
   useMew.getState().nudgeAction(msg.id, actionId)
 }
 
+/* Task 85: brain records are on by default on the desktop, so a desktop
+   scenario's memory save goes through the outbox (state/brainSync.ts), and
+   the first save loads its chunk. A module load runs in real time, which fake
+   timers cannot advance: the save of 'desktop sidecar: the shell handshake
+   turns the brain on' and of 'events that land while the brain is down' (a
+   Q3 deck completion each) finished during a later test, and the storage
+   fallback wrote both rows into that test's database, where 'the ledger
+   survives a restart' replayed them. The chunk loads once here, as a running
+   app has it, so each scenario's save finishes inside its own scenario. */
+beforeAll(async () => {
+  await import('../brainOutbox')
+})
 beforeEach(() => {
   vi.useFakeTimers()
 })
