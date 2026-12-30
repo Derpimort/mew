@@ -53,6 +53,11 @@ function elements(node: ReactNode, out: ReactElement[] = []): ReactElement[] {
 const tree = (patch: Partial<CardProps> = {}) => elements(ClaudePlanAccessCard(props(patch)))
 
 const text = (html: string) => html.replace(/<[^>]+>/g, '').replace(/&#x27;/g, "'")
+/* the plan claims the card can make (claudeProbe.ts): the plan sign-in, the plan's billing
+   on the gateway and after the tap, and the offer. The card's title, "Use your Claude plan",
+   names the route the owner chose and claims nothing */
+const PLAN_CLAIM =
+  /signed in with your Claude plan|so (?:these turns|they) count toward your plan|Your Claude plan is signed in|Run on your plan here/
 
 const STATES: [string, Partial<CardProps>][] = [
   ['web', { desktop: false, probe: null }],
@@ -453,7 +458,7 @@ describe('Claude plan Settings card', () => {
       }
       const html = card(patch)
       expect(text(html)).toContain('Claude Code 2.1.336 · running through your gateway.')
-      expect(text(html)).not.toMatch(/your Claude plan/)
+      expect(text(html)).not.toMatch(PLAN_CLAIM)
       expect(chips(patch)).toEqual([])
     }
   )
