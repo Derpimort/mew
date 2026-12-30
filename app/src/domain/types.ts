@@ -731,8 +731,18 @@ export interface ScheduleIntent {
     window?: 'evening'
     /** #117: "after dinner" — the evening, and after that day's dinner too */
     afterDinner?: boolean
+    /** "next friday" said on a Friday: a week on, with today one tap away */
+    aWeekOn?: boolean
+    /** "add": a new block, even beside one of the same name that day */
+    fresh?: boolean
+    /** a bare "at 7", read as 19:00, with 7:00 one tap away */
+    halfDay?: boolean
   }[]
   frees?: { dayKey: string; startMin: number; endMin: number; label: string }[]
+  /** the keyless floor's plan: what the line said past the blocks it placed
+      (task 73), each as said, and the same ask again when it is a time, a
+      day or a length alone ("block focus 1-3") */
+  left?: { said: string; again?: string }[]
   /* complete / move / remove */
   query?: string
   /** complete/move/edit: the TARGET block's start time ("19:45") pinning which

@@ -139,6 +139,34 @@ describe('PLANNER slice 6 — the day planner loads after first paint', () => {
     }
   })
 
+  /* task 96 (D-m2): the braindump's tasks go in before the reload line */
+  it('a braindump while the planner chunk fails still lands each task or keeps it in the inbox', async () => {
+    let failures = 1
+    vi.doMock('../../domain/dayProposal', async (importOriginal) => {
+      if (failures-- > 0) throw new Error('chunk load failed')
+      return importOriginal()
+    })
+    try {
+      const { useMew } = await coldStore(TUE(8, 0), true)
+      await useMew.getState().speak('plan my day: paperwork 1h, call the bank')
+      const said = useMew
+        .getState()
+        .chat.filter((m) => m.role === 'mew')
+        .map((m) => m.body)
+      expect(said.at(-1)).toMatch(
+        /^The day planner is one reload away: reloading MEW brings it; meanwhile each task you named goes in on its own\./
+      )
+      expect(said.at(-1)).not.toMatch(NEGATION)
+      const titles = [
+        ...useMew.getState().blocks.map((b) => b.title.toLowerCase()),
+        ...useMew.getState().captures.map((c) => c.title.toLowerCase()),
+      ]
+      expect(titles).toEqual(expect.arrayContaining(['paperwork', 'call the bank']))
+    } finally {
+      vi.doUnmock('../../domain/dayProposal')
+    }
+  })
+
   it('a stale day chip tapped after a boot whose planner failed to load says so, and the week stays as it is', async () => {
     /* this morning's proposal, posted by a session whose planner loaded */
     const first = await coldStore(TUE(8, 40), true)
