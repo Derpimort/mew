@@ -5424,14 +5424,23 @@ export const useMew = create<MewState>((set, get) => {
     if (!parts) return 'That series has already left the week, so the week stays as it is.'
     const { first, others } = parts
     const open = others.filter((b) => b.status === 'open')
-    const stays = others.filter((b) => b.status === 'done').length
+    /* r6 (Y2): the done ones stay, with the series id and without its rule,
+       so nothing reads them as the series' head and no fill brings the
+       series back once its mark falls behind */
+    const done = new Set(others.filter((b) => b.status === 'done').map((b) => b.id))
+    const stays = done.size
     const { recurringBlockId: _series, rrule: _rrule, ...one } = first
+    const ruleless = ({ rrule: _rule, ...b }: Block): Block => b
     const gone = new Set(open.map((b) => b.id))
     const name = baseOf(first.title)
     snapshotForUndo()
     return runChange('remove', { query: name }, () => {
       if (gone.has(s.lastReferent?.blockId ?? '')) clearReferent()
-      setBlocks(s.blocks.filter((b) => !gone.has(b.id)).map((b) => (b.id === first.id ? one : b)))
+      setBlocks(
+        s.blocks
+          .filter((b) => !gone.has(b.id))
+          .map((b) => (b.id === first.id ? one : done.has(b.id) ? ruleless(b) : b))
+      )
       const said = [
         open.length
           ? `the rest of the series (${open.length} block${open.length === 1 ? '' : 's'}) is taken back`
