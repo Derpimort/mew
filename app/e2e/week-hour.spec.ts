@@ -271,18 +271,28 @@ test.describe('task 89: the Week holds an hour at laptop size', () => {
     await weekOf(page, context, { width: 1440, height: 900 })
     const paper = tile(page, 'Paperwork')
     await paper.scrollIntoViewIfNeeded()
-    /* the title, whole: no part of it cut by the line's end or the tile's box */
+    /* the title, whole: no element that holds it, from its line down to the innermost, cuts it
+       at its end, and its box sits inside its line's and the tile's */
     const title = await paper.evaluate((el) => {
       const r = el.getBoundingClientRect()
-      const lines = [...el.querySelectorAll<HTMLElement>('.t, .m')].filter((l) =>
-        (l.textContent ?? '').includes('Paperwork')
-      )
+      const holds = (e: Element) => (e.textContent ?? '').includes('Paperwork')
+      const within = (o: DOMRect, i: DOMRect) =>
+        i.top >= o.top - 0.5 &&
+        i.bottom <= o.bottom + 0.5 &&
+        i.left >= o.left - 0.5 &&
+        i.right <= o.right + 0.5
+      const lines = [...el.querySelectorAll<HTMLElement>('.t, .m')].filter(holds)
       return lines.map((l) => {
-        const b = l.getBoundingClientRect()
+        let deep: Element = l
+        for (let next = [...deep.children].find(holds); next; next = [...deep.children].find(holds))
+          deep = next
+        const chain: Element[] = []
+        for (let e: Element | null = deep; e && e !== el; e = e.parentElement) chain.push(e)
+        const b = deep.getBoundingClientRect()
         return {
-          text: (l.textContent ?? '').trim(),
-          cut: l.scrollWidth > l.clientWidth + 0.5,
-          inside: b.top >= r.top - 0.5 && b.bottom <= r.bottom + 0.5 && b.left >= r.left - 0.5,
+          text: (deep.textContent ?? '').trim(),
+          cut: chain.some((e) => e.scrollWidth > e.clientWidth + 0.5),
+          inside: within(r, b) && within(l.getBoundingClientRect(), b),
         }
       })
     })
