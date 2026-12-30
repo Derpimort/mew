@@ -706,7 +706,7 @@ describe('a seeded Tuesday morning', () => {
       expect(msg.choices!.find((c) => c.label === 'today 14:00')!.reply).toBe(
         'remove prod release today at 14:00'
       )
-      expect(msg.choices!.find((c) => c.label === 'both')!.reply).toBe('remove all prod release')
+      expect(msg.choices!.find((c) => c.label === 'both')!.reply).toBe('remove prod release: both')
       /* the floor stayed quiet: exactly one message asks, nothing dropped yet */
       expect(chat().filter((m) => /blocks ahead/.test(m.body))).toHaveLength(1)
       expect(useMew.getState().blocks.filter((b) => /prod release/i.test(b.title))).toHaveLength(2)

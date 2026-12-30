@@ -249,7 +249,7 @@ describe('#131 — a typed answer to a live remove ask does what its chip does',
       await say(said)
       await settle()
       expect(lunchIds(), said).toEqual([])
-      expect(lastUser(), said).toBe('remove all lunch')
+      expect(lastUser(), said).toBe('all of them') // the chip's own words (task 138)
       expect(useMew.getState().captures, said).toEqual([])
     }
   })
@@ -270,7 +270,7 @@ describe('#131 — a typed answer to a live remove ask does what its chip does',
     /* and the words it suggests do it */
     await say('all of them')
     await settle()
-    expect(lastUser()).toBe('remove all lunch')
+    expect(lastUser()).toBe('all of them')
     expect(lunchIds()).toEqual([])
   })
 
@@ -303,7 +303,7 @@ describe('#131 — a typed answer to a live remove ask does what its chip does',
       await say(said)
       await settle()
       expect(lunchIds(), said).toEqual([])
-      expect(lastUser(), said).toBe('remove all lunch')
+      expect(lastUser(), said).toBe('both')
     }
   })
 

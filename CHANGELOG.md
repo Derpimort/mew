@@ -191,6 +191,12 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   is named as keeping its time, and a span into the next year carries its years. "Across the whole
   series" with a day named that holds a one-off leaves that one-off where it is and says how to
   take each.
+- When a day holds a repeating block and a one-off of the same name, "which do you mean?" keeps
+  what it named: "both" takes exactly those two blocks and leaves the rest of the series and that
+  name's blocks on other days where they are, and "undo that" brings back the two. Each time chip
+  carries the day you named, so "just this one" takes that day's block and "this and following"
+  starts there. A removal receipt that runs into next year says the year ("through Jun 14, 2027"),
+  and "✓ taking it off" or "✓ moving it" shows only when a block went or moved.
 - "Put it back" keeps its copy of what you changed since the restore. A put-back cut off partway
   is finished by your next tap or the next start. Once it has brought back your earlier data, the
   copy it kept first stays as it was; until then, your next tap keeps a fresh copy, with anything

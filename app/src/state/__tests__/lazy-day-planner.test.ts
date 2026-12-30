@@ -215,6 +215,55 @@ describe('PLANNER slice 6 — the day planner loads after first paint', () => {
     }
   })
 
+  it('the which-block ask\'s "both" and a series\' "this and following" while the planner chunk is out (task 138)', async () => {
+    vi.doMock('../../domain/dayProposal', () => {
+      throw new Error('chunk load failed')
+    })
+    try {
+      const { useMew } = await coldStore(TUE(9, 0), true)
+      const block = (id: string, title: string, dayKey: string, startMin: number) => ({
+        id,
+        title,
+        tag: 'health' as const,
+        dayKey,
+        startMin,
+        endMin: startMin + 60,
+        protected: false,
+        status: 'open' as const,
+        calendarRefs: [],
+        estimateSource: 'user' as const,
+      })
+      const lunches = [block('l1', 'Lunch', TODAY, 12 * 60), block('l2', 'Lunch', TODAY, 13 * 60)]
+      const gym = ['2026-06-11', '2026-06-18', '2026-06-25'].map((k, i) => ({
+        ...block(`gym-${i}`, 'Gym', k, 18 * 60),
+        recurringBlockId: 'gym',
+      }))
+      useMew.setState({ blocks: [...lunches, ...gym] })
+      const said = () =>
+        useMew
+          .getState()
+          .chat.filter((m) => m.role === 'mew')
+          .at(-1)!.body
+      /* "both" reads which blocks through the chunk: while it is out, the
+         reload line, and the week stays as it is */
+      await useMew.getState().speak('remove lunch')
+      const ask = useMew.getState().chat.findLast((m) => m.choices?.length)!
+      await useMew.getState().pickChoice(ask.id, ask.choices!.at(-1)!.id)
+      expect(said()).toBe(
+        'The day planner is one reload away: reloading MEW brings it, and the week stays as it is.'
+      )
+      expect(said()).not.toMatch(NEGATION)
+      expect(useMew.getState().blocks.filter((b) => b.title === 'Lunch')).toEqual(lunches)
+      /* a series from Thursday on comes off, and the receipt says it short */
+      await useMew.getState().speak('remove gym on thursday this and following')
+      expect(said()).toBe('Removed — that one and the ones after it.')
+      expect(said()).not.toMatch(NEGATION)
+      expect(useMew.getState().blocks.filter((b) => b.title === 'Gym')).toEqual([])
+    } finally {
+      vi.doUnmock('../../domain/dayProposal')
+    }
+  })
+
   it('a series made while the planner chunk fails says its clash once a later load lands (task 132)', async () => {
     let fail = true
     vi.doMock('../../domain/dayProposal', async (importOriginal) => {
