@@ -826,11 +826,14 @@ describe('two-tabs: a take-over whose launch read fails (M1), and the line it le
     const b = await openTab()
     const line = (chat: ChatMessage[]) =>
       chat.filter((m) => /^This tab writes your week now/.test(m.body))
+    /* (the clock moves a minute a step: a frozen one ties the chat's order) */
+    let minute = 0
     for (const [to, from] of [
       [b, a],
       [a, b],
       [b, a],
     ] as const) {
+      vi.setSystemTime(at(7, ++minute))
       await to.getState().takeOverHere()
       await until(() => from.getState().writerSeat === 'follower', 'the other follows')
       await landed()
@@ -838,8 +841,10 @@ describe('two-tabs: a take-over whose launch read fails (M1), and the line it le
     expect(line((await stored()).chat)).toHaveLength(1)
     expect((await stored()).chat.at(-1)?.body).toMatch(/^This tab writes your week now/)
     /* the owner writes past it: the next take-over says it again, below */
+    vi.setSystemTime(at(7, ++minute))
     await b.getState().speak('hello')
     await landed()
+    vi.setSystemTime(at(7, minute + 1))
     await a.getState().takeOverHere()
     await until(() => b.getState().writerSeat === 'follower', 'B follows')
     await landed()
