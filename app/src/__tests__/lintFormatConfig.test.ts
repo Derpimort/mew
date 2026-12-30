@@ -62,7 +62,7 @@ describe('package.json scripts', () => {
        dropped a guard would otherwise pass every gate. This pin caught the
        second guard being added, which is the behaviour it was written for. */
     expect(pkg.scripts.lint).toBe(
-      'node scripts/check-test-structure.mjs && node scripts/check-shoot-reachable.mjs && eslint .'
+      'node scripts/check-test-structure.mjs && node scripts/check-case-collisions.mjs && node scripts/check-shoot-reachable.mjs && eslint .'
     )
     expect(pkg.scripts.format).toBe('prettier . --write')
     expect(pkg.scripts['format:check']).toBe('prettier . --check')
