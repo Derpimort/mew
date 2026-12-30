@@ -364,9 +364,17 @@ function renderLog(r: LogRecord): { title: string; text: string; fence: string; 
       : { v: RECORD_V, rec: r.rec, week: r.period, by: r.by }
   /* one verbatim row per line: a diff of a day page reads as rows */
   const rows = events.map((e) => `    ${JSON.stringify(sorted(e))}`)
+  const marks = [...(r.marks ?? [])].sort(
+    (a, b) =>
+      a.id.localeCompare(b.id) ||
+      a.revision - b.revision ||
+      a.by.localeCompare(b.by) ||
+      a.state.localeCompare(b.state)
+  )
+  const markRows = marks.map((mark) => `    ${JSON.stringify(sorted(mark))}`)
   const fence = `{\n  "_mew": ${JSON.stringify(env)},\n  "events": [${
     rows.length ? `\n${rows.join(',\n')}\n  ` : ''
-  }]\n}`
+  }]${markRows.length ? `,\n  "marks": [\n${markRows.join(',\n')}\n  ]` : ''}\n}`
   const heading = r.rec === 'events' ? `# ${r.period}` : `# week ${r.period}`
   const lines = events.map((e) => `- ${eventLine(e)}`)
   return {

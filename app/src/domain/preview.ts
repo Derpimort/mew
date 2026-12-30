@@ -80,6 +80,11 @@ export interface GhostBlock extends GhostSpan {
       block as that event again, linked to its calendar and following its
       changes (PLANNER slice 1b) */
   relinks?: { calId: string; eventId: string }
+  /** "put it back" after a merge, split or batch the owner asked for (PLANNER
+      1c): the pick brings this block back exactly as it stood, its id, its
+      fields and its calendar link. On an add, it returns a block the change
+      removed. */
+  restores?: Block
 }
 
 /** A block the option changes in a way a ghost cannot draw: a rename, a retag,
@@ -135,12 +140,18 @@ export function applyGhosts(blocks: Block[], p: OptionPreview): Block[] {
   for (const b of blocks) {
     const g = byId.get(b.id)
     if (!g) out.push(b)
+    else if (g.restores) out.push(g.restores)
     else if (g.kind === 'move' || g.kind === 'resize')
       out.push({ ...b, dayKey: g.dayKey, startMin: g.startMin, endMin: g.endMin })
     /* a remove leaves the block out */
   }
   p.ghosts.forEach((g, i) => {
     if (g.kind !== 'add') return
+    /* a block coming back keeps its own id and fields */
+    if (g.restores) {
+      out.push(g.restores)
+      return
+    }
     out.push({
       id: ghostBlockId(i),
       title: g.title,
@@ -163,7 +174,8 @@ export function applyGhosts(blocks: Block[], p: OptionPreview): Block[] {
 export function previewFresh(blocks: Block[], p: OptionPreview, todayKey: string): boolean {
   if (p.todayKey !== todayKey) return false
   return p.ghosts.every((g) => {
-    if (g.kind === 'add') return true
+    /* a block coming back: fresh while nothing else wears its id */
+    if (g.kind === 'add') return !g.restores || !blocks.some((x) => x.id === g.restores!.id)
     const b = blocks.find((x) => x.id === g.blockId)
     const at = g.kind === 'remove' ? g : g.from
     return (
@@ -226,6 +238,39 @@ export function ghostOf(
 /** A new block's ghost. */
 export function addGhost(title: string, tag: Tag, at: GhostSpan): GhostBlock {
   return { kind: 'add', title, tag, dayKey: at.dayKey, startMin: at.startMin, endMin: at.endMin }
+}
+
+/** Whether two versions of a block are the same in every field. */
+function sameBlock(a: Block, b: Block): boolean {
+  if (a === b) return true
+  const keys = new Set([...Object.keys(a), ...Object.keys(b)])
+  return [...keys].every(
+    (k) =>
+      JSON.stringify((a as unknown as Record<string, unknown>)[k]) ===
+      JSON.stringify((b as unknown as Record<string, unknown>)[k])
+  )
+}
+
+/** The way back after a merge, split or batch the owner asked for (PLANNER
+    1c), from the week before and after the change: a block the change added
+    goes, a block it removed comes back, and a block it changed returns as it
+    stood. Every ghost carries the block as it stood (`restores`), so the pick
+    restores the exact prior state, and the view draws each one. */
+export function restoreGhosts(before: readonly Block[], after: readonly Block[]): GhostBlock[] {
+  const was = new Map(before.map((b) => [b.id, b]))
+  const now = new Set(after.map((b) => b.id))
+  const out: GhostBlock[] = []
+  for (const b of after) {
+    const old = was.get(b.id)
+    if (!old) out.push(ghostOf('remove', b))
+    else if (!sameBlock(old, b)) {
+      const moved = old.dayKey !== b.dayKey || old.startMin !== b.startMin
+      out.push({ ...ghostOf(moved ? 'move' : 'resize', b, old), restores: old })
+    }
+  }
+  for (const b of before)
+    if (!now.has(b.id)) out.push({ ...addGhost(b.title, b.tag, b), restores: b })
+  return out
 }
 
 /** A scenario's preview is its quote: one added block per place, exactly where
