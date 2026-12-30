@@ -488,7 +488,10 @@ export function createExecutors(ctx: ExecCtx) {
       stays. Otherwise the same change reaches that scope through the move
       and edit executors' own scope path, pinned to the occurrence by its
       name, day and time: one undo step, in the label's own words as the
-      owner's line. */
+      owner's line. The chip carries the occurrence's id, but the executors
+      find it by name, day and time, so two blocks of one name at the same
+      time on that day would get the which-one reply instead (rare; review
+      round 2, n3). */
   function pickWiderScope(choice: ChatChoice): void {
     post([{ id: uid(), role: 'user', body: choice.label, ts: nowFn() }])
     const [head, kind, id, day, start, end, ...rest] = choice.id.split('|')
