@@ -243,3 +243,67 @@ describe('PERF 16 — the answers to the restore offer, cold', () => {
     }
   )
 })
+
+/* Task 153: the offer's words ride the backup chunk (#291 J7). A seeded first
+   start whose chunk does not arrive says the reload line in the offer's place
+   and keeps the disk held for the offer; the reload line's promise is that a
+   reload brings the notes, so the next start that still owes the offer says
+   it, once. */
+describe('task 153 — a start that still owes the offer says it again', () => {
+  const OFFER = 'found a backup from Tuesday in Documents/MEW — want me to bring it back?'
+  const offers = () => chat().filter((m) => m.nudgeType === 'restore')
+  /* MEW starts again on the same disk and profile, with the chunk cold */
+  async function nextStart() {
+    vi.resetModules()
+    vi.doMock('../backupCare', countedChunk)
+    ;({ useMew } = await import('../store'))
+    await st().hydrate()
+  }
+  /* the seeded first start, with every request for the chunk refused */
+  async function firstStartWithTheChunkOut() {
+    /* the brain keeps no records here: the offer never touches it */
+    fakeDb.settings = { brainRecords: false } as Settings
+    chunk.failing = true
+    await st().hydrate()
+    expect(chat().filter((m) => m.body === NOT_LOADED.backupLines)).toHaveLength(1)
+    expect(offers()).toEqual([])
+    expect(st().settings).toMatchObject({ backupHold: 'offer', backupOffer: 'mew-backup.json' })
+    chunk.failing = false
+  }
+
+  it('the reload brings the offer: said once, with its two chips, and "bring it back" restores the backup it read', async () => {
+    await firstStartWithTheChunkOut()
+    await nextStart()
+    expect(offers().map((m) => [m.body, m.actions!.map((a) => a.id)])).toEqual([
+      [OFFER, ['accept', 'decline']],
+    ])
+    expect(disk.kept).toEqual([])
+    await st().nudgeAction(offers()[0].id, 'accept')
+    expect(chat().at(-1)?.body).toMatch(/^Restored/)
+    expect(st().settings.backupHold).toBeUndefined()
+  })
+
+  it('a start after that says nothing more while its card is open', async () => {
+    await firstStartWithTheChunkOut()
+    await nextStart()
+    await nextStart()
+    expect(offers().map((m) => m.body)).toEqual([OFFER])
+  })
+
+  it.each(['accept', 'decline'] as const)(
+    'a start after the owner answered (%s) says nothing',
+    async (answer) => {
+      await firstStartWithTheChunkOut()
+      await nextStart()
+      await st().nudgeAction(offers()[0].id, answer)
+      expect(st().settings.backupHold).toBeUndefined()
+      const said = chat().length
+      await nextStart()
+      expect(
+        chat()
+          .slice(said)
+          .filter((m) => m.nudgeType === 'restore')
+      ).toEqual([])
+    }
+  )
+})

@@ -196,6 +196,11 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   its usual time asks once: "keep it at 12:05 today?" with "just today" and "put it back", in the
   same one message as the move. A move that takes a block off its usual time says the time it
   leaves, and undoing a put-back names the blocks it returns.
+- On the desktop, the offer to bring back your earlier backup comes with the reload its line
+  promises: when the offer's words were still on their way at the first start, the next start says
+  the offer once, with its two answers. The line for a way back that is out of reach just now reads
+  the same wherever MEW says it. After a put-back, its line comes first, then the card for the
+  earlier backup it kept.
 - "The whole series" and "this & the ones after" act on that series alone: a one-off block with the
   same name stays where it is. Each answer to "which do you mean?" names the day you asked about, so
   "just this one" takes that day's block. A series' receipt is one or two lines whatever its length
