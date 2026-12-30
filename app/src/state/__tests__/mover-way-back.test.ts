@@ -171,6 +171,36 @@ describe('task 105 — the mover keeps each block to its own rules (the two repo
     expect(at(byId('fit'))).toEqual({ dayKey: TODAY, startMin: h(17, 45), endMin: h(18, 45) })
     expect(said(from)[0].body).toContain('fitness keeps its usual time, so it shares that time')
   })
+
+  it('round 1, c2: a taught usual time with no weight may move, and the receipt names the usual time it leaves', async () => {
+    await boot(
+      [
+        block({
+          id: 'journal',
+          title: 'journal',
+          tag: 'private',
+          startMin: h(20, 30),
+          endMin: h(21),
+        }),
+      ],
+      [
+        pref({
+          kind: 'time-default',
+          match: 'journal',
+          value: '20:30',
+          stated: 'journal is always at 20:30',
+        }),
+      ],
+      TUE(17)
+    )
+    const from = chat().length
+    await say('block 30m for email today at 20:30')
+    expect(at(byTitle('email'))).toEqual({ dayKey: TODAY, startMin: h(20, 30), endMin: h(21) })
+    expect(at(byId('journal'))).toEqual({ dayKey: TODAY, startMin: h(21), endMin: h(21, 30) })
+    expect(said(from)[0].body).toContain(
+      'moved journal to 21:00 (off its usual 20:30) to clear email'
+    )
+  })
 })
 
 describe('task 105 — one tap puts the moved blocks back', () => {

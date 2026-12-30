@@ -5,7 +5,7 @@
    The rows from the two browser reports come first. */
 
 import { describe, expect, it } from 'vitest'
-import { driftCollisions, ownStarts, ruleBentBy } from '../mover'
+import { driftCollisions, ownStarts, ruleBentBy, usualStartOf } from '../mover'
 import type { Block, PlannableHours, PrefPayload, PrefSpec } from '../types'
 
 const D = '2026-06-09' // Tuesday
@@ -318,4 +318,57 @@ describe('task 105 — the mover keeps each block to its own rules', () => {
       expect(ruleBentBy(b, start, prefs)).toBe(says)
     }
   )
+
+  /* task 105 round 1 (a taught usual time): "journal is always at 20:30" is a
+     time-default, no weight, so the mover MAY move it; but the drag's reader
+     says it has a usual time, the receipt names the bend, and a block with no
+     rule takes the one room before it */
+  const JOURNAL: PrefPayload = {
+    kind: 'time-default',
+    match: 'journal',
+    value: '20:30',
+    stated: 'journal is always at 20:30',
+  }
+
+  it('a usual time the mover bends is named with the usual start it leaves', () => {
+    const journal = mk({ title: 'journal', tag: 'private', startMin: h(20, 30), endMin: h(21) })
+    const email = mk({ title: 'email', startMin: h(20, 30), endMin: h(21) })
+    expect(usualStartOf(journal, [JOURNAL])).toBe(h(20, 30))
+    const r = driftCollisions([journal, email], email, D, NOW, [JOURNAL])
+    expect(r.drifts).toMatchObject([
+      {
+        block: { id: journal.id },
+        toStartMin: h(21),
+        bent: 'journal is usually 20:30',
+        offUsual: h(20, 30),
+      },
+    ])
+    /* a block with no rule moves with nothing to name */
+    const reading = mk({ title: 'reading', tag: 'private', startMin: h(20, 30), endMin: h(21) })
+    const r2 = driftCollisions([reading, email], email, D, NOW, [JOURNAL])
+    expect(r2.drifts[0]).not.toHaveProperty('bent')
+    expect(r2.drifts[0]).not.toHaveProperty('offUsual')
+  })
+
+  it('where one room would clear either, the block with no rule takes it and the usual time stays', () => {
+    /* journal (usual 20:00) starts first, so start order alone moved it into
+       the one free half hour, 21:30; reading has no rule, so it moves there
+       and journal keeps 20:00, sharing that time */
+    const journal = mk({ title: 'journal', tag: 'private', startMin: h(20), endMin: h(20, 30) })
+    const reading = mk({ title: 'reading', tag: 'private', startMin: h(20, 30), endMin: h(21) })
+    const admin = mk({ title: 'admin', startMin: h(20), endMin: h(21) })
+    const wall = mk({ title: 'Offsite', startMin: h(21), endMin: h(21, 30), protected: true })
+    const late = mk({ title: 'Late call', startMin: h(22), endMin: h(22, 30), protected: true })
+    const next = mk({
+      title: 'Offsite',
+      dayKey: NEXT,
+      startMin: h(8),
+      endMin: h(22, 30),
+      protected: true,
+    })
+    const usual = { ...JOURNAL, value: '20:00', stated: 'journal is always at 20:00' }
+    const r = driftCollisions([journal, reading, wall, late, next, admin], admin, D, NOW, [usual])
+    expect(r.drifts.map((d) => [d.block.id, d.toStartMin])).toEqual([[reading.id, h(21, 30)]])
+    expect(r.stuck.map((b) => b.id)).toEqual([journal.id])
+  })
 })

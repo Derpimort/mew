@@ -2092,7 +2092,10 @@ function driftReply(
       d.toDayKey === placed.dayKey
         ? ''
         : `${d.toDayKey === todayKey ? 'today' : fmtDowLong(d.toDayKey)} `
-    moved.push(`${name} to ${where}${fmtTime(d.toStartMin)}`)
+    /* task 105 round 1: a move that bends the block's own rule says so */
+    const bend =
+      d.offUsual != null ? ` (off its usual ${fmtTime(d.offUsual)})` : d.bent ? ` (${d.bent})` : ''
+    moved.push(`${name} to ${where}${fmtTime(d.toStartMin)}${bend}`)
   }
   const driftPart = moved.length ? ` — moved ${moved.join(', ')} to clear ${placedBase}` : ''
   // external/fixed never move — the same honest note clashNote has always given

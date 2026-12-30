@@ -46,6 +46,11 @@ export interface FlexDrift {
   toEndMin: number
   /** re-anchored through the circadian scorer (a meal) vs the nearest gap */
   viaScorer: boolean
+  /** task 105 round 1: the block's own rule the move bends, in owner words
+      (ruleBentBy, the drag's reader), and the usual start it leaves when the
+      rule is a usual time; present only when the move bends one */
+  bent?: string
+  offUsual?: number
 }
 
 export interface CollisionDrift {
@@ -115,6 +120,21 @@ export function ownStarts(
 const inStarts = (ranges: readonly StartRange[], startMin: number) =>
   ranges.some((r) => startMin >= r.from && startMin <= r.to)
 
+/** Task 105 round 1: a block's usual start, where the owner said it goes
+    (an anchor's time, or a standing time-default), or null when it has none.
+    A meal keeps to its window instead. The one reader the drag's ask, the
+    mover's receipt and its order read. */
+export function usualStartOf(
+  b: Pick<Block, 'title' | 'tag'>,
+  prefs: readonly PrefPayload[]
+): number | null {
+  if (mealClassOf(b.title)) return null
+  const terms = plannerTermsFor({ title: b.title, tag: b.tag }, prefs)
+  if (terms?.anchor) return terms.anchor.spec.atMin
+  const standing = prefs.find((p) => p.kind === 'time-default' && matchesPref(b.title, p.match))
+  return standing ? parseTimeValue(standing.value) : null
+}
+
 /** Task 105 (rule 5): the block's own rule that starting at `startMin` takes
     it away from, in owner words ("fitness is usually 5:45"), or null when the
     start keeps to it: a usual time (an anchor beyond its tolerance, or a
@@ -134,8 +154,7 @@ export function ruleBentBy(
     const { atMin, toleranceMin } = terms.anchor.spec
     return Math.abs(startMin - atMin) > toleranceMin ? `${name} is usually ${fmtTime(atMin)}` : null
   }
-  const standing = prefs.find((p) => p.kind === 'time-default' && matchesPref(b.title, p.match))
-  const usual = standing ? parseTimeValue(standing.value) : null
+  const usual = usualStartOf(b, prefs)
   if (usual != null) return startMin !== usual ? `${name} is usually ${fmtTime(usual)}` : null
   if (flexOverride(b.title, [...prefs]) === 'fixed') return `${name} stays where it is, as you said`
   if (terms?.flex) {
@@ -242,7 +261,11 @@ export function driftCollisions(
   )
   let working = blocks
   const placedRank = rankFor(placed, prefs)
-  for (const c of [...clash].sort((a, b) => a.startMin - b.startMin)) {
+  /* task 105 round 1: a block with no usual time moves before one with a
+     usual time, so where one room would clear either, the block with no rule
+     takes it and the usual time is kept; then in start order */
+  const hasUsual = (b: Block) => (usualStartOf(b, prefs) != null ? 1 : 0)
+  for (const c of [...clash].sort((a, b) => hasUsual(a) - hasUsual(b) || a.startMin - b.startMin)) {
     if (isFixedTime(c, prefs)) {
       fixed.push(c) // external/fixed: a fact to schedule around, never moved
       continue
@@ -267,12 +290,18 @@ export function driftCollisions(
       stuck.push(c)
       continue
     }
+    /* every bend is said (task 105 round 1): a usual time without weight
+       is a default, so it may move, and the receipt names what it leaves */
+    const bent = ruleBentBy(c, slot.startMin, prefs)
+    const usual = bent ? usualStartOf(c, prefs) : null
     drifts.push({
       block: c,
       toDayKey: slot.dayKey,
       toStartMin: slot.startMin,
       toEndMin: slot.startMin + duration(c),
       viaScorer: slot.viaScorer,
+      ...(bent ? { bent } : {}),
+      ...(usual != null ? { offUsual: usual } : {}),
     })
     working = move(working, c.id, slot.dayKey, slot.startMin)
   }
