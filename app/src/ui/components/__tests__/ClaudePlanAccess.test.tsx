@@ -92,14 +92,14 @@ describe('Claude plan Settings card', () => {
     [
       'api_key_helper',
       'signed in with the key from apiKeyHelper',
-      'Claude Code here takes its key from apiKeyHelper in its settings, and turns through it are billed to that key. For your Claude plan, remove apiKeyHelper from your Claude Code settings, then come back to MEW.',
+      'Claude Code here takes its key from apiKeyHelper in its settings, and turns through it are billed to that key. For your Claude plan, remove apiKeyHelper from your Claude Code settings, or ask whoever manages them, then come back to MEW.',
       ['apiKeyHelper'],
     ],
     [
       'third_party',
       'signed in through a cloud provider',
-      "Claude Code here runs through Amazon Bedrock, Google Cloud's Agent Platform or Microsoft Foundry, and turns through it are billed there. For your Claude plan, take CLAUDE_CODE_USE_BEDROCK, CLAUDE_CODE_USE_VERTEX or CLAUDE_CODE_USE_FOUNDRY out of your environment and your Claude Code settings, then restart MEW.",
-      ['CLAUDE_CODE_USE_BEDROCK', 'CLAUDE_CODE_USE_VERTEX', 'CLAUDE_CODE_USE_FOUNDRY'],
+      'Claude Code here runs through the cloud provider a CLAUDE_CODE_USE_… variable sets, and turns through it are billed there. For your Claude plan, take that variable out of your environment and your Claude Code settings, then restart MEW.',
+      ['CLAUDE_CODE_USE_…'],
     ],
   ])(
     '%s: the sign-in by name, where its turns are billed, and the step in Claude Code',
@@ -112,6 +112,15 @@ describe('Claude plan Settings card', () => {
       expect(html).toContain('aria-label="Claude plan model"')
     }
   )
+
+  /* review Y1: Claude Code has six provider switches (CLAUDE_CODE_USE_BEDROCK, _VERTEX,
+     _FOUNDRY, _ANTHROPIC_AWS, _ANTHROPIC_GOOGLE_CLOUD, _MANTLE), so the line names none of
+     them, and its step is the one each takes */
+  it('a cloud provider is said by the switch family, so the line holds for each provider', () => {
+    const cloud = text(card({ probe: { ...READY, authMethod: 'third_party' } }))
+    expect(cloud).not.toMatch(/Bedrock|Vertex|Foundry|Agent Platform|AWS|Google|Mantle|Microsoft/)
+    expect(cloud).toContain('take that variable out of your environment')
+  })
 
   it('a token from claude setup-token is the plan, and the plan sign-in names no other billing', () => {
     const token = text(card({ probe: { ...READY, authMethod: 'oauth_token' } }))
@@ -349,7 +358,11 @@ describe('Claude plan Settings card', () => {
     }
     const html = card(patch)
     expect(text(html)).not.toMatch(/gateway/)
-    expect(html).not.toContain('class="rs plan-fix"')
+    /* task 208: the provider's own sign-in and line */
+    expect(text(html)).toContain('Claude Code 2.1.336 · signed in through a cloud provider.')
+    expect(text(html)).toContain(
+      'Claude Code here runs through the cloud provider a CLAUDE_CODE_USE_… variable sets'
+    )
     expect(chips(patch)).toEqual([])
   })
 
@@ -377,20 +390,47 @@ describe('Claude plan Settings card', () => {
     for (const patch of cases) expect(text(card(patch)).match(NEGATION)).toBeNull()
   })
 
-  it('the sign-in lines are said in positive words, and the route has the first word', async () => {
+  it('the sign-in lines are said in positive words', async () => {
     const { CLAUDE_SIGN_INS } = await import('../../../adapters/model/claudeProbe')
     const lines = Object.values(CLAUDE_SIGN_INS).flatMap((line) => [line.said, line.note])
     for (const line of lines) expect((line ?? '').match(NEGATION)).toBeNull()
-    /* a key in MEW's environment is the route's to say, whatever the method */
-    const html = card({
-      probe: {
-        ...READY,
-        authMethod: 'api_key_helper',
-        route: 'asIs' as const,
-        environmentKey: true,
-      },
+  })
+
+  /* review Y2, on #366's set-aside status: a key helper behind the key in MEW's environment
+     is the route's to say, before the tap and after it. After it, Claude Code reports the
+     helper, and the sign-in names it; the line stays the route's */
+  it('a key helper behind the key in the environment: the route has the first word, before the tap and after it', () => {
+    const before = card({ probe: { ...KEY_ABOVE_PLAN, asideMethod: 'api_key_helper' } })
+    expect(text(before)).toContain(
+      'Claude Code 2.1.336 · signed in with the key in your environment.'
+    )
+    expect(text(before)).not.toContain('remove apiKeyHelper')
+    const after = card({
+      probe: { ...SET_ASIDE, authMethod: 'api_key_helper', asideMethod: 'api_key_helper' },
+      keysAside: true,
     })
-    expect(text(html)).toContain('signed in with the key in your environment.')
-    expect(html).not.toContain('apiKeyHelper')
+    expect(text(after)).toContain('Claude Code 2.1.336 · signed in with the key from apiKeyHelper.')
+    expect(text(after)).toContain(
+      'Claude Code then signs in with the key helper (apiKeyHelper) in its settings, which ranks above your plan sign-in.'
+    )
+    expect(text(after)).not.toContain('remove apiKeyHelper')
+  })
+
+  /* the row before #366's ruling held a key in MEW's environment as the route's to say,
+     whatever the method. With the environment as it is, that key or token reaches Claude
+     Code and ranks above every sign-in but a cloud provider's, so the method Claude Code
+     reports there is the key's own: the card names no other kind for it, and reads plainly */
+  it.each(['oauth_token', 'api_key_helper', 'a_later_method'])(
+    'a key in the environment as it is, with %s reported: plainly signed in, and no other kind named',
+    (authMethod) => {
+      const html = card({ probe: { ...KEY_ABOVE_PLAN, authMethod } })
+      expect(text(html)).toContain('Claude Code 2.1.336 · signed in.')
+      expect(text(html)).not.toMatch(/setup-token|apiKeyHelper|cloud provider|Console/)
+    }
+  )
+
+  it('a key in the environment as it is, beside a cloud provider: the provider, which ranks above every key', () => {
+    const html = card({ probe: { ...KEY_ABOVE_PLAN, authMethod: 'third_party' } })
+    expect(text(html)).toContain('Claude Code 2.1.336 · signed in through a cloud provider.')
   })
 })
