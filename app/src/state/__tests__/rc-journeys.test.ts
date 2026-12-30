@@ -280,9 +280,10 @@ describe('RC journey 1: an out-of-office week, planned into the evening', () => 
       ],
       { at: TUE(17, 10) }
     )
-    /* the boot brief counts two blocks and one hour of deep work: the label holds no time */
+    /* the boot brief counts two blocks and one hour of deep work: the label holds no time.
+       At 17:10 first up is the next block that has not started (task 104) */
     expect(seen(0)).toEqual([
-      'nudge: today: 2 blocks, 9:00–20:00 · 1h deep work\nfirst up: Deck at 9:00\none thing: a clean runway — no overlaps, nothing due',
+      'nudge: today: 2 blocks, 9:00–20:00 · 1h deep work\nfirst up: Dinner at 19:00\none thing: a clean runway — no overlaps, nothing due',
     ])
 
     /* tonight: after dinner, on the hour, inside the plannable hours, on an OOO day */

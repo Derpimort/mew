@@ -346,7 +346,10 @@ export function buildCtx(
        queue (state layer) owns delivery timing. */
     morningBrief:
       t.briefMin != null && t.nowMin >= t.briefMin
-        ? composeMorningBrief(t.blocks, t.todayKey, insights)
+        ? composeMorningBrief(t.blocks, t.todayKey, insights, {
+            nowMin: t.nowMin,
+            prefs: t.prefs,
+          })
         : null,
     eveningWrap:
       t.wrapMin != null && t.nowMin >= t.wrapMin
