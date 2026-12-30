@@ -245,6 +245,10 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
 
 ### Fixed
 
+- The chat stays at its newest line through a whole reply. When lines landed within a moment of
+  each other (your line, a step's card, a long reply and an offer after it), the chat could stop
+  following and leave the newest lines below the view, with the "↓ new" button up. And while you
+  point at an option after sending a line, MEW's answer to it still comes into view.
 - The events MEW puts on your calendar stay there once their week has passed, as a record of
   your weeks. A block you remove takes its event with it, and a block you move further out than the
   three weeks MEW syncs gets its event on its new day once that day is within them. A block you

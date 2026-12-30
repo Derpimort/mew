@@ -1,5 +1,5 @@
 import { getShownPreview } from '../focus/optionPreview'
-import { useMew } from '../../state/store'
+import { turnInFlightNow, useMew } from '../../state/store'
 
 /* The chat log's follow (SessionLog). While the view is pinned to its end,
    the log growing takes the view to its new end: new rows, streamed tokens,
@@ -17,7 +17,22 @@ import { useMew } from '../../state/store'
    the store and the log at once, and only the scroll waits.
 
    What the owner does still follows at once: a line they send lands as
-   theirs, and a turn runs. Neither is a line MEW posts by itself. */
+   theirs, and their turn's rows are their answer, whenever the preview
+   began. Neither is a line MEW posts by itself. The store adds a streamed
+   reply's first row in the same update that clears `thinking`, so the
+   answer is read from the turn's own flag, at each change to the chat (see
+   followStore). What the store posts once that flag is down (the reply's
+   other option, the nudges the turn held back) waits as a line MEW posts by
+   itself does; the turn's offers take the view by a jump of their own.
+
+   Task 231: a scroll event comes a frame after its scroll, and in that frame
+   before the ResizeObserver. So the follow's own scroll to the end is read
+   after rows that landed since have grown the log, past the band that counts
+   as the end, and reading it as the owner's would let the end go. A scroll
+   event that leaves the view where the follow put it (within the band, so a
+   browser clamping the view on a shorter log counts too) keeps the log
+   pinned; the observer's call in the same frame takes the new end. The
+   owner's own scroll up leaves that place and lets the end go, as before. */
 
 /** How close to the bottom (px) still counts as "stuck to the bottom": within
     this band new output auto-scrolls; scroll up past it and MEW stops yanking. */
@@ -32,15 +47,26 @@ export interface LogView {
 export interface LogFollowReads {
   /** the store's chat, newest last */
   chat: () => readonly { id: string; role: string }[]
-  /** the log's newest change is part of the owner's answer: their turn's */
+  /** the owner's answer is landing: their turn runs, or the log's newest change came while it ran */
   answer: () => boolean
 }
 
+/** whether the chat's newest change came while the owner's turn ran, kept by
+    one store subscription (made by the first followStore call) */
+let answerNewest = false
+let watching = false
+
 /** What SessionLog's follow reads from the store. */
 export function followStore(): LogFollowReads {
+  if (!watching) {
+    watching = true
+    useMew.subscribe((s, prev) => {
+      if (s.chat !== prev.chat) answerNewest = turnInFlightNow()
+    })
+  }
   return {
     chat: () => useMew.getState().chat,
-    answer: () => useMew.getState().thinking,
+    answer: () => turnInFlightNow() || answerNewest,
   }
 }
 
@@ -58,9 +84,13 @@ export function createLogFollow(view: () => LogView | null, reads: LogFollowRead
   let mark: string | null | undefined
   /** the log grew under a held preview, so its end is owed once the preview goes */
   let owed = false
+  /** where the follow last put the view, until the scroll event that reads it */
+  let put: number | null = null
   const toEnd = () => {
     const el = view()
-    if (el) el.scrollTop = el.scrollHeight
+    if (!el) return
+    el.scrollTop = el.scrollHeight
+    put = el.scrollHeight - el.clientHeight
   }
   const newest = () => {
     const chat = reads.chat()
@@ -93,9 +123,14 @@ export function createLogFollow(view: () => LogView | null, reads: LogFollowRead
       owed = false
       if (pinned) toEnd()
     },
-    scrolled() {
+    scrolled(pinned) {
       const el = view()
-      return !el || el.scrollHeight - el.scrollTop - el.clientHeight <= STICK_THRESHOLD
+      const ours = put
+      put = null
+      if (!el) return true
+      if (el.scrollHeight - el.scrollTop - el.clientHeight <= STICK_THRESHOLD) return true
+      /* the follow's own scroll, read after rows landed: still where it put the view */
+      return pinned && ours != null && el.scrollTop >= ours - STICK_THRESHOLD
     },
   }
 }
