@@ -163,9 +163,16 @@ vi.mock('../../adapters/desktop', () => ({
     h.ops.push('keep')
     return `Documents/MEW/${keptName(h.kept.length)}`
   },
-  writeBackup: async (json: string) => {
+  /* mew-backup.json, or (while a copy is owed, DS-1 ruling 7) today's dated
+     copy alone, which leaves mew-backup.json as it is: the log names which */
+  writeBackup: async (json: string, opts: { datedOnly?: boolean } = {}) => {
+    if (opts.datedOnly) {
+      h.ops.push('dated')
+      return true
+    }
     h.backup = json
     h.ops.push('write')
+    return true
   },
   registerCloseFlush: (dirty: () => boolean, flush: () => Promise<void>) => {
     h.closers.push({ dirty, flush })
@@ -1167,6 +1174,14 @@ describe('DS-1 through the one door: a put-back imports as a restore does', () =
   }
   const confirm = (ask: ChatMessage) => tap(ask, ask.choices![0].id)
 
+  /* while a copy is owed, mew-backup.json is never written or renamed: its
+     bytes and its name stay; the writes may hold today's dated copy only
+     (the manager's ruling on DS-1 ruling 7, #291's forward J4) */
+  const expectOwedFileKept = () => {
+    expect(h.backup).toBe(OWNERS)
+    expect(h.ops.filter((op) => op !== 'dated')).toEqual([])
+  }
+
   /* the window closes: each close hook with something waiting runs (the
      backup's writes the backup, as its 30 s timer would) */
   const closeWindow = async () => {
@@ -1188,7 +1203,7 @@ describe('DS-1 through the one door: a put-back imports as a restore does', () =
     useMew.getState().capture('Call the dentist')
     await run(5_000)
     await closeWindow()
-    expect(h.ops).toEqual([])
+    expectOwedFileKept()
   }
 
   /* a seeded boot offers the owner's backup; the tap brings it back, and the
@@ -1236,7 +1251,7 @@ describe('DS-1 through the one door: a put-back imports as a restore does', () =
     h.readFails = false // the file opens now
     await confirm(await askToPutBack())
     expect(mewSaid(/^Put back:/)).toHaveLength(1)
-    expect(h.ops).toEqual([])
+    expectOwedFileKept()
     expect(keptLines()).toEqual([])
     expect(machine()).toEqual({ hold: 'keep', offer: undefined })
   })
@@ -1251,7 +1266,7 @@ describe('DS-1 through the one door: a put-back imports as a restore does', () =
     expect(mewSaid(/^Put back:/)).toEqual([])
     await relaunch()
     expect(mewSaid(/^Put back:/)).toHaveLength(1)
-    expect(h.ops).toEqual([])
+    expectOwedFileKept()
     expect(keptLines()).toEqual([])
     expect(machine()).toEqual({ hold: 'keep', offer: undefined })
   })
@@ -1261,14 +1276,14 @@ describe('DS-1 through the one door: a put-back imports as a restore does', () =
     await confirm(await askToPutBack()) // the file still does not open
     expect(mewSaid(/^Put back:/)).toHaveLength(1)
     expect(machine()).toEqual({ hold: 'keep', offer: undefined })
-    expect(h.ops).toEqual([])
+    expectOwedFileKept()
     /* the file opens: the next backup keeps it under a dated name, then
        writes; the restore answered the offer, so no offer comes with it */
     h.readFails = false
     useMew.getState().capture('Water the plants')
     await closeWindow()
     expect(h.kept).toEqual([OWNERS])
-    expect(h.ops).toEqual(['keep', 'write'])
+    expect(h.ops.filter((op) => op !== 'dated')).toEqual(['keep', 'write'])
     expect(machine()).toEqual({ hold: undefined, offer: undefined })
     expect(keptLines()).toEqual([])
   })
