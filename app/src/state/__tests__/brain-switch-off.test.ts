@@ -65,6 +65,9 @@ const h = vi.hoisted(() => ({
   writes: [] as string[],
   /* the brain is not answering: writes are lost, reads come back empty */
   down: false,
+  /* pages whose read answers neither a page nor page_not_found (a '{}'),
+     which the real port reads as an answer it cannot use (task 108, 4548) */
+  garbled: new Set<string>(),
 }))
 
 vi.mock('../../adapters/storage', () => storageMock())
@@ -85,6 +88,7 @@ vi.mock('../../adapters/desktop', () => desktopMock())
 vi.mock('../../adapters/notify', () => notifyMock())
 vi.mock('../../adapters/brain/gbrainHttp', async () => {
   const { prefFromBody } = await import('../../adapters/brain/records')
+  const { BrainToolError } = await import('../../adapters/brain/types')
   /* the server's clock: never twice the same instant */
   const now = () => (h.stamp = Math.max(Date.now(), h.stamp + 1))
   const iso = (ms: number) => new Date(ms).toISOString()
@@ -113,6 +117,8 @@ vi.mock('../../adapters/brain/gbrainHttp', async () => {
       },
       async getPage(slug: string): Promise<BrainPage | null> {
         if (!cfg.enabled() || h.down) throw new Error('brain is not answering')
+        if (h.garbled.has(slug))
+          throw new BrainToolError('invalid_response', 'get_page returned no page body')
         const p = h.pages.get(slug)
         if (!p || p.deletedAt !== null) return null
         return { slug, body: p.body, updatedAt: iso(p.updatedAt) }
@@ -333,6 +339,7 @@ beforeEach(() => {
   h.writes.length = 0
   h.stamp = 0
   h.down = false
+  h.garbled.clear()
   setBrainRecords(true)
   /* a brain MEW has moved into */
   brainSide.meta('brain-one')
@@ -694,6 +701,70 @@ describe('MEMORY S6 fix (task 72): the switch off and on again', () => {
       status: 'active',
       event: { pref: { value: 'starts 07:00' } },
     })
+  })
+})
+
+describe('task 108 (4548): a read that answers neither a page nor page_not_found', () => {
+  /* MEW reads a rule's page before it writes it, so a page already there is
+     not sent twice. A read that answers neither a page nor page_not_found
+     never counts as the page being there: the rule's page goes, once */
+  it('moved, switch off: a launch replay whose read of the record answers neither sends the record, once', async () => {
+    await boot()
+    await say('remember that rowing is always at 6am')
+    const pref = newest('preference')
+    await run(2_000)
+    const slug = slugOf(pref)
+    expect(onBrain(slug)).toMatchObject({ rec: 'preference', status: 'active' })
+    await switchTo(false)
+    /* the brain lost the page, and reads of it answer '{}' */
+    h.pages.delete(slug)
+    h.garbled.add(slug)
+    h.writes.length = 0
+    await relaunch()
+    await run(2_000)
+    expect(rulebookWrites()).toEqual([`put ${slug}`])
+    expect(onBrain(slug)).toMatchObject({ rec: 'preference', status: 'active' })
+    await relaunch()
+    await run(2_000)
+    expect(rulebookWrites()).toEqual([`put ${slug}`])
+  })
+
+  it('never moved, switch off: a launch replay whose read of the page answers neither sends the page, once', async () => {
+    h.pages.delete(META_SLUG)
+    setBrainRecords(false)
+    const pref: PrefPayload = {
+      kind: 'duration-default',
+      match: 'pottery',
+      value: '90 min',
+      stated: 'pottery takes an hour and a half',
+    }
+    const rule: MemoryEvent = {
+      id: 'p-pottery',
+      ts: WED.getTime() - 60_000,
+      kind: 'preference',
+      dayKey: DAY,
+      pref,
+    }
+    const slug = 'pref/duration-default-pottery'
+    h.garbled.add(slug)
+    await freshStore(useMew, {
+      at: WED,
+      blocks: [REVIEW] as never,
+      memory: [rule],
+      settings: {
+        sustenance: 'off',
+        brainEnabled: true,
+        brainUrl: BRAIN,
+        brainRecords: false,
+      } as never,
+      pristine,
+    })
+    await run(2_000)
+    expect(rulebookWrites()).toEqual([`ingest ${slug}`])
+    expect(h.pages.get(slug)?.body).toBe(prefPage(pref).body)
+    await relaunch()
+    await run(2_000)
+    expect(rulebookWrites()).toEqual([`ingest ${slug}`])
   })
 })
 
