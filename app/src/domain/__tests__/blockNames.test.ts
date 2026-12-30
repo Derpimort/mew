@@ -57,6 +57,9 @@ const CHAINS: Record<string, Placed> = {
      title.slice(1)`): case, which the renderer reads through */
   '[0].toUpperCase()': { case: 'weekly.ts capitalises a lowered short name' },
   '.slice(1)': { case: 'weekly.ts capitalises a lowered short name' },
+  /* rules.ts capitalises the title that opens a held-once line (`title.charAt(0)
+     .toUpperCase()` + `title.slice(1)`, task 161): case as well */
+  '.charAt(0).toUpperCase()': { case: 'rules.ts capitalises a title that opens a line' },
   /* keys: compared or looked up, never written */
   '.toLowerCase().includes(q)': { key: 'a search for the owner’s words' },
   ".toLowerCase().includes(person.replace(/-/g, ' '))": { key: 'matches a person slug' },
