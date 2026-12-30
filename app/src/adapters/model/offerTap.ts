@@ -15,6 +15,8 @@ export interface OfferHost {
   chat(): ChatMessage[]
   /** mark these chips of one message taken, and keep the message */
   pick(msgId: string, ids: Set<string>): void
+  /** after the run: what each taken line whose change was not made shows */
+  settle(msgId: string, results: Map<string, 'asked' | 'unchanged'>): void
   /** take rows out of the chat and out of storage */
   drop(ids: string[]): void
   /** post one of MEW's lines */
@@ -47,7 +49,9 @@ const OFFER_INCOMPLETE =
 
 /** A tap on one offer message: a line's "do it", or "do all N". The chips it takes
     are marked first (the last line taken, or "do all", settles the message), then
-    each call runs in turn as its own undo step, and one line answers for them. */
+    each call runs in turn as its own undo step, and one line answers for them. A
+    line keeps its ✓ only when its change was made; one that asked first, or that
+    left the week as it was, says so instead (T1). */
 export async function tapOffer(
   host: OfferHost,
   tools: OfferTools,
@@ -69,13 +73,16 @@ export async function tapOffer(
 
   const changed: string[] = []
   const said: string[] = []
+  const results = new Map<string, 'asked' | 'unchanged'>()
   let undoable = false
   for (const c of taps) {
     const r = await runOne(host, tools, c.appliesTool!, host.offeredOn(msgId))
     changed.push(...r.changed)
     if (r.said) said.push(r.said)
+    if (r.result) results.set(c.id, r.result)
     undoable ||= r.undoable
   }
+  if (results.size) host.settle(msgId, results)
   const line = offerDone(changed, undoable && host.undoWouldAct(), said, taps.length)
   if (line) host.say(line)
 }
@@ -87,7 +94,12 @@ async function runOne(
   tools: OfferTools,
   call: { name: string; input: unknown },
   offeredOn: unknown
-): Promise<{ changed: string[]; said: string; undoable: boolean }> {
+): Promise<{
+  changed: string[]
+  said: string
+  undoable: boolean
+  result?: 'asked' | 'unchanged'
+}> {
   const mark = host.mark()
   const rows = new Set(host.chat().map((m) => m.id))
   /* whether the call reached the executor's work at all (the gate's own questions
@@ -112,25 +124,27 @@ async function runOne(
   const added = host.chat().filter((m) => !rows.has(m.id))
   /* B4: an ask the change put on screen speaks for itself; the model's words stay
      with the model */
-  if (changed.length || undoable || added.some((m) => m.role !== 'tool'))
-    return {
-      changed,
-      said: changed.length || said.startsWith(CHOICES_POSTED) ? '' : said,
-      undoable,
-    }
+  const quiet = changed.length || said.startsWith(CHOICES_POSTED) ? '' : said
+  if (changed.length || undoable) return { changed, said: quiet, undoable }
+  if (added.some((m) => m.role !== 'tool'))
+    return { changed, said: quiet, undoable, result: 'asked' }
   /* B3: the tap did nothing. Its card goes, and the line says why: the call lacks
      a detail, the week has moved on since the offer, or the executor's own reason */
   if (added.length) host.drop(added.map((m) => m.id))
   const since = offeredOn ? host.since(offeredOn) : []
-  const named = since.length > 3 ? [...since.slice(0, 3), 'more'] : since
+  const named =
+    since.length > 3
+      ? `${since.slice(0, 3).join(', ')} and ${since.length - 3} more`
+      : since.join(', ')
   return {
     changed,
     said:
       !reached || tools.callLacks(call.name, call.input)
         ? OFFER_INCOMPLETE
         : since.length
-          ? `That change was for the week as it stood then, and since then ${named.join(', ')}, so everything stays as it is.`
+          ? `That change was for the week as it stood then, and since then ${named}, so everything stays as it is.`
           : said,
     undoable,
+    result: 'unchanged',
   }
 }

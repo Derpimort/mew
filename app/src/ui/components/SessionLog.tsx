@@ -71,6 +71,20 @@ export function SessionLog() {
      the live value without re-subscribing. */
   const [atBottom, setAtBottom] = useState(true)
   const atBottomRef = useRef(true)
+  /* SEC 3, B2: a jump to one message (an unanswered offer, a nudge opened from
+     elsewhere) holds the view on it. Rows that land after it, such as a nudge
+     flushed in the same tick, grow the log below it without taking the scroll,
+     and the "↓ new" pill says they are there. The hold ends at the owner's own
+     touch: a scroll, a tap or a key in the log or the compose box, or the pill;
+     from there the log follows only if the view is at its end. */
+  const holdRef = useRef(false)
+  const holdView = useCallback(() => {
+    holdRef.current = true
+    atBottomRef.current = false
+  }, [])
+  const releaseHold = useCallback(() => {
+    holdRef.current = false
+  }, [])
 
   const isNearBottom = (el: HTMLDivElement) =>
     el.scrollHeight - el.scrollTop - el.clientHeight <= STICK_THRESHOLD
@@ -78,6 +92,7 @@ export function SessionLog() {
   const stickToBottom = useCallback((behavior: ScrollBehavior = 'auto') => {
     const el = scrollRef.current
     if (!el) return
+    holdRef.current = false
     el.scrollTo({ top: el.scrollHeight, behavior })
     atBottomRef.current = true
     setAtBottom(true)
@@ -107,7 +122,12 @@ export function SessionLog() {
     const logEl = el.querySelector('[role="log"]')
     if (!logEl) return
     const ro = new ResizeObserver(() => {
-      if (atBottomRef.current) el.scrollTop = el.scrollHeight
+      /* held on a message: the view stays, and the pill shows what landed below */
+      if (holdRef.current) {
+        const near = isNearBottom(el)
+        atBottomRef.current = near
+        setAtBottom(near)
+      } else if (atBottomRef.current) el.scrollTop = el.scrollHeight
     })
     ro.observe(logEl)
     return () => ro.disconnect()
@@ -139,9 +159,17 @@ export function SessionLog() {
         </span>
       </div>
       <div className="session-wrap">
-        <div className="session-scroll" ref={scrollRef} onScroll={onScroll}>
+        <div
+          className="session-scroll"
+          ref={scrollRef}
+          onScroll={onScroll}
+          onWheel={releaseHold}
+          onTouchStart={releaseHold}
+          onPointerDown={releaseHold}
+          onKeyDown={releaseHold}
+        >
           <DayHeader />
-          <LogList />
+          <LogList onJump={holdView} />
         </div>
         <TurnAnnouncer />
         {!atBottom && (
@@ -157,7 +185,7 @@ export function SessionLog() {
           </button>
         )}
       </div>
-      <div className="session-compose">
+      <div className="session-compose" onKeyDown={releaseHold} onPointerDown={releaseHold}>
         <Prompt inputRef={inputRef} />
       </div>
     </>
@@ -194,7 +222,7 @@ function TurnAnnouncer() {
    sentinel scrolls into view, and widens the window when a jump (scrollToMsgId)
    targets a row above it. Subscribes to chat through the memoizing window
    selector, so per-chunk stream updates never reach it (sessionWindow.ts). */
-const LogList = memo(function LogList() {
+const LogList = memo(function LogList({ onJump }: { onJump: () => void }) {
   const chat = useMew(useMemo(() => makeWindowSourceSelector(), []))
   const thinking = useMew((s) => s.thinking)
   const scrollToMsgId = useMew((s) => s.scrollToMsgId)
@@ -323,15 +351,17 @@ const LogList = memo(function LogList() {
       const raf = requestAnimationFrame(() => setPages(Math.ceil((boundary - idx) / PAGE)))
       return () => cancelAnimationFrame(raf)
     }
-    /* a row taller than the view shows from its first line (SEC 3, B2) */
+    /* a row taller than the view shows from its first line (SEC 3, B2); the view
+       holds there first, so rows landing below it in the same tick keep it */
     const row = logRef.current?.querySelector<HTMLElement>(`[data-msg="${scrollToMsgId}"]`)
     const view = logRef.current?.closest<HTMLElement>('.session-scroll')
+    if (row) onJump()
     row?.scrollIntoView({
       behavior: 'smooth',
       block: view && row.offsetHeight > view.clientHeight ? 'start' : 'center',
     })
     clearScroll()
-  }, [scrollToMsgId, chat, start, boundary, clearScroll])
+  }, [scrollToMsgId, chat, start, boundary, clearScroll, onJump])
 
   return (
     <SessionWindow
@@ -774,6 +804,9 @@ export const LogLine = memo(function LogLine({
   )
 })
 
+/* SEC 3 (T1): what a taken offer line shows when its change was not made */
+const OFFER_RESULT = { asked: 'asked below', unchanged: 'stays as it is' } as const
+
 /* Clickable option chips under a mew question or offer (#254 · offer_choices).
    The shared chip primitive (#68) keeps them real, keyboard-focusable buttons
    with the tokens focus ring; they ride the message row itself so they announce
@@ -784,7 +817,8 @@ export const LogLine = memo(function LogLine({
    by contrast, never locks: #280 queues a mid-turn send instead). Rendering is
    a pure function of props (the SSR-testable seam the window suite uses),
    while the store's pickChoice re-derives the same liveness from the live
-   chat, so a stale click can never act. The picked chip keeps a ✓. */
+   chat, so a stale click can never act. The picked chip keeps a ✓, except an
+   offer line whose change was not made, which says what happened (SEC 3, T1). */
 function ChoiceChips({
   msg,
   superseded,
@@ -801,21 +835,29 @@ function ChoiceChips({
   const lines = msg.choices!.filter((c) => c.side && c.appliesTool)
   const chip = (c: ChatChoice) => {
     const said = c.side && c.appliesTool ? `${c.label}: ${c.appliesTool.line}` : c.label
+    /* T1: a taken line whose change was not made says what happened, not ✓ */
+    const result = c.picked && c.result ? OFFER_RESULT[c.result] : null
     return (
       <Button
         key={c.id}
         variant="chip"
         size="sm"
         disabled={!active || (!!c.appliesTool && !!c.picked)}
-        aria-label={c.picked ? `${said} — picked` : `choose ${said}`}
+        aria-label={
+          result ? `${said} — ${result}` : c.picked ? `${said} — picked` : `choose ${said}`
+        }
         onClick={() => {
           const picked = pickChoice(msg.id, c.id)
           if (c.appliesTool || c.id.startsWith('offer-')) void picked.then(focusAfterOffer)
           else if (c.lasting) void picked.then(focusAfterWayBack)
         }}
       >
-        {c.picked && <span className="ok">✓ </span>}
-        {c.label.toLowerCase()}
+        {result ?? (
+          <>
+            {c.picked && <span className="ok">✓ </span>}
+            {c.label.toLowerCase()}
+          </>
+        )}
       </Button>
     )
   }

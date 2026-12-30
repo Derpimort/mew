@@ -1684,6 +1684,18 @@ function choicesMsg(body: string, choices: ChatChoice[]): ChatMessage {
 const OFFER_DO = 'offer-do-'
 const OFFER_ALL = 'offer-all-'
 const OFFER_KEEP = 'offer-keep-'
+/* T2: "do all" counts the lines not yet taken; with one left it names that one */
+const doAllLabel = (left: number) => (left === 1 ? 'do the last one' : `do all ${left}`)
+/** an offer's chips with these taken; a "do all" still live counts what is left (T2) */
+function offerPicked(choices: ChatChoice[], ids: Set<string>): ChatChoice[] {
+  const marked = choices.map((c) => (ids.has(c.id) ? { ...c, picked: true } : c))
+  const left = marked.filter((c) => c.appliesTool && !c.picked).length
+  return marked.map((c) =>
+    c.id.startsWith(OFFER_ALL) && !c.picked
+      ? { ...c, label: doAllLabel(left), reply: doAllLabel(left) }
+      : c
+  )
+}
 function offerMsg(offers: ToolOffer[]): ChatMessage {
   const n = uid()
   const today = dayKey(new Date(useMew.getState().nowMs))
@@ -1710,8 +1722,8 @@ function offerMsg(offers: ToolOffer[]): ChatMessage {
         : [
             {
               id: `${OFFER_ALL}${n}`,
-              label: `do all ${offers.length}`,
-              reply: `do all ${offers.length}`,
+              label: doAllLabel(offers.length),
+              reply: doAllLabel(offers.length),
               lasting: true,
               preview: unread(),
             },
@@ -6434,8 +6446,23 @@ export const useMew = create<MewState>((set, get) => {
     pick(msgId, ids) {
       set((st) => ({
         chat: st.chat.map((m) =>
+          m.id === msgId ? { ...m, choices: offerPicked(m.choices!, ids) } : m
+        ),
+      }))
+      const updated = get().chat.find((m) => m.id === msgId)
+      if (updated) persistChat([updated])
+    },
+    settle(msgId, results) {
+      set((st) => ({
+        chat: st.chat.map((m) =>
           m.id === msgId
-            ? { ...m, choices: m.choices!.map((c) => (ids.has(c.id) ? { ...c, picked: true } : c)) }
+            ? {
+                ...m,
+                choices: m.choices!.map((c) => {
+                  const result = results.get(c.id)
+                  return result ? { ...c, result } : c
+                }),
+              }
             : m
         ),
       }))
