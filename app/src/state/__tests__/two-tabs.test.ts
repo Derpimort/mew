@@ -776,6 +776,35 @@ describe('two-tabs: one writer per profile', () => {
     expect(cal.created).toBe(pushed)
   })
 
+  it('a disconnect in a tab whose seat moved deletes nothing on the calendar (the chunk’s disconnect, #301)', async () => {
+    await profile({
+      googleClientId: 'client-test',
+      calendars: [
+        { id: CAL, name: 'Work', who: 'me', provider: 'google', kind: 'live', defaultTag: 'work' },
+      ],
+      matrix: { [CAL]: { work: 'details', private: 'hidden', health: 'hidden' } },
+    })
+    const a = await openTab()
+    await a.getState().speak('block 1h for taxes at 2pm today')
+    await a.getState().syncNow()
+    await landed()
+    expect(cal.created, 'A pushed its blocks: the ledger has events to delete').toBeGreaterThan(0)
+    const b = await openTab()
+    /* another page takes the seat in storage, and A has not heard */
+    await (await elsewhere()).claim('any', 'elsewhere')
+    await a.getState().disconnectCalendar(CAL)
+    await landed()
+    /* A follows and gives its lock back: B, queued for it, writes now */
+    await until(() => a.getState().writerSeat === 'follower', 'A follows')
+    await until(() => b.getState().writerSeat === 'writer', 'B writes')
+    await landed()
+    expect(cal.deleted, 'no event deleted from a tab that does not write').toEqual([])
+    expect(
+      b.getState().settings.calendars.map((c) => c.id),
+      'the calendar stays connected'
+    ).toEqual([CAL])
+  })
+
   it('a tab whose seat moved before it heard makes no calendar write, and says nothing of it', async () => {
     await profile({
       googleClientId: 'client-test',
