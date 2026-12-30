@@ -408,6 +408,24 @@ describe("task 186: the first start's fill says what it added", () => {
     expect(fillLines()).toHaveLength(1)
   })
 
+  /* review M2: the fill's undo reaches across the start, to the owner's first
+     message. A row MEW logs in between, with the week as the fill left it,
+     stays: here an interruption, logged when the owner leaves the tab in the
+     middle of a work block */
+  it('"undo that" takes the fill back and leaves a row logged since the start, on disk too', async () => {
+    await boot(madeAgo(10))
+    useMew.setState({ nowMs: new Date(2026, 5, 8, 16, 10).getTime() }) // in Desk tidy
+    useMew.getState().interruption()
+    const row = useMew.getState().memory.find((e) => e.kind === 'interruption')!
+    expect(row).toBeDefined()
+    await settle((ms) => vi.advanceTimersByTime(ms))
+    expect(fakeDb.memory.has(row.id)).toBe(true)
+    await say('undo that')
+    expect(gymDays().at(-1)).toBe(keyIn(42))
+    expect(useMew.getState().memory.map((e) => e.id)).toContain(row.id)
+    expect(fakeDb.memory.has(row.id)).toBe(true)
+  })
+
   it('"end it where it was" takes off the blocks the fill added, ends the series, and "undo that" brings them back', async () => {
     await boot(madeAgo(10))
     const line = fillLines()[0]

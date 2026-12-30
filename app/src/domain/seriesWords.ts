@@ -491,11 +491,13 @@ export function fillLine(
   }
 }
 
-/** Task 186: what that tap says when the blocks `gone` came off. */
-export function endFillLine(gone: Block[]): string {
+/** Task 186: what that tap says when the blocks `gone` came off. It names
+    "undo that" only when `undo` says the owner's next message would take the
+    change back (task 78: a line names undo only while undo would act). */
+export function endFillLine(gone: Block[], undo: boolean): string {
   const n = gone.length
   const one = new Set(gone.map((b) => b.recurringBlockId)).size === 1
   return n
-    ? `Ended where ${one ? 'it was' : 'they were'}: ${spell(n)} block${n === 1 ? '' : 's'} came off, and "undo that" brings ${n === 1 ? 'it' : 'them'} back.`
+    ? `Ended where ${one ? 'it was' : 'they were'}: ${spell(n)} block${n === 1 ? '' : 's'} came off${undo ? `, and "undo that" brings ${n === 1 ? 'it' : 'them'} back` : ''}.`
     : 'Those blocks are off your week already, so it stays as it is.'
 }

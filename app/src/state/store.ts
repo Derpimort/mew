@@ -10434,7 +10434,10 @@ export const useMew = create<MewState>((set, get) => {
           )
           markUndoLeft()
         }
-        return post([mewMsg(dayPlanner!.endFillLine(gone))])
+        /* the reply names "undo that" only while undo would act (task 78's
+           rule). Right after the change above it always does, so no row can
+           turn this red: the call keeps the rule for whatever comes between */
+        return post([mewMsg(dayPlanner!.endFillLine(gone, undoWouldAct()))])
       }
       /* MEMORY S6: the answer to the once-only ask about your own gbrain */
       if (choice.id === BRAIN_RECORDS_YES || choice.id === BRAIN_RECORDS_HERE) {
