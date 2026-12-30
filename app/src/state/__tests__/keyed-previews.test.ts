@@ -218,6 +218,26 @@ describe('keyed, a chip’s tap makes the week its picture drew', () => {
     ])
   })
 
+  it('a rescue offer’s drop chip: the block drawn leaving is the one removed', async () => {
+    /* drift-fallback.test.ts's day: flexible Groceries at 14:00, walled
+       around it, so new work at 14:00 offers to drop it */
+    const wall = (id: string, dayKey: string, startMin: number, endMin: number) =>
+      block({ id, title: 'Offsite', protected: true, dayKey, startMin, endMin })
+    await boot([
+      block({ id: 'groceries', title: 'Groceries', tag: 'private', endMin: 15.5 * 60 }),
+      wall('wall-am', TODAY, 8 * 60, 14 * 60),
+      wall('wall-pm', TODAY, 15.5 * 60, 22.5 * 60),
+      wall('thu-wall', addDaysKey(TODAY, 1), 10 * 60, 22.5 * 60),
+    ])
+    await onTheFloor('block 1h for the release review today at 14')
+    const offer = chipMsgs().at(-1)!
+    expect(offer.choices!.map((c) => c.id)).toContain('drop-groceries')
+    const r = await hoverThenPick(offer, 'drop-groceries')
+    expect(expectLandedAsDrawn(r, 'drop')).toEqual([])
+    expect(blocks().some((b) => b.id === 'groceries')).toBe(false)
+    expect(r.askedModel).toBe(false)
+  })
+
   it('a which-one ask’s chip: the block drawn leaving is the one removed', async () => {
     await boot([
       block({ id: 'p-am', title: 'Personal time', tag: 'private', startMin: 600, endMin: 660 }),
