@@ -1072,6 +1072,9 @@ const putBackLineId = (which: 'said' | 'wait' | 'again' | 'unread', id: string) 
   `${PUT_BACK_LINE}${which}-${id}`
 /** task 132: the tap that moves a series off what it shares time with */
 const SERIES_CLASH = 'series-clash-'
+/* task 161 (round 5): the chip under a series the owner typed that keeps its
+   first day alone; the series id follows */
+const SERIES_ONE = 'series-one-'
 /** task 144: a rest-of-line chip; its tap is the second half of the line
     the owner typed, so it places without the twin offer */
 const LINE_REST = 'line-rest-'
@@ -5731,6 +5734,82 @@ export const useMew = create<MewState>((set, get) => {
     else queueMicrotask(() => post([msg]))
   }
 
+  /** A series' first block and the others, in day order. */
+  function seriesParts(
+    blocks: readonly Block[],
+    seriesId: string
+  ): { first: Block; others: Block[] } | null {
+    const all = blocks
+      .filter((b) => b.recurringBlockId === seriesId)
+      .sort((a, b) => a.dayKey.localeCompare(b.dayKey) || a.startMin - b.startMin)
+    return all.length ? { first: all[0], others: all.slice(1) } : null
+  }
+
+  /** Task 161 (round 5, the manager's ruling): a series the owner typed
+      ("add gym every wednesday at 7am") is made as typed; this one chip,
+      under its receipt, is the other reading: its first day alone. */
+  function offerOneDay(
+    t: { seriesId: string; label: string; body: string },
+    todayKey: string
+  ): void {
+    const parts = seriesParts(get().blocks, t.seriesId)
+    if (!parts?.others.length) return
+    const msg = choicesMsg(t.body, [
+      {
+        id: SERIES_ONE + t.seriesId,
+        label: t.label,
+        reply: t.label,
+        /* the preview draws the first week of what the tap takes back */
+        preview: previewOf(
+          todayKey,
+          parts.others.slice(0, 7).map((b) => ghostOf('remove', b))
+        ),
+      },
+    ])
+    if (turnInFlight) pendingAltMsgs.push(msg)
+    else queueMicrotask(() => post([msg]))
+  }
+
+  /** The one-day chip: the series' first block stays, on its own, and what
+      is still open of the rest is taken back, as a series removal takes it
+      (removeSeriesFollowing): one already done stays as it is, and the line
+      says so. One undo step brings the series back. */
+  function keepOneOfSeries(seriesId: string): string {
+    const s = get()
+    const parts = seriesParts(s.blocks, seriesId)
+    if (!parts) return 'That series has already left the week, so the week stays as it is.'
+    const { first, others } = parts
+    const open = others.filter((b) => b.status === 'open')
+    /* r6 (Y2): the done ones stay, with the series id and without its rule,
+       so nothing reads them as the series' head and no fill brings the
+       series back once its mark falls behind */
+    const done = new Set(others.filter((b) => b.status === 'done').map((b) => b.id))
+    const stays = done.size
+    const { recurringBlockId: _series, rrule: _rrule, ...one } = first
+    const ruleless = ({ rrule: _rule, ...b }: Block): Block => b
+    const gone = new Set(open.map((b) => b.id))
+    const name = baseOf(first.title)
+    snapshotForUndo()
+    return runChange('remove', { query: name }, () => {
+      if (gone.has(s.lastReferent?.blockId ?? '')) clearReferent()
+      setBlocks(
+        s.blocks
+          .filter((b) => !gone.has(b.id))
+          .map((b) => (b.id === first.id ? one : done.has(b.id) ? ruleless(b) : b))
+      )
+      const said = [
+        open.length
+          ? `the rest of the series (${open.length} block${open.length === 1 ? '' : 's'}) is taken back`
+          : '',
+        stays
+          ? `the ${stays === 1 ? 'one' : stays} already done ${stays === 1 ? 'stays as it is' : 'stay as they are'}`
+          : '',
+      ].filter(Boolean)
+      const held = `${name.charAt(0).toUpperCase()}${name.slice(1)} is held ${placementLabel(one, dayKey(new Date(s.nowMs)))} on its own`
+      return said.length ? `${held}; ${said.join(', and ')}.` : `${held}.`
+    })
+  }
+
   /** The clash tap: what still shares time moves, one undo step, one line. */
   function moveSeriesClash(seriesId: string): string {
     if (!dayPlanner) return plannerReload('the week')
@@ -7361,6 +7440,8 @@ export const useMew = create<MewState>((set, get) => {
     let placedDeep: Block | null = null
     const touchedDays = new Set<string>() // days a rest-pacing pass should re-check (#103)
     const madeSeries: string[] = [] // task 132: the series this run made
+    /* task 161 (round 5): the series the owner typed, each with its one-day chip */
+    const typedSeries: { seriesId: string; label: string; body: string }[] = []
     const covered = new Set([todayKey, ...weekKeys(now, s.weekOffset)])
     /* #322: blocks this run newly PLACED without a stated duration, by focus
        class — the estimate offer's candidate set (moves keep their length, so
@@ -7563,6 +7644,7 @@ export const useMew = create<MewState>((set, get) => {
           continue
         }
         markSeriesFilled(seriesId, key, windowEnd)
+        if (p.oneDay) typedSeries.push({ seriesId, ...p.oneDay })
         const cadence = describeRrule(prefd.rrule, key)
         const through = occs[occs.length - 1].dayKey
         lines.push(
@@ -8037,6 +8119,7 @@ export const useMew = create<MewState>((set, get) => {
           `; the other option is ${dayWord(alt.dayKey, todayKey) ? 'one tap away on screen' : placementLabel(alt, todayKey)}`
     }
     setBlocks(blocks)
+    for (const t of typedSeries) offerOneDay(t, todayKey)
     /* task 101 (round 3): a piece that gave its time is never deleted: a
        one-off waits in the inbox (a series day is skipped), and the reply
        carries its own lasting way back */
@@ -9052,6 +9135,43 @@ export const useMew = create<MewState>((set, get) => {
         ? `I'm looking for "${query}" on ${dayWord(fromDay, todayKey) ?? fmtDowLong(fromDay)} to move — say it the way it reads on the week?`
         : `I'm looking for "${query}" to move — say it the way it reads on the week?`
     const toKey = toDayOffset != null ? addDaysKey(todayKey, toDayOffset) : target.dayKey
+    /* task 161: a new time for a live series takes the scope its words gave;
+       with none and no day named, it asks once (the chips name the scope) */
+    /* a relative move ("30 min later") is the relative-move path: one block */
+    const to = toStartMin
+    const membership = week.seriesMembership(s.blocks, target)
+    if (
+      to != null &&
+      toKey === target.dayKey &&
+      membership &&
+      membership.count > 1 &&
+      target.status === 'open'
+    ) {
+      const { scope } = args
+      if (scope === 'series' || scope === 'following') {
+        const earlier = s.blocks.filter(
+          (b) =>
+            b.recurringBlockId === target.recurringBlockId &&
+            b.dayKey < target.dayKey &&
+            b.status === 'open'
+        )
+        return applyEditScope(
+          target,
+          { startMin: to },
+          scope,
+          (moved) =>
+            dayPlanner?.scopeMoveLine(target, moved, to, scope, earlier, todayKey) ??
+            `Moved — ${target.title.split('—')[0].trim()} to ${fmtTime(to)}: ${moved.length} block${moved.length === 1 ? '' : 's'}.`
+        )
+      }
+      if (!scope && !fromDay) {
+        const base = baseOf(query)
+        return offerRecurringScope(
+          base,
+          (sc) => `move ${base} at ${fmtTime(target.startMin)} to ${fmtTime(to)} ${scopeWord(sc)}`
+        )
+      }
+    }
     return moveResolved(target, toKey, toStartMin, relStartMin, allowOverlap)
   }
 
@@ -9296,7 +9416,18 @@ export const useMew = create<MewState>((set, get) => {
     const ownWords = windowNote ? [...sharedWords, windowNote] : sharedWords
     /* one sentence: where it lives, then what it costs; the period closes it */
     const notePart = `${moveAfter ? ` — ${orderKeptText(moveAfter)}` : ''}${landNotes.length ? ` — ${notesText(landNotes)}` : ''}${clashPart}${ownWords.length ? ` — it ${notesText(ownWords)}` : ''}`
-    const lives = `Moved — ${target.title.split('—')[0].trim()} now lives ${dayInWords(landKey, todayKey)} at ${fmtTime(start)}${notePart}.${landAlt ? ` The other option is ${altOffered ? 'one tap away on screen' : placementLabel(landAlt, todayKey)}.` : ''}`
+    /* task 161: a typed move of one day of a series says where the rest stays */
+    const rest =
+      target.recurringBlockId && !gesture
+        ? s.blocks.filter(
+            (b) =>
+              b.recurringBlockId === target.recurringBlockId &&
+              b.id !== target.id &&
+              b.status === 'open'
+          )
+        : []
+    const restLine = rest.length ? (dayPlanner?.restKeepsLine(rest) ?? '') : ''
+    const lives = `Moved — ${target.title.split('—')[0].trim()} now lives ${dayInWords(landKey, todayKey)} at ${fmtTime(start)}${notePart}.${restLine}${landAlt ? ` The other option is ${altOffered ? 'one tap away on screen' : placementLabel(landAlt, todayKey)}.` : ''}`
     const copy = target.external
       ? ' It is your own copy now; your calendar keeps the original.'
       : ''
@@ -10465,7 +10596,13 @@ export const useMew = create<MewState>((set, get) => {
       (splitSeriesFrom). Re-links existing occurrences rather than re-expanding,
       so a previously-deleted occurrence stays deleted and no external event is
       ever recreated. */
-  function applyEditScope(target: Block, patch: EditPatch, scope: 'following' | 'series'): string {
+  function applyEditScope(
+    target: Block,
+    patch: EditPatch,
+    scope: 'following' | 'series',
+    /* task 161: a move says its own receipt, from what moved */
+    say?: (moved: Block[]) => string
+  ): string {
     const s = get()
     const rid = target.recurringBlockId
     const split = scope === 'following' ? splitSeriesFrom(target.rrule, target.dayKey) : null
@@ -10497,6 +10634,7 @@ export const useMew = create<MewState>((set, get) => {
       return b
     })
     setBlocks(next)
+    if (say) return say([...patched.values()])
     const base = (patch.title ?? target.title).split('—')[0].trim()
     const n = patched.size
     const when = target.dayKey === dayKey(new Date(s.nowMs)) ? 'today' : fmtDowLong(target.dayKey)
@@ -13755,6 +13893,10 @@ export const useMew = create<MewState>((set, get) => {
       }
       if (choice.id.startsWith(SERIES_CLASH)) {
         post([mewMsg(moveSeriesClash(choice.id.slice(SERIES_CLASH.length)))])
+        return
+      }
+      if (choice.id.startsWith(SERIES_ONE)) {
+        post([mewMsg(keepOneOfSeries(choice.id.slice(SERIES_ONE.length)))])
         return
       }
       if (choice.id === REMOVE_NAMED) return removeNamed(choice)

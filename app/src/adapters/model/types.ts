@@ -133,6 +133,10 @@ export interface PlaceSpec {
   /** the keyless floor's: the day is a date the owner said ("on the 3rd"),
       so the receipt names the date (task 144) */
   dated?: boolean
+  /** the keyless floor's (task 161, round 5): a series the owner typed is
+      made as typed, and this chip, posted under the receipt, keeps its first
+      day alone and takes the rest back */
+  oneDay?: { label: string; body: string }
 }
 export interface FreeSpec {
   dayOffset: number
@@ -209,6 +213,9 @@ export interface MoveArgs {
   /** the keyless floor's "put paperwork at 22:00": with no block by that name,
       these words go to the inbox as a capture instead */
   orCapture?: string
+  /** task 161: on a series, which of it moves ("just this one", "this and
+      following", "the whole series"); absent on a bare move, the executor asks */
+  scope?: 'this' | 'following' | 'series'
   /** the keyless floor's: the second title of one line ("move standup and
       lunch to tomorrow"), moved inside the first one's undo step (task 144) */
   joined?: boolean

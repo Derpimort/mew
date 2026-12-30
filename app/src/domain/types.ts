@@ -808,6 +808,19 @@ export interface ScheduleIntent {
     fresh?: boolean
     /** a bare "at 7", read as 19:00, with 7:00 one tap away */
     halfDay?: boolean
+    /** task 161 (round 2): a series read from "every …" is offered before
+        it is made: the line, the chip that makes it ("repeat …"), and the
+        chip that holds its first day alone */
+    offer?: {
+      prompt: string
+      series: { label: string; reply: string }
+      once: { label: string; reply: string }
+    }
+    /** "every month": the words left the title, and the block is held once */
+    repeatOnce?: boolean
+    /** task 161 (round 5): a plain series, made as typed; the chip that keeps
+        its first day alone and takes the rest back */
+    oneDay?: { label: string; body: string }
     /** the rest of a range past midnight: its bends are said on the first piece */
     continues?: boolean
     /** the day came from a date the owner said ("on the 3rd"): the receipt

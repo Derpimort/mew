@@ -589,6 +589,8 @@ export {
   namedStill,
   oneOffLine,
   removedNames,
+  restKeepsLine,
+  scopeMoveLine,
   seriesMove,
   seriesOffer,
 } from './seriesWords'
