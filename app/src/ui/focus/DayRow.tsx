@@ -1,5 +1,6 @@
 import type { CSSProperties } from 'react'
 import type { DayRowModel } from './dayRows'
+import { clearFocusLit, letGoFocusLit, setFocusLit, useFocusLinkSelected } from './focusLink'
 
 export function DayRow({
   row,
@@ -20,14 +21,21 @@ export function DayRow({
     '--row-soft': row.tag === 'work' ? 'var(--ice-soft)' : 'var(--teal-soft)',
   } as CSSProperties
   const current = row.relation === 'current'
+  const lit = useFocusLinkSelected(row.id)
   return (
     <div
-      className={`focus-row ${row.relation}`}
+      className={`focus-row ${row.relation}${lit ? ' lit' : ''}`}
       style={style}
       role="listitem"
       tabIndex={tabIndex}
       ref={rowRef}
-      onFocus={onFocus}
+      onFocus={() => {
+        onFocus()
+        setFocusLit(row.id, 'row', 'focused')
+      }}
+      onBlur={() => clearFocusLit(row.id, 'row', 'focused')}
+      onMouseEnter={() => setFocusLit(row.id, 'row', 'pointer')}
+      onMouseLeave={() => letGoFocusLit(row.id, 'row')}
       aria-current={current ? 'time' : undefined}
       aria-label={`${row.title}, ${row.range}${current ? ', now' : ''}${row.note ? `, ${row.note}` : ''}`}
       data-block-id={row.id}

@@ -100,6 +100,48 @@ describe('MemoryConsole — populated (#330)', () => {
   })
 })
 
+describe('MemoryConsole — PLANNER 8 round 3: a heading true for every rule, read at 4.5:1', () => {
+  const observed: PrefPayload = {
+    kind: 'priority',
+    match: 'work',
+    value: 'priority 1',
+    stated: '16h of the 22h you finished these four weeks went to work, on 8 days',
+    spec: { t: 'priority', rank: 1, tag: 'work' },
+    source: 'observed',
+  }
+  const html = renderToStaticMarkup(
+    <MemoryConsole
+      data={{
+        ...DATA,
+        standingRules: [
+          { match: 'work', value: 'priority 1', stated: observed.stated, pref: observed },
+          ...DATA.standingRules,
+        ],
+      }}
+      onConfirm={noop}
+      onForget={noop}
+      onReEnable={noop}
+      onSavePref={noop}
+      onForgetPref={noop}
+    />
+  )
+
+  it('the standing rules sit under a heading true for what you told and what you do', () => {
+    expect(html).toContain('>your standing rules</div>')
+    expect(html).not.toContain('told me</div>')
+    expect(html).toContain('from what you do: &quot;16h of the 22h')
+    expect(html).toContain('you told me: &quot;gym at 7am&quot;')
+  })
+
+  it('the source lines and the row buttons use --muted (4.5:1 in carbon and white), never --faint', () => {
+    expect(html).toContain(
+      '<div style="font-size:10.5px;color:var(--muted);margin-top:2px">from what you do:'
+    )
+    expect(html).toContain('style="font-size:10.5px;color:var(--muted)">let me learn it</button>')
+    expect(html).not.toContain('var(--faint)')
+  })
+})
+
 describe('MemoryConsole — empty (#330)', () => {
   const html = renderToStaticMarkup(
     <MemoryConsole

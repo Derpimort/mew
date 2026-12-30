@@ -172,3 +172,38 @@ describe('memoryConsole — under the floor (#330)', () => {
     expect(consoleSummary(data)).toEqual([CONSOLE_EMPTY_LINE])
   })
 })
+
+describe('PLANNER 8 round 3 — the console lists priorities in rank order', () => {
+  it('the priority rows read 1 first, as one run where the first of them sat; other rules keep their place', () => {
+    const rank = (match: string, n: number, source?: 'observed'): PrefPayload => ({
+      kind: 'priority',
+      match,
+      value: `priority ${n}`,
+      stated: `${match} matters`,
+      spec: { t: 'priority', rank: n },
+      ...(source ? { source } : {}),
+    })
+    const gym: PrefPayload = {
+      kind: 'time-default',
+      match: 'gym',
+      value: 'starts 07:00',
+      stated: 'gym at 7am',
+    }
+    /* the rulebook comes newest first: the tap kept rank 3 last of all */
+    const prefs = [rank('work', 3, 'observed'), gym, rank('paperwork', 2), rank('fitness', 1)]
+    const data = memoryConsole({ events: [], prefs, insights: INSIGHTS })
+    expect(data.standingRules.map((r) => r.match)).toEqual(['fitness', 'paperwork', 'work', 'gym'])
+    expect(data.priorities?.map((p) => `${p.rank} ${p.match}`)).toEqual([
+      '1 fitness',
+      '2 paperwork',
+      '3 work',
+    ])
+    /* with a rule before the first priority, that rule stays first */
+    const later = memoryConsole({
+      events: [],
+      prefs: [gym, ...prefs.filter((p) => p !== gym)],
+      insights: INSIGHTS,
+    })
+    expect(later.standingRules.map((r) => r.match)).toEqual(['gym', 'fitness', 'paperwork', 'work'])
+  })
+})

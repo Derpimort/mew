@@ -307,6 +307,27 @@ export function revealAnchorX(x: number, right: boolean, fontPx: number, minChar
     : Math.max(x, -OG.ox + EDGE_PAD + need)
 }
 
+/** The bezel's hour numerals and their clock angles. */
+export const DIAL_NUMERALS: ReadonlyArray<readonly [string, number]> = [
+  ['12', 0],
+  ['3', 90],
+  ['6', 180],
+  ['9', 270],
+]
+
+/** How far (SVG units) an upper-half reveal steps outward from its fitted
+    anchor, away from the 12. At the Focus view's default scale (0.62) the
+    Team standup reveal starts 2.1 px clear of the 12 with 4; with 3 it sat
+    1.5 px clear, under the 2 px the proof asks for. */
+export const REVEAL_NUMERAL_OFFSET = 4
+
+/** The reveal's text anchor: the fitted x, stepped outward in the upper half. */
+export function revealAnchor(x: number, y: number, right: boolean, fontPx: number): number {
+  const fitted = revealAnchorX(x, right, fontPx)
+  if (y >= OG.cy) return fitted
+  return fitted + (right ? REVEAL_NUMERAL_OFFSET : -REVEAL_NUMERAL_OFFSET)
+}
+
 /** Wrap a callout title into whole-word lines of ≤ budget chars. Hover/focus
     reads with THIS, not the ellipsis: the reveal states exist to make the task
     legible in place, so a tight edge budget stacks lines instead of eating
