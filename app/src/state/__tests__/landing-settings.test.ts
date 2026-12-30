@@ -109,9 +109,10 @@ const backup = ({ settings = {}, blocks = [block('kept-1', 'Plan the quarter', 9
 const BACKUP = backup({})
 
 /** when, in an import, the hook runs: while its transaction is under way,
-    or after it has committed and before the store has read it */
+    or after it has committed and before the store has read it; or, once,
+    when the way back's copy has been read and before the import (`copy`) */
 const hook = vi.hoisted(() => ({
-  at: null as 'during' | 'after' | null,
+  at: null as 'during' | 'after' | 'copy' | null,
   run: null as (() => unknown) | null,
 }))
 
@@ -127,6 +128,16 @@ async function launch() {
         const port = mod.createDexieStorage()
         return {
           ...port,
+          exportJson: async () => {
+            const out = await port.exportJson()
+            /* the way back's copy is read (a restore's, or a put-back's of
+               now): a write made now comes before the import */
+            if (hook.at === 'copy') {
+              hook.at = null
+              await hook.run?.()
+            }
+            return out
+          },
           importJson: async (...a: Parameters<typeof port.importJson>) => {
             const landing = port.importJson(...a)
             /* the import's transaction is asked for: a write made now
@@ -340,6 +351,56 @@ describe('task 171 (C): a settings write while a restore lands', () => {
       expect(kept.settings.mewName).toBe('Mochi')
     }
   )
+})
+
+/** the owner taps "put it back" on the restore's line */
+function tapPutBack(useMew: Awaited<ReturnType<typeof launch>>['useMew']) {
+  const msg = useMew
+    .getState()
+    .chat.filter((m) => m.choices?.some((c) => c.id.startsWith('put-back-')))
+    .at(-1)!
+  const chip = msg.choices!.find((c) => c.id.startsWith('put-back-'))!
+  return useMew.getState().pickChoice(msg.id, chip.id)
+}
+
+describe('task 171 (m1): a settings write while the way back is kept', () => {
+  /* the window opens before the way back's copy is taken: a change made
+     once the copy is read and before the import lands is laid on the row
+     the import lands, as one made while it lands is */
+  it('a restore: a Settings change made once its way back is copied is on the restored row', async () => {
+    await device({})
+    const { useMew, writesSettled } = await launch()
+    hook.at = 'copy'
+    hook.run = () => useMew.getState().updateSettings({ wrapMin: 18 * 60 })
+    expect(await useMew.getState().importData(BACKUP)).toBe('restored')
+    await writesSettled()
+    expect(hook.at, 'the change was made once the copy was read').toBeNull()
+
+    for (const s of [useMew.getState().settings, (await stored()).settings]) {
+      expect(s.mewName, 'the backup’s name').toBe('Mochi')
+      expect(s.briefMin).toBe(25)
+      expect(s.wrapMin, 'the change made while the way back was kept').toBe(18 * 60)
+    }
+  })
+
+  it('a put-back: a Settings change made once its copy of now is taken is on the row it puts back', async () => {
+    await device({})
+    const { useMew, writesSettled } = await launch()
+    expect(await useMew.getState().importData(BACKUP)).toBe('restored')
+    await writesSettled()
+    expect(useMew.getState().settings.mewName).toBe('Mochi')
+    hook.at = 'copy'
+    hook.run = () => useMew.getState().updateSettings({ wrapMin: 18 * 60 })
+    await tapPutBack(useMew)
+    await writesSettled()
+    expect(hook.at, 'the change was made once the copy was read').toBeNull()
+
+    for (const s of [useMew.getState().settings, (await stored()).settings]) {
+      expect(s.mewName, 'this device’s name, put back').toBe('Pixie')
+      expect(s.briefMin).toBe(10)
+      expect(s.wrapMin, 'the change made while the put-back kept its copy').toBe(18 * 60)
+    }
+  })
 })
 
 describe('task 171 (A1): a calendar sync while a restore lands', () => {
