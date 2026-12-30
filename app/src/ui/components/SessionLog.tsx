@@ -639,14 +639,16 @@ const ROLE_WORD: Record<ChatMessage['role'], string> = {
    tabs read where the copy is. The row in storage stays as it is. */
 function useWayBackHere(msg: ChatMessage): ChatMessage {
   const restore = useMew((s) => s.restoreSnapshot?.id ?? null)
+  /* task 197: an earlier restore's copy, held beside the last */
+  const earlier = useMew((s) => s.restoreEarlier?.id)
   const putBack = useMew((s) => s.putBackSnapshot?.id ?? null)
   /* the words for a way back held elsewhere ride the backup chunk: a row
      that needs them asks, and reads them once they are in */
   const [wordsIn, setWordsIn] = useState(false)
   const shown = useMemo(
-    () => wayBackHere(msg, { web: !isTauri(), restore, putBack }),
+    () => wayBackHere(msg, { web: !isTauri(), restore, earlier, putBack }),
     // eslint-disable-next-line react-hooks/exhaustive-deps -- wordsIn: the chunk landed
-    [msg, restore, putBack, wordsIn]
+    [msg, restore, earlier, putBack, wordsIn]
   )
   const asks = shown !== msg && !wordsIn
   useEffect(() => {

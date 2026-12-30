@@ -343,7 +343,7 @@ describe('PLANNER 1c — a merge, split or batch the owner asks for lands, noted
 
 describe('task 170 — the way back takes back what the change did; what the owner changed since stays', () => {
   const edit = async (args: Record<string, unknown>) => {
-    await runTool('edit_block', args, makeExecutor())
+    await runTool('edit_block', args, await makeExecutor())
     await tick()
   }
   /** the week before the change, with `id`'s fields as the owner set them since */

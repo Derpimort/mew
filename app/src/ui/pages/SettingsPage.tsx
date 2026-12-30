@@ -301,6 +301,9 @@ function MemoryConsoleFromStore() {
   const reEnableRule = useMew((s) => s.reEnableRule)
   const saveStandingPref = useMew((s) => s.saveStandingPref)
   const forgetStandingPref = useMew((s) => s.forgetStandingPref)
+  /* PERF 25 (task 204): a save or a bring-back made while the executors'
+     chunk stayed out says so here, where the tap was, with the chip */
+  const consoleReload = useMew((s) => s.consoleReload)
   /* MEMORY S6: where memory is kept, and the one switch */
   const updateSettings = useMew((s) => s.updateSettings)
   const brainOn = useMew((s) => brainIsOn(s.settings))
@@ -343,18 +346,43 @@ function MemoryConsoleFromStore() {
     () => ({ ...data, dismissed: ownDismissals(data.dismissed, keptRows, memory) }),
     [data, keptRows, memory]
   )
+  /* one child of the column, so the empty live region adds no gap */
   return (
-    <MemoryConsole
-      data={shown}
-      records={records}
-      kept={kept}
-      onBringBack={bringBackRule}
-      onConfirm={confirmTaskRule}
-      onForget={forgetRule}
-      onReEnable={reEnableRule}
-      onSavePref={saveStandingPref}
-      onForgetPref={forgetStandingPref}
-    />
+    <div>
+      {/* the live region stays mounted, so a line that arrives in it is read */}
+      <div role="status">
+        {consoleReload && (
+          <div
+            data-console-reload
+            style={{
+              marginBottom: 12,
+              display: 'flex',
+              gap: 10,
+              alignItems: 'center',
+              flexWrap: 'wrap',
+              fontSize: 12.5,
+              color: 'var(--ice)',
+            }}
+          >
+            <span style={{ flex: '1 1 260px' }}>{consoleReload}</span>
+            <Button variant="ghost" size="md" onClick={() => void reloadMew(writesSettled)}>
+              reload MEW
+            </Button>
+          </div>
+        )}
+      </div>
+      <MemoryConsole
+        data={shown}
+        records={records}
+        kept={kept}
+        onBringBack={bringBackRule}
+        onConfirm={confirmTaskRule}
+        onForget={forgetRule}
+        onReEnable={reEnableRule}
+        onSavePref={saveStandingPref}
+        onForgetPref={forgetStandingPref}
+      />
+    </div>
   )
 }
 

@@ -6115,8 +6115,22 @@ describe('honest fallback copy per failure class (#153)', () => {
   })
 
   it('a local 503 claims its retry truthfully — the SDK backoff really ran (#116)', async () => {
-    await localFail(sdkErr(503))
+    /* the SDK's own shape once its retries are spent: AI_RetryError, with
+       the last answer inside (a 503 is retryable, so it never comes bare) */
+    await localFail(
+      Object.assign(new Error('Failed after 3 attempts. Last error: sdk 503'), {
+        name: 'AI_RetryError',
+        lastError: sdkErr(503),
+      })
+    )
     expect(note().body).toMatch(/the local model was busy — I retried/)
+  })
+
+  it('a local failure after one request reads busy, and claims no retry (task 139)', async () => {
+    /* the SDK throws its own error when no retry went out */
+    await localFail(new TypeError('Failed to fetch'))
+    expect(note().body).toMatch(/the model was busy/)
+    expect(note().body).not.toMatch(/I retried/)
   })
 
   it('a tool-less local model (400 every turn) reads rejected, not busy', async () => {
