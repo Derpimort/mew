@@ -1,7 +1,7 @@
-import { readFileSync } from 'node:fs'
 import { isValidElement, type ReactElement, type ReactNode } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { openUrlEntries, openerAllows } from '../../../adapters/__tests__/openerScope'
 
 const opened = vi.hoisted(() => ({ setup: vi.fn() }))
 vi.mock('../../../adapters/desktop', async (original) => ({
@@ -13,6 +13,7 @@ const { ClaudePlanAccessCard } = await import('../ClaudePlanAccess')
 const { recheckOnFocus } = await import('../recheckOnFocus')
 const { CLAUDE_PROBE_FIXES } = await import('../../../adapters/model/claudeProbe')
 const { Button } = await import('../../primitives')
+const { CLAUDE_SETUP_URL } = await import('../../../adapters/desktop')
 
 const READY = {
   installed: true,
@@ -106,19 +107,12 @@ describe('Claude plan Settings card', () => {
     expect(opened.setup).toHaveBeenCalledOnce()
   })
 
-  it('the desktop opener may open that exact page and no other Claude Code page', () => {
-    const capabilities = JSON.parse(
-      readFileSync(
-        new URL('../../../../../desktop/src-tauri/capabilities/default.json', import.meta.url),
-        'utf8'
-      )
-    ) as { permissions: { identifier?: string; allow?: { url?: string }[] }[] }
-    const urls = capabilities.permissions
-      .filter((permission) => permission.identifier === 'opener:allow-open-url')
-      .flatMap((permission) => permission.allow?.map((entry) => entry.url) ?? [])
-    expect(urls.filter((url) => url?.includes('claude.com'))).toEqual([
-      'https://code.claude.com/docs/en/setup',
-    ])
+  it('the desktop opener may open that page, in the default browser only', () => {
+    /* the scope is every http(s) address (chat links open in the browser,
+       SEC 3); the card itself opens the one constant, CLAUDE_SETUP_URL */
+    expect(CLAUDE_SETUP_URL).toBe('https://code.claude.com/docs/en/setup')
+    expect(openerAllows(CLAUDE_SETUP_URL)).toBe(true)
+    expect(openUrlEntries().every((entry) => entry.app == null)).toBe(true)
   })
 
   it.each(STATES.slice(1))('%s: one Check again chip runs the check', (_, state) => {
