@@ -3706,7 +3706,8 @@ export const useMew = create<MewState>((set, get) => {
     ts: number,
     /* task 88 review Y1: an event memory keeps no row of (a reopen, and an
        undo's own line), which the replay therefore cannot offer: while the
-       brain may not hear, it waits in the owed list for the brain that missed it */
+       brain may not hear, or when its page does not land, it waits in the
+       owed list for the brain that missed it */
     owed = false
   ) {
     /* the port sends nothing while no brain is on, so the page waits for one */
@@ -3721,9 +3722,13 @@ export const useMew = create<MewState>((set, get) => {
        review Y3: the day it happened, named when it is another day's page */
     void claimed.then((mine) => {
       if (mine)
-        void brainChunk.ingestClaimed((k) =>
-          k.blockEventPage(b, kind, b.dayKey, atMin, known, dayKey(new Date(ts)))
-        )
+        void brainChunk
+          .ingestClaimed((k) =>
+            k.blockEventPage(b, kind, b.dayKey, atMin, known, dayKey(new Date(ts)))
+          )
+          .then((sent) => {
+            if (!sent && owed) oweBlockEvent(b, kind, ts)
+          })
     })
   }
 
