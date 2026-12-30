@@ -3895,8 +3895,8 @@ export const useMew = create<MewState>((set, get) => {
     /* the owner's answer reads in the chip's own words */
     post([{ id: uid(), role: 'user', body: choice.label, ts: nowFn() }])
     const s = get()
-    const named =
-      dayPlanner?.namedStill(s.blocks, choice.preview?.ghosts ?? []) ?? plannerReload('the week')
+    /* the tap loaded the chunk before it spent the chip */
+    const named = dayPlanner!.namedStill(s.blocks, choice.preview?.ghosts ?? [])
     if (typeof named === 'string') return post([mewMsg(named)])
     snapshotForUndo()
     post([
@@ -10413,6 +10413,14 @@ export const useMew = create<MewState>((set, get) => {
       if (!msg || !choice) return
       if (!choicesActive(s.chat, msg)) return // picked or superseded — inert by law
       if (choice.picked) return // a side chip taken once (task 100)
+      /* task 138: the named chip reads its blocks through the planner chunk.
+         Its tap loads it first; while it stays out, the reload line, and the
+         chip stays live, so the same tap works once it is in (rule 7) */
+      if (choice.id === REMOVE_NAMED && !dayPlanner) {
+        await loadDayPlanner()
+        if (!dayPlanner) return post([mewMsg(plannerReload('the week'))])
+        return get().pickChoice(msgId, choiceId)
+      }
       /* MEMORY S6b: put back the copy from before the restore. The chip
          stays until the put-back's own import replaces chat, so a put-back
          cut off before then is finished by the next tap */
