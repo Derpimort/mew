@@ -1362,7 +1362,9 @@ export function PrivacyModelCard() {
   const settings = useMew((s) => s.settings)
   const updateSettings = useMew((s) => s.updateSettings)
   const exportData = useMew((s) => s.exportData)
-  const importData = useMew((s) => s.importData)
+  const restoreFile = useMew((s) => s.restoreFile)
+  /* DATA-SAFETY m2: what the restore picker said, shown where the tap was */
+  const [restoreNote, setRestoreNote] = useState<string | null>(null)
   /* PERF 6 G1: a restore that waits for its way back says so on its row */
   const restoreWait = useMew((s) => s.restoreWait)
   const brainSidecar = useMew((s) => s.brainSidecar)
@@ -1794,11 +1796,18 @@ export function PrivacyModelCard() {
             onChange={async (e) => {
               const f = e.target.files?.[0]
               e.target.value = ''
-              if (f) await importData(await f.text())
+              if (!f) return
+              setRestoreNote(null)
+              setRestoreNote(await restoreFile(await f.text().catch(() => null)))
             }}
           />
         </span>
       </SetRow>
+      {restoreNote && (
+        <p className="restore-note" role="status">
+          {restoreNote}
+        </p>
+      )}
       {restoreWait && (
         <div className="set-row fit" role="status" data-restore-wait={restoreWait}>
           <div className="rx">
