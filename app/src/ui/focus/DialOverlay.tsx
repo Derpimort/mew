@@ -84,6 +84,9 @@ function DialTextOverlay({
             left: `calc(${OG.cx + OG.ox}px * var(--dial-s, 1))`,
             top: `calc(${OG.h - 42}px * var(--dial-s, 1))`,
             '--dial-hover-opacity': 1,
+            /* up while a dial item is lit (hover or keyboard) or a pointer is over
+               the dial; a row lights its arc and reveal, not this readout */
+            opacity: lit?.source === 'dial' ? 1 : undefined,
           } as CSSProperties
         }
       >

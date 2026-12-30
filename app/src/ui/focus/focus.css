@@ -308,9 +308,6 @@
   z-index: 4;
   opacity: 0;
 }
-.nx-stage:focus-within .pri-readout {
-  opacity: 1;
-}
 .nx-stage[data-dial-hover='true'] .dial-reveal {
   opacity: var(--dial-hover-opacity, 0.85);
 }

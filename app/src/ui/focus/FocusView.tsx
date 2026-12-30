@@ -110,6 +110,7 @@ export function FocusView() {
         <NowPanel model={panel} />
         {layout.mode !== 'panel' && (
           <DayList
+            key={viewDayKey}
             rows={rows}
             density={layout.density}
             label={`Blocks for ${isToday ? 'today' : viewDayKey}`}

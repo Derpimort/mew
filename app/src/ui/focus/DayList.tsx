@@ -2,6 +2,15 @@ import { useEffect, useRef, useState, type CSSProperties } from 'react'
 import { DayRow } from './DayRow'
 import { nearestRowScroll, windowDayRows, type DayRowModel } from './dayRows'
 import { subscribeFocusLink } from './focusLink'
+import {
+  FOLLOWING_NOW,
+  isOwnScroll,
+  onDialLit,
+  onDialReleased,
+  OWNER_PLACED,
+  type ListFollow,
+  type PendingScroll,
+} from './listFollow'
 
 export function DayList({
   rows,
@@ -15,7 +24,8 @@ export function DayList({
   emptyText: string
 }) {
   const scrollerRef = useRef<HTMLDivElement>(null)
-  const followNow = useRef(true)
+  const follow = useRef<ListFollow>(FOLLOWING_NOW)
+  const pending = useRef<PendingScroll | null>(null)
   const rowH = density === 'compact' ? 40 : 56
   const [capacity, setCapacity] = useState<number | null>(null)
   const positioned = useRef(false)
@@ -45,21 +55,58 @@ export function DayList({
     if (rows[next]) focusRow(rows[next].id)
   }
 
+  /* every scroll the list makes itself goes through here, so the scroll event
+     it causes is told apart from the owner's */
+  const scrollList = (top: number, behavior: ScrollBehavior) => {
+    const scroller = scrollerRef.current
+    if (!scroller) return
+    const target = Math.max(0, Math.min(top, scroller.scrollHeight - scroller.clientHeight))
+    if (Math.abs(target - scroller.scrollTop) < 1) return
+    pending.current = {
+      top: target,
+      until: performance.now() + (behavior === 'smooth' ? 900 : 150),
+    }
+    scroller.scrollTo({ top: target, behavior })
+  }
+  const onScroll = () => {
+    const scroller = scrollerRef.current
+    if (!scroller) return
+    const asked = pending.current
+    if (isOwnScroll(asked, scroller.scrollTop, performance.now())) {
+      if (asked && Math.abs(scroller.scrollTop - asked.top) < 1) pending.current = null // arrived
+      return
+    }
+    pending.current = null
+    follow.current = OWNER_PLACED
+  }
+
   useEffect(
     () =>
       subscribeFocusLink(({ lit }) => {
         const scroller = scrollerRef.current
         if (!scroller) return
-        if (!lit) {
-          if (followNow.current && anchor.anchorIndex >= 0)
-            scroller.scrollTo({ top: anchor.startIndex * rowH, behavior: 'auto' })
+        if (lit?.source === 'dial') {
+          const index = rows.findIndex((row) => row.id === lit.id)
+          if (index < 0) return
+          const want = nearestRowScroll(
+            scroller.scrollTop,
+            index * rowH,
+            rowH,
+            scroller.clientHeight
+          )
+          const next = onDialLit(follow.current, scroller.scrollTop, want)
+          follow.current = next.state
+          if (next.scrollTo !== null) scrollList(next.scrollTo, 'auto')
           return
         }
-        if (lit.source !== 'dial') return
-        const index = rows.findIndex((row) => row.id === lit.id)
-        if (index < 0) return
-        const top = nearestRowScroll(scroller.scrollTop, index * rowH, rowH, scroller.clientHeight)
-        if (top !== scroller.scrollTop) scroller.scrollTo({ top, behavior: 'auto' })
+        const next = onDialReleased(
+          follow.current,
+          scroller.scrollTop,
+          anchor.anchorIndex >= 0 ? anchor.startIndex * rowH : null,
+          lit === null
+        )
+        follow.current = next.state
+        if (next.scrollTo !== null) scrollList(next.scrollTo, 'auto')
       }),
     [anchor.anchorIndex, anchor.startIndex, rowH, rows]
   )
@@ -76,13 +123,14 @@ export function DayList({
 
   useEffect(() => {
     const scroller = scrollerRef.current
-    if (!scroller || !followNow.current || capacity === null || anchor.anchorIndex < 0) return
+    /* follow now only while the owner hasn't moved the list and no dial item
+       holds it; a dial release returns it to the new now anyway */
+    const { followNow, returnTo } = follow.current
+    if (!scroller || !followNow || returnTo !== null) return
+    if (capacity === null || anchor.anchorIndex < 0) return
     const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches
     const instant = !positioned.current || previousCapacity.current !== capacity
-    scroller.scrollTo({
-      top: anchor.startIndex * rowH,
-      behavior: instant || reduced ? 'auto' : 'smooth',
-    })
+    scrollList(anchor.startIndex * rowH, instant || reduced ? 'auto' : 'smooth')
     positioned.current = true
     previousCapacity.current = capacity
   }, [anchor.anchorIndex, anchor.startIndex, capacity, rowH])
@@ -95,11 +143,12 @@ export function DayList({
       role="list"
       aria-label={label}
       onKeyDown={onKeyDown}
+      onScroll={onScroll}
       onWheel={() => {
-        followNow.current = false
+        follow.current = OWNER_PLACED
       }}
       onTouchMove={() => {
-        followNow.current = false
+        follow.current = OWNER_PLACED
       }}
     >
       <div

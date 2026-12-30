@@ -320,13 +320,17 @@ await page
   .catch(() =>
     assert(false, 'leaving a hovered arc hands the readout back to the keyboard-focused arc')
   )
-assert(
-  (await page
-    .locator('.focus-dial-reveal-label[data-block-id]')
-    .filter({ hasText: 'Reply to Sam' })
-    .evaluate((label) => getComputedStyle(label).opacity)) !== '0',
-  'leaving a hovered arc restores the keyboard-focused reveal'
-)
+await page
+  .waitForFunction(
+    () =>
+      [...document.querySelectorAll('.focus-dial-reveal-label')].some(
+        (label) =>
+          label.textContent.includes('Reply to Sam') && getComputedStyle(label).opacity === '1'
+      ),
+    undefined,
+    { timeout: 3000 }
+  )
+  .catch(() => assert(false, 'leaving a hovered arc restores the keyboard-focused reveal'))
 
 await page.mouse.move(1000, 100)
 for (let index = 0; index < 4; index++) {
@@ -407,16 +411,15 @@ for (let index = 0; index < arcCount; index++) {
     )
   }
 }
+/* the sweep scrolled the list itself, as an owner would: leaving keeps that place */
+const ownerTop = await page.locator('.focus-day-list').evaluate((list) => list.scrollTop)
 await page.mouse.move(0, 0)
 await page.waitForFunction(() => !document.querySelector('.focus-row.lit'))
 await waitForCanvasArc(lastArcPoint, false)
+await page.waitForTimeout(150)
 assert(
-  await page.locator('.focus-row.current').evaluate((row) => {
-    const list = row.closest('.focus-day-list').getBoundingClientRect()
-    const rect = row.getBoundingClientRect()
-    return rect.top >= list.top - 1 && rect.bottom <= list.bottom + 1
-  }),
-  'leaving restores the NOW row'
+  (await page.locator('.focus-day-list').evaluate((list) => list.scrollTop)) === ownerTop,
+  'leaving keeps the list where the owner scrolled it'
 )
 await arcs.first().focus()
 await page.waitForSelector('.focus-row.lit')
@@ -434,6 +437,103 @@ const nowInView = await page.locator('.focus-row.current').evaluate((row) => {
   return rect.top >= list.top - 1 && rect.bottom <= list.bottom + 1
 })
 assert(nowInView, 'NOW row is visible inside the faded list window')
+
+/* The list follows now until the owner scrolls it, by any means; then it stays.
+   A dial item that scrolls its row into view hands the list back on leave. */
+const list = page.locator('.focus-day-list')
+const listTop = () => list.evaluate((element) => element.scrollTop)
+const settle = () => page.waitForTimeout(200)
+const rowSweep = async (where) => {
+  const before = await listTop()
+  const targets = await page.locator('.focus-row').evaluateAll((rows) => {
+    const box = rows[0].closest('.focus-day-list').getBoundingClientRect()
+    return rows
+      .map((row) => ({ id: row.dataset.blockId, rect: row.getBoundingClientRect() }))
+      .filter(({ rect }) => rect.top >= box.top && rect.bottom <= box.bottom)
+      .map(({ id, rect }) => ({ id, x: rect.left + 24, y: rect.top + rect.height / 2 }))
+  })
+  assert(targets.length >= 2, `${where}: at least two whole rows to sweep`)
+  for (const target of targets) {
+    await page.mouse.move(target.x, target.y, { steps: 4 })
+    await page.waitForSelector(`.focus-row.lit[data-block-id="${target.id}"]`)
+    assert(
+      (await page.locator('.focus-row.lit').getAttribute('data-block-id')) === target.id &&
+        (await listTop()) === before,
+      `${where}: the pointer lights the row under it and the list stays put`
+    )
+  }
+  await page.mouse.move(2, 2)
+  await settle()
+  assert((await listTop()) === before, `${where}: leaving the rows keeps the list put`)
+  return before
+}
+const offscreenArc = async () => {
+  const rows = await page.locator('.focus-row').evaluateAll((all) => {
+    const box = all[0].closest('.focus-day-list').getBoundingClientRect()
+    return all.map((row) => {
+      const rect = row.getBoundingClientRect()
+      return rect.bottom <= box.top || rect.top >= box.bottom
+    })
+  })
+  const index = rows.findIndex(Boolean)
+  assert(index >= 0, 'some row sits off screen')
+  return index
+}
+
+// following now: an arc whose row is off screen scrolls it in, and leaving returns to now
+const nowTop = await listTop()
+let hidden = await offscreenArc()
+await page.mouse.move(...Object.values(await arcPoint(arcs.nth(hidden))))
+await page.waitForFunction(
+  (top) => document.querySelector('.focus-day-list').scrollTop !== top,
+  nowTop
+)
+await page.mouse.move(2, 2)
+await page.waitForFunction(
+  (top) => document.querySelector('.focus-day-list').scrollTop === top,
+  nowTop
+)
+
+// PageDown from a focused row: the list stays where the keys put it
+await page.locator('.focus-row[tabindex="0"]').focus()
+await page.keyboard.press('PageDown')
+await page.waitForFunction(
+  (top) => document.querySelector('.focus-day-list').scrollTop !== top,
+  nowTop
+)
+await settle()
+const pagedTop = await rowSweep('after PageDown')
+// an arc over a row now off screen scrolls it in; leaving hands back the owner's place
+hidden = await offscreenArc()
+await page.mouse.move(...Object.values(await arcPoint(arcs.nth(hidden))))
+await page.waitForFunction(
+  (top) => document.querySelector('.focus-day-list').scrollTop !== top,
+  pagedTop
+)
+await page.mouse.move(2, 2)
+await page
+  .waitForFunction((top) => document.querySelector('.focus-day-list').scrollTop === top, pagedTop, {
+    timeout: 3000,
+  })
+  .catch(() => assert(false, 'leaving an arc returns the list to the owner’s own position'))
+await page.evaluate(() => document.activeElement?.blur())
+
+// a plain scroll (what a scrollbar drag sends, no wheel or key) counts the same
+await page.goto(clockUrl(base, '9:40'))
+await page.waitForSelector('.focus-row.current')
+await page.evaluate(() => window.__mewConfigure?.({ hasSeenOnboarding: true }))
+await page.waitForTimeout(500)
+const plainTop = await list.evaluate((element) => {
+  element.scrollTop = element.scrollHeight - element.clientHeight
+  return element.scrollTop
+})
+await settle()
+assert((await rowSweep('after a plain scroll')) === plainTop, 'a plain scroll keeps its place')
+console.log(`list follows the owner: now ${nowTop}, PageDown ${pagedTop}, plain scroll ${plainTop}`)
+await page.goto(clockUrl(base, '9:40'))
+await page.waitForSelector('.focus-row.current')
+await page.evaluate(() => window.__mewConfigure?.({ hasSeenOnboarding: true }))
+await page.waitForTimeout(500)
 await page.screenshot({ path: path.join(outDir, 'focusview-1440.png') })
 
 await page.setViewportSize({ width: 960, height: 1080 })
@@ -653,6 +753,29 @@ assert(
   (await page.locator('.focus-row.next').count()) === 1,
   'demote selects the next foreground block with the panel rule'
 )
+
+/* Escape on the dial lets go: the readout, the reveal and the lit row clear. */
+await openAt('12:12')
+await page.mouse.move(2, 2)
+await page.locator('.nx-stage path[role="button"][aria-label^="Dinner"]').focus()
+await page.waitForSelector('.focus-row.lit')
+await page.waitForFunction(
+  () => getComputedStyle(document.querySelector('.pri-readout')).opacity === '1'
+)
+await page.keyboard.press('Escape')
+await page
+  .waitForFunction(
+    () =>
+      !document.querySelector('.focus-row.lit') &&
+      getComputedStyle(document.querySelector('.pri-readout')).opacity === '0' &&
+      [...document.querySelectorAll('.focus-dial-reveal-label')].every(
+        (label) => getComputedStyle(label).opacity === '0'
+      ),
+    undefined,
+    { timeout: 3000 }
+  )
+  .catch(() => assert(false, 'Escape clears the readout, the reveal and the lit row'))
+await page.evaluate(() => document.activeElement?.blur())
 
 /* Keyboard focus on an all-day badge drives its readout, as a hover does. */
 await openAt('9:40')
