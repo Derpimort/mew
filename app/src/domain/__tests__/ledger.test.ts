@@ -208,6 +208,9 @@ describe('task 158 — a budget named for a tag counts the blocks that carry it'
   it('a budget named for a title still counts the titles it names', () => {
     expect(ledgerLine(week, 'gaming', cap, WEEK, MON).planned).toBe(120)
     expect(ledgerLine(week, 'feature build', cap, WEEK, MON).planned).toBe(240)
+    /* a name that is no tag is a title, also one an object already carries */
+    const names = [block('constructor', THU, 9, 60, { tag: 'work' })]
+    expect(ledgerLine(names, 'constructor', cap, WEEK, MON).planned).toBe(60)
   })
 
   it('a daily floor for a tag reads the tag on each day', () => {
