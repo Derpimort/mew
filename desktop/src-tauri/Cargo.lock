@@ -2181,6 +2181,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "mew-agent"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "mew-bridge"
 version = "0.1.0"
 dependencies = [
@@ -2211,6 +2219,7 @@ name = "mew-desktop"
 version = "0.1.0"
 dependencies = [
  "keyring",
+ "mew-agent",
  "mew-bridge",
  "mew-chatgpt",
  "serde",

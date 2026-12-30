@@ -1,6 +1,6 @@
 /* #80 headroom: MEW_VOICE, the keyed model's ~15 KB system prompt, is defined
-   in ./types beside the shared type definitions, and only the lazy AI adapter
-   needs it. A bundler keeps a module's own code together, so one eager binding
+   in ./types beside the shared type definitions, and only the lazy model adapters
+   need it. A bundler keeps a module's own code together, so one eager binding
    of ANY value ./types itself defines puts the whole prompt back into the
    always-loaded main chunk. That was the RC's +16 KB: the keyless floor read
    CHOICES_POSTED from there. Type bindings erase. A name ./types only passes
@@ -16,7 +16,11 @@ import { CHOICES_POSTED as fromOwnModule } from '../choicesPosted'
 
 const SRC = path.resolve(__dirname, '../../..')
 const TYPES = path.join(SRC, 'adapters/model/types')
-const LAZY_ADAPTER = path.join(SRC, 'adapters/model/aiAdapter.ts')
+const LAZY_ADAPTERS = [
+  path.join(SRC, 'adapters/model/aiAdapter.ts'),
+  path.join(SRC, 'adapters/model/claudeCode.ts'),
+]
+const LAZY_SET = new Set(LAZY_ADAPTERS)
 
 function sourceFiles(dir: string): string[] {
   return readdirSync(dir).flatMap((name) => {
@@ -120,15 +124,17 @@ describe('the system prompt stays in the lazy AI chunk (#80 headroom)', () => {
      (it hit vitest's 5 s default twice in one night under parallel chains), so it gets
      the room it needs — a real regression fails by assertion, not by the clock */
   it(
-    'only the lazy AI adapter binds a value ./types defines; every eager module takes types or pass-throughs',
+    'only the lazy model adapters bind values ./types defines; every eager module takes types or pass-throughs',
     { timeout: 20_000 },
     () => {
       const own = ownValueExports()
       const files = sourceFiles(SRC)
       expect(files.length).toBeGreaterThan(100) // the walk really covered src/
-      const edges = files.filter((f) => f !== LAZY_ADAPTER).flatMap((f) => valueEdges(f, own))
+      const edges = files.filter((f) => !LAZY_SET.has(f)).flatMap((f) => valueEdges(f, own))
       expect(edges).toEqual([])
-      expect(valueEdges(LAZY_ADAPTER, own).length).toBeGreaterThan(0) // the one sanctioned door
+      for (const adapter of LAZY_ADAPTERS) {
+        expect(valueEdges(adapter, own).length).toBeGreaterThan(0)
+      }
     }
   )
 
