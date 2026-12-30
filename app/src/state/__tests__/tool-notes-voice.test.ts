@@ -250,6 +250,8 @@ const CALLS: [string, Record<string, unknown>][] = [
   ['query_brain', { question: 'how were my gardening sessions last week' }],
   ['query_brain', { question: 'how much gardening next week' }],
   ['give_room', { focusClass: 'deep' }],
+  ['plan_budget', { title: 'paperwork' }],
+  ['plan_budget', {}],
   ['propose_day', { dayOffset: 3 }],
   ['propose_day', { dayOffset: 4, apply: true }],
   ['propose_day', { dayOffset: 2 }],
