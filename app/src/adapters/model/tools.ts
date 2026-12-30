@@ -612,7 +612,7 @@ export const MEW_TOOLS: NeutralTool[] = [
   {
     name: 'undo_last_action',
     description:
-      'Reverse the most recent change to the week — the graceful "undo that" when the user catches a misclick or a wrong placement ("no, put it back", "that was wrong"): your last change this turn, or, when the user asks in the message right after, the last change of the turn before (a picked chip or a tap counts too). It rolls the blocks just placed/moved/removed back to how they were before that one call and drops any note logged with it; the tool result names what it took back ("removed the 3 blocks you just placed"). Each call takes back the latest change, and says so when the week is already as it was. Chat stays — your reply about the undone action remains as context.',
+      'Reverse the most recent change to the week — the graceful "undo that" when the user catches a misclick or a wrong placement ("no, put it back", "that was wrong"): your last change this turn, or, when the user asks in the message right after, the last change of the turn before (a picked chip or a tap counts too). It rolls the blocks just placed/moved/removed back to how they were before that one call and drops any note logged with it; the tool result names what it took back ("removed the 3 blocks you just placed"). It takes back that one change, once: a second call leaves the week as it stands and its result says so, and an older change is yours to make back directly. Chat stays — your reply about the undone action remains as context.',
     parameters: {
       type: 'object',
       properties: {},

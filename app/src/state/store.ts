@@ -4442,6 +4442,15 @@ export const useMew = create<MewState>((set, get) => {
   function markUndoLeft() {
     if (preMutationSnapshot) undoLeft = weekMark()
   }
+  /** "undo that" in the owner's next message would take a change back: a
+      snapshot that lasts through that message, over a week still exactly as
+      its change left it. A line that names undo as the way back asks this
+      first, so it names undo only when undo would act. */
+  function undoWouldAct(): boolean {
+    return (
+      !!preMutationSnapshot && snapshotHolds && !!undoLeft && changedSince(undoLeft).length === 0
+    )
+  }
   /** a change made through a tool: its receipt card, then the mark of the week it left */
   function runChange(
     name: string,
@@ -6581,13 +6590,29 @@ export const useMew = create<MewState>((set, get) => {
         : ''
     if (range.future)
       return `${rangeStartLabel(range, todayKey)} is still ahead, so the look back waits until it has happened.${brainSilent}`
-    if (range.kind === 'days') {
-      const blocksOf = range.fromDayKey === range.toDayKey ? "that day's" : "those days'"
-      return `${upFirst(name ?? 'that')} ${label} is outside what I can see: ${blocksOf} blocks${brainChecked} hold other things.${brainSilent}`
+    /* the miss says what was looked through and what it held: other things,
+       or a blank page when the stretch holds no blocks at all (#275) */
+    const oneDay = range.kind === 'days' && range.fromDayKey === range.toDayKey
+    const now = range.kind !== 'days' && range.weekOffset >= 0
+    const span =
+      range.kind === 'days' ? (oneDay ? 'that day' : 'those days') : now ? 'this week' : 'that week'
+    /* the subject the owner asked about, with the stretch it was asked of;
+       with no name to it, the stretch alone */
+    const who = name ? upFirst(name) : null
+    const subject = now ? who : who ? `${who} ${label}` : upFirst(label)
+    const lead = subject ? `${subject}: ` : ''
+    const inRange = new Set(rangeDayKeys(range))
+    if (!s.blocks.some((b) => inRange.has(b.dayKey))) {
+      const blank = now
+        ? 'is a blank page so far'
+        : oneDay || range.kind !== 'days'
+          ? 'was a blank page'
+          : 'were a blank page'
+      const brainToo = brainChecked ? ', and the brain holds other things' : ''
+      return `${lead}I looked through ${span}${brainChecked}. ${upFirst(span)} ${blank}${brainToo}.${brainSilent}`
     }
-    if (range.weekOffset < 0)
-      return `${upFirst(name ?? 'that')} ${label} is outside what I can see: that week's blocks${brainChecked} hold other things.${brainSilent}`
-    return `${upFirst(name ?? 'that')} is outside what I can see yet: this week's blocks${brainChecked} hold other things.${brainSilent}`
+    const blocksOf = span === 'those days' ? "those days'" : `${span}'s`
+    return `${lead}I looked through ${blocksOf} blocks${brainChecked}, and they hold other things${now ? ' so far' : ''}.${brainSilent}`
   }
 
   /** The ask-a-question / suggestions engine (#254): post one mew message
@@ -7240,12 +7265,12 @@ export const useMew = create<MewState>((set, get) => {
   function execUndo(): string {
     const snap = preMutationSnapshot
     if (!snap)
-      return `the week is as it was — I can take back my last change in your very next message.`
+      return `undo reaches the change from your message just before this one, and everything on the week stays as it stands — name what to put back and I'll move it directly.`
     /* a snapshot with no mark of the week its change left can't be checked:
        fail closed rather than restore blind (#130 review) */
     if (!undoLeft) {
       preMutationSnapshot = null
-      return `the week is as it was — I can take back my last change in your very next message.`
+      return `undo reaches the change from your message just before this one, and everything on the week stays as it stands — name what to put back and I'll move it directly.`
     }
     const since = changedSince(undoLeft)
     if (since.length) {
@@ -8531,11 +8556,15 @@ export const useMew = create<MewState>((set, get) => {
         return
       /* PLANNER 1c: a way back that restores blocks exactly speaks for the week
          it was offered on; once those blocks have changed, the week stays as it
-         is and "undo" steps back through the changes */
+         is. The line names "undo that" only while an undo would act (it takes
+         back the newest change, once); otherwise it offers the direct move */
       if (choice.appliesPreview && choice.preview?.ghosts.some((g) => g.restores)) {
+        const back = undoWouldAct()
+          ? `"undo that" takes back the newest change; for anything older, name what to put back and I'll move it directly.`
+          : `Name what to put back and I'll move it directly.`
         post([
           mewMsg(
-            'That way back was for the week as it stood then, and those blocks have changed since, so everything stays as it is. "undo that" steps back through the changes one at a time.'
+            `That way back was for the week as it stood then, and those blocks have changed since, so everything stays as it is. ${back}`
           ),
         ])
         return

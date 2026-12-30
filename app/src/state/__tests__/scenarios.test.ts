@@ -2110,7 +2110,8 @@ describe('recall honesty — degraded vs empty', () => {
     await settle() // let the enable-connect replay drain out of the way
     brainFake.recallImpl = () => []
     const out = await useMew.getState().queryBrain('how did the pottery class go last week')
-    expect(out).toContain('and the brain hold other things')
+    expect(out).toContain('I looked through that week and the brain')
+    expect(out).toContain('the brain holds other things')
     expect(out).not.toContain(`stayed quiet`)
   })
 
@@ -2510,7 +2511,9 @@ describe('queryBrain (project rollups)', () => {
   it('unknown project: honest "can\'t see", no invented numbers', async () => {
     await fresh(TUE(9, 40))
     const reply = await useMew.getState().queryBrain('how much has nebulon eaten this week')
-    expect(reply).toMatch(/nebulon is outside what I can see yet/i)
+    expect(reply).toBe(
+      "Nebulon: I looked through this week's blocks, and they hold other things so far."
+    )
     expect(reply).not.toMatch(/\d+h/)
   })
 
@@ -2617,8 +2620,8 @@ describe('queryBrain (past weeks)', () => {
     await fresh(TUE(9, 40))
     seedLastWeekGym() // data sits in week -1, the question asks about -2
     const reply = await useMew.getState().queryBrain('how much time did gym take two weeks ago')
-    expect(reply).toMatch(/gym two weeks ago is outside what I can see/i)
-    expect(reply).toContain("that week's blocks")
+    /* that week holds no blocks at all: the line says so, in the week's words */
+    expect(reply).toBe('Gym two weeks ago: I looked through that week. That week was a blank page.')
     expect(reply).not.toContain("this week's")
     expect(reply).not.toMatch(/missed|overdue|failed/)
   })
@@ -2648,10 +2651,10 @@ describe('queryBrain (past weeks)', () => {
       ],
     }))
     const many = await useMew.getState().queryBrain('how many sessions did I do last week')
-    expect(many).toMatch(/that last week is outside what I can see/i) // not Germany's 2.5h
+    expect(many).toBe("Last week: I looked through that week's blocks, and they hold other things.") // not Germany's 2.5h
     expect(many).not.toMatch(/\dh across/)
     const my = await useMew.getState().queryBrain('how were my sessions last week?')
-    expect(my).toMatch(/that last week is outside what I can see/i) // not Anatomy's 2.5h
+    expect(my).toBe("Last week: I looked through that week's blocks, and they hold other things.") // not Anatomy's 2.5h
     expect(my).not.toMatch(/\dh across/)
   })
 
@@ -4550,7 +4553,9 @@ describe('undo an AI action (#162)', () => {
       reply = exec.undoLast() // no mutation happened first
     }
     await say('undo that')
-    expect(reply).toMatch(/the week is as it was/i)
+    /* the line says what stands, and what the owner can do next */
+    expect(reply).toMatch(/everything on the week stays as it stands/i)
+    expect(reply).toMatch(/name what to put back/i)
     expect(useMew.getState().blocks.length).toBe(before) // untouched
   })
 
@@ -4598,7 +4603,7 @@ describe('undo an AI action (#162)', () => {
       secondUndo = exec.undoLast()
     }
     await say('undo that')
-    expect(secondUndo).toMatch(/the week is as it was/i)
+    expect(secondUndo).toMatch(/everything on the week stays as it stands/i)
   })
 })
 

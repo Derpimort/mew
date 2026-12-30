@@ -339,9 +339,12 @@ describe('#120 — the very next message reaches the last change', () => {
 
     await say('undo that')
     await settle()
+    /* the second undo finds the first one's step spent: the week stays as the
+       first undo left it, and the line says so */
     expect(lastMew()).toBe(
-      'the week is as it was — I can take back my last change in your very next message.'
+      "undo reaches the change from your message just before this one, and everything on the week stays as it stands — name what to put back and I'll move it directly."
     )
+    expect(week()).toEqual([['Deck polish', TODAY, 540, 660]])
     expect(useMew.getState().captures).toEqual([])
   })
 })
@@ -392,9 +395,12 @@ describe('#120 — one message, and always the newest change', () => {
 
     await say('undo that')
     await settle()
+    /* the split still stands, and the line claims no more than that: the week
+       stays as it stands, and the owner names what to put back */
     expect(lastMew()).toBe(
-      'the week is as it was — I can take back my last change in your very next message.'
+      "undo reaches the change from your message just before this one, and everything on the week stays as it stands — name what to put back and I'll move it directly."
     )
+    expect(lastMew()).not.toMatch(/as it was|took back|Undone/)
     expect(week()).toEqual(split)
   })
 })

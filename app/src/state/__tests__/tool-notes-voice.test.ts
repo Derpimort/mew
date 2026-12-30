@@ -361,6 +361,22 @@ describe('PLANNER slice 7 — what tools return says what to do', () => {
       [...held, block({ id: 'paper', startMin: 7 * 60, endMin: 8 * 60 })],
       ['move the paperwork to the next free slot', 'move the gardening to the next free slot']
     )
+    /* a change, a read turn, then undo: undo reaches one message back, so
+       the change stands, and the line says what stands rather than what was
+       taken back (#275) */
+    await run(
+      'a change, a read turn, then undo',
+      TUE(10, 0),
+      [],
+      ['block 1h for paperwork today', 'what is next', 'undo that']
+    )
+    expect(useMew.getState().blocks.filter((b) => /paperwork/i.test(b.title))).toHaveLength(1)
+    const undoLine = useMew
+      .getState()
+      .chat.filter((m) => m.role === 'mew')
+      .at(-1)!.body
+    expect(undoLine).toMatch(/everything on the week stays as it stands/)
+    expect(undoLine).not.toMatch(/as it was|took back|undone/i)
     expect(said.length).toBeGreaterThan(5)
     expect(offenders(said)).toEqual([])
   })

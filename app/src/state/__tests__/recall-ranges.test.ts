@@ -233,11 +233,26 @@ describe('brain off: the on-device floor answers any stretch', () => {
   it('an empty stretch is honest about the days it looked at — and claims no brain', async () => {
     await fresh([gym('2026-09-16')])
     expect(await ask('how much time did pottery take since August 1')).toBe(
-      "Pottery since Aug 1 is outside what I can see: those days' blocks hold other things."
+      "Pottery since Aug 1: I looked through those days' blocks, and they hold other things."
     )
     expect(await ask('how much time did pottery take yesterday')).toBe(
-      "Pottery yesterday is outside what I can see: that day's blocks hold other things."
+      "Pottery yesterday: I looked through that day's blocks, and they hold other things."
     )
+  })
+
+  it('a stretch with no blocks at all reads as a blank page: what was looked at, and what it held', async () => {
+    /* one block, next week: every stretch asked about below holds none */
+    await fresh([gym('2026-09-28')])
+    expect(await ask('how much time did pottery take yesterday')).toBe(
+      'Pottery yesterday: I looked through that day. That day was a blank page.'
+    )
+    expect(await ask('how much time did pottery take since August 1')).toBe(
+      'Pottery since Aug 1: I looked through those days. Those days were a blank page.'
+    )
+    expect(await ask('how much time did pottery take')).toBe(
+      'Pottery: I looked through this week. This week is a blank page so far.'
+    )
+    expect(useMew.getState().blocks.map((b) => b.dayKey)).toEqual(['2026-09-28'])
   })
 
   it('unreadable dates never guess: the question answers for this week, and says so', async () => {
@@ -296,7 +311,7 @@ describe('the pre-#8 phrasings answer exactly as before', () => {
       'gym this week: 1h across 1 block · 1h done, 0h still open.'
     )
     expect(await ask('how much time did gym take two weeks ago')).toBe(
-      "Gym two weeks ago is outside what I can see: that week's blocks hold other things."
+      'Gym two weeks ago: I looked through that week. That week was a blank page.'
     )
   })
 })
@@ -316,7 +331,7 @@ describe('brain on', () => {
     await fresh([gym('2026-09-16')])
     useMew.getState().updateSettings({ brainEnabled: true })
     expect(await ask('how much time did pottery take over the last 2 weeks')).toBe(
-      "Pottery the last two weeks is outside what I can see: those days' blocks and the brain hold other things."
+      "Pottery the last two weeks: I looked through those days' blocks and the brain, and they hold other things."
     )
     await vi.advanceTimersByTimeAsync(60_000)
   })
