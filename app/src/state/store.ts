@@ -1540,6 +1540,9 @@ function nudgeMsg(n: NudgeInstance): ChatMessage {
   }
 }
 
+/** a sentence's first letter in capitals */
+const upFirst = (t: string) => t.charAt(0).toUpperCase() + t.slice(1)
+
 /** Factual collision note for tool results — names what the placement overlaps
     and whether each side can shift, so the model OFFERS to drift the flexible
     side rather than reactively re-placing the block it was just asked to set
@@ -1554,7 +1557,7 @@ function clashNote(clash: Block[], prefs: PrefPayload[] = []): string {
     .map((c) => {
       const base = `${c.title.split('—')[0].trim()} ${fmtTime(c.startMin)}–${fmtTime(c.endMin)}`
       return week.isFixedTime(c, prefs)
-        ? `${base} (fixed${c.optional ? ', tentative' : ''} — it can't move)`
+        ? `${base} (fixed${c.optional ? ', tentative' : ''} — it holds its time)`
         : `${base} (flexible${DRIFT_OFFER_NOTE})`
     })
   return `${parts.length ? ` — note: it overlaps ${parts.join(' and ')}` : ''}${restRunsOver(rests)}`
@@ -2660,7 +2663,7 @@ export const useMew = create<MewState>((set, get) => {
         const overlapEnd = Math.min(placed.endMin, Math.max(...loose.map((b) => b.endMin)))
         const names = [...loose.map(base), base(placed)] // "a, b and c", however many are stuck
         parts.push(
-          `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]} share ${fmtTime(overlapStart)}\u2013${fmtTime(overlapEnd)}, with no clean slot to drift to.`
+          `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]} share ${fmtTime(overlapStart)}\u2013${fmtTime(overlapEnd)} for now, since the nearby slots are all held.`
         )
       }
       if (ranked.length) parts.push(`${keptLine(ranked, base(placed))}.`)
@@ -3356,7 +3359,7 @@ export const useMew = create<MewState>((set, get) => {
   function execGiveRoom(focusClass: FocusClass): string {
     const pad = pendingEstimatePad
     if (!pad || pad.focusClass !== focusClass) {
-      return `nothing to give room right now — I only pad the blocks I just offered on.`
+      return `give room works on the blocks from my latest offer; when I next offer on blocks, it's ready for those.`
     }
     const s = get()
     const now = new Date(s.nowMs)
@@ -3364,7 +3367,7 @@ export const useMew = create<MewState>((set, get) => {
     const targets = padTargets(s.blocks, pad.ids, todayKey, minOfDay(now))
     if (!targets.length) {
       pendingEstimatePad = null
-      return `those blocks have already moved on — nothing to give room.`
+      return `those blocks have already moved on, so they keep the lengths they have.`
     }
     const grown = new Set(targets.map((b) => b.id))
     const next = s.blocks.map((b) =>
@@ -4096,7 +4099,9 @@ export const useMew = create<MewState>((set, get) => {
         const windowEnd = addDaysKey(key, RRULE_DEFAULT_WEEKS * 7)
         const occs = expandRrule(prefd.rrule, key, anchorStart, durationMin, key, windowEnd)
         if (!occs.length) {
-          lines.push(`couldn't place "${p.title}" — that recurrence has no dates in the next year`)
+          lines.push(
+            `"${p.title}" waits for a cadence with dates in the coming year — which days should it repeat on?`
+          )
           continue
         }
         const seriesId = uid()
@@ -4122,7 +4127,9 @@ export const useMew = create<MewState>((set, get) => {
         }
         const placedCount = blocks.filter((b) => b.recurringBlockId === seriesId).length
         if (!placedCount) {
-          lines.push(`couldn't place "${p.title}" — every day in that recurrence is already full`)
+          lines.push(
+            `"${p.title}" waits: every day in that recurrence is full — other days, or a shorter length?`
+          )
           continue
         }
         const cadence = describeRrule(prefd.rrule, key)
@@ -4492,7 +4499,7 @@ export const useMew = create<MewState>((set, get) => {
       blocks = [...blocks, guard]
       lines.push(`${fmtDowLong(key)} ${f.startMin === 13 * 60 ? 'afternoon ' : ''}kept free`)
     }
-    if (!lines.length) return 'nothing was placed'
+    if (!lines.length) return 'the plan arrived empty, so the week stays as it is'
 
     /* pacing rest (#103): a long unbroken work run earns one short breather.
        The pass is pure and idempotent — it returns at most one rest per day
@@ -4664,6 +4671,15 @@ export const useMew = create<MewState>((set, get) => {
   function markUndoLeft() {
     if (preMutationSnapshot) undoLeft = weekMark()
   }
+  /** "undo that" in the owner's next message would take a change back: a
+      snapshot that lasts through that message, over a week still exactly as
+      its change left it. A line that names undo as the way back asks this
+      first, so it names undo only when undo would act. */
+  function undoWouldAct(): boolean {
+    return (
+      !!preMutationSnapshot && snapshotHolds && !!undoLeft && changedSince(undoLeft).length === 0
+    )
+  }
   /** a change made through a tool: its receipt card, then the mark of the week it left */
   function runChange(
     name: string,
@@ -4744,7 +4760,7 @@ export const useMew = create<MewState>((set, get) => {
     if (r.status === 'ok') {
       if (op === 'move' && r.block.external)
         return {
-          reply: `${r.block.title.split('—')[0].trim()} came in from a connected calendar — it's not mine to move. Open it there, or name a block of your own to shift.`,
+          reply: `${r.block.title.split('—')[0].trim()} came in from a connected calendar — it lives in that calendar, so open it there, or name a block of your own to shift.`,
         }
       return { block: r.block }
     }
@@ -4764,7 +4780,7 @@ export const useMew = create<MewState>((set, get) => {
       reply:
         query === '@referent'
           ? `Which block do you mean? Tap it, or name it, and I'll take it from there.`
-          : `I can't tell which block that points to — tap the one you mean, or name it.`,
+          : `Which block does that point to? Tap the one you mean, or name it.`,
     }
   }
 
@@ -4853,7 +4869,7 @@ export const useMew = create<MewState>((set, get) => {
         ? ` ${word}`
         : ` on ${fmtDowLong(askedDay)}` // weekdays read capitalised, as everywhere else MEW names one
     return {
-      reply: `I couldn't find "${query}"${at ? ` at ${at}` : ''}${when} ${verb} — say it another way?`,
+      reply: `I'm looking for "${query}"${at ? ` at ${at}` : ''}${when} ${verb} — say it the way it reads on the week?`,
     }
   }
 
@@ -4904,7 +4920,7 @@ export const useMew = create<MewState>((set, get) => {
         },
       ])
     }
-    return `${CHOICES_POSTED}: a done-block removal confirm is on screen. Say nothing more and END your turn — the tap does the rest.`
+    return `${CHOICES_POSTED}: a done-block removal confirm is on screen. END your turn here; the tap does the rest.`
   }
 
   /** Delete blocks the user explicitly confirmed removing (chat chip or block
@@ -4980,7 +4996,7 @@ export const useMew = create<MewState>((set, get) => {
       if ('reply' in r) return r.reply
       target = r.block
     }
-    if (!target) return `I couldn't find "${query}" in the week — say it another way?`
+    if (!target) return `I'm looking for "${query}" in the week — say it the way it reads there?`
     noteReferentId(target.id) // the turn touched one block — "it" now points here
     const base = target.title.split('—')[0].trim()
     if (target.status === 'done') return `${base} was already done — it counted.`
@@ -5059,8 +5075,8 @@ export const useMew = create<MewState>((set, get) => {
        wrong about the one thing the parser got right */
     if (!target)
       return fromDay
-        ? `I couldn't find "${query}" on ${dayWord(fromDay, todayKey) ?? fmtDowLong(fromDay)} to move — say it another way?`
-        : `I couldn't find "${query}" to move — say it another way?`
+        ? `I'm looking for "${query}" on ${dayWord(fromDay, todayKey) ?? fmtDowLong(fromDay)} to move — say it the way it reads on the week?`
+        : `I'm looking for "${query}" to move — say it the way it reads on the week?`
     const toKey = toDayOffset != null ? addDaysKey(todayKey, toDayOffset) : target.dayKey
     return moveResolved(target, toKey, toStartMin, relStartMin, allowOverlap)
   }
@@ -5362,7 +5378,8 @@ export const useMew = create<MewState>((set, get) => {
       if ('reply' in r) return r.reply
       target = r.block
     }
-    if (!target) return `I couldn't find "${query}" to duplicate — say it another way?`
+    if (!target)
+      return `I'm looking for "${query}" to duplicate — say it the way it reads on the week?`
 
     const base = target.title.split('—')[0].trim()
     const dur = week.duration(target)
@@ -5377,7 +5394,8 @@ export const useMew = create<MewState>((set, get) => {
       const anchorStart = opts.toStartMin ?? target.startMin
       const windowEnd = addDaysKey(toKey, RRULE_DEFAULT_WEEKS * 7)
       const occs = expandRrule(opts.rrule, toKey, anchorStart, dur, toKey, windowEnd)
-      if (!occs.length) return `that cadence has no dates in the next year — pick another?`
+      if (!occs.length)
+        return `that cadence lands beyond the coming year — pick one with dates in it?`
       const seriesId = uid()
       let blocks = s.blocks
       for (const occ of occs) {
@@ -5397,7 +5415,7 @@ export const useMew = create<MewState>((set, get) => {
         blocks = [...blocks, made]
       }
       const placed = blocks.filter((b) => b.recurringBlockId === seriesId).length
-      if (!placed) return `couldn't place the copy — every day in that cadence is already full`
+      if (!placed) return `the copy waits: every day in that cadence is full — other days?`
       setBlocks(blocks)
       const cadence = describeRrule(opts.rrule, toKey)
       const through = occs[occs.length - 1].dayKey
@@ -5460,7 +5478,7 @@ export const useMew = create<MewState>((set, get) => {
       due: target.due,
     })
     if (!made)
-      return `${toKey === todayKey ? 'today' : fmtDowLong(toKey)} can't hold the copy — want a different day?`
+      return `${toKey === todayKey ? 'today' : fmtDowLong(toKey)} is full for the copy — want a different day?`
     let blocks = [...s.blocks, made]
     /* the copy is a placement, so it drifts own flexible work and words fixed/
        external clashes exactly like plan/move (#324) — never moving a neighbor. */
@@ -5517,9 +5535,9 @@ export const useMew = create<MewState>((set, get) => {
       at: at ? parseTimeValue(at) : null,
     })
     if (cands.status === 'none')
-      return `I couldn't find "${query}"${at ? ` at ${at}` : ''} to merge — say it another way?`
+      return `I'm looking for "${query}"${at ? ` at ${at}` : ''} to merge — say it the way it reads on the week?`
     if (cands.status === 'single')
-      return `${named(cands.block)} ${dayWordOf(cands.block.dayKey)} is the only "${baseOf(query)}" there, so there's nothing to merge it with.`
+      return `${named(cands.block)} ${dayWordOf(cands.block.dayKey)} is the only "${baseOf(query)}" there, so it stays as one block.`
     const run = week.mergeRun(
       s.blocks,
       cands.parts.map((b) => b.id)
@@ -5550,7 +5568,7 @@ export const useMew = create<MewState>((set, get) => {
           return `those "${baseOf(run.parts[0].title)}" blocks ${day} are tagged ${tags} — give them one tag and I'll merge them. Everything stays as it is for now.`
         }
         default:
-          return `there's nothing to merge there — everything stays as it is.`
+          return `the blocks there stay as they are.`
       }
     }
     const keep = run.keep
@@ -5636,7 +5654,7 @@ export const useMew = create<MewState>((set, get) => {
       return d === 'today' || d === 'tomorrow' ? d : `on ${d}`
     }
     if (op.kind === 'shift' && !op.deltaMin)
-      return `nothing to shift — say how far (30 min, an hour).`
+      return `how far should they shift? Say it (30 min, an hour).`
     if (op.kind === 'moveToDay' && op.toDayKey === sel.dayKey)
       return `those already live ${onDay(sel.dayKey)}, so everything stays as it is.`
 
@@ -5764,9 +5782,10 @@ export const useMew = create<MewState>((set, get) => {
       ])
     }
 
-    if (!plan.selected.length) return `nothing matches ${what}, so everything stays as it is.`
+    if (!plan.selected.length)
+      return `The search for ${what} comes up empty, so everything stays as it is.`
     if (!plan.moves.length)
-      return `nothing there can ${retag ? 'be tagged' : 'move'} ${change}:${staysLine} Everything stays as it is.`
+      return `${retag ? `Tagging ${change} leaves each block there with the tag it has` : `Moving ${change} leaves each block there where it is`}:${staysLine} Everything stays as it is.`
 
     const n = plan.moves.length
     /* PLANNER 1c: a calendar event the batch moves becomes MEW's own copy */
@@ -5829,7 +5848,7 @@ export const useMew = create<MewState>((set, get) => {
         `${changed}${retag ? 'tag' : 'move'} ${n} block${n === 1 ? '' : 's'} ${change}? ${plan.moves.map(line).join(' · ')}.${staysLine}${sharesLine}${ownsLine}`,
         [
           { label: 'do it', reply },
-          { label: 'not now', reply: 'ok, leave them as they are' },
+          { label: 'keep them as they are', reply: 'ok, keep them as they are' },
         ]
       )
     }
@@ -5912,7 +5931,7 @@ export const useMew = create<MewState>((set, get) => {
       if ('reply' in r) return r.reply
       target = r.block
     }
-    if (!target) return `I couldn't find "${query}" to move — say it another way?`
+    if (!target) return `I'm looking for "${query}" to move — say it the way it reads on the week?`
     if (direction === 'earlier' || direction === 'later') {
       const amt = amountMin ?? 30
       return moveResolved(target, target.dayKey, undefined, direction === 'earlier' ? -amt : amt)
@@ -5967,7 +5986,7 @@ export const useMew = create<MewState>((set, get) => {
       )
     }
     if (slot.dayKey === target.dayKey && slot.startMin === target.startMin)
-      return `${target.title.split('—')[0].trim()} already sits in the earliest open slot — nothing to move.`
+      return `${target.title.split('—')[0].trim()} already sits in the earliest open slot, so it stays.`
     return moveResolved(target, slot.dayKey, slot.startMin)
   }
 
@@ -6030,7 +6049,7 @@ export const useMew = create<MewState>((set, get) => {
       if ('reply' in r) return r.reply
       target = r.block
     }
-    if (!target) return `I couldn't find "${query}" to split — say it another way?`
+    if (!target) return `I'm looking for "${query}" to split — say it the way it reads on the week?`
     const t = target
     const base = t.title.split('—')[0].trim()
     const when = t.dayKey === todayKey ? 'today' : fmtDowLong(t.dayKey)
@@ -6057,7 +6076,7 @@ export const useMew = create<MewState>((set, get) => {
         )
       }
       if (r.status !== 'ok') {
-        return `I couldn't find "${around.query}"${around.at ? ` at ${around.at}` : ''} ${when === 'today' ? 'today' : `on ${when}`} to split ${base} around — say its time?`
+        return `I'm looking for "${around.query}"${around.at ? ` at ${around.at}` : ''} ${when === 'today' ? 'today' : `on ${when}`} to split ${base} around — what time is it?`
       }
       gap = { startMin: r.block.startMin, endMin: r.block.endMin }
       aroundName = `${r.block.title.split('—')[0].trim()} ${fmtTime(gap.startMin)}–${fmtTime(gap.endMin)}`
@@ -6245,7 +6264,7 @@ export const useMew = create<MewState>((set, get) => {
         ? 'across the whole series'
         : `from ${target.dayKey === todayKey ? 'today' : fmtDowLong(target.dayKey)} on`
     const kept = whole.length
-      ? ` ${joinHuman(whole).charAt(0).toUpperCase()}${joinHuman(whole).slice(1)} had no room for it, so ${whole.length === 1 ? 'that one stays' : 'those stay'} whole.`
+      ? ` ${joinHuman(whole).charAt(0).toUpperCase()}${joinHuman(whole).slice(1)} was full around that time, so ${whole.length === 1 ? 'that one stays' : 'those stay'} whole.`
       : ''
     const pacing = asideSentences(paced.notes)
     return `Split — ${base} ${reach}: ${splitCount} block${splitCount === 1 ? '' : 's'} now pause ${fmtTime(gap.startMin)}–${fmtTime(gap.endMin)} and pick up again after.${kept}${pacing}`
@@ -6279,7 +6298,7 @@ export const useMew = create<MewState>((set, get) => {
     opts: { durationMin?: number; quiet?: boolean } = {}
   ): string {
     const clean = title.trim()
-    if (!clean) return 'nothing to capture'
+    if (!clean) return 'what should I capture? Type a few words.'
     const capture: Capture = {
       id: uid(),
       title: clean,
@@ -6493,7 +6512,8 @@ export const useMew = create<MewState>((set, get) => {
       if ('reply' in r) return r.reply
       target = r.block
     }
-    if (!target) return `I couldn't find "${query}" to change — say it another way?`
+    if (!target)
+      return `I'm looking for "${query}" to change — say it the way it reads on the week?`
     noteReferentId(target.id) // the turn touched one block — "it" now points here
     /* #343: the edit landed on a live series. With no scope, ask (chips) rather
        than silently editing one; an explicit series/following applies across the
@@ -6894,25 +6914,41 @@ export const useMew = create<MewState>((set, get) => {
     }
 
     /* no local numbers — recall may still know it; absent both, say so
-       honestly, naming the stretch the question asked about. "Or the brain" is
+       honestly, naming the stretch the question asked about. "And the brain" is
        claimed only when the brain really answered: an unanswering brain is
        named as such (it may know more) — its silence is never passed off as
        an empty history (#249) */
     if (recall.length) return recall.join('\n')
-    const brainChecked = brainOn() && brainAnswered ? ' or the brain' : ''
+    const brainChecked = brainOn() && brainAnswered ? ' and the brain' : ''
     const brainSilent =
       brainOn() && !brainAnswered
-        ? ` I'm running on what I know on-device — the brain didn't answer just now, so it may know more; worth asking again in a moment.`
+        ? ` I'm running on what I know on-device — the brain stayed quiet just now, so it may know more; worth asking again in a moment.`
         : ''
     if (range.future)
-      return `${rangeStartLabel(range, todayKey)} is still ahead, so there's nothing to look back on yet.${brainSilent}`
-    if (range.kind === 'days') {
-      const blocksOf = range.fromDayKey === range.toDayKey ? "that day's" : "those days'"
-      return `I can't see ${name ?? 'that'} ${label} — nothing in ${blocksOf} blocks${brainChecked} mentions it.${brainSilent}`
+      return `${rangeStartLabel(range, todayKey)} is still ahead, so the look back waits until it has happened.${brainSilent}`
+    /* the miss says what was looked through and what it held: other things,
+       or a blank page when the stretch holds no blocks at all (#275) */
+    const oneDay = range.kind === 'days' && range.fromDayKey === range.toDayKey
+    const now = range.kind !== 'days' && range.weekOffset >= 0
+    const span =
+      range.kind === 'days' ? (oneDay ? 'that day' : 'those days') : now ? 'this week' : 'that week'
+    /* the subject the owner asked about, with the stretch it was asked of;
+       with no name to it, the stretch alone */
+    const who = name ? upFirst(name) : null
+    const subject = now ? who : who ? `${who} ${label}` : upFirst(label)
+    const lead = subject ? `${subject}: ` : ''
+    const inRange = new Set(rangeDayKeys(range))
+    if (!s.blocks.some((b) => inRange.has(b.dayKey))) {
+      const blank = now
+        ? 'is a blank page so far'
+        : oneDay || range.kind !== 'days'
+          ? 'was a blank page'
+          : 'were a blank page'
+      const brainToo = brainChecked ? ', and the brain holds other things' : ''
+      return `${lead}I looked through ${span}${brainChecked}. ${upFirst(span)} ${blank}${brainToo}.${brainSilent}`
     }
-    if (range.weekOffset < 0)
-      return `I can't see ${name ?? 'that'} ${label} — nothing in that week's blocks${brainChecked} mentions it.${brainSilent}`
-    return `I can't see ${name ?? 'that'} yet — nothing in this week's blocks${brainChecked} mentions it.${brainSilent}`
+    const blocksOf = span === 'those days' ? "those days'" : `${span}'s`
+    return `${lead}I looked through ${blocksOf} blocks${brainChecked}, and they hold other things${now ? ' so far' : ''}.${brainSilent}`
   }
 
   /** The ask-a-question / suggestions engine (#254): post one mew message
@@ -6936,7 +6972,7 @@ export const useMew = create<MewState>((set, get) => {
         options.map((o, i) => ({ id: `c${i + 1}`, label: o.label, reply: o.reply }))
       ),
     ])
-    return `${CHOICES_POSTED}: ${options.map((o) => `"${o.label}"`).join(' · ')}. Say nothing more and END your turn — the pick (or the user's own typed words) arrives as the next user message.`
+    return `${CHOICES_POSTED}: ${options.map((o) => `"${o.label}"`).join(' · ')}. END your turn here; the pick (or the user's own typed words) arrives as the next user message.`
   }
 
   /* insights' follow-through bands → the scenario engine's window vocabulary.
@@ -7001,7 +7037,7 @@ export const useMew = create<MewState>((set, get) => {
           ...((requote ? t.durationStated : t.durationMin != null) ? { durationStated: true } : {}),
         }
       })
-    if (!tasks.length) return 'nothing to propose — name the tasks and I will lay out the week.'
+    if (!tasks.length) return 'name the tasks and I will lay out the week.'
     const agg = aggregates(s.memory, now)
     const insights = computeInsights(s.memory, agg, now)
     /* #321: energy-fit joins the set only when the toggle allows AND either a
@@ -7038,7 +7074,7 @@ export const useMew = create<MewState>((set, get) => {
        what waits; its honesty is kept for the zero-fit line below */
     const scenarios = all.filter((sc) => sc.places.length > 0 && validateScenario(s.blocks, sc))
     if (!scenarios.length) {
-      return `The next seven days can't hold these as one plan — ${all[0]?.line ?? 'every gap is held by something fixed'}. Want to trim the list, or look further out?`
+      return `The next seven days are too full for these as one plan — ${all[0]?.line ?? 'every gap is held by something fixed'}. Want to trim the list, or look further out?`
     }
     const label = (offset: number) =>
       offset === 0 ? 'today' : offset === 1 ? 'tomorrow' : fmtDowLong(addDaysKey(todayKey, offset))
@@ -7060,7 +7096,7 @@ export const useMew = create<MewState>((set, get) => {
     /* the CHOICES_POSTED token is deliberately shared with offer_choices: one
        token means "the ask is on screen — end the turn", for every model and
        for the keyless floor, so the two paths can never disagree. */
-    return `${CHOICES_POSTED}: ${scenarios.map((sc) => `"${sc.name}"`).join(' · ')}. Say nothing more and END your turn — the pick (or the user's own typed words) arrives as the next user message.`
+    return `${CHOICES_POSTED}: ${scenarios.map((sc) => `"${sc.name}"`).join(' · ')}. END your turn here; the pick (or the user's own typed words) arrives as the next user message.`
   }
 
   /* one named object (#165) — see RemoveArgs. The body reads its pins through
@@ -7215,7 +7251,7 @@ export const useMew = create<MewState>((set, get) => {
         : w === 'today' || w === 'tomorrow'
           ? ` ${w}`
           : ` on ${fmtDowLong(day)}`
-      return `I couldn't find "${query}"${when} to remove — say it another way?`
+      return `I'm looking for "${query}"${when} to remove — say it the way it reads on the week?`
     }
     /* "drop all the gym sessions" (#159): an explicit all over a recurring block
        removes the WHOLE linked series (every open occurrence, past or ahead),
@@ -7251,7 +7287,7 @@ export const useMew = create<MewState>((set, get) => {
                 `${b.title.split('—')[0].trim()} (${b.dayKey === todayKey ? 'today' : fmtDowLong(b.dayKey)} ${fmtTime(b.startMin)})`
             )
             .join(', ')
-    return `Removed — ${names}.${fromCal ? ` (${fromCal} from a connected calendar — won't come back on the next sync.)` : ''}`
+    return `Removed — ${names}.${fromCal ? ` (${fromCal} from a connected calendar — it stays off the week through the next sync.)` : ''}`
   }
 
   /** ONE home for "a capture becomes a block": place, mark, announce. Used by
@@ -7523,7 +7559,7 @@ export const useMew = create<MewState>((set, get) => {
        but no longer walled off — surfaced as a selectable removal offer (#334) */
     const doneInScope = s.blocks.filter((b) => b.status === 'done' && !b.external && inDayScope(b))
     if (!removed.length && !doneInScope.length)
-      return `Nothing to clear ${scope === 'upcoming' ? 'ahead' : scope} — it's already a blank page.`
+      return `${scope === 'upcoming' ? 'Everything ahead' : scope === 'week' ? 'The week' : `${scope.charAt(0).toUpperCase()}${scope.slice(1)}`} is already a blank page.`
     const kept = s.blocks.filter((b) => !inScope(b))
     const keptExternal = s.blocks.filter(
       (b) => b.external && b.status === 'open' && b.dayKey >= todayKey
@@ -7549,8 +7585,8 @@ export const useMew = create<MewState>((set, get) => {
       if (doneInScope.length) proposeDoneRemoval(`${scopeLabel} done`, doneInScope, todayKey)
     }, 0)
     if (!removed.length)
-      return `Nothing open to clear ${scopeLabel} — but ${spell(doneInScope.length)} completed block${doneInScope.length === 1 ? '' : 's'} sit there. They're mews, so they stay by default; I've offered them for removal if you want the slate truly blank.`
-    return `Cleared — ${removed.length} open block${removed.length === 1 ? '' : 's'} ${scopeLabel} removed. Your mews stay counted${keptExternal ? `, and ${keptExternal} synced calendar event${keptExternal === 1 ? '' : 's'} stay (not mine to delete)` : ''}${doneInScope.length ? `. ${spell(doneInScope.length)} completed block${doneInScope.length === 1 ? '' : 's'} stayed — I've offered ${doneInScope.length === 1 ? 'it' : 'them'} for removal if you want` : ''}. A blank page — say the word and we'll shape it.`
+      return `Everything open ${scopeLabel} is already clear, and ${spell(doneInScope.length)} completed block${doneInScope.length === 1 ? ' sits' : 's sit'} there. They're mews, so they stay by default; I've offered them for removal if you want the slate truly blank.`
+    return `Cleared — ${removed.length} open block${removed.length === 1 ? '' : 's'} ${scopeLabel} removed. Your mews stay counted${keptExternal ? `, and ${keptExternal} synced calendar event${keptExternal === 1 ? '' : 's'} stay (they live in your calendar)` : ''}${doneInScope.length ? `. ${spell(doneInScope.length)} completed block${doneInScope.length === 1 ? '' : 's'} stayed — I've offered ${doneInScope.length === 1 ? 'it' : 'them'} for removal if you want` : ''}. A blank page — say the word and we'll shape it.`
   }
 
   /* undo_last_action (#162): reverse the turn's most recent mutating tool by
@@ -7565,12 +7601,12 @@ export const useMew = create<MewState>((set, get) => {
   function execUndo(): string {
     const snap = preMutationSnapshot
     if (!snap)
-      return `nothing to undo right now — I can take back my last change in your very next message.`
+      return `undo reaches the change from your message just before this one, and everything on the week stays as it stands — name what to put back and I'll move it directly.`
     /* a snapshot with no mark of the week its change left can't be checked:
        fail closed rather than restore blind (#130 review) */
     if (!undoLeft) {
       preMutationSnapshot = null
-      return `nothing to undo right now — I can take back my last change in your very next message.`
+      return `undo reaches the change from your message just before this one, and everything on the week stays as it stands — name what to put back and I'll move it directly.`
     }
     const since = changedSince(undoLeft)
     if (since.length) {
@@ -7578,7 +7614,7 @@ export const useMew = create<MewState>((set, get) => {
       preMutationSnapshot = null
       undoLeft = null
       const named = since.length > 2 ? [...since.slice(0, 2), 'more'] : since
-      return `something else changed since, so I can't take that back cleanly: ${joinHuman(named)}.`
+      return `something else changed since (${joinHuman(named)}), so that change stays; tell me what to put back and I'll do it directly.`
     }
     const s = get()
 
@@ -7610,7 +7646,7 @@ export const useMew = create<MewState>((set, get) => {
       !restoredMem.length
     ) {
       preMutationSnapshot = null
-      return `nothing to undo — the last step changed nothing.`
+      return `the week is as it was — the last step left it unchanged.`
     }
 
     /* restore the live state in one pass, then mirror to storage. nowMs ticks
@@ -8621,7 +8657,7 @@ export const useMew = create<MewState>((set, get) => {
                     : kind === 'auth'
                       ? `(your API key was rejected — open Settings to check it. I handled this one myself.)`
                       : kind === 'model'
-                        ? `(I couldn't reach that model — check the model name in Settings. I handled this myself.)`
+                        ? `(that model was out of reach — check the model name in Settings. I handled this myself.)`
                         : kind === 'rejected'
                           ? `(the model rejected that request — I handled this myself.)`
                           : kind === 'busy'
@@ -8630,7 +8666,7 @@ export const useMew = create<MewState>((set, get) => {
                               : `(the model was busy — I handled this one myself.)`
                             : kind === 'dropped'
                               ? `(the connection to the model hiccuped — I handled this one myself.)`
-                              : `(I couldn't reach the model just now — I handled this myself.)`
+                              : `(the model was out of reach just now — I handled this myself.)`
                 ),
               ])
             }
@@ -8908,11 +8944,15 @@ export const useMew = create<MewState>((set, get) => {
       }
       /* PLANNER 1c: a way back that restores blocks exactly speaks for the week
          it was offered on; once those blocks have changed, the week stays as it
-         is and "undo" steps back through the changes */
+         is. The line names "undo that" only while an undo would act (it takes
+         back the newest change, once); otherwise it offers the direct move */
       if (choice.appliesPreview && choice.preview?.ghosts.some((g) => g.restores)) {
+        const back = undoWouldAct()
+          ? `"undo that" takes back the newest change; for anything older, name what to put back and I'll move it directly.`
+          : `Name what to put back and I'll move it directly.`
         post([
           mewMsg(
-            'That way back was for the week as it stood then, and those blocks have changed since, so everything stays as it is. "undo that" steps back through the changes one at a time.'
+            `That way back was for the week as it stood then, and those blocks have changed since, so everything stays as it is. ${back}`
           ),
         ])
         return

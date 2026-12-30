@@ -59,8 +59,8 @@ function proposeScenariosTool(threshold: 'three' | 'two'): NeutralTool {
   return {
     name: 'propose_scenarios',
     description:
-      `Lay a multi-task ask out as named week-scenarios the user picks from — call it INSTEAD of plan_blocks when one message carries ${threshold} or more separate plannable items with no pinned days or clock times ("deck, budget review, gym, inbox sweep this week"). Classify the batch into tasks and call ONCE with all of them: MEW renders 2–3 named placements as mini-week cards and the human picks; the pick places exactly the previewed blocks. Items the user pinned to an explicit day or time stay plan_blocks (their stated time is their judgment), and so does a one- or two-item ask. ` +
-      `Chat-only — it changes nothing until the user picks. After calling it, END your turn: the pick (or their typed answer) arrives as the next user message.`,
+      `Lay a multi-task ask out as named week-scenarios the user picks from — call it INSTEAD of plan_blocks when one message carries ${threshold} or more separate plannable items whose days and clock times are open ("deck, budget review, gym, inbox sweep this week"). Classify the batch into tasks and call ONCE with all of them: MEW renders 2–3 named placements as mini-week cards and the human picks; the pick places exactly the previewed blocks. Items the user pinned to an explicit day or time stay plan_blocks (their stated time is their judgment), and so does a one- or two-item ask. ` +
+      `Chat-only: the week changes when the user picks. After calling it, END your turn: the pick (or their typed answer) arrives as the next user message.`,
     parameters: {
       type: 'object',
       properties: {
@@ -77,7 +77,8 @@ function proposeScenariosTool(threshold: 'three' | 'two'): NeutralTool {
             properties: {
               title: {
                 type: 'string',
-                description: 'Short task title — no dates or times inside',
+                description:
+                  'Short task title: the activity alone, with dates and times in their own fields',
               },
               tag: {
                 ...TAG_SCHEMA,
@@ -127,7 +128,8 @@ export const MEW_TOOLS: NeutralTool[] = [
             properties: {
               title: {
                 type: 'string',
-                description: 'Short block title — no dates or times inside',
+                description:
+                  'Short block title: the activity alone, with dates and times in their own fields',
               },
               tag: {
                 ...TAG_SCHEMA,
@@ -157,7 +159,7 @@ export const MEW_TOOLS: NeutralTool[] = [
               durationStated: {
                 type: 'boolean',
                 description:
-                  'True ONLY when durationMin is a length the USER stated in their own words this turn ("30 min, exactly", "a two-hour block"). Omit for a length YOU chose or a default — MEW may then offer to size it to how the kind really runs, and a stated length is never touched.',
+                  'True ONLY when durationMin is a length the USER stated in their own words this turn ("30 min, exactly", "a two-hour block"). Omit for a length YOU chose or a default — MEW may then offer to size it to how the kind really runs, and a stated length stays exactly as stated.',
               },
               protected: {
                 type: 'boolean',
@@ -168,7 +170,7 @@ export const MEW_TOOLS: NeutralTool[] = [
                 type: 'string',
                 enum: ['focus', 'background'],
                 description:
-                  'background = holds the clock, not the user (a 3h restore): never the Focus center, transparent to slot search. Default focus.',
+                  'background = holds the clock while the user does other things (a 3h restore): it stays out of the Focus center, and slot search plans over it. Default focus.',
               },
               dueMin: {
                 type: 'integer',
@@ -183,7 +185,7 @@ export const MEW_TOOLS: NeutralTool[] = [
               recurrence: {
                 type: 'object',
                 description:
-                  'Make this a repeating block ("gym every Monday and Wednesday until end of August", "standup every weekday for 6 weeks"). dayOffset/startMin set the FIRST occurrence; MEW expands the rest itself — do NOT add one place per day. Daily and weekly only.',
+                  'Make this a repeating block ("gym every Monday and Wednesday until end of August", "standup every weekday for 6 weeks"). dayOffset/startMin set the FIRST occurrence; MEW expands the rest itself, so one place with its rule covers every occurrence. Daily and weekly only.',
                 properties: {
                   freq: {
                     type: 'string',
@@ -285,7 +287,7 @@ export const MEW_TOOLS: NeutralTool[] = [
   {
     name: 'capture_intention',
     description:
-      'Record a task the user mentioned with no time attached ("I should call the bank"). MEW follows up to ask when it should live, so end your reply there and let the user pick the moment.',
+      'Record a task the user mentioned while its time is still open ("I should call the bank"). MEW follows up to ask when it should live, so end your reply there and let the user pick the moment.',
     parameters: {
       type: 'object',
       properties: {
@@ -298,7 +300,7 @@ export const MEW_TOOLS: NeutralTool[] = [
   {
     name: 'edit_block',
     description:
-      "Change an existing block in place — its start/end time, duration, title, tag, attention, or due — when the user asks to resize, shorten, extend, retime ('wake should be 6:00–6:30', 'make the release 45 minutes'), rename, retag, demote to background ('let it run'), or set a deadline. It changes ONLY the field(s) you pass on the ONE target and never disturbs neighbors (a rename touches just the title). Editing keeps the block's identity and history, so prefer it over re-creating; a rename or retime of a done block is fine and keeps its ✓. Events from connected calendars are taken over when edited (they detach from the calendar). For a REPEATING block, pass `scope` only if the user made the reach explicit ('just this one', 'from now on', 'all of them'); otherwise omit it and the executor asks just this one / this & following / the whole series.",
+      "Change an existing block in place — its start/end time, duration, title, tag, attention, or due — when the user asks to resize, shorten, extend, retime ('wake should be 6:00–6:30', 'make the release 45 minutes'), rename, retag, demote to background ('let it run'), or set a deadline. It changes ONLY the field(s) you pass on the ONE target and leaves its neighbors as they are (a rename touches just the title). Editing keeps the block's identity and history, so prefer it over re-creating; a rename or retime of a done block is fine and keeps its ✓. Events from connected calendars are taken over when edited (they detach from the calendar). For a REPEATING block, pass `scope` only if the user made the reach explicit ('just this one', 'from now on', 'all of them'); otherwise omit it and the executor asks just this one / this & following / the whole series.",
     parameters: {
       type: 'object',
       properties: {
@@ -316,7 +318,8 @@ export const MEW_TOOLS: NeutralTool[] = [
         attention: {
           type: 'string',
           enum: ['focus', 'background'],
-          description: 'background = holds the clock, not the user; focus = holds the user again',
+          description:
+            'background = holds the clock while the user does other things; focus = holds the user again',
         },
         dueMin: {
           type: 'integer',
@@ -331,7 +334,7 @@ export const MEW_TOOLS: NeutralTool[] = [
   {
     name: 'find_slot',
     description:
-      "Find the first genuinely clear window for a task — checked against every time-holding block including tentative meetings. Call it whenever the user asks to 'find time' or gives a constraint ('before 5pm', 'in the morning'), then place exactly the window it returns. Read-only; it changes nothing.",
+      "Find the first genuinely clear window for a task — checked against every time-holding block including tentative meetings. Call it whenever the user asks to 'find time' or gives a constraint ('before 5pm', 'in the morning'), then place exactly the window it returns. Read-only.",
     parameters: {
       type: 'object',
       properties: {
@@ -353,7 +356,7 @@ export const MEW_TOOLS: NeutralTool[] = [
   {
     name: 'suggest_slots',
     description:
-      "Rank the best places to put a flexible task BEFORE scheduling or moving it: returns conflict-free candidate slots scored for time-of-day fit, breathing room around other work, and the user's standing rules. Read-only — changes nothing. Call it for any 'when should X go', 'fit X in', or reschedule decision, then plan_blocks (or move_task) the slot it ranks first. A same-day deadline (dueMin) confines the search to today.",
+      "Rank the best places to put a flexible task BEFORE scheduling or moving it: returns conflict-free candidate slots scored for time-of-day fit, breathing room around other work, and the user's standing rules. Read-only. Call it for any 'when should X go', 'fit X in', or reschedule decision, then plan_blocks (or move_task) the slot it ranks first. A same-day deadline (dueMin) confines the search to today.",
     parameters: {
       type: 'object',
       properties: {
@@ -423,7 +426,7 @@ export const MEW_TOOLS: NeutralTool[] = [
   {
     name: 'analyze_day',
     description:
-      "X-ray one day's shape before optimizing it: dead gaps, unbroken stretches past the ~90-minute focus ceiling, big meetings missing a post-buffer, and load vs the user's realistic best. Read-only — it changes nothing. Call it when asked to optimize, tidy, or review a day, then fix the findings with the other tools.",
+      "X-ray one day's shape before optimizing it: dead gaps, unbroken stretches past the ~90-minute focus ceiling, big meetings missing a post-buffer, and load vs the user's realistic best. Read-only. Call it when asked to optimize, tidy, or review a day, then fix the findings with the other tools.",
     parameters: {
       type: 'object',
       properties: {
@@ -436,7 +439,7 @@ export const MEW_TOOLS: NeutralTool[] = [
   {
     name: 'remove_blocks',
     description:
-      'Take a specific block off the week — when the user asks to drop, remove, delete, or cancel a named one ("drop the prod release"). By default this removes the single intended block. When several blocks share that title, pass `at` (its start time) to identify which one — resolve "the larger/earlier/morning one" to a clock time from the week context you already see. Set `all:true` ONLY when the user explicitly says "both/all/every" ("drop both prod release blocks"); for a recurring block, `all:true` also clears the whole repeating series ("cancel all my gym sessions"), while a single delete leaves the rest of the series in place. For a REPEATING block where the user did NOT say how far the delete reaches, omit `scope` — the executor asks just this one / this & following / the whole series; pass `scope` ("this"/"following"/"series") only when they made it explicit. For wiping a whole day or week, clear_blocks is the broom.',
+      'Take a specific block off the week — when the user asks to drop, remove, delete, or cancel a named one ("drop the prod release"). By default this removes the single intended block. When several blocks share that title, pass `at` (its start time) to identify which one — resolve "the larger/earlier/morning one" to a clock time from the week context you already see. Set `all:true` ONLY when the user explicitly says "both/all/every" ("drop both prod release blocks"); for a recurring block, `all:true` also clears the whole repeating series ("cancel all my gym sessions"), while a single delete leaves the rest of the series in place. For a REPEATING block where the user left the reach of the delete open, omit `scope` — the executor asks just this one / this & following / the whole series; pass `scope` ("this"/"following"/"series") only when they made it explicit. For wiping a whole day or week, clear_blocks is the broom.',
     parameters: {
       type: 'object',
       properties: {
@@ -448,8 +451,7 @@ export const MEW_TOOLS: NeutralTool[] = [
         },
         all: {
           type: 'boolean',
-          description:
-            'Remove every match, not just one. Default false; set true only on an explicit "both/all".',
+          description: 'Remove every match. Default false; set true on an explicit "both/all".',
         },
         dayOffset: {
           type: 'integer',
@@ -556,7 +558,7 @@ export const MEW_TOOLS: NeutralTool[] = [
   {
     name: 'query_brain',
     description:
-      "Answer a HISTORY or entity question from what MEW has seen: 'how much time has X taken this week', 'how were my gym sessions last week', 'how much gym since August 1', 'what did the deck cost over the last three weeks', 'when did I last meet Y', 'what happened with Z'. Time sums come from real blocks of the stretch the question names — 'last week' / 'N weeks ago', 'the last N days|weeks|months', 'this|last month', 'in August', 'since <date>', 'between <date> and <date>', 'yesterday' reach back through kept history (the most recent year at most), no time phrase means the current week; recall comes from the brain. NOT for the live moment — the week context already says what's now and next.",
+      "Answer a HISTORY or entity question from what MEW has seen: 'how much time has X taken this week', 'how were my gym sessions last week', 'how much gym since August 1', 'what did the deck cost over the last three weeks', 'when did I last meet Y', 'what happened with Z'. Time sums come from real blocks of the stretch the question names — 'last week' / 'N weeks ago', 'the last N days|weeks|months', 'this|last month', 'in August', 'since <date>', 'between <date> and <date>', 'yesterday' reach back through kept history (the most recent year at most), the current week is the default stretch; recall comes from the brain. The live moment comes from the week context, which already says what's now and next.",
     parameters: {
       type: 'object',
       properties: {
@@ -573,7 +575,7 @@ export const MEW_TOOLS: NeutralTool[] = [
   {
     name: 'offer_choices',
     description:
-      'Ask an enumerable question as clickable chips in the chat — one tool for both your questions ("which gym block?") and your offers ("15:00, 16:30, or pick for me?"). Use it whenever the user must choose among a few known answers, instead of asking in prose; chips are a shortcut, never a gate — typing still works. 2–5 short options; give each a reply that is a complete ask you could act on next turn ("remove the 7:00 gym", never a bare "yes"). Chat-only — it changes nothing on the week. After calling it, END your turn: the pick arrives as the next user message.',
+      'Ask an enumerable question as clickable chips in the chat — one tool for both your questions ("which gym block?") and your offers ("15:00, 16:30, or pick for me?"). Use it whenever the user must choose among a few known answers, instead of asking in prose; chips are a shortcut beside the text box, and typing still works. 2–5 short options; give each a reply that is a complete ask you could act on next turn ("remove the 7:00 gym", a full ask rather than a bare "yes"). Chat-only: the week stays as it is. After calling it, END your turn: the pick arrives as the next user message.',
     parameters: {
       type: 'object',
       properties: {
@@ -610,7 +612,7 @@ export const MEW_TOOLS: NeutralTool[] = [
   {
     name: 'undo_last_action',
     description:
-      'Reverse the most recent change to the week — the graceful "undo that" when the user catches a misclick or a wrong placement ("no, put it back", "that was wrong"): your last change this turn, or, when the user asks in the message right after, the last change of the turn before (a picked chip or a tap counts too). It rolls the blocks just placed/moved/removed back to how they were before that one call and drops any note logged with it; the tool result names what it took back ("removed the 3 blocks you just placed"). It reaches only the last change, not the whole history, and changes nothing if there is none to take back. Chat stays — your reply about the undone action remains as context.',
+      'Reverse the most recent change to the week — the graceful "undo that" when the user catches a misclick or a wrong placement ("no, put it back", "that was wrong"): your last change this turn, or, when the user asks in the message right after, the last change of the turn before (a picked chip or a tap counts too). It rolls the blocks just placed/moved/removed back to how they were before that one call and drops any note logged with it; the tool result names what it took back ("removed the 3 blocks you just placed"). It takes back that one change, once: a second call leaves the week as it stands and its result says so, and an older change is yours to make back directly. Chat stays — your reply about the undone action remains as context.',
     parameters: {
       type: 'object',
       properties: {},
@@ -621,7 +623,7 @@ export const MEW_TOOLS: NeutralTool[] = [
   {
     name: 'list_blocks',
     description:
-      'See a day\'s (or the whole week\'s) blocks as an itemized list — each block\'s exact title, start–end, tag, and status, with a ✓ on the ones already done (a done block is still there, just finished — never gone). Read-only: it changes nothing. Call it whenever the user asks what\'s on ("show me today", "what\'s on this week", "what do I have at 3?"), and BEFORE editing, moving, or removing a block whose target is at all ambiguous: the exact title and start time it returns are what edit_block, move_task, and remove_blocks target by, so listing first is how you act on the right block instead of guessing by name.',
+      'See a day\'s (or the whole week\'s) blocks as an itemized list — each block\'s exact title, start–end, tag, and status, with a ✓ on the ones already done (a done block is still there, finished). Read-only. Call it whenever the user asks what\'s on ("show me today", "what\'s on this week", "what do I have at 3?"), and BEFORE editing, moving, or removing a block whose target is at all ambiguous: the exact title and start time it returns are what edit_block, move_task, and remove_blocks target by, so listing first is how you act on the right block instead of guessing by name.',
     parameters: {
       type: 'object',
       properties: {
@@ -642,7 +644,7 @@ export const MEW_TOOLS: NeutralTool[] = [
   {
     name: 'resize_block',
     description:
-      "Change an existing block's LENGTH while keeping its start time fixed — the dedicated resize. Reach for it when the user wants a block longer or shorter without retiming it ('make the deck 30 min longer', 'give the review another 15', 'resize standup to 45'). Pass durationMin for an absolute length, or deltaMin for a relative change (+30 = longer, −15 = shorter). The start never moves; only the end shifts, so this is cleaner than edit_block when only the duration changes. For a REPEATING block, pass scope only when the user made the reach explicit ('just this one', 'from now on', 'all of them'); otherwise omit it and the executor asks this one / this & following / the whole series. Target by a few words of the title, plus `at` (its current start) when several share the title.",
+      "Change an existing block's LENGTH while keeping its start time fixed — the dedicated resize. Reach for it when the user wants a block longer or shorter while its start stays put ('make the deck 30 min longer', 'give the review another 15', 'resize standup to 45'). Pass durationMin for an absolute length, or deltaMin for a relative change (+30 = longer, −15 = shorter). The start stays fixed and the end shifts, so this is cleaner than edit_block when only the duration changes. For a REPEATING block, pass scope only when the user made the reach explicit ('just this one', 'from now on', 'all of them'); otherwise omit it and the executor asks this one / this & following / the whole series. Target by a few words of the title, plus `at` (its current start) when several share the title.",
     parameters: {
       type: 'object',
       properties: {
@@ -693,7 +695,7 @@ export const MEW_TOOLS: NeutralTool[] = [
         recurrence: {
           type: 'object',
           description:
-            "Make the copy a repeating block ('duplicate it every weekday', 'copy to mondays until August'). DAILY/WEEKLY only; MEW expands and links the occurrences itself — do NOT add one call per day.",
+            "Make the copy a repeating block ('duplicate it every weekday', 'copy to mondays until August'). DAILY/WEEKLY only; MEW expands and links the occurrences itself, so one call with its rule covers every occurrence.",
           properties: {
             freq: { type: 'string', enum: ['DAILY', 'WEEKLY'] },
             interval: { type: 'integer', description: 'Every N days/weeks (default 1)' },
@@ -715,7 +717,7 @@ export const MEW_TOOLS: NeutralTool[] = [
   {
     name: 'batch_blocks',
     description:
-      "ONE change over several blocks on one day (#75) — 'push everything after 3pm back an hour', 'move all of today's work to tomorrow'. Pick the blocks with a selector (dayOffset, afterMin/beforeMin on their START, tag, titleQuery — the same blocks list_blocks shows that day) and give ONE op: shift (deltaMin, + later / − earlier), move_to_day (toDayOffset, same clock) or set_tag (toTag, in place: 'tag all of tomorrow's calls as work'). Calendar events and fixed-time blocks move as asked (a calendar event becomes MEW's own copy; the calendar keeps the original), and a move whose new time sits over a fixed or calendar block lands there; the result names each overlap and puts a one-tap way back on screen. Done blocks keep their place and a calendar event keeps its tag; the result names each one. A repeating block waits for a scope: with no scope MEW asks which occurrences are meant and nothing moves until the user answers; pass scope to act on it. A wide batch (3+ blocks, or any move to another day) is OFFERED first as a confirm listing exactly what moves: nothing changes until the user says yes. Pass confirmCount and confirmToken ONLY when the user just said yes to MEW's batch offer: the yes ends '— yes, all N · TOKEN'; pass N and TOKEN verbatim. If the list changed meanwhile, the executor offers again. One undo reverses the whole batch. For a single block, use move_task or move_relative.",
+      "ONE change over several blocks on one day (#75) — 'push everything after 3pm back an hour', 'move all of today's work to tomorrow'. Pick the blocks with a selector (dayOffset, afterMin/beforeMin on their START, tag, titleQuery — the same blocks list_blocks shows that day) and give ONE op: shift (deltaMin, + later / − earlier), move_to_day (toDayOffset, same clock) or set_tag (toTag, in place: 'tag all of tomorrow's calls as work'). Calendar events and fixed-time blocks move as asked (a calendar event becomes MEW's own copy; the calendar keeps the original), and a move whose new time sits over a fixed or calendar block lands there; the result names each overlap and puts a one-tap way back on screen. Done blocks keep their place and a calendar event keeps its tag; the result names each one. A repeating block waits for a scope: when the scope is left out, MEW asks which occurrences are meant and the blocks hold their places until the user answers; pass scope to act on it. A wide batch (3+ blocks, or any move to another day) is OFFERED first as a confirm listing exactly what moves: the week changes when the user says yes. Pass confirmCount and confirmToken ONLY when the user just said yes to MEW's batch offer: the yes ends '— yes, all N · TOKEN'; pass N and TOKEN verbatim. If the list changed meanwhile, the executor offers again. One undo reverses the whole batch. For a single block, use move_task or move_relative.",
     parameters: {
       type: 'object',
       properties: {
@@ -790,7 +792,7 @@ export const MEW_TOOLS: NeutralTool[] = [
   {
     name: 'move_relative',
     description:
-      "Nudge an existing block without naming an absolute time — 'a bit earlier', 'push it later', 'move it to the next day', 'find it the next free slot'. Set direction: 'earlier'/'later' shift the start on the SAME day by amountMin (default 30); 'next_day' moves it one day later at the same clock time; 'next_free' relocates it to the soonest genuinely clear slot from now. When the user DOES give an absolute target ('move it to 3pm', 'to friday'), use move_task instead. Fixed and calendar events are never moved, and the next free slot always lands clear of them. Target by a few words of the title, plus `at` (its current start) when several share the title.",
+      "Nudge an existing block by a relative step — 'a bit earlier', 'push it later', 'move it to the next day', 'find it the next free slot'. Set direction: 'earlier'/'later' shift the start on the SAME day by amountMin (default 30); 'next_day' moves it one day later at the same clock time; 'next_free' relocates it to the soonest genuinely clear slot from now. When the user DOES give an absolute target ('move it to 3pm', 'to friday'), use move_task instead. The fixed and calendar blocks around it keep their times, and the next free slot always lands clear of them. Target by a few words of the title, plus `at` (its current start) when several share the title.",
     parameters: {
       type: 'object',
       properties: {
@@ -818,7 +820,7 @@ export const MEW_TOOLS: NeutralTool[] = [
   {
     name: 'give_room',
     description:
-      "Give the just-placed blocks of one kind ROOM — resize them longer, in place, by the factor the user's OWN completion history shows for that kind (deep work runs over; batched admin usually doesn't). Call this ONLY to answer MEW's own 'your hour-plus work blocks tend to run long — want me to give <the named blocks> room?' offer (the user tapped 'give them room' or typed 'give my hour-plus work blocks room'; the older 'deep-work' wording means the same), or when the user explicitly asks to size a kind to how it really runs. Do NOT volunteer it. Blocks whose length the user stated are never touched.",
+      "Give the just-placed blocks of one kind ROOM — resize them longer, in place, by the factor the user's OWN completion history shows for that kind (deep work runs over; batched admin usually runs to plan). Call this ONLY to answer MEW's own 'your hour-plus work blocks tend to run long — want me to give <the named blocks> room?' offer (the user tapped 'give them room' or typed 'give my hour-plus work blocks room'; the older 'deep-work' wording means the same), or when the user explicitly asks to size a kind to how it really runs. Blocks whose length the user stated keep that length.",
     parameters: {
       type: 'object',
       properties: {
@@ -913,7 +915,8 @@ export async function runTool(name: string, input: unknown, exec: ToolExecutor):
           startMin: clampInt(f.startMin, 0, 1439, 13 * 60),
           endMin: clampInt(f.endMin, 0, 1439, 17 * 60),
         }))
-      if (!places.length && !frees.length) return 'nothing to place — the call was empty'
+      if (!places.length && !frees.length)
+        return 'to place, the call needs at least one entry in places or frees'
       return exec.plan({ places, frees })
     }
     case 'complete_task':
@@ -1025,7 +1028,7 @@ export async function runTool(name: string, input: unknown, exec: ToolExecutor):
       const spec = normalizeSpec(kind, o.spec, value)
       /* a planner rule sent as a spec alone keeps its words from the spec */
       const words = value || (spec ? specValueText(spec) : '')
-      if (!match || !words) return 'nothing to remember — the rule needs a subject and a value'
+      if (!match || !words) return 'to remember, the rule needs a subject and a value'
       return exec.remember({
         kind,
         match,
@@ -1037,7 +1040,7 @@ export async function runTool(name: string, input: unknown, exec: ToolExecutor):
     }
     case 'query_brain': {
       const question = String(o.question ?? '').trim()
-      if (!question) return 'nothing to look up — the call was empty'
+      if (!question) return 'to look up, the call needs a question'
       return exec.queryBrain(question)
     }
     case 'propose_scenarios': {
@@ -1056,7 +1059,7 @@ export async function runTool(name: string, input: unknown, exec: ToolExecutor):
             ? (t.window as 'morning')
             : undefined,
         }))
-      if (!tasks.length) return 'nothing to propose — the call needs at least one task'
+      if (!tasks.length) return 'to propose, the call needs at least one task'
       return exec.proposeScenarios({ prompt, tasks })
     }
     case 'offer_choices': {
@@ -1074,7 +1077,7 @@ export async function runTool(name: string, input: unknown, exec: ToolExecutor):
           return { label, reply }
         })
       if (!prompt || !options.length)
-        return 'nothing to offer — the call needs a prompt and at least one option'
+        return 'to offer, the call needs a prompt and at least one option'
       return exec.offerChoices({ prompt, options })
     }
     case 'undo_last_action':
@@ -1089,7 +1092,7 @@ export async function runTool(name: string, input: unknown, exec: ToolExecutor):
       const durationMin = optInt(o.durationMin, 5, 720)
       const relDurationMin = optInt(o.deltaMin, -600, 600)
       if (durationMin == null && relDurationMin == null)
-        return 'nothing to resize — pass a durationMin or a deltaMin'
+        return 'to resize, pass a durationMin or a deltaMin'
       return exec.resize({
         query: String(o.query ?? ''),
         resize: { durationMin, relDurationMin },
@@ -1127,7 +1130,7 @@ export async function runTool(name: string, input: unknown, exec: ToolExecutor):
         : undefined
       if (o.op === 'shift') {
         const deltaMin = optInt(o.deltaMin, -720, 720)
-        if (!deltaMin) return 'nothing to shift — pass deltaMin (+ later, − earlier)'
+        if (!deltaMin) return 'to shift, pass deltaMin (+ later, − earlier)'
         return exec.batch({
           selector,
           op: { kind: 'shift', deltaMin },
@@ -1138,7 +1141,7 @@ export async function runTool(name: string, input: unknown, exec: ToolExecutor):
       }
       if (o.op === 'move_to_day') {
         const toDayOffset = optInt(o.toDayOffset, 0, 13)
-        if (toDayOffset == null) return 'nothing to move to — pass toDayOffset'
+        if (toDayOffset == null) return 'to move to another day, pass toDayOffset'
         return exec.batch({
           selector,
           op: { kind: 'moveToDay', toDayOffset },
@@ -1151,7 +1154,7 @@ export async function runTool(name: string, input: unknown, exec: ToolExecutor):
         const toTag = (['work', 'private', 'health', 'rest'] as const).includes(o.toTag as never)
           ? (o.toTag as 'work')
           : undefined
-        if (!toTag) return 'nothing to tag — pass toTag (work, private, health or rest)'
+        if (!toTag) return 'to tag, pass toTag (work, private, health or rest)'
         return exec.batch({
           selector,
           op: { kind: 'setTag', tag: toTag },
@@ -1160,7 +1163,7 @@ export async function runTool(name: string, input: unknown, exec: ToolExecutor):
           scope,
         })
       }
-      return 'nothing to batch — op must be shift, move_to_day or set_tag'
+      return 'to batch, give op as shift, move_to_day or set_tag'
     }
     case 'merge_blocks':
       return exec.merge({
@@ -1173,8 +1176,7 @@ export async function runTool(name: string, input: unknown, exec: ToolExecutor):
       const direction = dirs.includes(o.direction as never)
         ? (o.direction as (typeof dirs)[number])
         : null
-      if (!direction)
-        return 'nothing to move — pass a direction (earlier, later, next_day, next_free)'
+      if (!direction) return 'to move, pass a direction (earlier, later, next_day, next_free)'
       return exec.relativeMove({
         query: String(o.query ?? ''),
         direction,
@@ -1190,19 +1192,19 @@ export async function runTool(name: string, input: unknown, exec: ToolExecutor):
       const opts = { at: atArg(o.at), scope: recurScope(o.scope) }
       if (startMin != null && endMin != null) {
         if (endMin <= startMin)
-          return 'nothing to split around — aroundEndMin must come after aroundStartMin'
+          return 'to split around a clock gap, aroundEndMin comes after aroundStartMin'
         return exec.split({ query, around: { startMin, endMin }, ...opts })
       }
       if (aroundQuery)
         return exec.split({ query, around: { query: aroundQuery, at: atArg(o.aroundAt) }, ...opts })
-      return 'nothing to split around — pass aroundStartMin + aroundEndMin, or aroundQuery'
+      return 'to split, pass aroundStartMin + aroundEndMin, or aroundQuery'
     }
     case 'give_room': {
       const classes = ['deep', 'admin', 'health'] as const
       const focusClass = classes.includes(o.focusClass as never)
         ? (o.focusClass as (typeof classes)[number])
         : null
-      if (!focusClass) return 'nothing to size — name the kind (deep, admin, or health)'
+      if (!focusClass) return 'to size, name the kind (deep, admin, or health)'
       return exec.giveRoom(focusClass)
     }
     default:

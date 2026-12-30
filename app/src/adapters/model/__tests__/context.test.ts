@@ -24,7 +24,7 @@ describe('contextBlock — brain-recall honesty', () => {
   it('brain off → an explicit off marker framed on-device, never a recall block', () => {
     const out = contextBlock(base)
     expect(out).toContain(
-      '<brain-recall off note="no brain connected — running on on-device memory; recall did not run"/>'
+      '<brain-recall off note="brain off this session — running on on-device memory; recall is off"/>'
     )
     expect(out).not.toContain('</brain-recall>')
   })
@@ -52,7 +52,7 @@ describe('contextBlock — brain-recall honesty', () => {
   it("brain on but it didn't answer → an explicit degraded marker framed on-device (silence ≠ empty history)", () => {
     const out = contextBlock({ ...base, brainOn: true, recallDegraded: true })
     expect(out).toContain(
-      `<brain-recall degraded note="brain didn't answer this turn — running on on-device memory; recall is missing, not empty"/>`
+      `<brain-recall degraded note="brain stayed quiet this turn — running on on-device memory; recall is missing this turn and the history is still there"/>`
     )
     expect(out).toContain('running on on-device memory') // still-helpful, not broken (#329)
     expect(out).not.toContain('<brain-recall off')
@@ -99,12 +99,12 @@ describe('patterns framing — on-device history, never "the brain"', () => {
 
   it('MEW_VOICE tells the model what the off marker means', () => {
     expect(MEW_VOICE).toContain('<brain-recall off/>')
-    expect(MEW_VOICE).toMatch(/never imply recall ran/)
+    expect(MEW_VOICE).toMatch(/describe recall as off for this session/)
   })
 
   it('MEW_VOICE tells the model what the degraded marker means (#249)', () => {
     expect(MEW_VOICE).toContain('<brain-recall degraded/>')
-    expect(MEW_VOICE).toMatch(/never an empty history/)
+    expect(MEW_VOICE).toMatch(/the history itself is still there/)
   })
 
   it('MEW_VOICE reframes off/degraded recall as on-device, not broken (#329)', () => {

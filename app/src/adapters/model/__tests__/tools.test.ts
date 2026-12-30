@@ -180,7 +180,7 @@ describe('propose_scenarios tool (#293)', () => {
     const exec = { proposeScenarios } as unknown as ToolExecutor
     const out = await runTool('propose_scenarios', { tasks: [] }, exec)
     expect(proposeScenarios).not.toHaveBeenCalled()
-    expect(out).toMatch(/nothing to propose/)
+    expect(out).toMatch(/to propose, the call needs at least one task/)
   })
 
   it("mewTools gears the registry: 'off' drops the tool, 'always' lowers the floor to two", () => {
@@ -205,7 +205,7 @@ describe('list_blocks tool', () => {
     expect(tool).toBeDefined()
     expect((tool!.parameters as { required: string[] }).required).toEqual([])
     // the description names it read-only and points the model at name+time targeting
-    expect(tool!.description).toMatch(/changes nothing/i)
+    expect(tool!.description).toMatch(/Read-only\./)
     expect(tool!.description).toMatch(/before editing, moving, or removing/i)
   })
 
@@ -280,7 +280,7 @@ describe('resize_block tool (#335)', () => {
     const exec = { resize } as unknown as ToolExecutor
     const out = await runTool('resize_block', { query: 'deck' }, exec)
     expect(resize).not.toHaveBeenCalled()
-    expect(out).toMatch(/nothing to resize/)
+    expect(out).toMatch(/to resize, pass a durationMin or a deltaMin/)
   })
 })
 
