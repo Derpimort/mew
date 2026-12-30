@@ -9246,7 +9246,10 @@ export const useMew = create<MewState>((set, get) => {
            once-per-day still holds). */
         const bootDay = dayKey(new Date(nowFn()))
         const lastFired = { ...(settings.nudgeLastFired ?? {}) }
-        for (const ritual of ['morning-brief', 'evening-wrap'] as const) {
+        /* task 104: the close-loop heals by the same rule. It fires into the
+           queue after quiet hours begin (an app opened in the evening), and a
+           restart dropped it with its key burned for the night */
+        for (const ritual of ['morning-brief', 'evening-wrap', 'close-loop'] as const) {
           const delivered = loaded.chat.some(
             (m) => m.nudgeType === ritual && dayKey(new Date(m.ts)) === bootDay
           )
