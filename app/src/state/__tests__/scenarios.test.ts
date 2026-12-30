@@ -3,7 +3,7 @@
    faked (in-memory storage, captured notifications); the brain is the
    keyless rules floor, so every scenario is deterministic and offline. */
 
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { DEFAULT_SETTINGS } from '../../domain/types'
 import type { Block, ChatMessage, MemoryEvent, PrefPayload, Settings } from '../../domain/types'
 import { addDaysKey, dayKey, uid, weekKey, weekKeys as domainWeekKeys } from '../../domain/time'
@@ -515,6 +515,18 @@ function act(msg: ChatMessage, actionId: string) {
   useMew.getState().nudgeAction(msg.id, actionId)
 }
 
+/* Task 85: brain records are on by default on the desktop, so a desktop
+   scenario's memory save goes through the outbox (state/brainSync.ts), and
+   the first save loads its chunk. A module load runs in real time, which fake
+   timers cannot advance: the save of 'desktop sidecar: the shell handshake
+   turns the brain on' and of 'events that land while the brain is down' (a
+   Q3 deck completion each) finished during a later test, and the storage
+   fallback wrote both rows into that test's database, where 'the ledger
+   survives a restart' replayed them. The chunk loads once here, as a running
+   app has it, so each scenario's save finishes inside its own scenario. */
+beforeAll(async () => {
+  await import('../brainOutbox')
+})
 beforeEach(() => {
   vi.useFakeTimers()
 })
@@ -1855,6 +1867,7 @@ describe('brain senses', () => {
   it('brain on: a completion ingests the task page with the day timeline', async () => {
     await fresh(TUE(9, 40))
     useMew.getState().updateSettings({ brainEnabled: true })
+    await useMew.getState().brainReady() // PERF 2: its stack loads on first brain use
     const deck = useMew
       .getState()
       .blocks.find((b) => /Q3 deck/.test(b.title) && b.dayKey === dayKey(TUE(9, 40)))!
@@ -1867,6 +1880,7 @@ describe('brain senses', () => {
   it('chat turns batch into one quiet-minute write, nudges stay out', async () => {
     await fresh(TUE(9, 40))
     useMew.getState().updateSettings({ brainEnabled: true })
+    await useMew.getState().brainReady() // PERF 2: its stack loads on first brain use
     brainFake.reset()
     await say('block 30m for inbox today at 15')
     expect(brainFake.ingests.filter((p) => p.slug.startsWith('week/'))).toHaveLength(0) // debounce open
@@ -4762,7 +4776,7 @@ describe('recurring blocks (#159)', () => {
     await say('cancel all my pilates sessions')
     expect(useMew.getState().blocks.some((b) => b.title === 'Pilates')).toBe(false)
     expect(useMew.getState().blocks.some((b) => b.recurringBlockId)).toBe(false) // link drops with the series
-    expect(removeResult).toMatch(/Pilates × 24 sessions/)
+    expect(removeResult).toMatch(/Pilates, the whole series: 24 blocks through/) // task 132: what, how many, through when
   })
 
   it('preserves the rule on every block across a save/load cycle', async () => {

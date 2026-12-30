@@ -23,11 +23,17 @@ const LAZY: { module: string; loader: string }[] = [
   { module: 'adapters/calendar/allDay.ts', loader: 'state/store.ts' },
   { module: 'state/seed.ts', loader: 'state/store.ts' },
   { module: 'domain/mover.ts', loader: 'state/store.ts' },
+  { module: 'state/backupCare.ts', loader: 'state/store.ts' },
   { module: 'adapters/desktopShell.ts', loader: 'adapters/desktop.ts' },
   { module: 'ui/components/CommandPalette.tsx', loader: 'ui/components/CommandPaletteHost.tsx' },
   { module: 'ui/components/GlobalSearch.tsx', loader: 'ui/components/CommandPaletteHost.tsx' },
   { module: 'ui/components/QuickCapture.tsx', loader: 'ui/components/CommandPaletteHost.tsx' },
   { module: 'ui/components/WeeklyReview.tsx', loader: 'ui/pages/MainPage.tsx' },
+  /* PERF 2: the brain stack, loaded on first brain use (state/lazyBrain.ts) */
+  { module: 'adapters/brain/brainStack.ts', loader: 'state/store.ts' },
+  { module: 'adapters/brain/gbrainHttp.ts', loader: 'state/store.ts' },
+  { module: 'adapters/brain/senses.ts', loader: 'state/store.ts' },
+  { module: 'adapters/brain/records.ts', loader: 'state/store.ts' },
 ]
 
 function sourceFiles(dir: string): string[] {
@@ -125,5 +131,77 @@ describe('PERF 1 — what loads on first use stays out of the first load', () =>
       expect(chain!.at(-2), module).toBe(loader)
       expect(chain!.at(-1), module).toBe(module)
     }
+  })
+})
+
+/* PERF 16 (task 135): DS-1's answers to the restore offer and their lines
+   live in state/backupCare.ts alone. A copy of a line, or of the answer, in
+   any module the first load reaches puts its weight back in main. */
+const ANSWERS = {
+  module: 'state/backupCare.ts',
+  names: ['answerOffer'],
+  lines: [
+    'holds no backup now, so this week stays as it is',
+    'opened as something other than a MEW backup',
+    'Starting fresh. Your earlier backup',
+    'still did not open, so it stays as it is',
+  ],
+}
+
+/** Every file the entry reaches through static imports that carry a value. */
+function eagerFiles(): Set<string> {
+  const edges = staticGraph()
+  const seen = new Set([ENTRY])
+  const queue = [ENTRY]
+  while (queue.length)
+    for (const next of edges.get(queue.shift()!) ?? [])
+      if (!seen.has(next)) {
+        seen.add(next)
+        queue.push(next)
+      }
+  return seen
+}
+
+/** The names a file declares itself (functions, classes, variables). */
+function declaredNames(file: string): Set<string> {
+  const names = new Set<string>()
+  const visit = (node: ts.Node) => {
+    if (
+      (ts.isFunctionDeclaration(node) ||
+        ts.isClassDeclaration(node) ||
+        ts.isVariableDeclaration(node) ||
+        ts.isMethodDeclaration(node) ||
+        ts.isPropertyAssignment(node)) &&
+      node.name &&
+      ts.isIdentifier(node.name)
+    )
+      names.add(node.name.text)
+    ts.forEachChild(node, visit)
+  }
+  visit(ts.createSourceFile(file, readFileSync(file, 'utf8'), ts.ScriptTarget.Latest, true))
+  return names
+}
+
+describe('PERF 16 — the answers to the restore offer stay in their chunk', () => {
+  it('no file the first load reaches declares the answer or carries its lines', () => {
+    const eager = eagerFiles()
+    expect(eager.has(path.join(SRC, 'state/store.ts'))).toBe(true)
+    expect(eager.has(path.join(SRC, ANSWERS.module))).toBe(false)
+    for (const file of eager) {
+      const text = readFileSync(file, 'utf8')
+      const names = declaredNames(file)
+      for (const name of ANSWERS.names)
+        expect(names.has(name), path.relative(SRC, file)).toBe(false)
+      for (const line of ANSWERS.lines)
+        expect(text.includes(line), `${path.relative(SRC, file)}: ${line}`).toBe(false)
+    }
+  })
+
+  it('the chunk holds each of them, so the guard looks for what is there', () => {
+    const file = path.join(SRC, ANSWERS.module)
+    const text = readFileSync(file, 'utf8')
+    const names = declaredNames(file)
+    for (const name of ANSWERS.names) expect(names.has(name), name).toBe(true)
+    for (const line of ANSWERS.lines) expect(text.includes(line), line).toBe(true)
   })
 })
