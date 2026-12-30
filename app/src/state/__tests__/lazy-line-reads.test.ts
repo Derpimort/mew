@@ -5,7 +5,7 @@
    Keyless, on Wednesday 2026-12-30 at 08:30. Neutral fixtures. */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import type { Block } from '../../domain/types'
+import type { Block, Settings } from '../../domain/types'
 import { NOT_LOADED } from '../firstUse'
 import {
   aiAdapterMock,
@@ -13,6 +13,7 @@ import {
   desktopMock,
   freshStore,
   notifyMock,
+  scriptedModel,
   settle,
   storageMock,
 } from './storeHarness'
@@ -45,12 +46,20 @@ const desk: Block = {
 
 /** The store's modules afresh, booted, with each ask for the chunk answered
     by `answer` (the real module comes from `real`). */
-async function boot(answer: (real: () => Promise<unknown>) => Promise<unknown>) {
+async function boot(
+  answer: (real: () => Promise<unknown>) => Promise<unknown>,
+  settings?: Partial<Settings>
+) {
   vi.doMock(CHUNK, async (importOriginal) => answer(importOriginal))
   vi.resetModules()
   const { useMew } = await import('../store')
   vi.setSystemTime(AT)
-  await freshStore(useMew, { at: AT, blocks: [desk], pristine: useMew.getState() })
+  await freshStore(useMew, {
+    at: AT,
+    blocks: [desk],
+    ...(settings ? { settings } : {}),
+    pristine: useMew.getState(),
+  })
   const flush = () => settle((ms) => vi.advanceTimersByTime(ms))
   return {
     useMew,
@@ -69,6 +78,7 @@ async function boot(answer: (real: () => Promise<unknown>) => Promise<unknown>) 
 
 beforeEach(() => vi.useFakeTimers())
 afterEach(() => {
+  scriptedModel.reset()
   vi.doUnmock(CHUNK)
   vi.useRealTimers()
 })
@@ -142,5 +152,76 @@ describe("the keyless floor's line reads, cold", () => {
       ['paperwork', 900],
       ['gym', 18 * 60],
     ])
+  })
+
+  /* reviewer-mem on #326 (m8, from reviewer-gate's B1 on #339): an owner with
+     a key whose model fails while the chunk is out reads the reload line and
+     the model's own part; the note claims nothing handled */
+  it("(d) keyed, the model out of reach and the chunk out: the reload line, then the model's note, which claims nothing handled", async () => {
+    const { useMew, say, added } = await boot(
+      () => {
+        throw new Error('chunk load failed')
+      },
+      { modelLocation: 'remote', remoteProvider: 'anthropic', anthropicKey: 'sk-test' }
+    )
+    await say(TWO)
+    expect(added()).toEqual([])
+    const tail = useMew
+      .getState()
+      .chat.slice(-2)
+      .map((m) => [m.role, m.body])
+    expect(tail).toEqual([
+      ['nudge', NOT_LOADED.lines],
+      ['mew', '(the model was busy just now.)'],
+    ])
+    expect(tail[1][1]).not.toMatch(NEGATION)
+  })
+
+  /* the same note, per class: each line is the handled form's own part */
+  it.each([
+    [
+      'a rejected key',
+      { statusCode: 401 },
+      '(your API key was rejected — open Settings to check it.)',
+    ],
+    [
+      'an unknown model',
+      { statusCode: 404 },
+      '(that model was out of reach — check the model name in Settings.)',
+    ],
+    ['a refused request', { statusCode: 400 }, '(the model rejected that request.)'],
+    ['a busy local model', { statusCode: 503 }, '(the local model was busy, also after a retry.)'],
+    [
+      'a dropped reply',
+      { name: 'AI_APICallError', statusCode: 200, isRetryable: true },
+      '(the connection to the model hiccuped.)',
+    ],
+    ['an unknown failure', {}, '(the model was out of reach just now.)'],
+    [
+      "a transport's own line",
+      { mewNote: 'Sign in to the model app.' },
+      '(Sign in to the model app.)',
+    ],
+  ])('(e) %s, with the chunk out: the reload line, then that note', async (_name, fields, note) => {
+    const { useMew, say, added } = await boot(
+      () => {
+        throw new Error('chunk load failed')
+      },
+      { modelLocation: 'local' }
+    )
+    scriptedModel.midTurn = () => {
+      throw Object.assign(new Error('model failed'), fields)
+    }
+    await say(TWO)
+    expect(added()).toEqual([])
+    const tail = useMew
+      .getState()
+      .chat.slice(-2)
+      .map((m) => [m.role, m.body])
+    expect(tail).toEqual([
+      ['nudge', NOT_LOADED.lines],
+      ['mew', note],
+    ])
+    expect(note).not.toMatch(NEGATION)
   })
 })

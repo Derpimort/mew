@@ -1961,6 +1961,47 @@ function withPreviews(choices: ChatChoice[]): ChatChoice[] {
   return choices.map((c) => (c.preview ? c : { ...c, preview: readReply(s, c.reply, now) }))
 }
 
+/** Task 144 (m8): a turn whose keyless floor was out gets the floor's
+    reload line as its answer. The turn notes it, so the model's note under
+    that line says only the model's own part (modelOutLine). The returned
+    read says whether the floor was out this turn. */
+function watchFloorOut(exec: ToolExecutor): () => boolean {
+  let out = false
+  const sayOut = exec.lineReadsOut
+  exec.lineReadsOut = () => {
+    out = true
+    sayOut?.()
+  }
+  return () => out
+}
+
+/** Task 144 (m8): a model's note on a turn whose keyless floor was out. The
+    floor handled nothing (its reload line says what brings it), so the note
+    says the model's own part, per class, as the handled forms do (#153). */
+function modelOutLine(
+  own: string | null | undefined,
+  kind: ReturnType<typeof classifyFailure>,
+  local: boolean
+): string {
+  if (own) return `(${own}.)`
+  switch (kind) {
+    case 'auth':
+      return `(your API key was rejected — open Settings to check it.)`
+    case 'model':
+      return `(that model was out of reach — check the model name in Settings.)`
+    case 'rejected':
+      return `(the model rejected that request.)`
+    case 'busy':
+      return local
+        ? `(the local model was busy, also after a retry.)`
+        : `(the model was busy just now.)`
+    case 'dropped':
+      return `(the connection to the model hiccuped.)`
+    default:
+      return `(the model was out of reach just now.)`
+  }
+}
+
 /** The drift drop chip's exactness guard (#12): its reply resolves exactly as
     execRemove will (the day pin becomes the resolver's day) to block `id` and
     nothing else. It runs when the chip is offered AND again when it's picked:
@@ -11457,6 +11498,7 @@ export const useMew = create<MewState>((set, get) => {
         beforeCard: closeStreamRow,
         dedupReadOnly,
       })
+      const floorOut = watchFloorOut(exec)
 
       try {
         /* hybrid recall rides into context — raced so a slow brain can never
@@ -11549,7 +11591,9 @@ export const useMew = create<MewState>((set, get) => {
                  retries (the SDK's backoff) — remote fails fast to this floor
                  by design (#156), so its copy never claims a retry that didn't
                  happen. A dropped reply (2xx, then the connection broke) claims
-                 none on either side: the SDK never retries a started stream. */
+                 none on either side: the SDK never retries a started stream.
+                 When the floor was out (task 144, m8), its reload line is the
+                 turn's answer and the note says the model's part alone. */
               const local = failed.includes('ollama')
               const kind = classifyFailure(lastModelErr)
               /* a transport that knows the fixing step says it itself (ACCESS:
@@ -11567,21 +11611,23 @@ export const useMew = create<MewState>((set, get) => {
                   : null
               post([
                 mewMsg(
-                  own
-                    ? (handled ?? `(${own} — I handled this one myself.)`)
-                    : kind === 'auth'
-                      ? `(your API key was rejected — open Settings to check it. I handled this one myself.)`
-                      : kind === 'model'
-                        ? `(that model was out of reach — check the model name in Settings. I handled this myself.)`
-                        : kind === 'rejected'
-                          ? `(the model rejected that request — I handled this myself.)`
-                          : kind === 'busy'
-                            ? local
-                              ? `(the local model was busy — I retried, then handled it myself.)`
-                              : `(the model was busy — I handled this one myself.)`
-                            : kind === 'dropped'
-                              ? `(the connection to the model hiccuped — I handled this one myself.)`
-                              : `(the model was out of reach just now — I handled this myself.)`
+                  floorOut()
+                    ? modelOutLine(own, kind, local)
+                    : own
+                      ? (handled ?? `(${own} — I handled this one myself.)`)
+                      : kind === 'auth'
+                        ? `(your API key was rejected — open Settings to check it. I handled this one myself.)`
+                        : kind === 'model'
+                          ? `(that model was out of reach — check the model name in Settings. I handled this myself.)`
+                          : kind === 'rejected'
+                            ? `(the model rejected that request — I handled this myself.)`
+                            : kind === 'busy'
+                              ? local
+                                ? `(the local model was busy — I retried, then handled it myself.)`
+                                : `(the model was busy — I handled this one myself.)`
+                              : kind === 'dropped'
+                                ? `(the connection to the model hiccuped — I handled this one myself.)`
+                                : `(the model was out of reach just now — I handled this myself.)`
                 ),
               ])
             }
