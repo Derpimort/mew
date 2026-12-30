@@ -1,0 +1,133 @@
+name: brain-live
+
+# MEW's five live gbrain test files, run against the pinned gbrain. The binary
+# is built the way the desktop sidecar is (desktop/scripts/build-sidecar.mjs
+# reads the pin from desktop/gbrain.version, so the pin stays in one place).
+# Each file gets its own fresh brain, set up as the desktop app sets one up:
+# `init --pglite --non-interactive --no-embedding`, a token minted with
+# `auth create … --takes-holders world`, `serve --http --suppress-bootstrap-token`,
+# then /health. No secrets: the brain and its token live and die in the job.
+#
+# The job fails unless every live case in every file runs and passes: a file
+# whose cases all skip (the MEW_BRAIN_LIVE gate off) fails it like a red case.
+# Dispatch with `control` set to prove that: `no-brain` starts no brain, and
+# `skipped` also turns the gate off; both runs must fail.
+#
+# Paths: the brain adapters (the port, the record codec, the sync store and
+# two of the files), state's brain and sync modules (the outbox, the sync and
+# the other three files), the memory domain they import (memory.ts,
+# memorySync.ts), the pin and the script that builds it, and this file.
+
+on:
+  pull_request:
+    branches: [main, 'v*-rc*']
+    paths:
+      - 'app/src/adapters/brain/**'
+      - 'app/src/state/**/*brain*'
+      - 'app/src/state/**/*[sS]ync*'
+      - 'app/src/domain/memory*.ts'
+      - 'desktop/gbrain.version'
+      - 'desktop/scripts/build-sidecar.mjs'
+      - '.github/workflows/brain-live.yml'
+  workflow_dispatch:
+    inputs:
+      control:
+        description: 'none = the real run; no-brain / skipped = negative controls that must fail'
+        type: choice
+        options: [none, no-brain, skipped]
+        default: none
+
+permissions:
+  contents: read
+
+jobs:
+  brain-live:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: oven-sh/setup-bun@v2
+      - uses: pnpm/action-setup@v6
+        with: { version: 9 }
+      - uses: actions/setup-node@v7
+        with: { node-version: 22, cache: pnpm, cache-dependency-path: app/pnpm-lock.yaml }
+      - name: Build the pinned gbrain, as the desktop sidecar
+        run: node desktop/scripts/build-sidecar.mjs
+      - run: pnpm --dir app install --frozen-lockfile
+      - name: Run the five live files, each on a fresh brain
+        env:
+          START_BRAIN: ${{ (inputs.control || 'none') == 'none' }}
+          LIVE: ${{ inputs.control != 'skipped' && '1' || '0' }}
+        run: |
+          set -uo pipefail
+          GBRAIN=$(ls "$GITHUB_WORKSPACE"/desktop/src-tauri/binaries/gbrain-* | head -1)
+          echo "gbrain $(cat desktop/gbrain.version): $GBRAIN"
+          echo "start brain: $START_BRAIN, MEW_BRAIN_LIVE=$LIVE"
+          {
+            echo "| live file | passed | failed | skipped | result |"
+            echo "|---|---|---|---|---|"
+          } >> "$GITHUB_STEP_SUMMARY"
+          port=3131
+          failed=0
+          for f in \
+            src/adapters/brain/__tests__/gbrain-live.test.ts \
+            src/adapters/brain/__tests__/records-live.test.ts \
+            src/state/__tests__/brain-migrate-live.test.ts \
+            src/state/__tests__/brain-outbox-live.test.ts \
+            src/state/__tests__/brain-reconcile-live.test.ts
+          do
+            name=$(basename "$f" .test.ts)
+            url="http://127.0.0.1:$port"
+            token=none
+            pid=
+            echo "::group::$name on $url"
+            if [ "$START_BRAIN" = "true" ]; then
+              home="$RUNNER_TEMP/brain-$name"
+              GBRAIN_HOME="$home" "$GBRAIN" init --pglite --non-interactive --no-embedding
+              token=$(GBRAIN_HOME="$home" "$GBRAIN" auth create mew-ci --takes-holders world \
+                | sed -n 's/^[[:space:]]*\(gbrain_[^[:space:]]*\).*/\1/p' | head -1)
+              [ -n "$token" ] || { echo "::error::$name: gbrain auth create printed no token"; failed=1; echo "::endgroup::"; continue; }
+              GBRAIN_HOME="$home" "$GBRAIN" serve --http --port "$port" --suppress-bootstrap-token \
+                > "$RUNNER_TEMP/$name.serve.log" 2>&1 &
+              pid=$!
+              for _ in $(seq 1 120); do curl -fs "$url/health" > /dev/null && break; sleep 0.5; done
+              if ! curl -fs "$url/health"; then
+                echo "::error::$name: gbrain never answered /health"
+                cat "$RUNNER_TEMP/$name.serve.log"
+                kill "$pid" 2> /dev/null
+                failed=1
+                echo "::endgroup::"
+                continue
+              fi
+              echo
+            else
+              echo "negative control: no brain at $url"
+            fi
+            (cd app && MEW_BRAIN_LIVE="$LIVE" MEW_BRAIN_URL="$url" MEW_BRAIN_TOKEN="$token" \
+              npx vitest run "$f" --reporter=verbose --reporter=json --outputFile.json="$RUNNER_TEMP/$name.json")
+            code=$?
+            if [ -n "$pid" ]; then
+              kill "$pid" 2> /dev/null
+              wait "$pid" 2> /dev/null
+            fi
+            echo "::endgroup::"
+            # every live case runs and passes: no skips, no failures, at least one pass
+            if ! node -e '
+              const [file, name, code] = process.argv.slice(1)
+              let r = null
+              try { r = JSON.parse(require("fs").readFileSync(file, "utf8")) } catch {}
+              const passed = r?.numPassedTests ?? 0
+              const failed = r?.numFailedTests ?? 0
+              const skipped = (r?.numPendingTests ?? 0) + (r?.numTodoTests ?? 0)
+              const ok = code === "0" && passed > 0 && failed === 0 && skipped === 0
+              console.log(`| ${name} | ${passed} | ${failed} | ${skipped} | ${ok ? "ok" : "FAIL"} |`)
+              if (!ok) {
+                console.error(`::error::${name}: ${passed} passed, ${failed} failed, ${skipped} skipped (vitest exit ${code}); every live case must run and pass`)
+                process.exit(1)
+              }
+            ' "$RUNNER_TEMP/$name.json" "$name" "$code" | tee -a "$GITHUB_STEP_SUMMARY"; then
+              failed=1
+            fi
+            port=$((port + 1))
+          done
+          exit "$failed"

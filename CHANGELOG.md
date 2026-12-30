@@ -150,6 +150,10 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   module had names that differed only in case, which those systems read as one file, so the data
   module is now `nowPanelModel.ts`. A new lint check fails whenever two names in one folder differ
   only in case, so Linux CI catches this before a desktop build does.
+- MEW's live brain tests now run in CI. A new job builds the pinned gbrain and starts a fresh brain
+  for each live test file, so the move, the outbox, the reconcile, the records and the round trip
+  are proven on every pull request that changes the brain code, and by hand on any branch. The job
+  fails if a test skips, so a missing brain cannot pass for a green one.
 
 ## [2026.12.0] — 2026-12-29
 
