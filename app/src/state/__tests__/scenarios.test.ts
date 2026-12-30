@@ -481,7 +481,7 @@ const askedChips = () => chat().filter((m) => (m.choices?.length ?? 0) > 0 && !i
     to place unasked land now on the owner's tap (PLANNER slice 6) */
 /** what the seeded Tuesday's morning proposes (it already holds a lunch) */
 const PROPOSED_SEED =
-  'Today fits with 7h 15m to spare. A shape for today: breather 12:00–12:15 · dinner 19:00–20:00. Pick one and it lands; the day stays as it is until then.'
+  'Today fits with 6h to spare. A shape for today: breather 12:00–12:15 · dinner 19:00–20:00. Pick one and it lands; the day stays as it is until then.'
 async function useTheDay() {
   const msg = chat().filter(isDayProposal).at(-1)!
   await useMew.getState().pickChoice(msg.id, 'day-use')
