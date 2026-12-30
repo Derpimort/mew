@@ -1,5 +1,5 @@
 /* PERF 13's proof (task 126): the Week grid on a synthetic year, measured the
-   way reviewer-gate's read measured it (rlx 4612): 6,500 blocks (5,000 owned
+   way the review measured it: 6,500 blocks (5,000 owned
    over 365 days and 1,500 from two calendars), 20,000 memory events, 3,000
    chat messages and 40 rules, loaded through Settings' restore, with the CPU
    at 4x. Three passes:
