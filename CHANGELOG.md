@@ -106,6 +106,17 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   general searches, up to three a turn, and lists the pages under the reply. The card offers its
   models once Claude Code is ready, says where to install it and which command updates it or signs
   it in, and checks again when you come back to MEW.
+- Your brain's pages now give MEW only what belongs on them: a day's page that day's events, a
+  week's page that week's summaries. A rule comes in only from its own page, with the line that
+  names it and "undo that", so a rule you let go stays let go. An event that another device's page
+  lists under this device's name stays that page's, and lines recalled from the brain reach the
+  model as plain text, at most 120 characters each.
+
+### Fixed
+
+- MEW's count of how much work rolls over keeps working across the new year. From Monday 4 January
+  it would have read the four weeks before as empty for a month, and with more than a year of
+  history it mixed each week with the same week a year earlier. Weeks are now told apart by date.
 
 ### Fixed
 

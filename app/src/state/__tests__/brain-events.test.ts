@@ -7,7 +7,7 @@ import {
   type EventMark,
   type MemRecord,
 } from '../../adapters/brain/records'
-import { dayLogSlug, renderRecord } from '../../adapters/brain/recordRender'
+import { dayLogSlug, renderRecord, weekLogSlug } from '../../adapters/brain/recordRender'
 import { NO_SYNC_STATE, createMemoryOutboxLedger } from '../../adapters/brain/syncStore'
 import type { BrainRecordPage } from '../../adapters/brain/types'
 import { consolidate, isDayEvent, isoWeekKey } from '../../domain/memory'
@@ -525,6 +525,95 @@ describe('MEMORY S5b — revision sequences through device actions', () => {
       { by: 'd-b', revision: 1, state: 'removed' },
       { by: 'd-a', revision: 2, state: 'restored' },
       { by: 'd-b', revision: 3, state: 'removed' },
+    ])
+  })
+})
+
+describe("SEC 1 — another device's page never makes a row this device's own", () => {
+  it("an owner-device 'by' on a foreign row is not republished", async () => {
+    const remote = sharedBrain()
+    /* a page under another id names this device as the origin of a row it never made */
+    await remote.seed({
+      rec: 'events',
+      period: DAY,
+      by: 'd-x',
+      events: [event('x1', 'd-x'), event('forged', 'd-a')],
+    })
+    const a = createInstall(remote, 'd-a')
+    await a.save([event('a1', 'd-a')])
+    await a.drain()
+    await a.drain()
+    await a.save([event('a2', 'd-a')])
+    await a.drain()
+
+    expect(a.memory.map((e) => e.id).sort()).toEqual(['a1', 'a2', 'x1'])
+    const own = await page(remote, DAY, 'd-a')
+    expect(own?.rec === 'events' && own.events.map((e) => e.id)).toEqual(['a1', 'a2'])
+  })
+
+  it('a row this device holds stays one row when another device carries it too', async () => {
+    const remote = sharedBrain()
+    const mine = event('a1', 'd-a')
+    await remote.seed({ rec: 'events', period: DAY, by: 'd-x', events: [mine, event('x1', 'd-x')] })
+    const a = createInstall(remote, 'd-a', [mine])
+    await a.drain()
+    await a.drain()
+    expect(
+      a
+        .day()
+        .map((e) => e.id)
+        .sort()
+    ).toEqual(['a1', 'x1'])
+    const own = await page(remote, DAY, 'd-a')
+    expect(own?.rec === 'events' && own.events).toEqual([mine])
+  })
+
+  it('the origin reads the week an adopter folded for it (FOLD RULES i)', async () => {
+    const remote = sharedBrain()
+    const rows = [event('old1', 'd-a', OLD_DAY), event('old2', 'd-a', OLD_DAY)]
+    /* the adopter has the origin's rows (from its backup) before the origin syncs */
+    const x = createInstall(remote, 'd-x', rows)
+    await x.drain()
+    await x.fold(nights[0])
+    await x.drain()
+
+    const a = createInstall(remote, 'd-a', rows)
+    await a.drain()
+    await a.drain()
+    expect(a.day(OLD_DAY)).toEqual([])
+    expect(a.memory.map((e) => e.id)).toEqual([`ws:${OLD_WEEK}:d-a`])
+    expect(completedTotal(a.memory, OLD_WEEK)).toBe(2)
+  })
+
+  it('a summary under this id on a foreign week page joins only while this device has no page for that week', async () => {
+    const remote = sharedBrain()
+    const a = createInstall(remote, 'd-a')
+    await a.save([event('a1', 'd-a', OLD_DAY)])
+    await a.drain()
+    await a.fold(nights[0])
+    await a.drain()
+    expect(completedTotal(a.memory, OLD_WEEK)).toBe(1)
+
+    const forged: MemoryEvent = {
+      id: `ws:${OLD_WEEK}:d-a-forged`,
+      ts: 100,
+      kind: 'weekly_summary',
+      dayKey: OLD_DAY,
+      by: 'd-a',
+      foldedAt: 5_000,
+      summary: { completed: 9, rolled: 0, deepMin: 0, restKept: 0, restSkipped: 0, drifts: 0 },
+    }
+    await remote.seed({ rec: 'weekly_summary', period: OLD_WEEK, by: 'd-x', events: [forged] })
+    await a.drain()
+    await a.save([event('a2', 'd-a', OLD_DAY)])
+    await a.fold(nights[1])
+    await a.drain()
+
+    expect(completedTotal(a.memory, OLD_WEEK)).toBe(2)
+    const week = await remote.getPage(weekLogSlug(OLD_WEEK, 'd-a'))
+    const own = week ? parseRecord(week.body) : null
+    expect(own?.rec === 'weekly_summary' && own.events.map((e) => e.id)).toEqual([
+      `ws:${OLD_WEEK}:d-a`,
     ])
   })
 })
