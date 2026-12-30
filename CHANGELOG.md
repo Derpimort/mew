@@ -271,6 +271,16 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   plan's model) and whether its tool server runs stay as they are here, and a backup from a MEW made
   before web research leaves this device's choice. A backup that carries web research brings its
   choice. The restore's line names the settings that stayed.
+- The last edit before MEW closes is kept: a drag, a done, a delete or a typed command made just as
+  the tab or window closes is there at the next start. A command still waiting on a model's reply is
+  offered again, as "You asked "…" just before MEW closed.", with one chip that asks it again and
+  one that lets it go; one whose tools had changed your week is told what ran instead. Edits saved
+  by another version of MEW wait aside for 7 days, with a chip that brings them in and one that lets
+  them go, and a restore lands as the backup holds it, with those last edits kept in its way back. A
+  reload or a navigation away during a model's reply says nothing of it and offers the command again
+  at the next start, and a busy local model is said to have been retried only when a retry went out.
+  Keys and tokens stay out of what is kept. With MEW open in more than one tab, the tab that writes
+  your week is the one that brings those last edits in.
 - A restore lands whole while MEW keeps working. A Settings change, a calendar you disconnect, a
   nudge or a new day's series fill that comes while it lands is laid on the restored settings and
   week, once, and a calendar sync waits for it and then runs on the restored calendars. A desktop
