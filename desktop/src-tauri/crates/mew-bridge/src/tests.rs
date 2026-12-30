@@ -170,6 +170,7 @@ async fn own_origin_and_bearer_reach_the_webview_without_credentials() {
             Ok(())
         }),
         port: 43117,
+        request_limit: Duration::from_secs(5),
     });
     let mut request = request("127.0.0.1:43117", "{\"jsonrpc\":\"2.0\"}".into());
     request.headers_mut().insert(
