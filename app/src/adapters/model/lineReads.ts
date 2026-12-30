@@ -113,18 +113,38 @@ const MONTHS = 'jan feb mar apr may jun jul aug sep oct nov dec'.split(' ')
 const RESIZE = /^\s*(?:make|set|change|shorten|extend|resize|update)\b/i
 
 /** After "at", "from", "by", "until", "till" or "to", "11h30", "14:30h" and
-    "14:30 hrs" are clocks (after a resize verb, "to" names a length);
-    elsewhere "1h30", "1h30m" and "1:30h" read as minutes, and "on the 3rd" as
-    the next 3rd's date (this month's or the next), in words the grammar reads */
+    "14:30 hrs" are clocks. After a resize verb, "to" names a length ("shorten
+    focus to 1h30"), unless its hour is 13 to 23 ("change focus to 14h30" moves
+    Focus to 14:30) or a clock after "from" opened a range ("change focus from
+    9h30 to 11h30" gives Focus that span); "set focus from 2h to 1h30" names
+    the new length. Elsewhere "1h30", "1h30m" and "1:30h" read as minutes, and
+    "on the 3rd" as the next 3rd's date (this month's or the next), in words
+    the grammar reads */
 function reword(line: string, now: Date): string {
-  const words =
-    RESIZE.test(line) && !/\bfrom\b/i.test(line) ? 'at|by|until|till' : 'at|from|by|until|till|to'
-  return line
-    .replace(new RegExp(`\\b(${words})\\s+(\\d{1,2})h(\\d\\d)\\b`, 'gi'), '$1 $2:$3')
-    .replace(
-      new RegExp(`\\b(${words})\\s+(\\d{1,2}):(\\d\\d)\\s*h(?:ours?|rs?)?\\b`, 'gi'),
-      '$1 $2:$3'
-    )
+  const resize = RESIZE.test(line)
+  const range = /\bfrom\s+\d{1,2}(?:h\d\d|:\d\d)/i.test(line)
+  const clock = (all: string, word: string, h: string, m: string) =>
+    !resize || range || word.toLowerCase() !== 'to' || +h >= 13 ? `${word} ${h}:${m}` : all
+  const clocked = line
+    .replace(/\b(at|from|by|until|till|to)\s+(\d{1,2})h(\d\d)\b/gi, clock)
+    .replace(/\b(at|from|by|until|till|to)\s+(\d{1,2}):(\d\d)\s*h(?:ours?|rs?)?\b/gi, clock)
+  /* "change focus to 14h30" names the time it goes to: a move; "change focus
+     from 9h30 to 11h30" names its new span, as "focus goes 9:30 to 11:30" */
+  const moved = range
+    ? clocked.replace(
+        /^\s*(?:make|set|change|update)\s+(.+?)\s+from\s+(\d{1,2}:\d\d)\s+to\s+(\d{1,2}:\d\d)\b/i,
+        '$1 goes $2 to $3'
+      )
+    : /\bto\s+(?:1[3-9]|2[0-3]):\d\d\b/i.test(clocked)
+      ? clocked.replace(/^(\s*)(?:make|set|change|update)\b/i, '$1move')
+      : resize
+        ? /* the length it had, then the one it gets: the new one */
+          clocked.replace(
+            /\s+from\s+\d+(?:\.\d+)?\s*(?:m|min|mins|minutes|h|hr|hrs|hours?)\s+(?=to\s+\d)/i,
+            ' '
+          )
+        : clocked
+  return moved
     .replace(
       /\b(\d+)(?:h(\d\d)m?|:(\d\d)\s*h(?:ours?|rs?)?)\b/gi,
       (_, h: string, m1?: string, m2?: string) => `${+h * 60 + Number(m1 ?? m2)} min`
