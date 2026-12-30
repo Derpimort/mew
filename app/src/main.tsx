@@ -8,9 +8,11 @@ import App from './App.tsx'
 import { installLinkHook, isTauri } from './adapters/desktop'
 import { useMew } from './state/store'
 
+/* on the desktop, a link clicked in chat opens in the system browser (http
+   and https only); in a browser tab this adds nothing */
+installLinkHook()
+
 if (isTauri()) {
-  /* a link clicked in chat opens in the system browser (http and https only) */
-  installLinkHook()
   void import('./adapters/mcp/bridge').then(({ startMcpBridge }) =>
     startMcpBridge({
       isEnabled: () => useMew.getState().settings.mcpServer,
