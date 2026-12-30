@@ -20,6 +20,7 @@ const REPO = resolve(here, '../../../..')
 const TAURI_CONF = resolve(REPO, 'desktop/src-tauri/tauri.conf.json')
 
 const FOCUS_CSS = resolve(here, '../../ui/focus/focus.css')
+const WEEK_COLUMNS = resolve(here, '../../ui/components/WeekColumns.tsx')
 
 /* the heights at or under which the minimised strip drops a part (focus.css's
    max-height queries), each with the part it drops */
@@ -66,13 +67,25 @@ describe('task 69: the desktop window', () => {
     expect(layout).toMatchObject({ mode: 'panel', minimised: true, dialDeferred: true })
   })
 
-  it('the Week has the room it was laid out for at the old minimum, and says Focus fits below it', () => {
-    expect(WEEK_ROOM).toBe(1100 - 452)
-    expect(weekHasRoom(WEEK_ROOM)).toBe(true)
-    expect(weekHasRoom(WEEK_ROOM - 1)).toBe(false)
+  it('the Week says Focus fits on any stage that cuts its block: at 700 px the line shows, at 730 it does not', () => {
+    /* the week block is 730 px wide (WeekColumns' .nxs1): a narrower stage
+       cuts it on both sides, hour labels first */
+    expect(weekHasRoom(700), 'a 700 px stage cuts the block: the line shows').toBe(false)
+    expect(weekHasRoom(729), 'a 729 px stage cuts it too').toBe(false)
+    expect(weekHasRoom(730), 'a 730 px stage holds the block whole: no line').toBe(true)
     const [main] = windows()
     expect(weekHasRoom(main.minWidth), 'at the new minimum the line shows').toBe(false)
     expect(WEEK_ROOM_LINE).toMatch(/Focus fits/)
     expect(WEEK_ROOM_LINE).not.toMatch(NEGATION)
+  })
+
+  it('the week block and the room the line reads are one number', () => {
+    /* WeekColumns sets the block's width from the constant weekRoom reads
+       (WEEK_W), so the two cannot drift apart */
+    const width = readFileSync(WEEK_COLUMNS, 'utf8').match(
+      /className="nxs1"\s*style=\{\{ width: ([\w.]+)/
+    )?.[1]
+    expect(width, "the .nxs1 block's width").toBe('WEEK_W')
+    expect(WEEK_ROOM, 'the room is the block').toBe(730)
   })
 })
