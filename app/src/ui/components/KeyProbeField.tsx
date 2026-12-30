@@ -14,13 +14,13 @@
 
 import { useState } from 'react'
 import { Button } from '../primitives'
+import type { RemoteProvider } from '../../adapters/model'
 import {
   defaultModelFor,
   probeMessage,
   validateKey,
   type KeyProbe,
-  type RemoteProvider,
-} from '../../adapters/model'
+} from '../../adapters/model/validate'
 
 const HOST_LABEL: Record<RemoteProvider, string> = { anthropic: 'Anthropic', openai: 'OpenAI' }
 

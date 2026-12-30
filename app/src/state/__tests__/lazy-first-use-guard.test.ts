@@ -32,6 +32,10 @@ const LAZY: { module: string; loader: string }[] = [
   { module: 'adapters/brain/gbrainHttp.ts', loader: 'state/store.ts' },
   { module: 'adapters/brain/senses.ts', loader: 'state/store.ts' },
   { module: 'adapters/brain/records.ts', loader: 'state/store.ts' },
+  /* PERF 17: the key probe, which only the key screens (Onboarding, opened from
+     MainPage; Settings) import. The build's `app` group takes every module on
+     the entry's static chain, so this guard is what keeps it in their chunk. */
+  { module: 'adapters/model/validate.ts', loader: 'ui/pages/MainPage.tsx' },
 ]
 
 function sourceFiles(dir: string): string[] {
