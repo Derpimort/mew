@@ -542,7 +542,11 @@ describe('task 169 (round 4): a budget asked by a looser name, or one with "and"
       await boot(NOW, SHORT(), MORE())
       const before = new Set(useMew.getState().blocks.map((b) => b.id))
       await say(`plan ${name} this week`)
-      const placed = useMew.getState().blocks.filter((b) => !before.has(b.id))
+      /* the budget's own blocks: MEW's pacing breather, which a long work run
+         earns on its own (paceRest), counts toward no budget */
+      const placed = useMew
+        .getState()
+        .blocks.filter((b) => !before.has(b.id) && b.placedBy !== 'pacing')
       for (const b of placed) expect(countsFor(match)(b), `${name}: ${b.title}`).toBe(true)
       const after = week()
       await say(`plan ${name} this week`)
