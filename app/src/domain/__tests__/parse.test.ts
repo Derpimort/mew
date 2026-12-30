@@ -1380,6 +1380,45 @@ describe('review of #292, round 3: the spelling table and the lead-in table', ()
     expect(read(text)).toEqual(want)
   })
 
+  /* review of #292 at b0a4772: a part joins only what the parser reads in it,
+     and the length is checked wherever the ask says one */
+  const withLen = (text: string) => {
+    const out = parseCommand(text, NOW)
+    return out.kind === 'plan'
+      ? out.places!.map((p) => [
+          p.dayOffset ?? null,
+          p.startMin ?? null,
+          p.durationMin ?? null,
+          p.title,
+        ])
+      : out.kind
+  }
+  it.each([
+    /* the six rows of the review */
+    ['add gym at 6pm, for 45 mins', [[null, 1080, 45, 'gym']]],
+    ['add gym at 6pm for 45 mins', [[null, 1080, 45, 'gym']]],
+    ['add lunch at 12, for an hour', [[null, 720, 60, 'lunch']]],
+    ['add gym at 6pm, next week', [[null, 1080, null, 'gym']]],
+    ['block focus 9-11, 1-3', [[null, 540, 120, 'focus']]],
+    ['block deep work at 9, 10 and 11', [[null, 540, null, 'deep work']]],
+    /* the lengths the earlier rows said, now checked */
+    ['can you add gym at 6pm, 45 mins', [[null, 1080, 45, 'gym']]],
+    ['can you add gym at 6pm, 1h', [[null, 1080, 60, 'gym']]],
+    ['can you add deep work tomorrow at 9, 2 hours', [[1, 540, 120, 'deep work']]],
+    /* the nearby phrasings */
+    ['add lunch at 12 for an hour', [[null, 720, 60, 'lunch']]],
+    ['add lunch at 12, for half an hour', [[null, 720, 30, 'lunch']]],
+    ['add gym at 6pm, 2 hrs', [[null, 1080, 120, 'gym']]],
+    ['add gym at 6pm, for 1 hour', [[null, 1080, 60, 'gym']]],
+    ['add gym at 6pm, for 30 minutes', [[null, 1080, 30, 'gym']]],
+    ['add gym at 6pm, on friday', [[3, 1080, null, 'gym']]],
+    ['add gym, tomorrow at 6pm', [[1, 1080, null, 'gym']]],
+    ['add gym at 6, in the morning', [[null, 360, null, 'gym']]],
+    ['add gym at 6pm, tomorrow, 45 mins', [[1, 1080, 45, 'gym']]],
+  ] as const)('a part after a comma joins only what the parser reads: "%s"', (text, want) => {
+    expect(withLen(text)).toEqual(want)
+  })
+
   it.each([
     ['can you add gym at 6pm please?', [[null, 1080, 'gym']]],
     ['add gym at 6pm please', [[null, 1080, 'gym']]],
