@@ -8,10 +8,16 @@
    The declarations are !important, under two classes, so the reduced-motion
    rule in tokens.css (.stl * { animation: none !important }) does not stop
    them: the curtain behaves with reduced motion as it did under Motion. Its
-   letters still fade in (nothing moves), and it fades instead of wiping. */
+   letters still fade in (nothing moves), and it fades instead of wiping.
+
+   The letters enter from 0.01, not 0. A browser leaves content at opacity 0
+   out of its paint timing, and a CSS fade runs off the main thread, so a
+   letter painted at 0 may never count: the first contentful paint then waits
+   for the app to show as the curtain leaves. At 0.01 the first frame counts,
+   as Motion's first frame did, and on the black curtain it looks the same. */
 @keyframes mew-curtain-in {
   from {
-    opacity: 0;
+    opacity: 0.01;
     filter: blur(10px);
   }
   to {

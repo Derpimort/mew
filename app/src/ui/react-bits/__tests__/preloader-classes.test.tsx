@@ -69,7 +69,7 @@ describe('PERF 26: the curtain’s frames are the ones Motion drew', () => {
     expect(html).toMatch(/>M<\/span>.*>E<\/span>.*>W<\/span>/)
     expect([...html.matchAll(/style="--i:(\d)"/g)].map((m) => m[1])).toEqual(['0', '1', '2'])
     expect(css()).toContain(
-      '@keyframes mew-curtain-in { from { opacity: 0; filter: blur(10px); } to { opacity: 1; filter: blur(0px); } }'
+      '@keyframes mew-curtain-in { from { opacity: 0.01; filter: blur(10px); } to { opacity: 1; filter: blur(0px); } }'
     )
     expect(css()).toContain(
       `.mew-curtain .mew-curtain-letter { animation: mew-curtain-in 0.6s ${EASE} calc(var(--i) * 0.1s) both !important; }`
