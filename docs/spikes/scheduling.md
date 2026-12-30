@@ -47,6 +47,8 @@ Dispatched (`runTool` `:281`) to a new `ToolExecutor.suggestSlots(q): Promise<st
 
 When the brain is connected, the scorer enriches with `BrainPort.recall` (`adapters/brain/types.ts:39`): the user's energy/peak patterns, project clustering ("Kite London work clusters Tuesdays"), recent context. **Keyless floor:** with no brain, the engine still scores deterministically (time-of-day defaults + rest + stored prefs) — graceful degradation, the law holds.
 
+*2026-12-29: this spike predates the brain law as it now reads, "Works keyless, and works while the brain is away": MEW plans from its complete copy of memory on the device, recall from the brain adds colour when it answers, and on desktop the brain is where memory is kept. See [CONTRIBUTING.md §6](../../CONTRIBUTING.md#6-product-laws-non-negotiable).*
+
 ### 4. The LLM chooses (informed, not bypassed)
 
 The model calls `suggest_slots`, receives pre-vetted ranked candidates, and **picks** the one matching the user's nuanced intent — then calls the existing `plan_blocks`/`move` with that vetted slot. Because the candidates are hard-gated, it *can't* pick an overlapping or past-due slot. A small/dumb model simply takes the top score and is still correct. The LLM keeps explanations and messy-intent handling; the oracle guarantees no-overlap / good-time / rest-aware.

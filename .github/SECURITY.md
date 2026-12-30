@@ -102,9 +102,10 @@ A few specifics that frame what "secure" means for MEW:
 - **External calendar events are never modified.** They are not ours to move.
 - **Working keyless and while the brain is away is by design.** With no model
   key, the deterministic parser carries the week. MEW keeps a complete copy of
-  its memory on the device and reads from it, so a brain that is starting,
-  stopped or not set up changes nothing MEW plans. A missing key or brain is
-  expected behavior, not a vulnerability.
+  its memory on the device and plans from it, so a brain that is starting,
+  stopped or not set up changes nothing MEW plans; recall from the brain only
+  adds colour when it answers. A missing key or brain is expected behavior, not
+  a vulnerability.
 - **Desktop updates are signed.** The updater validates artifacts against the
   public key committed in `desktop/src-tauri/tauri.conf.json`; losing or
   mishandling the private signing key is part of our security model

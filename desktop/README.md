@@ -17,8 +17,8 @@ loopback; phase 4 the release CI + updater; phase 5 the built-in brain.
 
 The installer ships a bun-compiled `gbrain` binary as a Tauri sidecar — a
 user who has never heard of bun gets the full brain from one installer, no
-keys, no setup. It is where MEW keeps its memory on desktop; the app reads a
-complete copy on the device, so it works while the brain is starting or
+keys, no setup. It is where MEW keeps its memory on desktop; the app plans
+from a complete copy on the device, so it works while the brain is starting or
 stopped (ARCHITECTURE.md §2.5). The shell owns the whole lifecycle:
 
 - **First run**: `gbrain init --pglite --non-interactive --no-embedding`

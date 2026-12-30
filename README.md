@@ -41,8 +41,8 @@ waits for your yes. Ships as **desktop apps** (macOS · Windows · Linux) alongs
   just does it, undo one tap away. It still feeds the pattern analyses (realistic best — trailing
   median, not hope; follow-through by time of day; chronic rollers; lateness bias; drift clusters)
   and now a *"what I know about you"* console you can see, correct, and forget. On desktop the
-  brain keeps that memory, and MEW reads its complete copy on the device, so it works keyless
-  and while the brain is away.
+  brain keeps that memory, and MEW plans from its complete copy on the device, so it works
+  keyless and while the brain is away.
 - **Research-backed nudges, not nagging.** Thirteen cited entries — right-sizing (planning
   fallacy, Buehler 1994), drift check-ins (attention residue, Leroy 2009), micro-breaks
   (Albulescu 2022), post-meeting buffers (Microsoft HFL 2021), protected rest (WHO ICD-11),
@@ -99,9 +99,10 @@ unprivileged nginx with a strict CSP, `/healthz`, config-free image — keys nev
 ## Where MEW keeps its memory
 
 On desktop, MEW keeps its memory in the brain that ships with it, a gbrain running on your
-device. It also keeps a complete copy on the device, and that copy is what it reads. Every change
-is saved there first and reaches the brain as soon as it answers, so MEW plans the same while the
-brain is starting, stopped or busy, and with no API key.
+device. It also keeps a complete copy on the device, and that copy is what it plans from. Every
+change is saved there first and reaches the brain as soon as it answers, so MEW plans the same
+while the brain is starting, stopped or busy, and with no API key. When the brain answers, recall
+adds colour to chat answers and to some nudge lines.
 
 **Settings → *Where memory is kept*** shows where memory is and how many changes are waiting, with
 one switch. Off, the copy on the device is the record and nothing in the brain is removed. If you
