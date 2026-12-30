@@ -321,6 +321,9 @@ import { claimSeat, type WriterSeat } from './writer'
    the week as storage holds it until the owner says "use MEW here". */
 let following = false
 let seat: WriterSeat | null = null
+/** this tab took the seat and its launch read has not landed yet: its brain
+    outbox waits for it, so it starts on what that read found */
+let relaunching = false
 const WRITES = [
   'putBlocks',
   'deleteBlocks',
@@ -341,7 +344,9 @@ const WRITES = [
 ] as const
 /** Every write door of the storage, shut while this tab follows, so no
     path (a timer, a listener, a promise from before a takeover) writes past
-    it; the writer's writes tell the followers to read storage again. */
+    it; the writer's writes tell the followers to read storage again. The
+    brain outbox writes its ledger through its own connection: `ready` below
+    stands it still while following, and persistMemory sends it nothing. */
 function writerOnly<T extends object>(port: T): T {
   const out = { ...port } as Record<string, unknown>
   for (const key of WRITES) {
@@ -424,9 +429,11 @@ const records = createBrainSync({
     return true
   },
   reconciled: async () => {
-    if (isTauri()) await writeBackup(await storage.exportJson())
+    if (isTauri() && !following) await writeBackup(await storage.exportJson())
   },
-  ready: () => useMew.getState().hydrated,
+  /* one tab keeps the brain (task 77): a tab that follows sends, reads and
+     adopts nothing, and a round in flight when the seat moved stops there */
+  ready: () => useMew.getState().hydrated && !following && !relaunching,
   now: () => Date.now(),
   onClose: registerCloseFlush,
   adopt: (batch) => useMew.getState().adoptBrainRecords(batch),
@@ -1944,8 +1951,16 @@ export const useMew = create<MewState>((set, get) => {
     if (reread) clearTimeout(reread)
     reread = null
     preMutationSnapshot = null
+    /* the brain outbox sees this tab not ready until the read lands, then
+       boots on it (also in a tab that wrote before and followed since) */
+    relaunching = true
     set({ writerSeat: 'writer' })
-    return (leading = get().hydrate())
+    return (leading = get()
+      .hydrate()
+      .finally(() => {
+        relaunching = false
+        records.observe()
+      }))
   }
 
   /* persistence helpers (fire-and-forget; IndexedDB failures must never block the week) */
@@ -1959,6 +1974,7 @@ export const useMew = create<MewState>((set, get) => {
      the plain way, and the next boot's safety net marks again any page that
      had already landed */
   const persistMemory = (evs: MewState['memory']) => {
+    if (following) return // the ledger is outside writerOnly
     if (brainRecordsOn())
       records.save(evs).catch((err) => {
         log.warn('brain-outbox/save', { note: 'saved on the device without a mark' }, err)
@@ -1971,7 +1987,7 @@ export const useMew = create<MewState>((set, get) => {
      a drift mark, a stated preference) — the only path that retracts a logged
      event (memory is otherwise append-only). */
   const persistDeleteMemory = (ids: string[]) => {
-    if (!ids.length) return
+    if (!ids.length || following) return
     if (brainRecordsOn())
       records.remove(ids).catch((err) => {
         log.warn('brain-outbox/remove', { note: 'removed on the device without a mark' }, err)
@@ -10317,6 +10333,9 @@ export const useMew = create<MewState>((set, get) => {
       if (receipt)
         msgs.push(choicesMsg(receipt, [{ id: 'undo', label: 'undo that', reply: 'undo that' }]))
       if (msgs.length) post(msgs)
+      /* the ledger wrote these rows on its own connection: tell the tabs
+         that follow to read storage again */
+      if (!following && (put.length || del.length || stamp?.ids.length)) seat?.changed()
     },
     brainMovedIn(move) {
       const line = movedInLine(move)

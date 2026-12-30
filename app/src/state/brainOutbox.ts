@@ -638,8 +638,14 @@ export function createBrainOutbox(deps: BrainSyncDeps): BrainSync {
     const bases = new Map((await s.base(key)).map((b) => [b.slug, b]))
     const retired = await s.retiredAt()
     for (const row of rows) {
-      /* the switch, the brain or the boot changed under us: stop here */
-      if (!brainRecordsOn() || gen !== generation || deps.brainKey() !== key || !deps.brainOn())
+      /* the switch, the brain, the boot or the seat changed under us: stop here */
+      if (
+        !brainRecordsOn() ||
+        !deps.ready() ||
+        gen !== generation ||
+        deps.brainKey() !== key ||
+        !deps.brainOn()
+      )
         return
       const base = bases.get(row.slug)
       /* the brain's page does not read: it stays exactly as it is, and the
@@ -1052,7 +1058,11 @@ export function createBrainOutbox(deps: BrainSyncDeps): BrainSync {
     const s = st()
     const device = await by()
     const moved = () =>
-      !brainRecordsOn() || gen !== generation || deps.brainKey() !== key || !deps.brainOn()
+      !brainRecordsOn() ||
+      !deps.ready() ||
+      gen !== generation ||
+      deps.brainKey() !== key ||
+      !deps.brainOn()
     let state = await s.syncState(key)
     const metaPage = await deps.brain.getPage(META_SLUG)
     if (moved()) return

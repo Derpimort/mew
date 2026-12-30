@@ -14,14 +14,39 @@
 
 import 'fake-indexeddb/auto'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import type { Block, ChatMessage, Settings } from '../../domain/types'
+import type { BrainPage, BrainRecordPage } from '../../adapters/brain/types'
+import { META_SLUG, RECORD_V } from '../../adapters/brain/records'
+import { renderRecord } from '../../adapters/brain/recordRender'
+import type { OutboxLedger } from '../../adapters/brain/syncStore'
+import { RECONCILE_EVERY_MS } from '../../domain/memorySync'
+import type { Block, ChatMessage, MemoryEvent, Settings } from '../../domain/types'
 import { DEFAULT_SETTINGS } from '../../domain/types'
 import { mealClassOf } from '../../domain/sustenance'
 import { aiAdapterMock, brainMock, desktopMock, notifyMock } from './storeHarness'
 
 const cal = vi.hoisted(() => ({ created: 0, deleted: [] as string[], listed: 0 }))
-/** hold the next storage read's answer until this settles (a slow disk) */
-const slow = vi.hoisted(() => ({ next: null as Promise<void> | null }))
+/** hold the next storage read's answer until this settles (a slow disk);
+    with `tab` set, the next read of that tab only */
+const slow = vi.hoisted(() => ({ next: null as Promise<void> | null, tab: null as number | null }))
+/* the brain both tabs reach, and what each tab asked of it and wrote to its
+   outbox ledger. A tab's ports are made as its store module loads, so they
+   carry the tab's number; a ledger opens later, so each has its own count,
+   in the order the tabs opened them. */
+const br = vi.hoisted(() => ({
+  /** the tab whose store module is loading */
+  tab: 0,
+  pages: new Map<string, { body: string; updatedAt: number }>(),
+  stamp: 0,
+  calls: [] as { tab: number; call: string }[],
+  ledgers: [] as { writes: number }[],
+  /** hold this tab's next brain call (or its next that starts with `call`)
+      until `until` settles */
+  hold: null as { tab: number; call?: string; until: Promise<void> } | null,
+  /** the brain's clock: never twice the same instant */
+  now(): number {
+    return (this.stamp = Math.max(Date.now(), this.stamp + 1))
+  },
+}))
 
 /* the real Dexie storage, whose next read can be held */
 vi.mock('../../adapters/storage', async (real) => {
@@ -29,12 +54,13 @@ vi.mock('../../adapters/storage', async (real) => {
   return {
     ...mod,
     createDexieStorage: () => {
+      const tab = br.tab
       const port = mod.createDexieStorage()
       return {
         ...port,
         load: async () => {
-          const held = slow.next
-          slow.next = null
+          const held = slow.tab === null || slow.tab === tab ? slow.next : null
+          if (held) slow.next = slow.tab = null
           const loaded = await port.load()
           if (held) await held
           return loaded
@@ -43,9 +69,88 @@ vi.mock('../../adapters/storage', async (real) => {
     },
   }
 })
+/* the outbox's own ledger (its own connection to the same database), with
+   each write counted */
+vi.mock('../../adapters/brain/syncStore', async (real) => {
+  const mod = await real<typeof import('../../adapters/brain/syncStore')>()
+  const writes = [
+    'putRemoteLogs',
+    'putMemory',
+    'deleteMemory',
+    'foldMemory',
+    'mark',
+    'settle',
+    'retry',
+    'takeDeviceId',
+    'restored',
+    'adopt',
+    'reseed',
+    'setSyncState',
+  ] as const
+  return {
+    ...mod,
+    createDexieOutboxLedger: (): OutboxLedger => {
+      const ledger = mod.createDexieOutboxLedger()
+      const count = { writes: 0 }
+      br.ledgers.push(count)
+      const out: Record<string, unknown> = { ...ledger }
+      for (const key of writes) {
+        const write = ledger[key] as (...a: unknown[]) => Promise<void>
+        out[key] = (...a: unknown[]) => {
+          count.writes++
+          return write.apply(ledger, a)
+        }
+      }
+      return out as unknown as OutboxLedger
+    },
+  }
+})
 vi.mock('../../adapters/desktop', () => desktopMock())
 vi.mock('../../adapters/notify', () => notifyMock())
-vi.mock('../../adapters/brain/gbrainHttp', () => brainMock())
+/* gbrain as the pinned server keeps pages: an identical put moves nothing,
+   and the feed looks a minute behind its cursor */
+vi.mock('../../adapters/brain/gbrainHttp', () => ({
+  createGbrainHttp: (cfg: { enabled: () => boolean }) => {
+    const tab = br.tab
+    const iso = (ms: number) => new Date(ms).toISOString()
+    const ask = async (call: string) => {
+      if (!cfg.enabled()) throw new Error('brain is not enabled')
+      br.calls.push({ tab, call })
+      const hold = br.hold
+      if (hold?.tab !== tab || !call.startsWith(hold.call ?? '')) return
+      br.hold = null
+      await hold.until
+    }
+    return {
+      ...brainMock().createGbrainHttp(),
+      async putRecord(page: BrainRecordPage) {
+        await ask(`put ${page.slug}`)
+        if (br.pages.get(page.slug)?.body === page.body) return
+        br.pages.set(page.slug, { body: page.body, updatedAt: br.now() })
+      },
+      async getPage(slug: string): Promise<BrainPage | null> {
+        await ask(`get ${slug}`)
+        const p = br.pages.get(slug)
+        return p ? { slug, body: p.body, updatedAt: iso(p.updatedAt) } : null
+      },
+      /* a boot reads the whole feed with the deleted pages: 'list all' */
+      async listChanged(after?: string, opts?: { includeDeleted?: boolean }) {
+        await ask(opts?.includeDeleted ? 'list all' : 'list')
+        const since = after ? Date.parse(after) - 60_000 : Number.NEGATIVE_INFINITY
+        const pages = [...br.pages.entries()]
+          .filter(([, p]) => p.updatedAt > since)
+          .sort(([, x], [, y]) => x.updatedAt - y.updatedAt)
+          .map(([slug, p]) => ({ slug, updatedAt: iso(p.updatedAt), deletedAt: null }))
+        const last = pages.at(-1)?.updatedAt
+        const cursor = !after ? (last ?? null) : !last || last < after ? after : last
+        return { pages, cursor }
+      },
+      async restorePage(slug: string) {
+        await ask(`restore ${slug}`)
+      },
+    }
+  },
+}))
 vi.mock('../../adapters/model/aiAdapter', () => aiAdapterMock())
 vi.mock('../../adapters/calendar/google', () => ({
   googleAccount: () => ({
@@ -166,7 +271,11 @@ async function storage() {
   return createDexieStorage()
 }
 /** the profile as it stands before any tab opens */
-async function profile(settings: Partial<Settings> = {}, blocks: Block[] = WEEK) {
+async function profile(
+  settings: Partial<Settings> = {},
+  blocks: Block[] = WEEK,
+  memory: MemoryEvent[] = []
+) {
   await (
     await storage()
   ).importJson(
@@ -174,16 +283,22 @@ async function profile(settings: Partial<Settings> = {}, blocks: Block[] = WEEK)
       blocks,
       captures: [],
       chat: [],
-      memory: [],
+      memory,
       settings: { ...DEFAULT_SETTINGS, sustenance: 'off', ...settings },
     })
   )
 }
 const stored = async () => (await storage()).load()
+/* tabs are numbered across the file, so a tab left from an earlier test
+   never counts as one of this test's */
+let opened = 0
+const tabNo = new Map<Store, number>()
 /** a tab opens: its own module instance of the store, over the same storage */
 async function openTab(): Promise<Store> {
   vi.resetModules()
+  br.tab = ++opened
   const { useMew } = await import('../store')
+  tabNo.set(useMew, br.tab)
   await useMew.getState().startProfile()
   tabs.push(useMew)
   return useMew
@@ -207,6 +322,12 @@ beforeEach(async () => {
   cal.deleted = []
   cal.listed = 0
   tabs = []
+  br.pages.clear()
+  br.calls = []
+  br.ledgers = []
+  br.hold = null
+  br.stamp = 0
+  slow.next = slow.tab = null
   await new Promise<void>((done) => {
     const req = indexedDB.deleteDatabase('mew')
     req.onsuccess = req.onerror = req.onblocked = () => done()
@@ -397,5 +518,173 @@ describe('two-tabs: one writer per profile', () => {
     b.getState().toggleComplete('review')
     await landed()
     expect((await stored()).blocks.map((x) => x.id)).not.toContain('gym')
+  })
+})
+
+/* ── with brain records on (MEMORY S4-S6) ───────────────────────────── */
+
+const BRAIN_ON = {
+  brainEnabled: true,
+  brainUrl: 'http://brain.example.test:3131',
+  brainRecords: true,
+} as Partial<Settings>
+/* standing rules told before today */
+const rule = (match: string, value: string, hour: number): MemoryEvent => ({
+  id: `pref-${match}`,
+  ts: new Date(2026, 5, 9, hour).getTime(),
+  kind: 'preference',
+  dayKey: '2026-06-09',
+  pref: { kind: 'time-default', match, value, stated: '' },
+})
+const GYM_RULE = rule('gym', 'starts 07:00', 18)
+/** what a tab asked of the brain, from the `from`th call on */
+const asked = (tab: Store, from = 0) =>
+  br.calls
+    .slice(from)
+    .filter((c) => c.tab === tabNo.get(tab))
+    .map((c) => c.call)
+/** the gym rule a tab plans with: its newest */
+const gymRule = (tab: Store) =>
+  tab
+    .getState()
+    .memory.filter((e) => e.kind === 'preference' && e.pref?.match === 'gym')
+    .at(-1)?.pref?.value
+/** the owner changes a page in the brain by hand */
+function editOnBrain(slug: string, from: string, to: string) {
+  const page = br.pages.get(slug)!
+  br.pages.set(slug, { body: page.body.replaceAll(from, to), updatedAt: br.now() })
+}
+const ruleSlug = () => [...br.pages.keys()].find((slug) => slug.startsWith('pref/'))
+
+/** The brain MEW moved into, and a profile with records on. The outbox's
+    tick is a five-minute interval, faked here. */
+async function recordsOn(memory: MemoryEvent[]) {
+  vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] })
+  vi.setSystemTime(at(7))
+  const meta = renderRecord({
+    rec: 'meta',
+    format: RECORD_V,
+    brainId: 'brain-one',
+    migratedAt: Date.now(),
+  })
+  br.pages.set(META_SLUG, { body: meta.body, updatedAt: br.now() })
+  await profile(BRAIN_ON, WEEK, memory)
+}
+/** A writes with records on: its outbox boots, and lands the rule on the
+    brain. */
+async function writerWithRule() {
+  await recordsOn([GYM_RULE])
+  const a = await openTab()
+  await until(() => ruleSlug() !== undefined, "A's outbox landed the rule on the brain")
+  await landed()
+  /* the one ledger open is A's */
+  expect(br.ledgers).toHaveLength(1)
+  return { a, aLedger: br.ledgers[0], slug: ruleSlug()! }
+}
+
+describe('two-tabs: with brain records on, one tab keeps the brain', () => {
+  it("a tab that lost the seat runs no brain outbox, and the writer takes the brain's change", async () => {
+    vi.stubGlobal('window', new EventTarget())
+    const { a, aLedger, slug } = await writerWithRule()
+    const b = await openTab()
+    await b.getState().takeOverHere()
+    await until(() => a.getState().writerSeat === 'follower', 'A follows')
+    await until(() => asked(b).includes('list all'), "B's outbox booted")
+    await landed()
+    const from = br.calls.length
+    const aWrites = aLedger.writes
+
+    /* taps left in A log a completion, and turn a rule away and back (a
+       memory row written, then removed); the owner changes the rule in the
+       brain; five minutes on, each outbox's tick comes, and A's window gets
+       the focus */
+    a.getState().toggleComplete('review')
+    a.getState().forgetRule('deep work')
+    a.getState().reEnableRule('deep work')
+    editOnBrain(slug, 'starts 07:00', 'starts 08:00')
+    await vi.advanceTimersByTimeAsync(RECONCILE_EVERY_MS)
+    window.dispatchEvent(new Event('focus'))
+    await until(() => gymRule(b) === 'starts 08:00', "the writer took the brain's change")
+    await landed()
+
+    expect(asked(a, from), 'A asks nothing of the brain').toEqual([])
+    expect(aLedger.writes - aWrites, 'A writes nothing to the ledger').toBe(0)
+    /* A shows the change, read from storage */
+    await until(() => gymRule(a) === 'starts 08:00', 'A shows the change')
+
+    /* A takes the seat back: its outbox boots again, and B's stands still */
+    const back = br.calls.length
+    await a.getState().takeOverHere()
+    await until(() => asked(a, back).includes('list all'), "A's outbox booted again")
+    await landed()
+    const after = br.calls.length
+    await vi.advanceTimersByTimeAsync(RECONCILE_EVERY_MS)
+    await landed()
+    expect(asked(a, after)).toContain('list')
+    expect(asked(b, after), 'B asks nothing of the brain').toEqual([])
+  })
+
+  it('a brain round in flight when the seat moves stops at its next step', async () => {
+    const { a, aLedger, slug } = await writerWithRule()
+    const b = await openTab()
+    editOnBrain(slug, 'starts 07:00', 'starts 08:00')
+    /* A's five-minute round starts, and the brain is slow with its first answer */
+    let answer = () => {}
+    br.hold = { tab: tabNo.get(a)!, until: new Promise<void>((r) => (answer = r)) }
+    await vi.advanceTimersByTimeAsync(RECONCILE_EVERY_MS)
+    await until(() => br.hold === null, "A's round waits on the brain")
+    /* meanwhile B takes the seat, and its boot takes the change */
+    await b.getState().takeOverHere()
+    await until(() => a.getState().writerSeat === 'follower', 'A follows')
+    await until(() => gymRule(b) === 'starts 08:00', "B took the brain's change")
+    await landed()
+    const from = br.calls.length
+    const aWrites = aLedger.writes
+
+    answer()
+    await landed()
+    expect(asked(a, from), 'A asks nothing more of the brain').toEqual([])
+    expect(aLedger.writes - aWrites, 'A writes nothing to the ledger').toBe(0)
+  })
+
+  it('a send in flight when the seat moves is the last one that tab makes', async () => {
+    await recordsOn([GYM_RULE, rule('swim', 'starts 06:00', 19)])
+    /* A's boot sends both rules, and the brain is slow with the first */
+    let answer = () => {}
+    br.hold = { tab: opened + 1, call: 'put', until: new Promise<void>((r) => (answer = r)) }
+    const a = await openTab()
+    await until(() => br.hold === null, "A's first send waits on the brain")
+    const b = await openTab()
+    await b.getState().takeOverHere()
+    await until(() => a.getState().writerSeat === 'follower', 'A follows')
+    const from = br.calls.length
+    answer()
+    await landed()
+    expect(asked(a, from), 'A sends nothing more').toEqual([])
+    /* the writer sends both */
+    await until(
+      () => [...br.pages.keys()].filter((slug) => slug.startsWith('pref/')).length === 2,
+      'both rules landed'
+    )
+  })
+
+  it('a tab that takes the seat starts its brain outbox on what its launch read', async () => {
+    const { a, slug } = await writerWithRule()
+    const b = await openTab()
+    /* the owner changes the rule in the brain while B follows */
+    editOnBrain(slug, 'starts 07:00', 'starts 08:00')
+    /* B takes the seat, and its launch read is slow to come back */
+    let answer = () => {}
+    slow.tab = tabNo.get(b)!
+    slow.next = new Promise<void>((r) => (answer = r))
+    const taking = b.getState().takeOverHere()
+    await until(() => a.getState().writerSeat === 'follower', 'A follows')
+    await landed()
+    answer()
+    await taking
+    await until(() => gymRule(b) === 'starts 08:00', "B took the brain's change")
+    expect(
+      b.getState().chat.filter((m) => m.role === 'mew' && /^From your brain/.test(m.body))
+    ).toHaveLength(1)
   })
 })
