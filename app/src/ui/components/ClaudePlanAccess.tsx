@@ -107,7 +107,7 @@ export function ClaudePlanAccessCard({
     <Button
       variant="chip"
       size="sm"
-      onClick={() => onKeysAside?.(view.chip === 'aside')}
+      onClick={() => onKeysAside?.(view.chip !== 'back')}
       disabled={checking}
     >
       {CLAUDE_ROUTE_CHIPS[view.chip]}

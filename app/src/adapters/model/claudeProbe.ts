@@ -67,12 +67,18 @@ export function claudeProbeFix(desktop: boolean, probe?: AgentProbe | null): str
 /* Task 195, the manager's ruling on review round 2: what the card says of the environment
    MEW starts Claude Code in, from the probe. Nothing is set aside without the owner's tap:
    a key or token in MEW's environment that sits above a plan sign-in is said, with one chip
-   that offers the plan here, and after the tap one chip takes it back. */
+   that offers the plan here (round 3: or above a token sign-in, with one chip that offers
+   that), and after the tap one chip takes it back. */
 
-/** The sign-ins Claude Code reports for the plan: `claude auth login`, or a token from
-    `claude setup-token`, which authenticates with the subscription. */
-const PLAN_METHODS = ['claude.ai', 'oauth_token']
+/** The sign-in Claude Code reports for the plan: `claude auth login`. Review round 3, as
+    ruled: Claude Code reports 'oauth_token' for a token from `claude setup-token` and for an
+    ANTHROPIC_AUTH_TOKEN alike (measured on 2.1.336), so a token is said as a token sign-in,
+    with no plan claim. */
+const PLAN_METHODS = ['claude.ai']
 const isPlanMethod = (method?: string | null) => !!method && PLAN_METHODS.includes(method)
+const TOKEN_METHOD = 'oauth_token'
+const TOKEN_READINGS =
+  'A token from claude setup-token counts toward your plan, and an ANTHROPIC_AUTH_TOKEN in its settings is billed where it sends its turns.'
 
 /** A sign-in Claude Code reports with the two set aside that ranks above a plan sign-in. */
 function asideWords(method: string): string {
@@ -87,9 +93,11 @@ const KEY_LINE =
 const SET_ASIDE_LINE =
   'As you chose, MEW sets any ANTHROPIC_API_KEY or ANTHROPIC_AUTH_TOKEN in its environment aside for the Claude Code it starts'
 
-/** The card's two chips: the offer, and the tap back. */
+/** The card's chips: the offer of the plan, the offer of a token sign-in of Claude Code's
+    own, and the tap back. */
 export const CLAUDE_ROUTE_CHIPS = {
   aside: 'Run on your plan here',
+  own: "Run on Claude Code's own sign-in here",
   back: 'Use the environment as it is',
 } as const
 
@@ -119,6 +127,12 @@ export function claudeRouteView(
         note: `${SET_ASIDE_LINE}, so these turns count toward your plan. Your shell and your Claude Code settings stay as they are.`,
         chip: 'back',
       }
+    if (probe.loggedIn && method === TOKEN_METHOD)
+      return {
+        said: null,
+        note: `${SET_ASIDE_LINE}. Claude Code then reports a token sign-in. ${TOKEN_READINGS}`,
+        chip: 'back',
+      }
     return {
       said: null,
       note: `${SET_ASIDE_LINE}.${
@@ -144,13 +158,22 @@ export function claudeRouteView(
       chip: null,
     }
   }
-  if (!probe.environmentKey || method !== 'api_key') return none
+  /* a key or token in MEW's environment is said whatever the method the status reports
+     (review round 3), but for the plan sign-in: where the status reports that, the card
+     says the plan as reported */
+  if (!probe.environmentKey || isPlanMethod(method)) return none
   const aside = probe.asideMethod
   if (isPlanMethod(aside))
     return {
       said: 'signed in with the key in your environment',
       note: `${KEY_LINE} Your Claude plan is signed in too: on your plan here, MEW sets those two aside for the Claude Code it starts, and your shell and your Claude Code settings stay as they are. Claude Code then signs in with your plan wherever its own settings send it.`,
       chip: keysAside ? null : 'aside',
+    }
+  if (aside === TOKEN_METHOD)
+    return {
+      said: 'signed in with the key in your environment',
+      note: `${KEY_LINE} Claude Code also holds a token sign-in of its own: to run on it here, MEW sets those two aside for the Claude Code it starts, and your shell and your Claude Code settings stay as they are. ${TOKEN_READINGS}`,
+      chip: keysAside ? null : 'own',
     }
   return {
     said: 'signed in with the key in your environment',
@@ -167,6 +190,7 @@ export const CLAUDE_NOTE_CODES = [
   'ANTHROPIC_AUTH_TOKEN',
   'ANTHROPIC_BASE_URL',
   'claude auth login',
+  'claude setup-token',
 ]
 
 /** How the card words Claude Code's sign-in: the route's own words where it has them
