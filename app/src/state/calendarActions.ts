@@ -216,7 +216,9 @@ export function disconnectCalendar(d: CalendarDeps, calId: string): void {
   d.persistSettings(settings)
   d.persistBlocks(blocks)
   if (!wasLiveGoogle) return // .ics imports have nothing remote to clean up
-  /* best-effort: remove the events MEW pushed there, then forget the ledger */
+  /* best-effort: remove the events MEW pushed there that the ledger holds,
+     the sync window's (earlier ones stay as the calendar's history, task
+     198), then forget the ledger */
   void (async () => {
     try {
       const map = (await d.storage.loadSyncMap()).filter((e) => e.calId === calId)

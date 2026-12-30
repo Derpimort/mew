@@ -118,13 +118,19 @@ function hashOf(b: PushEventBody): string {
   return `${b.title}|${b.dayKey}|${b.startMin}|${b.endMin}`
 }
 
+/** where a ledger row's event sits: its day and times, read from the right
+    of the hash (a title may hold a '|') */
+const slotOf = (hash: string): string => hash.split('|').slice(-3).join('|')
+
 /** The push plan: what each calendar should see against what was pushed.
-    `forget` names the ledger rows whose block still exists and would be seen
-    there, on a day outside the window (task 198, decision 59). Its event
-    stays on the calendar as it is, since time passing removes nothing from
-    the owner's calendar, and the row is forgotten. A row whose block the
-    owner removed, or that the routing no longer shows there, plans its
-    DELETE as before. */
+    `forget` names the ledger rows whose block would be seen there on a day
+    outside the window and still sits where its event is (task 198, decision
+    59): time passing removes nothing from the owner's calendar, so the
+    event stays as it is and the row is forgotten. A block moved from where
+    its event is to a day outside the window takes its event off, since an
+    event where nothing is planned is a false entry, and its new day gets one
+    when it enters the window. A row whose block the owner removed, or that
+    the routing no longer shows there, plans its DELETE as before. */
 export function planPush(
   blocks: Block[],
   matrix: RoutingMatrix,
@@ -141,7 +147,8 @@ export function planPush(
   const byId = new Map(blocks.map((b) => [b.id, b]))
   const mapByKey = new Map(syncMap.map((s) => [s.id, s]))
   const desired = new Map<string, PushEventBody & { calId: string; blockId: string }>()
-  const outside = new Set<string>()
+  /* the rows' keys outside the window, each with the slot it would be seen at */
+  const outside = new Map<string, string>()
 
   for (const cal of calendars) {
     if (cal.readOnly) continue
@@ -150,7 +157,7 @@ export function planPush(
       if (!block || block.external) continue // never push external events back
       if (isAllDay(block)) continue // nor an all-day label — even one adopted as native (#27)
       if (ev.dayKey < window.startKey || ev.dayKey >= window.endKey) {
-        outside.add(`${ev.blockId}:${cal.id}`)
+        outside.set(`${ev.blockId}:${cal.id}`, `${ev.dayKey}|${ev.startMin}|${ev.endMin}`)
         continue
       }
       desired.set(`${ev.blockId}:${cal.id}`, {
@@ -181,7 +188,7 @@ export function planPush(
   }
   for (const have of syncMap) {
     if (desired.has(have.id)) continue
-    if (outside.has(have.id)) forget.push(have.id)
+    if (outside.get(have.id) === slotOf(have.hash)) forget.push(have.id)
     else
       ops.push({ kind: 'delete', calId: have.calId, blockId: have.blockId, eventId: have.eventId })
   }
@@ -252,8 +259,8 @@ export async function runSync(deps: SyncDeps): Promise<SyncReport> {
        so the plan re-CREATES those blocks instead of trusting a ghost.
      The run reads the ledger rows of the calendars it syncs alone. A calendar
      disconnected meanwhile is its disconnect's to clean up: that deletes
-     MEW's events there, then forgets the rows. A run that planned those rows
-     too sent each event a second DELETE. */
+     MEW's events there (the window's), then forgets the rows. A run that
+     planned those rows too sent each event a second DELETE. */
   const synced = new Set(deps.calendars.map((c) => c.id))
   const rawMap = (await deps.loadSyncMap()).filter((s) => synced.has(s.calId))
   const claimed = adoptRemoteLedger(rawMap, allRemote, deps.getBlocks())
