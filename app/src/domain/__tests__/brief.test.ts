@@ -12,7 +12,7 @@ import {
   pickMorningRisk,
 } from '../nudges/brief'
 import type { Insights } from '../insights'
-import type { Block, MemoryEvent } from '../types'
+import type { Block, MemoryEvent, PrefPayload } from '../types'
 
 const D = '2026-06-09'
 
@@ -109,6 +109,163 @@ describe('composeMorningBrief — three lines: shape, first block, the one risk'
     expect(body.split('\n')[2]).toBe(
       'one thing: a clean runway — no overlaps, nothing due. your mornings usually hold; use them well'
     )
+  })
+})
+
+/* task 104: the brief reads the morning it opens. "first up" is the next block
+   that has not started yet, and yesterday's open blocks are named, highest
+   rank first, so a missed day is in the brief and never vanishes */
+describe('task 104: the brief knows the morning and yesterday', () => {
+  const Y = '2026-06-08'
+  const rank = (match: string, n: number): PrefPayload => ({
+    kind: 'priority',
+    match,
+    value: String(n),
+    stated: `${match} ${n}`,
+    spec: { t: 'priority', rank: n },
+  })
+  const PRIORITIES = [
+    rank('fitness', 1),
+    rank('paperwork', 2),
+    rank('work', 3),
+    rank('personal time', 4),
+  ]
+
+  it('first up at 8:30 is the next block that has not started, past a 6:45 block still open', () => {
+    const blocks = [
+      mk({
+        id: 'p',
+        title: 'Personal time',
+        tag: 'private',
+        startMin: 6 * 60 + 45,
+        endMin: 8 * 60 + 15,
+      }),
+      mk({ id: 's', title: 'Team sync', startMin: 9 * 60, endMin: 12 * 60 }),
+    ]
+    const { body } = composeMorningBrief(blocks, D, cold, { nowMin: 8 * 60 + 30 })
+    expect(body.split('\n')[1]).toBe('first up: Team sync at 9:00')
+  })
+
+  it('a block started early is under way, so first up is the one after it', () => {
+    const blocks = [
+      mk({ id: 'a', title: 'Deck', startMin: 9 * 60, endMin: 10 * 60, startedAt: 1 }),
+      mk({ id: 'b', title: 'Review', startMin: 10 * 60, endMin: 11 * 60 }),
+    ]
+    const { body } = composeMorningBrief(blocks, D, cold, { nowMin: 8 * 60 + 50 })
+    expect(body.split('\n')[1]).toBe('first up: Review at 10:00')
+  })
+
+  it('with every open block already begun, first up says the day holds nothing more to start', () => {
+    const blocks = [
+      mk({ id: 'p', title: 'Personal time', startMin: 6 * 60 + 45, endMin: 8 * 60 + 15 }),
+    ]
+    const { body } = composeMorningBrief(blocks, D, cold, { nowMin: 8 * 60 + 30 })
+    expect(body.split('\n')[1]).toBe('first up: nothing more starts today')
+  })
+
+  it("yesterday's open blocks: the count and each by name, highest rank first, then the risk", () => {
+    const blocks = [
+      mk({ id: 't', title: 'Team sync', startMin: 9 * 60, endMin: 12 * 60 }),
+      /* yesterday, in day order: paperwork 5:30, partner time 19:30, personal time 21:00 */
+      mk({
+        id: 'pw',
+        dayKey: Y,
+        title: 'Paperwork',
+        tag: 'private',
+        startMin: 5 * 60 + 30,
+        endMin: 6 * 60 + 30,
+      }),
+      mk({
+        id: 'pa',
+        dayKey: Y,
+        title: 'Partner time',
+        tag: 'private',
+        startMin: 19 * 60 + 30,
+        endMin: 20 * 60 + 30,
+      }),
+      mk({
+        id: 'pe',
+        dayKey: Y,
+        title: 'Personal time',
+        tag: 'private',
+        startMin: 21 * 60,
+        endMin: 21 * 60 + 45,
+      }),
+      /* yesterday's done blocks, its meal, a meeting and a series' own day stay with it */
+      mk({
+        id: 'd1',
+        dayKey: Y,
+        title: 'Gaming',
+        status: 'done',
+        startMin: 16 * 60 + 45,
+        endMin: 17 * 60 + 30,
+      }),
+      mk({
+        id: 'm',
+        dayKey: Y,
+        title: 'Dinner',
+        tag: 'private',
+        startMin: 18 * 60 + 45,
+        endMin: 19 * 60 + 30,
+      }),
+      mk({
+        id: 'x',
+        dayKey: Y,
+        title: 'Board call',
+        external: { calId: 'work', eventId: 'board' },
+        startMin: 14 * 60,
+        endMin: 15 * 60,
+      }),
+      mk({
+        id: 'r',
+        dayKey: Y,
+        title: 'Standup',
+        recurringBlockId: 'series-1',
+        startMin: 8 * 60,
+        endMin: 8 * 60 + 15,
+      }),
+    ]
+    const { body } = composeMorningBrief(blocks, D, cold, {
+      nowMin: 8 * 60 + 30,
+      prefs: PRIORITIES,
+    })
+    const lines = body.split('\n')
+    expect(lines).toHaveLength(4)
+    expect(lines.slice(1)).toEqual([
+      'first up: Team sync at 9:00',
+      'from yesterday: three still open — Paperwork, Personal time and Partner time',
+      'one thing: a clean runway — no overlaps, nothing due',
+    ])
+  })
+
+  it('more than three from yesterday: the first three by name and the rest counted', () => {
+    const titles = ['Paperwork', 'Personal time', 'Partner time', 'Letters', 'Filing']
+    const blocks = titles.map((title, i) =>
+      mk({
+        id: `y${i}`,
+        dayKey: Y,
+        title,
+        tag: 'private',
+        startMin: (10 + i) * 60,
+        endMin: (10 + i) * 60 + 30,
+      })
+    )
+    const { body } = composeMorningBrief(blocks, D, cold, {
+      nowMin: 8 * 60 + 30,
+      prefs: PRIORITIES,
+    })
+    expect(body.split('\n')[2]).toBe(
+      'from yesterday: five still open — Paperwork, Personal time, Partner time and two more'
+    )
+  })
+
+  it('a yesterday with nothing open keeps the brief at its three lines', () => {
+    const blocks = [mk({}), mk({ id: 'y', dayKey: Y, status: 'done' })]
+    const { body } = composeMorningBrief(blocks, D, cold, {
+      nowMin: 8 * 60 + 30,
+      prefs: PRIORITIES,
+    })
+    expect(body.split('\n')).toHaveLength(3)
   })
 })
 

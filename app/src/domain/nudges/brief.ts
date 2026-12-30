@@ -5,7 +5,7 @@
    voice suite pins that word set absent. The engine owns WHEN these fire
    (once per day, persisted key); this file only says WHAT the day looks like. */
 
-import type { Block, MemoryEvent } from '../types'
+import type { Block, MemoryEvent, PrefPayload } from '../types'
 import type { Insights } from '../insights'
 import { blocksForDay, isAllDay, isBackground, openItems, overlaps, plannedDeepMin } from '../week'
 import { fmtTime, hoursLabel, spell } from '../time'
@@ -57,10 +57,18 @@ export function pickMorningRisk(blocks: Block[], todayKey: string): string | nul
 /** Three lines to open the day: today's shape, the first block, the one risk.
     A clean day gets a clean-runway line, flavored with the user's own winning
     band when insights hold one (cold start ⇒ the plain kind line). */
+/** What the brief reads of the moment it opens (task 104): the minute, for
+    "first up", and the owner's rules, for the order of yesterday's open blocks. */
+export interface BriefAt {
+  nowMin?: number
+  prefs?: readonly PrefPayload[]
+}
+
 export function composeMorningBrief(
   blocks: Block[],
   todayKey: string,
-  insights: Insights
+  insights: Insights,
+  _at: BriefAt = {}
 ): { body: string } {
   /* the day's shape is its timed blocks — an all-day label spans no clock */
   const day = blocksForDay(blocks, todayKey).filter((b) => !b.optional && !isAllDay(b))
