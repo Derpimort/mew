@@ -98,6 +98,12 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   date ("june 15"). "10am to 2" ends at 14:00, a range past midnight runs on into the next day, an
   end before its start gets one question, and a time that has already passed today lands as asked
   with tomorrow one tap away.
+- Text that someone else wrote reaches MEW's model as a quote that names where it came from, in
+  the week the model reads with each message and in what its planning tools return. A
+  calendar's event reads as `[calendar "Work"] "Quarterly review"` and a line your brain recalls
+  as `[brain] "…"`, so a newline, a quote mark or a tag in an invite's title stays inside its
+  quote, and the model takes what to do from your own message. Your own blocks, every screen and
+  MEW's answers without a model read every title as written.
 - An ask now lands even when the day you named is full. "Block 1h for taxes today" at 22:00 holds
   22:00–23:00, says it runs 30 minutes past your usual end, and puts tomorrow morning beside it as
   one tap; that tap moves the same block, and one undo brings it back. Moves, copies, the inbox,
@@ -215,9 +221,15 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   is named as keeping its time, and a span into the next year carries its years. "Across the whole
   series" with a day named that holds a one-off leaves that one-off where it is and says how to
   take each.
+- Signing out of ChatGPT clears the saved sign-in at once, even while a renewal waits on a network
+  that stops answering, so quitting MEW right after leaves this device signed out. A renewal that
+  ends after a sign-out saves nothing, in this window or in a second MEW window, and a renewal
+  leaves alone a sign-in that another window saved meanwhile. Signing out waits at most 3 seconds
+  for OpenAI to confirm the revoke; past that, Settings asks you to confirm in ChatGPT and the
+  revoke goes on in the background.
 - Signing out of ChatGPT always signs this device out. MEW clears the saved sign-in first and then
   tells OpenAI. A renewal still under way at that moment, or a sign-in that finishes after it,
-  leaves the device signed out, and on a stalled network the sign-out waits 30 seconds at most. The
+  leaves the device signed out, and on a stalled network the sign-out waits 3 seconds at most. The
   desktop app also holds firmer against other programs on your computer: a Google or ChatGPT
   sign-in finishes only on the reply that carries the code MEW sent, Claude Code reads each message
   you send as your own words, and MEW's local tool server closes a slow connection after a short
