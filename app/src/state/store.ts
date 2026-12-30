@@ -1901,11 +1901,17 @@ export const useMew = create<MewState>((set, get) => {
   /* Task 77: the two sides of one writer per profile (writer.ts). */
   let reread: ReturnType<typeof setTimeout> | null = null
   let leading: Promise<void> | null = null
+  /** bumped at each change of seat: a read begun before one is stale */
+  let seatTurn = 0
   /** The week as storage holds it, for a tab that follows: no heal and no
       pass, which are the writer's. */
   async function readStored() {
+    const turn = seatTurn
     const loaded = await storage.load()
     const chatTotal = await storage.countChat().catch(() => loaded.chat.length)
+    /* this tab took the profile while it read: what the writer loaded
+       stands, and a write from this read would put back what it missed */
+    if (!following || turn !== seatTurn) return
     const settings = { ...DEFAULT_SETTINGS, ...(loaded.settings ?? {}) }
     set({
       blocks: loaded.blocks,
@@ -1923,6 +1929,7 @@ export const useMew = create<MewState>((set, get) => {
       had waiting, and shows what storage holds. */
   function follow(): Promise<void> {
     following = true
+    seatTurn++
     backupDirty = false
     if (backupTimer) clearTimeout(backupTimer)
     backupTimer = null
@@ -1933,6 +1940,7 @@ export const useMew = create<MewState>((set, get) => {
   /** This tab writes the profile now: it reads storage as a launch does. */
   function lead(): Promise<void> {
     following = false
+    seatTurn++
     if (reread) clearTimeout(reread)
     reread = null
     preMutationSnapshot = null

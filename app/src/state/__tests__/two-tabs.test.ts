@@ -20,7 +20,29 @@ import { mealClassOf } from '../../domain/sustenance'
 import { aiAdapterMock, brainMock, desktopMock, notifyMock } from './storeHarness'
 
 const cal = vi.hoisted(() => ({ created: 0, deleted: [] as string[], listed: 0 }))
+/** hold the next storage read's answer until this settles (a slow disk) */
+const slow = vi.hoisted(() => ({ next: null as Promise<void> | null }))
 
+/* the real Dexie storage, whose next read can be held */
+vi.mock('../../adapters/storage', async (real) => {
+  const mod = await real<typeof import('../../adapters/storage')>()
+  return {
+    ...mod,
+    createDexieStorage: () => {
+      const port = mod.createDexieStorage()
+      return {
+        ...port,
+        load: async () => {
+          const held = slow.next
+          slow.next = null
+          const loaded = await port.load()
+          if (held) await held
+          return loaded
+        },
+      }
+    },
+  }
+})
 vi.mock('../../adapters/desktop', () => desktopMock())
 vi.mock('../../adapters/notify', () => notifyMock())
 vi.mock('../../adapters/brain/gbrainHttp', () => brainMock())
@@ -349,5 +371,31 @@ describe('two-tabs: one writer per profile', () => {
     await landed()
     expect((await stored()).blocks.map((x) => x.id)).not.toContain('gym')
     expect(a.getState().writerSeat).toBe('writer') // the dead page never heard
+  })
+
+  it('a tab that gets the lock while it reads as a follower keeps what it loaded as the writer', async () => {
+    await profile()
+    const a = await openTab()
+    /* B opens as a follower, and its read of the week is slow to come back */
+    let answer = () => {}
+    slow.next = new Promise<void>((r) => (answer = r))
+    vi.resetModules()
+    const { useMew: b } = await import('../store')
+    const opening = b.getState().startProfile()
+    await until(() => b.getState().writerSeat === 'follower', 'B follows')
+    /* meanwhile A takes the gym off the week, and then its page dies */
+    a.getState().removeBlock('gym')
+    await landed()
+    locks.crash()
+    await until(() => b.getState().writerSeat === 'writer', 'B writes')
+    await until(() => b.getState().hydrated, 'B loaded the week as the writer')
+    /* the read from before lands now: it must not take B back to the old week */
+    answer()
+    await opening
+    await landed()
+    expect(b.getState().blocks.map((x) => x.id)).not.toContain('gym')
+    b.getState().toggleComplete('review')
+    await landed()
+    expect((await stored()).blocks.map((x) => x.id)).not.toContain('gym')
   })
 })
