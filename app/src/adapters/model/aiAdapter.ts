@@ -13,8 +13,6 @@
    model, token ceiling, reasoning) read from the shared PROVIDER_CONTRACT
    (#149, #166). */
 
-/* first: zod's parser runs jitless before the SDK's first parse (SEC 3 rider) */
-import './zodJitless'
 import {
   streamText,
   smoothStream,

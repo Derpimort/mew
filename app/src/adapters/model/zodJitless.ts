@@ -1,10 +1,10 @@
-/* SEC 3 rider (task 115): the AI SDK parses every provider reply with zod, and zod's
-   first parse probes `new Function("")` for its compiled fast path. The webview's CSP
-   turns that probe away and reports a policy event on every first parse. jitless
-   sets zod to its plain parser from the start, so the probe is skipped. One zod copy
-   is in the lockfile (the SDK's peer and this direct dependency are the same one),
-   and aiAdapter imports this module first, ahead of any parse. */
+/* SEC 3 rider (task 115): the AI SDK builds its zod schemas as its chunk loads, and a
+   zod object schema built with zod's compiled fast path on probes `new Function("")`.
+   The page's CSP turns that probe away and reports a policy event on the first model
+   turn. zod reads this global object as its config when its own module loads, so
+   setting jitless here, from MEW's entry (main.tsx's first import), puts zod on its
+   plain parser before any chunk that carries zod has run, and the probe is skipped.
+   It imports nothing: a module that imported zod would load zod's chunk first. */
 
-import { config } from 'zod'
-
-config({ jitless: true })
+const g = globalThis as { __zod_globalConfig?: Record<string, unknown> }
+g.__zod_globalConfig = { ...g.__zod_globalConfig, jitless: true }

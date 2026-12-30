@@ -1,9 +1,13 @@
-/* SEC 3 rider (task 115): zod's first parse probed `new Function("")` for its compiled
-   fast path, and the webview's CSP reported every probe as a policy event. With zod
-   set jitless ahead of the SDK (zodJitless.ts, aiAdapter's first import), the Ollama
-   path's first reply parses with no Function built at all. The REAL SDK, on a stubbed
-   local wire, in a file of its own, so this is the first parse zod sees. */
+/* SEC 3 rider (task 115): zod probes `new Function("")` for its compiled fast path when
+   an object schema is built, and the page's CSP reports every probe as a policy event.
+   zodJitless.ts sets zod's global config (globalThis.__zod_globalConfig, which zod reads
+   as its module loads) from main.tsx's FIRST import, so it is set before any chunk that
+   carries zod runs. In the build the SDK's chunk loads ahead of aiAdapter's own code, so
+   a config() call from aiAdapter ran too late there (the browser check's CSP event);
+   the first test pins the entry order, the second runs the REAL SDK on a stubbed local
+   wire with the rider loaded first, in a file of its own. */
 
+import { readFileSync } from 'node:fs'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { ToolExecutor, WeekContext } from '../types'
 
@@ -50,6 +54,13 @@ afterEach(() => {
 })
 
 describe('zod runs jitless under the CSP', () => {
+  it("is the entry's first import, and imports nothing itself", () => {
+    const main = readFileSync(new URL('../../../main.tsx', import.meta.url), 'utf8')
+    expect(main.match(/^import .*$/m)?.[0]).toBe("import './adapters/model/zodJitless'")
+    const rider = readFileSync(new URL('../zodJitless.ts', import.meta.url), 'utf8')
+    expect(rider).not.toMatch(/^\s*import\b/m)
+  })
+
   it('the Ollama path parses its first reply with no Function built (no CSP probe)', async () => {
     /* every `new Function(...)` from here on, the module loads included */
     const built: unknown[][] = []
@@ -69,6 +80,9 @@ describe('zod runs jitless under the CSP', () => {
         ])
       )
     )
+    await import('../zodJitless') // as main.tsx does, first
+    const { config } = await import('zod')
+    expect(config().jitless).toBe(true)
     const { createAiAdapter } = await import('../aiAdapter')
     const adapter = createAiAdapter({
       provider: 'ollama',
