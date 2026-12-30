@@ -1394,8 +1394,10 @@ await page.screenshot({ path: path.join(outDir, 'minimum-week-end.png') })
 const lastHour = await aboveLine(page.locator('.nxb-hl').last())
 const gridEnd = await aboveLine(page.locator('[role="application"][aria-label^="week grid"]'))
 const dockEnd = await aboveLine(page.locator('.wk-dock'))
+/* the week block's own end: its last row is the week's summary, under the dock */
+const weekEnd = await aboveLine(page.locator('.nxs1'))
 console.log(
-  `week at 520x360 scrolled to the end: the line on screen ${lastHour.lineOnScreen}; px above its top: the last hour's label ${lastHour.gap}, the grid ${gridEnd.gap}, the dock ${dockEnd.gap}`
+  `week at 520x360 scrolled to the end: the line on screen ${lastHour.lineOnScreen}; px above its top: the last hour's label ${lastHour.gap}, the grid ${gridEnd.gap}, the dock ${dockEnd.gap}, the week block ${weekEnd.gap}`
 )
 assert(
   actionAt.shown,
@@ -1403,8 +1405,8 @@ assert(
 )
 assert(lastHour.lineOnScreen, "at 520x360 scrolled to the end, the line is at the stage's foot")
 assert(
-  lastHour.gap >= 0 && gridEnd.gap >= 0 && dockEnd.gap >= 0,
-  `at 520x360 scrolled to the end, the week is above the line: the last hour's label ${lastHour.gap} px, the grid ${gridEnd.gap} px, the dock ${dockEnd.gap} px`
+  lastHour.gap >= 0 && gridEnd.gap >= 0 && dockEnd.gap >= 0 && weekEnd.gap >= 0,
+  `at 520x360 scrolled to the end, the week is above the line: the last hour's label ${lastHour.gap} px, the grid ${gridEnd.gap} px, the dock ${dockEnd.gap} px, the week block ${weekEnd.gap} px`
 )
 await weekRoom.getByRole('button', { name: 'Focus view', exact: true }).click()
 await page
