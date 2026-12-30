@@ -165,11 +165,17 @@ export const PROVIDER_CONTRACT: Readonly<Record<ProviderKey, ProviderContract>> 
     results add. Prices change, so the line names none. A
     transport with its own access path adds its case here. */
 export function webResearchNote(
-  s: Pick<Settings, 'modelLocation' | 'remoteProvider' | 'anthropicKey' | 'openaiKey'>
+  s: Pick<
+    Settings,
+    'modelLocation' | 'remoteProvider' | 'anthropicKey' | 'openaiKey' | 'modelAccess'
+  >
 ): string {
   const table = "MEW's built-in evidence table"
   if (s.modelLocation === 'local')
     return `Your local model answers research questions from ${table}. Use an Anthropic or OpenAI key for live, cited web search.`
+  /* the ChatGPT plan's transport (#241) runs MEW's tools only */
+  if (s.remoteProvider === 'openai' && s.modelAccess === 'plan')
+    return `With your ChatGPT plan, research questions get answers from ${table}. An OpenAI key adds live, cited web search.`
   const openai = s.remoteProvider === 'openai'
   const name = openai ? 'OpenAI' : 'Anthropic'
   const key = (openai ? s.openaiKey : s.anthropicKey).trim()

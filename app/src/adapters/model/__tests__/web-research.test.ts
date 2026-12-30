@@ -399,12 +399,23 @@ describe('the guidance and the Settings line', () => {
     expect(webResearchNote({ ...keyed, remoteProvider: 'openai', openaiKey: 'sk-x' })).toContain(
       'MEW asks for each search in general terms, and OpenAI runs it. Each search is billed to your OpenAI key, plus the tokens its results add.'
     )
-    for (const s of [keyed, { ...keyed, modelLocation: 'local' as const }, DEFAULT_SETTINGS])
+    for (const s of [
+      keyed,
+      { ...keyed, modelLocation: 'local' as const },
+      { ...keyed, remoteProvider: 'openai' as const, modelAccess: 'plan' as const },
+      DEFAULT_SETTINGS,
+    ])
       expect(webResearchNote(s).match(NEGATION)).toBeNull()
     expect(webResearchNote({ ...keyed, modelLocation: 'local' })).toContain(
       "MEW's built-in evidence table"
     )
     expect(webResearchNote(DEFAULT_SETTINGS)).toContain('Add your Anthropic key')
+    /* a ChatGPT plan's turns run MEW's tools only (#241): the line says so */
+    expect(
+      webResearchNote({ ...keyed, remoteProvider: 'openai', modelAccess: 'plan' as const })
+    ).toBe(
+      "With your ChatGPT plan, research questions get answers from MEW's built-in evidence table. An OpenAI key adds live, cited web search."
+    )
   })
 
   it('web research ships on by default', () => {

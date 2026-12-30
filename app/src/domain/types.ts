@@ -585,8 +585,9 @@ export interface Settings {
   estimateAutosize: 'off' | 'ask' | 'always'
   /* PLANNER 4: cited web research. 'on' (default) lets a keyed Anthropic or
      OpenAI turn search the web, at most three searches a turn, and cite its
-     sources under the reply. The searches run at the user's provider and are
-     billed on their key. 'off' sends no search tool. Local and keyless turns
+     sources under the reply. The searches run at the user's provider, billed
+     to their key per search plus the tokens the results add. 'off' sends no
+     search tool. Local and keyless turns
      answer from the built-in evidence table either way. */
   webResearch: 'on' | 'off'
   /** ACCESS: use the owner's provider key or their existing plan sign-in. */
