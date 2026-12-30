@@ -63,7 +63,7 @@ jobs:
   #               so every group serves the SAME bytes, as the single job did.
   #   shoot (a-c) three groups in parallel, each with its own preview server on
   #               that dist/ and its own chromium; the proofs are split by their
-  #               measured times (about 62s per group).
+  #               measured times (78-86s per group, from run 52677756745).
   #   proofs      the check name PRs and the merge bar read. It needs the other
   #               two and fails unless the build and every group passed, so the
   #               check set a PR shows keeps a job named exactly `proofs`.
@@ -212,15 +212,16 @@ jobs:
         if: matrix.group == 'a'
         run: node scripts/shoot.mjs http://localhost:5198
       - name: sustenance scaffold + morning brief
-        if: matrix.group == 'a'
+        if: matrix.group == 'c'
         run: node scripts/shoot-sustenance.mjs http://localhost:5198
       - name: Focus panel + responsive day list
         if: matrix.group == 'b'
         run: node scripts/shoot-focusview.mjs http://localhost:5198
       - name: Focus hover performance
+        if: matrix.group == 'a'
         run: node scripts/perf-focus.mjs http://localhost:5198
       - name: all-day lane geometry
-        if: matrix.group == 'b'
+        if: matrix.group == 'c'
         run: node scripts/shoot-allday.mjs http://localhost:5198
       - name: past/future day view
         if: matrix.group == 'b'
