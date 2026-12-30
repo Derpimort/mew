@@ -465,29 +465,45 @@ const settingsCut = (on) =>
           )
       }
       /* a Settings row's text stays inside the card too, and keeps a readable
-         measure: at least as wide as 24 characters of its own title type
-         (the controls take their own line before the text gets narrower) */
-      for (const rx of card.querySelectorAll('.set-row .rx')) {
+         measure: a title or description that wraps is at least as wide as 24
+         characters of its own type (the controls take their own line before
+         the text gets narrower). Text that fits on one line may be narrower:
+         a short label sized to itself is fine. The column is the title's
+         parent (SetRow's .rx), found by shape so an older row is measured
+         too; a row that is not drawn is skipped, and a drawn column squeezed
+         to 0 px wide (one word a line) is the worst case */
+      for (const title of card.querySelectorAll('.set-row .rt')) {
+        const rx = title.parentElement
+        if (!rx || !rx.getClientRects().length) continue
         const r = rx.getBoundingClientRect()
-        if (r.width === 0) continue
-        const title = rx.querySelector('.rt')
-        const row = title?.textContent?.trim() || 'a row'
+        const row = title.textContent?.trim() || 'a row'
         if (r.right > inner.right + 1 || r.left < inner.left - 1)
           problems.push(`${name} / ${row}: its text reaches past the card`)
         for (const line of rx.querySelectorAll('.rt, .rs')) {
           if (line.scrollWidth > line.clientWidth + 1)
             problems.push(`${name} / ${row}: a line of its text runs past its box`)
-        }
-        if (title) {
+          /* lines, counted by the gaps between word boxes' tops (more than
+             half a line apart), so inline spans on one line count once */
+          const words = document.createRange()
+          words.selectNodeContents(line)
+          const css = getComputedStyle(line)
+          const lineHeight = parseFloat(css.lineHeight) || parseFloat(css.fontSize) * 1.2
+          const tops = [...words.getClientRects()]
+            .filter((b) => b.width > 0)
+            .map((b) => b.top)
+            .sort((a, b) => a - b)
+          const lines = tops.filter((t, i) => i === 0 || t - tops[i - 1] > lineHeight / 2).length
+          if (lines < 2) continue
           const probe = document.createElement('span')
           probe.textContent = '0'.repeat(24)
           probe.style.cssText = 'position:absolute;visibility:hidden;white-space:nowrap'
-          title.appendChild(probe)
+          line.appendChild(probe)
           const measure = probe.getBoundingClientRect().width
           probe.remove()
-          if (r.width + 1 < measure)
+          const width = line.getBoundingClientRect().width
+          if (width + 1 < measure)
             problems.push(
-              `${name} / ${row}: its text is ${Math.round(r.width)}px wide, under 24 characters (${Math.round(measure)}px)`
+              `${name} / ${row}: its ${line.classList.contains('rt') ? 'title' : 'description'} wraps at ${Math.round(width)}px, under 24 characters (${Math.round(measure)}px)`
             )
         }
       }
