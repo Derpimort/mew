@@ -117,6 +117,7 @@
 ## 8. Memory & truth ("How MEW stays true")
 - **Live week decides**: "what should I do right now", open/done, drift — always computed from live state. Never answered from memory.
 - **Brain informs** (GBrain): hybrid recall; self-building graph of work/people/projects; overnight consolidation; produces "realistic best", chronic-underestimate factors, delegation candidates (post-MVP surface).
+  - *2026-12-29: on desktop the brain is now where MEW keeps its memory; the law as it stands is in [CONTRIBUTING.md §6](../CONTRIBUTING.md#6-product-laws-non-negotiable).*
 - When a memory-derived answer touches the present, re-read live state first; flag anything unverifiable as possibly stale.
 - Storage: local-first (IndexedDB/SQLite as fits stack). Sync is out of MVP.
 
