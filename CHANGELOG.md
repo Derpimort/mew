@@ -158,7 +158,7 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   and Ollama addresses. A backup's capture shortcut comes along when it holds Ctrl, Alt or Cmd. The
   restore line names the backup's address where this device kept its own, and Settings is where you
   change it; a device with no brain of its own takes the backup's address, ready to switch on with
-  its token. Sources under a reply link web pages, and every file MEW writes to Documents/MEW from
+  its token. Sources under a reply link web pages, and every file MEW creates in Documents/MEW from
   now on is readable by your account alone.
 
 ### Fixed
