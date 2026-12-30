@@ -247,7 +247,6 @@ const outcome = await page
   )
   .then((h) => h.jsonValue())
   .catch(async (err) => {
-    await page.screenshot({ path: '/tmp/perf-week-restore.png' }).catch(() => {})
     const tail = await page.evaluate(() => document.body.innerText.slice(-800))
     return `timeout (${err.message.split('\n')[0]}): ${JSON.stringify(tail)}`
   })
