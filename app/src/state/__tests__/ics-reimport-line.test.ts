@@ -70,6 +70,17 @@ describe('importing a calendar that is already in the week', () => {
     expect(lastLine()).not.toMatch(/\b0 events\b/)
   })
 
+  it('a re-import after the owner took one event off says it stays off', async () => {
+    await useMew.getState().importIcs('walk.ics', WALK)
+    useMew.getState().removeBlock(walks()[0].id)
+    expect(walks()).toHaveLength(1)
+    await useMew.getState().importIcs('walk.ics', WALK)
+    expect(walks()).toHaveLength(1)
+    expect(lastLine()).toMatch(
+      /^Imported walk — its 1 event in this window is already in the week, up to date; 1 stays off the week as you chose\./
+    )
+  })
+
   it('a re-import that changes an event still says what changed', async () => {
     await useMew.getState().importIcs('walk.ics', WALK)
     await useMew.getState().importIcs('walk.ics', WALK.replace('T083000', 'T090000'))

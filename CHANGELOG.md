@@ -198,7 +198,8 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   10 px goes to 10 px, with room for its letters: a short Week block shows its whole title and lets
   its time go, and "MIN LEFT" on the first-run dial sits clear of the needle. Re-importing a
   calendar that is already in the week now says "its 2 events in this window are already in the
-  week, up to date".
+  week, up to date", and how many of them stay off the week where you removed them. Two half-hour
+  blocks back to back keep a line of space between them.
 
 ### Fixed
 

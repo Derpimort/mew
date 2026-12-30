@@ -16,6 +16,14 @@
        the same glyph height (none cut), and the glyphs sit 0.5 px or more inside the
        tile. The first-run dial: 'MIN LEFT' clears the needle's hub by 4 px or more
        and does not touch the ring.
+   D · A Week tile 12 to 31 px tall whose time wrapped out of it (task 89, round 3)
+       shows none of it: the time is painted one vivid colour and shot as drawn and
+       with no text; not one pixel inside the tile changes. At 1440x900 and 1280x720.
+   E · Two Week tiles back to back in one lane, the first 30 minutes or longer, leave
+       1 px or more of clear space between them (round 3). At both sizes.
+   C, D and E read the seeded week with eight blocks added the way round 3's check
+   added them (blocks of 75 to 80 minutes, two that overlap, three half hours back to
+   back): the seed has no tile of those heights.
    Shots: shots/readable/<state>-<theme>.png.
    Usage: node scripts/shoot-readable.mjs [baseUrl] */
 
@@ -23,7 +31,7 @@ import { chromium } from 'playwright-core'
 import { mkdirSync } from 'node:fs'
 import path from 'node:path'
 import { findChromium } from './lib/chromium.mjs'
-import { clockUrl } from './lib/shootClock.mjs'
+import { clockUrl, shootDay } from './lib/shootClock.mjs'
 
 const base = process.argv[2] ?? 'http://localhost:5199'
 const outDir = path.resolve('shots/readable')
@@ -197,9 +205,14 @@ const SMALL_TEXT = (min) => {
       const m = el.getScreenCTM()
       if (m) px *= Math.hypot(m.a, m.b)
     } else {
-      /* a CSS transform on the way up: the drawn box over the laid-out one */
+      /* a CSS transform on the way up: the drawn box over the laid-out one. Only
+         where one is: offsetWidth is whole pixels, so a narrow tile 49.4 px wide
+         would read as drawn at 0.988 */
+      let moved = false
+      for (let a = el; a && !moved; a = a.parentElement)
+        moved = getComputedStyle(a).transform !== 'none'
       const box = el.getBoundingClientRect()
-      if (el.offsetWidth > 0 && Math.abs(box.width / el.offsetWidth - 1) > 0.01)
+      if (moved && el.offsetWidth > 0 && Math.abs(box.width / el.offsetWidth - 1) > 0.01)
         px *= box.width / el.offsetWidth
     }
     if (px < min - 0.05) {
@@ -335,6 +348,155 @@ const glyphRoom = async (label, on) => {
   )
 }
 
+/* the rows round 3's check added: days after the pinned Wednesday, minutes */
+const SHORT = [
+  ['Planning review — Q4 gaps', 0, 19 * 60, 20 * 60 + 15],
+  ['Budget call with Jo', 3, 13 * 60, 14 * 60 + 15],
+  ['Letters and parcels', 4, 12 * 60, 13 * 60 + 20],
+  ['Call with the bank', 2, 14 * 60, 14 * 60 + 30],
+  ['Quick notes', 2, 14 * 60 + 30, 15 * 60],
+  ['Stretch', 2, 15 * 60, 15 * 60 + 30],
+  ['Pairing on Jupyter', 1, 18 * 60, 19 * 60 + 15],
+  ['Yoga, quiet', 1, 18 * 60 + 30, 19 * 60 + 45],
+]
+const keyOf = (d) =>
+  `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+/** the Week at 11:09 with SHORT in the stored week (copies of a seeded block of the
+    owner's), loaded again */
+const weekWithShortTiles = async (on, mode) => {
+  const rows = SHORT.map(([title, plus, startMin, endMin]) => {
+    const d = shootDay()
+    d.setDate(d.getDate() + plus)
+    return { title, dayKey: keyOf(d), startMin, endMin }
+  })
+  await on.evaluate(
+    (rows) =>
+      new Promise((done, fail) => {
+        const open = indexedDB.open('mew')
+        open.onerror = () => fail(open.error)
+        open.onsuccess = () => {
+          const db = open.result
+          const all = db.transaction('blocks').objectStore('blocks').getAll()
+          all.onsuccess = () => {
+            const proto = all.result.find((b) => !b.external && !b.rrule && b.status === 'open')
+            const { external: _e, recurringBlockId: _r, rrule: _rr, ...own } = proto
+            const tx = db.transaction('blocks', 'readwrite')
+            rows.forEach((r, i) =>
+              tx.objectStore('blocks').put({
+                ...own,
+                ...r,
+                id: `readable-short-${i}`,
+                status: 'open',
+                protected: false,
+                calendarRefs: [],
+              })
+            )
+            tx.oncomplete = () => {
+              db.close()
+              done()
+            }
+            tx.onerror = () => fail(tx.error)
+          }
+        }
+      }),
+    rows
+  )
+  await on.goto(clockUrl(base, '11:09'))
+  await on.waitForSelector('.nx-stage', { timeout: 15000 })
+  await on.evaluate((m) => window.__mewConfigure?.({ hasSeenOnboarding: true, themeMode: m }), mode)
+  await on.waitForSelector('.ob-scrim', { state: 'detached', timeout: 5000 }).catch(() => {})
+  await on.click('.seg2 button:has-text("Week")')
+  await on.waitForSelector('.nxb-hl')
+  await on.waitForTimeout(800)
+  const shown = await on.evaluate(
+    (titles) =>
+      titles.filter((t) =>
+        [...document.querySelectorAll('.nxb-blk')].some((b) =>
+          (b.getAttribute('aria-label') ?? '').startsWith(`${t}, `)
+        )
+      ).length,
+    SHORT.map(([t]) => t)
+  )
+  check(shown === SHORT.length, `the round-3 rows in the Week: ${shown} of ${SHORT.length}`)
+}
+
+/** D: a tile 12 to 31 px tall whose time wrapped past its right edge shows none of it */
+const hiddenTime = async (label, on) => {
+  const tiles = on.locator('.nxb-blk')
+  const vp = on.viewportSize()
+  let n = 0
+  let worst = { ink: 0, text: '' }
+  for (let i = 0; i < (await tiles.count()); i++) {
+    const tile = tiles.nth(i)
+    const time = tile.locator('.m')
+    if (!(await time.count()) || !(await tile.isVisible())) continue
+    const box = await tile.boundingBox()
+    if (!box || box.height < 12 || box.height > 31) continue
+    if (box.y < 60 || box.y + box.height > vp.height - 4) continue
+    /* the time took a column of its own: it is the line the tile hides */
+    const hides = await tile.evaluate(
+      (t) => t.querySelector('.m').offsetLeft > t.querySelector('.t').offsetLeft + 1
+    )
+    if (!hides) continue
+    n++
+    const x = Math.ceil(box.x)
+    const y = Math.ceil(box.y)
+    const clip = {
+      x,
+      y,
+      width: Math.floor(box.x + box.width) - x,
+      height: Math.floor(box.y + box.height) - y,
+    }
+    const ink = (await inkOf(on, time, clip)).length
+    if (ink > worst.ink)
+      worst = { ink, text: ((await tile.locator('.t').textContent()) ?? '').trim() }
+  }
+  check(
+    n > 0 && worst.ink === 0,
+    n
+      ? `${label}: ${n} tile(s) 12 to 31 px tall hide their time, ${worst.ink ? `and "${worst.text.slice(0, 24)}" shows ${worst.ink} device px of it` : 'and none shows a pixel of it'}`
+      : `${label}: no tile in view hides its time`
+  )
+}
+
+/** E: two tiles back to back in one lane leave clear space between them */
+const backToBack = async (label, on) => {
+  const pairs = await on.evaluate(() => {
+    const min = (s) => {
+      const [h, m] = s.split(':').map(Number)
+      return h * 60 + m
+    }
+    const out = []
+    for (const col of document.querySelectorAll('.nxb-col')) {
+      const tiles = [...col.querySelectorAll('.nxb-blk')].flatMap((t) => {
+        const said = t.getAttribute('aria-label') ?? ''
+        const at = said.match(/, (\d{1,2}:\d{2}) to (\d{1,2}:\d{2})/)
+        return at
+          ? [{ r: t.getBoundingClientRect(), start: min(at[1]), end: min(at[2]), said }]
+          : []
+      })
+      for (const a of tiles)
+        for (const b of tiles)
+          if (
+            a !== b &&
+            a.end === b.start &&
+            a.end - a.start >= 30 &&
+            a.r.left < b.r.right &&
+            b.r.left < a.r.right
+          )
+            out.push({ gap: b.r.top - a.r.bottom, names: `${a.said} | ${b.said}` })
+    }
+    return out
+  })
+  const least = pairs.reduce((m, p) => (p.gap < m.gap ? p : m), { gap: Infinity, names: '' })
+  check(
+    pairs.length > 0 && least.gap >= 1,
+    pairs.length
+      ? `${label}: ${pairs.length} back-to-back pair(s), the least clear space ${least.gap.toFixed(2)} px (${least.names.slice(0, 60)})`
+      : `${label}: no back-to-back pair in view`
+  )
+}
+
 const sizes = async (label, on = page) => {
   const small = await on.evaluate(SMALL_TEXT, MIN_PX)
   check(
@@ -455,7 +617,10 @@ for (const mode of ['carbon', 'white']) {
   await measure(`${mode} the Week dock's hint`, '.wk-dock-hint')
   await sizes(`${mode} week`)
   await page.screenshot({ path: `${outDir}/week-${mode}.png` })
+  await weekWithShortTiles(page, mode)
   await glyphRoom(`${mode} week 1440x900`, page)
+  await hiddenTime(`${mode} week 1440x900`, page)
+  await backToBack(`${mode} week 1440x900`, page)
   /* the same tiles at laptop size */
   const laptop = await browser.newContext({
     viewport: { width: 1280, height: 720 },
@@ -474,7 +639,10 @@ for (const mode of ['carbon', 'white']) {
   await small.click('.seg2 button:has-text("Week")')
   await small.waitForSelector('.nxb-hl')
   await small.waitForTimeout(800)
+  await weekWithShortTiles(small, mode)
   await glyphRoom(`${mode} week 1280x720`, small)
+  await hiddenTime(`${mode} week 1280x720`, small)
+  await backToBack(`${mode} week 1280x720`, small)
   await laptop.close()
 
   /* the search palette: its group heads ("blocks", "captures", "chat") */

@@ -1072,21 +1072,24 @@
   justify-content: center;
   /* a tile too short for its title and its time keeps the title whole: the time
      wraps into a second column, past the tile's right edge, where the tile clips
-     it away (task 89) */
+     it away (task 89). The column gap is wider than the side padding, so the second
+     column starts outside the tile and none of it shows (round 3) */
   flex-wrap: wrap;
   align-content: flex-start;
-  gap: 1px;
+  row-gap: 1px;
+  column-gap: 16px;
   padding: 3px 8px;
   cursor: pointer;
 }
 /* thin slices (no room for a second line): trim padding so one clamped line still fits.
    The shortest tile is 12 px, the 10 px title's whole line with a pixel to spare
-   above and below its glyphs (task 89); the grid draws a block under 31 minutes at
-   that height, so one starting right after it meets it a third of a pixel early */
+   above and below its glyphs (task 89), or a half hour less 1 px where a half hour
+   is shorter (the column is the grid's 24 hours: 100% / 48 is half an hour), so a
+   block right after it keeps 1 px of clear space (round 3) */
 .nxb-blk.thin {
   padding: 0 7px;
-  gap: 0;
-  min-height: 12px;
+  row-gap: 0;
+  min-height: min(12px, calc(100% / 48 - 1px));
 }
 /* a focusable time block (tabbable in WeekColumns; Enter/Space opens its card).
    Blocks pack tightly in a lane, so the ring is a crisp 2px outline at a small

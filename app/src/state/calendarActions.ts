@@ -125,8 +125,16 @@ export function importIcs(d: CalendarDeps, fileName: string, text: string): void
     merged.added || merged.updated || merged.removed || !inWeek
       ? `${merged.added} event${merged.added === 1 ? '' : 's'} in this window landed in the week${merged.updated ? `, ${merged.updated} updated` : ''}${merged.removed ? `, ${merged.removed} gone since last import` : ''}`
       : `its ${inWeek} event${inWeek === 1 ? ' in this window is' : 's in this window are'} already in the week, up to date`
+  /* and the ones the owner took off the week stay off (round 3) */
+  const off = d.dismissedSet()
+  const keptOff = new Set(
+    events.map((e) => `${e.calId}:${e.eventId}`).filter((key) => off.has(key))
+  ).size
+  const stays = keptOff
+    ? `; ${keptOff} stay${keptOff === 1 ? 's' : ''} off the week as you chose`
+    : ''
   d.say(
-    `Imported ${sourceName} — ${landed}${optionalCount ? `, ${optionalCount} tentative/free (thin tint — they don't hold time)` : ''}${allDayCount ? `, ${allDayCount} all-day (a label on the day — no time held)` : ''}${skipped}. They're calendar facts: I plan around them, never over them.`
+    `Imported ${sourceName} — ${landed}${stays}${optionalCount ? `, ${optionalCount} tentative/free (thin tint — they don't hold time)` : ''}${allDayCount ? `, ${allDayCount} all-day (a label on the day — no time held)` : ''}${skipped}. They're calendar facts: I plan around them, never over them.`
   )
 }
 
