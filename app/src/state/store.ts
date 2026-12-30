@@ -9476,7 +9476,7 @@ export const useMew = create<MewState>((set, get) => {
     const sets = set.map((p) => {
       const from =
         live.find((q) => prefKey(q) === prefKey(p))?.takenFrom ?? markOf(p.match, get().blocks)
-      return from == null ? p : { ...p, takenFrom: from }
+      return from == null || p.kind === 'priority' ? p : { ...p, takenFrom: from }
     })
     for (const p of gone) forgetPrefCore(p)
     keepPrefs(sets)
@@ -11641,7 +11641,7 @@ export const useMew = create<MewState>((set, get) => {
            rulebook is the model's alone; the floor never shows these lines) */
         const outside = outsideNow()
         const { calendars } = get().settings
-        const ctx = weekContext(get(), recallLines, recallDegraded, calendars && outside ? AS_SAID : ruleRead(calendars, outside))
+        const ctx = weekContext(get(), recallLines, recallDegraded, ruleRead(calendars, outside))
         const thread = buildThread(get().chat)
         /* #96: the rules floor counts day words ("on thursday") from the SAME clock
            every executor resolves them against — never the wall clock beside it */
