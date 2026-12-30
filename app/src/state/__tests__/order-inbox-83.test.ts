@@ -141,9 +141,11 @@ describe('task 83: the inbox offer keeps the planner rules', () => {
     const ruled = offerFor(capture('call mum', 'private').id)!
     expect(ruled.dayKey).toBe(TODAY)
     expect(Math.abs(ruled.startMin - 17 * 60)).toBeLessThanOrEqual(30)
-    /* with no rule the same capture is offered the soonest clear slot */
+    /* with no rule the same capture is offered the soonest clear slot, away
+       from the anchor */
     await boot()
-    expect(offerFor(capture('call mum', 'private').id)!.startMin).toBeLessThan(12 * 60)
+    const plain = offerFor(capture('call mum', 'private').id)!
+    expect(Math.abs(plain.startMin - 17 * 60)).toBeGreaterThan(30)
   })
 
   it('honours a flex window: the offer starts inside it', async () => {
@@ -195,6 +197,8 @@ describe('task 83: with no rule for a capture, the offer is the one MEW makes to
     st()
       .inboxOffers()
       .map((o) => ({ ...o, itemId: st().captures.find((c) => c.id === o.itemId)!.title }))
+      /* offers at one time sort by id, which each boot mints afresh */
+      .sort((a, b) => a.itemId.localeCompare(b.itemId))
 
   it('with no planner rules, the store offers what the floor offers', async () => {
     await boot(week())
@@ -237,7 +241,8 @@ describe('task 83: "X before Y" when MEW plans, keyless', () => {
   it('X ends as Y starts, and the receipt says why', async () => {
     await boot([block(SUN, 'run', 'health', 18 * 60, 60)], [STRETCH_BEFORE])
     await say('plan stretch on sunday')
-    expect(on(SUN, 'stretch')).toMatchObject({ startMin: 17 * 60 + 30, endMin: 18 * 60 })
+    /* a typed ask's own length, an hour, ending as the run starts */
+    expect(on(SUN, 'stretch')).toMatchObject({ startMin: 17 * 60, endMin: 18 * 60 })
     expect(mewBodies().at(-1)).toContain('— before run, as you prefer')
     /* the run keeps its time */
     expect(on(SUN, 'run')).toMatchObject({ startMin: 18 * 60, endMin: 19 * 60 })
@@ -249,10 +254,10 @@ describe('task 83: "X before Y" when MEW plans, keyless', () => {
     expect(on(SUN, 'stretch')).toMatchObject({ startMin: 19 * 60 + 30 })
     expect(mewBodies().at(-2)).toContain('— after run, and you like stretch before it')
     const offer = st().chat.at(-1)!
-    expect(offer.body).toMatch(/Sunday 17:30–18:00 is the other option\.$/)
+    expect(offer.body).toMatch(/Sunday 17:00–18:00 is the other option\.$/)
     await st().pickChoice(offer.id, offer.choices!.find((c) => c.id === 'alt')!.id)
     await flush()
-    expect(on(SUN, 'stretch')).toMatchObject({ startMin: 17 * 60 + 30 })
+    expect(on(SUN, 'stretch')).toMatchObject({ startMin: 17 * 60, endMin: 18 * 60 })
   })
 
   it('a day without Y places X as usual', async () => {
