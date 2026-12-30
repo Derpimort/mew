@@ -17,20 +17,9 @@ import { normalizeSpec, specValueText } from '../../domain/planPrefs'
 import { normalizeRrule } from '../../domain/recurrence'
 import { addDaysKey, fmtDowLong, fmtShortDate, fmtTime } from '../../domain/time'
 import { clampInt, optInt } from './rules'
-
-/** The tools that change nothing: reads, and the chat-only offers whose pick is
-    the owner's own tap. Every other tool changes the week, the inbox, memory or
-    settings, so a new tool is offered after a search until it is listed here. */
-const LEAVES_AS_IS = new Set([
-  'find_slot',
-  'suggest_slots',
-  'get_planning_context',
-  'analyze_day',
-  'query_brain',
-  'list_blocks',
-  'offer_choices',
-  'propose_scenarios',
-])
+/* the tools that change nothing (one list with the MCP annotations): every other
+   tool is offered after a search until it is listed there */
+import { READ_ONLY_TOOLS } from './readOnly'
 
 const isRecord = (v: unknown): v is Record<string, unknown> =>
   typeof v === 'object' && v !== null && !Array.isArray(v)
@@ -39,7 +28,7 @@ const isRecord = (v: unknown): v is Record<string, unknown> =>
     sets the day only with apply: true; without it, it posts a proposal. */
 export function changesSomething(name: string, input: unknown): boolean {
   if (name === 'propose_day') return isRecord(input) && input.apply === true
-  return !LEAVES_AS_IS.has(name)
+  return !READ_ONLY_TOOLS.has(name)
 }
 
 /* ── the offer's line: every field the call sets, as the change will use it ──

@@ -16,6 +16,8 @@ import {
 import { linkKey, linkOpens } from '../../../domain/links'
 import { mewTools, runTool } from '../tools'
 import { RESEARCH_GUIDANCE } from '../research'
+import { READ_ONLY_TOOLS } from '../readOnly'
+import { toolAnnotations } from '../../mcp/annotations'
 import { isSearchLine } from '../claudeStream'
 import { INIT, answered, delta, search } from './claudeLines'
 import type { ToolExecutor, ToolOffer } from '../types'
@@ -47,6 +49,15 @@ describe('which calls a turn that searched offers', () => {
     expect(changes).toContain('remember')
     expect(changesSomething('propose_day', { apply: true })).toBe(true)
     expect(changesSomething('propose_day', { dayOffset: 0 })).toBe(false)
+  })
+
+  it('the MCP annotations and the gate read one list: a tool is marked read-only exactly when no call of it is offered', () => {
+    for (const name of toolNames()) {
+      const { readOnlyHint, destructiveHint } = toolAnnotations(name)
+      expect([name, readOnlyHint]).toEqual([name, !changesSomething(name, { apply: true })])
+      expect(destructiveHint).toBe(!readOnlyHint)
+    }
+    expect([...READ_ONLY_TOOLS].sort()).toEqual([...READS].sort())
   })
 
   it('a tool MEW adds later is offered until it is listed as a read', () => {
