@@ -103,6 +103,12 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
 - On desktop, Model access → My plan can run MEW through your installed Claude Code, signed in by you.
   MEW tools still go through the same confirmed actions, and Stop leaves completed changes in place.
 
+### Fixed
+
+- Every Settings switch now tells a screen reader what it switches, by the title written beside it. Settings
+  stacks into one column on a narrow window, so every card shows whole. In Pet white, the labels a hovered
+  dial shows are solid, so they read at 4.6:1 or better instead of 2.4:1.
+
 ### Use your ChatGPT plan
 
 - Desktop Settings can connect an eligible ChatGPT plan with OpenAI's signed-in OAuth flow, keep renewal credentials in protected on-device storage, and run MEW's existing tools through the plan.

@@ -1,3 +1,6 @@
+import { useContext } from 'react'
+import { SwitchLabelContext } from './switchLabel'
+
 export { Button, type ButtonProps } from './Button'
 
 export function Tgl({
@@ -13,6 +16,7 @@ export function Tgl({
   onToggle?: () => void
   title?: string
 }) {
+  const labelledBy = useContext(SwitchLabelContext)
   return (
     <div className="rc" style={{ display: 'flex', alignItems: 'center' }}>
       {lock && cap && <span className="lockcap">{cap}</span>}
@@ -23,6 +27,7 @@ export function Tgl({
         className={'tg' + (on ? ' on' : '') + (lock ? ' lock' : '')}
         onClick={lock ? undefined : onToggle}
         role={lock ? undefined : 'switch'}
+        aria-labelledby={lock ? undefined : labelledBy}
         aria-checked={lock ? true : !!on}
         tabIndex={lock ? undefined : 0}
         onKeyDown={

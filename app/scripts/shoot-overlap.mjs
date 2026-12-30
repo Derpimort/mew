@@ -220,6 +220,58 @@ const detect = async (label, shot = true) => {
 // .nx-stage is the dial container — always present; .nx-count is conditional
 // (only when a block is active), so it can't be the readiness signal.
 const ready = () => page.waitForSelector('.nx-stage', { timeout: 20000 })
+
+/* Measure a SETTLED page, never after a fixed time. Settled = no finite CSS or
+   Web animation still running AND every element that holds text keeping the same
+   box and opacity for SETTLE_FRAMES frames in a row. The second half catches the
+   dial title's word-by-word entrance (StaggeredText on motion), whose tweens run
+   on requestAnimationFrame and never show in document.getAnimations(). A fixed
+   1.3 s wait raced it under CI load: focus-15:20 measured the title mid-fade.
+   Infinite animations (a pulse) have no end and are not waited for. */
+const SETTLE_FRAMES = 12
+const settle = async (label) => {
+  await page.evaluate(() => {
+    window.__settle = { sig: '', frames: 0 }
+  })
+  await page
+    .waitForFunction(
+      (need) => {
+        const running = document
+          .getAnimations()
+          .some(
+            (a) =>
+              a.playState === 'running' &&
+              Number.isFinite(a.effect?.getComputedTiming().endTime ?? Infinity)
+          )
+        const parts = []
+        for (const el of document.body.querySelectorAll('*')) {
+          let text = false
+          for (const n of el.childNodes) if (n.nodeType === 3 && n.data.trim()) text = true
+          if (!text) continue
+          const r = el.getBoundingClientRect()
+          const s = getComputedStyle(el)
+          parts.push(
+            `${Math.round(r.x)},${Math.round(r.y)},${Math.round(r.width)},${Math.round(r.height)},${s.opacity},${s.filter}`
+          )
+        }
+        const sig = parts.join('|')
+        const state = window.__settle
+        if (running || sig !== state.sig) {
+          state.sig = sig
+          state.frames = 0
+          return false
+        }
+        return ++state.frames >= need
+      },
+      SETTLE_FRAMES,
+      { polling: 'raf', timeout: 15000 }
+    )
+    .catch(() => {
+      throw new Error(
+        `${label}: the page never settled within 15 s (an animation that never ends?)`
+      )
+    })
+}
 const seed = async (cmds) => {
   for (const cmd of cmds) {
     await page.fill('.prompt-row input, .prompt-row textarea', cmd).catch(() => {})
@@ -258,7 +310,7 @@ const TIMES = ['00:05', '06:30', '09:40', '11:09', '12:00', '15:20', '18:45', '2
 for (const t of TIMES) {
   await page.goto(clockUrl(base, t))
   await ready()
-  await page.waitForTimeout(1300) // let entrance/toast animations settle
+  await settle(`focus-${t}`) // the entrance (title words, toasts) has ended
   await detect(`focus-${t}`)
 }
 
@@ -266,13 +318,64 @@ for (const t of TIMES) {
 await page.goto(clockUrl(base, '11:09'))
 await ready()
 await page.click('.seg2 button:has-text("Week")').catch(() => {})
-await page.waitForTimeout(700)
+await settle('week')
 await detect('week')
 
 /* 3 · settings */
 await page.click('text=settings').catch(() => {})
-await page.waitForTimeout(600)
+await settle('settings')
 await detect('settings')
+
+/* 3a · Settings on short and narrow windows (a 720 px tall laptop, a 720 px wide
+   window): every card is whole across, and the grid scrolls to each card, so
+   nothing is cut off without a way to reach it. The shots join the Settings
+   proofs: shots/overlap/settings-<w>x<h>.png */
+for (const [width, height] of [
+  [1280, 720],
+  [1440, 720],
+  [720, 720],
+]) {
+  const label = `settings-${width}x${height}`
+  await page.setViewportSize({ width, height })
+  await settle(label)
+  const cut = await page.evaluate(() => {
+    const grid = document.querySelector('.set-grid')
+    if (!grid) return ['no .set-grid on the Settings page']
+    const problems = []
+    if (grid.scrollWidth > grid.clientWidth + 1)
+      problems.push(`the grid is ${grid.scrollWidth - grid.clientWidth}px wider than the window`)
+    for (const card of grid.querySelectorAll('.set-card')) {
+      const name = card.querySelector('h2')?.textContent?.trim() || 'a card'
+      card.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'instant' })
+      const box = grid.getBoundingClientRect()
+      const view = {
+        left: box.left,
+        right: box.left + grid.clientWidth,
+        top: box.top,
+        bottom: box.top + grid.clientHeight,
+      }
+      const c = card.getBoundingClientRect()
+      if (c.left < view.left - 1 || c.right > view.right + 1)
+        problems.push(`${name}: cut off across`)
+      const fits = c.height <= view.bottom - view.top
+      if (c.top < view.top - 1 || (fits ? c.bottom > view.bottom + 1 : c.top > view.bottom - 40))
+        problems.push(`${name}: the grid cannot scroll to it whole`)
+    }
+    grid.scrollTop = 0
+    return problems
+  })
+  if (cut.length) {
+    console.log(`✗ ${label}: ${cut.join('; ')}`)
+    findings.push({
+      label: `${label}-reach`,
+      hits: cut.map((a) => ({ a, b: 'window', overlap: 'cut off', at: label })),
+    })
+  } else {
+    console.log(`✓ ${label}: every card whole and reachable`)
+  }
+  await detect(label)
+}
+await page.setViewportSize({ width: 1280, height: 840 })
 
 /* 3b · the quick-capture inbox (#348) — the capture field, waiting items, and
    each item's fitting-slot offer must never collide at any width */
@@ -285,7 +388,7 @@ for (const t of ['call the bank', 'ship the deck for the review']) {
   await page.click('.inbox-capture button:has-text("add")').catch(() => {})
   await page.waitForTimeout(200)
 }
-await page.waitForTimeout(400)
+await settle('inbox')
 await detect('inbox')
 
 /* 4 · crowded focus — pile blocks onto one morning so dial labels must de-collide */
@@ -296,7 +399,7 @@ await seed([
   'block 45m for code review today at 9:45',
   'block 30m for sync today at 9:15',
 ])
-await page.waitForTimeout(600)
+await settle('focus-crowded')
 await detect('focus-crowded')
 
 await browser.close()

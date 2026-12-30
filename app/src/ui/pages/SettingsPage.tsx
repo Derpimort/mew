@@ -2,7 +2,15 @@
    the whole page; the routing matrix, connect flow, sync status, quiet hours
    and model settings keep their full behavior, re-skinned. */
 
-import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
+import {
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type ReactNode,
+} from 'react'
 import {
   brainIsOn,
   mewBrain,
@@ -23,6 +31,7 @@ import { aggregates } from '../../domain/memory'
 import { computeInsights, insightsCard } from '../../domain/insights'
 import { energyProfile } from '../../domain/energy'
 import { Button, Segc, Tgl } from '../primitives'
+import { SwitchLabelContext } from '../primitives/switchLabel'
 import { PETS, petById } from '../primitives/pets'
 import { backupPath, isTauri, openBackupFolder } from '../../adapters/desktop'
 import { usePetPalette } from '../components/petPalette'
@@ -51,13 +60,19 @@ const VIS_CLASS = { details: 'det', busy: 'busy', hidden: 'hid' } as const
 const VIS_LABEL = { details: 'details', busy: 'busy', hidden: 'hidden' } as const
 
 function SetRow({ t, s, children }: { t: string; s?: string; children: ReactNode }) {
+  const titleId = useId()
   return (
     <div className="set-row">
       <div style={{ minWidth: 0 }}>
-        <div className="rt">{t}</div>
+        <div className="rt" id={titleId}>
+          {t}
+        </div>
         {s && <div className="rs">{s}</div>}
       </div>
-      <div className="rc">{children}</div>
+      <div className="rc">
+        {/* a switch in this row is named by the row's title */}
+        <SwitchLabelContext.Provider value={titleId}>{children}</SwitchLabelContext.Provider>
+      </div>
     </div>
   )
 }

@@ -73,7 +73,7 @@ export default defineConfig({
     //   vendor → react/react-dom/scheduler + zustand + dexie + motion + lucide
     //            (the eager framework runtime + small always-on libs; kept lean).
     //            Pulling these out of the entry drops the main chunk under its
-    //            440KB budget and lets the browser cache the runtime separately.
+    //            520 KB budget and lets the browser cache the runtime separately.
     //   ai     → ai + @ai-sdk/* + @anthropic-ai/* (only reached when a model call
     //            runs, behind a dynamic import('./aiAdapter'); stays off the
     //            keyless/brainless boot path).

@@ -886,12 +886,21 @@
 /* ── settings cards ───────────────────────────────────────────── */
 .set-grid {
   display: grid;
-  grid-template-columns: 1.18fr 1fr;
+  /* minmax(0, …): a card's widest row can never push its column (and the page)
+     past the window; the row wraps instead */
+  grid-template-columns: minmax(0, 1.18fr) minmax(0, 1fr);
   gap: 18px;
   padding: 22px 28px 26px;
   overflow-y: auto;
   min-height: 0;
   align-content: start;
+}
+/* a narrow window stacks the two columns, so every card is whole across and the
+   grid scrolls to each one */
+@media (max-width: 960px) {
+  .set-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 .set-card {
   background: linear-gradient(180deg, var(--panel2), var(--panel));

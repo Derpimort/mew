@@ -630,6 +630,17 @@
 .pri-lbl:hover tspan {
   opacity: 1 !important;
 }
+/* White theme: a label resting on the hovered dial is drawn solid. Dimmed to the
+   shared 0.6 it read 2.35-2.44:1 on the warm white; the white tokens are already
+   the quiet tier (--ice/--teal 4.95-5.01:1 for every pet, --muted 5.11:1 on
+   --bg), so the hierarchy stays in size and weight. One state, two selectors:
+   the opacity attribute FocusOrbit sets today, and the stage's data-dial-hover
+   once VIEW 3 moves the dimming into focus.css (its step-back and own-callout
+   rules are !important and still win). Carbon is unchanged. */
+.nx.sys.sys--light .pri-lbl[opacity='0.6'],
+.nx.sys.sys--light .nx-stage[data-dial-hover='true'] .pri-lbl {
+  opacity: 1;
+}
 .pri-demote {
   display: inline-flex;
   align-items: center;
