@@ -8,13 +8,20 @@
      the one the whole list gave;
    - what the store now reads once per day (aggregates, insights, the rules
      the fortnight contradicts) and once per minute (the Inbox's offers)
-     reads nothing finer than that. */
+     reads nothing finer than that;
+   - the slot search reads each day's blocks once per call: restScore gives
+     what it gave on every candidate of the week, and the ranking and "plan
+     my week" are the week's own, with a year behind it or none. */
 
 import { describe, expect, it } from 'vitest'
 import { aggregates, consolidate, type MemoryAggregates } from '../memory'
 import { computeInsights, normTitle, prefContradictions } from '../insights'
 import { detectTaskRules } from '../learn'
 import { fitOffers } from '../inbox'
+import { candidateSlots, restScore, scoreSlots, type SlotQuery } from '../scheduler'
+import { planAcross } from '../planAcross'
+import { DEFAULT_PLANNABLE_HOURS } from '../types'
+import { blocksForDay, isAllDay, isBackground } from '../week'
 import { addDaysKey, dayKey, fromDayKey, weekKey } from '../time'
 import type { Block, Capture, MemoryEvent, MemoryKind, PrefPayload, Tag } from '../types'
 
@@ -94,6 +101,30 @@ function groupsAsTheyWere(events: readonly MemoryEvent[]): Map<string, MemoryEve
 }
 
 /* ── one synthetic year ── */
+
+/* the slot search's spacing, as it was (bca5607): it read the candidate's
+   day from the whole history, once per candidate */
+function restScoreAsItWas(
+  blocks: Block[],
+  cand: { dayKey: string; startMin: number; endMin: number }
+): number {
+  const work = blocksForDay(blocks, cand.dayKey).filter(
+    (b) => b.status === 'open' && !isBackground(b) && b.tag !== 'rest' && !isAllDay(b)
+  )
+  const before = work
+    .filter((b) => b.endMin <= cand.startMin)
+    .sort((a, b) => b.endMin - a.endMin)[0]
+  const after = work
+    .filter((b) => b.startMin >= cand.endMin)
+    .sort((a, b) => a.startMin - b.startMin)[0]
+  let score = 1
+  if (before && before.endMin === cand.startMin) {
+    const runLen = cand.endMin - before.startMin
+    score -= runLen > 90 ? 0.5 : 0.2
+  }
+  if (after && after.startMin === cand.endMin) score -= 0.2
+  return Math.max(0, score)
+}
 
 function seeded(seed: number) {
   let a = seed
@@ -296,5 +327,86 @@ describe('PERF 10: what the tick reads of history stops growing with it, and say
       expect(offers.length).toBeGreaterThan(1)
       expect(fitOffers(Y.captures, Y.blocks, memory, last, { energyFit: true })).toEqual(offers)
     }
+  })
+
+  /* the slot search: a work item, a short one, a meal (its adjacency reads
+     the day too), a firm window, and the gym its rule anchors */
+  const QUERIES: SlotQuery[] = [
+    { title: 'Draft notes', tag: 'work', durationMin: 60 },
+    { title: 'Inbox pass', tag: 'work', durationMin: 15 },
+    { title: 'Lunch', tag: 'health', durationMin: 45 },
+    { title: 'Reading', tag: 'private', durationMin: 30, window: 'evening', windowFirm: true },
+    { title: 'Gym', tag: 'health', durationMin: 60 },
+  ]
+
+  it('restScore gives what it gave, on every candidate of the week', () => {
+    const today = dayKey(TODAY)
+    const scores: number[] = []
+    for (const q of QUERIES)
+      for (const c of candidateSlots(Y.blocks, q, today, 9 * 60 + 40)) {
+        const score = restScore(blocksForDay(Y.blocks, c.dayKey), c)
+        expect(score).toBe(restScoreAsItWas(Y.blocks, c))
+        scores.push(score)
+      }
+    /* and the ranking reads it of the candidate's own day: what it says of
+       the spacing is what the function as it was says */
+    for (const q of QUERIES)
+      for (const r of scoreSlots(Y.blocks, q, today, 9 * 60 + 40, Y.prefs)) {
+        const was = restScoreAsItWas(Y.blocks, r)
+        expect(r.why.includes('breathing room'), `${q.title} ${r.dayKey} ${r.startMin}`).toBe(
+          was >= 1
+        )
+        expect(r.why.includes('back-to-back')).toBe(was < 0.6)
+      }
+    /* the week reaches every branch: room, a slot against work, a long run */
+    expect(scores).toContain(1)
+    expect(scores.some((x) => x > 0.5 && x < 1)).toBe(true)
+    expect(scores.some((x) => x <= 0.5)).toBe(true)
+  })
+
+  it('the slot search and "plan my week" rank the week alone, with a year behind it or none', () => {
+    const today = dayKey(TODAY)
+    const nowMin = 9 * 60 + 40
+    /* meals the lunch query is spaced from: a breakfast each day ahead, and a
+       month of early dinners behind, which a read of another day would meet */
+    const meal = (title: string, day: string, startMin: number, endMin: number): Block => ({
+      id: `m-${title}-${day}`,
+      title,
+      tag: 'health',
+      dayKey: day,
+      startMin,
+      endMin,
+      protected: false,
+      status: 'open',
+      calendarRefs: [],
+      estimateSource: 'user',
+    })
+    const meals = [
+      ...Array.from({ length: 8 }, (_, d) => meal('Breakfast', addDaysKey(today, d), 600, 630)),
+      ...Array.from({ length: 30 }, (_, d) => meal('Dinner', addDaysKey(today, -1 - d), 690, 735)),
+    ]
+    const all = [...Y.blocks, ...meals]
+    const week = all.filter((b) => b.dayKey >= today)
+    expect(week.length).toBeLessThan(all.length / 40)
+    for (const q of QUERIES) {
+      const ranked = scoreSlots(all, q, today, nowMin, Y.prefs)
+      expect(ranked.length).toBeGreaterThan(0)
+      expect(ranked).toEqual(scoreSlots(week, q, today, nowMin, Y.prefs))
+    }
+    expect(
+      scoreSlots(all, QUERIES[2], today, nowMin, Y.prefs).some((r) =>
+        r.why.includes('close to another meal')
+      ),
+      'the breakfasts space the lunches'
+    ).toBe(true)
+    const ctx = { todayKey: today, nowMin, hours: DEFAULT_PLANNABLE_HOURS, prefs: Y.prefs }
+    const items = [
+      { title: 'Gym', tag: 'health' as const, durationMin: 60, count: 3 },
+      { title: 'Draft notes', tag: 'work' as const, durationMin: 90, count: 2, upTo: 4 },
+      { title: 'Reading', tag: 'private' as const, durationMin: 30, count: 2 },
+    ]
+    const plan = planAcross(all, items, ctx)
+    expect(plan.placed.length).toBeGreaterThan(4)
+    expect(plan).toEqual(planAcross(week, items, ctx))
   })
 })
