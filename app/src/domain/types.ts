@@ -572,6 +572,13 @@ export interface Settings {
       room?"). 'always' silently pre-sizes the plan-mode scenario picker. A
       duration stated in the ask is never touched, in any mode. */
   estimateAutosize: 'off' | 'ask' | 'always'
+  /** ACCESS: use the owner's provider key or their existing plan sign-in. */
+  modelAccess: 'key' | 'plan'
+  claudePlanModel: string
+  chatgptPlanModel: string
+  /** The desktop loopback tool listener; no bearer is valid until MEW mints one. */
+  mcpServer: boolean
+  planWebSearch: boolean
 }
 
 /* The Rive "PixieMachine" input contract — PRD §6. The placeholder SVG and the
@@ -808,4 +815,9 @@ export const DEFAULT_SETTINGS: Settings = {
   meetingBufferMin: 0,
   energyFit: 'on',
   estimateAutosize: 'off',
+  modelAccess: 'key',
+  claudePlanModel: 'sonnet',
+  chatgptPlanModel: 'gpt-5.4',
+  mcpServer: true,
+  planWebSearch: true,
 }

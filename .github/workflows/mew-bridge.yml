@@ -1,0 +1,21 @@
+name: mew-bridge
+
+on:
+  pull_request:
+    branches: [develop, main, 'v*-rc', 'v*-rc*']
+    paths: ['desktop/src-tauri/**', '.github/workflows/mew-bridge.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  mew-bridge:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with: { workspaces: desktop/src-tauri }
+      - run: cargo test --locked -p mew-bridge
+        working-directory: desktop/src-tauri

@@ -116,7 +116,7 @@ import type { NudgeInstance } from '../domain/nudges/library'
 import { coalesceNudges } from '../domain/nudges/queue'
 import { NEW_CALENDAR_DEFAULTS } from '../domain/project'
 import { createDexieStorage, type StoragePort } from '../adapters/storage'
-import { brainRecordsOn, createBrainSync } from './brainSync'
+import { brainRecordsOn, createBrainSync, type BrainAdoption } from './brainSync'
 import { createGbrainHttp } from '../adapters/brain/gbrainHttp'
 import type { BrainPort } from '../adapters/brain/types'
 import type { BrainSyncStore, ChatDigest } from '../adapters/brain/syncStore'
@@ -136,7 +136,14 @@ import {
   prefPage,
   slugify,
 } from '../adapters/brain/senses'
-import { brainOnlyPrefKeys, mergeActivePrefs, prefKey, prefReplayPlan } from '../domain/prefMerge'
+import {
+  PREF_CAP,
+  brainOnlyPrefKeys,
+  localPrefState,
+  mergeActivePrefs,
+  prefKey,
+  prefReplayPlan,
+} from '../domain/prefMerge'
 import {
   adoptSidecarSnapshot,
   effectiveBrain,
@@ -307,6 +314,7 @@ const records = createBrainSync({
   ready: () => useMew.getState().hydrated,
   now: () => Date.now(),
   onClose: registerCloseFlush,
+  adopt: (batch) => useMew.getState().adoptBrainRecords(batch),
 })
 /** the same truth for UI selectors: Settings health must render the EFFECTIVE
     brain (sidecar included), never the bare toggle — a running or dead sidecar
@@ -341,11 +349,18 @@ function setBrainPrefs(prefs: PrefPayload[] | null): void {
 /** `connected`: the brain just came on (boot, a reconnect, a restore's
     hydrate), the one time the legacy chat-digest import looks for pages */
 function refreshBrainPrefs(connected = false): void {
+  if (connected) pullLegacyChatDigests()
+  /* MEMORY S4: with brain records on, what the brain holds becomes local rows
+     through the reconcile, and this cache stays empty */
+  if (brainRecordsOn()) {
+    setBrainPrefs(null)
+    if (brainOn()) void records.reconcile().catch(() => {})
+    return
+  }
   if (!brainOn()) {
     setBrainPrefs(null)
     return
   }
-  if (connected) pullLegacyChatDigests()
   void brain.listPrefs().then((prefs) => {
     setBrainPrefs(prefs)
     replayLocalPrefs(prefs)
@@ -466,7 +481,11 @@ export function activePrefsFrom(
   /* #15: ONE merge rule (domain/prefMerge.ts). Local rules and forgets win, and
      brain-only rules join. The brain's list used to REPLACE local memory whenever
      it held anything, dropping rules told to MEW while it was away and bringing
-     back rules the owner had forgotten. */
+     back rules the owner had forgotten.
+     MEMORY S4: with brain records on, the brain's rules are local rows, and
+     every live rule applies at placement; PREF_CAP limits only the prompt
+     (prefLinesFrom). With it off, exactly the merge above. */
+  if (brainRecordsOn()) return localPrefState(memory).live
   return mergeActivePrefs(memory, fromBrain)
 }
 
@@ -485,12 +504,23 @@ export function standingRulebook(s: Pick<MewState, 'memory' | 'settings' | 'brai
   }
 }
 
+/** The rulebook a drag reads (PLANNER 1b): the drop's reply (dragMove) and
+    the hover cue (useGridDrag) both take it from here, so the window and the
+    held time the cue shows are the ones the reply names. */
+export function dragRulebook(): PrefPayload[] {
+  return activePrefsFrom(useMew.getState().memory, brainOn() ? brainPrefs : null)
+}
+
 /** the same rulebook, rendered for the context block: "match → value", in
     the positive wording (PLANNER slice 2). Priorities and budgets ride their
     own one-line blocks (<priorities>, <budgets>), so they are left out here. */
 export function prefLinesFrom(memory: MemoryEvent[], fromBrain: PrefPayload[] | null): string[] {
+  /* the prompt carries at most PREF_CAP rules (the merge already caps when
+     brain records are off, so this changes nothing there); priorities and
+     budgets ride their own context lines and take no cap slot */
   return activePrefsFrom(memory, fromBrain)
     .filter((p) => p.kind !== 'priority' && p.kind !== 'budget')
+    .slice(0, PREF_CAP)
     .map(prefLine)
 }
 
@@ -683,6 +713,9 @@ export interface MewState {
   /** Forget a standing rule: delete its preference event(s) so it stops
       applying (and refresh the brain-backed cache). */
   forgetStandingPref(pref: PrefPayload): void
+  /** MEMORY S4: what a reconcile took from the brain, already saved on the
+      device, joins memory; one receipt line offers "undo that". */
+  adoptBrainRecords(batch: BrainAdoption): void
   /** Set the ranked priorities (PLANNER slice 2), first first: one set per
       rank that changes, an entry left out is let go, one undo step. The memory
       console's reorder handles call it. */
@@ -8747,7 +8780,7 @@ export const useMew = create<MewState>((set, get) => {
       const moved = toDayKey !== target.dayKey || toStartMin !== target.startMin
       /* dropped exactly where it already sits, at its own length → a click */
       if (!moved && !resized) return 'noop'
-      const prefs = activePrefsFrom(s.memory, brainOn() ? brainPrefs : null)
+      const prefs = dragRulebook()
       const todayKey = dayKey(new Date(s.nowMs))
       /* PLANNER slice 1b (owner answers Q1-Q3): the gesture IS the owner's
          intent, so the drop lands where it falls — over a fixed meeting, a
@@ -8967,6 +9000,30 @@ export const useMew = create<MewState>((set, get) => {
       snapshotForUndo()
       applyPriorityOrder(want, `priorities: ${want.join(', ')}`)
       markUndoLeft()
+    },
+    adoptBrainRecords({ put, del, receipt, notes }) {
+      /* MEMORY S4: the rows are already on the device (the reconcile wrote
+         them in one transaction), so this shows them. A change the owner can
+         see is undoable like the forget above: snapshot before, mark after,
+         and "undo that" puts back what this device had, which then goes back
+         to the brain as the newer edit. */
+      const msgs = (notes ?? []).map((n) => mewMsg(n))
+      if (put.length || del.length) {
+        if (receipt) snapshotForUndo()
+        const gone = new Set([...del, ...put.map((e) => e.id)])
+        const memory = get().memory.filter((e) => !gone.has(e.id))
+        /* each where a reload puts it: memory loads in ts order */
+        for (const e of put) {
+          let at = memory.length
+          while (at > 0 && memory[at - 1].ts > e.ts) at--
+          memory.splice(at, 0, e)
+        }
+        set({ memory })
+        if (receipt) markUndoLeft()
+      }
+      if (receipt)
+        msgs.push(choicesMsg(receipt, [{ id: 'undo', label: 'undo that', reply: 'undo that' }]))
+      if (msgs.length) post(msgs)
     },
 
     /* ── weekly review (#346) ──────────────────────────────────────────
