@@ -194,6 +194,10 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
 
 ### Fixed
 
+- The last edit before MEW closes is kept: a drag, a done, a delete or a typed command made just as
+  the tab or window closes is there at the next start. A command still waiting on a model's reply
+  is offered again, as "You asked "…" just before MEW closed.", with one chip that asks it again and
+  one that lets it go. Keys and tokens stay out of what is kept.
 - Disconnecting a Google calendar removes each event MEW put there in one request: a sync that runs
   at the same moment leaves that calendar to the disconnect, which cleans it up and then forgets it.
 - When MEW moves a block to make room for a new one, the block lands where its own rules hold:
