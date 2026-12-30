@@ -559,7 +559,6 @@ describe('(B) a typed reopen reaches a done block on a past day of this week', (
     ['reopen it at 9', { query: '@referent' }],
     ['reopen it on monday at 9', { query: '@referent' }],
     ['not done with that at 15:00', { query: '@referent' }],
-    ['reopen that one at 9am', { query: '@referent' }],
     ['reopen them', { query: '@them' }],
     ['not done with these', { query: '@them' }],
     ['mark those as not done', { query: '@them' }],
@@ -590,5 +589,94 @@ describe('(B) a typed reopen reaches a done block on a past day of this week', (
     )
     expect(lastMew()).not.toMatch(NEGATION)
     expect([of('spec').status, of('notes').status]).toEqual(['done', 'done'])
+  })
+
+  /* review r1, push 5 (comment 8228139604): "the one", "the block" and "the
+     thing" describe. A day or a time after them is the description, so the
+     line picks among this week's done blocks by it, or asks; only it, that
+     and this point. "the 9am one" is the same description */
+  it.each([
+    ['reopen the one at 9', { query: '@done', at: '9:00' }],
+    ['reopen the block at 14:00', { query: '@done', at: '14:00' }],
+    ['reopen that one at 9am', { query: '@done', at: '9:00' }],
+    ['reopen the 9am one', { query: '@done', at: '9:00' }],
+    ['reopen the one on monday', { query: '@done', fromDayOffset: -2 }],
+    [
+      'not done with the thing on monday at 15:00',
+      { query: '@done', at: '15:00', fromDayOffset: -2 },
+    ],
+    ['reopen the one', { query: '@referent' }],
+    ['reopen it at 9', { query: '@referent' }],
+  ])('"%s" reads a description by its day and time', (line, want) => {
+    expect(parseCommand(line, WED)).toEqual({ kind: 'uncomplete', ...want })
+  })
+
+  const standup = block({
+    id: 'stand-mon',
+    title: 'Standup',
+    dayKey: '2026-06-08',
+    startMin: 9 * 60,
+    endMin: 9 * 60 + 15,
+  })
+
+  it('"reopen the one at 9" opens the done block at 9:00, while "it" points to Monday\'s', async () => {
+    await boot()
+    st().toggleComplete('spec')
+    st().toggleComplete('notes')
+    await tick()
+    await say('reopen notes tidy')
+    await say('done with it') // Notes tidy is done again, and "it" points to it
+    expect(of('notes').status).toBe('done')
+    await say('reopen the one at 9')
+    expect([of('spec').status, of('notes').status]).toEqual(['open', 'done'])
+    expect(lastMew()).toBe(
+      `Spec review (today 9:00) is open again: zero mews today; say "undo that" and it's done again.`
+    )
+  })
+
+  it('"reopen the block at 14:00" with nothing done at 14:00 asks, and every block stays as it is', async () => {
+    await boot()
+    await say('done with spec review') // "it" points to Spec review, at 9:00
+    await say('reopen the block at 14:00')
+    expect(lastMew()).toBe(
+      "I'm looking for a done block at 14:00 this week — name it, and I'll open it again."
+    )
+    expect(lastMew()).not.toMatch(NEGATION)
+    expect(of('spec').status).toBe('done')
+  })
+
+  it('two done at 9:00 on two days: MEW asks which, by name and day, and the chip opens that one', async () => {
+    await boot(false, [standup])
+    st().toggleComplete('spec')
+    st().toggleComplete('stand-mon')
+    await tick()
+    await say('reopen the one at 9')
+    const msg = chooser()
+    expect(msg.body).toBe(
+      'two done blocks at 9:00 this week — Spec review today or Standup Monday? Which one?'
+    )
+    expect(msg.choices!.map((c) => [c.label, c.reply])).toEqual([
+      ['Spec review today', 'reopen Spec review today at 9:00'],
+      ['Standup Monday', 'reopen Standup on Monday at 9:00'],
+    ])
+    expect([of('spec').status, of('stand-mon').status]).toEqual(['done', 'done'])
+    await st().pickChoice(msg.id, msg.choices![1].id)
+    await tick()
+    expect([of('spec').status, of('stand-mon').status]).toEqual(['done', 'open'])
+  })
+
+  it('"reopen the one on monday" opens Monday\'s done block', async () => {
+    await boot()
+    st().toggleComplete('notes')
+    await tick()
+    await say('reopen the one on monday')
+    expect(of('notes').status).toBe('open')
+  })
+
+  it('"reopen the one at 9" while the 9:00 block is open says so, and it stays as it is', async () => {
+    await boot()
+    await say('reopen the one at 9')
+    expect(lastMew()).toBe('Spec review is open already, so everything stays as it is.')
+    expect(of('spec').status).toBe('open')
   })
 })
