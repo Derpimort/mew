@@ -94,6 +94,9 @@ function previewSlot() {
 }
 type PreviewSlot = ReturnType<typeof previewSlot>
 
+/** keys that only modify the next one: they claim nothing on a block */
+const CHORD_MODIFIERS = new Set(['Shift', 'Alt', 'Control', 'Meta', 'AltGraph'])
+
 export function WeekColumns() {
   const allBlocks = useMew((s) => s.blocks)
   /* all-day entries are day labels, not time (#27): the timed grid — its
@@ -214,13 +217,30 @@ export function WeekColumns() {
       slot.set(next)
     }
   }
+  /* task 92 (F): what a pointer's dwell shows, a key's focus shows too. A
+     frame later, so a focus that scrolled its tile into view places the card
+     where the tile ended (the scroll clears a card placed before it); only
+     for focus the keyboard gave, as a click pins its card instead. Anything
+     that clears the card (a pin, a drag) drops a frame still to come */
+  const focusFrame = useRef(0)
   const clearPreview = () => {
     if (dwellTimer.current) clearTimeout(dwellTimer.current)
+    cancelAnimationFrame(focusFrame.current)
     slot.set(null)
+  }
+  const previewOnFocus = (b: Block, el: HTMLElement) => {
+    cancelAnimationFrame(focusFrame.current)
+    focusFrame.current = requestAnimationFrame(() => {
+      if (document.activeElement === el && el.matches(':focus-visible')) hoverPreview(b, el)
+    })
+  }
+  const clearPreviewOf = (id: string) => {
+    if (slot.get()?.block.id === id) clearPreview()
   }
   useEffect(
     () => () => {
       if (dwellTimer.current) clearTimeout(dwellTimer.current)
+      cancelAnimationFrame(focusFrame.current)
     },
     []
   )
@@ -295,7 +315,17 @@ export function WeekColumns() {
       if (el?.isConnected) el.focus()
     })
   }
+  /* task 92 (F): a day hop that stopped at the shown week's edge arms that
+     block; the same hop again, a new press, takes it into the next (or
+     previous) week and the view pages there. Any other key, or a blur, drops
+     the arm */
+  const edgeArm = useRef<string | null>(null)
   const onBlockKeyDown = (b: Block) => (e: React.KeyboardEvent) => {
+    /* a chord's own modifier comes down first, as a key of its own (and
+       repeats while held): it keeps the arm for the arrow it brings */
+    if (CHORD_MODIFIERS.has(e.key)) return
+    const armed = edgeArm.current
+    edgeArm.current = null
     const intent = weekKeyIntent(e.key, { shift: e.shiftKey, alt: e.altKey })
     if (!intent) return // unclaimed (Tab, characters, Alt+←/→…) — keep bubbling
     e.preventDefault()
@@ -304,6 +334,14 @@ export function WeekColumns() {
       dragMove, // the store's drag door — keyboard commits get no second path
       moveFocus: focusBlock,
       announce: (line) => setAnnounce({ id: b.id, line }),
+      crossWeek: {
+        /* a held key's repeats stop at the edge: crossing takes a new press */
+        armed: (id, edge) => !e.repeat && armed === `${id} ${edge}`,
+        arm: (id, edge) => {
+          edgeArm.current = `${id} ${edge}`
+        },
+        page: (dir) => setWeekOffset(weekOffset + dir),
+      },
     })
   }
 
@@ -579,7 +617,14 @@ export function WeekColumns() {
                     tabIndex={rovingId === b.id ? 0 : -1}
                     aria-label={blockAriaLabel(b)}
                     ref={refFor(b.id)}
-                    onFocus={() => setKbFocus(b.id)}
+                    onFocus={(e) => {
+                      setKbFocus(b.id)
+                      previewOnFocus(b, e.currentTarget)
+                    }}
+                    onBlur={() => {
+                      edgeArm.current = null
+                      clearPreviewOf(b.id)
+                    }}
                     onMouseDown={(e) => {
                       if (e.button !== 0) return // left button only
                       beginPress(b, e)
@@ -708,7 +753,9 @@ export function WeekColumns() {
       {/* the keyboard grammar, spoken once on grid entry (aria-describedby) */}
       <span id="wk-hint" className="sr-only">
         arrows move between blocks. shift with an arrow nudges a block 15 minutes, or a day left and
-        right. alt with up or down resizes it. enter opens its card.
+        right; at the week's edge, the same keys again take it to the next or last week. alt with up
+        or down resizes its end, and shift with alt and up or down moves its start. enter opens its
+        card.
       </span>
       {/* what a keyboard attempt did — where a block landed, or why it stays
           (a calendar block announces itself; nothing is ever a silent no-op) */}

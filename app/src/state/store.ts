@@ -2585,6 +2585,33 @@ const DAY_SHAPE_CHIPS = new Set(['day-use', 'day-min', 'day-meals'])
 /** an anchor's nearest room on a proposal (round of #298, check 8) */
 const DAY_ROOM = 'day-room-'
 
+/** task 92 (G): the dock's Move receipt, and each of its other times */
+const DOCK_MOVE = 'dock-move-'
+/** Up to two other free times for a block the dock just moved: later on its
+    new day, then the first free time on each next day a chip can name (a
+    weekday word reaches six days out). `pool` is the week without the block,
+    so no time it is offered overlaps where it stood or stands. */
+function otherFreeTimes(
+  pool: Block[],
+  moved: Block,
+  todayKey: string,
+  planEnd: number
+): { dayKey: string; startMin: number; endMin: number; word: string }[] {
+  const dur = week.duration(moved)
+  const out: { dayKey: string; startMin: number; endMin: number; word: string }[] = []
+  const later = week.findFreeSlot(pool, moved.dayKey, dur, moved.endMin, planEnd)
+  const sameDay = dayWord(moved.dayKey, todayKey)
+  if (later && sameDay) out.push({ dayKey: moved.dayKey, ...later, word: sameDay })
+  for (let d = 1; out.length < 2; d++) {
+    const key = addDaysKey(moved.dayKey, d)
+    const word = dayWord(key, todayKey)
+    if (!word) break
+    const slot = week.findFreeSlot(pool, key, dur, 9 * 60, planEnd)
+    if (slot) out.push({ dayKey: key, ...slot, word })
+  }
+  return out
+}
+
 /** What a chip's preview reads besides the week: the owner's hours, meeting
     buffer and plan-mode gear, and execPlan's length resolver. */
 function previewCtx(s: MewState): ReplyPreviewCtx {
@@ -4467,6 +4494,16 @@ export const useMew = create<MewState>((set, get) => {
       if (tap) return snapshotUnread(tap.which, tap.id).then(() => UNREAD)
     }
     return UNREAD
+  }
+
+  /** A message keeps its words and gives up its options (task 92: an
+      earlier Move's other times). */
+  function dropChoices(msgId: string) {
+    const msg = get().chat.find((m) => m.id === msgId)
+    if (!msg?.choices) return
+    const { choices: _gone, ...updated } = msg
+    set((s) => ({ chat: s.chat.map((m) => (m.id === msgId ? updated : m)) }))
+    persistChat([updated])
   }
 
   /** A put-back chip whose snapshot (`id`) is gone is no longer offered. */
@@ -12068,10 +12105,34 @@ export const useMew = create<MewState>((set, get) => {
       }
       const toKey = todaySlot ? todayKey : addDaysKey(todayKey, 1)
       setBlocks(week.move(s.blocks, blockId, toKey, slot.startMin))
+      const base = target.title.split('—')[0].trim()
+      const lead = `Moved — ${base} now lives ${toKey === todayKey ? 'today' : 'tomorrow'} at ${fmtTime(slot.startMin)}.`
+      /* task 92 (G): the move is made at once; its receipt offers two other
+         free times, each with the day it makes, and a tap moves it there as
+         one undo step. An earlier Move's times were for the week as it stood,
+         so they leave its receipt (its words stay) */
+      for (const m of get().chat)
+        if (m.id.startsWith(DOCK_MOVE) && m.choices?.length && !m.choices.some((c) => c.picked))
+          dropChoices(m.id)
+      const moved = get().blocks.find((b) => b.id === blockId)
+      const others = moved ? otherFreeTimes(without, moved, todayKey, planEnd) : []
+      if (!moved || !others.length) {
+        post([mewMsg(lead)])
+        return
+      }
+      const chips: ChatChoice[] = others.map(({ word, ...at }, i) => ({
+        id: `${DOCK_MOVE}${i}`,
+        label: `${word} at ${fmtTime(at.startMin)}`,
+        reply: `move the ${base} at ${fmtTime(moved.startMin)} to ${word} at ${fmtTime(at.startMin)}`,
+        preview: previewOf(todayKey, [ghostOf('move', moved, at)]),
+        appliesPreview: true,
+      }))
+      const more = chips.length === 2 ? 'Two other free times are' : 'Another free time is'
       post([
-        mewMsg(
-          `Moved — ${target.title.split('—')[0].trim()} now lives ${toKey === todayKey ? 'today' : 'tomorrow'} at ${fmtTime(slot.startMin)}.`
-        ),
+        {
+          ...choicesMsg(`${lead} ${more} one tap away on screen.`, chips),
+          id: `${DOCK_MOVE}${uid()}`,
+        },
       ])
     },
     dragMove(blockId, toDayKey, toStartMin, durationMin) {

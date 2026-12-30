@@ -110,7 +110,10 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   Thursday's plan", "done: Inbox sweep"), finds the page's main area, its views and headings, and
   hears Done, Open again, Remove and Hold or Release from the Week's block card said in the Week.
   When MEW asks the same thing again, only the newest card's buttons answer, and the "↓ new" button
-  says it shows the new messages.
+  says it shows the new messages. In the Week, Shift+Alt with up or down moves a block's start, a
+  block with focus shows its card beside it, and at the week's edge the same Shift+arrow again takes
+  a block on to the next or last week. The block card's Move moves the block at once and offers two
+  other free times, each showing its move in the Week before you choose it.
 
 ### Changed
 
