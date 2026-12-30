@@ -161,7 +161,7 @@ describe('SEC 6: a sign-out between two steps of a ChatGPT-plan turn', () => {
     expect(deck()).toHaveLength(1)
     expect(deck()[0].startMin).toBe(900)
 
-    await runTool('undo_last_action', {}, makeExecutor())
+    await runTool('undo_last_action', {}, await makeExecutor())
     expect(deck()).toHaveLength(0)
   })
 

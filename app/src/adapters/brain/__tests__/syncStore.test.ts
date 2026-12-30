@@ -326,6 +326,41 @@ describe('the put-back on IndexedDB (MEMORY S6b)', () => {
     expect(await storage.exportJson()).not.toContain('brainRestoreBrought')
   })
 
+  it("a later restore keeps what the earlier one brought for that one's way back, and adds its own (task 197); the backup carries none of it", async () => {
+    const outbox = createDexieOutboxLedger()
+    const B = { brainKey: 'endpoint:http://b.test' }
+    await outbox.restored([mark('rule/piano', B)], [], ['e-old'])
+    /* a second restore while the first one's way back ('first') is offered */
+    await outbox.keepBrought('first')
+    await outbox.restored([mark('rule/chess', B)], [], [])
+    expect(await outbox.brought()).toEqual({
+      brainKey: B.brainKey,
+      refs: ['learned_rule:chess'],
+      events: [],
+    })
+    expect(await createDexieOutboxLedger().brought('first')).toEqual({
+      brainKey: B.brainKey,
+      refs: ['learned_rule:piano', 'learned_rule:chess'],
+      events: ['e-old'],
+    })
+    /* the newer way back lets go of the last restore's pages alone */
+    expect(await outbox.brought('second')).toEqual(await outbox.brought())
+
+    /* a third: the first way back is still the one kept; the second's add */
+    await outbox.keepBrought('first')
+    await outbox.restored([mark('rule/tennis', B)], [], [])
+    expect((await outbox.brought('first')).refs.sort()).toEqual([
+      'learned_rule:chess',
+      'learned_rule:piano',
+      'learned_rule:tennis',
+    ])
+    /* the last restore marked another brain: what was kept names pages on
+       the brain before it, so the last restore's pages alone */
+    await outbox.restored([mark('rule/golf', { brainKey: 'sidecar' })], [], [])
+    expect(await outbox.brought('first')).toEqual(await outbox.brought())
+    expect(await storage.exportJson()).not.toContain('brainRestoreBrought')
+  })
+
   it('a put-back under way outlives the snapshot’s import and finishes in one transaction', async () => {
     const outbox = createDexieOutboxLedger()
     await outbox.putMemory([ev('e1', 'gym'), ev('e2', 'swim')], marksFor({ markedAt: 1_000 }))

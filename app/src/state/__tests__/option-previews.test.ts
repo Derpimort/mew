@@ -419,10 +419,15 @@ describe('PLANNER slice 0 — no week-changing pick previews as an unmarked []',
 /* ── the source pin: one door for options into a chat message ─────────── */
 
 const STORE = fileURLToPath(new URL('../store.ts', import.meta.url))
+/* PERF 25 (task 204): the executors moved, as they were, to their own chunk,
+   so the pin reads both files */
+const EXECUTORS = fileURLToPath(new URL('../executors.ts', import.meta.url))
 
-describe('PLANNER slice 0 — store.ts gives a message options only through the two builders', () => {
+describe('PLANNER slice 0 — store.ts (and its executors, executors.ts) gives a message options only through the two builders', () => {
   it('every `choices:` / `scenarios:` written into an object sits in choicesMsg / scenariosMsg, or marks a pick', () => {
-    const sf = ts.createSourceFile(STORE, readFileSync(STORE, 'utf8'), ts.ScriptTarget.Latest, true)
+    const files = [STORE, EXECUTORS].map((f) =>
+      ts.createSourceFile(f, readFileSync(f, 'utf8'), ts.ScriptTarget.Latest, true)
+    )
     const seen: string[] = []
     const stray: string[] = []
     const enclosingFn = (n: ts.Node): string => {
@@ -451,23 +456,29 @@ describe('PLANNER slice 0 — store.ts gives a message options only through the 
            shows it: the same options, fewer (a view; the stored row keeps
            them all) */
         const narrowsTheView = where === 'wayBackHere'
+        /* task 197: a line can offer two ways back; the one whose copy is
+           gone gives up its own options and the other's stay: the same
+           options, fewer, stored */
+        const dropsAGoneWayBack = where === 'dropPutBackChip'
         if (
           where !== 'choicesMsg' &&
           where !== 'scenariosMsg' &&
           !marksAPick &&
           !fillsPreviews &&
-          !narrowsTheView
+          !narrowsTheView &&
+          !dropsAGoneWayBack
         )
           stray.push(text)
       }
       n.forEachChild(walk)
     }
-    walk(sf)
+    files.forEach(walk)
     /* anti-vacuous: the reader found both builders and both pick marks */
     expect(seen.filter((s) => s.startsWith('choicesMsg')).length).toBe(1)
     expect(seen.filter((s) => s.startsWith('scenariosMsg')).length).toBe(1)
     expect(seen.filter((s) => s.startsWith('refillUnreadPreviews')).length).toBe(1)
     expect(seen.filter((s) => s.startsWith('wayBackHere')).length).toBe(1)
+    expect(seen.filter((s) => s.startsWith('dropPutBackChip')).length).toBe(1)
     expect(seen.length).toBeGreaterThanOrEqual(4)
     expect(stray).toEqual([])
   })
