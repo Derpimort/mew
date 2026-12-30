@@ -2,7 +2,7 @@
    Rule: history informs; the live week decides. Nothing here answers "now". */
 
 import type { MemoryEvent, MemoryKind } from './types'
-import { addDaysKey, dayKey, fromDayKey, isoWeek } from './time'
+import { addDaysKey, dayKey, fromDayKey, isoWeek, weekKey } from './time'
 
 export type PageKind = 'preference' | 'learned_rule' | 'events' | 'weekly_summary'
 
@@ -30,7 +30,7 @@ export function isDayEvent(event: MemoryEvent): boolean {
 export interface MemoryAggregates {
   /** Trailing median of daily *completed* deep-work hours. Null until 3+ days of data. */
   realisticBestH: number | null
-  /** rolled / (rolled + completed), per trailing ISO week, oldest → newest (up to 4). */
+  /** rolled / (rolled + completed), per trailing Mon–Sun week, oldest → newest (up to 4). */
   carryRatioByWeek: number[]
   /** Carry-over of the most recent fully counted weeks. */
   carryRatio: number
@@ -62,20 +62,25 @@ export function aggregates(events: MemoryEvent[], today: Date): MemoryAggregates
         ) / 2
       : null
 
-  /* carry-over per ISO week */
-  const byWeek = new Map<number, { rolled: number; completed: number }>()
+  /* carry-over per Mon–Sun week, keyed by its Monday's dayKey (weekKey). A week
+     number alone restarts at 1 every January, which emptied the window for the
+     first four weeks of a year, and repeats every year, which merged a week
+     with the same-numbered week a year earlier. */
+  const byWeek = new Map<string, { rolled: number; completed: number }>()
   for (const e of events) {
     if (e.kind !== 'rolled' && e.kind !== 'completed') continue
-    const wk = isoWeek(fromDayKey(e.dayKey))
+    const wk = weekKey(fromDayKey(e.dayKey))
     const slot = byWeek.get(wk) ?? { rolled: 0, completed: 0 }
     if (e.kind === 'rolled') slot.rolled++
     else slot.completed++
     byWeek.set(wk, slot)
   }
-  const thisWeek = isoWeek(today)
+  /* the four weeks before this one, by date */
+  const thisWeek = weekKey(today)
+  const firstWeek = addDaysKey(thisWeek, -28)
   const weeks = [...byWeek.entries()]
-    .filter(([wk]) => wk < thisWeek && wk >= thisWeek - 4)
-    .sort(([a], [b]) => a - b)
+    .filter(([wk]) => wk < thisWeek && wk >= firstWeek)
+    .sort(([a], [b]) => (a < b ? -1 : 1))
   const carryRatioByWeek = weeks.map(([, v]) =>
     v.rolled + v.completed === 0 ? 0 : v.rolled / (v.rolled + v.completed)
   )

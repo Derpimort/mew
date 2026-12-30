@@ -33,7 +33,17 @@ import { addDaysKey } from './time'
     ("past your usual 22:30", "shares 15:00 with Lunch"); VIEW shows them under
     the option. */
 export type PlacementNoteKind =
-  'overlaps' | 'past-hours' | 'budget' | 'anchor' | 'window' | 'other-day' | 'rest'
+  | 'overlaps'
+  | 'past-hours'
+  | 'budget'
+  | 'anchor'
+  | 'window'
+  | 'other-day'
+  | 'rest'
+  /** PLANNER 6: a flexible piece runs shorter than its longest (additive) */
+  | 'length'
+  /** PLANNER 8: the place sits before the block the owner's "X after Y" puts first */
+  | 'order'
 
 export interface PlacementNote {
   kind: PlacementNoteKind

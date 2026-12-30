@@ -121,7 +121,7 @@ describe('the keyless floor’s aside after a model failure', () => {
     }
     await useMew.getState().speak('what is on today')
     await tick()
-    expect(asides()).toEqual(["(I couldn't reach the model just now — I handled this myself.)"])
+    expect(asides()).toEqual(['(the model was out of reach just now — I handled this myself.)'])
     /* an unexplained failure stays an error, so its cause shows in devtools */
     expect(adapterLines('error')).toHaveLength(1)
   })
