@@ -3,7 +3,7 @@ import { nxwY } from '../components/dialGeometry'
 import { crossDaySpan } from '../components/orbitGeometry'
 import { useDrawnPreview } from './drawnPreview'
 import { spanText, weekGhostsForDay, type WeekGhost } from './ghostModel'
-import './weekGhosts.css'
+import './ghostWeek.css'
 
 /* VIEW 5: the Week grid's ghost layer, one per day column. Each column
    subscribes to the pointed-at option itself, so a hover on a chip renders
