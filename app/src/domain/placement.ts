@@ -148,31 +148,52 @@ export function heldOverlapNotes(
   prefs: PrefPayload[] = [],
   protectedToo = false
 ): PlacementNote[] {
-  return conflictsWith(blocks, dayKey, startMin, endMin, selfId, prefs)
-    .filter(
+  return noteOverlaps(
+    conflictsWith(blocks, dayKey, startMin, endMin, selfId, prefs).filter(
       (b) =>
         b.external ||
         isFixedTime(b, prefs) ||
         (b.tag === 'rest' && b.protected) ||
         (protectedToo && b.protected)
-    )
-    .map((b) => {
-      const a = Math.max(b.startMin, startMin)
-      const z = Math.min(b.endMin, endMin)
-      const what = b.external
-        ? 'from your calendar'
-        : isFixedTime(b, prefs)
-          ? 'a fixed time'
-          : b.tag === 'rest'
-            ? 'your protected rest'
-            : 'a protected block'
-      return {
-        kind: 'overlaps' as const,
-        text: `shares ${fmtTime(a)}–${fmtTime(z)} with ${b.title.split('—')[0].trim()}, ${what}`,
-        blockId: b.id,
-        minutes: z - a,
-      }
-    })
+    ),
+    startMin,
+    endMin,
+    prefs
+  )
+}
+
+/** One 'overlaps' note per block a landing at startMin–endMin shares time
+    with, naming what kind of time it is: a calendar event, a fixed time,
+    protected rest, a protected block, or one already done; the owner's own
+    flexible block reads by its name alone (PLANNER 1c: a merge, split or
+    batch names every block it lands over). */
+export function noteOverlaps(
+  over: readonly Block[],
+  startMin: number,
+  endMin: number,
+  prefs: PrefPayload[] = []
+): PlacementNote[] {
+  return over.map((b) => {
+    const a = Math.max(b.startMin, startMin)
+    const z = Math.min(b.endMin, endMin)
+    const what = b.external
+      ? ', from your calendar'
+      : isFixedTime(b, prefs)
+        ? ', a fixed time'
+        : b.tag === 'rest' && b.protected
+          ? ', your protected rest'
+          : b.protected
+            ? ', a protected block'
+            : b.status === 'done'
+              ? ', already done'
+              : ''
+    return {
+      kind: 'overlaps' as const,
+      text: `shares ${fmtTime(a)}–${fmtTime(z)} with ${b.title.split('—')[0].trim()}${what}`,
+      blockId: b.id,
+      minutes: z - a,
+    }
+  })
 }
 
 /** Every placement tier for an ask, in order. Exported for the read-only tools,

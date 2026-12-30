@@ -535,18 +535,21 @@ export interface ToolExecutor {
   /** Merge (#74): join same-tag blocks on one day into ONE block — the earliest
       keeps its id and grows to span the run; the others go, in one undo step.
       `query` names them by title; `at` pins the run's first block (the run is
-      then it and the next match after it), `dayOffset` pins the day. Only the
-      owner's own open, one-off blocks of one tag merge, and only across free
-      air: a fixed call, a [calendar] event, a done block or another block in
-      the span means nothing changes, and the reply says which. */
+      then it and the next match after it), `dayOffset` pins the day. Open, one-off
+      parts of one block and one tag merge as the owner asked (PLANNER 1c): a
+      [calendar] part joins as MEW's own copy, and whatever holds time in the
+      span stays where it is while the merged block runs over it. The reply
+      names each overlap, and a one-tap way back waits on screen. */
   merge(args: MergeArgs): string
   /** Batch (#75): ONE op over the blocks a selector picks on one day — shift by
       minutes, or move to another day. A wide batch (3+ blocks, or any move to
       another day) is OFFERED first as a confirm naming every block it moves and
-      every one that stays put (calendar events, fixed-time, done and repeating
-      blocks never move); nothing changes until the owner says yes, and the yes
-      re-asks with `confirmCount` and `confirmToken`, the count and the list token
-      it named. One undo reverses the lot. */
+      every one that keeps its place (done and repeating blocks). Calendar
+      events and fixed-time blocks move as asked, a calendar event as MEW's own
+      copy, and a move over a block that keeps its place lands there, named,
+      with a one-tap way back (PLANNER 1c). A wide batch waits for the owner's
+      yes, which re-asks with `confirmCount` and `confirmToken`, the count and
+      the list token it named. One undo reverses the lot. */
   batch(args: BatchArgs): string
   /** Move a block relative to where it is now, with no absolute time (#335):
       'earlier'/'later' shift the start by `amountMin` (default 30) on the same
@@ -560,9 +563,10 @@ export interface ToolExecutor {
       `around` is a clock range, or another block to split around (its title
       words + `at`, e.g. the 1pm call). The second piece keeps the rest of the
       block's length unless `tailMin` says otherwise (the rescue chip's "keep Nm
-      after"). A calendar block is never split, a series occurrence asks this /
-      following / series first (or takes `scope`), and part 2 lands only in free
-      time. `at` pins which of several same-named blocks; `dayOffset` the day. */
+      after"). A calendar block splits as MEW's own copy, a series occurrence asks this /
+      following / series first (or takes `scope`), and part 2 lands where the
+      split puts it, the reply naming what it shares time with and a one-tap way
+      back waiting on screen (PLANNER 1c). `at` pins which of several same-named blocks; `dayOffset` the day. */
   split(args: SplitArgs): string
   /** Give the just-placed blocks of one focus class room (#322) — resize them
       LONGER, in place, by the factor the user's OWN completion history shows for
