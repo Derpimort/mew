@@ -224,8 +224,14 @@ describe('PERF 6 — the desktop calls, cold, inside the shell', () => {
     /* the close flush (store creation), the tray, the sidecar, the hotkey,
        the backup check and hydrate's own wait all asked: one load */
     expect(chunk.loads).toBe(1)
-    /* asked before the chunk was in, added once it arrived */
-    expect(shell.closeHandlers).toHaveLength(1)
+    /* asked before the chunk was in, added once it arrived. The brain
+       outbox hooks the close too: on the desktop its switch is on by
+       default, and its own chunk boots it once the store is ready, before
+       or after hydrate settles (#291 made hydrate wait longer, so either
+       order happens). With its chunk in, the close has both handlers. */
+    await import('../brainOutbox')
+    await settle()
+    expect(shell.closeHandlers).toHaveLength(2)
     expect([...shell.listeners.keys()]).toEqual(
       expect.arrayContaining(['mew://update-ready', 'mew://tick', 'mew://tray'])
     )
