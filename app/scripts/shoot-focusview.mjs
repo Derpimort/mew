@@ -1542,8 +1542,13 @@ const ghostCount = (selector) => ghostPage.locator(selector).count()
    under the pointer, which took the picture away as a real pointer's leave
    does ('a ghost carries text'; 1.01:1). The ghosts must be whole after the
    read as well as before it, or a re-render during the shot is kept. And a
-   picture gone while the chip held still under the pointer and the chat did
-   not move is the app's: that fails at once, with no read again. */
+   picture gone while the chip held still under the pointer is the app's:
+   that fails at once, with no read again.
+
+   Task 220: "held" is the chip's place, still under the pointer. A line MEW
+   posts by itself mid-hover no longer moves the chip (the log holds its view
+   while a preview shows), so a line more in the chat is no reason to read
+   again; the chat's line count is printed apart, beside each read again. */
 const isWhole = ([drawn, said]) => {
   const shown = [...document.querySelectorAll(drawn)]
   const text = said ? [...document.querySelectorAll(said)] : shown
@@ -1560,12 +1565,12 @@ const OFF = 'not under the pointer'
 const chipAt = (chip) =>
   chip.evaluate(
     (element, off) =>
-      element.matches(':hover')
-        ? `${Math.round(element.getBoundingClientRect().top)}px, ` +
-          `${document.querySelectorAll('[data-msg]').length} chat lines`
-        : off,
+      element.matches(':hover') ? `${Math.round(element.getBoundingClientRect().top)}px` : off,
     OFF
   )
+const chatLines = () => ghostPage.evaluate(() => document.querySelectorAll('[data-msg]').length)
+/** every read again, across the proof's ghost reads */
+let readsAgain = 0
 const readWhole = async (chip, ghosts, words, read) => {
   for (let tries = 1; ; tries += 1) {
     await chip.hover()
@@ -1574,6 +1579,7 @@ const readWhole = async (chip, ghosts, words, read) => {
       () => false
     )
     const before = await chipAt(chip)
+    const linesBefore = await chatLines()
     /* a chip still under the pointer whose ghosts never come whole is the app's */
     assert(whole || before === OFF, `the hovered chip's ghosts are whole within 3 s (${ghosts})`)
     let after = before
@@ -1586,10 +1592,15 @@ const readWhole = async (chip, ghosts, words, read) => {
       if (wholeAfter && held) return result
       assert(!held || (await ghostCount(ghosts)) > 0, `a held hover lost its picture (${ghosts})`)
     }
-    assert(tries < 3, `the chat moved under the pointer on ${tries} reads (${before}; ${after})`)
+    const lines = `${linesBefore} chat lines, then ${await chatLines()}`
+    assert(
+      tries < 3,
+      `the chat moved under the pointer on ${tries} reads (${before}; ${after}; ${lines})`
+    )
+    readsAgain += 1
     console.log(
       `ghost read ${tries} did not hold, read again: ${before}; then ${after}` +
-        `${wholeAfter ? '' : ', not whole'} (${ghosts})`
+        `${wholeAfter ? '' : ', not whole'}; ${lines} (${ghosts})`
     )
     await away()
   }
@@ -1667,6 +1678,36 @@ assert(
   `the read's second control: a read not whole after its shot is read again once, then passes (${controlReads} reads)`
 )
 console.log(`the read's second control read again once, then passed: ${controlReads} reads`)
+await away()
+
+/* Task 220: a line MEW posts by itself mid-hover leaves the hovered chip
+   where it is, and its picture stays, so the read holds with no read again.
+   The line lands inside the read, as the learn offer does on a tick. */
+const linesFirst = await chatLines()
+const againFirst = readsAgain
+let midHoverReads = 0
+await readWhole(useDay, dialGhosts, null, async () => {
+  midHoverReads += 1
+  if (midHoverReads > 1) return
+  await ghostPage.evaluate(() => window.__mewSay?.('a line of MEW’s own, mid-hover (proof)'))
+  await ghostPage.waitForFunction(
+    (count) => document.querySelectorAll('[data-msg]').length > count,
+    linesFirst,
+    { timeout: 3000 }
+  )
+})
+const linesThen = await chatLines()
+assert(
+  linesThen === linesFirst + 1,
+  `the line landed mid-hover (${linesFirst} chat lines, then ${linesThen})`
+)
+assert(
+  readsAgain === againFirst && midHoverReads === 1,
+  `a line MEW posts mid-hover is read once, with no read again (${readsAgain - againFirst} again, ${midHoverReads} reads)`
+)
+console.log(
+  `a line posted mid-hover: one read, 0 again (${linesFirst} chat lines, then ${linesThen})`
+)
 await away()
 
 /* carbon and white, with the text a ghost carries read from pixels */
