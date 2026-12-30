@@ -333,6 +333,11 @@
 .log .cm {
   color: var(--faint);
 }
+/* the sources label is text to read, so it takes the readable secondary
+   colour (≥4.5:1 on the log in both themes), not the comment colour */
+.log .cm.sources {
+  color: var(--muted);
+}
 .log .ok {
   color: var(--teal);
 }

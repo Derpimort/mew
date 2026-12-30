@@ -16,6 +16,7 @@ import {
   type PlannableHours,
   type PrefPayload,
   type Settings,
+  type SourceRef,
   type StoredScenario,
   type Tag,
   type ToolCardState,
@@ -1237,6 +1238,8 @@ function streamedReply() {
   let msgId: string | null = null
   let buffer = ''
   let reasoning: string | undefined // the model's pre-tool plan (#166)
+  let sources: SourceRef[] | undefined // the pages the reply drew on (PLANNER 4)
+  const extras = () => ({ ...(reasoning ? { reasoning } : {}), ...(sources ? { sources } : {}) })
   const flush = () => {
     if (msgId == null) {
       msgId = uid()
@@ -1245,15 +1248,13 @@ function streamedReply() {
         role: 'mew',
         body: buffer,
         ts: nowFn(),
-        ...(reasoning ? { reasoning } : {}),
+        ...extras(),
       }
       useMew.setState((s) => ({ thinking: false, chat: [...s.chat, msg] }))
     } else {
       const id = msgId
       useMew.setState((s) => ({
-        chat: s.chat.map((m) =>
-          m.id === id ? { ...m, body: buffer, ...(reasoning ? { reasoning } : {}) } : m
-        ),
+        chat: s.chat.map((m) => (m.id === id ? { ...m, body: buffer, ...extras() } : m)),
       }))
     }
   }
@@ -1276,6 +1277,13 @@ function streamedReply() {
       reasoning = note
       if (msgId) flush()
     },
+    /** pin the reply's sources (PLANNER 4) to the open row; they arrive at the
+        end of the turn, so they land on the reply's last row. With no row open
+        they park and ride the next flush, like the reasoning note. */
+    attachSources(refs: SourceRef[]) {
+      sources = refs
+      if (msgId) flush()
+    },
     /** A tool card is about to land after reply text began (#282): detach the
         live row where it stands so post-tool deltas open a NEW mew row and the
         transcript stays strictly chronological (text → card → text). Returns
@@ -1288,6 +1296,7 @@ function streamedReply() {
       msgId = null
       buffer = ''
       reasoning = undefined
+      sources = undefined
       return closed
     },
   }
@@ -7771,6 +7780,12 @@ export const useMew = create<MewState>((set, get) => {
                    chat message. speak's finally clears it with the rest. */
                 if ('activity' in chunk) {
                   working(chunk.activity)
+                  continue
+                }
+                /* the pages or papers the reply drew on (PLANNER 4): data on
+                   the reply's message, shown as a sources row under it */
+                if ('sources' in chunk) {
+                  live.attachSources(chunk.sources)
                   continue
                 }
                 /* a reasoning chunk is the pre-action plan, not reply text — pin
