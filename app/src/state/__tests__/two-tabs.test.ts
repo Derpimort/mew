@@ -120,7 +120,7 @@ function ownStorage() {
      row and lets go of its lock, the earlier tab queued on that lock claims
      the next seat here, and this test's writer loses it mid-row (task 236) */
   const fenced = <T extends object>(steps: T, keep: string[]): T => {
-    const out: Record<string, unknown> = { ...steps }
+    const out: Record<string, unknown> = Object.fromEntries(Object.entries(steps))
     for (const [key, step] of Object.entries(out))
       if (typeof step === 'function' && !keep.includes(key))
         out[key] = (...a: unknown[]) => {
