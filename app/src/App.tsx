@@ -1,5 +1,6 @@
 import { lazy, Suspense, useEffect, useRef, useState } from 'react'
 import { useMew } from './state/store'
+import { firstUse } from './state/firstUse'
 import { MainPage } from './ui/pages/MainPage'
 import { ErrorBoundary } from './ui/components/ErrorBoundary'
 import { Button } from './ui/primitives'
@@ -8,9 +9,11 @@ import Preloader from './ui/react-bits/preloader'
 /* A following tab's line and the handlers that keep its pages read-only
    (task 77) load when a tab first follows: most tabs never do. Until they
    are in, the pages are inert; if they cannot load, the pages stay inert
-   and a plain line keeps the one tap that matters. */
+   and a plain line keeps the one tap that matters, and the next tap or the
+   tab coming to the front asks for them again (under a fresh address, as
+   an engine may keep a failed import: firstUse). */
 type FollowerUi = typeof import('./ui/components/followerUi')
-const loadFollowerUi = () => import('./ui/components/followerUi')
+const followerUiChunk = firstUse(() => import('./ui/components/followerUi'), 'FollowerLine')
 function FollowerFallback() {
   const takeOverHere = useMew((s) => s.takeOverHere)
   return (
@@ -54,7 +57,27 @@ export default function App() {
   const [followerUi, setFollowerUi] = useState<FollowerUi | 'failed' | null>(null)
   useEffect(() => {
     if (following && followerUi === null)
-      loadFollowerUi().then(setFollowerUi, () => setFollowerUi('failed'))
+      void followerUiChunk.load().then((m) => setFollowerUi(m ?? 'failed'))
+  }, [following, followerUi])
+  useEffect(() => {
+    if (!following || followerUi !== 'failed') return
+    /* the plain line stays while the chunk is asked for again, so the tap
+       that asks still lands where it was aimed ("use MEW here") */
+    const again = (e: Event) => {
+      if (document.visibilityState !== 'visible') return
+      /* a tap on the line itself is its own ("use MEW here"): the line it
+         aims at stays as it is under the finger */
+      if (e.target instanceof Element && e.target.closest('.follower-line')) return
+      void followerUiChunk.load().then((m) => m && setFollowerUi(m))
+    }
+    window.addEventListener('pointerdown', again, true)
+    window.addEventListener('focus', again)
+    document.addEventListener('visibilitychange', again)
+    return () => {
+      window.removeEventListener('pointerdown', again, true)
+      window.removeEventListener('focus', again)
+      document.removeEventListener('visibilitychange', again)
+    }
   }, [following, followerUi])
   const followerReady = followerUi !== null && followerUi !== 'failed' ? followerUi : null
   const tick = useMew((s) => s.tick)

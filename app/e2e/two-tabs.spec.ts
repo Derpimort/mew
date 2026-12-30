@@ -96,16 +96,19 @@ test('a follower whose line did not load keeps the one tap that matters', async 
   await boot(page)
   /* the follower's chunk (its line and read-only handlers) does not arrive */
   const b = await page.context().newPage()
-  await b.route('**/followerUi-*.js', (route) => route.abort('internetdisconnected'))
+  await b.route(/\/followerUi-[^/]*\.js/, (route) => route.abort('internetdisconnected'))
   await b.setViewportSize({ width: 1280, height: 800 })
   await b.goto(`/${AT}`)
   const line = b.locator('.follower-line')
   await expect(line).toBeVisible({ timeout: 15_000 })
   await expect(line).toContainText('MEW is open in another tab')
-  /* the pages stay as they are: typing writes nothing */
+  /* the pages stay as they are: typing writes nothing, and a tap on them
+     asks for the chunk again, which does not arrive either */
   const box = b.getByLabel('compose message to MEW')
   await b.keyboard.type('plan paperwork')
   await expect(box).toHaveValue('')
+  await b.mouse.click(640, 400)
+  await expect(line).toContainText('MEW is open in another tab')
   /* "use MEW here" still takes the profile, and the other tab follows */
   await b.getByRole('button', { name: 'use MEW here' }).click()
   await expect(b.locator('.follower-line')).toHaveCount(0)
@@ -114,3 +117,38 @@ test('a follower whose line did not load keeps the one tap that matters', async 
   await b.keyboard.type('hello')
   await expect(box).toHaveValue('hello')
 })
+
+for (const [how, ask] of [
+  ['a tap on the week', (b: Page) => b.mouse.click(640, 400)],
+  [
+    'the tab coming to the front',
+    (b: Page) => b.evaluate(() => window.dispatchEvent(new Event('focus'))),
+  ],
+] as const) {
+  test(`a follower whose line missed once gets it on ${how}`, async ({ page }) => {
+    await boot(page)
+    /* the first request for the follower's chunk does not arrive; the next does */
+    const b = await page.context().newPage()
+    let asked = 0
+    await b.route(/\/followerUi-[^/]*\.js/, (route) =>
+      asked++ === 0 ? route.abort('internetdisconnected') : route.continue()
+    )
+    await b.setViewportSize({ width: 1280, height: 800 })
+    await b.goto(`/${AT}`)
+    await expect(b.locator('.follower-line')).toContainText('MEW is open in another tab', {
+      timeout: 15_000,
+    })
+    const pages = b.locator('[data-following]')
+    await expect(pages).toHaveAttribute('inert')
+    /* a tap on the line asks for nothing: it is the line's own */
+    await b.locator('.follower-line span').click()
+    expect(asked).toBe(1)
+    await ask(b)
+    await expect(pages).not.toHaveAttribute('inert')
+    expect(asked).toBe(2)
+    /* its line still takes the profile */
+    await b.getByRole('button', { name: 'use MEW here' }).click()
+    await expect(b.locator('.follower-line')).toHaveCount(0)
+    await expect(page.locator('.follower-line')).toBeVisible()
+  })
+}
