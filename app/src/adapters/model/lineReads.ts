@@ -7,7 +7,7 @@ import { normTitle } from '../../domain/insights'
 import { parseCommand as ruleParse } from '../../domain/parse'
 import { inferTag } from '../../domain/parseWords'
 import { addDaysKey, dayKey, dayWord, fmtShortDate, fmtTime } from '../../domain/time'
-import type { ScheduleIntent } from '../../domain/types'
+import { DEFAULT_PLANNABLE_HOURS, type ScheduleIntent } from '../../domain/types'
 import { CHOICES_POSTED } from './choicesPosted'
 import type { ToolExecutor, WeekContext } from './types'
 
@@ -125,15 +125,25 @@ const PAIR = /\bfrom\s+(\d{1,2})(?:h(\d\d)?|:(\d\d))\s+to\s+(\d{1,2})(?:h(\d\d)?
       ("from 9h to 11h", "from 9h30 to 11h30", "from 9:30 to 11:30"), and
       gives Focus that span, whichever resize verb opens it.
     - A pair that runs back names the new length ("set focus from 2h to 1h30").
+    - After extend or shorten, a forward pair in hours that starts before the
+      owner's day start names lengths too ("extend focus from 1h to 2h" makes
+      Focus 2h long; ruling 6144). From the day's start on, it is the span.
     Elsewhere "1h30", "1h30m" and "1:30h" read as minutes, and "on the 3rd"
     as the next 3rd's date (this month's or the next), in words the grammar
     reads */
-function reword(line: string, now: Date): string {
+function reword(line: string, now: Date, dayStart: number): string {
   const resize = RESIZE.test(line)
   const pair = resize ? PAIR.exec(line) : null
   const minOf = (h: string, m?: string) => +h * 60 + Number(m ?? 0)
+  const lengths =
+    !!pair &&
+    /^\s*(?:extend|shorten)\b/i.test(line) &&
+    pair[3] == null &&
+    pair[6] == null &&
+    minOf(pair[1], pair[2]) < dayStart
   const span =
     !!pair &&
+    !lengths &&
     +pair[1] <= 23 &&
     +pair[4] <= 23 &&
     minOf(pair[4], pair[5] ?? pair[6]) > minOf(pair[1], pair[2] ?? pair[3])
@@ -217,7 +227,13 @@ export function readLine(
   ctx: WeekContext,
   run: (intent: ScheduleIntent, text: string) => string | Promise<string>
 ): { reply?: string | Promise<string>; intent?: ScheduleIntent } {
-  const line = reword(last, now)
+  /* the owner's day start, from the context's "8:00–22:30" */
+  const start = ctx.plannableHours?.match(/^(\d{1,2}):(\d\d)/)
+  const line = reword(
+    last,
+    now,
+    start ? +start[1] * 60 + +start[2] : DEFAULT_PLANNABLE_HOURS.startMin
+  )
   const reply = timeChoice(line, now, exec) ?? ifFree(line, now, exec, ctx, run)
   return reply != null
     ? { reply }
