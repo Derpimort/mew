@@ -346,6 +346,12 @@ describe('task 105 — one tap puts the moved blocks back', () => {
       ['fitness', h(8, 30), h(9)],
     ] as const)
       expect(at(byTitle(title))).toEqual({ dayKey: TOMORROW, startMin: start, endMin: end })
+
+    /* round 1, item 8: undoing the put-back names the blocks it returns */
+    await say('undo that')
+    expect(chat().at(-1)!.body).toBe('Undone — put Q3 deck v2 and paperwork back where they were.')
+    expect(at(byId('v2'))).toEqual({ dayKey: THURSDAY, startMin: h(8), endMin: h(12) })
+    expect(at(byTitle('paperwork'))).toEqual({ dayKey: THURSDAY, startMin: h(12), endMin: h(13) })
   })
 })
 

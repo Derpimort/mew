@@ -8999,11 +8999,20 @@ export const useMew = create<MewState>((set, get) => {
     const back = <T>(xs: T[], one: (x: T) => string, many: (n: number) => string) =>
       xs.length ? [xs.length === 1 ? one(xs[0]) : many(xs.length)] : []
     const by = (k: ReturnType<typeof kindOf>) => changed.filter((b) => kindOf(b) === k)
+    /* task 105 round 1: a few moved blocks with names of their own are named
+       (undoing a put-back: "put Q3 deck v2 and paperwork back where they
+       were"); a run of one series, or a longer list, keeps the count */
+    const movedBack = by('moved')
+    const movedNames = [...new Set(movedBack.map(base))]
+    const namesFit = movedNames.length === movedBack.length && movedBack.length <= 3
     parts.push(
       ...back(
-        by('moved'),
+        movedBack,
         (b) => `put ${base(b)} back where it was`,
-        (n) => `put ${spell(n)} blocks back where they were`
+        (n) =>
+          namesFit
+            ? `put ${andList(movedNames)} back where they were`
+            : `put ${spell(n)} blocks back where they were`
       ),
       ...back(
         by('length'),
