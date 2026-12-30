@@ -4,6 +4,14 @@
    settles (a read in flight is waited for too; it is short). */
 
 const inflight = new Set<Promise<unknown>>()
+/* work a reload or a restart finishes first, once the writes have landed:
+   the desktop backup that waits for its window (PERF 22) */
+const flushers: (() => Promise<void>)[] = []
+
+/** Adds work that runs before a reload or a restart, after the writes land. */
+export function beforeLeave(flush: () => Promise<void>): void {
+  flushers.push(flush)
+}
 
 /** The storage, with each of its promise-returning calls tracked. */
 export function trackWrites<S extends object>(storage: S): S {
@@ -26,8 +34,12 @@ export function trackWrites<S extends object>(storage: S): S {
 }
 
 /** Resolves once every tracked call has settled, including any a settling
-    call started. Writes begun in the current turn register first. */
+    call started. Writes begun in the current turn register first. Then the
+    work added by beforeLeave runs, and its own calls settle too. */
 export async function writesSettled(): Promise<void> {
   await new Promise((resolve) => setTimeout(resolve, 0))
+  while (inflight.size) await Promise.allSettled([...inflight])
+  if (!flushers.length) return
+  await Promise.allSettled(flushers.map((flush) => flush()))
   while (inflight.size) await Promise.allSettled([...inflight])
 }
