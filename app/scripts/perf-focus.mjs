@@ -504,11 +504,14 @@ result.chipFirstHover = {
 await page.mouse.move(2, 2)
 await page.waitForFunction(() => !document.querySelector('[data-ghost]'))
 await page.waitForTimeout(400)
+/* the clocks paused as for the row sweep: the dial's second and minute
+   ticks re-render it, and they are not hover work */
 await page.evaluate(() => {
   const metrics = window.__mewFocusPerf
   metrics.longTasks = []
   metrics.dialCommits = 0
   metrics.svgMutations = 0
+  window.__mewFocusPauseClock = true
 })
 const chipBefore = await cdp.send('Performance.getMetrics')
 await browser.startTracing(page, { categories: ['devtools.timeline'] })
@@ -520,7 +523,10 @@ for (let index = 0; index < 8; index++) {
 }
 const chipTrace = JSON.parse((await browser.stopTracing()).toString())
 const chipAfter = await cdp.send('Performance.getMetrics')
-const chipMeasured = await page.evaluate(() => window.__mewFocusPerf)
+const chipMeasured = await page.evaluate(() => {
+  window.__mewFocusPauseClock = false
+  return window.__mewFocusPerf
+})
 const styleEvents = chipTrace.traceEvents.filter(
   (event) => event.name === 'UpdateLayoutTree' && event.ph === 'X'
 )
