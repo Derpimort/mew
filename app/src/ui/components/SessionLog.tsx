@@ -26,6 +26,12 @@ import { Button } from '../primitives/Button'
 import { Markdown } from './Markdown'
 import type { ChatMessage } from '../../domain/types'
 import { choicePicked, choicesLast, lastUserIndex } from '../../domain/choices'
+import {
+  clearOptionPreview,
+  optionKey,
+  optionPreviewHandlers,
+  useClearSpentPreviews,
+} from '../focus/optionPreview'
 import { dayKey, fmtDowLong, fmtTime, minOfDay } from '../../domain/time'
 import { TOOL_ERROR_NOTE, TOOL_INTERRUPTED_NOTE } from '../../domain/toolCard'
 import { blocksForDay } from '../../domain/week'
@@ -747,23 +753,39 @@ export const LogLine = memo(function LogLine({
         <div className="research"># {msg.footnote.toLowerCase()}</div>
       )}
       {(msg.actions?.length ?? 0) > 0 && !msg.resolved && (
-        <div className="tui-acts">
-          {msg.actions!.map((a) => (
-            <button
-              key={a.id}
-              type="button"
-              className={'tui-btn' + (a.kind === 'primary' ? ' pri' : '')}
-              onClick={() => nudgeAction(msg.id, a.id)}
-            >
-              {a.label.toLowerCase()}
-            </button>
-          ))}
-        </div>
+        <NudgeActions msg={msg} onAction={(id) => nudgeAction(msg.id, id)} />
       )}
       {msg.resolved && <div className="ok">✓ {msg.resolved.toLowerCase()}</div>}
     </div>
   )
 })
+
+/* A nudge's actions. VIEW 5: hover or focus on one shows the day it would
+   make, while the nudge is unresolved (a resolved one renders none). */
+function NudgeActions({ msg, onAction }: { msg: ChatMessage; onAction: (id: string) => void }) {
+  useClearSpentPreviews(
+    msg.actions!.map((a) => optionKey(msg.id, a.id)),
+    !msg.resolved
+  )
+  return (
+    <div className="tui-acts">
+      {msg.actions!.map((a) => (
+        <button
+          key={a.id}
+          type="button"
+          className={'tui-btn' + (a.kind === 'primary' ? ' pri' : '')}
+          {...optionPreviewHandlers(optionKey(msg.id, a.id), msg.resolved ? undefined : a.preview)}
+          onClick={() => {
+            clearOptionPreview(optionKey(msg.id, a.id))
+            onAction(a.id)
+          }}
+        >
+          {a.label.toLowerCase()}
+        </button>
+      ))}
+    </div>
+  )
+}
 
 /* Clickable option chips under a mew question or offer (#254 · offer_choices).
    The shared chip primitive (#68) keeps them real, keyboard-focusable buttons
@@ -787,6 +809,11 @@ function ChoiceChips({
 }) {
   const pickChoice = useMew((s) => s.pickChoice)
   const active = !superseded && !thinking && !choicePicked(msg)
+  /* VIEW 5: hover or focus shows the day the pick would make */
+  useClearSpentPreviews(
+    msg.choices!.map((c) => optionKey(msg.id, c.id)),
+    active
+  )
   return (
     <div className="chip-choices" role="group" aria-label="choices">
       {msg.choices!.map((c) => (
@@ -796,7 +823,9 @@ function ChoiceChips({
           size="sm"
           disabled={!active}
           aria-label={c.picked ? `${c.label} — picked` : `choose ${c.label}`}
+          {...optionPreviewHandlers(optionKey(msg.id, c.id), active ? c.preview : undefined)}
           onClick={() => {
+            clearOptionPreview(optionKey(msg.id, c.id))
             const picked = pickChoice(msg.id, c.id)
             if (c.lasting) void picked.then(focusAfterWayBack)
           }}
