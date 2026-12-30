@@ -10,7 +10,7 @@ import type { Block, PrefPayload, Tag } from '../types'
 import type { Insights } from '../insights'
 import { addDaysKey, spell } from '../time'
 import { blocksForDay, isAllDay, isFixedTime } from '../week'
-import { inferTag } from '../parse'
+import { inferTag } from '../parseWords'
 
 /** One kept invite: the coming week's fixed load + how MEW will plan around
     it. Two lines, inviting — the chip (store-side) does the asking. */

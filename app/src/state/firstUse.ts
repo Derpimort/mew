@@ -97,6 +97,10 @@ export const NOT_LOADED = {
   brain: `Your brain's recall is one reload away: reloading MEW brings it, and your week stays as it is.`,
   brainRow: `Your brain's connection is one reload away: reloading MEW brings it, and MEW plans from your on-device memory meanwhile.`,
   week: `The Week view is one reload away: reloading MEW brings it, and your blocks and chats stay as they are.`,
+  /* PERF 8 (task 119): the keyless floor (adapters/model/keylessFloor.ts) */
+  keyless: `Reading that line is one reload away: reloading MEW brings it, and your week stays as it is.`,
+  /* PERF 8 (task 119): a tap whose reply the keyless floor reads */
+  keylessTap: `That choice is one reload away: reloading MEW brings it, and the choice stays here for the same tap.`,
   /* task 139: the replay of a close's journal; the journal waits for it */
   closeEdits: `Your last edits before MEW closed are one reload away: reloading MEW lays them in, and your week and chats stay as they are.`,
   closeAside: `The answers for your edits kept aside are one reload away: reloading MEW brings them, and the edits stay aside as they are.`,

@@ -170,4 +170,25 @@ describe('task 139: the replay chunk, cold', () => {
     expect(ls.getItem('mew-close-journal-aside')).toBeNull()
     expect(asideLine(cold).choices!.find((c) => c.id === go.id)?.picked).toBe(true)
   })
+
+  it('(f) a chip tapped on a later day is answered by this chunk alone, with the keyless floor out', async () => {
+    ls.setItem(JOURNAL, other())
+    await start()
+    vi.setSystemTime(AT.getTime() + 2 * 24 * 60 * 60 * 1000)
+    vi.resetModules()
+    vi.doMock('../closeReplay', countedChunk)
+    vi.doMock('../../adapters/model/keylessFloor', () => {
+      throw new TypeError('Failed to fetch dynamically imported module')
+    })
+    const { useMew: later } = await import('../store')
+    const at = Date.now()
+    later.setState({ nowMs: at, lastActivityMs: at })
+    await later.getState().hydrate()
+    const line = asideLine(later)
+    const go = line.choices!.find((c) => c.label === 'let them go')!
+    await later.getState().pickChoice(line.id, go.id)
+    expect(ls.getItem('mew-close-journal-aside')).toBeNull()
+    expect(asideLine(later).choices!.find((c) => c.id === go.id)?.picked).toBe(true)
+    expect(later.getState().chat.some((m) => m.body === NOT_LOADED.keylessTap)).toBe(false)
+  })
 })
