@@ -236,6 +236,12 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   backup comes back from your brain. A saved row missing a field MEW reads is kept aside on this
   device while everything else loads, and one line says how many. Picking a file other than a MEW
   backup leaves your week, keys and calendars just as they were, and MEW says which file to pick.
+- With your brain connected, a new device's sample week stays on that device. Its demo history,
+  MEW's lines about it and its evening story never reach your brain, whether the backup offer is
+  open, declined, accepted or never made. Once the week is yours, what you do reaches your brain as
+  before, and the sample rows stay out. The evening's story waits here until your brain answers,
+  then goes once, to the brain it was written for, and your rules reach your brain once even when
+  it answers MEW's page check in a form MEW does not read.
 - A standing time you taught is on every day it applies. Fitness taught as "always at 5:45", "takes
   60 min" and ranked first is now in "plan my day", "propose tomorrow" and "plan <weekday>" at
   5:45–6:45, and the reply that completes it says so ("So I hold 5:45 for fitness each day"). A

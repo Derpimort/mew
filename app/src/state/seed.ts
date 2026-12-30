@@ -224,6 +224,7 @@ export function seed(now: Date): SeedResult {
     {
       id: uid(),
       role: 'mew',
+      sample: true,
       ts: now.getTime() - 1000,
       body: `Morning. Focus shows the now; Week shows the shape — talk to me to change either. "block thursday morning for the deck" works; so does just telling me what's on your mind.`,
     },
