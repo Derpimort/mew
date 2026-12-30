@@ -453,6 +453,9 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
 - The brain-replay test that failed about one CI run in eight now passes every run: two earlier
   scenarios' memory saves finished late and landed in its data, and now each scenario's save
   finishes within that scenario.
+- The UI proofs set MEW up only once it has opened its saved data. The onboarding proof had needed
+  a second try about one CI run in three, and now passes on the first. Each proof that sets MEW up
+  waits for MEW to say it is ready, and stops with a clear message if it never does.
 - The main-bundle CI budget rises from 440 KB to 520 KB for v2026.12-rc2, making room for
   the planner, memory flip, plan access and Focus view. The next RC splits the planner into
   a chunk loaded after first paint and lowers the gate again.

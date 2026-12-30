@@ -23,6 +23,7 @@ import { mkdirSync, readFileSync } from 'node:fs'
 import path from 'node:path'
 import { findChromium } from './lib/chromium.mjs'
 import { PROBING, SHOOT_DATE, clockUrl, shootDay } from './lib/shootClock.mjs'
+import { configure } from './lib/configure.mjs'
 
 const base = process.argv[2] ?? 'http://localhost:5199'
 const outDir = path.resolve('shots')
@@ -208,7 +209,7 @@ const cropShot = async (name) => {
 /* 1 · at rest on today the trigger is the date, nothing more */
 phase = 'rest'
 await page.waitForSelector('.nx-stage', { timeout: 15000 })
-await page.evaluate(() => window.__mewConfigure?.({ hasSeenOnboarding: true }))
+await configure(page, { hasSeenOnboarding: true })
 await page.waitForSelector('.ob-scrim', { state: 'detached', timeout: 5000 }).catch(() => {})
 await page.waitForSelector('.nx-count', { timeout: 10000 })
 await page.mouse.move(8, 830)
@@ -321,7 +322,7 @@ assert(
 
 /* 5 · light theme, off today, reopened by pointer; a press outside dismisses */
 phase = 'light'
-await page.evaluate(() => window.__mewConfigure?.({ themeMode: 'white' }))
+await configure(page, { themeMode: 'white' })
 await page.waitForTimeout(400)
 await page.click('.nx-day-pick')
 await page.waitForSelector('[role="dialog"].dp', { timeout: 3000 })
@@ -346,7 +347,7 @@ assert(!(await state()).open, 'a press outside should dismiss the picker')
 
 /* 6 · back on today the trigger rests as the date again */
 phase = 'back'
-await page.evaluate(() => window.__mewConfigure?.({ themeMode: 'carbon' }))
+await configure(page, { themeMode: 'carbon' })
 await page.click('.nx-day-today')
 await page.mouse.move(8, 830)
 await page.waitForTimeout(600)

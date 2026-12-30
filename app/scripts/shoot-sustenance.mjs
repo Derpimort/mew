@@ -15,6 +15,7 @@ import path from 'node:path'
 import { findChromium } from './lib/chromium.mjs'
 import { clockUrl } from './lib/shootClock.mjs'
 import { PROPOSAL_CHIPS, useTheDay } from './lib/dayProposal.mjs'
+import { configure } from './lib/configure.mjs'
 
 const base = process.argv[2] ?? 'http://localhost:5199'
 const exe = findChromium()
@@ -71,7 +72,7 @@ console.log('build identity:', wantSrc)
 /* 1 · the 9:40 boot tick posted the proposal: once, exact voice, after the brief */
 phase = 'proposal'
 await page.waitForSelector('.nx-stage', { timeout: 15000 })
-await page.evaluate(() => window.__mewConfigure?.({ hasSeenOnboarding: true }))
+await configure(page, { hasSeenOnboarding: true })
 await page.waitForSelector('.ob-scrim', { state: 'detached', timeout: 5000 }).catch(() => {})
 const PROPOSAL =
   'Today has room: 6 hours free around your blocks. A shape for today: breather 12:00–12:15 · dinner 19:00–20:00. Pick one and it lands; the day stays as it is until then.'

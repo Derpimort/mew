@@ -15,6 +15,7 @@ import path from 'node:path'
 import { findChromium } from './chromium.mjs'
 import { clockUrl } from './shootClock.mjs'
 import { shotsRelDir } from './shotsPath.mjs'
+import { configure } from './configure.mjs'
 
 export const baseUrl = () => process.argv[2] ?? 'http://localhost:5199'
 
@@ -78,7 +79,7 @@ export async function launch() {
 export async function boot(page, base, t = '9:40') {
   await page.goto(clockUrl(base, t))
   await page.waitForSelector('.nx-stage', { timeout: 15000 })
-  await page.evaluate(() => window.__mewConfigure?.({ hasSeenOnboarding: true }))
+  await configure(page, { hasSeenOnboarding: true })
   await page.waitForSelector('.ob-scrim', { state: 'detached', timeout: 5000 }).catch(() => {})
 }
 

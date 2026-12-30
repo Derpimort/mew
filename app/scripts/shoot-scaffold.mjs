@@ -11,6 +11,7 @@ import { chromium } from 'playwright-core'
 import { mkdirSync, readFileSync } from 'node:fs'
 import path from 'node:path'
 import { findChromium } from './lib/chromium.mjs'
+import { configure } from './lib/configure.mjs'
 
 const base = process.argv[2] ?? 'http://localhost:4349'
 const exe = findChromium()
@@ -70,7 +71,7 @@ console.log('build identity:', wantSrc, '· app day:', DAY, '(sun) 10:00')
 /* 1 · boot the real seeded week, dismiss the first-run tour */
 phase = 'seed'
 await page.waitForSelector('.nx-stage', { timeout: 15000 })
-await page.evaluate(() => window.__mewConfigure?.({ hasSeenOnboarding: true }))
+await configure(page, { hasSeenOnboarding: true })
 await page.waitForSelector('.ob-scrim', { state: 'detached', timeout: 5000 }).catch(() => {})
 
 /* 2 · teach MEW a few rhythms (confirmed rules → the local memory floor) */
