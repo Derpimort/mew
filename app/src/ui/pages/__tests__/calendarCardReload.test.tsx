@@ -132,12 +132,16 @@ describe('PERF 7 — the calendar card says what a reload brings', () => {
     const tap = useMew.getState().cycleVisibility('team@example.com', 'work')
     const held = chips(card())
     expect(held).toHaveLength(3)
-    for (const chip of held)
-      expect(chip).toMatch(/disabled="".*aria-busy="true"|aria-busy="true".*disabled=""/)
+    for (const chip of held) {
+      expect(chip).toContain('aria-disabled="true"')
+      expect(chip).toContain('aria-busy="true"')
+      /* held, still focusable: `disabled` would drop keyboard focus from the
+         control just pressed (reviewer-gate's Y1) */
+      expect(chip).not.toMatch(/\sdisabled=/)
+    }
     await tap
     /* the tap answered (here with the line): the controls are free */
-    expect(card()).not.toMatch(/aria-busy/)
-    expect(chips(card()).every((c) => !/disabled/.test(c))).toBe(true)
+    expect(card()).not.toMatch(/aria-busy|aria-disabled/)
   })
 
   it('a connect cut off with no calendar yet: the sync line whole and the chip, on the card', async () => {

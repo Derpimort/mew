@@ -524,7 +524,9 @@ function CalendarsCard() {
   const syncError = useMew((s) => s.syncError)
   const calendarReload = useMew((s) => s.calendarReload)
   /* a tap waiting for the calendar chunk: the chunk's controls wait with
-     it, so a second tap starts nothing (PERF 7 round 3) */
+     it, so a second tap starts nothing (PERF 7 round 3). aria-disabled and a
+     click that does nothing, where `disabled` would send keyboard focus from
+     the pressed control to the page (reviewer-gate's Y1) */
   const landing = useMew((s) => s.calendarLanding)
   const warmCalendar = useMew((s) => s.warmCalendar)
   const [editing, setEditing] = useState<string | null>(null)
@@ -623,8 +625,8 @@ function CalendarsCard() {
                     key={t}
                     type="button"
                     className={'vis-chip ' + VIS_CLASS[v]}
-                    onClick={() => cycleVisibility(c.id, t)}
-                    disabled={landing}
+                    onClick={() => !landing && cycleVisibility(c.id, t)}
+                    aria-disabled={landing || undefined}
                     aria-busy={landing || undefined}
                     title="click to cycle details → busy → hidden"
                   >
@@ -721,8 +723,8 @@ function CalendarsCard() {
               <button
                 type="button"
                 className="vis-chip det"
-                onClick={() => cycleDefaultTag(editing)}
-                disabled={landing}
+                onClick={() => !landing && cycleDefaultTag(editing)}
+                aria-disabled={landing || undefined}
                 aria-busy={landing || undefined}
               >
                 {editingCal.defaultTag ?? 'work'}
@@ -746,10 +748,11 @@ function CalendarsCard() {
                 type="button"
                 className="vis-chip hid"
                 onClick={() => {
+                  if (landing) return
                   disconnectCalendar(editing)
                   setEditing(null)
                 }}
-                disabled={landing}
+                aria-disabled={landing || undefined}
                 aria-busy={landing || undefined}
               >
                 {editingCal.kind === 'import' ? 'remove import' : 'disconnect'}
@@ -821,8 +824,8 @@ function CalendarsCard() {
               key={c.id}
               type="button"
               className="vis-chip det"
-              onClick={() => addGoogleCalendar(c)}
-              disabled={landing}
+              onClick={() => !landing && addGoogleCalendar(c)}
+              aria-disabled={landing || undefined}
               aria-busy={landing || undefined}
             >
               + {c.summary}
