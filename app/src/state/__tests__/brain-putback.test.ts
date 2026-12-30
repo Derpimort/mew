@@ -518,6 +518,58 @@ describe('MEMORY S6b — a restore keeps a way back', () => {
     expect(memory().map((e) => e.id)).toContain('p-piano')
   })
 
+  it('the second write fails after part of the file is written: the first copy still reads, and the chip stays (forward join J2)', async () => {
+    const before = await restored()
+    /* the writer is whole-file (temp + rename): a second write cut off
+       leaves the first copy, the one from before the import, without what
+       the restore left (desktop.test.ts proves the writer) */
+    const first = JSON.parse(h.file!) as { restoreSnapshot: Record<string, unknown> }
+    delete first.restoreSnapshot.since
+    h.file = JSON.stringify(first)
+    await relaunch()
+    expect(chip()).not.toBeNull()
+    /* with no record of what changed since, the tap asks first, then puts back */
+    await putBack()
+    const ask = chat().at(-1)!
+    expect(ask.choices!.map((c) => c.id.startsWith('set-aside-'))).toEqual([true])
+    await useMew.getState().pickChoice(ask.id, ask.choices![0].id)
+    await settle((ms) => vi.advanceTimersByTime(ms))
+    await run(5_000)
+    expect(mewSaid(/^Put back:/)).toHaveLength(1)
+    expect((await exported()).memory).toEqual(before.local.memory)
+  })
+
+  it('a snapshot that does not parse is never read as none: the chip stays and the line says the copy is out of reach (forward join J2)', async () => {
+    await boot()
+    await restore()
+    const whole = h.file!
+    const restoredWeek = await exported()
+    /* a copy cut off partway, the way an in-place write left one */
+    h.file = whole.slice(0, Math.floor(whole.length / 2))
+    await relaunch()
+    expect(chip()).not.toBeNull()
+    await putBack()
+    expect(chat().at(-1)!.body).toBe(
+      'Documents/MEW/mew-backup-before-restore.json is out of reach just now, so your week stays as it is, and so does that copy, ready for another try.'
+    )
+    expect(chip()).not.toBeNull()
+    expect((await exported()).memory).toEqual(restoredWeek.memory)
+    expect(mewSaid(/^Put back:/)).toEqual([])
+    /* once the file reads again, the same chip puts it back: the line above
+       is a chat message since the restore, so the tap names it and keeps a
+       copy of it first, as for any message */
+    h.file = whole
+    await putBack()
+    const ask = chat().at(-1)!
+    expect(ask.body).toMatch(
+      /^Putting it back sets aside what changed here since the restore: 1 chat message\./
+    )
+    await useMew.getState().pickChoice(ask.id, ask.choices![0].id)
+    await settle((ms) => vi.advanceTimersByTime(ms))
+    await run(5_000)
+    expect(mewSaid(/^Put back:/)).toHaveLength(1)
+  })
+
   it('an interrupted put-back: the next tap or the next start finishes it, as if never cut off', async () => {
     for (const step of [null, 'plan', 'import', 'imported', 'apply'] as (Step | null)[]) {
       h.dirty.clear()

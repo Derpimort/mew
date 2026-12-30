@@ -698,9 +698,16 @@ async function snapshotFor(
   id: string,
   held: { id: string; json: string } | null,
   which: 'restore' | 'put-back' = 'restore'
-): Promise<RestoreSnapshot | null> {
+): Promise<RestoreSnapshot | 'unread' | null> {
   const json = held?.id === id ? held.json : await readRestoreSnapshot(which)
   if (!json) return null
+  /* forward join J2: a copy that is there and reads as something other than
+     whole JSON is out of reach, never "none": its chip stays */
+  try {
+    JSON.parse(json)
+  } catch {
+    return 'unread'
+  }
   try {
     const got = JSON.parse(json) as {
       memory?: MemoryEvent[]
@@ -2715,6 +2722,12 @@ export const useMew = create<MewState>((set, get) => {
     return `Putting it back sets aside what changed here since the restore${what ? `: ${what}` : ''}. I keep a copy of that first${where}, and one tap brings it back.`
   }
 
+  /** A tap on a way back whose copy is on disk and out of reach: the week
+      and the copy stay as they are, the chip stays, one line says so. */
+  function snapshotUnread(which: 'restore' | 'put-back') {
+    post([mewMsg(backupLines.snapshotOutOfReach(restoreSnapshotPath(which)))])
+  }
+
   /** A put-back chip whose snapshot is gone is no longer offered. */
   function dropPutBackChip(msgId: string) {
     const msg = get().chat.find((m) => m.id === msgId)
@@ -2734,6 +2747,7 @@ export const useMew = create<MewState>((set, get) => {
       try {
         const snap = await snapshotFor(id, get().restoreSnapshot)
         if (!snap) return dropPutBackChip(msgId)
+        if (snap === 'unread') return snapshotUnread('restore')
         const aside = setAsideSince(snap)
         const changed = !aside || aside.blocks + aside.captures + aside.chat + aside.memory > 0
         if (changed && !confirmed) {
@@ -2815,6 +2829,7 @@ export const useMew = create<MewState>((set, get) => {
   async function bringBack(msgId: string, id: string) {
     const snap = await snapshotFor(id, get().putBackSnapshot, 'put-back')
     if (!snap) return dropPutBackChip(msgId)
+    if (snap === 'unread') return snapshotUnread('put-back')
     await restoreFrom(
       snap.json,
       (brain) =>
@@ -2952,6 +2967,8 @@ export const useMew = create<MewState>((set, get) => {
         if (!p) return
         if (p.stage === 'planned') {
           const snap = await snapshotFor(p.id, get().restoreSnapshot)
+          /* a copy out of reach: the put-back waits for the next start */
+          if (snap === 'unread') return
           if (snap) {
             await importTables(snap.json, { imported: () => records.putBackImported() })
           } else if (!(await records.putBackLanded())) {

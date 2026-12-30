@@ -41,6 +41,10 @@ const forms: Record<keyof typeof backupLines, () => string[]> = {
   restoreUnread: () => [backupLines.restoreUnread],
   restoreUnopened: () => [backupLines.restoreUnopened],
   restoreFailed: () => [backupLines.restoreFailed],
+  snapshotOutOfReach: () => [
+    backupLines.snapshotOutOfReach('Documents/MEW/mew-backup-before-restore.json'),
+    backupLines.snapshotOutOfReach('Documents/MEW/mew-backup-before-put-back.json'),
+  ],
 }
 
 describe('what MEW says about this device and its backups is positive', () => {

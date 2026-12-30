@@ -214,7 +214,7 @@ export function restoreSnapshotPath(which: Snapshot = 'restore'): string {
 }
 
 /** Keep the copy from before a restore (or a put-back), in place of the
-    last one. true once it is on disk, false when it could not be written,
+    last one, written whole (writeWhole). true once it is on disk, false when it could not be written,
     null in a plain browser (no disk: the store keeps it in memory instead). */
 export async function writeRestoreSnapshot(
   json: string,
@@ -225,7 +225,11 @@ export async function writeRestoreSnapshot(
   try {
     const baseDir = t.path.BaseDirectory.Document
     await t.fs.mkdir(DIR, { baseDir, recursive: true })
-    await t.fs.writeTextFile(`${DIR}/${SNAPSHOT_FILE[which]}`, json, { baseDir, ...PRIVATE })
+    /* forward join J2: the only way back from a restore is written whole,
+       through a temp file renamed into place, so a write cut off partway
+       (the second one after the import too) leaves the copy before it, and
+       one an older MEW left readable by others is the owner's alone */
+    await writeWhole(t, `${DIR}/${SNAPSHOT_FILE[which]}`, json)
     return true
   } catch (err) {
     log.warn(`backup/before-${which}`, { note: 'the copy is kept in memory until a reload' }, err)

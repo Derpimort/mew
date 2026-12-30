@@ -378,6 +378,36 @@ describe('desktop adapter', () => {
     expect(await readRestoreSnapshot('put-back')).toBe('{"memory":["set aside"]}')
   })
 
+  it('a snapshot write cut off partway leaves the earlier snapshot whole, and an existing 0644 one becomes 0600 (forward join J2)', async () => {
+    const shell = fakeShell()
+    vi.stubGlobal('window', shell.win)
+    /* an older MEW wrote this one in place, readable by others */
+    shell.files.set('MEW/mew-backup-before-restore.json', '{"memory":["older"]}')
+    shell.modes.set('MEW/mew-backup-before-restore.json', 0o644)
+    expect(await writeRestoreSnapshot('{"memory":["first"]}')).toBe(true)
+    expect(shell.modes.get('MEW/mew-backup-before-restore.json')).toBe(0o600)
+    /* the second write (a restore writes its snapshot again after the
+       import) stops after part of the file: a full disk, a crash */
+    const write = shell.win.__TAURI__.fs.writeTextFile
+    shell.win.__TAURI__.fs.writeTextFile = async (path, contents, opts) => {
+      await write(path, contents.slice(0, 9), opts)
+      throw new Error('ENOSPC')
+    }
+    expect(await writeRestoreSnapshot('{"memory":["first","since"]}')).toBe(false)
+    /* the first copy still reads, whole */
+    expect(await readRestoreSnapshot()).toBe('{"memory":["first"]}')
+    expect(JSON.parse((await readRestoreSnapshot())!)).toEqual({ memory: ['first'] })
+    /* the same for the put-back's copy */
+    shell.win.__TAURI__.fs.writeTextFile = write
+    expect(await writeRestoreSnapshot('{"memory":["aside"]}', 'put-back')).toBe(true)
+    shell.win.__TAURI__.fs.writeTextFile = async (path, contents, opts) => {
+      await write(path, contents.slice(0, 9), opts)
+      throw new Error('ENOSPC')
+    }
+    expect(await writeRestoreSnapshot('{"memory":["aside","later"]}', 'put-back')).toBe(false)
+    expect(await readRestoreSnapshot('put-back')).toBe('{"memory":["aside"]}')
+  })
+
   it('the copy from before a restore: false when it cannot be written, null in a plain browser', async () => {
     const shell = fakeShell()
     shell.win.__TAURI__.fs.writeTextFile = async () => {

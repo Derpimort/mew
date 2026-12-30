@@ -67,4 +67,8 @@ export const backupLines = {
   /** m2: Settings' restore picker, a restore that threw (one transaction) */
   restoreFailed:
     'That restore stopped before it changed anything, so your week stays as it is, and so does the file, ready for another try.',
+  /** forward join J2: the copy a way-back chip reads is on disk and reads as
+      something other than whole JSON (cut off by a write in place) */
+  snapshotOutOfReach: (path: string) =>
+    `${path} is out of reach just now, so your week stays as it is, and so does that copy, ready for another try.`,
 }
