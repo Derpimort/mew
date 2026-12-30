@@ -7,10 +7,12 @@ import {
   type AgentProbe,
 } from '../../adapters/desktop'
 import {
+  CLAUDE_NOTE_CODES,
   CLAUDE_PLAN_MODELS,
   CLAUDE_PROBE_FIXES,
   checkClaude,
   claudeProbeState,
+  claudeRouteNote,
   claudeSignedIn,
   isClaudePlanModel,
 } from '../../adapters/model/claudeProbe'
@@ -73,6 +75,13 @@ function fixLine(state: keyof typeof CLAUDE_PROBE_FIXES): ReactNode {
   return CLAUDE_PROBE_FIXES[state]
 }
 
+/* task 195: the line under the sign-in, as chat would say it, with each command and variable
+   name set as code */
+const NOTE_CODE = new RegExp(`(${CLAUDE_NOTE_CODES.join('|')})`)
+function codeNote(note: string): ReactNode {
+  return note.split(NOTE_CODE).map((part, i) => (i % 2 ? <code key={i}>{part}</code> : part))
+}
+
 export function ClaudePlanAccessCard({
   desktop,
   checked,
@@ -84,6 +93,7 @@ export function ClaudePlanAccessCard({
   error = '',
 }: ClaudePlanAccessCardProps) {
   const state = checked ? claudeProbeState(desktop, probe) : null
+  const note = claudeRouteNote(probe?.route)
   /* A restored backup can hold a model this list does not offer: show it as unchosen, so
      picking any model is a change that saves. */
   const listed = isClaudePlanModel(selectedModel)
@@ -113,8 +123,9 @@ export function ClaudePlanAccessCard({
       ) : (
         <>
           <p className="rs">
-            Claude Code {version} · {claudeSignedIn(probe?.authMethod)}.
+            Claude Code {version} · {claudeSignedIn(probe?.authMethod, probe?.route)}.
           </p>
+          {note && <p className="rs plan-fix">{codeNote(note)}</p>}
           {/* the model choice shows once the route can run, so every pick here is one a
               turn can use */}
           <label className="rs plan-model">

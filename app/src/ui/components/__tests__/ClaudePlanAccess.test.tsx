@@ -213,4 +213,57 @@ describe('Claude plan Settings card', () => {
     })
     expect(onModel).toHaveBeenCalledWith('opus')
   })
+
+  /* task 195: the route MEW starts Claude Code on, as the probe reports it (mew-agent
+     PlanRoute), said in the card: which credential the turns run on, where they are billed,
+     and the step that puts them on the plan */
+  const NEGATION = /\b(never|not|no|without|nothing|neither|nor|cannot)\b|\w+n't/gi
+
+  it('a plan sign-in with a key beside it: the plan, and that MEW sets the key aside', () => {
+    const html = card({ probe: { ...READY, route: 'withoutKeys' } })
+    expect(text(html)).toContain('Claude Code 2.1.336 · signed in with your Claude plan.')
+    expect(text(html)).toContain(
+      'MEW sets the ANTHROPIC_API_KEY and ANTHROPIC_AUTH_TOKEN in its environment aside for Claude Code here, so these turns count toward your plan.'
+    )
+    expect(html).toContain('<code>ANTHROPIC_API_KEY</code>')
+    expect(html).toContain('<code>ANTHROPIC_AUTH_TOKEN</code>')
+  })
+
+  it('a key alone: the key it runs on, billed to it, and the plan sign-in as the step', () => {
+    const html = card({ probe: { ...READY, authMethod: 'api_key', route: 'environmentKey' } })
+    expect(text(html)).toContain(
+      'Claude Code 2.1.336 · signed in with the key in your environment.'
+    )
+    expect(text(html)).toContain(
+      'Claude Code here runs on the ANTHROPIC_API_KEY or ANTHROPIC_AUTH_TOKEN in the environment MEW starts from, and turns through it are billed to that key. For your Claude plan, run claude auth login in a terminal, sign in with your Claude account, and come back to MEW: MEW then sets that key aside for Claude Code here.'
+    )
+    expect(html).toContain('<code>claude auth login</code>')
+    expect(html).toContain('aria-label="Claude plan model"')
+  })
+
+  it('a gateway: the gateway it runs through, billed there, and the step for the plan', () => {
+    const html = card({ probe: { ...READY, authMethod: 'api_key', route: 'gateway' } })
+    expect(text(html)).toContain('Claude Code 2.1.336 · running through your gateway.')
+    expect(text(html)).toContain(
+      'Claude Code here sends its turns through the gateway in ANTHROPIC_BASE_URL, with the environment MEW starts from as it is, and they are billed where that gateway sends them. For your Claude plan, unset ANTHROPIC_BASE_URL in the environment MEW starts from, then restart MEW.'
+    )
+    expect(html).toContain('<code>ANTHROPIC_BASE_URL</code>')
+    expect(html).toContain('aria-label="Claude plan model"')
+  })
+
+  it.each([
+    ['as it is', { ...READY, route: 'asIs' as const }],
+    ['from a desktop side that sends no route', READY],
+  ])('%s: the sign-in Claude Code reports, and no route line', (_, probe) => {
+    const html = card({ probe })
+    expect(text(html)).toContain('Claude Code 2.1.336 · signed in with your Claude plan.')
+    expect(html).not.toContain('class="rs plan-fix"')
+  })
+
+  it('the route lines are said in positive words', async () => {
+    const { CLAUDE_ROUTES } = await import('../../../adapters/model/claudeProbe')
+    const lines = Object.values(CLAUDE_ROUTES).flatMap((line) => [line.said, line.note])
+    expect(lines.filter(Boolean)).toHaveLength(5)
+    for (const line of lines) expect((line ?? '').match(NEGATION)).toBeNull()
+  })
 })
