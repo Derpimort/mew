@@ -36,6 +36,13 @@
 //                     committed version (sans leading 'v'). Run on a release tag push:
 //                     the artifacts build from the config, so the tag they publish
 //                     under must match it exactly. A mismatch names both fixes.
+// --promotion and --tag also read the updater's public key (plugins.updater.pubkey).
+// While it is still the placeholder, no installed MEW can verify an update. With a
+// signing key configured (HAS_SIGNING_KEY=true, as desktop.yml resolves it from the
+// TAURI_SIGNING_PRIVATE_KEY secret, or that key itself in the environment), CI would
+// publish a signed latest.json that every client drops, so the guard fails and says
+// what to do. With no signing key it passes and prints one line: this build cannot
+// self-update.
 // Options:
 //   --conf <path>     Config to check (default: desktop/src-tauri/tauri.conf.json,
 //                     relative to the repo root — CI runs from there). The cases in
@@ -112,6 +119,29 @@ if (wix !== expectedWix) {
 }
 const shapeOk = `✓ ${conf} version ${version} is CalVer (YYYY.M.PATCH); MSI version ${wix} matches`
 
+// The updater's public key, for a build that publishes (--promotion, --tag): fails
+// while a signing key meets the placeholder, else returns the line to print, if any.
+const PLACEHOLDER_PUBKEY = 'REPLACE_WITH_TAURI_SIGNER_PUBLIC_KEY'
+function checkUpdaterKey() {
+  const pubkey = config.plugins?.updater?.pubkey
+  if (pubkey !== PLACEHOLDER_PUBKEY && pubkey !== '') return null
+  const signing =
+    process.env.HAS_SIGNING_KEY === 'true' || !!process.env.TAURI_SIGNING_PRIVATE_KEY
+  if (signing) {
+    fail(
+      `${conf} plugins.updater.pubkey is still the placeholder while a signing key is ` +
+        `configured: CI would publish a signed latest.json that every installed MEW drops, ` +
+        `since none can check its signature. Put the public half of the signing key (the ` +
+        `.key.pub file \`tauri signer generate\` wrote beside the private key) in ` +
+        `plugins.updater.pubkey, then run this again.`,
+    )
+  }
+  return (
+    `• ${conf} plugins.updater.pubkey is the placeholder and no signing key is configured: ` +
+    `this build cannot self-update (a new version installs from a fresh download).`
+  )
+}
+
 if (mode === '--shape') {
   console.log(shapeOk)
 } else if (mode === '--promotion') {
@@ -123,8 +153,10 @@ if (mode === '--shape') {
         `from this file, not the git tag.`,
     )
   }
+  const updaterNote = checkUpdaterKey()
   console.log(shapeOk)
   console.log(`✓ ${conf} is a clean release version (${version})`)
+  if (updaterNote) console.log(updaterNote)
 } else if (mode === '--tag') {
   // the tag exactly as given: the delete command must name the real ref, and a wrong
   // prefix (V2026.9.0) is reported as the tag it is, not rebuilt as vV2026.9.0
@@ -153,8 +185,10 @@ if (mode === '--shape') {
         `${tagWix !== wix ? ` (and bundle.windows.wix.version to ${tagWix})` : ''}, then re-tag ${raw}.`,
     )
   }
+  const updaterNote = checkUpdaterKey()
   console.log(shapeOk)
   console.log(`✓ ${conf} (${version}) matches tag v${tag}`)
+  if (updaterNote) console.log(updaterNote)
 } else {
   fail(
     `unknown mode '${mode ?? ''}'. Usage: check-release-version.mjs [--conf <path>] ` +
