@@ -293,6 +293,12 @@ export function runIntent(
     case 'fit':
       /* PLANNER slice 3: "does today fit?" — the same fit check the model reads */
       return exec.planningContext({ dayOffset: intent.fit?.dayOffset ?? 0, reply: 'fit' })
+    case 'proposeDay':
+      /* PLANNER slice 6: "plan my day" sets it; "propose today" offers it */
+      return exec.proposeDay({
+        dayOffset: intent.proposeDay?.dayOffset ?? 0,
+        apply: intent.proposeDay?.apply === true,
+      })
     case 'budgets':
       /* PLANNER slice 3: "how is personal time this week?" — the ledger line */
       return exec.planningContext({

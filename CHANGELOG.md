@@ -61,6 +61,14 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   keeps its time, MEW says why ("personal time comes before paperwork in your priorities"), and
   offers to move the new block, drop the other, or keep both. A day MEW picks is always a new
   session; name the day to re-plan a block that is already on the week.
+- Each morning, after the brief, MEW proposes the day around its meetings: your standing shapes
+  first (lunch somewhere between 11:00 and 13:30, an evening of personal time), then the meals and a
+  breather, with how the day fits and which shape it shortens when the day runs over. The day
+  changes when you tap "use this day" or one of up to two other shapes, "at your minimums" and
+  "meals only", each with a preview, and one undo takes it back. "Plan my day" or "shape tomorrow"
+  sets the day at once and keeps the other shapes one tap away, with or without a model key. The
+  meals and breather MEW used to place on its own each morning now come as this proposal and land
+  on your tap.
 
 ### Changed
 

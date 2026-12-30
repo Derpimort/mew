@@ -104,13 +104,7 @@ import {
   type TimeWindow,
 } from '../domain/scheduler'
 import { eveningStartOf, ownPassDay, plannableLabel, plannableOf } from '../domain/plannable'
-import {
-  correctMeal,
-  mealClassOf,
-  mealWindowNote,
-  scaffoldDay,
-  scaffoldLine,
-} from '../domain/sustenance'
+import { correctMeal, mealClassOf, mealWindowNote } from '../domain/sustenance'
 import { CAPTURE_NUDGE_NOTE, DRIFT_OFFER_NOTE } from '../adapters/model/modelNotes'
 import {
   buildCtx,
@@ -218,6 +212,7 @@ import {
   type ListBlocksArgs,
   type MoveArgs,
   type PlanningContextArgs,
+  type ProposeDayArgs,
   type OfferChoicesArgs,
   type ProposeScenariosArgs,
   type RelativeMoveArgs,
@@ -257,9 +252,11 @@ import {
   typedRemoveAnswer,
 } from '../domain/choices'
 import { chipReplyEffect, chipStillMeans } from '../domain/chipEffect'
+import { piecesLine, proposeDay, type DayProposal } from '../domain/dayProposal'
 import {
   editedSpan,
   ghostOf,
+  noChangePreview,
   previewFresh,
   previewOf,
   restoreGhosts,
@@ -2707,6 +2704,178 @@ export const useMew = create<MewState>((set, get) => {
     }
   }
 
+  /* ── the day proposal (PLANNER slice 6, design 1.6) ─────────────────
+     MEW proposes the day against its calendar: the owner's standing shapes
+     around the day's meetings, then the meals and breathers. Proposed, it
+     changes nothing; a tap on a chip applies exactly the ghosts it previewed,
+     one undo step, keyless. */
+
+  /** The block a proposal's piece becomes: a meal or a breather is MEW's
+      scaffolding (#123), never the owner's work to carry into next week. */
+  const pieceOwner = (g: { title: string; tag: string }) =>
+    mealClassOf(g.title)
+      ? ('sustenance' as const)
+      : g.tag === 'rest' && /^breather$/i.test(g.title)
+        ? ('pacing' as const)
+        : undefined
+
+  /** Whether a day's ghosts still land as drawn: with its removes gone,
+      each add sits in free air, and today's are ahead of the clock. */
+  function dayLands(p: OptionPreview): boolean {
+    const s = get()
+    const now = new Date(s.nowMs)
+    const todayKey = dayKey(now)
+    const gone = new Set(p.ghosts.filter((g) => g.kind === 'remove').map((g) => g.blockId))
+    const rest = s.blocks.filter((b) => !gone.has(b.id))
+    return p.ghosts.every((g) => {
+      if (g.kind !== 'add') return true
+      if (g.dayKey === todayKey && g.startMin < minOfDay(now)) return false
+      const air = week.freeWindows(rest, g.dayKey, g.startMin, g.endMin)
+      return air.length === 1 && air[0].startMin === g.startMin && air[0].endMin === g.endMin
+    })
+  }
+
+  /** Set a day from its ghosts: removes first, then each add exactly where
+      its ghost sits; the receipt line. Null (the week stays as it is) when
+      the day moved under it (dayLands). */
+  function setDay(p: OptionPreview): string | null {
+    if (!dayLands(p)) return null
+    const s = get()
+    const todayKey = dayKey(new Date(s.nowMs))
+    const gone = new Set(p.ghosts.filter((g) => g.kind === 'remove').map((g) => g.blockId))
+    const adds = p.ghosts.filter((g) => g.kind === 'add')
+    let blocks = s.blocks.filter((b) => !gone.has(b.id))
+    for (const g of adds) {
+      const made = week.place(blocks, {
+        title: g.title,
+        tag: g.tag,
+        dayKey: g.dayKey,
+        startMin: g.startMin,
+        endMin: g.endMin,
+        protected: false,
+        estimateSource: 'mew',
+        placedBy: pieceOwner(g),
+      })
+      if (made) blocks = [...blocks, made]
+    }
+    setBlocks(blocks)
+    const key = adds[0]?.dayKey ?? todayKey
+    const day = dayWord(key, todayKey) ?? fmtDowLong(key)
+    return `${day.charAt(0).toUpperCase()}${day.slice(1)} is set: ${piecesLine(adds)}. "undo that" takes it back in one step.`
+  }
+
+  /** A tap on a proposal chip: the day it previewed, one undo step. False
+      when the day moved since it was offered, so the chip's reply asks for
+      a fresh proposal. */
+  function applyDayGhosts(p: OptionPreview): boolean {
+    if (!dayLands(p)) return false
+    snapshotForUndo()
+    try {
+      const line = runChange(
+        'plan',
+        { places: p.ghosts.filter((g) => g.kind === 'add').length },
+        () => setDay(p) ?? 'The day moved as MEW set it, so everything stays as it is.'
+      )
+      post([mewMsg(line)])
+    } catch (err) {
+      log.error('pickChoice/applyDayGhosts', {}, err)
+    }
+    return true
+  }
+
+  /** The proposal as one message with its chips. `applied` is the day just
+      set (propose_day with apply): the chips then offer the other shapes, each
+      taking that day's pieces back first. */
+  function dayProposalMsg(
+    pr: DayProposal,
+    todayKey: string,
+    applied: Block[] | null = null
+  ): ChatMessage {
+    const word = dayWord(pr.dayKey, todayKey) ?? fmtDowLong(pr.dayKey)
+    const Word = `${word.charAt(0).toUpperCase()}${word.slice(1)}`
+    const reply = `propose ${word} again`
+    const back = (applied ?? []).map((b) => ghostOf('remove', b))
+    const chip = (o: DayProposal['recommended']): ChatChoice => ({
+      id: o.id,
+      label: o.label,
+      reply,
+      preview: { ...o.preview, ghosts: [...back, ...o.preview.ghosts] },
+      appliesPreview: true,
+    })
+    const notes = notesText(pr.recommended.preview.notes)
+    const waits = pr.waits.length
+      ? ` ${pr.waits.map((w) => `${w.charAt(0).toUpperCase()}${w.slice(1)}`).join('. ')}.`
+      : ''
+    if (applied)
+      return choicesMsg(
+        `The other ways to shape ${word}: ${pr.alternates.map((a) => `${a.label} (${piecesLine(a.pieces)})`).join('; ')}.`,
+        [
+          ...pr.alternates.map(chip),
+          {
+            id: 'day-keep',
+            label: 'keep this day',
+            reply: 'ok, keep it as it is',
+            preview: noChangePreview(todayKey),
+          },
+        ]
+      )
+    return choicesMsg(
+      `${Word} ${pr.fit.line}. A shape for ${word}: ${piecesLine(pr.recommended.pieces)}.${notes ? ` ${notes.charAt(0).toUpperCase()}${notes.slice(1)}.` : ''}${waits} Pick one and it lands; the day stays as it is until then.`,
+      [
+        chip(pr.recommended),
+        ...pr.alternates.map(chip),
+        {
+          id: 'day-keep',
+          label: 'keep the day as it is',
+          reply: 'ok, keep it as it is',
+          preview: noChangePreview(todayKey),
+        },
+      ]
+    )
+  }
+
+  /** The live inputs of a proposal for `key`. */
+  function proposalFor(key: string): DayProposal | null {
+    const s = get()
+    const now = new Date(s.nowMs)
+    return proposeDay(s.blocks, key, activePrefsFrom(s.memory, brainOn() ? brainPrefs : null), {
+      todayKey: dayKey(now),
+      nowMin: minOfDay(now),
+      hours: plannableOf(s.settings),
+      meals: s.settings.sustenance === 'off' ? null : s.settings.sustenanceMeals,
+      learned: learnedRules(s),
+      bufferMin: s.settings.meetingBufferMin ?? 0,
+    })
+  }
+
+  /** propose_day: the proposal for a day. Asked for (`apply`), the day is set
+      at once, one undo step, and the other shapes wait as chips; otherwise the
+      proposal posts as chips and the week stays as it is. */
+  function execProposeDay(args: ProposeDayArgs): string {
+    const s = get()
+    const todayKey = dayKey(new Date(s.nowMs))
+    const key = addDaysKey(todayKey, args.dayOffset ?? 0)
+    const word = dayWord(key, todayKey) ?? fmtDowLong(key)
+    const pr = proposalFor(key)
+    if (!pr)
+      return `${word.charAt(0).toUpperCase()}${word.slice(1)} already holds what your rules and meals ask of it, so the day stays as it is.`
+    if (!args.apply) {
+      post([dayProposalMsg(pr, todayKey)])
+      return `${CHOICES_POSTED}: the proposal for ${word} is on screen (${piecesLine(pr.recommended.pieces)}). END your turn here; the owner's tap sets the day.`
+    }
+    const before = new Set(get().blocks.map((b) => b.id))
+    if (setDay(pr.recommended.preview) == null)
+      return `${word.charAt(0).toUpperCase()}${word.slice(1)} moved while MEW was shaping it; ask again and MEW shapes it from the day as it stands.`
+    const applied = get().blocks.filter((b) => !before.has(b.id))
+    if (pr.alternates.length) {
+      const msg = dayProposalMsg(pr, todayKey, applied)
+      if (turnInFlight) pendingAltMsgs.push(msg)
+      else queueMicrotask(() => post([msg]))
+    }
+    const notes = notesText(pr.recommended.preview.notes)
+    return `${word.charAt(0).toUpperCase()}${word.slice(1)} is set: ${piecesLine(pr.recommended.pieces)}.${notes ? ` ${notes}.` : ''}${pr.alternates.length ? ` The other options, one tap away on screen: ${pr.alternates.map((a) => `${a.label} (${piecesLine(a.pieces)})`).join('; ')}.` : ''} "undo that" takes it back in one step.`
+  }
+
   /** Apply a picked alternative's preview through the executor (design 1.5):
       each moved block takes the move tail every move takes (ownership, drift,
       the clash note), under one undo snapshot and one receipt card. Returns
@@ -2718,6 +2887,10 @@ export const useMew = create<MewState>((set, get) => {
       applyRestore(p)
       return true
     }
+    /* PLANNER 6: a proposed day adds its pieces (and an alternate after an
+       applied day takes that day's pieces back first) */
+    if (p.ghosts.length && p.ghosts.every((g) => g.kind === 'add' || g.kind === 'remove'))
+      return applyDayGhosts(p)
     if (
       !p.ghosts.length ||
       p.ghosts.some((g) => (g.kind !== 'move' && g.kind !== 'resize') || !g.blockId)
@@ -2998,18 +3171,18 @@ export const useMew = create<MewState>((set, get) => {
     }
   }
 
-  /* ── the sustenance scaffold (#299, v0.5 16b) ──────────────────────
-     The standing day-scaffold: at/after the morning brief's tick, once per
-     day, the day gains its missing meals + paced breathers — placed by the
-     pure scaffoldDay and applied THROUGH THE EXECUTOR plan path (the only
-     mutation door), then one plain chat line. The 'sustenance' key rides the
-     same persisted map as the rituals (#297): it burns whether or not the
-     day needed anything (checked, not needed — once per day either way),
-     and hydrate heals it by chat/week truth. Runs BEFORE the engine builds
-     its ctx, so the brief's "today's shape" already includes the meals. */
-  function burnSustenanceKey(todayKey: string, nowMs: number) {
+  /* ── the morning day proposal (PLANNER slice 6, design 1.6) ─────────
+     Once a day, at/after the morning brief's tick and after the brief itself,
+     MEW proposes the day against its calendar in one message: the owner's
+     standing shapes and the day's missing meals and breather (the #299
+     scaffold, folded in), each chip with its preview. The week changes only
+     on a tap (owner answer Q4: what MEW starts itself waits for a tap). The
+     'day-proposal' key rides the same persisted map as the rituals (#297):
+     it burns whether or not the day needed anything (checked once per day
+     either way), and hydrate heals it by chat truth. */
+  function burnDayProposalKey(todayKey: string, nowMs: number) {
     set((s) => {
-      const lastFired = { ...s.engine.lastFired, sustenance: { ts: nowMs, key: todayKey } }
+      const lastFired = { ...s.engine.lastFired, 'day-proposal': { ts: nowMs, key: todayKey } }
       return {
         engine: { ...s.engine, lastFired },
         settings: { ...s.settings, nudgeLastFired: lastFired },
@@ -3018,40 +3191,21 @@ export const useMew = create<MewState>((set, get) => {
     persistSettings(get().settings)
   }
 
-  function runSustenancePass() {
+  function runDayProposalPass() {
     const s = get()
-    if (!s.hydrated || s.settings.sustenance === 'off') return
+    if (!s.hydrated) return
     const now = new Date(s.nowMs)
     const todayKey = dayKey(now)
     const nowMin = minOfDay(now)
     if (nowMin < s.settings.briefMin) return
-    if (s.engine.lastFired.sustenance?.key === todayKey) return
-    const specs = scaffoldDay(s.blocks, todayKey, {
-      prefs: activePrefsFrom(s.memory, brainOn() ? brainPrefs : null),
-      learned: learnedRules(s), // #328: a confirmed rule can size the meal
-      meals: s.settings.sustenanceMeals,
-      nowMin,
-    })
-    burnSustenanceKey(todayKey, s.nowMs)
-    if (!specs.length) return // fed (or wall-to-wall): nothing to add, nothing to say
-    const before = new Set(get().blocks.map((b) => b.id))
-    runToolWithCard('plan', { places: specs, frees: [] }, () =>
-      execPlan({ places: specs, frees: [] })
-    )
-    /* #123: the meals (and any breather) this pass placed are MEW's scaffolding,
-       never the owner's work to carry into next week */
-    const placed = get().blocks.filter((b) => !before.has(b.id) && !b.placedBy)
-    if (placed.length) {
-      const ids = new Set(placed.map((b) => b.id))
-      setBlocks(
-        get().blocks.map((b) =>
-          ids.has(b.id)
-            ? { ...b, placedBy: b.tag === 'rest' ? ('pacing' as const) : ('sustenance' as const) }
-            : b
-        )
-      )
-    }
-    post([mewMsg(scaffoldLine(specs))])
+    if (s.engine.lastFired['day-proposal']?.key === todayKey) return
+    burnDayProposalKey(todayKey, s.nowMs)
+    const pr = proposalFor(todayKey)
+    if (!pr) return // the day already holds it all: checked, and quiet
+    const msg = dayProposalMsg(pr, todayKey)
+    if (inQuietHours(nowMin, s.settings.quietHours))
+      set((st) => ({ queuedNudges: [...st.queuedNudges, msg] }))
+    else post([msg])
   }
 
   /* ── the learn-from-doing pass (#327, gbrain Pillar 1) ─────────────
@@ -3254,7 +3408,6 @@ export const useMew = create<MewState>((set, get) => {
   }
 
   function runTickEngine(opts?: { skipLearn?: boolean }) {
-    runSustenancePass()
     /* the learn offer waits for a regular tick — the boot tick belongs to the
        morning brief (#285); a gentle offer never front-loads the launch. */
     if (!opts?.skipLearn) runLearnPass()
@@ -3316,6 +3469,8 @@ export const useMew = create<MewState>((set, get) => {
         void condenseOldChat()
       }
     }
+    /* PLANNER slice 6: the day's proposal follows the brief */
+    runDayProposalPass()
   }
 
   function fireEventNudges(event: {
@@ -7237,6 +7392,19 @@ export const useMew = create<MewState>((set, get) => {
         closeStreamRow()
         return runToolWithCard('analyze', { dayOffset: d }, () => execAnalyze(d)) // read-only: not an action
       },
+      proposeDay: (args) => {
+        /* PLANNER 6: asked for, the day is set at once (one undo step) and the
+           other shapes wait as chips; proposed, the chips message is the visible
+           artifact and the week stays as it is (the #254 discipline) */
+        onAct()
+        working(args.apply ? 'setting the day…' : 'shaping the day…')
+        closeStreamRow()
+        if (!args.apply) return execProposeDay(args)
+        snapshotForUndo()
+        return runChange('proposeDay', { dayOffset: args.dayOffset, apply: true }, () =>
+          execProposeDay(args)
+        )
+      },
       planningContext: (args) => {
         working('reading your plan…')
         closeStreamRow()
@@ -7556,23 +7724,16 @@ export const useMew = create<MewState>((set, get) => {
         /* heal blocks whose source calendar is gone (restored backup, cleared
            connections): adopt them as MEW's own so sync can place them again */
         const swept = adoptOrphanedExternals(healed.blocks, settings.calendars)
-        /* the scaffold key (#299) heals by the same chat-as-truth rule: today's
-           key with NO meal-class block on today AND no scaffold line in today's
-           chat means the pass never landed — drop the key so it re-runs (the
-           re-run writes a fresh key, so once-per-day still holds). Either
-           artifact standing keeps the key: meal blocks mean the day is fed,
-           the line means it already spoke. */
-        if (lastFired.sustenance?.key === bootDay) {
-          const fed = swept.blocks.some(
-            (b) => b.dayKey === bootDay && b.status !== 'rolled' && mealClassOf(b.title) != null
-          )
+        /* the day-proposal key (PLANNER slice 6) heals by the same chat-as-truth
+           rule: today's key with no proposal in today's chat means the pass
+           never landed, so drop the key and it re-runs (the re-run writes a
+           fresh key, so once-per-day still holds; a day that needs nothing
+           stays quiet on the re-run too) */
+        if (lastFired['day-proposal']?.key === bootDay) {
           const said = loaded.chat.some(
-            (m) =>
-              m.role === 'mew' &&
-              m.body.startsWith('fed and paced') &&
-              dayKey(new Date(m.ts)) === bootDay
+            (m) => m.choices?.some((c) => c.id === 'day-use') && dayKey(new Date(m.ts)) === bootDay
           )
-          if (!fed && !said) delete lastFired.sustenance
+          if (!said) delete lastFired['day-proposal']
         }
         /* a `running` tool card in storage means the app closed mid-tool —
            replay it honestly as `interrupted`, never as a live shimmer (#282) */

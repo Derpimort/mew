@@ -150,6 +150,7 @@ export type NudgeId =
 export type FiredKey =
   | NudgeId
   | 'sustenance'
+  | 'day-proposal'
   | `rescue:${string}`
   | `dayload:${string}`
   | `buffer:${string}`
@@ -494,9 +495,10 @@ export interface Settings {
       restart (the brief/wrap once-per-day law); hydrate seeds the engine from
       it. Absent ⇒ nothing has fired yet. */
   nudgeLastFired?: NudgeFiredMap
-  /** The standing day-scaffold (#299, v0.5 16b): each morning at the brief's
-      tick the day gains its missing meals + paced breathers, once, through
-      the executor. 'off' restores the un-scaffolded behavior byte-for-byte. */
+  /** The standing day-scaffold (#299, v0.5 16b): each morning, after the
+      brief, the day's missing meals + paced breathers join the day proposal
+      (PLANNER slice 6) and land on the owner's tap, through the executor.
+      'off' leaves the meals out of the proposal. */
   sustenance: 'on' | 'off'
   /** Per-meal window/duration the scaffold places with (see ScaffoldMealPlan). */
   sustenanceMeals: Record<ScaffoldMealId, ScaffoldMealPlan>
@@ -635,6 +637,7 @@ export interface ScheduleIntent {
     | 'priorities'
     | 'fit'
     | 'budgets'
+    | 'proposeDay'
     | 'chat'
     | 'insights'
     | 'list'
@@ -733,6 +736,10 @@ export interface ScheduleIntent {
   /** budgets (PLANNER slice 3): how the week stands against one budget (by
       its match) or all of them — read-only */
   budgets?: { about?: string }
+  /** proposeDay (PLANNER slice 6): shape one day (0–6 days out); `apply`
+      sets it at once ("plan my day"), otherwise it is offered as chips
+      ("propose today") */
+  proposeDay?: { dayOffset: number; apply: boolean }
   /** list: which day(s) to itemize (a 0–13 day offset, or the whole week) and
       an optional tag filter (#333) — read-only, mutates nothing. */
   list?: { day: number | 'week'; tag?: Tag }

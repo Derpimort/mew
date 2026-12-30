@@ -382,8 +382,8 @@ describe('get_planning_context tool (PLANNER slice 3)', () => {
     ).toBeNull()
   })
 
-  it('the tool count is 24 with it', () => {
-    expect(MEW_TOOLS).toHaveLength(24)
+  it('the tool count is 25 with it and propose_day (PLANNER slice 6)', () => {
+    expect(MEW_TOOLS).toHaveLength(25)
   })
 
   it('dispatches a clamped day and span to exec.planningContext', async () => {

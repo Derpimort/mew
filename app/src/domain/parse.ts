@@ -359,6 +359,17 @@ function parsePlannerAsk(text: string, now: Date): ScheduleIntent | null {
     const dayOffset = dayWordOffset(fitM[1] ?? 'today', now)
     if (dayOffset != null) return { kind: 'fit', fit: { dayOffset } }
   }
+  /* PLANNER slice 6: "plan my day" · "shape tomorrow" · "set up thursday"
+     set the day; "propose today" (a chip's reply: "propose today again")
+     offers it */
+  const dayM = t.match(
+    /^(plan(?:\s+out)?|shape|set\s+up|lay\s+out|propose)\s+(?:my\s+|the\s+)?(today|tonight|tomorrow|day|[a-z]+day)(?:\s+again)?\??$/i
+  )
+  if (dayM) {
+    const dayOffset = dayWordOffset(/^day$/i.test(dayM[2]) ? 'today' : dayM[2], now)
+    if (dayOffset != null)
+      return { kind: 'proposeDay', proposeDay: { dayOffset, apply: !/^propose$/i.test(dayM[1]) } }
+  }
   /* "how is personal time this week?" · "how am I doing on paperwork?" ·
      "how are my budgets?" */
   if (

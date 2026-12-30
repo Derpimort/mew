@@ -708,3 +708,39 @@ describe('inbox capture lead-ins (#348)', () => {
     expect(parseCommand('list my blocks', NOW).kind).toBe('list')
   })
 })
+
+/* PLANNER slice 6: the day proposal by talk, keyless */
+describe('the day proposal (PLANNER slice 6)', () => {
+  const ask = (t: string) => parseCommand(t, NOW)
+  it('"plan my day", "shape tomorrow" and "set up thursday" set the day', () => {
+    expect(ask('plan my day')).toEqual({
+      kind: 'proposeDay',
+      proposeDay: { dayOffset: 0, apply: true },
+    })
+    expect(ask('plan out today')).toEqual({
+      kind: 'proposeDay',
+      proposeDay: { dayOffset: 0, apply: true },
+    })
+    expect(ask('shape tomorrow')).toEqual({
+      kind: 'proposeDay',
+      proposeDay: { dayOffset: 1, apply: true },
+    })
+    expect(ask('set up thursday')).toEqual({
+      kind: 'proposeDay',
+      proposeDay: { dayOffset: 2, apply: true },
+    })
+  })
+  it('"propose today" and a chip\'s "propose today again" offer it', () => {
+    expect(ask('propose today')).toEqual({
+      kind: 'proposeDay',
+      proposeDay: { dayOffset: 0, apply: false },
+    })
+    expect(ask('propose tomorrow again')).toEqual({
+      kind: 'proposeDay',
+      proposeDay: { dayOffset: 1, apply: false },
+    })
+  })
+  it('"plan my week" stays the weekly ritual\'s ask', () => {
+    expect(ask('plan my week').kind).not.toBe('proposeDay')
+  })
+})
