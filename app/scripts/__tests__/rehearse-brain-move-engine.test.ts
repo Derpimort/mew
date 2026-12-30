@@ -42,83 +42,12 @@ vi.mock('../../src/adapters/desktop', async (importOriginal) => ({
   ...desktopMock(),
   ...desktopFakes(world),
 }))
-/* DIAGNOSTIC (task 185, removed once read): every page mark the outbox's
-   ledger takes, and every page the brain is sent, for a day in probe.days,
-   with the frames that asked for it */
-const probe = vi.hoisted(() => {
-  const days = new Set<string>()
-  const log: string[] = []
-  const frames = () =>
-    (new Error().stack ?? '')
-      .split('\n')
-      .filter((l) => l.includes('/src/') && !l.includes('rehearse-brain-move-engine'))
-      .slice(0, 8)
-      .map((l) =>
-        l
-          .trim()
-          .replace(/\(.*\/src\//, '(')
-          .replace(/^at /, '')
-      )
-      .join(' < ')
-  const hit = (how: string, where: string) => {
-    for (const d of days) if (where.includes(d)) return log.push(`${how} ${where} :: ${frames()}`)
-  }
-  /* any array of marks among a call's arguments, or a `marks` field */
-  const marks = (how: string, args: unknown[]) => {
-    for (const a of args) {
-      const rows = Array.isArray(a) ? a : (a as { marks?: unknown } | null)?.marks
-      for (const r of Array.isArray(rows) ? rows : []) {
-        const day = (r as { ref?: { day?: string } } | null)?.ref?.day
-        if (day) hit(how, day)
-      }
-    }
-  }
-  return { days, log, hit, marks }
-})
-vi.mock('../../src/adapters/brain/syncStore', async (importOriginal) => {
-  const real = await importOriginal<typeof import('../../src/adapters/brain/syncStore')>()
-  return {
-    ...real,
-    createDexieOutboxLedger: () =>
-      new Proxy(real.createDexieOutboxLedger(), {
-        get(target, key, receiver) {
-          const v = Reflect.get(target, key, receiver)
-          if (typeof v !== 'function') return v
-          return (...args: unknown[]) => {
-            const k = String(key)
-            probe.marks(k, args)
-            const at = k === 'putMemory' || k === 'deleteMemory' ? 1 : k === 'foldMemory' ? 2 : -1
-            const fn = at < 0 ? undefined : (args[at] as (t: unknown) => unknown)
-            if (typeof fn === 'function')
-              args[at] = (t: unknown) => {
-                const out = fn(t)
-                probe.marks(`${k}.marksFor`, [out])
-                return out
-              }
-            return v.apply(target, args)
-          }
-        },
-      }),
-  }
-})
 vi.mock('../../src/adapters/notify', () => notifyMock())
 vi.mock('../../src/adapters/model/aiAdapter', () => aiAdapterMock())
 vi.mock('../../src/adapters/brain/gbrainHttp', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../src/adapters/brain/gbrainHttp')>()),
-  createGbrainHttp: (cfg: { enabled: () => boolean }) => {
-    const port = launchPort(world(), (enabled) => brain().port(enabled), cfg.enabled)
-    /* DIAGNOSTIC (task 185): a page sent for a day in probe.days */
-    return new Proxy(port, {
-      get(target, key, receiver) {
-        const v = Reflect.get(target, key, receiver)
-        if ((key !== 'putRecord' && key !== 'ingest') || typeof v !== 'function') return v
-        return (page: { slug: string }) => {
-          probe.hit(String(key), page.slug)
-          return v.call(target, page)
-        }
-      },
-    })
-  },
+  createGbrainHttp: (cfg: { enabled: () => boolean }) =>
+    launchPort(world(), (enabled) => brain().port(enabled), cfg.enabled),
 }))
 
 /* the in-memory brain answers at once, so a launch settles fast */
@@ -229,7 +158,6 @@ describe('the rehearsal engine, on the in-memory brain', () => {
      so in its own line. */
   it("task 185: a backup holding 2026.9.0's sample history passes every check, that history kept here", async () => {
     const sample = seed(new Date(2026, 8, 18, 14, 10)).memory
-    for (const e of sample) probe.days.add(e.dayKey)
     const report = await run('', 0, sample)
     /* the brain holds no sample row on any page, and no page for a day the
        sample alone fills */
@@ -242,9 +170,6 @@ describe('the rehearsal engine, on the in-memory brain', () => {
       const r = parseRecord(p.body)
       return [{ day, rows: r && 'events' in r ? r.events.length : -1 }]
     })
-    /* DIAGNOSTIC: the first marks and sends for a sample-only day, and who
-       asked */
-    expect([...new Set(probe.log)].slice(0, 10)).toEqual([])
     expect(onSampleDays).toEqual([])
     const failed = report.checks.filter((c) => c.verdict !== 'PASS')
     expect(failed.map((c) => ({ name: c.name, counts: c.counts }))).toEqual([])

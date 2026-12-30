@@ -386,6 +386,9 @@ const sampleChunk = firstUse(() => import('../domain/sampleHistory'), 'sampleRow
     start's own pass lifts the hold. */
 let samplePass = 0
 let samplePasses = 0
+/** the last start's pass, to its end: a restore tells the brain's outbox
+    once the rows it brought are marked (restoreNow) */
+let samplePassDone: Promise<void> = Promise.resolve()
 /** A row the sample pass may know: a rest row or a weekly summary stamped
     21:00 sharp on its day, as 2026.9.0's seed and its fold stamped them. */
 const sampleOwed = (memory: readonly MemoryEvent[], settings: Settings) =>
@@ -4272,6 +4275,10 @@ export const useMew = create<MewState>((set, get) => {
       cutBySeat()
       return 'not-here'
     }
+    /* task 185: the import's start marks the backup's sample rows first
+       (its pass), so the pages the outbox marks for the restored copy leave
+       them out: a day they alone fill gets no page */
+    if (kept) await samplePassDone
     /* landed, and the seat moved since: the new writer's outbox finishes
        the brain's part, as after a crash (M1), and the week it reads says
        the rest */
@@ -11915,7 +11922,7 @@ export const useMew = create<MewState>((set, get) => {
         /* task 103: the week as stored meets the rulebook (no undo reaches
            across a start) */
         relabelLifeNow()
-        if (samplePass) void markSample(samplePass)
+        if (samplePass) samplePassDone = markSample(samplePass).catch(() => {})
         if (cards.flipped.length) persistChat(cards.flipped)
         /* restore safety (M3): a saved row MEW cannot read was kept aside,
            and every other row loaded; said once, on the load that did it */
