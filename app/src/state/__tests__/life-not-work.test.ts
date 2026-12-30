@@ -10,7 +10,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Block, ChatMessage, MemoryEvent, PrefPayload, PrefSpec } from '../../domain/types'
 import { aggregates } from '../../domain/memory'
-import { dayLoadAssessment, dayThroughputMin } from '../../domain/insights'
+import {
+  computeInsights,
+  dayLoadAssessment,
+  dayThroughputMin,
+  prefContradictions,
+} from '../../domain/insights'
 import { plannedDeepMin } from '../../domain/week'
 import {
   aiAdapterMock,
@@ -34,8 +39,21 @@ vi.mock('../../adapters/brain/gbrainHttp', () => ({
   }),
 }))
 vi.mock('../../adapters/model/aiAdapter', () => aiAdapterMock())
+/* PERF 10: what the tick hands the engine, as it hands it */
+const engineSide = vi.hoisted(() => ({ seen: [] as unknown[] }))
+vi.mock('../../domain/nudges/engine', async (orig) => {
+  const real = await orig<typeof import('../../domain/nudges/engine')>()
+  return {
+    ...real,
+    buildCtx: (...args: Parameters<typeof real.buildCtx>) => {
+      engineSide.seen.push(args[0])
+      return real.buildCtx(...args)
+    },
+  }
+})
 
 import { livedMemory, makeExecutor, useMew } from '../store'
+import type { TickInputs } from '../../domain/nudges/engine'
 import { runTool } from '../../adapters/model/tools'
 
 const pristine = useMew.getState()
@@ -515,5 +533,24 @@ describe('task 145: the life line and its put-back name the titles that moved', 
     expect(chat().at(-1)!.body).toBe(
       'Put back: paperwork (2 blocks), Gaming (2 blocks), partner time and 3 more blocks count as work again, and keep that tag as yours.'
     )
+  })
+})
+
+describe("PERF 10 (task 123): the tick's engine reads the history through the rules", () => {
+  it('the insights and drifts the tick hands the engine are the ones it would read itself', async () => {
+    await boot(TUE(9, 40), [...RULES(), ...HISTORY()], DAY())
+    engineSide.seen.length = 0
+    tick(TUE(11, 5))
+    const handed = engineSide.seen.filter((t) => (t as TickInputs).insights) as TickInputs[]
+    expect(handed.length, 'the tick ran its engine').toBeGreaterThan(0)
+    const t = handed.at(-1)!
+    const now = new Date(t.nowMs)
+    const s = useMew.getState()
+    /* the engine's history is the lived one: partner time is not work there */
+    expect(t.events!.some((e) => e.title === 'partner time' && e.tag !== 'work')).toBe(true)
+    expect(t.insights).toEqual(computeInsights(t.events!, t.agg, now))
+    expect(t.drifts).toEqual(prefContradictions(t.prefs ?? [], t.events!, now))
+    /* the fixture tells the two apart: the history as recorded reads otherwise */
+    expect(computeInsights(s.memory, aggregates(s.memory, now), now)).not.toEqual(t.insights)
   })
 })
