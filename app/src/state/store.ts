@@ -6788,11 +6788,19 @@ export const useMew = create<MewState>((set, get) => {
         if (sent === null) await Promise.all(pages.map((p) => brain.ingest(p)))
       })
       .catch((err: unknown) => {
-        for (const match of unheld)
-          logMemory({ kind: 'dismissed_rule', dayKey: today, rule: { match } })
+        keepUndoneRulesOut(unheld, today)
         log.warn('brain/off-write', { note: 'the undo is kept on this device' }, err)
       })
       .then(() => refreshBrainPrefs())
+  }
+
+  /** M11: learned rules an undo let go while the brain did not take the
+      let-go. A dismissal here keeps each out at the switch-on (newer than the
+      step's copy on the brain). Part of the undo (execUndo), so it takes no
+      snapshot of its own: one here would make the next "undo that" take back
+      the undo's own bookkeeping instead of the owner's last step. */
+  function keepUndoneRulesOut(matches: readonly string[], day: string): void {
+    for (const match of matches) logMemory({ kind: 'dismissed_rule', dayKey: day, rule: { match } })
   }
 
   const rulebookNow = () => activePrefsFrom(get().memory, brainOn() ? brainPrefs : null)
