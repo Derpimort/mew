@@ -12,7 +12,9 @@ import { planGoesToPicker } from '../../domain/scenarios'
 import { RITUAL_ASK } from '../../domain/chipEffect' // #94: one home with the chip resolver
 import { weekdayOffset } from '../../domain/time'
 import {
+  CLEAR_SCOPES,
   PREF_KINDS,
+  type ClearScope,
   type PlanMode,
   type PrefKind,
   type ScheduleIntent,
@@ -704,8 +706,10 @@ export function sanitizeIntent(raw: unknown): ScheduleIntent | null {
     }
   }
   if (kind === 'clear') {
-    const scopes = ['today', 'tomorrow', 'week', 'upcoming'] as const
-    return { kind, scope: scopes.includes(o.scope as never) ? (o.scope as 'today') : 'upcoming' }
+    return {
+      kind,
+      scope: CLEAR_SCOPES.includes(o.scope as never) ? (o.scope as ClearScope) : 'upcoming',
+    }
   }
   if (kind === 'remember') {
     const pr = (o.pref && typeof o.pref === 'object' ? o.pref : {}) as Record<string, unknown>
