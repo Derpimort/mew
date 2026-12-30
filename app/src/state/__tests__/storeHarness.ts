@@ -124,6 +124,8 @@ export const desktopMock = () => ({
   onShellTick: () => {},
   onTrayAction: () => {},
   updateTray: async () => {},
+  /* the shell's calls are in (PERF 6; lazy-desktop.test.ts covers their load) */
+  desktopShellReady: async () => true,
 })
 
 export const notifyMock = () => {

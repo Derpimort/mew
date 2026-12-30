@@ -40,7 +40,7 @@ const fakeDb = {
   },
 }
 
-/* DS-1: the dated copies the fake keeps, named as desktop.ts names them */
+/* DS-1: the dated copies the fake keeps, named as desktopShell.ts names them */
 function keptName(n: number) {
   return `mew-backup-kept-2026-06-09${n > 1 ? `-${n}` : ''}.json`
 }
@@ -168,6 +168,7 @@ vi.mock('../../adapters/storage', () => ({
 
 vi.mock('../../adapters/desktop', () => ({
   isTauri: () => desktopFake.tauri,
+  desktopShellReady: async () => true,
   /* mew-backup.json, or a kept copy by its name (the n-th kept is kept[n-1]) */
   readBackup: async (file = 'mew-backup.json') => {
     if (file === 'mew-backup.json') return desktopFake.readFails ? null : desktopFake.backup

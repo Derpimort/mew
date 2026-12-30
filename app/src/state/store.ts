@@ -201,6 +201,7 @@ import {
   backupPath,
   brainEndpoint,
   brainStatus,
+  desktopShellReady,
   isTauri,
   latestBackupDate,
   onBrainEndpoint,
@@ -8835,6 +8836,13 @@ export const useMew = create<MewState>((set, get) => {
            accept, and restore the backup this offer read (DS-1). */
         if (isTauri()) {
           void (async () => {
+            /* PERF 6: without the shell's calls the disk is held as it is,
+               nothing written over it, and the next start reads it (the
+               reload line hydrate posts says why) */
+            if (!(await desktopShellReady())) {
+              await saveMachineSettings({ backupHold: 'keep' })
+              return
+            }
             const json = await readBackup()
             if (json === null) {
               if (await hasBackup()) {
@@ -8944,6 +8952,13 @@ export const useMew = create<MewState>((set, get) => {
       /* the week is set: the chip reply reader loads in its own chunk now */
       const reader = loadReplyReader()
       const planner = loadDayPlanner()
+      /* inside the desktop shell its calls load at boot (PERF 6): the close
+         flush asked for them at store creation, so this waits on that load */
+      const shellCalls = isTauri()
+        ? desktopShellReady().then((ok) => {
+            if (!ok) get().noteNotLoaded(NOT_LOADED.desktop)
+          })
+        : null
       runTickEngine({ skipLearn: true })
       /* an update announced during boot waits for chat to exist */
       if (stagedUpdateVersion) {
@@ -8957,11 +8972,11 @@ export const useMew = create<MewState>((set, get) => {
       maybeAskBrainRecords()
       void resumePutBack().catch(() => {})
       /* nobody waits on hydrate to paint (App fires and forgets it); a caller
-         that does (a test, a restore) gets both lazy chunks in, and with the
+         that does (a test, a restore) gets the boot chunks in, and with the
          planner the morning pass that waited for it has run: its re-run is
          queued on the same load, ahead of this await. This is the one wait
          every boot shares. */
-      await Promise.all([reader, planner])
+      await Promise.all([reader, planner, shellCalls])
     },
 
     loadChatDigests() {
