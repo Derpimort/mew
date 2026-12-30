@@ -376,6 +376,17 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
 
 ### Under the hood
 
+- MEW's first load is about 3 KB lighter again: what the calendar settings do (importing an .ics
+  file, connecting Google and adding a calendar, a calendar's visibility and default tag, and
+  removing a calendar) now loads with the calendar connection, when the Settings calendar card
+  opens or at its first use. A tap made while it loads acts once it is in, and the card's
+  calendar controls hold until then, so one tap is one step. One cut off on its way leaves the
+  setting as it was, and the calendar card says that a reload brings it, with the "reload MEW"
+  chip; a connect or a sync cut off that way reads there whole too, the card's "synced" time
+  stays the last sync that ran, and that sync runs as soon as the connection arrives, right after
+  the tap that brought it, with the calendars and visibility as that tap left them. Removing a
+  calendar while it is cut off keeps the calendar and its events in the week until the reload
+  brings it.
 - The test suite gives the same result at any hour in any time zone: a test that starts MEW again
   keeps the test's own clock, where it had taken the real one, which made eight tests fail on CI
   every morning from 08:30 UTC.
@@ -503,6 +514,9 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   part that loads on first use keeps its own file, exactly as before, and the build check holds
   both: it fails when a part that loads on first use moves into the first load, and when the first
   screen asks for more scripts than these four.
+- The build check counts the scripts MEW loads before its first screen from the build's own map of
+  what loads what, and asks for one preload link for each of them and for them alone, so a build
+  that drops those links, or preloads a screen MEW opens later, shows up as the slower start it is.
 
 ## [2026.12.0] — 2026-12-29
 

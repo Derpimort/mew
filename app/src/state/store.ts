@@ -119,7 +119,6 @@ import {
 } from '../domain/nudges/engine'
 import type { NudgeInstance } from '../domain/nudges/library'
 import { coalesceNudges } from '../domain/nudges/queue'
-import { NEW_CALENDAR_DEFAULTS } from '../domain/project'
 import { createDexieStorage, type StoragePort } from '../adapters/storage'
 import {
   brainRecordsOn,
@@ -317,7 +316,6 @@ import { createNotifier, type NotifyActionId } from '../adapters/notify'
 import { logger } from '../adapters/logger'
 import {
   adoptOrphanedExternals,
-  dropCalendar,
   healAllDayBlocks,
   mergePull,
   syncWindow,
@@ -325,6 +323,7 @@ import {
 import type { RemoteCalendar } from '../adapters/calendar/types'
 import { ReauthRequiredError } from '../adapters/calendar/types'
 import { BRAIN_LANDED, firstUse, NOT_LOADED, SEED_LANDED } from './firstUse'
+import type { CalendarDeps } from './calendarActions'
 import { lazyBrain, type BrainStack } from './lazyBrain'
 import { trackWrites, writesSettled } from './pendingWrites'
 import { reloadMew, reloadOffer } from './reloadMew'
@@ -337,8 +336,11 @@ import type { OfferDoor } from './backupCare'
 
 /* PERF 1: the calendar's network side (Google, the two-way sync run, the .ics
    reader) and the first-run seed load on first use, each in its own chunk. A
-   caller that finds the module already in goes on in the same turn. */
-const calendarLive = firstUse(() => import('../adapters/calendar/live'), 'runSync')
+   caller that finds the module already in goes on in the same turn. PERF 7:
+   the calendar and settings actions' bodies ride the calendar chunk
+   (calendarChunk.ts). */
+const calendarLive = firstUse(() => import('./calendarChunk'), 'runSync')
+type CalendarChunk = typeof import('./calendarChunk')
 const firstRunSeed = firstUse(() => import('./seed'), 'seed')
 /* the backup chunk (state/backupCare): what MEW says about this device's
    copy and its backups, Settings' restore picker, a held backup's dated copy
@@ -1305,6 +1307,15 @@ export interface MewState {
   syncing: boolean
   lastSyncAt: number
   syncError: string | null
+  /** PERF 7: the reload line a calendar settings tap got when the calendar
+      chunk was cut off; the Settings calendar card shows it with its chip
+      (as it shows a connect's or a sync's NOT_LOADED.calendarSync). Both
+      settle when the chunk lands. */
+  calendarReload: string | null
+  /** PERF 7 round 3: a Settings calendar tap waits for the calendar chunk.
+      The card's chunk controls wait with it (pressed, aria-busy), so a
+      second tap during the wait starts nothing; they free once it acts. */
+  calendarLanding: boolean
   /** Desktop pause (#25): google needs a fresh sign-in and the browser may
       only open on a deliberate click — Settings shows `reconnect` while true. */
   needsReconnect: boolean
@@ -1521,8 +1532,9 @@ export interface MewState {
   placeCapture(captureId: string): void
   clearScroll(): void
   updateSettings(patch: Partial<Settings>): void
-  cycleVisibility(calId: string, tag: VisibleTag): void
-  cycleDefaultTag(calId: string): void
+  /* PERF 7: these calendar actions settle once the calendar chunk is in */
+  cycleVisibility(calId: string, tag: VisibleTag): Promise<void>
+  cycleDefaultTag(calId: string): Promise<void>
   /** Consume an exported .ics snapshot as external events (re-import updates).
       Resolves once the file is in (the .ics reader loads on first use). */
   importIcs(fileName: string, text: string): Promise<void>
@@ -1541,10 +1553,13 @@ export interface MewState {
   /** The deliberate click that ends a `needsReconnect` pause: interactive
       sign-in, then an immediate catch-up sync. The ONLY silent-path exit. */
   reconnectGoogle(): Promise<void>
-  addGoogleCalendar(cal: RemoteCalendar): void
+  addGoogleCalendar(cal: RemoteCalendar): Promise<void>
   dismissPicker(): void
-  disconnectCalendar(calId: string): void
+  disconnectCalendar(calId: string): Promise<void>
   syncNow(): Promise<void>
+  /** PERF 7: the Settings calendar card asks for the calendar chunk when it
+      opens (a first use), so its taps act in the same turn */
+  warmCalendar(): Promise<void>
   /** Dev/scenario seam (#286): drive an inbound calendar listing through the
       REAL pull path — mergePull diffs it against the week exactly as runSync
       does, then the same rescue-offer pass runs — with no network and no
@@ -2663,6 +2678,95 @@ export const useMew = create<MewState>((set, get) => {
     storage.deleteCaptures(ids).catch(() => {})
   }
   const dismissedSet = () => new Set(get().settings.dismissedEvents ?? [])
+  /* PERF 7: what the calendar and settings actions' bodies (in the calendar
+     chunk, calendarActions.ts) read and write */
+  const calendarDeps: CalendarDeps = {
+    get,
+    set,
+    say: (body) => post([mewMsg(body)]),
+    persistSettings,
+    persistBlocks,
+    dismissedSet,
+    storage,
+  }
+  /** Calls of loadCalendar between their ask and the end of their act, and
+      what waits for them all: the sync a cut-off chunk owed, and a sync
+      that loaded the chunk itself. */
+  let calendarWaiters = 0
+  let afterCalendarActs: (() => void)[] = []
+  /** Settles once every act that waited on the calendar chunk's load has
+      run; at once when none waits. */
+  const calendarActsRun = () =>
+    new Promise<void>((done) => {
+      if (calendarWaiters === 0) done()
+      else afterCalendarActs.push(done)
+    })
+  /** The calendar chunk's load, then `act` (the tap that asked for it).
+      Once it lands, the card's reload line and a connect's or sync's
+      NOT_LOADED line are settled: what they named is in. Callers ask
+      `calendarLive.ready()` first, so a caller that finds the chunk in goes
+      on in the same turn.
+
+      A sync cut off from the chunk runs once it lands, after every act that
+      waited on the same load: it reads the calendars and the matrix those
+      acts leave, so a disconnect's calendar is out of it and a visibility
+      tap's push goes out with it (round 3). */
+  const loadCalendar = async (act?: (chunk: CalendarChunk) => unknown) => {
+    calendarWaiters++
+    try {
+      const chunk = await calendarLive.load()
+      if (!chunk) return null
+      const { calendarReload, syncError } = get()
+      const syncWaited = syncError === NOT_LOADED.calendarSync
+      if (syncWaited) calendarSyncOwed = true
+      if (calendarReload || syncWaited)
+        set({
+          calendarReload: null,
+          ...(syncWaited ? { syncError: null } : {}),
+        })
+      if (act) await act(chunk)
+      return chunk
+    } finally {
+      if (--calendarWaiters === 0) {
+        const waiting = afterCalendarActs
+        afterCalendarActs = []
+        for (const done of waiting) done()
+        /* the sync cut off from the chunk, now that it is in and the taps
+           have acted (the status line reads the last sync that ran, so this
+           one runs to say it) */
+        if (calendarSyncOwed) {
+          calendarSyncOwed = false
+          void get().syncNow()
+        }
+      }
+    }
+  }
+  let calendarSyncOwed = false
+  /** When a calendar sync was last tried, run or cut off: the tick's back-off
+      clock. lastSyncAt is the last sync that ran, which the card shows. */
+  let syncTriedAt = 0
+  /** One of those actions: in the same turn when the chunk is in, else once
+      it loads, ahead of a sync it owed; a load that fails says `missing`
+      (the reload line) and changes nothing: in the chat, or on the Settings
+      calendar card where the tap was (`onCard`). The promise settles once
+      the action has run. */
+  const withCalendar = async (
+    act: (chunk: CalendarChunk) => unknown,
+    missing: string,
+    onCard = false
+  ) => {
+    const ready = calendarLive.ready()
+    if (ready) return void (await act(ready))
+    /* a card tap: the card's controls wait with it (round 3) */
+    if (onCard && cardWaits++ === 0) set({ calendarLanding: true })
+    try {
+      if (await loadCalendar(act)) return
+    } finally {
+      if (onCard && --cardWaits === 0) set({ calendarLanding: false })
+    }
+    return onCard ? set({ calendarReload: missing }) : get().noteNotLoaded(missing)
+  }
+  let cardWaits = 0
   /* tombstone imported events the user deleted or took ownership of (moved/
      edited) — a re-sync (mergePull reads dismissedEvents) won't resurrect them. */
   const dismissExternal = (blocks: Block[]) => {
@@ -10200,6 +10304,8 @@ export const useMew = create<MewState>((set, get) => {
     syncing: false,
     lastSyncAt: 0,
     syncError: null,
+    calendarReload: null,
+    calendarLanding: false,
     needsReconnect: false,
 
     commandPaletteOpen: false,
@@ -10579,7 +10685,7 @@ export const useMew = create<MewState>((set, get) => {
 
       /* background calendar sync every ~5 minutes when live calendars exist */
       const hasLive = s.settings.calendars.some((c) => c.kind === 'live')
-      if (hasLive && !s.syncing && nowMs - s.lastSyncAt > 5 * 60_000) {
+      if (hasLive && !s.syncing && nowMs - Math.max(s.lastSyncAt, syncTriedAt) > 5 * 60_000) {
         void get().syncNow()
       }
 
@@ -12707,39 +12813,19 @@ export const useMew = create<MewState>((set, get) => {
     },
 
     cycleVisibility(calId, tag) {
-      const s = get()
-      const order = ['details', 'busy', 'hidden'] as const
-      const row = s.settings.matrix[calId] ?? { ...NEW_CALENDAR_DEFAULTS }
-      const next = order[(order.indexOf(row[tag]) + 1) % order.length]
-      const settings: Settings = {
-        ...s.settings,
-        matrix: { ...s.settings.matrix, [calId]: { ...row, [tag]: next } },
-      }
-      set({ settings })
-      persistSettings(settings)
-      /* matrix edits apply on next sync (acceptance #6) — pull it forward */
-      if (s.settings.calendars.find((c) => c.id === calId)?.kind === 'live') {
-        set({ lastSyncAt: 0 })
-      }
+      return withCalendar(
+        (c) => c.actions.cycleVisibility(calendarDeps, calId, tag),
+        NOT_LOADED.calendarSettings,
+        true
+      )
     },
 
     cycleDefaultTag(calId) {
-      const s = get()
-      const order: VisibleTag[] = ['work', 'private', 'health']
-      const settings: Settings = {
-        ...s.settings,
-        calendars: s.settings.calendars.map((c) =>
-          c.id === calId
-            ? {
-                ...c,
-                defaultTag: order[(order.indexOf(c.defaultTag ?? 'work') + 1) % order.length],
-              }
-            : c
-        ),
-      }
-      set({ settings })
-      persistSettings(settings)
-      set({ lastSyncAt: 0 })
+      return withCalendar(
+        (c) => c.actions.cycleDefaultTag(calendarDeps, calId),
+        NOT_LOADED.calendarSettings,
+        true
+      )
     },
 
     async exportData() {
@@ -12777,139 +12863,45 @@ export const useMew = create<MewState>((set, get) => {
         : NOT_LOADED.backupLines
     },
 
-    async importIcs(fileName: string, text: string) {
+    importIcs(fileName: string, text: string) {
       /* the .ics reader is in the calendar chunk; a pick while it can't load
          says so once, and the next pick loads it */
-      const live = calendarLive.ready() ?? (await calendarLive.load())
-      if (!live) return get().noteNotLoaded(NOT_LOADED.calendarFile)
-      const s = get()
-      const now = new Date(s.nowMs)
-      const win = syncWindow(now)
-      const windowStart = fromDayKey(win.startKey)
-      const windowEnd = fromDayKey(win.endKey)
-      let result: ReturnType<typeof live.icsToRemoteEvents>
-      try {
-        const probableOwner = /@/.test(fileName) ? fileName.replace(/\.ics$/i, '') : undefined
-        result = live.icsToRemoteEvents(text, '', windowStart, windowEnd, probableOwner) // calId set below
-      } catch {
-        post([mewMsg(`That file didn't read as a calendar (.ics) — is it the right export?`)])
-        return
-      }
-      /* one calendar entry per source name; re-import refreshes it */
-      const sourceName = result.calName ?? fileName.replace(/\.ics$/i, '')
-      const calId = `ics:${sourceName}`
-      const events = result.events.map((e) => ({ ...e, calId }))
-
-      let settings = get().settings
-      let cal = settings.calendars.find((c) => c.id === calId)
-      if (!cal) {
-        cal = {
-          id: calId,
-          name: `ICS · ${sourceName}`,
-          who: 'imported · snapshot',
-          provider: 'ics',
-          kind: 'import',
-          defaultTag: 'work',
-          readOnly: true,
-        }
-        settings = {
-          ...settings,
-          calendars: [...settings.calendars, cal],
-          matrix: { ...settings.matrix, [calId]: { ...NEW_CALENDAR_DEFAULTS } },
-        }
-        set({ settings })
-        persistSettings(settings)
-      }
-
-      const before = get().blocks
-      const merged = mergePull(before, events, [cal], win, dismissedSet())
-      set({ blocks: merged.blocks })
-      persistBlocks(merged.blocks)
-
-      const optionalCount = events.filter((e) => e.optional).length
-      /* all-day entries arrive as day labels now (#27) — only monthly/yearly
-         rules still stay out */
-      const allDayCount = events.filter((e) => e.allDay).length
-      const skipped =
-        result.skippedRules > 0
-          ? ` (skipped ${result.skippedRules} monthly/yearly-recurring — they don't sit on the day grid)`
-          : ''
-      post([
-        mewMsg(
-          `Imported ${sourceName} — ${merged.added} event${merged.added === 1 ? '' : 's'} in this window landed in the week${merged.updated ? `, ${merged.updated} updated` : ''}${merged.removed ? `, ${merged.removed} gone since last import` : ''}${optionalCount ? `, ${optionalCount} tentative/free (thin tint — they don't hold time)` : ''}${allDayCount ? `, ${allDayCount} all-day (a label on the day — no time held)` : ''}${skipped}. They're calendar facts: I plan around them, never over them.`
-        ),
-      ])
+      return withCalendar(
+        (c) => c.actions.importIcs(calendarDeps, fileName, text),
+        NOT_LOADED.calendarFile
+      )
     },
 
     async connectGoogle() {
       const s = get()
       if (!s.settings.googleClientId.trim()) return
+      /* a sync cut off from the chunk stays owed past the line this clears */
+      if (s.syncError === NOT_LOADED.calendarSync) calendarSyncOwed = true
       set({ connecting: true, syncError: null })
-      try {
-        const live = calendarLive.ready() ?? (await calendarLive.load())
-        if (!live) {
-          set({ syncError: NOT_LOADED.calendarSync })
-          return
-        }
-        const acct = live.googleAccount(s.settings.googleClientId.trim())
-        await acct.authorize(true)
-        const all = await acct.listCalendars()
-        const connected = new Set(s.settings.calendars.map((c) => c.id))
-        set({ googlePicker: all.filter((c) => !connected.has(c.id)), needsReconnect: false })
-      } catch (e) {
-        set({ syncError: e instanceof Error ? e.message : 'sign-in failed' })
-      } finally {
-        set({ connecting: false })
-      }
+      const ready = calendarLive.ready()
+      if (ready) return ready.actions.connectGoogle(calendarDeps, s)
+      const live = await loadCalendar((c) => c.actions.connectGoogle(calendarDeps, s))
+      if (!live) set({ syncError: NOT_LOADED.calendarSync, connecting: false })
     },
 
     async reconnectGoogle() {
       const s = get()
       if (!s.settings.googleClientId.trim()) return
+      /* a sync cut off from the chunk stays owed past the line this clears */
+      if (s.syncError === NOT_LOADED.calendarSync) calendarSyncOwed = true
       set({ connecting: true, syncError: null })
-      try {
-        const live = calendarLive.ready() ?? (await calendarLive.load())
-        if (!live) {
-          set({ syncError: NOT_LOADED.calendarSync })
-          return
-        }
-        /* same memoized account (and so the same token slot) connectGoogle
-           uses — the click is the consent, so interactive is honest here */
-        await live.googleAccount(s.settings.googleClientId.trim()).authorize(true)
-        set({ needsReconnect: false })
-        void get().syncNow() // catch the week up right away
-      } catch (e) {
-        set({ syncError: e instanceof Error ? e.message : 'sign-in failed' })
-      } finally {
-        set({ connecting: false })
-      }
+      const ready = calendarLive.ready()
+      if (ready) return ready.actions.reconnectGoogle(calendarDeps, s)
+      const live = await loadCalendar((c) => c.actions.reconnectGoogle(calendarDeps, s))
+      if (!live) set({ syncError: NOT_LOADED.calendarSync, connecting: false })
     },
 
     addGoogleCalendar(cal) {
-      const s = get()
-      const entry = {
-        id: cal.id,
-        /* label by the calendar's real name/email — for a primary that's the
-           account address (e.g. "you@acme.com"), so a work account reads as
-           work, not a generic "Primary" that hid which account it was (#cal). */
-        name: `Google · ${cal.summary}${cal.primary ? ' (primary)' : ''}`,
-        who: cal.readOnly ? 'live · read-only' : 'live · two-way',
-        provider: 'google' as const,
-        kind: 'live' as const,
-        defaultTag: 'work' as const,
-        readOnly: cal.readOnly,
-      }
-      const settings: Settings = {
-        ...s.settings,
-        calendars: [...s.settings.calendars, entry],
-        matrix: { ...s.settings.matrix, [cal.id]: { ...NEW_CALENDAR_DEFAULTS } },
-      }
-      set({
-        settings,
-        googlePicker: s.googlePicker?.filter((c) => c.id !== cal.id) ?? null,
-        lastSyncAt: 0, // sync on the next tick
-      })
-      persistSettings(settings)
+      return withCalendar(
+        (c) => c.actions.addGoogleCalendar(calendarDeps, cal),
+        NOT_LOADED.calendarSettings,
+        true
+      )
     },
 
     dismissPicker() {
@@ -12917,42 +12909,22 @@ export const useMew = create<MewState>((set, get) => {
     },
 
     disconnectCalendar(calId) {
-      const s = get()
-      const wasLiveGoogle = s.settings.calendars.find((c) => c.id === calId)?.kind === 'live'
-      const settings: Settings = {
-        ...s.settings,
-        calendars: s.settings.calendars.filter((c) => c.id !== calId),
-        matrix: Object.fromEntries(Object.entries(s.settings.matrix).filter(([k]) => k !== calId)),
-      }
-      /* drop this calendar's inbound blocks from the week; a meeting another
-         connected calendar also carries stays, following that copy (#80) */
-      const { blocks } = dropCalendar(s.blocks, calId)
-      /* no live google left ⇒ nothing to reconnect to — the pause dies with it */
-      const liveLeft = settings.calendars.some((c) => c.kind === 'live' && c.provider === 'google')
-      set({ settings, blocks, ...(liveLeft ? {} : { needsReconnect: false }) })
-      persistSettings(settings)
-      persistBlocks(blocks)
-      if (!wasLiveGoogle) return // .ics imports have nothing remote to clean up
-      /* best-effort: remove the events MEW pushed there, then forget the ledger */
-      void (async () => {
-        try {
-          const map = (await storage.loadSyncMap()).filter((e) => e.calId === calId)
-          const live = calendarLive.ready() ?? (await calendarLive.load())
-          if (!live) return // offline: the events stay on the remote calendar, like a signed-out cleanup
-          const acct = live.googleAccount(get().settings.googleClientId.trim())
-          await acct.authorize(false)
-          for (const e of map) await acct.deleteEvent(e.calId, e.eventId).catch(() => {})
-        } catch {
-          /* signed out — events stay on the remote calendar, harmless */
-        } finally {
-          await storage.deleteSyncForCalendar(calId).catch(() => {})
-        }
-      })()
+      return withCalendar(
+        (c) => c.actions.disconnectCalendar(calendarDeps, calId),
+        NOT_LOADED.calendarSettings,
+        true
+      )
+    },
+
+    async warmCalendar() {
+      if (!calendarLive.ready()) await loadCalendar()
     },
 
     async syncNow() {
-      const s = get()
-      const live = s.settings.calendars.filter((c) => c.kind === 'live' && c.provider === 'google')
+      let s = get()
+      const liveIn = (st: MewState) =>
+        st.settings.calendars.filter((c) => c.kind === 'live' && c.provider === 'google')
+      let live = liveIn(s)
       if (!live.length || s.syncing || !s.settings.googleClientId.trim()) return
       set({ syncing: true })
       /* the pull's before-snapshot for rescue detection (#286) — captured the
@@ -12963,10 +12935,22 @@ export const useMew = create<MewState>((set, get) => {
       try {
         /* the first sync waits for the calendar chunk; one that can't load
            backs off like any failed sync and says when it picks up */
-        const chunk = calendarLive.ready() ?? (await calendarLive.load())
+        let chunk = calendarLive.ready()
         if (!chunk) {
-          set({ lastSyncAt: nowFn(), syncError: NOT_LOADED.calendarSync })
-          return
+          chunk = await loadCalendar()
+          if (!chunk) {
+            /* no sync ran: the back-off clock moves, the card's "synced"
+               time stays the last sync that did */
+            syncTriedAt = nowFn()
+            set({ syncError: NOT_LOADED.calendarSync })
+            return
+          }
+          /* taps that waited on the same load act first; the sync reads the
+             calendars they leave (a disconnect's calendar is out of it) */
+          await calendarActsRun()
+          s = get()
+          live = liveIn(s)
+          if (!live.length || !s.settings.googleClientId.trim()) return
         }
         const report = await chunk.runSync({
           account: chunk.googleAccount(s.settings.googleClientId.trim()),

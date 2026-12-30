@@ -12,6 +12,9 @@ import { boot } from './helpers'
 
 const PALETTE_CHUNK = /\/assets\/CommandPalette-[\w-]+\.js$/
 const REVIEW_CHUNK = /\/assets\/WeeklyReview-[\w-]+\.js$/
+/* with its retries: a load after a failed one asks under a fresh URL
+   (firstUse), and the Settings card's own load comes first (PERF 7) */
+const CALENDAR_CHUNK = /\/assets\/calendarChunk-[\w-]+\.js(\?.*)?$/
 /* the Week's columns, under any retry address the loader asks with */
 const WEEK_CHUNK = /\/assets\/WeekColumns-[\w-]+\.js(\?[^/]*)?$/
 /* lazy-load rule 7: the line says what stays and that a reload brings it */
@@ -307,5 +310,83 @@ test.describe('PERF 1 — first use with the chunk cold', () => {
     await page.locator('.seg2 button', { hasText: 'Week' }).click()
     await expect(page.locator('.nxs1')).toBeVisible()
     await expect(page.locator('[data-week-reload]')).toHaveCount(0)
+  })
+})
+
+/* PERF 7: the calendar and settings actions' bodies ride the calendar chunk
+   (state/calendarChunk.ts). An imported calendar's Settings row reaches it on
+   its first tap after a start. */
+test.describe('PERF 7 — the calendar settings with the chunk cold', () => {
+  const STUDIO_ICS = [
+    'BEGIN:VCALENDAR',
+    'X-WR-CALNAME:Studio',
+    'BEGIN:VEVENT',
+    'UID:critique@example',
+    'DTSTART:20260609T160000',
+    'DTEND:20260609T163000',
+    'SUMMARY:Studio critique',
+    'END:VEVENT',
+    'END:VCALENDAR',
+  ].join('\r\n')
+  const settingsLink = (page: Page) => page.getByRole('button', { name: 'settings', exact: true })
+  /* the imported calendar's row is the last one: its first chip is its work cell */
+  const studioWork = (page: Page) =>
+    page.getByTitle('click to cycle details → busy → hidden').nth(-3)
+
+  test("a calendar setting tapped with its chunk cut off says on its card that a reload brings it; after the card's chip, the tap acts", async ({
+    page,
+  }) => {
+    let offline = false
+    let aborted = 0
+    await page.route(CALENDAR_CHUNK, (route) => {
+      if (!offline) return route.continue()
+      aborted++
+      return route.abort('internetdisconnected')
+    })
+    await boot(page)
+    await settingsLink(page).click()
+    await page.locator('input[type="file"][accept=".ics,text/calendar"]').setInputFiles({
+      name: 'studio.ics',
+      mimeType: 'text/calendar',
+      buffer: Buffer.from(STUDIO_ICS),
+    })
+    await expect(page.getByText(/^Imported Studio/i)).toBeVisible()
+
+    /* a new start: the chunk is cold, and cut off on its way (the card's
+       own load when it opens, then the tap's) */
+    offline = true
+    await page.reload()
+    await expect(page.locator('.nx-count')).toBeVisible({ timeout: 15_000 })
+    await expect(page.locator('[aria-label="MEW loading"]')).toHaveCount(0, { timeout: 15_000 })
+    await settingsLink(page).click()
+    await expect(page.getByText('ICS · Studio')).toBeVisible()
+    const card = page.locator('.set-card', { hasText: 'Calendars & what they see' })
+    const cardLine = card.locator('[data-calendar-reload]')
+    await expect(studioWork(page)).toHaveText('busy')
+    /* the card's own warm-up load has been cut off, and it leaves no line */
+    await expect.poll(() => aborted).toBeGreaterThan(0)
+    await expect(cardLine).toHaveCount(0)
+    await studioWork(page).click()
+    await expect(studioWork(page)).toHaveText('busy')
+
+    /* the line is on the card the tap was on, whole, with its chip: no
+       navigating to find it */
+    await expect(cardLine).toBeVisible()
+    await expect(cardLine).toContainText(
+      /your calendar settings are one reload away: reloading mew brings them, and your week and chats stay as they are\./i
+    )
+    expect(await cardLine.textContent()).not.toMatch(NEGATION)
+
+    /* the route let through: the card's chip reloads, and the same tap acts */
+    offline = false
+    const loaded = page.waitForEvent('load')
+    await cardLine.getByRole('button', { name: /reload mew/i }).click()
+    await loaded
+    await expect(page.locator('.nx-count')).toBeVisible({ timeout: 15_000 })
+    await expect(page.locator('[aria-label="MEW loading"]')).toHaveCount(0, { timeout: 15_000 })
+    await settingsLink(page).click()
+    await expect(cardLine).toHaveCount(0)
+    await studioWork(page).click()
+    await expect(studioWork(page)).toHaveText('hidden')
   })
 })
