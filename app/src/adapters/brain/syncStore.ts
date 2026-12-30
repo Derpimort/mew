@@ -16,7 +16,7 @@
 
 import type { DexieOptions } from 'dexie'
 import type { MemoryEvent } from '../../domain/types'
-import type { EventMark } from './records'
+import type { EventMark, LogRecord } from './records'
 import { isStateRef, refId, remark, type PageRef } from '../../domain/memorySync'
 import { MewDb } from '../storage'
 
@@ -47,15 +47,29 @@ export interface BaseRow {
     dirties both days). */
 export type MarksFor = (touched: MemoryEvent[]) => DirtyRow[]
 
+export interface RemoteLogs {
+  cursor: string | null
+  records: LogRecord[]
+}
+
 export interface OutboxLedger {
+  /** The last feed cursor and every log page read through it, per brain. */
+  remoteLogs(brainKey: string): Promise<RemoteLogs>
+  putRemoteLogs(brainKey: string, logs: RemoteLogs): Promise<void>
   /** Write memory rows and their marks in one transaction. */
   putMemory(events: MemoryEvent[], marksFor: MarksFor, eventMarks?: EventMark[]): Promise<void>
   /** Rows being removed; the caller's state has often already dropped them. */
   getEvents(ids: string[]): Promise<MemoryEvent[]>
   /** Delete memory rows and mark their pages in one transaction. */
   deleteMemory(ids: string[], marksFor: MarksFor, eventMarks?: EventMark[]): Promise<void>
-  /** Fold summaries and delete every raw/absorbed row in one transaction. */
-  foldMemory(events: MemoryEvent[], removeIds: string[], marksFor: MarksFor): Promise<void>
+  /** Fold summaries, delete every raw/absorbed row and write removal marks in
+      one transaction. */
+  foldMemory(
+    events: MemoryEvent[],
+    removeIds: string[],
+    marksFor: MarksFor,
+    eventMarks?: EventMark[]
+  ): Promise<void>
   /** Mark pages with no memory write (the boot safety net). */
   mark(rows: DirtyRow[]): Promise<void>
   dirty(brainKey: string): Promise<DirtyRow[]>
@@ -73,8 +87,9 @@ export interface OutboxLedger {
   /** This device's id, minted once and kept. */
   deviceId(): Promise<string>
   /** The local copy was replaced (a restore): what landed on any brain is
-      no guide to it any more, so every base row, mark and retire time goes,
-      and `marks` (every page the restored copy holds) are set in their place. */
+      no guide to it any more, so every base row, cached remote log and retire
+      time goes, and `marks` (every page the restored copy holds) are set in
+      their place. */
   restored(marks: DirtyRow[], eventMarks?: EventMark[]): Promise<void>
 }
 
@@ -90,6 +105,8 @@ const rowKey = (brainKey: string, slug: string) => `${brainKey}\u0000${slug}`
 /** kv key of the retire times (MEMORY S3), one map for the device */
 const RETIRED_KEY = 'brainRetired'
 const EVENT_MARKS_KEY = 'brainEventMarks'
+const REMOTE_LOGS_KEY = 'brainRemoteLogs'
+const EMPTY_REMOTE: RemoteLogs = { cursor: null, records: [] }
 
 function eventMarksAfter(previous: EventMark[], marks: EventMark[]): EventMark[] {
   const all = new Map(
@@ -143,11 +160,18 @@ export function createMemoryOutboxLedger(t: OutboxTables): OutboxLedger & {
   }
   const retired = () => (tables.kv.get(RETIRED_KEY) ?? {}) as Record<string, number>
   const eventMarks = () => (tables.kv.get(EVENT_MARKS_KEY) ?? []) as EventMark[]
+  const remoteLogs = () => (tables.kv.get(REMOTE_LOGS_KEY) ?? {}) as Record<string, RemoteLogs>
   const writeEventMarks = (marks: EventMark[]) => {
     if (marks.length) tables.kv.set(EVENT_MARKS_KEY, eventMarksAfter(eventMarks(), marks))
   }
   return {
     tables,
+    async remoteLogs(brainKey) {
+      return remoteLogs()[brainKey] ?? EMPTY_REMOTE
+    },
+    async putRemoteLogs(brainKey, logs) {
+      tables.kv.set(REMOTE_LOGS_KEY, { ...remoteLogs(), [brainKey]: logs })
+    },
     async getEvents(ids) {
       return ids.map((id) => tables.memory.get(id)).filter((e) => e !== undefined)
     },
@@ -167,13 +191,14 @@ export function createMemoryOutboxLedger(t: OutboxTables): OutboxLedger & {
       writeEventMarks(eventMarks)
       tables.kv.set(RETIRED_KEY, retiresAfter(retired(), marks, true))
     },
-    async foldMemory(events, removeIds, marksFor) {
+    async foldMemory(events, removeIds, marksFor, eventMarks = []) {
       const before = events.map((e) => tables.memory.get(e.id)).filter((e) => e !== undefined)
       const gone = removeIds.map((id) => tables.memory.get(id)).filter((e) => e !== undefined)
       const marks = marksFor([...events, ...before, ...gone])
       for (const id of removeIds) tables.memory.delete(id)
       for (const e of events) tables.memory.set(e.id, e)
       putMarks(marks)
+      writeEventMarks(eventMarks)
     },
     async mark(rows) {
       putMarks(rows)
@@ -182,6 +207,7 @@ export function createMemoryOutboxLedger(t: OutboxTables): OutboxLedger & {
       tables.base.clear()
       tables.dirty.clear()
       tables.kv.delete(RETIRED_KEY)
+      tables.kv.delete(REMOTE_LOGS_KEY)
       putMarks(marks)
       writeEventMarks(eventMarks)
     },
@@ -250,7 +276,18 @@ export function createDexieOutboxLedger(): OutboxLedger {
     const previous = ((await db.kv.get(EVENT_MARKS_KEY))?.value ?? []) as EventMark[]
     await db.kv.put({ key: EVENT_MARKS_KEY, value: eventMarksAfter(previous, marks) })
   }
+  const readRemoteLogs = async () =>
+    ((await db.kv.get(REMOTE_LOGS_KEY))?.value ?? {}) as Record<string, RemoteLogs>
   return {
+    async remoteLogs(brainKey) {
+      return (await readRemoteLogs())[brainKey] ?? EMPTY_REMOTE
+    },
+    async putRemoteLogs(brainKey, logs) {
+      await db.kv.put({
+        key: REMOTE_LOGS_KEY,
+        value: { ...(await readRemoteLogs()), [brainKey]: logs },
+      })
+    },
     async getEvents(ids) {
       return stored(ids)
     },
@@ -272,7 +309,7 @@ export function createDexieOutboxLedger(): OutboxLedger {
         await putRetires(marks, true)
       })
     },
-    async foldMemory(events, removeIds, marksFor) {
+    async foldMemory(events, removeIds, marksFor, eventMarks = []) {
       await db.transaction('rw', [db.memory, db.brainDirty, db.kv], async () => {
         const before = await stored(events.map((e) => e.id))
         const gone = await stored(removeIds)
@@ -280,6 +317,7 @@ export function createDexieOutboxLedger(): OutboxLedger {
         await db.memory.bulkDelete(removeIds)
         await db.memory.bulkPut(events)
         await putMarks(marks)
+        await writeEventMarks(eventMarks)
       })
     },
     async mark(rows) {
@@ -290,6 +328,7 @@ export function createDexieOutboxLedger(): OutboxLedger {
         await db.brainBase.clear()
         await db.brainDirty.clear()
         await db.kv.delete(RETIRED_KEY)
+        await db.kv.delete(REMOTE_LOGS_KEY)
         await putMarks(marks)
         await writeEventMarks(eventMarks)
       })

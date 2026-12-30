@@ -8,7 +8,7 @@ import {
 import { dayLogSlug, renderRecord } from '../../adapters/brain/recordRender'
 import { createMemoryOutboxLedger } from '../../adapters/brain/syncStore'
 import type { BrainRecordPage } from '../../adapters/brain/types'
-import { isDayEvent } from '../../domain/memory'
+import { consolidate, isDayEvent, isoWeekKey } from '../../domain/memory'
 import type { MemoryEvent } from '../../domain/types'
 import { createBrainOutbox } from '../brainOutbox'
 import { setBrainRecords } from '../brainSync'
@@ -25,29 +25,49 @@ const event = (id: string, by: string, dayKey = DAY): MemoryEvent => ({
 })
 
 function sharedBrain() {
-  const pages = new Map<string, BrainRecordPage>()
+  const pages = new Map<string, BrainRecordPage & { updatedAt: string }>()
   let puts = 0
+  let lists = 0
+  let reads = 0
+  let tick = 0
+  const failReads = new Set<string>()
   return {
     pages,
+    failReads,
+    failList: false,
     get puts() {
       return puts
     },
+    get lists() {
+      return lists
+    },
+    get reads() {
+      return reads
+    },
     async putRecord(page: BrainRecordPage) {
       puts++
-      pages.set(page.slug, page)
+      const updatedAt = new Date(Date.UTC(2026, 0, 1, 0, 0, ++tick)).toISOString()
+      pages.set(page.slug, { ...page, updatedAt })
     },
     async getPage(slug: string) {
+      reads++
+      if (failReads.has(slug)) throw new Error(`read failed: ${slug}`)
       const page = pages.get(slug)
-      return page ? { ...page, updatedAt: '2026-12-29T00:00:00.000Z' } : null
+      return page ? { ...page } : null
     },
-    async listChanged() {
+    async listChanged(after?: string) {
+      lists++
+      if (this.failList) throw new Error('list failed')
+      const changed = [...pages.values()]
+        .filter((page) => !after || page.updatedAt > after)
+        .sort((a, b) => a.updatedAt.localeCompare(b.updatedAt) || a.slug.localeCompare(b.slug))
       return {
-        pages: [...pages.keys()].sort().map((slug) => ({
-          slug,
-          updatedAt: '2026-12-29T00:00:00.000Z',
+        pages: changed.map((page) => ({
+          slug: page.slug,
+          updatedAt: page.updatedAt,
           deletedAt: null,
         })),
-        cursor: null,
+        cursor: changed.at(-1)?.updatedAt ?? after ?? null,
       }
     },
     async seed(record: MemRecord) {
@@ -58,7 +78,7 @@ function sharedBrain() {
 
 type Remote = ReturnType<typeof sharedBrain>
 
-function install(remote: Remote, id: string, initial: MemoryEvent[] = []) {
+function createInstall(remote: Remote, id: string, initial: MemoryEvent[] = []) {
   const disk = new Map(initial.map((event) => [event.id, event]))
   const ledger = createMemoryOutboxLedger({ memory: disk })
   ledger.deviceId = async () => id
@@ -77,6 +97,16 @@ function install(remote: Remote, id: string, initial: MemoryEvent[] = []) {
       for (const [key, old] of disk)
         if (isDayEvent(old) && old.dayKey === day && !kept.has(key)) disk.delete(key)
       for (const event of events) disk.set(event.id, event)
+      return true
+    },
+    mergeSummaries: async (week, events) => {
+      const inWeek = (event: MemoryEvent) =>
+        event.kind === 'weekly_summary' && isoWeekKey(event.dayKey) === week
+      memory = [...memory.filter((event) => !inWeek(event)), ...events]
+      const kept = new Set(events.map((event) => event.id))
+      for (const [key, old] of disk) if (inWeek(old) && !kept.has(key)) disk.delete(key)
+      for (const event of events) disk.set(event.id, event)
+      return true
     },
     ready: () => true,
     now: () => clock,
@@ -108,6 +138,20 @@ function install(remote: Remote, id: string, initial: MemoryEvent[] = []) {
       for (const event of backup) disk.set(event.id, event)
       await outbox.restored()
     },
+    async fold(today: Date) {
+      const result = consolidate(
+        memory,
+        today,
+        () => {
+          throw new Error('summary ids are deterministic')
+        },
+        id,
+        outbox.canFold
+      )
+      if (!result.removedIds.length) return
+      memory = result.kept
+      await outbox.fold(result.summaries, result.removedIds)
+    },
     drain() {
       return outbox.drain(true)
     },
@@ -119,6 +163,21 @@ async function page(remote: Remote, day: string, by: string): Promise<MemRecord 
   return got ? parseRecord(got.body) : null
 }
 
+function completedTotal(memory: MemoryEvent[], week: string): number {
+  return memory.reduce(
+    (total, event) =>
+      total +
+      (isoWeekKey(event.dayKey) !== week
+        ? 0
+        : event.kind === 'completed'
+          ? 1
+          : event.kind === 'weekly_summary'
+            ? (event.summary?.completed ?? 0)
+            : 0),
+    0
+  )
+}
+
 beforeEach(() => setBrainRecords(true))
 afterEach(() => setBrainRecords(false))
 
@@ -126,7 +185,7 @@ describe('MEMORY S5b — merged event days', () => {
   it("a restored backup's events from another device are adopted", async () => {
     const remote = sharedBrain()
     const old = [event('one', 'd-old'), event('two', 'd-old', OTHER_DAY)]
-    const fresh = install(remote, 'd-new')
+    const fresh = createInstall(remote, 'd-new')
 
     await fresh.restore(old)
 
@@ -142,7 +201,7 @@ describe('MEMORY S5b — merged event days', () => {
     const synced = event('synced', 'd-old')
     const unsynced = event('unsynced', 'd-old', OTHER_DAY)
     await remote.seed({ rec: 'events', period: DAY, by: 'd-old', events: [synced] })
-    const fresh = install(remote, 'd-new')
+    const fresh = createInstall(remote, 'd-new')
 
     await fresh.restore([synced, unsynced])
 
@@ -165,7 +224,7 @@ describe('MEMORY S5b — merged event days', () => {
       state: 'removed',
     }
     await remote.seed({ rec: 'events', period: DAY, by: 'd-new', events: [], marks: [removal] })
-    const fresh = install(remote, 'd-new')
+    const fresh = createInstall(remote, 'd-new')
 
     await fresh.save([foreign])
     await fresh.drain()
@@ -178,8 +237,8 @@ describe('MEMORY S5b — merged event days', () => {
     const remote = sharedBrain()
     const original = event('shared', 'd-origin')
     await remote.seed({ rec: 'events', period: DAY, by: 'd-origin', events: [original] })
-    const origin = install(remote, 'd-origin', [original])
-    const remover = install(remote, 'd-remover', [original])
+    const origin = createInstall(remote, 'd-origin', [original])
+    const remover = createInstall(remote, 'd-remover', [original])
     await remover.drain()
 
     await remover.remove(original.id, 1) // remover's clock is behind the origin's
@@ -198,8 +257,8 @@ describe('MEMORY S5b — merged event days', () => {
     const remote = sharedBrain()
     const original = event('shared', 'd-origin')
     await remote.seed({ rec: 'events', period: DAY, by: 'd-origin', events: [original] })
-    const origin = install(remote, 'd-origin', [original])
-    const undoer = install(remote, 'd-undoer', [original])
+    const origin = createInstall(remote, 'd-origin', [original])
+    const undoer = createInstall(remote, 'd-undoer', [original])
     await undoer.drain()
     await undoer.remove(original.id)
     await undoer.drain()
@@ -213,5 +272,232 @@ describe('MEMORY S5b — merged event days', () => {
 
     expect(origin.day()).toEqual([original])
     expect(await page(remote, DAY, 'd-origin')).toMatchObject({ events: [original] })
+  })
+})
+
+describe('MEMORY S5b — cursor-based log reads', () => {
+  it('an unchanged brain costs one list call and zero page reads', async () => {
+    const remote = sharedBrain()
+    const own = event('own', 'd-own')
+    const install = createInstall(remote, 'd-own', [own])
+
+    await install.drain()
+    await install.drain()
+    const lists = remote.lists
+    const reads = remote.reads
+    await install.drain()
+
+    expect(remote.lists).toBe(lists + 1)
+    expect(remote.reads).toBe(reads)
+  })
+
+  it('a failed remote read still lets dirty pages go out', async () => {
+    const remote = sharedBrain()
+    const foreign = event('foreign', 'd-origin')
+    await remote.seed({ rec: 'events', period: DAY, by: 'd-origin', events: [foreign] })
+    remote.failReads.add(dayLogSlug(DAY, 'd-origin'))
+    const own = event('own', 'd-own')
+    const install = createInstall(remote, 'd-own', [own])
+
+    await install.drain()
+
+    expect(await page(remote, DAY, 'd-own')).toMatchObject({ events: [own] })
+    remote.failReads.clear()
+    await install.drain()
+    expect(install.day()).toEqual([foreign, own])
+  })
+})
+
+const OLD_DAY = '2026-03-25'
+const OLD_WEEK = '2026-w13'
+const nights = [new Date(2026, 5, 10), new Date(2026, 5, 11), new Date(2026, 5, 12)]
+
+describe('MEMORY S5b — folds preserve the merged week', () => {
+  it('one device, four nights: a folded week keeps its first-night total', async () => {
+    const remote = sharedBrain()
+    const install = createInstall(remote, 'd-a')
+    await install.save([event('a1', 'd-a', OLD_DAY), event('a2', 'd-a', OLD_DAY)])
+    await install.drain()
+
+    for (const night of [...nights, new Date(2026, 5, 13)]) {
+      await install.fold(night)
+      await install.drain()
+      expect(completedTotal(install.memory, OLD_WEEK)).toBe(2)
+    }
+
+    expect(install.memory.filter((event) => event.kind === 'weekly_summary')).toHaveLength(1)
+    expect(install.memory.find((event) => event.kind === 'weekly_summary')?.summary).toMatchObject({
+      completed: 2,
+    })
+    expect(await install.marks()).toMatchObject([
+      { id: 'a1', revision: 1, state: 'removed' },
+      { id: 'a2', revision: 1, state: 'removed' },
+    ])
+  })
+
+  it('the other device folds first without absorbing the origin rows', async () => {
+    const remote = sharedBrain()
+    const a = createInstall(remote, 'd-a')
+    const b = createInstall(remote, 'd-b')
+    await a.save([event('a1', 'd-a', OLD_DAY), event('a2', 'd-a', OLD_DAY)])
+    await a.drain()
+    await b.drain()
+
+    await b.fold(nights[0])
+    await b.drain()
+    expect(completedTotal(b.memory, OLD_WEEK)).toBe(2)
+    expect(b.memory.some((event) => event.kind === 'weekly_summary')).toBe(false)
+    expect(await page(remote, OLD_DAY, 'd-a')).toMatchObject({
+      events: [expect.objectContaining({ id: 'a1' }), expect.objectContaining({ id: 'a2' })],
+    })
+
+    await a.fold(nights[0])
+    await a.drain()
+    await b.drain()
+    expect(completedTotal(a.memory, OLD_WEEK)).toBe(2)
+    expect(completedTotal(b.memory, OLD_WEEK)).toBe(2)
+  })
+
+  it('an adopter folds once and a later adopter starts from its summary', async () => {
+    const remote = sharedBrain()
+    const x = createInstall(remote, 'd-x', [
+      event('old1', 'd-retired', OLD_DAY),
+      event('old2', 'd-retired', OLD_DAY),
+    ])
+    await x.drain()
+    await x.fold(nights[0])
+    await x.drain()
+
+    const y = createInstall(remote, 'd-y')
+    await y.drain()
+    expect(completedTotal(y.memory, OLD_WEEK)).toBe(2)
+    expect(y.day(OLD_DAY)).toEqual([])
+    await y.fold(nights[1])
+    await y.drain()
+    expect(completedTotal(y.memory, OLD_WEEK)).toBe(2)
+
+    await y.save([event('old3', 'd-retired', '2026-03-26')])
+    await y.fold(nights[2])
+    await y.drain()
+    await x.drain()
+    expect(completedTotal(y.memory, OLD_WEEK)).toBe(3)
+    expect(completedTotal(x.memory, OLD_WEEK)).toBe(3)
+  })
+
+  const orders = [
+    ['A.drain', 'B.drain', 'A.fold', 'B.fold', 'A.drain', 'B.drain'],
+    ['A.fold', 'B.fold', 'B.drain', 'A.drain', 'B.drain', 'A.drain'],
+    ['B.fold', 'B.drain', 'A.fold', 'A.drain', 'B.drain', 'A.drain'],
+  ]
+  it.each(orders)('two devices, three nights: %s', async (...order) => {
+    const remote = sharedBrain()
+    const a = createInstall(remote, 'd-a')
+    const b = createInstall(remote, 'd-b')
+    await a.save([event('a0', 'd-a', OLD_DAY)])
+    await b.save([event('b0', 'd-b', OLD_DAY)])
+    await a.drain()
+    await b.drain()
+    await b.remove('b0')
+
+    for (const [night, date] of nights.entries()) {
+      if (night) {
+        await a.save([event(`a${night}`, 'd-a', OLD_DAY)])
+        await b.save([event(`b${night}`, 'd-b', OLD_DAY)])
+      }
+      for (const action of order) {
+        const install = action.startsWith('A.') ? a : b
+        if (action.endsWith('.fold')) await install.fold(date)
+        else await install.drain()
+      }
+    }
+    await a.drain()
+    await b.drain()
+    await a.drain()
+    await b.drain()
+
+    expect(completedTotal(a.memory, OLD_WEEK)).toBe(5)
+    expect(completedTotal(b.memory, OLD_WEEK)).toBe(5)
+  })
+})
+
+describe('MEMORY S5b — revision sequences through device actions', () => {
+  it('remove, undo and remove again advances the revision each time', async () => {
+    const remote = sharedBrain()
+    const original = event('shared', 'd-a')
+    await remote.seed({ rec: 'events', period: DAY, by: 'd-a', events: [original] })
+    const a = createInstall(remote, 'd-a', [original])
+    await a.drain()
+
+    await a.remove(original.id)
+    await a.drain()
+    await a.save([original])
+    await a.drain()
+    expect(a.day()).toEqual([original])
+    await a.remove(original.id)
+    await a.drain()
+
+    expect(a.day()).toEqual([])
+    expect(await a.marks()).toMatchObject([
+      { id: original.id, by: 'd-a', revision: 1, state: 'removed' },
+      { id: original.id, by: 'd-a', revision: 2, state: 'restored' },
+      { id: original.id, by: 'd-a', revision: 3, state: 'removed' },
+    ])
+  })
+
+  it('two concurrent removals keep the event removed', async () => {
+    const remote = sharedBrain()
+    const original = event('shared', 'd-a')
+    await remote.seed({ rec: 'events', period: DAY, by: 'd-a', events: [original] })
+    const a = createInstall(remote, 'd-a', [original])
+    const b = createInstall(remote, 'd-b', [original])
+    await a.drain()
+    await b.drain()
+
+    await a.remove(original.id)
+    await b.remove(original.id)
+    await a.drain()
+    await b.drain()
+    await a.drain()
+    await b.drain()
+
+    expect(a.day()).toEqual([])
+    expect(b.day()).toEqual([])
+    expect(await a.marks()).toMatchObject([
+      { by: 'd-a', revision: 1, state: 'removed' },
+      { by: 'd-b', revision: 1, state: 'removed' },
+    ])
+    expect(await b.marks()).toMatchObject([
+      { by: 'd-a', revision: 1, state: 'removed' },
+      { by: 'd-b', revision: 1, state: 'removed' },
+    ])
+  })
+
+  it('an offline revision-1 removal loses to a restore, then a fresh removal wins', async () => {
+    const remote = sharedBrain()
+    const original = event('shared', 'd-a')
+    await remote.seed({ rec: 'events', period: DAY, by: 'd-a', events: [original] })
+    const a = createInstall(remote, 'd-a', [original])
+    const b = createInstall(remote, 'd-b', [original])
+    await a.drain()
+    await b.drain()
+
+    await a.remove(original.id)
+    await a.save([original])
+    await a.drain()
+    await b.remove(original.id)
+    await b.drain()
+    expect(b.day()).toEqual([original])
+
+    await b.remove(original.id)
+    await b.drain()
+    await a.drain()
+    expect(a.day()).toEqual([])
+    expect(b.day()).toEqual([])
+    expect(await b.marks()).toMatchObject([
+      { by: 'd-a', revision: 1, state: 'removed' },
+      { by: 'd-b', revision: 1, state: 'removed' },
+      { by: 'd-a', revision: 2, state: 'restored' },
+      { by: 'd-b', revision: 3, state: 'removed' },
+    ])
   })
 })

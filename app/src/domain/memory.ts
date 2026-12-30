@@ -1,19 +1,30 @@
 /* Memory — append-only history; aggregates are always recomputed from events.
    Rule: history informs; the live week decides. Nothing here answers "now". */
 
-import type { MemoryEvent } from './types'
+import type { MemoryEvent, MemoryKind } from './types'
 import { addDaysKey, dayKey, fromDayKey, isoWeek } from './time'
 
+export type PageKind = 'preference' | 'learned_rule' | 'events' | 'weekly_summary'
+
+/** Which page every memory kind lives on. Exhaustive by type, so a new
+    MemoryKind fails to compile here until it has a home. */
+export const PAGE_OF: Record<MemoryKind, PageKind> = {
+  preference: 'preference',
+  forgotten_pref: 'preference',
+  learned_rule: 'learned_rule',
+  dismissed_rule: 'learned_rule',
+  weekly_summary: 'weekly_summary',
+  completed: 'events',
+  rolled: 'events',
+  drift: 'events',
+  interruption: 'events',
+  nudge_outcome: 'events',
+  rest_kept: 'events',
+  rest_skipped: 'events',
+}
+
 export function isDayEvent(event: MemoryEvent): boolean {
-  return [
-    'completed',
-    'rolled',
-    'drift',
-    'interruption',
-    'nudge_outcome',
-    'rest_kept',
-    'rest_skipped',
-  ].includes(event.kind)
+  return PAGE_OF[event.kind] === 'events'
 }
 
 export interface MemoryAggregates {
@@ -132,7 +143,8 @@ export function consolidate(
   events: MemoryEvent[],
   today: Date,
   _uid: () => string,
-  origin?: string
+  origin?: string,
+  canFold: (event: MemoryEvent) => boolean = () => true
 ): ConsolidationResult {
   const floor = addDaysKey(dayKey(today), -CONSOLIDATE_AFTER_DAYS)
   const kept: MemoryEvent[] = []
@@ -147,7 +159,7 @@ export function consolidate(
   for (const e of events) {
     /* state, not history — a standing/learned rule (or a recorded dismissal)
        never ages out; compacting it would un-teach MEW (#327). */
-    if (!STATE_KINDS.has(e.kind) && e.dayKey < floor) old.push(e)
+    if (!STATE_KINDS.has(e.kind) && e.dayKey < floor && canFold(e)) old.push(e)
     else kept.push(e)
   }
   if (!old.length) return { kept, removedIds: [], summaries: [] }

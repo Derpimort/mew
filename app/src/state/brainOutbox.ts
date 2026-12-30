@@ -2,7 +2,13 @@
    state/brainSync.ts, so none of it is on first paint and none of it loads
    while the switch is off. What it does is described there. */
 
-import { renderRecord, retiredRecord, slugOfRef, stateRecord } from '../adapters/brain/recordRender'
+import {
+  recordSlug,
+  renderRecord,
+  retiredRecord,
+  slugOfRef,
+  stateRecord,
+} from '../adapters/brain/recordRender'
 import {
   mergedEvents,
   parseRecord,
@@ -23,6 +29,7 @@ import {
   debounceFor,
   drainPlan,
   isStateRef,
+  isoWeekKey,
   refId,
   refsOf,
   rowsFor,
@@ -48,6 +55,7 @@ export function createBrainOutbox(deps: BrainSyncDeps): BrainSync {
   let store: OutboxLedger | null = null
   const st = () => (store ??= (deps.openLedger ?? createDexieOutboxLedger)())
   let device: string | null = null
+  let knownOriginPages: ReadonlySet<string> | undefined
   const by = async () => (device ??= await st().deviceId())
 
   /* a boot is a new generation: a drain from an earlier one (a quit
@@ -80,10 +88,11 @@ export function createBrainOutbox(deps: BrainSyncDeps): BrainSync {
 
   /** The page a ref names, rendered from the local copy. A rule with no row
       left renders retired, dated by when its rows were removed (kept in the
-      ledger), so it renders the same bytes every time. A log page holds only
-      this device's own rows. A row without `by` is this device's, and the
-      page says so: an event logged before the device id was known reaches
-      the brain with it all the same. */
+      ledger), so it renders the same bytes every time. A log page holds this
+      device's own rows and rows it adopted for an origin with no page for that
+      period. A row without `by` is this device's, and the page says so: an
+      event logged before the device id was known reaches the brain with it all
+      the same. */
   function recordFor(
     ref: PageRef,
     device: string,
@@ -144,44 +153,76 @@ export function createBrainOutbox(deps: BrainSyncDeps): BrainSync {
 
   async function syncRemote(key: string, device: string): Promise<ReadonlySet<string> | undefined> {
     if (!deps.brain.listChanged || !deps.brain.getPage) return undefined
-    const listed = await deps.brain.listChanged(undefined, { tag: 'mew-record' })
-    const base = await st().base(key)
+    const s = st()
+    const previous = await s.remoteLogs(key)
+    const listed = await deps.brain.listChanged(previous.cursor ?? undefined, {
+      tag: 'mew-record',
+    })
+    const cached = new Map(previous.records.map((record) => [recordSlug(record), record]))
+    const present = new Set(cached.keys())
+    let readFailed = false
+
+    for (const change of listed.pages) {
+      const day = /^mew\/log\/(\d{4}-\d{2}-\d{2})-(.+)$/.exec(change.slug)
+      const week = /^mew\/log\/(\d{4}-w\d{2})-(.+)$/.exec(change.slug)
+      const match = day ?? week
+      if (!match) continue
+      try {
+        const page = await deps.brain.getPage(change.slug)
+        if (!page) {
+          cached.delete(change.slug)
+          present.delete(change.slug)
+          continue
+        }
+        const record = parseRecord(page.body ?? '')
+        const expected = day ? 'events' : 'weekly_summary'
+        if (
+          record?.rec === expected &&
+          record.period === match[1] &&
+          recordSlug(record) === change.slug
+        ) {
+          cached.set(change.slug, record)
+          present.add(change.slug)
+        } else {
+          present.add(change.slug)
+          log.warn('brain-outbox/read', { note: 'one unreadable log page stayed unchanged' })
+        }
+      } catch (err) {
+        readFailed = true
+        present.add(change.slug)
+        log.warn(
+          'brain-outbox/read',
+          { note: 'one log page will be read again on the next sync' },
+          err
+        )
+      }
+    }
+
+    const remote = [...cached.values()].sort((a, b) => recordSlug(a).localeCompare(recordSlug(b)))
+    /* A failed body read keeps the old cursor, so the next pass asks for that
+       page again. Successful reads still join the cache and puts proceed. */
+    await s.putRemoteLogs(key, {
+      cursor: readFailed ? previous.cursor : listed.cursor,
+      records: remote,
+    })
     const originPages = new Set<string>()
-    for (const slug of [
-      ...listed.pages.map((page) => page.slug),
-      ...base.map((page) => page.slug),
-    ]) {
+    for (const slug of present) {
       const day = /^mew\/log\/(\d{4}-\d{2}-\d{2})-(.+)$/.exec(slug)
       const week = /^mew\/log\/(\d{4}-w\d{2})-(.+)$/.exec(slug)
       const match = day ?? week
       if (match) originPages.add(`${match[2]}\u0000${match[1]}`)
     }
-
-    const remote: MemRecord[] = []
-    for (const change of listed.pages) {
-      if (!/^mew\/log\/\d{4}-\d{2}-\d{2}-.+$/.test(change.slug)) continue
-      try {
-        const page = await deps.brain.getPage(change.slug)
-        if (!page) continue
-        const record = parseRecord(page.body ?? '')
-        if (record?.rec === 'events') remote.push(record)
-        else log.warn('brain-outbox/read', { note: 'one unreadable day page stayed unchanged' })
-      } catch (err) {
-        log.warn(
-          'brain-outbox/read',
-          { note: 'one day page will be read again on the next sync' },
-          err
-        )
-      }
-    }
+    knownOriginPages = originPages
 
     /* Remote marks join the durable local set before the merge, so a later
        offline action gets the highest revision this install has seen. */
     const remoteMarks = remote.flatMap((record) =>
       record.rec === 'events' ? (record.marks ?? []) : []
     )
-    if (remoteMarks.length) await st().putMemory([], () => [], remoteMarks)
-    const marks = await st().eventMarks()
+    if (remoteMarks.length) await s.putMemory([], () => [], remoteMarks)
+    const marks = await s.eventMarks()
+    const queued = new Set((await s.dirty(key)).map((row) => row.slug))
+    let changed = false
     const days = new Set<string>([
       ...remote.flatMap((record) => (record.rec === 'events' ? [record.period] : [])),
       ...deps
@@ -202,16 +243,72 @@ export function createBrainOutbox(deps: BrainSyncDeps): BrainSync {
         ...remote.filter((record) => record.rec === 'events' && record.period === day),
         local,
       ])
-      await deps.mergeEvents?.(day, events)
-      const own = remote.find((record) => record.rec === 'events' && record.by === device)
+      changed = (await deps.mergeEvents?.(day, events)) === true || changed
+      const own = remote.find(
+        (record) => record.rec === 'events' && record.period === day && record.by === device
+      )
       const ownIds = new Set(own?.rec === 'events' ? own.events.map((event) => event.id) : [])
-      if (events.some((event) => event.by === device && !ownIds.has(event.id))) {
-        const ref: PageRef = { rec: 'events', day }
+      const ref: PageRef = { rec: 'events', day }
+      const slug = slugOfRef(ref, device)
+      if (
+        !queued.has(slug) &&
+        events.some((event) => event.by === device && !ownIds.has(event.id))
+      ) {
         const now = deps.now()
-        await st().mark([dirtyRow(key, slugOfRef(ref, device), ref, now, now)])
+        await s.mark([dirtyRow(key, slug, ref, now, now + debounceFor(ref))])
       }
     }
+
+    const weeks = new Set<string>([
+      ...remote.flatMap((record) => (record.rec === 'weekly_summary' ? [record.period] : [])),
+      ...deps
+        .memory()
+        .filter((event) => event.kind === 'weekly_summary')
+        .map((event) => isoWeekKey(event.dayKey)),
+    ])
+    for (const week of weeks) {
+      const local: MemRecord = {
+        rec: 'weekly_summary',
+        period: week,
+        by: device,
+        events: deps
+          .memory()
+          .filter((event) => event.kind === 'weekly_summary' && isoWeekKey(event.dayKey) === week),
+      }
+      const summaries = mergedEvents([
+        ...remote.filter((record) => record.rec === 'weekly_summary' && record.period === week),
+        local,
+      ])
+      changed = (await deps.mergeSummaries?.(week, summaries)) === true || changed
+      const own = remote.find(
+        (record) =>
+          record.rec === 'weekly_summary' && record.period === week && record.by === device
+      )
+      const ownIds = new Set(
+        own?.rec === 'weekly_summary' ? own.events.map((event) => event.id) : []
+      )
+      const ref: PageRef = { rec: 'weekly_summary', week }
+      const slug = slugOfRef(ref, device)
+      if (
+        !queued.has(slug) &&
+        summaries.some((event) => event.by === device && !ownIds.has(event.id))
+      ) {
+        const now = deps.now()
+        await s.mark([dirtyRow(key, slug, ref, now, now + debounceFor(ref))])
+      }
+    }
+    if (changed) await deps.reconciled?.()
     return originPages
+  }
+
+  async function refresh(key: string, device: string) {
+    try {
+      return await syncRemote(key, device)
+    } catch (err) {
+      knownOriginPages = undefined
+      log.warn('brain-outbox/read', { note: 'dirty pages still go to the brain' }, err)
+      return undefined
+    }
   }
 
   async function drainOnce(all: boolean, gen: number) {
@@ -219,7 +316,7 @@ export function createBrainOutbox(deps: BrainSyncDeps): BrainSync {
     const key = deps.brainKey()
     const s = st()
     const device = await by()
-    const originPages = await syncRemote(key, device)
+    const originPages = await refresh(key, device)
     const eventMarks = await s.eventMarks()
     const rows = drainPlan(await s.dirty(key), deps.now(), all)
     if (!rows.length) return
@@ -379,8 +476,28 @@ export function createBrainOutbox(deps: BrainSyncDeps): BrainSync {
     async fold(events, ids) {
       const now = deps.now()
       const device = await by()
-      await st().foldMemory(events, ids, marksFor(deps.brainKey(), device, now))
+      const known = await st().eventMarks()
+      const removed = (await st().getEvents(ids)).filter(isDayEvent).map((event): EventMark => ({
+        id: event.id,
+        day: event.dayKey,
+        by: device,
+        revision: nextRevision(known, event.id),
+        state: 'removed',
+      }))
+      await st().foldMemory(events, ids, marksFor(deps.brainKey(), device, now), removed)
       await schedule()
+    },
+    canFold(event) {
+      if (!device) return false
+      const origin = event.by ?? device
+      if (origin === device) return true
+      if (!event.by) return false
+      const period = isDayEvent(event)
+        ? event.dayKey
+        : event.kind === 'weekly_summary'
+          ? isoWeekKey(event.dayKey)
+          : null
+      return period !== null && knownOriginPages?.has(`${origin}\u0000${period}`) === false
     },
     drain,
     /* A restore replaced the local copy. What landed before is no guide to
@@ -398,7 +515,8 @@ export function createBrainOutbox(deps: BrainSyncDeps): BrainSync {
         refsOf(backup).map((ref) => dirtyRow(key, slugOfRef(ref, device), ref, now, now))
       )
       /* A removal known only to the brain still needs a higher restored mark. */
-      await syncRemote(key, device)
+      knownOriginPages = undefined
+      await refresh(key, device)
       const known = await st().eventMarks()
       const restoredMarks = backup
         .filter((event) => isDayEvent(event) && removedAtTop(known, event.id))

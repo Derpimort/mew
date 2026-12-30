@@ -16,6 +16,7 @@ import { parseRecord } from '../../adapters/brain/records'
 import { recordHash, slugOfRef } from '../../adapters/brain/recordRender'
 import { createMemoryOutboxLedger } from '../../adapters/brain/syncStore'
 import type { BrainRecordPage } from '../../adapters/brain/types'
+import { consolidate, isDayEvent, isoWeekKey } from '../../domain/memory'
 import { refsOf } from '../../domain/memorySync'
 import type { MemoryEvent } from '../../domain/types'
 import { createBrainOutbox } from '../brainOutbox'
@@ -175,5 +176,108 @@ describe.skipIf(!LIVE)('the brain outbox, live on the pinned gbrain', () => {
       )
     ).toBe(true)
     console.log(`ok adopted + marked ${slug}; ${JSON.stringify(record)}`)
+  }, 60_000)
+
+  it('two devices keep one week total through two nights', async () => {
+    const week = '2026-w13'
+    const oldDay = '2026-03-25'
+    const liveInstall = (id: string) => {
+      let local: MemoryEvent[] = []
+      const disk = new Map<string, MemoryEvent>()
+      const ledger = createMemoryOutboxLedger({ memory: disk })
+      ledger.deviceId = async () => id
+      const outbox = createBrainOutbox({
+        openLedger: () => ledger,
+        brain,
+        brainKey: () => `endpoint:${URL_}`,
+        brainOn: () => true,
+        link: () => URL_,
+        memory: () => local,
+        mergeEvents: async (day, events) => {
+          local = [
+            ...local.filter((event) => !isDayEvent(event) || event.dayKey !== day),
+            ...events,
+          ]
+          return true
+        },
+        mergeSummaries: async (atWeek, events) => {
+          local = [
+            ...local.filter(
+              (event) => event.kind !== 'weekly_summary' || isoWeekKey(event.dayKey) !== atWeek
+            ),
+            ...events,
+          ]
+          return true
+        },
+        ready: () => true,
+        now: () => Date.now(),
+      })
+      return {
+        get memory() {
+          return local
+        },
+        async save(events: MemoryEvent[]) {
+          local = [...local, ...events]
+          await outbox.save(events)
+        },
+        async fold(today: Date) {
+          const result = consolidate(local, today, () => 'unused', id, outbox.canFold)
+          if (!result.removedIds.length) return
+          local = result.kept
+          await outbox.fold(result.summaries, result.removedIds)
+        },
+        drain: () => outbox.drain(true),
+        total: () =>
+          local.reduce(
+            (sum, event) =>
+              sum +
+              (!event.id.includes(run) || isoWeekKey(event.dayKey) !== week
+                ? 0
+                : event.kind === 'completed'
+                  ? 1
+                  : event.kind === 'weekly_summary'
+                    ? (event.summary?.completed ?? 0)
+                    : 0),
+            0
+          ),
+      }
+    }
+    const a = liveInstall(`d-live-a-${run}`)
+    const b = liveInstall(`d-live-b-${run}`)
+    const done = (id: string, ts: number): MemoryEvent => ({
+      id: `${run}-${id}`,
+      ts,
+      kind: 'completed',
+      dayKey: oldDay,
+      by: `d-live-a-${run}`,
+      plannedMin: 30,
+      deep: true,
+    })
+
+    await a.save([done('night-a', 1), done('night-b', 2)])
+    await a.drain()
+    await b.drain()
+    await b.fold(new Date(2026, 5, 10))
+    await b.drain()
+    expect(b.total()).toBe(2)
+
+    await a.fold(new Date(2026, 5, 10))
+    await a.drain()
+    await b.drain()
+    expect(a.total()).toBe(2)
+    expect(b.total()).toBe(2)
+
+    await a.save([done('night-c', 3)])
+    await a.drain()
+    await a.fold(new Date(2026, 5, 11))
+    await a.drain()
+    await b.drain()
+    expect(a.total()).toBe(3)
+    expect(b.total()).toBe(3)
+
+    const rows = a.memory.filter((event) => event.id.includes(run))
+    console.log(
+      `ok two devices, two nights: ${JSON.stringify({ totals: [a.total(), b.total()], rows })}`
+    )
   }, 60_000)
 })

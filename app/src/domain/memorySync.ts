@@ -9,30 +9,10 @@
    many times it changed in between. */
 
 import { prefKey } from './prefMerge'
-import { isoWeekKey } from './memory'
-import type { MemoryEvent, MemoryKind } from './types'
+import { isoWeekKey, PAGE_OF, type PageKind } from './memory'
+import type { MemoryEvent } from './types'
 
-export { isoWeekKey }
-
-/** The page kinds memory rows live on. */
-export type PageKind = 'preference' | 'learned_rule' | 'events' | 'weekly_summary'
-
-/** Which page every memory kind lives on. Exhaustive by type, so a new
-    MemoryKind fails to compile here until it has a home. */
-export const PAGE_OF: Record<MemoryKind, PageKind> = {
-  preference: 'preference',
-  forgotten_pref: 'preference',
-  learned_rule: 'learned_rule',
-  dismissed_rule: 'learned_rule',
-  weekly_summary: 'weekly_summary',
-  completed: 'events',
-  rolled: 'events',
-  drift: 'events',
-  interruption: 'events',
-  nudge_outcome: 'events',
-  rest_kept: 'events',
-  rest_skipped: 'events',
-}
+export { isoWeekKey, PAGE_OF, type PageKind }
 
 /** A page, named by what it holds: enough to render it again from the
     local copy at any time. */
@@ -89,9 +69,10 @@ export function refsOf(events: readonly MemoryEvent[]): PageRef[] {
 /** The rows a page holds now. A rulebook page holds the newest row for its
     key (the same "newest decides" as localPrefState), or none, which renders
     as retired: undoing the only remember must retire the brain's copy, or the
-    next reconcile would bring it back. A log page is this device's own: it
-    holds every row of its day or week that was created here (`by` is this
-    device, or absent on a row from before origins were stamped). */
+    next reconcile would bring it back. A log page holds every row of its day
+   or week that was created here (`by` is this device, or absent on a row from
+   before origins were stamped), plus rows adopted because their origin has no
+   page for that period. */
 export function rowsFor(
   ref: PageRef,
   memory: readonly MemoryEvent[],
