@@ -125,7 +125,14 @@ test("the replay's chunk cut off on its way: the reload line, and its chip lays 
   await expect(line).toHaveCount(1, { timeout: 15_000 })
   expect(blockTitled(await stored(next, 'blocks'), /^Q3 deck — deep work/)?.title).toBe(deck.title)
   await next.unroute(/\/closeReplay-[^/]*\.js/)
-  await line.getByRole('button', { name: 'reload MEW' }).click()
+  /* the chip reloads once the writes have settled (reloadMew): the copy is
+     read on the new page, with its week in (the old page's count is on
+     screen until it goes) */
+  await Promise.all([
+    next.waitForEvent('load', { timeout: 15_000 }),
+    line.getByRole('button', { name: 'reload MEW' }).click(),
+  ])
+  await expect(next.locator('[aria-label="MEW loading"]')).toHaveCount(0, { timeout: 15_000 })
   await expect(next.locator('.nx-count')).toBeVisible({ timeout: 15_000 })
   await expect
     .poll(async () => blockTitled(await stored(next, 'blocks'), /^Q3 deck — deep work/)?.title, {
