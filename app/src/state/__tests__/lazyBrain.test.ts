@@ -336,3 +336,41 @@ describe('task 108 — what the brain may hear', () => {
     expect(readFileSync('src/state/lazyBrain.ts', 'utf8')).toMatch(/stack\.createGbrainHttp\(cfg\)/)
   })
 })
+
+describe('task 77 × task 108 (F3): a claimed page goes once its claim has landed', () => {
+  it('ingestClaimed sends through the port as built: the wrap is not asked again, and the gate does not hold it', async () => {
+    const hand = handChunk()
+    const spy = spyStack()
+    const asked: string[] = []
+    /* the seat's wrap: it would ask storage again, and here answers "moved" */
+    const wrap = (port: BrainPort): BrainPort => ({
+      ...port,
+      ingest: async (page) => {
+        asked.push(page.slug)
+      },
+    })
+    const hears = { value: true }
+    const brain = lazyBrain(cfg({ value: true }), hand.chunk, { wrap, hears: () => hears.value })
+    const claimed = brain.ingestClaimed((k) => k.debriefPage('a steady day', '2026-06-09'))
+    hand.land(spy.stack)
+    await claimed
+    expect(spy.sent, 'it reached the port').toEqual(['ingest week/2026-06-09'])
+    expect(asked, 'the wrap was not asked').toEqual([])
+    /* a plain page goes through the wrap, as every other call does */
+    await brain.ingestPage((k) => k.debriefPage('another', '2026-06-10'))
+    expect(asked).toEqual(['week/2026-06-10'])
+    /* the gate shut after the claim: the claimed page still goes */
+    hears.value = false
+    await brain.ingestClaimed((k) => k.debriefPage('later', '2026-06-11'))
+    expect(spy.sent).toEqual(['ingest week/2026-06-09', 'ingest week/2026-06-11'])
+  })
+
+  it('with the brain off, a claimed page is sent nowhere', async () => {
+    const hand = handChunk()
+    const spy = spyStack()
+    const brain = lazyBrain(cfg({ value: false }), hand.chunk)
+    await brain.ingestClaimed((k) => k.debriefPage('a steady day', '2026-06-09'))
+    expect(hand.state.loads).toBe(0)
+    expect(spy.sent).toEqual([])
+  })
+})

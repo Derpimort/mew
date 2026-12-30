@@ -507,33 +507,49 @@ const WRITES = [
     it; the writer's writes tell the followers to read storage again. The
     brain outbox writes its ledger through its own connection: `ready` below
     stands it still while following, and persistMemory sends it nothing. */
-function writerOnly<T extends object>(port: T): T {
+/** What a write door answers when it did not write: the tab follows, its
+    doors shut, or storage refused it because the seat moved. */
+const REFUSED = Symbol('refused')
+/** The store's writes, and one that says whether it landed. */
+type SeatedWrites<T> = T & {
+  /** The write `key`, answering true once storage took it under this tab's
+      seat (its transaction checks the seat), false when it did not write.
+      For a claim whose landing decides what follows: a brain send (F3). */
+  landed(key: (typeof WRITES)[number], ...args: unknown[]): Promise<boolean>
+}
+function writerOnly<T extends object>(port: T): SeatedWrites<T> {
+  const write = async (key: string, args: unknown[]): Promise<unknown> => {
+    if (following || !doorsOpen) return REFUSED
+    const owners = ownersWrite()
+    let wrote: unknown
+    try {
+      wrote = await (port as Record<string, (...a: unknown[]) => Promise<unknown>>)[key](...args)
+    } catch (err) {
+      if (!seatMovedError(err)) throw err
+      seatMovedUnder(owners)
+      return REFUSED
+    }
+    seat?.changed()
+    return wrote
+  }
   const out = { ...port } as Record<string, unknown>
   for (const key of WRITES) {
-    const write = out[key]
-    if (typeof write !== 'function') continue
+    if (typeof out[key] !== 'function') continue
+    /* what the write answers (importJson: the rows it kept aside) */
     out[key] = async (...args: unknown[]) => {
-      if (following || !doorsOpen) return
-      const owners = ownersWrite()
-      let wrote: unknown
-      try {
-        wrote = await (write as (...a: unknown[]) => Promise<unknown>).apply(port, args)
-      } catch (err) {
-        if (!seatMovedError(err)) throw err
-        seatMovedUnder(owners)
-        return
-      }
-      seat?.changed()
-      /* what the write answers (importJson: the rows it kept aside) */
-      return wrote
+      const wrote = await write(key, args)
+      return wrote === REFUSED ? undefined : wrote
     }
   }
-  return out as T
+  out.landed = async (key: string, ...args: unknown[]) => (await write(key, args)) !== REFUSED
+  return out as SeatedWrites<T>
 }
 
 /* tracked, so "reload MEW" waits for what is in flight (state/pendingWrites.ts),
    and held to the writer seat (writerOnly, task 77) */
-const storage: StoragePort & BrainSyncStore = trackWrites(writerOnly(createDexieStorage()))
+const storage: SeatedWrites<StoragePort & BrainSyncStore> = trackWrites(
+  writerOnly(createDexieStorage())
+)
 const notifier = createNotifier() // native on the desktop shell, browser API on web (#168)
 const log = logger.withContext('store')
 
@@ -2916,15 +2932,25 @@ export const useMew = create<MewState>((set, get) => {
   /** Advance one brain's offer mark — monotonic, persisted. The key is the
       caller's truth: live dispatch claims for the brain it dispatches to,
       a replay claims for the brain it captured at start. */
-  function claimBrainOffer(key: string, ts: number) {
+  function claimBrainOffer(key: string, ts: number): Promise<boolean> {
     const s = get()
-    if (ts <= (s.settings.brainBackfillAt?.[key] ?? 0)) return
-    const settings = {
+    if (ts <= (s.settings.brainBackfillAt?.[key] ?? 0)) return Promise.resolve(true)
+    return claimLands({
       ...s.settings,
       brainBackfillAt: { ...s.settings.brainBackfillAt, [key]: ts },
-    }
+    })
+  }
+  /** A claim made before a brain send (task 77 × task 108, F3), set here at
+      once and written, and the answer awaited: true once storage took it
+      under this tab's seat (its transaction checks the seat), so the send
+      that follows is this tab's and goes without asking again
+      (ingestClaimed); false when the seat had moved: no send, and the
+      writer, which reads storage, sends it. A disk that fails is no seat
+      move: the send goes, as before. */
+  function claimLands(settings: Settings): Promise<boolean> {
     set({ settings })
-    persistSettings(settings)
+    queueBackup()
+    return storage.landed('putSettings', settings).catch(() => true)
   }
 
   /** The one path a live block event reaches the brain. Dispatch and claim
@@ -2945,9 +2971,13 @@ export const useMew = create<MewState>((set, get) => {
     /* the port sends nothing while no brain is on, so the page waits for one */
     if (!brainOn()) return
     if (!brainChunk.loaded() || !brainHears()) return queueMicrotask(maybeBackfillBrain)
-    claimBrainOffer(effectiveBrainKey(get().settings), ts)
+    const claimed = claimBrainOffer(effectiveBrainKey(get().settings), ts)
     const known = [...knownProjectsFrom(get().blocks.map((x) => x.title)).keys()]
-    void brainChunk.ingestPage((k) => k.blockEventPage(b, kind, b.dayKey, atMin, known))
+    /* F3: the send goes once its claim has landed under this tab's seat */
+    void claimed.then((mine) => {
+      if (mine)
+        void brainChunk.ingestClaimed((k) => k.blockEventPage(b, kind, b.dayKey, atMin, known))
+    })
   }
 
   /* MEMORY S6b: put back the copy from before a restore: the local data,
@@ -3647,7 +3677,9 @@ export const useMew = create<MewState>((set, get) => {
              exactly there; at most the event in flight straddles a switch. */
         if (backfillPass.get(key) !== pass || effectiveBrainKey(get().settings) !== key) return
         if (!brainHears()) return // the gate shut mid-pass: the rest waits under the mark
-        claimBrainOffer(key, ev.ts)
+        /* F3: a claim the seat refused sends nothing: the rest waits under
+           the mark for the writer */
+        if (!(await claimBrainOffer(key, ev.ts))) return
         /* the sense reads only title/tag/times — the rest is shape filler */
         const b: Block = {
           id: ev.id,
@@ -3662,7 +3694,7 @@ export const useMew = create<MewState>((set, get) => {
           estimateSource: 'user',
         }
         const kind: BlockEventKind = ev.kind === 'completed' ? 'completed' : 'rolled'
-        await brainChunk.ingestPage((k) =>
+        await brainChunk.ingestClaimed((k) =>
           k.blockEventPage(b, kind, ev.dayKey, minOfDay(new Date(ev.ts)), known)
         )
       }
@@ -3699,14 +3731,14 @@ export const useMew = create<MewState>((set, get) => {
       if (!(await brainChunk.load()) || !(await brain.health())) return
       for (let d = mine()[0]; d; d = mine()[0]) {
         if (!brainHears() || effectiveBrainKey(get().settings) !== key) return
-        const settings = {
+        /* F3: claimed under this tab's seat, or left owed for the writer */
+        const claimed = await claimLands({
           ...get().settings,
           brainDebriefOwed: (get().settings.brainDebriefOwed ?? []).filter((x) => x !== d),
-        }
-        set({ settings })
-        persistSettings(settings)
+        })
+        if (!claimed) return
         const { day, body } = d
-        await brainChunk.ingestPage((k) => k.debriefPage(body, day))
+        await brainChunk.ingestClaimed((k) => k.debriefPage(body, day))
       }
     } finally {
       debriefsSending = false

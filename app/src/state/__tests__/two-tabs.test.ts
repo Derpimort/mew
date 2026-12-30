@@ -23,6 +23,7 @@ import { RECONCILE_EVERY_MS, STATE_DEBOUNCE_MS } from '../../domain/memorySync'
 import type { Block, ChatMessage, MemoryEvent, Settings } from '../../domain/types'
 import { DEFAULT_SETTINGS } from '../../domain/types'
 import { mealClassOf } from '../../domain/sustenance'
+import { effectiveBrainKey } from '../../adapters/brain/sidecar'
 import { aiAdapterMock, brainMock, desktopMock } from './storeHarness'
 
 const cal = vi.hoisted(() => ({ created: 0, deleted: [] as string[], listed: 0 }))
@@ -49,6 +50,18 @@ const slow = vi.hoisted(() => ({
   markReads: [] as number[],
   /** the tabs whose put-back mark removal went through, one entry each */
   saids: [] as number[],
+  /** after tab `tab`'s next `key` write that `when` picks has landed, and
+      before the write answers the store: `run` (F3, the seat moves between
+      a claim and its send) */
+  afterWrite: null as {
+    tab: number
+    key: string
+    when: (args: unknown[]) => boolean
+    run: () => Promise<void>
+  } | null,
+  /** tab `tab` asks storage whether it holds the seat only once `until`
+      settles (a disk slow to answer) */
+  seatHolds: null as { tab: number; until: Promise<void> } | null,
 }))
 /* the brain both tabs reach, and what each tab asked of it and wrote to its
    outbox ledger. A tab's ports are made as its store module loads, so they
@@ -64,6 +77,8 @@ const br = vi.hoisted(() => ({
   /** the test running now: a ledger a tab of an earlier test opens late
       (its outbox chunk lands after that test ended) is not this test's */
   test: 0,
+  /** what the brain's health check answers */
+  healthy: false,
   /** hold this tab's next brain call (or its next that starts with `call`)
       until `until` settles */
   hold: null as { tab: number; call?: string; until: Promise<void> } | null,
@@ -109,7 +124,13 @@ function ownStorage() {
                   held.reached = true
                   await held.until
                 }
-                return (port[key] as (...x: unknown[]) => Promise<unknown>)(...a)
+                const out = await (port[key] as (...x: unknown[]) => Promise<unknown>)(...a)
+                const after = slow.afterWrite
+                if (after?.tab === tab && after.key === key && after.when(a)) {
+                  slow.afterWrite = null
+                  await after.run()
+                }
+                return out
               },
             ])
           ),
@@ -169,6 +190,11 @@ function ownStorage() {
               throw new Error('the disk did not answer')
             }
             return seats.read()
+          },
+          holds: async () => {
+            const wait = slow.seatHolds?.tab === tab ? slow.seatHolds.until : null
+            if (wait) await wait
+            return seats.holds()
           },
         }
       },
@@ -269,8 +295,11 @@ vi.mock('../../adapters/brain/gbrainHttp', () => ({
         return { pages, cursor }
       },
       /* an ingest resolves as its failures do, as gbrain's does */
-      async ingest() {
-        if (cfg.enabled()) await ask('ingest')
+      async ingest(page: BrainPage) {
+        if (cfg.enabled()) await ask(`ingest ${page.slug}`)
+      },
+      async health() {
+        return cfg.enabled() && br.healthy
       },
       async restorePage(slug: string) {
         await ask(`restore ${slug}`)
@@ -444,6 +473,14 @@ async function seatTakenElsewhere() {
   })
   db.close()
 }
+/** the writer seat's row, as storage holds it */
+async function seatRow(): Promise<unknown> {
+  const db = new Dexie('mew')
+  await db.open()
+  const row = (await db.table('kv').get('writerSeat')) as { value?: unknown } | undefined
+  db.close()
+  return row?.value ?? null
+}
 /* tabs are numbered across the file, so a tab left from an earlier test
    never counts as one of this test's */
 let opened = 0
@@ -482,6 +519,7 @@ beforeEach(async () => {
   br.calls = []
   br.ledgers = []
   br.test++
+  br.healthy = false
   br.hold = null
   br.stamp = 0
   slow.next = slow.tab = null
@@ -492,6 +530,8 @@ beforeEach(async () => {
   slow.failSaid = null
   slow.markReads.length = 0
   slow.saids.length = 0
+  slow.afterWrite = null
+  slow.seatHolds = null
   slow.exporting = null
   copies.length = 0
   toasts.length = 0
@@ -1743,5 +1783,86 @@ describe('two-tabs: a restore and its way back are the writer’s', () => {
     expect(kept.blocks.map((x) => x.id).sort()).toEqual(['gym', 'report', 'review'])
     expect(await putBackUnderWay()).toBeNull()
     expect(brainRules()).toEqual(['gym starts 07:00', 'piano retired'])
+  })
+})
+
+/* ── a send claimed before it goes (task 77 × task 108, F3) ──────────── */
+
+describe('two-tabs: what the brain is sent is claimed under the seat, and goes once', () => {
+  it('the seat moves between a claim and its send, then A takes it back: the debrief goes once, and the mark is not past the last event sent', async () => {
+    const brainUrl = BRAIN_ON.brainUrl!
+    const key = effectiveBrainKey({ brainEnabled: true, brainUrl })
+    /* an evening debrief owed from the day before, and a done event under
+       the backfill's mark (no mark yet) */
+    const evTs = at(6).getTime()
+    const done: MemoryEvent = {
+      id: 'done-review',
+      ts: evTs,
+      kind: 'completed',
+      dayKey: DAY,
+      title: 'Review',
+      tag: 'work',
+      startMin: 6 * 60,
+      endMin: 6 * 60 + 30,
+      plannedMin: 30,
+    }
+    await profile(
+      {
+        brainEnabled: true,
+        brainUrl,
+        brainRecords: false,
+        brainDebriefOwed: [{ key, day: '2026-06-09', body: 'a steady day' }],
+      },
+      WEEK,
+      [done]
+    )
+    br.healthy = true
+    /* A's first claim lands, and then, before the claim answers A, another
+       page takes the seat in storage; A's own seat reads wait for that
+       (a disk slow to answer), so the move is between the claim and the send
+       whatever the send asks first */
+    const aTab = opened + 1
+    let moved = () => {}
+    slow.seatHolds = { tab: aTab, until: new Promise<void>((r) => (moved = r)) }
+    slow.afterWrite = {
+      tab: aTab,
+      key: 'putSettings',
+      when: ([written]) => {
+        const st = written as Settings
+        return !st.brainDebriefOwed?.length || (st.brainBackfillAt?.[key] ?? 0) > 0
+      },
+      run: async () => {
+        await seatTakenElsewhere()
+        moved()
+      },
+    }
+    const a = await openTab()
+    await until(() => slow.afterWrite === null, "A's first claim landed, and the seat moved")
+    await landed()
+    /* A hears of the move at its next write (a tap), if a send has not
+       told it already, and takes the seat back: it holds the lock, and no
+       other tab waits for it, so it claims again and reads storage */
+    a.getState().removeBlock('gym')
+    let row: unknown = null
+    await waitFor(() => {
+      void seatRow().then((r) => (row = r))
+      return (row as { tab?: string } | null)?.tab !== 'elsewhere' && row !== null
+    })
+    expect((row as { tab?: string }).tab, 'A took the seat back').not.toBe('elsewhere')
+    await until(() => a.getState().writerSeat === 'writer', 'A writes again')
+    const sent = (prefix: string) =>
+      br.calls.filter((c) => c.call.startsWith(`ingest ${prefix}`)).map((c) => c.call)
+    await until(
+      () => sent('week/2026-06-09').length > 0 && sent('task/').length > 0,
+      'the debrief and the event reached the brain'
+    )
+    await landed()
+    await landed()
+
+    expect(sent('week/2026-06-09'), 'the debrief went once').toHaveLength(1)
+    expect(sent('task/'), 'the event went once').toHaveLength(1)
+    const kept = (await stored()).settings!
+    expect(kept.brainDebriefOwed ?? [], 'nothing is owed').toEqual([])
+    expect(kept.brainBackfillAt?.[key], 'the mark is at the last event sent').toBe(evTs)
   })
 })
