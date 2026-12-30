@@ -1852,7 +1852,9 @@ export interface MewState {
       seat had moved, so it is not in the week (until this tab writes again) */
   seatLostWrite: boolean
   /** Task 77 (M1): this tab took the seat and its launch read failed: it
-      writes nothing until a read lands ("use MEW here" reads again) */
+      writes nothing until a read lands ("use MEW here" reads again). Task
+      240: or it follows and its read of storage failed: the same line, and
+      its next read that lands takes it away */
   seatReadFailed: boolean
   /** DATA-SAFETY M5: this device's copy did not open at the last start.
       Nothing is written until it opens (hydrate again: "try again now"). */
@@ -3596,10 +3598,21 @@ export const useMew = create<MewState>((set, get) => {
   /** bumped at each change of seat: a read begun before one is stale */
   let seatTurn = 0
   /** The week as storage holds it, for a tab that follows: no heal and no
-      pass, which are the writer's. */
+      pass, which are the writer's. A read that fails is said, as a take-over's
+      launch read is (lead): the follower's line says the week did not read
+      here, and where no week is on screen yet the open-failed line lifts the
+      curtain; "use MEW here" (or "try again now") reads it as the writer.
+      Nothing is thrown: every caller lets it run (task 240) */
   async function readStored() {
     const turn = seatTurn
-    const loaded = await storage.load()
+    let loaded: Awaited<ReturnType<typeof storage.load>>
+    try {
+      loaded = await storage.load()
+    } catch (err) {
+      if (!following || turn !== seatTurn) return
+      log.warn('writer/follower-read', { note: '"use MEW here" reads it again' }, err)
+      return void set({ seatReadFailed: true, ...(get().hydrated ? {} : { openFailed: true }) })
+    }
     const chatTotal = await storage.countChat().catch(() => loaded.chat.length)
     /* this tab took the profile while it read: what the writer loaded
        stands, and a write from this read would put back what it missed */
@@ -3614,6 +3627,9 @@ export const useMew = create<MewState>((set, get) => {
       settings,
       engine: { lastFired: { ...(settings.nudgeLastFired ?? {}) }, lastDriftBlockId: null },
       hydrated: true,
+      /* the read landed: a line a failed one left goes (task 240) */
+      openFailed: false,
+      seatReadFailed: false,
       nowMs: nowFn(),
     })
   }

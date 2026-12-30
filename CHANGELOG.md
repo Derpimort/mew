@@ -605,6 +605,9 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
 - A restore or a "put it back" tapped while your brain is syncing holds as you chose it. The sync
   that was running stops at its next day or page, and the restore or put-back begins once it has
   stopped, so what the put-back set aside stays aside and what the restore left out stays out.
+- A window where MEW is open in another window, and which cannot read your week, says so: "Your
+  week did not read in this tab", with the one tap that reads it here. One that opens that way
+  shows that line in place of the loading screen, and the line goes once your week reads.
 
 ### Under the hood
 
