@@ -183,7 +183,7 @@ describe('task 83: the inbox offer keeps the planner rules', () => {
 describe('task 83: with no rule for a capture, the offer is the one MEW makes today (digest)', () => {
   const week = () => [
     block(TODAY, 'standup', 'work', 10 * 60, 30),
-    block(TODAY, 'lunch', 'meal', 12 * 60 + 30, 45),
+    block(TODAY, 'lunch', 'private', 12 * 60 + 30, 45),
     block(addDaysKey(TODAY, 1), 'deep work', 'work', 9 * 60, 120),
   ]
   const captured = () => {
