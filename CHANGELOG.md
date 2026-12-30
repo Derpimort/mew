@@ -99,6 +99,10 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   off until the brain becomes MEW's memory of record.
 - Event history syncs as exact per-device day pages. Weekly summaries keep one deterministic identity and fold
   each night's new events into the week's totals, so retries and restores preserve the whole week.
+- The docs now state the brain law as MEW works: it works keyless and while the brain is away,
+  keeps a complete copy of its memory on the device and reads from it, and on desktop the brain is
+  where memory is kept. ARCHITECTURE.md gains a short *Where memory lives* section with the data
+  flow, and the README shows how to read and edit MEW's pages in gbrain.
 - The app's animation runtime is now Motion 15.0.3, and its layout and drag code loads only when needed,
   making the first download smaller.
 - The desktop app now hosts a guarded local tool-server foundation with a Settings off switch, ready for upcoming plan sign-in and external connections.
