@@ -206,34 +206,45 @@ export function budgetTerm(
   }
 }
 
-/* ── the owner's order ("X after Y") ──────────────────────────────────── */
+/* ── the owner's order ("X after Y", "X before Y") ────────────────────── */
 
 /** PLANNER 8 (the manager's ruling on #268): an order the owner keeps. A
     stated one ("paperwork after partner time") and one kept on a tap from what
-    they do are the same ordering rule, whose words read "after Y". */
+    they do are the same ordering rule, whose words read "after Y". Task 83:
+    "stretch before run" reads "before Y", and is placed the same way, on the
+    other side of Y. Exactly one of `after` and `before` is set. */
 export interface OrderTerm {
   /** X, as the rule names it */
   match: string
   /** Y, what X follows */
-  after: string
+  after?: string
+  /** Y, what X comes before (task 83) */
+  before?: string
 }
 
-const AFTER_WORDS = /^after\s+(?:the\s+|my\s+)?(.+?)\s*$/i
+const ORDER_WORDS = /^(after|before)\s+(?:the\s+|my\s+)?(.+?)\s*$/i
 
-/** The "X after Y" rule for an item, or null. The rulebook comes newest
-    first, so the newest rule for the item is the one that holds. */
+/** Y, whichever side of it X keeps. */
+const yOf = (order: OrderTerm): string => order.after ?? order.before ?? ''
+
+/** The order rule for an item ("X after Y" or "X before Y"), or null. The
+    rulebook comes newest first, so the newest rule for the item is the one
+    that holds. */
 export function orderFor(title: string, prefs: readonly PrefPayload[]): OrderTerm | null {
   for (const p of prefs) {
     if (p.kind !== 'ordering' || !matchesPref(title, p.match)) continue
-    const m = p.value.trim().match(AFTER_WORDS)
-    /* an item its own Y names has nothing to follow */
-    if (m && !matchesPref(title, m[1])) return { match: p.match, after: m[1] }
+    const m = p.value.trim().match(ORDER_WORDS)
+    /* an item its own Y names has nothing to follow or precede */
+    if (m && !matchesPref(title, m[2]))
+      return m[1].toLowerCase() === 'before'
+        ? { match: p.match, before: m[2] }
+        : { match: p.match, after: m[2] }
   }
   return null
 }
 
-/** The block X follows on a day: the first one Y names (all-day labels and
-    rolled blocks aside); null on a day without Y. */
+/** The block X keeps its order with on a day: the first one Y names
+    (all-day labels and rolled blocks aside); null on a day without Y. */
 export function followedOn(
   blocks: readonly Block[],
   dayKey: string,
@@ -246,35 +257,46 @@ export function followedOn(
           b.dayKey === dayKey &&
           b.status !== 'rolled' &&
           !isAllDay(b) &&
-          matchesPref(b.title, order.after) &&
+          matchesPref(b.title, yOf(order)) &&
           !matchesPref(b.title, order.match)
       )
       .sort((a, b) => a.startMin - b.startMin)[0] ?? null
   )
 }
 
-/** The line a slot before Y carries when the hours after Y are full. */
-export const orderFullNote = (order: OrderTerm): PlacementNote => ({
-  kind: 'order',
-  text: `before ${order.after}, since your hours after it are full`,
-})
+/** The side of Y a slot lands on when the order gives way, and the side
+    the order wants, as words. */
+const sides = (order: OrderTerm) =>
+  order.before != null ? (['after', 'before'] as const) : (['before', 'after'] as const)
 
-/** The line a time the owner named before Y carries: their time stands. */
-export const orderNamedNote = (order: OrderTerm): PlacementNote => ({
-  kind: 'order',
-  text: `before ${order.after}, and you like ${order.match} after it`,
-})
+/** The line a slot on the other side of Y carries when the hours on the
+    order's side are full. */
+export const orderFullNote = (order: OrderTerm): PlacementNote => {
+  const [lands, wants] = sides(order)
+  return { kind: 'order', text: `${lands} ${yOf(order)}, since your hours ${wants} it are full` }
+}
 
-/** How a slot that keeps the order reads, given what it follows. */
-export const orderKeptText = (after: string) => `after ${after}, as you prefer`
+/** The line a time the owner named on the other side of Y carries: their
+    time stands. */
+export const orderNamedNote = (order: OrderTerm): PlacementNote => {
+  const [lands, wants] = sides(order)
+  return { kind: 'order', text: `${lands} ${yOf(order)}, and you like ${order.match} ${wants} it` }
+}
+
+/** How a slot that keeps the order reads, given Y and the side it keeps
+    ("after" unless named). */
+export const orderKeptText = (y: string, side: 'after' | 'before' = 'after') =>
+  `${side} ${y}, as you prefer`
 
 /** The order applied to one item's ranked slots (pure). On a day that holds
-    Y, X goes into the first fitting slot after Y ends: that slot takes the
-    day's best score, so the day ranks as it did and its pick is the one after
-    Y, and the slots before Y step aside. With no slot after Y inside the
-    owner's hours, every slot that day stays and says the order gives way. A
-    day without Y keeps its slots as they were. Nothing here moves a block:
-    Y, and any fixed-time block, stays where it is. */
+    Y, X goes into the first fitting slot after Y ends ("X after Y"), or the
+    last fitting slot that ends as Y starts ("X before Y", task 83): that slot
+    takes the day's best score, so the day ranks as it did and its pick is the
+    one beside Y, and the slots on Y's other side step aside. With no slot on
+    the order's side inside the owner's hours, every slot that day stays and
+    says the order gives way. A day without Y keeps its slots as they were.
+    Nothing here moves a block: Y, and any fixed-time block, stays where it
+    is. */
 export function followOrder<C extends SlotCandidate>(
   slots: readonly C[],
   blocks: readonly Block[],
@@ -289,15 +311,25 @@ export function followOrder<C extends SlotCandidate>(
       out.push(...day)
       continue
     }
-    const after = day.filter((c) => c.startMin >= y.endMin).sort((a, b) => a.startMin - b.startMin)
-    if (!after.length) {
+    const kept =
+      order.before != null
+        ? day.filter((c) => c.endMin <= y.startMin).sort((a, b) => b.startMin - a.startMin)
+        : day.filter((c) => c.startMin >= y.endMin).sort((a, b) => a.startMin - b.startMin)
+    if (!kept.length) {
       out.push(...day.map((c) => ({ ...c, notes: [...(c.notes ?? []), orderFullNote(order)] })))
       continue
     }
     const best = Math.max(...day.map((c) => c.score))
-    const [first, ...later] = after
+    const [first, ...later] = kept
     out.push(
-      { ...first, score: best, why: orderKeptText(order.after), after: order.after },
+      order.before != null
+        ? {
+            ...first,
+            score: best,
+            why: orderKeptText(order.before, 'before'),
+            before: order.before,
+          }
+        : { ...first, score: best, why: orderKeptText(yOf(order)), after: yOf(order) },
       ...later
     )
   }
@@ -305,11 +337,13 @@ export function followOrder<C extends SlotCandidate>(
 }
 
 /** A time named for X (in the owner's words, or by a standing time rule) on
-    a day whose Y it lands before: the order and the line that says so; null
-    when the time keeps the order or the day has no Y. The time stands. */
+    a day whose Y it lands on the other side of: before Y for "X after Y", or
+    running past Y's start for "X before Y" (its end, when the time has one).
+    The order and the line that says so; null when the time keeps the order or
+    the day has no Y. The time stands. */
 export function orderGivesWay(
   blocks: readonly Block[],
-  at: { id?: string; title: string; dayKey: string; startMin: number },
+  at: { id?: string; title: string; dayKey: string; startMin: number; endMin?: number },
   prefs: readonly PrefPayload[]
 ): { order: OrderTerm; note: PlacementNote } | null {
   const order = orderFor(at.title, prefs)
@@ -319,7 +353,10 @@ export function orderGivesWay(
     at.dayKey,
     order
   )
-  if (!y || at.startMin >= y.endMin) return null
+  if (!y) return null
+  const keeps =
+    order.before != null ? (at.endMin ?? at.startMin) <= y.startMin : at.startMin >= y.endMin
+  if (keeps) return null
   return { order, note: orderNamedNote(order) }
 }
 

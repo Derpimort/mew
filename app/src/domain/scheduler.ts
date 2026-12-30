@@ -58,6 +58,10 @@ export interface SlotCandidate {
   /** PLANNER 8: the block this slot follows by the owner's "X after Y" rule,
       on the one slot that keeps that order (the first after Y ends) */
   after?: string
+  /** task 83: the block this slot comes before by the owner's "X before Y"
+      rule, on the one slot that keeps that order (the last that ends as Y
+      starts) */
+  before?: string
 }
 
 export interface ScoreWeights {
