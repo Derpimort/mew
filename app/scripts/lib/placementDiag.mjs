@@ -7,27 +7,28 @@
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import os, { tmpdir } from 'node:os'
 import path from 'node:path'
 import { CHUNK_MODULES } from './appGroup.mjs'
 
 const WATCH = ['src/adapters/model/contract.ts', 'src/adapters/model/searchRefusals.ts']
 
-const VARIANTS = [
-  ['default', {}],
-  ['mergeCommonChunks off', { MEW_DIAG_OPT: 'nomerge' }],
-  ['avoidRedundantChunkLoads off', { MEW_DIAG_OPT: 'noredundant' }],
-  ['chunkOptimization off', { MEW_DIAG_OPT: 'off' }],
-  ['pinned group', { MEW_DIAG_PIN: '1' }],
-]
+/* round 2: one job's builds agree (round 1); vary rolldown's worker threads,
+   which differ between runners */
+const VARIANTS = [1, 2, 4, 8, 16].flatMap((n) => [
+  [`threads ${n}`, { RAYON_NUM_THREADS: String(n) }],
+  [`threads ${n}, pinned group`, { RAYON_NUM_THREADS: String(n), MEW_DIAG_PIN: '1' }],
+])
 
 const bare = (file) => path.basename(file).replace(/-[A-Za-z0-9_-]{8}\.js$/, '')
 
 /** `measure(dir)` → { mainBytes, eager: Set<file> } for one build's dist. */
-export function placementDiag(appDir, measure, runs = 8) {
+export function placementDiag(appDir, measure, runs = 3) {
   const vite = path.join(appDir, 'node_modules', 'vite', 'bin', 'vite.js')
   const out = mkdtempSync(path.join(tmpdir(), 'mew-diag-'))
-  const lines = []
+  const lines = [
+    `runner: ${os.availableParallelism()} threads, ${os.cpus()[0]?.model ?? 'cpu unknown'}, RAYON_NUM_THREADS=${process.env.RAYON_NUM_THREADS ?? '(unset)'}`,
+  ]
   try {
     for (const [label, env] of VARIANTS) {
       const seen = new Map()
