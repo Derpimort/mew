@@ -36,6 +36,10 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   against the week: what is planned and done, what still reaches your floor and target, and what
   each day left is asked for. Both work without a model key, and the model reads the same numbers
   before it plans. Asking changes nothing on your week.
+- Focus pairs a smaller, fully interactive dial with a current-slot panel and a responsive, keyboard-readable day
+  list that fits the available space. Readable is the default dial text mode, with labels that cannot fit hidden;
+  the dial folds into the list below 680px of stage height. Dial size and list/panel/text modes can be tried with
+  URL overrides.
 - MEW can look up what research says, right inside a chat. With an Anthropic or OpenAI key it runs
   up to three web searches a turn, lists the pages it used under the reply, and says how strong the
   evidence is in plain words. It is on by default, and Settings → Web research switches it off; the

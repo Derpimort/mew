@@ -544,7 +544,7 @@
    side and centred above the dial (clicks pass through except on the pill) */
 .nx-topbar {
   position: absolute;
-  top: 12px;
+  top: calc(-48px + 60px * var(--dial-s, 1));
   left: 50%;
   transform: translateX(-50%);
   display: flex;
@@ -842,8 +842,8 @@
   /* the dial ring's true centre. OG.ox (80) is chosen so cx + ox = w/2, so the
      dial axis IS the stage's 50%; top tracks OG.cy. */
   left: 50%;
-  top: 354px;
-  transform: translate(-50%, -50%);
+  top: calc(354px * var(--dial-s, 1));
+  transform: translate(-50%, -50%) scale(var(--dial-s, 1));
   text-align: center;
   /* paired with OG.ri in orbitGeometry.ts (ri=170 → 340px diameter): long titles
      must wrap INSIDE the drawn inner ring, never cross it. width stays 290px on
