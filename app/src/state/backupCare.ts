@@ -122,6 +122,9 @@ async function accept(door: OfferDoor): Promise<void> {
        nothing for it) */
     const outcome = await door.restore(json)
     if (outcome === 'not-a-backup') throw new Error('the offered file is not a MEW backup')
+    /* another tab writes now (task 77): the offer is its to answer, and
+       this tab's line says so */
+    if (outcome === 'not-here') return
     if (outcome !== 'restored') {
       /* G1: the restore waits for its way back; the offer stays as it was,
          with the backup it read, and its card says why */
@@ -193,4 +196,23 @@ async function retry(door: OfferDoor): Promise<void> {
     if (kept === 'gone') door.say(backupLines.gone(backupPath()))
     door.queueBackup()
   }
+}
+
+/** Task 77 (H8): a way-back line's words in a tab that holds no copy of its
+    way back (on the web the copy is in the memory of the tab that made it).
+    store.ts's wayBackHere keeps the chips this tab serves; `gone` names the
+    kinds it does not, and `kept` is main's own wording of each sentence. */
+export function wayBackBody(
+  body: string,
+  gone: { bring: boolean; ask: boolean; restore: boolean },
+  kept: { tab: string; ask: string }
+): string {
+  const l = backupLines
+  if (gone.bring) body = body.replace(kept.tab, l.tabKeptThere)
+  if (gone.ask) body = body.replace(kept.ask, l.askKeptThere)
+  if (gone.restore)
+    body = body.includes('One tap puts it back')
+      ? body.replace('One tap puts it back', l.restoreTapThere)
+      : `${body}${l.restoreKeptThere}`
+  return body
 }

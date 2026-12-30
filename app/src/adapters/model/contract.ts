@@ -9,6 +9,7 @@
    Pure data + types. No SDK, no fetch, no I/O — importable from a unit test. */
 
 import type { Settings } from '../../domain/types'
+import type { RemoteProvider } from './aiAdapter'
 import { claudePlanSearchRefusal, searchRefusalFor } from './searchRefusals'
 import { DEFAULT_MODEL } from './defaultModels'
 
@@ -155,6 +156,21 @@ const OLLAMA: ProviderContract = {
 
 /** The single source of truth. The adapter READS from this; it never
     re-declares the ceiling, headers, or default model. */
+/** The remote providers Settings offers, on the web and the desktop alike, in its
+    order. Settings draws its choice from this list, and csp.test.ts reads it: each
+    one's origin must be in both builds' connect-src, so a provider added here and
+    not to the policy fails there before it ships. */
+export const REMOTE_OFFERS: ReadonlyArray<{ id: RemoteProvider; label: string }> = [
+  { id: 'anthropic', label: 'Anthropic' },
+  { id: 'openai', label: 'OpenAI' },
+]
+
+/** Where the browser reaches each remote provider: the key's probe and its turns. */
+export const REMOTE_ORIGIN: Readonly<Record<RemoteProvider, string>> = {
+  anthropic: 'https://api.anthropic.com',
+  openai: 'https://api.openai.com',
+}
+
 export const PROVIDER_CONTRACT: Readonly<Record<ProviderKey, ProviderContract>> = {
   anthropic: ANTHROPIC,
   openai: OPENAI,
