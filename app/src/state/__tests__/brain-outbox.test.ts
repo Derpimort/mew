@@ -32,7 +32,7 @@ import {
 import type { DirtyRow } from '../../adapters/brain/syncStore'
 import { setSidecarBrain } from '../../adapters/brain/sidecar'
 import type { LearnedRule } from '../../domain/prefs'
-import type { MemoryEvent, Tag } from '../../domain/types'
+import type { Block, MemoryEvent, Tag } from '../../domain/types'
 import { isSeedRow } from '../../domain/seedRow'
 import { addDaysKey } from '../../domain/time'
 import {
@@ -70,6 +70,12 @@ const h = vi.hoisted(() => ({
   ledgerFoldFails: 0,
   /* a restore's import waits here until the test lets it land (task 125) */
   importGate: null as Promise<void> | null,
+  /* the ledger's fold waits here, and fails if it rejects (#344 m2);
+     `cutGate` ends it when a row ends (the store's module outlives the row) */
+  ledgerFoldGate: null as Promise<void> | null,
+  cutGate: null as null | ((err: Error) => void),
+  /* the fold and a restore's import, in the order they landed (#344 m2) */
+  order: [] as string[],
 }))
 
 /* a backup holds memory, never the outbox's ledger or the device id (the
@@ -87,6 +93,7 @@ vi.mock('../../adapters/storage', () => {
         }),
       importJson: async (json: string) => {
         await h.importGate
+        h.order.push('import')
         fakeDb.memory.clear()
         for (const e of (JSON.parse(json) as { memory: MemoryEvent[] }).memory)
           fakeDb.memory.set(e.id, e)
@@ -108,10 +115,15 @@ vi.mock('../../adapters/brain/syncStore', async (importOriginal) => {
       })
       return {
         ...ledger,
-        foldMemory: (...a: Parameters<typeof ledger.foldMemory>) => {
-          if (!h.ledgerFoldFails) return ledger.foldMemory(...a)
+        foldMemory: async (...a: Parameters<typeof ledger.foldMemory>) => {
+          await h.ledgerFoldGate
+          if (!h.ledgerFoldFails) {
+            await ledger.foldMemory(...a)
+            h.order.push('fold')
+            return
+          }
           h.ledgerFoldFails--
-          return Promise.reject(new Error('cut off before the fold committed'))
+          throw new Error('cut off before the fold committed')
         },
       }
     },
@@ -272,10 +284,15 @@ beforeEach(() => {
   h.freshBrain = false
   h.ledgerFoldFails = 0
   h.importGate = null
+  h.ledgerFoldGate = null
+  h.cutGate = null
+  h.order = []
   setSidecarBrain(null)
   setBrainRecords(true)
 })
-afterEach(() => {
+afterEach(async () => {
+  h.cutGate?.(new Error('the row ended'))
+  await vi.advanceTimersByTimeAsync(0)
   setBrainRecords(false)
   vi.useRealTimers()
 })
@@ -827,7 +844,7 @@ describe('task 125: the overnight fold at the next start, with the records on', 
   }
   /* a start at `when` on this history, the fold's mark at the mark day, and
      the sidecar connected; the brain and the ledger start empty */
-  const startAt = async (when: Date) => {
+  const startAt = async (when: Date, more: { blocks?: Block[]; memory?: MemoryEvent[] } = {}) => {
     h.dirty.clear()
     h.base.clear()
     h.kv.delete('brainRemoteLogs')
@@ -836,8 +853,8 @@ describe('task 125: the overnight fold at the next start, with the records on', 
     vi.setSystemTime(when)
     await freshStore(useMew, {
       at: when,
-      blocks: [DECK] as never,
-      memory: history(),
+      blocks: [DECK, ...(more.blocks ?? [])] as never,
+      memory: [...history(), ...(more.memory ?? [])],
       settings: { sustenance: 'off', lastFoldDay: MARK } as never,
       pristine,
     })
@@ -929,6 +946,87 @@ describe('task 125: the overnight fold at the next start, with the records on', 
     await run(30 * 60_000)
     expect(outcome().memory).toEqual(open.memory)
     expect(fakeDb.settings?.lastFoldDay).toBe('2026-06-10')
+  })
+
+  it("a verdict said before the outbox read the device id counts as this device's: the start says none twice (#344 question)", async () => {
+    /* the mark day held a rest block, and an earlier start said its verdict
+       before the outbox had read the device id, so the row names no device */
+    const evening: Block = {
+      id: 'rest-1',
+      title: 'Evening off',
+      dayKey: MARK,
+      startMin: 19 * 60,
+      endMin: 21 * 60,
+      tag: 'rest',
+      status: 'open',
+      protected: false,
+      calendarRefs: [],
+      estimateSource: 'user',
+    }
+    const early = {
+      id: 'verdict-early',
+      ts: at(MARK, 23).getTime(),
+      kind: 'rest_kept',
+      dayKey: MARK,
+    }
+    await startAt(TODAY, { blocks: [evening], memory: [early as MemoryEvent] })
+    await run(30 * 60_000)
+    expect(
+      memory()
+        .filter((e) => e.kind === 'rest_kept' || e.kind === 'rest_skipped')
+        .map((e) => [e.kind, e.dayKey])
+    ).toEqual([['rest_kept', MARK]])
+  })
+
+  /* #344 m2, with the ledger's fold: a restore tapped while it is in flight
+     (the desktop's backups export too, so the import is the restore's mark) */
+  const backup = () => JSON.stringify({ blocks: [], memory: history() })
+  const fromTheFold = () => h.order.filter((w) => w === 'fold' || w === 'import')
+  const foldInFlight = async () => {
+    await startAt(TODAY)
+    let open!: () => void
+    let cut!: (err: Error) => void
+    h.ledgerFoldGate = new Promise<void>((resolve, reject) => {
+      open = resolve
+      cut = reject
+    })
+    h.ledgerFoldGate.catch(() => {})
+    h.cutGate = cut
+    /* the start's pass drains the outbox, then the ledger's fold waits */
+    await run(30 * 60_000)
+    expect(fromTheFold()).toEqual([])
+    return { open, cut }
+  }
+  const restoreNow = async () => {
+    let answer: string | null = null
+    void useMew
+      .getState()
+      .importData(backup())
+      .then((r) => (answer = r))
+    return async () => {
+      for (let i = 0; i < 30 && !answer; i++) await run(10_000)
+      return answer
+    }
+  }
+
+  it("a restore tapped while the ledger's fold is in flight waits for it: its snapshot and import come after the fold lands", async () => {
+    const { open: land } = await foldInFlight()
+    const answer = await restoreNow()
+    await run(5_000)
+    expect(fromTheFold()).toEqual([])
+    land()
+    expect(await answer()).toBe('restored')
+    expect(fromTheFold()).toEqual(['fold', 'import'])
+  })
+
+  it('a ledger fold that fails while a restore waits on it: the restore still lands, and the day waits (#344 m1)', async () => {
+    const { cut } = await foldInFlight()
+    const answer = await restoreNow()
+    await run(5_000)
+    cut(new Error('cut off before the fold committed'))
+    expect(await answer()).toBe('restored')
+    expect(fromTheFold()).toEqual(['import'])
+    expect(fakeDb.settings?.lastFoldDay).toBe(MARK)
   })
 })
 

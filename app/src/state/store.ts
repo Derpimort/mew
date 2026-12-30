@@ -3155,6 +3155,7 @@ export const useMew = create<MewState>((set, get) => {
   let puttingBack: Promise<void> | null = null
   /* task 125: a restore from its snapshot to its line, and an overnight
      fold from its consolidate to its write; neither runs over the other.
+     `folding` settles when the fold's write does, landed or cut off;
      `overnightRun` is the whole pass, its drain included */
   let restoring = 0
   let folding: Promise<void> | null = null
@@ -3786,7 +3787,11 @@ export const useMew = create<MewState>((set, get) => {
     let waiting: string | null = null
     puttingBack = (async () => {
       try {
-        await folding // task 125: a fold in flight lands first
+        /* task 125: a fold in flight lands first. With none, this still
+           yields once, so the `finally` below lets go of `puttingBack` only
+           after it is set (a vehicle with no putBackLanded, the core's,
+           reaches its first return with no other await) */
+        await folding
         /* a vehicle with no mark reads the ledger's own guess instead */
         const mark = storage.putBackLanded ? await storage.putBackLanded() : undefined
         waiting = mark ?? null
@@ -4197,8 +4202,12 @@ export const useMew = create<MewState>((set, get) => {
     overnightDay = today
     const s = get()
     const by = records.origin().by
+    /* this device's verdict, or one said before the outbox had read the
+       device id, which names none (#344) */
     const said = (e: MemoryEvent) =>
-      e.dayKey === restDay && e.by === by && (e.kind === 'rest_kept' || e.kind === 'rest_skipped')
+      e.dayKey === restDay &&
+      (e.by === by || !e.by) &&
+      (e.kind === 'rest_kept' || e.kind === 'rest_skipped')
     if (
       restDay &&
       week.blocksForDay(s.blocks, restDay).some((b) => b.tag === 'rest') &&
@@ -4229,10 +4238,19 @@ export const useMew = create<MewState>((set, get) => {
       if (!result.removedIds.length) return
       set({ memory: result.kept })
       queueBackup()
-      folding = write(result).finally(() => {
-        folding = null
-      })
-      return folding
+      const landing = write(result)
+      /* what waits on the fold (a restore, a put-back, its resume) waits for
+         it to settle, landed or not: a fold cut off leaves the disk as it
+         was (one transaction), so the waiter goes ahead (#344 m1) */
+      folding = landing
+        .then(
+          () => {},
+          () => {}
+        )
+        .finally(() => {
+          folding = null
+        })
+      return landing
     }
     const write = (result: ReturnType<typeof consolidate>): Promise<void> => {
       if (brainRecordsOn()) return records.fold(result.summaries, result.removedIds)

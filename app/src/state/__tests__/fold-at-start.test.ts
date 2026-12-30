@@ -30,6 +30,11 @@ const h = vi.hoisted(() => ({
   foldFails: 0,
   /* a restore's import waits here until released */
   hold: null as null | Promise<void>,
+  /* the fold's write waits here, and fails if it rejects (#344 m2) */
+  foldGate: null as null | Promise<void>,
+  /* cuts the gate when a row ends, so a fold a failed row left in flight
+     ends there (the store's module outlives the row) */
+  cutGate: null as null | ((err: Error) => void),
 }))
 
 /* Dexie's fold commits its rows in one transaction; a backup holds the
@@ -43,6 +48,7 @@ vi.mock('../../adapters/storage', () => {
       return {
         ...disk,
         foldMemory: async (put: MemoryEvent[], removeIds: string[]) => {
+          if (h.foldGate) await h.foldGate
           if (h.foldFails) {
             h.foldFails--
             throw new Error('cut off before the fold committed')
@@ -59,14 +65,17 @@ vi.mock('../../adapters/storage', () => {
           h.writes.push('delete')
           return disk.deleteMemory(ids)
         },
-        exportJson: async () =>
-          JSON.stringify({
+        exportJson: async () => {
+          h.writes.push('export')
+          return JSON.stringify({
             blocks: [...fakeDb.blocks.values()],
             memory: [...fakeDb.memory.values()],
             settings: fakeDb.settings,
-          }),
+          })
+        },
         importJson: async (json: string) => {
           if (h.hold) await h.hold
+          h.writes.push('import')
           const v = JSON.parse(json) as { blocks: Block[]; memory: MemoryEvent[] }
           fakeDb.blocks.clear()
           fakeDb.memory.clear()
@@ -170,8 +179,12 @@ beforeEach(() => {
   h.writes = []
   h.foldFails = 0
   h.hold = null
+  h.foldGate = null
+  h.cutGate = null
 })
-afterEach(() => {
+afterEach(async () => {
+  h.cutGate?.(new Error('the row ended'))
+  await run(0)
   vi.clearAllTimers()
   vi.useRealTimers()
 })
@@ -271,6 +284,89 @@ describe('task 125: the overnight fold runs at the next start', () => {
     await idle()
     expect(h.writes.filter((w) => w === 'fold')).toEqual(['fold'])
     expect(folded(disk())).toEqual(open.disk)
+  })
+
+  /* #344 m2: a restore or a put-back tapped while the fold's write is in
+     flight. What each wrote, in order: the fold, the restore's snapshot of
+     the tables (export) and its import */
+  const order = () => h.writes.filter((w) => w === 'fold' || w === 'export' || w === 'import')
+  /** the fold's write waits until `open`, or fails at `cut` */
+  const gate = () => {
+    let open!: () => void
+    let cut!: (err: Error) => void
+    h.foldGate = new Promise<void>((resolve, reject) => {
+      open = resolve
+      cut = reject
+    })
+    h.foldGate.catch(() => {})
+    h.cutGate = cut
+    return { open, cut }
+  }
+  const backupOf = (mark: string) =>
+    JSON.stringify({ blocks: [], memory: history(), settings: { lastFoldDay: mark } })
+
+  it("a restore tapped while the fold's write is in flight waits for it: its snapshot and import come after the fold lands", async () => {
+    await start(TODAY, MARK)
+    const { open: land } = gate()
+    await idle() // the start's pass: its write waits at the gate
+    const restoring = useMew.getState().importData(backupOf(MARK))
+    await run(5_000)
+    expect(order()).toEqual([])
+    land()
+    expect(await restoring).toBe('restored')
+    expect(order()).toEqual(['fold', 'export', 'import'])
+  })
+
+  it("a put-back tapped while the night's fold is in flight waits for it: it reads the tables once the fold lands", async () => {
+    await start(TODAY, TODAY_KEY) // folded today already: this start runs no pass
+    await idle()
+    expect(await useMew.getState().importData(backupOf(TODAY_KEY))).toBe('restored')
+    const chipOf = (prefix: string) => {
+      const msg = useMew
+        .getState()
+        .chat.findLast((m) => m.choices?.some((c) => c.id.startsWith(prefix)))!
+      return { msg, choice: msg.choices!.find((c) => c.id.startsWith(prefix))! }
+    }
+    const said = () => useMew.getState().chat.at(-1)!.body
+    const tap = chipOf('put-back-')
+    const { open: land } = gate()
+    /* midnight: the night's fold, its write held at the gate */
+    vi.setSystemTime(new Date(2026, 5, 11, 0, 1))
+    useMew.getState().tick()
+    await run(0)
+    h.writes = []
+    void useMew.getState().pickChoice(tap.msg.id, tap.choice.id)
+    await run(5_000)
+    /* the tap waits: no word, no write */
+    expect(said()).toMatch(/^Restored/)
+    expect(order()).toEqual([])
+    land()
+    await run(5_000)
+    /* the fold landed first; what it folded is among what changed since the
+       restore, which the put-back offers to set aside first */
+    expect(said()).toMatch(
+      /^Putting it back sets aside what changed here since the restore: \d+ memory changes/
+    )
+    const aside = chipOf('set-aside-')
+    await useMew.getState().pickChoice(aside.msg.id, aside.choice.id)
+    await run(5_000)
+    expect(order()).toEqual(['fold', 'export', 'import'])
+    expect(said()).toMatch(/^Put back/)
+  })
+
+  it('a fold whose write fails while a restore waits on it: the restore still lands (#344 m1)', async () => {
+    await start(TODAY, MARK)
+    const { cut } = gate()
+    await idle()
+    const restoring = useMew.getState().importData(backupOf(MARK))
+    await run(5_000)
+    expect(order()).toEqual([])
+    cut(new Error('cut off before the fold committed'))
+    expect(await restoring).toBe('restored')
+    expect(order()).toEqual(['export', 'import'])
+    /* the backup's rows, as it holds them, and the day left for a fold */
+    expect(folded(disk())).toEqual(folded(history()))
+    expect(useMew.getState().settings.lastFoldDay).toBe(MARK)
   })
 
   it("the start's backup offer holds the fold; once the owner has answered, the next tick folds", async () => {
