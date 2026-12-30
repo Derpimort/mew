@@ -241,20 +241,45 @@ export function previewItems(
 
 /* ── the Week grid ────────────────────────────────────────────────────── */
 
-/** The ghosts each day of the week shows: the blocks the option adds, moves or
-    resizes land on their day; a remove shows where it stands. */
-export function weekGhosts(
-  preview: OptionPreview,
-  keys: readonly string[]
-): Map<string, { ghost: GhostBlock; key: string; shape: GhostShape }[]> {
-  const byDay = new Map<string, { ghost: GhostBlock; key: string; shape: GhostShape }[]>()
-  if (leavesWeekAsIs(preview)) return byDay
-  const week = new Set(keys)
+export interface WeekGhost {
+  key: string
+  /** `from` is the span a move or resize leaves, on its own day */
+  kind: GhostKind | 'from'
+  shape: GhostShape
+  tag: Tag
+  title: string
+  startMin: number
+  endMin: number
+}
+
+/** The ghosts one day of the Week grid shows: the blocks the option adds,
+    moves or resizes land on their day, a remove shows where it stands, and a
+    move or resize also marks the span it leaves on that span's day. */
+export function weekGhostsForDay(preview: OptionPreview, key: string): WeekGhost[] {
+  if (leavesWeekAsIs(preview)) return []
+  const out: WeekGhost[] = []
   preview.ghosts.forEach((ghost, index) => {
-    if (!week.has(ghost.dayKey)) return
-    const list = byDay.get(ghost.dayKey) ?? []
-    list.push({ ghost, key: `${index}`, shape: shapeOf(ghost) })
-    byDay.set(ghost.dayKey, list)
+    const title = titleOf(ghost.title)
+    if (ghost.dayKey === key)
+      out.push({
+        key: `${index}`,
+        kind: ghost.kind,
+        shape: shapeOf(ghost),
+        tag: ghost.tag,
+        title,
+        startMin: ghost.startMin,
+        endMin: ghost.endMin,
+      })
+    if (ghost.from?.dayKey === key)
+      out.push({
+        key: `${index}:from`,
+        kind: 'from',
+        shape: 'fixed',
+        tag: ghost.tag,
+        title,
+        startMin: ghost.from.startMin,
+        endMin: ghost.from.endMin,
+      })
   })
-  return byDay
+  return out
 }

@@ -18,9 +18,10 @@ import {
 } from '../../../domain/preview'
 import { radiiFor, visibleOrbit } from '../../components/orbitGeometry'
 import { DialGhostLayer } from '../DialGhosts'
+import { WeekGhostLayer } from '../WeekGhosts'
 import { DayRow } from '../DayRow'
 import { PreviewItems } from '../PreviewLine'
-import { dialGhosts, previewItems, previewRows } from '../ghostModel'
+import { dialGhosts, previewItems, previewRows, weekGhostsForDay } from '../ghostModel'
 import { drawnPreview } from '../drawnPreview'
 import { clearOptionPreview, getShownPreview, optionPreviewHandlers } from '../optionPreview'
 
@@ -205,5 +206,34 @@ describe('VIEW 5: ghost previews', () => {
     expect(touched).toContain('touched')
     expect(touched).toContain('<span class="focus-row-touch">marked done</span>')
     expect(touched).not.toContain('aria-hidden')
+  })
+
+  it('the Week grid draws each ghost on its own day, and a move marks the span it leaves', () => {
+    const preview = previewOf(DAY, [
+      lunchTomorrow,
+      ghostOf('move', DECK, { dayKey: TOMORROW, startMin: 14 * 60, endMin: 16 * 60 }),
+    ])
+    chip(preview).onPointerEnter!(mouse)
+    const week = (key: string) => {
+      const drawnNow = drawn()
+      const ghosts = drawnNow ? weekGhostsForDay(drawnNow, key) : []
+      return renderToStaticMarkup(createElement(WeekGhostLayer, { ghosts, H: 560 }))
+    }
+    const today = week(DAY)
+    expect(count(today, /data-ghost="from"/g)).toBe(1)
+    expect(count(today, /data-ghost="add"/g)).toBe(0)
+    const tomorrow = week(TOMORROW)
+    expect(count(tomorrow, /data-ghost="add"/g)).toBe(1)
+    expect(count(tomorrow, /data-ghost="move"/g)).toBe(1)
+    /* placed as the grid places a block: 12:00 is half way down 560 px */
+    expect(tomorrow).toContain('top:281.5px')
+    /* an hour is a thin box, its title alone, as a block of that size is */
+    expect(tomorrow).toContain('thin" data-ghost="add"')
+    expect(tomorrow).toContain(
+      '>Deck review</span><span class="wk-preview-time">14:00–16:00</span>'
+    )
+    expect(week('2026-09-18')).toBe('')
+    chip(preview).onPointerLeave!()
+    expect(week(TOMORROW)).toBe('')
   })
 })

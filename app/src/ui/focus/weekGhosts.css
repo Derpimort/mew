@@ -1,0 +1,66 @@
+/* VIEW 5: the Week grid's ghosts (WeekGhosts.tsx). A ghost reads as "not
+   yet": a dashed outline in its block's colour on a solid tint, so its text
+   keeps the theme's ink (4.5:1 or better). Opacity animates, nothing else. */
+@keyframes wk-preview-in {
+  from {
+    opacity: 0;
+  }
+}
+.wk-preview-ghosts {
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  pointer-events: none;
+}
+.wk-preview-ghost {
+  position: absolute;
+  left: 4px;
+  right: 4px;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 1px;
+  padding: 2px 7px;
+  overflow: hidden;
+  border-radius: 8px;
+  border: 1.5px dashed var(--teal);
+  background: linear-gradient(var(--teal-soft), var(--teal-soft)), var(--panel);
+  color: var(--ink);
+  font-size: 11px;
+  line-height: 1.2;
+  animation: wk-preview-in 0.16s ease;
+}
+.wk-preview-ghost.work {
+  border-color: var(--ice);
+  background: linear-gradient(var(--ice-soft), var(--ice-soft)), var(--panel);
+}
+.wk-preview-ghost.range {
+  background:
+    repeating-linear-gradient(135deg, var(--teal-soft) 0 4px, transparent 4px 8px), var(--panel);
+}
+.wk-preview-ghost.work.range {
+  background:
+    repeating-linear-gradient(135deg, var(--ice-soft) 0 4px, transparent 4px 8px), var(--panel);
+}
+.wk-preview-ghost.from,
+.wk-preview-ghost.remove {
+  background: transparent;
+  opacity: 0.55;
+}
+.wk-preview-ghost.remove .wk-preview-title {
+  text-decoration: line-through;
+}
+.wk-preview-title,
+.wk-preview-time {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.wk-preview-title {
+  font-weight: 600;
+}
+.wk-preview-time {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 10px;
+}
