@@ -12,7 +12,7 @@ import type { Block, PrefPayload, ScaffoldMealId, ScaffoldMealPlan, Tag } from '
 import type { PlacementNote } from './preview'
 import { parseTimeValue, resolveTaskSpec, type LearnedRule } from './prefs'
 import { fmtTime } from './time'
-import { blocksForDay } from './week'
+import { blocksForDay, isAllDay } from './week'
 import { CLASSIC_DAY } from './plannable'
 /* scheduler.ts also imports this module (the meal facts feed its scoring
    seam). The cycle is deliberate and safe: both directions are consumed only
@@ -362,19 +362,32 @@ export function scaffoldDay(
       durationMin,
     }
     /* #22: the autonomous morning pass keeps the classic span — nobody asked
-       it for the evening, so a packed day still yields honest silence */
-    const best = scoreSlots(
-      working,
-      q,
-      todayKey,
-      opts.nowMin,
-      prefs,
-      undefined,
-      0,
-      [{ startMin: plan.startMin, endMin: plan.endMin }],
-      undefined,
-      CLASSIC_DAY
-    )[0]
+       it for the evening, so a packed day still yields honest silence. Task
+       100: a meal time said once ("dinner starts 18:45") is tried first, at
+       exactly that time; the Settings window holds the rest */
+    const rule = prefs.find((p) => p.kind === 'time-default' && mealClassOf(p.match) === meal)
+    const at = rule ? parseTimeValue(rule.value) : null
+    const exact =
+      at != null &&
+      at >= opts.nowMin &&
+      !blocksForDay(working, todayKey).some(
+        (b) =>
+          b.status !== 'rolled' && !isAllDay(b) && b.startMin < at + durationMin && b.endMin > at
+      )
+    const best = exact
+      ? { startMin: at }
+      : scoreSlots(
+          working,
+          q,
+          todayKey,
+          opts.nowMin,
+          prefs,
+          undefined,
+          0,
+          [{ startMin: plan.startMin, endMin: plan.endMin }],
+          undefined,
+          CLASSIC_DAY
+        )[0]
     if (!best) continue // no air for this one — the day stays as it is
     const placed: ScaffoldPlacement = {
       title: SCAFFOLD_TITLE[meal],

@@ -1,0 +1,224 @@
+/* Task 100: a standing time the owner taught is on every day it applies.
+   The scenario walk (board 4128) taught fitness as three keyless records ("is
+   always at 5:45", "takes 60 min", "stays put") and ranked it first, and no
+   day proposal placed it. The proposal reads the three records as one anchor
+   (asPlannerPrefs); a model-written anchor spec reads the same. Fixtures use
+   the neutral scenario: fitness, paperwork, personal time, team sync. */
+
+import { describe, expect, it } from 'vitest'
+import type { Block, PrefPayload, PrefSpec } from '../types'
+import { DEFAULT_SUSTENANCE_MEALS } from '../types'
+import { proposeDay, type DayCtx } from '../dayProposal'
+import { fitCheck } from '../fit'
+import { asPlannerPrefs } from '../prefs'
+import { priorityPref } from '../planPrefs'
+import { addDaysKey } from '../time'
+
+const MON = '2027-01-04' // the walk's week: Mon 4 – Sun 10 January 2027
+const THU = '2027-01-07'
+const DEFAULT_HOURS = { startMin: 8 * 60, endMin: 22 * 60 + 30 }
+const ctx = (over: Partial<DayCtx> = {}): DayCtx => ({
+  todayKey: '2027-01-03', // taught on the Sunday before
+  nowMin: 20 * 60,
+  hours: DEFAULT_HOURS,
+  meals: DEFAULT_SUSTENANCE_MEALS,
+  ...over,
+})
+const said = (kind: PrefPayload['kind'], match: string, value: string): PrefPayload => ({
+  kind,
+  match,
+  value,
+  stated: `${match} ${value}`,
+})
+const spec = (kind: PrefPayload['kind'], match: string, s: PrefSpec): PrefPayload => ({
+  kind,
+  match,
+  value: match,
+  stated: match,
+  spec: s,
+})
+/* the walk's three keyless records for fitness, and its rank */
+const FITNESS = [
+  said('time-default', 'fitness', 'starts 05:45'),
+  said('duration-default', 'fitness', '60m'),
+  said('flexibility', 'fitness', 'stays where it is'),
+]
+const FIRST = priorityPref(
+  'fitness',
+  1,
+  'my priorities are fitness, paperwork, work, personal time'
+)
+const ANCHOR = spec('anchor', 'fitness', {
+  t: 'anchor',
+  atMin: 5 * 60 + 45,
+  durationMin: 60,
+  toleranceMin: 0,
+})
+function block(over: Partial<Block>): Block {
+  return {
+    id: over.id ?? 'x',
+    title: 'Team sync',
+    tag: 'work',
+    dayKey: MON,
+    startMin: 9 * 60,
+    endMin: 12 * 60,
+    protected: false,
+    status: 'open',
+    calendarRefs: [],
+    estimateSource: 'user',
+    external: { calId: 'work', eventId: over.id ?? 'x' },
+    ...over,
+  }
+}
+/* the walk's calendar: team sync 09:00-12:00 Mon-Fri, Wed 12:00-13:30, Thu 16:30-17:30 */
+const CALENDAR: Block[] = [
+  ...[0, 1, 2, 3, 4].map((d) => block({ id: `sync-${d}`, dayKey: addDaysKey(MON, d) })),
+  block({ id: 'wed-noon', dayKey: addDaysKey(MON, 2), startMin: 12 * 60, endMin: 13 * 60 + 30 }),
+  block({ id: 'thu-late', dayKey: THU, startMin: 16 * 60 + 30, endMin: 17 * 60 + 30 }),
+]
+const at = (pieces: { title: string; startMin: number; endMin: number }[], title: string) =>
+  pieces.filter((x) => x.title.toLowerCase() === title).map((x) => [x.startMin, x.endMin])
+
+describe('task 100: the three records read as one anchor', () => {
+  it('a time called "always", a length and "stays put" are one anchor, kept exactly', () => {
+    const read = asPlannerPrefs(FITNESS).find((p) => p.kind === 'time-default')!
+    expect(read.spec).toEqual({ t: 'anchor', atMin: 345, durationMin: 60, toleranceMin: 0 })
+  })
+
+  it('without "stays put" the anchor keeps a short tolerance; without a length it stays a time', () => {
+    expect(asPlannerPrefs(FITNESS.slice(0, 2))[0].spec).toEqual({
+      t: 'anchor',
+      atMin: 345,
+      durationMin: 60,
+      toleranceMin: 15,
+    })
+    expect(asPlannerPrefs(FITNESS.slice(0, 1))[0].spec).toBeUndefined()
+  })
+
+  it('"work stop" alone is the work-stop anchor', () => {
+    expect(asPlannerPrefs([said('time-default', 'work stop', 'starts 16:45')])[0].spec).toEqual({
+      t: 'anchor',
+      atMin: 16 * 60 + 45,
+      toleranceMin: 0,
+    })
+  })
+
+  it('a model-written anchor for the same match wins, and the stored records stay as taught', () => {
+    const records = [
+      ...FITNESS,
+      spec('anchor', 'fitness', { ...(ANCHOR.spec as object), atMin: 360 } as PrefSpec),
+    ]
+    const read = asPlannerPrefs(records)
+    expect(read.filter((p) => p.spec?.t === 'anchor')).toHaveLength(1)
+    expect(read.find((p) => p.spec?.t === 'anchor')!.spec).toMatchObject({ atMin: 360 })
+    expect(FITNESS[0].spec).toBeUndefined()
+  })
+
+  it('the fit check counts the taught fitness', () => {
+    const fit = fitCheck([], MON, [...FITNESS, FIRST], DEFAULT_HOURS)
+    expect(fit.parts.map((x) => x.match)).toContain('fitness')
+  })
+})
+
+describe('task 100 (1): the taught fitness is in every day proposal at 05:45-06:45', () => {
+  it.each([
+    ['the three keyless records', [...FITNESS, FIRST]],
+    ['one anchor spec', [ANCHOR, FIRST]],
+  ])("from %s, on all seven days of the walk's week", (_how, prefs) => {
+    for (let d = 0; d < 7; d++) {
+      const key = addDaysKey(MON, d)
+      const p = proposeDay(CALENDAR, key, prefs, ctx())!
+      expect(at(p.recommended.pieces, 'fitness')).toEqual([[345, 405]])
+    }
+  })
+
+  it('today at 05:30 ("plan my day" before it begins) it is there; once begun it waits for tomorrow', () => {
+    const early = proposeDay(
+      CALENDAR,
+      MON,
+      [...FITNESS, FIRST],
+      ctx({ todayKey: MON, nowMin: 330 })
+    )!
+    expect(at(early.recommended.pieces, 'fitness')).toEqual([[345, 405]])
+    const late = proposeDay(CALENDAR, MON, [...FITNESS, FIRST], ctx({ todayKey: MON, nowMin: 600 }))
+    expect(late && at(late.recommended.pieces, 'fitness')).toEqual([])
+  })
+})
+
+describe('task 100 (2): an anchor before the plannable day is placed, said, and one tap moves the start', () => {
+  it('with the default 08:00 day, fitness is placed and the line names the start', () => {
+    const p = proposeDay([], MON, [...FITNESS, FIRST], ctx())!
+    expect(at(p.recommended.pieces, 'fitness')).toEqual([[345, 405]])
+    expect(p.recommended.preview.notes.map((n) => n.text)).toContain(
+      'fitness 5:45–6:45 starts before your day begins at 8:00'
+    )
+    expect(p.dayStart).toBe(345)
+  })
+
+  it('a day that already starts by 05:45 says nothing of it', () => {
+    const p = proposeDay(
+      [],
+      MON,
+      [...FITNESS, FIRST],
+      ctx({ hours: { startMin: 330, endMin: 1320 } })
+    )!
+    expect(p.recommended.preview.notes.map((n) => n.text).join(' ')).not.toMatch(/before your day/)
+    expect(p.dayStart).toBeUndefined()
+  })
+})
+
+describe("task 100 (3): a meal time said once is the meal's time", () => {
+  const DINNER = said('time-default', 'dinner', 'starts 18:45')
+
+  it('dinner taught at 18:45 is proposed at 18:45 on a free evening', () => {
+    const p = proposeDay([], MON, [DINNER], ctx())!
+    expect(at(p.recommended.pieces, 'dinner')).toEqual([[1125, 1185]])
+  })
+
+  it('when the evening holds something at 18:45, the line says where dinner went and why', () => {
+    const p = proposeDay(
+      [block({ id: 'call', title: 'Client call', startMin: 18 * 60 + 30, endMin: 19 * 60 + 30 })],
+      MON,
+      [DINNER],
+      ctx()
+    )!
+    const [[start]] = at(p.recommended.pieces, 'dinner')
+    expect(start).not.toBe(1125)
+    expect(p.recommended.preview.notes.map((n) => n.text)).toContain(
+      `dinner sits at ${Math.floor(start / 60)}:${String(start % 60).padStart(2, '0')}, the nearest room to your 18:45; Client call holds 18:45`
+    )
+  })
+})
+
+describe('task 100 (4): a calendar event past the work stop is named once', () => {
+  it('the Thursday team sync to 17:30 past a 16:45 stop, with what waits for it', () => {
+    const gaming = spec('flex', 'gaming', {
+      t: 'flex',
+      minMin: 45,
+      maxMin: 45,
+      earliestStartMin: 16 * 60 + 45,
+      latestStartMin: 18 * 60,
+      skippable: true,
+    })
+    const stop = said('time-default', 'work stop', 'starts 16:45')
+    const p = proposeDay(CALENDAR, THU, [stop, gaming], ctx())!
+    const lines = p.recommended.preview.notes.map((n) => n.text)
+    expect(lines.filter((t) => /past your 16:45 stop/.test(t))).toEqual([
+      'Team sync runs to 17:30, 45 min past your 16:45 stop; gaming starts 17:30 after it',
+    ])
+    /* a day whose events end by the stop says nothing of it */
+    const mon = proposeDay(CALENDAR, MON, [stop, gaming], ctx())!
+    expect(mon.recommended.preview.notes.map((n) => n.text).join(' ')).not.toMatch(/stop/)
+  })
+})
+
+describe("task 100: the reference scenario's fixed anchors on all seven days", () => {
+  it("fitness 05:45-06:45 and dinner 18:45 on every day of a plain week with the walk's calendar", () => {
+    const prefs = [...FITNESS, FIRST, said('time-default', 'dinner', 'starts 18:45')]
+    const week = Array.from({ length: 7 }, (_, d) => {
+      const p = proposeDay(CALENDAR, addDaysKey(MON, d), prefs, ctx())!
+      return [at(p.recommended.pieces, 'fitness'), at(p.recommended.pieces, 'dinner')]
+    })
+    expect(week).toEqual(Array.from({ length: 7 }, () => [[[345, 405]], [[1125, 1185]]]))
+  })
+})

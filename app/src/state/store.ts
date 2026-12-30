@@ -3700,12 +3700,25 @@ export const useMew = create<MewState>((set, get) => {
       : ''
     /* set at once: the receipt above already lists the other shapes, so the
        chips follow with a short lead */
-    if (applied) return otherShapesMsg(word, todayKey, pr.alternates.map(chip), applied)
+    /* task 100: an anchor before the owner's day begins: one tap moves the start */
+    const start: ChatChoice[] =
+      pr.dayStart != null
+        ? [
+            {
+              id: 'day-start',
+              label: `start my day at ${fmtTime(pr.dayStart)}`,
+              reply: `start my day at ${fmtTime(pr.dayStart)}`,
+              preview: noChangePreview(todayKey),
+            },
+          ]
+        : []
+    if (applied) return otherShapesMsg(word, todayKey, pr.alternates.map(chip), applied, start)
     return choicesMsg(
       `${Word} ${pr.fit.line}. A shape for ${word}: ${piecesLine(pr.recommended.pieces)}.${notes ? ` ${notes.charAt(0).toUpperCase()}${notes.slice(1)}.` : ''}${waits} Pick one and it lands; the day stays as it is until then.`,
       [
         chip(pr.recommended),
         ...pr.alternates.map(chip),
+        ...start,
         {
           id: 'day-keep',
           label: 'keep the day as it is',
@@ -3723,7 +3736,8 @@ export const useMew = create<MewState>((set, get) => {
     word: string,
     todayKey: string,
     chips: ChatChoice[],
-    applied: Block[]
+    applied: Block[],
+    extra: ChatChoice[] = []
   ): ChatMessage {
     const back = applied.map((b) => ghostOf('remove', b))
     return choicesMsg(`Or shape ${word} another way:`, [
@@ -3731,6 +3745,7 @@ export const useMew = create<MewState>((set, get) => {
         ...c,
         preview: { ...c.preview!, ghosts: [...back, ...c.preview!.ghosts] },
       })),
+      ...extra,
       {
         id: 'day-keep',
         label: 'keep the day as it is',
@@ -9574,6 +9589,20 @@ export const useMew = create<MewState>((set, get) => {
       }
       /* PLANNER slice 6: keeping the proposed day is MEW's to confirm, in words
          that say the day stays as it is */
+      /* task 100: the owner's day begins at the anchor's time */
+      if (choice.id === 'day-start') {
+        const m = choice.label.match(/(\d{1,2}):(\d\d)/)
+        const hours = plannableOf(s.settings)
+        const startMin = m ? +m[1] * 60 + +m[2] : hours.startMin
+        if (startMin < hours.startMin)
+          get().updateSettings({ plannableHours: { ...hours, startMin } })
+        post([
+          mewMsg(
+            `Your day now begins at ${fmtTime(Math.min(startMin, hours.startMin))}. Settings, under Plannable day, holds your hours.`
+          ),
+        ])
+        return
+      }
       if (choice.id === 'day-keep') {
         const todayKey = dayKey(new Date(s.nowMs))
         const word = dayName(dayOfChoices(msg.choices ?? [], todayKey), todayKey)
@@ -9603,7 +9632,15 @@ export const useMew = create<MewState>((set, get) => {
         if (proposal && DAY_SHAPE_CHIPS.has(choice.id) && others.length && applied.length) {
           const todayKey = dayKey(new Date(s.nowMs))
           const word = dayName(dayOfChoices(others, todayKey), todayKey)
-          post([otherShapesMsg(word, todayKey, others, applied)])
+          post([
+            otherShapesMsg(
+              word,
+              todayKey,
+              others,
+              applied,
+              (msg.choices ?? []).filter((c) => c.id === 'day-start')
+            ),
+          ])
         }
         return
       }

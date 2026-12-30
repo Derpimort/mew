@@ -24,7 +24,7 @@
    (`ended`), the day has nothing left to fit, and the line says so. */
 
 import { dowOf, minutesOn, spanText } from './ledger'
-import { matchesPref } from './prefs'
+import { asPlannerPrefs, matchesPref } from './prefs'
 import { fmtTime } from './time'
 import type { Block, Dow, PlannableHours, PrefKind, PrefPayload } from './types'
 import { isAllDay, isBackground } from './week'
@@ -100,10 +100,12 @@ function closesAt(s: NonNullable<PrefPayload['spec']>, weekend: boolean): number
 export function fitCheck(
   blocks: readonly Block[],
   dayKey: string,
-  prefs: readonly PrefPayload[],
+  stored: readonly PrefPayload[],
   hours: PlannableHours,
   nowMin?: number
 ): FitReport {
+  /* a taught time with a length counts as the anchor it is (task 100) */
+  const prefs = asPlannerPrefs(stored)
   const day = blocks.filter(
     (b) =>
       b.dayKey === dayKey &&

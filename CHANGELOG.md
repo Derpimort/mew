@@ -170,6 +170,12 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
 - MEW's count of how much work rolls over keeps working across the new year. From Monday 4 January
   it would have read the four weeks before as empty for a month, and with more than a year of
   history it mixed each week with the same week a year earlier. Weeks are now told apart by date.
+- A standing time you taught is on every day it applies. Fitness taught as "always at 5:45", "takes
+  60 min" and "stays put" is now in "plan my day", "propose tomorrow" and "plan <weekday>" at
+  5:45–6:45; with a day that begins at 8:00 the proposal says so, and "start my day at 5:45" is one
+  tap away. Dinner taught at 18:45 is proposed at 18:45, and when the evening holds something then,
+  the line says where dinner went and why. A meeting that runs past your work stop is named in the
+  day's proposal, with what waits for it.
 - After a reinstall, "bring it back" brings back your own week. When the desktop app starts on an
   empty profile and offers the backup it found in Documents/MEW, it holds that backup and restores
   the very copy it offered. While the demo week is untouched, it writes no backup over yours and

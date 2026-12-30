@@ -47,6 +47,39 @@ export function parseDurationValue(value: string): number | null {
   return null
 }
 
+/** The owner's records as the planner reads them (task 100). A time the
+    owner calls "always" ("fitness starts 05:45") with a length of the same
+    match ("60m") is an anchor at that time, kept exactly when they said it
+    stays put; "work stop" alone is the work-stop anchor. The proposal and the
+    fit check read the records as one this way, so nothing stored changes and
+    forgetting one record lets the anchor go. A structured anchor for the
+    same match (the model writes one) wins. */
+export function asPlannerPrefs(prefs: readonly PrefPayload[]): PrefPayload[] {
+  const same = (p: PrefPayload, match: string) => normTitle(p.match) === normTitle(match)
+  return prefs.map((p) => {
+    const atMin = p.kind === 'time-default' && !p.spec ? parseTimeValue(p.value) : null
+    if (atMin == null || prefs.some((x) => x.spec?.t === 'anchor' && same(x, p.match))) return p
+    const len = prefs.find((x) => x.kind === 'duration-default' && same(x, p.match))
+    const durationMin = len ? parseDurationValue(len.value) : null
+    const stop = normTitle(p.match) === 'work stop'
+    if (!durationMin && !stop) return p
+    const put =
+      stop ||
+      prefs.some(
+        (x) => x.kind === 'flexibility' && same(x, p.match) && /stays|never moves/i.test(x.value)
+      )
+    return {
+      ...p,
+      spec: {
+        t: 'anchor',
+        atMin,
+        ...(durationMin ? { durationMin } : {}),
+        toleranceMin: put ? 0 : 15,
+      },
+    }
+  })
+}
+
 /** Every placement field the resolver can fill. Title is the match key, passed
     separately — this is only what the resolver reads and fills. `windowFirm` is
     an OUTPUT: set when the resolved window is firm (a confirmed rule chose it),

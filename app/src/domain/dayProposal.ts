@@ -28,8 +28,8 @@
 import { fitCheck, type FitReport } from './fit'
 import { dowOf, spanText } from './ledger'
 import { inferTag } from './parse'
-import { rankFor } from './plannerTerms'
-import { matchesPref, type LearnedRule } from './prefs'
+import { rankFor, workStopMin } from './plannerTerms'
+import { asPlannerPrefs, matchesPref, parseTimeValue, type LearnedRule } from './prefs'
 import {
   addGhost,
   previewOf,
@@ -88,6 +88,9 @@ export interface DayProposal {
   alternates: DayOption[]
   /** the rules the day has no room for, in owner words */
   waits: string[]
+  /** the earliest anchor placed before the owner's day begins: one tap moves
+      the day's start there (task 100) */
+  dayStart?: number
 }
 
 type Rule = { p: PrefPayload; spec: PrefSpec; rank: number | null }
@@ -287,7 +290,22 @@ function resolve(
       meals: ctx.meals,
       nowMin: today ? ctx.nowMin : 0,
     })
-    for (const m of meals)
+    for (const m of meals) {
+      /* a meal time said once is the meal's time; elsewhere, the line says
+         where it went and what holds the said time (task 100) */
+      const cls = mealClassOf(m.title)
+      const rule =
+        cls && prefs.find((x) => x.kind === 'time-default' && mealClassOf(x.match) === cls)
+      const at = rule ? parseTimeValue(rule.value) : null
+      if (at != null && m.startMin !== at) {
+        const by = working.find(
+          (b) => b.dayKey === dayKey && b.startMin < at + m.durationMin && b.endMin > at
+        )
+        notes.push({
+          kind: 'window',
+          text: `${m.title.toLowerCase()} sits at ${fmtTime(m.startMin)}, the nearest room to your ${fmtTime(at)}${by ? `; ${by.title} holds ${fmtTime(at)}` : ''}`,
+        })
+      }
       add({
         title: m.title,
         tag: m.tag,
@@ -295,6 +313,7 @@ function resolve(
         endMin: m.startMin + m.durationMin,
         from: m.tag === 'rest' ? 'breather' : 'meal',
       })
+    }
   }
   pieces.sort((a, b) => a.startMin - b.startMin)
   return { pieces, notes, waits }
@@ -318,9 +337,12 @@ const sameDay = (a: DayPiece[], b: DayPiece[]) =>
 export function proposeDay(
   blocks: readonly Block[],
   dayKey: string,
-  prefs: readonly PrefPayload[],
+  stored: readonly PrefPayload[],
   ctx: DayCtx
 ): DayProposal | null {
+  /* the owner's records as the planner reads them: a taught time with a
+     length is an anchor (task 100) */
+  const prefs = asPlannerPrefs(stored)
   const today = dayKey === ctx.todayKey
   const fit = fitCheck(blocks, dayKey, prefs, ctx.hours, today ? ctx.nowMin : undefined)
   const day = blocks.filter(
@@ -403,7 +425,39 @@ export function proposeDay(
       },
     },
   })
-  const recommended = option('day-use', 'use this day', rec, shortened)
+  /* an anchor before the owner's day begins is placed and said, and one tap
+     moves the day's start to hold it (task 100) */
+  const early = rec.pieces.filter((x) => x.from === 'anchor' && x.startMin < ctx.hours.startMin)
+  const beforeDay: PlacementNote[] = early.map((x) => ({
+    kind: 'window',
+    text: `${x.title.toLowerCase()} ${fmtTime(x.startMin)}–${fmtTime(x.endMin)} starts before your day begins at ${fmtTime(ctx.hours.startMin)}`,
+  }))
+  /* a calendar event that runs past the owner's work stop is named once,
+     with what waits for it */
+  const stop = workStopMin(prefs)
+  const pastStop: PlacementNote[] =
+    stop == null
+      ? []
+      : day
+          .filter((b) => b.external && b.startMin < stop && b.endMin > stop)
+          .map((b) => {
+            const after = rec.pieces.filter(
+              (x) =>
+                x.range &&
+                x.range.earliestStartMin >= b.startMin &&
+                x.range.earliestStartMin < b.endMin &&
+                x.startMin >= b.endMin
+            )
+            return {
+              kind: 'window',
+              text: `${b.title} runs to ${fmtTime(b.endMin)}, ${spanText(b.endMin - stop)} past your ${fmtTime(stop)} stop${after.length ? `; ${after.map((x) => `${x.title.toLowerCase()} starts ${fmtTime(x.startMin)}`).join(', ')} after it` : ''}`,
+            }
+          })
+  const recommended = option('day-use', 'use this day', rec, [
+    ...shortened,
+    ...beforeDay,
+    ...pastStop,
+  ])
 
   const alternates: DayOption[] = []
   /* every flex piece at its shortest (a skippable one rests) */
@@ -423,7 +477,14 @@ export function proposeDay(
     )
       alternates.push(option('day-meals', 'meals only', meals))
   }
-  return { dayKey, fit, recommended, alternates: alternates.slice(0, 2), waits: rec.waits }
+  return {
+    dayKey,
+    fit,
+    recommended,
+    alternates: alternates.slice(0, 2),
+    waits: rec.waits,
+    ...(early.length ? { dayStart: early[0].startMin } : {}),
+  }
 }
 
 /* the pieces' one line lives in plannerTerms, which the store reads without
