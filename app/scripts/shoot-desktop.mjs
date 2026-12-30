@@ -5,7 +5,8 @@
    (the window's close request flushes a pending snapshot through the stub,
    instead of sitting out the 30s coalescer).
    Owns canon: shots/desktop-1-restore-offer.png · shots/desktop-2-settings-row.png ·
-               shots/desktop-3-restored.png
+               shots/desktop-3-restored.png, and the way back (MEMORY S6b): the ask,
+               the put-back and its "bring it back", each also in the white theme
    Usage: node scripts/shoot-desktop.mjs [baseUrl]  (default http://localhost:5199) */
 
 import {
@@ -110,22 +111,58 @@ check(
   (await page.locator('.chip-choices button', { hasText: 'put it back' }).count()) === 1,
   'the restore offers one "put it back"'
 )
-await shot(page, `${out}/desktop-3-restored.png`)
 const snapshot = await page.evaluate(
   () => window.__tauri.files.get('MEW/mew-backup-before-restore.json') ?? ''
 )
 check(snapshot.includes('"restoreSnapshot"'), 'the copy from before the restore is on disk')
 
-/* 3b · one tap puts it back */
-await page.locator('.chip-choices button', { hasText: 'put it back' }).click()
+/* both themes: the carbon default, and white */
+const bothThemes = async (name) => {
+  await page.locator('.session-scroll').evaluate((el) => (el.scrollTop = el.scrollHeight))
+  await shot(page, `${out}/${name}.png`)
+  await page.evaluate(() => window.__mewConfigure?.({ themeMode: 'white' }))
+  await page.waitForTimeout(150)
+  await page.locator('.session-scroll').evaluate((el) => (el.scrollTop = el.scrollHeight))
+  await shot(page, `${out}/${name}-white.png`)
+  await page.evaluate(() => window.__mewConfigure?.({ themeMode: 'carbon' }))
+  await page.waitForTimeout(150)
+}
+await bothThemes('desktop-3-restored')
+
+/* 3b · something changed since the restore (a line from MEW): the tap says
+   what it would set aside and waits for one more tap */
+await page.evaluate(() => window.__mewSay?.('Your 13:00 block is next: deep work.', 'mew'))
+await page.locator('.chip-choices button', { hasText: 'put it back' }).first().click()
+const asked = await until(
+  async () =>
+    (await page.textContent('.session-scroll'))?.includes(
+      'Putting it back sets aside what changed here since the restore: 1 chat message.'
+    ),
+  8000
+)
+check(!!asked, 'a tap after a change names what it sets aside, in counts')
+check(
+  (await page.locator('.chip-choices button', { hasText: 'put it back' }).count()) === 2,
+  'the line offers one confirming "put it back"'
+)
+await bothThemes('desktop-3b-ask')
+
+/* 3c · the confirming tap keeps a copy of that first, then puts it back */
+await page.locator('.chip-choices button', { hasText: 'put it back' }).last().click()
 const putBack = await until(
   async () => (await page.textContent('.session-scroll'))?.includes('Put back: your data'),
   8000
 )
 check(!!putBack, 'put it back → "Put back:" in chat')
-/* the line is the newest one: the shot shows it */
-await page.locator('.session-scroll').evaluate((el) => (el.scrollTop = el.scrollHeight))
-await shot(page, `${out}/desktop-3b-put-back.png`)
+const aside = await page.evaluate(
+  () => window.__tauri.files.get('MEW/mew-backup-before-put-back.json') ?? ''
+)
+check(aside.includes('the restored block'), 'what it set aside is on disk')
+check(
+  (await page.locator('.chip-choices button', { hasText: 'bring it back' }).count()) === 1,
+  'the put-back offers one "bring it back"'
+)
+await bothThemes('desktop-3b-put-back')
 
 /* 4 · a change marks the snapshot dirty; the close request flushes it to disk */
 const before = await page.evaluate(() => window.__tauri.writes)
