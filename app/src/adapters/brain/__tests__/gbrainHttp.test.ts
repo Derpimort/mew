@@ -4,7 +4,13 @@
 
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createGbrainHttp } from '../gbrainHttp'
-import { BrainCursorError, BrainRejected, BrainToolError, type BrainRecordPage } from '../types'
+import {
+  BrainCursorError,
+  BrainRejected,
+  BrainToolError,
+  type BrainPage,
+  type BrainRecordPage,
+} from '../types'
 import { contextBlock } from '../../model/types'
 
 /** A fake `gbrain serve`: answers initialize, then returns the given hits
@@ -505,5 +511,63 @@ describe('record sync primitives', () => {
       updatedAt: '2026-06-09T00:00:00.000Z',
       deletedAt: null,
     })
+  })
+})
+
+/* task 147: a health check that answers says nothing of a write it did not
+   take, so ingest answers whether every write of its page landed */
+describe('ingest answers whether every write landed', () => {
+  const DEBRIEF: BrainPage = {
+    slug: 'week/2026-06-10',
+    timeline: [{ slug: 'week/2026-06-10', date: '2026-06-10', summary: 'the day, told' }],
+  }
+  const refused = { isError: true, ...toolText({ error: 'storage_error', message: 'refused' }) }
+
+  it('true when the page, its timeline and its links all land', async () => {
+    const calls = fakeTools(() => toolText('ok'))
+    expect(
+      await port().ingest({ ...DEBRIEF, body: 'a day\n', links: ['person/sam-example'] })
+    ).toBe(true)
+    expect(calls.map((c) => c.name)).toEqual(['put_page', 'add_timeline_entry', 'add_link'])
+  })
+
+  it('false when the timeline write is refused after its one retry, with health answering', async () => {
+    const calls = fakeTools((name) => (name === 'add_timeline_entry' ? refused : toolText('ok')))
+    expect(await port().health()).toBe(true)
+    expect(await port().ingest(DEBRIEF)).toBe(false)
+    /* the write, the page stubbed, the write once more */
+    expect(calls.map((c) => c.name)).toEqual([
+      'add_timeline_entry',
+      'put_page',
+      'add_timeline_entry',
+    ])
+  })
+
+  it('true when the timeline write lands on its retry, once its page is stubbed', async () => {
+    let first = true
+    fakeTools((name) => {
+      if (name !== 'add_timeline_entry' || !first) return toolText('ok')
+      first = false
+      return refused
+    })
+    expect(await port().ingest(DEBRIEF)).toBe(true)
+  })
+
+  it('false when a link is refused, and when the page itself is refused', async () => {
+    fakeTools((name) => (name === 'add_link' ? refused : toolText('ok')))
+    expect(await port().ingest({ slug: 'task/plan', body: 'a\n', links: ['person/x'] })).toBe(false)
+    fakeTools((name) => (name === 'put_page' ? refused : toolText('ok')))
+    expect(await port().ingest({ slug: 'task/plan', body: 'a\n' })).toBe(false)
+  })
+
+  it('false with the brain off, and nothing is sent', async () => {
+    const calls = fakeTools(() => toolText('ok'))
+    const off = createGbrainHttp({
+      url: () => 'http://127.0.0.1:9',
+      token: () => 't',
+      enabled: () => false,
+    })
+    expect(await off.ingest(DEBRIEF)).toBe(false)
+    expect(calls).toEqual([])
   })
 })

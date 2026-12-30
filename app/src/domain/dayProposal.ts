@@ -28,7 +28,8 @@
 import { fitCheck, unionMin, type FitReport } from './fit'
 import { dowOf, spanText } from './ledger'
 import { inferTag } from './parse'
-import { rankFor, workStopMin } from './plannerTerms'
+import { lifeTag } from './lifeTag'
+import { heldOn, proposalDay, rankFor, workStopMin } from './plannerTerms'
 import { matchesPref, parseTimeValue, type LearnedRule } from './prefs'
 import { asPlannerPrefs, standingLine, weightOf } from './standing'
 import {
@@ -49,7 +50,7 @@ import type {
   ScaffoldMealPlan,
   Tag,
 } from './types'
-import { freeWindows, isAllDay, isBackground } from './week'
+import { freeWindows, isAllDay } from './week'
 
 export interface DayCtx {
   todayKey: string
@@ -59,7 +60,12 @@ export interface DayCtx {
   meals: Record<ScaffoldMealId, ScaffoldMealPlan> | null
   learned?: LearnedRule[]
   bufferMin?: number
+  /** a block's title in the proposal's lines, as written when absent. The model's
+      read passes one that quotes a calendar's title (SEC 5, outsideText.ts). */
+  title?: (b: Block) => string
 }
+
+const asWritten = (b: Block) => b.title
 
 /** One piece of the proposed day. */
 export interface DayPiece {
@@ -71,6 +77,9 @@ export interface DayPiece {
   from: 'anchor' | 'flex' | 'float' | 'meal' | 'breather'
   range?: GhostBlock['range']
   float?: GhostBlock['float']
+  /** the planner rule the piece stands for (anchor, flex, float); its ghost
+      carries it, so a tap checks the day by the rule's own match (task 96) */
+  match?: string
 }
 
 export interface DayOption {
@@ -105,21 +114,16 @@ type Rule = { p: PrefPayload; spec: PrefSpec; rank: number | null }
 
 const titleOf = (match: string) => match.charAt(0).toUpperCase() + match.slice(1)
 
-/** A rule's block tag: the area a priority gives it, else its words. */
+/** A rule's block tag: the area a priority gives it, else what the owner
+    keeps apart from work takes (task 103: domain/lifeTag.ts), else its words. */
 function tagOf(match: string, prefs: readonly PrefPayload[]): Tag {
   const named = prefs.find(
     (p) => p.spec?.t === 'priority' && p.spec.tag && matchesPref(match, p.match)
   )
   if (named?.spec?.t === 'priority' && named.spec.tag) return named.spec.tag
   if (mealClassOf(match)) return 'private'
-  const tag = inferTag(match)
-  return tag === 'work' && /\b(personal|partner|me\s+time|family|friends?)\b/i.test(match)
-    ? 'private'
-    : tag
+  return lifeTag(match, prefs) ?? inferTag(match)
 }
-
-/** Whether the day already holds a block of the rule's own match. */
-const onDay = (day: readonly Block[], match: string) => day.some((b) => matchesPref(b.title, match))
 
 /** The span a block of `len` takes in the free air, starting between `lo` and
     `hi`, as near `want` as the air allows; null when none fits. */
@@ -201,6 +205,7 @@ function resolve(
   const today = dayKey === ctx.todayKey
   const floor = today ? Math.ceil(ctx.nowMin / 5) * 5 : 0
   const weekend = ['sat', 'sun'].includes(dowOf(dayKey))
+  const named = ctx.title ?? asWritten
   const working: Block[] = [...blocks]
   const pieces: DayPiece[] = []
   const notes: PlacementNote[] = []
@@ -225,7 +230,7 @@ function resolve(
         held.push({ match: p.match, title, tag, atMin: spec.atMin, len: spec.durationMin })
         continue
       }
-      add({ title, tag, startMin: s, endMin: s + spec.durationMin, from: 'anchor' })
+      add({ title, tag, startMin: s, endMin: s + spec.durationMin, from: 'anchor', match: p.match })
     } else if (spec.t === 'float') {
       const len = spec.endMin - spec.startMin
       const use = spec.useByDay?.[dowOf(dayKey)]
@@ -247,6 +252,7 @@ function resolve(
             startMin: s,
             endMin: s + len,
             from: 'float',
+            match: p.match,
           }
         : {
             title: spec.uses.length ? titleOf(spec.uses.join(' or ')) : title,
@@ -255,6 +261,7 @@ function resolve(
             endMin: s + len,
             from: 'float',
             float: { uses: spec.uses },
+            match: p.match,
           }
       if (s !== spec.startMin)
         notes.push({
@@ -284,6 +291,7 @@ function resolve(
         startMin: at.startMin,
         endMin: at.startMin + at.len,
         from: 'flex',
+        match: p.match,
         range: {
           earliestStartMin: spec.earliestStartMin,
           latestStartMin: spec.latestStartMin,
@@ -320,7 +328,7 @@ function resolve(
               b.endMin > at
           )
           .sort((a, b) => a.startMin - b.startMin)
-          .map((b) => `${b.title} holds ${fmtTime(b.startMin)}–${fmtTime(b.endMin)}`)
+          .map((b) => `${named(b)} holds ${fmtTime(b.startMin)}–${fmtTime(b.endMin)}`)
         notes.push({
           kind: 'window',
           text: `${m.title.toLowerCase()} sits at ${fmtTime(m.startMin)}, the nearest room to your ${fmtTime(at)}${by.length ? `; ${by.join(' and ')}` : ''}`,
@@ -344,7 +352,7 @@ function resolve(
     const s = nearest(free(), h.len, lo, ctx.hours.endMin - h.len, h.atMin)
     const room = s == null ? null : { start: s, end: s + h.len }
     waits.push(
-      `${h.match} needs ${spanText(h.len)} near ${fmtTime(h.atMin)}, and ${by ? `${by.title} holds ${fmtTime(by.startMin)}–${fmtTime(by.endMin)}` : 'the day is full there'}${room ? `; ${fmtTime(room.start)}–${fmtTime(room.end)} is the nearest room, one tap away` : ''}`
+      `${h.match} needs ${spanText(h.len)} near ${fmtTime(h.atMin)}, and ${by ? `${named(by)} holds ${fmtTime(by.startMin)}–${fmtTime(by.endMin)}` : 'the day is full there'}${room ? `; ${fmtTime(room.start)}–${fmtTime(room.end)} is the nearest room, one tap away` : ''}`
     )
     if (room)
       rooms.push({
@@ -353,6 +361,7 @@ function resolve(
         startMin: room.start,
         endMin: room.end,
         from: 'anchor',
+        match: h.match,
       })
   }
   return { pieces, notes, waits, rooms }
@@ -363,6 +372,7 @@ const ghostsOf = (dayKey: string, pieces: DayPiece[]): GhostBlock[] =>
     ...addGhost(x.title, x.tag, { dayKey, startMin: x.startMin, endMin: x.endMin }),
     ...(x.range ? { range: x.range } : {}),
     ...(x.float ? { float: x.float } : {}),
+    ...(x.match ? { match: x.match } : {}),
   }))
 
 const sameDay = (a: DayPiece[], b: DayPiece[]) =>
@@ -384,14 +394,8 @@ export function proposeDay(
   const prefs = asPlannerPrefs(stored, { dayKey, blocks })
   const today = dayKey === ctx.todayKey
   const fit = fitCheck(blocks, dayKey, prefs, ctx.hours, today ? ctx.nowMin : undefined)
-  const day = blocks.filter(
-    (b) =>
-      b.dayKey === dayKey &&
-      b.status !== 'rolled' &&
-      !b.optional &&
-      !isAllDay(b) &&
-      !isBackground(b)
-  )
+  /* the day as a tap checks it again (task 96): one predicate for both */
+  const day = proposalDay(blocks, dayKey)
   /* the rules the fit check counts as still to come on this day */
   const open = new Set(fit.parts.map((x) => x.match))
   const rules: Rule[] = prefs
@@ -399,7 +403,7 @@ export function proposeDay(
       p.spec &&
       (p.spec.t === 'anchor' || p.spec.t === 'flex' || p.spec.t === 'float') &&
       open.has(p.match) &&
-      !onDay(day, p.match)
+      !heldOn(day, p.match)
         ? [
             {
               p,
@@ -506,7 +510,7 @@ export function proposeDay(
             )
             return {
               kind: 'window',
-              text: `${b.title} runs to ${fmtTime(b.endMin)}, ${spanText(b.endMin - stop)} past your ${fmtTime(stop)} stop${after.length ? `; ${after.map((x) => `${x.title.toLowerCase()} starts ${fmtTime(x.startMin)}`).join(', ')} after it` : ''}`,
+              text: `${(ctx.title ?? asWritten)(b)} runs to ${fmtTime(b.endMin)}, ${spanText(b.endMin - stop)} past your ${fmtTime(stop)} stop${after.length ? `; ${after.map((x) => `${x.title.toLowerCase()} starts ${fmtTime(x.startMin)}`).join(', ')} after it` : ''}`,
             }
           })
   /* why a standing time is held, for the store to say the first time
@@ -565,7 +569,19 @@ export function proposeDay(
 /* the pieces' one line lives in plannerTerms, which the store reads without
    loading this module (it loads lazily: the morning pass and propose_day) */
 export { piecesLine } from './plannerTerms'
+/* the mover and its way back (task 105) ride this chunk: hydrate loads it, and
+   the store reaches them through it alone */
+export * from './mover'
+export { habitFree, statedTimeTurns, usualStart } from './timeAsk'
 /* the store reads these through the loaded planner, so they stay off main */
 export { asPlannerPrefs, standingTimes, standingChange } from './standing'
 /* task 132: a series' receipts and where it lands on another standing thing */
-export { breatherNotes, oneOffLine, removedNames, seriesMove, seriesOffer } from './seriesWords'
+export {
+  breatherNotes,
+  followingLine,
+  namedStill,
+  oneOffLine,
+  removedNames,
+  seriesMove,
+  seriesOffer,
+} from './seriesWords'

@@ -31,6 +31,8 @@ import { TOOL_ERROR_NOTE, TOOL_INTERRUPTED_NOTE } from '../../domain/toolCard'
 import { blocksForDay } from '../../domain/week'
 import { safeHref } from './markdownParser'
 import { streamAnnouncement } from './sessionAnnounce'
+import { cardCase } from './cardCase'
+import { focusAfterTap } from './focusAfterTap'
 import {
   PAGE,
   historyCount,
@@ -742,10 +744,8 @@ export const LogLine = memo(function LogLine({
       <div className="h">
         ▸ nudge/{msg.nudgeType} — {time}
       </div>
-      <Markdown source={msg.body.toLowerCase()} />
-      {showScience && msg.footnote && (
-        <div className="research"># {msg.footnote.toLowerCase()}</div>
-      )}
+      <Markdown source={cardCase(msg.body)} />
+      {showScience && msg.footnote && <div className="research"># {cardCase(msg.footnote)}</div>}
       {(msg.actions?.length ?? 0) > 0 && !msg.resolved && (
         <div className="tui-acts">
           {msg.actions!.map((a) => (
@@ -753,14 +753,19 @@ export const LogLine = memo(function LogLine({
               key={a.id}
               type="button"
               className={'tui-btn' + (a.kind === 'primary' ? ' pri' : '')}
-              onClick={() => nudgeAction(msg.id, a.id)}
+              onClick={(e) => {
+                const tapped = e.currentTarget
+                nudgeAction(msg.id, a.id)
+                /* the answered card drops its taps: focus goes to the input */
+                focusAfterTap(tapped)
+              }}
             >
-              {a.label.toLowerCase()}
+              {cardCase(a.label)}
             </button>
           ))}
         </div>
       )}
-      {msg.resolved && <div className="ok">✓ {msg.resolved.toLowerCase()}</div>}
+      {msg.resolved && <div className="ok">✓ {cardCase(msg.resolved)}</div>}
     </div>
   )
 })
@@ -799,6 +804,7 @@ function ChoiceChips({
           onClick={() => {
             const picked = pickChoice(msg.id, c.id)
             if (c.lasting) void picked.then(focusAfterWayBack)
+            else focusIfLost()
           }}
         >
           {c.picked && <span className="ok">✓ </span>}
@@ -815,15 +821,32 @@ function ChoiceChips({
     never falls to the page itself. */
 function focusAfterWayBack() {
   if (typeof document === 'undefined') return
+  requestAnimationFrame(focusNext)
+}
+
+/** Task 105 round 1: a tapped chip goes inert with its whole row, which
+    drops focus to the page (the way-back chip, "just today", "put it
+    back", by mouse or by Enter). Once the tap has landed, focus that fell
+    goes where a way back sends it; focus the owner has moved on is left
+    where it is. */
+function focusIfLost() {
+  if (typeof document === 'undefined') return
   requestAnimationFrame(() => {
-    const last = useMew.getState().chat.at(-1)
-    const chip = last?.choices?.length
-      ? document.querySelector<HTMLButtonElement>(
-          `[data-msg="${CSS.escape(last.id)}"] .chip-choices button:not([disabled])`
-        )
-      : null
-    ;(chip ?? document.querySelector<HTMLTextAreaElement>('.prompt-card textarea'))?.focus()
+    const at = document.activeElement
+    const lost = !at || at === document.body || (at instanceof HTMLButtonElement && at.disabled)
+    if (lost) focusNext()
   })
+}
+
+/** The newest line's chip, or the composer when that line offers none. */
+function focusNext() {
+  const last = useMew.getState().chat.at(-1)
+  const chip = last?.choices?.length
+    ? document.querySelector<HTMLButtonElement>(
+        `[data-msg="${CSS.escape(last.id)}"] .chip-choices button:not([disabled])`
+      )
+    : null
+  ;(chip ?? document.querySelector<HTMLTextAreaElement>('.prompt-card textarea'))?.focus()
 }
 
 /** A source's site name, for a link the provider sent without a title. */

@@ -33,6 +33,7 @@ import type { DirtyRow } from '../../adapters/brain/syncStore'
 import { setSidecarBrain } from '../../adapters/brain/sidecar'
 import type { LearnedRule } from '../../domain/prefs'
 import type { MemoryEvent, Tag } from '../../domain/types'
+import { isSeedRow } from '../../domain/seedRow'
 import { addDaysKey } from '../../domain/time'
 import {
   aiAdapterMock,
@@ -63,6 +64,8 @@ const h = vi.hoisted(() => ({
   release: null as null | (() => void),
   onEndpoint: null as null | ((e: { url: string; token: string } | null) => void),
   closing: [] as { isDirty: () => boolean; flush: () => Promise<void> }[],
+  /* a brain MEW has not moved into yet: mew/meta is what MEW writes there */
+  freshBrain: false,
 }))
 
 /* a backup holds memory, never the outbox's ledger or the device id (the
@@ -106,6 +109,8 @@ vi.mock('../../adapters/desktop', () => ({
   writeBackup: async () => {
     h.backups++
   },
+  /* a fresh install's seeded boot finds no backup to offer (task 147) */
+  hasBackup: async () => false,
   setCaptureHotkey: async () => true,
   onBrainEndpoint: (cb: (e: { url: string; token: string } | null) => void) => {
     h.onEndpoint = cb
@@ -143,7 +148,7 @@ vi.mock('../../adapters/brain/gbrainHttp', async () => {
         h.brains.get(url)!.set(page.slug, { body: page.body ?? '' })
       },
       async getPage(slug: string) {
-        if (slug === META_SLUG)
+        if (slug === META_SLUG && !h.freshBrain)
           return { slug, body: meta.body, updatedAt: '2026-06-01T00:00:00.000Z' }
         return h.brains.get(cfg.url())?.get(slug) ?? null
       },
@@ -250,6 +255,7 @@ beforeEach(() => {
   h.rejectSlug = null
   h.holdSlug = null
   h.release = null
+  h.freshBrain = false
   setSidecarBrain(null)
   setBrainRecords(true)
 })
@@ -676,7 +682,7 @@ describe('MEMORY S3 — the brain outbox', () => {
     expect(landed(SIDECAR.url, daySlug)).toMatchObject({ events: [] })
   })
 
-  it("the store's merged read covers days and weeks, with one backup per reconcile", async () => {
+  it("the store's merged read covers days and weeks, with one backup per reconcile that changed something", async () => {
     await boot()
     await connect(SIDECAR)
     const first = {
@@ -707,12 +713,69 @@ describe('MEMORY S3 — the brain outbox', () => {
     }
     h.brains.set(SIDECAR.url, remote)
 
+    const before = h.backups
     await connect({ ...SIDECAR, token: 'read-remote' })
 
     expect(memory()).toEqual(expect.arrayContaining([first, second, summary]))
-    expect(h.backups).toBe(1)
+    /* PERF 11: the reconcile's backup goes through the one queue: queued,
+       and written by the queue's flush (the window's close here, as this
+       file's launches share one store) */
+    expect(h.backups).toBe(before)
+    const flushBackup = h.closing[0].flush // the backup queue's, the store's first
+    await flushBackup()
+    expect(h.backups).toBe(before + 1)
     await connect({ ...SIDECAR, token: 'read-unchanged' })
-    expect(h.backups).toBe(1)
+    await flushBackup()
+    expect(h.backups).toBe(before + 1)
+  })
+})
+
+/* Task 147 (F1): the sample week's history is nobody's. Past the horizon the
+   fold lets its rows go with no summary, so no weekly_summary page carries a
+   demo week and the boot week counts the owner's rows alone. */
+describe("task 147: the fold lets the sample week's history go", () => {
+  it("60 days on, the brain holds a summary of the owner's week alone", async () => {
+    /* a brain MEW moves into keeps the seed rows on this device (a brain
+       already holding MEW memory lets them go at the join) */
+    h.freshBrain = true
+    vi.setSystemTime(WED)
+    await freshStore(useMew, { at: WED, settings: { sustenance: 'off' } as never, pristine })
+    await run(0)
+    await connect(SIDECAR)
+    const demo = memory().filter(isSeedRow)
+    expect(new Set(demo.map((e) => isoWeekKey(e.dayKey))).size).toBeGreaterThan(1)
+    /* the owner finishes a block of the boot week: the week is theirs */
+    const deck = useMew.getState().blocks.find((b) => /^Q3 deck — deep work/.test(b.title))!
+    useMew.getState().toggleComplete(deck.id)
+    const done = newest('completed')
+    await run(60_000)
+    expect(landed(SIDECAR.url, dayLogSlug(done.dayKey, device()))).toMatchObject({
+      events: [done],
+    })
+
+    vi.setSystemTime(new Date(2026, 7, 9, 0, 1)) // 60 days on
+    useMew.getState().tick()
+    await run(60_000)
+
+    const bootWeek = isoWeekKey(done.dayKey)
+    const summaries = memory().filter((e) => e.kind === 'weekly_summary')
+    expect(summaries.map((e) => isoWeekKey(e.dayKey))).toEqual([bootWeek])
+    expect(summaries[0].summary).toMatchObject({ completed: 1, rolled: 0, restKept: 0 })
+    expect(memory().filter((e) => isSeedRow(e) && e.dayKey < '2026-06-14')).toEqual([])
+    const weekPages = [...h.brains.get(SIDECAR.url)!.keys()].filter(
+      (slug) => landed(SIDECAR.url, slug)?.rec === 'weekly_summary'
+    )
+    expect(weekPages).toEqual([weekLogSlug(bootWeek, device())])
+    expect(landed(SIDECAR.url, weekPages[0])).toMatchObject({ events: [summaries[0]] })
+    /* the owner's folded row leaves its mark; a demo row leaves none */
+    const marks = (h.kv.get('brainEventMarks') ?? []) as { id: string; state: string }[]
+    expect(marks.filter((m) => m.id === done.id).map((m) => m.state)).toEqual(['removed'])
+    expect(marks.filter(isSeedRow)).toEqual([])
+    /* nothing of the demo reached a day page either */
+    for (const slug of h.brains.get(SIDECAR.url)!.keys()) {
+      const page = landed(SIDECAR.url, slug)
+      if (page?.rec === 'events') expect(page.events.filter(isSeedRow)).toEqual([])
+    }
   })
 })
 

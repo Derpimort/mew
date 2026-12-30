@@ -25,7 +25,7 @@
 import type { Block, PlannableHours, PrefPayload } from './types'
 import type { PlacementNote } from './preview'
 import { scoreSlots, type SlotCandidate, type SlotQuery } from './scheduler'
-import { dayWord, fmtDowLong, fmtTime, fromDayKey, snapStart } from './time'
+import { dayInWords, dayWord, fmtTime, fromDayKey, snapStart } from './time'
 import { conflictsWith, freeWindows, isAllDay, isBackground, isFixedTime } from './week'
 import { rankFor } from './plannerTerms'
 
@@ -81,7 +81,7 @@ export interface AskScope {
 /** "today", "tomorrow", "Thursday": how a placement's day reads. */
 export function dayLabel(key: string, todayKey: string): string {
   const w = dayWord(key, todayKey)
-  return w === 'today' || w === 'tomorrow' ? w : fmtDowLong(key)
+  return w === 'today' || w === 'tomorrow' ? w : dayInWords(key, todayKey)
 }
 
 /** "today 22:00–23:00"; an end at the day's close reads "midnight" */
@@ -91,6 +91,13 @@ export function placementLabel(
 ) {
   const end = p.endMin >= DAY_MIN ? 'midnight' : fmtTime(p.endMin)
   return `${dayLabel(p.dayKey, todayKey)} ${fmtTime(p.startMin)}–${end}`
+}
+
+/** #90: "a", "a and b", "a, b and c", "a, b and 2 more" — a short, human list */
+export function andList(parts: string[]): string {
+  if (parts.length <= 1) return parts[0] ?? ''
+  if (parts.length > 3) return `${parts.slice(0, 2).join(', ')} and ${parts.length - 2} more`
+  return `${parts.slice(0, -1).join(', ')} and ${parts[parts.length - 1]}`
 }
 
 /** The notes as one clause for a tool result ("runs 30 min past your usual

@@ -92,6 +92,18 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
 
 ### Changed
 
+- With no model key, a time you state lands where you said it. "Block 14:00 to 15:00 today for
+  paperwork" holds 14:00–15:00, and so do "14:00-15:00", "from 2 to 3pm", "2pm to 3:30pm", "at
+  14:00 for 1h", "1h at 2pm", "14-15" and "block 2pm today", for today, tomorrow, a weekday or a
+  date ("june 15"). "10am to 2" ends at 14:00, a range past midnight runs on into the next day, an
+  end before its start gets one question, and a time that has already passed today lands as asked
+  with tomorrow one tap away.
+- Text that someone else wrote reaches MEW's model as a quote that names where it came from, in
+  the week the model reads with each message and in what its planning tools return. A
+  calendar's event reads as `[calendar "Work"] "Quarterly review"` and a line your brain recalls
+  as `[brain] "…"`, so a newline, a quote mark or a tag in an invite's title stays inside its
+  quote, and the model takes what to do from your own message. Your own blocks, every screen and
+  MEW's answers without a model read every title as written.
 - An ask now lands even when the day you named is full. "Block 1h for taxes today" at 22:00 holds
   22:00–23:00, says it runs 30 minutes past your usual end, and puts tomorrow morning beside it as
   one tap; that tap moves the same block, and one undo brings it back. Moves, copies, the inbox,
@@ -190,6 +202,26 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
 
 ### Fixed
 
+- Disconnecting a Google calendar removes each event MEW put there in one request: a sync that runs
+  at the same moment leaves that calendar to the disconnect, which cleans it up and then forgets it.
+- When MEW moves a block to make room for a new one, the block lands where its own rules hold:
+  lunch stays in its lunch window, deep work ends by your work stop, and a block with a usual time
+  keeps that time, with the shared time named. The line that moved a block carries "put Lunch
+  back": one tap puts it back while the new block keeps its time, and one undo takes that back. An
+  "instead" option names what its tap would move before you tap it, and dragging a block away from
+  its usual time asks once: "keep it at 12:05 today?" with "just today" and "put it back", in the
+  same one message as the move. A move that takes a block off its usual time says the time it
+  leaves, and undoing a put-back names the blocks it returns.
+- The sample week's history stays the sample's. Past the eight-week mark it is let go, so the weekly
+  summaries MEW keeps (and sends to your brain) count your own days alone. A day's story stays owed
+  until the brain takes its timeline entry: a brain that answers yet refuses that write gets the
+  story at the next connect, once. Once the sample week is yours, MEW lets go of its print on the
+  web as on the desktop, so later changes skip that check.
+- On the desktop, the offer to bring back your earlier backup comes with the reload its line
+  promises: when the offer's words were still on their way at the first start, the next start says
+  the offer once, with its two answers. The line for a way back that is out of reach just now reads
+  the same wherever MEW says it. After a put-back, its line comes first, then the card for the
+  earlier backup it kept.
 - "The whole series" and "this & the ones after" act on that series alone: a one-off block with the
   same name stays where it is. Each answer to "which do you mean?" names the day you asked about, so
   "just this one" takes that day's block. A series' receipt is one or two lines whatever its length
@@ -199,13 +231,36 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   is named as keeping its time, and a span into the next year carries its years. "Across the whole
   series" with a day named that holds a one-off leaves that one-off where it is and says how to
   take each.
+- Signing out of ChatGPT clears the saved sign-in at once, even while a renewal waits on a network
+  that stops answering, so quitting MEW right after leaves this device signed out. A renewal that
+  ends after a sign-out saves nothing, in this window or in a second MEW window, and a renewal
+  leaves alone a sign-in that another window saved meanwhile. Signing out waits at most 3 seconds
+  for OpenAI to confirm the revoke; past that, Settings asks you to confirm in ChatGPT and the
+  revoke goes on in the background.
 - Signing out of ChatGPT always signs this device out. MEW clears the saved sign-in first and then
   tells OpenAI. A renewal still under way at that moment, or a sign-in that finishes after it,
-  leaves the device signed out, and on a stalled network the sign-out waits 30 seconds at most. The
+  leaves the device signed out, and on a stalled network the sign-out waits 3 seconds at most. The
   desktop app also holds firmer against other programs on your computer: a Google or ChatGPT
   sign-in finishes only on the reply that carries the code MEW sent, Claude Code reads each message
   you send as your own words, and MEW's local tool server closes a slow connection after a short
   wait.
+- When a day holds a repeating block and a one-off of the same name, "which do you mean?" keeps
+  what it named: "both" takes exactly those two blocks and leaves the rest of the series and that
+  name's blocks on other days where they are, and "undo that" brings back the two. Each time chip
+  carries the day you named, so "just this one" takes that day's block and "this and following"
+  starts there. A removal receipt that runs into next year says the year ("through Jun 14, 2027"),
+  and "✓ taking it off" or "✓ moving it" shows only when a block went or moved.
+- When a repeating block lands on another one, the offer to move it names the time each day
+  really gets. A day you dragged keeps its own place, so the receipt lists each time with its days
+  ("Moved — gym to 20:00–21:00 on Monday Jan 4 and Monday Jan 18, and to 20:30–21:30 on Monday
+  Jan 11"), and the rest of the series keeps its own time. A tap moves only what is still ahead: a
+  block under way stays, and today's lands at or after the time you tap; when today's free time has
+  passed, the receipt says so and today keeps its time. A repeat you make or copy says the year it
+  runs through when that is next year ("through Jan 3, 2028").
+- A ChatGPT-plan reply still at work when you sign out stops at its next step: MEW reads the sign-in
+  for every request it sends, so nothing goes to OpenAI after the sign-out. What the reply already
+  changed stays and one undo takes it back, and its last line says "Your ChatGPT plan is signed out.
+  Choose Continue with ChatGPT in Settings to sign in again."
 - "Put it back" keeps its copy of what you changed since the restore. A put-back cut off partway
   is finished by your next tap or the next start. Once it has brought back your earlier data, the
   copy it kept first stays as it was; until then, your next tap keeps a fresh copy, with anything
@@ -218,9 +273,24 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   offer that came back with your earlier data reads as answered, also at the start that finishes
   the put-back, and when a step has to wait, MEW says so in one line and tries that step again a
   minute later.
+- A way back stays yours while its copy is out of reach. When the copy from before a restore (or
+  the one a put-back kept) is in Documents/MEW and out of reach for now, because another program
+  holds it, its permissions changed or it is a cloud file while you are offline, "put it back" and
+  "bring it back" stay offered, a tap says the copy is out of reach just now, and the next tap or
+  start reads it again. And while a put-back's last step waits, the week on screen stays as you
+  left it: what you move or remove meanwhile stays that way, and is saved along with your next
+  change.
 - MEW's count of how much work rolls over keeps working across the new year. From Monday 4 January
   it would have read the four weeks before as empty for a month, and with more than a year of
   history it mixed each week with the same week a year earlier. Weeks are now told apart by date.
+- A backup MEW says it keeps stays kept. A restore, a put-back, "bring it back" and a yes to the
+  start-up offer keep this device's own backup state and keep count of what your brain was already
+  sent, and a backup due while one of them lands is written once it has landed. So when a copy of
+  mew-backup.json is owed, it is kept under a dated name before anything is written over it, MEW
+  says once where it is kept, and your brain gets each day's history once, also when you restore
+  onto a new profile that uses the same brain. Putting back a restore brings back the offer of your
+  earlier backup as it stood before the restore, with that copy, and a sample week put back stays
+  the sample week, off your brain and off your backup.
 - Restoring keeps your brain and your week safe. A restore made while brain memory is switched off,
   or one cut off partway, finishes the next time MEW starts with it on, and every rule made since the
   backup comes back from your brain. A saved row missing a field MEW reads is kept aside on this
@@ -268,6 +338,36 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   one row, and on a window shorter than the week the week starts below that row and scrolls, so
   the row stays clear of every day header from 1366x768 up. In Pet white, the labels a hovered
   dial shows are solid, so they read at 4.6:1 or better instead of 2.4:1.
+- With no model key, MEW understands the first things you type. A bare "forget that" asks which rule
+  to let go, with the newest one tap away, and adds nothing to your inbox. "Work is my top
+  priority", "work matters most" and "put work first" put work first, say so, and "undo that" puts
+  the order back. "Your usual" now means your own finished history: partner time you have finished
+  at 18:00 three times lands at 18:00, and personal, partner and family time, me-time and time with
+  your partner stay out of the work-block count. "Plan paperwork and partner time" makes two blocks
+  when you have used both names. "Next friday" said on a Friday is the Friday a week on, with today
+  one tap away, and "add" always makes a new block, with moving the one already there one tap away.
+  A list typed into the first-run "plan my day" box ("paperwork 1h, fitness 40 min, …") now lands on
+  today, as the same words after "plan my day:" do in chat. "Block gym at 7" holds 19:00 and says
+  so, with 7:00 one tap away; "at 7 tomorrow morning", "at 7:30 a.m." and "at 07:30" stay in the
+  morning; "2.30pm" and "7:30p.m." read as 14:30 and 19:30. "May I block …", "could you schedule …"
+  and "let's plan …" read as the ask itself when they name a block and a time; a question such as
+  "can I add something?", or one that offers a choice ("… at 6pm or 7pm?"), gets the reply it always
+  did, and "please" or "to my calendar" stays out of the block's name. A day, a time or a length
+  after a comma belongs to the ask ("add gym at 6pm, tomorrow", "…, for 45 mins"), and "an hour",
+  "half an hour" and "2 hrs" read as lengths ("an hour of piano" is piano, for an hour; "the one
+  hour challenge" keeps its name). A block more than this week away says its date
+  ("Tuesday 15 June", with the year when it is another year's), and tool rows write weekdays as
+  receipts do.
+- The day proposal and "plan my day: …" leave each task once. A shape tapped after you put your own
+  gym on that day lands no second gym, and the line names the one already there; the tap reads the
+  day exactly as the proposal did, so a gym you already finished counts, an all-day "Fun run" event
+  leaves a run's shape free to land, and an evening float is held by its own rule. A list sent while
+  the day planner is a reload away still lands each task or keeps it in your inbox, and a task that
+  re-plans a block such as "Q3 deck — deep work" leaves no inbox copy of it.
+- A side chip on a day proposal ("start my day at 5:45", "fitness at 6:30") keeps the proposal's
+  shapes one tap away: "undo that" takes the chip back and offers the shapes again, and a chip that
+  places one piece says so ("Fitness 6:30–7:30 is placed tomorrow; the rest of tomorrow's shape
+  waits for "use this day"").
 - Switching "Where memory is kept" off and on again keeps every rule in step with your brain. While
   it is off, a rule you change still reaches a brain MEW has moved into, now as the same page MEW
   keeps there, and a launch with nothing changed writes nothing, also past 30 rules. Before, those
@@ -298,6 +398,35 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   an earlier sync made for it become one. A sync cut off partway picks up the event it already
   created instead of adding a second, and a calendar event you move while a sync is fetching stays
   yours.
+- Your week stays safe when this device's storage has trouble. A change the device turns away is
+  held in the window and saved again after 1, 5 and 15 seconds, then every half minute. If that
+  keeps happening, MEW says so once, with one tap that keeps a copy (on the desktop, the backup in
+  Documents/MEW already holds everything in the window), and says so again once saving works. If
+  the copy on this device is cleared while MEW is open, everything on screen goes back into it,
+  also when the browser takes a while to give it back. If it is out of reach at the start, MEW
+  keeps it exactly as it is, shows one line and "try again now", which asks for it again and opens
+  your week once it answers. Backups, and the copy kept before a restore, are written whole,
+  through a temp file renamed into place, and only you can read them on macOS and Linux; a way back
+  whose copy is out of reach keeps its tap and says so. A chat line now queues a backup like every
+  other change, and a dated copy keeps going while a backup that is out of reach is held (under
+  the next free name when an earlier install wrote today's). A cut-off copy from before the brain
+  is written again, an export is one snapshot, and the restore in Settings says what happened when
+  a file is out of reach or is something other than a backup, or when a restore stops before it
+  changes anything, and what the window holds then keeps saving. What MEW says about backups is
+  worded positively throughout, the lines from a reinstall's backup offer included, and a path or
+  the name MEW keeps its capitals in a card.
+- What you keep apart from work now stays apart from work. Gaming, partner and personal time,
+  paperwork, housework, chores and an evening float count as life, and fitness, the gym, yoga, a
+  run and a swim count as health ("Run payroll" and "Release dry run" stay work); a priority that
+  names an area gives it. A rule you teach keeps every tag as it is: "team review at 14:00" leaves
+  Team review as work. A day of a 3-hour team sync, an hour of paperwork, 45 minutes of gaming, an
+  hour with your partner and an evening float counts 3 hours of work in every place that counts:
+  the plan's reply, the morning brief, "against your usual", the deep-work hours and the
+  right-size offer, which now names work blocks only. Blocks saved before as work move once your
+  rule names them, and MEW says so in one line with "put them back" one tap away; "undo that"
+  after the rule takes those moves back with it, and your usual and your best stop counting past
+  sessions of them as work. A block you tagged yourself keeps its tag, also when you tag a block
+  that already had it.
 
 ### Use your ChatGPT plan
 
@@ -305,12 +434,26 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
 
 ### Under the hood
 
+- MEW's first load is about 3 KB lighter again: what the calendar settings do (importing an .ics
+  file, connecting Google and adding a calendar, a calendar's visibility and default tag, and
+  removing a calendar) now loads with the calendar connection, when the Settings calendar card
+  opens or at its first use. A tap made while it loads acts once it is in, and the card's
+  calendar controls hold until then, so one tap is one step. One cut off on its way leaves the
+  setting as it was, and the calendar card says that a reload brings it, with the "reload MEW"
+  chip; a connect or a sync cut off that way reads there whole too, the card's "synced" time
+  stays the last sync that ran, and that sync runs as soon as the connection arrives, right after
+  the tap that brought it, with the calendars and visibility as that tap left them. Removing a
+  calendar while it is cut off keeps the calendar and its events in the week until the reload
+  brings it.
 - The test suite gives the same result at any hour in any time zone: a test that starts MEW again
   keeps the test's own clock, where it had taken the real one, which made eight tests fail on CI
   every morning from 08:30 UTC.
 - The brain-replay test that failed about one CI run in eight now passes every run: two earlier
   scenarios' memory saves finished late and landed in its data, and now each scenario's save
   finishes within that scenario.
+- The UI proofs set MEW up only once it has opened its saved data. The onboarding proof had needed
+  a second try about one CI run in three, and now passes on the first. Each proof that sets MEW up
+  waits for MEW to say it is ready, and stops with a clear message if it never does.
 - The main-bundle CI budget rises from 440 KB to 520 KB for v2026.12-rc2, making room for
   the planner, memory flip, plan access and Focus view. The next RC splits the planner into
   a chunk loaded after first paint and lowers the gate again.
@@ -330,6 +473,11 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   for them again after a short pause. Once they arrive, the history and rules the brain missed,
   blocks finished meanwhile included, reach it once, and the reload line in the chat reads as
   answered.
+- MEW's first load is about 15 KB lighter again: the Week's columns load in the moment after
+  MEW first paints, while it starts in Focus, so the switch to the Week stays instant. A tap
+  on Week while they are on their way keeps Focus on screen and shows the Week once they
+  arrive. A Week cut off on its way says so at the foot of the stage, over Focus, with a
+  "reload MEW" chip that finishes saving before it reloads.
 - The web's first load is about 6 KB lighter: the desktop app's own calls (backups, the tray,
   updates, sign-in, Claude Code) now load only inside the desktop app, at its start. If they
   are cut off there, MEW says a reload brings them, with the "reload MEW" chip, and keeps an
@@ -344,6 +492,11 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   a year of it. The check now reads each day's own entries instead of the whole year for every day,
   and lets the window take a turn every few weeks of days. On a synthetic year it went from about
   2 s in one go to about 50 ms in all, in steps of about 12 ms.
+- On the desktop, each backup is about a third smaller and the disk sees half the writes. A backup
+  is now one compact line of data. Documents/MEW gets the day's dated copy with the first backup of
+  the day, and mew-backup.json keeps up with every change after it. A backup goes only after a
+  change to what it holds, so an hour with MEW open and nothing changing writes none. A backup
+  written by an earlier MEW, in the roomier layout, restores as before.
 - Every option MEW offers in chat now carries a picture of what picking it would do to the week:
   the blocks it adds, moves, resizes or removes, the blocks it renames, retags or marks done, or a
   plain flag when MEW works the change out only once the option is picked, ready for the dial and
@@ -417,6 +570,19 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   job now keeps its reports, and its command-line tool is pinned to an exact release, with
   everything it installs held to releases at least a week old. The desktop check on a release pull
   request now refuses a Rust lockfile that does not already match what builds.
+- MEW's first load is about 7 KB lighter, and MEW asks for four scripts before its first screen
+  where it asked for twenty-two: the code MEW needs from the first screen ships as one file. Each
+  part that loads on first use keeps its own file, exactly as before, and the build check holds
+  both: it fails when a part that loads on first use moves into the first load, and when the first
+  screen asks for more scripts than these four.
+- The build check counts the scripts MEW loads before its first screen from the build's own map of
+  what loads what, and asks for one preload link for each of them and for them alone, so a build
+  that drops those links, or preloads a screen MEW opens later, shows up as the slower start it is.
+- The Week stays quick on a long history. Moving the pointer over the grid redraws only the time
+  marker and the hover card, a drag works out where it lands once per frame, and the command
+  palette folds what it searches once, so each keystroke reads only the new text. An Enter typed
+  right after Ctrl+K, while the palette is still on its way, runs the row the text selects, in
+  the order it was typed.
 
 ## [2026.12.0] — 2026-12-29
 

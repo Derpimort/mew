@@ -22,7 +22,14 @@ export interface DayShape {
   lines: string[]
 }
 
-export function dayShape(blocks: Block[], dayKey: string, fromMin = 0): DayShape {
+export function dayShape(
+  blocks: Block[],
+  dayKey: string,
+  fromMin = 0,
+  /* how a block's name reads (SEC 5: the model reads a calendar's event quoted, with
+     its calendar); absent, the name as written */
+  name: (b: Block, base: string) => string = (_b, base) => base
+): DayShape {
   const day = blocksForDay(blocks, dayKey).filter(
     (b) => !b.optional && !isAllDay(b) && b.status !== 'rolled' && b.endMin > fromMin
   )
@@ -89,7 +96,7 @@ export function dayShape(blocks: Block[], dayKey: string, fromMin = 0): DayShape
   }
   for (const b of missingBuffers.slice(0, 3)) {
     lines.push(
-      `${b.title.split('—')[0].trim()} ends ${fmtTime(b.endMin)} straight into the next thing — 15 min of review/notes right after keeps the decisions and resets stress`
+      `${name(b, b.title.split('—')[0].trim())} ends ${fmtTime(b.endMin)} straight into the next thing — 15 min of review/notes right after keeps the decisions and resets stress`
     )
   }
   if (!lines.length) {

@@ -126,6 +126,28 @@ export function fmtShortDate(key: string): string {
   const d = fromDayKey(key)
   return `${MON[d.getMonth()]} ${d.getDate()}`
 }
+/** "Jun 15", or "Dec 29, 2027" when the year is another year's: a receipt's
+    last date (timeRange's "Aug 1, 2025"; task 142) */
+export function fmtShortDateFrom(key: string, todayKey: string): string {
+  return key.slice(0, 4) === todayKey.slice(0, 4)
+    ? fmtShortDate(key)
+    : `${fmtShortDate(key)}, ${key.slice(0, 4)}`
+}
+/** "Friday 8 January": a day the weekday words do not reach (a week or more
+    away, or gone by) */
+export function fmtDayWords(key: string): string {
+  const d = fromDayKey(key)
+  return `${DOW_LONG[d.getDay()]} ${d.getDate()} ${MON_LONG[d.getMonth()]}`
+}
+/** A day as receipts and tool rows name it (round of #287): "today", the
+    weekday inside this Monday-to-Sunday week, and outside it the date in
+    words ("Tuesday 15 June"), with the year when it is another year's. */
+export function dayInWords(key: string, todayKey: string): string {
+  if (key === todayKey) return 'today'
+  if (dayKey(mondayOf(fromDayKey(key))) === dayKey(mondayOf(fromDayKey(todayKey))))
+    return fmtDowLong(key)
+  return `${fmtDayWords(key)}${key.slice(0, 4) === todayKey.slice(0, 4) ? '' : ` ${key.slice(0, 4)}`}`
+}
 /** "Tuesday, June 9" */
 export function fmtLongDate(d: Date): string {
   return `${DOW_LONG[d.getDay()]}, ${MON_LONG[d.getMonth()]} ${d.getDate()}`

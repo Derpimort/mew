@@ -7,8 +7,11 @@ import {
   clashLabel,
   clashLine,
   clashMoved,
+  followingLine,
   removedNames,
   seriesClash,
+  seriesMove,
+  seriesOffer,
 } from '../seriesWords'
 import type { Block, PrefPayload } from '../types'
 
@@ -53,7 +56,11 @@ describe('removedNames', () => {
     const series = weeklyGym('2026-06-15', 53)
     const oneOff = block({ id: 'o', title: 'Gym — legs', dayKey: '2026-06-12', startMin: 17 * 60 })
     expect(removedNames([...series, oneOff], TODAY)).toBe(
-      'Gym, the whole series: 53 blocks through Jun 14, Gym (Friday 17:00)'
+      'Gym, the whole series: 53 blocks through Jun 14, 2027, Gym (Friday 17:00)'
+    )
+    // the year only when the last one is in another year (task 138)
+    expect(removedNames(weeklyGym('2026-06-15', 4), TODAY)).toBe(
+      'Gym, the whole series: 4 blocks through Jul 6'
     )
     expect(removedNames([block({ id: 't' })], TODAY)).toBe('Stretch (today 18:00)')
     // one occurrence of a series is one block, by its day
@@ -168,12 +175,15 @@ describe('seriesClash', () => {
     const c = seriesClash([...wed, ...thu, ...daily('s', '2026-06-10', 2)], 's', [], HOURS)!
     expect(c.at).toBeNull()
     expect(c.moves).toEqual([
-      { id: 's-0', dayKey: '2026-06-10', startMin: 17 * 60 },
-      { id: 's-1', dayKey: '2026-06-11', startMin: 19 * 60 },
+      { id: 's-0', dayKey: '2026-06-10', startMin: 17 * 60, endMin: 17 * 60 + 60 },
+      { id: 's-1', dayKey: '2026-06-11', startMin: 19 * 60, endMin: 19 * 60 + 60 },
     ])
     expect(clashLine(c)).toMatch(/The nearest free time on each of them is one tap away\.$/)
     expect(clashLabel(c)).toBe('nearest free time')
-    expect(clashMoved(c)).toBe('Moved — Stretch to the nearest free time on those 2 days.')
+    // each day's own time, as it lands (task 142)
+    expect(clashMoved(c)).toBe(
+      'Moved — Stretch to 17:00–18:00 on Wednesday Jun 10, and to 19:00–20:00 on Thursday Jun 11.'
+    )
   })
 
   it("the search stays inside the owner's day, widened to the series' own span", () => {
@@ -211,7 +221,9 @@ describe('seriesClash', () => {
     expect(c.days).toEqual(['2027-01-04', '2027-01-07'])
     /* the start is searched over the days with room, so Thursday has its own */
     expect(c.at).toBe(19 * 60)
-    expect(c.moves).toEqual([{ id: 's-3', dayKey: '2027-01-07', startMin: 19 * 60 }])
+    expect(c.moves).toEqual([
+      { id: 's-3', dayKey: '2027-01-07', startMin: 19 * 60, endMin: 19 * 60 + 60 },
+    ])
     expect(c.stays).toEqual([{ dayKey: '2027-01-04', holders: ['Gym'] }])
     expect(clashLine(c)).toBe(
       'Stretch shares 18:00–19:00 with Gym and Piano on 2 days, Monday Jan 4 and Thursday Jan 7. 19:00–20:00 is free on Thursday Jan 7, one tap away; Monday Jan 4 is full around it, so that one keeps 18:00.'
@@ -263,6 +275,257 @@ describe('seriesClash', () => {
     const c = seriesClash([...gym, ...daily('s', '2026-12-14', 28)], 's', [], HOURS)!
     expect(clashLine(c)).toMatch(
       /^Stretch shares 18:00–19:00 with Gym on 4 days, the Mondays from Dec 14, 2026 to Jan 4, 2027\. /
+    )
+  })
+})
+
+/* task 142 (reviewer-gate's F3 and F4 on #308): the words name the time each
+   day really gets, nothing moves to a time already gone, and a receipt that
+   runs into another year says the year */
+describe('the time each day really gets (F3)', () => {
+  /* Repro A: three Monday gyms at 19:00, the middle one dragged to 19:30, and a
+     team call at 19:00 every Monday */
+  const reproA = () => {
+    const gym = weeklyGym('2027-01-04', 3, { startMin: 19 * 60, endMin: 20 * 60 })
+    gym[1] = { ...gym[1], startMin: 19 * 60 + 30, endMin: 20 * 60 + 30 }
+    const call = ['2027-01-04', '2027-01-11', '2027-01-18'].map((dayKey, i) =>
+      block({
+        id: `c-${i}`,
+        title: 'Team call',
+        tag: 'work',
+        dayKey,
+        startMin: 19 * 60,
+        endMin: 20 * 60,
+        recurringBlockId: 'c',
+      })
+    )
+    return [...gym, ...call]
+  }
+  const early = { todayKey: '2027-01-01', nowMin: 9 * 60 }
+
+  /* reviewer-gate on #320: the line before the tap names no single span when
+     a day was dragged before the offer */
+  it('a Monday dragged before the offer: the line says "shares time", since the days hold different spans', () => {
+    const o = seriesOffer(reproA(), 'g', [], HOURS, early.todayKey, 'series-clash-g', early.nowMin)!
+    expect(o.body).toBe(
+      'Gym shares time with Team call on 3 days, Monday Jan 4, Monday Jan 11 and Monday Jan 18. The nearest free time on each of them is one tap away.'
+    )
+    expect(o.choices.map((c) => c.label)).toEqual(['nearest free time', 'keep them'])
+    /* one span on every day still reads it */
+    const even = reproA().map((b) =>
+      b.id === 'g-1' ? { ...b, startMin: 19 * 60, endMin: 20 * 60 } : b
+    )
+    expect(clashLine(seriesClash(even, 'g', [], HOURS, early)!)).toMatch(
+      /^Gym shares 19:00–20:00 with Team call on 3 days/
+    )
+  })
+
+  /* reviewer-gate on #320's round: a day resized before the offer keeps its
+     own length, and the line, the preview, the receipt and the blocks agree */
+  it('a Monday resized to 19:00-20:30: every word and the preview say the span each day gets', () => {
+    const resized = () =>
+      reproA().map((b) => (b.id === 'g-1' ? { ...b, startMin: 19 * 60, endMin: 20 * 60 + 30 } : b))
+    const c = seriesClash(resized(), 'g', [], HOURS, early)!
+    expect(c.moves.map((m) => [m.id, m.startMin, m.endMin])).toEqual([
+      ['g-0', 20 * 60, 21 * 60],
+      ['g-1', 20 * 60, 21 * 60 + 30],
+      ['g-2', 20 * 60, 21 * 60],
+    ])
+    expect(c.at).toBeNull()
+    const o = seriesOffer(
+      resized(),
+      'g',
+      [],
+      HOURS,
+      early.todayKey,
+      'series-clash-g',
+      early.nowMin
+    )!
+    expect(o.body).toBe(
+      'Gym shares time with Team call on 3 days, Monday Jan 4, Monday Jan 11 and Monday Jan 18. The nearest free time on each of them is one tap away.'
+    )
+    expect(o.choices[0].label).toBe('nearest free time')
+    expect(o.choices[0].preview!.ghosts.map((g) => [g.blockId, g.startMin, g.endMin])).toEqual([
+      ['g-0', 20 * 60, 21 * 60],
+      ['g-1', 20 * 60, 21 * 60 + 30],
+      ['g-2', 20 * 60, 21 * 60],
+    ])
+    const m = seriesMove(resized(), 'g', [], HOURS, early)
+    expect(m.line).toBe(
+      'Moved — Gym to 20:00–21:00 on Monday Jan 4 and Monday Jan 18, and to 20:00–21:30 on Monday Jan 11.'
+    )
+    expect(
+      m.blocks!.filter((b) => b.recurringBlockId === 'g').map((b) => [b.startMin, b.endMin])
+    ).toEqual([
+      [20 * 60, 21 * 60],
+      [20 * 60, 21 * 60 + 30],
+      [20 * 60, 21 * 60],
+    ])
+  })
+
+  it('a dragged Monday keeps its own half hour: the line names no shared time, the receipt names each', () => {
+    const c = seriesClash(reproA(), 'g', [], HOURS, early)!
+    expect(c.moves).toEqual([
+      { id: 'g-0', dayKey: '2027-01-04', startMin: 20 * 60, endMin: 20 * 60 + 60 },
+      { id: 'g-1', dayKey: '2027-01-11', startMin: 20 * 60 + 30, endMin: 20 * 60 + 30 + 60 },
+      { id: 'g-2', dayKey: '2027-01-18', startMin: 20 * 60, endMin: 20 * 60 + 60 },
+    ])
+    expect(c.at).toBeNull()
+    expect(clashLine(c)).toMatch(/The nearest free time on each of them is one tap away\.$/)
+    expect(clashLabel(c)).toBe('nearest free time')
+    const m = seriesMove(reproA(), 'g', [], HOURS, early)
+    expect(m.line).toBe(
+      'Moved — Gym to 20:00–21:00 on Monday Jan 4 and Monday Jan 18, and to 20:30–21:30 on Monday Jan 11.'
+    )
+    // the receipt says what the blocks got
+    expect(
+      m.blocks!.filter((b) => b.recurringBlockId === 'g').map((b) => [b.startMin, b.endMin])
+    ).toEqual([
+      [20 * 60, 21 * 60],
+      [20 * 60 + 30, 21 * 60 + 30],
+      [20 * 60, 21 * 60],
+    ])
+  })
+
+  /* ui-tester-drag on #320 (A2): with the FIRST clashing Monday dragged, the
+     rest of the series keeps the series' own time, which the receipt names */
+  it("the first Monday dragged to 19:30: the receipt says the rest keeps the series' own 19:00", () => {
+    const withCall = (gym: Block[]) => [
+      ...gym,
+      ...['2027-01-04', '2027-01-11', '2027-01-18'].map((dayKey, i) =>
+        block({
+          id: `c-${i}`,
+          title: 'Team call',
+          tag: 'work',
+          dayKey,
+          startMin: 19 * 60,
+          endMin: 20 * 60,
+          recurringBlockId: 'c',
+        })
+      ),
+    ]
+    const gym = weeklyGym('2027-01-04', 4, { startMin: 19 * 60, endMin: 20 * 60 })
+    gym[0] = { ...gym[0], startMin: 19 * 60 + 30, endMin: 20 * 60 + 30 }
+    const m = seriesMove(withCall(gym), 'g', [], HOURS, early)
+    expect(m.line).toBe(
+      'Moved — Gym to 20:30–21:30 on Monday Jan 4, and to 20:00–21:00 on Monday Jan 11 and Monday Jan 18; the rest of the series keeps 19:00.'
+    )
+    expect(m.blocks!.find((b) => b.id === 'g-3')).toMatchObject({ startMin: 19 * 60 })
+    /* the rest holding two starts names none */
+    const five = weeklyGym('2027-01-04', 5, { startMin: 19 * 60, endMin: 20 * 60 })
+    five[4] = { ...five[4], startMin: 18 * 60, endMin: 19 * 60 }
+    expect(seriesMove(withCall(five), 'g', [], HOURS, early).line).toMatch(
+      /; the rest of the series stays as it is\.$/
+    )
+  })
+
+  it('one shared time still reads once, on the chip and in the receipt', () => {
+    const gym = weeklyGym('2027-01-04', 3, { startMin: 19 * 60, endMin: 20 * 60 })
+    const call = gym.map((g, i) => ({
+      ...g,
+      id: `c-${i}`,
+      title: 'Team call',
+      recurringBlockId: 'c',
+    }))
+    const c = seriesClash([...gym, ...call], 'g', [], HOURS, early)!
+    expect(c.at).toBe(20 * 60)
+    expect(clashLabel(c)).toBe('Mondays at 20:00')
+    expect(clashMoved(c)).toBe('Moved — Gym to 20:00–21:00 on those 3 days.')
+  })
+
+  /* Repro B: gym 21:00–22:00 over a reading series 21:00–22:30, the day ending
+     at 22:30; the only free hour is 20:00 */
+  const reproB = () => [
+    ...daily('g', TODAY, 2, { title: 'Gym', startMin: 21 * 60, endMin: 22 * 60 }),
+    ...daily('r', TODAY, 2, { title: 'Reading', startMin: 21 * 60, endMin: 22 * 60 + 30 }),
+  ]
+
+  it("at 20:30, today's gym keeps 21:00 and only tomorrow's moves to 20:00", () => {
+    const now = { todayKey: TODAY, nowMin: 20 * 60 + 30 }
+    const c = seriesClash(reproB(), 'g', [], HOURS, now)!
+    expect(c.moves).toEqual([
+      { id: 'g-1', dayKey: '2026-06-10', startMin: 20 * 60, endMin: 20 * 60 + 60 },
+    ])
+    expect(c.stays).toEqual([{ dayKey: TODAY, holders: ['Reading'], passed: true }])
+    const m = seriesMove(reproB(), 'g', [], HOURS, now)
+    expect(m.blocks!.find((b) => b.id === 'g-0')).toMatchObject({ startMin: 21 * 60 })
+    expect(m.blocks!.find((b) => b.id === 'g-1')).toMatchObject({ startMin: 20 * 60 })
+    // nothing lands before now
+    expect(m.blocks!.every((b) => b.dayKey > TODAY || b.startMin >= now.nowMin)).toBe(true)
+  })
+
+  /* ui-tester-drag on #320 (W): today has room, but its free hour has gone
+     by; the words say that, and a day with no room at all is full around it */
+  it("at 20:30, the words say today's free time has passed; a day with no room is full around it", () => {
+    const now = { todayKey: TODAY, nowMin: 20 * 60 + 30 }
+    const c = seriesClash(reproB(), 'g', [], HOURS, now)!
+    expect(clashLine(c)).toMatch(
+      /20:00–21:00 is free on Wednesday Jun 10, one tap away; Tuesday Jun 9's free time has passed, so that one keeps 21:00\.$/
+    )
+    expect(clashMoved(c)).toBe(
+      "Moved — Gym to 20:00–21:00 on Wednesday Jun 10; Tuesday Jun 9's free time has passed, so it still shares 21:00–22:00 with Reading."
+    )
+    /* today held from the day's start to its end: no room, then or now */
+    const full = reproB().map((b) => (b.id === 'r-0' ? { ...b, startMin: HOURS.startMin } : b))
+    const f = seriesClash(full, 'g', [], HOURS, now)!
+    expect(f.stays).toEqual([{ dayKey: TODAY, holders: ['Reading'] }])
+    expect(clashMoved(f)).toBe(
+      'Moved — Gym to 20:00–21:00 on Wednesday Jun 10; Tuesday Jun 9 is full around it and still shares 21:00–22:00 with Reading.'
+    )
+  })
+
+  /* reviewer-gate on round 3: the tap when no day has room says why, too */
+  it('tapped when no day has room: the line says why each keeps its time, and nothing moves', () => {
+    const now = { todayKey: TODAY, nowMin: 20 * 60 + 30 }
+    const today = [
+      ...daily('g', TODAY, 1, { title: 'Gym', startMin: 21 * 60, endMin: 22 * 60 }),
+      ...daily('r', TODAY, 1, { title: 'Reading', startMin: 21 * 60, endMin: 22 * 60 + 30 }),
+    ]
+    const m = seriesMove(today, 'g', [], HOURS, now)
+    expect(m.blocks).toBeNull()
+    expect(m.line).toBe(
+      "Tuesday Jun 9's free time has passed, so Gym stays where it is and still shares 21:00–22:00 with Reading."
+    )
+    const full = today.map((b) => (b.id === 'r-0' ? { ...b, startMin: HOURS.startMin } : b))
+    expect(seriesMove(full, 'g', [], HOURS, now).line).toBe(
+      'Tuesday Jun 9 is full around it, so Gym stays where it is and still shares 21:00–22:00 with Reading.'
+    )
+    /* with the clash gone, the days are clear */
+    expect(seriesMove(today.slice(0, 1), 'g', [], HOURS, now).line).toBe(
+      'Those days are clear now, so everything stays as it is.'
+    )
+  })
+
+  it('at 19:00, both days move to 20:00, today included', () => {
+    const c = seriesClash(reproB(), 'g', [], HOURS, { todayKey: TODAY, nowMin: 19 * 60 })!
+    expect(c.moves.map((x) => [x.dayKey, x.startMin])).toEqual([
+      [TODAY, 20 * 60],
+      ['2026-06-10', 20 * 60],
+    ])
+  })
+
+  it("a gym already under way is left where it is; only tomorrow's is in the line", () => {
+    const now = { todayKey: TODAY, nowMin: 21 * 60 + 15 }
+    const c = seriesClash(reproB(), 'g', [], HOURS, now)!
+    expect(c.days).toEqual(['2026-06-10'])
+    expect(c.moves).toEqual([
+      { id: 'g-1', dayKey: '2026-06-10', startMin: 20 * 60, endMin: 20 * 60 + 60 },
+    ])
+    // a day gone by is left out too
+    expect(
+      seriesClash(reproB(), 'g', [], HOURS, { todayKey: '2026-06-11', nowMin: 9 * 60 })
+    ).toBeNull()
+  })
+})
+
+describe('a receipt across a year end says the year (F4)', () => {
+  const NYE = '2026-12-30'
+  const gym = () => weeklyGym('2027-01-04', 52) // Monday Jan 4 to Monday Dec 27, 2027
+  it('the whole series and the from-on removal', () => {
+    expect(removedNames(gym(), NYE)).toBe('Gym, the whole series: 52 blocks through Dec 27, 2027')
+    const g = gym()
+    expect(followingLine(g[0], g, NYE)).toBe(
+      'Removed — Gym from Monday on: 52 blocks through Dec 27, 2027; the earlier ones stay.'
     )
   })
 })

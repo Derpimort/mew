@@ -156,7 +156,7 @@ export const desktopMock = () => ({
    store test that builds its missing shell from it (desktopShellOut) sees the
    whole of it. */
 export const SHELL_MISSING: Record<string, { args: unknown[]; answer: unknown }> = {
-  writeBackup: { args: ['{}'], answer: undefined },
+  writeBackup: { args: ['{}'], answer: false },
   writeSafetyBackup: { args: [async () => '{}'], answer: false },
   writeRestoreSnapshot: { args: ['{}'], answer: false },
   readRestoreSnapshot: { args: [], answer: 'reload' },
@@ -243,7 +243,8 @@ export const notifyMock = () => {
 
 export const brainMock = () => ({
   createGbrainHttp: () => ({
-    ingest: async () => {},
+    /* the port answers whether the page landed (task 147) */
+    ingest: async () => true,
     recall: async () => [],
     health: async () => false,
     listPrefs: async () => [],

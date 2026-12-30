@@ -44,6 +44,12 @@ export type PlacementNoteKind =
   | 'length'
   /** PLANNER 8: the place sits before the block the owner's "X after Y" puts first */
   | 'order'
+  /** task 105: the option moves other blocks out of its way ("moves Q3 deck to 18:00") */
+  | 'moves'
+  /** a stated time today that the clock has already passed (additive) */
+  | 'passed'
+  /** a bare "at 7" read as 19:00 (ruling 3988) */
+  | 'half-day'
 
 export interface PlacementNote {
   kind: PlacementNoteKind
@@ -86,6 +92,9 @@ export interface GhostBlock extends GhostSpan {
   range?: { earliestStartMin: number; latestStartMin: number; minMin: number; maxMin: number }
   /** a float: time held for one of several uses (drawn dashed) */
   float?: { uses: string[] }
+  /** a day proposal's piece: the planner rule it stands for, so a tap checks
+      the day by the same match the draw did (task 96) */
+  match?: string
   /** "put it back" on a calendar event the owner moved: the pick returns the
       block as that event again, linked to its calendar and following its
       changes (PLANNER slice 1b) */
@@ -95,6 +104,11 @@ export interface GhostBlock extends GhostSpan {
       fields and its calendar link. On an add, it returns a block the change
       removed. */
   restores?: Block
+  /** task 105: a block the option moves out of the way of the block this id
+      names. The view draws it as any move; the pick's own mover takes it
+      there (the same rule a typed time follows), so applying a preview skips
+      it */
+  clears?: string
 }
 
 /** A block the option changes in a way a ghost cannot draw: a rename, a retag,

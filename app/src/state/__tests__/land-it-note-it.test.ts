@@ -149,8 +149,9 @@ describe('PLANNER slice 1b — a named time lands, noted, with a way back', () =
       external: { calId: 'work', eventId: 'r1' },
     })
     expect(replyLine()).toMatch(
-      /^Done — today 14:00–15:00 is held for paperwork — note: it overlaps Team review 14:00–15:00 .*; the other option is today 13:00–14:00, one tap away on screen\./
+      /^Done — today 14:00–15:00 is held for paperwork — note: it overlaps Team review 14:00–15:00 .*; the other option is one tap away on screen\./
     )
+    expect(lastChips().body).toMatch(/, and today 13:00–14:00 is the other option/)
     const [alt] = lastChips().choices!
     expect(alt.label).toBe('today 13:00 instead')
     await useMew.getState().pickChoice(lastChips().id, alt.id)
@@ -258,12 +259,18 @@ describe('PLANNER slice 1b — a named time lands, noted, with a way back', () =
     expect(replyLine()).toBe(
       `Moved — Deck now lives today at 14:00 — moved Reading to ${fmtTime(byId('read').startMin)} to clear Deck — it shares 14:00–14:45 with Walk, a protected block. Putting it back at 10:00 is one tap away on screen.`
     )
+    /* task 105 (round 1): one drag, one message: the receipt carries the
+       one row, and its "put it back" takes back the whole act */
     const offer = lastChips()
+    expect(offer.body).toBe(replyLine())
+    expect(chat().filter((m) => m.choices?.length)).toHaveLength(1)
     const [back, keep] = offer.choices!
+    expect([back.label, keep.label]).toEqual(['put it back', 'keep it here'])
     expect(keep.preview!.notes.map((n) => n.blockId)).toEqual(['walk'])
     await useMew.getState().pickChoice(offer.id, back.id)
     await tick()
     expect(byId('deck')).toMatchObject({ startMin: 10 * 60, endMin: 11 * 60 })
+    expect(byId('read')).toMatchObject({ startMin: 14 * 60 + 45, endMin: 15 * 60 + 15 })
     expect(byId('walk')).toMatchObject({ startMin: 14 * 60 })
   })
 
@@ -292,7 +299,7 @@ describe('PLANNER slice 1b — a named time lands, noted, with a way back', () =
     ['dragged', async () => void useMew.getState().dragMove('lunch', TODAY, 16 * 60 + 5)],
   ])(
     'a meal %s outside its window lands, named with the window, and put-back waits (browser 4d)',
-    async (_how, act) => {
+    async (how, act) => {
       await boot([
         block({ id: 'lunch', title: 'Lunch', startMin: 12 * 60 + 30, endMin: 13 * 60 + 15 }),
       ])
@@ -303,8 +310,12 @@ describe('PLANNER slice 1b — a named time lands, noted, with a way back', () =
         "Moved — Lunch now lives today at 16:05 — it sits outside lunch's usual window, 12:00–14:00. Putting it back at 12:30 is one tap away on screen."
       )
       const offer = lastChips()
+      /* a typed move's way back has its own line; a drag's rides its receipt
+         (task 105 round 1: one drag, one message) */
       expect(offer.body).toBe(
-        "Lunch sits today 16:05–16:50, as you asked: it sits outside lunch's usual window, 12:00–14:00. It stood today 12:30–13:15 before."
+        how === 'typed'
+          ? "Lunch sits today 16:05–16:50, as you asked: it sits outside lunch's usual window, 12:00–14:00. It stood today 12:30–13:15 before."
+          : replyLine()
       )
       const [back] = offer.choices!
       await useMew.getState().pickChoice(offer.id, back.id)

@@ -189,7 +189,8 @@ describe('round of #298: what a real morning trips on', () => {
     expect(mew().at(-1)!.body).toContain('"undo that" puts 8:00 back')
     await say('undo that')
     expect(useMew.getState().settings.plannableHours.startMin).toBe(480)
-    expect(mew().at(-1)!.body).toContain('your day begins at 8:00 again')
+    /* the proposal's chips follow the undo's line (task 96, 4689) */
+    expect(mew().at(-2)!.body).toContain('your day begins at 8:00 again')
   })
 
   it('the record that makes a standing time says so; a forget that ends it says so too', async () => {
@@ -258,6 +259,101 @@ describe('round of #298: what a real morning trips on', () => {
     const offer = offerOf()
     expect(offer.body).toContain(LINE)
     expect(offer.choices!.find((c) => c.id.startsWith('day-room-'))!.label).toBe('fitness at 6:30')
+  })
+})
+
+/* Task 96, the two things ui-tester-view saw on #298 (board 4689): a side
+   chip taken back leaves the proposal's own chips one tap away, and a side
+   chip's receipt says the one piece is placed while the rest waits. */
+describe('task 96 (4689): a side chip on a proposal, and its undo', () => {
+  const offerOf = () =>
+    chat()
+      .filter((m) => m.choices?.some((c) => c.id === 'day-use'))
+      .at(-1)!
+  const paperwork = (d: number): Block => ({
+    ...sync(`paper-${d}`, addDaysKey(MON, d), 330, 390),
+    title: 'Paperwork',
+    tag: 'work',
+    external: undefined,
+  })
+
+  it('"undo that" after the start chip leaves the shapes one tap away: "use this day" lands tomorrow', async () => {
+    await boot(at(0, 5, 30))
+    for (const t of TEACH) await say(t)
+    await say('propose tomorrow')
+    const first = offerOf()
+    await pick(first, 'day-start')
+    await say('undo that')
+    expect(useMew.getState().settings.plannableHours.startMin).toBe(480)
+    const again = offerOf()
+    expect(again.id).not.toBe(first.id)
+    expect(again.body).toBe("Tomorrow's shapes are one tap away again.")
+    expect(choicesActive(chat(), again)).toBe(true)
+    expect(again.choices!.map((c) => [c.id, !!c.picked])).toEqual(
+      first.choices!.map((c) => [c.id, false])
+    )
+    await pick(again, 'day-use')
+    expect(fitnessOn(addDaysKey(MON, 1))).toEqual([[345, 405]])
+    expect(mew().filter((m) => /^Tomorrow is set: /.test(m.body))).toHaveLength(1)
+  })
+
+  it('a room chip places its one piece and says the rest waits; "use this day" then sets the rest', async () => {
+    await boot(at(0, 5, 20), {
+      blocks: [paperwork(0), paperwork(1)],
+      hours: { startMin: 330, endMin: 22 * 60 },
+    })
+    for (const t of TEACH) await say(t)
+    await say('propose tomorrow')
+    const offer = offerOf()
+    const room = offer.choices!.find((c) => c.id.startsWith('day-room-'))!
+    await pick(offer, room.id)
+    expect(fitnessOn(addDaysKey(MON, 1))).toEqual([[390, 450]])
+    expect(mew().at(-1)!.body).toBe(
+      'Fitness 6:30–7:30 is placed tomorrow; the rest of tomorrow\'s shape waits for "use this day". "undo that" takes it back in one step.'
+    )
+    await pick(
+      chat().find((m) => m.id === offer.id)!,
+      'day-use'
+    )
+    expect(mew().at(-1)!.body).toMatch(/^Tomorrow is set: /)
+    expect(fitnessOn(addDaysKey(MON, 1))).toEqual([[390, 450]])
+  })
+
+  it('"undo that" after a room chip takes the piece back and leaves the shapes one tap away', async () => {
+    await boot(at(0, 5, 20), {
+      blocks: [paperwork(0), paperwork(1)],
+      hours: { startMin: 330, endMin: 22 * 60 },
+    })
+    for (const t of TEACH) await say(t)
+    await say('propose tomorrow')
+    const first = offerOf()
+    const room = first.choices!.find((c) => c.id.startsWith('day-room-'))!
+    await pick(first, room.id)
+    await say('undo that')
+    expect(fitnessOn(addDaysKey(MON, 1))).toEqual([])
+    const again = offerOf()
+    expect(again.id).not.toBe(first.id)
+    expect(choicesActive(chat(), again)).toBe(true)
+    expect(again.choices!.find((c) => c.id === room.id)!.picked).toBe(false)
+    await pick(again, room.id)
+    expect(fitnessOn(addDaysKey(MON, 1))).toEqual([[390, 450]])
+  })
+
+  it('on a day already set, a room chip says the piece is placed, and names no shape that waits', async () => {
+    await boot(at(0, 5, 20), {
+      blocks: [paperwork(0), paperwork(1)],
+      hours: { startMin: 330, endMin: 22 * 60 },
+    })
+    for (const t of TEACH) await say(t)
+    await say('plan my day')
+    const room = chat()
+      .flatMap((m) => (m.choices ?? []).map((c) => ({ m, c })))
+      .find(({ c }) => c.id.startsWith('day-room-'))!
+    await pick(room.m, room.c.id)
+    expect(fitnessOn(MON)).toEqual([[390, 450]])
+    expect(mew().at(-1)!.body).toBe(
+      'Fitness 6:30–7:30 is placed today. "undo that" takes it back in one step.'
+    )
   })
 })
 

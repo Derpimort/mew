@@ -1,0 +1,220 @@
+/* PERF 7 (C3): the calendar and settings actions' bodies, in the calendar chunk
+   (state/calendarChunk.ts) with the calendar's network side. Each is moved
+   from state/store.ts as it was; the store's action loads the chunk (a caller
+   that finds it in goes on in the same turn) and hands each body the store's
+   own reads and writes. Only the store imports this module, and only through
+   import() (the guard in __tests__/lazy-first-use-guard.test.ts). */
+
+import { googleAccount } from '../adapters/calendar/google'
+import { icsToRemoteEvents } from '../adapters/calendar/ics'
+import { dropCalendar, mergePull, syncWindow } from '../adapters/calendar/merge'
+import type { RemoteCalendar } from '../adapters/calendar/types'
+import type { StoragePort } from '../adapters/storage'
+import { NEW_CALENDAR_DEFAULTS } from '../domain/project'
+import { fromDayKey } from '../domain/time'
+import type { Block, Settings, VisibleTag } from '../domain/types'
+import type { MewState } from './store'
+
+/** What the bodies read and write: the store's own state and its writers. */
+export interface CalendarDeps {
+  get: () => MewState
+  set: (patch: Partial<MewState>) => void
+  /** posts one line of MEW's in the chat */
+  say: (body: string) => void
+  persistSettings: (settings: Settings) => void
+  persistBlocks: (blocks: Block[]) => void
+  dismissedSet: () => Set<string>
+  storage: Pick<StoragePort, 'loadSyncMap' | 'deleteSyncForCalendar'>
+}
+
+export function cycleVisibility(d: CalendarDeps, calId: string, tag: VisibleTag): void {
+  const s = d.get()
+  const order = ['details', 'busy', 'hidden'] as const
+  const row = s.settings.matrix[calId] ?? { ...NEW_CALENDAR_DEFAULTS }
+  const next = order[(order.indexOf(row[tag]) + 1) % order.length]
+  const settings: Settings = {
+    ...s.settings,
+    matrix: { ...s.settings.matrix, [calId]: { ...row, [tag]: next } },
+  }
+  d.set({ settings })
+  d.persistSettings(settings)
+  /* matrix edits apply on next sync (acceptance #6) — pull it forward */
+  if (s.settings.calendars.find((c) => c.id === calId)?.kind === 'live') {
+    d.set({ lastSyncAt: 0 })
+  }
+}
+
+export function cycleDefaultTag(d: CalendarDeps, calId: string): void {
+  const s = d.get()
+  const order: VisibleTag[] = ['work', 'private', 'health']
+  const settings: Settings = {
+    ...s.settings,
+    calendars: s.settings.calendars.map((c) =>
+      c.id === calId
+        ? {
+            ...c,
+            defaultTag: order[(order.indexOf(c.defaultTag ?? 'work') + 1) % order.length],
+          }
+        : c
+    ),
+  }
+  d.set({ settings })
+  d.persistSettings(settings)
+  d.set({ lastSyncAt: 0 })
+}
+
+export function importIcs(d: CalendarDeps, fileName: string, text: string): void {
+  const s = d.get()
+  const now = new Date(s.nowMs)
+  const win = syncWindow(now)
+  const windowStart = fromDayKey(win.startKey)
+  const windowEnd = fromDayKey(win.endKey)
+  let result: ReturnType<typeof icsToRemoteEvents>
+  try {
+    const probableOwner = /@/.test(fileName) ? fileName.replace(/\.ics$/i, '') : undefined
+    result = icsToRemoteEvents(text, '', windowStart, windowEnd, probableOwner) // calId set below
+  } catch {
+    d.say(`That file didn't read as a calendar (.ics) — is it the right export?`)
+    return
+  }
+  /* one calendar entry per source name; re-import refreshes it */
+  const sourceName = result.calName ?? fileName.replace(/\.ics$/i, '')
+  const calId = `ics:${sourceName}`
+  const events = result.events.map((e) => ({ ...e, calId }))
+
+  let settings = d.get().settings
+  let cal = settings.calendars.find((c) => c.id === calId)
+  if (!cal) {
+    cal = {
+      id: calId,
+      name: `ICS · ${sourceName}`,
+      who: 'imported · snapshot',
+      provider: 'ics',
+      kind: 'import',
+      defaultTag: 'work',
+      readOnly: true,
+    }
+    settings = {
+      ...settings,
+      calendars: [...settings.calendars, cal],
+      matrix: { ...settings.matrix, [calId]: { ...NEW_CALENDAR_DEFAULTS } },
+    }
+    d.set({ settings })
+    d.persistSettings(settings)
+  }
+
+  const before = d.get().blocks
+  const merged = mergePull(before, events, [cal], win, d.dismissedSet())
+  d.set({ blocks: merged.blocks })
+  d.persistBlocks(merged.blocks)
+
+  const optionalCount = events.filter((e) => e.optional).length
+  /* all-day entries arrive as day labels now (#27) — only monthly/yearly
+     rules still stay out */
+  const allDayCount = events.filter((e) => e.allDay).length
+  const skipped =
+    result.skippedRules > 0
+      ? ` (skipped ${result.skippedRules} monthly/yearly-recurring — they don't sit on the day grid)`
+      : ''
+  /* a re-import that changes nothing says the events are already here (task 89):
+     "0 events landed" read as a failure */
+  const inWeek = merged.blocks.filter(
+    (b) => b.calendarRefs?.includes(calId) && b.dayKey >= win.startKey && b.dayKey < win.endKey
+  ).length
+  const landed =
+    merged.added || merged.updated || merged.removed || !inWeek
+      ? `${merged.added} event${merged.added === 1 ? '' : 's'} in this window landed in the week${merged.updated ? `, ${merged.updated} updated` : ''}${merged.removed ? `, ${merged.removed} gone since last import` : ''}`
+      : `its ${inWeek} event${inWeek === 1 ? ' in this window is' : 's in this window are'} already in the week, up to date`
+  d.say(
+    `Imported ${sourceName} — ${landed}${optionalCount ? `, ${optionalCount} tentative/free (thin tint — they don't hold time)` : ''}${allDayCount ? `, ${allDayCount} all-day (a label on the day — no time held)` : ''}${skipped}. They're calendar facts: I plan around them, never over them.`
+  )
+}
+
+/** `s` is the state as the tap found it, before the chunk's load. */
+export async function connectGoogle(d: CalendarDeps, s: MewState): Promise<void> {
+  try {
+    const acct = googleAccount(s.settings.googleClientId.trim())
+    await acct.authorize(true)
+    const all = await acct.listCalendars()
+    const connected = new Set(s.settings.calendars.map((c) => c.id))
+    d.set({ googlePicker: all.filter((c) => !connected.has(c.id)), needsReconnect: false })
+  } catch (e) {
+    d.set({ syncError: e instanceof Error ? e.message : 'sign-in failed' })
+  } finally {
+    d.set({ connecting: false })
+  }
+}
+
+/** `s` is the state as the tap found it, before the chunk's load. */
+export async function reconnectGoogle(d: CalendarDeps, s: MewState): Promise<void> {
+  try {
+    /* same memoized account (and so the same token slot) connectGoogle
+       uses — the click is the consent, so interactive is honest here */
+    await googleAccount(s.settings.googleClientId.trim()).authorize(true)
+    d.set({ needsReconnect: false })
+    void d.get().syncNow() // catch the week up right away
+  } catch (e) {
+    d.set({ syncError: e instanceof Error ? e.message : 'sign-in failed' })
+  } finally {
+    d.set({ connecting: false })
+  }
+}
+
+export function addGoogleCalendar(d: CalendarDeps, cal: RemoteCalendar): void {
+  const s = d.get()
+  const entry = {
+    id: cal.id,
+    /* label by the calendar's real name/email — for a primary that's the
+       account address (e.g. "you@acme.com"), so a work account reads as
+       work, not a generic "Primary" that hid which account it was (#cal). */
+    name: `Google · ${cal.summary}${cal.primary ? ' (primary)' : ''}`,
+    who: cal.readOnly ? 'live · read-only' : 'live · two-way',
+    provider: 'google' as const,
+    kind: 'live' as const,
+    defaultTag: 'work' as const,
+    readOnly: cal.readOnly,
+  }
+  const settings: Settings = {
+    ...s.settings,
+    calendars: [...s.settings.calendars, entry],
+    matrix: { ...s.settings.matrix, [cal.id]: { ...NEW_CALENDAR_DEFAULTS } },
+  }
+  d.set({
+    settings,
+    googlePicker: s.googlePicker?.filter((c) => c.id !== cal.id) ?? null,
+    lastSyncAt: 0, // sync on the next tick
+  })
+  d.persistSettings(settings)
+}
+
+export function disconnectCalendar(d: CalendarDeps, calId: string): void {
+  const s = d.get()
+  const wasLiveGoogle = s.settings.calendars.find((c) => c.id === calId)?.kind === 'live'
+  const settings: Settings = {
+    ...s.settings,
+    calendars: s.settings.calendars.filter((c) => c.id !== calId),
+    matrix: Object.fromEntries(Object.entries(s.settings.matrix).filter(([k]) => k !== calId)),
+  }
+  /* drop this calendar's inbound blocks from the week; a meeting another
+     connected calendar also carries stays, following that copy (#80) */
+  const { blocks } = dropCalendar(s.blocks, calId)
+  /* no live google left ⇒ nothing to reconnect to — the pause dies with it */
+  const liveLeft = settings.calendars.some((c) => c.kind === 'live' && c.provider === 'google')
+  d.set({ settings, blocks, ...(liveLeft ? {} : { needsReconnect: false }) })
+  d.persistSettings(settings)
+  d.persistBlocks(blocks)
+  if (!wasLiveGoogle) return // .ics imports have nothing remote to clean up
+  /* best-effort: remove the events MEW pushed there, then forget the ledger */
+  void (async () => {
+    try {
+      const map = (await d.storage.loadSyncMap()).filter((e) => e.calId === calId)
+      const acct = googleAccount(d.get().settings.googleClientId.trim())
+      await acct.authorize(false)
+      for (const e of map) await acct.deleteEvent(e.calId, e.eventId).catch(() => {})
+    } catch {
+      /* signed out — events stay on the remote calendar, harmless */
+    } finally {
+      await d.storage.deleteSyncForCalendar(calId).catch(() => {})
+    }
+  })()
+}

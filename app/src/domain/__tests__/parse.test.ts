@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { extractSeriesScope, parseCommand } from '../parse'
+import { extractSeriesScope, inferTag, parseCommand } from '../parse'
+import { dayKey } from '../time'
 
 // Tuesday, June 9 2026 — the design's canonical day.
 const NOW = new Date(2026, 5, 9, 9, 40)
@@ -750,7 +751,7 @@ describe('the day proposal (PLANNER slice 6)', () => {
       places: [
         { title: 'paperwork', tag: 'private', durationMin: 60, protected: true },
         { title: 'call the bank', tag: 'work', protected: true },
-        { title: 'gym', tag: 'private', protected: true },
+        { title: 'gym', tag: 'health', protected: true }, // fitness is health (task 103)
       ],
     })
     /* each task takes the tag the classifier gives it anywhere; a time,
@@ -770,7 +771,7 @@ describe('the day proposal (PLANNER slice 6)', () => {
     const titles = (t: string) => (ask(t) as { places: { title: string }[] }).places
     /* two timed tasks: two */
     expect(titles('plan my day: gym 1h and paperwork 30m')).toEqual([
-      { title: 'gym', tag: 'private', durationMin: 60, protected: true },
+      { title: 'gym', tag: 'health', durationMin: 60, protected: true },
       { title: 'paperwork', tag: 'private', durationMin: 30, protected: true },
     ])
     /* one task whose name holds "and": one */
@@ -786,5 +787,671 @@ describe('the day proposal (PLANNER slice 6)', () => {
       'paperwork',
       'call the bank',
     ])
+  })
+})
+
+/* A time range the owner states lands where it says: each form, on today,
+   tomorrow, a weekday and a date, with and without "for <title>". Read as
+   { dayKey, startMin, endMin, title } from NOW (Tuesday, June 9, 9:40).
+   Before task 71's fix every case in this table read wrong (64 of 64): the
+   range forms lost their time or kept it in the title, and the verbless
+   forms went to chat or to the inbox.
+   Already right then: a start with "at" behind the verb, pinned below as
+   the two "already right" cases. The last case here, words that only look
+   like a time, read right before and after. */
+describe('the keyless floor reads a stated time where it says', () => {
+  const keyOf = (offset = 0) => dayKey(new Date(2026, 5, 9 + offset))
+  const landed = (text: string) => {
+    const out = parseCommand(text, NOW)
+    return out.kind === 'plan'
+      ? out.places!.map((p) => ({
+          dayKey: keyOf(p.dayOffset),
+          startMin: p.startMin,
+          endMin: p.startMin! + (p.durationMin ?? 60),
+          title: p.title,
+        }))
+      : out
+  }
+  const DAYS: [string, string][] = [
+    ['today', keyOf(0)],
+    ['tomorrow', keyOf(1)],
+    ['friday', keyOf(3)],
+    ['on june 15', keyOf(6)],
+  ]
+  /* the form, where the title goes ("…" before the day, or "for" after it), the span */
+  const FORMS: [string, number, number][] = [
+    ['block 14:00 to 15:00', 840, 900],
+    ['14:00-15:00', 840, 900],
+    ['from 2 to 3pm', 840, 900],
+    ['2pm to 3:30pm', 840, 930],
+    ['at 14:00 for 1h', 840, 900],
+    ['1h at 2pm', 840, 900],
+    ['14-15', 840, 900],
+  ]
+  const TABLE = FORMS.flatMap(([form, startMin, endMin]) =>
+    DAYS.flatMap(([day, key]) => [
+      [`${form} ${day} for paperwork`, key, startMin, endMin] as const,
+      [`${form} paperwork ${day}`, key, startMin, endMin] as const,
+    ])
+  )
+  it.each(TABLE)('"%s" -> %s %i-%i paperwork', (text, key, startMin, endMin) => {
+    expect(landed(text)).toEqual([{ dayKey: key, startMin, endMin, title: 'paperwork' }])
+  })
+
+  it.each([
+    ['block 1h at 2pm for paperwork', keyOf(0), 840, 900],
+    ['block paperwork at 14:00 friday', keyOf(3), 840, 900],
+  ] as const)('already right before the fix: "%s" -> %s %i-%i', (text, key, startMin, endMin) => {
+    expect(landed(text)).toEqual([{ dayKey: key, startMin, endMin, title: 'paperwork' }])
+  })
+
+  it.each([
+    ['block 12pm to 1pm for lunch', 720, 780, 'lunch'],
+    ['block 12am to 1am for backup', 0, 60, 'backup'],
+    ['block backup at 12am for 1h', 0, 60, 'backup'],
+    ['block review at 12pm for 30m', 720, 750, 'review'],
+    ['block 11-1 for lunch', 660, 780, 'lunch'],
+    ['block 20th of june 9:00-10:00 for taxes', 540, 600, 'taxes'],
+  ] as const)(
+    '12 am, 12 pm, a bare range and a day-month date: "%s"',
+    (text, startMin, endMin, title) => {
+      const [p] = landed(text) as {
+        dayKey: string
+        startMin: number
+        endMin: number
+        title: string
+      }[]
+      expect({ startMin: p.startMin, endMin: p.endMin, title: p.title }).toEqual({
+        startMin,
+        endMin,
+        title,
+      })
+    }
+  )
+
+  it('a range past midnight runs into the next day, one piece on each', () => {
+    expect(landed('block 23:00 to 01:00 tomorrow for deploy')).toEqual([
+      { dayKey: keyOf(1), startMin: 1380, endMin: 1440, title: 'deploy' },
+      { dayKey: keyOf(2), startMin: 0, endMin: 60, title: 'deploy' },
+    ])
+  })
+
+  it('an end before the start by more than half a day is asked about, in one line', () => {
+    expect(parseCommand('block 15:00 to 14:00 today for paperwork', NOW)).toEqual({
+      kind: 'chat',
+      reply:
+        '"15:00 to 14:00" ends before it starts. Did you mean 14:00–15:00? "block 14:00 to 15:00 for paperwork" puts it there.',
+    })
+  })
+
+  it('words that only look like a date or a range stay the title', () => {
+    expect(parseCommand('block 3 marbles', NOW).places![0].title).toBe('3 marbles')
+    expect(parseCommand('block 1-2h for reading', NOW).places![0]).toMatchObject({
+      title: 'reading',
+      durationMin: 120,
+    })
+    expect(parseCommand('block 1-2h for reading', NOW).places![0].startMin).toBeUndefined()
+  })
+})
+
+/* Near misses (review of #287): phrasings next to the forms above, each read
+   as [dayOffset, startMin, durationMin, title] from NOW (Tuesday, June 9).
+   Each row states the reading meant; the PR says which rows read wrong at
+   b011598 and on the RC. */
+describe('the keyless floor reads the near misses as meant', () => {
+  const read = (text: string) => {
+    const out = parseCommand(text, NOW)
+    return out.kind === 'plan'
+      ? out.places!.map((p) => [
+          p.dayOffset ?? null,
+          p.startMin ?? null,
+          p.durationMin ?? null,
+          p.title,
+        ])
+      : out.kind
+  }
+  const today = new Date(2026, 5, 9).getTime()
+  const on = (m: number, d: number) =>
+    Math.round((new Date(2027, m - 1, d).getTime() - today) / 864e5)
+
+  it.each([
+    ['block 2-3 hours for the deck', [[null, null, 180, 'deck']]],
+    ['block 2 to 3 hours for review', [[null, null, 180, 'review']]],
+    ['block 5 to 7 minutes for stretching', [[null, null, 7, 'stretching']]],
+  ] as const)('a length with a unit after a space stays a length: "%s"', (text, want) => {
+    expect(read(text)).toEqual(want)
+  })
+
+  it.each([
+    ['block 14:00 to 15:00 june 12 for paperwork', [[3, 840, 60, 'paperwork']]],
+    ['14:00-15:00 june 15 paperwork', [[6, 840, 60, 'paperwork']]],
+    ['block 9:30 may 3 for gardening', [[on(5, 3), 570, null, 'gardening']]],
+  ] as const)('a date right after a clock time is read: "%s"', (text, want) => {
+    expect(read(text)).toEqual(want)
+  })
+
+  it.each([
+    ['block 10am to 2 for deep work', [[null, 600, 240, 'deep work']]],
+    ['block 9am to 1 for deep work', [[null, 540, 240, 'deep work']]],
+    ['block 11:30 to 1 for lunch', [[null, 690, 90, 'lunch']]],
+    ['block 10pm to 11 for reading', [[null, 1320, 60, 'reading']]],
+    [
+      'block 9pm to 2 for deploy',
+      [
+        [null, 1260, 180, 'deploy'],
+        [1, 0, 120, 'deploy'],
+      ],
+    ],
+  ] as const)('a bare end hour is the half of the day after the start: "%s"', (text, want) => {
+    expect(read(text)).toEqual(want)
+  })
+
+  it.each([
+    [
+      'block 7 to 1 for the party',
+      [
+        [null, 1140, 300, 'party'],
+        [1, 0, 60, 'party'],
+      ],
+    ],
+    ['block 22:00 to 0:00 for deploy', [[null, 1320, 120, 'deploy']]],
+    ['block 11pm to 12am for deploy', [[null, 1380, 60, 'deploy']]],
+  ] as const)('every piece ends by midnight: "%s"', (text, want) => {
+    expect(read(text)).toEqual(want)
+  })
+
+  it.each([
+    ['block 1h at 9 may run long', [[null, 540, 60, 'may run long']]],
+    ['block 1h at 9 may 3 for gardening', [[on(5, 3), 540, 60, 'gardening']]],
+    ['block 1h on 9 may for gardening', [[on(5, 9), null, 60, 'gardening']]],
+    ['block the 9th of may for gardening', [[on(5, 9), null, null, 'gardening']]],
+  ] as const)(
+    '"may" after a number is a month with "on", an ordinal or "of": "%s"',
+    (text, want) => {
+      expect(read(text)).toEqual(want)
+    }
+  )
+
+  it.each([
+    ['block 2pm today for paperwork', [[0, 840, null, 'paperwork']]],
+    ['block 14:00 for paperwork', [[null, 840, null, 'paperwork']]],
+    ['block paperwork 2pm tomorrow', [[1, 840, null, 'paperwork']]],
+    ['block 9:30am tomorrow for standup', [[1, 570, null, 'standup']]],
+  ] as const)('one clock time said without "at" is the start: "%s"', (text, want) => {
+    expect(read(text)).toEqual(want)
+  })
+
+  it.each([
+    ['block 1h for the 3pm call prep', [[null, null, 60, '3pm call prep']]],
+    ['block deck 3h in the background due 1pm', [[null, null, 180, 'deck']]],
+    ['block paperwork before 5pm', [[null, null, null, 'paperwork before 5pm']]],
+  ] as const)(
+    'a time in the title, or after due or before, keeps its meaning: "%s"',
+    (text, want) => {
+      expect(read(text)).toEqual(want)
+    }
+  )
+
+  it.each([
+    'shift the deck to 3-4',
+    'shift the deck to 3pm-4pm',
+    'read chapters 2-3 tonight',
+    'review pages 10-12',
+  ])(
+    'without a verb, a range after "to" or plain numbers inside the words go to the inbox: "%s"',
+    (text) => {
+      expect(read(text)).toBe('capture')
+    }
+  )
+})
+
+/* Task 73: the first sentences owners type, read keyless (board 3420; rulings
+   3509 and 3687). The store tests in keyless-floor-73.test.ts follow each one
+   through to the week. */
+describe('task 73: what owners type first', () => {
+  it('a bare "forget that" or "forget it" asks which rule to let go', () => {
+    expect(parseCommand('forget that', NOW)).toEqual({ kind: 'forget' })
+    expect(parseCommand('forget it', NOW)).toEqual({ kind: 'forget' })
+    expect(parseCommand('forget lunch', NOW)).toEqual({
+      kind: 'forget',
+      forget: { match: 'lunch' },
+    })
+  })
+
+  it.each(['work is my top priority', 'work matters most', 'work comes first'])(
+    '"%s" puts work first, as said',
+    (text) => {
+      expect(parseCommand(text, NOW)).toEqual({
+        kind: 'priorities',
+        priorities: { op: 'move', match: 'work', to: 1 },
+      })
+    }
+  )
+
+  it('"put work first" is the same move, read from a rank said alone', () => {
+    expect(parseCommand('put work first', NOW)).toEqual({
+      kind: 'priorities',
+      priorities: { op: 'move', match: 'work', to: 1, named: false },
+    })
+  })
+
+  it.each(['partner time', 'personal time', 'family time'])('"%s" is personal time', (title) => {
+    expect(parseCommand(`plan ${title} 2h tomorrow`, NOW).places![0]).toMatchObject({
+      title,
+      tag: 'private',
+    })
+  })
+
+  it('"next friday" said on a Friday is a week on, with "next" out of the title (ruling 3509)', () => {
+    const at = (y: number, m: number, d: number) => new Date(y, m - 1, d, 10)
+    const read = (text: string, now: Date) => parseCommand(text, now).places![0]
+    /* said on Friday 1 January 2027: Friday 8 January */
+    expect(read('block review next friday at 14:00', at(2027, 1, 1))).toEqual(
+      expect.objectContaining({ title: 'review', dayOffset: 7, startMin: 840, aWeekOn: true })
+    )
+    /* on any other day it is the coming Friday, as the parser read it before:
+       Thursday 31 December -> tomorrow, Monday 28 December -> Friday 1 January */
+    for (const [now, offset] of [
+      [at(2026, 12, 31), 1],
+      [at(2026, 12, 28), 4],
+    ] as const) {
+      const p = read('block review next friday at 14:00', now)
+      expect([p.title, p.dayOffset, p.aWeekOn]).toEqual(['review', offset, undefined])
+    }
+    /* a plain "friday" said on a Friday is today */
+    expect(read('block review friday at 14:00', at(2027, 1, 1)).dayOffset).toBe(0)
+  })
+
+  it('"add" asks for a new block, "block" may reuse one by the name (ruling 3687)', () => {
+    expect(parseCommand('add paperwork 1h tomorrow', NOW).places![0].fresh).toBe(true)
+    expect(parseCommand('block paperwork 1h tomorrow', NOW).places![0].fresh).toBeUndefined()
+  })
+})
+
+/* Ruling 3988 (reviewer-gate's yellow on #287, 3984): a dot before the
+   minutes with am/pm, a bare single hour, and the root tags (day-one table,
+   board 4032: A-tags). From NOW, Tuesday, June 9. */
+describe('ruling 3988: a dotted time, a bare hour, and the root tags', () => {
+  const read = (text: string) =>
+    parseCommand(text, NOW).places!.map((p) => [
+      p.dayOffset ?? null,
+      p.startMin ?? null,
+      p.durationMin ?? null,
+      p.title,
+      p.halfDay ?? false,
+    ])
+
+  it.each([
+    ['block paperwork at 2.30pm', [[null, 870, null, 'paperwork', false]]],
+    ['block 2.30pm today for paperwork', [[0, 870, null, 'paperwork', false]]],
+    ['block 2.30pm to 3.30pm for paperwork', [[null, 870, 60, 'paperwork', false]]],
+  ] as const)('a dot before the minutes, with am/pm, is a clock time: "%s"', (text, want) => {
+    expect(read(text)).toEqual(want)
+  })
+
+  it.each([
+    ['block gym at 7', [[null, 1140, null, 'gym', true]]],
+    ['block paperwork tomorrow at 4', [[1, 960, null, 'paperwork', true]]],
+    ['block review at 1 for 30m', [[null, 780, 30, 'review', true]]],
+  ] as const)('a bare hour from 1 to 7 is the afternoon, marked as a guess: "%s"', (text, want) => {
+    expect(read(text)).toEqual(want)
+  })
+
+  it.each([
+    ['block paperwork at 9', [[null, 540, null, 'paperwork', false]]],
+    ['block lunch at 12', [[null, 720, null, 'lunch', false]]],
+    ['block paperwork at 7am', [[null, 420, null, 'paperwork', false]]],
+  ] as const)('an hour from 8, or am/pm, reads as said: "%s"', (text, want) => {
+    expect(read(text)).toEqual(want)
+  })
+
+  it.each(['fitness', 'workout', 'exercise', 'partner time', 'personal time'])(
+    '%s is personal, never work',
+    (title) => {
+      expect(inferTag(title)).not.toBe('work')
+    }
+  )
+})
+
+/* Round of #287 (round-287.md, item 1): a polite lead-in before the block
+   verb reads as the verb form. From NOW, Tuesday, June 9. */
+describe('round of #287: a polite ask is the ask', () => {
+  const read = (text: string) => {
+    const out = parseCommand(text, NOW)
+    return out.kind === 'plan'
+      ? out.places!.map((p) => [
+          p.dayOffset ?? null,
+          p.startMin ?? null,
+          p.durationMin ?? null,
+          p.title,
+        ])
+      : out.kind
+  }
+
+  it.each([
+    ['may I block 14:00 to 15:00 for paperwork', [[null, 840, 60, 'paperwork']]],
+    ['can I block 14:00 to 15:00 for paperwork', [[null, 840, 60, 'paperwork']]],
+    ['please block 14:00 to 15:00 for paperwork', [[null, 840, 60, 'paperwork']]],
+    ['can you block 2pm today for paperwork', [[0, 840, null, 'paperwork']]],
+    ['could you schedule paperwork tomorrow at 10', [[1, 600, null, 'paperwork']]],
+    ['I want to block paperwork tomorrow at 10', [[1, 600, null, 'paperwork']]],
+    ["I'd like to add paperwork at 14:00 tomorrow", [[1, 840, null, 'paperwork']]],
+    ["let's plan paperwork tomorrow at 10", [[1, 600, null, 'paperwork']]],
+  ] as const)('"%s" reads as the verb form', (text, want) => {
+    expect(read(text)).toEqual(want)
+  })
+
+  it('"may I block 14:00 to 15:00" reads exactly as "block 14:00 to 15:00" does', () => {
+    expect(parseCommand('may I block 14:00 to 15:00', NOW)).toEqual(
+      parseCommand('block 14:00 to 15:00', NOW)
+    )
+  })
+
+  it.each([
+    ["may I ask what's on at 14:00", 'capture'],
+    ['can you believe it is 15:00', 'chat'],
+  ] as const)('guard: "%s" keeps its reading', (text, kind) => {
+    expect(read(text)).toBe(kind)
+  })
+})
+
+/* Review of #292 (comment 8211830465): a stated morning, a question, the
+   personal phrases, and "at 2.30". Each row was red on 0a291dd. */
+describe('review of #292: a stated morning, a question, and the phrases', () => {
+  const read = (text: string) =>
+    parseCommand(text, NOW).places!.map((p) => [
+      p.dayOffset ?? null,
+      p.startMin ?? null,
+      p.durationMin ?? null,
+      p.title,
+      p.halfDay ?? false,
+    ])
+
+  it.each([
+    ['block gym at 7 tomorrow morning', [[1, 420, null, 'gym', false]]],
+    ['block gym at 6 in the morning', [[null, 360, null, 'gym', false]]],
+    ['block gym at 6 this morning', [[null, 360, null, 'gym', false]]],
+    ['block gym at 7 a.m.', [[null, 420, null, 'gym', false]]],
+  ] as const)('a stated morning is the morning: "%s"', (text, want) => {
+    expect(read(text)).toEqual(want)
+  })
+
+  it.each([
+    ['block paperwork at 2.30', [[null, 870, null, 'paperwork', true]]],
+    ['block paperwork at 4:30', [[null, 990, null, 'paperwork', true]]],
+    ['block paperwork tomorrow at 1.15', [[1, 795, null, 'paperwork', true]]],
+    ['block paperwork at 9.30', [[null, 570, null, 'paperwork', false]]],
+  ] as const)('a time with minutes from 1 to 7 reads as a bare hour does: "%s"', (text, want) => {
+    expect(read(text)).toEqual(want)
+  })
+
+  it.each([
+    ['block paperwork at 4:30am', [[null, 270, null, 'paperwork', false]]],
+    ['block gym at 7 in the evening', [[null, 1140, null, 'gym', true]]],
+  ] as const)('guard: "%s" keeps its reading', (text, want) => {
+    expect(read(text)).toEqual(want)
+  })
+
+  it.each([
+    'what matters most',
+    'what comes first',
+    'who comes first',
+    'nothing matters most',
+    'does work come first',
+    'what is my top priority',
+    'it comes first',
+  ])('a question or a pronoun moves no priority: "%s"', (text) => {
+    const out = parseCommand(text, NOW)
+    expect(out.kind === 'priorities' ? out.priorities!.op : out.kind).not.toBe('move')
+  })
+
+  it('guard: "family comes first" still puts family first', () => {
+    expect(parseCommand('family comes first', NOW)).toEqual({
+      kind: 'priorities',
+      priorities: { op: 'move', match: 'family', to: 1 },
+    })
+  })
+
+  it.each(['partner meeting', 'personal development plan', 'partner review'])(
+    '"%s" is work',
+    (title) => {
+      expect(inferTag(title)).toBe('work')
+    }
+  )
+
+  it.each([
+    'partner time',
+    'personal time',
+    'me time',
+    'me-time',
+    'time with my partner',
+    'time with partner',
+  ])('"%s" is personal', (title) => {
+    expect(inferTag(title)).toBe('private')
+  })
+})
+
+/* Review of #292 at c86bc85 (comment 8212802202) and ruling 4329: a time
+   written another way, and a lead-in on a question. Each row was red on
+   c86bc85, or is a guard kept with it. */
+describe('review of #292, round 2: the same time written another way, a lead-in on a question', () => {
+  const read = (text: string) => {
+    const out = parseCommand(text, NOW)
+    return out.kind === 'plan'
+      ? out.places!.map((p) => [
+          p.dayOffset ?? null,
+          p.startMin ?? null,
+          p.durationMin ?? null,
+          p.title,
+          p.halfDay ?? false,
+        ])
+      : out.kind
+  }
+
+  it.each([
+    ['add gym at 07:30', [[null, 450, null, 'gym', false]]],
+    ['block gym at 06:15 tomorrow', [[1, 375, null, 'gym', false]]],
+    ['add gym at 05:00', [[null, 300, null, 'gym', false]]],
+  ] as const)('a zero-padded hour is said as meant: "%s"', (text, want) => {
+    expect(read(text)).toEqual(want)
+  })
+
+  it.each([
+    ['schedule run at 7:30 a.m.', [[null, 450, null, 'run', false]]],
+    ['add run tomorrow at 6:45 a.m.', [[1, 405, null, 'run', false]]],
+    ['add paperwork at 2.30 a.m.', [[null, 150, null, 'paperwork', false]]],
+    ['block paperwork at 2.30 a.m.', [[null, 150, null, 'paperwork', false]]],
+    ['block gym at 7 p.m.', [[null, 1140, null, 'gym', false]]],
+    /* verbless, as on #287's head: an inbox capture, at no evening time */
+    ['run tomorrow at 6:45 a.m.', 'capture'],
+    ['paperwork at 2.30 a.m.', 'capture'],
+  ] as const)('a.m. and p.m. with dots read as am and pm: "%s"', (text, want) => {
+    expect(read(text)).toEqual(want)
+  })
+
+  it.each([
+    ['can I add something?', 'chat'],
+    ['can you schedule something for me', 'chat'],
+    ['could you block some time for me tomorrow', 'chat'],
+    ['can I block tomorrow afternoon?', 'chat'],
+    ['can you add up my hours this week', 'chat'],
+    ['can I plan around the dentist at 3?', 'chat'],
+    ['can you add a reminder to call mum', 'chat'],
+    ['please add eggs', 'capture'],
+    /* the wider lead-ins on a question */
+    ['would you add something?', 'chat'],
+    ['will you plan around the dentist at 3?', 'chat'],
+    ['hey can you add up my hours this week', 'chat'],
+    ['ok can I block tomorrow afternoon?', 'chat'],
+    ['please can you schedule something for me', 'capture'],
+    ['pls add something', 'capture'],
+    ['I want to block 1h for paperwork tomorrow', 'capture'],
+    ["I'd like to add paperwork 1h tomorrow", 'capture'],
+  ] as const)(
+    'a lead-in with no real title and time reads as it did before: "%s"',
+    (text, kind) => {
+      expect(read(text)).toBe(kind)
+    }
+  )
+
+  it.each([
+    ['can you add gym at 7 tomorrow?', [[1, 1140, null, 'gym', true]]],
+    ['can we block 14:00 to 15:00 for review', [[null, 840, 60, 'review', false]]],
+    ['I need to block paperwork at 10', [[null, 600, null, 'paperwork', false]]],
+    ['I would like to add gym at 18:00', [[null, 1080, null, 'gym', false]]],
+    ['may I block 14:00 to 15:00 for paperwork', [[null, 840, 60, 'paperwork', false]]],
+    ['could we block 14:00 to 15:00 for review', [[null, 840, 60, 'review', false]]],
+    ['would you block 14:00 to 15:00 for review', [[null, 840, 60, 'review', false]]],
+    ['will you schedule review at 10?', [[null, 600, null, 'review', false]]],
+    ['please can you add gym at 18:00', [[null, 1080, null, 'gym', false]]],
+    ['pls add gym at 18:00', [[null, 1080, null, 'gym', false]]],
+    ['ok add gym at 18:00 tomorrow', [[1, 1080, null, 'gym', false]]],
+    ['can you block out 14:00 to 15:00 for review', [[null, 840, 60, 'review', false]]],
+  ] as const)('a lead-in before a real title and a time is the ask: "%s"', (text, want) => {
+    expect(read(text)).toEqual(want)
+  })
+})
+
+/* Review of #292 at aab12ed (comment 8213874516) and the manager's ruling
+   4473: the table of spellings one time comes in (space or none, dots or
+   none, caps, zero pad), and one lead-in as a statement, a question and a
+   choice. Written before the fix. */
+describe('review of #292, round 3: the spelling table and the lead-in table', () => {
+  const read = (text: string) => {
+    const out = parseCommand(text, NOW)
+    return out.kind === 'plan'
+      ? out.places!.map((p) => [p.dayOffset ?? null, p.startMin ?? null, p.title])
+      : out.kind
+  }
+
+  it.each([
+    ['7:30pm', 1170],
+    ['7:30 pm', 1170],
+    ['7:30p.m.', 1170],
+    ['7:30 p.m.', 1170],
+    ['7:30 P.M.', 1170],
+    ['7:30PM', 1170],
+    ['7.30pm', 1170],
+    ['7.30 p.m.', 1170],
+    ['7pm', 1140],
+    ['7 pm', 1140],
+    ['7p.m.', 1140],
+    ['7 p.m.', 1140],
+    ['7P.M.', 1140],
+    ['7:30a.m.', 450],
+    ['7:30 a.m.', 450],
+    ['7a.m.', 420],
+    ['7 a.m.', 420],
+    ['07:30', 450],
+    ['07:30pm', 1170],
+    ['19:30', 1170],
+  ] as const)('"add gym at %s" holds %i, titled gym', (time, start) => {
+    expect(read(`add gym at ${time}`)).toEqual([[null, start, 'gym']])
+  })
+
+  it('a glued p.m. with a day after it keeps both', () => {
+    expect(read('add gym at 7:30p.m. tomorrow')).toEqual([[1, 1170, 'gym']])
+  })
+
+  it.each([
+    /* one lead-in: a statement, a question, a choice */
+    ['can you add gym at 6pm', [[null, 1080, 'gym']]],
+    ['can you add gym at 6pm?', [[null, 1080, 'gym']]],
+    ['can you add gym at 6pm or 7pm?', 'chat'],
+    /* a choice, or a second clause after the time, is a question (ruling 4473) */
+    ['can I add gym at 6pm or is the afternoon full?', 'chat'],
+    ['can you add a meeting at 3pm or 4pm?', 'chat'],
+    ['can you schedule gym at 6pm tomorrow, or is that too late?', 'chat'],
+    ['could you add gym at 6pm if the evening is free?', 'chat'],
+    ['can you add gym at 6pm so I can rest?', 'chat'],
+    /* a time, a day or a length after a comma is the same ask (review of b68569f) */
+    ['can you add deep work tomorrow at 9, 2 hours', [[1, 540, 'deep work']]],
+    ['can you add gym at 6pm, tomorrow', [[1, 1080, 'gym']]],
+    ['can you add gym at 6pm, 1h', [[null, 1080, 'gym']]],
+    ['can you add gym at 6pm, 45 mins', [[null, 1080, 'gym']]],
+    ['can you add gym tomorrow, at 6pm', [[1, 1080, 'gym']]],
+    /* the plain ask too: the day after the comma is the block's (b68569f: today) */
+    ['add gym at 6pm, tomorrow', [[1, 1080, 'gym']]],
+    /* and the near misses: more than a spec after the comma is a second clause */
+    ['can you add gym at 6pm, then remind me', 'chat'],
+    ['can you add gym at 6pm, tomorrow is busy', 'chat'],
+    ['can you add gym at 6pm, 2 hours if possible', 'chat'],
+  ] as const)('a lead-in as a statement, a question or a choice: "%s"', (text, want) => {
+    expect(read(text)).toEqual(want)
+  })
+
+  /* review of #292 at b0a4772: a part joins only what the parser reads in it,
+     and the length is checked wherever the ask says one */
+  const withLen = (text: string) => {
+    const out = parseCommand(text, NOW)
+    return out.kind === 'plan'
+      ? out.places!.map((p) => [
+          p.dayOffset ?? null,
+          p.startMin ?? null,
+          p.durationMin ?? null,
+          p.title,
+        ])
+      : out.kind
+  }
+  it.each([
+    /* the six rows of the review */
+    ['add gym at 6pm, for 45 mins', [[null, 1080, 45, 'gym']]],
+    ['add gym at 6pm for 45 mins', [[null, 1080, 45, 'gym']]],
+    ['add lunch at 12, for an hour', [[null, 720, 60, 'lunch']]],
+    ['add gym at 6pm, next week', [[null, 1080, null, 'gym']]],
+    ['block focus 9-11, 1-3', [[null, 540, 120, 'focus']]],
+    ['block deep work at 9, 10 and 11', [[null, 540, null, 'deep work']]],
+    /* the lengths the earlier rows said, now checked */
+    ['can you add gym at 6pm, 45 mins', [[null, 1080, 45, 'gym']]],
+    ['can you add gym at 6pm, 1h', [[null, 1080, 60, 'gym']]],
+    ['can you add deep work tomorrow at 9, 2 hours', [[1, 540, 120, 'deep work']]],
+    /* the nearby phrasings */
+    ['add lunch at 12 for an hour', [[null, 720, 60, 'lunch']]],
+    ['add lunch at 12, for half an hour', [[null, 720, 30, 'lunch']]],
+    ['add gym at 6pm, 2 hrs', [[null, 1080, 120, 'gym']]],
+    ['add gym at 6pm, for 1 hour', [[null, 1080, 60, 'gym']]],
+    ['add gym at 6pm, for 30 minutes', [[null, 1080, 30, 'gym']]],
+    ['add gym at 6pm, on friday', [[3, 1080, null, 'gym']]],
+    ['add gym, tomorrow at 6pm', [[1, 1080, null, 'gym']]],
+    ['add gym at 6, in the morning', [[null, 360, null, 'gym']]],
+    ['add gym at 6pm, tomorrow, 45 mins', [[1, 1080, 45, 'gym']]],
+  ] as const)('a part after a comma joins only what the parser reads: "%s"', (text, want) => {
+    expect(withLen(text)).toEqual(want)
+  })
+
+  /* review of #292 at 0acf6fe: a length takes its "of" with it, and "the one
+     hour …" is a name */
+  it.each([
+    ['add an hour of piano at 7pm', [[null, 1140, 60, 'piano']]],
+    ['block 45 mins of stretching tomorrow', [[1, null, 45, 'stretching']]],
+    ['add 30 min of yoga at 6pm', [[null, 1080, 30, 'yoga']]],
+    ['add one hour of reading', [[null, null, 60, 'reading']]],
+    ['add half an hour of email at 3', [[null, 900, 30, 'email']]],
+    ['add the one hour challenge at 5pm', [[null, 1020, null, 'one hour challenge']]],
+    ['add the one hour challenge', [[null, null, null, 'one hour challenge']]],
+    /* the nearby rows keep their reading */
+    ['gym for one hour at 6pm', [[null, 1080, 60, 'gym']]],
+    ['add an hour long call at 4pm', [[null, 960, 60, 'long call']]],
+  ] as const)('a length leaves the title whole: "%s"', (text, want) => {
+    expect(withLen(text)).toEqual(want)
+  })
+
+  it.each([
+    ['can you add gym at 6pm please?', [[null, 1080, 'gym']]],
+    ['add gym at 6pm please', [[null, 1080, 'gym']]],
+    ['add gym at 6pm pls', [[null, 1080, 'gym']]],
+    ['add gym at 6pm, thanks', [[null, 1080, 'gym']]],
+    ['can I add gym at 6pm to the calendar?', [[null, 1080, 'gym']]],
+    ['add gym at 6pm to my calendar', [[null, 1080, 'gym']]],
+    ['block review at 10 on my calendar', [[null, 600, 'review']]],
+    ['add gym in my calendar at 6pm', [[null, 1080, 'gym']]],
+    ['add gym to my diary at 6pm', [[null, 1080, 'gym']]],
+    /* "in my diary" can be what the block is about */
+    ['add write in my diary at 9pm', [[null, 1260, 'write in my diary']]],
+    /* the same words outside a block's title read as before */
+    ['what is on my calendar today', 'list'],
+    ['move paperwork to the week after', 'move'],
+  ] as const)('a tail is out of the title on both paths: "%s"', (text, want) => {
+    expect(read(text)).toEqual(want)
   })
 })
