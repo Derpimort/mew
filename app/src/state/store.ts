@@ -121,8 +121,9 @@ import {
   recordFired,
   type EngineState,
 } from '../domain/nudges/engine'
-import type { NudgeInstance } from '../domain/nudges/library'
+import { slotDayWord, type NudgeInstance } from '../domain/nudges/library'
 import { coalesceNudges } from '../domain/nudges/queue'
+import { settleQueued } from '../domain/nudges/morning'
 import { createDexieStorage, type StoragePort } from '../adapters/storage'
 import {
   brainRecordsOn,
@@ -5870,6 +5871,38 @@ export const useMew = create<MewState>((set, get) => {
     burnScaffoldKey(target, s.nowMs)
   }
 
+  /** The nudge engine's view of this moment: the week, the lived history
+      and the rituals' times, as the tick reads them. */
+  function nudgeCtxNow() {
+    const s = get()
+    const now = new Date(s.nowMs)
+    const todayKey = dayKey(now)
+    const lived = livedMemory(s)
+    return buildCtx(
+      {
+        nowMs: s.nowMs,
+        nowMin: minOfDay(now),
+        todayKey,
+        blocks: s.blocks,
+        agg: aggregates(lived, now),
+        events: lived,
+        captures: s.captures,
+        idleMin: (s.nowMs - s.lastActivityMs) / 60000,
+        interruptionsLastHour: interruptionsLastHour(s.memory, s.nowMs),
+        guardUntilMin: s.guardDayKey === todayKey ? s.guardUntilMin : null,
+        quietStartMin: s.settings.quietHours.startMin,
+        briefMin: s.settings.briefMin,
+        wrapMin: s.settings.wrapMin,
+        weeklyRitualMin: s.settings.weeklyRitualMin,
+        prefs: activePrefsFrom(s.memory, brainOn() ? brainPrefs : null),
+        brainLinks: brainOn() ? brainLinks?.pairs : undefined,
+        brainWeekLines: weekColor?.day === todayKey ? weekColor.lines : undefined,
+        personRecall,
+      },
+      s.engine
+    )
+  }
+
   function runTickEngine(opts?: { skipLearn?: boolean }) {
     /* task 103: the life pass, first, so the brief and every count below read
        the tags right; it waits while "undo that" could still act */
@@ -5889,35 +5922,10 @@ export const useMew = create<MewState>((set, get) => {
     const now = new Date(s.nowMs)
     const todayKey = dayKey(now)
     const nowMin = minOfDay(now)
-    const lived = livedMemory(s)
-    const agg = aggregates(lived, now)
-    const guardActive = s.guardDayKey === todayKey ? s.guardUntilMin : null
     primeBrainLinks(s, todayKey, nowMin, now)
     primeWeekColor(todayKey, now)
     primePersonRecall(s, todayKey, nowMin)
-    const ctx = buildCtx(
-      {
-        nowMs: s.nowMs,
-        nowMin,
-        todayKey,
-        blocks: s.blocks,
-        agg,
-        events: lived,
-        captures: s.captures,
-        idleMin: (s.nowMs - s.lastActivityMs) / 60000,
-        interruptionsLastHour: interruptionsLastHour(s.memory, s.nowMs),
-        guardUntilMin: guardActive,
-        quietStartMin: s.settings.quietHours.startMin,
-        briefMin: s.settings.briefMin,
-        wrapMin: s.settings.wrapMin,
-        weeklyRitualMin: s.settings.weeklyRitualMin,
-        prefs: activePrefsFrom(s.memory, brainOn() ? brainPrefs : null),
-        brainLinks: brainOn() ? brainLinks?.pairs : undefined,
-        brainWeekLines: weekColor?.day === todayKey ? weekColor.lines : undefined,
-        personRecall,
-      },
-      s.engine
-    )
+    const ctx = nudgeCtxNow()
     const fired = evaluateTick(ctx)
     for (const n of fired) {
       markFired(n, s.nowMs)
@@ -11204,12 +11212,16 @@ export const useMew = create<MewState>((set, get) => {
         clearReferent() // a new day: yesterday's "it" no longer means anything (#320)
       }
 
-      /* quiet hours over → flush the queue into chat (morning catch-up) */
+      /* quiet hours over → flush the queue into chat (morning catch-up), each
+         line checked against this morning first: what was about a day that
+         has ended stays with it, an offer is made again from the week as it
+         is now, and one of a kind speaks per subject */
       const s = get()
       const nowMin = minOfDay(new Date(nowMs))
       if (s.queuedNudges.length && !inQuietHours(nowMin, s.settings.quietHours)) {
-        post(s.queuedNudges)
+        const due = settleQueued(s.queuedNudges, nudgeCtxNow())
         set({ queuedNudges: [] })
+        if (due.length) post(due)
       }
 
       /* background calendar sync every ~5 minutes when live calendars exist */
@@ -12326,10 +12338,12 @@ export const useMew = create<MewState>((set, get) => {
               endMin: target.endMin,
               ts: evTs,
             })
-            const dayLabel = toKey === addDaysKey(todayKey, 1) ? 'tomorrow' : fmtDowLong(toKey)
+            /* the words of the moment of the tap: a tap the next morning holds
+               it today, and the day is ahead rather than done */
+            const tonight = toKey > todayKey && minOfDay(new Date(s.nowMs)) >= 12 * 60
             post([
               mewMsg(
-                `Held — ${target.title.split('—')[0].trim()} lives ${dayLabel} at ${fmtTime(toStart)}. Let it go for tonight.`
+                `Held — ${target.title.split('—')[0].trim()} lives ${slotDayWord(toKey, todayKey)} at ${fmtTime(toStart)}.${tonight ? ' Let it go for tonight.' : ''}`
               ),
             ])
           }

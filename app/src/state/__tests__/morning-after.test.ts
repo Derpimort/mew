@@ -1,0 +1,242 @@
+/* The morning after: what MEW queued overnight is checked again before it
+   posts. A MEW left open overnight (the desktop's normal state) queues what
+   it makes inside quiet hours (18:30–08:30) and posts it when they end. Each
+   line it posts then is true THAT morning: a line about a day that has ended
+   stays with that day, one offer of a kind speaks per subject, and a queued
+   offer is made again from the week as it is at 08:30. All through the real
+   store's tick, the clock shifted the way a night passes. Fixtures are
+   neutral. */
+
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import {
+  aiAdapterMock,
+  brainMock,
+  desktopMock,
+  freshStore,
+  notifyMock,
+  storageMock,
+} from './storeHarness'
+
+vi.mock('../../adapters/storage', () => storageMock())
+vi.mock('../../adapters/desktop', () => desktopMock())
+vi.mock('../../adapters/notify', () => notifyMock())
+vi.mock('../../adapters/brain/gbrainHttp', () => brainMock())
+vi.mock('../../adapters/model/aiAdapter', () => aiAdapterMock())
+
+import { useMew } from '../store'
+import { dayKey } from '../../domain/time'
+import type { Block, ChatMessage, MemoryEvent } from '../../domain/types'
+
+const pristine = useMew.getState()
+const st = () => useMew.getState()
+
+const WED = '2026-06-10'
+const THU = '2026-06-11'
+const SUN = '2026-06-14'
+const MON = '2026-06-15'
+const at = (day: string, h: number, m = 0) => {
+  const d = new Date(`${day}T00:00:00`)
+  d.setHours(h, m)
+  return d
+}
+/** one tick of the store's clock at `d`, the owner at the screen */
+function tickAt(d: Date) {
+  vi.setSystemTime(d)
+  useMew.setState({ lastActivityMs: d.getTime() })
+  st().tick()
+}
+/** a run of ticks a minute apart: the engine fires one nudge a tick */
+function minutes(day: string, h: number, from: number, to: number) {
+  for (let m = from; m <= to; m++) tickAt(at(day, h, m))
+}
+
+const block = (over: Partial<Block> & Pick<Block, 'id' | 'title' | 'dayKey'>): Block => ({
+  tag: 'work',
+  startMin: 9 * 60,
+  endMin: 10 * 60,
+  protected: false,
+  status: 'open',
+  calendarRefs: [],
+  estimateSource: 'user',
+  ...over,
+})
+
+/* three earlier days of 4 hours of finished deep work: a realistic best of
+   4h (three different pieces, so no habit reads as a rule to offer) */
+const pieces = ['Design work', 'Report writing', 'Data cleanup']
+const history: MemoryEvent[] = ['2026-06-03', '2026-06-04', '2026-06-05'].map((day, i) => ({
+  id: `done-${i}`,
+  ts: at(day, 13).getTime(),
+  kind: 'completed',
+  dayKey: day,
+  tag: 'work',
+  title: pieces[i],
+  startMin: 9 * 60,
+  plannedMin: 240,
+  deep: true,
+}))
+
+const nudges = (type?: string): ChatMessage[] =>
+  st().chat.filter((m) => m.role === 'nudge' && (!type || m.nudgeType === type))
+const madeOn = (m: ChatMessage) => dayKey(new Date(m.ts))
+const blockNamed = (title: string, day: string) =>
+  st().blocks.find((b) => b.title === title && b.dayKey === day && b.status !== 'rolled')
+
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ['Date'] })
+})
+afterEach(() => {
+  vi.useRealTimers()
+})
+
+describe('the morning after: what MEW queued overnight is true at 08:30', () => {
+  /* Wednesday: letters waits at 21:00, a deck review is done. Thursday holds
+     6h of deep work (against a realistic 4h) with 12:00–13:00 and the
+     afternoon free. MEW is opened at 23:55 Wednesday and left open. */
+  async function wednesdayNight() {
+    vi.setSystemTime(at(WED, 23, 55))
+    await freshStore(useMew, {
+      at: at(WED, 23, 55),
+      pristine,
+      memory: history,
+      settings: { sustenance: 'off' },
+      blocks: [
+        block({ id: 'deck', title: 'Deck review', dayKey: WED, status: 'done' }),
+        block({ id: 'letters', title: 'Letters', dayKey: WED, startMin: 21 * 60, endMin: 22 * 60 }),
+        block({ id: 'spec', title: 'Spec review', dayKey: THU, startMin: 9 * 60, endMin: 12 * 60 }),
+        block({
+          id: 'roadmap',
+          title: 'Roadmap draft',
+          dayKey: THU,
+          startMin: 13 * 60,
+          endMin: 16 * 60,
+        }),
+      ],
+    })
+    minutes(WED, 23, 55, 59)
+    /* everything made tonight waits for the morning */
+    expect(nudges()).toEqual([])
+    expect(st().queuedNudges.length).toBeGreaterThan(0)
+  }
+
+  it("a line about a day that has ended stays with that day: Wednesday's brief, wrap and debrief stay out of Thursday", async () => {
+    await wednesdayNight()
+    const queuedTypes = st().queuedNudges.map((m) => m.nudgeType)
+    expect(queuedTypes).toEqual(
+      expect.arrayContaining(['debrief', 'evening-wrap', 'morning-brief'])
+    )
+
+    tickAt(at(THU, 8, 29))
+    tickAt(at(THU, 8, 30))
+    tickAt(at(THU, 8, 31))
+    for (const type of ['morning-brief', 'evening-wrap', 'debrief']) {
+      expect(nudges(type).filter((m) => madeOn(m) === WED)).toEqual([])
+    }
+    /* Thursday's own brief, once */
+    expect(nudges('morning-brief').map(madeOn)).toEqual([THU])
+    expect(st().queuedNudges).toEqual([])
+  })
+
+  it("a proposal for Wednesday's evening, made in its quiet hours, stays with Wednesday", async () => {
+    vi.setSystemTime(at(WED, 19, 0))
+    await freshStore(useMew, {
+      at: at(WED, 19, 0),
+      pristine,
+      memory: history,
+      blocks: [
+        block({ id: 'letters', title: 'Letters', dayKey: WED, startMin: 21 * 60, endMin: 22 * 60 }),
+      ],
+    })
+    /* the planner rides its own chunk: the day's pass runs once it is in */
+    tickAt(at(WED, 19, 1))
+    await vi.dynamicImportSettled()
+    tickAt(at(WED, 19, 2))
+    const proposal = st().queuedNudges.find((m) => m.role !== 'nudge')!
+    expect(proposal.body).toMatch(/^Today /)
+    expect(nudges()).toEqual([])
+
+    tickAt(at(THU, 8, 30))
+    tickAt(at(THU, 8, 31))
+    expect(st().chat.some((m) => m.id === proposal.id)).toBe(false)
+    expect(st().chat.filter((m) => madeOn(m) === WED)).toEqual([])
+  })
+
+  it('one offer of a kind per subject: the right-size made at 23:55 and the one made at 08:29 speak once, about today', async () => {
+    await wednesdayNight()
+    expect(st().queuedNudges.filter((m) => m.nudgeType === 'right-size')).toHaveLength(1)
+    tickAt(at(THU, 8, 29))
+    tickAt(at(THU, 8, 30))
+    tickAt(at(THU, 8, 31))
+    const sized = nudges('right-size')
+    expect(sized).toHaveLength(1)
+    expect(sized[0].body).toMatch(/deep work today;/)
+    expect(sized[0].payload).toEqual({ dayKey: THU })
+  })
+
+  it('the carry-over is made again at 08:30 from the week as it is: today, a span still free, and its receipt says what holds this morning', async () => {
+    await wednesdayNight()
+    const queued = st().queuedNudges.find((m) => m.nudgeType === 'close-loop')!
+    expect(queued.body).toBe(
+      "Letters isn't done — shall it live tomorrow at 12:00? Then let it go for tonight."
+    )
+    /* overnight, 12:00 Thursday is taken */
+    useMew.setState({
+      blocks: [
+        ...st().blocks,
+        block({
+          id: 'lunch',
+          title: 'Lunch with Sam',
+          dayKey: THU,
+          startMin: 12 * 60,
+          endMin: 13 * 60,
+        }),
+      ],
+    })
+    tickAt(at(THU, 8, 30))
+    tickAt(at(THU, 8, 31))
+
+    const offers = nudges('close-loop')
+    expect(offers).toHaveLength(1) // made once
+    const offer = offers[0]
+    expect(offer.body).toBe("Letters isn't done — shall it live today at 16:00?")
+    expect(offer.actions?.map((a) => a.label)).toEqual(['Today at 16:00', 'Leave it open'])
+    expect(offer.payload).toEqual({ blockId: 'letters', toDayKey: THU, toStartMin: 16 * 60 })
+
+    await st().nudgeAction(offer.id, 'roll')
+    const letters = blockNamed('Letters', THU)!
+    expect([letters.startMin, letters.endMin]).toEqual([16 * 60, 17 * 60])
+    expect(st().chat.at(-1)?.body).toBe('Held — Letters lives today at 16:00.')
+  })
+
+  it('a carry-over whose block is done by morning is let go: nothing to offer', async () => {
+    await wednesdayNight()
+    expect(st().queuedNudges.some((m) => m.nudgeType === 'close-loop')).toBe(true)
+    useMew.setState({
+      blocks: st().blocks.map((b) => (b.id === 'letters' ? { ...b, status: 'done' as const } : b)),
+    })
+    tickAt(at(THU, 8, 30))
+    tickAt(at(THU, 8, 31))
+    expect(nudges('close-loop')).toEqual([])
+  })
+
+  it("Sunday's week-shaping line and Monday's fresh start: Monday morning hears the fresh start alone", async () => {
+    vi.setSystemTime(at(SUN, 23, 50))
+    await freshStore(useMew, {
+      at: at(SUN, 23, 50),
+      pristine,
+      memory: history,
+      settings: { sustenance: 'off' },
+      blocks: [
+        block({ id: 'plan', title: 'Planning', dayKey: MON, startMin: 10 * 60, endMin: 11 * 60 }),
+      ],
+    })
+    minutes(SUN, 23, 50, 59)
+    expect(st().queuedNudges.map((m) => m.nudgeType)).toContain('weekly-ritual')
+    minutes(MON, 8, 0, 3) // the fresh start is made at 08:00, inside quiet hours
+    expect(st().queuedNudges.map((m) => m.nudgeType)).toContain('fresh-start')
+    tickAt(at(MON, 8, 30))
+    tickAt(at(MON, 8, 31))
+    expect(nudges('weekly-ritual')).toEqual([])
+    expect(nudges('fresh-start')).toHaveLength(1)
+  })
+})

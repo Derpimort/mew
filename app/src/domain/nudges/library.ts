@@ -111,6 +111,40 @@ export interface NudgeDef {
 
 const H = 60 * 60 * 1000
 
+/** The word for the day a slot lives on, seen from today. */
+export function slotDayWord(toDayKey: string, todayKey: string): string {
+  if (toDayKey === todayKey) return 'today'
+  return toDayKey === addDaysKey(todayKey, 1) ? 'tomorrow' : fmtDowLong(toDayKey)
+}
+
+/** The close-the-loop offer for an open block and the slot it could live in.
+    In the evening it closes with letting the day go; made again in the
+    morning (a queued one, settleQueued), it names the slot alone. */
+export function closeLoopOffer(
+  b: Block,
+  p: { toDayKey: string; toStartMin: number },
+  todayKey: string,
+  tonight: boolean
+): Omit<NudgeInstance, 'type' | 'label'> {
+  const base = b.title.split('—')[0].trim()
+  /* tomorrow may have been full — name the day the slot actually lives on */
+  const dayLabel = slotDayWord(p.toDayKey, todayKey)
+  return {
+    body: `${base} isn't done — shall it live ${dayLabel} at ${fmtTime(p.toStartMin)}?${tonight ? ' Then let it go for tonight.' : ''}`,
+    footnote: `Unfinished tasks intrude on the mind until they have a concrete plan — then it lets go. (Zeigarnik, 1927; Masicampo & Baumeister, 2011)`,
+    actions: [
+      {
+        id: 'roll',
+        label: `${dayLabel[0].toUpperCase()}${dayLabel.slice(1)} at ${fmtTime(p.toStartMin)}`,
+        kind: 'primary',
+      },
+      { id: 'leave', label: 'Leave it open', kind: 'secondary' },
+    ],
+    payload: { blockId: b.id, toDayKey: p.toDayKey, toStartMin: p.toStartMin },
+    key: todayKey,
+  }
+}
+
 export const NUDGES: NudgeDef[] = [
   {
     id: 'right-size',
@@ -231,28 +265,7 @@ export const NUDGES: NudgeDef[] = [
     tone: 'calming, end-of-day',
     cooldownMs: 8 * H,
     trigger: (c) => c.pastDayEnd && c.eodOpen != null && c.eodProposal != null,
-    build: (c) => {
-      const b = c.eodOpen!
-      const p = c.eodProposal!
-      const base = b.title.split('—')[0].trim()
-      /* tomorrow may have been full — name the day the slot actually lives on */
-      const dayLabel =
-        p.toDayKey === addDaysKey(c.todayKey, 1) ? 'tomorrow' : fmtDowLong(p.toDayKey)
-      return {
-        body: `${base} isn't done — shall it live ${dayLabel} at ${fmtTime(p.toStartMin)}? Then let it go for tonight.`,
-        footnote: `Unfinished tasks intrude on the mind until they have a concrete plan — then it lets go. (Zeigarnik, 1927; Masicampo & Baumeister, 2011)`,
-        actions: [
-          {
-            id: 'roll',
-            label: `${dayLabel[0].toUpperCase()}${dayLabel.slice(1)} at ${fmtTime(p.toStartMin)}`,
-            kind: 'primary',
-          },
-          { id: 'leave', label: 'Leave it open', kind: 'secondary' },
-        ],
-        payload: { blockId: b.id, toDayKey: p.toDayKey, toStartMin: p.toStartMin },
-        key: c.todayKey,
-      }
-    },
+    build: (c) => closeLoopOffer(c.eodOpen!, c.eodProposal!, c.todayKey, true),
   },
   {
     id: 'debrief',
