@@ -271,7 +271,8 @@ const brainFake = {
   ingests: [] as { slug: string; links?: string[] }[],
   /* replaces the default push when set — a backfill test scripts a hang
      (the app "quits" mid-replay) or a mid-replay brain switch with it */
-  ingestImpl: null as null | ((page: { slug: string }) => void | Promise<void>),
+  /* a stand-in's own answer to a page; no answer reads as landed */
+  ingestImpl: null as null | ((page: { slug: string }) => void | boolean | Promise<void | boolean>),
   links: {} as Record<string, string[]>,
   recalls: [] as string[],
   recallOpts: [] as { limit?: number; scope?: string }[],
@@ -306,9 +307,10 @@ vi.mock('../../adapters/brain/gbrainHttp', () => ({
     return {
       ingest: async (page: { slug: string; links?: string[] }) => {
         /* dropIngests models the port's swallowed write failure (#250); the
-           enabled() gate is the off-brain no-op — either way nothing lands. */
-        if (!cfg.enabled() || brainFake.dropIngests) return
-        if (brainFake.ingestImpl) return brainFake.ingestImpl(page)
+           enabled() gate is the off-brain no-op — either way nothing lands,
+           and the port answers so (task 147). */
+        if (!cfg.enabled() || brainFake.dropIngests) return false
+        if (brainFake.ingestImpl) return (await brainFake.ingestImpl(page)) ?? true
         brainFake.ingests.push(page)
         /* a landed page's links are readable back (gbrain's add_link is
            additive) — the condensation prune-proof reads through this */
@@ -316,6 +318,7 @@ vi.mock('../../adapters/brain/gbrainHttp', () => ({
           const cur = brainFake.links[page.slug] ?? []
           brainFake.links[page.slug] = [...new Set([...cur, ...page.links])]
         }
+        return true
       },
       recall: async (q: string, opts?: { limit?: number; scope?: string }) => {
         if (!cfg.enabled()) return []
@@ -2504,6 +2507,30 @@ describe('day debrief', () => {
     expect(owed()).toEqual([expect.objectContaining({ day: TUE_KEY })])
 
     brainFake.healthy = true
+    await nextStart(TUE(18, 25))
+    expect(stories()).toHaveLength(1)
+    expect(owed()).toEqual([])
+    await nextStart(TUE(18, 28))
+    expect(stories()).toHaveLength(1)
+    await vi.advanceTimersByTimeAsync(60_000) // drain the chat batcher
+  })
+
+  it('a brain whose health answers and whose timeline write is refused: the story stays owed, and the next connect sends it, once (task 147)', async () => {
+    await fresh(TUE(9, 40))
+    useMew.getState().updateSettings({ brainEnabled: true })
+    brainFake.reset()
+    brainFake.healthy = true
+    /* every page lands but a timeline entry, which the brain refuses (the
+       port answers false after its one retry) */
+    brainFake.ingestImpl = (page) => {
+      if ((page as { timeline?: unknown[] }).timeline?.length) return false
+      brainFake.ingests.push(page as never)
+    }
+    await ownersEvening()
+    expect(stories()).toEqual([])
+    expect(owed()).toEqual([expect.objectContaining({ day: TUE_KEY })])
+
+    brainFake.ingestImpl = null
     await nextStart(TUE(18, 25))
     expect(stories()).toHaveLength(1)
     expect(owed()).toEqual([])
