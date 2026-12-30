@@ -1135,6 +1135,9 @@ function loadReplyReader(): Promise<void> {
    hydrate starts it, the morning pass waits for it before it burns its key,
    and propose_day awaits it. */
 let dayPlanner: typeof import('../domain/dayProposal') | null = null
+/** what a failed planner load tells the owner (lazy-load rule 7): nothing is
+    lost, and a reload is the way through */
+const RELOAD_BRINGS_IT = 'Everything is saved, and reloading MEW brings it.'
 let dayPlannerLoad: Promise<void> | null = null
 
 /** Load the day planner once; a failed chunk load tries again on the next
@@ -2949,7 +2952,7 @@ export const useMew = create<MewState>((set, get) => {
     await loadDayPlanner()
     const changed = `${Cap(word)} changed since this shape was drawn, so everything stays as it is.`
     if (!dayPlanner) {
-      post([mewMsg(`${changed} "propose ${word} again" shapes it afresh in a moment.`)])
+      post([mewMsg(`${changed} The day planner did not load this time. ${RELOAD_BRINGS_IT}`)])
       return
     }
     const pr = proposalFor(key)
@@ -3056,8 +3059,10 @@ export const useMew = create<MewState>((set, get) => {
     const todayKey = dayKey(new Date(s.nowMs))
     const key = addDaysKey(todayKey, args.dayOffset ?? 0)
     const word = dayName(key, todayKey)
+    /* a failed chunk load (lazy-load rule 7): the line says what happened and
+       that a reload brings it; the loader still tries again on the next call */
     if (!dayPlanner)
-      return `The day planner is still loading, so ${word} stays as it is for now; ask again in a moment and MEW shapes it.`
+      return `The day planner did not load this time, so ${word} stays as it is. ${RELOAD_BRINGS_IT}`
     const pr = proposalFor(key)
     /* the keyless braindump ("plan my day: paperwork 1h, …"): each task goes in
        on the day once it is set, inside the same undo step; a task with no
