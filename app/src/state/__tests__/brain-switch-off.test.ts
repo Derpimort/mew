@@ -610,6 +610,50 @@ describe('MEMORY S6 fix (task 72): the switch off and on again', () => {
     })
   })
 
+  it('moved, switch off, the to-do tap puts back an order only the brain held, as its record', async () => {
+    await gymAtSeven()
+    await switchTo(false)
+    const earlier: PrefPayload = {
+      kind: 'ordering',
+      match: 'paperwork',
+      value: 'after partner time',
+      stated: '',
+    }
+    const theirs = renderRecord({
+      rec: 'preference',
+      status: 'active',
+      key: 'ordering:paperwork',
+      ts: WED.getTime() - 60_000,
+      by: 'other-device',
+      event: {
+        id: 'p-paperwork-earlier',
+        ts: WED.getTime() - 60_000,
+        kind: 'preference',
+        dayKey: DAY,
+        by: 'other-device',
+        pref: earlier,
+      },
+    })
+    brainSide.put(theirs.slug, theirs.body, theirs.tags)
+    await relaunch()
+    await run(2_000)
+    expect(paperwork()).toEqual(['paperwork after partner time'])
+
+    await say(MISREAD)
+    await run(2_000)
+    expect(paperwork()).toEqual(['paperwork after taxes'])
+    expect(slugOf(newest('preference'))).toBe(theirs.slug)
+
+    await todoTap()
+    await run(2_000)
+    expect(paperwork()).toEqual(['paperwork after partner time'])
+    expect(onBrain(theirs.slug)).toMatchObject({
+      rec: 'preference',
+      status: 'active',
+      event: { pref: { value: 'after partner time' } },
+    })
+  })
+
   /* task 86 (round 2, m2): the to-do tap takes back exactly the row its line
      wrote, and the brain's record follows, as after "undo that" */
   it('moved, switch off, the to-do tap on an order said bare: the order kept before stands again, as its record', async () => {
@@ -1017,6 +1061,32 @@ describe('MEMORY S6 fix (task 72): a brain MEW has not moved into, switch off', 
     await run(2_000)
     expect(rulebook().filter((r) => r.startsWith('cycling'))).toEqual(['cycling starts 07:00'])
     expect(h.pages.get('pref/time-default-cycling')?.body).toBe(prefPage(earlier).body)
+  })
+
+  it("the to-do tap puts back an order only the brain held, with the legacy mirror's page", async () => {
+    const earlier: PrefPayload = {
+      kind: 'ordering',
+      match: 'paperwork',
+      value: 'after partner time',
+      stated: '',
+    }
+    brainSide.put('pref/ordering-paperwork', prefPage(earlier).body!, [
+      'mew',
+      'preference',
+      'ordering',
+    ])
+    await bootOff()
+    await run(2_000)
+    expect(paperwork()).toEqual(['paperwork after partner time'])
+
+    await say(MISREAD)
+    await run(2_000)
+    expect(paperwork()).toEqual(['paperwork after taxes'])
+
+    await todoTap()
+    await run(2_000)
+    expect(paperwork()).toEqual(['paperwork after partner time'])
+    expect(h.pages.get('pref/ordering-paperwork')?.body).toBe(prefPage(earlier).body)
   })
 
   it('M11: undo of a remember that changed a rule held here puts the brain back to it', async () => {
