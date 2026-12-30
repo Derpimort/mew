@@ -7,7 +7,7 @@
 import type { Block, Dow, PrefPayload, PrefSpec, Tag, TimeWindow } from './types'
 import type { Rrule } from './recurrence'
 import { normTitle, type TaskDuration } from './insights'
-import { addDaysKey, dayKey as keyOf, fmtTime, fromDayKey, mondayOf } from './time'
+import { addDaysKey, dayKey as keyOf, fromDayKey, mondayOf } from './time'
 
 /** A rule matches a block when its normalized `match` phrase appears on
     token boundaries in the normalized title (the base half, before any
@@ -82,7 +82,7 @@ export function weightOf(match: string, prefs: readonly PrefPayload[]): Weight |
 }
 
 /** The week's goal of a budget: its target, else its floor, else its cap. */
-const goalOf = (b: BudgetSpec) => b.target ?? b.floor ?? b.cap ?? null
+export const goalOf = (b: BudgetSpec) => b.target ?? b.floor ?? b.cap ?? null
 
 /** Whether a standing time is on `day` (ruling 4386): a budget's days bound
     it, and its count once the week's other days hold that many; a work thing
@@ -110,31 +110,6 @@ export function standsOn(
   const got =
     w.budget?.unit === 'count' ? held.length : held.reduce((n, b) => n + (b.endMin - b.startMin), 0)
   return got < goal
-}
-
-/** The line that says why a standing time is held (ruling 4386), true first:
-    the budget when one bounds the days, else the priority, else "stays put". */
-export function standingLine(match: string, atMin: number, w: Weight): string {
-  const at = fmtTime(atMin)
-  const each = w.work ? 'each work day' : 'each day'
-  if (w.budget) {
-    const goal = goalOf(w.budget)
-    const amount =
-      goal == null
-        ? null
-        : w.budget.unit === 'count'
-          ? `${goal}`
-          : `${Math.round((goal / 60) * 10) / 10}h`
-    const days = w.budget.days?.length
-      ? w.budget.days.join(', ').replace(/, ([a-z]+)$/, ' and $1')
-      : null
-    return days
-      ? `${match} has a budget for ${days}, so I hold ${at} for it on those days`
-      : `${match} has a budget${amount ? ` of ${amount} a week` : ''}, so I hold ${at} for it ${each}${amount ? ` until the week holds ${amount}` : ''}`
-  }
-  return w.priority
-    ? `${match} is in your priorities, so I hold ${at} for it ${each}`
-    : `you said ${match} stays put, so I hold ${at} for it ${each}`
 }
 
 /** The owner's records as the planner reads them (task 100). A time the

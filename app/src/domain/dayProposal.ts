@@ -31,11 +31,12 @@ import { inferTag } from './parse'
 import { rankFor, workStopMin } from './plannerTerms'
 import {
   asPlannerPrefs,
+  goalOf,
   matchesPref,
   parseTimeValue,
-  standingLine,
   weightOf,
   type LearnedRule,
+  type Weight,
 } from './prefs'
 import {
   addGhost,
@@ -175,6 +176,31 @@ const asBlock = (dayKey: string, x: DayPiece, n: number): Block => ({
   calendarRefs: [],
   estimateSource: 'mew',
 })
+
+/** The line that says why a standing time is held (ruling 4386), true first:
+    the budget when one bounds the days, else the priority, else "stays put". */
+function standingLine(match: string, atMin: number, w: Weight): string {
+  const at = fmtTime(atMin)
+  const each = w.work ? 'each work day' : 'each day'
+  if (w.budget) {
+    const goal = goalOf(w.budget)
+    const amount =
+      goal == null
+        ? null
+        : w.budget.unit === 'count'
+          ? `${goal}`
+          : `${Math.round((goal / 60) * 10) / 10}h`
+    const days = w.budget.days?.length
+      ? w.budget.days.join(', ').replace(/, ([a-z]+)$/, ' and $1')
+      : null
+    return days
+      ? `${match} has a budget for ${days}, so I hold ${at} for it on those days`
+      : `${match} has a budget${amount ? ` of ${amount} a week` : ''}, so I hold ${at} for it ${each}${amount ? ` until the week holds ${amount}` : ''}`
+  }
+  return w.priority
+    ? `${match} is in your priorities, so I hold ${at} for it ${each}`
+    : `you said ${match} stays put, so I hold ${at} for it ${each}`
+}
 
 /** Rules first in order: anchors (fixed points), floats, then flex pieces;
     inside each, the owner's first priority first, then the earlier window. */
