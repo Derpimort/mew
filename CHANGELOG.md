@@ -460,7 +460,10 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   every series you keep reaches 52 weeks ahead, as far as a series made today, so a weekly gym slot
   made 53 weeks ago is still there next week. An occurrence you deleted or moved stays as you left
   it, a series with an end date or a count ends where it says, and a series you removed whole, or
-  cleared everything ahead of, stays that way.
+  cleared everything ahead of, stays that way. The first start that fills a series made before this
+  update says so once, with how many blocks and through which day, and "end it where it was" (or
+  "undo that" right after) takes them back off and ends the series there. A day you removed from
+  such a series, one of its last ones too, stays removed.
 - With your Claude plan, a change you ask for lands once. When Claude Code stops before finishing
   a turn, ends it with an error, sends a reply MEW can't read, or its model, start or Local tool
   server needs a fix, MEW handles the message itself and its note now says the change is done and

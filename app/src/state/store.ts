@@ -1060,6 +1060,8 @@ const SERIES_CLASH = 'series-clash-'
 const LINE_REST = 'line-rest-'
 /** task 103 R3: the life pass's one tap that puts what it moved back as work */
 const LIFE_BACK = 'life-back'
+/* task 186: the first fill's line, its one tap */
+const END_FILL = 'end-fill'
 
 /* task 105: the chip on a receipt that moved blocks to make room: it puts
    them back where they were, and the new block stays */
@@ -7953,6 +7955,9 @@ export const useMew = create<MewState>((set, get) => {
     /** a side chip on a proposal made this change: its undo leaves the
         proposal's chips one tap away (4689) */
     chipsFrom?: { msgId: string; chipId: string }
+    /** a start's first fill (task 186): its undo ends these occurrences'
+        series where they stood, so no later fill brings them back */
+    ended?: Block[]
   }
   let preMutationSnapshot: UndoSnapshot | null = null
   /* the owner's very next message reaches MEW's last change (#120): a change
@@ -8093,6 +8098,67 @@ export const useMew = create<MewState>((set, get) => {
       return `Put back: ${movedTitles(moved)} count${n === 1 ? 's' : ''} as work again, and keep${n === 1 ? 's' : ''} that tag as yours.`
     })
     post([mewMsg(line)])
+  }
+  /** Task 186: the first start that fills a series an older MEW made says
+      it once: how many series and blocks, through which day, and one tap
+      that ends them where they stood. The next message's "undo that" takes
+      the fill back the same way (no other undo reaches across a start). */
+  function sayFilled(fresh: Block[]) {
+    const s = get()
+    const ids = new Set(fresh.map((b) => b.id))
+    preMutationSnapshot = {
+      blocks: s.blocks.filter((b) => !ids.has(b.id)),
+      captures: s.captures,
+      memory: s.memory,
+      brainPrefs,
+      ended: fresh,
+    }
+    snapshotHolds = true
+    undoLeft = weekMark()
+    const k = new Set(fresh.map((b) => b.recurringBlockId)).size
+    const n = fresh.length
+    const today = dayKey(new Date(s.nowMs))
+    const last = fresh.reduce((d, b) => (b.dayKey > d ? b.dayKey : d), today)
+    const one = k === 1
+    const end = one ? 'end it where it was' : 'end them where they were'
+    post([
+      choicesMsg(
+        `${one ? 'A series' : `${spell(k)} series`} from before this update now ${one ? 'runs' : 'run'} through ${dayInWords(last, today, true)}, with ${spell(n)} more block${n === 1 ? '' : 's'}.`,
+        [
+          {
+            id: END_FILL,
+            label: end,
+            reply: end,
+            lasting: true,
+            preview: {
+              ...noChangePreview(today),
+              touches: fresh.map((b) => ({ blockId: b.id, label: 'comes off' })),
+            },
+          },
+        ]
+      ),
+    ])
+  }
+  /** "end it where it was": the blocks the first fill added that are still
+      open come off, and each series ends on its last day left; one undo step */
+  function endFill(ids: Set<string>): void {
+    const gone = get().blocks.filter((b) => ids.has(b.id) && b.status === 'open')
+    if (!gone.length)
+      return post([mewMsg('Those blocks are off your week already, so it stays as it is.')])
+    snapshotForUndo()
+    setBlocks(
+      endSeries(
+        get().blocks.filter((b) => !gone.includes(b)),
+        gone
+      )
+    )
+    markUndoLeft()
+    const n = gone.length
+    post([
+      mewMsg(
+        `Ended where it was: ${spell(n)} block${n === 1 ? '' : 's'} came off, and "undo that" brings ${n === 1 ? 'it' : 'them'} back.`
+      ),
+    ])
   }
   /** a change is complete: remember the week it left */
   function markUndoLeft() {
@@ -11629,8 +11695,9 @@ export const useMew = create<MewState>((set, get) => {
 
     /* restore the live state in one pass, then mirror to storage. nowMs ticks
        with the change so liveNow/the dial reflect the rollback this frame. */
-    set({ blocks: snap.blocks, captures: snap.captures, memory: snap.memory, nowMs: nowFn() })
-    persistBlocks(snap.blocks)
+    const blocksBack = snap.ended ? endSeries(snap.blocks, snap.ended) : snap.blocks
+    set({ blocks: blocksBack, captures: snap.captures, memory: snap.memory, nowMs: nowFn() })
+    persistBlocks(blocksBack)
     /* slice 1b: a calendar event the owner moved became MEW's own copy and its
        source was tombstoned; undo brings the event back, so the next sync keeps
        reading it from the calendar again */
@@ -12482,6 +12549,7 @@ export const useMew = create<MewState>((set, get) => {
         /* task 103: the week as stored meets the rulebook (no undo reaches
            across a start) */
         relabelLifeNow()
+        if (filled.fresh.length) sayFilled(filled.fresh)
         if (cards.flipped.length) persistChat(cards.flipped)
         /* restore safety (M3): a saved row MEW cannot read was kept aside,
            and every other row loaded; said once, on the load that did it */
@@ -13369,6 +13437,8 @@ export const useMew = create<MewState>((set, get) => {
         putLifeBack(new Set(choice.preview?.touches?.map((t) => t.blockId) ?? []))
         return
       }
+      if (choice.id === END_FILL)
+        return endFill(new Set(choice.preview?.touches?.map((t) => t.blockId)))
       /* MEMORY S6: the answer to the once-only ask about your own gbrain */
       if (choice.id === BRAIN_RECORDS_YES || choice.id === BRAIN_RECORDS_HERE) {
         const yes = choice.id === BRAIN_RECORDS_YES

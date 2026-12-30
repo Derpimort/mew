@@ -316,6 +316,117 @@ describe('task 81: series made before the fill existed', () => {
   })
 })
 
+/* Task 186: the upgrade path. The first start that fills a series an older
+   MEW made says so once, with one tap that ends it where it was; "undo that"
+   in the next message takes the fill back; what the owner removed stays
+   removed; a start that adds nothing says nothing. */
+describe("task 186: the first start's fill says what it added", () => {
+  const RULE: Rrule = { freq: 'WEEKLY', interval: 1, byday: ['MO'] }
+  const occurrence = (n: number): Block => ({
+    ...desk,
+    id: `old-${n}`,
+    title: 'Gym',
+    tag: 'private',
+    dayKey: keyIn(n),
+    startMin: 7 * 60,
+    endMin: 8 * 60,
+    recurringBlockId: 'old',
+    rrule: RULE,
+  })
+  /* an older MEW made it `ago` weeks back: 53 Mondays from that day */
+  const madeAgo = (ago: number) => Array.from({ length: 53 }, (_, n) => occurrence(n - ago))
+  const LINE =
+    'A series from before this update now runs through Monday 7 June 2027, with ten more blocks.'
+  const fillLines = () =>
+    useMew.getState().chat.filter((m) => m.choices?.some((c) => c.id === 'end-fill'))
+  const boot = (blocks: Block[], seriesFill?: Record<string, { from: string; through: string }>) =>
+    freshStore(useMew, {
+      at: MON,
+      blocks: [desk, ...blocks],
+      settings: { sustenance: 'off', ...(seriesFill ? { seriesFill } : {}) },
+      pristine,
+    })
+  const say = async (text: string) => {
+    await useMew.getState().speak(text)
+    await settle((ms) => vi.advanceTimersByTime(ms))
+  }
+  const stored = () =>
+    ([...fakeDb.blocks.values()] as Block[])
+      .filter((b) => b.title === 'Gym')
+      .map((b) => b.dayKey)
+      .sort()
+
+  it('the first start says it once, names the series, the blocks and the last day, and carries its tap', async () => {
+    await boot(madeAgo(10))
+    expect(gymDays().at(-1)).toBe(keyIn(52))
+    expect(fillLines().map((m) => m.body)).toEqual([LINE])
+    const [chip] = fillLines()[0].choices!
+    expect([chip.label, chip.lasting]).toEqual(['end it where it was', true])
+    /* the next start fills from the mark, and says nothing */
+    await startAt(WEEKS(1))
+    expect(gymDays().at(-1)).toBe(keyIn(53))
+    expect(fillLines()).toHaveLength(1)
+  })
+
+  it('the last two occurrences, removed one at a time, stay removed; the fill goes on after them', async () => {
+    await boot(madeAgo(10).filter((b) => b.dayKey < keyIn(41)))
+    expect(gymDays()).not.toContain(keyIn(41))
+    expect(gymDays()).not.toContain(keyIn(42))
+    expect(gymDays().filter((d) => d > keyIn(40))).toEqual(
+      Array.from({ length: 10 }, (_, n) => keyIn(43 + n))
+    )
+    expect(fillLines().map((m) => m.body)).toEqual([LINE])
+  })
+
+  it('a start that adds nothing says nothing: a series made today, and one with its mark', async () => {
+    await boot(madeAgo(0))
+    expect(gymDays().at(-1)).toBe(keyIn(52))
+    expect(fillLines()).toEqual([])
+    await boot(madeAgo(10), { old: { from: keyIn(-10), through: keyIn(52) } })
+    expect(fillLines()).toEqual([])
+  })
+
+  it('"undo that" in the next message takes the fill back, and the series ends where it was', async () => {
+    await boot(madeAgo(10))
+    expect(gymDays().at(-1)).toBe(keyIn(52))
+    await say('undo that')
+    expect(gymDays().at(-1)).toBe(keyIn(42))
+    expect(gymDays()).toHaveLength(53)
+    expect(stored().at(-1)).toBe(keyIn(42))
+    /* the series ends on its last Monday, so no later start fills it again */
+    expect(useMew.getState().blocks.find((b) => b.id === 'old-42')!.rrule!.until).toBe(keyIn(42))
+    await startAt(WEEKS(3))
+    expect(gymDays().at(-1)).toBe(keyIn(42))
+    expect(fillLines()).toHaveLength(1)
+  })
+
+  it('"end it where it was" takes off the blocks the fill added, ends the series, and "undo that" brings them back', async () => {
+    await boot(madeAgo(10))
+    const line = fillLines()[0]
+    await useMew.getState().pickChoice(line.id, 'end-fill')
+    expect(gymDays().at(-1)).toBe(keyIn(42))
+    expect(stored().at(-1)).toBe(keyIn(42))
+    const said = useMew.getState().chat.at(-1)!.body
+    expect(said).toBe('Ended where it was: ten blocks came off, and "undo that" brings them back.')
+    await startAt(WEEKS(3))
+    expect(gymDays().at(-1)).toBe(keyIn(42))
+    /* a second tap finds nothing left to take off */
+    await useMew.getState().pickChoice(line.id, 'end-fill')
+    expect(useMew.getState().chat.at(-1)!.body).toBe(
+      'Those blocks are off your week already, so it stays as it is.'
+    )
+  })
+
+  it('"undo that" right after the tap brings the ten back', async () => {
+    await boot(madeAgo(10))
+    await useMew.getState().pickChoice(fillLines()[0].id, 'end-fill')
+    expect(gymDays().at(-1)).toBe(keyIn(42))
+    await say('undo that')
+    expect(gymDays().at(-1)).toBe(keyIn(52))
+    expect(gymDays()).toHaveLength(63)
+  })
+})
+
 /* The numbers for the PR: MEW_BENCH=1 npx vitest run series-fill. A start
    with 50 series (40 weekly, 10 daily), each made 26 weeks ago, so 5 770
    blocks: the first start after this change (no marks yet), a start that has
