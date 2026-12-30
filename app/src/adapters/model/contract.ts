@@ -199,8 +199,8 @@ export function webResearchNote(
     return on
       ? `Research questions get answers from ${table}. Add your ${name} key for live, cited web search.`
       : `Research questions get answers from ${table}. Add your ${name} key and switch this on for live, cited web search.`
-  if (!on)
-    return `Research questions get answers from what the model knows and ${table}. Switch this on and ${name} runs live, cited web searches, billed to your ${name} key.`
+  /* a refusal reads first, switch on or off: either way search waits for the
+     next time the app opens */
   const refusal = searchRefusalFor(provider, key)
   if (refusal) {
     const where = refusal.switchedOff
@@ -208,8 +208,10 @@ export function webResearchNote(
         ? ' An admin can switch web search on in the Claude Console under Settings → Capabilities.'
         : " Web search for this key follows your OpenAI organization's settings."
       : ''
-    return `${name} turned web search away for this key, so research questions get answers from what the model knows and ${table}. MEW asks ${name} again the next time you open the app.${where}`
+    return `${name} turned web search away for this key, so research questions get answers from what the model knows and ${table}. MEW asks ${name} again the next time you open the app${on ? '' : ' with this switch on'}.${where}`
   }
+  if (!on)
+    return `Research questions get answers from what the model knows and ${table}. Switch this on and ${name} runs live, cited web searches, billed to your ${name} key.`
   return `When you ask what research says, or about something current, MEW can search the web, up to three searches a turn, and lists its sources under the reply. MEW asks for each search in general terms, and ${name} runs it. Each search is billed to your ${name} key, plus the tokens its results add.`
 }
 

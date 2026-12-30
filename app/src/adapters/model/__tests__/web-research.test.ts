@@ -6,6 +6,8 @@
    fails here before a user pays for it. The Anthropic stream fixtures are hand
    built in the Messages SSE shape the installed @ai-sdk/anthropic parses. */
 
+import { readFileSync } from 'node:fs'
+import path from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { PROVIDER_CONTRACT, anthropicWebSearch, webResearchNote } from '../contract'
 import { createAiAdapter, type AiAdapterSpec } from '../aiAdapter'
@@ -559,6 +561,10 @@ describe('the guidance and the Settings line', () => {
       "Anthropic turned web search away for this key, so research questions get answers from what the model knows and MEW's built-in evidence table. MEW asks Anthropic again the next time you open the app. An admin can switch web search on in the Claude Console under Settings → Capabilities."
     )
     expect(webResearchNote(keyed).match(NEGATION)).toBeNull()
+    /* switched off after the refusal, the line stays true: search waits for the app to reopen */
+    expect(webResearchNote({ ...keyed, webResearch: 'off' as const })).toBe(
+      "Anthropic turned web search away for this key, so research questions get answers from what the model knows and MEW's built-in evidence table. MEW asks Anthropic again the next time you open the app with this switch on. An admin can switch web search on in the Claude Console under Settings → Capabilities."
+    )
     /* another key is asked again, and its line is the usual one */
     expect(webResearchNote({ ...keyed, anthropicKey: 'sk-ant-other-key' })).toBe(promise)
     /* a 400 that names no switch leaves the admin out */
@@ -568,7 +574,15 @@ describe('the guidance and the Settings line', () => {
     expect(webResearchNote(keyed)).toContain('turned web search away for this key')
   })
 
-  it('the Settings page re-renders when a refusal lands', () => {
+  it('a refusal tells subscribers once per key, and the Settings card subscribes', () => {
+    /* the card reads the refusal store through useSyncExternalStore */
+    const settings = readFileSync(
+      path.resolve(__dirname, '../../../ui/pages/SettingsPage.tsx'),
+      'utf8'
+    )
+    expect(settings).toContain(
+      'useSyncExternalStore(subscribeSearchRefusals, searchRefusalsVersion, searchRefusalsVersion)'
+    )
     const seen: number[] = []
     const stop = subscribeSearchRefusals(() => seen.push(searchRefusalsVersion()))
     noteSearchRefused(OPENAI())
