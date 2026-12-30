@@ -35,10 +35,14 @@ export async function signInWithChatGpt(): Promise<ChatGptAccount> {
   const verifier = randomValue(64)
   const challenge = await pkceChallenge(verifier)
   let redirectUri = ''
-  const callback = await oauthLoopback(async (port) => {
-    redirectUri = `http://127.0.0.1:${port}/auth/callback`
-    return await chatGptBegin({ redirectUri, stateValue: state, nonce, challenge })
-  }, 600_000)
+  const callback = await oauthLoopback(
+    state,
+    async (port) => {
+      redirectUri = `http://127.0.0.1:${port}/auth/callback`
+      return await chatGptBegin({ redirectUri, stateValue: state, nonce, challenge })
+    },
+    600_000
+  )
   const returned = new URL(callback)
   if (returned.searchParams.get('state') !== state) {
     throw new Error('ChatGPT sign-in could not be verified; choose Continue with ChatGPT again.')
