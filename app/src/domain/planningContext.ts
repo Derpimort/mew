@@ -113,7 +113,7 @@ export function budgetsReply(inp: PlanningInputs, about?: string): string {
   const lines = budgetLedger(inp.blocks, inp.prefs, week, inp.todayKey)
   return lines.length
     ? `Your budgets this week:\n${lines.map((l) => `• ${l.line}`).join('\n')}`
-    : `Your week runs without budgets so far. Say "at least 21h of personal time a week" and I'll keep count.`
+    : `Your week has its budgets still to set. Say "at least 21h of personal time a week" and I'll keep count.`
 }
 
 const cap = (s: string) => s[0].toUpperCase() + s.slice(1)

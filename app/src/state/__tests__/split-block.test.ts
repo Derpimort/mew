@@ -182,6 +182,10 @@ async function fresh(
     true
   )
   await useMew.getState().hydrate()
+  /* the morning's day proposal (PLANNER slice 6), tapped: the day holds the
+     meals and breather the morning scaffold used to place unasked */
+  const proposal = useMew.getState().chat.find((m) => m.choices?.some((c) => c.id === 'day-use'))
+  if (proposal) await useMew.getState().pickChoice(proposal.id, 'day-use')
 }
 
 const chat = () => useMew.getState().chat
@@ -379,7 +383,7 @@ describe('#73 — the laws hold', () => {
         .map((b) => b.dayKey)
     ).toEqual([TODAY, WED])
     expect(lastMew()).toBe(
-      'Split — Standup across the whole series: 2 blocks now pause 9:30–9:45 and pick up again after. Thursday had no room for it, so that one stays whole.'
+      'Split — Standup across the whole series: 2 blocks now pause 9:30–9:45 and pick up again after. Thursday was full around that time, so that one stays whole.'
     )
   })
 
@@ -463,12 +467,10 @@ describe('#73 — the split_block tool reads only a real gap or a real around', 
       // the executor reads the time on the around block itself
       [{ query: 'deck', around: { query: 'call', at: '1pm' }, at: undefined, scope: 'this' }],
     ])
-    expect(await runTool('split_block', { query: 'deck' }, exec)).toMatch(
-      /^nothing to split around/
-    )
+    expect(await runTool('split_block', { query: 'deck' }, exec)).toMatch(/^to split/)
     expect(
       await runTool('split_block', { query: 'deck', aroundStartMin: 825, aroundEndMin: 780 }, exec)
-    ).toMatch(/^nothing to split around/)
+    ).toMatch(/^to split/)
     expect(calls).toHaveLength(2)
   })
 })

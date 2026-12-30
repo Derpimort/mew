@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import { DEFAULT_SETTINGS } from '../../domain/types'
 import { stripSecrets } from '../storage-port'
+import { openUrlEntries, openerAllows } from './openerScope'
 
 describe('ChatGPT credential storage boundary', () => {
   it('has no refresh or ID token field in Settings or the webview account contract', () => {
@@ -16,23 +17,14 @@ describe('ChatGPT credential storage boundary', () => {
     expect(account).not.toMatch(/refresh|idToken|accessToken|token:/i)
   })
 
-  it('allows only the ChatGPT sign-in host and exact usage URL', () => {
-    const capabilities = JSON.parse(
-      readFileSync(
-        new URL('../../../../desktop/src-tauri/capabilities/default.json', import.meta.url),
-        'utf8'
-      )
-    ) as {
-      description: string
-      permissions: { identifier?: string; allow?: { url?: string }[] }[]
-    }
-    const urls = capabilities.permissions
-      .filter((permission) => permission.identifier === 'opener:allow-open-url')
-      .flatMap((permission) => permission.allow?.map((entry) => entry.url) ?? [])
-      .filter((url): url is string => typeof url === 'string')
-    expect(urls).toContain('https://auth.openai.com/*')
-    expect(urls).toContain('https://chatgpt.com/settings/usage')
-    expect(urls.filter((url) => url.includes('chatgpt.com'))).toEqual([
+  it('the desktop opener reaches the ChatGPT sign-in host and usage page in the default browser only', () => {
+    /* the scope is every http(s) address (chat links open in the browser,
+       SEC 3); what the ChatGPT flow itself opens stays fixed in desktop.ts */
+    expect(openerAllows('https://auth.openai.com/oauth/authorize?client_id=x')).toBe(true)
+    expect(openerAllows('https://chatgpt.com/settings/usage')).toBe(true)
+    expect(openUrlEntries().every((entry) => entry.app == null)).toBe(true)
+    const desktop = readFileSync(new URL('../desktop.ts', import.meta.url), 'utf8')
+    expect(desktop.match(/https:\/\/chatgpt\.com[^'"`\s]*/g)).toEqual([
       'https://chatgpt.com/settings/usage',
     ])
   })

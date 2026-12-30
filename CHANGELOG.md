@@ -73,6 +73,19 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   on a day with partner time, paperwork goes into the first free time after it ("after partner
   time, as you prefer"); a time you name stays where you put it, and if that is before partner time
   MEW says so and offers the slot after it as one tap. All of it works without a model key.
+- Day-list rows and dial arcs light each other in both directions, including keyboard focus and off-screen rows,
+  while the dial avoids extra renders and layout work. A lit arc shows its full title in a tinted chip that stays
+  clear of the hour numerals and the clock, and a keyboard-focused item keeps its readout while the mouse
+  passes over another. Moving from one arc to the next keeps the item lit across the gap between them, so
+  the dial goes straight from one readout to the next, and the list waits a moment before it scrolls back.
+- Each morning, after the brief, MEW proposes the day around its meetings: your standing shapes
+  first (lunch somewhere between 11:00 and 13:30, an evening of personal time), then the meals and a
+  breather, with how the day fits and which shape it shortens when the day runs over. The day
+  changes when you tap "use this day" or one of up to two other shapes, "at your minimums" and
+  "meals only", each with a preview, and one undo takes it back. "Plan my day" or "shape tomorrow"
+  sets the day at once and keeps the other shapes one tap away, with or without a model key. The
+  meals and breather MEW used to place on its own each morning now come as this proposal and land
+  on your tap.
 
 ### Changed
 
@@ -118,11 +131,21 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   general searches, up to three a turn, and lists the pages under the reply. The card offers its
   models once Claude Code is ready, says where to install it and which command updates it or signs
   it in, and checks again when you come back to MEW.
+- MEW's instructions to the model, the description of every action it can take, and the answers
+  actions hand back now say what to do rather than what to avoid: "I'm looking for "deck" to move —
+  say it the way it reads on the week?" where it used to report a miss, and "Read-only" on every
+  lookup. Tests read the instructions, every description and the answers each action gives across
+  a sample week, and the planner behaves as before. The drift check-in's footnote now quotes what
+  its study found.
 - Your brain's pages now give MEW only what belongs on them: a day's page that day's events, a
   week's page that week's summaries. A rule comes in only from its own page, with the line that
   names it and "undo that", so a rule you let go stays let go. An event that another device's page
   lists under this device's name stays that page's, and lines recalled from the brain reach the
   model as plain text, at most 120 characters each.
+- On desktop, a link in a reply or in the sources under it opens in your default browser. MEW
+  opens only http and https links this way. The desktop's content policy names one Google
+  address, the Calendar API, since sign-in runs in your browser, and the file holding your ChatGPT
+  sign-in is set to owner-only access each time MEW writes it.
 - Ticking a block done, dropping it on another time or day, or deleting it now saves only the blocks
   that changed. Before, every change saved every block MEW has ever held, so with a year of history
   (about 5,000 blocks) each tick or drop saved all 5,000 and the page paused while it did. A restore,
@@ -197,6 +220,13 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   for each live test file, so the move, the outbox, the reconcile, the records and the round trip
   are proven on every pull request that changes the brain code, and by hand on any branch. The job
   fails if a test skips, so a missing brain cannot pass for a green one.
+- Moving memory into the brain can be rehearsed on a copy of a backup first, with one command
+  (`app/scripts/rehearse-brain-move.mjs`). It restores the copy into a throwaway profile, moves it
+  into a throwaway gbrain at the pin, and checks that nothing was lost, doubled or written twice:
+  the local copy, one brain page per record with every week's totals, a quiet second launch, the
+  switch off and on, the same backup restored again, and the move's receipts. It shows counts,
+  kinds, dates and verdicts only, only reads the backup, and removes the brain and the profile at
+  the end, also when a check fails.
 - Three security advisories that came out on 29 December are cleared, so the scan in front of a
   release passes again. The desktop app's Linux D-Bus libraries, zbus and zvariant, move to their
   patched releases, together with the two companion crates those releases require. The lint
@@ -204,6 +234,11 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   them was held a step back by the age pin from the last advisory sweep, and that pin moves up to the
   version the fix asks for. These releases are less than a week old, which the security fix
   justifies; nothing else in either lockfile changed version.
+- Pull requests get their UI proofs back sooner. The proofs now run in three groups side by side,
+  all against one shared build, and the check that gates a merge keeps its name. The Lighthouse
+  job now keeps its reports, and its command-line tool is pinned to an exact release, with
+  everything it installs held to releases at least a week old. The desktop check on a release pull
+  request now refuses a Rust lockfile that does not already match what builds.
 
 ## [2026.12.0] — 2026-12-29
 

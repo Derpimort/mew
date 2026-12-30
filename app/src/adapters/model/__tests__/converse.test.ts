@@ -92,6 +92,10 @@ function mockExec(): ToolExecutor & { calls: string[] } {
         ? 'Today fits at your maximums with 1h to spare.'
         : 'Priorities, in order: 1 fitness'
     }),
+    proposeDay: vi.fn(async (args: { dayOffset?: number; apply?: boolean }) => {
+      calls.push(`proposeDay:${args.dayOffset ?? 0}:${args.apply ? 'apply' : 'offer'}`)
+      return args.apply ? 'Today is set: lunch 12:00–12:45.' : 'CHOICES_POSTED: proposal'
+    }),
     queryBrain: vi.fn(async (q: string) => {
       calls.push('queryBrain')
       return `Spicanova this week: 2.5h across 2 blocks. (asked: ${q})`
@@ -446,8 +450,12 @@ describe('tool dispatch — runTool (every provider rides this)', () => {
       await runTool('query_brain', { question: 'how much has spicanova eaten' }, exec)
     ).toContain('Spicanova this week')
     expect(exec.calls).toContain('queryBrain')
-    expect(await runTool('query_brain', { question: '  ' }, exec)).toMatch(/nothing to look up/)
-    expect(await runTool('plan_blocks', {}, exec)).toMatch(/nothing to place/)
+    expect(await runTool('query_brain', { question: '  ' }, exec)).toMatch(
+      /to look up, the call needs a question/
+    )
+    expect(await runTool('plan_blocks', {}, exec)).toMatch(
+      /to place, the call needs at least one entry/
+    )
   })
 })
 
@@ -474,7 +482,7 @@ describe('remember rides the tool registry', () => {
     await runTool('remember', { kind: 'sneaky', match: 'gym', value: 'x', stated: 's' }, exec)
     expect((exec.remember as ReturnType<typeof vi.fn>).mock.calls[0][0].kind).toBe('fact')
     expect(await runTool('remember', { match: ' ', value: '' }, exec)).toMatch(
-      /nothing to remember/
+      /to remember, the rule needs a subject and a value/
     )
   })
 })
@@ -531,10 +539,10 @@ describe('offer_choices rides the tool registry (#254)', () => {
   it('refuses an empty call without reaching the executor', async () => {
     const exec = mockExec()
     expect(await runTool('offer_choices', { prompt: '  ', options: [] }, exec)).toMatch(
-      /nothing to offer/
+      /to offer, the call needs a prompt/
     )
     expect(await runTool('offer_choices', { options: [{ label: 'x' }] }, exec)).toMatch(
-      /nothing to offer/
+      /to offer, the call needs a prompt/
     )
     expect(exec.offerChoices).not.toHaveBeenCalled()
   })
