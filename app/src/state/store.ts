@@ -1452,8 +1452,9 @@ export interface MewState {
       caller that turns the brain on and then reads what it did. */
   brainReady(): Promise<void>
   toggleComplete(blockId: string): void
-  /** task 88: a done block opens again from its dock's "Not done": its mew
-      leaves the count, a receipt says so, and "undo that" marks it done again */
+  /** task 88: a done block opens again from its card's "Open again" (the
+      dock's too): its mew leaves the count, a receipt says so, and "undo
+      that" marks it done again */
   reopenBlock(blockId: string): void
   /** Record the conversational referent (#320) — the block the user just
       tapped (the detail card already knows its id). Keeps "it/that/this"
@@ -7421,7 +7422,7 @@ export const useMew = create<MewState>((set, get) => {
           'complete',
           at,
           true,
-          (b) => `not done with ${baseOf(query)} at ${fmtTime(b.startMin)}`
+          (b) => `reopen ${baseOf(query)} at ${fmtTime(b.startMin)}`
         )
         if ('reply' in r) return r.reply
         target = r.block

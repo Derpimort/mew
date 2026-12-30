@@ -79,12 +79,12 @@ const monday = block({
   endMin: 15 * 60 + 30,
 })
 
-const boot = async (brain = false) => {
+const boot = async (brain = false, extra: Block[] = []) => {
   vi.setSystemTime(WED)
   spy.pages = []
   await freshStore(useMew, {
     at: WED,
-    blocks: [spec, monday],
+    blocks: [spec, monday, ...extra],
     settings: {
       sustenance: 'off',
       ...(brain ? { brainEnabled: true, brainUrl: 'http://127.0.0.1:4242' } : {}),
@@ -215,5 +215,20 @@ describe('(1) a line that counts today counts today only', () => {
     st().toggleComplete('notes')
     await tick()
     expect(st().chat.at(-1)!.body).toBe("That's a mew for Monday.")
+  })
+
+  it("a typed done for a block of Friday's, finished early, counts for Friday", async () => {
+    await boot(false, [
+      block({
+        id: 'sweep',
+        title: 'Inbox sweep',
+        dayKey: '2026-06-12',
+        startMin: 600,
+        endMin: 630,
+      }),
+    ])
+    await say('done with inbox sweep')
+    expect(of('sweep').status).toBe('done')
+    expect(lastMew()).toBe("Marked Inbox sweep done — that's a mew for Friday.")
   })
 })
