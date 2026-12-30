@@ -1098,17 +1098,16 @@ export function wayBackHere(
   words = backupCare.ready()?.wayBackBody
 ): ChatMessage {
   if (!held.web || !msg.choices?.length) return msg
-  /* a restore's copy: the last one, or the one kept before it (task 197) */
-  const copyHere = (id: string, prefix: string) =>
-    [held.restore, held.earlier].includes(id.slice(prefix.length))
-  const servedHere = (id: string) =>
-    id.startsWith(BRING_BACK)
-      ? held.putBack === id.slice(BRING_BACK.length)
-      : id.startsWith(SET_ASIDE)
-        ? copyHere(id, SET_ASIDE)
-        : id.startsWith(PUT_BACK)
-          ? copyHere(id, PUT_BACK)
-          : true
+  /* a way back's chip, by its copy's id: what a put-back set aside, or a
+     restore's copy, the last one or the one kept before it (task 197) */
+  const servedHere = (id: string) => {
+    const prefix = [BRING_BACK, SET_ASIDE, PUT_BACK].find((p) => id.startsWith(p))
+    const copy = id.slice(prefix?.length)
+    return (
+      !prefix ||
+      (prefix === BRING_BACK ? held.putBack === copy : [held.restore, held.earlier].includes(copy))
+    )
+  }
   const gone = msg.choices.filter((c) => !servedHere(c.id))
   if (!gone.length) return msg
   const has = (p: string) => gone.some((c) => c.id.startsWith(p))
@@ -4172,7 +4171,7 @@ export const useMew = create<MewState>((set, get) => {
   const wayBackHeld = (): WayBackHeld => ({
     web: !isTauri(),
     restore: get().restoreSnapshot?.id ?? null,
-    earlier: get().restoreEarlier?.id ?? null,
+    earlier: get().restoreEarlier?.id,
     putBack: get().putBackSnapshot?.id ?? null,
   })
 

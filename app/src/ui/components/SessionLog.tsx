@@ -634,7 +634,7 @@ const ROLE_WORD: Record<ChatMessage['role'], string> = {
 function useWayBackHere(msg: ChatMessage): ChatMessage {
   const restore = useMew((s) => s.restoreSnapshot?.id ?? null)
   /* task 197: an earlier restore's copy, held beside the last */
-  const earlier = useMew((s) => s.restoreEarlier?.id ?? null)
+  const earlier = useMew((s) => s.restoreEarlier?.id)
   const putBack = useMew((s) => s.putBackSnapshot?.id ?? null)
   /* the words for a way back held elsewhere ride the backup chunk: a row
      that needs them asks, and reads them once they are in */
