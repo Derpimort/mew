@@ -3,12 +3,14 @@
    back the local data AND, with brain records on, the brain's pages.
 
    The seams are brain-reconcile's: storage is the shared in-memory fake
-   (export and import carry the week, captures, chat and memory, as the real
-   ones do, and an import keeps this device's settings), the ledger is the
+   (export and import carry the week, captures, chat, memory and settings,
+   as the real ones do, and an import keeps this device's keys and
+   connections, SEC 2's restoredSettings), the ledger is the
    Map-backed OutboxLedger over the same memory map, and the brain fake keeps
    pages the way the pinned gbrain does. The desktop keeps the snapshot as a
-   file here unless a test runs as the web build. Any step of a put-back can
-   be made to fail once, to cut it off there. */
+   file here unless a test runs as the web build, and DS-1's backup file
+   beside it. Any step of a put-back can be made to fail once, to cut it off
+   there. */
 
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { BrainPage, BrainRecordPage } from '../../adapters/brain/types'
@@ -16,7 +18,8 @@ import { META_SLUG, RECORD_V, parseRecord } from '../../adapters/brain/records'
 import { renderRecord, slugOfRef, stateKey } from '../../adapters/brain/recordRender'
 import type { DirtyRow } from '../../adapters/brain/syncStore'
 import { RECONCILE_EVERY_MS } from '../../domain/memorySync'
-import type { ChatMessage, MemoryEvent, PrefPayload } from '../../domain/types'
+import type { ChatMessage, MemoryEvent, PrefPayload, Settings } from '../../domain/types'
+import { restoredSettings } from '../../adapters/storage-port'
 import {
   aiAdapterMock,
   brainMock,
@@ -49,7 +52,21 @@ const h = vi.hoisted(() => ({
   imports: 0,
   /* the desktop write of the copy a put-back keeps fails */
   asideWriteFails: false,
+  /* DS-1's disk: mew-backup.json (it can be there and not open), the
+     copies kept under a dated name, and what the shell did, in order */
+  backup: null as string | null,
+  readFails: false,
+  kept: [] as string[],
+  ops: [] as string[],
+  /* what the shell runs when the window closes: the store's backup flush
+     (registered at its module init) and the outbox's */
+  closers: [] as { dirty: () => boolean; flush: () => Promise<void> }[],
 }))
+const keptName = (n: number) => `mew-backup-kept-2026-06-10${n > 1 ? `-${n}` : ''}.json`
+const keptAt = (file: string) => {
+  const m = /^mew-backup-kept-2026-06-10(?:-(\d+))?\.json$/.exec(file)
+  return m ? Number(m[1] ?? 1) - 1 : -1
+}
 const cut = (step: Step) => {
   if (h.failAt !== step) return
   h.failAt = null
@@ -57,7 +74,7 @@ const cut = (step: Step) => {
 }
 
 /* the backup shape: the week, captures, chat and memory; an import replaces
-   them and keeps this device's settings */
+   them, and its settings come in as storage brings them (SEC 2) */
 vi.mock('../../adapters/storage', () => {
   const real = storageMock()
   const tables = ['blocks', 'captures', 'chat', 'memory'] as const
@@ -71,16 +88,21 @@ vi.mock('../../adapters/storage', () => {
           captures: [...fakeDb.captures.values()],
           chat: fakeDb.chatAsc(),
           memory: [...fakeDb.memory.values()],
+          settings: fakeDb.settings,
         }),
       importJson: async (json: string) => {
         h.imports++
         if (h.imports > 1) cut('import')
         h.calls.push('import')
-        const state = JSON.parse(json) as Record<(typeof tables)[number], { id: string }[]>
+        const state = JSON.parse(json) as Record<(typeof tables)[number], { id: string }[]> & {
+          settings?: Settings
+        }
         for (const t of tables) {
           fakeDb[t].clear()
           for (const row of state[t] ?? []) fakeDb[t].set(row.id, row)
         }
+        if (state.settings)
+          fakeDb.settings = restoredSettings(state.settings, fakeDb.settings).settings
       },
     }),
   }
@@ -130,6 +152,24 @@ vi.mock('../../adapters/desktop', () => ({
   },
   readRestoreSnapshot: async (which = 'restore') =>
     h.tauri ? (which === 'restore' ? h.file : h.asideFile) : null,
+  /* DS-1: mew-backup.json, or a kept copy by its name (the n-th is kept[n-1]) */
+  backupPath: (file = 'mew-backup.json') => `Documents/MEW/${file}`,
+  readBackup: async (file = 'mew-backup.json') =>
+    file === 'mew-backup.json' ? (h.readFails ? null : h.backup) : (h.kept[keptAt(file)] ?? null),
+  hasBackup: async (file = 'mew-backup.json') =>
+    file === 'mew-backup.json' ? h.backup !== null : h.kept[keptAt(file)] !== undefined,
+  keepBackup: async (json: string) => {
+    h.kept.push(json)
+    h.ops.push('keep')
+    return `Documents/MEW/${keptName(h.kept.length)}`
+  },
+  writeBackup: async (json: string) => {
+    h.backup = json
+    h.ops.push('write')
+  },
+  registerCloseFlush: (dirty: () => boolean, flush: () => Promise<void>) => {
+    h.closers.push({ dirty, flush })
+  },
 }))
 vi.mock('../../adapters/notify', () => notifyMock())
 vi.mock('../../adapters/brain/gbrainHttp', () => {
@@ -282,11 +322,13 @@ const onBrain = (slug: string) => {
 const brainPages = () =>
   Object.fromEntries([...h.pages.keys()].filter((s) => s !== META_SLUG).map((s) => [s, onBrain(s)]))
 /* the local data as a backup holds it, with MEW's own line after the
-   put-back left out */
+   put-back left out; settings are the DS-1 tests' own (the once-a-day keys
+   in them move with every pass) */
 const exported = async () => {
-  const all = JSON.parse(await useMew.getState().exportData()) as {
+  const { settings: _settings, ...all } = JSON.parse(await useMew.getState().exportData()) as {
     chat: ChatMessage[]
     memory: MemoryEvent[]
+    settings: unknown
   }
   return { ...all, chat: all.chat.filter((m) => !/^Put back:/.test(m.body)) }
 }
@@ -329,6 +371,10 @@ beforeEach(() => {
   h.failAt = null
   h.imports = 0
   h.asideWriteFails = false
+  h.backup = null
+  h.readFails = false
+  h.kept = []
+  h.ops = []
   setBrainRecords(true)
   /* a brain MEW has moved into */
   const meta = renderRecord({ rec: 'meta', format: RECORD_V, brainId: 'brain-one', migratedAt: 0 })
@@ -963,7 +1009,7 @@ describe('MEMORY S6b — the round after the browser check', () => {
       const restoredCopy = await exported()
       const snapshot = h.file
       const lines = chat().length
-      await expect(useMew.getState().importData(file)).resolves.toBeUndefined()
+      await expect(useMew.getState().importData(file)).resolves.toBe('not-a-backup')
       await run(5_000)
       /* nothing changed: no snapshot, no import, one line */
       expect(h.file).toBe(snapshot)
@@ -1025,5 +1071,169 @@ describe('MEMORY S6b — the round after the browser check', () => {
       "Brought back what the put-back set aside: 1 capture. Your brain's pages for these records now match this backup."
     )
     expect(said.choices!.map((c) => [c.label, c.lasting])).toEqual([['put it back', true]])
+  })
+})
+
+/* #263's forward, ruled: DS-1 through one door. A put-back and its resume at
+   start import the way a restore does (importTables): a copy still owed
+   stays owed; the hydrate inside the import is no start, so it makes no
+   start-up offer and writes no backup; after it, any open offer is answered,
+   and an offer's hold never comes back with the copy. */
+describe('DS-1 through the one door: a put-back imports as a restore does', () => {
+  /* the owner's backup on disk, as their last session wrote it */
+  const OWNERS = JSON.stringify({
+    ...(JSON.parse(BACKUP) as object),
+    blocks: [{ ...REVIEW, id: 'b-disk', title: 'Planning from the disk' }],
+  })
+  const machine = () => {
+    const s = useMew.getState().settings
+    return { hold: s.backupHold, offer: s.backupOffer }
+  }
+  const offers = () => chat().filter((m) => m.nudgeType === 'restore')
+  /* DS-1's line when it keeps a backup that was offered, and offers the copy */
+  const keptLines = () => chat().filter((m) => /^Your earlier backup is kept as/.test(m.body))
+  /* a new install on the desktop: the seed fills it, with the brain on */
+  const seededBoot = async () => {
+    await freshStore(useMew, {
+      at: WED,
+      settings: {
+        sustenance: 'off',
+        brainEnabled: true,
+        brainUrl: BRAIN,
+        brainRecords: true,
+      } as never,
+      pristine,
+    })
+    await run(5_000)
+  }
+  /* "put it back" after a change: the first tap names what it sets aside */
+  const askToPutBack = async () => {
+    await putBack()
+    const ask = chat().at(-1)!
+    expect(ask.body).toMatch(/^Putting it back sets aside what changed here since the restore/)
+    return ask
+  }
+  const confirm = (ask: ChatMessage) => tap(ask, ask.choices![0].id)
+
+  /* the window closes: each close hook with something waiting runs (the
+     backup's writes the backup, as its 30 s timer would) */
+  const closeWindow = async () => {
+    for (const c of h.closers) if (c.dirty()) await c.flush()
+  }
+
+  /* the backup was there and did not open at the boot (a cloud file
+     offline): a copy is owed (hold 'keep'), and so is the offer. The owner
+     restores a file of their own, which answers the offer, and adds a
+     capture; MEW closes while the file still does not open */
+  async function owedThenRestored() {
+    h.backup = OWNERS
+    h.readFails = true
+    await seededBoot()
+    expect(machine()).toEqual({ hold: 'keep', offer: 'mew-backup.json' })
+    await useMew.getState().importData(BACKUP)
+    await run(5_000)
+    expect(machine()).toEqual({ hold: 'keep', offer: undefined })
+    useMew.getState().capture('Call the dentist')
+    await run(5_000)
+    await closeWindow()
+    expect(h.ops).toEqual([])
+  }
+
+  /* a seeded boot offers the owner's backup; the tap brings it back, and the
+     owner adds a capture. `restored`: the profile as the put-back finds it */
+  async function acceptedThenChanged() {
+    h.backup = OWNERS
+    await seededBoot()
+    expect(machine()).toEqual({ hold: 'offer', offer: 'mew-backup.json' })
+    useMew.getState().nudgeAction(offers()[0].id, 'accept')
+    await settle((ms) => vi.advanceTimersByTime(ms))
+    await run(5_000)
+    expect(chip()!.msg.body).toMatch(/^Restored/)
+    expect(useMew.getState().blocks.map((b) => b.title)).toEqual(['Planning from the disk'])
+    expect(machine()).toEqual({ hold: undefined, offer: undefined })
+    useMew.getState().capture('Call the dentist')
+    await run(5_000)
+    const ask = await askToPutBack()
+    return { ask, restored: await useMew.getState().exportData() }
+  }
+
+  /* the end of offer -> accept -> put it back, cut off or not */
+  async function expectPutBackOfAnOffer(restored: string) {
+    expect(machine()).toEqual({ hold: undefined, offer: undefined })
+    expect(offers().filter((m) => !m.resolved)).toEqual([])
+    expect(useMew.getState().blocks.map((b) => b.title)).not.toContain('Planning from the disk')
+    /* mew-backup-before-put-back.json: the profile the put-back set aside */
+    const { restoreSnapshot: _way, ...copy } = JSON.parse(h.asideFile!) as Record<string, unknown>
+    expect(JSON.stringify(copy)).toBe(restored)
+    /* and one tap brings it back */
+    const line = mewSaid(/^Put back:/).at(-1)!
+    expect(line.body).toMatch(
+      /What changed since is kept in Documents\/MEW\/mew-backup-before-put-back\.json, and one tap brings it back\.$/
+    )
+    await tap(line, line.choices!.find((c) => c.id.startsWith('bring-back-'))!.id)
+    expect(useMew.getState().blocks.map((b) => b.title)).toEqual(['Planning from the disk'])
+    expect(useMew.getState().captures.map((c) => c.title)).toEqual(['Call the dentist'])
+    expect(machine()).toEqual({ hold: undefined, offer: undefined })
+    /* the offered backup came back by the tap: backups go on, and none is
+       kept under a dated name */
+    expect(h.kept).toEqual([])
+  }
+
+  it('(a) a put-back runs its hydrate as an import: no start-up offer, no backup write', async () => {
+    await owedThenRestored()
+    h.readFails = false // the file opens now
+    await confirm(await askToPutBack())
+    expect(mewSaid(/^Put back:/)).toHaveLength(1)
+    expect(h.ops).toEqual([])
+    expect(keptLines()).toEqual([])
+    expect(machine()).toEqual({ hold: 'keep', offer: undefined })
+  })
+
+  it('(a) its resume at the next start runs its hydrate as an import too', async () => {
+    await owedThenRestored()
+    h.readFails = false
+    const ask = await askToPutBack()
+    h.failAt = 'import' // cut off at its import: the next start finishes it
+    await confirm(ask)
+    expect(h.failAt).toBeNull()
+    expect(mewSaid(/^Put back:/)).toEqual([])
+    await relaunch()
+    expect(mewSaid(/^Put back:/)).toHaveLength(1)
+    expect(h.ops).toEqual([])
+    expect(keptLines()).toEqual([])
+    expect(machine()).toEqual({ hold: 'keep', offer: undefined })
+  })
+
+  it('(b) a put-back made while a copy is owed leaves it owed, and the next backup keeps mew-backup.json before it writes', async () => {
+    await owedThenRestored()
+    await confirm(await askToPutBack()) // the file still does not open
+    expect(mewSaid(/^Put back:/)).toHaveLength(1)
+    expect(machine()).toEqual({ hold: 'keep', offer: undefined })
+    expect(h.ops).toEqual([])
+    /* the file opens: the next backup keeps it under a dated name, then
+       writes; the restore answered the offer, so no offer comes with it */
+    h.readFails = false
+    useMew.getState().capture('Water the plants')
+    await closeWindow()
+    expect(h.kept).toEqual([OWNERS])
+    expect(h.ops).toEqual(['keep', 'write'])
+    expect(machine()).toEqual({ hold: undefined, offer: undefined })
+    expect(keptLines()).toEqual([])
+  })
+
+  it('(c) offer, accept, put it back: the hold and the offer stay clear, the copy holds the restored profile byte for byte, and "bring it back" returns it', async () => {
+    const { ask, restored } = await acceptedThenChanged()
+    await confirm(ask)
+    await expectPutBackOfAnOffer(restored)
+  })
+
+  it('(d) the same, cut off between the put-back import and its end, finished at the next start', async () => {
+    const { ask, restored } = await acceptedThenChanged()
+    h.failAt = 'imported'
+    await confirm(ask)
+    expect(h.failAt).toBeNull()
+    expect(mewSaid(/^Put back:/)).toEqual([])
+    await relaunch()
+    await expectPutBackOfAnOffer(restored)
   })
 })
