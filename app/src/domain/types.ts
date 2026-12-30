@@ -694,6 +694,7 @@ export interface ScheduleIntent {
   kind:
     | 'plan'
     | 'complete'
+    | 'uncomplete'
     | 'move'
     | 'capture'
     | 'undo'

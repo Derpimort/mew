@@ -147,6 +147,9 @@ export function runIntent(
       /* an ambiguous name (#334) posts chips and returns CHOICES_POSTED — the
          floor then stays quiet, the chips ARE the reply (the remove precedent) */
       return quietIfChoices(exec.complete({ query: intent.query ?? '', at: intent.at }))
+    case 'uncomplete':
+      /* task 88: the done block named opens again, with its receipt */
+      return quietIfChoices(exec.uncomplete?.({ query: intent.query ?? '', at: intent.at }) ?? '')
     case 'move':
       return quietIfChoices(
         exec.move({
@@ -533,7 +536,7 @@ export function sanitizeIntent(raw: unknown): ScheduleIntent | null {
      as-is for edit/remove, ignored elsewhere. */
   const scopeOf = (v: unknown): 'this' | 'following' | 'series' | undefined =>
     v === 'this' || v === 'following' || v === 'series' ? v : undefined
-  if (kind === 'complete' && typeof o.query === 'string')
+  if ((kind === 'complete' || kind === 'uncomplete') && typeof o.query === 'string')
     return { kind, query: o.query, ...(atOf(o.at) ? { at: atOf(o.at) } : {}) }
   if (kind === 'move' && typeof o.query === 'string')
     return {

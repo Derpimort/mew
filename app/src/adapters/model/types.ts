@@ -461,6 +461,10 @@ export interface ToolExecutor {
       block. Omit and a bare ambiguous name asks (offer_choices) rather than
       guessing. */
   complete(args: CompleteArgs): string
+  /** task 88: open a done block again ("not done with the deck", "reopen
+      the deck"), by the same name-and-time args as `complete`; its mew leaves
+      the count, and "undo that" marks it done again. */
+  uncomplete?(args: CompleteArgs): string
   /** Move one block. Named fields rather than seven positions (#165): the
       wrapper in store.ts forwards this object WHOLE, so an argument cannot be
       dropped on the way to the executor — which is exactly what happened in

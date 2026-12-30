@@ -66,7 +66,9 @@ export function projectsFrom(title: string, known: Iterable<string> = []): strin
   return [...out]
 }
 
-export type BlockEventKind = 'completed' | 'rolled' | 'interrupted'
+/* task 88: 'reopened' follows a 'completed' the owner took back: the day's
+   timeline keeps both, in order, so the page reads as the day went */
+export type BlockEventKind = 'completed' | 'rolled' | 'interrupted' | 'reopened'
 
 /** A block event becomes: the day's timeline entry + an upserted task page
     linked to the day and any people the title names. */

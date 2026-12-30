@@ -1446,6 +1446,9 @@ export interface MewState {
       caller that turns the brain on and then reads what it did. */
   brainReady(): Promise<void>
   toggleComplete(blockId: string): void
+  /** task 88: a done block opens again from its dock's "Not done": its mew
+      leaves the count, a receipt says so, and "undo that" marks it done again */
+  reopenBlock(blockId: string): void
   /** Record the conversational referent (#320) — the block the user just
       tapped (the detail card already knows its id). Keeps "it/that/this"
       resolving to what they're looking at, the same slot the executors set
@@ -4060,15 +4063,17 @@ export const useMew = create<MewState>((set, get) => {
     const b = s.blocks.find((x) => x.id === id)
     if (!b || b.status !== 'open' || b.external) return null
     const now = new Date(s.nowMs)
+    /* task 88 (ruling A): Done is for a block of today's that has started and
+       is still open (the live one, or one that ended earlier today); +15 is
+       for a block still to come. The toast and the card show the same set */
+    if (blockStarted(b, now)) return [{ id: 'done', label: 'Done', kind: 'secondary' }]
     const todayKey = dayKey(now)
-    const nowMin = minOfDay(now)
-    const ended = b.dayKey < todayKey || (b.dayKey === todayKey && b.endMin <= nowMin)
-    if (ended) return null
-    if (liveNow(s.blocks, todayKey, nowMin).current?.id === b.id) return null
-    return [
-      { id: 'done', label: 'Done', kind: 'secondary' },
-      { id: 'snooze15', label: '+15 min', kind: 'secondary' },
-    ]
+    const toCome = b.dayKey > todayKey || (b.dayKey === todayKey && b.startMin > minOfDay(now))
+    return toCome ? [{ id: 'snooze15', label: '+15 min', kind: 'secondary' }] : null
+  }
+  /** a block of today's that has started: the moment its Done belongs to */
+  function blockStarted(b: Block, now: Date): boolean {
+    return b.dayKey === dayKey(now) && b.startMin <= minOfDay(now)
   }
 
   function post(msgs: ChatMessage[], opts?: { mirror?: boolean }) {
@@ -6805,6 +6810,52 @@ export const useMew = create<MewState>((set, get) => {
      nudge stays quiet so one mew speaks once (UI clicks still get the nudge) */
   let chatCompletion = false
 
+  /** task 88: the completion event a done block logged: its own title and
+      start on its day first, else (an older row) its day and planned length */
+  function completionOf(memory: MemoryEvent[], b: Block): MemoryEvent | undefined {
+    const rev = [...memory].reverse()
+    return (
+      rev.find(
+        (e) =>
+          e.kind === 'completed' &&
+          e.dayKey === b.dayKey &&
+          e.title === b.title &&
+          e.startMin === b.startMin
+      ) ??
+      rev.find(
+        (e) => e.kind === 'completed' && e.dayKey === b.dayKey && e.plannedMin === week.duration(b)
+      )
+    )
+  }
+
+  /** task 88: a done block opens again, one door for the checkbox, the dock
+      and the floor: its completion leaves memory, on the device and in the
+      brain's records alike, and the brain's day page gets "reopened" after its
+      "completed", so the timeline reads as the day went */
+  function reopenDone(target: Block): void {
+    const s = get()
+    const ev = completionOf(s.memory, target)
+    const nowMs = nowFn()
+    setBlocks(week.uncomplete(s.blocks, target.id))
+    if (ev) {
+      set((st) => ({ memory: st.memory.filter((e) => e.id !== ev.id) }))
+      persistDeleteMemory([ev.id])
+    }
+    ingestBlockEvent(target, 'reopened', minOfDay(new Date(nowMs)), nowMs)
+  }
+
+  /** task 88: the receipt for a block opened again, counting its own day */
+  function reopenedLine(b: Block): string {
+    const s = get()
+    const now = new Date(s.nowMs)
+    const todayKey = dayKey(now)
+    const base = baseOf(b.title)
+    if (b.dayKey !== todayKey)
+      return `${base} (${fmtDowLong(b.dayKey)} ${fmtTime(b.startMin)}) is open again, and its mew is off ${fmtDowLong(b.dayKey)}'s count; say "undo that" and it's done again.`
+    const n = liveNow(s.blocks, todayKey, minOfDay(now)).mewsToday
+    return `${base} (today ${fmtTime(b.startMin)}) is open again: ${spell(n)} mew${n === 1 ? '' : 's'} today; say "undo that" and it's done again.`
+  }
+
   /* a nudge is reflection, not an interrupt (#115): while a turn is in flight
      the executors' nudges park here instead of splicing into the live stream;
      speak's finally flushes them once the reply is done. turnInFlight (not
@@ -7327,7 +7378,49 @@ export const useMew = create<MewState>((set, get) => {
         : live.openToday === 1
           ? ' One to go.'
           : ''
+    /* task 88: a line that counts today counts today's blocks only */
+    if (target.dayKey !== todayKey)
+      return `Marked ${base} done — that's a mew for ${fmtDowLong(target.dayKey)}.`
     return `Marked ${base} done — that's a mew, ${spell(live.mewsToday)} today.${tail}`
+  }
+
+  /* task 88: "not done with the deck", "reopen the deck": the named done block
+     opens again (the same args as complete) */
+  function execUncomplete(args: CompleteArgs): string {
+    const { query, at } = args
+    const s = get()
+    const todayKey = dayKey(new Date(s.nowMs))
+    const res = resolveTarget(query, 'complete')
+    if ('reply' in res) return res.reply
+    let target: Block | undefined
+    if ('block' in res) target = res.block
+    else {
+      /* a done block by that name first: the one the owner means to reopen */
+      const done = week.findTarget(
+        s.blocks.filter((b) => b.status === 'done'),
+        query,
+        todayKey,
+        { at: at ? parseTimeValue(at) : null, includeDone: true }
+      )
+      if (done.status === 'ok') target = done.block
+      else {
+        const r = resolvePrecise(
+          query,
+          'complete',
+          at,
+          true,
+          (b) => `not done with ${baseOf(query)} at ${fmtTime(b.startMin)}`
+        )
+        if ('reply' in r) return r.reply
+        target = r.block
+      }
+    }
+    if (!target) return `I'm looking for "${query}" in the week — say it the way it reads there?`
+    noteReferentId(target.id)
+    if (target.status !== 'done')
+      return `${baseOf(target.title)} is open already, so everything stays as it is.`
+    reopenDone(target)
+    return reopenedLine(target)
   }
 
   /* One named object rather than seven positions (#165). Every field is
@@ -10533,6 +10626,12 @@ export const useMew = create<MewState>((set, get) => {
         /* forwarded whole — never rebuilt (#165) */
         return runChange('complete', { query: args.query }, () => execComplete(args))
       },
+      uncomplete: (args) => {
+        onAct()
+        snapshotForUndo()
+        closeStreamRow()
+        return runChange('uncomplete', { query: args.query }, () => execUncomplete(args))
+      },
       /* THE OBJECT IS FORWARDED WHOLE, and that is the fix rather than the
          naming (#165): a wrapper that rebuilt it field by field could still
          forget an optional one with tsc green, which is precisely how #160
@@ -11613,24 +11712,19 @@ export const useMew = create<MewState>((set, get) => {
       const s = get()
       const target = s.blocks.find((b) => b.id === blockId)
       if (!target) return
+      /* task 88: a tap's completion (the dock, a nudge's Done, the checkbox)
+         is a change "undo that" takes back, as a typed one is; the chat's own
+         path takes its snapshot in the executor's wrapper */
+      const tap = !chatCompletion
       if (target.status === 'done') {
-        /* a misclick undo — remove the matching completion event too */
-        const evIdx = [...s.memory]
-          .reverse()
-          .find(
-            (e) =>
-              e.kind === 'completed' &&
-              e.dayKey === target.dayKey &&
-              e.plannedMin === week.duration(target)
-          )
-        setBlocks(week.uncomplete(s.blocks, blockId))
-        if (evIdx) {
-          set((st) => ({ memory: st.memory.filter((e) => e.id !== evIdx.id) }))
-          if (brainRecordsOn()) void records.remove([evIdx.id]).catch(() => {})
-        }
+        /* a misclick undo: the completion event leaves too, on disk as well */
+        if (tap) snapshotForUndo()
+        reopenDone(target)
+        if (tap) markUndoLeft()
         return
       }
       if (target.status !== 'open') return
+      if (tap) snapshotForUndo()
       const nowMs = nowFn()
       setBlocks(week.complete(s.blocks, blockId, nowMs))
       ingestBlockEvent(target, 'completed', minOfDay(new Date(nowMs)), nowMs)
@@ -11649,6 +11743,17 @@ export const useMew = create<MewState>((set, get) => {
       set({ celebratePulse: nowMs })
       const done = { ...target, status: 'done' as const, completedAt: nowMs }
       fireEventNudges({ justCompleted: done })
+      if (tap) markUndoLeft()
+    },
+
+    reopenBlock(blockId: string) {
+      const target = get().blocks.find((b) => b.id === blockId)
+      if (!target || target.status !== 'done') return
+      snapshotForUndo()
+      reopenDone(target)
+      markUndoLeft()
+      noteReferentId(target.id)
+      post([mewMsg(reopenedLine(target))])
     },
 
     removeBlock(blockId: string) {
@@ -12081,7 +12186,10 @@ export const useMew = create<MewState>((set, get) => {
       if (actionId === 'done' || actionId === 'snooze15') {
         const id = typeof payload.blockId === 'string' ? payload.blockId : ''
         const target = s.blocks.find((b) => b.id === id)
-        if (target && target.status === 'open' && !target.external) {
+        /* task 88: a Done kept from before its block started completes
+           nothing: the chip settles, and the block waits for its moment */
+        const early = actionId === 'done' && target && !blockStarted(target, new Date(s.nowMs))
+        if (target && target.status === 'open' && !target.external && !early) {
           if (actionId === 'done') {
             get().toggleComplete(target.id) // the checkbox's path: a mew, event logged, celebrated
           } else {

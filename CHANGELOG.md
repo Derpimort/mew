@@ -194,6 +194,12 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
 
 ### Fixed
 
+- A finished block opens again in one tap. Its card, in the Week dock too, offers "Open again", and
+  typing "reopen spec review" or "undo done on spec review" does the same, also before you add a
+  model key. MEW says what opened, and "undo that" marks it done again. "undo that" right after a
+  Done takes it back, also when MEW has posted a line since. A nudge offers Done for a block of
+  today's that has started, and +15 for one still to come. Checking off a block of another day
+  counts for that day ("That's a mew for Monday"), and each day's count holds what stays done.
 - Disconnecting a Google calendar removes each event MEW put there in one request: a sync that runs
   at the same moment leaves that calendar to the disconnect, which cleans it up and then forgets it.
 - When MEW moves a block to make room for a new one, the block lands where its own rules hold:

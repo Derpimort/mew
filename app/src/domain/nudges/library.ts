@@ -217,8 +217,14 @@ export const NUDGES: NudgeDef[] = [
       const left = c.live.openToday
       const tail =
         left === 0 ? ' The day is clear — rest is earned.' : left === 1 ? ' One to go.' : ''
+      /* task 88: a block of another day counts for that day: today's count
+         speaks for today's blocks only */
+      const day = c.justCompleted!.dayKey
       return {
-        body: `That's a mew — ${spell(n)} today.${tail}`,
+        body:
+          day === c.todayKey
+            ? `That's a mew — ${spell(n)} today.${tail}`
+            : `That's a mew for ${fmtDowLong(day)}.`,
         footnote: `Progress on meaningful work is the strongest motivator there is. (Amabile & Kramer, 2011)`,
         actions: [],
         payload: { blockId: c.justCompleted!.id },

@@ -1661,6 +1661,23 @@ function parseCommandInner(text: string, now: Date): ScheduleIntent {
       }
   }
 
+  /* task 88: a completion taken back ("not done with the deck", "the deck is
+     not done", "reopen the deck", "undo done on the deck", "mark the deck as
+     not done"): the named done block opens again, with a receipt and "undo
+     that". A name+time handle pins which, as for done (#334) */
+  const undoneM =
+    lower.match(
+      /^(?:not\s+done\s+with|undo\s+(?:the\s+)?done\s+(?:on|for|with)|re-?open|un-?complete|unmark)\s+(.+)$/
+    ) ??
+    lower.match(/^(.+?)\s+(?:is|was)(?:\s+not|n't)\s+done(?:\s+yet)?$/) ??
+    lower.match(/^mark\s+(.+?)\s+(?:as\s+)?(?:not\s+done|undone|open)$/)
+  if (undoneM) {
+    const refQ = referentQuery(undoneM[1])
+    const { at, rest } = extractTargetAt(undoneM[1])
+    const query = refQ ?? cleanTitle(rest)
+    if (query) return { kind: 'uncomplete', query, ...(!refQ && at ? { at } : {}) }
+  }
+
   /* completions: "done with the deck", "finished the walk", "done with it",
      "done with the release at 19:45" (a name+time handle pins which, #334) */
   const doneM = lower.match(/^(?:done(?:\s+with)?|finished?|completed?)\s+(.+)$/)
