@@ -60,7 +60,13 @@ export function adoptRemoteLedger(
   listed: RemoteEvent[],
   blocks: Block[]
 ): SyncEntry[] {
-  const have = new Set(syncMap.map((s) => s.id))
+  /* a slot holds only while its event is listed. One naming an event that is
+     gone (deleted on the calendar, and a run that re-created it was cut off
+     before its ledger write, #80 m10) yields to the listed event that names
+     the block, so the next plan updates that event instead of creating a
+     second one */
+  const seen = new Set(listed.map((e) => `${e.calId}:${e.eventId}`))
+  const have = new Set(syncMap.filter((s) => seen.has(`${s.calId}:${s.eventId}`)).map((s) => s.id))
   const native = new Map(blocks.filter((b) => !b.external).map((b) => [b.id, b]))
   const claimed: SyncEntry[] = []
   for (const e of listed) {
@@ -160,8 +166,10 @@ export interface SyncDeps {
   calendars: ConnectedCalendar[] // live ones only
   matrix: RoutingMatrix
   now: Date
-  /** `calId:eventId` of imported events the user dismissed/took over */
-  dismissed?: ReadonlySet<string>
+  /** `calId:eventId` of imported events the user dismissed/took over. Read
+      once the listing is in (#80 m11): an event the owner takes over while
+      the fetch is in flight stays taken over. */
+  dismissed?: () => ReadonlySet<string>
   getBlocks(): Block[]
   setBlocks(blocks: Block[], removedIds: string[]): void
   loadSyncMap(): Promise<SyncEntry[]>
@@ -190,7 +198,7 @@ export async function runSync(deps: SyncDeps): Promise<SyncReport> {
   )
   const allRemote = eventLists.flat()
   const before = deps.getBlocks()
-  const pulled = mergePull(before, allRemote, deps.calendars, window, deps.dismissed)
+  const pulled = mergePull(before, allRemote, deps.calendars, window, deps.dismissed?.())
   if (pulled.added || pulled.updated || pulled.removed) {
     const kept = new Set(pulled.blocks.map((b) => b.id))
     const removedIds = before.filter((b) => !kept.has(b.id)).map((b) => b.id)
@@ -204,7 +212,11 @@ export async function runSync(deps: SyncDeps): Promise<SyncReport> {
        so the plan re-CREATES those blocks instead of trusting a ghost. */
   const rawMap = await deps.loadSyncMap()
   const claimed = adoptRemoteLedger(rawMap, allRemote, deps.getBlocks())
-  const fullMap = claimed.length ? [...rawMap, ...claimed] : rawMap
+  /* a claim takes its slot's place: one row per id, the claim's event */
+  const claimedIds = new Set(claimed.map((c) => c.id))
+  const fullMap = claimed.length
+    ? [...rawMap.filter((s) => !claimedIds.has(s.id)), ...claimed]
+    : rawMap
   const stale = staleSyncEntries(fullMap, allRemote, deps.getBlocks(), window, deps.calendars)
   const staleIds = new Set(stale.map((s) => s.id))
   const syncMap = staleIds.size ? fullMap.filter((s) => !staleIds.has(s.id)) : fullMap
