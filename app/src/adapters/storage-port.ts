@@ -231,13 +231,16 @@ export function restoredSettings(
      stays as this device has it. A put-back's copy is this device's own,
      so it brings them back as they were. Keys that describe the backup's
      own tables (its series marks) ride with the tables. */
-  for (const [, ...keys] of DEVICE_OWN)
-    for (const k of keys)
+  const device: string[] = []
+  for (const [name, ...keys] of DEVICE_OWN) {
+    let stayed = false
+    for (const k of keys) {
       if (backup[k] === undefined || (!opts.putBack && k !== 'webResearch'))
         (settings as unknown as Record<string, unknown>)[k] = own[k]
-  const device = DEVICE_OWN.filter(([, ...keys]) =>
-    keys.some((k) => (backup[k] ?? DEFAULT_SETTINGS[k]) !== settings[k])
-  ).map(([name]) => name)
+      stayed ||= (backup[k] ?? DEFAULT_SETTINGS[k]) !== settings[k]
+    }
+    if (stayed) device.push(name)
+  }
   if (device.length) aside.device = device
   const backfill = restoredBackfill(own.brainBackfillAt, backup.brainBackfillAt)
   if (backfill) settings.brainBackfillAt = backfill
