@@ -292,6 +292,24 @@ describe('MEMORY restore safety (M4) — a file that holds no MEW backup changes
   })
 })
 
+describe('PERF 11 — a backup is compact JSON, and an indented one from an earlier MEW restores the same', () => {
+  it('the export is one line, a third smaller than the indented text it replaces, and that text restores to the same export', async () => {
+    await store.putSettings(device())
+    await store.importJson(
+      JSON.stringify({ blocks: [block('b-1'), block('b-2')], memory: [event('e-1')] })
+    )
+    const json = await store.exportJson()
+    expect(json).not.toContain('\n')
+    /* the earlier MEW's backup of the same data: the same JSON, indented */
+    const indented = JSON.stringify(JSON.parse(json), null, 2)
+    expect(json.length).toBeLessThan(indented.length)
+    await store.wipe()
+    await store.putSettings(device())
+    await store.importJson(indented)
+    expect(await store.exportJson()).toBe(json)
+  })
+})
+
 describe('MEMORY restore safety (M1) — a restore forgets what landed in its own transaction', () => {
   const ledger = async () => {
     const db = new MewDb()

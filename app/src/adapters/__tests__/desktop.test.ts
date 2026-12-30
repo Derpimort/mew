@@ -347,6 +347,22 @@ describe('desktop adapter', () => {
     expect(shell.files.has('MEW/mew-backup.json')).toBe(true)
   })
 
+  it('PERF 11: with dated: false, mew-backup.json alone: no dated copy, nothing pruned', async () => {
+    const shell = fakeShell()
+    for (let i = 1; i <= 16; i++) {
+      shell.files.set(`MEW/mew-backup-2026-01-${String(i).padStart(2, '0')}.json`, 'old')
+    }
+    vi.stubGlobal('window', shell.win)
+    expect(await writeBackup('{"week":2}', { dated: false })).toBe(true)
+    expect(shell.ops).toEqual([
+      'write MEW/mew-backup.json.tmp',
+      'rename MEW/mew-backup.json.tmp -> MEW/mew-backup.json',
+    ])
+    expect(shell.files.get('MEW/mew-backup.json')).toBe('{"week":2}')
+    expect(shell.files.has(`MEW/mew-backup-${day()}.json`)).toBe(false)
+    expect(shell.removed).toEqual([])
+  })
+
   it('the copy from before the move is written once and outlives the 14-day rotation (MEMORY S6)', async () => {
     const shell = fakeShell()
     vi.stubGlobal('window', shell.win)

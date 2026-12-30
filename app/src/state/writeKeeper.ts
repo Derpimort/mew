@@ -39,8 +39,9 @@ export interface WriteHooks {
   trouble(err: unknown): void
   /** everything held has landed */
   recovered(): void
-  /** a write of the owner's data went to the store (the backup queue) */
-  wrote(table: KeptTable): void
+  /** a write of the owner's data went to the store (the backup queue).
+      `settings`: the row a settings write puts */
+  wrote(table: KeptTable, settings?: Settings): void
 }
 
 export interface WriteKeeper {
@@ -102,7 +103,8 @@ export function keepWrites<S extends StoragePort>(
       sent[table].set(id, n)
       held[table].delete(id) // this write carries the newer intent
     }
-    hooks.wrote(table)
+    if (table === 'settings') hooks.wrote(table, settingsOf(puts[0]))
+    else if (intents.length) hooks.wrote(table)
     let p: Promise<void>
     try {
       p = op()
@@ -237,7 +239,7 @@ export function keepWrites<S extends StoragePort>(
     }
     const settings = held.settings.get(SETTINGS)?.row
     if (settings) state.settings = stripSecrets(settingsOf(settings))
-    return JSON.stringify(state, null, 2)
+    return JSON.stringify(state) // compact, as the export is (PERF 11)
   }
 
   const fold = inner.foldMemory
