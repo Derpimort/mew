@@ -194,6 +194,8 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
 
 ### Fixed
 
+- Disconnecting a Google calendar removes each event MEW put there in one request: a sync that runs
+  at the same moment leaves that calendar to the disconnect, which cleans it up and then forgets it.
 - When MEW moves a block to make room for a new one, the block lands where its own rules hold:
   lunch stays in its lunch window, deep work ends by your work stop, and a block with a usual time
   keeps that time, with the shared time named. The line that moved a block carries "put Lunch
@@ -202,6 +204,11 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   its usual time asks once: "keep it at 12:05 today?" with "just today" and "put it back", in the
   same one message as the move. A move that takes a block off its usual time says the time it
   leaves, and undoing a put-back names the blocks it returns.
+- The sample week's history stays the sample's. Past the eight-week mark it is let go, so the weekly
+  summaries MEW keeps (and sends to your brain) count your own days alone. A day's story stays owed
+  until the brain takes its timeline entry: a brain that answers yet refuses that write gets the
+  story at the next connect, once. Once the sample week is yours, MEW lets go of its print on the
+  web as on the desktop, so later changes skip that check.
 - On the desktop, the offer to bring back your earlier backup comes with the reload its line
   promises: when the offer's words were still on their way at the first start, the next start says
   the offer once, with its two answers. The line for a way back that is out of reach just now reads
@@ -248,14 +255,18 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   or 7" offers both times as taps and places nothing until you pick one, and "add gym at 6 if
   I'm free" holds it when the time is free, or says what holds it and offers the nearest free
   time. "On the 3rd" is the next 3rd, named as a date in the receipt, "1h30", "1h30m" and "1:30h"
-  are lengths, and "at 11h30" is 11:30. A plan's activity row shows the span the block really
-  got. A time your rules set that has already passed today goes to the next free time, with
+  are lengths, and "at 11h30" and "at 14:30h" are 11:30 and 14:30. A plan's activity row shows
+  the day and span the block really got. A time your rules set that has already passed today goes to the next free time, with
   tomorrow at that time one tap away. A question MEW leaves with you names the block it read in
   it, one tap away. The rest of a line sits under its receipt, and its tap places beside the
   line's own block. "Bring it back" is the tap on a way back on screen; with none, the week stays
   as it is, and "undo that" is offered when there is a change to take back. The part of MEW that
   reads these lines loads as it starts; if it has yet to arrive, such a line gets a "reload MEW"
   tap that brings it, and your week stays as it is.
+- A ChatGPT-plan reply still at work when you sign out stops at its next step: MEW reads the sign-in
+  for every request it sends, so nothing goes to OpenAI after the sign-out. What the reply already
+  changed stays and one undo takes it back, and its last line says "Your ChatGPT plan is signed out.
+  Choose Continue with ChatGPT in Settings to sign in again."
 - "Put it back" keeps its copy of what you changed since the restore. A put-back cut off partway
   is finished by your next tap or the next start. Once it has brought back your earlier data, the
   copy it kept first stays as it was; until then, your next tap keeps a fresh copy, with anything
@@ -446,6 +457,9 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
 - The brain-replay test that failed about one CI run in eight now passes every run: two earlier
   scenarios' memory saves finished late and landed in its data, and now each scenario's save
   finishes within that scenario.
+- The UI proofs set MEW up only once it has opened its saved data. The onboarding proof had needed
+  a second try about one CI run in three, and now passes on the first. Each proof that sets MEW up
+  waits for MEW to say it is ready, and stops with a clear message if it never does.
 - The main-bundle CI budget rises from 440 KB to 520 KB for v2026.12-rc2, making room for
   the planner, memory flip, plan access and Focus view. The next RC splits the planner into
   a chunk loaded after first paint and lowers the gate again.
