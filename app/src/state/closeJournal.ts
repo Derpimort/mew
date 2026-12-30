@@ -38,8 +38,9 @@ export interface CloseAsk {
   id: string
   text: string
   ts: number
-  /** what the model's tools were doing when the page closed (their working
-      labels): a turn whose tools ran is told, never offered again */
+  /** set once a tool changed something (the executor's onAct, review M2),
+      with the working labels of the tools that did: a turn whose tools ran
+      is told, never offered again */
   ran?: string[]
 }
 

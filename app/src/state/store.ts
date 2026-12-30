@@ -421,6 +421,10 @@ let relaunching = false
     claim at launch is out (review n1). Open before it for what opens the
     database with no seat at all (tools, and tests that never start one). */
 let doorsOpen = true
+/** Task 139: a close's journal is laid by the launch read that takes the
+    seat, while the doors are still shut: its own writes go through them
+    (journalPort), and storage checks the seat on each, as on every write */
+let journalDoor = false
 /** what the tab that takes the seat says once (receipts from the other tab
     offer "undo that", which reaches only what was done in this one) */
 const SEAT_HERE_LINE =
@@ -579,7 +583,7 @@ function writerOnly<T extends object>(port: T): SeatedWrites<T> {
       if (typeof args[0] === 'object' && args[0] !== null) refusedRows.add(args[0])
       return undefined
     }
-    if (following || !doorsOpen) return Promise.resolve(refuse())
+    if (following || (!doorsOpen && !journalDoor)) return Promise.resolve(refuse())
     const owners = ownersWrite()
     let p: Promise<unknown>
     try {
@@ -628,6 +632,22 @@ const storage: SeatedWrites<StoragePort & BrainSyncStore> & { keeper: WriteKeepe
   trackWrites(writerOnly(createDexieStorage())),
   writeHooks
 )
+/** storage, for the journal's own writes (journalDoor): each call opens the
+    door for the call alone, which reaches the seat's check at once */
+const journalPort = new Proxy(storage, {
+  get(target, key) {
+    const value: unknown = Reflect.get(target, key)
+    if (typeof value !== 'function') return value
+    return (...args: unknown[]) => {
+      journalDoor = true
+      try {
+        return (value as (...a: unknown[]) => unknown).apply(target, args)
+      } finally {
+        journalDoor = false
+      }
+    }
+  },
+})
 /* task 139: the command a model was asked, while it has no reply yet: a
    close journals it as text, and the next start offers it again */
 let closeAsk: CloseAsk | null = null
@@ -3979,7 +3999,7 @@ export const useMew = create<MewState>((set, get) => {
     if (!journalWaits()) return
     const { blocks, captures, chat, memory, settings } = get()
     const now = { blocks, captures, chat, memory, settings }
-    const laid = await (await closeReplay.load())?.layNow(storage, now)
+    const laid = await (await closeReplay.load())?.layNow(journalPort, now)
     journalWaits()
     if (laid) set({ ...laid, settings: laid.settings ?? settings })
   }
@@ -7664,7 +7684,7 @@ export const useMew = create<MewState>((set, get) => {
     if (!waits && !asides().length) return { loaded, lines: [] }
     const chunk = await closeReplay.load()
     return chunk
-      ? chunk.lay(storage, loaded, mewMsg, choicesMsg)
+      ? chunk.lay(journalPort, loaded, mewMsg, choicesMsg)
       : { loaded, lines: waits ? [reloadOffer(uid(), NOT_LOADED.closeEdits, nowFn())] : [] }
   }
   /* whenTurnSettles' waiters: each re-checks the gate when a turn settles, so a
@@ -12349,19 +12369,26 @@ export const useMew = create<MewState>((set, get) => {
         persistChat([closed])
         if (brainOn()) chatToBrain(closed, dayKey(new Date(get().nowMs)))
       }
+      /* task 139 (review M2): a tool that changed something (onAct, the
+         mark that stops a fallback's replay) marks the ask as one whose
+         tools ran, told at the next start and never asked again; its label
+         is the next one shown. Thinking and reading change nothing */
+      let ranNext = false
       /* one short, positive label per tool — what MEW is doing right now. The
          thinking row shows it while `thinking`; speak's finally clears it. */
       const working = (label: string) => {
         set({ workingStatus: label })
-        /* task 139 (review m2): a turn whose tools ran is told at the next
-           start, never asked again */
-        if (closeAsk && !closeAsk.ran?.includes(label)) (closeAsk.ran ??= []).push(label)
+        const ran = ranNext && closeAsk?.ran
+        ranNext = false
+        if (ran && !ran.includes(label)) ran.push(label)
       }
       /* the one executor (makeExecutor): this turn lends it the hooks that keep
          the log chronological and the no-replay law (`acted`) exact */
       const exec = makeExecutor({
         onAct: () => {
           acted = true
+          if (closeAsk) closeAsk.ran ??= []
+          ranNext = true
         },
         working,
         beforeCard: closeStreamRow,

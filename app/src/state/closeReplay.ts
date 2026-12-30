@@ -22,7 +22,7 @@ import {
   type PersistedState,
   type StoragePort,
 } from '../adapters/storage-port'
-import type { ChatChoice, ChatMessage, Settings } from '../domain/types'
+import { DEFAULT_SETTINGS, type ChatChoice, type ChatMessage, type Settings } from '../domain/types'
 import {
   CLOSE_ASIDE,
   CLOSE_ASK_GO,
@@ -47,19 +47,25 @@ const ROWS = {
 
 /** the line a start says for the command asked just before a close */
 export const closeAskLine = (text: string) => `You asked "${text}" just before MEW closed.`
-/** ... and for one whose tools had begun (review m2): what they were doing,
-    and never [ask it again], since what went through stays */
+/** ... and for one whose tools had changed something (review m2, M2): what
+    they were doing, and never [ask it again], since what went through stays */
 export const closeRanLine = (text: string, ran: string[]) =>
-  `You asked "${text}" just before MEW closed, while I was ${ran
-    .map((r) => r.replace(/…$/, ''))
-    .join(', then ')}. What went through is in your week.`
+  `You asked "${text}" just before MEW closed${
+    ran.length ? `, while I was ${ran.map((r) => r.replace(/…$/, '')).join(', then ')}` : ''
+  }. What went through is in your week.`
 /** the line a start says when the journal was written by another version */
 export const ASIDE_LINE =
   'Your last edits before MEW closed were saved by another version of MEW, so I kept them aside for 7 days and your week is as stored.'
 /** what [bring them in] says before MEW reloads to lay them */
 export const BRINGING_LINE = 'Bringing them in: MEW reloads, and your week has them.'
-/** ... of rows changed since the line was said */
-export const CHANGED_SINCE = 'The ones you changed since stay as you changed them.'
+/** ... of rows changed since the line was said (review m3: by the owner or
+    by MEW, so the line names no one) */
+export const CHANGED_SINCE = 'The ones changed since stay as they are now.'
+/** ... when every one of them changed since: nothing comes in */
+export const ALL_CHANGED =
+  'Each of those edits has changed since, so your week stays as it is now and the copy is let go.'
+/** ... when this device holds every one of them already */
+export const ASIDE_HELD = 'Your week holds those edits already, so it stays as it is.'
 /** ... when the copy has gone (answered in another tab, or 7 days on) */
 export const ASIDE_GONE = 'Those edits are let go already, so your week stays as it is.'
 /** ... when none of its rows reads in this version */
@@ -156,7 +162,7 @@ export async function lay(
   const ask = journal?.ask
   if (ask)
     lines.push(
-      ask.ran?.length
+      ask.ran
         ? say(closeRanLine(ask.text, ask.ran))
         : offer(closeAskLine(ask.text), [
             { id: `close-ask-${ask.id}`, label: 'ask it again', reply: ask.text },
@@ -221,21 +227,27 @@ const sorted = (v: unknown) =>
       ? Object.fromEntries(Object.entries(x).sort(([a], [b]) => (a < b ? -1 : 1)))
       : x
   )
-/** a short print of a row (never the row: no personal text in it) */
-function print(copy: Copy, table: string, id: string): string {
-  const row =
-    table === 'settings'
-      ? copy.settings && stripSecrets(copy.settings)
-      : (copy[table as keyof typeof ROWS] as Row[]).find((r) => r.id === id)
-  if (!row) return ''
+/** a short print of a row or a value (never the row: no personal text in it) */
+function printOf(row: unknown): string {
+  if (row === undefined || row === null) return ''
   const text = sorted(row)
   let h = 5381
   for (let i = 0; i < text.length; i++) h = (h * 33) ^ text.charCodeAt(i)
   return (h >>> 0).toString(36)
 }
+/** A row as this device holds it, printed; a setting by its key (review m3:
+    MEW writes settings of its own, so the copy's settings are compared key
+    by key), with the defaults a start fills in */
+const print = (copy: Copy, table: string, id: string) =>
+  printOf(
+    table === 'settings'
+      ? { ...DEFAULT_SETTINGS, ...copy.settings }[id as keyof Settings]
+      : (copy[table as keyof typeof ROWS] as Row[]).find((r) => r.id === id)
+  )
 
 /** The rows of a journal kept aside that this version reads: each table's
-    rows (a delete as null) and the settings, by id. */
+    rows (a delete as null) by id, and each setting by its key (this
+    device's keys stay its own). */
 function rowsOf(text: string): [string, string, unknown][] {
   let rows: Record<string, Record<string, unknown>> | undefined
   try {
@@ -245,17 +257,18 @@ function rowsOf(text: string): [string, string, unknown][] {
   }
   if (!rows || typeof rows !== 'object') return []
   const out: [string, string, unknown][] = []
-  for (const table of [...Object.keys(ROWS), 'settings']) {
+  for (const table of Object.keys(ROWS)) {
     const t = rows[table]
     if (!t || typeof t !== 'object') continue
-    for (const [id, row] of Object.entries(t)) {
-      const reads =
-        table === 'settings'
-          ? id === 'settings' && !!row && typeof row === 'object'
-          : row === null || (usableRow(table as keyof typeof ROWS, row) && (row as Row).id === id)
-      if (reads) out.push([table, id, row])
-    }
+    for (const [id, row] of Object.entries(t))
+      if (row === null || (usableRow(table as keyof typeof ROWS, row) && (row as Row).id === id))
+        out.push([table, id, row])
   }
+  const settings = rows.settings?.settings
+  if (settings && typeof settings === 'object')
+    for (const [key, value] of Object.entries(settings))
+      if (!(SECRET_SETTING_KEYS as readonly string[]).includes(key))
+        out.push(['settings', key, value])
   return out
 }
 
@@ -285,12 +298,22 @@ export async function answerAside(
   if (!choiceId.startsWith(`${CLOSE_ASIDE}in-`)) return
   if (!aside) return say(ASIDE_GONE)
   const rows: Pending = {}
+  const keys: Record<string, unknown> = {}
   let changed = 0
+  let held = 0
   for (const [table, id, row] of rowsOf(aside.text)) {
-    if (aside.base?.[`${table}:${id}`] !== print(copy, table, id)) changed++
+    const base = aside.base?.[`${table}:${id}`]
+    /* a setting the copy holds just as this device held it at the line is
+       one its tab left as it was (review m3) */
+    if (table === 'settings' && printOf(row) === base) held++
+    else if (base !== print(copy, table, id)) changed++
+    else if (table === 'settings') keys[id] = row
     else (rows[table as keyof Pending] ??= {})[id] = row as never
   }
-  if (!Object.keys(rows).length) return say(changed ? CHANGED_SINCE : ASIDE_UNREAD)
+  if (Object.keys(keys).length)
+    rows.settings = { settings: { ...stripSecrets(copy.settings), ...keys } }
+  if (!Object.keys(rows).length)
+    return say(changed ? ALL_CHANGED : held ? ASIDE_HELD : ASIDE_UNREAD)
   const [, waiting] = readJournal()
   for (const [t, r] of Object.entries(waiting?.rows ?? {}))
     rows[t as keyof Pending] = { ...rows[t as keyof Pending], ...r }
