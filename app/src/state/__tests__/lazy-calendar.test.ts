@@ -286,7 +286,7 @@ describe('PERF 7 — the calendar and settings actions, cold', () => {
     expect(st().settings.calendars[0].defaultTag).toBe('private')
   })
 
-  it('a failed load says a reload brings it, with the chip, and changes nothing; the next tap acts', async () => {
+  it('a failed load says a reload brings it on the calendar card, and changes nothing; the next tap acts', async () => {
     await returning()
     /* a meeting the calendar brought (hydrate would adopt it before the
        calendar is connected, so it arrives after) */
@@ -308,25 +308,52 @@ describe('PERF 7 — the calendar and settings actions, cold', () => {
     chunk.failNext = true
     await st().cycleVisibility(CAL, 'private')
     expect(st().settings).toBe(settingsBefore)
-    const [offer] = settingsLine()
-    expect(offer.body).toMatch(/one reload away: reloading MEW brings them/)
-    expect(offer.body).not.toMatch(NEGATION)
-    expect(offer).toMatchObject({ role: 'nudge', nudgeType: 'reload' })
-    expect(offer.actions).toEqual([{ id: 'reload', label: 'reload MEW', kind: 'primary' }])
+    /* the line is said where the tap was: the Settings calendar card shows
+       calendarReload, whole, with the "reload MEW" chip (calendarCard.test) */
+    expect(st().calendarReload).toBe(NOT_LOADED.calendarSettings)
+    expect(st().calendarReload).toMatch(/one reload away: reloading MEW brings them/)
+    expect(st().calendarReload).not.toMatch(NEGATION)
+    expect(settingsLine()).toEqual([])
 
-    /* removing the calendar while it is still out: the calendar and its
-       meeting stay, and the line is said once */
+    /* removing the calendar while it is still out (manager's ruling): the
+       calendar and its meeting stay, and the card keeps the one line */
     chunk.failNext = true
     await st().disconnectCalendar(CAL)
     expect(st().settings.calendars.map((c) => c.id)).toEqual([CAL])
     expect(titled('Design sync')).toBeDefined()
-    expect(settingsLine()).toHaveLength(1)
+    expect(st().calendarReload).toBe(NOT_LOADED.calendarSettings)
+    expect(settingsLine()).toEqual([])
 
-    /* the loader retries: the next tap loads the chunk and acts */
+    /* the loader retries: the next tap loads the chunk and acts, and the
+       card's line is settled */
     await st().disconnectCalendar(CAL)
     expect(chunk.loads).toBe(3)
     expect(st().settings.calendars).toEqual([])
     expect(titled('Design sync')).toBeUndefined()
+    expect(st().calendarReload).toBeNull()
+  })
+
+  it('opening the calendar card asks for the chunk once; its taps then act in the same turn', async () => {
+    await returning()
+    await st().warmCalendar()
+    expect(chunk.loads).toBe(1)
+    void st().cycleVisibility(CAL, 'private')
+    expect(visibility()).toBe('details')
+    /* the card opened again: the chunk is in, nothing more to load */
+    await st().warmCalendar()
+    expect(chunk.loads).toBe(1)
+  })
+
+  it('a card line is settled when the chunk lands, whichever use brings it', async () => {
+    await returning()
+    chunk.failNext = true
+    await st().cycleDefaultTag(CAL)
+    expect(st().calendarReload).toBe(NOT_LOADED.calendarSettings)
+    /* the card opens again (or a sync runs): the chunk lands */
+    await st().warmCalendar()
+    expect(chunk.loads).toBe(2)
+    expect(st().calendarReload).toBeNull()
+    expect(st().settings.calendars[0].defaultTag).toBe('work')
   })
 
   it('connecting Google waits for the chunk, connecting the while; the picked calendar is added in the same turn', async () => {
@@ -348,12 +375,18 @@ describe('PERF 7 — the calendar and settings actions, cold', () => {
     expect(st().googlePicker).toEqual([])
   })
 
-  it('connecting Google with the chunk out: the sync line, connecting cleared', async () => {
+  it('connecting Google with the chunk out: the sync line for the card, connecting cleared; it settles when the chunk lands', async () => {
     await returning()
+    st().updateSettings({ calendars: [], matrix: {} })
     chunk.failNext = true
     await st().connectGoogle()
+    /* the card shows this line whole, with the chip, with no live calendar
+       yet (calendarCard.test) */
     expect(st().syncError).toBe(NOT_LOADED.calendarSync)
     expect(st().connecting).toBe(false)
     expect(st().googlePicker).toBeNull()
+    expect(st().chat.filter((m) => m.body === NOT_LOADED.calendarSync)).toEqual([])
+    await st().warmCalendar()
+    expect(st().syncError).toBeNull()
   })
 })

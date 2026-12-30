@@ -12,7 +12,9 @@ import { boot } from './helpers'
 
 const PALETTE_CHUNK = /\/assets\/CommandPalette-[\w-]+\.js$/
 const REVIEW_CHUNK = /\/assets\/WeeklyReview-[\w-]+\.js$/
-const CALENDAR_CHUNK = /\/assets\/calendarChunk-[\w-]+\.js$/
+/* with its retries: a load after a failed one asks under a fresh URL
+   (firstUse), and the Settings card's own load comes first (PERF 7) */
+const CALENDAR_CHUNK = /\/assets\/calendarChunk-[\w-]+\.js(\?.*)?$/
 /* lazy-load rule 7: the line says what stays and that a reload brings it */
 const NEGATION = /\b(never|not|no|without|nothing|neither|nor|cannot)\b|\w+n't/i
 
@@ -246,12 +248,11 @@ test.describe('PERF 7 — the calendar settings with the chunk cold', () => {
     'END:VCALENDAR',
   ].join('\r\n')
   const settingsLink = (page: Page) => page.getByRole('button', { name: 'settings', exact: true })
-  const backToWeek = (page: Page) => page.getByRole('button', { name: '← back to your week' })
   /* the imported calendar's row is the last one: its first chip is its work cell */
   const studioWork = (page: Page) =>
     page.getByTitle('click to cycle details → busy → hidden').nth(-3)
 
-  test('a calendar setting tapped with its chunk cut off says a reload brings it; after the chip, the tap acts', async ({
+  test("a calendar setting tapped with its chunk cut off says on its card that a reload brings it; after the card's chip, the tap acts", async ({
     page,
   }) => {
     let offline = false
@@ -267,29 +268,38 @@ test.describe('PERF 7 — the calendar settings with the chunk cold', () => {
     })
     await expect(page.getByText(/^Imported Studio/i)).toBeVisible()
 
-    /* a new start: the chunk is cold, and cut off on its way */
+    /* a new start: the chunk is cold, and cut off on its way (the card's
+       own load when it opens, then the tap's) */
     offline = true
     await page.reload()
     await expect(page.locator('.nx-count')).toBeVisible({ timeout: 15_000 })
     await expect(page.locator('[aria-label="MEW loading"]')).toHaveCount(0, { timeout: 15_000 })
     await settingsLink(page).click()
     await expect(page.getByText('ICS · Studio')).toBeVisible()
+    const card = page.locator('.set-card', { hasText: 'Calendars & what they see' })
+    const cardLine = card.locator('[data-calendar-reload]')
     await expect(studioWork(page)).toHaveText('busy')
+    await expect(cardLine).toHaveCount(0)
     await studioWork(page).click()
     await expect(studioWork(page)).toHaveText('busy')
 
-    await backToWeek(page).click()
-    await expect(reloadOffer(page)).toHaveCount(1)
-    const line = reloadOffer(page).locator('p')
-    await expect(line).toHaveText(
-      'your calendar settings are one reload away: reloading mew brings them, and your week and chats stay as they are.'
+    /* the line is on the card the tap was on, whole, with its chip: no
+       navigating to find it */
+    await expect(cardLine).toBeVisible()
+    await expect(cardLine).toContainText(
+      /your calendar settings are one reload away: reloading mew brings them, and your week and chats stay as they are\./i
     )
-    expect(await line.textContent()).not.toMatch(NEGATION)
+    expect(await cardLine.textContent()).not.toMatch(NEGATION)
 
-    /* the route let through: the chip reloads, and the same tap acts */
+    /* the route let through: the card's chip reloads, and the same tap acts */
     offline = false
-    await tapReload(page)
+    const loaded = page.waitForEvent('load')
+    await cardLine.getByRole('button', { name: /reload mew/i }).click()
+    await loaded
+    await expect(page.locator('.nx-count')).toBeVisible({ timeout: 15_000 })
+    await expect(page.locator('[aria-label="MEW loading"]')).toHaveCount(0, { timeout: 15_000 })
     await settingsLink(page).click()
+    await expect(cardLine).toHaveCount(0)
     await studioWork(page).click()
     await expect(studioWork(page)).toHaveText('hidden')
   })

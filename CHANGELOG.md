@@ -245,9 +245,11 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
 
 - MEW's first load is about 3 KB lighter again: what the calendar settings do (importing an .ics
   file, connecting Google and adding a calendar, a calendar's visibility and default tag, and
-  removing a calendar) now loads with the calendar connection, the first time it is used. A tap
-  made while it loads acts once it is in; one cut off on its way gets the chat line that a reload
-  brings it, with the "reload MEW" chip, and the setting stays as it was.
+  removing a calendar) now loads with the calendar connection, when the Settings calendar card
+  opens or at its first use. A tap made while it loads acts once it is in. One cut off on its way
+  leaves the setting as it was, and the calendar card says that a reload brings it, with the
+  "reload MEW" chip; a connect cut off that way reads there whole too. Removing a calendar while
+  it is cut off keeps the calendar and its events in the week until the reload brings it.
 - The main-bundle CI budget rises from 440 KB to 520 KB for v2026.12-rc2, making room for
   the planner, memory flip, plan access and Focus view. The next RC splits the planner into
   a chunk loaded after first paint and lowers the gate again.

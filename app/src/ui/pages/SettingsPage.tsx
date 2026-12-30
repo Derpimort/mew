@@ -44,6 +44,9 @@ import {
   type KeptRuleRows,
 } from '../components/memoryRecords'
 import { brainRecordsStatus, brainRecordsWanted, onBrainRecordsStatus } from '../../state/brainSync'
+import { NOT_LOADED } from '../../state/firstUse'
+import { reloadMew } from '../../state/reloadMew'
+import { writesSettled } from '../../state/pendingWrites'
 import { memoryConsole } from '../../domain/console'
 import { ApiKeySetupFlow } from '../components/ApiKeySetupFlow'
 import { keySetupView } from '../components/apiKeySetup'
@@ -503,8 +506,20 @@ function CalendarsCard() {
   const syncing = useMew((s) => s.syncing)
   const lastSyncAt = useMew((s) => s.lastSyncAt)
   const syncError = useMew((s) => s.syncError)
+  const calendarReload = useMew((s) => s.calendarReload)
+  const warmCalendar = useMew((s) => s.warmCalendar)
   const [editing, setEditing] = useState<string | null>(null)
   const [askClientId, setAskClientId] = useState(false)
+
+  /* PERF 7: the card's taps run in the calendar chunk; opening the card is
+     their first use, so it asks for the chunk now */
+  useEffect(() => {
+    void warmCalendar()
+  }, [warmCalendar])
+  /* a tap, a connect or a sync that found the chunk cut off says so here,
+     whole, with the chip; a sync's own hiccup stays on the status line */
+  const reloadLine = calendarReload ?? (syncError === NOT_LOADED.calendarSync ? syncError : null)
+  const hiccup = syncError === NOT_LOADED.calendarSync ? null : syncError
 
   const todayKey = dayKey(new Date(nowMs))
   const hasLive = settings.calendars.some((c) => c.kind === 'live')
@@ -838,15 +853,15 @@ function CalendarsCard() {
           <span
             style={{
               marginLeft: 'auto',
-              color: needsReconnect || syncError ? 'var(--ice)' : 'var(--faint)',
+              color: needsReconnect || hiccup ? 'var(--ice)' : 'var(--faint)',
             }}
           >
             {syncing
               ? 'syncing…'
               : needsReconnect
                 ? 'sync paused — google needs a fresh sign-in'
-                : syncError
-                  ? `sync hiccup: ${syncError.slice(0, 40)}`
+                : hiccup
+                  ? `sync hiccup: ${hiccup.slice(0, 40)}`
                   : lastSyncAt
                     ? `synced ${fmtTime(minOfDay(new Date(lastSyncAt)))}`
                     : 'sync pending…'}
@@ -863,6 +878,26 @@ function CalendarsCard() {
           </Button>
         )}
       </div>
+      {reloadLine && (
+        <div
+          role="status"
+          data-calendar-reload
+          style={{
+            marginTop: 12,
+            display: 'flex',
+            gap: 10,
+            alignItems: 'center',
+            flexWrap: 'wrap',
+            fontSize: 12.5,
+            color: 'var(--ice)',
+          }}
+        >
+          <span style={{ flex: '1 1 260px' }}>{reloadLine}</span>
+          <Button variant="ghost" size="md" onClick={() => void reloadMew(writesSettled)}>
+            reload MEW
+          </Button>
+        </div>
+      )}
     </div>
   )
 }
