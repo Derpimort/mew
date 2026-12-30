@@ -3737,6 +3737,8 @@ export const useMew = create<MewState>((set, get) => {
         /* what this tab kept aside before, kept while nothing is put back */
         const wasAside = get().putBackSnapshot
         let landed = false
+        /* the brain's passes wait for this put-back (task 151, planPutBack) */
+        let planned = false
         try {
           /* task 77 (H8): a put-back is the writer's. One the seat cuts says
              nothing of a put-back and makes no ledger call after the cut; a
@@ -3765,6 +3767,7 @@ export const useMew = create<MewState>((set, get) => {
           const copy = await keepPutBackCopy(id, snap, confirmed)
           if (!copy) return
           if (kept) await records.planPutBack(id, snap.memory, snap.times!)
+          planned = kept
           if (cutBySeat()) return set({ putBackSnapshot: wasAside })
           const cut = await whileLanding(async () => {
             try {
@@ -3815,6 +3818,10 @@ export const useMew = create<MewState>((set, get) => {
           putBackWaits(id, err)
         } finally {
           puttingBack = null
+          /* the seat moved: its plan is the new writer's to finish or drop,
+             and this tab's passes are let go (they stay shut while it
+             follows), so a take-over back finds them free */
+          if (planned && !seated()) void records.resume().catch(() => {})
         }
       })()
     )
@@ -4113,9 +4120,19 @@ export const useMew = create<MewState>((set, get) => {
     /* SEC 2: what of the backup's this device keeps its own of, for the line */
     const theirs = (JSON.parse(json) as { settings?: Settings | null }).settings
     const aside = theirs ? restoredSettings(theirs, get().settings).aside : {}
+    /* task 151: the brain's pass running stops before the import, and none
+       starts until the restore is told to the outbox (or let go) */
+    if (kept) await records.quiesce().catch(() => {})
     /* the import forgets what landed on the brain in its own transaction,
        and leaves the rest of the restore to the outbox (M1) */
-    const landed = await importTables(json, { restore: true })
+    const landed = await importTables(json, { restore: true }).catch(async (err: unknown) => {
+      if (kept) await records.resume().catch(() => {})
+      throw err
+    })
+    /* the seat moved (task 77): this tab's brain passes are let go, as after
+       an import that failed (task 151); they stay shut while it follows, and
+       a take-over back finds them free */
+    if (kept && (!landed || !seated())) await records.resume().catch(() => {})
     /* nothing was restored here: an earlier restore's way back stays */
     if (!landed) {
       set({ restoreSnapshot: was })
@@ -4129,8 +4146,10 @@ export const useMew = create<MewState>((set, get) => {
     /* MEMORY S3: the brain gets the restored copy as new; nothing is
        retired. With the switch off, it happens when the switch is on. */
     if (kept)
-      await records.restored().catch((err: unknown) => {
-        if (seatMovedError(err)) seatMovedAway()
+      await records.restored().catch(async (err: unknown) => {
+        if (!seatMovedError(err)) return
+        await records.resume().catch(() => {})
+        seatMovedAway()
       })
     if (!seated()) return 'restored'
     get().tick()

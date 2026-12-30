@@ -1749,6 +1749,32 @@ describe('two-tabs: a restore and its way back are the writer’s', () => {
     expect(outcome).toBe('not-here')
   })
 
+  /* task 151 × 77: the restore stops the brain's passes before its import
+     (quiesce). A seat move that cuts it, before the import lands or after,
+     lets them go in that tab, so a take-over back finds its rounds running */
+  for (const after of [false, true])
+    it(`a restore the seat cuts ${after ? 'after' : 'before'} its import lands lets A's brain rounds go: A takes the seat back, and they run`, async () => {
+      const { a } = await writerWithRule()
+      const b = await openTab()
+      const disk = holdImport(after)
+      const restoring = a.getState().importData(BACKUP)
+      await until(disk.reached, "A's import waits on the disk")
+      await b.getState().takeOverHere()
+      await until(() => a.getState().writerSeat === 'follower', 'A follows')
+      disk.answer()
+      await restoring
+      await landed()
+
+      const back = br.calls.length
+      await a.getState().takeOverHere()
+      await until(() => asked(a, back).includes('list all'), "A's outbox booted again")
+      await landed()
+      const from = br.calls.length
+      await vi.advanceTimersByTimeAsync(RECONCILE_EVERY_MS)
+      await landed()
+      expect(asked(a, from), "A's five-minute round runs").toContain('list')
+    })
+
   it('"use MEW here" waits for the restore in flight in the writer: it lands whole and is said once', async () => {
     const { a } = await writerWithRule()
     const b = await openTab()
@@ -1861,6 +1887,32 @@ describe('two-tabs: a restore and its way back are the writer’s', () => {
   /* M1 (review 8222370942, ruling 08:27): the seat moves after the import
      has landed and before the tab looks. The ask promised a copy of what the
      put-back set aside "for as long as this tab stays open": it stays */
+  /* task 151 × 77: a put-back's plan stops the brain's passes (planPutBack).
+     One the seat cuts is the new writer's to finish, and its tab's passes
+     go, so a take-over back finds its rounds running */
+  for (const after of [false, true])
+    it(`a put-back the seat cuts ${after ? 'after' : 'before'} its import lands lets A's brain rounds go: A takes the seat back, and they run`, async () => {
+      const { a } = await restoredInA()
+      const b = await openTab()
+      const disk = holdImport(after)
+      const tapping = tapPutBack(a)
+      await until(disk.reached, "A's put-back waits on the disk")
+      await b.getState().takeOverHere()
+      await until(() => a.getState().writerSeat === 'follower', 'A follows')
+      disk.answer()
+      await tapping
+      await landed()
+
+      const back = br.calls.length
+      await a.getState().takeOverHere()
+      await until(() => asked(a, back).includes('list all'), "A's outbox booted again")
+      await landed()
+      const from = br.calls.length
+      await vi.advanceTimersByTimeAsync(RECONCILE_EVERY_MS)
+      await landed()
+      expect(asked(a, from), "A's five-minute round runs").toContain('list')
+    })
+
   it('a put-back the seat cuts after its import landed keeps the copy it said it kept', async () => {
     await profile()
     const a = await openTab()
