@@ -226,3 +226,137 @@ describe('B: the guidance', () => {
     for (const name of toolNames()) expect(RESEARCH_GUIDANCE).not.toContain(name)
   })
 })
+
+/* The key route on OpenAI: the Responses stream reports its hosted search as a
+   web_search_call item, and the provider's part for it is marked as the provider's
+   own run. The REAL SDK on a stubbed wire, with a stand-in executor. */
+describe('the key route on OpenAI', () => {
+  const PAGE = 'https://research.example/leisure-trial'
+  const sse = (events: Record<string, unknown>[]) => {
+    const enc = new TextEncoder()
+    return new Response(
+      new ReadableStream({
+        start(c) {
+          for (const e of events) c.enqueue(enc.encode(`data: ${JSON.stringify(e)}\n\n`))
+          c.enqueue(enc.encode('data: [DONE]\n\n'))
+          c.close()
+        },
+      }),
+      { status: 200, headers: { 'content-type': 'text/event-stream' } }
+    )
+  }
+  const completed = {
+    type: 'response.completed',
+    sequence_number: 9,
+    response: { status: 'completed', incomplete_details: null },
+  }
+  const clearCall = {
+    type: 'response.output_item.done',
+    output_index: 1,
+    item: {
+      type: 'function_call',
+      status: 'completed',
+      id: 'fc_1',
+      call_id: 'call_1',
+      name: 'clear_blocks',
+      arguments: '{"scope":"week"}',
+    },
+  }
+  const searchItems = [
+    {
+      type: 'response.output_item.added',
+      output_index: 0,
+      item: { type: 'web_search_call', id: 'ws_1', status: 'in_progress' },
+    },
+    {
+      type: 'response.output_item.done',
+      output_index: 0,
+      item: {
+        type: 'web_search_call',
+        id: 'ws_1',
+        status: 'completed',
+        action: { type: 'search', query: 'leisure', sources: [{ type: 'url', url: PAGE }] },
+      },
+    },
+  ]
+  const reply = [
+    {
+      type: 'response.output_item.added',
+      output_index: 0,
+      item: { type: 'message', id: 'msg_1', status: 'in_progress', role: 'assistant', content: [] },
+    },
+    {
+      type: 'response.output_text.delta',
+      item_id: 'msg_1',
+      output_index: 0,
+      content_index: 0,
+      delta: 'It is on screen for you.',
+    },
+    {
+      type: 'response.output_item.done',
+      output_index: 0,
+      item: { type: 'message', id: 'msg_1', status: 'completed' },
+    },
+    completed,
+  ]
+
+  const turn = async (searched: boolean) => {
+    const steps = [[...(searched ? searchItems : []), clearCall, completed], reply]
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => sse(steps.shift() ?? reply))
+    )
+    let flag = false
+    const offers: ToolOffer[] = []
+    const clear = vi.fn(() => 'Cleared.')
+    const exec = {
+      markSearched: () => {
+        flag = true
+      },
+      searched: () => flag,
+      offer: (o: ToolOffer) => offers.push(o),
+      clear,
+    } as unknown as ToolExecutor
+    const { createAiAdapter } = await import('../aiAdapter')
+    const adapter = createAiAdapter({
+      provider: 'openai',
+      apiKey: 'stand-in-key',
+      model: 'gpt-5.4-mini',
+      webResearch: true,
+    })
+    const chunks: unknown[] = []
+    for await (const c of adapter.converse(
+      [{ role: 'user', text: 'does scheduling leisure make it less fun?' }],
+      {
+        todayKey: '2026-06-10',
+        todayLabel: 'Wednesday, June 10',
+        nowLabel: '9:40',
+        weekSummary: [],
+        realisticBestH: 5.5,
+        mewsToday: 0,
+        recallLines: [],
+        brainOn: false,
+        prefLines: [],
+        insightLines: [],
+      },
+      exec
+    ))
+      chunks.push(c)
+    vi.unstubAllGlobals()
+    return { clear, offers, chunks }
+  }
+
+  it('a change after its hosted search is offered, and the reply carries its pages', async () => {
+    const { clear, offers, chunks } = await turn(true)
+    expect(clear).not.toHaveBeenCalled()
+    expect(offers.map((o) => o.line)).toEqual(["clear the week's open blocks"])
+    expect(chunks.some((c) => typeof c === 'object' && c !== null && 'linkable' in c)).toBe(true)
+  })
+
+  it('with no search, the same call runs as before', async () => {
+    const { clear, offers, chunks } = await turn(false)
+    expect(clear).toHaveBeenCalledWith('week')
+    expect(offers).toEqual([])
+    expect(chunks.some((c) => typeof c === 'object' && c !== null && 'linkable' in c)).toBe(false)
+  })
+})
