@@ -3,6 +3,7 @@
    them in, what a chip says when tapped, the link check, how each route learns that
    its turn searched, and the guidance the model reads. */
 
+import { appendFileSync } from 'node:fs'
 import { describe, expect, it, vi } from 'vitest'
 import {
   changesSomething,
@@ -65,7 +66,7 @@ describe('which calls a turn that searched offers', () => {
     expect(offerLine('clear_blocks', { scope: 'week' })).toBe("clear the week's open blocks")
     expect(offerLine('clear_blocks', { scope: 'today' })).toBe("clear today's open blocks")
     expect(offerLine('move_task', { query: 'Q3 deck', toDayOffset: 1, toStartMin: 540 })).toBe(
-      'move "Q3 deck" to tomorrow 9:00'
+      'move "Q3 deck" to tomorrow at 9:00'
     )
     expect(offerLine('move_task', { query: 'Q3 deck' })).toBe('move "Q3 deck"')
     expect(offerLine('batch_blocks', { op: 'shift', tag: 'work', deltaMin: -30 })).toBe(
@@ -80,9 +81,12 @@ describe('which calls a turn that searched offers', () => {
   it('a rule is named word for word, however long', () => {
     const value = 'none before noon, and every afternoon from 13:00 stays open for the team call'
     expect(offerLine('remember', { kind: 'fact', match: 'meetings', value })).toBe(
-      `keep the rule "meetings: ${value}"`
+      `keep the rule "meetings: ${value}" (fact)`
     )
-    expect(offerLine('remember', { op: 'forget', match: 'gym' })).toBe('let go of the rule "gym"')
+    expect(offerLine('remember', { op: 'forget', match: 'gym' })).toBe('let go of every rule "gym"')
+    expect(offerLine('remember', { op: 'forget', kind: 'anchor', match: 'gym' })).toBe(
+      'let go of the anchor rule "gym"'
+    )
   })
 })
 
@@ -108,6 +112,200 @@ function stand(searched: boolean) {
   } as unknown as ToolExecutor
   return { exec, offers, ran }
 }
+
+/* review R3: the line is all the owner reads before the tap, so it names every field the
+   call sets. For each changing tool on every gear, each field its schema accepts, nested
+   ones too, gives two different lines at two different values, with the call's other
+   fields held. A field that acts only beside another gets that one alongside (WITH). */
+type Schema = {
+  type?: string
+  enum?: unknown[]
+  properties?: Record<string, Schema>
+  items?: Schema
+  required?: string[]
+}
+const TODAY = '2026-12-30' // a Wednesday
+
+/** two values a model could send for a field */
+function samples(key: string, s: Schema): [unknown, unknown] {
+  if (s.enum) return [s.enum[0], s.enum[1]]
+  if (key === 'until') return ['2027-01-31', '2027-02-28']
+  if (key === 'byday') return ['MO', 'TU']
+  if (key === 'days') return [['mon'], ['tue']]
+  if (s.type === 'boolean') return [true, false]
+  if (s.type === 'integer' || s.type === 'number') return /Min$/.test(key) ? [540, 555] : [2, 3]
+  if (s.type === 'array') {
+    const [a, b] = samples(key, s.items ?? {})
+    return [[a], [b]]
+  }
+  if (s.type === 'object') return [{ mon: 'alpha' }, { mon: 'beta' }]
+  return ['alpha', 'beta']
+}
+const isContainer = (s: Schema) => !!s.properties || (s.type === 'array' && !!s.items?.properties)
+
+/** a call with only the schema's required fields, at their first sample */
+function seed(s: Schema): unknown {
+  if (s.type === 'array' && s.items?.properties) return [seed(s.items)]
+  if (!s.properties) return samples('', s)[0]
+  return Object.fromEntries(
+    (s.required ?? []).map((k) => [
+      k,
+      isContainer(s.properties![k]) ? seed(s.properties![k]) : samples(k, s.properties![k])[0],
+    ])
+  )
+}
+
+/** every field's path: "places[].recurrence.freq" */
+function leaves(s: Schema, at = ''): { path: string; key: string; schema: Schema }[] {
+  const props = s.type === 'array' ? s.items?.properties : s.properties
+  const here = s.type === 'array' ? `${at}[]` : at
+  return Object.entries(props ?? {}).flatMap(([key, child]) => {
+    const path = here ? `${here}.${key}` : key
+    return isContainer(child) ? leaves(child, path) : [{ path, key, schema: child }]
+  })
+}
+
+/** the call with `value` at `path`, every container on the way made as needed */
+function withValue(base: Record<string, unknown>, path: string, value: unknown) {
+  const call = structuredClone(base)
+  let node: Record<string, unknown> = call
+  const steps = path.split('.')
+  steps.forEach((step, i) => {
+    const key = step.replace('[]', '')
+    if (i === steps.length - 1) node[key] = value
+    else if (step.endsWith('[]')) {
+      const list = (node[key] ??= [{}]) as Record<string, unknown>[]
+      node = list[0] ??= {}
+    } else node = (node[key] ??= {}) as Record<string, unknown>
+  })
+  return call
+}
+
+const FLEX = { minMin: 30, maxMin: 60, earliestStartMin: 480, latestStartMin: 720 }
+const FLOAT = { startMin: 480, endMin: 900, uses: ['gym'] }
+/* the fields a field acts beside, by the end of its path */
+const WITH: Record<string, Record<string, unknown>> = {
+  'places[].startStated': { places: [{ title: 'alpha', startMin: 540 }] },
+  'places[].durationStated': { places: [{ title: 'alpha', durationMin: 60 }] },
+  'places[].recurrence.interval': { places: [{ title: 'alpha', recurrence: { freq: 'DAILY' } }] },
+  'places[].recurrence.until': { places: [{ title: 'alpha', recurrence: { freq: 'DAILY' } }] },
+  'places[].recurrence.count': { places: [{ title: 'alpha', recurrence: { freq: 'DAILY' } }] },
+  'places[].recurrence.byday': { places: [{ title: 'alpha', recurrence: { freq: 'WEEKLY' } }] },
+  'recurrence.interval': { recurrence: { freq: 'DAILY' } },
+  'recurrence.until': { recurrence: { freq: 'DAILY' } },
+  'recurrence.count': { recurrence: { freq: 'DAILY' } },
+  'recurrence.byday': { recurrence: { freq: 'WEEKLY' } },
+  'move_relative amountMin': { direction: 'later' },
+  'batch_blocks deltaMin': { op: 'shift' },
+  'batch_blocks toDayOffset': { op: 'move_to_day' },
+  'batch_blocks toTag': { op: 'set_tag' },
+  aroundStartMin: { aroundEndMin: 900 },
+  aroundEndMin: { aroundStartMin: 480 },
+  aroundAt: { aroundQuery: 'call' },
+  'propose_day dayOffset': { apply: true },
+  'spec.rank': { kind: 'priority' },
+  'spec.tag': { kind: 'priority', spec: { rank: 2 } },
+  'spec.unit': { kind: 'budget', spec: { floor: 20 } },
+  'spec.floor': { kind: 'budget' },
+  'spec.target': { kind: 'budget' },
+  'spec.cap': { kind: 'budget' },
+  'spec.dailyFloorMin': { kind: 'budget' },
+  'spec.days': { kind: 'budget', spec: { floor: 20 } },
+  'spec.atMin': { kind: 'anchor' },
+  'spec.durationMin': { kind: 'anchor', spec: { atMin: 420 } },
+  'spec.toleranceMin': { kind: 'anchor', spec: { atMin: 420 } },
+  'spec.weekendToleranceMin': { kind: 'anchor', spec: { atMin: 420 } },
+  'spec.minMin': { kind: 'flex', spec: FLEX },
+  'spec.maxMin': { kind: 'flex', spec: FLEX },
+  'spec.earliestStartMin': { kind: 'flex', spec: FLEX },
+  'spec.latestStartMin': { kind: 'flex', spec: FLEX },
+  'spec.skippable': { kind: 'flex', spec: FLEX },
+  'spec.startMin': { kind: 'float', spec: FLOAT },
+  'spec.endMin': { kind: 'float', spec: FLOAT },
+  'spec.uses': { kind: 'float', spec: FLOAT },
+  'spec.useByDay': { kind: 'float', spec: FLOAT },
+  'spec.when': { kind: 'if-then', spec: { when: 'it rains', then: 'walk later' } },
+  'spec.then': { kind: 'if-then', spec: { when: 'it rains', then: 'walk later' } },
+}
+/* what a call needs to act at all: runTool places only a titled entry, keeps a rule
+   only with words, and shifts only by a number of minutes */
+const ACTS: Record<string, Record<string, unknown>> = {
+  plan_blocks: { places: [{ title: 'alpha' }] },
+  remember: { value: 'at 7' },
+  batch_blocks: { deltaMin: 30 },
+}
+/* apply: false sets nothing, so that call is never offered */
+const OFFERED_ONLY_AS_SET = new Set(['propose_day apply'])
+
+describe('R3: the offer names every field the change sets', () => {
+  const tools = new Map<string, Schema>()
+  for (const g of GEARS)
+    for (const t of mewTools(g))
+      if (changesSomething(t.name, { apply: true }))
+        tools.set(`${t.name} ${JSON.stringify(t.parameters)}`, t.parameters as Schema)
+
+  it('each field of each changing tool changes the line, and every line reads positively', () => {
+    let checked = 0
+    for (const [id, schema] of tools) {
+      const name = id.split(' ')[0]
+      for (const { path, key, schema: field } of leaves(schema)) {
+        if (OFFERED_ONLY_AS_SET.has(`${name} ${path}`)) continue
+        const extra = WITH[`${name} ${path}`] ?? WITH[path] ?? WITH[key] ?? {}
+        const base = { ...(seed(schema) as Record<string, unknown>), ...ACTS[name], ...extra }
+        const [a, b] = samples(key, field)
+        const one = offerLine(name, withValue(base, path, a), TODAY)
+        const two = offerLine(name, withValue(base, path, b), TODAY)
+        expect(one, `${name} ${path}: ${one}`).not.toBe(two)
+        if (process.env.MEW_DUMP_LINES)
+          appendFileSync(process.env.MEW_DUMP_LINES, `${name} ${path}\n  ${one}\n  ${two}\n`)
+        for (const line of [one, two]) expect(line.match(NEGATION), `${name}: ${line}`).toBeNull()
+        checked++
+      }
+    }
+    expect(checked).toBeGreaterThan(90)
+  })
+
+  it('a day is named by its weekday from the store’s today (review nit 9)', () => {
+    const move = (toDayOffset: number, today?: string) =>
+      offerLine('move_task', { query: 'dentist', toDayOffset, toStartMin: 23 * 60 }, today)
+    expect(move(6, TODAY)).toBe('move "dentist" to Tuesday at 23:00')
+    expect(move(9, TODAY)).toBe('move "dentist" to Friday Jan 8 at 23:00')
+    expect(move(1, TODAY)).toBe('move "dentist" to tomorrow at 23:00')
+    expect(move(6)).toBe('move "dentist" to 6 days from today at 23:00')
+  })
+
+  it('the review’s examples now name the whole change', () => {
+    expect(
+      offerLine(
+        'edit_block',
+        {
+          query: 'dentist',
+          title: 'Dentist',
+          startMin: 23 * 60,
+          endMin: 23 * 60 + 59,
+          attention: 'background',
+          tag: 'rest',
+          scope: 'series',
+        },
+        TODAY
+      )
+    ).toBe(
+      'change "dentist": rename it "Dentist", start it at 23:00, end it at 23:59, tag it rest, move it to the background, for the whole series'
+    )
+    expect(
+      offerLine('plan_blocks', { frees: [{ dayOffset: 2, startMin: 540, endMin: 720 }] }, TODAY)
+    ).toBe('keep Friday 9:00–12:00 free')
+    expect(
+      offerLine(
+        'plan_blocks',
+        { places: [{ title: 'reading', dayOffset: 0, startMin: 660, durationMin: 60 }] },
+        TODAY
+      )
+    ).toBe(
+      'put "reading" today at 11:00 for 60 minutes, tagged work, with a breather beside it if your day\'s pacing calls for one'
+    )
+  })
+})
 
 describe("the offer's lines", () => {
   it('names what the tap changed, with the undo hint only when undo would act', () => {

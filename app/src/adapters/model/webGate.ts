@@ -12,8 +12,11 @@
 
 import type { LanguageModelMiddleware } from 'ai'
 import type { ToolExecutor } from './types'
-import { PREF_KINDS, type PrefKind } from '../../domain/types'
+import { PREF_KINDS, type PrefKind, type PrefSpec } from '../../domain/types'
 import { normalizeSpec, specValueText } from '../../domain/planPrefs'
+import { normalizeRrule } from '../../domain/recurrence'
+import { addDaysKey, fmtDowLong, fmtShortDate, fmtTime } from '../../domain/time'
+import { clampInt, optInt } from './rules'
 
 /** The tools that change nothing: reads, and the chat-only offers whose pick is
     the owner's own tap. Every other tool changes the week, the inbox, memory or
@@ -39,131 +42,302 @@ export function changesSomething(name: string, input: unknown): boolean {
   return !LEAVES_AS_IS.has(name)
 }
 
-const text = (v: unknown, max = 80): string => {
-  const s = typeof v === 'string' ? v.replace(/\s+/g, ' ').trim() : ''
-  return s.length > max ? `${s.slice(0, max - 1)}…` : s
+/* ── the offer's line: every field the call sets, as the change will use it ──
+   The line is all the owner reads before the tap, so it names each field the
+   call sets, at the value the tool will act on (runTool's own ranges), and a
+   rule word for word. web-gate.test.ts walks every changing tool's schema and
+   checks that each field changes the line. */
+
+const TAGS = ['work', 'private', 'health', 'rest']
+const SCOPE: Record<string, string> = {
+  this: 'this one only',
+  following: 'this one and the ones after it',
+  series: 'the whole series',
 }
-const quoted = (v: unknown) => {
-  const s = text(v)
-  return s ? `"${s}"` : ''
+const BYDAY: Record<string, string> = {
+  MO: 'Monday',
+  TU: 'Tuesday',
+  WE: 'Wednesday',
+  TH: 'Thursday',
+  FR: 'Friday',
+  SA: 'Saturday',
+  SU: 'Sunday',
 }
-const hhmm = (v: unknown): string => {
-  if (typeof v !== 'number' || !Number.isFinite(v) || v < 0 || v > 1440) return ''
-  const m = Math.floor(v)
-  return `${Math.floor(m / 60)}:${String(m % 60).padStart(2, '0')}`
+
+/** the model's words, whole, in quotes (the row shows them as plain text) */
+const words = (v: unknown): string =>
+  typeof v === 'string' && v.trim() ? `"${v.replace(/\s+/g, ' ').trim()}"` : ''
+const int = (v: unknown, lo: number, hi: number) => optInt(v, lo, hi)
+const hhmm = (min: number | undefined): string => (min == null ? '' : fmtTime(min))
+const minutes = (n: number | undefined): string =>
+  n == null ? '' : `${n} minute${Math.abs(n) === 1 ? '' : 's'}`
+const join = (parts: string[], sep = ' ') => parts.filter(Boolean).join(sep)
+const tagOf = (v: unknown): string => (TAGS.includes(v as string) ? (v as string) : '')
+
+/** "today", "tomorrow", "Friday", "Friday Jan 8"; "9 days from today" without today's key */
+function dayName(offset: number | undefined, today?: string): string {
+  if (offset == null) return ''
+  if (offset === 0) return 'today'
+  if (offset === 1) return 'tomorrow'
+  if (!today) return `${offset} days from today`
+  const key = addDaysKey(today, offset)
+  return offset < 7 ? fmtDowLong(key) : `${fmtDowLong(key)} ${fmtShortDate(key)}`
 }
-const day = (v: unknown): string =>
-  typeof v !== 'number' || !Number.isInteger(v)
-    ? ''
-    : v === 0
-      ? 'today'
-      : v === 1
-        ? 'tomorrow'
-        : `in ${v} days`
-const join = (parts: string[]) => parts.filter(Boolean).join(' ')
-/** "to tomorrow 9:00", or nothing when the call names no target */
-const to = (...parts: string[]) => {
-  const target = join(parts)
-  return target ? `to ${target}` : ''
+const onDay = (offset: number | undefined, today?: string) => {
+  const d = dayName(offset, today)
+  return offset != null && offset > 1 ? `on ${d}` : d
+}
+/** a start the model gave to pick one of several blocks: a clock time as it
+    reads, any other words in quotes */
+const atText = (v: unknown): string =>
+  typeof v === 'string' && /^\s*\d{1,2}([:.]\d{2})?\s*([ap]\.?m\.?)?\s*$/i.test(v)
+    ? v.trim()
+    : words(v)
+/** the block a call aims at: its words, and the start that picks one of several */
+const target = (o: Record<string, unknown>) =>
+  join([words(o.query) || 'a block', atText(o.at) && `(the one at ${atText(o.at)})`])
+/** "to Friday at 9:00", "to Friday", "to 9:00", or nothing */
+const toWhen = (day: string, at: string) =>
+  day || at ? `to ${day && at ? `${day} at ${at}` : day || at}` : ''
+const scoped = (v: unknown) => (SCOPE[v as string] ? `, for ${SCOPE[v as string]}` : '')
+
+/** a recurrence as normalizeRrule keeps it */
+function repeats(raw: unknown): string {
+  if (!isRecord(raw)) return ''
+  const r = normalizeRrule({
+    ...raw,
+    byday: typeof raw.byday === 'string' ? raw.byday.split(',') : raw.byday,
+  })
+  if (!r) return ''
+  const n = r.interval
+  const cadence =
+    r.freq === 'DAILY'
+      ? n > 1
+        ? `every ${n} days`
+        : 'every day'
+      : n > 1
+        ? `every ${n} weeks`
+        : 'every week'
+  const days =
+    r.freq === 'WEEKLY' && r.byday?.length ? `on ${r.byday.map((d) => BYDAY[d]).join(', ')}` : ''
+  return join([
+    'repeating',
+    cadence,
+    days,
+    r.until ? `until ${r.until}` : '',
+    r.count ? `for ${r.count} times` : '',
+  ])
+}
+
+/** one place in plan_blocks, at runTool's values */
+function place(p: Record<string, unknown>, today?: string): string {
+  const start = int(p.startMin, 0, 1439)
+  const length = int(p.durationMin, 15, 600)
+  return join(
+    [
+      join([
+        words(p.title) || 'a block',
+        onDay(int(p.dayOffset, 0, 13), today),
+        start == null ? '' : `${p.startStated === true ? 'at exactly' : 'at'} ${hhmm(start)}`,
+        length == null
+          ? ''
+          : `${p.durationStated === true ? 'for exactly' : 'for'} ${minutes(length)}`,
+      ]),
+      `tagged ${tagOf(p.tag) || 'work'}`,
+      p.protected === true ? 'protected' : p.protected === false ? 'movable' : '',
+      p.attention === 'background' ? 'in the background' : '',
+      int(p.dueMin, 0, 1439) == null ? '' : `due by ${hhmm(int(p.dueMin, 0, 1439))}`,
+      p.allowOverlap === true ? 'even over what is there' : '',
+      repeats(p.recurrence),
+    ],
+    ', '
+  )
+}
+
+/** a rule's spec as normalizeSpec keeps it, every field named */
+function specText(spec: PrefSpec): string {
+  const more =
+    spec.t === 'priority' && spec.tag
+      ? `for ${spec.tag}`
+      : spec.t === 'anchor' && spec.weekendToleranceMin != null
+        ? `give or take ${spec.weekendToleranceMin} min at weekends`
+        : spec.t === 'flex' && spec.skippable
+          ? 'skippable'
+          : spec.t === 'float' && spec.useByDay
+            ? Object.entries(spec.useByDay)
+                .map(([d, use]) => `${d}: ${use}`)
+                .join(', ')
+            : spec.t === 'budget' && spec.days?.length && spec.dailyFloorMin == null
+              ? `on ${spec.days.join(', ')}`
+              : ''
+  return join([specValueText(spec), more], ', ')
 }
 
 /** The change in one line, from the call itself, as the owner reads it in the
-    offer: "clear the open blocks of the week", "keep the rule "gym: starts 07:00"".
-    A rule is named word for word, as runTool would keep it. */
-export function offerLine(name: string, input: unknown): string {
+    offer: "clear the week's open blocks", "keep the rule "gym: at 7:00" (anchor)".
+    Every field the call sets is named; a rule word for word, as runTool keeps it.
+    `today` (the store's day key) names the weekday of a day offset. */
+export function offerLine(name: string, input: unknown, today?: string): string {
   const o = isRecord(input) ? input : {}
   switch (name) {
     case 'plan_blocks': {
-      const places = Array.isArray(o.places) ? o.places.filter(isRecord) : []
-      const titles = places.map((p) => quoted(p.title)).filter(Boolean)
-      const frees = Array.isArray(o.frees) ? o.frees.length : 0
-      const placing = titles.length
-        ? `place ${titles.slice(0, 3).join(', ')}${titles.length > 3 ? ` and ${titles.length - 3} more` : ''}`
-        : ''
-      const freeing = frees
-        ? `free ${frees === 1 ? 'one stretch' : `${frees} stretches`} of time`
-        : ''
-      return [placing, freeing].filter(Boolean).join(', and ') || 'place blocks in your week'
+      /* runTool places only an entry with a title */
+      const places = (Array.isArray(o.places) ? o.places.filter(isRecord) : []).filter(
+        (p) => typeof p.title === 'string' && p.title.trim()
+      )
+      const frees = (Array.isArray(o.frees) ? o.frees.filter(isRecord) : []).map((f) => {
+        const from = clampInt(f.startMin, 0, 1439, 13 * 60)
+        return join([
+          dayName(clampInt(f.dayOffset, 0, 13, 0), today),
+          `${hhmm(from)}–${hhmm(clampInt(f.endMin, 0, 1439, 17 * 60))}`,
+        ])
+      })
+      return (
+        join(
+          [
+            places.length
+              ? `put ${places.map((p) => place(p, today)).join('; ')}, with a breather beside ${places.length > 1 ? 'them' : 'it'} if your day's pacing calls for one`
+              : '',
+            frees.length ? `keep ${frees.join(' and ')} free` : '',
+          ],
+          '; and '
+        ) || 'place blocks in your week'
+      )
     }
     case 'complete_task':
-      return join(['mark', quoted(o.query) || 'a block', 'done'])
-    case 'move_task':
-      return join([
-        'move',
-        quoted(o.query) || 'a block',
-        to(day(o.toDayOffset), hhmm(o.toStartMin)),
-      ])
+      return join(['mark', target(o), 'done'])
+    case 'move_task': {
+      const day = dayName(int(o.toDayOffset, 0, 13), today)
+      const at = hhmm(int(o.toStartMin, 0, 1439))
+      return `${join(['move', target(o), toWhen(day, at)])}${
+        o.allowOverlap === true ? ', even over what is there' : ''
+      }`
+    }
     case 'move_relative': {
       const how =
         o.direction === 'earlier' || o.direction === 'later'
-          ? `${typeof o.amountMin === 'number' ? o.amountMin : 30} minutes ${o.direction}`
+          ? `${minutes(int(o.amountMin, 5, 600) ?? 30)} ${o.direction}`
           : o.direction === 'next_day'
             ? 'to the next day'
             : 'to the next clear slot'
-      return join(['move', quoted(o.query) || 'a block', how])
+      return join(['move', target(o), how])
     }
     case 'capture_intention':
-      return join(['add', quoted(o.title) || 'a note', 'to your inbox'])
+      return join(['add', words(o.title) || 'a note', 'to your inbox'])
     case 'edit_block': {
-      const what = quoted(o.query) || 'a block'
-      const title = quoted(o.title)
-      const at = hhmm(o.startMin)
-      return title
-        ? join(['rename', what, 'to', title])
-        : at
-          ? join(['start', what, 'at', at])
-          : join(['change', what])
+      const start = int(o.startMin, 0, 1439)
+      const length = int(o.durationMin, 5, 720)
+      const end = int(o.endMin, 1, 1440)
+      const changes = [
+        words(o.title) && `rename it ${words(o.title)}`,
+        start == null ? '' : `start it at ${hhmm(start)}`,
+        length != null
+          ? `make it ${minutes(length)} long`
+          : end != null
+            ? `end it at ${hhmm(end)}`
+            : '',
+        tagOf(o.tag) && `tag it ${o.tag}`,
+        o.attention === 'background'
+          ? 'move it to the background'
+          : o.attention === 'focus'
+            ? 'make it focus work'
+            : '',
+        int(o.dueMin, 0, 1439) == null ? '' : `set it due by ${hhmm(int(o.dueMin, 0, 1439))}`,
+      ].filter(Boolean)
+      return `change ${target(o)}${changes.length ? `: ${changes.join(', ')}` : ''}${scoped(o.scope)}`
     }
     case 'resize_block': {
-      const what = quoted(o.query) || 'a block'
-      const by = typeof o.deltaMin === 'number' && o.deltaMin !== 0 ? o.deltaMin : 0
-      return typeof o.durationMin === 'number'
-        ? join(['make', what, `${Math.round(o.durationMin)} minutes long`])
-        : by
-          ? join([
-              'make',
-              what,
-              `${Math.abs(Math.round(by))} minutes`,
-              by > 0 ? 'longer' : 'shorter',
-            ])
-          : join(['resize', what])
+      const by = int(o.deltaMin, -600, 600)
+      const length = int(o.durationMin, 5, 720)
+      const how =
+        by != null
+          ? `${minutes(Math.abs(by))} ${by >= 0 ? 'longer' : 'shorter'}`
+          : length != null
+            ? `${minutes(length)} long`
+            : ''
+      return `${join(['make', target(o), how])}${scoped(o.scope)}`
     }
-    case 'duplicate_block':
-      return join([
-        'copy',
-        quoted(o.query) || 'a block',
-        to(day(o.toDayOffset), hhmm(o.toStartMin)),
-      ])
-    case 'split_block':
-      return join(['split', quoted(o.query) || 'a block'])
+    case 'duplicate_block': {
+      const day = dayName(int(o.toDayOffset, 0, 13), today)
+      const at = hhmm(int(o.toStartMin, 0, 1439))
+      return join([join(['copy', target(o), toWhen(day, at)]), repeats(o.recurrence)], ', ')
+    }
+    case 'split_block': {
+      const from = int(o.aroundStartMin, 0, 1439)
+      const until = int(o.aroundEndMin, 1, 1440)
+      const around =
+        from != null && until != null
+          ? `around ${hhmm(from)}–${hhmm(until)}`
+          : words(o.aroundQuery)
+            ? join([
+                'around',
+                words(o.aroundQuery),
+                atText(o.aroundAt) && `(the one at ${atText(o.aroundAt)})`,
+              ])
+            : ''
+      return `${join(['split', target(o), around])}${scoped(o.scope)}, with a breather beside it if your day's pacing calls for one`
+    }
     case 'merge_blocks':
-      return join(['merge the', quoted(o.query) || '', 'blocks into one'])
-    case 'batch_blocks': {
-      const who = join([
-        text(o.titleQuery)
-          ? `the ${quoted(o.titleQuery)} blocks`
-          : text(o.tag)
-            ? `your ${text(o.tag)} blocks`
-            : 'several blocks',
-        day(o.dayOffset),
+      return join([
+        'merge the',
+        words(o.query),
+        'blocks',
+        onDay(int(o.dayOffset, 0, 13), today),
+        atText(o.at) && `(from the one at ${atText(o.at)})`,
+        'into one',
       ])
-      const by = typeof o.deltaMin === 'number' ? Math.round(o.deltaMin) : 0
-      return o.op === 'shift' && by
-        ? `shift ${who} ${Math.abs(by)} minutes ${by > 0 ? 'later' : 'earlier'}`
-        : o.op === 'move_to_day'
-          ? join(['move', who, to(day(o.toDayOffset) || 'another day')])
-          : o.op === 'set_tag'
-            ? join(['tag', who, text(o.toTag)])
-            : `change ${who}`
+    case 'batch_blocks': {
+      const q = words(o.titleQuery)
+      const tag = tagOf(o.tag)
+      const after = hhmm(int(o.afterMin, 0, 1439))
+      const before = hhmm(int(o.beforeMin, 1, 1440))
+      const who = join([
+        q ? `the ${q}${tag ? ` ${tag}` : ''} blocks` : tag ? `your ${tag} blocks` : 'the blocks',
+        onDay(int(o.dayOffset, 0, 13), today),
+        after && before
+          ? `that start between ${after} and ${before}`
+          : after
+            ? `that start after ${after}`
+            : before && `that start before ${before}`,
+      ])
+      const by = int(o.deltaMin, -720, 720) ?? 0
+      const what =
+        o.op === 'shift'
+          ? `shift ${who}${after || before ? ',' : ''} ${minutes(Math.abs(by))} ${by >= 0 ? 'later' : 'earlier'}`
+          : o.op === 'move_to_day'
+            ? `move ${who} to ${dayName(int(o.toDayOffset, 0, 13), today) || 'another day'}`
+            : o.op === 'set_tag'
+              ? `tag ${who} as ${tagOf(o.toTag) || 'another tag'}`
+              : `change ${who}`
+      const count = int(o.confirmCount, 1, 500)
+      const yes =
+        count != null || words(o.confirmToken)
+          ? `, on your yes to ${join([count == null ? '' : `all ${count}`, words(o.confirmToken)])}`
+          : ''
+      return `${what}${scoped(o.scope)}${yes}`
     }
     case 'give_room':
-      return join(['give your', text(o.focusClass), 'blocks the room they take'])
+      return join([
+        'give your',
+        ['deep', 'admin', 'health'].includes(o.focusClass as string) ? String(o.focusClass) : '',
+        'blocks the room they take',
+      ])
     case 'remove_blocks':
-      return o.all === true
-        ? join(['remove every', quoted(o.query) || '', 'block'])
-        : join(['remove', quoted(o.query) || 'a block'])
+      return `${join([
+        o.all === true ? `remove every ${words(o.query) || ''} block`.replace('  ', ' ') : 'remove',
+        o.all === true ? atText(o.at) && `(from the one at ${atText(o.at)})` : target(o),
+        onDay(
+          typeof o.dayOffset === 'number' &&
+            Number.isInteger(o.dayOffset) &&
+            o.dayOffset >= 0 &&
+            o.dayOffset <= 13
+            ? o.dayOffset
+            : undefined,
+          today
+        ),
+      ])}${scoped(o.scope)}`
     case 'clear_blocks': {
-      const scope = text(o.scope)
+      const scope = o.scope
       const what =
         scope === 'today' || scope === 'tomorrow'
           ? `${scope}'s`
@@ -175,18 +349,34 @@ export function offerLine(name: string, input: unknown): string {
     case 'remember': {
       /* word for word, as the rule would be kept: a rule steers every later plan */
       const match = String(o.match ?? '').trim()
-      if (o.op === 'forget') return `let go of the rule "${match}"`
-      const kind = PREF_KINDS.includes(o.kind as PrefKind) ? (o.kind as PrefKind) : 'fact'
+      const known = PREF_KINDS.includes(o.kind as PrefKind)
+      const kind = known ? (o.kind as PrefKind) : 'fact'
+      if (o.op === 'forget')
+        return known ? `let go of the ${kind} rule "${match}"` : `let go of every rule "${match}"`
       const value = String(o.value ?? '').trim()
       const spec = normalizeSpec(kind, o.spec, value)
-      return `keep the rule "${match}: ${value || (spec ? specValueText(spec) : '')}"`
+      const set = spec ? specText(spec) : ''
+      return join(
+        [
+          `keep the rule "${match}: ${value || set}" (${kind})`,
+          value && set && set !== value ? `set as ${set}` : '',
+          words(o.stated) && `in the words ${words(o.stated)}`,
+        ],
+        ', '
+      )
     }
     case 'undo_last_action':
       return 'take back the last change'
     case 'propose_day':
-      return join(['set', day(o.dayOffset) || 'the day', 'from its shapes'])
+      return join(['set', dayName(clampInt(o.dayOffset, 0, 6, 0), today), 'from its shapes'])
     default:
-      return join([name.replace(/_/g, ' '), quoted(o.query ?? o.title)])
+      /* a tool this list does not know yet: its name and every field, as sent */
+      return join([
+        name.replace(/_/g, ' '),
+        Object.entries(o)
+          .map(([k, v]) => `${k} ${JSON.stringify(v)}`)
+          .join(', '),
+      ])
   }
 }
 
@@ -219,7 +409,7 @@ export function gate(
 ): { offered: string } | { input: unknown } | null {
   if (!exec.searched?.()) return null
   if (changesSomething(name, input)) {
-    const line = offerLine(name, input)
+    const line = offerLine(name, input, exec.today?.())
     exec.offer?.({ name, input, line, body: offerBody(line) })
     return { offered: offeredResult(line) }
   }

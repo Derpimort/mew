@@ -15,12 +15,19 @@ const Linkable = createContext<readonly string[] | undefined>(undefined)
 export function Markdown({
   source,
   linkable,
+  plain,
 }: {
   source: string
   /** a reply from a turn that read the web: its links open only to these pages */
   linkable?: readonly string[]
+  /** the source as written, one paragraph of text (SEC 3: an offer's line) */
+  plain?: boolean
 }) {
-  const blocks = useMemo(() => parseMarkdown(source), [source])
+  const blocks = useMemo(
+    (): MdBlock[] =>
+      plain ? [{ kind: 'para', spans: [{ kind: 'text', text: source }] }] : parseMarkdown(source),
+    [source, plain]
+  )
   return (
     <Linkable.Provider value={linkable}>
       <div className="md">

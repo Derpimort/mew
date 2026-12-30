@@ -679,7 +679,7 @@ export const LogLine = memo(function LogLine({
         <span className="p-mew">mew</span> <span className="p-arr">❯</span>{' '}
         {isMew && <span className="mw">★ </span>}
         {isOk && <span className="ok">✓ </span>}
-        <Markdown source={msg.body} linkable={msg.linkable} />
+        <Markdown source={msg.body} linkable={msg.linkable} plain={msg.plain} />
         {/* the pre-tool reasoning snapshot — collapsed by default so the reply
             stays clean; open it to see what the model planned before it acted
             (#166). Native <details>: real DOM, React-escaped, no markup smuggled. */}

@@ -600,6 +600,9 @@ export interface ToolExecutor {
   markSearched?(): void
   /** Whether this turn has read a web result. */
   searched?(): boolean
+  /** Today's day key (YYYY-MM-DD) on the store's clock: an offer names a day
+      offset's weekday from it. */
+  today?(): string
   /** Post one change as an offer the owner taps: its line, and a "do it" chip
       that makes exactly this call, with its receipt and undo. */
   offer?(offer: ToolOffer): void

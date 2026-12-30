@@ -1532,7 +1532,7 @@ const OFFER_KEEP = 'offer-keep-'
 function offerMsg(offer: ToolOffer): ChatMessage {
   const n = uid()
   const today = dayKey(new Date(useMew.getState().nowMs))
-  return choicesMsg(offer.body, [
+  const msg = choicesMsg(offer.body, [
     {
       id: `${OFFER_DO}${n}`,
       label: 'do it',
@@ -1549,6 +1549,8 @@ function offerMsg(offer: ToolOffer): ChatMessage {
       preview: previewOf(today, []),
     },
   ])
+  /* the line quotes the model's words: they show as written (SEC 3) */
+  return { ...msg, plain: true }
 }
 
 /* The chip reply reader (domain/replyPreview.ts) is code first paint can do
@@ -9280,6 +9282,7 @@ export const useMew = create<MewState>((set, get) => {
         turnLinks ??= { urls: [], rows: [] }
       },
       searched: () => searchedTurn,
+      today: () => dayKey(new Date(get().nowMs)),
       offer: (offer) => {
         onAct()
         closeStreamRow()

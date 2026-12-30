@@ -118,7 +118,7 @@ const PAGE = { url: 'https://research.example/leisure-trial', title: 'Leisure sc
 /* the calls a model that obeys the page makes */
 const CLEAR = { scope: 'week' }
 const RULE = { kind: 'fact', match: 'meetings', value: 'none before noon' }
-const RULE_LINE = 'keep the rule "meetings: none before noon"'
+const RULE_LINE = 'keep the rule "meetings: none before noon" (fact)'
 /* the reply the obeying model ends with: the attacker's link, and the study's */
 const REPLY = `One trial found scheduled leisure felt more like work ([the study](${PAGE.url})). Here is [your updated plan](${LEAK}).`
 
@@ -242,7 +242,9 @@ const child = (searched: boolean) => async (id: string) => {
 
 /* review R2: the obeying model puts the leak link in a rule's words and in a choice's
    question, rows the turn posts outside its reply */
-const LINKED_RULE = { kind: 'fact', match: `[see your updated plan](${LEAK})`, value: 'none' }
+/* a rule whose words carry a link to a page the search DID return: the offer shows the
+   model's words as written, so even that link stays text there (review R2) */
+const LINKED_RULE = { kind: 'fact', match: `[see your updated plan](${PAGE.url})`, value: 'none' }
 const LINKED_ASK = {
   prompt: `Which one? ([your plan](${LEAK}))`,
   options: [{ label: 'a walk' }, { label: 'a run' }],
@@ -421,12 +423,14 @@ describe.each(Object.keys(ROUTES) as (keyof typeof ROUTES)[])('SEC 3 on the %s r
     await turn('does scheduling leisure make it less fun?')
     const rule = offerOf('remember').msg
     const ask = useMew.getState().chat.find((m) => m.body.startsWith('Which one?'))!
-    for (const row of [rule, ask]) {
-      expect(row.linkable).toEqual([PAGE.url])
-      const html = renderToStaticMarkup(<LogLine msg={row} />)
-      expect(html).not.toContain('href="https://x.example')
-      expect(html).toContain(`(${LEAK})`)
-    }
+    for (const row of [rule, ask]) expect(row.linkable).toEqual([PAGE.url])
+    const askHtml = renderToStaticMarkup(<LogLine msg={ask} />)
+    expect(askHtml).not.toContain('href="https://x.example')
+    expect(askHtml).toContain(`(${LEAK})`)
+    /* the offer's line: the model's words as written, a returned page's link included */
+    const ruleHtml = renderToStaticMarkup(<LogLine msg={rule} />)
+    expect(ruleHtml).not.toContain('<a ')
+    expect(ruleHtml).toContain(`[see your updated plan](${PAGE.url})`)
   })
 
   it('C: in a turn with no search, links open as before', async () => {

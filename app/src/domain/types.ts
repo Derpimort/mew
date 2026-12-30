@@ -272,6 +272,9 @@ export interface ChatMessage {
      returned. A link in the message opens only to one of these; any other shows
      as plain text with its address. Absent on a turn that did not search. */
   linkable?: string[]
+  /** SEC 3: the body shows as written, with no Markdown read in it: an offer's line
+      quotes the model's words, and they show as plain text. */
+  plain?: boolean
   /* nudge messages */
   nudgeType?: NudgeId
   nudgeLabel?: string
