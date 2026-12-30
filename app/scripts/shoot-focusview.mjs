@@ -1320,6 +1320,63 @@ await weekRoom
   .catch(() => assert(false, 'the Week at 1000x740 (548 px of stage) says Focus fits'))
 await painted()
 await page.screenshot({ path: path.join(outDir, 'minimum-week-1000.png') })
+/* R1 (the review): the line covers no row of the Week. What is scrolled into
+   view the nearest way (as a focus scrolls it) lands clear of it, and
+   scrolled to the end the line is still at the stage's foot with every row
+   above it. Each measure is logged before the asserts (after the 520x360
+   one), so one run reads them all. */
+const weekStage = page.locator('.left-stage.week-stage')
+const atCentre = (locator) =>
+  locator.evaluate((element) => {
+    const box = element.getBoundingClientRect()
+    const hit = document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2)
+    const name = (el) => (el ? `${el.tagName.toLowerCase()}.${String(el.className)}` : 'nothing')
+    const chain = []
+    for (let el = hit; el && chain.length < 4; el = el.parentElement) chain.push(name(el))
+    return { shown: !!hit && (element === hit || element.contains(hit)), at: chain.join(' < ') }
+  })
+/* how far above the line's top a box ends (negative: under it), and whether
+   the line is inside the window */
+const aboveLine = (locator) =>
+  locator.evaluate((element) => {
+    const line = document.querySelector('[data-week-room]').getBoundingClientRect()
+    const box = element.getBoundingClientRect()
+    return {
+      gap: Math.round(line.top - box.bottom),
+      lineOnScreen: line.top >= 0 && line.bottom <= innerHeight,
+    }
+  })
+/* a block inside the stage and clear of the line, so the click is the block's */
+await page.evaluate(() => {
+  const stage = document.querySelector('.left-stage').getBoundingClientRect()
+  const line = document.querySelector('[data-week-room]').getBoundingClientRect()
+  const pick = [...document.querySelectorAll('.nxb-blk')].find((block) => {
+    const box = block.getBoundingClientRect()
+    return (
+      box.height > 12 &&
+      box.left >= stage.left &&
+      box.right <= stage.right &&
+      box.top >= stage.top + 80 &&
+      box.bottom <= line.top - 4
+    )
+  })
+  pick?.setAttribute('data-proof-pick', '')
+})
+assert((await page.locator('[data-proof-pick]').count()) === 1, 'a block to click at 1000x740')
+await page.locator('[data-proof-pick]').click()
+const firstAction = page.locator('.wk-dock .ca').first()
+await firstAction
+  .waitFor({ state: 'visible' })
+  .catch(() => assert(false, "a clicked block's details land in the dock at 1000x740"))
+await firstAction.evaluate((element) => element.scrollIntoView({ block: 'nearest' }))
+await painted()
+await page.screenshot({ path: path.join(outDir, 'minimum-week-1000-card.png') })
+const actionAt = await atCentre(firstAction)
+console.log(
+  `week at 1000x740, a clicked block's first action scrolled into view: ${actionAt.shown ? 'shown' : actionAt.at}`
+)
+await page.evaluate(() => document.querySelector('.wk-dock .cx')?.click())
+await weekStage.evaluate((stage) => stage.scrollTo({ top: 0 }))
 await page.setViewportSize({ width: 520, height: 360 })
 await weekRoom
   .waitFor({ state: 'visible' })
@@ -1331,6 +1388,24 @@ assert(
 assert(await onScreen(weekRoom), 'the line is on screen at 520x360')
 await painted()
 await page.screenshot({ path: path.join(outDir, 'minimum-week.png') })
+await weekStage.evaluate((stage) => stage.scrollTo({ top: stage.scrollHeight }))
+await painted()
+await page.screenshot({ path: path.join(outDir, 'minimum-week-end.png') })
+const lastHour = await aboveLine(page.locator('.nxb-hl').last())
+const gridEnd = await aboveLine(page.locator('[role="application"][aria-label^="week grid"]'))
+const dockEnd = await aboveLine(page.locator('.wk-dock'))
+console.log(
+  `week at 520x360 scrolled to the end: the line on screen ${lastHour.lineOnScreen}; px above its top: the last hour's label ${lastHour.gap}, the grid ${gridEnd.gap}, the dock ${dockEnd.gap}`
+)
+assert(
+  actionAt.shown,
+  `at 1000x740 a clicked block's first action, scrolled into view, is what the window shows at its centre: ${actionAt.at}`
+)
+assert(lastHour.lineOnScreen, "at 520x360 scrolled to the end, the line is at the stage's foot")
+assert(
+  lastHour.gap >= 0 && gridEnd.gap >= 0 && dockEnd.gap >= 0,
+  `at 520x360 scrolled to the end, the week is above the line: the last hour's label ${lastHour.gap} px, the grid ${gridEnd.gap} px, the dock ${dockEnd.gap} px`
+)
 await weekRoom.getByRole('button', { name: 'Focus view', exact: true }).click()
 await page
   .waitForSelector('.focus-view[data-mode="panel"][data-minimised="true"]')
