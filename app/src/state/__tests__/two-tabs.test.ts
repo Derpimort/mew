@@ -14,7 +14,7 @@
 
 import 'fake-indexeddb/auto'
 import Dexie from 'dexie'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { BrainPage, BrainRecordPage } from '../../adapters/brain/types'
 import { META_SLUG, RECORD_V, parseRecord } from '../../adapters/brain/records'
 import { renderRecord } from '../../adapters/brain/recordRender'
@@ -29,6 +29,8 @@ import { aiAdapterMock, brainMock, desktopMock } from './storeHarness'
 import { memStorage } from './memStorage'
 
 const cal = vi.hoisted(() => ({ created: 0, deleted: [] as string[], listed: 0 }))
+/* SCRATCH (task 236): stale claims tried, and seat claims seen */
+const seen = vi.hoisted(() => ({ stale: 0 }))
 /** hold the next storage read's answer until this settles (a slow disk);
     with `tab` set, the next read of that tab only. `importing`: hold the
     next import before it reaches storage, and say when it got there */
@@ -257,7 +259,15 @@ function ownStorage() {
         const seats = mod.createSeatStore()
         return {
           ...seats,
-          claim: (...a: Parameters<typeof seats.claim>) => here(() => seats.claim(...a)),
+          claim: (...a: Parameters<typeof seats.claim>) => {
+            if (test !== br.test) {
+              seen.stale++
+              console.log(
+                `[236] STALE CLAIM TRIED (fenced): tab ${tab} of test ${test}, now test ${br.test}`
+              )
+            }
+            return here(() => seats.claim(...a))
+          },
           read: async () => {
             if (slow.failSeatRead === tab) {
               slow.failSeatRead = null
@@ -2901,45 +2911,47 @@ describe("two-tabs: a start that follows after its journal pass closes an import
     vi.stubGlobal('localStorage', memStorage())
   })
 
-  it("the landing's read fails, and the seat moves while the next start lays a journal: a change made while A follows is never laid, and one made once A writes again is written at once", async () => {
-    await profile()
-    const a = await openTab()
-    const b = await openTab()
-    slow.failRead = tabNo.get(a)!
-    await a
-      .getState()
-      .importData(BACKUP)
-      .catch(() => {})
-    expect(a.getState().openFailed, "A's read-back did not open").toBe(true)
-    /* a close's journal waits: the gym, done */
-    const gymDone = { ...WEEK.find((x) => x.id === 'gym')!, status: 'done' }
-    localStorage.setItem(
-      JOURNAL,
-      JSON.stringify({ v: SCHEMA_VERSION, rows: { blocks: { gym: gymDone } } })
-    )
-    /* A's next start (the line's tap) lays it, and its first write meets
+  afterAll(() => console.log(`[236] stale claims tried in the file (fenced): ${seen.stale}`))
+  for (let i = 0; i < 30; i++)
+    it(`the landing's read fails, and the seat moves while the next start lays a journal: a change made while A follows is never laid, and one made once A writes again is written at once #${i}`, async () => {
+      await profile()
+      const a = await openTab()
+      const b = await openTab()
+      slow.failRead = tabNo.get(a)!
+      await a
+        .getState()
+        .importData(BACKUP)
+        .catch(() => {})
+      expect(a.getState().openFailed, "A's read-back did not open").toBe(true)
+      /* a close's journal waits: the gym, done */
+      const gymDone = { ...WEEK.find((x) => x.id === 'gym')!, status: 'done' }
+      localStorage.setItem(
+        JOURNAL,
+        JSON.stringify({ v: SCHEMA_VERSION, rows: { blocks: { gym: gymDone } } })
+      )
+      /* A's next start (the line's tap) lays it, and its first write meets
        B's take-over */
-    slow.beforeWrite = {
-      tab: tabNo.get(a)!,
-      key: 'putBlocks',
-      when: () => true,
-      run: async () => {
-        void b.getState().takeOverHere()
-        await until(() => a.getState().writerSeat === 'follower', 'A follows')
-      },
-    }
-    await a.getState().hydrate()
-    expect(slow.beforeWrite, "A's start laid the journal").toBeNull()
-    expect(a.getState().writerSeat, 'A follows').toBe('follower')
-    a.getState().updateSettings({ briefMin: 7 * 60 })
-    await landed()
-    /* A takes the seat back: a change is written at once */
-    await a.getState().takeOverHere()
-    await until(() => a.getState().writerSeat === 'writer', 'A writes again')
-    a.getState().updateSettings({ wrapMin: 18 * 60 })
-    await landed()
-    const settings = (await stored()).settings
-    expect(settings?.wrapMin, 'the change made once A writes again').toBe(18 * 60)
-    expect(settings?.briefMin, 'the change A made while it followed').toBe(8 * 60 + 30)
-  })
+      slow.beforeWrite = {
+        tab: tabNo.get(a)!,
+        key: 'putBlocks',
+        when: () => true,
+        run: async () => {
+          void b.getState().takeOverHere()
+          await until(() => a.getState().writerSeat === 'follower', 'A follows')
+        },
+      }
+      await a.getState().hydrate()
+      expect(slow.beforeWrite, "A's start laid the journal").toBeNull()
+      expect(a.getState().writerSeat, 'A follows').toBe('follower')
+      a.getState().updateSettings({ briefMin: 7 * 60 })
+      await landed()
+      /* A takes the seat back: a change is written at once */
+      await a.getState().takeOverHere()
+      await until(() => a.getState().writerSeat === 'writer', 'A writes again')
+      a.getState().updateSettings({ wrapMin: 18 * 60 })
+      await landed()
+      const settings = (await stored()).settings
+      expect(settings?.wrapMin, 'the change made once A writes again').toBe(18 * 60)
+      expect(settings?.briefMin, 'the change A made while it followed').toBe(8 * 60 + 30)
+    })
 })
