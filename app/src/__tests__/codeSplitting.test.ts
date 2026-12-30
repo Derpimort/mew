@@ -81,6 +81,7 @@ describe('Motion 15 on-demand features', () => {
 const ANIMATION_FEATURES =
   /[\\/](?:framer-motion[\\/]dist[\\/]es[\\/](?:render[\\/]dom[\\/](?:features-animation|create-visual-element)|motion[\\/]features[\\/](?:animation[\\/]index|gestures))|motion-dom[\\/]dist[\\/]es[\\/]render[\\/](?:VisualElement|dom[\\/]DOMVisualElement|html[\\/]HTMLVisualElement|svg[\\/]SVGVisualElement|utils[\\/]animation-state))\.mjs$/
 const FEATURES_MODULE = /[\\/]src[\\/]ui[\\/]motion[\\/]motionFeatures\.ts$/
+const MOTION_MODULE = /[\\/]node_modules[\\/](?:motion|framer-motion|motion-dom|motion-utils)[\\/]/
 
 /** The entry's file and every file it reaches through static imports. */
 function firstLoad(): Set<string> {
@@ -124,6 +125,36 @@ describe("PERF 5: Motion's animation features load after the first paint", () =>
       lazy.length,
       'no lazy chunk holds them either, so the check reads nothing'
     ).toBeGreaterThan(0)
+  })
+
+  it("Motion's first-paint part rides vendor, so main carries none of it", () => {
+    const eager = firstLoad()
+    const motion = chunks
+      .filter((chunk) => eager.has(chunk.fileName))
+      .flatMap((chunk) =>
+        Object.entries(chunk.modules)
+          .filter(([id]) => MOTION_MODULE.test(id))
+          .map(([id, module]) => ({
+            chunk: chunk.name,
+            id: id.replace(/^.*[\\/]node_modules[\\/]/, ''),
+            bytes: module.renderedLength,
+          }))
+      )
+    expect(
+      motion.length,
+      'the first load holds no Motion module, so the check reads nothing'
+    ).toBeGreaterThan(0)
+    const total = motion.reduce((sum, module) => sum + module.bytes, 0)
+    const listing = [...motion]
+      .sort((a, b) => b.bytes - a.bytes)
+      .map((module) => `${module.chunk} ${module.bytes} ${module.id}`)
+      .join('\n')
+    expect(
+      motion
+        .filter((module) => module.chunk !== 'vendor')
+        .map((module) => `${module.chunk}: ${module.id}`),
+      `Motion in the first load, ${motion.length} modules, ${total} B rendered:\n${listing}`
+    ).toEqual([])
   })
 })
 
