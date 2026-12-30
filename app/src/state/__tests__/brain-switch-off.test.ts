@@ -42,6 +42,7 @@ import type { LearnedRule } from '../../domain/prefs'
 import type { ChatMessage, MemoryEvent, PrefPayload } from '../../domain/types'
 import {
   aiAdapterMock,
+  clearTimersKeepClock,
   desktopMock,
   fakeDb,
   freshStore,
@@ -237,7 +238,7 @@ const boot = async (memory: MemoryEvent[] = []) => {
 }
 /* the next launch: every timer gone, the store emptied, then hydrated */
 const relaunch = async () => {
-  vi.clearAllTimers()
+  clearTimersKeepClock()
   useMew.setState(pristine, true)
   await useMew.getState().hydrate()
   await run(0)
