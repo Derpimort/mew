@@ -182,6 +182,12 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
 
 ### Fixed
 
+- Signing out of ChatGPT always signs this device out. MEW clears the saved sign-in first and then
+  tells OpenAI, and a renewal still under way at that moment leaves the device signed out. The
+  desktop app also holds firmer against other programs on your computer: a Google or ChatGPT
+  sign-in finishes only on the reply that carries the code MEW sent, Claude Code reads each message
+  you send as your own words, and MEW's local tool server closes a slow connection after a short
+  wait.
 - "Put it back" keeps its copy of what you changed since the restore. A put-back cut off partway
   is finished by your next tap or the next start. Once it has brought back your earlier data, the
   copy it kept first stays as it was; until then, your next tap keeps a fresh copy, with anything

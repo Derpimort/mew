@@ -407,16 +407,20 @@ describe('desktop adapter', () => {
 
 describe('oauthLoopback', () => {
   const settle = () => new Promise<void>((r) => setTimeout(r, 0))
+  const STATE = 'st-4c1e'
 
   it('refuses to run outside the shell', async () => {
     vi.stubGlobal('window', {})
-    await expect(oauthLoopback(() => 'https://x')).rejects.toThrow(/desktop shell/)
+    await expect(oauthLoopback(STATE, () => 'https://x')).rejects.toThrow(/desktop shell/)
   })
 
   it('opens the auth URL for the bound port and resolves on the token-bearing hit only', async () => {
     const shell = fakeShell()
     vi.stubGlobal('window', shell.win)
-    const p = oauthLoopback((port) => `https://accounts.google.com/o/oauth2/v2/auth?p=${port}`)
+    const p = oauthLoopback(
+      STATE,
+      (port) => `https://accounts.google.com/o/oauth2/v2/auth?p=${port}`
+    )
     await settle()
     expect(shell.openedUrls).toEqual([
       `https://accounts.google.com/o/oauth2/v2/auth?p=${OAUTH_PORTS[0]}`,
@@ -425,7 +429,9 @@ describe('oauthLoopback', () => {
     /* the bare redirect (fragment stayed in the browser) must NOT settle it */
     emit({ payload: `http://localhost:${OAUTH_PORTS[0]}/` })
     /* the response page re-posts the fragment as a query — this settles it */
-    emit({ payload: `http://localhost:${OAUTH_PORTS[0]}/?access_token=tok123&expires_in=3599` })
+    emit({
+      payload: `http://localhost:${OAUTH_PORTS[0]}/?access_token=tok123&expires_in=3599&state=${STATE}`,
+    })
     await expect(p).resolves.toContain('access_token=tok123')
     await settle()
     expect(shell.invokes.map((i) => i.cmd)).toEqual([
@@ -439,11 +445,11 @@ describe('oauthLoopback', () => {
   it('raises MEW exactly once when the redirect lands, even on duplicate hits', async () => {
     const shell = fakeShell()
     vi.stubGlobal('window', shell.win)
-    const p = oauthLoopback(() => 'https://accounts.google.com/x')
+    const p = oauthLoopback(STATE, () => 'https://accounts.google.com/x')
     await settle()
     const emit = shell.listeners.get('oauth://url')!
-    emit({ payload: `http://localhost:${OAUTH_PORTS[0]}/?access_token=tok` })
-    emit({ payload: `http://localhost:${OAUTH_PORTS[0]}/?access_token=tok` })
+    emit({ payload: `http://localhost:${OAUTH_PORTS[0]}/?access_token=tok&state=${STATE}` })
+    emit({ payload: `http://localhost:${OAUTH_PORTS[0]}/?access_token=tok&state=${STATE}` })
     await p
     await settle()
     expect(shell.invokes.filter((i) => i.cmd === 'focus_main_window')).toHaveLength(1)
@@ -452,9 +458,11 @@ describe('oauthLoopback', () => {
   it('raises MEW on an error-carrying redirect too — the human is done either way', async () => {
     const shell = fakeShell()
     vi.stubGlobal('window', shell.win)
-    const p = oauthLoopback(() => 'https://accounts.google.com/x')
+    const p = oauthLoopback(STATE, () => 'https://accounts.google.com/x')
     await settle()
-    shell.listeners.get('oauth://url')!({ payload: 'http://localhost/?error=access_denied' })
+    shell.listeners.get('oauth://url')!({
+      payload: `http://localhost/?error=access_denied&state=${STATE}`,
+    })
     await expect(p).resolves.toContain('error=access_denied')
     await settle()
     expect(shell.invokes.filter((i) => i.cmd === 'focus_main_window')).toHaveLength(1)
@@ -463,12 +471,75 @@ describe('oauthLoopback', () => {
   it('starts the listener on the fixed candidate ports (exact-match redirect URIs)', async () => {
     const shell = fakeShell()
     vi.stubGlobal('window', shell.win)
-    const p = oauthLoopback(() => 'https://accounts.google.com/x')
+    const p = oauthLoopback(STATE, () => 'https://accounts.google.com/x')
     await settle()
     const start = shell.invokes.find((i) => i.cmd === 'plugin:oauth|start')!
     expect((start.args!.config as { ports: number[] }).ports).toEqual(OAUTH_PORTS)
-    shell.listeners.get('oauth://url')!({ payload: 'http://localhost/?error=access_denied' })
+    shell.listeners.get('oauth://url')!({
+      payload: `http://localhost/?error=access_denied&state=${STATE}`,
+    })
     await expect(p).resolves.toContain('error=access_denied')
+  })
+
+  /* SEC 4: any local process can reach the loopback port; only the hit that
+     brings back this sign-in's own state settles it */
+  it('a hit with a wrong or missing state does not settle; the right one does', async () => {
+    const shell = fakeShell()
+    vi.stubGlobal('window', shell.win)
+    const p = oauthLoopback(STATE, () => 'https://accounts.google.com/x')
+    let settled = ''
+    p.then((url) => (settled = url))
+    await settle()
+    const emit = shell.listeners.get('oauth://url')!
+    const port = OAUTH_PORTS[0]
+    emit({ payload: `http://localhost:${port}/?error=x` })
+    emit({ payload: `http://localhost:${port}/?error=x&state=st-other` })
+    emit({ payload: `http://localhost:${port}/?code=evil&state=` })
+    emit({ payload: `http://localhost:${port}/?access_token=evil&state=${STATE}x` })
+    emit({ payload: `http://localhost:${port}/#access_token=evil&state=st-other` })
+    emit({ payload: `not a url ?error=x&state=${STATE}` })
+    await settle()
+    expect(settled).toBe('')
+    expect(shell.invokes.map((i) => i.cmd)).toEqual(['plugin:oauth|start'])
+    expect(shell.listeners.has('oauth://url')).toBe(true) // still waiting
+    emit({ payload: `http://localhost:${port}/?access_token=tok&state=${STATE}` })
+    await expect(p).resolves.toBe(`http://localhost:${port}/?access_token=tok&state=${STATE}`)
+    await settle()
+    expect(shell.invokes.map((i) => i.cmd)).toEqual([
+      'plugin:oauth|start',
+      'focus_main_window',
+      'plugin:oauth|cancel',
+    ])
+  })
+
+  it('reads the state from a fragment as well as from the query', async () => {
+    const shell = fakeShell()
+    vi.stubGlobal('window', shell.win)
+    const p = oauthLoopback(STATE, () => 'https://accounts.google.com/x')
+    await settle()
+    shell.listeners.get('oauth://url')!({
+      payload: `http://localhost:${OAUTH_PORTS[0]}/#access_token=tok&state=${STATE}`,
+    })
+    await expect(p).resolves.toContain('access_token=tok')
+  })
+
+  it('a hit the loopback could not read leaves the sign-in waiting', async () => {
+    const shell = fakeShell()
+    vi.stubGlobal('window', shell.win)
+    const p = oauthLoopback(STATE, () => 'https://accounts.google.com/x')
+    let outcome = 'waiting'
+    p.then(
+      () => (outcome = 'resolved'),
+      () => (outcome = 'rejected')
+    )
+    await settle()
+    shell.listeners.get('oauth://invalid-url')?.({ payload: 'garbage' })
+    await settle()
+    expect(outcome).toBe('waiting')
+    shell.listeners.get('oauth://url')!({
+      payload: `http://localhost/?access_token=tok&state=${STATE}`,
+    })
+    await expect(p).resolves.toContain('access_token=tok')
   })
 
   it('times out instead of hanging, and still cancels the listener', async () => {
@@ -476,7 +547,7 @@ describe('oauthLoopback', () => {
     try {
       const shell = fakeShell()
       vi.stubGlobal('window', shell.win)
-      const p = oauthLoopback(() => 'https://accounts.google.com/x', 120_000)
+      const p = oauthLoopback(STATE, () => 'https://accounts.google.com/x', 120_000)
       const rejection = expect(p).rejects.toThrow(/timed out after 120s/)
       await vi.advanceTimersByTimeAsync(121_000)
       await rejection
@@ -498,10 +569,10 @@ describe('oauth landing page', () => {
   beforeAll(async () => {
     const shell = fakeShell()
     vi.stubGlobal('window', shell.win)
-    const p = oauthLoopback(() => 'https://accounts.google.com/x')
+    const p = oauthLoopback('st', () => 'https://accounts.google.com/x')
     await settle()
     const start = shell.invokes.find((i) => i.cmd === 'plugin:oauth|start')!
-    shell.listeners.get('oauth://url')!({ payload: 'http://localhost/?access_token=t' })
+    shell.listeners.get('oauth://url')!({ payload: 'http://localhost/?access_token=t&state=st' })
     await p
     html = (start.args!.config as { response: string }).response
   })
