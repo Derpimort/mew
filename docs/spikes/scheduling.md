@@ -47,7 +47,7 @@ Dispatched (`runTool` `:281`) to a new `ToolExecutor.suggestSlots(q): Promise<st
 
 When the brain is connected, the scorer enriches with `BrainPort.recall` (`adapters/brain/types.ts:39`): the user's energy/peak patterns, project clustering ("Kite London work clusters Tuesdays"), recent context. **Keyless floor:** with no brain, the engine still scores deterministically (time-of-day defaults + rest + stored prefs) — graceful degradation, the law holds.
 
-*2026-12-29: this spike predates the brain law as it now reads, "Works keyless, and works while the brain is away": MEW plans from its complete copy of memory on the device, recall from the brain adds colour when it answers, and on desktop the brain is where memory is kept. See [CONTRIBUTING.md §6](../../CONTRIBUTING.md#6-product-laws-non-negotiable).*
+*2026-12-29: this spike predates the brain law as it now reads, "Works keyless, and works while the brain is away": MEW plans from its complete copy of memory on the device, recall from the brain adds colour when it answers (and two nudges come from it alone), and on desktop the brain is where memory is kept. See [CONTRIBUTING.md §6](../../CONTRIBUTING.md#6-product-laws-non-negotiable).*
 
 ### 4. The LLM chooses (informed, not bypassed)
 

@@ -102,7 +102,8 @@ On desktop, MEW keeps its memory in the brain that ships with it, a gbrain runni
 device. It also keeps a complete copy on the device, and that copy is what it plans from. Every
 change is saved there first and reaches the brain as soon as it answers, so MEW plans the same
 while the brain is starting, stopped or busy, and with no API key. When the brain answers, recall
-adds colour to chat answers and to some nudge lines.
+adds colour to chat answers and to some nudge lines, and two nudges come from it alone: a heads-up
+before a meeting with someone, and the idea of handing them a task you often do together.
 
 **Settings → *Where memory is kept*** shows where memory is and how many changes are waiting, with
 one switch. Off, the copy on the device is the record and nothing in the brain is removed. If you
