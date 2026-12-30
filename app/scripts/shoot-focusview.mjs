@@ -1268,6 +1268,9 @@ const painted = async () => {
   )
   await page.waitForTimeout(250)
 }
+/* the boot curtain wipes away over 0.8 s after the tour paints (the second
+   run's shot caught it half way, over the card's right side): it is gone first */
+await page.locator('[aria-label="MEW loading"]').waitFor({ state: 'detached', timeout: 15_000 })
 await page.setViewportSize({ width: 520, height: 360 })
 await painted()
 await page.screenshot({ path: path.join(outDir, 'minimum-onboarding.png') })
