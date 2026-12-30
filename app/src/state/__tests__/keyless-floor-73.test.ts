@@ -439,15 +439,14 @@ describe('ruling 5116: three rows from the browser check, typed exactly', () => 
     await boot(TUE(8))
     await say('block focus 9-11, 1-3')
     expect(fresh().map((b) => [b.title, b.startMin, b.endMin])).toEqual([['focus', 540, 660]])
-    /* task 105: the receipt, then the way back for the Q3 deck it moved */
-    const receipt = mewSaid().find((m) => m.body.startsWith('Done — '))!
+    /* the receipt, then under it the rest of the line (task 144) and the way
+       back for the Q3 deck it moved (task 105) */
+    const said = mewSaid()
+    const receipt = said.find((m) => m.body.startsWith('Done — '))!
     expect(receipt.body).toMatch(/ "1-3" is one tap away on screen\.$/)
-    expect(
-      mewSaid()
-        .at(-1)!
-        .choices?.map((c) => c.label)
-    ).toEqual(['put Q3 deck back'])
     const offer = chat().findLast((m) => m.choices?.some((c) => c.reply === 'add focus 1-3'))!
+    expect(said.indexOf(offer)).toBe(said.indexOf(receipt) + 1)
+    expect(said.at(-1)!.choices?.map((c) => c.label)).toEqual(['put Q3 deck back'])
     expect(offer.body).toBe('The rest of that line, one tap away:')
     expect(offer.choices!.map((c) => [c.label, c.reply])).toEqual([['focus 1-3', 'add focus 1-3']])
     await useMew.getState().pickChoice(offer.id, offer.choices![0].id)

@@ -1928,6 +1928,7 @@ function parseCommandInner(text: string, now: Date): ScheduleIntent {
         ...(evening && /after\s+dinner/i.test(eveningM![0]) ? { afterDinner: true } : {}),
         ...(dayP?.aWeekOn ? { aWeekOn: true } : {}),
         ...(halfDay ? { halfDay: true } : {}),
+        ...(st.offset != null ? { dated: true } : {}),
         /* "add" always makes a new block (task 73) */
         ...(blockM?.[1] === 'add' ? { fresh: true } : {}),
       })
