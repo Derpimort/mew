@@ -100,6 +100,7 @@ import {
 import { bareName } from '../domain/blockNames'
 import { quoted } from '../domain/quoted'
 import { restInsertion, scoreSlots, type SlotQuery } from '../domain/scheduler'
+import { waitingFromYesterday } from '../domain/nudges/brief'
 import { ownPassDay, plannableLabel, plannableOf } from '../domain/plannable'
 import { mealClassOf, mealWindowNote } from '../domain/sustenance'
 import { DRIFT_OFFER_NOTE } from '../adapters/model/modelNotes'
@@ -6994,6 +6995,106 @@ export const useMew = create<MewState>((set, get) => {
     persistSettings(get().settings)
   }
 
+  /* task 104: the morning knows yesterday. Once a morning, after the brief
+     and outside quiet hours, yesterday's own open blocks are offered in one
+     message: each moved into today where the owner's rules place it (the
+     scoring oracle a move uses), highest rank first. One tap lands them all
+     as one undo step; "leave them" changes nothing */
+  function runYesterdayOfferPass() {
+    const s = get()
+    if (!s.hydrated) return
+    const now = new Date(s.nowMs)
+    const todayKey = dayKey(now)
+    const nowMin = minOfDay(now)
+    if (nowMin < s.settings.briefMin) return
+    if (s.engine.lastFired['morning-brief']?.key !== todayKey) return // the brief first
+    if (spentFor(s.engine.lastFired['yesterday-offer']?.key, todayKey)) return
+    if (inQuietHours(nowMin, s.settings.quietHours)) return
+    set((st) => {
+      const lastFired = {
+        ...st.engine.lastFired,
+        'yesterday-offer': { ts: st.nowMs, key: todayKey },
+      }
+      return {
+        engine: { ...st.engine, lastFired },
+        settings: { ...st.settings, nudgeLastFired: lastFired },
+      }
+    })
+    persistSettings(get().settings)
+    const prefs = activePrefsFrom(s.memory, brainOn() ? brainPrefs : null)
+    /* one offer per subject (ruled): a close-loop the morning's flush made
+       again today carries its block, so the offer leaves that block out */
+    const carried = new Set(
+      s.chat
+        .filter((m) => m.nudgeType === 'close-loop' && dayKey(new Date(m.ts)) === todayKey)
+        .map((m) => String(m.payload?.blockId))
+    )
+    const open = waitingFromYesterday(s.blocks, todayKey, prefs)
+    const waiting = open.filter((b) => !carried.has(b.id))
+    if (!waiting.length) return
+    const more = waiting.length < open.length ? ' more' : ''
+    const hours = plannableOf(s.settings)
+    const bufferMin = s.settings.meetingBufferMin ?? 0
+    let blocks = s.blocks
+    const ghosts: GhostBlock[] = []
+    const stays: Block[] = []
+    for (const b of waiting) {
+      const durationMin = week.duration(b)
+      const best = scoreSlots(
+        blocks.filter((x) => x.id !== b.id),
+        { title: b.title, tag: b.tag, durationMin },
+        todayKey,
+        nowMin,
+        prefs,
+        undefined, // weights: the default profile
+        undefined, // horizonDays: the default week
+        undefined, // mealBase: the circadian default
+        bufferMin,
+        hours
+      ).find((c) => c.dayKey === todayKey)
+      if (!best) {
+        stays.push(b)
+        continue
+      }
+      blocks = week.move(blocks, b.id, todayKey, best.startMin)
+      ghosts.push(
+        ghostOf('move', b, {
+          dayKey: todayKey,
+          startMin: best.startMin,
+          endMin: best.startMin + durationMin,
+        })
+      )
+    }
+    if (!ghosts.length) return // the brief names them; today holds room for none
+    const n = waiting.length
+    const lands = ghosts
+      .map((g) => `${baseOf(g.title)} ${fmtTime(g.startMin)}–${fmtTime(g.endMin)}`)
+      .join(' · ')
+    const waits = stays.length
+      ? ` ${joinHuman(stays.map((b) => baseOf(b.title)))} ${stays.length === 1 ? 'waits' : 'wait'} for a day with room.`
+      : ''
+    post([
+      choicesMsg(
+        `${Cap(spell(n))}${more} from yesterday ${n === 1 ? 'is' : 'are'} still open: ${joinHuman(waiting.map((b) => baseOf(b.title)))}. Into today: ${lands}.${waits} Pick one and it lands; the week stays as it is until then.`,
+        [
+          {
+            id: 'yesterday-bring',
+            label: `bring ${ghosts.length} from yesterday`,
+            reply: 'bring them in',
+            preview: previewOf(todayKey, ghosts),
+            appliesPreview: true,
+          },
+          {
+            id: 'yesterday-leave',
+            label: 'leave them',
+            reply: 'ok, keep it as it is',
+            preview: noChangePreview(todayKey),
+          },
+        ]
+      ),
+    ])
+  }
+
   function runDayProposalPass() {
     const s = get()
     if (!s.hydrated) return
@@ -7316,6 +7417,8 @@ export const useMew = create<MewState>((set, get) => {
     }
     /* PLANNER slice 6: the day's proposal follows the brief */
     runDayProposalPass()
+    /* task 104: yesterday's open blocks, offered after the brief */
+    runYesterdayOfferPass()
   }
 
   function fireEventNudges(event: {
@@ -10466,6 +10569,15 @@ export const useMew = create<MewState>((set, get) => {
             ),
           ])
         }
+        return
+      }
+      /* task 104: yesterday's blocks changed since the offer was drawn */
+      if (choice.id === 'yesterday-bring') {
+        post([
+          mewMsg(
+            `Yesterday's open blocks changed since this was drawn, so everything stays as it is.`
+          ),
+        ])
         return
       }
       /* PLANNER slice 6: a day chip offered today whose day changed since */

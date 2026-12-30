@@ -172,6 +172,7 @@ export type FiredKey =
   | NudgeId
   | 'sustenance'
   | 'day-proposal'
+  | 'yesterday-offer' // task 104: the once-a-morning offer of yesterday's open blocks, keyed by the day it fired on
   | `rescue:${string}`
   | `dayload:${string}`
   | `buffer:${string}`
