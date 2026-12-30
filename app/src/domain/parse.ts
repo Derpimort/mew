@@ -93,9 +93,9 @@ export function workThing(match: string, prefs: readonly PrefPayload[] = []): bo
    bound it, "every" leading a title is the title's, and "every month" or
    "every year" leaves the title and the block is held once. */
 const EVERY_WD =
-  '(monday|tuesday|wednesday|thursday|friday|saturday|sunday|mon|tues?|wed|thu(?:rs?)?|fri|sat|sun)s?\\b'
+  "(monday|tuesday|wednesday|thursday|friday|saturday|sunday|mon|tues?|wed|thu(?:rs?)?|fri|sat|sun)s?\\b(?!['\u2019]s)"
 const EVERY_UNIT =
-  '(day|morning|evening|night|afternoon|weekday|weekend|week|fortnight|month|year)s?\\b'
+  "(day|morning|evening|night|afternoon|weekday|weekend|week|fortnight|month|year)s?\\b(?!['\u2019]s)"
 const COUNT_WORDS = [
   'a',
   'one',
@@ -111,10 +111,12 @@ const COUNT_WORDS = [
   'eleven',
   'twelve',
 ]
+/** a title that points at a block instead of naming one */
+const POINTER = /^(?:that|this|it|them|these|those|same)(?:\s+(?:one|ones|block|blocks))?$/i
 /* round 3: "every second week" is every two weeks */
 const ORDINALS = ['second', 'third', 'fourth', 'fifth', 'sixth']
 const EVERY = new RegExp(
-  `\\b(?:every|each)\\s+(?:(other|\\d+|${[...COUNT_WORDS.slice(2), ...ORDINALS].join('|')})\\s+)?(?:${EVERY_UNIT}|${EVERY_WD}(?:\\s*(?:,|and|&)\\s*${EVERY_WD})*)`,
+  `\\b(?:every|each)\\s+(?:(other|\\d+(?:st|nd|rd|th)?|${[...COUNT_WORDS.slice(2), ...ORDINALS].join('|')})\\s+)?(?:${EVERY_UNIT}|${EVERY_WD}(?:\\s*(?:,|and|&)\\s*${EVERY_WD})*)`,
   'i'
 )
 const BOUND =
@@ -145,8 +147,14 @@ function everyRepeat(rest: string, now: Date): Every | null {
   const m = rest.match(EVERY)
   if (!m || !/\w/.test(rest.slice(0, m.index))) return null
   const words = [new RegExp(EVERY.source, 'i')]
+  const w = m[1]?.toLowerCase()
+  /* round 4 (Y4): after a count the day stays plural ("every two Wednesdays") */
+  const many = !!w && (COUNT_WORDS.slice(2).includes(w) || +w > 1)
   const say = m[0]
-    .replace(new RegExp(EVERY_WD, 'gi'), (d) => WD_NAMES[d.slice(0, 2).toLowerCase()])
+    .replace(
+      new RegExp(EVERY_WD, 'gi'),
+      (d) => `${WD_NAMES[d.slice(0, 2).toLowerCase()]}${many ? 's' : ''}`
+    )
     .replace(/\s*&\s*/g, ' and ')
     .replace(/\s+/g, ' ')
     .toLowerCase()
@@ -157,7 +165,6 @@ function everyRepeat(rest: string, now: Date): Every | null {
     )
   const unit = m[2]?.toLowerCase()
   if (unit === 'month' || unit === 'year') return { words, say }
-  const w = m[1]?.toLowerCase()
   const n =
     w == null
       ? 1
@@ -165,7 +172,10 @@ function everyRepeat(rest: string, now: Date): Every | null {
         ? 2
         : ORDINALS.includes(w)
           ? ORDINALS.indexOf(w) + 2
-          : Math.max(1, Math.min(52, COUNT_WORDS.includes(w) ? COUNT_WORDS.indexOf(w) : +w))
+          : Math.max(
+              1,
+              Math.min(52, COUNT_WORDS.includes(w) ? COUNT_WORDS.indexOf(w) : parseInt(w))
+            )
   const b = rest.match(BOUND)
   const k = b?.[1]
     ? /^\d+$/.test(b[1])
@@ -2090,6 +2100,15 @@ function parseCommandInner(text: string, now: Date): ScheduleIntent {
       if (!title) {
         leave(clause)
         continue
+      }
+      /* round 4 (B1; the manager's ruling): a pointer ("that", "it", "the
+         same") names no block, so a series asks which one repeats */
+      if (every?.rrule && POINTER.test(title)) {
+        const when = `${every.say}${time != null ? ` at ${fmtTime(time)}` : ''}`
+        return {
+          kind: 'chat',
+          reply: `Which block repeats ${when}? Name it, as in "repeat gym ${when}", and the series is one tap away.`,
+        }
       }
       places.push({
         title,
