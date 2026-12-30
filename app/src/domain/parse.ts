@@ -14,7 +14,7 @@ const PARTS: Record<string, { start: number; end: number }> = {
 }
 
 const PRIVATE_WORDS =
-  /\b(walk|run|gym|yoga|swim|fitness|workout|exercise|lunch|dinner|family|(?:partner|personal|me)\s+time|kids?|friends?|groceries|errand|date|movie|read(ing)?)\b/i
+  /\b(walk|run|gym|yoga|swim|fitness|workout|exercise|lunch|dinner|family|(?:partner|personal|me)[\s-]time|time\s+with\s+(?:my\s+)?partner|kids?|friends?|groceries|errand|date|movie|read(ing)?)\b/i
 const HEALTH_WORDS = /\b(doctor|dentist|therapy|checkup|meditat|health)\b/i
 const REST_WORDS = /\b(rest|break|recover|nap|unwind|off)\b/i
 
@@ -268,7 +268,8 @@ function readStated(text: string, now: Date): Stated {
     if (+h <= (ap ? 12 : 23) && +m < 60) {
       out.start = (ap ? (+h % 12) + (ap === 'pm' ? 12 : 0) : +h) * 60 + +m
       out.rest = out.rest.replace(one[0], ' ')
-      if (!ap && +h >= 1 && +h <= 7 && /^at\b/i.test(one[0])) out.halfDay = true
+      /* a zero-padded hour ("07:30") is said as meant (ruling 4329) */
+      if (!ap && h.length === 1 && +h >= 1 && +h <= 7 && /^at\b/i.test(one[0])) out.halfDay = true
     }
   }
   const f = out.rest.match(/\bfor\s+(\d+(?:\.\d+)?\s*(?:h|hours?|m|min|minutes?))\b/i)
@@ -1244,23 +1245,54 @@ function parseSplit(text: string, now: Date): ScheduleIntent | null {
   }
 }
 
+/* a polite lead-in before the block verb (round of #287; ruling 4329) */
+const LEAD_IN =
+  /^\s*(?:(?:hey|ok|okay)\b[,\s]+)?(?:(?:please|pls)\s+)?(?:(?:(?:may|can|could|would|will)\s+(?:i|you|we)|please|pls|i\s+(?:want|need)\s+to|i(?:['’]d|\s+would)\s+like\s+to|let['’]?s)\s+)?(?:(?:please|pls)\s+)?(?=(?:block|schedule|add|hold|plan)\b)/i
+/** words that hold a place in a sentence and name nothing: never a title */
+const FILLER = /^(?:something|some\s*time|me|it|this|that|anything|stuff)?$/i
+/** the verb's own particle ("plan around the dentist", "add up my hours"):
+    what follows it is what the ask is about, never the block's title */
+const PARTICLE = /^(?:around|up|out|over|through|about|ahead|back|off)\b/i
+
 export function parseCommand(text: string, now: Date): ScheduleIntent {
+  /* "2.30pm" is 2:30pm (ruling 3988); "7:30 a.m." is 7:30am (ruling 4329) */
+  const said = text
+    .replace(/\b([ap])\.m\.?(?=[\s,;!?]|$)/gi, '$1m')
+    .replace(/\b(\d{1,2})\.(\d\d)(\s*[ap]m)\b/gi, '$1:$2$3')
+    /* "at 2.30" too: after "at", a dot is the minute mark (review of #292) */
+    .replace(/\bat\s+(\d{1,2})\.([0-5]\d)\b(?!\.\d)/gi, 'at $1:$2')
+  /* "may I block …", "could you schedule …?" read as the ask itself when what
+     is left places a block with a real title and a time; anything else reads
+     as it would with the lead-in in place (ruling 4329) */
+  const lead = said.match(LEAD_IN)
+  if (!lead?.[0].trim()) return parseSaid(said, now)
+  const ask = parseSaid(said.slice(lead[0].length).replace(/\s*\?+\s*$/, ''), now)
+  const real = (title: string) => {
+    const t = title.replace(/[^\w\s]/g, '').trim()
+    return !FILLER.test(t) && !PARTICLE.test(t)
+  }
+  if (
+    ask.kind === 'plan' &&
+    ask.places?.length &&
+    ask.places.every((p) => p.startMin != null && real(p.title))
+  )
+    return ask
+  /* the lead-in never becomes a title ("may I block" was one, 10e): then the
+     ask reads as its verb form does ("block 14:00 to 15:00" is a capture) */
+  const plain = parseSaid(said, now)
+  return plain.kind === 'plan' &&
+    plain.places?.some((p) =>
+      /^(?:may|can|could|would|will|please|pls|i|let|hey|ok|okay)\b/i.test(p.title)
+    )
+    ? ask
+    : plain
+}
+
+function parseSaid(text: string, now: Date): ScheduleIntent {
   /* #343: lift any recurring-edit scope word off the top so it can't pollute the
      grammar below, then attach it to an edit/remove result — the ONLY kinds a
      scope reaches (a scope word on anything else is ignored, harmlessly). */
-  /* "2.30pm" is 2:30pm (ruling 3988) */
-  /* and a polite lead-in before the block verb ("may I block …", "could
-     you schedule …", "let's plan …") reads as the verb form (round of #287) */
-  const { scope, text: scoped } = extractSeriesScope(
-    text
-      .replace(/\b(\d{1,2})\.(\d\d)(\s*[ap]m)\b/gi, '$1:$2$3')
-      /* "at 2.30" too: after "at", a dot is the minute mark (review of #292) */
-      .replace(/\bat\s+(\d{1,2})\.([0-5]\d)\b(?!\.\d)/gi, 'at $1:$2')
-      .replace(
-        /^\s*(?:(?:may|can|could)\s+(?:i|you)|please|i\s+want\s+to|i['’]d\s+like\s+to|let['’]?s)\s+(?:please\s+)?(?=(?:block|schedule|add|hold|plan)\b)/i,
-        ''
-      )
-  )
+  const { scope, text: scoped } = extractSeriesScope(text)
   const cmd = parseCommandInner(scoped, now)
   return scope &&
     (cmd.kind === 'edit' ||

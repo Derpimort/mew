@@ -6188,7 +6188,7 @@ export const useMew = create<MewState>((set, get) => {
             }
           )
           if (!found.best)
-            return `${toKey === todayKey ? 'today' : fmtDowLong(toKey)} and the week after it are held — name a time and the copy lands there.`
+            return `${dayInWords(toKey, todayKey)} and the week after it are held — name a time and the copy lands there.`
           startMin = found.best.startMin
           copyKey = found.best.dayKey
           copyNotes = found.best.notes
@@ -6208,8 +6208,7 @@ export const useMew = create<MewState>((set, get) => {
       attention: target.attention,
       due: target.due,
     })
-    if (!made)
-      return `${toKey === todayKey ? 'today' : fmtDowLong(toKey)} is full for the copy — want a different day?`
+    if (!made) return `${dayInWords(toKey, todayKey)} is full for the copy — want a different day?`
     let blocks = [...s.blocks, made]
     /* the copy is a placement, so it drifts own flexible work and words fixed/
        external clashes exactly like plan/move (#324) — never moving a neighbor. */
@@ -6238,7 +6237,7 @@ export const useMew = create<MewState>((set, get) => {
           )
         : false
     const altOffered = copyAlt ? offerAlternative(made.id, copyAlt, todayKey, copyNotes) : false
-    const when = copyKey === todayKey ? 'today' : fmtDowLong(copyKey)
+    const when = dayInWords(copyKey, todayKey)
     return `Copied — ${base} now also lives ${when} at ${fmtTime(startMin)}–${fmtTime(startMin + dur)}${copyNotes.length ? ` — ${notesText(copyNotes)}` : ''}.${copyAlt ? ` The other option is ${altOffered ? 'one tap away on screen' : placementLabel(copyAlt, todayKey)}.` : ''}${note}${copyAsk ? ' The options for that overlap are on screen.' : ''}`
   }
 

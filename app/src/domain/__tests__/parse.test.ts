@@ -1134,8 +1134,8 @@ describe('round of #287: a polite ask is the ask', () => {
     ['please block 14:00 to 15:00 for paperwork', [[null, 840, 60, 'paperwork']]],
     ['can you block 2pm today for paperwork', [[0, 840, null, 'paperwork']]],
     ['could you schedule paperwork tomorrow at 10', [[1, 600, null, 'paperwork']]],
-    ['I want to block 1h for paperwork tomorrow', [[1, null, 60, 'paperwork']]],
-    ["I'd like to add paperwork 1h tomorrow", [[1, null, 60, 'paperwork']]],
+    ['I want to block paperwork tomorrow at 10', [[1, 600, null, 'paperwork']]],
+    ["I'd like to add paperwork at 14:00 tomorrow", [[1, 840, null, 'paperwork']]],
     ["let's plan paperwork tomorrow at 10", [[1, 600, null, 'paperwork']]],
   ] as const)('"%s" reads as the verb form', (text, want) => {
     expect(read(text)).toEqual(want)
@@ -1219,7 +1219,95 @@ describe('review of #292: a stated morning, a question, and the phrases', () => 
     }
   )
 
-  it.each(['partner time', 'personal time', 'me time'])('"%s" is personal', (title) => {
+  it.each([
+    'partner time',
+    'personal time',
+    'me time',
+    'me-time',
+    'time with my partner',
+    'time with partner',
+  ])('"%s" is personal', (title) => {
     expect(inferTag(title)).toBe('private')
+  })
+})
+
+/* Review of #292 at c86bc85 (comment 8212802202) and ruling 4329: a time
+   written another way, and a lead-in on a question. Each row was red on
+   c86bc85, or is a guard kept with it. */
+describe('review of #292, round 2: the same time written another way, a lead-in on a question', () => {
+  const read = (text: string) => {
+    const out = parseCommand(text, NOW)
+    return out.kind === 'plan'
+      ? out.places!.map((p) => [
+          p.dayOffset ?? null,
+          p.startMin ?? null,
+          p.durationMin ?? null,
+          p.title,
+          p.halfDay ?? false,
+        ])
+      : out.kind
+  }
+
+  it.each([
+    ['add gym at 07:30', [[null, 450, null, 'gym', false]]],
+    ['block gym at 06:15 tomorrow', [[1, 375, null, 'gym', false]]],
+    ['add gym at 05:00', [[null, 300, null, 'gym', false]]],
+  ] as const)('a zero-padded hour is said as meant: "%s"', (text, want) => {
+    expect(read(text)).toEqual(want)
+  })
+
+  it.each([
+    ['schedule run at 7:30 a.m.', [[null, 450, null, 'run', false]]],
+    ['add run tomorrow at 6:45 a.m.', [[1, 405, null, 'run', false]]],
+    ['add paperwork at 2.30 a.m.', [[null, 150, null, 'paperwork', false]]],
+    ['block paperwork at 2.30 a.m.', [[null, 150, null, 'paperwork', false]]],
+    ['block gym at 7 p.m.', [[null, 1140, null, 'gym', false]]],
+    /* verbless, as on #287's head: an inbox capture, at no evening time */
+    ['run tomorrow at 6:45 a.m.', 'capture'],
+    ['paperwork at 2.30 a.m.', 'capture'],
+  ] as const)('a.m. and p.m. with dots read as am and pm: "%s"', (text, want) => {
+    expect(read(text)).toEqual(want)
+  })
+
+  it.each([
+    ['can I add something?', 'chat'],
+    ['can you schedule something for me', 'chat'],
+    ['could you block some time for me tomorrow', 'chat'],
+    ['can I block tomorrow afternoon?', 'chat'],
+    ['can you add up my hours this week', 'chat'],
+    ['can I plan around the dentist at 3?', 'chat'],
+    ['can you add a reminder to call mum', 'chat'],
+    ['please add eggs', 'capture'],
+    /* the wider lead-ins on a question */
+    ['would you add something?', 'chat'],
+    ['will you plan around the dentist at 3?', 'chat'],
+    ['hey can you add up my hours this week', 'chat'],
+    ['ok can I block tomorrow afternoon?', 'chat'],
+    ['please can you schedule something for me', 'capture'],
+    ['pls add something', 'capture'],
+    ['I want to block 1h for paperwork tomorrow', 'capture'],
+    ["I'd like to add paperwork 1h tomorrow", 'capture'],
+  ] as const)(
+    'a lead-in with no real title and time reads as it did before: "%s"',
+    (text, kind) => {
+      expect(read(text)).toBe(kind)
+    }
+  )
+
+  it.each([
+    ['can you add gym at 7 tomorrow?', [[1, 1140, null, 'gym', true]]],
+    ['can we block 14:00 to 15:00 for review', [[null, 840, 60, 'review', false]]],
+    ['I need to block paperwork at 10', [[null, 600, null, 'paperwork', false]]],
+    ['I would like to add gym at 18:00', [[null, 1080, null, 'gym', false]]],
+    ['may I block 14:00 to 15:00 for paperwork', [[null, 840, 60, 'paperwork', false]]],
+    ['could we block 14:00 to 15:00 for review', [[null, 840, 60, 'review', false]]],
+    ['would you block 14:00 to 15:00 for review', [[null, 840, 60, 'review', false]]],
+    ['will you schedule review at 10?', [[null, 600, null, 'review', false]]],
+    ['please can you add gym at 18:00', [[null, 1080, null, 'gym', false]]],
+    ['pls add gym at 18:00', [[null, 1080, null, 'gym', false]]],
+    ['ok add gym at 18:00 tomorrow', [[1, 1080, null, 'gym', false]]],
+    ['can you block out 14:00 to 15:00 for review', [[null, 840, 60, 'review', false]]],
+  ] as const)('a lead-in before a real title and a time is the ask: "%s"', (text, want) => {
+    expect(read(text)).toEqual(want)
   })
 })
