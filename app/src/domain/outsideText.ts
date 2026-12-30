@@ -32,14 +32,19 @@ export const wordsFrom = (
   b: Pick<Block, 'external' | 'takenFrom' | 'titleFrom'>
 ): string | undefined => b.external?.calId ?? b.takenFrom ?? b.titleFrom
 
-/** SEC 5d (task 222): the marks a block made from `b` keeps (a copy, a split's next
-    part, a series' next day): an event's words stay the calendar's as an event's
-    (takenFrom), and words that only repeat an invite stay that (titleFrom), so the
-    new piece plans and yields as `b` does. */
+/** SEC 5d (task 222): the marks a copy or a split's next part keeps of `b`: an event's
+    words stay the calendar's as an event's own copy (takenFrom, as before SEC 5d), and
+    words that only repeat an invite stay that (titleFrom), so the new piece plans and
+    yields as `b` does. */
 export const keptMarks = (b: Block): Pick<Block, 'takenFrom' | 'titleFrom'> => ({
   takenFrom: b.external?.calId ?? b.takenFrom,
   titleFrom: b.titleFrom,
 })
+
+/** SEC 5d (task 222): the words' mark alone of `b`, for a new block that repeats its
+    title and was never an event's copy before SEC 5d (a series' next day, a series
+    day's next part): it reads quoted, and plans and yields as such a block did. */
+export const wordsMark = (b: Block): Pick<Block, 'titleFrom'> => ({ titleFrom: wordsFrom(b) })
 
 /** SEC 5b (task 163): a calendar's event as the owner's own copy: its link goes (the
     calendar keeps the original) and the copy keeps where its words came from. A block

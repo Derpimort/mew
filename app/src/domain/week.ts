@@ -388,7 +388,8 @@ export interface PlaceSpec {
   /** SEC 5b: a piece or a copy of a calendar's event keeps where its words came from */
   takenFrom?: string
   /** SEC 5d: a piece or a copy of a block whose title repeats an invite keeps that mark
-      (outsideText.ts's keptMarks). Without one, place reads the title against the week. */
+      (outsideText.ts's keptMarks, wordsMark). Without one, place reads the title against
+      the week. */
   titleFrom?: string
 }
 

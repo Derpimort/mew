@@ -109,7 +109,7 @@ import { composeReviewOffer, shouldOfferReview } from '../domain/nudges/review'
 import { pixieInputs } from '../domain/pixie'
 import { dayShape } from '../domain/dayShape'
 import { listReadout } from '../domain/listing'
-import { keptMarks, modelTitle, ownCopy, relink, wordsFrom } from '../domain/outsideText'
+import { keptMarks, modelTitle, ownCopy, relink, wordsFrom, wordsMark } from '../domain/outsideText'
 import {
   aboutEvent,
   brainMarkOf,
@@ -10502,7 +10502,7 @@ export const useMew = create<MewState>((set, get) => {
         endMin: geo.tail.endMin,
         protected: occ.protected,
         attention: occ.attention,
-        ...keptMarks(occ),
+        ...wordsMark(occ),
       })!
       blocks = [...blocks, tail]
       splitCount++

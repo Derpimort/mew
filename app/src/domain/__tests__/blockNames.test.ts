@@ -156,8 +156,10 @@ describe("the owner's copy of a calendar's event keeps where its words came from
 
   /* SEC 5d (task 222): wordsFrom also reads a block whose title only repeats an invite
      (titleFrom). Setting takenFrom from it would make that block an event's own copy,
-     which keeps its time (askOrder.ts); a copy keeps each mark as it is (keptMarks). */
-  it('no place sets takenFrom from wordsFrom: a copy, a next part or a next day keeps its marks through keptMarks', () => {
+     which keeps its time (askOrder.ts). A copy and a split's next part keep each mark as
+     it is (keptMarks); a series' next day and a series day's next part keep the words'
+     mark alone (wordsMark), as they held no takenFrom before. */
+  it('no place sets takenFrom from wordsFrom: a copy, a next part or a next day keeps its marks through keptMarks or wordsMark', () => {
     expect(ALL.filter((f) => /takenFrom: wordsFrom\(/.test(source(f)))).toEqual([])
   })
 })
