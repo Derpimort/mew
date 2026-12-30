@@ -3,7 +3,7 @@
    profile do.
    - the first page writes; the second opens as a follower: one line, in its
      own band above the pages (it covers nothing they show at 900, 1280 and
-     1440 px), with the chip "use MEW here" on the chat's tinted fill;
+     1440 px), with the chip "use MEW here", the chat's own tinted chip;
    - the follower reads: its chat scrolls, and no typed key or Ctrl+K reaches
      anything; Tab from the top lands on the chip first;
    - the line and chip read in carbon and in white (WCAG contrast measured);
@@ -69,8 +69,8 @@ const contrast = (p) =>
     const under = behind(line)
     const fill = [r, g, b].map((v, i) => a * v + (1 - a) * under[i])
     const [f, u] = [lum(fill), lum(under)]
-    /* the chat's own tinted chip (the composer's send), for the same fill */
-    const send = document.querySelector('.prompt-hints .send')
+    /* the chat's own tinted chip (a choice under a message), for the same fill */
+    const send = document.querySelector('.chip-choices button')
     return {
       text: ratio(line.querySelector('span')),
       chip: ratio(chip),
