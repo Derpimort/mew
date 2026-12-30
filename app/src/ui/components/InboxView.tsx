@@ -93,11 +93,11 @@ export function InboxView({
           add
         </Button>
       </form>
-      {note && (
-        <p className="inbox-sub" role="status">
-          {note}
-        </p>
-      )}
+      {/* a live region stands from the first paint, empty until it speaks
+          (a region that mounts with its words is often read by none) */}
+      <p className="inbox-sub" role="status">
+        {note}
+      </p>
 
       {rows.length === 0 ? (
         <p className="inbox-empty">Your inbox is clear.</p>

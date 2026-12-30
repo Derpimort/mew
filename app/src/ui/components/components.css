@@ -2501,6 +2501,11 @@
   margin: 0;
   line-height: 1.5;
 }
+/* the capture line's live region stands empty until it speaks; empty, it
+   gives back the page's gap, so the page reads as before */
+.inbox-sub[role='status']:empty {
+  margin-top: -22px;
+}
 .inbox-capture {
   display: flex;
   gap: 10px;

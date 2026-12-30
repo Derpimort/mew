@@ -464,11 +464,6 @@ function StandingRuleRow({
                 cancel
               </button>
             </div>
-            {held && (
-              <div style={SRC} role="status">
-                {held}
-              </div>
-            )}
           </>
         ) : (
           <>
@@ -479,6 +474,11 @@ function StandingRuleRow({
             </div>
           </>
         )}
+        {/* the held line's live region stands from the first paint, empty
+            until it speaks, so a screen reader is listening before it does */}
+        <div role="status" style={held ? SRC : undefined}>
+          {held}
+        </div>
       </div>
       {!editing && (
         <div className="rc" style={{ gap: 10 }}>
