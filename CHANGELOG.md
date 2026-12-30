@@ -257,6 +257,22 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   block under way stays, and today's lands at or after the time you tap; when today's free time has
   passed, the receipt says so and today keeps its time. A repeat you make or copy says the year it
   runs through when that is next year ("through Jan 3, 2028").
+- With no model key, a line that says two things does both. "Add fitness at 7am and paperwork
+  at 3pm" holds both blocks in one receipt with one undo, "block focus 9-11 then 1-3" puts the
+  second span one tap away, and "move standup and lunch to tomorrow" moves both. "Add gym at 6
+  or 7" offers both times as taps and places nothing until you pick one, and "add gym at 6 if
+  I'm free" holds it when the time is free, or says what holds it and offers the nearest free
+  time. "On the 3rd" is the next 3rd, named as a date in the receipt, "1h30", "1h30m" and "1:30h"
+  are lengths ("shorten focus to 1:30h" too), and "at 11h30", "at 14:30h" and "at 14:30 hrs"
+  are 11:30 and 14:30. "Change focus to 14h" moves Focus to 14:00, and "change focus from 9h
+  to 11h", "from 9h30 to 11h30" or "from 9:30 to 11:30" gives it that span. A plan's activity row shows the day and span the block really got. A
+  time your rules set that has already passed today goes to the next free time, with
+  tomorrow at that time one tap away. A question MEW leaves with you names the block it read in
+  it, one tap away. The rest of a line sits under its receipt, and its tap places beside the
+  line's own block. "Bring it back" is the tap on a way back on screen; with none, the week stays
+  as it is, and "undo that" is offered when there is a change to take back. The part of MEW that
+  reads these lines loads as it starts; if it has yet to arrive, such a line gets a "reload MEW"
+  tap that brings it, and your week stays as it is.
 - A ChatGPT-plan reply still at work when you sign out stops at its next step: MEW reads the sign-in
   for every request it sends, so nothing goes to OpenAI after the sign-out. What the reply already
   changed stays and one undo takes it back, and its last line says "Your ChatGPT plan is signed out.

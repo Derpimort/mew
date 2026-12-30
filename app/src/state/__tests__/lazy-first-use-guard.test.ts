@@ -47,6 +47,8 @@ const LAZY: { module: string; loader: string }[] = [
      MainPage; Settings) import. The build's `app` group takes every module on
      the entry's static chain, so this guard is what keeps it in their chunk. */
   { module: 'adapters/model/validate.ts', loader: 'ui/pages/MainPage.tsx' },
+  /* task 144: the keyless floor's line reads, loaded at the start */
+  { module: 'adapters/model/lineReads.ts', loader: 'adapters/model/lineReadsChunk.ts' },
 ]
 
 function sourceFiles(dir: string): string[] {
