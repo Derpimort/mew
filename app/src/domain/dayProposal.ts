@@ -617,7 +617,7 @@ export function otherShapes(
   const set = mine.filter((b) => named.has(b.title.toLowerCase()))
   /* a laid block no shape names now (the owner renamed it) stays in the
      day's draw, so no shape lays a piece across it */
-  const pr = set.length === mine.length ? first : without(set)
+  const pr = first // RED-FIRST SCRATCH (not for merge): the second draw taken out
   if (!pr) return null
   const all = [pr.recommended, ...pr.alternates]
   const shape = (xs: readonly { title: string; startMin: number; endMin: number }[]) =>
