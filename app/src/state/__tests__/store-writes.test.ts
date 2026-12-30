@@ -80,6 +80,7 @@ vi.mock('../../adapters/brain/gbrainHttp', () => brainMock())
 vi.mock('../../adapters/model/aiAdapter', () => aiAdapterMock())
 
 import { useMew } from '../store'
+import { writesSettled } from '../pendingWrites'
 import { addDaysKey, dayKey } from '../../domain/time'
 
 const pristine = useMew.getState()
@@ -125,6 +126,15 @@ const boot = async (blocks: Block[], memory: MemoryEvent[] = []) => {
   h.putIds = []
 }
 const landed = () => settle((ms) => vi.advanceTimersByTime(ms))
+/** Every write out has settled. A failed write reaches the store through
+    the writer seat (task 77) and the write keeper (#291), a turn each after
+    storage's own answer, so the pin waits for the writes, not for a count
+    of turns. writesSettled's first wait is a timer: landed's step runs it. */
+const writesLand = async () => {
+  const settled = writesSettled()
+  await landed()
+  await settled
+}
 /** what each block holds, by id, to name the rows an action changed */
 const snapshot = () => new Map(useMew.getState().blocks.map((b) => [b.id, JSON.stringify(b)]))
 const changedSince = (before: Map<string, string>) =>
@@ -306,7 +316,7 @@ describe('PERF 3 (S1): a write that fails heals with the next change', () => {
     await landed()
     expect(fakeDb.blocks.get('b37')).toMatchObject({ dayKey: addDaysKey(TODAY, 1) })
     release()
-    await landed()
+    await writesLand()
     /* the first write failed after the second went: storage misses it for now */
     expect(fakeDb.blocks.get('b36')).toMatchObject({ status: 'open' })
     h.putIds = []
