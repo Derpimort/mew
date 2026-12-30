@@ -271,3 +271,97 @@ describe('the drag cue "lands with a note" reads in both themes', () => {
     }
   })
 })
+
+describe('MEMORY S6: the memory card’s words on a tint read 4.5:1 in both themes', () => {
+  const read = (rel: string) => readFileSync(fileURLToPath(new URL(rel, import.meta.url)), 'utf8')
+  const tokens = read('../tokens.css')
+  const components = read('../components/components.css')
+  const console_ = read('../components/MemoryConsole.tsx')
+  const body = (css: string, selector: string): string => {
+    const at = css.indexOf(`${selector} {`)
+    expect(at, `rule not found: ${selector}`).toBeGreaterThanOrEqual(0)
+    return css.slice(css.indexOf('{', at) + 1, css.indexOf('}', at))
+  }
+  const decls = (b: string): Record<string, string> =>
+    Object.fromEntries(
+      [...b.replace(/\/\*[\s\S]*?\*\//g, '').matchAll(/([\w-]+):\s*([^;]+);/g)].map((m) => [
+        m[1],
+        m[2].trim(),
+      ])
+    )
+  type Rgba = { r: number; g: number; b: number; a: number }
+  const mix = (a: Rgba, b: Rgba, p: number): Rgba => ({
+    r: a.r * p + b.r * (1 - p),
+    g: a.g * p + b.g * (1 - p),
+    b: a.b * p + b.b * (1 - p),
+    a: 1,
+  })
+  /* a value as it paints: var() through the card, the theme, then the pet;
+     color-mix(in srgb, …) as the browser mixes it */
+  const resolve = (value: string, scopes: Record<string, string>[]): Rgba => {
+    const look = (name: string): string => {
+      const hit = scopes.find((s) => s[name] !== undefined)?.[name]
+      expect(hit, `${name} unresolved`).toBeDefined()
+      return hit!
+    }
+    const v = value.trim()
+    const ref = /^var\((--[\w-]+)\)$/.exec(v)
+    if (ref) return resolve(look(ref[1]), scopes)
+    const mixed =
+      /^color-mix\(in srgb,\s*(var\(--[\w-]+\))\s+([\d.]+)%,\s*(var\(--[\w-]+\))\)$/.exec(v)
+    if (mixed)
+      return mix(resolve(mixed[1], scopes), resolve(mixed[3], scopes), Number(mixed[2]) / 100)
+    const rgba = /^rgba\(var\((--[\w-]+)\),\s*([\d.]+)\)$/.exec(v)
+    if (rgba) {
+      const [r, g, b] = look(rgba[1])
+        .split(',')
+        .map((n) => Number(n.trim()))
+      return { r, g, b, a: Number(rgba[2]) }
+    }
+    return { ...parseHex(v), a: 1 }
+  }
+  const over = (fg: Rgba, bg: Rgba): Rgba => mix({ ...fg, a: 1 }, bg, fg.a)
+  const themes = {
+    carbon: [
+      decls(body(components, ".set-card[data-card='memory']")),
+      decls(body(tokens, '.nx.sys')),
+    ],
+    'pet white': [
+      decls(body(components, ".sys--light .set-card[data-card='memory']")),
+      decls(body(tokens, '.nx.sys.sys--light')),
+    ],
+  }
+  const cases = (Object.keys(themes) as (keyof typeof themes)[]).flatMap((theme) =>
+    (Object.keys(PET_LIGHT_ACCENTS) as PetName[]).map((pet) => [theme, pet] as const)
+  )
+  /* what the card paints: each chip's words on its tint, and a kept row's
+     words, date and button on the row's tint */
+  const pairs: [string, string, string][] = [
+    ['teal chip', 'var(--mem-teal)', 'var(--teal-soft)'],
+    ['ice chip', 'var(--mem-ice)', 'var(--ice-soft)'],
+    ['gold chip', 'var(--mem-gold)', 'var(--gold-soft)'],
+    ['kept rule', 'var(--ink)', 'var(--ice-soft)'],
+    ['kept date', 'var(--mem-muted)', 'var(--ice-soft)'],
+    ['bring it back', 'var(--mem-gold)', 'var(--ice-soft)'],
+  ]
+
+  it('the card paints those words from the --mem-* tokens', () => {
+    for (const tone of ['teal', 'ice', 'gold'])
+      expect(console_).toContain(`background: 'var(--${tone}-soft)', color: 'var(--mem-${tone})'`)
+    expect(console_).toContain("color: 'var(--mem-muted)'")
+    expect(console_).toContain("color: 'var(--mem-gold)', marginLeft: 'auto'")
+  })
+
+  it.each(cases)('%s, %s', (theme, pet) => {
+    const scopes = [...themes[theme], decls(body(tokens, `.nx.sys[data-pet='${pet}']`))]
+    /* the card is a gradient from --panel2 to --panel */
+    for (const surface of ['--panel2', '--panel']) {
+      const ground = resolve(`var(${surface})`, scopes)
+      for (const [what, words, tint] of pairs)
+        expect(
+          contrastRatio(resolve(words, scopes), over(resolve(tint, scopes), ground)),
+          `${what} on ${surface}`
+        ).toBeGreaterThanOrEqual(AA_TEXT)
+    }
+  })
+})
