@@ -23,6 +23,7 @@ import {
 } from '../../src/state/__tests__/brainRehearsal'
 import { MARKER, rehearsalBackup } from '../../src/state/__tests__/rehearsalFixture'
 import { seed } from '../../src/domain/__tests__/seed2026_9'
+import { parseRecord } from '../../src/adapters/brain/records'
 import { renderReport, vetReport } from '../lib/rehearsalReport.mjs'
 
 const h = vi.hoisted(() => ({
@@ -158,6 +159,18 @@ describe('the rehearsal engine, on the in-memory brain', () => {
   it("task 185: a backup holding 2026.9.0's sample history passes every check, that history kept here", async () => {
     const sample = seed(new Date(2026, 8, 18, 14, 10)).memory
     const report = await run('', 0, sample)
+    /* the brain holds no sample row on any page, and no page for a day the
+       sample alone fills */
+    const held = [...brain().pages.entries()].filter(([, p]) => p.deletedAt === null)
+    expect(sample.filter((e) => held.some(([, p]) => p.body.includes(e.id))).length).toBe(0)
+    const days = [...new Set(sample.map((e) => e.dayKey))]
+    const onSampleDays = held.flatMap(([slug, p]) => {
+      const day = days.find((d) => slug.includes(d))
+      if (!day) return []
+      const r = parseRecord(p.body)
+      return [{ day, rows: r && 'events' in r ? r.events.length : -1 }]
+    })
+    expect(onSampleDays).toEqual([])
     const failed = report.checks.filter((c) => c.verdict !== 'PASS')
     expect(failed.map((c) => ({ name: c.name, counts: c.counts }))).toEqual([])
     expect(report.verdict).toBe('PASS')
