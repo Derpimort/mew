@@ -83,18 +83,28 @@ check(
   u?.searchParams.get('client_id') === 'proof-client-id.apps.googleusercontent.com',
   'carries the configured client id'
 )
+const state = u?.searchParams.get('state') ?? ''
+check(state.length >= 32, 'carries a state for the loopback to match (SEC 4)')
 await shot(page, `${out}/oauth-1-connecting.png`)
 
-/* 2 · the loopback re-posts the response-bearing URL; the token flows on */
+/* 2 · a hit with another state changes nothing (SEC 4); the loopback re-posts
+   the response-bearing URL with the sign-in's own state, and the token flows on */
+const picker = page.locator('text=pick calendars:')
 await page.evaluate(
-  ({ port, token }) =>
+  ({ port }) =>
+    window.__tauri.emit('oauth://url', `http://localhost:${port}/?error=access_denied&state=x`),
+  { port: PORT }
+)
+await page.waitForTimeout(400)
+check((await picker.count()) === 0, 'a hit with another state leaves the sign-in waiting')
+await page.evaluate(
+  ({ port, token, state }) =>
     window.__tauri.emit(
       'oauth://url',
-      `http://localhost:${port}/?access_token=${token}&expires_in=3599`
+      `http://localhost:${port}/?access_token=${token}&expires_in=3599&state=${state}`
     ),
-  { port: PORT, token: TOKEN }
+  { port: PORT, token: TOKEN, state }
 )
-const picker = page.locator('text=pick calendars:')
 check(
   !!(await until(async () => (await picker.count()) > 0, 8000)),
   'Settings offers the account’s calendars'

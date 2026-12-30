@@ -114,7 +114,10 @@ export class GoogleAccount implements CalendarAccount {
       Interactive-only by construction (#25) — every caller arrived from a
       deliberate click, so consent is always prompted. */
   private async authorizeViaLoopback(): Promise<{ value: string; expiresAt: number }> {
-    const redirect = await oauthLoopback((port) => {
+    /* SEC 4: Google returns this value with the token, and only the loopback hit
+       that carries it settles the sign-in */
+    const state = crypto.randomUUID()
+    const redirect = await oauthLoopback(state, (port) => {
       const q = new URLSearchParams({
         client_id: this.clientId,
         redirect_uri: `http://localhost:${port}`,
@@ -122,6 +125,7 @@ export class GoogleAccount implements CalendarAccount {
         scope: SCOPES,
         include_granted_scopes: 'true',
         prompt: 'consent',
+        state,
       })
       return `${AUTH_ENDPOINT}?${q.toString()}`
     })
