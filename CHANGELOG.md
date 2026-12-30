@@ -606,6 +606,11 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
 
 ### Under the hood
 
+- The boot curtain moves in CSS: its letters and its wipe draw the same frames on the same
+  curve, with prefers-reduced-motion as before, and nothing on the first screen waits for
+  Motion. Its exit machinery (AnimatePresence) leaves the first load, the four curtain
+  variants MEW never showed go, and Motion's animation features load once the curtain has
+  lifted, after the first screen's largest paint.
 - The release check reads the desktop updater's public key on a promotion and on a tag. While
   the key is empty or still the placeholder, the check says that build updates by a fresh
   download; run with a signing key set, it stops the release instead and names the file to copy
