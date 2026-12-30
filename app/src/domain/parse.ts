@@ -806,13 +806,13 @@ function listOnDay(text: string, now: Date, opts: { lengthEach: boolean }): Sche
   const list = tail ? tail[1] : text
   const dayOffset = tail ? dayWordOffset(tail[2], now) : 0
   if (dayOffset == null || parseDayOffset(list, now) || EVENING_CUE.test(list)) return null
-  if (RULE_WORDS.test(list)) return null
+  if (false && RULE_WORDS.test(list)) return null /* MUT A1: rule words off */
   const places = listPlaces(list, {
     serial: !opts.lengthEach,
     evening: /^tonight$/i.test(tail?.[2] ?? ''),
   })
   if (places.length < 2) return null
-  if (opts.lengthEach && !places.every((p) => p.durationMin != null)) return null
+  /* MUT A3: length on each task off */
   return { kind: 'proposeDay', proposeDay: { dayOffset, apply: true }, places }
 }
 
@@ -867,7 +867,7 @@ function parsePlannerAsk(text: string, now: Date): ScheduleIntent | null {
   )
   if (dumpM) {
     const dayOffset = dayWordOffset(/^day$/i.test(dumpM[1]) ? 'today' : dumpM[1], now)
-    const places = listPlaces(dumpM[2], { evening: /^tonight$/i.test(dumpM[1]) })
+    const places = listPlaces(dumpM[2] /* MUT A4: plan tonight's evening off */)
     if (dayOffset != null && places.length)
       return { kind: 'proposeDay', proposeDay: { dayOffset, apply: true }, places }
   }
@@ -876,7 +876,7 @@ function parsePlannerAsk(text: string, now: Date): ScheduleIntent | null {
      line whose list starts with its own verb ("tomorrow: block gym 1h")
      reads as that verb says */
   const dayListM = t.match(/^(today|tonight|tomorrow|[a-z]+day)(?:\s*:|\s+[—–-])\s*([\s\S]+)$/i)
-  if (dayListM && !ASK_VERB.test(dayListM[2])) {
+  if (dayListM /* MUT A2: verb guard off */) {
     const dayOffset = dayWordOffset(dayListM[1], now)
     const places = listPlaces(dayListM[2], { evening: /^tonight$/i.test(dayListM[1]) })
     if (dayOffset != null && places.length)
