@@ -72,6 +72,8 @@ const desktopFake = {
   datedOwn: [] as (string | undefined)[],
   /* the next writeBackup fails (a disk that refuses the write) */
   writeFails: false,
+  /* while set, writeBackup waits for it: a write still on its way */
+  writeGate: null as Promise<void> | null,
   /* DS-1: the copies a declined offer keeps, and what the shell did in order */
   kept: [] as string[],
   keepRefuse: false, // models a disk that refuses the kept copy
@@ -101,6 +103,7 @@ const desktopFake = {
     this.dated = []
     this.datedOwn = []
     this.writeFails = false
+    this.writeGate = null
     this.kept = []
     this.keepRefuse = false
     this.readFails = false
@@ -244,6 +247,7 @@ vi.mock('../../adapters/desktop', () => ({
   /* one disk: what writeBackup puts is what readBackup reads next (DS-1);
      a dated copy alone leaves mew-backup.json as it is (ruling 7) */
   writeBackup: async (json: string, opts: { datedOnly?: boolean; own?: string } = {}) => {
+    if (desktopFake.writeGate) await desktopFake.writeGate
     if (desktopFake.writeFails) return false
     if (opts.datedOnly) {
       desktopFake.dated.push(json)
@@ -3427,6 +3431,37 @@ describe('desktop backup & restore', () => {
     const resolved = chat().find((m) => m.id === offer.id)
     expect(resolved?.resolved).toBeTruthy()
     expect(useMew.getState().blocks.length).toBeGreaterThan(0) // seed stands
+  })
+
+  /* task 188 B2: the flush clears dirty as its write starts; an exit asked
+     while that write is on its way still waits for it to land */
+  it('a flush asked while a backup write is on its way answers after that write lands', async () => {
+    desktopFake.tauri = true
+    await fresh(TUE(9, 40))
+    await drain()
+    await vi.advanceTimersByTimeAsync(31_000) // the boot's own backup lands first
+    const backup = closeFlushRef.all[0] // the store's, registered at its module init
+    let land = () => {}
+    desktopFake.writeGate = new Promise<void>((resolve) => {
+      land = resolve
+    })
+    const before = desktopFake.written.length
+    await useMew.getState().speak('block 1h for spec review today at 15')
+    expect(backup.dirty()).toBe(true)
+    void backup.flush() // the window closes: the write starts, and waits at the disk
+    await drain()
+    expect(backup.dirty()).toBe(true) // a write on its way is still work
+    let answered = false
+    void backup.flush().then(() => {
+      answered = true
+    }) // the exit asks mid-write
+    await drain()
+    expect(answered).toBe(false)
+    land()
+    await drain()
+    expect(answered).toBe(true)
+    expect(desktopFake.written).toHaveLength(before + 1)
+    expect(backup.dirty()).toBe(false)
   })
 
   it('changes coalesce into one keys-stripped snapshot 30s later', async () => {

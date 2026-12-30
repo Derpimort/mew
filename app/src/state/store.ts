@@ -2687,17 +2687,36 @@ export const useMew = create<MewState>((set, get) => {
   let backupDirty = false
   /* the settings a backup carries (keys stripped), as last written */
   let backedSettings = ''
+  /* the write under way, so a flush asked mid-write (the exit's, task 188
+     B2) waits for it: dirty is cleared as the write starts, and that alone
+     read as "nothing to write" while the copy was still on its way */
+  let backupWriting: Promise<void> | null = null
   const flushBackup = async () => {
-    if (!backupDirty) return
+    if (!backupDirty) {
+      if (backupWriting) await backupWriting
+      return
+    }
     backupDirty = false
     if (backupTimer) {
       clearTimeout(backupTimer)
       backupTimer = null
     }
+    /* one write at a time: a change made during a write waits for it, so
+       the newest copy lands last and the exit's wait covers both */
+    const before = backupWriting
+    const write = (async () => {
+      if (before) await before
+      try {
+        await backupToDisk()
+      } catch (err) {
+        log.warn('backup/write', { note: 'will retry on the next change' }, err)
+      }
+    })()
+    backupWriting = write
     try {
-      await backupToDisk()
-    } catch (err) {
-      log.warn('backup/write', { note: 'will retry on the next change' }, err)
+      await write
+    } finally {
+      if (backupWriting === write) backupWriting = null
     }
   }
   const queueBackup = () => {
@@ -2709,7 +2728,8 @@ export const useMew = create<MewState>((set, get) => {
       void flushBackup()
     }, 30_000)
   }
-  registerCloseFlush(() => backupDirty, flushBackup)
+  /* a write under way counts as work: the exit waits for it to land */
+  registerCloseFlush(() => backupDirty || backupWriting !== null, flushBackup)
   queueBackupSoon = queueBackup
   /* DS-1: the backup door's own lines; a new offer answers any earlier one */
   sayBackup = (message, settled) => {

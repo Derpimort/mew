@@ -120,7 +120,7 @@ fn stop_children(app: &AppHandle) {
 /// answered or not.
 fn shut_down(app: &AppHandle, flush: bool) {
     let exit = app.state::<ExitState>();
-    mew_agent::exit_in_order(
+    let answered = mew_agent::exit_in_order(
         |answer| {
             if !flush {
                 return false;
@@ -132,6 +132,11 @@ fn shut_down(app: &AppHandle, flush: bool) {
         || stop_children(app),
     );
     exit.answer.lock().expect("exit lock").take();
+    /* review m1: a field report can tell a bound that ran out from a backup
+       that answered */
+    if flush && !answered {
+        eprintln!("mew: the exit went on with no backup answer within {FLUSH_WAIT:?}");
+    }
 }
 
 /// macOS: the app menu's Quit (and ⌘Q) takes the tray's way out. The default
