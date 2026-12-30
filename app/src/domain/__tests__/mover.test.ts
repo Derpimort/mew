@@ -82,7 +82,7 @@ const rows: Row[] = [
     placed: mk({ title: 'paperwork', startMin: h(9), endMin: h(10) }),
     around: [mk({ title: 'Spec review', startMin: h(11, 30), endMin: h(18) })],
     prefs: [WORK_STOP],
-    expect: { to: { dayKey: NEXT, startMin: h(9) } },
+    expect: { to: { dayKey: NEXT, startMin: h(8) } },
   },
   {
     kind: 'work stop',
@@ -183,7 +183,16 @@ const rows: Row[] = [
     own: mk({ title: 'errand', tag: 'private', startMin: h(16), endMin: h(17) }),
     placed: mk({ title: 'review', startMin: h(16), endMin: h(17, 30) }),
     hours: { startMin: h(8), endMin: h(18) },
-    expect: { to: { dayKey: NEXT, startMin: h(9) } },
+    expect: { to: { dayKey: NEXT, startMin: h(8) } },
+  },
+  {
+    kind: 'hours',
+    name: 'the next day opens at the owner’s hours: free only 8:00–9:00 there, the block lands at 8:00',
+    own: mk({ title: 'errand', tag: 'private', startMin: h(16), endMin: h(17) }),
+    placed: mk({ title: 'review', startMin: h(16), endMin: h(17, 30) }),
+    around: [mk({ title: 'offsite', dayKey: NEXT, startMin: h(9), endMin: h(18) })],
+    hours: { startMin: h(8), endMin: h(18) },
+    expect: { to: { dayKey: NEXT, startMin: h(8) } },
   },
   {
     kind: 'hours',

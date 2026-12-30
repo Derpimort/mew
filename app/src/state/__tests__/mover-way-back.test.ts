@@ -128,9 +128,9 @@ describe('task 105 — the mover keeps each block to its own rules (the two repo
     await say('block 1h for paperwork today at 9:00')
     expect(at(byTitle('paperwork'))).toEqual({ dayKey: TODAY, startMin: h(9), endMin: h(10) })
     /* today has no room before the stop, so it takes tomorrow's first room */
-    expect(at(byId('deck'))).toEqual({ dayKey: TOMORROW, startMin: h(9), endMin: h(11, 30) })
+    expect(at(byId('deck'))).toEqual({ dayKey: TOMORROW, startMin: h(8), endMin: h(10, 30) })
     const receipt = said(from)[0].body
-    expect(receipt).toContain('moved Q3 deck to Wednesday 9:00 to clear paperwork')
+    expect(receipt).toContain('moved Q3 deck to Wednesday 8:00 to clear paperwork')
     expect(receipt).not.toMatch(/19:00/)
   })
 
@@ -257,7 +257,7 @@ describe('task 105 — one tap puts the moved blocks back', () => {
     const alt = offer.choices!.find((c) => c.id === 'alt')!
     expect(alt.label).toBe('tomorrow 8:00 instead')
     expect(offer.body).toContain(
-      'tomorrow 8:00–9:00 is the other option (shares 8:00–9:00 with Q3 deck v2; moves Q3 deck v2 to Thursday 9:00)'
+      'tomorrow 8:00–9:00 is the other option (shares 8:00–9:00 with Q3 deck v2; moves Q3 deck v2 to Thursday 8:00)'
     )
     expect(alt.preview!.ghosts).toMatchObject([
       { kind: 'move', title: 'paperwork', dayKey: TOMORROW, startMin: h(8) },
@@ -265,15 +265,15 @@ describe('task 105 — one tap puts the moved blocks back', () => {
         kind: 'move',
         blockId: 'v2',
         dayKey: THURSDAY,
-        startMin: h(9),
+        startMin: h(8),
         clears: expect.any(String),
       },
     ])
-    expect(alt.preview!.notes.map((x) => x.text)).toContain('moves Q3 deck v2 to Thursday 9:00')
+    expect(alt.preview!.notes.map((x) => x.text)).toContain('moves Q3 deck v2 to Thursday 8:00')
 
     await pick(offer, 'alt')
     expect(at(byTitle('paperwork'))).toEqual({ dayKey: TOMORROW, startMin: h(8), endMin: h(9) })
-    expect(at(byId('v2'))).toEqual({ dayKey: THURSDAY, startMin: h(9), endMin: h(13) })
+    expect(at(byId('v2'))).toEqual({ dayKey: THURSDAY, startMin: h(8), endMin: h(12) })
     /* and the move it made has its own way back */
     expect(chipMsg('drift-back')!.choices![0].label).toBe('put Q3 deck v2 back')
   })

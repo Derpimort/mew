@@ -198,8 +198,10 @@ function driftSlot(
   }
   const today = firstFree(flex.dayKey, Math.max(flex.startMin, placed.endMin))
   if (today != null) return { dayKey: flex.dayKey, startMin: today, viaScorer: false }
+  /* the next day from its first lawful start: the ranges hold the owner's
+     hours and the block's own rules */
   const tomorrow = addDaysKey(flex.dayKey, 1)
-  const next = firstFree(tomorrow, 9 * 60)
+  const next = firstFree(tomorrow, -Infinity)
   return next != null ? { dayKey: tomorrow, startMin: next, viaScorer: false } : null
 }
 
