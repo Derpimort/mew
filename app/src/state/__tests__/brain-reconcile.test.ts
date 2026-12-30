@@ -163,7 +163,8 @@ vi.mock('../../adapters/model/aiAdapter', () => aiAdapterMock())
 
 import { activePrefsFrom, prefLinesFrom, useMew } from '../store'
 import { setBrainRecords } from '../brainSync'
-import { keptRules } from '../../ui/components/memoryRecords'
+import { keptRules, ownDismissals } from '../../ui/components/memoryRecords'
+import { dismissedMatchesFrom } from '../../domain/learn'
 import * as gbrain from '../../adapters/brain/gbrainHttp'
 
 const brainSide = (
@@ -596,6 +597,32 @@ describe('MEMORY S4 — reconcile', () => {
       event: { rule: rule('deep work', 90) },
     })
     expect(await offeredBack(deletedAt)).toEqual([])
+  })
+
+  it("a learned rule a delete in the brain let go is not listed as the owner's call, also after a restore onto another machine", async () => {
+    await boot()
+    useMew.getState().confirmTaskRule(rule('deep work', 90))
+    await run(2_000)
+    brainSide.softDelete(pageOf(newest('learned_rule')))
+    await relaunch()
+    /* what Settings lists under "not learning" */
+    const notLearning = async () =>
+      ownDismissals(dismissedMatchesFrom(memory()), await useMew.getState().keptRules(), memory())
+    expect(dismissedMatchesFrom(memory())).toEqual(['deep work'])
+    expect(await notLearning()).toEqual([])
+
+    /* the backup carries the dismissal and not the ledger: another machine,
+       with its own empty ledger, restores it */
+    const backup = await useMew.getState().exportData()
+    h.dirty.clear()
+    h.base.clear()
+    h.kv.clear()
+    await boot()
+    await useMew.getState().importData(backup)
+    await run(2_000)
+    expect(await useMew.getState().keptRules()).toEqual([])
+    expect(dismissedMatchesFrom(memory())).toEqual(['deep work'])
+    expect(await notLearning()).toEqual([])
   })
 
   it('a rule removed here while the ledger could not mark it reaches the brain let go, dated when it landed', async () => {

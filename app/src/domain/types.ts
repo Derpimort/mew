@@ -386,6 +386,10 @@ export interface MemoryEvent {
   /* the confirmed/dismissed learned rule (kind:'learned_rule'|'dismissed_rule',
      #327). A dismissal carries only `match`; a confirmation the full rule. */
   rule?: LearnedRule
+  /** a dismissal MEW made because a delete in the brain let the rule go
+      (MEMORY S4), not the owner's own "not a rule". It travels with the row,
+      so a restore onto another machine still reads it as the brain's */
+  letGo?: true
   /* weekly_summary payload */
   summary?: {
     completed: number

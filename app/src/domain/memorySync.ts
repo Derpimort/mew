@@ -211,6 +211,9 @@ export type ReconcileStep =
   | { do: 'adopt'; event: MemoryEvent | null; at: number }
   /** the brain deleted the page: a forget here, dated by the delete */
   | { do: 'forget'; at: number }
+  /** the brain deleted a page this device never landed, and this device's
+      change is the newer: bring the page back there, then send it */
+  | { do: 'restore' }
   /** the brain deleted a page whose rule this device has already let go */
   | { do: 'deleted' }
   /** the brain's page does not read as a record: leave it exactly as it is */
@@ -248,8 +251,20 @@ export function planReconcile(
 ): ReconcileStep {
   if ('unreadable' in remote) return { do: 'hold' }
   if ('deletedAt' in remote) {
-    /* a page this device never landed, or a delete it has already taken */
-    if (!base || base.deleted) return { do: 'nothing' }
+    /* a delete this device has already taken */
+    if (base?.deleted) return { do: 'nothing' }
+    if (!base) {
+      /* JOIN: a page this device never landed (a device joining a brain
+         moved in elsewhere, or after a restore) is weighed by date like
+         every state record: the delete newer than this device's last change
+         is a forget here; this device's change newer brings the page back.
+         Never a put into the deleted page, then a forget. A rule let go here
+         too only notes the delete: nothing is put onto it */
+      if (!local) return { do: 'nothing' }
+      if (local.status !== 'active') return { do: 'deleted' }
+      const at = msOf(remote.deletedAt, 0)
+      return local.ts >= at ? { do: 'restore' } : { do: 'forget', at }
+    }
     if (!local || local.status !== 'active') return { do: 'deleted' }
     const at = msOf(remote.deletedAt, base.ts ?? 0)
     if (local.hash !== base.hash && local.ts > at) return { do: 'push' }

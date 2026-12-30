@@ -84,9 +84,10 @@ export interface KeptRuleRows {
 }
 
 /** The won't-learn list as the owner made it. A delete in the brain retires a
-    learned rule here with a dismissal of its own, dated when it was let go
-    (the ledger keeps that time); that rule is listed once, under "let go",
-    never as the owner's call. A bring-back or "let me learn it" removes that
+    learned rule here with a dismissal of its own, marked `letGo` (the row
+    carries it into a backup; a row made before the mark is known by the
+    ledger's let-go time); that rule is listed once, under "let go", never as
+    the owner's call. A bring-back or "let me learn it" removes that
     dismissal, so there is at most one per rule. */
 export function ownDismissals(
   dismissed: readonly string[],
@@ -98,7 +99,8 @@ export function ownDismissals(
     if (k.ref?.startsWith('learned_rule:')) letGoAt.set(k.ref.slice('learned_rule:'.length), k.at)
   return dismissed.filter((m) =>
     memory.some(
-      (e) => e.kind === 'dismissed_rule' && e.rule?.match === m && e.ts !== letGoAt.get(m)
+      (e) =>
+        e.kind === 'dismissed_rule' && e.rule?.match === m && !e.letGo && e.ts !== letGoAt.get(m)
     )
   )
 }

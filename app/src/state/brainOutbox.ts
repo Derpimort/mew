@@ -410,12 +410,12 @@ export function createBrainOutbox(deps: BrainSyncDeps): BrainSync {
 
   /** Forget what landed on a brain and mark every page the local copy holds:
       a reset brain, or a restore, starts from an empty base. */
-  async function reseed(key: string, device: string) {
+  async function reseed(key: string, device: string, keep: BaseRow[] = []) {
     const now = deps.now()
     const own = refsOf(deps.memory()).map((ref) =>
       dirtyRow(key, slugOfRef(ref, device), ref, now, now)
     )
-    await st().reseed(key, own)
+    await st().reseed(key, own, keep)
   }
 
   /** Every rulebook page this device keeps: its rules, and the rules it let
@@ -775,8 +775,14 @@ export function createBrainOutbox(deps: BrainSyncDeps): BrainSync {
          same time may have put its older copy over it. So what landed goes,
          and this first reconcile weighs every page by date, as a device
          joining a brain moved in elsewhere does (a page that matches
-         settles without a send) */
-      await reseed(key, device)
+         settles without a send). A page the move holds as it is, or found
+         deleted there and is to restore, keeps that: the hold is named once,
+         and the restore still goes before the put */
+      await reseed(
+        key,
+        device,
+        (await s.base(key)).filter((b) => b.held !== undefined || b.deleted !== undefined)
+      )
       const { moving: _, ...rest } = state
       state = rest
       await s.setSyncState(key, { ...state, brainId: meta.brainId, readOnly: false })
@@ -942,14 +948,28 @@ export function createBrainOutbox(deps: BrainSyncDeps): BrainSync {
           remark.push(dirtyRow(key, slug, ref, now, now))
           /* the page goes retired with that date, not with today's */
           if (undated) retiredSet[refId(ref)] = b.ts ?? 0
-          if (unheld) baseRows.push(unheld)
+          /* newer than a delete there: the send restores the page before its
+             put, which alone would leave it deleted */
+          if (b && 'deletedAt' in got.remote)
+            baseRows.push({ ...withoutHeld(b), deleted: got.remote.deletedAt })
+          else if (unheld) baseRows.push(unheld)
           break
         case 'nothing':
           if (unheld) baseRows.push(unheld)
           break
+        case 'restore':
+          /* landed as deleted: the send restores the page before its put */
+          if ('deletedAt' in got.remote)
+            baseRows.push({ brainKey: key, slug, hash: '', deleted: got.remote.deletedAt })
+          remark.push(dirtyRow(key, slug, ref, now, now))
+          break
         case 'deleted':
-          if (b && 'deletedAt' in got.remote)
-            baseRows.push({ ...withoutHeld(b), deleted: got.remote.deletedAt })
+          /* a join lands it as deleted, so the send settles it unput */
+          if ('deletedAt' in got.remote)
+            baseRows.push({
+              ...(b ? withoutHeld(b) : { brainKey: key, slug, hash: '' }),
+              deleted: got.remote.deletedAt,
+            })
           break
         case 'adopt': {
           if (!('page' in got.remote)) break
@@ -1001,6 +1021,7 @@ export function createBrainOutbox(deps: BrainSyncDeps): BrainSync {
               dayKey: day,
               by: device,
               rule: { match: ref.key },
+              letGo: true,
             })
           }
           retiredSet[refId(ref)] = null

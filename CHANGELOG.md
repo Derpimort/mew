@@ -67,8 +67,10 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   brain as soon as it answers, so the week plans as before while the brain is away, and a move cut
   off partway picks up where it stopped. Settings shows where memory is kept and how many changes
   are waiting, with one switch to keep it on this device, and offers back for 30 days a rule whose
-  page was deleted in the brain. A restore says when the brain's pages match the backup. With your
-  own gbrain connected, MEW asks once whether to keep memory there.
+  page was deleted in the brain. A device joining the brain later weighs such a page by date: a delete
+  newer than its own change lets the rule go there too, and a newer change brings the page back. A
+  restore says when the brain's pages match the backup. With your own gbrain connected, MEW asks once
+  whether to keep memory there.
 - A restore now keeps a way back. MEW saves your data as it is just before it imports a backup (on
   the desktop to Documents/MEW/mew-backup-before-restore.json, replaced by the next restore; in the
   browser until a reload), and one tap on "put it back" returns your data and your brain's pages to
@@ -116,6 +118,10 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
 - The app's animation runtime is now Motion 15.0.3, and its layout and drag code loads only when needed,
   making the first download smaller.
 - The desktop app now hosts a guarded local tool-server foundation with a Settings off switch, ready for upcoming plan sign-in and external connections.
+- The desktop app builds on Windows and macOS again. The Focus view's panel component and its data
+  module had names that differed only in case, which those systems read as one file, so the data
+  module is now `nowPanelModel.ts`. A new lint check fails whenever two names in one folder differ
+  only in case, so Linux CI catches this before a desktop build does.
 
 ## [2026.12.0] — 2026-12-29
 
