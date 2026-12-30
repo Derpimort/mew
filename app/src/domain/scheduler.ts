@@ -23,18 +23,19 @@ import {
   rankFor,
 } from './plannerTerms'
 import { mealAdjacencyPenalty, mealClassOf, mealWindowFor, type MealWindow } from './sustenance'
+import { matchesPref } from './prefs'
 import {
   blocksForDay,
   conflictsWith,
   DAY_END,
   DAY_START,
   duration,
+  findFreeSlot,
   freeWindows,
   isAllDay,
   isBackground,
   isFixedTime,
   move,
-  nextSlotAfter,
 } from './week'
 
 export type { TimeWindow }
@@ -537,13 +538,15 @@ export function restInsertion(
    honest overlap note, not a drift) and PROTECTED `rest` blocks (the dedicated
    protect-rest flow owns sacred rest, with the opposite default — keep the
    rest, move the work; an unprotected pacing breather is absorbable and drifts
-   like any flexible block). A meal re-anchors through the circadian scorer
-   (#298/#323): a drifted lunch lands back inside its window, gap-respecting.
-   Every other flexible block takes the nearest LATER gap (nextSlotAfter — the
-   same give-way primitive rescue #286 already uses, so evening work never
-   teleports to the morning). A flexible block with nowhere clean to go is
-   returned as `stuck` — the offer_choices fallback, never a silent overlap.
-   Pure: the plan is computed here; the executor applies it. */
+   like any flexible block). Task 105: a block moves only where its own rules
+   hold (ownStarts): an anchor never moves (`held`, named); a meal re-anchors
+   through the circadian scorer (#298/#323) inside its window, gap-respecting;
+   every other flexible block takes the nearest LATER gap inside the owner's
+   hours, its flex window, its float time and, for work, the work stop (the
+   same later-only give-way rescue #286 uses, so evening work never teleports
+   to the morning). A flexible block with nowhere clean inside its rules stays
+   and is returned as `stuck` — the offer_choices fallback, never a silent
+   overlap. Pure: the plan is computed here; the executor applies it. */
 
 export interface FlexDrift {
   /** the own-flexible block that yields to the new work */
@@ -569,20 +572,76 @@ export interface CollisionDrift {
   /** #122: protected rest the placement runs over — never moved here (the
       protect-rest flow owns sacred rest), but named in the reply */
   rests: Block[]
+  /** task 105: own blocks an anchor rule holds at their usual time — never
+      moved to clear anything; the caller names the overlap. Present only when
+      one does */
+  held?: Block[]
 }
 
-/** The nearest conflict-free home for one flexible block yielding to `placed`.
-    A meal re-anchors through the circadian scorer (same day — today's lunch is
-    today's), landing at the best in-window slot clear of the new work; every
-    other flexible block takes the nearest later gap. Null = nowhere clean. */
+/** One range of starts, both ends included, in minutes from midnight. */
+export interface StartRange {
+  from: number
+  to: number
+}
+
+/** The float rule a block fills: its own match, or one of its uses. */
+function floatFor(title: string, prefs: readonly PrefPayload[]) {
+  const p = prefs.find(
+    (x) =>
+      x.spec?.t === 'float' &&
+      (matchesPref(title, x.match) || x.spec.uses.some((u) => matchesPref(title, u)))
+  )
+  return p?.spec?.t === 'float' ? p.spec : null
+}
+
+/** Task 105: where a block's own rules let it start, as ranges of starts for
+    its length; 'held' when its rule keeps it where it is (an anchor: a block
+    with a usual time is never moved to clear anything). A meal keeps to its
+    windows; everything else keeps to the owner's hours, a flex rule's start
+    window, a float's time, and work ends by the work stop. Empty = nowhere
+    its rules allow. */
+export function ownStarts(
+  b: Pick<Block, 'title' | 'tag' | 'startMin' | 'endMin'>,
+  prefs: readonly PrefPayload[] = [],
+  hours: PlannableHours = DEFAULT_PLANNABLE_HOURS
+): StartRange[] | 'held' {
+  const len = b.endMin - b.startMin
+  const terms = plannerTermsFor({ title: b.title, tag: b.tag }, prefs)
+  if (terms?.anchor) return 'held'
+  const meal = mealClassOf(b.title)
+  let ranges: StartRange[] = meal
+    ? mealWindowFor(meal, [...prefs]).map((w) => ({ from: w.startMin, to: w.endMin - len }))
+    : [{ from: hours.startMin, to: hours.endMin - len }]
+  const cut = (from: number, to: number) => {
+    ranges = ranges.map((r) => ({ from: Math.max(r.from, from), to: Math.min(r.to, to) }))
+  }
+  if (terms?.flex) cut(terms.flex.spec.earliestStartMin, terms.flex.spec.latestStartMin)
+  const float = floatFor(b.title, prefs)
+  if (float) cut(float.startMin, float.endMin - len)
+  if (terms?.workStopMin != null) cut(-Infinity, terms.workStopMin - len)
+  return ranges.filter((r) => r.from <= r.to)
+}
+
+const inStarts = (ranges: readonly StartRange[], startMin: number) =>
+  ranges.some((r) => startMin >= r.from && startMin <= r.to)
+
+/** The nearest conflict-free home for one flexible block yielding to `placed`,
+    inside its own rules (`starts`, task 105). A meal re-anchors through the
+    circadian scorer (same day — today's lunch is today's), landing at the best
+    slot inside its window clear of the new work; every other flexible block
+    takes the nearest later gap its rules allow, that day or the next. Null =
+    nowhere clean inside its rules: it stays. */
 function driftSlot(
   blocks: Block[],
   flex: Block,
   placed: Block,
   todayKey: string,
   nowMin: number,
-  prefs: PrefPayload[]
+  prefs: PrefPayload[],
+  starts: readonly StartRange[],
+  hours: PlannableHours
 ): { dayKey: string; startMin: number; viaScorer: boolean } | null {
+  if (!starts.length) return null
   if (mealClassOf(flex.title)) {
     const q: SlotQuery = { title: flex.title, tag: flex.tag, durationMin: duration(flex) }
     // free the meal's own slot, keep `placed` so candidates avoid the new work
@@ -591,12 +650,31 @@ function driftSlot(
       q,
       todayKey,
       nowMin,
-      prefs
-    ).find((c) => c.dayKey === placed.dayKey)
+      prefs,
+      DEFAULT_WEIGHTS,
+      7,
+      undefined,
+      0,
+      hours
+    ).find((c) => c.dayKey === placed.dayKey && inStarts(starts, c.startMin))
     return best ? { dayKey: best.dayKey, startMin: best.startMin, viaScorer: true } : null
   }
-  const next = nextSlotAfter(blocks, flex, placed.endMin)
-  return next ? { dayKey: next.dayKey, startMin: next.startMin, viaScorer: false } : null
+  const len = duration(flex)
+  const others = blocks.filter((x) => x.id !== flex.id)
+  /* the nearest later gap inside a range: the earliest free start from `from` */
+  const firstFree = (dayKey: string, from: number) => {
+    for (const r of starts) {
+      if (r.to < from) continue
+      const slot = findFreeSlot(others, dayKey, len, Math.max(r.from, from), r.to + len)
+      if (slot) return slot.startMin
+    }
+    return null
+  }
+  const today = firstFree(flex.dayKey, Math.max(flex.startMin, placed.endMin))
+  if (today != null) return { dayKey: flex.dayKey, startMin: today, viaScorer: false }
+  const tomorrow = addDaysKey(flex.dayKey, 1)
+  const next = firstFree(tomorrow, 9 * 60)
+  return next != null ? { dayKey: tomorrow, startMin: next, viaScorer: false } : null
 }
 
 /** Resolve the collisions a newly-landed explicit block creates against the
@@ -615,13 +693,16 @@ export function driftCollisions(
   todayKey: string,
   nowMin: number,
   prefs: PrefPayload[] = [],
-  holdProtected = false
+  holdProtected = false,
+  /* #22: the owner's plannable day — a moved block stays inside it (task 105) */
+  hours: PlannableHours = DEFAULT_PLANNABLE_HOURS
 ): CollisionDrift {
   const drifts: FlexDrift[] = []
   const fixed: Block[] = []
   const stuck: Block[] = []
   const kept: Block[] = []
   const rests: Block[] = []
+  const held: Block[] = []
   if (isBackground(placed)) return { drifts, fixed, stuck, rests }
   const clash = conflictsWith(
     blocks,
@@ -647,7 +728,13 @@ export function driftCollisions(
       kept.push(c) // ranked above the new work: it keeps its time, the owner chooses
       continue
     }
-    const slot = driftSlot(working, c, placed, todayKey, nowMin, prefs)
+    /* task 105: it moves only where its own rules hold; an anchor never moves */
+    const starts = ownStarts(c, prefs, hours)
+    if (starts === 'held') {
+      held.push(c)
+      continue
+    }
+    const slot = driftSlot(working, c, placed, todayKey, nowMin, prefs, starts, hours)
     if (!slot) {
       stuck.push(c)
       continue
@@ -661,7 +748,14 @@ export function driftCollisions(
     })
     working = move(working, c.id, slot.dayKey, slot.startMin)
   }
-  return { drifts, fixed, stuck, rests, ...(kept.length ? { kept } : {}) }
+  return {
+    drifts,
+    fixed,
+    stuck,
+    rests,
+    ...(kept.length ? { kept } : {}),
+    ...(held.length ? { held } : {}),
+  }
 }
 
 /* ── direct-manipulation drop validity (#347) ──────────────────────────

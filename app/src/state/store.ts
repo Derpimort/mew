@@ -9,6 +9,7 @@ import {
   type ChatChoice,
   type ChatMessage,
   type ConnectedCalendar,
+  DEFAULT_PLANNABLE_HOURS,
   DEFAULT_SETTINGS,
   type MemoryEvent,
   type NudgeAction,
@@ -1949,7 +1950,9 @@ function driftReply(
   nowMin: number,
   prefs: PrefPayload[],
   /* PLANNER 1b: a drag holds the owner's protected blocks where they are */
-  holdProtected = false
+  holdProtected = false,
+  /* #22: the owner's plannable day — a moved block stays inside it (task 105) */
+  hours: PlannableHours = DEFAULT_PLANNABLE_HOURS
 ): {
   blocks: Block[]
   note: string
@@ -1962,7 +1965,7 @@ function driftReply(
   /** why those blocks keep their time, in owner words (a drag adds it too) */
   keptNote: string
 } {
-  const res = driftCollisions(blocks, placed, todayKey, nowMin, prefs, holdProtected)
+  const res = driftCollisions(blocks, placed, todayKey, nowMin, prefs, holdProtected, hours)
   let next = blocks
   const driftedIds: string[] = []
   const moved: string[] = []
@@ -1986,6 +1989,11 @@ function driftReply(
   const stuckPart = stuckNames.length
     ? ` — ${stuckNames.join(' and ')} still ${stuckNames.length === 1 ? 'shares' : 'share'} that time`
     : ''
+  /* task 105: a block with a usual time is never moved to clear anything */
+  const heldNames = (res.held ?? []).map((b) => b.title.split('—')[0].trim())
+  const heldPart = heldNames.length
+    ? ` — ${heldNames.join(' and ')} ${heldNames.length === 1 ? 'keeps its' : 'keep their'} usual time, so ${heldNames.length === 1 ? 'it shares' : 'they share'} that time`
+    : ''
   /* #122: work over a protected rest stays where it was asked and the rest
      stays too, so the reply names the time it runs over; a rest the owner kept
      after protect-rest's one ask would otherwise go unmentioned */
@@ -1995,7 +2003,7 @@ function driftReply(
   const keptPart = kept.length ? ` — ${keptLine(kept, placedBase)}` : ''
   return {
     blocks: next,
-    note: `${driftPart}${fixedPart}${stuckPart}${keptPart}${restPart}`,
+    note: `${driftPart}${fixedPart}${stuckPart}${heldPart}${keptPart}${restPart}`,
     driftNote: driftPart,
     driftedIds,
     stuckIds: res.stuck.map((b) => b.id),
@@ -4614,7 +4622,15 @@ export const useMew = create<MewState>((set, get) => {
     const stuckDrifts: { placedId: string; stuckIds: string[]; keptIds?: string[] }[] = [] // #12
     const collisionNote = (landed: Block, key: string): string => {
       if (landed.tag === 'work' && !week.isBackground(landed)) {
-        const d = driftReply(blocks, landed, todayKey, minOfDay(now), prefs)
+        const d = driftReply(
+          blocks,
+          landed,
+          todayKey,
+          minOfDay(now),
+          prefs,
+          false,
+          plannableOf(get().settings)
+        )
         if (d.stuckIds.length || d.keptIds.length)
           stuckDrifts.push({ placedId: landed.id, stuckIds: d.stuckIds, keptIds: d.keptIds })
         blocks = d.blocks
@@ -5834,7 +5850,8 @@ export const useMew = create<MewState>((set, get) => {
         todayKey,
         minOfDay(now),
         prefs,
-        offerBack === 'gesture'
+        offerBack === 'gesture',
+        plannableOf(get().settings)
       )
       moved = d.blocks
       clashPart = offerBack === 'gesture' ? `${d.driftNote}${d.keptNote}` : d.note
@@ -6094,7 +6111,15 @@ export const useMew = create<MewState>((set, get) => {
     let copyStuck: string[] = [] // #12
     let copyKept: string[] = [] // PLANNER 5: ranked above the copy
     if (made.tag === 'work' && !week.isBackground(made)) {
-      const d = driftReply(blocks, made, todayKey, minOfDay(now), prefs)
+      const d = driftReply(
+        blocks,
+        made,
+        todayKey,
+        minOfDay(now),
+        prefs,
+        false,
+        plannableOf(get().settings)
+      )
       blocks = d.blocks
       note = d.note
       copyStuck = d.stuckIds
@@ -6744,7 +6769,15 @@ export const useMew = create<MewState>((set, get) => {
     let keptIds: string[] = [] // PLANNER 5: ranked above the second part
     if (focusWork) {
       /* the held blocks stay where they are, and the notes below name them */
-      const d = driftReply(blocks, tail, todayKey, minOfDay(now), prefs, true)
+      const d = driftReply(
+        blocks,
+        tail,
+        todayKey,
+        minOfDay(now),
+        prefs,
+        true,
+        plannableOf(get().settings)
+      )
       blocks = d.blocks
       driftNote = over.length ? `${d.driftNote}${d.keptNote}` : d.note
       stuckIds = d.stuckIds
