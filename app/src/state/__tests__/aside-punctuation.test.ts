@@ -196,6 +196,12 @@ const lastMew = () =>
   chat()
     .filter((m) => m.role === 'mew')
     .at(-1)!.body
+/* the act's own line: a receipt that moved blocks is followed by the way
+   back's line, with its "put … back" chip (task 105) */
+const receipt = () =>
+  chat()
+    .filter((m) => m.role === 'mew' && !m.choices?.some((c) => c.id === 'drift-back'))
+    .at(-1)!.body
 
 describe('#126 — a question aside keeps its "?" and nothing after it', () => {
   it('the issue: a placement that leaves a wall-to-wall stretch ends "…a short breather?"', async () => {
@@ -212,7 +218,7 @@ describe('#126 — a question aside keeps its "?" and nothing after it', () => {
     ])
     await say('block 1h for report at 18:00')
     await settle()
-    const reply = lastMew()
+    const reply = receipt()
     expect(reply).toMatch(/ unbroken — want me to make room for a short breather\?$/)
     expect(reply).not.toContain('?.')
   })
@@ -230,7 +236,7 @@ describe('#126 — a question aside keeps its "?" and nothing after it', () => {
     ])
     await say('split the deck around 10:00-10:30')
     await settle()
-    const reply = lastMew()
+    const reply = receipt()
     expect(reply).toMatch(/^Split — /)
     expect(reply).toMatch(/ unbroken — want me to make room for a short breather\?/)
     expect(reply).not.toContain('?.')
