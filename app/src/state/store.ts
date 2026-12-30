@@ -408,14 +408,17 @@ function writerOnly<T extends object>(port: T): T {
     if (typeof write !== 'function') continue
     out[key] = async (...args: unknown[]) => {
       if (following || !doorsOpen) return
+      let wrote: unknown
       try {
-        await (write as (...a: unknown[]) => Promise<unknown>).apply(port, args)
+        wrote = await (write as (...a: unknown[]) => Promise<unknown>).apply(port, args)
       } catch (err) {
         if (!seatMovedError(err)) throw err
         seatMovedUnder()
         return
       }
       seat?.changed()
+      /* what the write answers (importJson: the rows it kept aside) */
+      return wrote
     }
   }
   return out as T
