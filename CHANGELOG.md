@@ -86,6 +86,9 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   sets the day at once and keeps the other shapes one tap away, with or without a model key. The
   meals and breather MEW used to place on its own each morning now come as this proposal and land
   on your tap.
+- Focus offers auto, dial, list and panel modes on the device, down to a minimised panel strip. Rows open the
+  same block actions by mouse or keyboard, the loose threads stay at hand in every mode, and at narrow widths
+  the chat column folds behind a toggle that counts MEW's new messages.
 
 ### Changed
 
@@ -195,6 +198,20 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   one row, and on a window shorter than the week the week starts below that row and scrolls, so
   the row stays clear of every day header from 1366x768 up. In Pet white, the labels a hovered
   dial shows are solid, so they read at 4.6:1 or better instead of 2.4:1.
+- Switching "Where memory is kept" off and on again keeps every rule in step with your brain. While
+  it is off, a rule you change still reaches a brain MEW has moved into, now as the same page MEW
+  keeps there, and a launch with nothing changed writes nothing, also past 30 rules. Before, those
+  writes used the older page format (and from 31 rules on, each launch rewrote a few), so switching
+  back on left those pages as they were and kept later changes to their rules on the device. A page
+  an older MEW writes over a rule now reads as an older copy of it: the newer change wins and the
+  page is brought up to date, including pages an earlier build left as they were.
+- With the switch off and a brain connected, "undo that" after telling MEW a rule, or after "yes,
+  always" on a rule MEW offered, now takes the rule back on the brain too. Before, the brain kept
+  the copy MEW had just sent, so the rule went on placing blocks after MEW said it took it back, or
+  came back when you switched on again. A rule that only the brain held before gets its earlier
+  value back. If the brain does not answer at the time, the undo still holds on this device: a rule
+  it took back stays out and the brain's copy is let go later, at the next launch or when you switch
+  back on, and a rule it set back to an earlier value keeps that value when you switch back on.
 
 ### Use your ChatGPT plan
 

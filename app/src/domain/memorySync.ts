@@ -188,7 +188,12 @@ export interface BaseSide {
 
 /** The brain's side: its page, a page that does not read, or a delete. */
 export type RemoteSide =
-  { page: StateSide; updatedAt: string } | { unreadable: true } | { deletedAt: string }
+  | { page: StateSide; updatedAt: string }
+  | { unreadable: true }
+  | { deletedAt: string }
+  /** a page an older MEW wrote (task 72): read as the row it means (null:
+      its "let go" page), dated `at`, when the brain stored it */
+  | { older: MemoryEvent | null; at: number }
 
 export type ReconcileStep =
   /** in step, or this device's change is already on its way */
@@ -236,6 +241,8 @@ const msOf = (iso: string, otherwise: number) => {
     - A delete in the brain counts as a forget of a page this device knew,
       unless the rule was edited here after it. A delete is never inferred
       from a page that is simply not there (a reset brain re-seeds).
+    - A page an older MEW wrote is an older copy of the rule (planOlder),
+      never held.
     - A page that does not read is held, whatever else changed. */
 export function planReconcile(
   base: BaseSide | undefined,
@@ -243,6 +250,7 @@ export function planReconcile(
   remote: RemoteSide
 ): ReconcileStep {
   if ('unreadable' in remote) return { do: 'hold' }
+  if ('older' in remote) return planOlder(base, local, remote)
   if ('deletedAt' in remote) {
     /* a delete this device has already taken */
     if (base?.deleted) return { do: 'nothing' }
@@ -298,6 +306,45 @@ export type MigrateRemote =
   /** a page that does not read */
   | { unreadable: true }
 
+/** A page an older MEW wrote over a rule's page (an rc1 device, or a MEW
+    with the switch off before task 72): an older copy of the rule. Pure.
+    - Holding the rule this device holds, it is the same rule: rewritten in
+      this build's format, and nothing is taken.
+    - A "let go" page for a rule let go here too (or never held) changes
+      nothing here; the page is rewritten as this format's let-go record.
+    - CAUSE BEFORE CLOCK: the page held what this device landed, and the rule
+      has not changed here since, so the older MEW wrote after it. Its copy
+      is taken, dated after the row it replaces whatever the clocks say.
+    - Otherwise (a change here since, or a page this device never landed)
+      the newer wins, by the local change against when the brain stored the
+      page, and a tie stays here. */
+function planOlder(
+  base: BaseSide | undefined,
+  local: StateSide | null,
+  remote: { older: MemoryEvent | null; at: number }
+): ReconcileStep {
+  const { older, at } = remote
+  const payload = (e: MemoryEvent) => e.pref ?? e.rule
+  if (
+    older &&
+    local?.status === 'active' &&
+    local.event &&
+    sameJson(payload(local.event), payload(older))
+  )
+    return { do: 'push' }
+  if (!older && (!local || local.status !== 'active'))
+    return local ? { do: 'push' } : { do: 'nothing' }
+  const take = (when: number): ReconcileStep => ({
+    do: 'adopt',
+    event: older && older.ts !== when ? { ...older, id: datedId(older.id, when), ts: when } : older,
+    at: when,
+  })
+  const localChanged = local !== null && (!base || local.hash !== base.hash)
+  if (base && !base.deleted && !localChanged) return take(Math.max(at, (local?.ts ?? 0) + 1))
+  if (local && local.ts >= at) return { do: 'push' }
+  return take(at)
+}
+
 /** Key order never makes two payloads differ. */
 function sameJson(a: unknown, b: unknown): boolean {
   const canon = (v: unknown): unknown =>
@@ -322,23 +369,11 @@ function sameJson(a: unknown, b: unknown): boolean {
       after the page was written still wins.
     - A rule only the brain holds is taken; a "let go" page for a rule this
       device does not hold changes nothing here.
-    - A page that does not read is held. */
+    - A page that does not read is held.
+    Nothing has landed before the move, so each is the reconcile's rule with
+    no base (an older page: planOlder's dates). */
 export function planMigrate(local: StateSide | null, remote: MigrateRemote): ReconcileStep {
-  if ('unreadable' in remote) return { do: 'hold' }
-  if ('page' in remote) return planReconcile(undefined, local, remote)
-  const { older, at } = remote
-  const payload = (e: MemoryEvent) => e.pref ?? e.rule
-  if (
-    older &&
-    local?.status === 'active' &&
-    local.event &&
-    sameJson(payload(local.event), payload(older))
-  )
-    return { do: 'push' }
-  if (!older && (!local || local.status !== 'active'))
-    return local ? { do: 'push' } : { do: 'nothing' }
-  if (local && local.ts >= at) return { do: 'push' }
-  return { do: 'adopt', event: older, at }
+  return planReconcile(undefined, local, remote)
 }
 
 /** Reconcile runs when the brain connects, when the window gains focus, and

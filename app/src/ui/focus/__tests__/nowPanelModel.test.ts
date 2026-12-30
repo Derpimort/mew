@@ -27,6 +27,7 @@ describe('Now panel fields', () => {
     const model = nowPanelModel(liveNow([work, next], DAY, 12 * 60 + 12), 12 * 60 + 12)
     expect(model).toEqual({
       kind: 'running',
+      blockId: 'work',
       eyebrow: 'NOW · 12:12',
       title: 'Feature work',
       range: '8:20 – 16:45',
@@ -40,6 +41,7 @@ describe('Now panel fields', () => {
     const model = nowPanelModel(liveNow([later], DAY, 12 * 60 + 12), 12 * 60 + 12)
     expect(model).toMatchObject({
       kind: 'gap',
+      blockId: 'later',
       title: 'Lunch',
       range: '13:00 – 13:45',
       timeLeft: 'in 48m',
@@ -81,10 +83,13 @@ describe('Now panel fields', () => {
       expect(model.timeLeft).toBe('on this day')
       expect(model.timeLeft).not.toContain('in ')
       expect(model.nextLine).toBe('2 blocks on this day')
+      /* the panel names the day's first block, and its title opens that one */
+      expect(model.blockId).toBe('work')
     }
   })
 
   it('keeps empty-day copy positive and specific to past or future', () => {
+    expect(offDayPanelModel([], '2026-09-14', 'past').blockId).toBeUndefined()
     expect(offDayPanelModel([], '2026-09-14', 'past')).toMatchObject({
       title: 'A clear day.',
       range: '',
