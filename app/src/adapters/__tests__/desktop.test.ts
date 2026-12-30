@@ -28,9 +28,13 @@ import {
   writeSafetyBackup,
 } from '../desktop'
 
-/* in-memory $DOCUMENT: path → contents */
+/* in-memory $DOCUMENT: path → contents, and each file's mode the way unix
+   keeps it: set when the file is made, kept by a write over it, carried by a
+   rename. `ops` is every write, rename and remove, in order. */
 function fakeShell() {
   const files = new Map<string, string>()
+  const modes = new Map<string, number>()
+  const ops: string[] = []
   const removed: string[] = []
   const closeHandlers: Array<(e: { preventDefault(): void }) => void | Promise<void>> = []
   const openedUrls: string[] = []
@@ -40,8 +44,19 @@ function fakeShell() {
   const t = {
     fs: {
       mkdir: async () => {},
-      writeTextFile: async (path: string, contents: string) => {
+      writeTextFile: async (path: string, contents: string, opts?: { mode?: number }) => {
+        ops.push(`write ${path}`)
+        if (!files.has(path)) modes.set(path, opts?.mode ?? 0o644)
         files.set(path, contents)
+      },
+      rename: async (from: string, to: string) => {
+        const c = files.get(from)
+        if (c == null) throw new Error(`ENOENT: ${from}`)
+        ops.push(`rename ${from} -> ${to}`)
+        files.set(to, c)
+        modes.set(to, modes.get(from)!)
+        files.delete(from)
+        modes.delete(from)
       },
       readTextFile: async (path: string) => {
         const c = files.get(path)
@@ -53,7 +68,10 @@ function fakeShell() {
           .filter((p) => p.startsWith(`${dir}/`))
           .map((p) => ({ name: p.slice(dir.length + 1) })),
       remove: async (path: string) => {
+        if (!files.has(path)) throw new Error(`ENOENT: ${path}`)
+        ops.push(`remove ${path}`)
         files.delete(path)
+        modes.delete(path)
         removed.push(path)
       },
     },
@@ -94,6 +112,8 @@ function fakeShell() {
   }
   return {
     files,
+    modes,
+    ops,
     removed,
     closeHandlers,
     openedUrls,
@@ -115,7 +135,7 @@ describe('desktop adapter', () => {
   it('is inert outside the shell: detection false, io resolves to nothing', async () => {
     vi.stubGlobal('window', {})
     expect(isTauri()).toBe(false)
-    await expect(writeBackup('{}')).resolves.toBeUndefined()
+    await expect(writeBackup('{}')).resolves.toBeNull()
     expect(await readBackup()).toBeNull()
     expect(await latestBackupDate()).toBeNull()
     expect(backupPath()).toContain('Documents/MEW')
@@ -132,6 +152,85 @@ describe('desktop adapter', () => {
     await writeBackup('{"week":1}')
     expect(shell.files.get('MEW/mew-backup.json')).toBe('{"week":1}')
     expect(shell.files.get(`MEW/mew-backup-${day()}.json`)).toBe('{"week":1}')
+  })
+
+  it('a backup is written by temp file and rename', async () => {
+    const shell = fakeShell()
+    shell.files.set('MEW/mew-backup.json', '{"week":"before"}')
+    vi.stubGlobal('window', shell.win)
+    expect(await writeBackup('{"week":1}')).toBe(true)
+    expect(shell.ops).toEqual([
+      'write MEW/mew-backup.json.tmp',
+      'rename MEW/mew-backup.json.tmp -> MEW/mew-backup.json',
+      `write MEW/mew-backup-${day()}.json.tmp`,
+      `rename MEW/mew-backup-${day()}.json.tmp -> MEW/mew-backup-${day()}.json`,
+    ])
+    expect(shell.files.get('MEW/mew-backup.json')).toBe('{"week":1}')
+    expect([...shell.files.keys()].some((p) => p.endsWith('.tmp'))).toBe(false)
+
+    /* a write cut off partway leaves the copy before it whole */
+    shell.win.__TAURI__.fs.writeTextFile = async (path: string) => {
+      shell.files.set(path, '{"week":')
+      throw new Error('ENOSPC')
+    }
+    expect(await writeBackup('{"week":2}')).toBe(false)
+    expect(shell.files.get('MEW/mew-backup.json')).toBe('{"week":1}')
+  })
+
+  it('an existing backup at 0644 is 0600 after the next write', async () => {
+    const shell = fakeShell()
+    for (const p of ['MEW/mew-backup.json', `MEW/mew-backup-${day()}.json`]) {
+      shell.files.set(p, '{"old":true}')
+      shell.modes.set(p, 0o644)
+    }
+    /* and a temp file an earlier write left behind, readable by others */
+    shell.files.set('MEW/mew-backup.json.tmp', '{"cut')
+    shell.modes.set('MEW/mew-backup.json.tmp', 0o644)
+    vi.stubGlobal('window', shell.win)
+    await writeBackup('{"new":true}')
+    expect(shell.modes.get('MEW/mew-backup.json')).toBe(0o600)
+    expect(shell.modes.get(`MEW/mew-backup-${day()}.json`)).toBe(0o600)
+    expect(await keepBackup('{"kept":true}')).not.toBeNull()
+    expect(shell.modes.get(`MEW/mew-backup-kept-${day()}.json`)).toBe(0o600)
+    expect(await writeSafetyBackup(async () => '{"memory":[]}')).toBe(true)
+    expect(shell.modes.get('MEW/mew-backup-before-brain.json')).toBe(0o600)
+  })
+
+  it('a truncated before-brain copy is written again', async () => {
+    const shell = fakeShell()
+    shell.files.set('MEW/mew-backup-before-brain.json', '{"memory":[{"id":"e1","ts":')
+    vi.stubGlobal('window', shell.win)
+    expect(await writeSafetyBackup(async () => '{"memory":["whole"]}')).toBe(true)
+    expect(shell.files.get('MEW/mew-backup-before-brain.json')).toBe('{"memory":["whole"]}')
+    /* a whole one stays the one kept */
+    const later = vi.fn(async () => '{"memory":["later"]}')
+    expect(await writeSafetyBackup(later)).toBe(true)
+    expect(later).not.toHaveBeenCalled()
+  })
+
+  it("while mew-backup.json is held: today's dated copy alone, never over one this run did not write, nothing pruned (DS-1 ruling 7)", async () => {
+    vi.useFakeTimers()
+    try {
+      vi.setSystemTime(new Date(2026, 6, 20, 12))
+      const shell = fakeShell()
+      shell.files.set('MEW/mew-backup.json', '{"unread')
+      for (let i = 1; i <= 16; i++)
+        shell.files.set(`MEW/mew-backup-2026-06-${String(i).padStart(2, '0')}.json`, 'theirs')
+      shell.files.set('MEW/mew-backup-2026-07-20.json', '{"today":"theirs"}')
+      vi.stubGlobal('window', shell.win)
+      /* the owner's own copy from earlier today stays */
+      expect(await writeBackup('{"week":"held"}', { datedOnly: true })).toBe(false)
+      expect(shell.files.get('MEW/mew-backup-2026-07-20.json')).toBe('{"today":"theirs"}')
+      /* the next day's goes, and goes again that day */
+      vi.setSystemTime(new Date(2026, 6, 21, 12))
+      expect(await writeBackup('{"week":"held-1"}', { datedOnly: true })).toBe(true)
+      expect(await writeBackup('{"week":"held-2"}', { datedOnly: true })).toBe(true)
+      expect(shell.files.get('MEW/mew-backup-2026-07-21.json')).toBe('{"week":"held-2"}')
+      expect(shell.files.get('MEW/mew-backup.json')).toBe('{"unread')
+      expect(shell.removed).toEqual([])
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('prunes dated rotations to the newest 14, never the latest snapshot', async () => {

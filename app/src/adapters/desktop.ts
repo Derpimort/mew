@@ -11,10 +11,19 @@ const log = logger.withContext('desktop')
 
 interface TauriFs {
   mkdir(path: string, opts: { baseDir: number; recursive?: boolean }): Promise<void>
-  writeTextFile(path: string, contents: string, opts: { baseDir: number }): Promise<void>
+  writeTextFile(
+    path: string,
+    contents: string,
+    opts: { baseDir: number; mode?: number }
+  ): Promise<void>
   readTextFile(path: string, opts: { baseDir: number }): Promise<string>
   readDir(path: string, opts: { baseDir: number }): Promise<{ name: string }[]>
   remove(path: string, opts: { baseDir: number }): Promise<void>
+  rename(
+    oldPath: string,
+    newPath: string,
+    opts: { oldPathBaseDir: number; newPathBaseDir: number }
+  ): Promise<void>
 }
 
 interface TauriApi {
@@ -56,6 +65,27 @@ const DATED = /^mew-backup-(\d{4}-\d{2}-\d{2})\.json$/
    from it. A name from settings is checked here, so it never reaches outside
    the folder */
 const OFFERABLE = /^mew-backup(-kept-\d{4}-\d{2}-\d{2}(-\d+)?)?\.json$/
+
+/* DATA-SAFETY m2: every copy MEW writes to Documents/MEW goes to a temp file
+   first and is renamed over its name, so a write cut off partway leaves the
+   copy before it whole. The temp file is made new each time with mode 0600,
+   the owner's alone to read on unix (Windows ignores the mode), so a copy an
+   older MEW left readable by others is the owner's alone after its next
+   write. */
+const PRIVATE = { mode: 0o600 } as const
+
+async function writeWhole(t: TauriApi, path: string, json: string): Promise<void> {
+  const baseDir = t.path.BaseDirectory.Document
+  const temp = `${path}.tmp`
+  /* a temp file a cut write left: gone first, so the new one takes the mode */
+  await t.fs.remove(temp, { baseDir }).catch(() => {})
+  await t.fs.writeTextFile(temp, json, { baseDir, ...PRIVATE })
+  await t.fs.rename(temp, path, { oldPathBaseDir: baseDir, newPathBaseDir: baseDir })
+}
+
+/* DS-1 ruling 7: the day whose dated copy this run wrote while
+   mew-backup.json was held */
+let heldDay: string | null = null
 const LATEST_NAME = 'mew-backup.json'
 
 /* local calendar date — backups rotate on the user's day, not UTC's */
@@ -70,25 +100,47 @@ export function backupPath(file: string = LATEST_NAME): string {
   return `Documents/${DIR}/${file}`
 }
 
-/** Latest snapshot + a dated rotation, pruned to the newest KEEP days. */
-export async function writeBackup(json: string): Promise<void> {
+/** Latest snapshot + a dated rotation, pruned to the newest KEEP days. true
+    once it is on disk, false when a write failed (logged; the next change
+    tries again), null in a plain browser.
+
+    `datedOnly` (DS-1 ruling 7): while mew-backup.json is held as it is,
+    today's dated copy alone, so backups keep going. It never replaces a
+    dated copy this run did not write (the owner's own from earlier today
+    stays), and nothing is pruned: the dated copies from before the hold are
+    the owner's way back. */
+export async function writeBackup(
+  json: string,
+  opts: { datedOnly?: boolean } = {}
+): Promise<boolean | null> {
   const t = api()
-  if (!t) return
+  if (!t) return null
   try {
     const baseDir = t.path.BaseDirectory.Document
     await t.fs.mkdir(DIR, { baseDir, recursive: true })
-    await t.fs.writeTextFile(LATEST, json, { baseDir })
-    await t.fs.writeTextFile(`${DIR}/mew-backup-${localDay()}.json`, json, { baseDir })
+    const day = localDay()
+    const dated = `mew-backup-${day}.json`
+    if (opts.datedOnly) {
+      const there = (await t.fs.readDir(DIR, { baseDir })).some((e) => e.name === dated)
+      if (there && heldDay !== day) return false
+      await writeWhole(t, `${DIR}/${dated}`, json)
+      heldDay = day
+      return true
+    }
+    await writeWhole(t, LATEST, json)
+    await writeWhole(t, `${DIR}/${dated}`, json)
     const entries = await t.fs.readDir(DIR, { baseDir })
-    const dated = entries
+    const rotation = entries
       .map((e) => e.name)
       .filter((n) => DATED.test(n))
       .sort() // ISO dates sort chronologically
-    for (const stale of dated.slice(0, Math.max(0, dated.length - KEEP))) {
+    for (const stale of rotation.slice(0, Math.max(0, rotation.length - KEEP))) {
       await t.fs.remove(`${DIR}/${stale}`, { baseDir })
     }
+    return true
   } catch (err) {
     log.warn('backup/write', { note: 'will retry on the next change' }, err)
+    return false
   }
 }
 
@@ -103,21 +155,23 @@ export function safetyBackupPath(): string {
 
 /** Keep the local copy as it is before memory moves into the brain. The
     first one written is the one kept: a later move (another brain, or a move
-    picked up again) leaves it as it is. true once it is on disk, false when
-    it could not be written, null in a plain browser (no disk to keep it on). */
+    picked up again) leaves it as it is. A copy that does not read as one
+    whole backup (a write cut off partway, m1) is written again. true once it
+    is on disk, false when it could not be written, null in a plain browser
+    (no disk to keep it on). */
 export async function writeSafetyBackup(json: () => Promise<string>): Promise<boolean | null> {
   const t = api()
   if (!t) return null
   const baseDir = t.path.BaseDirectory.Document
   try {
-    await t.fs.readTextFile(BEFORE_BRAIN, { baseDir })
-    return true
+    const kept: unknown = JSON.parse(await t.fs.readTextFile(BEFORE_BRAIN, { baseDir }))
+    if (kept && typeof kept === 'object') return true
   } catch {
-    /* not there yet: write it */
+    /* not there yet, or not whole: write it */
   }
   try {
     await t.fs.mkdir(DIR, { baseDir, recursive: true })
-    await t.fs.writeTextFile(BEFORE_BRAIN, await json(), { baseDir })
+    await writeWhole(t, BEFORE_BRAIN, await json())
     return true
   } catch (err) {
     log.warn('backup/before-brain', { note: 'the move waits for this copy' }, err)
@@ -140,7 +194,7 @@ export async function keepBackup(json: string): Promise<string | null> {
     const day = localDay()
     let name = `mew-backup-kept-${day}.json`
     for (let n = 2; names.has(name); n++) name = `mew-backup-kept-${day}-${n}.json`
-    await t.fs.writeTextFile(`${DIR}/${name}`, json, { baseDir })
+    await writeWhole(t, `${DIR}/${name}`, json)
     return `Documents/${DIR}/${name}`
   } catch (err) {
     log.warn('backup/keep', { note: 'the earlier backup stays as it is until a copy is kept' }, err)

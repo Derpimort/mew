@@ -24,6 +24,8 @@ const fakeDb = {
   kv: new Map<string, unknown>(),
   settings: null as Settings | null,
   sync: new Map<string, unknown>(),
+  /* DATA-SAFETY M5: the tables that refuse writes (a full disk, a quota) */
+  refuse: new Set<string>(),
   /** the chat table in storage order — the paging seam reads through this */
   chatAsc(): ChatMessage[] {
     return ([...this.chat.values()] as ChatMessage[]).sort(chatOrder)
@@ -36,8 +38,13 @@ const fakeDb = {
     this.chatDigests.clear()
     this.kv.clear()
     this.sync.clear()
+    this.refuse.clear()
     this.settings = null
   },
+}
+/* a write to a table that refuses it fails, as IndexedDB does when full */
+function refused(table: string) {
+  if (fakeDb.refuse.has(table)) throw new DOMException('the disk is full', 'QuotaExceededError')
 }
 
 /* DS-1: the dated copies the fake keeps, named as desktop.ts names them */
@@ -55,6 +62,10 @@ const desktopFake = {
   backup: null as string | null,
   backupDate: null as string | null,
   written: [] as string[],
+  /* DS-1 ruling 7: today's dated copies written while mew-backup.json is held */
+  dated: [] as string[],
+  /* the next writeBackup fails (a disk that refuses the write) */
+  writeFails: false,
   /* DS-1: the copies a declined offer keeps, and what the shell did in order */
   kept: [] as string[],
   keepRefuse: false, // models a disk that refuses the kept copy
@@ -79,6 +90,8 @@ const desktopFake = {
     this.backup = null
     this.backupDate = null
     this.written = []
+    this.dated = []
+    this.writeFails = false
     this.kept = []
     this.keepRefuse = false
     this.readFails = false
@@ -98,19 +111,37 @@ const desktopFake = {
 
 vi.mock('../../adapters/storage', () => ({
   createDexieStorage: () => ({
-    load: async () => ({
-      blocks: [...fakeDb.blocks.values()],
-      captures: [...fakeDb.captures.values()],
-      /* the boot window, same contract as the real vehicles (#250 phase 2) */
-      chat: fakeDb.chatAsc().slice(-CHAT_BOOT_PAGE),
-      memory: [...fakeDb.memory.values()],
-      settings: fakeDb.settings,
-    }),
-    putBlocks: async (bs: { id: string }[]) => bs.forEach((b) => fakeDb.blocks.set(b.id, b)),
-    deleteBlocks: async (ids: string[]) => ids.forEach((i) => fakeDb.blocks.delete(i)),
-    putCaptures: async (cs: { id: string }[]) => cs.forEach((c) => fakeDb.captures.set(c.id, c)),
-    deleteCaptures: async (ids: string[]) => ids.forEach((i) => fakeDb.captures.delete(i)),
-    putChat: async (ms: { id: string }[]) => ms.forEach((m) => fakeDb.chat.set(m.id, m)),
+    load: async () => {
+      refused('load')
+      return {
+        blocks: [...fakeDb.blocks.values()],
+        captures: [...fakeDb.captures.values()],
+        /* the boot window, same contract as the real vehicles (#250 phase 2) */
+        chat: fakeDb.chatAsc().slice(-CHAT_BOOT_PAGE),
+        memory: [...fakeDb.memory.values()],
+        settings: fakeDb.settings,
+      }
+    },
+    putBlocks: async (bs: { id: string }[]) => {
+      refused('blocks')
+      bs.forEach((b) => fakeDb.blocks.set(b.id, b))
+    },
+    deleteBlocks: async (ids: string[]) => {
+      refused('blocks')
+      ids.forEach((i) => fakeDb.blocks.delete(i))
+    },
+    putCaptures: async (cs: { id: string }[]) => {
+      refused('captures')
+      cs.forEach((c) => fakeDb.captures.set(c.id, c))
+    },
+    deleteCaptures: async (ids: string[]) => {
+      refused('captures')
+      ids.forEach((i) => fakeDb.captures.delete(i))
+    },
+    putChat: async (ms: { id: string }[]) => {
+      refused('chat')
+      ms.forEach((m) => fakeDb.chat.set(m.id, m))
+    },
     countChat: async () => fakeDb.chat.size,
     loadChatBefore: async (ts: number, id: string, limit: number) =>
       fakeDb
@@ -118,7 +149,10 @@ vi.mock('../../adapters/storage', () => ({
         .filter((m) => m.ts < ts || (m.ts === ts && m.id < id))
         .slice(-limit),
     loadChatOlderThan: async (ts: number) => fakeDb.chatAsc().filter((m) => m.ts < ts),
-    deleteChat: async (ids: string[]) => ids.forEach((i) => fakeDb.chat.delete(i)),
+    deleteChat: async (ids: string[]) => {
+      refused('chat')
+      ids.forEach((i) => fakeDb.chat.delete(i))
+    },
     putChatDigest: async (digest: ChatDigest) => {
       fakeDb.chatDigests.set(digest.dayKey, digest)
     },
@@ -129,9 +163,16 @@ vi.mock('../../adapters/storage', () => ({
     putSyncValue: async (key: string, value: unknown) => {
       fakeDb.kv.set(key, value)
     },
-    putMemory: async (es: { id: string }[]) => es.forEach((e) => fakeDb.memory.set(e.id, e)),
-    deleteMemory: async (ids: string[]) => ids.forEach((i) => fakeDb.memory.delete(i)),
+    putMemory: async (es: { id: string }[]) => {
+      refused('memory')
+      es.forEach((e) => fakeDb.memory.set(e.id, e))
+    },
+    deleteMemory: async (ids: string[]) => {
+      refused('memory')
+      ids.forEach((i) => fakeDb.memory.delete(i))
+    },
     putSettings: async (s: Settings) => {
+      refused('settings')
       fakeDb.settings = s
     },
     loadSyncMap: async () => [],
@@ -152,6 +193,7 @@ vi.mock('../../adapters/storage', () => ({
       })
     },
     importJson: async (json: string) => {
+      refused('import') // a restore is one transaction: refused whole
       const state = JSON.parse(json)
       fakeDb.reset()
       for (const b of state.blocks ?? []) fakeDb.blocks.set(b.id, b)
@@ -162,6 +204,9 @@ vi.mock('../../adapters/storage', () => ({
       fakeDb.settings = state.settings ?? null
     },
     getAuditLog: async () => [],
+    onLost: (handler: () => void) => {
+      lostRef.all.push(handler)
+    },
     wipe: async () => fakeDb.reset(),
   }),
 }))
@@ -174,11 +219,19 @@ vi.mock('../../adapters/desktop', () => ({
     return desktopFake.kept[keptIndex(file)] ?? null
   },
   latestBackupDate: async () => desktopFake.backupDate,
-  /* one disk: what writeBackup puts is what readBackup reads next (DS-1) */
-  writeBackup: async (json: string) => {
+  /* one disk: what writeBackup puts is what readBackup reads next (DS-1);
+     a dated copy alone leaves mew-backup.json as it is (ruling 7) */
+  writeBackup: async (json: string, opts: { datedOnly?: boolean } = {}) => {
+    if (desktopFake.writeFails) return false
+    if (opts.datedOnly) {
+      desktopFake.dated.push(json)
+      desktopFake.ops.push('dated')
+      return true
+    }
     desktopFake.written.push(json)
     desktopFake.backup = json
     desktopFake.ops.push('write')
+    return true
   },
   hasBackup: async (file = 'mew-backup.json') =>
     file === 'mew-backup.json'
@@ -261,6 +314,9 @@ const brainCfg = vi.hoisted(() => ({
 const closeFlushRef = vi.hoisted(() => ({
   all: [] as { dirty: () => boolean; flush: () => Promise<void> }[],
 }))
+/* DATA-SAFETY M6: the store tells the app its copy was cleared (registered
+   once, at the store's module init) */
+const lostRef = vi.hoisted(() => ({ all: [] as (() => void)[] }))
 const brainFake = {
   ingests: [] as { slug: string; links?: string[] }[],
   /* replaces the default push when set — a backfill test scripts a hang
@@ -3181,6 +3237,209 @@ describe('desktop backup & restore', () => {
   })
 })
 
+/* ── DATA-SAFETY: storage trouble is seen and survived ─────────────────
+   M5: IndexedDB refuses a write (a full disk, a quota): the row stays on
+   screen, is written again after 1 s, 5 s and 15 s, then every 30 s; once the
+   retries keep failing MEW says so once, with the one tap that keeps a copy,
+   and once more when everything has landed. A copy that does not open at the
+   start writes nothing. M6: a copy cleared under the running app gets
+   everything on screen back. m2: the restore picker says what happened.
+   m5: a chat line queues a backup like every other change. */
+
+describe('DATA-SAFETY: storage trouble is seen and survived (M5, M6, m2, m5)', () => {
+  const drain = () => vi.advanceTimersByTimeAsync(0)
+  const HELD =
+    'This device did not take your latest changes just now, so I keep them on screen and try again every half minute.'
+  const completeDeck = () => {
+    const deck = useMew
+      .getState()
+      .blocks.find((b) => /Q3 deck/.test(b.title) && b.dayKey === dayKey(TUE(9, 40)))!
+    const was = new Set(useMew.getState().memory.map((e) => e.id))
+    useMew.getState().toggleComplete(deck.id)
+    return useMew.getState().memory.find((e) => !was.has(e.id) && e.kind === 'completed')!
+  }
+
+  it('putChat / putMemory rejection is retried and surfaced', async () => {
+    await fresh(TUE(9, 40))
+    await drain()
+    fakeDb.refuse.add('chat')
+    fakeDb.refuse.add('memory')
+    const done = completeDeck()
+    await say('block 1h for spec review today at 15')
+    expect(fakeDb.memory.has(done.id)).toBe(false)
+    const unsaved = () => chat().filter((m) => !fakeDb.chat.has(m.id))
+    expect(unsaved().length).toBeGreaterThan(0)
+
+    /* retried after 1 s and 5 s: nothing said yet */
+    await vi.advanceTimersByTimeAsync(1_000 + 5_000)
+    expect(nudges('storage')).toHaveLength(0)
+    /* the third retry fails too: one line, with the tap that keeps a copy */
+    await vi.advanceTimersByTimeAsync(15_000)
+    const line = nudges('storage')
+    expect(line).toHaveLength(1)
+    expect(line[0].body).toBe(`${HELD} A downloaded copy keeps them safe meanwhile.`)
+    expect(line[0].actions!.map((a) => a.label)).toEqual(['download a copy'])
+    /* the week on screen is the same throughout */
+    expect(useMew.getState().memory.some((e) => e.id === done.id)).toBe(true)
+
+    /* it keeps trying, and says so once */
+    await say('block 30m for inbox today at 16:30')
+    await vi.advanceTimersByTimeAsync(90_000)
+    expect(nudges('storage')).toHaveLength(1)
+
+    /* the store takes writes again: everything lands, and MEW says so */
+    fakeDb.refuse.clear()
+    await vi.advanceTimersByTimeAsync(30_000)
+    expect(fakeDb.memory.has(done.id)).toBe(true)
+    expect(lastMsg().body).toBe('Saved: everything on screen is on this device again.')
+    await drain()
+    expect(unsaved()).toEqual([])
+  })
+
+  it('on the desktop the line says the backup on disk carries everything on screen', async () => {
+    desktopFake.tauri = true
+    await fresh(TUE(9, 40))
+    await drain()
+    await vi.advanceTimersByTimeAsync(31_000) // whatever the boot queued has gone
+    /* chat: on the desktop memory goes through the brain's ledger, which
+       this file does not fake; chat always goes through the store */
+    fakeDb.refuse.add('chat')
+    await say('block 1h for spec review today at 15')
+    const refused = chat().filter((m) => !fakeDb.chat.has(m.id))
+    expect(refused.length).toBeGreaterThan(0)
+    await vi.advanceTimersByTimeAsync(1_000 + 5_000 + 15_000)
+    const line = nudges('storage')
+    expect(line).toHaveLength(1)
+    expect(line[0].body).toBe(
+      `${HELD} Everything on screen is safe in Documents/MEW/mew-backup.json, written just now.`
+    )
+    expect(line[0].actions!.map((a) => a.label)).toEqual(['open the folder'])
+    /* the backup carries the lines this device refused */
+    const onDisk = JSON.parse(desktopFake.backup!)
+    const ids = onDisk.chat.map((m: { id: string }) => m.id)
+    for (const m of refused) expect(ids).toContain(m.id)
+    expect(refused.every((m) => !fakeDb.chat.has(m.id))).toBe(true)
+  })
+
+  it('a backup that cannot be written either: the line offers the download', async () => {
+    desktopFake.tauri = true
+    await fresh(TUE(9, 40))
+    await drain()
+    await vi.advanceTimersByTimeAsync(31_000)
+    fakeDb.refuse.add('chat')
+    desktopFake.writeFails = true
+    await say('block 1h for spec review today at 15')
+    await vi.advanceTimersByTimeAsync(1_000 + 5_000 + 15_000)
+    expect(nudges('storage').map((m) => m.body)).toEqual([
+      `${HELD} A downloaded copy keeps them safe meanwhile.`,
+    ])
+  })
+
+  it('a copy that does not open at the start: nothing is written, no endless loading, and a tap opens it', async () => {
+    await fresh(TUE(9, 40))
+    await vi.advanceTimersByTimeAsync(31_000)
+    const onDisk = () =>
+      JSON.stringify([[...fakeDb.blocks.values()], [...fakeDb.memory.values()], fakeDb.settings])
+    const was = onDisk()
+    /* the next start: the copy does not open */
+    fakeDb.refuse.add('load')
+    vi.setSystemTime(TUE(9, 45))
+    useMew.setState({ ...pristine, nowMs: TUE(9, 45).getTime() }, true)
+    await useMew.getState().hydrate()
+    expect(useMew.getState().openFailed).toBe(true) // App shows the line, not the curtain
+    expect(useMew.getState().hydrated).toBe(false)
+    /* the clock, a capture, a close: nothing lands over the copy */
+    useMew.getState().tick()
+    useMew.getState().updateSettings({ mewName: 'Default' })
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(onDisk()).toBe(was)
+    /* "try again now", and it opens: the week is the one on disk */
+    fakeDb.refuse.delete('load')
+    await useMew.getState().hydrate()
+    expect(useMew.getState().openFailed).toBe(false)
+    expect(useMew.getState().hydrated).toBe(true)
+    expect(
+      JSON.stringify(
+        useMew
+          .getState()
+          .blocks.map((b) => b.id)
+          .sort()
+      )
+    ).toBe(JSON.stringify([...fakeDb.blocks.keys()].sort()))
+    expect(useMew.getState().settings.mewName).not.toBe('Default')
+  })
+
+  it('IndexedDB deleted while running: everything in memory is persisted again, and MEW says so', async () => {
+    await fresh(TUE(9, 40))
+    await say('block 1h for spec review today at 15')
+    useMew.getState().capture('call the bank')
+    await vi.advanceTimersByTimeAsync(31_000)
+    const s = useMew.getState()
+    expect(s.captures.length).toBeGreaterThan(0)
+    /* the copy is cleared under the running app */
+    fakeDb.reset()
+    for (const handler of lostRef.all) handler()
+    await vi.advanceTimersByTimeAsync(0)
+    expect([...fakeDb.blocks.keys()].sort()).toEqual(s.blocks.map((b) => b.id).sort())
+    expect([...fakeDb.captures.keys()].sort()).toEqual(s.captures.map((c) => c.id).sort())
+    expect([...fakeDb.memory.keys()].sort()).toEqual(s.memory.map((e) => e.id).sort())
+    expect(fakeDb.settings?.mewName).toBe(s.settings.mewName)
+    for (const m of s.chat) expect(fakeDb.chat.has(m.id)).toBe(true)
+    expect(lastMsg().body).toBe(
+      "This device's copy of your week was cleared while MEW was open, so I saved everything on screen into it again: the week, captures, memory, settings and the chat on screen."
+    )
+    expect(fakeDb.chat.has(lastMsg().id)).toBe(true)
+  })
+
+  it('an unreadable backup says so', async () => {
+    await fresh(TUE(9, 40))
+    const week = JSON.stringify(useMew.getState().blocks)
+    const said = await useMew.getState().restoreFile('{"blocks":[{"id":"b1","title":"Spec')
+    expect(said).toBe('That file did not open as a MEW backup, so your week stays as it is.')
+    expect(await useMew.getState().restoreFile(null)).toBe(said) // a file that did not read
+    expect(JSON.stringify(useMew.getState().blocks)).toBe(week)
+  })
+
+  it('a restore that fails says so', async () => {
+    await fresh(TUE(9, 40))
+    const backup = await useMew.getState().exportData()
+    await say('block 1h for spec review today at 15')
+    const week = JSON.stringify(useMew.getState().blocks)
+    fakeDb.refuse.add('import')
+    expect(await useMew.getState().restoreFile(backup)).toBe(
+      'That restore did not go through just now, so your week stays as it is. The file is as it was, ready to try again.'
+    )
+    expect(JSON.stringify(useMew.getState().blocks)).toBe(week)
+    /* and once it goes through, the restore says so in chat */
+    fakeDb.refuse.delete('import')
+    expect(await useMew.getState().restoreFile(backup)).toBeNull()
+    expect(lastMsg().body).toMatch(/^Restored —/)
+  })
+
+  it('a chat line queues a backup', async () => {
+    desktopFake.tauri = true
+    await fresh(TUE(9, 40))
+    await drain()
+    await vi.advanceTimersByTimeAsync(31_000)
+    const before = desktopFake.written.length
+    const was = JSON.stringify([
+      useMew.getState().blocks,
+      useMew.getState().captures,
+      useMew.getState().memory,
+    ])
+    await say('thanks, that is all for now')
+    expect(
+      JSON.stringify([
+        useMew.getState().blocks,
+        useMew.getState().captures,
+        useMew.getState().memory,
+      ])
+    ).toBe(was) // only the chat changed
+    await vi.advanceTimersByTimeAsync(31_000)
+    expect(desktopFake.written).toHaveLength(before + 1)
+  })
+})
+
 /* ── DS-1: a seeded boot never writes over the owner's backup ──────────
    A reinstall (or a webview reset) boots on an empty profile: MEW seeds the
    demo week and offers the backup it found. The boot's first tick writes
@@ -3373,12 +3632,15 @@ describe("DS-1: a seeded boot keeps the owner's backup", () => {
     )
     expect(wait[0].actions!.map((x) => x.label)).toEqual(['try again now'])
 
-    /* the owner's first message: still nothing is written over the file */
+    /* the owner's first message: still nothing is written over the file,
+       and today's dated copy keeps the week on disk meanwhile (ruling 7) */
     await say('block 1h for spec review today at 15')
     await vi.advanceTimersByTimeAsync(31_000)
     await closeWindow()
     expect(desktopFake.written).toHaveLength(0)
     expect(desktopFake.backup).toBe(theirs)
+    expect(desktopFake.dated.length).toBeGreaterThan(0)
+    expect(desktopFake.dated.at(-1)).toContain('spec review')
 
     /* "try again now" while it still does not open says so, once more */
     act(wait[0], 'retry')
@@ -3401,7 +3663,7 @@ describe("DS-1: a seeded boot keeps the owner's backup", () => {
     /* backups go on after the copy, in that order */
     await say('block 30m for inbox today at 16:30')
     await vi.advanceTimersByTimeAsync(31_000)
-    expect(desktopFake.ops).toEqual(['keep', 'write'])
+    expect(desktopFake.ops.filter((op) => op !== 'dated')).toEqual(['keep', 'write'])
     act(offer[0], 'accept')
     await vi.waitFor(() => expect(lastMsg().body).toMatch(/^Restored —/))
     expect(titles()).toContain(OWN)

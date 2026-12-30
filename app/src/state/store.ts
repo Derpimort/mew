@@ -210,6 +210,7 @@ import {
   readBackup,
   hasBackup,
   keepBackup,
+  openBackupFolder,
   registerCloseFlush,
   safetyBackupPath,
   setCaptureHotkey,
@@ -318,8 +319,17 @@ import { ReauthRequiredError } from '../adapters/calendar/types'
 import { seed } from './seed'
 import { isSeedRow } from '../domain/seedRow'
 import { printWeek, untouchedSeed } from './seedPrint'
+import { keepWrites, type WriteHooks, type WriteKeeper } from './writeKeeper'
+import { downloadJson } from '../adapters/download'
 
-const storage: StoragePort & BrainSyncStore = createDexieStorage()
+/* DATA-SAFETY M5: every write of the owner's data is kept until it lands
+   (state/writeKeeper.ts). Its lines and the backup queue are the store's,
+   wired where the store is made. */
+const writeHooks: WriteHooks = { trouble: () => {}, recovered: () => {}, wrote: () => {} }
+const storage: StoragePort & BrainSyncStore & { keeper: WriteKeeper } = keepWrites(
+  createDexieStorage(),
+  writeHooks
+)
 const notifier = createNotifier() // native on the desktop shell, browser API on web (#168)
 const log = logger.withContext('store')
 
@@ -367,6 +377,32 @@ function restoreNudge(body: string, retry = false): ChatMessage {
   }
 }
 
+/** DATA-SAFETY m2: what Settings' restore picker says when a file does not
+    come back. A restore is one transaction, so the week stays whole. */
+export const RESTORE_UNREAD = 'That file did not open as a MEW backup, so your week stays as it is.'
+export const RESTORE_FAILED =
+  'That restore did not go through just now, so your week stays as it is. The file is as it was, ready to try again.'
+
+/** DATA-SAFETY M5: the one line MEW posts when this device keeps refusing
+    its writes: what is safe, and the one tap that keeps a copy. */
+function storageNudge(onDisk: boolean): ChatMessage {
+  const held =
+    'This device did not take your latest changes just now, so I keep them on screen and try again every half minute.'
+  return {
+    id: uid(),
+    role: 'nudge',
+    body: onDisk
+      ? `${held} Everything on screen is safe in ${backupPath()}, written just now.`
+      : `${held} A downloaded copy keeps them safe meanwhile.`,
+    ts: nowFn(),
+    nudgeType: 'storage',
+    nudgeLabel: 'saving',
+    actions: onDisk
+      ? [{ id: 'folder', label: 'open the folder', kind: 'secondary' }]
+      : [{ id: 'download', label: 'download a copy', kind: 'primary' }],
+  }
+}
+
 /** Machine state in settings (seedPrint, backupHold, backupOffer): set in the
     store and on disk before the caller goes on, so the export that follows
     carries it. */
@@ -409,29 +445,40 @@ async function settleKeep(): Promise<'kept' | 'gone' | 'unread' | 'refused'> {
   return where ? 'kept' : 'gone'
 }
 
-async function backupToDisk(): Promise<void> {
-  if (!isTauri()) return
+/** true once a backup with the week on screen is on disk. */
+async function backupToDisk(): Promise<boolean> {
+  if (!isTauri()) return false
   let settings = useMew.getState().settings
   if (settings.backupHold === 'offer') {
-    if (settings.seedPrint && untouchedSeed(settings.seedPrint, useMew.getState())) return
+    if (settings.seedPrint && untouchedSeed(settings.seedPrint, useMew.getState())) return false
     /* the week is the owner's now, with the offer still open: the offered
        backup is kept first, then backups and the brain run again */
     settings = await saveMachineSettings({ backupHold: 'keep' })
   }
   if (settings.backupHold === 'keep') {
     const kept = await settleKeep()
-    if (kept === 'unread' || kept === 'refused') {
+    if (kept === 'unread') {
+      /* DS-1 ruling 7: mew-backup.json stays as it is, and today's dated
+         copy keeps the week on disk meanwhile (an untouched seed's is no
+         one's week, so it writes none) */
+      const seeded = settings.seedPrint && untouchedSeed(settings.seedPrint, useMew.getState())
+      log.warn('backup/write', { note: 'mew-backup.json waits until it is kept' })
+      return (
+        !seeded && (await writeBackup(await storage.exportJson(), { datedOnly: true })) === true
+      )
+    }
+    if (kept === 'refused') {
       log.warn('backup/write', { note: 'waits until the earlier backup is kept' })
-      return
+      return false
     }
     settings = useMew.getState().settings
   }
   if (settings.seedPrint) {
     if (untouchedSeed(settings.seedPrint, useMew.getState())) {
-      if (await hasBackup()) return
+      if (await hasBackup()) return false
     } else await saveMachineSettings({ seedPrint: undefined })
   }
-  await writeBackup(await storage.exportJson())
+  return (await writeBackup(await storage.exportJson())) === true
 }
 
 /* the optional knowledge brain — config read per call so Settings edits
@@ -497,7 +544,9 @@ const records = createBrainSync({
     if (removed.length) await storage.deleteMemory(removed)
     return true
   },
-  reconciled: () => backupToDisk(),
+  reconciled: async () => {
+    await backupToDisk()
+  },
   /* DS-1: while a seeded boot's restore offer is open on the untouched seed,
      the brain waits: no page is read into or sent from the demo week */
   ready: () => {
@@ -775,6 +824,9 @@ export const clockNow = nowFn
 
 export interface MewState {
   hydrated: boolean
+  /** DATA-SAFETY M5: this device's copy did not open at the last start.
+      Nothing is written until it opens (hydrate again: "try again now"). */
+  openFailed: boolean
   blocks: Block[]
   captures: Capture[]
   /** The hydrated chat window (#250 phase 2): boot loads only the newest
@@ -1064,6 +1116,11 @@ export interface MewState {
   exportData(): Promise<string>
   /** Restore a backup, then re-hydrate the live store from storage. */
   importData(json: string): Promise<void>
+  /** DATA-SAFETY m2: Settings' restore picker. A file that does not open as
+      a backup, or a restore that does not go through, keeps the week as it
+      is; the line to show where the tap was comes back (null once restored:
+      the restore says so in chat). */
+  restoreFile(text: string | null): Promise<string | null>
   connectGoogle(): Promise<void>
   /** The deliberate click that ends a `needsReconnect` pause: interactive
       sign-in, then an immediate catch-up sync. The ONLY silent-path exit. */
@@ -1990,6 +2047,41 @@ export const useMew = create<MewState>((set, get) => {
           resolveNudge(m.id, settled)
     post([message])
   }
+  /* DATA-SAFETY M5: the write keeper's lines and the backup queue. Every
+     write of the owner's data queues a backup, a chat line's too (m5). */
+  writeHooks.wrote = () => queueBackup()
+  writeHooks.trouble = (err) => {
+    log.warn('storage/write', { note: 'kept on screen, tried again every 30 s' }, err)
+    void (async () => {
+      /* on the desktop a backup now carries everything on screen: the export
+         lays what is held over this device's copy */
+      const onDisk = isTauri() && (await backupToDisk().catch(() => false))
+      post([storageNudge(onDisk)])
+    })()
+  }
+  writeHooks.recovered = () =>
+    post([mewMsg('Saved: everything on screen is on this device again.')])
+  /* DATA-SAFETY M6: this device's copy was cleared while MEW ran (deleted,
+     evicted). Everything the screen holds goes back into it, and one line
+     says so; the chat older than the screen's window lives on in the backups
+     on the desktop. Only after a start: before one, the screen holds none of
+     the owner's week. */
+  storage.onLost?.(() => {
+    const s = get()
+    if (!s.hydrated) return
+    log.warn('storage/lost', { note: 'everything on screen is put back' })
+    const back = (write: Promise<void>) => write.catch(() => {}) // the keeper holds a refusal
+    void back(storage.putSettings(s.settings))
+    void back(storage.putBlocks(s.blocks))
+    void back(storage.putCaptures(s.captures))
+    void back(storage.putMemory(s.memory))
+    void back(storage.putChat(s.chat))
+    post([
+      mewMsg(
+        `This device's copy of your week was cleared while MEW was open, so I saved everything on screen into it again: the week, captures, memory, settings and the chat on screen.${isTauri() ? ` Older chat stays in your dated backups in ${backupPath().replace(/\/[^/]+$/, '')}.` : ''}`
+      ),
+    ])
+  })
 
   /* persistence helpers (fire-and-forget; IndexedDB failures must never block the week) */
   const persistBlocks = (blocks: Block[]) => {
@@ -8252,6 +8344,7 @@ export const useMew = create<MewState>((set, get) => {
 
   return {
     hydrated: false,
+    openFailed: false,
     blocks: [],
     captures: [],
     chat: [],
@@ -8303,7 +8396,22 @@ export const useMew = create<MewState>((set, get) => {
       connectSidecarBrain()
       connectShellTray()
       heldBackup = null // a start holds no backup read before it (DS-1)
-      const loaded = await storage.load()
+      storage.keeper.reset() // nor a write held for the screen before it (M5)
+      let loaded: Awaited<ReturnType<typeof storage.load>>
+      try {
+        loaded = await storage.load()
+      } catch (err) {
+        /* DATA-SAFETY M5: this device's copy did not open. The screen holds
+           none of the owner's week, so nothing is written (it would land over
+           the copy on disk); the app says so in one line, with one tap that
+           tries again (App.tsx, OpenFailed) */
+        log.warn('storage/open', { note: 'nothing is written until it opens' }, err)
+        storage.keeper.close(true)
+        set({ openFailed: true })
+        return
+      }
+      storage.keeper.close(false)
+      if (get().openFailed) set({ openFailed: false })
       if (loaded.blocks.length === 0 && loaded.memory.length === 0) {
         const s = seed(new Date(nowFn()))
         /* DS-1: the seed's print, so a later backup can tell an untouched
@@ -8490,6 +8598,7 @@ export const useMew = create<MewState>((set, get) => {
     },
 
     tick() {
+      if (get().openFailed) return // nothing to tick until the copy opens (M5)
       const prevDay = get().lastTickDay
       const nowMs = nowFn()
       const todayKey = dayKey(new Date(nowMs))
@@ -10013,6 +10122,16 @@ export const useMew = create<MewState>((set, get) => {
         case 'scaffold-week:later':
           decline()
           break
+        /* DATA-SAFETY M5: a system line, not an engine nudge (no outcome stats) */
+        case 'storage:download':
+          void storage.exportJson().then(
+            (json) => downloadJson(json, `mew-backup-${todayKey}.json`),
+            (err) => log.warn('storage/export', { note: 'the copy on screen stays' }, err)
+          )
+          break
+        case 'storage:folder':
+          void openBackupFolder()
+          break
         default:
           decline()
       }
@@ -10765,6 +10884,25 @@ export const useMew = create<MewState>((set, get) => {
           `Restored — the week, captures, chat, and memory are back.${brain} Keys stay per-device; check Settings if the brain needs one.`
         ),
       ])
+    },
+
+    async restoreFile(text) {
+      const parses = (t: string) => {
+        try {
+          JSON.parse(t)
+          return true
+        } catch {
+          return false
+        }
+      }
+      if (text === null || !parses(text)) return RESTORE_UNREAD
+      try {
+        await get().importData(text)
+        return null
+      } catch (err) {
+        log.warn('restore/file', { note: 'the week stays as it is' }, err)
+        return RESTORE_FAILED
+      }
     },
 
     importIcs(fileName: string, text: string) {

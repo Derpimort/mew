@@ -2,6 +2,7 @@ import { lazy, Suspense, useEffect, useRef } from 'react'
 import { useMew } from './state/store'
 import { MainPage } from './ui/pages/MainPage'
 import { ErrorBoundary } from './ui/components/ErrorBoundary'
+import { OpenFailed } from './ui/components/OpenFailed'
 import Preloader from './ui/react-bits/preloader'
 
 /* Settings is a first-paint-optional route (#340): the app always lands on the
@@ -26,6 +27,7 @@ const TICK_MS = 5_000
 
 export default function App() {
   const hydrated = useMew((s) => s.hydrated)
+  const openFailed = useMew((s) => s.openFailed)
   const page = useMew((s) => s.page)
   const pet = useMew((s) => s.settings.pet)
   const themeMode = useMew((s) => s.settings.themeMode)
@@ -84,7 +86,7 @@ export default function App() {
   return (
     <div className={rootClass} data-pet={pet} data-uifont={uiFont} style={{ height: '100%' }}>
       <Preloader
-        loading={!hydrated}
+        loading={!hydrated && !openFailed}
         variant="slide"
         position="fixed"
         duration={600}
@@ -95,6 +97,8 @@ export default function App() {
         respectReducedMotion
         ariaLabel="MEW loading"
       >
+        {/* the copy on this device did not open: one line, one tap (M5) */}
+        {!hydrated && openFailed && <OpenFailed onRetry={() => void hydrate()} />}
         {hydrated && (
           <>
             <div className="sys-wash" />

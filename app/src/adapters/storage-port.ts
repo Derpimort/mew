@@ -127,4 +127,8 @@ export interface StoragePort {
   /** Read the migration/validation audit trail, newest first. */
   getAuditLog(): Promise<AuditEntry[]>
   wipe(): Promise<void>
+  /** DATA-SAFETY M6: called when this copy was cleared while the app runs
+      (deleted, evicted); the store is open again, empty. Vehicles that
+      cannot tell omit it. */
+  onLost?(handler: () => void): void
 }

@@ -1339,7 +1339,9 @@ export function PrivacyModelCard() {
   const settings = useMew((s) => s.settings)
   const updateSettings = useMew((s) => s.updateSettings)
   const exportData = useMew((s) => s.exportData)
-  const importData = useMew((s) => s.importData)
+  const restoreFile = useMew((s) => s.restoreFile)
+  /* DATA-SAFETY m2: what the restore picker said, shown where the tap was */
+  const [restoreNote, setRestoreNote] = useState<string | null>(null)
   const brainSidecar = useMew((s) => s.brainSidecar)
   /* the EFFECTIVE brain (Settings opt-in OR live sidecar) drives the health
      row — the bare toggle lies on desktop, where a sidecar runs with it off */
@@ -1740,11 +1742,18 @@ export function PrivacyModelCard() {
             onChange={async (e) => {
               const f = e.target.files?.[0]
               e.target.value = ''
-              if (f) await importData(await f.text())
+              if (!f) return
+              setRestoreNote(null)
+              setRestoreNote(await restoreFile(await f.text().catch(() => null)))
             }}
           />
         </span>
       </SetRow>
+      {restoreNote && (
+        <p className="restore-note" role="status">
+          {restoreNote}
+        </p>
+      )}
       {isTauri() && (
         <SetRow
           t="Desktop auto-backup"

@@ -122,6 +122,7 @@ export type NudgeId =
   | 'micro-break'
   | 'update' // system offer (desktop update staged), not an engine nudge
   | 'restore' // system offer (desktop backup found on first boot), not an engine nudge
+  | 'storage' // system line (this device did not take MEW's writes), not an engine nudge
   | 'start-by'
   | 'pref-drift'
   | 'delegate'

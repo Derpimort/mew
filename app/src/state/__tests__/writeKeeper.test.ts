@@ -1,0 +1,252 @@
+/* DATA-SAFETY M5: a write that fails is held and written again, a newer write
+   to the same row takes over, MEW says so once when the retries keep failing
+   and once when they land, and an export carries what is held. */
+
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import type { StoragePort } from '../../adapters/storage-port'
+import type { Settings } from '../../domain/types'
+import { RETRY_EVERY_MS, RETRY_MS, keepWrites } from '../writeKeeper'
+
+type Row = { id: string; ts?: number; v?: number }
+
+/* a store of five tables, each of which can be made to refuse writes */
+function fakeStore() {
+  const tables = {
+    blocks: new Map<string, Row>(),
+    captures: new Map<string, Row>(),
+    chat: new Map<string, Row>(),
+    memory: new Map<string, Row>(),
+  }
+  const db = {
+    tables,
+    settings: null as Settings | null,
+    refuse: new Set<string>(),
+    calls: [] as string[],
+  }
+  const gate = async (what: string) => {
+    db.calls.push(what)
+    if (db.refuse.has(what.split(' ')[0])) throw new Error('QuotaExceededError')
+  }
+  const put = (t: keyof typeof tables) => async (rows: Row[]) => {
+    await gate(`${t} put`)
+    for (const r of rows) tables[t].set(r.id, r)
+  }
+  const del = (t: keyof typeof tables) => async (ids: string[]) => {
+    await gate(`${t} delete`)
+    for (const id of ids) tables[t].delete(id)
+  }
+  const port = {
+    putBlocks: put('blocks'),
+    deleteBlocks: del('blocks'),
+    putCaptures: put('captures'),
+    deleteCaptures: del('captures'),
+    putChat: put('chat'),
+    deleteChat: del('chat'),
+    putMemory: put('memory'),
+    deleteMemory: del('memory'),
+    putSettings: async (s: Settings) => {
+      await gate('settings put')
+      db.settings = s
+    },
+    exportJson: async () =>
+      JSON.stringify({
+        blocks: [...tables.blocks.values()],
+        captures: [...tables.captures.values()],
+        chat: [...tables.chat.values()],
+        memory: [...tables.memory.values()],
+        settings: db.settings,
+      }),
+    importJson: async () => {},
+    wipe: async () => {},
+  } as unknown as StoragePort
+  return { db, port }
+}
+
+const hooks = () => ({ trouble: vi.fn(), recovered: vi.fn(), wrote: vi.fn() })
+const quiet = (p: Promise<unknown>) => p.catch(() => {})
+const wait = (ms: number) => vi.advanceTimersByTimeAsync(ms)
+
+beforeEach(() => vi.useFakeTimers())
+afterEach(() => vi.useRealTimers())
+
+describe('a write that fails is kept until it lands', () => {
+  it('a refused chat write is written again after 1 s, and lands once the store takes it', async () => {
+    const { db, port } = fakeStore()
+    const h = hooks()
+    const s = keepWrites(port, h)
+    db.refuse.add('chat')
+    await expect(s.putChat([{ id: 'm1', ts: 1 } as never])).rejects.toThrow('Quota')
+    expect(s.keeper.held()).toBe(1)
+    db.refuse.clear()
+    await wait(RETRY_MS[0])
+    expect(db.tables.chat.get('m1')).toEqual({ id: 'm1', ts: 1 })
+    expect(s.keeper.held()).toBe(0)
+    expect(h.trouble).not.toHaveBeenCalled() // landed before MEW needed to say anything
+    expect(h.recovered).not.toHaveBeenCalled()
+  })
+
+  it('when the retries keep failing MEW says so once, keeps trying, and says so once when they land', async () => {
+    const { db, port } = fakeStore()
+    const h = hooks()
+    const s = keepWrites(port, h)
+    db.refuse.add('memory')
+    await quiet(s.putMemory([{ id: 'e1', ts: 1 } as never]))
+    await wait(RETRY_MS[0])
+    await wait(RETRY_MS[1])
+    expect(h.trouble).not.toHaveBeenCalled() // two retries in: not yet
+    await wait(RETRY_MS[2])
+    expect(h.trouble).toHaveBeenCalledTimes(1)
+    /* more writes fail meanwhile: still one line */
+    await quiet(s.putMemory([{ id: 'e2', ts: 2 } as never]))
+    await wait(RETRY_EVERY_MS * 3)
+    expect(h.trouble).toHaveBeenCalledTimes(1)
+    expect(db.calls.filter((c) => c === 'memory put').length).toBeGreaterThan(5)
+    db.refuse.clear()
+    await wait(RETRY_EVERY_MS)
+    expect([...db.tables.memory.keys()].sort()).toEqual(['e1', 'e2'])
+    expect(h.recovered).toHaveBeenCalledTimes(1)
+    expect(s.keeper.held()).toBe(0)
+  })
+
+  it('a later write to the same row takes over: a retry never puts the older version back', async () => {
+    const { db, port } = fakeStore()
+    const s = keepWrites(port, hooks())
+    db.refuse.add('blocks')
+    await quiet(s.putBlocks([{ id: 'b1', v: 1 } as never]))
+    db.refuse.clear()
+    await s.putBlocks([{ id: 'b1', v: 2 } as never])
+    expect(s.keeper.held()).toBe(0)
+    await wait(RETRY_EVERY_MS)
+    expect(db.tables.blocks.get('b1')).toEqual({ id: 'b1', v: 2 })
+  })
+
+  it('a write that fails after a newer one was sent for the same row holds nothing for it', async () => {
+    const { db, port } = fakeStore()
+    const s = keepWrites(port, hooks())
+    db.refuse.add('blocks')
+    const older = quiet(s.putBlocks([{ id: 'b1', v: 1 } as never, { id: 'b2', v: 1 } as never]))
+    db.refuse.clear()
+    const newer = s.putBlocks([{ id: 'b1', v: 2 } as never]) // sent before the refusal comes back
+    await Promise.all([older, newer])
+    expect(s.keeper.held()).toBe(1) // b2 only
+    await wait(RETRY_MS[0])
+    expect(db.tables.blocks.get('b1')).toEqual({ id: 'b1', v: 2 })
+    expect(db.tables.blocks.get('b2')).toEqual({ id: 'b2', v: 1 })
+  })
+
+  it('a newer write that fails holds the newer version', async () => {
+    const { db, port } = fakeStore()
+    const s = keepWrites(port, hooks())
+    db.refuse.add('blocks')
+    await quiet(s.putBlocks([{ id: 'b1', v: 1 } as never]))
+    await quiet(s.putBlocks([{ id: 'b1', v: 2 } as never]))
+    db.refuse.clear()
+    await wait(RETRY_MS[0])
+    expect(db.tables.blocks.get('b1')).toEqual({ id: 'b1', v: 2 })
+  })
+
+  it('a refused delete is retried as a delete, and a put after it brings the row back', async () => {
+    const { db, port } = fakeStore()
+    const s = keepWrites(port, hooks())
+    db.tables.captures.set('c1', { id: 'c1' })
+    db.tables.captures.set('c2', { id: 'c2' })
+    db.refuse.add('captures')
+    await quiet(s.deleteCaptures(['c1', 'c2']))
+    db.refuse.clear()
+    await s.putCaptures([{ id: 'c2', v: 9 } as never])
+    await wait(RETRY_MS[0])
+    expect(db.tables.captures.has('c1')).toBe(false)
+    expect(db.tables.captures.get('c2')).toEqual({ id: 'c2', v: 9 })
+  })
+
+  it("settings are held as one row, and every write of the owner's data reaches the backup queue", async () => {
+    const { db, port } = fakeStore()
+    const h = hooks()
+    const s = keepWrites(port, h)
+    db.refuse.add('settings')
+    await quiet(s.putSettings({ mewName: 'A' } as Settings))
+    await quiet(s.putSettings({ mewName: 'B' } as Settings))
+    expect(s.keeper.held()).toBe(1)
+    db.refuse.clear()
+    await wait(RETRY_MS[0])
+    expect(db.settings).toEqual({ mewName: 'B' })
+    expect(h.wrote.mock.calls.map(([t]) => t)).toEqual(['settings', 'settings', 'settings'])
+    await s.putChat([{ id: 'm', ts: 1 } as never])
+    expect(h.wrote).toHaveBeenLastCalledWith('chat')
+  })
+})
+
+describe('what is held travels in an export, and goes with a restore', () => {
+  it('an export carries the held rows: the version on screen, the deletes made, the settings without keys', async () => {
+    const { db, port } = fakeStore()
+    const s = keepWrites(port, hooks())
+    db.tables.chat.set('m1', { id: 'm1', ts: 1 })
+    db.tables.memory.set('gone', { id: 'gone', ts: 1 })
+    db.refuse.add('chat')
+    db.refuse.add('memory')
+    db.refuse.add('settings')
+    await quiet(s.putChat([{ id: 'm0', ts: 0 } as never, { id: 'm2', ts: 2 } as never]))
+    await quiet(s.deleteMemory(['gone']))
+    await quiet(s.putSettings({ mewName: 'B', anthropicKey: 'sk-secret' } as Settings))
+    const out = JSON.parse(await s.exportJson())
+    expect(out.chat.map((m: Row) => m.id)).toEqual(['m0', 'm1', 'm2'])
+    expect(out.memory).toEqual([])
+    expect(out.settings.mewName).toBe('B')
+    expect(out.settings.anthropicKey).toBe('')
+  })
+
+  it("an export with nothing held is the store's, byte for byte", async () => {
+    const { db, port } = fakeStore()
+    const s = keepWrites(port, hooks())
+    db.tables.blocks.set('b', { id: 'b' })
+    expect(await s.exportJson()).toBe(await port.exportJson())
+  })
+
+  it('a restore drops what was held for the copy before it, and no line follows', async () => {
+    const { db, port } = fakeStore()
+    const h = hooks()
+    const s = keepWrites(port, h)
+    db.refuse.add('blocks')
+    await quiet(s.putBlocks([{ id: 'old' } as never]))
+    await s.importJson('{}')
+    db.refuse.clear()
+    await wait(RETRY_EVERY_MS * 2)
+    expect(db.tables.blocks.has('old')).toBe(false)
+    expect(s.keeper.held()).toBe(0)
+    expect(h.trouble).not.toHaveBeenCalled()
+    expect(h.recovered).not.toHaveBeenCalled()
+  })
+
+  it('a start drops what was held for the screen before it, and no line follows', async () => {
+    const { db, port } = fakeStore()
+    const h = hooks()
+    const s = keepWrites(port, h)
+    db.refuse.add('chat')
+    await quiet(s.putChat([{ id: 'before', ts: 1 } as never]))
+    await wait(RETRY_MS[0] + RETRY_MS[1] + RETRY_MS[2])
+    expect(h.trouble).toHaveBeenCalledTimes(1)
+    s.keeper.reset() // the start reads the screen from the store
+    db.refuse.clear()
+    await wait(RETRY_EVERY_MS * 2)
+    expect(db.tables.chat.has('before')).toBe(false)
+    expect(h.recovered).not.toHaveBeenCalled()
+    /* and the next refusal is said again, from the first retry on */
+    db.refuse.add('chat')
+    await quiet(s.putChat([{ id: 'after', ts: 2 } as never]))
+    await wait(RETRY_MS[0] + RETRY_MS[1] + RETRY_MS[2])
+    expect(h.trouble).toHaveBeenCalledTimes(2)
+  })
+
+  it('while closed nothing is written, and nothing is held', async () => {
+    const { db, port } = fakeStore()
+    const s = keepWrites(port, hooks())
+    s.keeper.close(true)
+    await s.putSettings({ mewName: 'default' } as Settings)
+    await s.putBlocks([{ id: 'b' } as never])
+    expect(db.calls).toEqual([])
+    expect(s.keeper.held()).toBe(0)
+    s.keeper.close(false)
+    await s.putBlocks([{ id: 'b' } as never])
+    expect(db.calls).toEqual(['blocks put'])
+  })
+})

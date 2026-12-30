@@ -156,6 +156,17 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   copy. "Start fresh" keeps it the same way, and your brain gets none of the demo's history. A
   backup that does not open at first (a cloud file still offline) stays as it is, with "try again
   now" one tap away, and MEW offers it as soon as it opens.
+- Your week stays safe when this device's storage has trouble. A change the device does not take
+  stays on screen and is saved again after 1, 5 and 15 seconds, then every half minute. If it still
+  does not go through, MEW says so once, with one tap that keeps a copy (on the desktop, the backup
+  in Documents/MEW already holds everything on screen), and says so again once saving works. If
+  the copy on this device is cleared while MEW is open, everything on screen goes back into it. If
+  it does not open at the start, MEW shows one line and "try again now" and writes nothing over
+  it. Backups are written whole, through a temp file renamed into place, and only you can read
+  them on macOS and Linux. A chat line now queues a backup like every other change, and today's
+  dated copy keeps going while a backup that does not open is held. A cut-off copy from before
+  the brain is written again, an export is one snapshot, and a restore from Settings that does
+  not open or does not go through says so.
 
 ### Use your ChatGPT plan
 
