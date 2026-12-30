@@ -316,11 +316,14 @@ export const keptOrderText = (
     the order's side inside the owner's hours, every slot that day stays and
     says the order gives way. A day without Y keeps its slots as they were.
     Nothing here moves a block: Y, and any fixed-time block, stays where it
-    is. */
+    is. `today`: the clock, so that "X before Y" today, with the clock past
+    the owner's start and too close to Y for X, says when Y is: those hours
+    have passed rather than filled (review M1). */
 export function followOrder<C extends SlotCandidate>(
   slots: readonly C[],
   blocks: readonly Block[],
-  order: OrderTerm
+  order: OrderTerm,
+  today?: { dayKey: string; nowMin: number; dayStartMin: number }
 ): C[] {
   const byDay = new Map<string, C[]>()
   for (const c of slots) byDay.set(c.dayKey, [...(byDay.get(c.dayKey) ?? []), c])
@@ -336,7 +339,18 @@ export function followOrder<C extends SlotCandidate>(
         ? day.filter((c) => c.endMin <= y.startMin).sort((a, b) => b.startMin - a.startMin)
         : day.filter((c) => c.startMin >= y.endMin).sort((a, b) => a.startMin - b.startMin)
     if (!kept.length) {
-      out.push(...day.map((c) => ({ ...c, notes: [...(c.notes ?? []), orderFullNote(order)] })))
+      const note: PlacementNote =
+        order.before != null &&
+        today != null &&
+        dayKey === today.dayKey &&
+        today.nowMin > today.dayStartMin &&
+        y.startMin - today.nowMin < day[0].endMin - day[0].startMin
+          ? {
+              kind: 'order',
+              text: `after ${order.before}, since ${order.before} is at ${fmtTime(y.startMin)} today`,
+            }
+          : orderFullNote(order)
+      out.push(...day.map((c) => ({ ...c, notes: [...(c.notes ?? []), note] })))
       continue
     }
     const best = Math.max(...day.map((c) => c.score))

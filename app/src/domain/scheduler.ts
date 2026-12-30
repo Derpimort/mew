@@ -350,7 +350,15 @@ export function scoreSlots(
   })
   /* PLANNER 8: on a day that holds what the owner does first, the item goes
      into the first slot after it */
-  return (terms?.order ? followOrder(scored, blocks, terms.order) : scored).sort(
+  return (
+    terms?.order
+      ? followOrder(scored, blocks, terms.order, {
+          dayKey: todayKey,
+          nowMin,
+          dayStartMin: hours.startMin,
+        })
+      : scored
+  ).sort(
     (a, b) =>
       b.score - a.score ||
       a.dayKey.localeCompare(b.dayKey) ||

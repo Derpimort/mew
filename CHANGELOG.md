@@ -102,6 +102,13 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   browser, the renewal stays in protected storage on this device, and MEW's tools run through the
   plan.
 
+- An order you teach holds both ways, and from the inbox too. "Stretch before run" places stretch
+  to end as the run starts, and the line says so ("before run, as you prefer"); a time you name
+  past the run holds, with the slot before it one tap away. On a day whose run has started, stretch
+  lands after it, the line says when the run is, and the next day's slot before the run is one tap
+  away. "Place it" on an inbox capture follows your rules the way a typed ask does: an order, a
+  usual time, a window, a weekly budget and your work stop.
+
 ### Changed
 
 - With no model key, a time you state lands where you said it. "Block 14:00 to 15:00 today for

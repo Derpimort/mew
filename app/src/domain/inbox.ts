@@ -244,7 +244,8 @@ export function fitOffers(
       durationMin,
       ...(ruleFirm ? { window: res.spec.window as TimeWindow, windowFirm: true } : {}),
     }
-    if (opts?.prefs && plannerTermsFor(q, opts.prefs)) {
+    const terms = opts?.prefs && plannerTermsFor(q, opts.prefs)
+    if (terms && opts?.prefs) {
       const [fits, , otherDay] = placementTiers(
         [...blocks],
         q,
@@ -259,6 +260,13 @@ export function fitOffers(
       )
       const inHours = (c: Placement) => !c.notes.some((n) => n.kind === 'past-hours')
       const clean = fits.find(inHours) ?? otherDay.find(inHours)
+      /* a work stop (review m1): when every fit today runs past it, the
+         offer goes to another day, and its line says why */
+      const stop = terms.workStopMin
+      const pastStop =
+        stop != null && fits.length > 0 && fits.every((c) => c.endMin > stop)
+          ? `the free time today runs past your ${fmtTime(stop)} stop`
+          : ''
       if (clean) {
         const kept = clean.after != null || clean.before != null
         offers.push({
@@ -267,7 +275,7 @@ export function fitOffers(
           startMin: clean.startMin,
           durationMin,
           fitsEnergy: false,
-          reason: [kept || !clean.notes.length ? clean.why : '', notesText(clean.notes)]
+          reason: [kept || !clean.notes.length ? clean.why : '', notesText(clean.notes), pastStop]
             .filter(Boolean)
             .join('; '),
         })
