@@ -11,10 +11,27 @@
    Sprint planning (9:00–10:00), Feature work (10:00–13:00) and Run (17:00–18:00) are done with
    completion rows that name no block (the seed writes none), at their end times. Every host but this
    one is refused. Written by ui-tester-putback while local runs were paused: CI's e2e job is its
-   first run. */
+   first run.
+
+   Two rows added at 409c8a0, the round's browser gate:
+   - m7, clear_blocks' scope: a keyed turn (web-offers.spec's stand-in Anthropic wire, answered in the
+     page's own routes: no key exists and nothing leaves it) whose model calls clear_blocks with no
+     scope clears nothing, and the tool tells the model which scopes there are. Named, "today" takes
+     today's open blocks and leaves today's mew, and "undo that" puts back exactly what the clear
+     took, the mew and its completion untouched, on disk too.
+   - M10, the adoption receipt's "keep what I had": not walked here (test.fixme). The receipt comes
+     only from the brain's reconcile, over gbrain's MCP wire, and no stand-in this file could pin
+     unrun reaches it; the row's comment says what it takes. */
 
 import { test, expect, type BrowserContext, type Locator, type Page } from '@playwright/test'
 import { boot } from './helpers'
+import {
+  finish,
+  start,
+  textTurn,
+  toolUse,
+  type Ev,
+} from '../src/adapters/model/__tests__/anthropicSse'
 
 const MON = '2026-09-14'
 const WED = '2026-09-16'
@@ -29,6 +46,12 @@ const pastReceipt = (base: string, day: string, time: string) =>
 const DONE_Q3 = /^That's a mew — one today/
 const UNDONE_Q3_OPEN = /^Undone — Q3 deck is open again, still at 9:00/
 const UNDONE_Q3_DONE = /^Undone — Q3 deck is done again, still at 9:00/
+/* m7, at 409c8a0: what clear_blocks tells the model for a scope it cannot read (tools.ts:1038),
+   and the head of execClear's line for a named one (store.ts:11593) */
+const WHICH_TO_CLEAR =
+  'Say which to clear: today, tomorrow, the rest of this week or everything upcoming.'
+const clearedToday = (n: number) =>
+  `Cleared — ${n} open block${n === 1 ? '' : 's'} today removed. Your mews stay counted`
 
 interface Row {
   id: string
@@ -45,6 +68,8 @@ interface Block {
   startMin: number
   endMin: number
   status: string
+  /** a synced calendar event's copy: a clear leaves it (week.ts clearSweep) */
+  external?: boolean
 }
 interface MemoryRow {
   id: string
@@ -210,6 +235,79 @@ async function tapCard(page: Page, title: string, label: string) {
     .first()
     .click()
 }
+
+type WirePart = { type: string; text?: string; tool_use_id?: string; content?: unknown }
+type Wire = { messages?: { role: string; content: string | WirePart[] }[] }
+const sse = (events: Ev[]) =>
+  events.map((e) => `event: ${String(e.type)}\ndata: ${JSON.stringify(e)}\n\n`).join('')
+/** The stand-in model on the Anthropic wire (web-offers.spec's, answered in this context's own
+    routes, ahead of the refusal of other hosts, so nothing leaves the page). Each owner turn in
+    `script`, in order, is answered with its one tool call; a request that carries a tool's result
+    gets a short line and the turn ends there; anything else gets the same short line and moves
+    nothing on. A step is matched on the owner's words in the request's last message, so a call
+    the app makes on its own never takes the next step. Returns what each tool told the model,
+    by the call's id, as that part of the request reads (JSON) */
+async function standInModel(
+  page: Page,
+  script: { says: string; call: [id: string, name: string, input: unknown] }[]
+) {
+  const told = new Map<string, string>()
+  const steps = [...script]
+  const cors = {
+    'access-control-allow-origin': '*',
+    'access-control-allow-headers': '*',
+    'access-control-allow-methods': 'GET, POST, OPTIONS',
+  }
+  await page.context().route('https://api.anthropic.com/**', (route) => {
+    const req = route.request()
+    if (req.method() === 'OPTIONS') return route.fulfill({ status: 204, headers: cors })
+    if (req.method() !== 'POST' || !/\/v1\/messages/.test(req.url()))
+      return route.fulfill({
+        status: 200,
+        headers: { ...cors, 'content-type': 'application/json' },
+        body: JSON.stringify({ data: [] }),
+      })
+    const last = ((req.postDataJSON() ?? {}) as Wire).messages?.at(-1)
+    const parts: WirePart[] =
+      typeof last?.content === 'string'
+        ? [{ type: 'text', text: last.content }]
+        : (last?.content ?? [])
+    for (const p of parts)
+      if (p.type === 'tool_result' && p.tool_use_id) told.set(p.tool_use_id, JSON.stringify(p))
+    const owner = parts
+      .filter((p) => p.type === 'text')
+      .map((p) => p.text ?? '')
+      .join('\n')
+    const step =
+      !parts.some((p) => p.type === 'tool_result') && steps[0] && owner.includes(steps[0].says)
+        ? steps.shift()!
+        : null
+    return route.fulfill({
+      status: 200,
+      headers: { ...cors, 'content-type': 'text/event-stream' },
+      body: sse(
+        step
+          ? [start(), ...toolUse(0, ...step.call), ...finish('tool_use')]
+          : textTurn('Here is where that stands.')
+      ),
+    })
+  })
+  return told
+}
+/** the key route, at the stand-in (web-offers.spec's settings, with web research off where it
+    defaults on, types.ts:971): a turn that has not searched makes its changes itself
+    (webGate.ts's header), and with research off none can */
+const keyed = (page: Page) =>
+  page.evaluate(() =>
+    window.__mewConfigure?.({
+      modelLocation: 'remote',
+      remoteProvider: 'anthropic',
+      modelAccess: 'key',
+      anthropicKey: 'stand-in-key',
+      anthropicModel: 'claude-sonnet-5',
+      webResearch: 'off',
+    })
+  )
 
 test.describe('#352: "undo that" takes back exactly what the action did (the browser walk)', () => {
   test.describe.configure({ timeout: 120_000 })
@@ -431,5 +529,90 @@ test.describe('#352: "undo that" takes back exactly what the action did (the bro
     await reload(page)
     expect(await rows(page, 'completed', WED), 'on disk: no completion today').toEqual([])
     await status(page, 'Q3 deck — deep work', WED, 'open')
+  })
+
+  test('m7 and the clear\'s reach: a clear_blocks with no scope clears nothing and tells the model which there are; "clear today" takes today\'s open blocks and leaves its mew; "undo that" puts back exactly what the clear took, the mew and its completion untouched (on disk too)', async ({
+    page,
+  }) => {
+    /* keyless first: a mew on today, as M12's row makes it */
+    const standup = await block(page, 'Team standup', WED)
+    await answer(page, 'done with team standup', /^Marked Team standup done/)
+    await status(page, 'Team standup', WED, 'done')
+    await expect.poll(async () => (await completionsOf(page, standup.id)).length).toBe(1)
+    const mew = (await completionsOf(page, standup.id))[0]
+    const completedBefore = await rows(page, 'completed')
+
+    /* then the key route. "clear today", not a bare "today": a line typed as a live chip reads
+       is that chip's tap (store.ts:12877) */
+    const told = await standInModel(page, [
+      { says: 'clear it', call: ['toolu_clear_1', 'clear_blocks', {}] },
+      { says: 'clear today', call: ['toolu_clear_2', 'clear_blocks', { scope: 'today' }] },
+      { says: 'undo that', call: ['toolu_undo', 'undo_last_action', {}] },
+    ])
+    await keyed(page)
+    const before = await week(page)
+    const swept = (await blocks(page)).filter(
+      (b) => b.dayKey === WED && b.status === 'open' && !b.external
+    )
+    expect(swept.length, "today's open blocks, MEW's own: more than one").toBeGreaterThan(1)
+
+    /* m7: no scope, nothing cleared, and the tool's answer names the four */
+    await say(page, 'clear it')
+    await expect
+      .poll(() => told.get('toolu_clear_1') ?? '', { message: "clear_blocks' answer to the model" })
+      .toContain(WHICH_TO_CLEAR)
+    expect(await week(page), 'm7: nothing cleared').toEqual(before)
+
+    /* named: today's open blocks go; the mew and every other day stay */
+    await say(page, 'clear today')
+    await expect
+      .poll(() => told.get('toolu_clear_2') ?? '', { message: "the clear's own line" })
+      .toContain(clearedToday(swept.length))
+    const gone = new Set(swept.map((b) => b.id))
+    await expect
+      .poll(() => week(page), { message: "today's open blocks gone, the rest as they were" })
+      .toEqual(before.filter((row) => !gone.has(row.split('|')[0])))
+    await status(page, 'Team standup', WED, 'done')
+
+    /* "undo that": exactly what the clear took comes back, and nothing else moves */
+    await say(page, 'undo that')
+    await expect.poll(() => week(page), { message: 'the week as before the clear' }).toEqual(before)
+    expect(await rows(page, 'completed'), "the completions as before, the mew's too").toEqual(
+      completedBefore
+    )
+    expect((await completionsOf(page, standup.id)).map((m) => m.id)).toEqual([mew.id])
+
+    await reload(page)
+    expect(await week(page), 'on disk: the week as before the clear').toEqual(before)
+    expect(await rows(page, 'completed'), 'on disk: the completions as before').toEqual(
+      completedBefore
+    )
+  })
+
+  /* M10, the adoption receipt's own way back. NOT WALKED: the receipt is posted only by the brain's
+     reconcile (brainOutbox.ts:1192 and :1719, through store.ts adoptBrainRecords at :15071), and on
+     the web that reconcile reads gbrain over MCP JSON-RPC (gbrainHttp.ts: POST /mcp behind a bearer
+     key, an initialize handshake and its Mcp-Session-Id, tools/call, a feed read a minute behind its
+     cursor). It adopts a page only where the record is newer than this device's side (planMigrate,
+     the page's hash, slugOfRef by device id). No __mew* seam reaches adoptBrainRecords. A stand-in
+     gbrain that answers all of that is more than an unrun spec can pin; brain-reconcile.test.ts's
+     six M10 rows hold it at the store. It walks once there is a stand-in gbrain run locally, or a
+     scenario seam beside __mewSimulatePull that hands adoptBrainRecords one batch (an app change).
+     The walk, with its words at 409c8a0:
+     1. a rule of the owner's own on the device (a keyless "remember …"), and then a change of the
+        owner's (move Team standup to 15:30), its undo pending;
+     2. the brain holds that rule's page, newer; the reconcile adopts it, and one line reads
+        `From your brain: <what changed>. I plan with that from now on, and one tap keeps what I had.`
+        (brainOutbox.ts:133) with one chip, "keep what I had" (store.ts:15105);
+     3. "undo that" takes back the move and leaves the brain's rule: the owner's own pending undo
+        stays theirs (store.ts:11637 reaches the adoption only with none pending);
+     4. the chip: "Kept what I had: I plan with it again, and your brain gets it back as the newest
+        edit." (store.ts:8000); the device's rule row is back and the adopted row gone, in memory
+        and, after a reload, on disk;
+     5. on a second run, a reload before the chip: no undo reaches across a start, so the tap reads
+        "That way back was for your rules as they stood then, so they stay as they are now."
+        (store.ts:13479) and the rules stay. */
+  test.fixme('M10: the adoption receipt\'s "keep what I had" puts back what the device had, once, and leaves the owner\'s own undo theirs', async () => {
+    /* not walked: see the comment above */
   })
 })
