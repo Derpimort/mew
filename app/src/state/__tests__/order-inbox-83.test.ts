@@ -11,7 +11,9 @@
       a time the owner names holds, with the slot before Y one tap away; a day
       without Y places X as usual; with no room before Y, the line says so.
       On a day whose Y started earlier, the line says when Y is, and the next
-      day's slot before Y is one tap away (review M1).
+      day's slot before Y is one tap away (review M1). With Y at the start of
+      the owner's hours, the line says Y opens them, on both paths (review
+      round 2, M1).
    3. A work stop alone speaks for every work capture: its offer ends by the
       stop, and when the free time today runs past it, the line says so
       (review m1).
@@ -186,12 +188,27 @@ describe('task 83: the inbox offer keeps the planner rules', () => {
   })
 
   it('when the order gives way, the offer is still made, and its line says so', async () => {
-    /* partner time ends as the owner's hours do: no room after it today */
-    await boot([block(TODAY, 'partner time', 'private', 21 * 60 + 30, 60)], [PAPERWORK_AFTER])
+    /* partner time at 18:00, and a film holds the rest of the owner's hours
+       after it: no room after it today */
+    await boot(
+      [
+        block(TODAY, 'partner time', 'private', 18 * 60, 60),
+        block(TODAY, 'film', 'private', 19 * 60, 3 * 60 + 30),
+      ],
+      [PAPERWORK_AFTER]
+    )
     const offer = offerFor(capture('paperwork').id)!
     expect(offer.dayKey).toBe(TODAY)
-    expect(offer.startMin).toBeLessThan(21 * 60 + 30)
+    expect(offer.startMin).toBeLessThan(18 * 60)
     expect(offer.reason).toContain('before partner time, since your hours after it are full')
+  })
+
+  it('"X before Y" with Y at the start of the owner’s hours: the offer is made, and its line says Y opens them', async () => {
+    /* today's run at 8:00, as the owner's hours start */
+    await boot([block(TODAY, 'run', 'health', 8 * 60, 60)], [STRETCH_BEFORE])
+    const offer = offerFor(capture('stretch', 'health').id)!
+    expect(offer.dayKey).toBe(TODAY)
+    expect(offer.reason).toBe('after run, since run opens your hours')
   })
 
   it('a clean placement only: with the owner’s hours full all week, the capture waits for the owner to ask', () => {
@@ -330,11 +347,24 @@ describe('task 83: "X before Y" when MEW plans, keyless', () => {
   })
 
   it('with no room before Y inside the owner’s hours, X goes where it fits and the line says so', async () => {
-    await boot([block(SUN, 'run', 'health', 8 * 60, 60)], [STRETCH_BEFORE])
+    /* a call holds Sunday from the owner's 8:00 start to an 11:00 run */
+    await boot(
+      [block(SUN, 'call', 'work', 8 * 60, 3 * 60), block(SUN, 'run', 'health', 11 * 60, 60)],
+      [STRETCH_BEFORE]
+    )
     await say('plan stretch on sunday')
-    expect(on(SUN, 'stretch')!.startMin).toBeGreaterThanOrEqual(9 * 60)
+    expect(on(SUN, 'stretch')!.startMin).toBeGreaterThanOrEqual(12 * 60)
     expect(mewBodies().find((m) => m.startsWith('Done — Sunday'))).toContain(
       '— after run, since your hours before it are full'
     )
+  })
+
+  it('with Y at the start of the owner’s hours, X goes after it and the line says Y opens them', async () => {
+    await boot([block(SUN, 'run', 'health', 8 * 60, 60)], [STRETCH_BEFORE])
+    await say('plan stretch on sunday')
+    expect(on(SUN, 'stretch')!.startMin).toBeGreaterThanOrEqual(9 * 60)
+    const done = mewBodies().find((m) => m.startsWith('Done — Sunday'))
+    expect(done).toContain('— after run, since run opens your hours')
+    expect(done).not.toContain('are full')
   })
 })

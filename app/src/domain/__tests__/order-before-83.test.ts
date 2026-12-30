@@ -8,7 +8,10 @@
    the line says the order gives way. Blocks already on the week keep their
    times. Today, when the clock leaves too little time before Y, the line
    says when Y is, since those hours have passed rather than filled (review
-   M1). Neutral fixtures: a Tuesday, a run on Sunday evening. */
+   M1). A Y at the start of the owner's hours, or ahead of them, has no
+   hours before it, and free hours before Y that are shorter than X are not
+   full either: each line says what is so (review round 2, M1). Neutral
+   fixtures: a Tuesday, a run on Sunday. */
 
 import { describe, expect, it } from 'vitest'
 import type { Block, PrefPayload, Tag } from '../types'
@@ -96,15 +99,54 @@ describe('task 83: a kept "X before Y" in placement (pure)', () => {
   })
 
   it('with no room before Y inside the owner’s hours, X goes where it fits and says the order gives way', () => {
-    /* the run starts as the owner's hours do */
-    const blocks = [block(SUN, 'run', 'health', 8 * 60, 60)]
+    /* a call holds the owner's hours from their 8:00 start to an 11:00 run */
+    const blocks = [
+      block(SUN, 'call', 'work', 8 * 60, 3 * 60),
+      block(SUN, 'run', 'health', 11 * 60, 60),
+    ]
     const pick = pickOn(SUN, blocks, [BEFORE_RUN])!
-    expect(pick.startMin).toBeGreaterThanOrEqual(9 * 60)
+    expect(pick.startMin).toBeGreaterThanOrEqual(12 * 60)
     expect('before' in pick).toBe(false)
     expect(pick.notes).toContainEqual({
       kind: 'order',
       text: 'after run, since your hours before it are full',
     })
+  })
+
+  it('a Y at the start of the owner’s hours, or ahead of them: the line says so, as there are no hours before it', () => {
+    /* the owner's hours start at 8:00 */
+    const opens = pickOn(SUN, [block(SUN, 'run', 'health', 8 * 60, 60)], [BEFORE_RUN])!
+    expect(opens.startMin).toBeGreaterThanOrEqual(9 * 60)
+    expect('before' in opens).toBe(false)
+    expect(opens.notes).toContainEqual({
+      kind: 'order',
+      text: 'after run, since run opens your hours',
+    })
+    const early = pickOn(SUN, [block(SUN, 'run', 'health', 7 * 60 + 30, 60)], [BEFORE_RUN])!
+    expect(early.notes).toContainEqual({
+      kind: 'order',
+      text: 'after run, since run is at 7:30, before your hours start',
+    })
+    for (const c of [opens, early]) {
+      expect(c.notes!.some((x) => x.text.includes('are full'))).toBe(false)
+      expect(
+        c
+          .notes!.map((x) => x.text)
+          .join(' ')
+          .match(NEGATION)
+      ).toBeNull()
+    }
+  })
+
+  it('free hours before Y that are shorter than X: the line says when Y is', () => {
+    /* 8:00 to an 8:20 run: twenty free minutes, a 30-minute stretch */
+    const pick = pickOn(SUN, [block(SUN, 'run', 'health', 8 * 60 + 20, 60)], [BEFORE_RUN])!
+    expect('before' in pick).toBe(false)
+    expect(pick.notes).toContainEqual({
+      kind: 'order',
+      text: 'after run, since run is at 8:20, 20 min into your hours',
+    })
+    expect(pick.notes!.some((x) => x.text.includes('are full'))).toBe(false)
   })
 
   it('a Y that started earlier today: each of today’s slots says when Y is, and the next day with Y keeps the order', () => {
