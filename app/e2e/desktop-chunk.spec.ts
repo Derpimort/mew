@@ -28,11 +28,19 @@ const restoreOffer = (page: Page) => page.locator('.tui-nudge', { hasText: 'nudg
 
 /** The shell at its window.__TAURI__ seam, before the first script runs; what
     the app writes through it is counted on window.__shellWrites. A reload
-    starts it again with the same disk, so the count the page before it ended
-    with is kept across it (sessionStorage) as window.__shellWritesBefore. */
+    starts it again with the disk the page before it left (kept in
+    sessionStorage, as a real disk keeps what was written: task 213; the files
+    are on window.__disk), and the count that page ended with is kept across it
+    as window.__shellWritesBefore. */
 function stubShell(backup: string) {
-  const files = new Map([['MEW/mew-backup.json', backup]])
+  const kept = sessionStorage.getItem('e2e-shell-disk')
+  const files = new Map<string, string>(
+    kept === null ? [['MEW/mew-backup.json', backup]] : JSON.parse(kept)
+  )
+  const keep = () => sessionStorage.setItem('e2e-shell-disk', JSON.stringify([...files]))
+  keep()
   const w = window as unknown as Record<string, unknown>
+  w.__disk = files
   w.__shellWrites = 0
   const before = sessionStorage.getItem('e2e-shell-writes')
   w.__shellWritesBefore = before === null ? null : Number(before)
@@ -45,6 +53,7 @@ function stubShell(backup: string) {
       mkdir: async () => {},
       writeTextFile: async (p: string, text: string) => {
         files.set(p, text)
+        keep()
         w.__shellWrites = (w.__shellWrites as number) + 1
       },
       readTextFile: async (p: string) => {
@@ -56,13 +65,17 @@ function stubShell(backup: string) {
         [...files.keys()]
           .filter((p) => p.startsWith(`${dir}/`))
           .map((p) => ({ name: p.slice(dir.length + 1) })),
-      remove: async (p: string) => void files.delete(p),
+      remove: async (p: string) => {
+        files.delete(p)
+        keep()
+      },
       /* #291 (m2): each copy is written to a temp file, then renamed into place */
       rename: async (from: string, to: string) => {
         const text = files.get(from)
         if (text === undefined) throw new Error(`ENOENT: ${from}`)
         files.delete(from)
         files.set(to, text)
+        keep()
       },
     },
     path: {
@@ -130,5 +143,34 @@ test.describe('PERF 6 — the desktop shell calls, cut off at boot', () => {
       )
     ).toBe(0)
     expect(fetched).toBe(before + 1)
+
+    /* task 213: the stub's disk is kept across a reload, so what was written
+       before one is on it after: a line of the spec's own (a write the next
+       start cannot make), and the copy this start kept, byte for byte */
+    const disk = () =>
+      page.evaluate(() =>
+        Object.fromEntries((window as unknown as { __disk: Map<string, string> }).__disk)
+      )
+    const keptName = (files: Record<string, string>) =>
+      Object.keys(files).find((p) => /^MEW\/mew-backup-kept-[\d-]+\.json$/.test(p))
+    await expect
+      .poll(async () => keptName(await disk()), { message: 'the kept copy is on the disk' })
+      .toBeTruthy()
+    await page.evaluate(() =>
+      (
+        window as unknown as {
+          __TAURI__: { fs: { writeTextFile: (p: string, text: string) => Promise<void> } }
+        }
+      ).__TAURI__.fs.writeTextFile('MEW/e2e-before-reload.txt', 'written before the reload')
+    )
+    const beforeReload = await disk()
+    const kept = keptName(beforeReload)!
+    await page.reload()
+    await expect(page.locator('[aria-label="MEW loading"]')).toHaveCount(0, { timeout: 15_000 })
+    const afterReload = await disk()
+    expect(afterReload['MEW/e2e-before-reload.txt'], "the spec's line is on the disk").toBe(
+      'written before the reload'
+    )
+    expect(afterReload[kept], 'the kept copy is on the disk as it was').toBe(beforeReload[kept])
   })
 })

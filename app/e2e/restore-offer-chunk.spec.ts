@@ -36,11 +36,19 @@ const reloadOffer = (page: Page) => page.locator('.tui-nudge', { hasText: 'nudge
 const restoreOffer = (page: Page) => page.locator('.tui-nudge', { hasText: 'nudge/restore' })
 
 /** The shell at its window.__TAURI__ seam, before the first script runs; what
-    the app writes through it is counted on window.__shellWrites. A reload
-    starts it again with the same disk. */
+    the app writes through it is counted on window.__shellWrites. Its disk is
+    kept in sessionStorage, so a reload starts it again with the disk the page
+    before it left, as a real disk keeps what was written (task 213); the
+    files are on window.__disk. */
 function stubShell(backup: string) {
-  const files = new Map([['MEW/mew-backup.json', backup]])
+  const kept = sessionStorage.getItem('e2e-shell-disk')
+  const files = new Map<string, string>(
+    kept === null ? [['MEW/mew-backup.json', backup]] : JSON.parse(kept)
+  )
+  const keep = () => sessionStorage.setItem('e2e-shell-disk', JSON.stringify([...files]))
+  keep()
   const w = window as unknown as Record<string, unknown>
+  w.__disk = files
   w.__shellWrites = 0
   w.__TAURI_INTERNALS__ = {}
   w.__TAURI__ = {
@@ -48,6 +56,7 @@ function stubShell(backup: string) {
       mkdir: async () => {},
       writeTextFile: async (p: string, text: string) => {
         files.set(p, text)
+        keep()
         w.__shellWrites = (w.__shellWrites as number) + 1
       },
       readTextFile: async (p: string) => {
@@ -59,13 +68,17 @@ function stubShell(backup: string) {
         [...files.keys()]
           .filter((p) => p.startsWith(`${dir}/`))
           .map((p) => ({ name: p.slice(dir.length + 1) })),
-      remove: async (p: string) => void files.delete(p),
+      remove: async (p: string) => {
+        files.delete(p)
+        keep()
+      },
       /* #291 (m2): each copy is written to a temp file, then renamed into place */
       rename: async (from: string, to: string) => {
         const text = files.get(from)
         if (text === undefined) throw new Error(`ENOENT: ${from}`)
         files.delete(from)
         files.set(to, text)
+        keep()
       },
     },
     path: {

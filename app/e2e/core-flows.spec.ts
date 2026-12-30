@@ -129,9 +129,18 @@ test.describe('MEW core flows', () => {
       // adapter seam — the unfocused tab got a Notification mirror of the drift
       // nudge (the seed's heavy Saturday also raises a right-size nudge at boot,
       // so we match the drift mirror by its body, not by position).
-      const notes = await page.evaluate(() => window.__mewNotifications ?? [])
-      const driftNote = notes.find((n) => /still on/i.test(n.body ?? ''))
-      expect(driftNote, `notifications: ${JSON.stringify(notes)}`).toBeTruthy()
+      // The mirror lands after the chat write settles, so it is polled, not read once.
+      const notes = () => page.evaluate(() => window.__mewNotifications ?? [])
+      await expect
+        .poll(
+          async () => {
+            const all = await notes()
+            return all.some((n) => /still on/i.test(n.body ?? '')) ? 'there' : JSON.stringify(all)
+          },
+          { message: 'the drift mirror is posted (a red prints the notifications seen)' }
+        )
+        .toBe('there')
+      const driftNote = (await notes()).find((n) => /still on/i.test(n.body ?? ''))
       expect(driftNote!.title).toMatch(/MEW/)
     } finally {
       await context.close()
