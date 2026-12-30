@@ -271,6 +271,13 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   week, once, and a calendar sync waits for it and then runs on the restored calendars. A desktop
   start offers a backup on the untouched sample week only, and finds an offer still open however
   long the chat has grown since.
+- A second restore made while the first one's "put it back" is still offered keeps the way back to
+  what you had before the first. MEW keeps that copy under its own name (on the desktop in
+  Documents/MEW/mew-backup-before-earlier-restore.json; in the browser while the tab stays open),
+  the second restore's line says where it is, and "put back the earlier copy" returns it, with the
+  usual one more tap that names what it sets aside; where your brain keeps your memory, the pages
+  both restores brought there go too. Putting back the second restore leaves the first one's "put
+  it back" ready, and a third restore keeps the copy from before the first.
 - On the desktop, MEW runs once. Opening it again while it sits in the tray (the Start menu, a
   shortcut, the Dock, or the installer's "run now") brings the running window forward, and your
   brain keeps one MEW reading and writing it.

@@ -2229,6 +2229,36 @@ describe('two-tabs: on the web, a way back is offered in the tab that holds its 
     expect(mewSaid((await stored()).chat, /^Put back: /), 'said once').toHaveLength(1)
   })
 
+  /* task 197 (review m1): a later restore made in a tab that holds no copy.
+     A web tab cannot tell another open tab that holds it from a copy that
+     went with a reload, so the line says where it was kept and what this
+     tab offers: its own way back */
+  it('task 197: a restore in a tab that holds no copy of the earlier way back says where it was kept, and offers its own', async () => {
+    await profile()
+    const a = await openTab()
+    expect(await a.getState().importData(BACKUP)).toBe('restored')
+    await landed()
+    const b = await openTab()
+    await b.getState().takeOverHere()
+    await until(() => a.getState().writerSeat === 'follower', 'A follows')
+    await landed()
+    const other = JSON.stringify({
+      blocks: [block('other-plan', 'Other plan', 11 * 60)],
+      captures: [],
+      chat: [],
+      memory: [],
+    })
+    expect(await b.getState().importData(other)).toBe('restored')
+    await landed()
+    const line = lineWith((await stored()).chat, 'put-back-')!
+    expect(line.body).toContain(
+      ' The earlier restore\'s way back was kept in the tab where you made it; here, "put it back" brings back what you had just before this restore.'
+    )
+    expect(line.choices!.map((c) => [c.id, c.label])).toEqual([
+      [`put-back-${b.getState().restoreSnapshot!.id}`, 'put it back'],
+    ])
+  })
+
   it('typed "bring it back" in the tab that holds the copy acts as its chip, and takes the seat first', async () => {
     const a = await putBackInA(openTab)
     const b = await openTab()

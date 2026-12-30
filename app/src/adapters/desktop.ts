@@ -45,11 +45,14 @@ export function safetyBackupPath(): string {
 /** MEMORY S6b: the local copy as it was just before a restore, so one tap
     puts it back, and the one just before a put-back, so what the put-back
     sets aside stays within reach. Each is one undated file that the next of
-    its kind replaces, so the rotation never prunes it. */
-export type Snapshot = 'restore' | 'put-back'
+    its kind replaces, so the rotation never prunes it. Task 197: 'earlier'
+    is the copy from before an earlier restore whose way back was still
+    offered when a later restore came (store.ts keepEarlier). */
+export type Snapshot = 'restore' | 'put-back' | 'earlier'
 export const SNAPSHOT_FILE: Record<Snapshot, string> = {
   restore: 'mew-backup-before-restore.json',
   'put-back': 'mew-backup-before-put-back.json',
+  earlier: 'mew-backup-before-earlier-restore.json',
 }
 
 /** Where that copy lives, for display. */
