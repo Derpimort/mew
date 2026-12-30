@@ -173,58 +173,75 @@ describe('task 161: "undo that" takes back exactly what moved', () => {
   })
 })
 
-/* round 2 (B1): a keyless line never makes a series without a tap */
-describe('task 161: "add gym every wednesday at 7am" offers the weekly series', () => {
-  const offer = () => mew().find((m) => m.choices?.some((c) => /^every /.test(c.label)))!
-  const tap = async (label: RegExp) => {
-    const m = offer()
-    await say(m.choices!.find((c) => label.test(c.label))!.reply!)
+/* round 5 (the manager's ruling): the owner typed the series, so a plain
+   "every <weekday> | day | weekday" line makes it at once; the receipt says
+   how far it runs, "undo that" takes it all back, and one chip holds the
+   other reading: just that day, with the rest of the series taken back */
+describe('task 161: "add gym every wednesday at 7am" makes the weekly series, with one chip for just Wednesday', () => {
+  const gyms = (from: readonly Block[] = useMew.getState().blocks) =>
+    from.filter((b) => b.title === 'gym' && b.startMin === 7 * 60)
+  const oneDay = () => mew().find((m) => m.choices?.some((c) => /^just /.test(c.label)))!
+  const pickOneDay = async () => {
+    const m = oneDay()
+    await useMew.getState().pickChoice(m.id, m.choices![0].id)
+    await settle((ms) => vi.advanceTimersByTime(ms))
   }
-  const gyms = () =>
-    useMew.getState().blocks.filter((b) => b.title === 'gym' && b.startMin === 7 * 60)
 
-  it('places nothing, and offers the series and the one day as two chips', async () => {
-    await boot()
-    const n = useMew.getState().blocks.length
-    await say('add gym every wednesday at 7am')
-    expect(useMew.getState().blocks).toHaveLength(n)
-    const m = offer()
-    expect(m.body).toBe(
-      'One tap makes gym repeat every Wednesday at 7:00, or holds just Wednesday.'
-    )
-    expect(m.choices!.map((c) => c.label)).toEqual(['every Wednesday', 'just Wednesday'])
-  })
-
-  it('the series chip makes it: no title carries "every", one series on Wednesdays at 7:00, and the reply says it repeats', async () => {
+  it('makes the series at once: no title carries "every", Wednesdays at 7:00, the receipt says how far, and one chip offers just Wednesday', async () => {
     await boot()
     await say('add gym every wednesday at 7am')
-    await tap(/^every /)
     const titles = new Set(useMew.getState().blocks.map((b) => b.title))
     expect([...titles].filter((t) => /every/i.test(t))).toEqual([])
     expect(gyms().length).toBeGreaterThan(1)
+    expect(gyms(stored())).toHaveLength(gyms().length)
     expect(new Set(gyms().map((b) => b.recurringBlockId)).size).toBe(1)
     expect(gyms().every((b) => new Date(`${b.dayKey}T12:00`).getDay() === 3)).toBe(true)
+    expect(gyms()[0].dayKey).toBe('2026-06-17')
     expect(mew().some((m) => /gym repeats .*7:00–8:00 — \d+ blocks through /.test(m.body))).toBe(
       true
     )
+    const m = oneDay()
+    expect(m.body).toBe(
+      'If you meant one day, one tap keeps gym on Wednesday alone and takes the rest of the series back.'
+    )
+    expect(m.choices!.map((c) => c.label)).toEqual(['just Wednesday'])
+    /* the two-chip offer is for the unsure readings only */
+    expect(mew().some((x) => x.choices?.some((c) => /^every /.test(c.label)))).toBe(false)
   })
 
-  it('the one-day chip holds that Wednesday alone', async () => {
+  it('"undo that" takes the whole series back', async () => {
     await boot()
     await say('add gym every wednesday at 7am')
-    await tap(/^just /)
-    expect(gyms().map((b) => [b.dayKey, b.recurringBlockId ?? null])).toEqual([
-      ['2026-06-17', null],
-    ])
+    expect(gyms().length).toBeGreaterThan(1)
+    await say('undo that')
+    expect(gyms()).toEqual([])
+    expect(gyms(stored())).toEqual([])
   })
 
-  it('a bounded tail bounds it: "for 4 weeks" is four Wednesdays, and "this week" ends on Sunday', async () => {
+  it('the chip keeps that Wednesday alone and takes the rest back; "undo that" brings the series back', async () => {
+    await boot()
+    await say('add gym every wednesday at 7am')
+    const made = gyms().length
+    await pickOneDay()
+    expect(gyms().map((b) => [b.dayKey, b.recurringBlockId ?? null, b.rrule ?? null])).toEqual([
+      ['2026-06-17', null, null],
+    ])
+    expect(gyms(stored()).map((b) => [b.dayKey, b.recurringBlockId ?? null])).toEqual([
+      ['2026-06-17', null],
+    ])
+    expect(said().body).toMatch(
+      new RegExp(
+        `^Gym is held [^;]+ on its own; the rest of the series \\(${made - 1} blocks\\) is taken back\\.$`
+      )
+    )
+    await say('undo that')
+    expect(gyms()).toHaveLength(made)
+    expect(new Set(gyms().map((b) => b.recurringBlockId)).size).toBe(1)
+  })
+
+  it('a bound it reads ends the series at once: "for 4 weeks" is four Wednesdays, and "this week" ends on Sunday', async () => {
     await boot()
     await say('add gym every wed at 7am for 4 weeks')
-    expect(offer().body).toBe(
-      'One tap makes gym repeat every Wednesday at 7:00 for 4 weeks, or holds just Wednesday.'
-    )
-    await tap(/^every /)
     expect(gyms().map((b) => b.dayKey)).toEqual([
       '2026-06-17',
       '2026-06-24',
@@ -233,7 +250,6 @@ describe('task 161: "add gym every wednesday at 7am" offers the weekly series', 
     ])
     await boot()
     await say('add plan every day this week at 9')
-    await tap(/^every /)
     expect(
       useMew
         .getState()
@@ -249,7 +265,7 @@ describe('task 161: "add gym every wednesday at 7am" offers the weekly series', 
     expect(made.map((b) => [b.title.toLowerCase(), b.recurringBlockId ?? null])).toEqual([
       ['every day carry podcast', null],
     ])
-    expect(mew().some((m) => m.choices?.some((c) => /^every /.test(c.label)))).toBe(false)
+    expect(mew().some((m) => m.choices?.some((c) => /^(?:every|just) /.test(c.label)))).toBe(false)
   })
 
   it('"every month" is lifted from the title and held once, and the line says how a repeat is made', async () => {
@@ -260,6 +276,77 @@ describe('task 161: "add gym every wednesday at 7am" offers the weekly series', 
     expect(said().body).toMatch(
       / Rent is held once: a repeat by the day or the week \("every Monday", "every day"\) sets up a series\.$/
     )
+  })
+
+  /* round 5 (Y1, ruled): an ordinal before a weekday names a place in the
+     month, so it is held once and said as "every month" is */
+  it('"add book club every 1st monday at 7pm" is held once, titled book club, and the line says how a repeat is made', async () => {
+    await boot()
+    await say('add book club every 1st monday at 7pm')
+    const made = useMew.getState().blocks.filter((b) => /book club/.test(b.title))
+    expect(made.map((b) => [b.title, b.recurringBlockId ?? null])).toEqual([['book club', null]])
+    expect(said().body).toMatch(
+      / Book club is held once: a repeat by the day or the week \("every Monday", "every day"\) sets up a series\.$/
+    )
+  })
+})
+
+/* the unsure readings keep the two chips, and nothing is placed before a tap */
+describe('task 161: "add gym every other wednesday at 7am" offers the series and the one day', () => {
+  const offer = () => mew().find((m) => m.choices?.some((c) => /^every /.test(c.label)))!
+  const tap = async (label: RegExp) => {
+    const m = offer()
+    await say(m.choices!.find((c) => label.test(c.label))!.reply!)
+  }
+  const gyms = () =>
+    useMew.getState().blocks.filter((b) => b.title === 'gym' && b.startMin === 7 * 60)
+
+  it('places nothing, and offers the series and the one day as two chips', async () => {
+    await boot()
+    const n = useMew.getState().blocks.length
+    await say('add gym every other wednesday at 7am')
+    expect(useMew.getState().blocks).toHaveLength(n)
+    const m = offer()
+    expect(m.body).toBe(
+      'One tap makes gym repeat every other Wednesday at 7:00, or holds just Wednesday.'
+    )
+    expect(m.choices!.map((c) => c.label)).toEqual(['every other Wednesday', 'just Wednesday'])
+  })
+
+  it('the series chip makes it every other Wednesday, and the receipt says so in those words', async () => {
+    await boot()
+    await say('add gym every second wednesday at 7am')
+    expect(offer().choices!.map((c) => c.label)).toEqual([
+      'every other Wednesday',
+      'just Wednesday',
+    ])
+    await tap(/^every /)
+    expect(
+      gyms()
+        .map((b) => b.dayKey)
+        .slice(0, 3)
+    ).toEqual(['2026-06-17', '2026-07-01', '2026-07-15'])
+    expect(new Set(gyms().map((b) => b.recurringBlockId)).size).toBe(1)
+    expect(
+      mew().some((m) => /gym repeats every other Wed 7:00–8:00 — \d+ blocks through /.test(m.body))
+    ).toBe(true)
+  })
+
+  it('the one-day chip holds that Wednesday alone', async () => {
+    await boot()
+    await say('add gym every other wednesday at 7am')
+    await tap(/^just /)
+    expect(gyms().map((b) => [b.dayKey, b.recurringBlockId ?? null])).toEqual([
+      ['2026-06-17', null],
+    ])
+  })
+
+  it('a bound it cannot read keeps the two chips: "until march"', async () => {
+    await boot()
+    const n = useMew.getState().blocks.length
+    await say('add gym every wednesday at 7am until march')
+    expect(useMew.getState().blocks).toHaveLength(n)
+    expect(offer().choices!.map((c) => c.label)).toEqual(['every Wednesday', 'just Wednesday'])
   })
 })
 
@@ -299,6 +386,18 @@ describe('task 161: "every <day>" reads as the series, in parse', () => {
   const place = (ask: string) =>
     (parseCommand(ask, now) as { places?: Record<string, unknown>[] }).places?.[0]
 
+  /* round 5: a plain series is made as typed, with the one-day chip */
+  it.each([
+    ['add gym every wednesday at 7am', 'just Wednesday'],
+    ['add yoga every mon and thu at 7am', 'just Thursday'],
+    ['add standup every day at 9:30', 'just today'],
+    ['add gym every weekday at 7am', 'just Tuesday'],
+  ])('%s: made at once, with the chip %s', (ask, label) => {
+    expect(place(ask)).toHaveProperty('rrule')
+    expect(place(ask)).not.toHaveProperty('offer')
+    expect(place(ask)).toMatchObject({ oneDay: { label } })
+  })
+
   it.each([
     ['add gym every Wednesdays at 7am', 'gym', ['WE'], 1],
     /* the series starts on the soonest day it names: Thursday, before Monday */
@@ -323,10 +422,6 @@ describe('task 161: "every <day>" reads as the series, in parse', () => {
   /* round 2 (B3): no title keeps the scope word */
   it.each([
     ['add gym every morning at 7am', { freq: 'DAILY', interval: 1 }],
-    [
-      'add gym every weekday at 7am',
-      { freq: 'WEEKLY', interval: 1, byday: ['MO', 'TU', 'WE', 'TH', 'FR'] },
-    ],
     ['add gym every weekend at 7am', { freq: 'WEEKLY', interval: 1, byday: ['SA', 'SU'] }],
     ['add gym every week at 7am', { freq: 'WEEKLY', interval: 1 }],
     ['add gym every other wednesday at 7am', { freq: 'WEEKLY', interval: 2, byday: ['WE'] }],
@@ -382,16 +477,16 @@ describe('task 161: "every <day>" reads as the series, in parse', () => {
   ])('"%s" makes no series named for a pointer: it asks which block repeats %s', (ask, when) => {
     expect(parseCommand(ask, now)).toEqual({
       kind: 'chat',
-      reply: `Which block repeats ${when}? Name it, as in "repeat gym ${when}", and the series is one tap away.`,
+      reply: `Which block repeats ${when}? Name it, as in "repeat gym ${when}", which sets up the series at once.`,
     })
   })
 
-  it('the step past the ask: naming the block offers its series', () => {
+  it('the step past the ask: naming the block makes its series', () => {
     expect(place('add gym every day at 9')).toMatchObject({
       title: 'gym',
       rrule: { freq: 'DAILY', interval: 1 },
     })
-    expect(place('add gym every day at 9')).toHaveProperty('offer')
+    expect(place('add gym every day at 9')).not.toHaveProperty('offer')
     expect(place('repeat gym every monday')).toMatchObject({
       title: 'gym',
       rrule: { freq: 'WEEKLY', byday: ['MO'] },
@@ -409,15 +504,48 @@ describe('task 161: "every <day>" reads as the series, in parse', () => {
     }
   )
 
-  /* round 4 (Y2): a typed ordinal reads as its interval; (Y4) a count keeps
-     the plural day */
+  /* round 4 (Y2): a typed ordinal before a unit reads as its interval; (Y4)
+     a count keeps the plural day */
   it.each([
     ['add gym every 2nd week at 7am', { freq: 'WEEKLY', interval: 2 }],
     ['add gym every 3rd day at 7am', { freq: 'DAILY', interval: 3 }],
-    ['add gym every 2nd wednesday at 7am', { freq: 'WEEKLY', interval: 2, byday: ['WE'] }],
   ])('%s: titled gym, offered as %j', (ask, rrule) => {
     expect(place(ask)).toMatchObject({ title: 'gym', rrule })
     expect(place(ask)).toHaveProperty('offer')
+  })
+
+  /* round 5 (Y1, ruled): an ordinal before a weekday names a place in the
+     month: held once, as "every month" is */
+  it.each([
+    'add gym every 1st monday at 7am',
+    'add gym every 2nd wednesday at 7am',
+    'add gym every 3rd thursday at 7am',
+    'add gym every 4th friday at 7am',
+    'add gym every first monday at 7am',
+    'add gym every third thursday at 7am',
+    'add gym every fourth friday at 7am',
+    'add gym every last friday at 7am',
+  ])('"%s" is held once, titled gym', (ask) => {
+    const p = place(ask)
+    expect(p).toMatchObject({ title: 'gym', repeatOnce: true })
+    expect(p).not.toHaveProperty('rrule')
+    expect(p).not.toHaveProperty('offer')
+  })
+
+  it('"every second wednesday" and "every other wednesday" are every other week, said in those words', () => {
+    for (const ask of [
+      'add gym every second wednesday at 7am',
+      'add gym every other wednesday at 7am',
+    ])
+      expect(place(ask)).toMatchObject({
+        title: 'gym',
+        rrule: { freq: 'WEEKLY', interval: 2, byday: ['WE'] },
+        offer: {
+          prompt:
+            'One tap makes gym repeat every other Wednesday at 7:00, or holds just Wednesday.',
+          series: { label: 'every other Wednesday' },
+        },
+      })
   })
 
   it('a count keeps the plural day: "every two wednesdays"', () => {
