@@ -365,6 +365,26 @@ describe('the morning after: what MEW queued overnight is true at 08:30', () => 
     expect(again.payload).toEqual({ blockId: 'letters', toDayKey: THU, toStartMin: 17 * 60 })
   })
 
+  it('a chip for tomorrow tapped at 14:00 holds it without "tonight"; tapped after the day ends, the evening lets go', async () => {
+    for (const [h, m, tail] of [
+      [14, 0, ''],
+      [18, 10, ' Let it go for tonight.'],
+    ] as const) {
+      const offer = await morningOffer()
+      /* the same chip, naming Friday 9:00 */
+      useMew.setState({
+        chat: st().chat.map((x) =>
+          x.id === offer.id
+            ? { ...x, payload: { blockId: 'letters', toDayKey: '2026-06-12', toStartMin: 9 * 60 } }
+            : x
+        ),
+      })
+      tickAt(at(THU, h, m))
+      await st().nudgeAction(offer.id, 'roll')
+      expect(st().chat.at(-1)?.body).toBe(`Held — Letters lives tomorrow at 9:00.${tail}`)
+    }
+  })
+
   it('a carry-over whose block is done by morning is let go: nothing to offer', async () => {
     await wednesdayNight()
     expect(st().queuedNudges.some((m) => m.nudgeType === 'close-loop')).toBe(true)

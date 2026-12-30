@@ -12387,8 +12387,9 @@ export const useMew = create<MewState>((set, get) => {
               ts: evTs,
             })
             /* the words of the moment of the tap: a tap the next morning holds
-               it today, and the day is ahead rather than done */
-            const tonight = toKey > todayKey && minOfDay(new Date(s.nowMs)) >= 12 * 60
+               it today, and the day is ahead rather than done; "tonight" once
+               the owner's day has ended, as the offer reads it */
+            const tonight = toKey > todayKey && tapMin >= eod
             post([
               mewMsg(
                 `Held — ${target.title.split('—')[0].trim()} lives ${slotDayWord(toKey, todayKey)} at ${fmtTime(toStart)}.${tonight ? ' Let it go for tonight.' : ''}`
