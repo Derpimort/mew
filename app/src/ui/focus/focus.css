@@ -173,7 +173,7 @@
   overflow: hidden;
   padding: 3px 10px;
   border-radius: 999px;
-  /* tinted by tag, the way the rows are (DayRow sets --row-soft) */
+  /* tinted by tag as the rows are (tagTint.ts: --chip-soft, --chip-ring) */
   background: var(--chip-soft, var(--ice-soft));
   color: var(--ink);
   font-size: 11px;
@@ -185,7 +185,7 @@
   color: var(--muted);
 }
 .focus-view .focus-allday-chip:hover {
-  box-shadow: inset 0 0 0 1px var(--chip-accent, var(--ice-bd));
+  box-shadow: inset 0 0 0 1px var(--chip-ring, var(--ice-bd));
 }
 .focus-view .focus-allday-chip:focus-visible,
 .focus-view .focus-now-open:focus-visible,

@@ -16,6 +16,7 @@ import { nowPanelModel, offDayPanelModel } from './nowPanelModel'
 import { readFocusMode, writeFocusMode } from './focusPrefs'
 import { requestFocusOpen } from './focusOpen'
 import { useReturnFocus } from './useReturnFocus'
+import { tagTint } from './tagTint'
 import {
   focusModeOverride,
   focusScaleOverride,
@@ -28,12 +29,11 @@ import './focus.css'
 
 const DIAL_WAITS = 'dial comes back when the window has room'
 
-/* the all-day chips take their block's tint, the way the rows do */
-const chipTint = (tag: Tag) =>
-  ({
-    '--chip-soft': tag === 'work' ? 'var(--ice-soft)' : 'var(--teal-soft)',
-    '--chip-accent': tag === 'work' ? 'var(--ice-bd)' : 'var(--teal)',
-  }) as React.CSSProperties
+/* the all-day chips take their block's tint, the one the rows wear */
+const chipTint = (tag: Tag) => {
+  const tint = tagTint(tag)
+  return { '--chip-soft': tint.soft, '--chip-ring': tint.ring } as React.CSSProperties
+}
 
 export function FocusView() {
   const blocks = useMew((s) => s.blocks)
@@ -96,6 +96,13 @@ export function FocusView() {
   const allDay = useMemo(() => dialBadges(blocks, viewDayKey), [blocks, viewDayKey])
   const mode = layout?.mode
   const dialHidden = mode !== 'dial'
+  /* the view's card belongs to the mode it opened in: a resize that changes
+     the mode closes it, and the mode coming back leaves it closed */
+  const [cardMode, setCardMode] = useState(mode)
+  if (cardMode !== mode) {
+    setCardMode(mode)
+    setOpenId(null)
+  }
   /* every route to a card lands on the same one: the dial's own when it is on
      screen, else this view's */
   const open = (id: string) => {

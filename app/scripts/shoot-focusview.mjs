@@ -1187,6 +1187,21 @@ assert(
   'with room the dial comes back and the note goes'
 )
 await page.getByRole('button', { name: 'auto', exact: true }).click()
+/* the view's card belongs to the mode it opened in: a resize that changes the
+   mode closes it, and the mode coming back does not bring it back */
+await page.setViewportSize({ width: 960, height: 1080 })
+await page.waitForSelector('.focus-view[data-mode="list"]')
+await page.locator('.focus-row-hit').first().click()
+await page.waitForSelector(viewCard, { state: 'visible' })
+await page.setViewportSize({ width: 520, height: 360 })
+await page.waitForSelector('.focus-view[data-mode="panel"][data-minimised="true"]')
+assert((await page.locator(viewCard).count()) === 0, 'a resize into the strip closes the card')
+await page.setViewportSize({ width: 960, height: 1080 })
+await page.waitForSelector('.focus-view[data-mode="list"]')
+assert(
+  (await page.locator(viewCard).count()) === 0,
+  'the card stays closed when the list comes back'
+)
 
 await page.setViewportSize({ width: 800, height: 600 })
 await page.getByRole('button', { name: 'Week', exact: true }).click()

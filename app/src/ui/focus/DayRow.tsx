@@ -2,6 +2,7 @@ import type { CSSProperties } from 'react'
 import { isBackground } from '../../domain/week'
 import { rowKeyAction, type DayRowModel } from './dayRows'
 import { clearFocusLit, letGoFocusLit, setFocusLit, useFocusLinkSelected } from './focusLink'
+import { tagTint } from './tagTint'
 
 export function DayRow({
   row,
@@ -20,10 +21,11 @@ export function DayRow({
   onPromote: () => void
   rowRef: (element: HTMLButtonElement | null) => void
 }) {
+  const tint = tagTint(row.tag)
   const style = {
     transform: `translateY(calc(${index} * var(--row-h)))`,
-    '--row-accent': row.tag === 'work' ? 'var(--ice)' : 'var(--teal)',
-    '--row-soft': row.tag === 'work' ? 'var(--ice-soft)' : 'var(--teal-soft)',
+    '--row-accent': tint.accent,
+    '--row-soft': tint.soft,
   } as CSSProperties
   const current = row.relation === 'current'
   const lit = useFocusLinkSelected(row.id)
