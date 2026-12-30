@@ -8,6 +8,9 @@
    Google stand-in found it). The unit stand-ins elsewhere are plain objects,
    whose calls are their own fields, so they kept passing.
 
+   The stand-in records each argument a call gets: listEvents' window is two
+   strings, so a wrapper that swapped them would pass typecheck.
+
    Neutral fixtures; nothing reaches Google. */
 
 import { describe, expect, it, vi } from 'vitest'
@@ -31,16 +34,16 @@ class ClassAccount implements CalendarAccount {
     this.calls.push(`listCalendars as ${this.token}`)
     return []
   }
-  async listEvents(calId: string): Promise<RemoteEvent[]> {
-    this.calls.push(`listEvents ${calId} as ${this.token}`)
+  async listEvents(calId: string, timeMinISO: string, timeMaxISO: string): Promise<RemoteEvent[]> {
+    this.calls.push(`listEvents ${calId} from ${timeMinISO} to ${timeMaxISO} as ${this.token}`)
     return []
   }
   async createEvent(calId: string, body: PushEventBody): Promise<string> {
     this.calls.push(`createEvent ${calId} ${body.title} as ${this.token}`)
     return 'event-1'
   }
-  async updateEvent(calId: string, eventId: string): Promise<void> {
-    this.calls.push(`updateEvent ${calId} ${eventId} as ${this.token}`)
+  async updateEvent(calId: string, eventId: string, body: PushEventBody): Promise<void> {
+    this.calls.push(`updateEvent ${calId} ${eventId} ${body.title} as ${this.token}`)
   }
   async deleteEvent(calId: string, eventId: string): Promise<void> {
     this.calls.push(`deleteEvent ${calId} ${eventId} as ${this.token}`)
@@ -77,16 +80,18 @@ describe('task 77 (H5): the seated account keeps every call of a class-made acco
     })
   })
 
-  it('a sync’s reads reach the account, signed in by the same account', async () => {
+  it('a sync’s reads reach the account, signed in by the same account, each argument as given', async () => {
     const account = new ClassAccount()
     const seated = seatedAccount(account, held)
     await seated.authorize(false)
     await seated.listCalendars()
     await seated.listEvents('home', '2026-06-08T00:00:00Z', '2026-06-29T00:00:00Z')
+    await seated.authorize(true)
     expect(account.calls).toEqual([
       'authorize false',
       'listCalendars as signed-in',
-      'listEvents home as signed-in',
+      'listEvents home from 2026-06-08T00:00:00Z to 2026-06-29T00:00:00Z as signed-in',
+      'authorize true',
     ])
   })
 
@@ -103,7 +108,7 @@ describe('task 77 (H5): the seated account keeps every call of a class-made acco
     await expect(gone.deleteEvent('home', 'event-1')).rejects.toMatchObject({ name: 'SeatMoved' })
     expect(account.calls).toEqual([
       'createEvent home Busy as null',
-      'updateEvent home event-1 as null',
+      'updateEvent home event-1 Busy as null',
       'deleteEvent home event-1 as null',
     ])
   })
