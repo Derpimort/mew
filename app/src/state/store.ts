@@ -304,22 +304,40 @@ import { planAcross, type PlanItem } from '../domain/planAcross'
 import type { ReplyPreviewCtx } from '../domain/replyPreview'
 import { createNotifier, type NotifyActionId } from '../adapters/notify'
 import { logger } from '../adapters/logger'
-import { googleAccount } from '../adapters/calendar/google'
 import {
   adoptOrphanedExternals,
   healAllDayBlocks,
   mergePull,
-  runSync,
   syncWindow,
-} from '../adapters/calendar/sync'
-import { icsToRemoteEvents } from '../adapters/calendar/ics'
+} from '../adapters/calendar/merge'
 import type { RemoteCalendar } from '../adapters/calendar/types'
 import { ReauthRequiredError } from '../adapters/calendar/types'
-import { seed } from './seed'
+import { firstUse, NOT_LOADED, SEED_LANDED } from './firstUse'
+import { trackWrites, writesSettled } from './pendingWrites'
+import { reloadMew, reloadOffer } from './reloadMew'
 import { isSeedRow } from '../domain/seedRow'
 import { printWeek, untouchedSeed } from './seedPrint'
 
-const storage: StoragePort & BrainSyncStore = createDexieStorage()
+/* PERF 1: the calendar's network side (Google, the two-way sync run, the .ics
+   reader) and the first-run seed load on first use, each in its own chunk. A
+   caller that finds the module already in goes on in the same turn. */
+const calendarLive = firstUse(() => import('../adapters/calendar/live'), 'runSync')
+const firstRunSeed = firstUse(() => import('./seed'), 'seed')
+
+/** The settings an owner moved off their defaults: a late seed fills only the
+    rest, so a choice made on a start without the seed is kept. */
+function ownSettings(saved: Settings | null | undefined): Partial<Settings> {
+  if (!saved) return {}
+  const defaults = DEFAULT_SETTINGS as unknown as Record<string, unknown>
+  return Object.fromEntries(
+    Object.entries(saved).filter(
+      ([key, value]) => JSON.stringify(value) !== JSON.stringify(defaults[key])
+    )
+  ) as Partial<Settings>
+}
+
+/* tracked, so "reload MEW" waits for what is in flight (state/pendingWrites.ts) */
+const storage: StoragePort & BrainSyncStore = trackWrites(createDexieStorage())
 const notifier = createNotifier() // native on the desktop shell, browser API on web (#168)
 const log = logger.withContext('store')
 
@@ -1058,8 +1076,9 @@ export interface MewState {
   updateSettings(patch: Partial<Settings>): void
   cycleVisibility(calId: string, tag: VisibleTag): void
   cycleDefaultTag(calId: string): void
-  /** Consume an exported .ics snapshot as external events (re-import updates). */
-  importIcs(fileName: string, text: string): void
+  /** Consume an exported .ics snapshot as external events (re-import updates).
+      Resolves once the file is in (the .ics reader loads on first use). */
+  importIcs(fileName: string, text: string): Promise<void>
   /** Full-state backup as JSON (API keys stripped — they stay on-device). */
   exportData(): Promise<string>
   /** Restore a backup, then re-hydrate the live store from storage. */
@@ -1093,6 +1112,11 @@ export interface MewState {
       endDayKey?: string
     }[]
   ): void
+
+  /** A part of MEW that loads on first use did not arrive (offline on the
+      web, or a chunk gone after an update): one positive line with the
+      "reload MEW" chip (state/reloadMew.ts), never twice in a row. */
+  noteNotLoaded(line: string): void
 
   /* ── power-user surface (#169/#170/#171), all additive ─────────────── */
   /** Open the command palette on a pane ('command' unless asked otherwise),
@@ -8348,20 +8372,34 @@ export const useMew = create<MewState>((set, get) => {
          compared with (a restore or an import replaced the tables just
          before this load, so its full write is already done) */
       blocksStored(loaded.blocks)
-      if (loaded.blocks.length === 0 && loaded.memory.length === 0) {
-        const s = seed(new Date(nowFn()))
+      /* a fresh profile: the seed loads in its own chunk (PERF 1) */
+      const fresh = loaded.blocks.length === 0 && loaded.memory.length === 0
+      const seedChunk = fresh ? await firstRunSeed.load() : null
+      if (seedChunk) {
+        const s = seedChunk.seed(new Date(nowFn()))
+        /* a profile that started without its seed (it did not arrive) may
+           have settings and chat of its own by now: the owner's settings win
+           and the seed fills only what is still at its default, and their
+           chat stays ahead of the seed's */
         /* DS-1: the seed's print, so a later backup can tell an untouched
            seed; on the desktop the disk is held from the seed's first write
            until the offer below is answered, or finds no backup to offer */
         const settings: Settings = {
           ...s.settings,
+          ...ownSettings(loaded.settings),
           seedPrint: printWeek(s.blocks),
           ...(isTauri() ? { backupHold: 'offer' as const, backupOffer: LATEST_FILE } : {}),
         }
+        /* the reload offer an earlier start made for the seed is settled now
+           that the sample week is here */
+        const settled = loaded.chat
+          .filter((m) => m.nudgeType === 'reload' && m.body === NOT_LOADED.seed && !m.resolved)
+          .map((m) => ({ ...m, resolved: SEED_LANDED }))
+        const ownChat = loaded.chat.map((m) => settled.find((o) => o.id === m.id) ?? m)
         set({
           blocks: s.blocks,
           memory: s.memory,
-          chat: s.chat,
+          chat: [...ownChat, ...s.chat],
           chatHasEarlier: false, // a fresh seed IS the whole history
           settings,
           hydrated: true,
@@ -8373,7 +8411,7 @@ export const useMew = create<MewState>((set, get) => {
         await Promise.all([
           storage.putBlocks(s.blocks).catch(writeAllNext),
           storage.putMemory(s.memory),
-          storage.putChat(s.chat),
+          storage.putChat([...settled, ...s.chat]),
           storage.putSettings(settings),
         ]).catch(() => {})
         /* desktop first boot on an empty DB: a disk backup may hold the real
@@ -8469,6 +8507,10 @@ export const useMew = create<MewState>((set, get) => {
         })
         if (swept.adopted || healed.healed) persistBlocks(swept.blocks)
         if (cards.flipped.length) persistChat(cards.flipped)
+        /* a fresh profile whose seed did not arrive (offline on the web, or
+           gone after an update) starts as an empty returning one: MEW says
+           the sample week is one reload away while the page stays empty */
+        if (fresh) get().noteNotLoaded(NOT_LOADED.seed)
         /* DS-1: a backup that did not open at the seeded boot is tried again
            at each start, and offered once it opens */
         if (
@@ -9839,6 +9881,12 @@ export const useMew = create<MewState>((set, get) => {
         case 'next-up:leave':
           decline()
           break
+        /* reload is a system offer, not an engine nudge — no outcome stats.
+           The reload waits for the store's pending writes, this offer's own
+           resolve (below) included (lazy-load rule 7). */
+        case 'reload:reload':
+          void reloadMew(writesSettled)
+          break
         /* update is a system offer, not an engine nudge — no outcome stats */
         case 'update:restart': {
           void applyUpdate().catch((err) => {
@@ -10817,16 +10865,20 @@ export const useMew = create<MewState>((set, get) => {
       ])
     },
 
-    importIcs(fileName: string, text: string) {
+    async importIcs(fileName: string, text: string) {
+      /* the .ics reader is in the calendar chunk; a pick while it can't load
+         says so once, and the next pick loads it */
+      const live = calendarLive.ready() ?? (await calendarLive.load())
+      if (!live) return get().noteNotLoaded(NOT_LOADED.calendarFile)
       const s = get()
       const now = new Date(s.nowMs)
       const win = syncWindow(now)
       const windowStart = fromDayKey(win.startKey)
       const windowEnd = fromDayKey(win.endKey)
-      let result: ReturnType<typeof icsToRemoteEvents>
+      let result: ReturnType<typeof live.icsToRemoteEvents>
       try {
         const probableOwner = /@/.test(fileName) ? fileName.replace(/\.ics$/i, '') : undefined
-        result = icsToRemoteEvents(text, '', windowStart, windowEnd, probableOwner) // calId set below
+        result = live.icsToRemoteEvents(text, '', windowStart, windowEnd, probableOwner) // calId set below
       } catch {
         post([mewMsg(`That file didn't read as a calendar (.ics) — is it the right export?`)])
         return
@@ -10882,7 +10934,12 @@ export const useMew = create<MewState>((set, get) => {
       if (!s.settings.googleClientId.trim()) return
       set({ connecting: true, syncError: null })
       try {
-        const acct = googleAccount(s.settings.googleClientId.trim())
+        const live = calendarLive.ready() ?? (await calendarLive.load())
+        if (!live) {
+          set({ syncError: NOT_LOADED.calendarSync })
+          return
+        }
+        const acct = live.googleAccount(s.settings.googleClientId.trim())
         await acct.authorize(true)
         const all = await acct.listCalendars()
         const connected = new Set(s.settings.calendars.map((c) => c.id))
@@ -10899,9 +10956,14 @@ export const useMew = create<MewState>((set, get) => {
       if (!s.settings.googleClientId.trim()) return
       set({ connecting: true, syncError: null })
       try {
+        const live = calendarLive.ready() ?? (await calendarLive.load())
+        if (!live) {
+          set({ syncError: NOT_LOADED.calendarSync })
+          return
+        }
         /* same memoized account (and so the same token slot) connectGoogle
            uses — the click is the consent, so interactive is honest here */
-        await googleAccount(s.settings.googleClientId.trim()).authorize(true)
+        await live.googleAccount(s.settings.googleClientId.trim()).authorize(true)
         set({ needsReconnect: false })
         void get().syncNow() // catch the week up right away
       } catch (e) {
@@ -10962,7 +11024,9 @@ export const useMew = create<MewState>((set, get) => {
       void (async () => {
         try {
           const map = (await storage.loadSyncMap()).filter((e) => e.calId === calId)
-          const acct = googleAccount(get().settings.googleClientId.trim())
+          const live = calendarLive.ready() ?? (await calendarLive.load())
+          if (!live) return // offline: the events stay on the remote calendar, like a signed-out cleanup
+          const acct = live.googleAccount(get().settings.googleClientId.trim())
           await acct.authorize(false)
           for (const e of map) await acct.deleteEvent(e.calId, e.eventId).catch(() => {})
         } catch {
@@ -10984,8 +11048,15 @@ export const useMew = create<MewState>((set, get) => {
          nothing and there is nothing to detect. */
       let prePull: Block[] | null = null
       try {
-        const report = await runSync({
-          account: googleAccount(s.settings.googleClientId.trim()),
+        /* the first sync waits for the calendar chunk; one that can't load
+           backs off like any failed sync and says when it picks up */
+        const chunk = calendarLive.ready() ?? (await calendarLive.load())
+        if (!chunk) {
+          set({ lastSyncAt: nowFn(), syncError: NOT_LOADED.calendarSync })
+          return
+        }
+        const report = await chunk.runSync({
+          account: chunk.googleAccount(s.settings.googleClientId.trim()),
           calendars: live,
           matrix: get().settings.matrix,
           now: new Date(nowFn()),
@@ -11064,6 +11135,10 @@ export const useMew = create<MewState>((set, get) => {
         setBlocks(pulled.blocks)
         offerRescues(prev)
       }
+    },
+
+    noteNotLoaded(line) {
+      if (get().chat.at(-1)?.body !== line) post([reloadOffer(uid(), line, nowFn())])
     },
 
     /* ── power-user surface (#169/#170/#171) — additive ──────────────── */

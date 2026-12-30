@@ -182,6 +182,13 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
 - The main-bundle CI budget rises from 440 KB to 520 KB for v2026.12-rc2, making room for
   the planner, memory flip, plan access and Focus view. The next RC splits the planner into
   a chunk loaded after first paint and lowers the gate again.
+- MEW's first load is about 26 KB lighter. The calendar connection and its .ics reader, the
+  command palette, the weekly review and a new profile's sample week now load the first time
+  they are used. Keys typed while the palette is on its way land in it. A part cut off on its
+  way gets one chat line saying a reload brings it and what stays as it is, with a "reload
+  MEW" chip that finishes saving before it reloads; a new profile cut off from its sample
+  week starts on an empty page and gets the sample on a later start while the page is still
+  empty, settings kept.
 - Every option MEW offers in chat now carries a picture of what picking it would do to the week:
   the blocks it adds, moves, resizes or removes, the blocks it renames, retags or marks done, or a
   plain flag when MEW works the change out only once the option is picked, ready for the dial and
