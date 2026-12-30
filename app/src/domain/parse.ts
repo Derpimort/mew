@@ -1824,8 +1824,10 @@ function parseCommandInner(text: string, now: Date): ScheduleIntent {
   const renameM = lower.match(/^(?:rename|retitle)\s+(.+?)\s+to\s+(.+)$/)
   if (renameM) {
     /* task 136: "rename stretch on friday to yoga" names Friday's. The
-       pronoun is read after the day comes off: "rename it on friday to yoga"
-       is the block "it" points to, which knows its own day */
+       pronoun is read after the day comes off, and the day stays with it
+       (review Y1): "rename it on friday to yoga" is the block "it" points to
+       when that block is on Friday, its series' Friday one when it repeats,
+       and otherwise the reply says the day it is on */
     const pin = editDayPin(renameM[1], now)
     const refQ = referentQuery(pin.text)
     const { at, rest } = extractTargetAt(pin.text)
@@ -1836,7 +1838,7 @@ function parseCommandInner(text: string, now: Date): ScheduleIntent {
         query: refQ ?? cleanTitle(rest),
         edit: { title },
         ...(!refQ && at ? { at } : {}),
-        ...(!refQ && pin.day != null ? { fromDayOffset: pin.day } : {}),
+        ...(pin.day != null ? { fromDayOffset: pin.day } : {}),
       }
   }
 
@@ -1856,7 +1858,7 @@ function parseCommandInner(text: string, now: Date): ScheduleIntent {
       query: refQ ?? cleanTitle(stripTimeWords(rest)),
       edit: { durationMin: dur },
       ...(!refQ && at ? { at } : {}),
-      ...(!refQ && pin.day != null ? { fromDayOffset: pin.day } : {}),
+      ...(pin.day != null ? { fromDayOffset: pin.day } : {}),
     }
   }
   const rangeEdit = lower.match(
@@ -1874,7 +1876,7 @@ function parseCommandInner(text: string, now: Date): ScheduleIntent {
       query: refQ ?? cleanTitle(rest),
       edit: { startMin: s1, endMin: e1 },
       ...(!refQ && at ? { at } : {}),
-      ...(!refQ && pin.day != null ? { fromDayOffset: pin.day } : {}),
+      ...(pin.day != null ? { fromDayOffset: pin.day } : {}),
     }
   }
 
@@ -2053,8 +2055,8 @@ function parseCommandInner(text: string, now: Date): ScheduleIntent {
   if (moveM) {
     const day = parseDayOffset(moveM[2], now)
     const time = parseDestTime(moveM[2]) ?? parsePart(moveM[2])?.start ?? undefined
-    /* task 136: the pronoun is read after the day comes off ("move it on
-       friday to 8:00" is the block "it" points to) */
+    /* task 136: the pronoun is read after the day comes off, and the day
+       stays with it (review Y1), as the edits' does */
     const refQ = referentQuery(editDayPin(moveM[1], now).text)
     /* #160: the TARGET half reads its day with the SAME reader remove has used
        since #72 — removeDayPin to pin it, stripRemoveDayPhrases to lift it out
@@ -2063,7 +2065,7 @@ function parseCommandInner(text: string, now: Date): ScheduleIntent {
        "remove the gym on wednesday" already did. The phrases both verbs read are
        the same set, which also means both EXCLUDE a weekday at the front of a
        title ("the friday demo"): that stays the title's, by #72's decision. */
-    const fromDay = refQ ? null : removeDayPin(moveM[1], now)
+    const fromDay = removeDayPin(moveM[1], now)
     const targetText = refQ ? moveM[1] : editDayPin(moveM[1], now).text
     const { at, rest } = extractTargetAt(targetText)
     return {

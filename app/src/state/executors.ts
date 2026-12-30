@@ -1610,7 +1610,9 @@ export function createExecutors(ctx: ExecCtx) {
       it (an explicitly named move still takes ownership — "it" must not). */
   function resolveTarget(
     query: string,
-    op: 'move' | 'edit' | 'complete' | 'remove'
+    op: 'move' | 'edit' | 'complete' | 'remove',
+    /* task 136 (review Y1): the day the ask named with its pronoun */
+    onDay?: string
   ): { passthrough: true } | { block: Block } | { reply: string } {
     if (!query.startsWith('@')) return { passthrough: true }
     const s = get()
@@ -1627,6 +1629,27 @@ export function createExecutors(ctx: ExecCtx) {
         return {
           reply: `${r.block.title.split('—')[0].trim()} came in from a connected calendar — it lives in that calendar, so open it there, or name a block of your own to shift.`,
         }
+      /* task 136 (review Y1): a day said with the pronoun names that day's
+         block: "it" itself on that day, its series' one there when it
+         repeats; otherwise the reply says the day "it" is on */
+      if (onDay && r.block.dayKey !== onDay) {
+        const rid = r.block.recurringBlockId
+        const there = rid
+          ? s.blocks.find(
+              (b) => b.recurringBlockId === rid && b.dayKey === onDay && b.status === 'open'
+            )
+          : undefined
+        if (there) return { block: there }
+        const when = (k: string) =>
+          k === todayKey
+            ? 'today'
+            : k === addDaysKey(todayKey, 1)
+              ? 'tomorrow'
+              : `on ${fmtDowLong(k)}`
+        return {
+          reply: `${r.block.title.split('—')[0].trim()} is ${when(r.block.dayKey)}, so everything stays as it is. Name the block ${when(onDay)} and I'll take it from there.`,
+        }
+      }
       return { block: r.block }
     }
     if (r.status === 'ambiguous') {
@@ -1947,7 +1970,7 @@ export function createExecutors(ctx: ExecCtx) {
     const now = new Date(s.nowMs)
     const todayKey = dayKey(now)
     const fromDay = fromDayOffset != null ? addDaysKey(todayKey, fromDayOffset) : undefined
-    const res = resolveTarget(query, 'move')
+    const res = resolveTarget(query, 'move', fromDay)
     if ('reply' in res) return res.reply
     let target: Block | undefined
     if ('block' in res) target = res.block
@@ -3224,7 +3247,7 @@ export function createExecutors(ctx: ExecCtx) {
     const todayKey = dayKey(new Date(s.nowMs))
     /* task 136: a day the ask named pins the target to that day's blocks */
     const onDay = fromDayOffset != null ? addDaysKey(todayKey, fromDayOffset) : undefined
-    const res = resolveTarget(query, 'edit')
+    const res = resolveTarget(query, 'edit', onDay)
     if ('reply' in res) return res.reply
     let target: Block | undefined
     if ('block' in res) target = res.block
