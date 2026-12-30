@@ -99,6 +99,9 @@ describe('task 100: the taught fitness is on every day it applies (keyless)', ()
     const set = mew().find((m) => m.body.startsWith('Today is set:'))!
     expect(set.body).toMatch(/fitness 5:45–6:45/)
     expect(set.body).toMatch(/fitness 5:45–6:45 starts before your day begins at 8:00/)
+    /* the first time, the line says why (ruling 4386) */
+    const WHY = 'Fitness is in your priorities, so I hold 5:45 for it each day.'
+    expect(set.body).toContain(WHY)
     const others = chat().at(-1)!
     const start = others.choices!.find((c) => c.id === 'day-start')!
     expect(start.label).toBe('start my day at 5:45')
@@ -120,6 +123,9 @@ describe('task 100: the taught fitness is on every day it applies (keyless)', ()
     ).toEqual([[addDaysKey(MON, 1), 345, 405]])
     expect(offer.choices!.some((c) => c.id === 'day-start')).toBe(false)
     expect(JSON.stringify(useMew.getState().blocks)).toBe(week)
+    /* … and once said, the reason is left to the chat */
+    expect(offer.body).not.toContain('in your priorities')
+    expect(mew().filter((m) => m.body.includes(WHY))).toHaveLength(1)
 
     /* "plan <weekday>" sets it on that day */
     await say('plan wednesday')

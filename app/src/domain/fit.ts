@@ -104,8 +104,9 @@ export function fitCheck(
   hours: PlannableHours,
   nowMin?: number
 ): FitReport {
-  /* a taught time with a length counts as the anchor it is (task 100) */
-  const prefs = asPlannerPrefs(stored)
+  /* a taught time with a length counts as the anchor it is, on the days it
+     stands (task 100, ruling 4386) */
+  const prefs = asPlannerPrefs(stored, { dayKey, blocks })
   const day = blocks.filter(
     (b) =>
       b.dayKey === dayKey &&

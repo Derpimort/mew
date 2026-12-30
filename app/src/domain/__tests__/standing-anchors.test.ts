@@ -86,7 +86,7 @@ describe('task 100: the three records read as one anchor', () => {
   })
 
   it('without "stays put" the anchor keeps a short tolerance; without a length it stays a time', () => {
-    expect(asPlannerPrefs(FITNESS.slice(0, 2))[0].spec).toEqual({
+    expect(asPlannerPrefs([...FITNESS.slice(0, 2), FIRST])[0].spec).toEqual({
       t: 'anchor',
       atMin: 345,
       durationMin: 60,
@@ -220,5 +220,142 @@ describe("task 100: the reference scenario's fixed anchors on all seven days", (
       return [at(p.recommended.pieces, 'fitness'), at(p.recommended.pieces, 'dinner')]
     })
     expect(week).toEqual(Array.from({ length: 7 }, () => [[[345, 405]], [[1125, 1185]]]))
+  })
+})
+
+/* Ruling 4386 (manager 4304, reviewer-gate's yellow on 05c69f6): a taught
+   time with a length stands on its days only when the owner gave the thing
+   weight (a priority, "stays put", or a budget), and on the days that weight
+   gives it: a budget's days and count, else Monday to Friday for a work
+   thing and every day for a life thing. Each part is pinned on both sides. */
+describe("ruling 4386: a standing time needs the owner's weight, on its days", () => {
+  const WEEK = [0, 1, 2, 3, 4, 5, 6].map((d) => addDaysKey(MON, d))
+  const SAT = addDaysKey(MON, 5)
+  const REVIEW = [
+    said('time-default', 'team review', 'starts 14:00'),
+    said('duration-default', 'team review', '60m'),
+    priorityPref('team review', 2, 'my priorities are fitness, team review'),
+  ]
+  const DENTIST = [
+    said('time-default', 'dentist', 'starts 09:00'),
+    said('duration-default', 'dentist', '30m'),
+  ]
+  const piano = (b: Extract<PrefSpec, { t: 'budget' }>) => [
+    said('time-default', 'piano', 'starts 18:00'),
+    said('duration-default', 'piano', '45m'),
+    spec('budget', 'piano', b),
+  ]
+  /** The week as the owner takes it: each day's recommended shape lands
+      before the next day is proposed. The days that hold `title`. */
+  function daysWith(prefs: PrefPayload[], title: string): string[] {
+    let blocks: Block[] = []
+    const out: string[] = []
+    for (const day of WEEK) {
+      const pr = proposeDay(blocks, day, prefs, ctx())
+      const pieces = pr?.recommended.pieces ?? []
+      if (at(pieces, title).length) out.push(day)
+      blocks = [
+        ...blocks,
+        ...pieces.map((x, i) =>
+          block({
+            id: `${day}-${i}`,
+            title: x.title,
+            tag: x.tag,
+            dayKey: day,
+            startMin: x.startMin,
+            endMin: x.endMin,
+            external: undefined,
+          })
+        ),
+      ]
+    }
+    return out
+  }
+  const dows = (days: string[]) => days.map((d) => WEEK.indexOf(d))
+
+  it('a ranked team review stands Monday to Friday; Saturday and Sunday stay free of it', () => {
+    expect(dows(daysWith(REVIEW, 'team review'))).toEqual([0, 1, 2, 3, 4])
+    const mon = proposeDay([], MON, REVIEW, ctx())!
+    expect(at(mon.recommended.pieces, 'team review')).toEqual([[14 * 60, 15 * 60]])
+    expect(at(proposeDay([], SAT, REVIEW, ctx())?.recommended.pieces ?? [], 'team review')).toEqual(
+      []
+    )
+  })
+
+  it('a thing ranked in the work area is a work thing too, whatever its name', () => {
+    const focus = [
+      said('time-default', 'deep focus', 'starts 10:00'),
+      said('duration-default', 'deep focus', '90m'),
+      priorityPref('deep focus', 1, 'deep focus is my top priority', 'work'),
+    ]
+    expect(dows(daysWith(focus, 'deep focus'))).toEqual([0, 1, 2, 3, 4])
+  })
+
+  it('dentist at 9 for 30 min, with no weight, stands on no day and stays a default', () => {
+    expect(asPlannerPrefs(DENTIST)[0].spec).toBeUndefined()
+    expect(daysWith(DENTIST, 'dentist')).toEqual([])
+    expect(fitCheck([], MON, DENTIST, DEFAULT_HOURS).parts).toEqual([])
+  })
+
+  it('fitness ranked first stands on all seven days, within 15 minutes of 5:45', () => {
+    const ranked = [FITNESS[0], FITNESS[1], FIRST]
+    expect(dows(daysWith(ranked, 'fitness'))).toEqual([0, 1, 2, 3, 4, 5, 6])
+    expect(asPlannerPrefs(ranked)[0].spec).toMatchObject({ atMin: 345, toleranceMin: 15 })
+    expect(asPlannerPrefs([...ranked, FITNESS[2]])[0].spec).toMatchObject({ toleranceMin: 0 })
+  })
+
+  it('a usual time the model remembered stands only once the thing has weight', () => {
+    const usual = [
+      said('time-default', 'reading', 'starts 21:00'),
+      said('duration-default', 'reading', '30m'),
+    ]
+    expect(daysWith(usual, 'reading')).toEqual([])
+    const ranked = [...usual, priorityPref('reading', 3, 'reading matters to me')]
+    expect(asPlannerPrefs(ranked)[0].spec).toMatchObject({ atMin: 21 * 60, toleranceMin: 15 })
+    expect(daysWith(ranked, 'reading')).toHaveLength(7)
+  })
+
+  it('a budget of three sessions a week is three days, not seven', () => {
+    const three = piano({ t: 'budget', unit: 'count', target: 3 })
+    expect(dows(daysWith(three, 'piano'))).toEqual([0, 1, 2])
+  })
+
+  it('a budget that names its days stands on those days', () => {
+    const named = piano({ t: 'budget', unit: 'count', target: 3, days: ['tue', 'thu', 'sat'] })
+    expect(dows(daysWith(named, 'piano'))).toEqual([1, 3, 5])
+  })
+
+  it('a budget in minutes counts minutes: 90 min a week of a 45-minute piece is two days', () => {
+    const minutes = piano({ t: 'budget', unit: 'min', target: 90 })
+    expect(dows(daysWith(minutes, 'piano'))).toEqual([0, 1])
+  })
+
+  it('the fit check counts a standing time on its days only', () => {
+    const parts = (day: string) =>
+      fitCheck([], day, REVIEW, DEFAULT_HOURS).parts.map((x) => x.match)
+    expect(parts(MON)).toContain('team review')
+    expect(parts(SAT)).not.toContain('team review')
+  })
+
+  it('the proposal says why a standing time is held, with the reason that is true', () => {
+    const why = (prefs: PrefPayload[], day = MON) => proposeDay([], day, prefs, ctx())!.standing
+    expect(why([FITNESS[0], FITNESS[1], FIRST])).toEqual([
+      'fitness is in your priorities, so I hold 5:45 for it each day',
+    ])
+    expect(why(REVIEW)).toEqual([
+      'team review is in your priorities, so I hold 14:00 for it each work day',
+    ])
+    expect(why(FITNESS)).toEqual(['you said fitness stays put, so I hold 5:45 for it each day'])
+    expect(why(piano({ t: 'budget', unit: 'count', target: 3 }))).toEqual([
+      'piano has a budget of 3 a week, so I hold 18:00 for it each day until the week holds 3',
+    ])
+    expect(
+      why(
+        piano({ t: 'budget', unit: 'count', target: 3, days: ['tue', 'thu', 'sat'] }),
+        addDaysKey(MON, 1)
+      )
+    ).toEqual(['piano has a budget for tue, thu and sat, so I hold 18:00 for it on those days'])
+    /* a model-written anchor is the owner's rule as written: no reason to give */
+    expect(why([ANCHOR, FIRST])).toBeUndefined()
   })
 })

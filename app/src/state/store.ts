@@ -3818,6 +3818,16 @@ export const useMew = create<MewState>((set, get) => {
   /** The proposal as one message with its chips. `applied` is the day just
       set (propose_day with apply): the chips then offer the other shapes, each
       taking that day's pieces back first. */
+  /** Why each standing time in a proposal is held (ruling 4386), said the
+      first time: a reason already in the chat is left to it. */
+  function standingWhy(pr: DayProposal): string {
+    const chat = get().chat
+    const fresh = (pr.standing ?? []).filter(
+      (l) => !chat.some((m) => m.role === 'mew' && m.body.toLowerCase().includes(l.toLowerCase()))
+    )
+    return fresh.length ? ` ${fresh.map(Cap).join('. ')}.` : ''
+  }
+
   function dayProposalMsg(
     pr: DayProposal,
     todayKey: string,
@@ -3853,7 +3863,7 @@ export const useMew = create<MewState>((set, get) => {
         : []
     if (applied) return otherShapesMsg(word, todayKey, pr.alternates.map(chip), applied, start)
     return choicesMsg(
-      `${Word} ${pr.fit.line}. A shape for ${word}: ${piecesLine(pr.recommended.pieces)}.${notes ? ` ${notes.charAt(0).toUpperCase()}${notes.slice(1)}.` : ''}${waits} Pick one and it lands; the day stays as it is until then.`,
+      `${Word} ${pr.fit.line}. A shape for ${word}: ${piecesLine(pr.recommended.pieces)}.${standingWhy(pr)}${notes ? ` ${notes.charAt(0).toUpperCase()}${notes.slice(1)}.` : ''}${waits} Pick one and it lands; the day stays as it is until then.`,
       [
         chip(pr.recommended),
         ...pr.alternates.map(chip),
@@ -3970,7 +3980,7 @@ export const useMew = create<MewState>((set, get) => {
       else queueMicrotask(() => post([msg]))
     }
     const notes = notesText(pr.recommended.preview.notes)
-    const line = `${Cap(word)} is set: ${piecesLine(pr.recommended.pieces)}.${notes ? ` ${notes}.` : ''}${pr.alternates.length ? ` The other options, one tap away on screen: ${pr.alternates.map((a) => `${a.label} (${piecesLine(a.pieces)})`).join('; ')}.` : ''}`
+    const line = `${Cap(word)} is set: ${piecesLine(pr.recommended.pieces)}.${standingWhy(pr)}${notes ? ` ${notes}.` : ''}${pr.alternates.length ? ` The other options, one tap away on screen: ${pr.alternates.map((a) => `${a.label} (${piecesLine(a.pieces)})`).join('; ')}.` : ''}`
     return tasks ? withTasks(line) : `${line} "undo that" takes it back in one step.`
   }
 
