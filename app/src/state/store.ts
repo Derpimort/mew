@@ -7560,11 +7560,10 @@ export const useMew = create<MewState>((set, get) => {
       const loaded = await storage.load()
       /* a fresh profile: the seed loads in its own chunk (PERF 1) */
       const fresh = loaded.blocks.length === 0 && loaded.memory.length === 0
-      const seedChunk = fresh ? await firstRunSeed.load().catch(() => null) : null
+      const seedChunk = fresh ? await firstRunSeed.load() : null
       if (fresh && !seedChunk) {
         /* the seed did not arrive (offline on the web, or gone after an
-           update): an empty week for now, nothing stored, so the next start
-           seeds it */
+           update): the week starts empty, MEW says so, and works as usual */
         set({
           chat: [mewMsg(NOT_LOADED.seed)],
           chatHasEarlier: false,
@@ -9808,7 +9807,7 @@ export const useMew = create<MewState>((set, get) => {
     async importIcs(fileName: string, text: string) {
       /* the .ics reader is in the calendar chunk; a pick while it can't load
          says so once, and the next pick loads it */
-      const live = calendarLive.ready() ?? (await calendarLive.load().catch(() => null))
+      const live = calendarLive.ready() ?? (await calendarLive.load())
       if (!live) return get().noteNotLoaded(NOT_LOADED.calendarFile)
       const s = get()
       const now = new Date(s.nowMs)
@@ -9877,7 +9876,7 @@ export const useMew = create<MewState>((set, get) => {
       if (!s.settings.googleClientId.trim()) return
       set({ connecting: true, syncError: null })
       try {
-        const live = calendarLive.ready() ?? (await calendarLive.load().catch(() => null))
+        const live = calendarLive.ready() ?? (await calendarLive.load())
         if (!live) {
           set({ syncError: NOT_LOADED.calendarSync })
           return
@@ -9899,7 +9898,7 @@ export const useMew = create<MewState>((set, get) => {
       if (!s.settings.googleClientId.trim()) return
       set({ connecting: true, syncError: null })
       try {
-        const live = calendarLive.ready() ?? (await calendarLive.load().catch(() => null))
+        const live = calendarLive.ready() ?? (await calendarLive.load())
         if (!live) {
           set({ syncError: NOT_LOADED.calendarSync })
           return
@@ -9970,6 +9969,7 @@ export const useMew = create<MewState>((set, get) => {
         try {
           const map = (await storage.loadSyncMap()).filter((e) => e.calId === calId)
           const live = calendarLive.ready() ?? (await calendarLive.load())
+          if (!live) return // offline: the events stay on the remote calendar, like a signed-out cleanup
           const acct = live.googleAccount(get().settings.googleClientId.trim())
           await acct.authorize(false)
           for (const e of map) await acct.deleteEvent(e.calId, e.eventId).catch(() => {})
@@ -9994,7 +9994,7 @@ export const useMew = create<MewState>((set, get) => {
       try {
         /* the first sync waits for the calendar chunk; one that can't load
            backs off like any failed sync and says when it picks up */
-        const chunk = calendarLive.ready() ?? (await calendarLive.load().catch(() => null))
+        const chunk = calendarLive.ready() ?? (await calendarLive.load())
         if (!chunk) {
           set({ lastSyncAt: nowFn(), syncError: NOT_LOADED.calendarSync })
           return

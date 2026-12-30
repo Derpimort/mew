@@ -15,14 +15,11 @@ export function useFirstUse<T>(
   useEffect(() => {
     if (!wanted || mod) return
     let live = true
-    chunk.load().then(
-      (m) => {
-        if (live) setMod(() => m)
-      },
-      () => {
-        if (live) onMissing()
-      }
-    )
+    void chunk.load().then((m) => {
+      if (!live) return
+      if (m) setMod(() => m)
+      else onMissing()
+    })
     return () => {
       live = false
     }
