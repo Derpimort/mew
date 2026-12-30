@@ -344,7 +344,7 @@ import { linkKeys, wholeEvents } from '../domain/calendarLinks'
 import { planAcross, type PlanItem } from '../domain/planAcross'
 import type { ReplyPreviewCtx } from '../domain/replyPreview'
 import { createNotifier, type NotifyActionId } from '../adapters/notify'
-import { logger } from '../adapters/logger'
+import { keyIn, keyProvider, logger, type KeyProvider } from '../adapters/logger'
 import {
   adoptOrphanedExternals,
   healAllDayBlocks,
@@ -1722,6 +1722,11 @@ export interface MewState {
       (as it shows a connect's or a sync's NOT_LOADED.calendarSync). Both
       settle when the chunk lands. */
   calendarReload: string | null
+  /** SEC (task 194, the keys law): the key a held line's "use it as my key"
+      offered, for the provider its shape names. Memory only: Settings fills
+      its field with it, and the owner tests and saves it there. */
+  keyOffer: { provider: KeyProvider; key: string } | null
+  clearKeyOffer(): void
   /** PERF 7 round 3: a Settings calendar tap waits for the calendar chunk.
       The card's chunk controls wait with it (pressed, aria-busy), so a
       second tap during the wait starts nothing; they free once it acts. */
@@ -2185,6 +2190,17 @@ export function mewNoteOf(err: unknown): string | null {
 function choicesMsg(body: string, choices: ChatChoice[]): ChatMessage {
   return { id: uid(), role: 'mew', body, ts: nowFn(), choices: withPreviews(choices) }
 }
+
+/* SEC (task 194, the keys law): a line that carries a key is held at the top
+   of speak, before any write. MEW says one line with two chips, and the line
+   waits here, in memory only and under MEW's message, so a reload lets it go.
+   "send it as typed" marks the line to go once as any line does. */
+const KEY_USE = 'key-use'
+const KEY_SEND = 'key-send'
+const KEY_HELD = 'That looks like a key, so I kept it out of chat and your backups.'
+const KEY_GONE = 'That key left with the reload; paste it again whenever you like.'
+const heldKeys = new Map<string, string>()
+let asTyped: string | null = null
 
 /* SEC 3 (task 115): the changes a turn that read the web offers instead of making,
    in ONE message under its reply (B2): each change on its own line (the session
@@ -12256,6 +12272,7 @@ export const useMew = create<MewState>((set, get) => {
     calendarReload: null,
     calendarLanding: false,
     needsReconnect: false,
+    keyOffer: null,
 
     commandPaletteOpen: false,
     commandPaletteMode: 'command',
@@ -12752,6 +12769,18 @@ export const useMew = create<MewState>((set, get) => {
     async speak(text: string) {
       const trimmed = text.trim()
       if (!trimmed) return
+      /* SEC (task 194): a line that carries a key is held here, before any
+         write, unless the owner tapped "send it as typed" for it */
+      if (trimmed === asTyped) asTyped = null
+      else if (keyIn(trimmed)) {
+        const none = previewOf(dayKey(new Date(get().nowMs)), [])
+        const msg = choicesMsg(KEY_HELD, [
+          { id: KEY_USE, label: 'use it as my key', reply: 'use it as my key', preview: none },
+          { id: KEY_SEND, label: 'send it as typed', reply: 'send it as typed', preview: none },
+        ])
+        heldKeys.set(msg.id, trimmed)
+        return post([msg])
+      }
       /* #131: a typed answer to a live remove ask is that chip's pick — the
          same path as the tap, #94's pick-time re-check included — never a new
          ask or a thought for the inbox */
@@ -13348,6 +13377,19 @@ export const useMew = create<MewState>((set, get) => {
       }))
       const updated = get().chat.find((m) => m.id === msgId)
       if (updated) persistChat([updated]) // delta putChat, same as resolveNudge
+      /* SEC (task 194): a held line's chips. Its line waits in memory only */
+      if (choice.id === KEY_USE || choice.id === KEY_SEND) {
+        const line = heldKeys.get(msgId)
+        heldKeys.delete(msgId)
+        if (!line) return post([mewMsg(KEY_GONE)])
+        if (choice.id === KEY_SEND) {
+          asTyped = line
+          return get().speak(line)
+        }
+        /* Settings fills its field with the key; the owner tests and saves it */
+        const key = keyIn(line)!
+        return set({ page: 'settings', keyOffer: { provider: keyProvider(key), key } })
+      }
       /* SEC 3 (task 115): keeping things as they are changes nothing */
       if (choice.id.startsWith(OFFER_KEEP)) {
         post([
@@ -14531,6 +14573,9 @@ export const useMew = create<MewState>((set, get) => {
     },
     setPage(page) {
       set({ page })
+    },
+    clearKeyOffer() {
+      set({ keyOffer: null })
     },
     setView(view) {
       set({ view })

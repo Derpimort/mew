@@ -14,6 +14,8 @@
    StoragePort/NotifierPort, so a remote-sink adapter can satisfy it later
    without touching a single call site. */
 
+import type { RemoteProvider } from './model/aiAdapter'
+
 export type LogLevel = 'error' | 'warn' | 'info' | 'debug'
 
 /** Structured, redactable fields attached to a log line. */
@@ -34,18 +36,45 @@ export interface LoggerPort {
    1. the KEY name (`anthropicKey`, `openaiKey`, `brainToken`, `apiKey`, …) —
       redact the whole value regardless of what it looks like, so an empty or
       oddly-shaped key never slips through on shape alone;
-   2. the VALUE itself (a `Bearer …` header, an `sk-…`/`sk-ant-…` secret, or
-      any `https://…`/`http://…` URL) — redact wherever it appears, including
-      inside an error message string, since errors routinely embed the request
-      URL or the Authorization header. */
+   2. the VALUE itself (a `Bearer …` header, a provider's key: `sk-…`,
+      `sk-ant-…`, `gbrain_…`, or any `https://…`/`http://…` URL) — redact
+      wherever it appears, including inside an error message string, since
+      errors routinely embed the request URL or the Authorization header. */
 
 const SECRET_KEY = /(key|token|secret|password|authorization|bearer|credential)/i
+
+/** SEC (task 194, the keys law): the key prefixes of every provider MEW takes
+    a key for (ollama takes none). The logger's key redactor below and the
+    chat's hold (`keyIn`) are both built from this one list, so the two keep
+    the same prefixes; each keeps its own length rule. */
+export const KEY_PREFIXES: Record<RemoteProvider | 'brain', readonly string[]> = {
+  anthropic: ['sk-ant-'],
+  openai: ['sk-proj-', 'sk-'],
+  brain: ['gbrain_'],
+}
+export type KeyProvider = keyof typeof KEY_PREFIXES
+/* longest first, so a key reads as the provider its fullest prefix names */
+const PREFIXES = Object.entries(KEY_PREFIXES)
+  .flatMap(([provider, list]) => list.map((prefix) => [prefix, provider as KeyProvider] as const))
+  .sort((a, b) => b[0].length - a[0].length)
+const ANY_PREFIX = `\\b(?:${PREFIXES.map(([prefix]) => prefix).join('|')})`
+/* the chat's shape: twenty or more characters after the prefix, a digit
+   among them, so prose that names a prefix ("the sk-ant- prefix") goes
+   through, and a key inside a link or a sentence is still seen */
+const CHAT_KEY = new RegExp(`${ANY_PREFIX}(?=[\\w-]*\\d)[\\w-]{20,}`)
+
+/** The key a chat line carries, if any (task 194). */
+export const keyIn = (line: string): string | null => CHAT_KEY.exec(line)?.[0] ?? null
+
+/** The provider a key's prefix names. */
+export const keyProvider = (key: string): KeyProvider =>
+  (PREFIXES.find(([prefix]) => key.startsWith(prefix)) ?? PREFIXES[0])[1]
 
 const REDACTORS: Array<{ type: string; re: RegExp }> = [
   // Bearer tokens, with or without the value glued on
   { type: 'bearer', re: /Bearer\s+[\w.\-~+/=]+/gi },
-  // Anthropic / OpenAI style secret keys
-  { type: 'key', re: /\bsk-[A-Za-z0-9_-]{6,}/g },
+  // the providers' secret keys (KEY_PREFIXES), from six characters on
+  { type: 'key', re: new RegExp(`${ANY_PREFIX}[A-Za-z0-9_-]{6,}`, 'g') },
   // any absolute URL (model endpoints, brain sidecar, OAuth redirects)
   { type: 'url', re: /https?:\/\/[^\s'"]+/gi },
 ]

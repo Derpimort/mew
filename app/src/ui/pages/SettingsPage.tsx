@@ -1414,9 +1414,23 @@ const SIDECAR_STATE: Record<
   },
 }
 
+/* SEC (task 194): a brain key held from the chat box, while its row is hidden */
+const BRAIN_KEY_WAITS =
+  "Your brain's serve key goes here once serve mode is on; the key waits here until you reload."
+
 export function PrivacyModelCard() {
   const settings = useMew((s) => s.settings)
   const updateSettings = useMew((s) => s.updateSettings)
+  /* SEC (task 194): a key held from the chat box, offered for the provider its
+     shape names. Its field opens with it, and the owner tests and saves it */
+  const keyOffer = useMew((s) => s.keyOffer)
+  const clearKeyOffer = useMew((s) => s.clearKeyOffer)
+  const brainOffer = keyOffer?.provider === 'brain' ? keyOffer.key : null
+  const serveRow = settings.brainEnabled && settings.brainMode !== 'sidecar'
+  const waitsRef = useRef<HTMLSpanElement>(null)
+  useEffect(() => {
+    if (brainOffer) waitsRef.current?.scrollIntoView?.({ block: 'center' })
+  }, [brainOffer])
   const exportData = useMew((s) => s.exportData)
   const restoreFile = useMew((s) => s.restoreFile)
   /* DATA-SAFETY m2: what the restore picker said, shown where the tap was */
@@ -1739,6 +1753,11 @@ export function PrivacyModelCard() {
           />
         </span>
       </SetRow>
+      {brainOffer && !serveRow && (
+        <SetRow t="Serve key" s={BRAIN_KEY_WAITS}>
+          <span ref={waitsRef} />
+        </SetRow>
+      )}
       {/* the built-in brain's live state — connected / starting / restarting /
           unavailable ("on device only"). Rendered whenever the shell has
           reported a beat and the user hasn't opted into their own endpoint, so
@@ -1765,21 +1784,22 @@ export function PrivacyModelCard() {
           />
         </SetRow>
       )}
-      {settings.brainEnabled && settings.brainMode !== 'sidecar' && (
+      {serveRow && (
         <SetRow
           t="Serve key"
           s="Sent only to your gbrain serve (Authorization: Bearer). Stays on this device — backups never carry it. Blank is fine for a local, unauthed serve."
         >
-          {editingBrainToken ? (
+          {editingBrainToken || brainOffer ? (
             <span className="keyfield">
               <input
                 autoFocus
                 type="password"
                 placeholder="serve API key"
-                defaultValue={settings.brainToken}
+                defaultValue={brainOffer ?? settings.brainToken}
                 onBlur={(e) => {
                   updateSettings({ brainToken: e.target.value.trim() })
                   setEditingBrainToken(false)
+                  if (brainOffer) clearKeyOffer()
                 }}
                 onKeyDown={(e) => {
                   if (e.key === 'Enter') (e.target as HTMLInputElement).blur()
@@ -1886,6 +1906,21 @@ export function PrivacyModelCard() {
           onDone={(key) => {
             updateSettings(provider === 'openai' ? { openaiKey: key } : { anthropicKey: key })
             setSetupOpen(false)
+          }}
+        />
+      )}
+      {keyOffer && keyOffer.provider !== 'brain' && (
+        <ApiKeySetupFlow
+          provider={keyOffer.provider}
+          model={keyOffer.provider === 'openai' ? settings.openaiModel : settings.anthropicModel}
+          initialStep={2}
+          initialKey={keyOffer.key}
+          onClose={clearKeyOffer}
+          onDone={(key) => {
+            updateSettings(
+              keyOffer.provider === 'openai' ? { openaiKey: key } : { anthropicKey: key }
+            )
+            clearKeyOffer()
           }}
         />
       )}
