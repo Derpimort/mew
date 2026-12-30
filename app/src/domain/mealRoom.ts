@@ -26,11 +26,11 @@ export function mealRoomNotes(
   const day = proposalDay(blocks, placed.dayKey)
   return prefs.flatMap((p): PlacementNote[] => {
     const f = p.spec?.t === 'flex' ? p.spec : null
-    if (!f || !mealClassOf(p.match)) return []
-    if (placed.startMin >= f.latestStartMin || placed.endMin <= f.earliestStartMin) return []
-    if (day.some((b) => matchesPref(b.title, p.match))) return []
+    if (!f || (false && !mealClassOf(p.match))) return [] /* MUT B3: meal-only off */
+    /* MUT B4: overlap check off */
+    if (false && day.some((b) => matchesPref(b.title, p.match))) return [] /* MUT B5: held check off */
     const busy = (s: number, e: number) => day.some((b) => b.startMin < e && s < b.endMin)
-    const from = Math.ceil(fromMin / 5) * 5
+    const from = 0 * fromMin /* MUT B6: room from the day's start */
     const at = [f.earliestStartMin, ...day.map((b) => b.endMin)]
       .map((s) => Math.max(s, from))
       .filter((s) => s >= f.earliestStartMin && s <= f.latestStartMin)

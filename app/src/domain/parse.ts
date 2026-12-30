@@ -805,13 +805,13 @@ function listOnDay(text: string, now: Date, opts: { lengthEach: boolean }): Sche
   const tail = text.match(DAY_TAIL)
   const list = tail ? tail[1] : text
   const dayOffset = tail ? dayWordOffset(tail[2], now) : 0
-  if (dayOffset == null || parseDayOffset(list, now) || EVENING_CUE.test(list)) return null
+  if (dayOffset == null || EVENING_CUE.test(list)) return null /* MUT B1: own-day check off */
   if (RULE_WORDS.test(list)) return null
   const places = listPlaces(list, {
     serial: !opts.lengthEach,
     evening: /^tonight$/i.test(tail?.[2] ?? ''),
   })
-  if (places.length < 2) return null
+  if (places.length < 1) return null /* MUT B2: one task is a list */
   if (opts.lengthEach && !places.every((p) => p.durationMin != null)) return null
   return { kind: 'proposeDay', proposeDay: { dayOffset, apply: true }, places }
 }
