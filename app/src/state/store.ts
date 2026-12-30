@@ -6825,6 +6825,22 @@ export const useMew = create<MewState>((set, get) => {
   /* completions through CHAT celebrate in the reply itself — the celebrate
      nudge stays quiet so one mew speaks once (UI clicks still get the nudge) */
   let chatCompletion = false
+  /** task 78 (M12): a done block's own completion: the row that names its
+      block, or, for a row written before rows named one, the row of its
+      check-off moment, then the day and length the older matcher used.
+      `taken` keeps several same-shaped mews apart. */
+  function completionOf(
+    b: Block,
+    memory: readonly MemoryEvent[],
+    taken: ReadonlySet<string> = new Set()
+  ): MemoryEvent | undefined {
+    const done = [...memory].reverse().filter((e) => e.kind === 'completed' && !taken.has(e.id))
+    return (
+      done.find((e) => e.blockId === b.id) ??
+      done.find((e) => !e.blockId && e.ts === b.completedAt && e.dayKey === b.dayKey) ??
+      done.find((e) => !e.blockId && e.dayKey === b.dayKey && e.plannedMin === week.duration(b))
+    )
+  }
 
   /* a nudge is reflection, not an interrupt (#115): while a turn is in flight
      the executors' nudges park here instead of splicing into the live stream;
@@ -6903,6 +6919,9 @@ export const useMew = create<MewState>((set, get) => {
     blocks: Map<string, { sig: string; title: string; status: string; external: boolean }>
     captures: Map<string, { status: string; title: string }>
     mews: Set<string>
+    /** task 78 (M2): memory as the change left it, so its undo takes back
+        the rows the change wrote and leaves every row written since */
+    memory: MewState['memory']
   }
   let undoLeft: WeekMark | null = null
   function weekMark(): WeekMark {
@@ -6933,6 +6952,7 @@ export const useMew = create<MewState>((set, get) => {
       ),
       captures: new Map(s.captures.map((c) => [c.id, { status: c.status, title: c.title }])),
       mews: new Set(s.memory.filter((e) => e.kind === 'completed').map((e) => e.id)),
+      memory: s.memory,
     }
   }
   /* Task 103: stored blocks a rule names apart from work leave work once that
@@ -6979,14 +6999,27 @@ export const useMew = create<MewState>((set, get) => {
   /** "put them back": the blocks the pass moved that still wear its tag count
       as work again, as the owner's, so no later pass moves them; one undo step */
   function putLifeBack(ids: Set<string>): void {
+    const back = new Set(
+      get()
+        .blocks.filter((b) => ids.has(b.id) && b.tag !== 'work' && b.tagBy !== 'owner')
+        .map((b) => b.id)
+    )
+    /* task 78 (5824 b): a tap that changes nothing takes no undo step, so
+       the owner's last undo stays where it was */
+    if (!back.size) {
+      const own = get().blocks.filter((b) => ids.has(b.id) && b.tag !== 'work')
+      const one = own.length === 1
+      post([
+        mewMsg(
+          own.length
+            ? `${movedTitles(own)} keep${one ? 's' : ''} the tag you gave ${one ? 'it' : 'them'}, so everything stays as it is.`
+            : 'Those blocks count as work already, so everything stays as it is.'
+        ),
+      ])
+      return
+    }
     snapshotForUndo()
     const line = runChange('batch', { query: 'put them back' }, () => {
-      const back = new Set(
-        get()
-          .blocks.filter((b) => ids.has(b.id) && b.tag !== 'work' && b.tagBy !== 'owner')
-          .map((b) => b.id)
-      )
-      if (!back.size) return 'Those blocks count as work already, so everything stays as it is.'
       const moved = get().blocks.filter((b) => back.has(b.id))
       setBlocks(
         get().blocks.map((b) =>
@@ -7266,25 +7299,13 @@ export const useMew = create<MewState>((set, get) => {
     if (!targets.length) return
     snapshotForUndo()
     const todayKey = dayKey(new Date(s.nowMs))
-    /* drop each removed DONE block's completion event — one per block, matched
-       the way toggleComplete's un-complete does (dayKey + planned length), each
-       used once so several same-shaped mews don't collapse to one drop */
-    const usedEv = new Set<string>()
+    /* drop each removed DONE block's completion event — its own, matched the
+       way toggleComplete's un-complete does (completionOf), each used once so
+       several same-shaped mews don't collapse to one drop */
     const dropEv = new Set<string>()
     for (const b of targets.filter((x) => x.status === 'done')) {
-      const ev = [...s.memory]
-        .reverse()
-        .find(
-          (e) =>
-            e.kind === 'completed' &&
-            e.dayKey === b.dayKey &&
-            e.plannedMin === week.duration(b) &&
-            !usedEv.has(e.id)
-        )
-      if (ev) {
-        usedEv.add(ev.id)
-        dropEv.add(ev.id)
-      }
+      const ev = completionOf(b, s.memory, dropEv)
+      if (ev) dropEv.add(ev.id)
     }
     const keep = new Set(ids)
     const kept = s.blocks.filter((b) => !keep.has(b.id))
@@ -10246,7 +10267,8 @@ export const useMew = create<MewState>((set, get) => {
       preMutationSnapshot = null
       return `undo reaches the change from your message just before this one, and everything on the week stays as it stands — name what to put back and I'll move it directly.`
     }
-    const since = changedSince(undoLeft)
+    const left = undoLeft
+    const since = changedSince(left)
     if (since.length) {
       /* #130: restoring the snapshot would sweep these back too — decline, change nothing */
       preMutationSnapshot = null
@@ -10267,13 +10289,28 @@ export const useMew = create<MewState>((set, get) => {
     const addedCaptureIds = s.captures
       .filter((c) => !snap.captures.some((p) => p.id === c.id))
       .map((c) => c.id)
-    const snapMemIds = new Set(snap.memory.map((e) => e.id))
-    const liveMemIds = new Set(s.memory.map((e) => e.id))
-    const droppedMemIds = [...liveMemIds].filter((id) => !snapMemIds.has(id)) // notes this call logged → drop
-    /* events the call DELETED (a done-block removal drops its completion, #334)
-       must be re-put, not just restored in state — else undo brings the mew back
-       on screen but a reload loses it again. */
-    const restoredMem = snap.memory.filter((e) => !liveMemIds.has(e.id))
+    /* task 78 (M2): memory goes back only where this step changed it, read
+       from the memory the step left (its mark) against the snapshot. A rule
+       saved in the console, another device's merged day, a nudge's outcome or
+       the overnight fold written since all stay (m6: the fold's summary is
+       counted once). */
+    const snapMem = new Map(snap.memory.map((e) => [e.id, e]))
+    const leftMem = new Map(left.memory.map((e) => [e.id, e]))
+    const liveMem = new Map(s.memory.map((e) => [e.id, e]))
+    const stepRows = left.memory.filter((e) => !snapMem.has(e.id)) // this step logged them
+    const droppedMemIds = stepRows.map((e) => e.id).filter((id) => liveMem.has(id))
+    /* events the step DELETED (a done-block removal drops its completion, #334)
+       or changed come back as they stood, and are re-put, not just restored in
+       state — else undo brings the mew back on screen but a reload loses it */
+    const restoredMem = snap.memory.filter((e) => leftMem.get(e.id) !== e)
+    const restoredIds = new Set(restoredMem.map((e) => e.id))
+    const droppedIds = new Set(droppedMemIds)
+    const memoryBack = [
+      ...snap.memory.flatMap((e) =>
+        restoredIds.has(e.id) ? [e] : liveMem.has(e.id) ? [liveMem.get(e.id)!] : []
+      ),
+      ...s.memory.filter((e) => !snapMem.has(e.id) && !droppedIds.has(e.id)),
+    ]
     /* a "start my day at" tap: the start it moved comes back (task 100) */
     const hours = plannableOf(s.settings)
     const startBack =
@@ -10296,7 +10333,7 @@ export const useMew = create<MewState>((set, get) => {
 
     /* restore the live state in one pass, then mirror to storage. nowMs ticks
        with the change so liveNow/the dial reflect the rollback this frame. */
-    set({ blocks: snap.blocks, captures: snap.captures, memory: snap.memory, nowMs: nowFn() })
+    set({ blocks: snap.blocks, captures: snap.captures, memory: memoryBack, nowMs: nowFn() })
     persistBlocks(snap.blocks)
     /* slice 1b: a calendar event the owner moved became MEW's own copy and its
        source was tombstoned; undo brings the event back, so the next sync keeps
@@ -10319,7 +10356,6 @@ export const useMew = create<MewState>((set, get) => {
        outbox carries that to the brain; with the switch off, the brain holds
        the mirror's copy, so the undo puts it back too (undoOffMirror). */
     const touched = new Map<string, Pick<PrefPayload, 'kind' | 'match'>>()
-    const stepRows = s.memory.filter((x) => !snapMemIds.has(x.id))
     for (const e of [...stepRows, ...restoredMem])
       if ((e.kind === 'preference' || e.kind === 'forgotten_pref') && e.pref)
         touched.set(prefKey(e.pref), e.pref)
@@ -11630,25 +11666,23 @@ export const useMew = create<MewState>((set, get) => {
     toggleComplete(blockId: string) {
       const s = get()
       const target = s.blocks.find((b) => b.id === blockId)
-      if (!target) return
+      if (!target || (target.status !== 'done' && target.status !== 'open')) return
+      /* the tip walk (task 78): a check-off on the card or from a notification
+         is a change of its own, so "undo that" next takes it back; a chat
+         turn's check-off rides the turn's own step */
+      const own = !chatCompletion
+      if (own) snapshotForUndo()
       if (target.status === 'done') {
-        /* a misclick undo — remove the matching completion event too */
-        const evIdx = [...s.memory]
-          .reverse()
-          .find(
-            (e) =>
-              e.kind === 'completed' &&
-              e.dayKey === target.dayKey &&
-              e.plannedMin === week.duration(target)
-          )
+        /* a misclick undo — its own completion event goes too, on disk (M12) */
+        const ev = completionOf(target, s.memory)
         setBlocks(week.uncomplete(s.blocks, blockId))
-        if (evIdx) {
-          set((st) => ({ memory: st.memory.filter((e) => e.id !== evIdx.id) }))
-          if (brainRecordsOn()) void records.remove([evIdx.id]).catch(() => {})
+        if (ev) {
+          set((st) => ({ memory: st.memory.filter((e) => e.id !== ev.id) }))
+          persistDeleteMemory([ev.id])
         }
+        if (own) markUndoLeft()
         return
       }
-      if (target.status !== 'open') return
       const nowMs = nowFn()
       setBlocks(week.complete(s.blocks, blockId, nowMs))
       ingestBlockEvent(target, 'completed', minOfDay(new Date(nowMs)), nowMs)
@@ -11662,9 +11696,11 @@ export const useMew = create<MewState>((set, get) => {
         startMin: target.startMin,
         endMin: target.endMin,
         ...(target.attention ? { attention: target.attention } : {}), // #327 detection fuel
+        blockId: target.id,
         ts: nowMs,
       })
       set({ celebratePulse: nowMs })
+      if (own) markUndoLeft()
       const done = { ...target, status: 'done' as const, completedAt: nowMs }
       fireEventNudges({ justCompleted: done })
     },

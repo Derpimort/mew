@@ -1012,8 +1012,10 @@ export async function runTool(name: string, input: unknown, exec: ToolExecutor):
     }
     case 'clear_blocks': {
       const scopes = ['today', 'tomorrow', 'week', 'upcoming'] as const
-      const scope = scopes.includes(o.scope as never) ? (o.scope as 'upcoming') : 'upcoming'
-      return exec.clear(scope)
+      /* task 78 (m7): a scope it cannot read clears nothing; the owner names it */
+      if (!scopes.includes(o.scope as never))
+        return 'Say which to clear: today, tomorrow, the rest of this week or everything upcoming.'
+      return exec.clear(o.scope as (typeof scopes)[number])
     }
     case 'remember': {
       const kind = PREF_KINDS.includes(o.kind as PrefKind) ? (o.kind as PrefKind) : 'fact'

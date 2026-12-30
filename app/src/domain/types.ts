@@ -417,6 +417,9 @@ export interface MemoryEvent {
   /** whether the completed block held your focus or ran in the background —
       the fourth signal repetition-learning reads (#327). undefined ⇒ focus. */
   attention?: 'focus' | 'background'
+  /** task 78 (M12): the block a completion belongs to, so its un-complete
+      takes back its own (rows written before it match by their moment) */
+  blockId?: string
   nudgeType?: NudgeId
   outcome?: 'accepted' | 'declined' | 'ignored'
   /* preference payload (kind:'preference') */
