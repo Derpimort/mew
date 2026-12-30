@@ -3189,25 +3189,33 @@ export const useMew = create<MewState>((set, get) => {
   const queueBackup = (wait = 30_000) => {
     if (!isTauri() || following) return
     backupDirty = true
-    const due = Date.now() + wait
-    if (backupTimer) {
-      if (due >= backupDue) return
-      clearTimeout(backupTimer)
-    }
+    /* the sooner of the asks, on a timer armed afresh at each one, so the
+       backup that waits always has a live timer (task 188: under a hold the
+       way out leaves it waiting; a test harness that discards its pending
+       timers leaves no handle that could hold a later ask back) */
+    const now = Date.now()
+    const due = backupTimer && backupDue > now ? Math.min(backupDue, now + wait) : now + wait
+    if (backupTimer) clearTimeout(backupTimer)
     backupDue = due
     backupTimer = setTimeout(() => {
       backupTimer = null
       void flushBackup()
-    }, wait)
+    }, due - now)
   }
-  /* a write under way counts as work: the exit waits for it to land */
-  registerCloseFlush(() => backupDirty || backupsUnderWay > 0, flushBackup)
-  /* a reload and an update's restart write the backup that waits too. A
-     disk DS-1 holds (an offer open, or a backup kept first) stays as it is
-     for the start that reads it: the page that goes keeps no copy and moves
-     no offer through the shell (PERF 6: a reload is what brings the shell's
-     calls, and the start after it keeps and offers the backup) */
-  beforeLeave(() => (get().settings.backupHold ? Promise.resolve() : flushBackup()))
+  /* every way out (the window's close, the shell's exit, a reload, an
+     update's restart) writes the backup that waits. A disk DS-1 holds (an
+     offer open, or a backup kept first) stays as it is for the start that
+     reads it: the way out keeps no copy and moves no offer (#341's round 4
+     (e) for a reload; PERF 6: a reload is what brings the shell's calls, and
+     the start after it keeps and offers the backup). The shell's close and
+     exit carry the same check (task 188, the second of the two to land). A
+     write already under way still lands first (m4). */
+  const flushOnTheWayOut = () => (get().settings.backupHold ? backupsLanded() : flushBackup())
+  registerCloseFlush(
+    () => backupsUnderWay > 0 || (backupDirty && !get().settings.backupHold),
+    flushOnTheWayOut
+  )
+  beforeLeave(flushOnTheWayOut)
   queueBackupSoon = queueBackup
   /* DS-1: the backup door's own lines; a new offer answers any earlier one */
   sayBackup = (message, settled) => {
