@@ -62,6 +62,8 @@ const LAZY: { module: string; loader: string }[] = [
   { module: 'adapters/model/rules.ts', loader: 'adapters/model/keylessChunk.ts' },
   { module: 'adapters/model/lineReads.ts', loader: 'adapters/model/keylessChunk.ts' },
   { module: 'domain/chipEffect.ts', loader: 'adapters/model/keylessChunk.ts' },
+  /* PERF 5 (task 63): Motion's animation features, loaded after the first paint */
+  { module: 'ui/motion/motionFeatures.ts', loader: 'ui/motion/lazyFeatures.ts' },
   /* PERF 25 (task 204): the tool executors, loaded at idle once the week is on
      screen, and the modules only they import */
   { module: 'state/executors.ts', loader: 'state/executorsChunk.ts' },

@@ -144,10 +144,13 @@ export function claudeRouteView(
   }
   /* the owner's tap: the two set aside, said as the owner chose, with the chip back */
   if (tapped) {
+    /* MEW sees a gateway in its own environment only, and one in Claude Code's own
+       settings decides the billing, so the line ends as the offer does (the second look,
+       ruled) */
     if (isPlanMethod(method))
       return {
         said: null,
-        note: `${SET_ASIDE_LINE}, so these turns count toward your plan. Your shell and your Claude Code settings stay as they are.`,
+        note: `${SET_ASIDE_LINE}, and your shell and your Claude Code settings stay as they are. Claude Code then signs in with your plan wherever its own settings send it.`,
         chip: 'back',
       }
     if (probe.loggedIn && method === TOKEN_METHOD)
@@ -219,7 +222,7 @@ export const CLAUDE_NOTE_CODES = [
     elsewhere carries a line: where its turns are billed, and the step in Claude Code itself
     that puts them on the plan. The values are Claude Code's own (`claude auth status`); one
     with no words here reads plainly. */
-export const CLAUDE_SIGN_INS: Record<string, { said: string; note?: string }> = {
+export const CLAUDE_SIGN_INS: Record<string, { said: string; note?: string; check?: true }> = {
   'claude.ai': { said: 'signed in with your Claude plan' },
   /* review round 3: a token from claude setup-token and an ANTHROPIC_AUTH_TOKEN both report
      'oauth_token' (measured on 2.1.336), so a token is said as one, with both readings */
@@ -229,14 +232,16 @@ export const CLAUDE_SIGN_INS: Record<string, { said: string; note?: string }> = 
   api_key: {
     said: 'signed in with a Claude Console API key',
     note: 'Turns through Claude Code here are billed to that API key. For your Claude plan, run claude auth logout and then claude auth login in a terminal, sign in with your Claude account, and come back to MEW. If your Claude Code settings set ANTHROPIC_API_KEY in their env, take it out there as well.',
+    check: true,
   },
   api_key_helper: {
     said: 'signed in with the key from apiKeyHelper',
     note: 'Claude Code here takes its key from apiKeyHelper in its settings, and turns through it are billed to that key. For your Claude plan, remove apiKeyHelper from your Claude Code settings, or ask whoever manages them, then come back to MEW.',
+    check: true,
   },
   third_party: {
     said: 'signed in through a cloud provider',
-    note: 'Claude Code here runs through the cloud provider a CLAUDE_CODE_USE_… variable sets, and turns through it are billed there. For your Claude plan, take that variable out of your environment and your Claude Code settings, then restart MEW.',
+    note: 'Claude Code here runs through the cloud provider that a CLAUDE_CODE_USE_… variable sets, and turns through it are billed there. For your Claude plan, take that variable out of your environment and your Claude Code settings, then restart MEW.',
   },
 }
 
@@ -253,6 +258,16 @@ export function claudeSignedIn(authMethod?: string | null, said?: string | null)
     or null. */
 export function claudeSignInNote(authMethod?: string | null, note?: string | null): string | null {
   return note ?? signIn(authMethod)?.note ?? null
+}
+
+/** Whether Check again stays beside that line: the route's flag where the route has the
+    line, else the sign-in's. Each step that ends "come back to MEW" carries it (the second
+    look, ruled). */
+export function claudeSignInCheck(
+  authMethod: string | null | undefined,
+  view: Pick<ClaudeRouteView, 'note' | 'check'>
+): boolean {
+  return view.note ? !!view.check : !!signIn(authMethod)?.check
 }
 
 /* Fix lines Rust's claude_start answers with, passed to the user as written. Tauri rejects

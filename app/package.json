@@ -20,6 +20,7 @@
     "shoot": "node scripts/shoot.mjs",
     "shoot:overlap": "node scripts/shoot-overlap.mjs",
     "shoot:focusview": "node scripts/shoot-focusview.mjs",
+    "shoot:curtain": "node scripts/shoot-curtain.mjs",
     "perf:focus": "node scripts/perf-focus.mjs",
     "perf:week": "node scripts/perf-week.mjs",
     "shoot:onboarding": "node scripts/shoot-onboarding.mjs",

@@ -14,6 +14,7 @@ import {
   checkClaude,
   claudeProbeState,
   claudeRouteView,
+  claudeSignInCheck,
   claudeSignInNote,
   claudeSignedIn,
   isClaudePlanModel,
@@ -105,6 +106,7 @@ export function ClaudePlanAccessCard({
   /* task 208: the route's words first, else those for the sign-in Claude Code reports */
   const method = probe?.authMethod
   const note = claudeSignInNote(method, view.note)
+  const check = claudeSignInCheck(method, view)
   /* one chip checks again (MEW also checks when its window gets focus back) */
   const checkChip = onCheck && (
     <Button variant="chip" size="sm" onClick={onCheck} disabled={checking}>
@@ -153,8 +155,9 @@ export function ClaudePlanAccessCard({
           </p>
           {note && <p className="rs plan-fix">{codeNote(note)}</p>}
           {routeChip}
-          {/* the line's step sends the owner to a terminal: Check again stays beside it */}
-          {view.check && checkChip}
+          {/* the line's step sends the owner to a terminal or their settings: Check again
+              stays beside it */}
+          {check && checkChip}
           {/* the model choice shows once the route can run, so every pick here is one a
               turn can use */}
           <label className="rs plan-model">
