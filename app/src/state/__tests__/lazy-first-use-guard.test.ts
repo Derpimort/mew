@@ -47,6 +47,13 @@ const LAZY: { module: string; loader: string }[] = [
      MainPage; Settings) import. The build's `app` group takes every module on
      the entry's static chain, so this guard is what keeps it in their chunk. */
   { module: 'adapters/model/validate.ts', loader: 'ui/pages/MainPage.tsx' },
+  /* PERF 8 (task 119): the keyless floor, loaded at the start: the grammar,
+     the rules floor and its line reads (task 144), and the chip resolver */
+  { module: 'adapters/model/keylessFloor.ts', loader: 'adapters/model/keylessChunk.ts' },
+  { module: 'domain/parse.ts', loader: 'adapters/model/keylessChunk.ts' },
+  { module: 'adapters/model/rules.ts', loader: 'adapters/model/keylessChunk.ts' },
+  { module: 'adapters/model/lineReads.ts', loader: 'adapters/model/keylessChunk.ts' },
+  { module: 'domain/chipEffect.ts', loader: 'adapters/model/keylessChunk.ts' },
 ]
 
 function sourceFiles(dir: string): string[] {
