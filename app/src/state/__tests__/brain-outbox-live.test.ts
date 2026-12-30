@@ -14,7 +14,11 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { createGbrainHttp } from '../../adapters/brain/gbrainHttp'
 import { parseRecord } from '../../adapters/brain/records'
 import { recordHash, slugOfRef } from '../../adapters/brain/recordRender'
-import { NO_SYNC_STATE, createMemoryOutboxLedger } from '../../adapters/brain/syncStore'
+import {
+  NO_SYNC_STATE,
+  createMemoryOutboxLedger,
+  type OutboxTables,
+} from '../../adapters/brain/syncStore'
 import type { BrainRecordPage } from '../../adapters/brain/types'
 import { consolidate, isDayEvent, isoWeekKey } from '../../domain/memory'
 import { refsOf } from '../../domain/memorySync'
@@ -285,6 +289,106 @@ describe.skipIf(!LIVE)('the brain outbox, live on the pinned gbrain', () => {
     const rows = a.memory.filter((event) => event.id.includes(run))
     console.log(
       `ok two devices, two nights: ${JSON.stringify({ totals: [a.total(), b.total()], rows })}`
+    )
+  }, 60_000)
+  it('a copied profile takes its own id the first time it reads a page the other copy wrote, and a first listing or a re-listing takes none', async () => {
+    const key = `endpoint:${URL_}`
+    const id = `d-live-x-${run}`
+    const install = (tables: OutboxTables) => {
+      const ledger = createMemoryOutboxLedger(tables)
+      let local = [...ledger.tables.memory.values()]
+      const outbox = createBrainOutbox({
+        openLedger: () => ledger,
+        brain,
+        brainKey: () => key,
+        brainOn: () => true,
+        link: () => URL_,
+        memory: () => local,
+        mergeEvents: async (day, events) => {
+          local = [
+            ...local.filter((event) => !isDayEvent(event) || event.dayKey !== day),
+            ...events,
+          ]
+          return true
+        },
+        ready: () => true,
+        now: () => Date.now(),
+      })
+      return {
+        ledger,
+        outbox,
+        get memory() {
+          return local
+        },
+        async save(event: MemoryEvent) {
+          const stamped = { ...event, ...outbox.origin() }
+          local = [...local, stamped]
+          await outbox.save([stamped])
+        },
+        drain: () => outbox.drain(true),
+      }
+    }
+    /* a copied profile: the same rows, the same ledger, so the same id */
+    const copy = (t: Required<OutboxTables>): Required<OutboxTables> => {
+      const clone = <K, V>(m: Map<K, V>) => new Map([...m].map(([k, v]) => [k, structuredClone(v)]))
+      return {
+        memory: clone(t.memory),
+        dirty: clone(t.dirty),
+        base: clone(t.base),
+        kv: clone(t.kv),
+      }
+    }
+    const done = (name: string, dayKey: string): MemoryEvent => ({
+      id: `${run}-${name}`,
+      ts: Date.now(),
+      kind: 'completed',
+      dayKey,
+      title: name,
+    })
+
+    const x = install({ memory: new Map(), kv: new Map([['deviceId', id]]) })
+    joined(x.ledger)
+    await x.drain()
+    await x.save(done('copy-e0', '2026-11-02'))
+    await x.drain()
+    const y = install(copy(x.ledger.tables))
+    expect(await y.ledger.deviceId()).toBe(id)
+
+    /* X writes on its day; Y reads that page, which it never put */
+    await x.save(done('copy-e1', '2026-11-03'))
+    await x.drain()
+    await y.drain()
+    const fresh = await y.ledger.deviceId()
+    expect(fresh).not.toBe(id)
+    expect(y.memory.map((e) => e.id)).toContain(`${run}-copy-e1`)
+    /* Y's day goes under its own id, and X reads it as another device's */
+    await y.save(done('copy-e2', '2026-11-04'))
+    await y.drain()
+    expect(await pageOn(slugOfRef({ rec: 'events', day: '2026-11-04' }, fresh))).toMatchObject({
+      events: [expect.objectContaining({ id: `${run}-copy-e2`, by: fresh })],
+    })
+    await x.drain()
+    expect(x.memory.map((e) => e.id)).toContain(`${run}-copy-e2`)
+    /* the adapter lists again what changed just before its cursor: a page
+       already read is no news, so both keep their ids */
+    for (let i = 0; i < 2; i++) {
+      await x.drain()
+      await y.drain()
+    }
+    expect(await x.ledger.deviceId()).toBe(id)
+    expect(await y.ledger.deviceId()).toBe(fresh)
+
+    /* a first listing (as after a restore: nothing landed, nothing read)
+       finds X's own pages and keeps the id, then and on the next listing */
+    const restoredTables = copy(x.ledger.tables)
+    restoredTables.base.clear()
+    restoredTables.kv.delete('brainRemoteLogs')
+    const z = install(restoredTables)
+    await z.drain()
+    await z.drain()
+    expect(await z.ledger.deviceId()).toBe(id)
+    console.log(
+      `ok copied profile: ${JSON.stringify({ shared: id, copyTook: fresh, xKept: await x.ledger.deviceId(), firstListingKept: await z.ledger.deviceId() })}`
     )
   }, 60_000)
 })
