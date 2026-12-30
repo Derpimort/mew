@@ -3,8 +3,11 @@
    fakeDb.refuse; a real QuotaExceededError aborting a Dexie transaction reaches the keeper in
    none. The full disk is CDP's Storage.overrideQuotaForOrigin (quotaSize 0) on the page's own
    origin; the room comes back by the same call without a size.
-   Seed, proved before the assert: with the quota at 0, the memo typed is on screen (the Week)
-   and NOT in a raw IndexedDB read, so the refusal is real and the case cannot pass vacuously.
+   Seed, proved before the assert: with the quota at 0, a probe write to a database of the
+   spec's own is refused (QuotaExceededError) before the memo is typed: on the first run
+   (#383, e2e 52822975794) a write made 0.1 s after the override still landed. Then the memo
+   typed is on screen (the Week) and NOT in a raw IndexedDB read, so the refusal is real and the
+   case cannot pass vacuously.
    Then: the Settings download holds the memo (an export lays the held rows over the copy);
    the quota lifted, a raw read finds it (the keeper's retries: 1 s, 5 s, 15 s after the
    refusal; the room is given back before the second); a reload shows it on the Week. The held
@@ -85,6 +88,30 @@ function storedBlocks(p: Page): Promise<AnyRow[]> {
   )
 }
 const hasMemo = (rows: AnyRow[]) => rows.some((b) => String(b.title).includes(MEMO))
+/** a 1 MB put to a database of the spec's own ("quota-probe", never MEW's): what the disk
+    answers, 'written' or the error's name */
+const probeWrite = (p: Page) =>
+  p.evaluate(
+    () =>
+      new Promise<string>((resolve) => {
+        const req = indexedDB.open('quota-probe')
+        req.onupgradeneeded = () => req.result.createObjectStore('p')
+        req.onerror = () => resolve(req.error?.name ?? 'open failed')
+        req.onsuccess = () => {
+          const db = req.result
+          const tx = db.transaction('p', 'readwrite')
+          tx.objectStore('p').put(new Uint8Array(1 << 20), performance.now())
+          tx.oncomplete = () => {
+            db.close()
+            resolve('written')
+          }
+          tx.onabort = () => {
+            db.close()
+            resolve(tx.error?.name ?? 'aborted')
+          }
+        }
+      })
+  )
 
 async function say(page: Page, text: string) {
   const box = page.getByLabel('compose message to MEW')
@@ -98,7 +125,7 @@ const view = (page: Page, name: 'Focus' | 'Week') =>
 const memoOnWeek = (page: Page) => page.locator(`.wk-grid .nxb-blk[aria-label*="${MEMO}"]`)
 
 test.describe('a write refused by a full disk (task 213, case 3)', () => {
-  test.describe.configure({ timeout: 45_000 })
+  test.describe.configure({ timeout: 90_000 })
   let refused: string[] = []
   let errs: ReturnType<typeof watch>
   test.beforeEach(async ({ context, page }) => {
@@ -119,9 +146,16 @@ test.describe('a write refused by a full disk (task 213, case 3)', () => {
     const cdp = await page.context().newCDPSession(page)
     const origin = new URL(page.url()).origin
     expect(hasMemo(await storedBlocks(page)), 'no memo before').toBe(false)
+    expect(await probeWrite(page), 'a probe write lands while there is room').toBe('written')
 
-    /* the action: the disk is full, then the memo is typed */
+    /* the action: the disk is full (proved: a probe write is refused), then the memo is typed */
     await cdp.send('Storage.overrideQuotaForOrigin', { origin, quotaSize: 0 })
+    await expect
+      .poll(() => probeWrite(page), {
+        message: 'the full disk refuses a probe write (the quota override took)',
+        timeout: 15_000,
+      })
+      .toBe('QuotaExceededError')
     await say(page, `block 1h for the ${MEMO} today`)
     /* seed proved: the memo is on screen, and the copy refused it */
     await view(page, 'Week')
@@ -132,7 +166,11 @@ test.describe('a write refused by a full disk (task 213, case 3)', () => {
 
     /* part 1: the download carries it */
     await page.getByRole('button', { name: 'settings', exact: true }).click()
-    const backup = page.locator('.set-row', { hasText: 'Backup' })
+    /* the Backup & restore row, by its own title: hasText 'Backup' also matches the brain
+       token's row ("backups never carry it") */
+    const backup = page.locator('.set-row', {
+      has: page.locator('.rt', { hasText: /^Backup & restore$/ }),
+    })
     const [dl] = await Promise.all([
       page.waitForEvent('download'),
       backup.getByRole('button', { name: /^download$/i }).click(),
