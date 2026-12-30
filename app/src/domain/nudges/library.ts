@@ -624,7 +624,7 @@ export const NUDGES: NudgeDef[] = [
     cooldownMs: 7 * 24 * H, // max once per week (PRD §5)
     trigger: (c) => heavyCarryWeeks(c.agg),
     build: () => ({
-      body: `Fourth week of heavy carry-over. Can we look at the load together? I have a kinder shape for next week — proposed, not imposed.`,
+      body: `Fourth week of heavy carry-over. Can we look at the load together? I have a kinder shape for the week ahead — proposed, not imposed.`,
       footnote: `Burnt-out employees are nearly 3× more likely to plan to leave within the year. Strain is met with help, never judgment. (Eagle Hill, 2025)`,
       actions: [
         { id: 'kinder', label: "Let's look", kind: 'primary' },

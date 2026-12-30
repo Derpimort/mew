@@ -9,7 +9,12 @@
      still free and finds the next free span when it is taken; the right-size
      and the starter offers are built afresh. One whose subject has gone (the
      block done, the day no longer heavy) is let go;
-   · one offer of a kind per subject: the later one stands.
+   · one offer of a kind per subject: the later one stands;
+   · a moment's line (a heads-up, a start-by, a just-wrapped, a drift or guard
+     check-in, a rest asked about) is true for its moment alone: made earlier
+     the same morning, it posts only while that moment still holds at the
+     flush, in now's words (a meeting at 8:00 has its heads-up at 7:50, and
+     at 8:30 that line has gone by).
    Pure: the store hands it the queue and the tick's context. */
 
 import type { Block, ChatMessage, NudgeId } from '../types'
@@ -17,16 +22,20 @@ import { findFreeSlot } from '../week'
 import { addDaysKey, dayKey } from '../time'
 import { closeLoopOffer, NUDGES, type NudgeCtx, type NudgeInstance } from './library'
 
-/* true for the day (or the moment) they were made on */
-const DAY_BOUND: ReadonlySet<string> = new Set<NudgeId>([
+/* true for the moment they were made in */
+const MOMENT: ReadonlySet<string> = new Set<NudgeId>([
   'drift',
   'guard',
   'start-by',
   'heads-up',
   'post-buffer',
+  'protect-rest',
+])
+/* true for the day they were made on */
+const DAY_BOUND: ReadonlySet<string> = new Set<NudgeId>([
+  ...(MOMENT as Set<NudgeId>),
   'debrief',
   'evening-wrap',
-  'protect-rest',
   'morning-brief',
   'weekly-ritual',
   'fresh-start',
@@ -38,6 +47,10 @@ export function settleQueued(queued: ChatMessage[], ctx: NudgeCtx): ChatMessage[
     const ended = dayKey(new Date(m.ts)) < ctx.todayKey
     /* the day's proposal is the one queued line that is no nudge */
     if (ended && (m.role !== 'nudge' || DAY_BOUND.has(m.nudgeType ?? ''))) return []
+    if (MOMENT.has(m.nudgeType ?? '')) {
+      const now = stillNow(m, ctx)
+      return now ? [now] : []
+    }
     if (!ended) return [m]
     const again = remade(m, ctx)
     return again === undefined ? [m] : again ? [again] : []
@@ -62,23 +75,93 @@ function subject(m: ChatMessage): string {
   return m.body
 }
 
+/** the message made again at the flush, in the words just built */
+const again = (
+  m: ChatMessage,
+  ctx: NudgeCtx,
+  built: Omit<NudgeInstance, 'type' | 'label'>
+): ChatMessage => ({
+  ...m,
+  ts: ctx.nowMs,
+  body: built.body,
+  actions: built.actions,
+  payload: built.payload,
+})
+
+/** A moment's line made earlier this morning, at the flush: as made while its
+    moment still holds (the drift check-in counts its minutes again), else
+    null. Each reads the block it names in the week as it is now. */
+function stillNow(m: ChatMessage, ctx: NudgeCtx): ChatMessage | null {
+  const p = m.payload ?? {}
+  const find = (id: unknown) =>
+    ctx.blocks.find((b) => b.id === id && b.status === 'open' && b.dayKey === ctx.todayKey)
+  const current = ctx.live.current?.id === p.blockId
+  switch (m.nudgeType) {
+    case 'heads-up': {
+      /* "Standup at 8:00 — …": until the meeting starts */
+      const b = find(p.blockId)
+      return b && b.startMin > ctx.nowMin ? m : null
+    }
+    case 'start-by': {
+      /* "start Report by 8:10 …": until that latest start */
+      const b = find(p.blockId)
+      return b &&
+        b.startedAt == null &&
+        b.due != null &&
+        ctx.nowMin <= b.due - (b.endMin - b.startMin)
+        ? m
+        : null
+    }
+    case 'post-buffer': {
+      /* "Standup just wrapped": the minutes after it, as its trigger reads them */
+      const b = ctx.blocks.find((x) => x.id === p.blockId && x.dayKey === ctx.todayKey)
+      return b && b.endMin <= ctx.nowMin && ctx.nowMin - b.endMin <= 12 ? m : null
+    }
+    case 'drift': {
+      /* the queued card is that block's one ask, so its trigger reads as unasked */
+      const def = NUDGES.find((d) => d.id === 'drift')!
+      return current && def.trigger({ ...ctx, lastDriftBlockId: null })
+        ? again(m, ctx, def.build(ctx))
+        : null
+    }
+    case 'guard': {
+      const def = NUDGES.find((d) => d.id === 'guard')!
+      return current && def.trigger(ctx) ? m : null
+    }
+    case 'protect-rest': {
+      /* the rest still ahead, and the work still on it */
+      const rest = find(p.restId)
+      const work = find(p.intruderId)
+      return rest &&
+        work &&
+        rest.startMin > ctx.nowMin &&
+        work.startMin < rest.endMin &&
+        rest.startMin < work.endMin
+        ? m
+        : null
+    }
+    default:
+      return null
+  }
+}
+
 /** An offer made on an earlier day, made again now: the new message, null
     when its subject has gone, undefined for a kind that keeps its words. */
 function remade(m: ChatMessage, ctx: NudgeCtx): ChatMessage | null | undefined {
   const p = m.payload ?? {}
-  const again = (built: Omit<NudgeInstance, 'type' | 'label'>): ChatMessage => ({
-    ...m,
-    ts: ctx.nowMs,
-    body: built.body,
-    actions: built.actions,
-    payload: built.payload,
-  })
   if (m.nudgeType === 'close-loop') {
     const b = ctx.blocks.find((x) => x.id === p.blockId)
     /* done, gone, or moved to a day still ahead: the loop has closed */
     if (!b || b.status !== 'open' || b.external || b.dayKey >= ctx.todayKey) return null
-    const slot = slotFor(ctx, b, String(p.toDayKey), Number(p.toStartMin))
-    return slot ? again(closeLoopOffer(b, slot, ctx.todayKey, ctx.nowMin >= 12 * 60)) : null
+    const slot = carrySlot(
+      ctx.blocks,
+      ctx.todayKey,
+      ctx.nowMin,
+      b,
+      String(p.toDayKey),
+      Number(p.toStartMin)
+    )
+    return slot ? again(m, ctx, closeLoopOffer(b, slot, ctx.todayKey, ctx.nowMin >= 12 * 60)) : null
   }
   if (m.nudgeType === 'right-size' || m.nudgeType === 'break-smaller') {
     const def = NUDGES.find((d) => d.id === m.nudgeType)!
@@ -88,29 +171,36 @@ function remade(m: ChatMessage, ctx: NudgeCtx): ChatMessage | null | undefined {
       m.nudgeType === 'right-size'
         ? built.payload.dayKey === p.dayKey
         : built.payload.blockId === p.blockId
-    return same ? again(built) : null
+    return same ? again(m, ctx, built) : null
   }
   return undefined
 }
 
 /** The slot an open block was offered, while it is ahead and still free; else
-    the next free span: today from a quarter hour on, then the next three
-    days from 9:00, as the evening's offer searched. */
-function slotFor(
-  ctx: NudgeCtx,
+    the next free span: in the morning today from a quarter hour on, then the
+    next three days from 9:00, as the evening's offer searched. The morning's
+    settle and the chip's tap both read it (a tap on "Today at 16:00" after
+    16:00 has gone, or been taken, finds the next one). */
+export function carrySlot(
+  blocks: Block[],
+  todayKey: string,
+  nowMin: number,
   b: Block,
   toDayKey: string,
   toStartMin: number
 ): { toDayKey: string; toStartMin: number } | null {
   const dur = b.endMin - b.startMin
-  const ahead = toDayKey > ctx.todayKey || (toDayKey === ctx.todayKey && toStartMin >= ctx.nowMin)
-  if (ahead && findFreeSlot(ctx.blocks, toDayKey, dur, toStartMin, toStartMin + dur))
+  const ahead = toDayKey > todayKey || (toDayKey === todayKey && toStartMin >= nowMin)
+  if (ahead && findFreeSlot(blocks, toDayKey, dur, toStartMin, toStartMin + dur))
     return { toDayKey, toStartMin }
-  const today = findFreeSlot(ctx.blocks, ctx.todayKey, dur, Math.max(ctx.nowMin + 15, 9 * 60))
-  if (today) return { toDayKey: ctx.todayKey, toStartMin: today.startMin }
+  /* an evening's search starts tomorrow, as its offer did */
+  if (nowMin < 12 * 60) {
+    const today = findFreeSlot(blocks, todayKey, dur, Math.max(nowMin + 15, 9 * 60))
+    if (today) return { toDayKey: todayKey, toStartMin: today.startMin }
+  }
   for (let i = 1; i <= 3; i++) {
-    const key = addDaysKey(ctx.todayKey, i)
-    const slot = findFreeSlot(ctx.blocks, key, dur, 9 * 60)
+    const key = addDaysKey(todayKey, i)
+    const slot = findFreeSlot(blocks, key, dur, 9 * 60)
     if (slot) return { toDayKey: key, toStartMin: slot.startMin }
   }
   return null

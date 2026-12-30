@@ -79,6 +79,7 @@ const history: MemoryEvent[] = ['2026-06-03', '2026-06-04', '2026-06-05'].map((d
 const nudges = (type?: string): ChatMessage[] =>
   st().chat.filter((m) => m.role === 'nudge' && (!type || m.nudgeType === type))
 const madeOn = (m: ChatMessage) => dayKey(new Date(m.ts))
+const proposals = () => st().chat.filter((m) => m.choices?.some((c) => c.id === 'day-use'))
 const blockNamed = (title: string, day: string) =>
   st().blocks.find((b) => b.title === title && b.dayKey === day && b.status !== 'rolled')
 
@@ -151,14 +152,37 @@ describe('the morning after: what MEW queued overnight is true at 08:30', () => 
     tickAt(at(WED, 19, 1))
     await vi.dynamicImportSettled()
     tickAt(at(WED, 19, 2))
-    const proposal = st().queuedNudges.find((m) => m.role !== 'nudge')!
-    expect(proposal.body).toMatch(/^Today /)
+    /* inside quiet hours the pass waits: nothing queued, the key unburned */
+    expect(st().queuedNudges.filter((m) => m.role !== 'nudge')).toEqual([])
+    expect(st().engine.lastFired['day-proposal']).toBeUndefined()
     expect(nudges()).toEqual([])
 
     tickAt(at(THU, 8, 30))
     tickAt(at(THU, 8, 31))
-    expect(st().chat.some((m) => m.id === proposal.id)).toBe(false)
     expect(st().chat.filter((m) => madeOn(m) === WED)).toEqual([])
+    /* Thursday's own proposal, made when quiet hours end */
+    expect(proposals().map((m) => m.ts)).toEqual([at(THU, 8, 30).getTime()])
+    expect(st().engine.lastFired['day-proposal']?.key).toBe(THU)
+  })
+
+  it('a brief time inside quiet hours: the day proposal is built when they end, from the morning as it is then', async () => {
+    vi.setSystemTime(at(THU, 7, 29))
+    await freshStore(useMew, {
+      at: at(THU, 7, 29),
+      pristine,
+      memory: history,
+      settings: { briefMin: 7 * 60 + 30 },
+    })
+    tickAt(at(THU, 7, 30))
+    await vi.dynamicImportSettled()
+    tickAt(at(THU, 7, 31))
+    tickAt(at(THU, 7, 45))
+    expect(st().queuedNudges.filter((m) => m.role !== 'nudge')).toEqual([])
+    expect(st().engine.lastFired['day-proposal']).toBeUndefined()
+
+    tickAt(at(THU, 8, 30))
+    expect(proposals().map((m) => m.ts)).toEqual([at(THU, 8, 30).getTime()])
+    expect(st().engine.lastFired['day-proposal']?.key).toBe(THU)
   })
 
   it('one offer of a kind per subject: the right-size made at 23:55 and the one made at 08:29 speak once, about today', async () => {
@@ -206,6 +230,74 @@ describe('the morning after: what MEW queued overnight is true at 08:30', () => 
     const letters = blockNamed('Letters', THU)!
     expect([letters.startMin, letters.endMin]).toEqual([16 * 60, 17 * 60])
     expect(st().chat.at(-1)?.body).toBe('Held — Letters lives today at 16:00.')
+  })
+
+  /** Thursday 08:31: the carry-over's morning offer, "today at 16:00" (12:00
+      taken overnight) */
+  async function morningOffer() {
+    await wednesdayNight()
+    useMew.setState({
+      blocks: [
+        ...st().blocks,
+        block({
+          id: 'lunch',
+          title: 'Lunch with Sam',
+          dayKey: THU,
+          startMin: 12 * 60,
+          endMin: 13 * 60,
+        }),
+      ],
+    })
+    tickAt(at(THU, 8, 30))
+    tickAt(at(THU, 8, 31))
+    const [offer] = nudges('close-loop')
+    expect(offer.payload).toEqual({ blockId: 'letters', toDayKey: THU, toStartMin: 16 * 60 })
+    return offer
+  }
+  const lettersOnWed = () => blockNamed('Letters', WED)
+
+  it('the chip is read at its tap: "Today at 16:00" tapped at 16:05 moves nothing and offers the next free time', async () => {
+    const offer = await morningOffer()
+    tickAt(at(THU, 16, 5))
+    const from = st().chat.length
+    await st().nudgeAction(offer.id, 'roll')
+    expect(lettersOnWed()).toMatchObject({ startMin: 21 * 60, status: 'open' })
+    const said = st().chat.slice(from)
+    expect(said.map((m) => m.body)[0]).toBe(
+      'Today at 16:00 has gone by. Letters can take the next free time.'
+    )
+    const again = said.find((m) => m.nudgeType === 'close-loop')!
+    expect(again.payload).toEqual({
+      blockId: 'letters',
+      toDayKey: '2026-06-12',
+      toStartMin: 9 * 60,
+    })
+  })
+
+  it('the chip is read at its tap: "Today at 16:00" taken since moves nothing and offers the next free time', async () => {
+    const offer = await morningOffer()
+    useMew.setState({
+      blocks: [
+        ...st().blocks,
+        block({
+          id: 'call',
+          title: 'Call with the bank',
+          dayKey: THU,
+          startMin: 16 * 60,
+          endMin: 17 * 60,
+        }),
+      ],
+    })
+    const from = st().chat.length
+    await st().nudgeAction(offer.id, 'roll')
+    expect(lettersOnWed()).toMatchObject({ startMin: 21 * 60, status: 'open' })
+    const said = st().chat.slice(from)
+    expect(said.map((m) => m.body)[0]).toBe(
+      'Today at 16:00 holds Call with the bank now. Letters can take the next free time.'
+    )
+    const again = said.find((m) => m.nudgeType === 'close-loop')!
+    expect(again.body).toBe("Letters isn't done — shall it live today at 17:00?")
+    expect(again.payload).toEqual({ blockId: 'letters', toDayKey: THU, toStartMin: 17 * 60 })
   })
 
   it('a carry-over whose block is done by morning is let go: nothing to offer', async () => {

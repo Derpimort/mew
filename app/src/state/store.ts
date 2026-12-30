@@ -121,9 +121,9 @@ import {
   recordFired,
   type EngineState,
 } from '../domain/nudges/engine'
-import { slotDayWord, type NudgeInstance } from '../domain/nudges/library'
+import { closeLoopOffer, NUDGES, slotDayWord, type NudgeInstance } from '../domain/nudges/library'
 import { coalesceNudges } from '../domain/nudges/queue'
-import { settleQueued } from '../domain/nudges/morning'
+import { carrySlot, settleQueued } from '../domain/nudges/morning'
 import { createDexieStorage, type StoragePort } from '../adapters/storage'
 import {
   brainRecordsOn,
@@ -5639,6 +5639,11 @@ export const useMew = create<MewState>((set, get) => {
     const nowMin = minOfDay(now)
     if (nowMin < s.settings.briefMin) return
     if (s.engine.lastFired['day-proposal']?.key === todayKey) return
+    /* inside quiet hours the pass waits, key unburned: the first tick after
+       them builds the proposal from the morning as it is then, so its words
+       and its start chip are true when they post (a 7:30 brief time with
+       quiet until 8:30 used to post 7:30's shape at 8:30) */
+    if (inQuietHours(nowMin, s.settings.quietHours)) return
     /* the planner loads in its own chunk: the pass runs once it is in, and
        the key burns only then */
     if (!dayPlanner) {
@@ -5653,10 +5658,7 @@ export const useMew = create<MewState>((set, get) => {
     if (holdsTodayProposal(s.chat, todayKey)) return
     const pr = proposalFor(todayKey)
     if (!pr) return // the day already holds it all: checked, and quiet
-    const msg = dayProposalMsg(pr, todayKey)
-    if (inQuietHours(nowMin, s.settings.quietHours))
-      set((st) => ({ queuedNudges: [...st.queuedNudges, msg] }))
-    else post([msg])
+    post([dayProposalMsg(pr, todayKey)])
   }
 
   /* ── the learn-from-doing pass (#327, gbrain Pillar 1) ─────────────
@@ -12322,6 +12324,49 @@ export const useMew = create<MewState>((set, get) => {
           const toKey = String(payload.toDayKey)
           const toStart = Number(payload.toStartMin)
           const target = s.blocks.find((b) => b.id === id)
+          /* the span the chip names, read at the tap: it may have gone by or
+             been taken since the offer was made. Then nothing moves, and the
+             carry-over is offered again at the next free time */
+          const tapMin = minOfDay(new Date(s.nowMs))
+          const slot =
+            target && target.status === 'open'
+              ? carrySlot(s.blocks, todayKey, tapMin, target, toKey, toStart)
+              : null
+          if (
+            target &&
+            target.status === 'open' &&
+            (slot?.toDayKey !== toKey || slot.toStartMin !== toStart)
+          ) {
+            const named = upFirst(`${slotDayWord(toKey, todayKey)} at ${fmtTime(toStart)}`)
+            const dur = week.duration(target)
+            const holder = week
+              .conflictsWith(s.blocks, toKey, toStart, toStart + dur, target.id)
+              .find((b) => !week.isAllDay(b))
+            const gone =
+              toKey < todayKey || (toKey === todayKey && toStart < tapMin)
+                ? `${named} has gone by.`
+                : `${named} holds ${holder ? holder.title.split('—')[0].trim() : 'something else'} now.`
+            const title = target.title.split('—')[0].trim()
+            const def = NUDGES.find((d) => d.id === 'close-loop')!
+            post(
+              slot
+                ? [
+                    mewMsg(`${gone} ${title} can take the next free time.`),
+                    nudgeMsg({
+                      type: 'close-loop',
+                      label: def.label,
+                      ...closeLoopOffer(target, slot, todayKey, tapMin >= 12 * 60),
+                    }),
+                  ]
+                : [
+                    mewMsg(
+                      `${gone} The next four days are full, so ${title} stays open where it is.`
+                    ),
+                  ]
+            )
+            accept()
+            break
+          }
           if (target && target.status === 'open') {
             const { blocks } = week.roll(s.blocks, id, toKey, toStart)
             setBlocks(blocks)
