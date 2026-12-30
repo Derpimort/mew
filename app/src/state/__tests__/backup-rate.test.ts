@@ -351,7 +351,7 @@ describe('PERF 22 — a chat line alone waits for its own window; the dated copy
       for (const hook of disk.close) if (hook.dirty()) await hook.flush()
   }
 
-  it("the shell's close and exit with the backup on disk held write nothing through the shell: the start after it keeps it", async () => {
+  it("the shell's close and exit with the backup on disk held write nothing through the shell, and leave the hold and its offer for the next start", async () => {
     disk.held = JSON.stringify({ blocks: [], chat: [] })
     disk.shellOut = true
     fakeDb.blocks.set('b1', block('b1', '2026-06-10', 600, 660))

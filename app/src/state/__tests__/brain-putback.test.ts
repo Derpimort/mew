@@ -1548,6 +1548,8 @@ describe('DS-1 through the one door: a put-back imports as a restore does', () =
        it, then writes */
     h.readFails = false
     useMew.getState().capture('Water the plants')
+    await closeWindow() // a way out under the hold writes nothing new (task 188)
+    expect(h.ops.filter((op) => op !== 'dated')).toEqual([])
     await run(31_000) // the backup's 30 s timer
     expect(h.ops.filter((op) => op !== 'dated')).toEqual(['keep', 'write'])
     expectOwedCopyOffered()
@@ -2787,6 +2789,8 @@ describe("task 113 — this device's machine keys, through every door", () => {
       h.readFails = false
       const disk = fromHere()
       useMew.getState().capture('Call the dentist')
+      await flush() // a way out under the hold writes nothing new (task 188)
+      expect(disk.ops()).toEqual([])
       await run(31_000) // the backup's 30 s timer
       expect(disk.ops()).toEqual(['keep', 'write'])
       expect(disk.kept()).toEqual([OWNERS])
