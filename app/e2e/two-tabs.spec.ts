@@ -54,6 +54,17 @@ test('a following tab reads: its chat scrolls, and nothing in it takes a tap, a 
   await b.keyboard.press('ControlOrMeta+k')
   await expect(b.getByRole('dialog')).toHaveCount(0)
 
+  /* looking is not writing: the follower switches Focus / Week for itself,
+     and the writer's view stays as it was (H12) */
+  const view = (p: Page, name: string) =>
+    p.getByRole('group', { name: 'View' }).getByRole('button', { name })
+  const writerWeek = await view(page, 'Week').getAttribute('aria-pressed')
+  await view(b, 'Week').click()
+  await expect(view(b, 'Week')).toHaveAttribute('aria-pressed', 'true')
+  await view(b, 'Focus').click()
+  await expect(view(b, 'Focus')).toHaveAttribute('aria-pressed', 'true')
+  await expect(view(page, 'Week')).toHaveAttribute('aria-pressed', writerWeek ?? 'false')
+
   /* "use MEW here": the pages take taps and keys again */
   await b.getByRole('button', { name: 'use MEW here' }).click()
   await expect(b.locator('.follower-line')).toHaveCount(0)
@@ -80,3 +91,26 @@ for (const width of [900, 1280, 1440]) {
     expect(grid.y + grid.height).toBeLessThanOrEqual(800 + 0.5)
   })
 }
+
+test('a follower whose line did not load keeps the one tap that matters', async ({ page }) => {
+  await boot(page)
+  /* the follower's chunk (its line and read-only handlers) does not arrive */
+  const b = await page.context().newPage()
+  await b.route('**/followerUi-*.js', (route) => route.abort('internetdisconnected'))
+  await b.setViewportSize({ width: 1280, height: 800 })
+  await b.goto(`/${AT}`)
+  const line = b.locator('.follower-line')
+  await expect(line).toBeVisible({ timeout: 15_000 })
+  await expect(line).toContainText('MEW is open in another tab')
+  /* the pages stay as they are: typing writes nothing */
+  const box = b.getByLabel('compose message to MEW')
+  await b.keyboard.type('plan paperwork')
+  await expect(box).toHaveValue('')
+  /* "use MEW here" still takes the profile, and the other tab follows */
+  await b.getByRole('button', { name: 'use MEW here' }).click()
+  await expect(b.locator('.follower-line')).toHaveCount(0)
+  await expect(page.locator('.follower-line')).toBeVisible()
+  await box.click()
+  await b.keyboard.type('hello')
+  await expect(box).toHaveValue('hello')
+})

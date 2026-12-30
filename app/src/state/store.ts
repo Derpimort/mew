@@ -331,7 +331,7 @@ import {
   mergePull,
   syncWindow,
 } from '../adapters/calendar/merge'
-import type { CalendarAccount, RemoteCalendar } from '../adapters/calendar/types'
+import type { RemoteCalendar } from '../adapters/calendar/types'
 import { ReauthRequiredError } from '../adapters/calendar/types'
 import { firstUse, NOT_LOADED, SEED_LANDED } from './firstUse'
 import { trackWrites, writesSettled } from './pendingWrites'
@@ -461,27 +461,6 @@ function seatedBrain(port: BrainPort): BrainPort {
       if (!(await seatHeld())) throw notHere()
       return port.restorePage(slug)
     },
-  }
-}
-/** The calendar's writes, each made only once storage says this tab holds
-    the seat (task 77, H5): an event is created, moved or deleted by the tab
-    that writes the week, never by one that woke still thinking it does. One
-    that finds the seat moved is not made: the tab follows, and the sync
-    stops there with nothing to say. */
-function seatedCalendar(account: CalendarAccount): CalendarAccount {
-  const notHere = () =>
-    Object.assign(new Error('the writer seat is held by another tab'), { name: 'SeatMoved' })
-  const seated =
-    <A extends unknown[], R>(call: (...a: A) => Promise<R>) =>
-    async (...a: A): Promise<R> => {
-      if (!(await seatHeld())) throw notHere()
-      return call(...a)
-    }
-  return {
-    ...account,
-    createEvent: seated(account.createEvent.bind(account)),
-    updateEvent: seated(account.updateEvent.bind(account)),
-    deleteEvent: seated(account.deleteEvent.bind(account)),
   }
 }
 /** cutBySeat, asking storage first: before a file every window reads */
@@ -12287,7 +12266,10 @@ export const useMew = create<MewState>((set, get) => {
           const map = (await storage.loadSyncMap()).filter((e) => e.calId === calId)
           const live = calendarLive.ready() ?? (await calendarLive.load())
           if (!live) return // offline: the events stay on the remote calendar, like a signed-out cleanup
-          const acct = seatedCalendar(live.googleAccount(get().settings.googleClientId.trim()))
+          const acct = live.seatedAccount(
+            live.googleAccount(get().settings.googleClientId.trim()),
+            seatHeld
+          )
           await acct.authorize(false)
           for (const e of map) await acct.deleteEvent(e.calId, e.eventId).catch(() => {})
         } catch {
@@ -12318,7 +12300,11 @@ export const useMew = create<MewState>((set, get) => {
           return
         }
         const report = await chunk.runSync({
-          account: seatedCalendar(chunk.googleAccount(s.settings.googleClientId.trim())),
+          /* its writes read the seat first (task 77, H5: calendar/seated.ts) */
+          account: chunk.seatedAccount(
+            chunk.googleAccount(s.settings.googleClientId.trim()),
+            seatHeld
+          ),
           calendars: live,
           matrix: get().settings.matrix,
           now: new Date(nowFn()),
