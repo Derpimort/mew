@@ -2007,7 +2007,9 @@ export const useMew = create<MewState>((set, get) => {
   function dropPutBackChip(msgId: string) {
     const msg = get().chat.find((m) => m.id === msgId)
     if (!msg?.choices) return
-    const updated = { ...msg, choices: undefined }
+    /* the message keeps its words and gives up its options: nothing is
+       offered here, so the two builders stay the only way options are given */
+    const { choices: _gone, ...updated } = msg
     set((s) => ({ chat: s.chat.map((m) => (m.id === msgId ? updated : m)) }))
     persistChat([updated])
   }

@@ -99,12 +99,31 @@ await shot(page, `${out}/desktop-2-settings-row.png`)
 /* 3 · accepting restores the week through the real store */
 await page.click('text=back to your week')
 await page.locator('.tui-nudge', { hasText: 'Documents/MEW' }).locator('.tui-btn.pri').click()
+/* the line says "Restored." with brain records on (the desktop's default),
+   "Restored —" with them off; either way it offers the way back (MEMORY S6b) */
 const restored = await until(
-  async () => (await page.textContent('.session-scroll'))?.includes('Restored —'),
+  async () => /Restored(\.| —) /.test((await page.textContent('.session-scroll')) ?? ''),
   8000
 )
-check(!!restored, 'bring it back → "Restored —" in chat')
+check(!!restored, 'bring it back → "Restored" in chat')
+check(
+  (await page.locator('.chip-choices button', { hasText: 'put it back' }).count()) === 1,
+  'the restore offers one "put it back"'
+)
 await shot(page, `${out}/desktop-3-restored.png`)
+const snapshot = await page.evaluate(
+  () => window.__tauri.files.get('MEW/mew-backup-before-restore.json') ?? ''
+)
+check(snapshot.includes('"restoreSnapshot"'), 'the copy from before the restore is on disk')
+
+/* 3b · one tap puts it back */
+await page.locator('.chip-choices button', { hasText: 'put it back' }).click()
+const putBack = await until(
+  async () => (await page.textContent('.session-scroll'))?.includes('Put back: your data'),
+  8000
+)
+check(!!putBack, 'put it back → "Put back:" in chat')
+await shot(page, `${out}/desktop-3b-put-back.png`)
 
 /* 4 · a change marks the snapshot dirty; the close request flushes it to disk */
 const before = await page.evaluate(() => window.__tauri.writes)
