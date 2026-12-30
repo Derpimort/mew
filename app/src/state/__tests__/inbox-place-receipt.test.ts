@@ -288,7 +288,7 @@ describe('#21 — a capture placed from the inbox or the rail leaves a receipt',
         .getState()
         .placeFromInbox(res.item!.id, { dayKey: '2026-06-11', startMin: 600, durationMin: 45 })
     ).toBe(true)
-    expect(toolCards().at(-1)!.tool).toMatchObject({ target: 'thursday 10:00–10:45' })
+    expect(toolCards().at(-1)!.tool).toMatchObject({ target: 'Thursday 10:00–10:45' })
   })
 
   it('"undo that" right after takes the block back and returns the item to the inbox', async () => {

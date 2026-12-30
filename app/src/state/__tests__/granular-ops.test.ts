@@ -259,6 +259,40 @@ describe('duplicate copies a block; the original stays put (#335)', () => {
     expect(copy.status).toBe('open')
   })
 
+  /* review of #292 at c86bc85 (yellow): the receipt names a day past this week
+     by its date, the way every other receipt does (dayInWords) */
+  it('a copy to next week names its date in the receipt; this week names the weekday', async () => {
+    await fresh([block({ id: 'deck', startMin: 9 * 60, endMin: 10 * 60 })])
+    await say('duplicate the deck to next tuesday')
+    await settle()
+    const copy = blocks().find((b) => b.id !== 'deck' && b.title === 'Deck')!
+    expect(copy.dayKey).toBe('2026-06-16')
+    expect(lastMew().body).toContain('now also lives Tuesday 16 June at 9:00–10:00')
+    await say('duplicate the deck to friday')
+    await settle()
+    expect(lastMew().body).toContain('now also lives Friday at 9:00–10:00')
+  })
+
+  it('a copy with no room names the day by its date too', async () => {
+    const days = Array.from({ length: 22 }, (_, i) => `2026-06-${String(9 + i).padStart(2, '0')}`)
+    await fresh([
+      block({ id: 'deck', dayKey: '2026-06-16', startMin: 9 * 60, endMin: 10 * 60 }),
+      ...days.map((d) =>
+        block({
+          id: `offsite-${d}`,
+          title: 'Offsite',
+          dayKey: d,
+          startMin: 0,
+          endMin: 24 * 60,
+          external: { calId: 'c', eventId: `e-${d}` },
+        })
+      ),
+    ])
+    await say('copy the deck')
+    await settle()
+    expect(lastMew().body).toContain('Tuesday 16 June and the week after it are held')
+  })
+
   it('a same-day copy lands in a free slot, never on top of the original', async () => {
     await fresh([block({ id: 'deck', startMin: 9 * 60, endMin: 10 * 60 })])
     await say('copy the deck')

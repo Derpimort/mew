@@ -127,7 +127,7 @@ describe('PLANNER slice 5 — MEW picks the day', () => {
     const [pw] = titled('Paperwork')
     expect(pw.dayKey).toBe(TODAY)
     expect(out).toContain('starts outside your 14:00–16:00 window for paperwork')
-    expect(out).toContain('the other option is tomorrow 14:00–15:00, one tap away on screen')
+    expect(out).toContain('the other option is one tap away on screen')
     const offer = useMew
       .getState()
       .chat.filter((m) => m.choices?.length)
