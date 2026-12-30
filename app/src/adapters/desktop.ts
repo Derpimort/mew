@@ -52,6 +52,11 @@ const DIR = 'MEW'
 const LATEST = `${DIR}/mew-backup.json`
 const KEEP = 14
 const DATED = /^mew-backup-(\d{4}-\d{2}-\d{2})\.json$/
+/* DS-1: the files a restore offer may read: mew-backup.json, or a copy kept
+   from it. A name from settings is checked here, so it never reaches outside
+   the folder */
+const OFFERABLE = /^mew-backup(-kept-\d{4}-\d{2}-\d{2}(-\d+)?)?\.json$/
+const LATEST_NAME = 'mew-backup.json'
 
 /* local calendar date — backups rotate on the user's day, not UTC's */
 const localDay = (): string => {
@@ -59,9 +64,10 @@ const localDay = (): string => {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
 }
 
-/** Where backups live, for display — real writes resolve via the shell. */
-export function backupPath(): string {
-  return 'Documents/MEW/mew-backup.json'
+/** Where backups live, for display — real writes resolve via the shell.
+    With a file name, where that file in the folder is. */
+export function backupPath(file: string = LATEST_NAME): string {
+  return `Documents/${DIR}/${file}`
 }
 
 /** Latest snapshot + a dated rotation, pruned to the newest KEEP days. */
@@ -119,11 +125,49 @@ export async function writeSafetyBackup(json: () => Promise<string>): Promise<bo
   }
 }
 
-export async function readBackup(): Promise<string | null> {
+/** DS-1: the backup a declined restore offer named, kept as
+    mew-backup-kept-<day>.json (a second one that day takes -2, -3, …). The
+    rotation above only prunes mew-backup-<day>.json, so it never reaches
+    these. The display path once the copy is on disk, null when it could not
+    be written (in a plain browser too). */
+export async function keepBackup(json: string): Promise<string | null> {
   const t = api()
   if (!t) return null
+  const baseDir = t.path.BaseDirectory.Document
   try {
-    return await t.fs.readTextFile(LATEST, { baseDir: t.path.BaseDirectory.Document })
+    await t.fs.mkdir(DIR, { baseDir, recursive: true })
+    const names = new Set((await t.fs.readDir(DIR, { baseDir })).map((e) => e.name))
+    const day = localDay()
+    let name = `mew-backup-kept-${day}.json`
+    for (let n = 2; names.has(name); n++) name = `mew-backup-kept-${day}-${n}.json`
+    await t.fs.writeTextFile(`${DIR}/${name}`, json, { baseDir })
+    return `Documents/${DIR}/${name}`
+  } catch (err) {
+    log.warn('backup/keep', { note: 'the earlier backup stays as it is until a copy is kept' }, err)
+    return null
+  }
+}
+
+/** DS-1: whether mew-backup.json (or the kept copy named) is on disk. When
+    the folder cannot be read the answer is yes, so a caller that keeps an
+    existing backup keeps it. */
+export async function hasBackup(file: string = LATEST_NAME): Promise<boolean> {
+  const t = api()
+  if (!t || !OFFERABLE.test(file)) return false
+  try {
+    const entries = await t.fs.readDir(DIR, { baseDir: t.path.BaseDirectory.Document })
+    return entries.some((e) => e.name === file)
+  } catch {
+    return true
+  }
+}
+
+/** mew-backup.json, or the kept copy named; null when it does not read. */
+export async function readBackup(file: string = LATEST_NAME): Promise<string | null> {
+  const t = api()
+  if (!t || !OFFERABLE.test(file)) return null
+  try {
+    return await t.fs.readTextFile(`${DIR}/${file}`, { baseDir: t.path.BaseDirectory.Document })
   } catch {
     return null
   }

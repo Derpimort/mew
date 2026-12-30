@@ -197,6 +197,7 @@ import {
 } from '../domain/learn'
 import {
   applyUpdate,
+  backupPath,
   brainEndpoint,
   brainStatus,
   isTauri,
@@ -207,6 +208,8 @@ import {
   onTrayAction,
   onUpdateReady,
   readBackup,
+  hasBackup,
+  keepBackup,
   registerCloseFlush,
   safetyBackupPath,
   setCaptureHotkey,
@@ -313,10 +316,123 @@ import { icsToRemoteEvents } from '../adapters/calendar/ics'
 import type { RemoteCalendar } from '../adapters/calendar/types'
 import { ReauthRequiredError } from '../adapters/calendar/types'
 import { seed } from './seed'
+import { isSeedRow } from '../domain/seedRow'
+import { printWeek, untouchedSeed } from './seedPrint'
 
 const storage: StoragePort & BrainSyncStore = createDexieStorage()
 const notifier = createNotifier() // native on the desktop shell, browser API on web (#168)
 const log = logger.withContext('store')
+
+/* DS-1: the one door every disk backup goes through (the 30 s timer, the
+   window's close, a reconcile, a digest import), so a seeded profile never
+   writes over the owner's real backup:
+   - a seeded boot's restore offer reads the backup once and holds it
+     (heldBackup); the tap restores exactly that. settings.backupOffer names
+     the file the offer brings back;
+   - while the offer is open and the profile is still the untouched seed
+     (seedPrint.ts), settings.backupHold is 'offer': nothing is written, and
+     the brain waits (its `ready` below);
+   - once the profile is the owner's with the offer still open, the offered
+     backup is kept under a dated name, the offer points at that copy, and
+     backups and the brain run again: act, then offer;
+   - 'keep': mew-backup.json is kept under a dated name before the next
+     write. With backupOffer on it too, the offer is owed: the file did not
+     open, and it is offered once it does (settleKeep);
+   - an untouched seed leaves a backup already on disk as it is. */
+let heldBackup: string | null = null
+/* an import re-hydrates with the file's own settings; its start is no start */
+let importing = false
+const LATEST_FILE = 'mew-backup.json'
+const fileOf = (where: string) => where.slice(where.lastIndexOf('/') + 1)
+/* the door posts its own lines; the store hands in its poster once it exists.
+   `settled` marks an earlier open offer as answered by this one */
+let sayBackup: (message: ChatMessage, settled?: string) => void = () => {}
+
+/** DS-1: the restore offer, or with `retry` the one tap that tries a backup
+    that did not open again. */
+function restoreNudge(body: string, retry = false): ChatMessage {
+  return {
+    id: uid(),
+    role: 'nudge',
+    body,
+    ts: nowFn(),
+    nudgeType: 'restore',
+    nudgeLabel: 'backup found',
+    actions: retry
+      ? [{ id: 'retry', label: 'try again now', kind: 'primary' }]
+      : [
+          { id: 'accept', label: 'bring it back', kind: 'primary' },
+          { id: 'decline', label: 'start fresh', kind: 'secondary' },
+        ],
+  }
+}
+
+/** Machine state in settings (seedPrint, backupHold, backupOffer): set in the
+    store and on disk before the caller goes on, so the export that follows
+    carries it. */
+async function saveMachineSettings(
+  patch: Pick<Settings, 'seedPrint' | 'backupHold' | 'backupOffer'>
+) {
+  const settings: Settings = { ...useMew.getState().settings, ...patch }
+  for (const key of ['seedPrint', 'backupHold', 'backupOffer'] as const)
+    if (key in patch && patch[key] === undefined) delete settings[key]
+  useMew.setState({ settings })
+  await storage.putSettings(settings)
+  return settings
+}
+
+/** DS-1: keep mew-backup.json under a dated name, then lift the hold. When an
+    offer is open or owed on that file, it points at the copy from then on,
+    and MEW offers it again in one line. 'unread': the file is there and did
+    not open; 'refused': the copy could not be written; 'gone': no backup to
+    keep. Either of the first two leaves the hold as it is. */
+async function settleKeep(): Promise<'kept' | 'gone' | 'unread' | 'refused'> {
+  const offered = useMew.getState().settings.backupOffer === LATEST_FILE
+  const json = (offered ? heldBackup : null) ?? (await readBackup())
+  if (json === null && (await hasBackup())) return 'unread'
+  const where = json === null ? null : await keepBackup(json)
+  if (json !== null && where === null) return 'refused'
+  heldBackup = null // from here the offer reads the kept copy
+  if (offered && where) {
+    await saveMachineSettings({ backupHold: undefined, backupOffer: fileOf(where) })
+    sayBackup(
+      restoreNudge(
+        `Your earlier backup is kept as ${where}, and this week's backups go on from here. Want me to bring it back?`
+      ),
+      'kept as a dated copy'
+    )
+  } else
+    await saveMachineSettings({
+      backupHold: undefined,
+      ...(offered ? { backupOffer: undefined } : {}),
+    })
+  return where ? 'kept' : 'gone'
+}
+
+async function backupToDisk(): Promise<void> {
+  if (!isTauri()) return
+  let settings = useMew.getState().settings
+  if (settings.backupHold === 'offer') {
+    if (settings.seedPrint && untouchedSeed(settings.seedPrint, useMew.getState())) return
+    /* the week is the owner's now, with the offer still open: the offered
+       backup is kept first, then backups and the brain run again */
+    settings = await saveMachineSettings({ backupHold: 'keep' })
+  }
+  if (settings.backupHold === 'keep') {
+    const kept = await settleKeep()
+    if (kept === 'unread' || kept === 'refused') {
+      log.warn('backup/write', { note: 'waits until the earlier backup is kept' })
+      return
+    }
+    settings = useMew.getState().settings
+  }
+  if (settings.seedPrint) {
+    if (untouchedSeed(settings.seedPrint, useMew.getState())) {
+      if (await hasBackup()) return
+    } else await saveMachineSettings({ seedPrint: undefined })
+  }
+  await writeBackup(await storage.exportJson())
+}
 
 /* the optional knowledge brain — config read per call so Settings edits
    (and the desktop sidecar's handshake) apply live; every method is a no-op
@@ -381,15 +497,33 @@ const records = createBrainSync({
     if (removed.length) await storage.deleteMemory(removed)
     return true
   },
-  reconciled: async () => {
-    if (isTauri()) await writeBackup(await storage.exportJson())
+  reconciled: () => backupToDisk(),
+  /* DS-1: while a seeded boot's restore offer is open on the untouched seed,
+     the brain waits: no page is read into or sent from the demo week */
+  ready: () => {
+    const s = useMew.getState()
+    return s.hydrated && s.settings.backupHold !== 'offer'
   },
-  ready: () => useMew.getState().hydrated,
   now: () => Date.now(),
   onClose: registerCloseFlush,
   adopt: (batch) => useMew.getState().adoptBrainRecords(batch),
-  /* MEMORY S6: the way back, kept before the move sends anything */
-  safetyBackup: () => writeSafetyBackup(() => storage.exportJson()),
+  /* MEMORY S6: the way back, kept before the move sends anything. DS-1: the
+     brain waits while a seeded boot's offer is open (ready above), so the
+     move never starts there; this answer is the same rule at the copy */
+  safetyBackup: async () =>
+    useMew.getState().settings.backupHold === 'offer'
+      ? false
+      : writeSafetyBackup(() => storage.exportJson()),
+  /* DS-1: this device reads a brain that already holds MEW memory for the
+     first time: the demo history the seed wrote here is let go first, so it
+     never reaches that brain, and the brain's own memory comes in */
+  joining: async () => {
+    const demo = useMew.getState().memory.filter(isSeedRow)
+    if (!demo.length) return
+    const gone = new Set(demo.map((event) => event.id))
+    useMew.setState((s) => ({ memory: s.memory.filter((event) => !gone.has(event.id)) }))
+    await storage.deleteMemory([...gone])
+  },
   movedIn: (move) => useMew.getState().brainMovedIn(move),
 })
 
@@ -509,7 +643,7 @@ function pullLegacyChatDigests(): void {
       }
     }
     if (effectiveBrainKey(useMew.getState().settings) !== key) return
-    if (imported) await writeBackup(await storage.exportJson())
+    if (imported) await backupToDisk()
     if (failed) {
       log.warn('chat-digest/import', {
         note: `${failed} legacy digest page(s) stayed unchanged for a later retry`,
@@ -1834,8 +1968,9 @@ let planningReads: {
 export const useMew = create<MewState>((set, get) => {
   /* desktop auto-backup: every persisted change marks the snapshot dirty; a
      30s coalescing timer writes ONE on-disk copy (keys already stripped by
-     exportJson). Failures warn and wait for the next change — the backup
-     must never block the week. No-ops outside the desktop shell. */
+     exportJson), through backupToDisk (DS-1: a seeded boot's offer holds the
+     disk). Failures warn and wait for the next change — the backup must
+     never block the week. No-ops outside the desktop shell. */
   let backupTimer: ReturnType<typeof setTimeout> | null = null
   let backupDirty = false
   const flushBackup = async () => {
@@ -1846,7 +1981,7 @@ export const useMew = create<MewState>((set, get) => {
       backupTimer = null
     }
     try {
-      await writeBackup(await storage.exportJson())
+      await backupToDisk()
     } catch (err) {
       log.warn('backup/write', { note: 'will retry on the next change' }, err)
     }
@@ -1861,6 +1996,14 @@ export const useMew = create<MewState>((set, get) => {
     }, 30_000)
   }
   registerCloseFlush(() => backupDirty, flushBackup)
+  /* DS-1: the backup door's own lines; a new offer answers any earlier one */
+  sayBackup = (message, settled) => {
+    if (settled)
+      for (const m of get().chat)
+        if (m.nudgeType === 'restore' && !m.resolved && m.actions?.length)
+          resolveNudge(m.id, settled)
+    post([message])
+  }
 
   /* persistence helpers (fire-and-forget; IndexedDB failures must never block the week) */
 
@@ -8199,6 +8342,7 @@ export const useMew = create<MewState>((set, get) => {
       subscribeUpdateOffers()
       connectSidecarBrain()
       connectShellTray()
+      heldBackup = null // a start holds no backup read before it (DS-1)
       const loaded = await storage.load()
       /* PERF 3: what storage holds now, the base every later change is
          compared with (a restore or an import replaced the tables just
@@ -8206,12 +8350,20 @@ export const useMew = create<MewState>((set, get) => {
       blocksStored(loaded.blocks)
       if (loaded.blocks.length === 0 && loaded.memory.length === 0) {
         const s = seed(new Date(nowFn()))
+        /* DS-1: the seed's print, so a later backup can tell an untouched
+           seed; on the desktop the disk is held from the seed's first write
+           until the offer below is answered, or finds no backup to offer */
+        const settings: Settings = {
+          ...s.settings,
+          seedPrint: printWeek(s.blocks),
+          ...(isTauri() ? { backupHold: 'offer' as const, backupOffer: LATEST_FILE } : {}),
+        }
         set({
           blocks: s.blocks,
           memory: s.memory,
           chat: s.chat,
           chatHasEarlier: false, // a fresh seed IS the whole history
-          settings: s.settings,
+          settings,
           hydrated: true,
           nowMs: nowFn(),
         })
@@ -8222,28 +8374,35 @@ export const useMew = create<MewState>((set, get) => {
           storage.putBlocks(s.blocks).catch(writeAllNext),
           storage.putMemory(s.memory),
           storage.putChat(s.chat),
-          storage.putSettings(s.settings),
+          storage.putSettings(settings),
         ]).catch(() => {})
         /* desktop first boot on an empty DB: a disk backup may hold the real
-           week — offer it in chat. Suggest, don't seize: restore only on accept. */
+           week — offer it in chat. Suggest, don't seize: restore only on
+           accept, and restore the backup this offer read (DS-1). */
         if (isTauri()) {
           void (async () => {
             const json = await readBackup()
-            if (!json) return
+            if (json === null) {
+              if (await hasBackup()) {
+                /* DS-1: the file is there and did not open (a cloud file
+                   offline, a locked file): it stays as it is, nothing is
+                   written over it, and it is offered once it opens */
+                await saveMachineSettings({ backupHold: 'keep' })
+                post([
+                  restoreNudge(
+                    `Your backup in ${backupPath()} is there and did not open just now, so I keep it as it is and write nothing over it. I try it again at the next start.`,
+                    true
+                  ),
+                ])
+              } else await saveMachineSettings({ backupHold: undefined, backupOffer: undefined })
+              return
+            }
+            heldBackup = json
             const when = (await latestBackupDate()) ?? 'earlier'
             post([
-              {
-                id: uid(),
-                role: 'nudge',
-                body: `found a backup from ${when} in Documents/MEW — want me to bring it back?`,
-                ts: nowFn(),
-                nudgeType: 'restore',
-                nudgeLabel: 'backup found',
-                actions: [
-                  { id: 'accept', label: 'bring it back', kind: 'primary' },
-                  { id: 'decline', label: 'start fresh', kind: 'secondary' },
-                ],
-              },
+              restoreNudge(
+                `found a backup from ${when} in Documents/MEW — want me to bring it back?`
+              ),
             ])
           })()
         }
@@ -8310,6 +8469,15 @@ export const useMew = create<MewState>((set, get) => {
         })
         if (swept.adopted || healed.healed) persistBlocks(swept.blocks)
         if (cards.flipped.length) persistChat(cards.flipped)
+        /* DS-1: a backup that did not open at the seeded boot is tried again
+           at each start, and offered once it opens */
+        if (
+          isTauri() &&
+          !importing &&
+          settings.backupHold === 'keep' &&
+          settings.backupOffer === LATEST_FILE
+        )
+          void settleKeep()
       }
       /* the persisted binding registers on every desktop boot — and again
          after a restore re-hydrates (#284); null keeps the OS untouched
@@ -9687,21 +9855,138 @@ export const useMew = create<MewState>((set, get) => {
              outcome stats (update is a system offer, not an engine nudge) */
           break
         /* restore is a system offer, not an engine nudge — no outcome stats */
+        /* DS-1: the backup the offer read and held; after a restart, the file
+           the offer names (settings.backupOffer), which nothing has written
+           since the offer */
         case 'restore:accept': {
           void (async () => {
-            const json = await readBackup()
-            if (json) await get().importData(json)
-            else
+            const file = get().settings.backupOffer ?? LATEST_FILE
+            const latest = file === LATEST_FILE
+            const json = heldBackup ?? (await readBackup(file))
+            if (json === null) {
+              if (!(await hasBackup(file))) {
+                await saveMachineSettings({ backupHold: undefined, backupOffer: undefined })
+                queueBackup()
+                post([
+                  mewMsg(`${backupPath(file)} holds no backup now, so this week stays as it is.`),
+                ])
+                return
+              }
+              /* the file is there and did not open just now: it stays as it
+                 is, and the offer stays owed until it opens */
+              if (latest) await saveMachineSettings({ backupHold: 'keep' })
+              post([
+                restoreNudge(
+                  latest
+                    ? `${backupPath(file)} did not open just now, so this week stays as it is. I keep that file as it is and write nothing over it, and I try it again at the next start.`
+                    : `${backupPath(file)} did not open just now, so this week stays as it is. That file stays as it is.`,
+                  true
+                ),
+              ])
+              return
+            }
+            try {
+              await get().importData(json)
+              heldBackup = null
+            } catch (err) {
+              log.warn('backup/restore', { note: 'the backup stays on disk as it is' }, err)
+              heldBackup = null
+              /* the file stays; mew-backup.json is kept under a dated name
+                 before any next backup */
+              await saveMachineSettings({
+                ...(latest ? { backupHold: 'keep' as const } : {}),
+                backupOffer: undefined,
+              })
               post([
                 mewMsg(
-                  `The backup file isn't readable anymore — check Documents/MEW/mew-backup.json.`
+                  `That file opened as something other than a MEW backup, so this week stays as it is. The backup stays in ${backupPath(file)}${latest ? ', and I keep a copy of it before I write the next backup' : ''}.`
+                ),
+              ])
+            }
+          })()
+          break
+        }
+        case 'restore:decline': {
+          void (async () => {
+            const file = get().settings.backupOffer ?? LATEST_FILE
+            if (file !== LATEST_FILE) {
+              /* the offer's backup is a kept copy already, and stays one */
+              heldBackup = null
+              await saveMachineSettings({ backupOffer: undefined })
+              post([
+                mewMsg(`Starting fresh. Your earlier backup stays kept as ${backupPath(file)}.`),
+              ])
+              return
+            }
+            const json = heldBackup ?? (await readBackup())
+            if (json === null && !(await hasBackup())) {
+              await saveMachineSettings({ backupHold: undefined, backupOffer: undefined })
+              queueBackup()
+              return
+            }
+            await saveMachineSettings({ backupHold: 'keep', backupOffer: undefined })
+            const where = json === null ? null : await keepBackup(json)
+            if (where) {
+              heldBackup = null
+              await saveMachineSettings({ backupHold: undefined })
+              queueBackup()
+              post([mewMsg(`Starting fresh. Your earlier backup is kept as ${where}.`)])
+            } else
+              post([
+                mewMsg(
+                  `Starting fresh. Your earlier backup stays in ${backupPath()}, and I keep a copy of it before I write the next backup.`
                 ),
               ])
           })()
           break
         }
-        case 'restore:decline':
+        /* DS-1: "try again now" on a backup that did not open */
+        case 'restore:retry': {
+          void (async () => {
+            const file = get().settings.backupOffer ?? LATEST_FILE
+            if (file !== LATEST_FILE) {
+              const json = await readBackup(file)
+              if (json !== null) {
+                heldBackup = json
+                post([restoreNudge(`${backupPath(file)} opened. Want me to bring it back?`)])
+              } else if (await hasBackup(file))
+                post([
+                  restoreNudge(
+                    `${backupPath(file)} still did not open, so it stays as it is.`,
+                    true
+                  ),
+                ])
+              else {
+                await saveMachineSettings({ backupOffer: undefined })
+                post([
+                  mewMsg(`${backupPath(file)} holds no backup now, so this week stays as it is.`),
+                ])
+              }
+              return
+            }
+            const kept = await settleKeep()
+            if (kept === 'unread')
+              post([
+                restoreNudge(
+                  `${backupPath()} still did not open, so it stays as it is, and I try it again at the next start.`,
+                  true
+                ),
+              ])
+            else if (kept === 'refused')
+              /* it opens; the copy waits for the disk, and the offer does not */
+              post([
+                restoreNudge(
+                  `${backupPath()} opened. Want me to bring it back? Until then it stays as it is, and I keep a copy of it before I write the next backup.`
+                ),
+              ])
+            else {
+              if (kept === 'gone')
+                post([mewMsg(`${backupPath()} holds no backup now, so this week stays as it is.`)])
+              queueBackup()
+            }
+          })()
           break
+        }
         /* start-by proposes the latest start; only an accept starts anything */
         case 'start-by:start': {
           get().startNow(String(payload.blockId))
@@ -10492,11 +10777,26 @@ export const useMew = create<MewState>((set, get) => {
     },
 
     async importData(json: string) {
+      /* DS-1: a copy still owed to a declined offer stays owed */
+      const keepOwed = get().settings.backupHold === 'keep'
       /* PERF 3: a restore replaces every table whole, a full write; the
          hydrate after it makes the restored rows the base persistBlocks
          compares with */
       await storage.importJson(json)
-      await get().hydrate()
+      importing = true
+      try {
+        await get().hydrate()
+      } finally {
+        importing = false
+      }
+      /* DS-1: a profile brought back by a tap (a restore, a put-back, a file)
+         is the owner's choice, so it answers any offer, and an offer's hold
+         never comes back with it, even in a copy taken while one was open */
+      const hold = keepOwed ? ('keep' as const) : undefined
+      heldBackup = null
+      const machine = get().settings
+      if (machine.backupHold !== hold || machine.backupOffer !== undefined)
+        await saveMachineSettings({ backupHold: hold, backupOffer: undefined })
       /* MEMORY S3: the brain gets the restored copy as new; nothing is retired */
       const kept = brainRecordsOn()
       if (kept) await records.restored().catch(() => {})
