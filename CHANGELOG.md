@@ -191,11 +191,27 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   ring outside that one, so a focused choice shows both. The Focus/Week switch tells a screen
   reader which view is chosen, and the time under each label on a hovered dial reads at 6.4:1 or
   better in Carbon.
+- The lines that read too faint now read at 4.5:1 or better in both themes: the "threads" label
+  and the thread box's group heads, "companion · vector", the Week's hour labels and its dock hint,
+  the "#" science line under a nudge, the search palette's group heads, and the day list's past
+  rows, which stay quieter than the coming ones by colour in place of fading. Every text size under
+  10 px goes to 10 px, with room for its letters: a short Week block shows its whole title and lets
+  its time go, and "MIN LEFT" on the first-run dial sits clear of the needle. Re-importing a
+  calendar that is already in the week now says "its 2 events in this window are already in the
+  week, up to date".
 
 ### Fixed
 
 - Disconnecting a Google calendar removes each event MEW put there in one request: a sync that runs
   at the same moment leaves that calendar to the disconnect, which cleans it up and then forgets it.
+- A budget named for a kind of time counts every block of that kind. "At most 20h of work a week"
+  counts each block in your work area, whatever its name, so "how are my budgets?" reads the week
+  you planned ("work: 31h planned this week"), and the plan's "hour-plus work block" count reads
+  the same blocks. A new work block that takes the week past your cap says so, with a slot next
+  week one tap away. A block you tagged yourself counts where you put it, the time MEW keeps apart
+  from work stays apart, and health, life and rest budgets read their kind the same way. A budget
+  named for a thing ("paperwork", "gym") counts the blocks by that name, as before, and it is the
+  one the planner weighs for them: a gym session meets your gym limit.
 - When MEW moves a block to make room for a new one, the block lands where its own rules hold:
   lunch stays in its lunch window, deep work ends by your work stop, and a block with a usual time
   keeps that time, with the shared time named. The line that moved a block carries "put Lunch
