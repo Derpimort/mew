@@ -316,12 +316,14 @@ import {
   type Placement,
 } from '../domain/placement'
 import { orderGivesWay, orderKeptText } from '../domain/plannerTerms'
+import { linkKeys } from '../domain/calendarLinks'
 import { planAcross, type PlanItem } from '../domain/planAcross'
 import type { ReplyPreviewCtx } from '../domain/replyPreview'
 import { createNotifier, type NotifyActionId } from '../adapters/notify'
 import { logger } from '../adapters/logger'
 import {
   adoptOrphanedExternals,
+  dropCalendar,
   healAllDayBlocks,
   mergePull,
   syncWindow,
@@ -2321,9 +2323,8 @@ export const useMew = create<MewState>((set, get) => {
   /* tombstone imported events the user deleted or took ownership of (moved/
      edited) — a re-sync (mergePull reads dismissedEvents) won't resurrect them. */
   const dismissExternal = (blocks: Block[]) => {
-    const keys = blocks
-      .filter((b) => b.external)
-      .map((b) => `${b.external!.calId}:${b.external!.eventId}`)
+    /* every copy of the meeting (#80): one on two calendars stays taken over whole */
+    const keys = blocks.flatMap((b) => linkKeys(b.external))
     if (!keys.length) return
     const cur = get().settings
     const next = {
@@ -3584,7 +3585,7 @@ export const useMew = create<MewState>((set, get) => {
     const resized = from.endMin - from.startMin !== week.duration(b)
     const back = {
       ...ghostOf(resized ? 'resize' : 'move', b, from),
-      ...(link ? { relinks: { calId: link.calId, eventId: link.eventId } } : {}),
+      ...(link ? { relinks: { ...link } } : {}),
     }
     const reply = resized
       ? `make ${base} at ${fmtTime(b.startMin)} ${from.endMin - from.startMin} min`
@@ -3670,9 +3671,7 @@ export const useMew = create<MewState>((set, get) => {
             .map((b) => back.get(b.id) ?? b),
           ...adds,
         ])
-        const links = restored
-          .filter((b) => b.external)
-          .map((b) => `${b.external!.calId}:${b.external!.eventId}`)
+        const links = restored.flatMap((b) => linkKeys(b.external))
         if (links.length) liftTombstones(links)
         const first = restored[0]
         if (first) noteReferentId(first.id)
@@ -4039,13 +4038,13 @@ export const useMew = create<MewState>((set, get) => {
   function relinkPutBack(
     b: Block,
     to: { dayKey: string; startMin: number; endMin: number },
-    link: { calId: string; eventId: string }
+    link: NonNullable<Block['external']>
   ): string {
     const back = week
       .move(get().blocks, b.id, to.dayKey, to.startMin, to.endMin - to.startMin)
       .map((x) => (x.id === b.id ? { ...x, external: { ...link } } : x))
     setBlocks(back)
-    liftTombstones([`${link.calId}:${link.eventId}`])
+    liftTombstones(linkKeys(link))
     noteReferentId(b.id)
     const prefs = activePrefsFrom(get().memory, brainOn() ? brainPrefs : null)
     const clash = week.conflictsWith(back, to.dayKey, to.startMin, to.endMin, b.id, prefs)
@@ -8596,11 +8595,7 @@ export const useMew = create<MewState>((set, get) => {
     /* slice 1b: a calendar event the owner moved became MEW's own copy and its
        source was tombstoned; undo brings the event back, so the next sync keeps
        reading it from the calendar again */
-    liftTombstones(
-      snap.blocks
-        .filter((b) => b.external)
-        .map((b) => `${b.external!.calId}:${b.external!.eventId}`)
-    )
+    liftTombstones(snap.blocks.flatMap((b) => linkKeys(b.external)))
     if (snap.captures.length) persistCaptures(snap.captures)
     persistDeleteCaptures(addedCaptureIds)
     /* a when-&-where offer for a capture the undo took back is withdrawn */
@@ -9280,7 +9275,8 @@ export const useMew = create<MewState>((set, get) => {
           hydrated: true,
           nowMs: nowFn(),
         })
-        if (swept.adopted || healed.healed || filled.added.length) persistBlocks(filled.blocks)
+        if (swept.adopted || swept.relinked || healed.healed || filled.added.length)
+          persistBlocks(filled.blocks)
         if (filled.changed) persistSettings(settings)
         if (cards.flipped.length) persistChat(cards.flipped)
         /* restore safety (M3): a saved row MEW cannot read was kept aside,
@@ -11828,8 +11824,9 @@ export const useMew = create<MewState>((set, get) => {
         calendars: s.settings.calendars.filter((c) => c.id !== calId),
         matrix: Object.fromEntries(Object.entries(s.settings.matrix).filter(([k]) => k !== calId)),
       }
-      /* drop this calendar's inbound blocks from the week */
-      const blocks = s.blocks.filter((b) => b.external?.calId !== calId)
+      /* drop this calendar's inbound blocks from the week; a meeting another
+         connected calendar also carries stays, following that copy (#80) */
+      const { blocks } = dropCalendar(s.blocks, calId)
       /* no live google left ⇒ nothing to reconnect to — the pause dies with it */
       const liveLeft = settings.calendars.some((c) => c.kind === 'live' && c.provider === 'google')
       set({ settings, blocks, ...(liveLeft ? {} : { needsReconnect: false }) })
@@ -11876,7 +11873,8 @@ export const useMew = create<MewState>((set, get) => {
           calendars: live,
           matrix: get().settings.matrix,
           now: new Date(nowFn()),
-          dismissed: dismissedSet(),
+          /* read once the listing is in (#80): a takeover mid-fetch stays one */
+          dismissed: dismissedSet,
           getBlocks: () => get().blocks,
           setBlocks: (blocks) => {
             prePull ??= get().blocks
@@ -11933,20 +11931,29 @@ export const useMew = create<MewState>((set, get) => {
       const s = get()
       const todayKey = dayKey(new Date(s.nowMs))
       const calId = events[0]?.calId ?? 'demo@sim'
-      /* a synthetic source calendar so mergePull tags/keys the events exactly
+      const listing = events.map((e) => ({ calId, dayKey: todayKey, ...e }))
+      /* each event's own calendar: one in Settings keeps its name, tag and
+         order, so a meeting on two calendars is one simulated pull (#80). Any
+         other is a synthetic source, so mergePull tags/keys the events exactly
          as a live pull would; it never enters Settings, so a later hydrate's
          orphan sweep adopts anything left behind — self-healing by design */
-      const cal: ConnectedCalendar = {
-        id: calId,
-        name: 'Simulated',
-        who: 'dev seam',
-        provider: 'google',
-        kind: 'simulated',
-        defaultTag: 'work',
-      }
-      const listing = events.map((e) => ({ calId, dayKey: todayKey, ...e }))
+      const ids = new Set(listing.map((e) => e.calId))
+      const known = s.settings.calendars.filter((c) => ids.has(c.id))
+      const cals: ConnectedCalendar[] = [
+        ...known,
+        ...[...ids]
+          .filter((id) => !known.some((c) => c.id === id))
+          .map((id): ConnectedCalendar => ({
+            id,
+            name: 'Simulated',
+            who: 'dev seam',
+            provider: 'google',
+            kind: 'simulated',
+            defaultTag: 'work',
+          })),
+      ]
       const prev = s.blocks
-      const pulled = mergePull(prev, listing, [cal], syncWindow(new Date(s.nowMs)), dismissedSet())
+      const pulled = mergePull(prev, listing, cals, syncWindow(new Date(s.nowMs)), dismissedSet())
       if (pulled.added || pulled.updated || pulled.removed) {
         setBlocks(pulled.blocks)
         offerRescues(prev)
