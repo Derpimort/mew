@@ -22,6 +22,7 @@ import {
   until,
 } from './lib/harness.mjs'
 import { installTauriStub } from './lib/tauri-stub.mjs'
+import { configure } from './lib/configure.mjs'
 
 const base = baseUrl()
 await assertBuild(base)
@@ -57,9 +58,7 @@ await page.route(/^https?:\/\/(?!localhost|127\.0\.0\.1|www\.googleapis\.com)/, 
 
 await page.addInitScript(installTauriStub, { oauthPort: PORT })
 await boot(page, base)
-await page.evaluate(() =>
-  window.__mewConfigure?.({ googleClientId: 'proof-client-id.apps.googleusercontent.com' })
-)
+await configure(page, { googleClientId: 'proof-client-id.apps.googleusercontent.com' })
 
 /* 1 · connect → the system browser gets the implicit-grant URL on the loopback port */
 await page.click('.navlink:has-text("settings")')
