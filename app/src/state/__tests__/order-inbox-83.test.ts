@@ -248,6 +248,19 @@ describe('task 83: "X before Y" when MEW plans, keyless', () => {
     expect(on(SUN, 'run')).toMatchObject({ startMin: 18 * 60, endMin: 19 * 60 })
   })
 
+  it('a move MEW places keeps the order too, and its receipt says why', async () => {
+    await boot(
+      [block(SAT, 'stretch', 'health', 10 * 60, 60), block(SUN, 'run', 'health', 18 * 60, 60)],
+      [STRETCH_BEFORE]
+    )
+    /* a day and no time: MEW picks the slot */
+    await say('move stretch to sunday')
+    expect(on(SUN, 'stretch')).toMatchObject({ startMin: 17 * 60, endMin: 18 * 60 })
+    expect(mewBodies().find((m) => m.startsWith('Moved — stretch'))).toContain(
+      '— before run, as you prefer'
+    )
+  })
+
   it('a time the owner names past Y holds; the line says so and the slot before Y is one tap away', async () => {
     await boot([block(SUN, 'run', 'health', 18 * 60, 60)], [STRETCH_BEFORE])
     await say('plan stretch on sunday at 19:30')
