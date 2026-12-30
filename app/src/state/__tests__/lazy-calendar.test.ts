@@ -341,7 +341,7 @@ describe('PERF 7 — the calendar and settings actions, cold', () => {
     expect(st().calendarReload).not.toMatch(NEGATION)
     expect(settingsLine()).toEqual([])
 
-    /* removing the calendar while it is still out (manager's ruling): the
+    /* removing the calendar while it is still out, as ruled in review: the
        calendar and its meeting stay, and the card keeps the one line */
     chunk.failNext = true
     await st().disconnectCalendar(CAL)
@@ -396,7 +396,7 @@ describe('PERF 7 — the calendar and settings actions, cold', () => {
     expect(chunk.loads).toBe(2)
   })
 
-  /* round 3 (ui-tester-focus, 5081): the tap that brings the chunk acts
+  /* round 3: the tap that brings the chunk acts
      first; the sync the chunk owed runs after it, on the calendars and the
      matrix the tap leaves */
   const WORK = 'work@example.com'

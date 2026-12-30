@@ -526,7 +526,7 @@ function CalendarsCard() {
   /* a tap waiting for the calendar chunk: the chunk's controls wait with
      it, so a second tap starts nothing (PERF 7 round 3). aria-disabled and a
      click that does nothing, where `disabled` would send keyboard focus from
-     the pressed control to the page (reviewer-gate's Y1) */
+     the pressed control to the page (review round 3, Y1) */
   const landing = useMew((s) => s.calendarLanding)
   const warmCalendar = useMew((s) => s.warmCalendar)
   const [editing, setEditing] = useState<string | null>(null)

@@ -136,7 +136,7 @@ describe('PERF 7 — the calendar card says what a reload brings', () => {
       expect(chip).toContain('aria-disabled="true"')
       expect(chip).toContain('aria-busy="true"')
       /* held, still focusable: `disabled` would drop keyboard focus from the
-         control just pressed (reviewer-gate's Y1) */
+         control just pressed (review round 3, Y1) */
       expect(chip).not.toMatch(/\sdisabled=/)
     }
     await tap

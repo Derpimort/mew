@@ -2449,7 +2449,7 @@ export const useMew = create<MewState>((set, get) => {
   }
   /** Calls of loadCalendar between their ask and the end of their act, and
       what waits for them all: the sync a cut-off chunk owed, and a sync
-      that loaded the chunk itself (round 3, ui-tester-focus 5081). */
+      that loaded the chunk itself. */
   let calendarWaiters = 0
   let afterCalendarActs: (() => void)[] = []
   /** Settles once every act that waited on the calendar chunk's load has
