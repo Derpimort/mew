@@ -4,6 +4,7 @@
 
 import type { PrefPayload, ScheduleIntent, Tag } from './types'
 import { dayKey, fromDayKey, weekdayOffset } from './time'
+import { normTitle } from './insights'
 import { parseClockRange } from './split'
 import { parseBudget, parseFlex, parsePlannerPref, parsePriorityList } from './planPrefs'
 
@@ -34,9 +35,10 @@ export function inferTag(title: string): Tag {
     area (a priority's tag), else the root tag above. The standing days and
     the life tags both read it. */
 export function workThing(match: string, prefs: readonly PrefPayload[] = []): boolean {
-  const key = (t: string) => t.split('—')[0].trim().toLowerCase()
   const own = prefs
-    .map((p) => (key(p.match) === key(match) && p.spec && 'tag' in p.spec ? p.spec.tag : undefined))
+    .map((p) =>
+      normTitle(p.match) === normTitle(match) && p.spec && 'tag' in p.spec ? p.spec.tag : undefined
+    )
     .find(Boolean)
   return (own ?? inferTag(match)) === 'work'
 }

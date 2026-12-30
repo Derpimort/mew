@@ -206,7 +206,7 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   reply says what holds it and offers the nearest free hour in one tap. Dinner taught at 18:45 is
   proposed at 18:45, and when the evening holds something then, dinner takes the nearest free hour
   on either side, inside your dinner window first and then anywhere in your day, and the line names
-  where it went and what holds 18:45, with its hours. The time
+  where it went and what holds the hour from 18:45, with its hours. The time
   a proposal says is left to spare counts everything that shape places, meals and breathers
   included. A meeting that runs past your work stop is named in the day's proposal, with what waits
   for it.

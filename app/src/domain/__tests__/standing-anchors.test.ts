@@ -242,15 +242,19 @@ describe("task 100 (3): a meal time said once is the meal's time", () => {
     )
   })
 
-  it("the later room stays inside the owner's day: with the evening held to its end, dinner goes earlier", () => {
+  it("the later room stays inside the owner's day: with the room after it past the day's end, dinner goes earlier", () => {
     const p = proposeDay(
-      [block({ id: 'b', startMin: 18 * 60 + 30, endMin: 22 * 60 })],
+      [
+        block({ id: 'a', title: 'Paperwork', startMin: 15 * 60, endMin: 18 * 60 + 45 }),
+        block({ id: 'b', startMin: 18 * 60 + 45, endMin: 21 * 60 + 45 }),
+      ],
       MON,
       [DINNER],
       ctx()
     )!
-    /* 22:00-23:00 runs past the day's 22:30 end; 17:30 is the room */
-    expect(at(p.recommended.pieces, 'dinner')).toEqual([[17 * 60 + 30, 18 * 60 + 30]])
+    /* 21:45-22:45 would be nearer (180 minutes off 18:45, against 285) but
+       runs past the day's 22:30 end; 14:00 is the room */
+    expect(at(p.recommended.pieces, 'dinner')).toEqual([[14 * 60, 15 * 60]])
   })
 })
 
