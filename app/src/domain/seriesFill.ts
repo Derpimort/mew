@@ -1,0 +1,121 @@
+/* Task 81: a recurring series keeps going. A series (#159) is materialized as
+   dated blocks; this pass, run at each start and at each day rollover, fills
+   every live series through today + SERIES_AHEAD_WEEKS, so a series made long
+   ago reaches as far ahead as one made today.
+
+   Each series keeps a mark (Settings.seriesFill): the day its rule counts
+   from, and the last day it has been filled through. A day at or before
+   `through` is never filled again, so an occurrence the owner deleted or
+   moved stays as they left it. A new occurrence's id is the series id and its
+   day, so a second pass over the same days, or one that runs again after its
+   mark was lost, makes the same block and never a second one.
+
+   A series with no mark yet (made before this pass existed, or restored from
+   an older backup) takes its first block's day as where its rule counts from
+   and its last block's day as how far it is filled; it is filled only while
+   it still has an open occurrence today or later, so a series removed under
+   an older MEW stays removed. Pure. */
+
+import { expandRrule, RRULE_DEFAULT_WEEKS } from './recurrence'
+import { addDaysKey } from './time'
+import type { Block } from './types'
+import { place } from './week'
+
+/** How far ahead every live series is filled: the same 52 weeks a new series
+    gets when it is made, so an old series and a new one reach equally far,
+    and the line that confirms a series ("… through <date>") stays true. */
+export const SERIES_AHEAD_WEEKS = RRULE_DEFAULT_WEEKS
+
+export interface SeriesFill {
+  /** the day the series' rule counts from (its interval phase and COUNT) */
+  from: string
+  /** the last day the series has been filled through */
+  through: string
+}
+
+export interface SeriesFillResult {
+  blocks: Block[]
+  /** the occurrences this pass made */
+  added: Block[]
+  /** every live series' mark after the pass; series with no block left drop out */
+  fill: Record<string, SeriesFill>
+  /** the marks differ from the ones passed in */
+  changed: boolean
+}
+
+/** The id of a series' occurrence on a day: the same on every pass. */
+export const occurrenceId = (seriesId: string, day: string) => `${seriesId}-${day}`
+
+const byDay = (a: Block, b: Block) =>
+  a.dayKey.localeCompare(b.dayKey) || a.startMin - b.startMin || a.id.localeCompare(b.id)
+
+export function fillSeries(
+  blocks: Block[],
+  fill: Record<string, SeriesFill> | undefined,
+  todayKey: string
+): SeriesFillResult {
+  const horizon = addDaysKey(todayKey, SERIES_AHEAD_WEEKS * 7)
+  const series = new Map<string, Block[]>()
+  for (const b of blocks) {
+    if (!b.recurringBlockId || !b.rrule) continue
+    const members = series.get(b.recurringBlockId)
+    if (members) members.push(b)
+    else series.set(b.recurringBlockId, [b])
+  }
+  const ids = new Set(blocks.map((b) => b.id))
+  const added: Block[] = []
+  const next: Record<string, SeriesFill> = {}
+  for (const [sid, members] of series) {
+    members.sort(byDay)
+    const mark = fill?.[sid]
+    if (!mark && !members.some((b) => b.status === 'open' && b.dayKey >= todayKey)) continue
+    const from = mark?.from ?? members[0].dayKey
+    const through = mark?.through ?? members[members.length - 1].dayKey
+    if (through >= horizon) {
+      next[sid] = { from, through }
+      continue
+    }
+    /* the newest occurrence carries the series as it is now: its rule (a
+       split's head ends the day before, an end date) and its time and title
+       (a whole-series edit). A rolled original kept its old rule, so it never
+       speaks for the series. */
+    const latest = members.filter((b) => b.status !== 'rolled').pop() ?? members[members.length - 1]
+    const start = addDaysKey(through, 1) > todayKey ? addDaysKey(through, 1) : todayKey
+    const taken = new Set(members.map((b) => b.dayKey))
+    for (const occ of expandRrule(
+      latest.rrule!,
+      from,
+      latest.startMin,
+      latest.endMin - latest.startMin,
+      start,
+      horizon
+    )) {
+      const id = occurrenceId(sid, occ.dayKey)
+      if (taken.has(occ.dayKey) || ids.has(id)) continue
+      const made = place(blocks, {
+        title: latest.title,
+        tag: latest.tag,
+        dayKey: occ.dayKey,
+        startMin: occ.startMin,
+        endMin: occ.endMin,
+        protected: latest.protected,
+        attention: latest.attention,
+        due: latest.due,
+        recurringBlockId: sid,
+        rrule: latest.rrule,
+      })
+      if (!made) continue
+      const block = { ...made, id }
+      added.push(block)
+      ids.add(id)
+    }
+    next[sid] = { from, through: horizon }
+  }
+  const before = fill ?? {}
+  const changed =
+    Object.keys(next).length !== Object.keys(before).length ||
+    Object.entries(next).some(
+      ([sid, m]) => before[sid]?.from !== m.from || before[sid]?.through !== m.through
+    )
+  return { blocks: added.length ? [...blocks, ...added] : blocks, added, fill: next, changed }
+}
