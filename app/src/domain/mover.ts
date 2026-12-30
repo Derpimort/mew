@@ -447,7 +447,7 @@ export function wayBack(
          from as it does now: the invite's title still marked, the owner's new
          words not (outsideText.ts) */
       const { external: _link, ...rest } = b
-      const own = cur.takenFrom != null ? { ...rest, takenFrom: cur.takenFrom } : rest
+      const own = cur.takenFrom != null ? { ...rest, takenFrom: undefined } : rest
       back.set(g.blockId, own)
       held.push(own)
     } else back.set(g.blockId, b)

@@ -179,7 +179,7 @@ const compared = (text: string) => lookAlike(text.toLowerCase())
 function repeats(source: string, text: string): boolean {
   const old = compared(source)
   const low = compared(text)
-  if (old.length < LEAK_RUN) return false
+  if (old.length < LEAK_RUN) return standsOut(old) && low.includes(old)
   for (let i = 0; i + LEAK_RUN <= old.length; i++)
     if (low.includes(old.slice(i, i + LEAK_RUN))) return true
   return false
