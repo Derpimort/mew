@@ -123,6 +123,8 @@ const putBack = await until(
   8000
 )
 check(!!putBack, 'put it back → "Put back:" in chat')
+/* the line is the newest one: the shot shows it */
+await page.locator('.session-scroll').evaluate((el) => (el.scrollTop = el.scrollHeight))
 await shot(page, `${out}/desktop-3b-put-back.png`)
 
 /* 4 · a change marks the snapshot dirty; the close request flushes it to disk */
