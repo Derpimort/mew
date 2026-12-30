@@ -1400,6 +1400,7 @@ describe('two-tabs: a restore and its way back are the writer’s', () => {
 
     expect(mewSaid(a.getState().chat, /^Restored/), 'A says nothing of a restore').toEqual([])
     expect(putBackChip(a.getState().chat), 'A offers no way back').toEqual([])
+    expect(a.getState().restoreWait, 'no "waits for its way back" row (PERF 6 G1)').toBeNull()
     const kept = await stored()
     expect(mewSaid(kept.chat, /^Restored/)).toEqual([])
     expect(putBackChip(kept.chat)).toEqual([])
