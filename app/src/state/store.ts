@@ -24,6 +24,7 @@ import {
   type VisibleTag,
 } from '../domain/types'
 import { TOOL_ERROR_NOTE, toolCardLabel } from '../domain/toolCard'
+import { quoted } from '../domain/quoted'
 import {
   detectRescues,
   rescueKey,
@@ -8962,7 +8963,14 @@ export const useMew = create<MewState>((set, get) => {
       .slice(-16)
       .map((m) => ({
         role: m.role === 'user' ? ('user' as const) : ('assistant' as const),
-        text: m.role === 'nudge' ? `[nudge · ${m.nudgeLabel ?? m.nudgeType}] ${m.body}` : m.body,
+        /* a row of a turn that read the web may carry a page's words: it comes back as
+           quoted material, on both routes (SEC 3) */
+        text:
+          m.role === 'nudge'
+            ? `[nudge · ${m.nudgeLabel ?? m.nudgeType}] ${m.body}`
+            : m.linkable
+              ? quoted('an earlier reply that drew on web pages', m.body)
+              : m.body,
       }))
   }
 

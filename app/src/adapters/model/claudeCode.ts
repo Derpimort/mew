@@ -214,6 +214,11 @@ export function createClaudeCodeAdapter(options: ClaudeAdapterOptions): ModelPor
         signal?.removeEventListener('abort', stop)
         if (turnExecs.get(id) === exec) turnExecs.delete(id)
         unregister()
+        /* SEC 3: a child that read the web keeps the pages' text for the rest of its
+           life, so it retires with its turn; the next turn starts a fresh child, which
+           knows the conversation from turnText's recent-conversation (that turn's reply
+           arrives there quoted) */
+        if (exec.searched?.() && live?.caller.id === id) await stopSession(id)
       }
     },
   }

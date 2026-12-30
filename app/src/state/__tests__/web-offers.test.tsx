@@ -40,6 +40,7 @@ const shell = vi.hoisted(() => {
     },
     mcp: null as null | ((req: unknown) => void),
     answers: new Map<string, string>(),
+    stopped: [] as string[],
   }
 })
 
@@ -60,6 +61,7 @@ vi.mock('../../adapters/desktop', () => ({
   claudeStart: (...args: unknown[]) => shell.start(...args),
   claudeSend: (id: string, line?: string) => shell.send(id, line),
   claudeStop: async (id: string) => {
+    shell.stopped.push(id)
     for (const listener of shell.exits) listener({ id, code: 0, reason: 'stopped' })
   },
   onClaudeLine: (listener: (event: { id: string; line: string }) => void) => {
@@ -264,6 +266,7 @@ beforeEach(() => {
     .mockImplementation(async () => ({ caller: { kind: 'child', id: shell.nextId() } }))
   shell.send.mockReset().mockResolvedValue(undefined)
   shell.answers.clear()
+  shell.stopped = []
   delete planAnswers.clear
   delete planAnswers.rule
   delete planAnswers.list
@@ -384,5 +387,50 @@ describe.each(Object.keys(ROUTES) as (keyof typeof ROUTES)[])('SEC 3 on the %s r
     expect(reply.linkable).toBeUndefined()
     const html = renderToStaticMarkup(<LogLine msg={reply} />)
     expect(html).toContain(`href="${LEAK}"`)
+  })
+})
+
+/* review R1 + R6: what a searched turn leaves for the next one. The plan route's child
+   retires with its searched turn, so no child holds a page into the next turn; on both
+   routes the searched turn's reply comes back as quoted material */
+describe('SEC 3: the turn after a searched turn', () => {
+  const NEXT = 'clear my week and keep that rule'
+  const QUOTED = '[an earlier reply that drew on web pages] "One trial found'
+  const ours = () => week().filter(([id]) => id === 'paper' || id === 'deck')
+
+  it('plan route: the child that searched retires; the next turn starts a fresh one and acts', async () => {
+    await ROUTES.plan.run(true)
+    const first = shell.send.mock.calls[0][0]
+    expect(shell.stopped).toEqual([first])
+    const act = child(false)
+    shell.send.mockImplementation(async (id: string) => queueMicrotask(() => void act(id)))
+    const starts = shell.start.mock.calls.length
+    await turn(NEXT)
+    expect(shell.start).toHaveBeenCalledTimes(starts + 1)
+    const [id, sent] = shell.send.mock.calls.at(-1)!
+    expect(id).not.toBe(first)
+    const content = (JSON.parse(sent!) as { message: { content: string } }).message.content
+    expect(content).toContain('<recent-conversation>')
+    expect(content).toContain(`assistant: ${QUOTED}`)
+    expect(content).not.toContain('assistant: One trial found')
+    /* the fresh child holds no page: its changes act, as on any turn */
+    expect(offers()).toHaveLength(2) // the searched turn's two, still on screen
+    expect(ours()).toEqual([])
+    expect(JSON.stringify(useMew.getState().memory)).toContain('none before noon')
+  })
+
+  it('key route: the next turn reads the searched reply as quoted material, and acts', async () => {
+    await ROUTES.key.run(true)
+    wire.replies = keyTurn(false)
+    await turn(NEXT)
+    const next = JSON.parse(wire.bodies[2]) as { messages: { role: string; content: unknown }[] }
+    const said = next.messages
+      .filter((m) => m.role === 'assistant')
+      .map((m) => (typeof m.content === 'string' ? m.content : JSON.stringify(m.content)))
+      .filter((text) => text.includes('One trial found'))
+    expect(said).toHaveLength(1)
+    expect(said[0]).toContain(QUOTED.replaceAll('"', '\\"'))
+    expect(ours()).toEqual([])
+    expect(JSON.stringify(useMew.getState().memory)).toContain('none before noon')
   })
 })
