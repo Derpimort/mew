@@ -92,4 +92,33 @@ describe('PERF 13 — searchAll folds once per change of what it searches', () =
     expect(folds).toHaveBeenCalledTimes(3)
     folds.mockRestore()
   })
+
+  it('a block renamed after the first fold is found by its new title, and only by it', async () => {
+    const { useMew } = await store()
+    const deck = {
+      id: 'deck',
+      title: 'Deck — draft',
+      tag: 'work' as const,
+      dayKey: '2026-06-09',
+      startMin: 600,
+      endMin: 660,
+      protected: false,
+      status: 'open' as const,
+      calendarRefs: [],
+      estimateSource: 'user' as const,
+    }
+    useMew.setState({ blocks: [deck] })
+    const ids = (q: string) =>
+      useMew
+        .getState()
+        .searchAll(q)
+        .block.map((h) => h.id)
+    expect(ids('deck')).toEqual(['deck'])
+
+    /* the blocks change and the captures and chat stay: the fold reads the
+       blocks as they are now */
+    useMew.setState({ blocks: [{ ...deck, title: 'Pitch — final' }] })
+    expect(ids('pitch')).toEqual(['deck'])
+    expect(ids('deck')).toEqual([])
+  })
 })
