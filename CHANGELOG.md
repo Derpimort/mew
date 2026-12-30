@@ -174,6 +174,13 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   for each live test file, so the move, the outbox, the reconcile, the records and the round trip
   are proven on every pull request that changes the brain code, and by hand on any branch. The job
   fails if a test skips, so a missing brain cannot pass for a green one.
+- Three security advisories that came out on 29 December are cleared, so the scan in front of a
+  release passes again. The desktop app's Linux D-Bus libraries, zbus and zvariant, move to their
+  patched releases, together with the two companion crates those releases require. The lint
+  tooling's pattern matcher, minimatch, moves to 11.0.25 with the two small helpers it needs; one of
+  them was held a step back by the age pin from the last advisory sweep, and that pin moves up to the
+  version the fix asks for. These releases are less than a week old, which the security fix
+  justifies; nothing else in either lockfile changed version.
 
 ## [2026.12.0] — 2026-12-29
 
