@@ -546,10 +546,19 @@ impl CredentialStore for GateStore {
 async fn a_sign_out_during_a_renewals_save_leaves_no_credential() {
     let server = mock_server(false).await;
     let store = Arc::new(GateStore::default());
+    /* the revoke goes to a port nothing listens on, so it is refused at once: while the
+       save holds one worker thread, the sign-out leans on nothing but itself */
+    let closed = tokio::net::TcpListener::bind(("127.0.0.1", 0))
+        .await
+        .unwrap()
+        .local_addr()
+        .unwrap();
+    let mut endpoints = server.endpoints.clone();
+    endpoints.revoke = format!("http://{closed}/revoke");
     let service = Arc::new(ChatGptService::with_endpoints(
         store.clone(),
         "urn:uuid:00000000-0000-4000-8000-000000000000".into(),
-        server.endpoints.clone(),
+        endpoints,
     ));
     exchange(&service).await;
     let (saving_tx, saving_rx) = std::sync::mpsc::channel();
@@ -565,10 +574,11 @@ async fn a_sign_out_during_a_renewals_save_leaves_no_credential() {
         .await
         .unwrap()
         .expect("the renewal reaches its save");
-    tokio::time::timeout(Duration::from_secs(1), service.sign_out())
+    let signed_out = tokio::time::timeout(Duration::from_secs(1), service.sign_out())
         .await
         .expect("the sign-out returns while the renewal is saving")
         .unwrap();
+    assert!(!signed_out.remote_revoked);
     assert!(store.load().unwrap().is_none());
     go_tx.send(()).unwrap();
     let renewed = renewing.await.unwrap();
