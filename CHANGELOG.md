@@ -194,6 +194,12 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
 
 ### Fixed
 
+- A move on a repeating block takes the reach you name. "Move gym on thursday to 20:00 from now on"
+  (or "this and following") moves that Thursday and every one after it, "across the whole series"
+  moves them all, and "just this one" or a named day moves that one day while the rest keeps its
+  time. The reply names the reach and how many blocks moved, a move with neither asks which once,
+  with three taps, and "undo that" takes the whole move back. "Add gym every wednesday at 7am"
+  makes gym a weekly series on Wednesdays at 7:00.
 - Disconnecting a Google calendar removes each event MEW put there in one request: a sync that runs
   at the same moment leaves that calendar to the disconnect, which cleans it up and then forgets it.
 - When MEW moves a block to make room for a new one, the block lands where its own rules hold:

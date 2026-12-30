@@ -2,6 +2,7 @@
    adapters (PRD §9: everything degrades gracefully). The Claude adapter
    produces the same ScheduleIntent through strict tool use. */
 
+import type { Rrule, Weekday } from './recurrence'
 import type { PrefPayload, ScheduleIntent, Tag } from './types'
 import {
   addDaysKey,
@@ -62,6 +63,29 @@ export function ownTag(match: string, prefs: readonly PrefPayload[] = []): Tag |
     the life tags (lifeTag.ts) both read it. */
 export function workThing(match: string, prefs: readonly PrefPayload[] = []): boolean {
   return (ownTag(match, prefs) ?? inferTag(match)) === 'work'
+}
+
+/* task 161: "every wednesday", "every mon and thu", "every day": the place
+   repeats, and the words are never part of its title */
+const EVERY_WD =
+  '(monday|tuesday|wednesday|thursday|friday|saturday|sunday|mon|tues?|wed|thu(?:rs?)?|fri|sat|sun)s?\\b'
+const EVERY = new RegExp(
+  `\\bevery\\s+(?:day\\b|${EVERY_WD}(?:\\s*(?:,|and|&)\\s*${EVERY_WD})*)`,
+  'i'
+)
+/** the series, the words to lift, and its first day: the soonest one it names */
+function everyRrule(
+  text: string,
+  now: Date
+): { rrule: Rrule; words: RegExp; dayOffset?: number } | null {
+  const m = text.match(EVERY)
+  if (!m) return null
+  const words = new RegExp(EVERY.source, 'i')
+  if (/^every\s+day$/i.test(m[0])) return { rrule: { freq: 'DAILY', interval: 1 }, words }
+  const days = [...m[0].matchAll(new RegExp(EVERY_WD, 'gi'))].map((d) => d[1].toLowerCase())
+  const byday = days.map((d) => d.slice(0, 2).toUpperCase() as Weekday)
+  const dayOffset = Math.min(...days.map((d) => weekdayOffset(d.slice(0, 3), now) ?? 7))
+  return { rrule: { freq: 'WEEKLY', interval: 1, byday }, words, dayOffset }
 }
 
 function parseDayOffset(
@@ -1422,6 +1446,8 @@ function parseSaid(text: string, now: Date): ScheduleIntent {
   const cmd = parseCommandInner(scoped, now)
   return scope &&
     (cmd.kind === 'edit' ||
+      /* task 161: a move on a series takes the scope its words gave */
+      cmd.kind === 'move' ||
       cmd.kind === 'remove' ||
       cmd.kind === 'resize' ||
       cmd.kind === 'split' ||
@@ -1842,6 +1868,8 @@ function parseCommandInner(text: string, now: Date): ScheduleIntent {
           (parseTime(cl) != null || BG_CUE.test(cl) || DUE_CUE.test(cl))))
     if (blockM || cueM) {
       let rest = blockM ? (blockM[2] ?? '') : st.rest
+      const every = everyRrule(clause, now)
+      if (every) rest = rest.replace(every.words, ' ')
       let title: string
       const forM = rest.match(/^(.*?)\s+for\s+(.+)$/)
       const eveningM = clause.match(EVENING_CUE)
@@ -1853,7 +1881,7 @@ function parseCommandInner(text: string, now: Date): ScheduleIntent {
         title = stripTails(stripTimeWords(stripAttentionWords(unEvening(rest))))
       }
       const dayP = st.offset == null ? parseDayOffset(clause, now) : null
-      const dayOffset = st.offset ?? dayP?.offset
+      const dayOffset = st.offset ?? every?.dayOffset ?? dayP?.offset
       /* a bare "at 1" to "at 7" is the afternoon, as a range reads, and a
          guess, so the other half of the day is the one tap (ruling 3988) */
       /* … and a stated morning ("at 7 tomorrow morning", "at 7 a.m.") is the
@@ -1909,6 +1937,7 @@ function parseCommandInner(text: string, now: Date): ScheduleIntent {
         ...(halfDay ? { halfDay: true } : {}),
         /* "add" always makes a new block (task 73) */
         ...(blockM?.[1] === 'add' ? { fresh: true } : {}),
+        ...(every ? { rrule: every.rrule } : {}),
       })
       /* the second span is a block of its own: "add" always makes one */
       ask = `add ${title}`

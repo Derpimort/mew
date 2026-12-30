@@ -200,6 +200,9 @@ export interface MoveArgs {
   /** the keyless floor's "put paperwork at 22:00": with no block by that name,
       these words go to the inbox as a capture instead */
   orCapture?: string
+  /** task 161: on a series, which of it moves ("just this one", "this and
+      following", "the whole series"); absent on a bare move, the executor asks */
+  scope?: 'this' | 'following' | 'series'
 }
 
 /** Everything `merge` needs, by name (#165). Same rule as MoveArgs: the wrapper

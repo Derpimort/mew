@@ -7391,6 +7391,46 @@ export const useMew = create<MewState>((set, get) => {
         ? `I'm looking for "${query}" on ${dayWord(fromDay, todayKey) ?? fmtDowLong(fromDay)} to move — say it the way it reads on the week?`
         : `I'm looking for "${query}" to move — say it the way it reads on the week?`
     const toKey = toDayOffset != null ? addDaysKey(todayKey, toDayOffset) : target.dayKey
+    /* task 161: a new time for a live series takes the scope its words gave;
+       with none and no day named, it asks once (the chips name the scope) */
+    const to =
+      toStartMin ??
+      (relStartMin != null
+        ? Math.max(0, Math.min(24 * 60 - week.duration(target), target.startMin + relStartMin))
+        : undefined)
+    const membership = week.seriesMembership(s.blocks, target)
+    if (
+      to != null &&
+      toKey === target.dayKey &&
+      membership &&
+      membership.count > 1 &&
+      target.status === 'open'
+    ) {
+      const { scope } = args
+      if (scope === 'series' || scope === 'following') {
+        const earlier = s.blocks.filter(
+          (b) =>
+            b.recurringBlockId === target.recurringBlockId &&
+            b.dayKey < target.dayKey &&
+            b.status === 'open'
+        )
+        return applyEditScope(
+          target,
+          { startMin: to },
+          scope,
+          (moved) =>
+            dayPlanner?.scopeMoveLine(target, moved, to, scope, earlier, todayKey) ??
+            `Moved — ${baseOf(query)} to ${fmtTime(to)}: ${moved.length} blocks.`
+        )
+      }
+      if (!scope && !fromDay) {
+        const base = baseOf(query)
+        return offerRecurringScope(
+          base,
+          (sc) => `move ${base} at ${fmtTime(target.startMin)} to ${fmtTime(to)} ${scopeWord(sc)}`
+        )
+      }
+    }
     return moveResolved(target, toKey, toStartMin, relStartMin, allowOverlap)
   }
 
@@ -7635,7 +7675,18 @@ export const useMew = create<MewState>((set, get) => {
     const ownWords = windowNote ? [...sharedWords, windowNote] : sharedWords
     /* one sentence: where it lives, then what it costs; the period closes it */
     const notePart = `${moveAfter ? ` — ${orderKeptText(moveAfter)}` : ''}${landNotes.length ? ` — ${notesText(landNotes)}` : ''}${clashPart}${ownWords.length ? ` — it ${notesText(ownWords)}` : ''}`
-    const lives = `Moved — ${target.title.split('—')[0].trim()} now lives ${dayInWords(landKey, todayKey)} at ${fmtTime(start)}${notePart}.${landAlt ? ` The other option is ${altOffered ? 'one tap away on screen' : placementLabel(landAlt, todayKey)}.` : ''}`
+    /* task 161: a typed move of one day of a series says where the rest stays */
+    const rest =
+      target.recurringBlockId && !gesture
+        ? s.blocks.filter(
+            (b) =>
+              b.recurringBlockId === target.recurringBlockId &&
+              b.id !== target.id &&
+              b.status === 'open'
+          )
+        : []
+    const restLine = rest.length ? (dayPlanner?.restKeepsLine(rest) ?? '') : ''
+    const lives = `Moved — ${target.title.split('—')[0].trim()} now lives ${dayInWords(landKey, todayKey)} at ${fmtTime(start)}${notePart}.${restLine}${landAlt ? ` The other option is ${altOffered ? 'one tap away on screen' : placementLabel(landAlt, todayKey)}.` : ''}`
     const copy = target.external
       ? ' It is your own copy now; your calendar keeps the original.'
       : ''
@@ -8809,7 +8860,13 @@ export const useMew = create<MewState>((set, get) => {
       (splitSeriesFrom). Re-links existing occurrences rather than re-expanding,
       so a previously-deleted occurrence stays deleted and no external event is
       ever recreated. */
-  function applyEditScope(target: Block, patch: EditPatch, scope: 'following' | 'series'): string {
+  function applyEditScope(
+    target: Block,
+    patch: EditPatch,
+    scope: 'following' | 'series',
+    /* task 161: a move says its own receipt, from what moved */
+    say?: (moved: Block[]) => string
+  ): string {
     const s = get()
     const rid = target.recurringBlockId
     const split = scope === 'following' ? splitSeriesFrom(target.rrule, target.dayKey) : null
@@ -8841,6 +8898,7 @@ export const useMew = create<MewState>((set, get) => {
       return b
     })
     setBlocks(next)
+    if (say) return say([...patched.values()])
     const base = (patch.title ?? target.title).split('—')[0].trim()
     const n = patched.size
     const when = target.dayKey === dayKey(new Date(s.nowMs)) ? 'today' : fmtDowLong(target.dayKey)

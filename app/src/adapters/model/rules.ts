@@ -162,6 +162,8 @@ export function runIntent(
           // absent rather than passed as undefined; the executor's default stands either way
           fromDayOffset: intent.fromDayOffset, // #160: a day the ask named pins WHICH block moves
           ...(intent.orCapture ? { orCapture: intent.orCapture } : {}),
+          // task 161: the scope word a move on a series carried
+          ...(intent.seriesScope ? { scope: intent.seriesScope } : {}),
         })
       )
     case 'capture':

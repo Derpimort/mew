@@ -7,6 +7,7 @@
    never a block titled "gym every". Counts are read from storage too. */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { parseCommand } from '../../domain/parse'
 import { addDaysKey } from '../../domain/time'
 import type { Block } from '../../domain/types'
 import {
@@ -184,5 +185,32 @@ describe('task 161: "add gym every wednesday at 7am" makes the weekly series', (
     expect(mew().some((m) => /gym repeats .*7:00–8:00 — \d+ blocks through /.test(m.body))).toBe(
       true
     )
+  })
+})
+
+describe('task 161: "every <day>" reads as the series, in parse', () => {
+  const now = new Date(2026, 5, 16, 8, 0) // a Tuesday
+  const place = (ask: string) =>
+    (parseCommand(ask, now) as { places?: Record<string, unknown>[] }).places?.[0]
+
+  it.each([
+    ['add gym every Wednesdays at 7am', 'gym', ['WE'], 1],
+    /* the series starts on the soonest day it names: Thursday, before Monday */
+    ['add yoga every mon and thu at 7am', 'yoga', ['MO', 'TH'], 2],
+    ['block gym every thursday at 18:00', 'gym', ['TH'], 2],
+  ])('%s: titled %s, weekly on %j, from %i days on', (ask, title, byday, dayOffset) => {
+    expect(place(ask)).toMatchObject({
+      title,
+      dayOffset,
+      rrule: { freq: 'WEEKLY', interval: 1, byday },
+    })
+  })
+
+  it('"every day" is daily; "every month" is no weekday, and reads as before', () => {
+    expect(place('add standup every day at 9:30')).toMatchObject({
+      title: 'standup',
+      rrule: { freq: 'DAILY', interval: 1 },
+    })
+    expect(place('add rent every month')).not.toHaveProperty('rrule')
   })
 })
