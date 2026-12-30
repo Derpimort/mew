@@ -15,6 +15,7 @@ page.on('pageerror', (error) => {
 })
 
 await page.addInitScript(() => {
+  /* Clock text has its own idle sample; its periodic layout is not hover work. */
   window.__mewFocusPauseClock = false
   const nativeSetInterval = window.setInterval.bind(window)
   window.setInterval = (handler, timeout = 0, ...args) => {
