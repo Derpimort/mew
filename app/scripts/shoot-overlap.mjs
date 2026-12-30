@@ -305,6 +305,73 @@ await seed([
   'block 1h for gym today at 18:30',
 ])
 
+/* The focus ring on a segment, from pixels (#290's browser check: on a PRESSED
+   segment the ring sat where the pressed ring is, so only 158-185 px changed
+   and the segment looked the same focused or not). The segment is shot with
+   focus elsewhere, then focused with keyboard focus; a pixel that changes by
+   3:1 or more is ring. WCAG 2.4.13's floor is the measure: that area is at
+   least a 2 px thick perimeter of the segment, which follows its rounded
+   corners (a rounded box's area is w*h - (4 - PI) * r^2). The png is read on a blank page's
+   canvas (no decoder in the tree); the shots are shots/overlap/ring-*.png. */
+const decoder = await (await browser.newContext()).newPage()
+const pixels = (buf) =>
+  decoder.evaluate(async (b64) => {
+    const img = new Image()
+    img.src = `data:image/png;base64,${b64}`
+    await img.decode()
+    const c = new OffscreenCanvas(img.width, img.height)
+    const g = c.getContext('2d')
+    g.drawImage(img, 0, 0)
+    return [...g.getImageData(0, 0, img.width, img.height).data]
+  }, buf.toString('base64'))
+const lum = (r, g, b) => {
+  const f = (v) => ((v /= 255) <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4)
+  return 0.2126 * f(r) + 0.7152 * f(g) + 0.0722 * f(b)
+}
+const ratio = (a, b) => (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05)
+const ringOn = async (sel, label) => {
+  const el = page.locator(sel).first()
+  if (!(await el.count())) {
+    console.log(`✗ ${label}: no ${sel} on the page`)
+    findings.push({ label, hits: [{ a: sel, b: 'page', overlap: 'missing', at: label }] })
+    return
+  }
+  await el.scrollIntoViewIfNeeded()
+  await page.mouse.move(1, 1)
+  await page.evaluate(() => document.activeElement?.blur?.())
+  await settle(`${label}-off`)
+  const box = await el.boundingBox()
+  const radius = await el.evaluate((e) => parseFloat(getComputedStyle(e).borderTopLeftRadius) || 0)
+  const clip = { x: box.x - 6, y: box.y - 6, width: box.width + 12, height: box.height + 12 }
+  const off = await page.screenshot({ clip })
+  await page.keyboard.press('Shift') // keyboard focus, so :focus-visible draws
+  await el.focus()
+  const visible = await el.evaluate((e) => e.matches(':focus-visible'))
+  await settle(`${label}-on`)
+  const on = await page.screenshot({ clip, path: `${outDir}/${label}.png` })
+  const [a, b] = await Promise.all([pixels(off), pixels(on)])
+  let ring = 0
+  let best = 1
+  for (let i = 0; i < a.length; i += 4) {
+    const r = ratio(lum(a[i], a[i + 1], a[i + 2]), lum(b[i], b[i + 1], b[i + 2]))
+    best = Math.max(best, r)
+    if (r >= 3) ring++
+  }
+  const rounded = (w, h, r) => w * h - (4 - Math.PI) * Math.min(r, w / 2, h / 2) ** 2
+  const need = Math.round(
+    rounded(box.width, box.height, radius) -
+      rounded(box.width - 4, box.height - 4, Math.max(radius - 2, 0))
+  )
+  const what = `${ring} px change by 3:1 or more (its 2 px perimeter is ${need}; the ring at ${best.toFixed(2)}:1)`
+  await page.evaluate(() => document.activeElement?.blur?.())
+  if (!visible || ring < need) {
+    console.log(`✗ ${label}: ${visible ? what : 'focus drew no :focus-visible ring'}`)
+    findings.push({ label, hits: [{ a: sel, b: 'focus ring', overlap: what, at: label }] })
+  } else {
+    console.log(`✓ ${label}: ${what}`)
+  }
+}
+
 /* 1 · focus dial across the clock — the now-hand, date, countdown and block
    labels must never stack. 11:09 is the time from the user's bug report. */
 const TIMES = ['00:05', '06:30', '09:40', '11:09', '12:00', '15:20', '18:45', '23:59']
@@ -351,9 +418,17 @@ for (const theme of ['carbon', 'white']) {
       .filter((e) => e.getClientRects().length)
       .map((e) => {
         const r = e.getBoundingClientRect()
-        const bg = getComputedStyle(e).backgroundColor
-        const clear = bg === 'transparent' || /rgba\([^)]*,\s*0\)$/.test(bg)
-        return { label: e.textContent?.trim() ?? '', height: r.height, clear }
+        const cs = getComputedStyle(e)
+        const none = (c) => c === 'transparent' || /rgba\([^)]*,\s*0\)$/.test(c)
+        const clear = none(cs.backgroundColor)
+        /* one family: a tinted chip, never an outlined one */
+        const outlined = ['Top', 'Right', 'Bottom', 'Left'].some(
+          (side) =>
+            parseFloat(cs[`border${side}Width`]) > 0 &&
+            cs[`border${side}Style`] !== 'none' &&
+            !none(cs[`border${side}Color`])
+        )
+        return { label: e.textContent?.trim() ?? '', height: r.height, clear, outlined }
       })
   )
   const problems = []
@@ -361,6 +436,7 @@ for (const theme of ['carbon', 'white']) {
   for (const c of chips) {
     if (c.height + 0.01 < 24) problems.push(`"${c.label}" is ${c.height.toFixed(1)} px tall`)
     if (c.clear) problems.push(`"${c.label}" has no fill`)
+    if (c.outlined) problems.push(`"${c.label}" is outlined`)
   }
   const nudge = page.locator('.tui-nudge:has(.tui-acts .tui-btn + .tui-btn)').first()
   if (await nudge.count()) {
@@ -379,8 +455,18 @@ for (const theme of ['carbon', 'white']) {
       hits: problems.map((a) => ({ a, b: 'a 24 px tinted chip', overlap: 'short', at: 'chat' })),
     })
   } else {
-    console.log(`✓ ${label}: ${chips.length} chips, every one 24 px or taller with a fill`)
+    console.log(
+      `✓ ${label}: ${chips.length} chips, every one 24 px or taller with a fill and no outline`
+    )
   }
+}
+/* 2a'' · the Focus/Week switch's focus ring, in carbon and in white: on the
+   pressed "Focus" (Focus is the view here) and on the unpressed "Week" */
+for (const theme of ['carbon', 'white']) {
+  await page.evaluate((t) => window.__mewConfigure?.({ themeMode: t }), theme)
+  await settle(`ring-${theme}`)
+  await ringOn('.seg2 button[aria-pressed="true"]', `ring-${theme}-view-pressed`)
+  await ringOn('.seg2 button[aria-pressed="false"]', `ring-${theme}-view`)
 }
 await page.evaluate(() => window.__mewConfigure?.({ themeMode: 'carbon' }))
 await settle('focus-1280x800-carbon')
@@ -499,6 +585,28 @@ const settingsCut = (on) =>
           problems.push(`${name} / ${t}: a ${edges.join('/').toLowerCase()} edge only`)
         }
       }
+      /* nor by a line drawn with a fill: an element (or its ::before / ::after)
+         1-2 px tall or wide, longer than 8 px, with a background and no text
+         (#290's browser check found two in the calendar matrix) */
+      const filled = (cs) =>
+        cs.backgroundImage !== 'none' ||
+        !(cs.backgroundColor === 'transparent' || /rgba\([^)]*,\s*0\)$/.test(cs.backgroundColor))
+      const thin = (w, h) => (h > 0 && h <= 2 && w >= 8) || (w > 0 && w <= 2 && h >= 8)
+      for (const el of card.querySelectorAll('*')) {
+        const r = el.getBoundingClientRect()
+        if (thin(r.width, r.height) && filled(getComputedStyle(el)) && !el.textContent?.trim())
+          problems.push(
+            `${name}: a ${Math.round(r.width)}x${Math.round(r.height)} line (${el.tagName.toLowerCase()})`
+          )
+        for (const pseudo of ['::before', '::after']) {
+          const ps = getComputedStyle(el, pseudo)
+          if (ps.content === 'none' || ps.display === 'none') continue
+          const w = parseFloat(ps.width)
+          const h = parseFloat(ps.height)
+          if (thin(w, h) && filled(ps))
+            problems.push(`${name}: a ${Math.round(w)}x${Math.round(h)} line (${pseudo})`)
+        }
+      }
       card.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'instant' })
       const box = grid.getBoundingClientRect()
       const view = {
@@ -594,6 +702,8 @@ for (const theme of ['carbon', 'white']) {
   } else {
     console.log(`✓ settings-${theme}: every row whole, no row edged on one side`)
   }
+  /* a pressed Settings choice's focus ring (the Mode row: the theme in use) */
+  await ringOn('.segc button[aria-pressed="true"]', `ring-${theme}-settings-pressed`)
   for (const [part, at] of [
     ['top', 0],
     ['middle', 0.5],

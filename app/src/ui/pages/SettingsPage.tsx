@@ -540,11 +540,8 @@ function CalendarsCard() {
         ))}
         <span />
 
-        {/* hairline under the header, full width */}
-        <span
-          style={{ gridColumn: '1 / -1', height: 1, background: 'var(--line2)', margin: '-4px 0' }}
-        />
-
+        {/* the rows are set apart by the grid's spacing, with no line between them
+            (task 74) */}
         <span style={{ fontSize: 13, fontWeight: 700, color: 'var(--gold)' }}>MEW</span>
         {TAGS.map((t) => (
           <span key={t} className="vis-chip all">
@@ -557,14 +554,6 @@ function CalendarsCard() {
           const row = settings.matrix[c.id]
           return (
             <FragmentRow key={c.id}>
-              <span
-                style={{
-                  gridColumn: '1 / -1',
-                  height: 1,
-                  background: 'var(--line2)',
-                  opacity: 0.5,
-                }}
-              />
               <span style={{ display: 'flex', flexDirection: 'column', gap: 2, minWidth: 0 }}>
                 <span
                   style={{

@@ -6,7 +6,8 @@ import { describe, expect, it } from 'vitest'
 /* Task 74, the owner's taste: rows are told apart by spacing or by tinted rounded
    groups, never by a line along one edge, and a chip is a 24 px tap target. This
    reads every stylesheet under src/ui and every inline style in its components.
-   A single-edge border is allowed only on the list below, each with its reason;
+   A single-edge border, or a line drawn as a 1-2 px element with a background,
+   is allowed only on the list below, each with its reason;
    the rendered checks (24 px chips with a fill, Settings rows with no edge) are
    in scripts/shoot-overlap.mjs. */
 
@@ -38,6 +39,19 @@ function rules(file: string): Rule[] {
 
 const SINGLE_EDGE =
   /(?:^|;)\s*(border-(?:top|right|bottom|left)(?:-(?:width|style|color))?)\s*:\s*([^;]+)/g
+
+/* A line drawn with a fill: an element 1-2 px tall (or wide) with a background
+   and so no room for text. The single-edge check cannot see it (#290's browser
+   check found two in the calendar matrix, drawn exactly this way). */
+const THIN =
+  /(?:^|;)\s*(?:height|width|block-size|inline-size)\s*:\s*(?:0?\.5|1|1\.5|2)px\s*(?:!important\s*)?(?:;|$)/
+const FILL = /(?:^|;)\s*background(?:-color)?\s*:\s*(?!\s*(?:none|transparent)\s*(?:;|$))[^;]+/
+const isLine = (body: string) => THIN.test(body) && FILL.test(body)
+
+/** the same in a component's inline style object */
+const INLINE_THIN =
+  /\b(?:height|width|blockSize|inlineSize)\s*:\s*(?:0?\.5|1|1\.5|2|'(?:0?\.5|1|1\.5|2)px')\s*(?:,|$)/m
+const INLINE_FILL = /\bbackground(?:Color)?\s*:/
 
 /** a declaration that draws on one side only (a 0 / none value draws nothing) */
 function singleEdges(body: string): string[] {
@@ -75,9 +89,28 @@ describe('edges: rows by spacing, chips as 24 px targets', () => {
     expect(found).toEqual([])
   })
 
-  it('every kept single-edge border still exists, so the list stays true', () => {
+  it('no stylesheet draws a line with a fill (1-2 px and a background) outside the kept list', () => {
+    const found = all
+      .filter((r) => isLine(r.body) && !parts(r.selector).every((p) => p in KEPT))
+      .map((r) => `${r.file}: ${r.selector}`)
+    expect(found).toEqual([])
+  })
+
+  it('no component draws a line with a fill in an inline style', () => {
+    const found = files(UI, /\.tsx$/).flatMap((f) => {
+      const src = readFileSync(f, 'utf8')
+      return [...src.matchAll(/style=\{\{([^{}]*)\}\}/g)]
+        .filter((m) => INLINE_THIN.test(m[1]) && INLINE_FILL.test(m[1]))
+        .map((m) => `${path.relative(UI, f)}:${src.slice(0, m.index).split('\n').length}`)
+    })
+    expect(found).toEqual([])
+  })
+
+  it('every kept edge or line still exists, so the list stays true', () => {
     const drawn = new Set(
-      all.filter((r) => singleEdges(r.body).length).flatMap((r) => parts(r.selector))
+      all
+        .filter((r) => singleEdges(r.body).length || isLine(r.body))
+        .flatMap((r) => parts(r.selector))
     )
     expect(Object.keys(KEPT).filter((s) => !drawn.has(s))).toEqual([])
   })

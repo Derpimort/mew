@@ -836,12 +836,6 @@
 .tgrp:first-of-type {
   margin-top: 2px;
 }
-.tgrp::after {
-  content: '';
-  flex: 1;
-  height: 1px;
-  background: var(--line2);
-}
 .trow {
   display: flex;
   align-items: center;
