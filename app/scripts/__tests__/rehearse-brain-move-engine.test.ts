@@ -133,19 +133,18 @@ describe('the rehearsal engine, on the in-memory brain', () => {
   /* Found by this case: an S6 fault (notes 3366, 3340). With more than 30
      preference pages and the switch off, the older replay rewrites rule
      pages the listing leaves out in the rc1 format, and on again leaves them
-     unreadable (check 4: pagesChangedWhileOff 8; check 5: brainUnread 8).
-     Expected to fail until task 72 lands; its fix PR flips it to a plain it(). */
-  it.fails(
-    'task 72: a profile with more than 30 preference pages passes every check',
-    async () => {
-      /* the brain lists at most 30 preference pages (let-go ones too); with the
+     unreadable. Pinned as it fails today (ruling 3504): checks 4 and 5, 8
+     pages each. Task 72 flips it to all six checks PASS. */
+  it('task 72: a profile with more than 30 preference pages passes every check', async () => {
+    /* the brain lists at most 30 preference pages (let-go ones too); with the
        switch off the older replay reads that list */
-      const report = await run('', 36)
-      const failed = report.checks.filter((c) => c.verdict !== 'PASS')
-      expect(failed.map((c) => ({ name: c.name, counts: c.counts }))).toEqual([])
-      expect(report.verdict).toBe('PASS')
-      expect(report.backupKinds.preference).toBeGreaterThan(30)
-    },
-    120_000
-  )
+    const report = await run('', 36)
+    expect(report.backupKinds.preference).toBeGreaterThan(30)
+    expect(report.verdict).toBe('FAIL')
+    const failed = report.checks.filter((c) => c.verdict !== 'PASS')
+    expect(failed.map((c) => c.name)).toEqual(['switch-off-and-on', 'restore-merges'])
+    expect(failed[0].counts.pagesChangedWhileOff).toBe(8)
+    expect(failed[1].counts.brainUnread).toBe(8)
+    expect(failed[1].counts.brainRulesMissing).toBe(8)
+  }, 120_000)
 })
