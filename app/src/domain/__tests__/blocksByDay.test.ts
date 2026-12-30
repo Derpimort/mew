@@ -3,7 +3,8 @@
    path's list for every day, in the same order, ties included. */
 
 import { describe, expect, it } from 'vitest'
-import { blocksByDay, blocksForDay } from '../week'
+import { blocksByDay } from '../blocksByDay'
+import { blocksForDay } from '../week'
 import type { Block, BlockStatus } from '../types'
 
 /** a small seeded generator, so the fixture is the same on every run */

@@ -17,7 +17,8 @@ import {
   weekKeys,
   addDaysKey,
 } from '../../domain/time'
-import { blocksByDay, duration, isAllDay } from '../../domain/week'
+import { duration, isAllDay } from '../../domain/week'
+import { blocksByDay } from '../../domain/blocksByDay'
 import { aggregates } from '../../domain/memory'
 import {
   dayLoadAria,
