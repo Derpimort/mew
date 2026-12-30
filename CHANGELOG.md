@@ -197,9 +197,10 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
 
 - "Undo that" takes back exactly what the last change did. A rule you saved in Settings, a day
   synced from another device or the overnight summary made since stays; a check-off on a card, and
-  the evening's "move it to tomorrow" tap, are each a change of their own that undo takes back; un-checking a block takes back its own completion, also on
-  disk; a rule your brain changed has its own "keep what I had" tap and leaves your undo in place;
-  and a clear asks which part of the week to clear when the scope it got is unclear.
+  the evening's "move it to tomorrow" tap, are each a change of their own that undo takes back;
+  un-checking a block takes back its own completion, also on disk; a rule your brain changed has
+  its own "keep what I had" tap and leaves your undo in place; and a clear asks which part of the
+  week to clear when the scope it got is unclear.
 - Disconnecting a Google calendar removes each event MEW put there in one request: a sync that runs
   at the same moment leaves that calendar to the disconnect, which cleans it up and then forgets it.
 - When MEW moves a block to make room for a new one, the block lands where its own rules hold:
