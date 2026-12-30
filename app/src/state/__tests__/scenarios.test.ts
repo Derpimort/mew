@@ -4896,7 +4896,7 @@ describe('recurring blocks (#159)', () => {
     await say('cancel all my pilates sessions')
     expect(useMew.getState().blocks.some((b) => b.title === 'Pilates')).toBe(false)
     expect(useMew.getState().blocks.some((b) => b.recurringBlockId)).toBe(false) // link drops with the series
-    expect(removeResult).toMatch(/Pilates × 24 sessions/)
+    expect(removeResult).toMatch(/Pilates, the whole series: 24 blocks through/) // task 132: what, how many, through when
   })
 
   it('preserves the rule on every block across a save/load cycle', async () => {
