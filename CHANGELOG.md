@@ -56,9 +56,10 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   share of the hours you finished these four weeks, it asks "16h of the 22h you finished these four
   weeks went to work, on 8 days — want me to keep work among your priorities?", and a yes adds it
   below every rank you set yourself. When one thing keeps following another, it offers to plan
-  paperwork after partner time from now on. "Leave it off" or "keep it loose" keeps that offer
-  quiet, "forget that" right after a yes lets the rule go, one undo brings it back, and all of it
-  works without a model key.
+  paperwork after partner time from now on; a call or meeting keeps its own time, so only what you
+  chose to do next is offered. A yes on an offer you have since answered in your own words
+  keeps yours. "Leave it off" or "keep it loose" keeps that offer quiet, "forget that" right after
+  a yes lets the rule go, one undo brings it back, and all of it works without a model key.
 
 ### Changed
 

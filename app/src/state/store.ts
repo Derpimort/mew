@@ -192,6 +192,7 @@ import {
   offerPhrase,
   parseLearnedRule,
   detectPlanPrefs,
+  observedCovered,
   parseObservedPref,
   planOfferPhrase,
   taskRuleCovered,
@@ -258,6 +259,7 @@ import { weekScaffold } from '../domain/scaffold'
 import {
   plannerContextLines,
   movedOrder,
+  namedIn,
   prefLine,
   prefValueText,
   priorityChanges,
@@ -6009,7 +6011,8 @@ export const useMew = create<MewState>((set, get) => {
       return reorderCore(
         movedOrder(priorityOrder(rulebookNow()), pref.match, rank),
         pref.stated,
-        tag ? { [pref.match.trim().toLowerCase()]: tag } : {}
+        tag ? { [pref.match.trim().toLowerCase()]: tag } : {},
+        [pref.match]
       )
     }
     /* the local memory is the always-on home (single-device floor); the
@@ -6094,12 +6097,27 @@ export const useMew = create<MewState>((set, get) => {
   }
 
   /** The tap on an observed offer: the rule kept as one undo step, then its
-      receipt. Its own function, so the write guard reads this body alone. */
+      receipt. Its own function, so the write guard reads this body alone.
+      The offer may be older than the rulebook: when a rule the owner has
+      stated since (or a tap already kept) covers it, that rule stands, the
+      tap keeps nothing, and the reply says how things stand. */
   function confirmObserved(pref: PrefPayload) {
+    const holder = observedCovered(pref, rulebookNow())
+    if (holder) {
+      post([mewMsg(standingReply(pref, holder))])
+      return
+    }
     snapshotForUndo()
     const kept = keepObserved(pref)
     post([learnedReceipt(kept)])
     markUndoLeft()
+  }
+
+  /** How things stand when a tap meets a rule that already covers it. */
+  function standingReply(pref: PrefPayload, holder: PrefPayload): string {
+    if (pref.kind === 'priority')
+      return `Your priorities already cover ${pref.match}: ${priorityLine(rulebookNow()) ?? `1 ${holder.match}`}. I'll keep them as they stand.`
+    return `Your rules already place ${holder.match}: ${holder.match} ${prefValueText(holder)}. I'll keep it as it stands.`
   }
 
   /** The observed rule the last message kept, while it still stands: what
@@ -6128,9 +6146,10 @@ export const useMew = create<MewState>((set, get) => {
   function applyPriorityOrder(
     order: string[],
     stated: string,
-    tags: Record<string, Tag> = {}
+    tags: Record<string, Tag> = {},
+    named?: readonly string[]
   ): { sets: PrefPayload[]; gone: PrefPayload[] } {
-    const { set: sets, forget: gone } = priorityChanges(rulebookNow(), order, stated, tags)
+    const { set: sets, forget: gone } = priorityChanges(rulebookNow(), order, stated, tags, named)
     for (const p of gone) forgetPrefCore(p)
     keepPrefs(sets)
     return { sets, gone }
@@ -6140,11 +6159,20 @@ export const useMew = create<MewState>((set, get) => {
     return reorderCore(args.order, args.stated)
   }
 
-  /** The ranking becomes `order`, and the reply says how it stands. */
-  function reorderCore(raw: string[], said?: string, tags: Record<string, Tag> = {}): string {
+  /** The ranking becomes `order`, and the reply says how it stands. `also`
+      names an entry the words may not spell out (the rule a remember moved). */
+  function reorderCore(
+    raw: string[],
+    said?: string,
+    tags: Record<string, Tag> = {},
+    also: string[] = []
+  ): string {
     const order = raw.map((m) => m.trim()).filter(Boolean)
     const stated = said?.trim() || `priorities: ${order.join(', ')}`
-    const { sets, gone } = applyPriorityOrder(order, stated, tags)
+    /* what the owner's words named is recorded as told; an entry that only
+       moved down a place keeps its own words and where it came from */
+    const named = said?.trim() ? [...also, ...namedIn(said, order)] : undefined
+    const { sets, gone } = applyPriorityOrder(order, stated, tags, named)
     const line = priorityLine(rulebookNow())
     if (!sets.length && !gone.length)
       return line
@@ -6172,7 +6200,7 @@ export const useMew = create<MewState>((set, get) => {
     let moved = ''
     if (hits.some((p) => p.kind === 'priority')) {
       const order = ranked.filter((m) => m.trim().toLowerCase() !== k)
-      keepPrefs(priorityChanges(rulebookNow(), order, `${args.match.trim()} let go`).set)
+      keepPrefs(priorityChanges(rulebookNow(), order, `${args.match.trim()} let go`, {}, []).set)
       const line = priorityLine(rulebookNow())
       moved = line ? ` Your priorities now: ${line}.` : ''
     }

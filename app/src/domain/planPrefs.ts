@@ -120,12 +120,16 @@ export function priorityPref(match: string, rank: number, stated: string, tag?: 
 /** What turns today's ranking into `order`: one set per entry whose rank
     changes (or that joins), and a forget per entry that leaves. Matches compare
     the way rules do (case and edge spaces aside), and an entry keeps its own
-    spelling and tag; `tags` (by lowercase match) gives one its tag anew. */
+    spelling and tag; `tags` (by lowercase match) gives one its tag anew.
+    `named` is what the owner's words named (all of `order` when absent): a
+    named or joining entry is recorded as told, with `stated`; an entry only
+    renumbered keeps its own words and where it came from. */
 export function priorityChanges(
   current: readonly PrefPayload[],
   order: readonly string[],
   stated: string,
-  tags: Readonly<Record<string, Tag>> = {}
+  tags: Readonly<Record<string, Tag>> = {},
+  named?: readonly string[]
 ): { set: PrefPayload[]; forget: PrefPayload[] } {
   const ranked = prioritiesFrom(current)
   const key = (m: string) => prefKey({ kind: 'priority', match: m })
@@ -141,10 +145,29 @@ export function priorityChanges(
     const own = had?.spec?.t === 'priority' ? had.spec.tag : undefined
     if (had && rankOf(had) === i + 1 && (!given || given === own)) return
     const tag = given ?? own
-    set.push(priorityPref(had?.match ?? m, i + 1, stated, tag))
+    const told = !had || !named || named.some((n) => key(n) === key(m))
+    set.push(
+      told
+        ? priorityPref(had?.match ?? m, i + 1, stated, tag)
+        : { ...priorityPref(had.match, i + 1, had.stated, tag), source: had.source ?? 'stated' }
+    )
   })
   const forget = ranked.filter((p) => !seen.has(prefKey(p)))
   return { set, forget }
+}
+
+/** The entries of `order` the owner's words name, each as a whole word or
+    phrase ("put reading first" names reading, and leaves "reading list" alone
+    unless it says it). */
+export function namedIn(said: string, order: readonly string[]): string[] {
+  const words = ` ${said.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ')} `
+  return order.filter((m) => {
+    const w = m
+      .toLowerCase()
+      .replace(/[^\p{L}\p{N}]+/gu, ' ')
+      .trim()
+    return !!w && words.includes(` ${w} `)
+  })
 }
 
 /** `order` with `match` at rank `to` (1 = first; 'last' = the end). A match

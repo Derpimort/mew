@@ -27,6 +27,7 @@ import { prefLinesFrom, standingRulebook, useMew } from '../../state/store'
 import {
   detectPlanPrefs,
   dismissedMatchesFrom,
+  observedCovered,
   parseObservedPref,
   planOfferPhrase,
   taskRuleCovered,
@@ -100,8 +101,8 @@ describe('PLANNER slice 8 — what the last four weeks say (pure)', () => {
       kind: 'priority',
       match: 'work',
       value: 'priority 1',
-      stated:
-        '16h of the 22h you finished these four weeks went to work, on 8 days — offered from what you do',
+      /* the evidence alone: the console's source label says where it came from */
+      stated: '16h of the 22h you finished these four weeks went to work, on 8 days',
       spec: { t: 'priority', rank: 1, tag: 'work' },
       source: 'observed',
     })
@@ -175,6 +176,48 @@ describe('PLANNER slice 8 — what the last four weeks say (pure)', () => {
     expect(ruleSource({ pref: observed })).toBe('from what you do')
     expect(ruleSource({ pref: told })).toBe('you told me')
     expect(ruleSource({ pref: observed, fromBrain: true })).toBe('from your brain')
+  })
+
+  it('a fixed-time block that follows another is the calendar, so it is never offered', () => {
+    /* a call right after paperwork on three days: the call keeps its clock */
+    const calls = [1, 2, 3].flatMap((d) => [
+      done(d, 'paperwork', 'work', 9 * 60, 30),
+      done(d, 'team call', 'work', 9 * 60 + 35, 30),
+    ])
+    expect(detectPlanPrefs(calls, TODAY, [], [])).toEqual([])
+    /* paperwork right after the call is the owner's choice, so it is offered */
+    const after = [1, 2, 3].flatMap((d) => [
+      done(d, 'team call', 'work', 9 * 60, 30),
+      done(d, 'paperwork', 'work', 9 * 60 + 35, 30),
+    ])
+    expect(detectPlanPrefs(after, TODAY, [], [])[0]?.key).toBe('paperwork after team call')
+    /* the owner's own rule outranks the meeting words: a movable call is a task */
+    const movable: PrefPayload = {
+      kind: 'flexibility',
+      match: 'team call',
+      value: 'can move',
+      stated: 'my team call can move',
+    }
+    expect(detectPlanPrefs(calls, TODAY, [movable], [])[0]?.key).toBe('team call after paperwork')
+  })
+
+  it('the rule that covers an observed one is found by name or by area', () => {
+    const [work] = detectPlanPrefs(workWeeks(), TODAY, [], [])
+    const [order] = detectPlanPrefs(eveningsInOrder(), TODAY, [], [])
+    expect(observedCovered(work.pref, [])).toBeNull()
+    const told = priorityPref('work', 1, 'put work first')
+    expect(observedCovered(work.pref, [told])).toBe(told)
+    const job = priorityPref('the job', 2, 'the job second', 'work')
+    expect(observedCovered(work.pref, [job])).toBe(job)
+    const dinner: PrefPayload = {
+      kind: 'ordering',
+      match: 'Paperwork',
+      value: 'after dinner',
+      stated: 'paperwork after dinner',
+      source: 'stated',
+    }
+    expect(observedCovered(order.pref, [told])).toBeNull()
+    expect(observedCovered(order.pref, [dinner])).toBe(dinner)
   })
 
   it('a chip carrying anything but an observed priority or order keeps nothing', () => {
@@ -262,6 +305,77 @@ describe('PLANNER slice 8 — offered, then confirmed, through the real store', 
 
     await say('undo that')
     expect(observedWork()).toMatchObject({ spec: { t: 'priority', rank: 1, tag: 'work' } })
+  })
+
+  it('a tap on an offer the owner has since answered in words keeps their words', async () => {
+    await boot(workWeeks())
+    tickAt(TUE(9, 41))
+    const [offer] = offers()
+    /* the owner ranks work themselves before tapping the older offer */
+    await say('priorities: work, paperwork')
+    const before = useMew.getState().memory.length
+    tap(offer, 'confirm')
+    expect(useMew.getState().memory).toHaveLength(before)
+    expect(priorityOrder(rulebook())).toEqual(['work', 'paperwork'])
+    expect(
+      rulebook()
+        .filter((p) => p.kind === 'priority')
+        .map((p) => p.source)
+    ).toEqual(['stated', 'stated'])
+    expect(lastMew()).toBe(
+      "Your priorities already cover work: 1 work · 2 paperwork. I'll keep them as they stand."
+    )
+    /* the offer is settled: the pattern is not offered again */
+    tickAt(new Date(2026, 5, 10, 9, 40))
+    expect(offers()).toHaveLength(1)
+  })
+
+  it('a tap on an order the owner has since stated keeps theirs', async () => {
+    await boot(eveningsInOrder())
+    tickAt(TUE(9, 41))
+    const [offer] = offers()
+    useMew.getState().saveStandingPref({
+      kind: 'ordering',
+      match: 'paperwork',
+      value: 'after dinner',
+      stated: 'paperwork after dinner',
+      source: 'stated',
+    })
+    tap(offer, 'confirm')
+    expect(rulebook().filter((p) => p.kind === 'ordering')).toMatchObject([
+      { match: 'paperwork', value: 'after dinner', source: 'stated' },
+    ])
+    expect(lastMew()).toBe(
+      "Your rules already place paperwork: paperwork after dinner. I'll keep it as it stands."
+    )
+  })
+
+  it('a priority only renumbered keeps where it came from; a named one is told', async () => {
+    await boot([
+      ...workWeeks(),
+      stated(priorityPref('fitness', 1, 'priorities: fitness, paperwork'), 0),
+      stated(priorityPref('paperwork', 2, 'priorities: fitness, paperwork'), 1),
+    ])
+    tickAt(TUE(9, 41))
+    tap(offers()[0], 'confirm')
+    const evidence = observedWork()!.stated
+
+    /* fitness let go: work moves up a place and stays observed, in its own words */
+    await say('forget fitness')
+    expect(observedWork()).toMatchObject({ value: 'priority 2', stated: evidence })
+    expect(ruleSource({ pref: observedWork()! })).toBe('from what you do')
+
+    /* the owner names work: from then on it is theirs */
+    await say('put work first')
+    const work = rulebook().find((p) => p.kind === 'priority' && p.match === 'work')!
+    expect(work).toMatchObject({ value: 'priority 1', source: 'stated', stated: 'put work first' })
+    expect(ruleSource({ pref: work })).toBe('you told me')
+    /* paperwork, only moved down, keeps its own words */
+    expect(rulebook().find((p) => p.match === 'paperwork')).toMatchObject({
+      value: 'priority 2',
+      stated: 'priorities: fitness, paperwork',
+      source: 'stated',
+    })
   })
 
   it('"forget that" anywhere else stays a shrug', async () => {

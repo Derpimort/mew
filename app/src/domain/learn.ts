@@ -11,6 +11,7 @@ import { addDaysKey } from './time'
 import { matchesPref, type LearnedRule } from './prefs'
 import { normTitle } from './insights'
 import { windowOf } from './scheduler'
+import { isFixedTitle } from './week'
 
 /** A rule candidate formed from repetition: the title, how strongly it recurred,
     and ONLY the dimensions that stayed consistent (a dim that varies is absent —
@@ -339,16 +340,12 @@ function priorityCandidate(
   if (total < PRIORITY_MIN_TOTAL_MIN || allDays.size < PRIORITY_MIN_DAYS) return null
 
   const ranked = rulebook.filter((p) => p.kind === 'priority')
-  const covered = (tag: Tag) =>
-    ranked.some(
-      (p) => sameMatch(p.match, AREA_WORD[tag]) || (p.spec?.t === 'priority' && p.spec.tag === tag)
-    )
   const areas = [...byTag.entries()].sort((a, b) => b[1].min - a[1].min || (a[0] < b[0] ? -1 : 1))
   for (const [tag, at] of areas) {
     if (at.min / total < PRIORITY_SHARE || at.days.size < minSupport) continue
     const area = AREA_WORD[tag]
     const key = `${area} as a priority`
-    if (covered(tag) || dismissed.includes(key)) continue
+    if (rankHolding(area, tag, rulebook) || dismissed.includes(key)) continue
     const evidence = `${spanText(at.min)} of the ${spanText(total)} you finished these four weeks went to ${area}, on ${at.days.size} days`
     const rank = ranked.length + 1
     return {
@@ -359,7 +356,7 @@ function priorityCandidate(
         kind: 'priority',
         match: area,
         value: `priority ${rank}`,
-        stated: `${evidence} — offered from what you do`,
+        stated: evidence,
         spec: { t: 'priority', rank, tag },
         source: 'observed',
       },
@@ -412,10 +409,12 @@ function afterCandidate(
     }
   }
 
-  const ordered = rulebook.filter((p) => p.kind === 'ordering')
   const candidates = [...pairs.entries()]
     .filter(([k, at]) => {
       if (at.days.size < minSupport) return false
+      /* a fixed-time block (a call, a meeting, a calendar event) starts when
+         its clock says, so what it follows is the calendar's doing */
+      if (isFixedTitle(at.then, [...rulebook])) return false
       const [then, first] = k.split('\u0000')
       /* unanimous, as every learned dimension is: on no day did it go the other way */
       for (const starts of firstStart.values()) {
@@ -429,7 +428,7 @@ function afterCandidate(
   for (const [, at] of candidates) {
     const key = `${at.then.toLowerCase()} after ${at.first.toLowerCase()}`
     if (dismissed.includes(key)) continue
-    if (ordered.some((p) => sameMatch(p.match, at.then))) continue
+    if (orderHolding(at.then, rulebook)) continue
     const evidence = `on ${at.days.size} days these four weeks you did ${at.then} right after ${at.first}`
     return {
       key,
@@ -439,12 +438,44 @@ function afterCandidate(
         kind: 'ordering',
         match: at.then,
         value: `after ${at.first}`,
-        stated: `${evidence} — offered from what you do`,
+        stated: evidence,
         spec: { t: 'if-then', when: `${at.first} is done`, then: at.then },
         source: 'observed',
       },
     }
   }
+  return null
+}
+
+/** The ranked rule that already holds an area: one named for it, or one
+    tagged with it ("the job first", tagged work). */
+function rankHolding(area: string, tag: Tag | undefined, rulebook: readonly PrefPayload[]) {
+  return rulebook.find(
+    (p) =>
+      p.kind === 'priority' &&
+      (sameMatch(p.match, area) || (!!tag && p.spec?.t === 'priority' && p.spec.tag === tag))
+  )
+}
+
+/** The ordering rule a task already has. */
+function orderHolding(task: string, rulebook: readonly PrefPayload[]) {
+  return rulebook.find((p) => p.kind === 'ordering' && sameMatch(p.match, task))
+}
+
+/** The standing rule that already covers an observed priority or order, or
+    null when the observed one is still news. The offer reads this, and the
+    tap reads it again: a rule the owner has stated since the offer (or a
+    tap already kept) stands, and the observed one keeps nothing. */
+export function observedCovered(
+  pref: PrefPayload,
+  rulebook: readonly PrefPayload[]
+): PrefPayload | null {
+  if (pref.kind === 'priority')
+    return (
+      rankHolding(pref.match, pref.spec?.t === 'priority' ? pref.spec.tag : undefined, rulebook) ??
+      null
+    )
+  if (pref.kind === 'ordering') return orderHolding(pref.match, rulebook) ?? null
   return null
 }
 
