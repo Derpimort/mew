@@ -566,6 +566,16 @@ export function proposeDay(
   }
 }
 
+/** red-first stub (not for merge): task 84's surface with none of it */
+export function otherShapes(
+  _blocks: readonly Block[],
+  _dayKey: string,
+  _stored: readonly PrefPayload[],
+  _ctx: DayCtx
+): { set: Block[]; shapes: DayOption[] } | null {
+  return null
+}
+
 /* the pieces' one line lives in plannerTerms, which the store reads without
    loading this module (it loads lazily: the morning pass and propose_day) */
 export { piecesLine } from './plannerTerms'
