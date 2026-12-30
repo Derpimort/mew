@@ -7424,7 +7424,10 @@ export const useMew = create<MewState>((set, get) => {
       reply:
         query === '@referent'
           ? `Which block do you mean? Tap it, or name it, and I'll take it from there.`
-          : `Which block does that point to? Tap the one you mean, or name it.`,
+          : /* parse.ts's PLURAL_REFERENT ("reopen them", task 88) */
+            query === '@them'
+            ? `Which blocks do you mean? Tap one, or name it, and I'll take it from there.`
+            : `Which block does that point to? Tap the one you mean, or name it.`,
     }
   }
 

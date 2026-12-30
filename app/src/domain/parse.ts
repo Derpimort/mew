@@ -719,6 +719,21 @@ function parsePlannerAsk(text: string, now: Date): ScheduleIntent | null {
     block. week.resolveReferent swaps it for the session's lastReferent id. */
 export const REFERENT = '@referent'
 
+/** Plural sentinel (task 88, review r1 on #345): "them", "these", "those"
+    point to more than one block, so the reopen grammar asks which rather than
+    reading a title. week.resolveReferent finds none for it, and the store
+    answers with its own question. */
+export const PLURAL_REFERENT = '@them'
+const PLURAL_POINTER = /^(?:them|these|those)(?:\s+(?:ones|blocks))?$/i
+function pluralQuery(phrase: string): string | null {
+  const p = phrase
+    .trim()
+    .replace(/^please\s+/i, '')
+    .replace(/[?.!]+$/, '')
+    .trim()
+  return PLURAL_POINTER.test(p) ? PLURAL_REFERENT : null
+}
+
 const DEICTIC =
   /^(it|that|this|that one|this one|the one|the block|the thing|it again|the same( one)?|the last (one|thing)( i (added|made|placed|created|did))?|the (one|thing) i just (added|made|placed|created|did))$/i
 const NEXT_ONE = /^(my |the )?next( (block|one|thing|task|up|meeting|event))?$/i
@@ -1644,15 +1659,17 @@ function parseCommandInner(text: string, now: Date): ScheduleIntent {
     lower.match(/^mark\s+(.+?)\s+(?:as\s+)?(?:not\s+done|undone|open)$/)
   if (undoneM) {
     /* finding B: a day of this week pins which done block opens again. The
-       pronoun is read after the day comes off (review r1 Y1): "reopen it on
-       monday" is the block "it" points to, which knows its own day */
+       pointer is read after each thing that comes off the line, the day
+       (review r1 Y1) and then the time (push 4): "reopen it on monday at 9"
+       is the block "it" points to, which knows its own day and time. Them,
+       these and those point to more than one, so they ask which */
     const day = reopenDayPin(undoneM[1], now)
     const named =
       day == null
         ? undoneM[1]
         : stripRemoveDayPhrases(undoneM[1]).replace(/\b(?:today|yesterday|tomorrow)\b/g, ' ')
-    const refQ = referentQuery(named)
     const { at, rest } = extractTargetAt(named)
+    const refQ = referentQuery(named) ?? referentQuery(rest) ?? pluralQuery(rest)
     const query = refQ ?? cleanTitle(rest)
     if (query)
       return {
