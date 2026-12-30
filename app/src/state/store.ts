@@ -291,18 +291,21 @@ import { planAcross, type PlanItem } from '../domain/planAcross'
 import type { ReplyPreviewCtx } from '../domain/replyPreview'
 import { createNotifier, type NotifyActionId } from '../adapters/notify'
 import { logger } from '../adapters/logger'
-import { googleAccount } from '../adapters/calendar/google'
 import {
   adoptOrphanedExternals,
   healAllDayBlocks,
   mergePull,
-  runSync,
   syncWindow,
-} from '../adapters/calendar/sync'
-import { icsToRemoteEvents } from '../adapters/calendar/ics'
+} from '../adapters/calendar/merge'
 import type { RemoteCalendar } from '../adapters/calendar/types'
 import { ReauthRequiredError } from '../adapters/calendar/types'
-import { seed } from './seed'
+import { firstUse, NOT_LOADED } from './firstUse'
+
+/* PERF 1: the calendar's network side (Google, the two-way sync run, the .ics
+   reader) and the first-run seed load on first use, each in its own chunk. A
+   caller that finds the module already in goes on in the same turn. */
+const calendarLive = firstUse(() => import('../adapters/calendar/live'))
+const firstRunSeed = firstUse(() => import('./seed'))
 
 const storage: StoragePort & BrainSyncStore = createDexieStorage()
 const notifier = createNotifier() // native on the desktop shell, browser API on web (#168)
@@ -906,8 +909,9 @@ export interface MewState {
   updateSettings(patch: Partial<Settings>): void
   cycleVisibility(calId: string, tag: VisibleTag): void
   cycleDefaultTag(calId: string): void
-  /** Consume an exported .ics snapshot as external events (re-import updates). */
-  importIcs(fileName: string, text: string): void
+  /** Consume an exported .ics snapshot as external events (re-import updates).
+      Resolves once the file is in (the .ics reader loads on first use). */
+  importIcs(fileName: string, text: string): Promise<void>
   /** Full-state backup as JSON (API keys stripped — they stay on-device). */
   exportData(): Promise<string>
   /** Restore a backup, then re-hydrate the live store from storage. */
@@ -941,6 +945,11 @@ export interface MewState {
       endDayKey?: string
     }[]
   ): void
+
+  /** A part of MEW that loads on first use did not arrive (offline on the
+      web, or a chunk gone after an update): one positive line, never twice in
+      a row. The next use loads it again (state/firstUse.ts). */
+  noteNotLoaded(line: string): void
 
   /* ── power-user surface (#169/#170/#171), all additive ─────────────── */
   /** Open the command palette on a pane ('command' unless asked otherwise),
@@ -7549,8 +7558,21 @@ export const useMew = create<MewState>((set, get) => {
       connectSidecarBrain()
       connectShellTray()
       const loaded = await storage.load()
-      if (loaded.blocks.length === 0 && loaded.memory.length === 0) {
-        const s = seed(new Date(nowFn()))
+      /* a fresh profile: the seed loads in its own chunk (PERF 1) */
+      const fresh = loaded.blocks.length === 0 && loaded.memory.length === 0
+      const seedChunk = fresh ? await firstRunSeed.load().catch(() => null) : null
+      if (fresh && !seedChunk) {
+        /* the seed did not arrive (offline on the web, or gone after an
+           update): an empty week for now, nothing stored, so the next start
+           seeds it */
+        set({
+          chat: [mewMsg(NOT_LOADED.seed)],
+          chatHasEarlier: false,
+          hydrated: true,
+          nowMs: nowFn(),
+        })
+      } else if (seedChunk) {
+        const s = seedChunk.seed(new Date(nowFn()))
         set({
           blocks: s.blocks,
           memory: s.memory,
@@ -9783,16 +9805,20 @@ export const useMew = create<MewState>((set, get) => {
       ])
     },
 
-    importIcs(fileName: string, text: string) {
+    async importIcs(fileName: string, text: string) {
+      /* the .ics reader is in the calendar chunk; a pick while it can't load
+         says so once, and the next pick loads it */
+      const live = calendarLive.ready() ?? (await calendarLive.load().catch(() => null))
+      if (!live) return get().noteNotLoaded(NOT_LOADED.calendarFile)
       const s = get()
       const now = new Date(s.nowMs)
       const win = syncWindow(now)
       const windowStart = fromDayKey(win.startKey)
       const windowEnd = fromDayKey(win.endKey)
-      let result: ReturnType<typeof icsToRemoteEvents>
+      let result: ReturnType<typeof live.icsToRemoteEvents>
       try {
         const probableOwner = /@/.test(fileName) ? fileName.replace(/\.ics$/i, '') : undefined
-        result = icsToRemoteEvents(text, '', windowStart, windowEnd, probableOwner) // calId set below
+        result = live.icsToRemoteEvents(text, '', windowStart, windowEnd, probableOwner) // calId set below
       } catch {
         post([mewMsg(`That file didn't read as a calendar (.ics) — is it the right export?`)])
         return
@@ -9851,7 +9877,12 @@ export const useMew = create<MewState>((set, get) => {
       if (!s.settings.googleClientId.trim()) return
       set({ connecting: true, syncError: null })
       try {
-        const acct = googleAccount(s.settings.googleClientId.trim())
+        const live = calendarLive.ready() ?? (await calendarLive.load().catch(() => null))
+        if (!live) {
+          set({ syncError: NOT_LOADED.calendarSync })
+          return
+        }
+        const acct = live.googleAccount(s.settings.googleClientId.trim())
         await acct.authorize(true)
         const all = await acct.listCalendars()
         const connected = new Set(s.settings.calendars.map((c) => c.id))
@@ -9868,9 +9899,14 @@ export const useMew = create<MewState>((set, get) => {
       if (!s.settings.googleClientId.trim()) return
       set({ connecting: true, syncError: null })
       try {
+        const live = calendarLive.ready() ?? (await calendarLive.load().catch(() => null))
+        if (!live) {
+          set({ syncError: NOT_LOADED.calendarSync })
+          return
+        }
         /* same memoized account (and so the same token slot) connectGoogle
            uses — the click is the consent, so interactive is honest here */
-        await googleAccount(s.settings.googleClientId.trim()).authorize(true)
+        await live.googleAccount(s.settings.googleClientId.trim()).authorize(true)
         set({ needsReconnect: false })
         void get().syncNow() // catch the week up right away
       } catch (e) {
@@ -9933,7 +9969,8 @@ export const useMew = create<MewState>((set, get) => {
       void (async () => {
         try {
           const map = (await storage.loadSyncMap()).filter((e) => e.calId === calId)
-          const acct = googleAccount(get().settings.googleClientId.trim())
+          const live = calendarLive.ready() ?? (await calendarLive.load())
+          const acct = live.googleAccount(get().settings.googleClientId.trim())
           await acct.authorize(false)
           for (const e of map) await acct.deleteEvent(e.calId, e.eventId).catch(() => {})
         } catch {
@@ -9955,8 +9992,15 @@ export const useMew = create<MewState>((set, get) => {
          nothing and there is nothing to detect. */
       let prePull: Block[] | null = null
       try {
-        const report = await runSync({
-          account: googleAccount(s.settings.googleClientId.trim()),
+        /* the first sync waits for the calendar chunk; one that can't load
+           backs off like any failed sync and says when it picks up */
+        const chunk = calendarLive.ready() ?? (await calendarLive.load().catch(() => null))
+        if (!chunk) {
+          set({ lastSyncAt: nowFn(), syncError: NOT_LOADED.calendarSync })
+          return
+        }
+        const report = await chunk.runSync({
+          account: chunk.googleAccount(s.settings.googleClientId.trim()),
           calendars: live,
           matrix: get().settings.matrix,
           now: new Date(nowFn()),
@@ -10038,6 +10082,10 @@ export const useMew = create<MewState>((set, get) => {
         if (removedIds.length) storage.deleteBlocks(removedIds).catch(() => {})
         offerRescues(prev)
       }
+    },
+
+    noteNotLoaded(line) {
+      if (get().chat.at(-1)?.body !== line) post([mewMsg(line)])
     },
 
     /* ── power-user surface (#169/#170/#171) — additive ──────────────── */

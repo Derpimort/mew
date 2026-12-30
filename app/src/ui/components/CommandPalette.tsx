@@ -7,8 +7,9 @@
 
    Accessibility: role="dialog" + aria-modal, a focus trap, Esc closes and
    restores focus to wherever it was, ↑/↓ move the selection, Enter runs it.
-   Mounted once (MainPage); renders nothing until opened, so it never touches
-   the resting layout or the screenshot harness.
+   Loads on first open (PERF 1): CommandPaletteHost, mounted once in MainPage,
+   owns the hotkeys and mounts this only while the palette is open, so it never
+   touches the resting layout or the screenshot harness.
 
    Voice: positive, plain, lower-case tty — "jot it down", "find a slot",
    never "no results"/"failed". */
@@ -162,9 +163,10 @@ function filterCommands(query: string): Command[] {
   return COMMANDS.filter((c) => foldLite(`${c.label} ${c.keys}`).includes(q))
 }
 
-export function CommandPalette() {
-  const open = useMew((s) => s.commandPaletteOpen)
-  const openPalette = useMew((s) => s.openCommandPalette)
+/* Loads on first open (PERF 1): CommandPaletteHost keeps the global hotkeys
+   and mounts this once the chunk is in, passing what was typed while it
+   loaded. */
+export function CommandPalette({ typed = '' }: { typed?: string }) {
   const closePalette = useMew((s) => s.closeCommandPalette)
   const setPromptDraft = useMew((s) => s.setPromptDraft)
   const setView = useMew((s) => s.setView)
@@ -179,33 +181,11 @@ export function CommandPalette() {
      a NEW requested pane lands fresh even if the palette is already open. */
   const requestedMode = useMew((s) => s.commandPaletteMode)
 
-  /* ── global hotkeys (always listening, even while closed) ─────────── */
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      const mod = e.metaKey || e.ctrlKey
-      if (!mod) return
-      const k = e.key.toLowerCase()
-      if (k === 'k' && !e.shiftKey) {
-        e.preventDefault()
-        if (useMew.getState().commandPaletteOpen) closePalette()
-        else openPalette('command')
-      } else if (k === 'f' && e.shiftKey) {
-        e.preventDefault()
-        openPalette('search')
-      } else if (k === 'c' && e.shiftKey) {
-        e.preventDefault()
-        openPalette('capture')
-      }
-    }
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
-  }, [openPalette, closePalette])
-
-  if (!open) return null
   return (
     <PaletteSurface
       key={requestedMode}
       initialMode={requestedMode}
+      initialQuery={typed}
       onClose={closePalette}
       api={{
         setPromptDraft,
@@ -222,10 +202,12 @@ export function CommandPalette() {
    the `open` gate (no hooks run while the palette is closed). */
 function PaletteSurface({
   initialMode,
+  initialQuery,
   onClose,
   api,
 }: {
   initialMode: Mode
+  initialQuery: string
   onClose: () => void
   api: {
     setPromptDraft: (t: string) => void
@@ -242,7 +224,7 @@ function PaletteSurface({
   const captureMode = useMew((s) => s.settings.quickCaptureMode)
 
   const [mode, setMode] = useState<Mode>(initialMode)
-  const [query, setQuery] = useState('')
+  const [query, setQuery] = useState(initialQuery)
   const [sel, setSel] = useState(0)
   const [toast, setToast] = useState<string | null>(null)
 
@@ -272,9 +254,12 @@ function PaletteSurface({
   }, [])
 
   /* focus the input on open and whenever the mode flips (a fresh pane wants the
-     cursor) — a focus side-effect only; selection is reset in switchMode. */
+     cursor) — a focus side-effect only; selection is reset in switchMode. The
+     caret goes after anything typed while the palette loaded. */
   useEffect(() => {
-    inputRef.current?.focus()
+    const input = inputRef.current
+    input?.focus()
+    input?.setSelectionRange(input.value.length, input.value.length)
   }, [mode])
 
   /* auto-dismiss the inline toast after 3s (acceptance: toast for 3s then

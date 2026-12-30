@@ -1,0 +1,74 @@
+/* The command palette's always-on part (PERF 1): the global hotkeys, and the
+   mount of the palette itself, whose code loads on first open. The keys typed
+   while it loads belong to the palette, not the page behind: letters land in
+   its input once it is in, Backspace takes one back, Esc closes it. A palette
+   that can't load closes, MEW says so in one line, and the next press loads it
+   again. */
+
+import { useEffect, useState } from 'react'
+import { useMew } from '../../state/store'
+import { firstUse, NOT_LOADED } from '../../state/firstUse'
+import { useFirstUse } from '../useFirstUse'
+
+const palette = firstUse(() => import('./CommandPalette'))
+
+function paletteMissing() {
+  const s = useMew.getState()
+  s.closeCommandPalette()
+  s.noteNotLoaded(NOT_LOADED.palette)
+}
+
+export function CommandPaletteHost() {
+  const open = useMew((s) => s.commandPaletteOpen)
+  const openPalette = useMew((s) => s.openCommandPalette)
+  const closePalette = useMew((s) => s.closeCommandPalette)
+  const mod = useFirstUse(palette, open, paletteMissing)
+
+  /* what was typed while the palette loaded; it starts empty on every open */
+  const [typed, setTyped] = useState('')
+  const [wasOpen, setWasOpen] = useState(open)
+  if (open !== wasOpen) {
+    setWasOpen(open)
+    if (!open) setTyped('')
+  }
+
+  /* ── global hotkeys (always listening, even while closed) ─────────── */
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const mod = e.metaKey || e.ctrlKey
+      if (!mod) return
+      const k = e.key.toLowerCase()
+      if (k === 'k' && !e.shiftKey) {
+        e.preventDefault()
+        if (useMew.getState().commandPaletteOpen) closePalette()
+        else openPalette('command')
+      } else if (k === 'f' && e.shiftKey) {
+        e.preventDefault()
+        openPalette('search')
+      } else if (k === 'c' && e.shiftKey) {
+        e.preventDefault()
+        openPalette('capture')
+      }
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [openPalette, closePalette])
+
+  /* while it loads, the keys are the palette's */
+  const loading = open && !mod
+  useEffect(() => {
+    if (!loading) return
+    const onKey = (e: KeyboardEvent) => {
+      if (e.metaKey || e.ctrlKey || e.altKey || e.isComposing) return
+      e.preventDefault()
+      if (e.key === 'Escape') closePalette()
+      else if (e.key === 'Backspace') setTyped((t) => t.slice(0, -1))
+      else if (e.key.length === 1) setTyped((t) => t + e.key)
+    }
+    window.addEventListener('keydown', onKey, true)
+    return () => window.removeEventListener('keydown', onKey, true)
+  }, [loading, closePalette])
+
+  if (!open || !mod) return null
+  return <mod.CommandPalette typed={typed} />
+}

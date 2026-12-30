@@ -822,7 +822,7 @@ function CalendarsCard() {
           onChange={async (e) => {
             const files = [...(e.target.files ?? [])]
             e.target.value = ''
-            for (const f of files) importIcs(f.name, await f.text())
+            for (const f of files) await importIcs(f.name, await f.text())
             setPageToWeek()
           }}
         />
