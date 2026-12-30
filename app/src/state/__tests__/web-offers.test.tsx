@@ -978,7 +978,11 @@ describe('SEC 3 (B4): on every tool’s tap, what reaches the chat is MEW’s ow
   })
 
   it.each(CHANGING)('%s', async (name) => {
-    for (const input of [ACTING[name], name === 'propose_day' ? { apply: true } : {}]) {
+    /* task 78 (m7): a clear with no scope it reads is no offer: it runs,
+       clears nothing and asks which (web-gate.test.ts), so its bare call
+       has no tap to read here */
+    const bare = name === 'propose_day' ? { apply: true } : name === 'clear_blocks' ? null : {}
+    for (const input of bare ? [ACTING[name], bare] : [ACTING[name]]) {
       await boot('key')
       const exec = makeExecutor()
       exec.markSearched!()
