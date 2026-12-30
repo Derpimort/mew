@@ -24,6 +24,8 @@ const fakeDb = {
   kv: new Map<string, unknown>(),
   settings: null as Settings | null,
   sync: new Map<string, unknown>(),
+  /* DATA-SAFETY M5: the tables that refuse writes (a full disk, a quota) */
+  refuse: new Set<string>(),
   /** the chat table in storage order — the paging seam reads through this */
   chatAsc(): ChatMessage[] {
     return ([...this.chat.values()] as ChatMessage[]).sort(chatOrder)
@@ -36,8 +38,13 @@ const fakeDb = {
     this.chatDigests.clear()
     this.kv.clear()
     this.sync.clear()
+    this.refuse.clear()
     this.settings = null
   },
+}
+/* a write to a table that refuses it fails, as IndexedDB does when full */
+function refused(table: string) {
+  if (fakeDb.refuse.has(table)) throw new DOMException('the disk is full', 'QuotaExceededError')
 }
 
 /* DS-1: the dated copies the fake keeps, named as desktopShell.ts names them */
@@ -49,12 +56,22 @@ function keptIndex(file: string) {
   return m ? Number(m[1] ?? 1) - 1 : -1
 }
 
+/* the files the line's "download a copy" handed the browser */
+const downloaded: { name: string; json: string }[] = []
+
 /* the desktop shell, faked at the adapter seam (web runs leave tauri=false) */
 const desktopFake = {
   tauri: false,
   backup: null as string | null,
   backupDate: null as string | null,
   written: [] as string[],
+  /* DS-1 ruling 7: today's dated copies written while mew-backup.json is held */
+  dated: [] as string[],
+  /* the name the store handed back with each dated write (its own from an
+     earlier start that day), round 2 R2 */
+  datedOwn: [] as (string | undefined)[],
+  /* the next writeBackup fails (a disk that refuses the write) */
+  writeFails: false,
   /* DS-1: the copies a declined offer keeps, and what the shell did in order */
   kept: [] as string[],
   keepRefuse: false, // models a disk that refuses the kept copy
@@ -79,6 +96,9 @@ const desktopFake = {
     this.backup = null
     this.backupDate = null
     this.written = []
+    this.dated = []
+    this.datedOwn = []
+    this.writeFails = false
     this.kept = []
     this.keepRefuse = false
     this.readFails = false
@@ -98,19 +118,37 @@ const desktopFake = {
 
 vi.mock('../../adapters/storage', () => ({
   createDexieStorage: () => ({
-    load: async () => ({
-      blocks: [...fakeDb.blocks.values()],
-      captures: [...fakeDb.captures.values()],
-      /* the boot window, same contract as the real vehicles (#250 phase 2) */
-      chat: fakeDb.chatAsc().slice(-CHAT_BOOT_PAGE),
-      memory: [...fakeDb.memory.values()],
-      settings: fakeDb.settings,
-    }),
-    putBlocks: async (bs: { id: string }[]) => bs.forEach((b) => fakeDb.blocks.set(b.id, b)),
-    deleteBlocks: async (ids: string[]) => ids.forEach((i) => fakeDb.blocks.delete(i)),
-    putCaptures: async (cs: { id: string }[]) => cs.forEach((c) => fakeDb.captures.set(c.id, c)),
-    deleteCaptures: async (ids: string[]) => ids.forEach((i) => fakeDb.captures.delete(i)),
-    putChat: async (ms: { id: string }[]) => ms.forEach((m) => fakeDb.chat.set(m.id, m)),
+    load: async () => {
+      refused('load')
+      return {
+        blocks: [...fakeDb.blocks.values()],
+        captures: [...fakeDb.captures.values()],
+        /* the boot window, same contract as the real vehicles (#250 phase 2) */
+        chat: fakeDb.chatAsc().slice(-CHAT_BOOT_PAGE),
+        memory: [...fakeDb.memory.values()],
+        settings: fakeDb.settings,
+      }
+    },
+    putBlocks: async (bs: { id: string }[]) => {
+      refused('blocks')
+      bs.forEach((b) => fakeDb.blocks.set(b.id, b))
+    },
+    deleteBlocks: async (ids: string[]) => {
+      refused('blocks')
+      ids.forEach((i) => fakeDb.blocks.delete(i))
+    },
+    putCaptures: async (cs: { id: string }[]) => {
+      refused('captures')
+      cs.forEach((c) => fakeDb.captures.set(c.id, c))
+    },
+    deleteCaptures: async (ids: string[]) => {
+      refused('captures')
+      ids.forEach((i) => fakeDb.captures.delete(i))
+    },
+    putChat: async (ms: { id: string }[]) => {
+      refused('chat')
+      ms.forEach((m) => fakeDb.chat.set(m.id, m))
+    },
     countChat: async () => fakeDb.chat.size,
     loadChatBefore: async (ts: number, id: string, limit: number) =>
       fakeDb
@@ -118,7 +156,10 @@ vi.mock('../../adapters/storage', () => ({
         .filter((m) => m.ts < ts || (m.ts === ts && m.id < id))
         .slice(-limit),
     loadChatOlderThan: async (ts: number) => fakeDb.chatAsc().filter((m) => m.ts < ts),
-    deleteChat: async (ids: string[]) => ids.forEach((i) => fakeDb.chat.delete(i)),
+    deleteChat: async (ids: string[]) => {
+      refused('chat')
+      ids.forEach((i) => fakeDb.chat.delete(i))
+    },
     putChatDigest: async (digest: ChatDigest) => {
       fakeDb.chatDigests.set(digest.dayKey, digest)
     },
@@ -129,9 +170,16 @@ vi.mock('../../adapters/storage', () => ({
     putSyncValue: async (key: string, value: unknown) => {
       fakeDb.kv.set(key, value)
     },
-    putMemory: async (es: { id: string }[]) => es.forEach((e) => fakeDb.memory.set(e.id, e)),
-    deleteMemory: async (ids: string[]) => ids.forEach((i) => fakeDb.memory.delete(i)),
+    putMemory: async (es: { id: string }[]) => {
+      refused('memory')
+      es.forEach((e) => fakeDb.memory.set(e.id, e))
+    },
+    deleteMemory: async (ids: string[]) => {
+      refused('memory')
+      ids.forEach((i) => fakeDb.memory.delete(i))
+    },
     putSettings: async (s: Settings) => {
+      refused('settings')
       fakeDb.settings = s
     },
     loadSyncMap: async () => [],
@@ -142,6 +190,7 @@ vi.mock('../../adapters/storage', () => ({
        via the same stripSecrets the real vehicles use (so the fake can't
        under-strip, e.g. forget brainToken) */
     exportJson: async () => {
+      refused('export') // a copy whose reads fail too
       return JSON.stringify({
         blocks: [...fakeDb.blocks.values()],
         captures: [...fakeDb.captures.values()],
@@ -152,8 +201,12 @@ vi.mock('../../adapters/storage', () => ({
       })
     },
     importJson: async (json: string) => {
+      refused('import') // a restore is one transaction: refused whole
       const state = JSON.parse(json)
+      /* the tables are replaced; the disk's faults stay the disk's */
+      const faults = [...fakeDb.refuse]
       fakeDb.reset()
+      for (const f of faults) fakeDb.refuse.add(f)
       for (const b of state.blocks ?? []) fakeDb.blocks.set(b.id, b)
       for (const c of state.captures ?? []) fakeDb.captures.set(c.id, c)
       for (const m of state.chat ?? []) fakeDb.chat.set(m.id, m)
@@ -162,8 +215,17 @@ vi.mock('../../adapters/storage', () => ({
       fakeDb.settings = state.settings ?? null
     },
     getAuditLog: async () => [],
+    onLost: (handler: () => void) => {
+      lostRef.all.push(handler)
+    },
     wipe: async () => fakeDb.reset(),
   }),
+}))
+
+vi.mock('../../adapters/download', () => ({
+  downloadJson: (json: string, name: string) => {
+    downloaded.push({ name, json })
+  },
 }))
 
 vi.mock('../../adapters/desktop', () => ({
@@ -176,11 +238,22 @@ vi.mock('../../adapters/desktop', () => ({
     return desktopFake.kept[keptIndex(file)] ?? null
   },
   latestBackupDate: async () => desktopFake.backupDate,
-  /* one disk: what writeBackup puts is what readBackup reads next (DS-1) */
-  writeBackup: async (json: string) => {
+  /* one disk: what writeBackup puts is what readBackup reads next (DS-1);
+     a dated copy alone leaves mew-backup.json as it is (ruling 7) */
+  writeBackup: async (json: string, opts: { datedOnly?: boolean; own?: string } = {}) => {
+    if (desktopFake.writeFails) return false
+    if (opts.datedOnly) {
+      desktopFake.dated.push(json)
+      desktopFake.datedOwn.push(opts.own)
+      desktopFake.ops.push('dated')
+      /* a dated write answers with the name it wrote: today's */
+      const d = new Date()
+      return `mew-backup-${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}.json`
+    }
     desktopFake.written.push(json)
     desktopFake.backup = json
     desktopFake.ops.push('write')
+    return true
   },
   hasBackup: async (file = 'mew-backup.json') =>
     file === 'mew-backup.json'
@@ -267,6 +340,9 @@ const brainCfg = vi.hoisted(() => ({
 const closeFlushRef = vi.hoisted(() => ({
   all: [] as { dirty: () => boolean; flush: () => Promise<void> }[],
 }))
+/* DATA-SAFETY M6: the store tells the app its copy was cleared (registered
+   once, at the store's module init) */
+const lostRef = vi.hoisted(() => ({ all: [] as (() => void)[] }))
 const brainFake = {
   ingests: [] as { slug: string; links?: string[] }[],
   /* replaces the default push when set — a backfill test scripts a hang
@@ -284,7 +360,11 @@ const brainFake = {
      it warns and flips health): the page just doesn't land, so a read-back
      (links) finds nothing. The condensation proof scenarios flip this. */
   dropIngests: false,
+  /* the brain's own answer to "are you there": a page MEW keeps owed until
+     a brain takes it (task 108's evening debrief) goes once this says yes */
+  healthy: false,
   reset() {
+    this.healthy = false
     this.ingests = []
     this.ingestImpl = null
     this.links = {}
@@ -320,7 +400,7 @@ vi.mock('../../adapters/brain/gbrainHttp', () => ({
         if (brainFake.recallImpl) return brainFake.recallImpl(q)
         return brainFake.recallLines
       },
-      health: async () => false,
+      health: async () => brainFake.healthy,
       listChanged: async () => ({ pages: [], cursor: null }),
       getPage: async () => null,
       listPrefs: async () => (cfg.enabled() ? brainFake.prefs : []),
@@ -440,6 +520,7 @@ import { TOOL_ERROR_NOTE } from '../../domain/toolCard'
 import { scenariosActive } from '../../domain/choices'
 import { validateScenario } from '../../domain/scenarios'
 import { activePrefsFrom, isAcknowledgmentOnly, runToolWithCard, useMew } from '../store'
+import { ownersWeek } from './storeHarness'
 import { confirmedRulesFrom, dismissedMatchesFrom } from '../../domain/learn'
 import type { LearnedRule } from '../../domain/prefs'
 
@@ -1979,6 +2060,7 @@ describe('brain backfill on connect (#249 fix 4)', () => {
   it('the first sidecar handshake replays the recent history, oldest first — and claims the ledger before sending', async () => {
     desktopFake.tauri = true
     await fresh(TUE(9, 40))
+    ownersWeek(useMew, fakeDb) // task 108: the history is the owner's
     expect(brainFake.ingests).toHaveLength(0)
     desktopFake.brainReady?.({ url: 'http://127.0.0.1:43217', token: 'gbrain_x' })
     /* each event is claimed ahead of its send (the first claim lands
@@ -2028,6 +2110,7 @@ describe('brain backfill on connect (#249 fix 4)', () => {
   it('the ledger is per-brain: a newly configured endpoint gets the history the sidecar already saw', async () => {
     desktopFake.tauri = true
     await fresh(TUE(9, 40))
+    ownersWeek(useMew, fakeDb) // task 108: the history is the owner's
     desktopFake.brainReady?.({ url: 'http://127.0.0.1:43217', token: 'gbrain_x' })
     await settle()
     expect(brainFake.ingests).toHaveLength(SEEDED_REPLAYABLE)
@@ -2051,6 +2134,7 @@ describe('brain backfill on connect (#249 fix 4)', () => {
   it('a quit mid-replay resumes where it left off — the tail is not forfeited, nothing rides twice', async () => {
     desktopFake.tauri = true
     await fresh(TUE(9, 40))
+    ownersWeek(useMew, fakeDb) // task 108: the history is the owner's
     /* the app "quits" at event 10: its send never settles, the loop parks */
     brainFake.ingestImpl = (page) => {
       brainFake.ingests.push(page)
@@ -2087,6 +2171,7 @@ describe('brain backfill on connect (#249 fix 4)', () => {
   it('a brain switch mid-replay aborts the old pass — each brain still gets every event exactly once', async () => {
     desktopFake.tauri = true
     await fresh(TUE(9, 40))
+    ownersWeek(useMew, fakeDb) // task 108: the history is the owner's
     /* at event 5 of the sidecar replay, the user points MEW at their own
        brain — the port reads config live, so an unguarded loop would leak
        the remainder onto the NEW brain under the OLD ledger key */
@@ -2118,6 +2203,7 @@ describe('brain backfill on connect (#249 fix 4)', () => {
   it('a second connect beat mid-replay supersedes the first pass — no event rides twice', async () => {
     desktopFake.tauri = true
     await fresh(TUE(9, 40))
+    ownersWeek(useMew, fakeDb) // task 108: the history is the owner's
     /* the endpoint event and the snapshot pull can land together; a sidecar
        can also restart while the first replay drains — same shape */
     desktopFake.brainReady?.({ url: 'http://127.0.0.1:43217', token: 'gbrain_a' })
@@ -2134,6 +2220,7 @@ describe('brain backfill on connect (#249 fix 4)', () => {
   it('the ledger survives a restart: a reload replays nothing it already offered', async () => {
     desktopFake.tauri = true
     await fresh(TUE(9, 40))
+    ownersWeek(useMew, fakeDb) // task 108: the history is the owner's
     desktopFake.brainReady?.({ url: 'http://127.0.0.1:43217', token: 'gbrain_x' })
     await settle()
     expect(brainFake.ingests).toHaveLength(SEEDED_REPLAYABLE)
@@ -2174,6 +2261,7 @@ describe('recall honesty — degraded vs empty', () => {
 
   it("query_brain, brain errored: MEW says it's on-device, the brain didn't answer — never that it was empty (#329)", async () => {
     await fresh(TUE(9, 40))
+    ownersWeek(useMew, fakeDb) // task 108: the history is the owner's
     useMew.getState().updateSettings({ brainEnabled: true })
     await settle()
     brainFake.recallImpl = () => {
@@ -2189,6 +2277,7 @@ describe('recall honesty — degraded vs empty', () => {
 
   it('query_brain, brain hung: the race frees the answer at ~2500ms (raised from 1200) and says so', async () => {
     await fresh(TUE(9, 40))
+    ownersWeek(useMew, fakeDb) // task 108: the history is the owner's
     useMew.getState().updateSettings({ brainEnabled: true })
     await settle()
     brainFake.recallImpl = () => new Promise<string[]>(() => {})
@@ -2349,6 +2438,7 @@ describe('delegate (handoff candidates)', () => {
 
   it('Monday morning, brain on: the opener lands first, the handoff rides the next tick; accept → a capture', async () => {
     await fresh(MON(9, 0))
+    ownersWeek(useMew, fakeDb) // task 108: the history is the owner's
     useMew.getState().updateSettings({ brainEnabled: true })
     brainFake.links['task/doc-review'] = ['person/robin', 'week/2026-06-04']
     seedHistory()
@@ -2402,6 +2492,7 @@ describe('day debrief', () => {
     await fresh(TUE(9, 40))
     useMew.getState().updateSettings({ brainEnabled: true })
     brainFake.reset()
+    brainFake.healthy = true // the brain is there: the evening's page goes at once
     /* the day happens: deck done on time, Sam reply slips 40 */
     at(TUE(11, 30))
     const deck = useMew
@@ -2432,10 +2523,114 @@ describe('day debrief', () => {
         (p as { timeline?: { summary: string }[] }).timeline?.[0]?.summary.startsWith('debrief:')
     )
     expect(page).toBeDefined()
+    expect(useMew.getState().settings.brainDebriefOwed).toEqual([])
 
     awake(TUE(18, 20)) // once per evening
     expect(nudges('debrief')).toHaveLength(1)
     await vi.advanceTimersByTimeAsync(60_000) // drain the chat batcher
+  })
+
+  /* task 108: the story is kept owed until a brain takes it */
+  const stories = () =>
+    brainFake.ingests.filter(
+      (p) =>
+        p.slug === `week/${TUE_KEY}` &&
+        (p as { timeline?: { summary: string }[] }).timeline?.[0]?.summary.startsWith('debrief:')
+    )
+  const owed = () => useMew.getState().settings.brainDebriefOwed ?? []
+  /* the owner's day on the week (deck done on time, Sam reply 40 late),
+     then the evening's story */
+  async function ownersEvening() {
+    at(TUE(11, 30))
+    const deck = useMew
+      .getState()
+      .blocks.find((b) => /Q3 deck/.test(b.title) && b.dayKey === TUE_KEY)!
+    useMew.getState().toggleComplete(deck.id)
+    at(TUE(15, 40))
+    useMew
+      .getState()
+      .toggleComplete(useMew.getState().blocks.find((b) => /Reply to Sam/.test(b.title))!.id)
+    awake(TUE(18, 15))
+    awake(TUE(18, 16))
+    expect(nudges('debrief')).toHaveLength(1)
+    await vi.advanceTimersByTimeAsync(0)
+  }
+  /* the next start, at `when` */
+  async function nextStart(when: Date) {
+    vi.setSystemTime(when)
+    useMew.setState(
+      {
+        ...pristine,
+        lastTickDay: dayKey(when),
+        nowMs: when.getTime(),
+        lastActivityMs: when.getTime(),
+      },
+      true
+    )
+    await useMew.getState().hydrate()
+    await vi.advanceTimersByTimeAsync(0)
+  }
+
+  it('the brain not answering in the evening: the story stays owed, and the next start sends it, once (task 108)', async () => {
+    await fresh(TUE(9, 40))
+    useMew.getState().updateSettings({ brainEnabled: true })
+    brainFake.reset() // the brain does not answer
+    await ownersEvening()
+    expect(stories()).toEqual([])
+    expect(owed()).toEqual([expect.objectContaining({ day: TUE_KEY })])
+
+    brainFake.healthy = true
+    await nextStart(TUE(18, 25))
+    expect(stories()).toHaveLength(1)
+    expect(owed()).toEqual([])
+    await nextStart(TUE(18, 28))
+    expect(stories()).toHaveLength(1)
+    await vi.advanceTimersByTimeAsync(60_000) // drain the chat batcher
+  })
+
+  it('an evening on the untouched sample week owes the brain no story (task 108)', async () => {
+    await fresh(TUE(9, 40))
+    useMew.getState().updateSettings({ brainEnabled: true })
+    brainFake.reset()
+    brainFake.healthy = true
+    awake(TUE(18, 15))
+    awake(TUE(18, 16))
+    await vi.advanceTimersByTimeAsync(0)
+    expect(nudges('debrief')).toHaveLength(1)
+    expect(owed()).toEqual([])
+    expect(stories()).toEqual([])
+    await nextStart(TUE(18, 25))
+    expect(stories()).toEqual([])
+    await vi.advanceTimersByTimeAsync(60_000)
+  })
+
+  it('an owed story goes to the brain it was told for, never to another (task 108)', async () => {
+    await fresh(TUE(9, 40))
+    useMew.getState().updateSettings({ brainEnabled: true })
+    brainFake.reset() // the brain does not answer
+    const told: string[] = []
+    brainFake.ingestImpl = (page) => {
+      brainFake.ingests.push(page as never)
+      told.push(`${brainCfg.current!.url()} ${page.slug}`)
+    }
+    await ownersEvening()
+    expect(owed()).toHaveLength(1)
+    const own = useMew.getState().settings.brainUrl
+
+    /* another brain, answering: the story is not its to take */
+    brainFake.healthy = true
+    useMew.getState().updateSettings({ brainUrl: 'http://brain-two.example.test:3131' })
+    await nextStart(TUE(18, 25))
+    expect(stories()).toEqual([])
+    expect(owed()).toHaveLength(1)
+
+    /* back to the brain it was told for: it goes there */
+    useMew.getState().updateSettings({ brainUrl: own })
+    await nextStart(TUE(18, 28))
+    expect(stories()).toHaveLength(1)
+    expect(told.filter((t) => t.endsWith(`week/${TUE_KEY}`))).toEqual([`${own} week/${TUE_KEY}`])
+    expect(owed()).toEqual([])
+    await vi.advanceTimersByTimeAsync(60_000)
   })
 
   it('inside quiet hours the story waits in the queue like every other nudge', async () => {
@@ -2497,6 +2692,7 @@ describe('heads-up (pre-meeting recall)', () => {
 
   it('fetches recall for the imminent fixed block only, once, and speaks the lines verbatim', async () => {
     await fresh(TUE(9, 40))
+    ownersWeek(useMew, fakeDb) // task 108: the history is the owner's
     useMew.getState().updateSettings({ brainEnabled: true })
     brainFake.reset()
     brainFake.recallImpl = () => [
@@ -2525,6 +2721,7 @@ describe('heads-up (pre-meeting recall)', () => {
 
   it('a failed recall is silence, never an error in chat', async () => {
     await fresh(TUE(9, 40))
+    ownersWeek(useMew, fakeDb) // task 108: the history is the owner's
     useMew.getState().updateSettings({ brainEnabled: true })
     brainFake.reset()
     brainFake.recallImpl = () => {
@@ -3201,6 +3398,299 @@ describe('desktop backup & restore', () => {
   })
 })
 
+/* ── DATA-SAFETY: storage trouble is seen and survived ─────────────────
+   M5: IndexedDB refuses a write (a full disk, a quota): the row stays on
+   screen, is written again after 1 s, 5 s and 15 s, then every 30 s; once the
+   retries keep failing MEW says so once, with the one tap that keeps a copy,
+   and once more when everything has landed. A copy that does not open at the
+   start writes nothing. M6: a copy cleared under the running app gets
+   everything on screen back. m2: the restore picker says what happened.
+   m5: a chat line queues a backup like every other change. */
+
+describe('DATA-SAFETY: storage trouble is seen and survived (M5, M6, m2, m5)', () => {
+  const drain = () => vi.advanceTimersByTimeAsync(0)
+  const HELD =
+    'Your latest changes are held in this window, and I keep writing them to this device every half minute.'
+  const completeDeck = () => {
+    const deck = useMew
+      .getState()
+      .blocks.find((b) => /Q3 deck/.test(b.title) && b.dayKey === dayKey(TUE(9, 40)))!
+    const was = new Set(useMew.getState().memory.map((e) => e.id))
+    useMew.getState().toggleComplete(deck.id)
+    return useMew.getState().memory.find((e) => !was.has(e.id) && e.kind === 'completed')!
+  }
+
+  it('putChat / putMemory rejection is retried and surfaced', async () => {
+    await fresh(TUE(9, 40))
+    await drain()
+    fakeDb.refuse.add('chat')
+    fakeDb.refuse.add('memory')
+    const done = completeDeck()
+    await say('block 1h for spec review today at 15')
+    expect(fakeDb.memory.has(done.id)).toBe(false)
+    const unsaved = () => chat().filter((m) => !fakeDb.chat.has(m.id))
+    expect(unsaved().length).toBeGreaterThan(0)
+
+    /* retried after 1 s and 5 s: nothing said yet */
+    await vi.advanceTimersByTimeAsync(1_000 + 5_000)
+    expect(nudges('storage')).toHaveLength(0)
+    /* the third retry fails too: one line, with the tap that keeps a copy */
+    await vi.advanceTimersByTimeAsync(15_000)
+    const line = nudges('storage')
+    expect(line).toHaveLength(1)
+    expect(line[0].body).toBe(`${HELD} Keep MEW open, or download a copy now.`)
+    expect(line[0].actions!.map((a) => a.label)).toEqual(['download a copy'])
+    /* the week on screen is the same throughout */
+    expect(useMew.getState().memory.some((e) => e.id === done.id)).toBe(true)
+
+    /* it keeps trying, and says so once */
+    await say('block 30m for inbox today at 16:30')
+    await vi.advanceTimersByTimeAsync(90_000)
+    expect(nudges('storage')).toHaveLength(1)
+
+    /* the store takes writes again: everything lands, and MEW says so */
+    fakeDb.refuse.clear()
+    await vi.advanceTimersByTimeAsync(30_000)
+    expect(fakeDb.memory.has(done.id)).toBe(true)
+    expect(lastMsg().body).toBe('Saved: everything from this window is on this device now.')
+    await drain()
+    expect(unsaved()).toEqual([])
+  })
+
+  it('on the desktop the line says the backup on disk carries everything on screen', async () => {
+    desktopFake.tauri = true
+    await fresh(TUE(9, 40))
+    await drain()
+    await vi.advanceTimersByTimeAsync(31_000) // whatever the boot queued has gone
+    /* chat: on the desktop memory goes through the brain's ledger, which
+       this file does not fake; chat always goes through the store */
+    fakeDb.refuse.add('chat')
+    await say('block 1h for spec review today at 15')
+    const refused = chat().filter((m) => !fakeDb.chat.has(m.id))
+    expect(refused.length).toBeGreaterThan(0)
+    await vi.advanceTimersByTimeAsync(1_000 + 5_000 + 15_000)
+    const line = nudges('storage')
+    expect(line).toHaveLength(1)
+    expect(line[0].body).toBe(
+      `${HELD} Everything from this window is safe in Documents/MEW/mew-backup.json, written just now.`
+    )
+    expect(line[0].actions!.map((a) => a.label)).toEqual(['open the folder'])
+    /* the backup carries the lines this device refused */
+    const onDisk = JSON.parse(desktopFake.backup!)
+    const ids = onDisk.chat.map((m: { id: string }) => m.id)
+    for (const m of refused) expect(ids).toContain(m.id)
+    expect(refused.every((m) => !fakeDb.chat.has(m.id))).toBe(true)
+  })
+
+  it('a backup that cannot be written either: the line offers the download', async () => {
+    desktopFake.tauri = true
+    await fresh(TUE(9, 40))
+    await drain()
+    await vi.advanceTimersByTimeAsync(31_000)
+    fakeDb.refuse.add('chat')
+    desktopFake.writeFails = true
+    await say('block 1h for spec review today at 15')
+    await vi.advanceTimersByTimeAsync(1_000 + 5_000 + 15_000)
+    expect(nudges('storage').map((m) => m.body)).toEqual([
+      `${HELD} Keep MEW open, or download a copy now.`,
+    ])
+  })
+
+  it('a copy that does not open at the start: nothing is written, no endless loading, and a tap opens it', async () => {
+    await fresh(TUE(9, 40))
+    await vi.advanceTimersByTimeAsync(31_000)
+    const onDisk = () =>
+      JSON.stringify([[...fakeDb.blocks.values()], [...fakeDb.memory.values()], fakeDb.settings])
+    const was = onDisk()
+    /* the next start: the copy does not open */
+    fakeDb.refuse.add('load')
+    vi.setSystemTime(TUE(9, 45))
+    useMew.setState({ ...pristine, nowMs: TUE(9, 45).getTime() }, true)
+    await useMew.getState().hydrate()
+    expect(useMew.getState().openFailed).toBe(true) // App shows the line, not the curtain
+    expect(useMew.getState().hydrated).toBe(false)
+    /* the clock, a capture, a close: nothing lands over the copy */
+    useMew.getState().tick()
+    useMew.getState().updateSettings({ mewName: 'Default' })
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(onDisk()).toBe(was)
+    /* "try again now", and it opens: the week is the one on disk */
+    fakeDb.refuse.delete('load')
+    await useMew.getState().hydrate()
+    expect(useMew.getState().openFailed).toBe(false)
+    expect(useMew.getState().hydrated).toBe(true)
+    expect(
+      JSON.stringify(
+        useMew
+          .getState()
+          .blocks.map((b) => b.id)
+          .sort()
+      )
+    ).toBe(JSON.stringify([...fakeDb.blocks.keys()].sort()))
+    expect(useMew.getState().settings.mewName).not.toBe('Default')
+  })
+
+  it('a restore whose read-back fails: the screen says the copy is out of reach, nothing is written over it, and the tap opens the restored week (forward join)', async () => {
+    await fresh(TUE(9, 40))
+    const backup = await useMew.getState().exportData()
+    const backupIds = (JSON.parse(backup) as { blocks: Block[] }).blocks.map((b) => b.id).sort()
+    await say('block 1h for spec review today at 15')
+    await vi.advanceTimersByTimeAsync(31_000)
+    /* the restore lands, and reading the copy back fails */
+    fakeDb.refuse.add('load')
+    expect(await useMew.getState().restoreFile(backup)).toBeNull()
+    /* the week from before the restore is off the screen: the line shows */
+    expect(useMew.getState().openFailed).toBe(true)
+    expect(useMew.getState().hydrated).toBe(false)
+    const onDisk = () => JSON.stringify([[...fakeDb.blocks.keys()].sort(), fakeDb.settings])
+    const was = onDisk()
+    expect([...fakeDb.blocks.keys()].sort()).toEqual(backupIds)
+    useMew.getState().tick()
+    useMew.getState().updateSettings({ mewName: 'Default' })
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(onDisk()).toBe(was)
+    /* "try again now": the restored week */
+    fakeDb.refuse.delete('load')
+    await useMew.getState().hydrate()
+    expect(useMew.getState().hydrated).toBe(true)
+    expect(
+      useMew
+        .getState()
+        .blocks.map((b) => b.id)
+        .sort()
+    ).toEqual(backupIds)
+  })
+
+  it('IndexedDB deleted while running: everything in memory is persisted again, and MEW says so', async () => {
+    await fresh(TUE(9, 40))
+    await say('block 1h for spec review today at 15')
+    useMew.getState().capture('call the bank')
+    await vi.advanceTimersByTimeAsync(31_000)
+    const s = useMew.getState()
+    expect(s.captures.length).toBeGreaterThan(0)
+    /* the copy is cleared under the running app */
+    fakeDb.reset()
+    for (const handler of lostRef.all) handler()
+    await vi.advanceTimersByTimeAsync(0)
+    expect([...fakeDb.blocks.keys()].sort()).toEqual(s.blocks.map((b) => b.id).sort())
+    expect([...fakeDb.captures.keys()].sort()).toEqual(s.captures.map((c) => c.id).sort())
+    expect([...fakeDb.memory.keys()].sort()).toEqual(s.memory.map((e) => e.id).sort())
+    expect(fakeDb.settings?.mewName).toBe(s.settings.mewName)
+    for (const m of s.chat) expect(fakeDb.chat.has(m.id)).toBe(true)
+    expect(lastMsg().body).toBe(
+      "This device's copy of your week was cleared while MEW was open, so I saved everything on screen into it again: the week, captures, memory, settings and the chat on screen."
+    )
+    expect(fakeDb.chat.has(lastMsg().id)).toBe(true)
+  })
+
+  it('an unreadable backup says so', async () => {
+    await fresh(TUE(9, 40))
+    const week = JSON.stringify(useMew.getState().blocks)
+    const said = await useMew.getState().restoreFile('{"blocks":[{"id":"b1","title":"Spec')
+    expect(said).toBe(
+      'That file reads as something other than a MEW backup, so your week stays as it is.'
+    )
+    /* a file that did not read at all has its own line */
+    expect(await useMew.getState().restoreFile(null)).toBe(
+      'That file was out of reach just now, so your week stays as it is. Pick it again, or another copy.'
+    )
+    expect(JSON.stringify(useMew.getState().blocks)).toBe(week)
+  })
+
+  it('a file that reads as JSON and holds no MEW backup says so where the tap was, once', async () => {
+    await fresh(TUE(9, 40))
+    const week = JSON.stringify(useMew.getState().blocks)
+    const lines = chat().length
+    expect(await useMew.getState().restoreFile('{"calendar":"an export of something else"}')).toBe(
+      'That file reads as something other than a MEW backup, so your week stays as it is.'
+    )
+    /* the line is the picker's: the chat gets no second one */
+    expect(chat()).toHaveLength(lines)
+    expect(JSON.stringify(useMew.getState().blocks)).toBe(week)
+  })
+
+  it('a restore that fails says so', async () => {
+    await fresh(TUE(9, 40))
+    const backup = await useMew.getState().exportData()
+    await say('block 1h for spec review today at 15')
+    const week = JSON.stringify(useMew.getState().blocks)
+    fakeDb.refuse.add('import')
+    expect(await useMew.getState().restoreFile(backup)).toBe(
+      'That restore stopped before it changed anything, so your week stays as it is, and so does the file, ready for another try.'
+    )
+    expect(JSON.stringify(useMew.getState().blocks)).toBe(week)
+    /* and once it goes through, the restore says so in chat */
+    fakeDb.refuse.delete('import')
+    expect(await useMew.getState().restoreFile(backup)).toBeNull()
+    expect(lastMsg().body).toMatch(/^Restored —/)
+  })
+
+  it('"download a copy" when this device reads nothing either: the copy is the screen\'s', async () => {
+    await fresh(TUE(9, 40))
+    await drain()
+    fakeDb.refuse.add('chat')
+    fakeDb.refuse.add('memory')
+    fakeDb.refuse.add('export')
+    await say('block 1h for spec review today at 15')
+    await vi.advanceTimersByTimeAsync(1_000 + 5_000 + 15_000)
+    const line = nudges('storage')
+    expect(line).toHaveLength(1)
+    downloaded.length = 0
+    act(line[0], 'download')
+    await vi.waitFor(() => expect(downloaded).toHaveLength(1))
+    expect(downloaded[0].name).toBe(`mew-backup-${dayKey(TUE(9, 40))}.json`)
+    const copy = JSON.parse(downloaded[0].json)
+    expect(copy.blocks.map((b: Block) => b.title)).toEqual(
+      useMew.getState().blocks.map((b) => b.title)
+    )
+    expect(copy.chat.map((m: ChatMessage) => m.id)).toEqual(chat().map((m) => m.id))
+    expect(copy.settings.anthropicKey ?? '').toBe('')
+  })
+
+  it('a restore that fails while writes are held: the week on screen is written once the store takes writes', async () => {
+    await fresh(TUE(9, 40))
+    const backup = await useMew.getState().exportData()
+    await drain()
+    fakeDb.refuse.add('blocks')
+    fakeDb.refuse.add('chat')
+    fakeDb.refuse.add('import')
+    await say('block 1h for spec review today at 15')
+    const spec = useMew.getState().blocks.find((b) => /spec review/.test(b.title))!
+    expect(fakeDb.blocks.has(spec.id)).toBe(false)
+    expect(await useMew.getState().restoreFile(backup)).toBe(
+      'That restore stopped before it changed anything, so your week stays as it is, and so does the file, ready for another try.'
+    )
+    /* the store takes writes again: what the screen holds lands */
+    fakeDb.refuse.clear()
+    await vi.advanceTimersByTimeAsync(30_000)
+    expect(fakeDb.blocks.get(spec.id)).toMatchObject({ title: spec.title, dayKey: spec.dayKey })
+    expect(chat().filter((m) => !fakeDb.chat.has(m.id))).toEqual([])
+  })
+
+  it('a chat line queues a backup', async () => {
+    desktopFake.tauri = true
+    await fresh(TUE(9, 40))
+    await drain()
+    await vi.advanceTimersByTimeAsync(31_000)
+    const before = desktopFake.written.length
+    const was = JSON.stringify([
+      useMew.getState().blocks,
+      useMew.getState().captures,
+      useMew.getState().memory,
+    ])
+    await say('thanks, that is all for now')
+    expect(
+      JSON.stringify([
+        useMew.getState().blocks,
+        useMew.getState().captures,
+        useMew.getState().memory,
+      ])
+    ).toBe(was) // only the chat changed
+    await vi.advanceTimersByTimeAsync(31_000)
+    expect(desktopFake.written).toHaveLength(before + 1)
+  })
+})
+
 /* ── DS-1: a seeded boot never writes over the owner's backup ──────────
    A reinstall (or a webview reset) boots on an empty profile: MEW seeds the
    demo week and offers the backup it found. The boot's first tick writes
@@ -3389,22 +3879,25 @@ describe("DS-1: a seeded boot keeps the owner's backup", () => {
     const wait = nudges('restore')
     expect(wait).toHaveLength(1)
     expect(wait[0].body).toBe(
-      'Your backup in Documents/MEW/mew-backup.json is there and did not open just now, so I keep it as it is and write nothing over it. I try it again at the next start.'
+      'Your backup in Documents/MEW/mew-backup.json is there and out of reach just now, so I keep it exactly as it is and try it again at the next start.'
     )
     expect(wait[0].actions!.map((x) => x.label)).toEqual(['try again now'])
 
-    /* the owner's first message: still nothing is written over the file */
+    /* the owner's first message: still nothing is written over the file,
+       and today's dated copy keeps the week on disk meanwhile (ruling 7) */
     await say('block 1h for spec review today at 15')
     await vi.advanceTimersByTimeAsync(31_000)
     await closeWindow()
     expect(desktopFake.written).toHaveLength(0)
     expect(desktopFake.backup).toBe(theirs)
+    expect(desktopFake.dated.length).toBeGreaterThan(0)
+    expect(desktopFake.dated.at(-1)).toContain('spec review')
 
-    /* "try again now" while it still does not open says so, once more */
+    /* "try again now" while it is still out of reach says so, once more */
     act(wait[0], 'retry')
     await vi.waitFor(() =>
       expect(lastMsg().body).toBe(
-        'Documents/MEW/mew-backup.json still did not open, so it stays as it is, and I try it again at the next start.'
+        'Documents/MEW/mew-backup.json is still out of reach, so it stays as it is, and I try it again at the next start.'
       )
     )
 
@@ -3421,10 +3914,64 @@ describe("DS-1: a seeded boot keeps the owner's backup", () => {
     /* backups go on after the copy, in that order */
     await say('block 30m for inbox today at 16:30')
     await vi.advanceTimersByTimeAsync(31_000)
-    expect(desktopFake.ops).toEqual(['keep', 'write'])
+    expect(desktopFake.ops.filter((op) => op !== 'dated')).toEqual(['keep', 'write'])
     act(offer[0], 'accept')
     await vi.waitFor(() => expect(lastMsg().body).toMatch(/^Restored —/))
     expect(titles()).toContain(OWN)
+  })
+
+  it("with mew-backup.json held unread, the storage line names today's dated copy", async () => {
+    const theirs = ownWeek()
+    desktopFake.readFails = true
+    await seededBoot(theirs)
+    await say('block 1h for spec review today at 15')
+    await vi.advanceTimersByTimeAsync(31_000)
+    /* this device refuses its writes from here: the line names the copy
+       that holds the week, today's dated one, and the held file stays */
+    fakeDb.refuse.add('chat')
+    await say('block 30m for inbox today at 16:30')
+    await vi.advanceTimersByTimeAsync(1_000 + 5_000 + 15_000)
+    const line = nudges('storage')
+    expect(line).toHaveLength(1)
+    expect(line[0].body).toBe(
+      `Your latest changes are held in this window, and I keep writing them to this device every half minute. Everything from this window is safe in Documents/MEW/mew-backup-${dayKey(new Date())}.json, written just now.`
+    )
+    expect(desktopFake.backup).toBe(theirs)
+    expect(desktopFake.dated.at(-1)).toContain('inbox')
+  })
+
+  it("two starts on one held day write one dated file: the store keeps its name with the hold, a restore keeps this device's, and it goes with the hold (round 2, R2)", async () => {
+    const theirs = ownWeek()
+    desktopFake.readFails = true
+    await seededBoot(theirs)
+    await say('block 1h for spec review today at 15')
+    await vi.advanceTimersByTimeAsync(31_000)
+    const name = `mew-backup-${dayKey(new Date())}.json`
+    expect(desktopFake.datedOwn).toEqual([undefined])
+    expect(useMew.getState().settings.backupDated).toBe(name)
+    /* a second start the same day hands that name back to the writer */
+    vi.setSystemTime(TUE(11))
+    useMew.setState({ ...pristine, nowMs: TUE(11).getTime() }, true)
+    await useMew.getState().hydrate()
+    await drain()
+    await say('block 30m for inbox today at 16:30')
+    await vi.advanceTimersByTimeAsync(31_000)
+    expect(desktopFake.datedOwn.at(-1)).toBe(name)
+    /* a restore of a backup that names another device's dated copy keeps
+       this device's own */
+    const backup = JSON.parse(await useMew.getState().exportData()) as {
+      settings: Record<string, unknown>
+    }
+    backup.settings.backupDated = `mew-backup-${dayKey(new Date())}-7.json`
+    await useMew.getState().importData(JSON.stringify(backup))
+    await drain()
+    expect(useMew.getState().settings.backupDated).toBe(name)
+    /* the file opens: the hold lifts, and the name goes with it */
+    desktopFake.readFails = false
+    await say('block 15m for a stretch today at 17')
+    await vi.advanceTimersByTimeAsync(31_000)
+    expect(useMew.getState().settings.backupHold).toBeUndefined()
+    expect(useMew.getState().settings.backupDated).toBeUndefined()
   })
 
   it('an untouched seed writes nothing over a backup that arrives after the boot', async () => {
@@ -3455,7 +4002,7 @@ describe("DS-1: a seeded boot keeps the owner's backup", () => {
     act(nudges('restore')[0], 'accept')
     await vi.waitFor(() =>
       expect(lastMsg().body).toBe(
-        'Documents/MEW/mew-backup.json did not open just now, so this week stays as it is. I keep that file as it is and write nothing over it, and I try it again at the next start.'
+        'Documents/MEW/mew-backup.json is out of reach just now, so this week stays as it is. I keep that file exactly as it is and try it again at the next start.'
       )
     )
     expect(lastMsg().actions!.map((x) => x.label)).toEqual(['try again now'])
@@ -6780,6 +7327,7 @@ describe('gbrain Pillar 1 — learn from doing (#327)', () => {
 
   it('a confirmed rule ingests to gbrain as a page when a brain is on', async () => {
     await fresh(TUE(9, 40))
+    ownersWeek(useMew, fakeDb) // task 108: the history is the owner's
     useMew.getState().updateSettings({ brainEnabled: true })
     await settle()
     useMew.setState({ memory: deckHistory() })

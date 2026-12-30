@@ -1,0 +1,80 @@
+/* The positive-voice ratchet for what MEW says about this device's copy and
+   its backups (DS-1, DATA-SAFETY; manager ruling on #291): every line the
+   owner reads says what happened and where the week is, with no negation.
+   Each line is rendered in every form it takes, and a line added to
+   backupLines without its forms here fails the first test, so the ratchet
+   cannot fall behind the module. The keeper's lines and the open-failed
+   line live in main (heldLines) and are read here too. */
+
+import { describe, expect, it } from 'vitest'
+import { NOT_LOADED } from '../firstUse'
+import { backupLines } from '../backupLines'
+import { heldLines } from '../heldLines'
+
+/** The lane design's regex (positive-voice.test.ts), case-insensitive. */
+const NEGATION = /\b(never|not|no|without|nothing|neither|nor|cannot)\b|\w+n't/gi
+
+const PATH = 'Documents/MEW/mew-backup.json'
+const KEPT = 'Documents/MEW/mew-backup-kept-2026-12-30.json'
+
+/* every form each line takes */
+const forms: Record<keyof typeof backupLines | keyof typeof heldLines, () => string[]> = {
+  offer: () => [backupLines.offer('Tuesday')],
+  keptAndOffered: () => [backupLines.keptAndOffered(KEPT)],
+  outOfReachAtStart: () => [backupLines.outOfReachAtStart(PATH)],
+  outOfReach: () => [backupLines.outOfReach(PATH, true), backupLines.outOfReach(KEPT, false)],
+  stillOutOfReach: () => [
+    backupLines.stillOutOfReach(PATH, true),
+    backupLines.stillOutOfReach(KEPT, false),
+  ],
+  gone: () => [backupLines.gone(PATH)],
+  opened: () => [backupLines.opened(KEPT)],
+  openedCopyWaits: () => [backupLines.openedCopyWaits(PATH)],
+  otherThanBackup: () => [
+    backupLines.otherThanBackup(PATH, true),
+    backupLines.otherThanBackup(KEPT, false),
+  ],
+  freshStaysKept: () => [backupLines.freshStaysKept(KEPT)],
+  freshKeptAs: () => [backupLines.freshKeptAs(KEPT)],
+  freshCopyNext: () => [backupLines.freshCopyNext(PATH)],
+  held: () => [heldLines.held(PATH), heldLines.held(null)],
+  saved: () => [heldLines.saved],
+  openFailed: () => [heldLines.openFailed],
+  cleared: () => [backupLines.cleared('Documents/MEW'), backupLines.cleared(null)],
+  restoreUnread: () => [backupLines.restoreUnread],
+  restoreUnopened: () => [backupLines.restoreUnopened],
+  restoreFailed: () => [backupLines.restoreFailed],
+  snapshotOutOfReach: () => [
+    backupLines.snapshotOutOfReach('Documents/MEW/mew-backup-before-restore.json'),
+    backupLines.snapshotOutOfReach('Documents/MEW/mew-backup-before-put-back.json'),
+  ],
+  putBackCopyOutOfReach: () => [
+    backupLines.putBackCopyOutOfReach('Documents/MEW/mew-backup-before-put-back.json'),
+  ],
+}
+
+describe('what MEW says about this device and its backups is positive', () => {
+  it('every line in backupLines and heldLines is rendered here', () => {
+    expect(Object.keys(forms).sort()).toEqual(
+      [...Object.keys(backupLines), ...Object.keys(heldLines)].sort()
+    )
+  })
+
+  it.each(Object.entries(forms))('%s holds no negation', (_name, render) => {
+    for (const line of render()) {
+      expect(line.length).toBeGreaterThan(0)
+      expect(line.match(NEGATION) ?? []).toEqual([])
+    }
+  })
+
+  it('the storage line still says plainly where the changes are and what keeps them', () => {
+    expect(heldLines.held(PATH)).toMatch(/held in this window/)
+    expect(heldLines.held(PATH)).toContain(PATH)
+    expect(heldLines.held(null)).toMatch(/download a copy/)
+  })
+
+  it('the line a backup line that did not arrive leaves says a reload brings it, positively', () => {
+    expect(NOT_LOADED.backupLines).toMatch(/one reload away: reloading MEW brings/)
+    expect(NOT_LOADED.backupLines.match(NEGATION) ?? []).toEqual([])
+  })
+})

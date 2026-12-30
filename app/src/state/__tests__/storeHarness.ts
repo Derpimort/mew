@@ -44,8 +44,9 @@
 import { vi } from 'vitest'
 import { chatOrder } from '../../adapters/storage-port'
 import { dayKey } from '../../domain/time'
+import { isSeedRow, SEED_ROW } from '../../domain/seedRow'
 import { NOT_LOADED } from '../firstUse'
-import type { Block, ChatMessage, Settings } from '../../domain/types'
+import type { Block, ChatMessage, MemoryEvent, Settings } from '../../domain/types'
 import type { ToolExecutor } from '../../adapters/model/types'
 
 /* ── a relaunch's timers (task 128) ─────────────────────────────────── */
@@ -155,7 +156,7 @@ export const desktopMock = () => ({
    store test that builds its missing shell from it (desktopShellOut) sees the
    whole of it. */
 export const SHELL_MISSING: Record<string, { args: unknown[]; answer: unknown }> = {
-  writeBackup: { args: ['{}'], answer: undefined },
+  writeBackup: { args: ['{}'], answer: false },
   writeSafetyBackup: { args: [async () => '{}'], answer: false },
   writeRestoreSnapshot: { args: ['{}'], answer: false },
   readRestoreSnapshot: { args: [], answer: 'reload' },
@@ -277,6 +278,31 @@ export const aiAdapterMock = () => ({
     },
   }),
 })
+
+/** Task 108: a seeded profile made the owner's, as one they have lived in.
+    The sample week's history carries their own ids, and the week no longer
+    reads as the untouched seed: DS-1's print goes, as the first backup after
+    the owner's change lets it go. The sample week itself never reaches a
+    brain, so a test of what a brain hears from history starts here. `db` is
+    the suite's in-memory database, which the next start reads. */
+export function ownersWeek(
+  useMew: {
+    getState: () => { memory: MemoryEvent[]; settings: Settings }
+    /* METHOD syntax, as freshStore's: bivariant, so the real store fits */
+    setState(s: { memory: MemoryEvent[]; settings: Settings }): void
+  },
+  db: { memory: Map<string, unknown>; settings: Settings | null }
+): void {
+  const { memory, settings } = useMew.getState()
+  const own = memory.map((e) =>
+    isSeedRow(e) ? { ...e, id: `own-${e.id.slice(SEED_ROW.length)}` } : e
+  )
+  db.memory.clear()
+  for (const e of own) db.memory.set(e.id, e)
+  const { seedPrint: _print, ...theirs } = settings
+  db.settings = theirs
+  useMew.setState({ memory: own, settings: theirs })
+}
 
 /* ── what a test does with the store, rather than to the adapters ──── */
 

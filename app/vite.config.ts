@@ -7,6 +7,7 @@ import path from 'node:path'
 import { defineConfig } from 'vitest/config'
 import react from '@vitejs/plugin-react'
 import tailwindcss from '@tailwindcss/vite'
+import { chunkModulesPlugin } from './scripts/lib/appGroup.mjs'
 
 /* Match an installed package by name, wherever it sits in the tree. pnpm nests
    real packages under `…/node_modules/.pnpm/<pkg>@<ver>/node_modules/<pkg>/…`,
@@ -24,6 +25,17 @@ const motionEagerShell =
 
 export const motionOnDemand = (id: string) =>
   motionOnDemandPath.test(id) && !motionEagerShell.test(id)
+
+/** The app's own source files (src/), which the `app` group may hold. */
+const appSrc = path.resolve(__dirname, 'src') + path.sep
+const appSource = (id: string) => id.startsWith(appSrc)
+/* check-bundle-size.mjs's app-group check (scripts/lib/appGroup.mjs) builds
+   the app with the `app` group and without it (MEW_APP_GROUP=off), each
+   writing its chunks' modules (MEW_CHUNK_MODULES=1), and fails when the group
+   moves a module between the first load and a lazy chunk. A plain build sets
+   neither. */
+const withAppGroup = process.env.MEW_APP_GROUP !== 'off'
+const chunkModules = process.env.MEW_CHUNK_MODULES === '1'
 
 const vendorPackages = pkg(
   'react',
@@ -52,7 +64,7 @@ if (!shippedCsp)
 
 // https://vite.dev/config/
 export default defineConfig({
-  plugins: [react(), tailwindcss()],
+  plugins: [react(), tailwindcss(), ...(chunkModules ? [chunkModulesPlugin()] : [])],
   resolve: {
     alias: {
       '@': path.resolve(__dirname, './src'),
@@ -105,6 +117,26 @@ export default defineConfig({
     // and removes them from lower ones, so the catch-all `vendor` never swallows
     // the AI SDK. The chunk NAMES (vendor/ai) are load-bearing — check-bundle-size.mjs
     // categorizes each chunk by name against its budget (see CONTRIBUTING.md).
+    //
+    //   app    → (PERF 17, task 140) the app's own code that the entry reaches by
+    //            static imports, in ONE chunk. Without it, each new lazy chunk
+    //            that shares eager code with the entry made rolldown split that
+    //            code into many small eager chunks (main went from 9 to 19 when
+    //            the Week's columns went lazy, #312), and every seam cost
+    //            import/export bytes: about 4.6 KB there. `$initial` is
+    //            rolldown's own mark for a module on an entry's static chain,
+    //            so a module reached only through import() is never captured
+    //            and stays in its lazy chunk (the lazy guard,
+    //            lazy-first-use-guard.test.ts, holds each one to that). The tag
+    //            reads the import graph before tree-shaking: a re-export the
+    //            entry never uses still puts its module on the chain, so a
+    //            lazy screen's helper is imported from its own file, never
+    //            through a barrel the entry loads (the key probe, validate.ts).
+    //            The entry module itself keeps the entry chunk.
+    //            check-bundle-size.mjs counts `app` in main, as it counts every
+    //            chunk the entry statically imports, and in CI it builds the app
+    //            without the group too and fails if the group moved any module
+    //            between the first load and a lazy chunk (scripts/lib/appGroup.mjs).
     rolldownOptions: {
       output: {
         codeSplitting: {
@@ -117,6 +149,9 @@ export default defineConfig({
               test: (id) => vendorPackages.test(id) && !motionOnDemand(id),
               priority: 10,
             },
+            ...(withAppGroup
+              ? [{ name: 'app', test: appSource, tags: ['$initial' as const], priority: 5 }]
+              : []),
           ],
         },
       },

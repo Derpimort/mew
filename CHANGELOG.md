@@ -225,6 +225,12 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   backup comes back from your brain. A saved row missing a field MEW reads is kept aside on this
   device while everything else loads, and one line says how many. Picking a file other than a MEW
   backup leaves your week, keys and calendars just as they were, and MEW says which file to pick.
+- With your brain connected, a new device's sample week stays on that device. Its demo history,
+  MEW's lines about it and its evening story never reach your brain, whether the backup offer is
+  open, declined, accepted or never made. Once the week is yours, what you do reaches your brain as
+  before, and the sample rows stay out. The evening's story waits here until your brain answers,
+  then goes once, to the brain it was written for, and your rules reach your brain once even when
+  it answers MEW's page check in a form MEW does not read.
 - A standing time you taught is on every day it applies. Fitness taught as "always at 5:45", "takes
   60 min" and ranked first is now in "plan my day", "propose tomorrow" and "plan <weekday>" at
   5:45–6:45, and the reply that completes it says so ("So I hold 5:45 for fitness each day"). A
@@ -291,6 +297,23 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   an earlier sync made for it become one. A sync cut off partway picks up the event it already
   created instead of adding a second, and a calendar event you move while a sync is fetching stays
   yours.
+- Your week stays safe when this device's storage has trouble. A change the device turns away is
+  held in the window and saved again after 1, 5 and 15 seconds, then every half minute. If that
+  keeps happening, MEW says so once, with one tap that keeps a copy (on the desktop, the backup in
+  Documents/MEW already holds everything in the window), and says so again once saving works. If
+  the copy on this device is cleared while MEW is open, everything on screen goes back into it,
+  also when the browser takes a while to give it back. If it is out of reach at the start, MEW
+  keeps it exactly as it is, shows one line and "try again now", which asks for it again and opens
+  your week once it answers. Backups, and the copy kept before a restore, are written whole,
+  through a temp file renamed into place, and only you can read them on macOS and Linux; a way back
+  whose copy is out of reach keeps its tap and says so. A chat line now queues a backup like every
+  other change, and a dated copy keeps going while a backup that is out of reach is held (under
+  the next free name when an earlier install wrote today's). A cut-off copy from before the brain
+  is written again, an export is one snapshot, and the restore in Settings says what happened when
+  a file is out of reach or is something other than a backup, or when a restore stops before it
+  changes anything, and what the window holds then keeps saving. What MEW says about backups is
+  worded positively throughout, the lines from a reinstall's backup offer included, and a path or
+  the name MEW keeps its capitals in a card.
 
 ### Use your ChatGPT plan
 
@@ -323,6 +346,11 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   for them again after a short pause. Once they arrive, the history and rules the brain missed,
   blocks finished meanwhile included, reach it once, and the reload line in the chat reads as
   answered.
+- MEW's first load is about 15 KB lighter again: the Week's columns load in the moment after
+  MEW first paints, while it starts in Focus, so the switch to the Week stays instant. A tap
+  on Week while they are on their way keeps Focus on screen and shows the Week once they
+  arrive. A Week cut off on its way says so at the foot of the stage, over Focus, with a
+  "reload MEW" chip that finishes saving before it reloads.
 - The web's first load is about 6 KB lighter: the desktop app's own calls (backups, the tray,
   updates, sign-in, Claude Code) now load only inside the desktop app, at its start. If they
   are cut off there, MEW says a reload brings them, with the "reload MEW" chip, and keeps an
@@ -337,6 +365,11 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   a year of it. The check now reads each day's own entries instead of the whole year for every day,
   and lets the window take a turn every few weeks of days. On a synthetic year it went from about
   2 s in one go to about 50 ms in all, in steps of about 12 ms.
+- On the desktop, each backup is about a third smaller and the disk sees half the writes. A backup
+  is now one compact line of data. Documents/MEW gets the day's dated copy with the first backup of
+  the day, and mew-backup.json keeps up with every change after it. A backup goes only after a
+  change to what it holds, so an hour with MEW open and nothing changing writes none. A backup
+  written by an earlier MEW, in the roomier layout, restores as before.
 - Every option MEW offers in chat now carries a picture of what picking it would do to the week:
   the blocks it adds, moves, resizes or removes, the blocks it renames, retags or marks done, or a
   plain flag when MEW works the change out only once the option is picked, ready for the dial and
@@ -410,6 +443,11 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   job now keeps its reports, and its command-line tool is pinned to an exact release, with
   everything it installs held to releases at least a week old. The desktop check on a release pull
   request now refuses a Rust lockfile that does not already match what builds.
+- MEW's first load is about 7 KB lighter, and MEW asks for four scripts before its first screen
+  where it asked for twenty-two: the code MEW needs from the first screen ships as one file. Each
+  part that loads on first use keeps its own file, exactly as before, and the build check holds
+  both: it fails when a part that loads on first use moves into the first load, and when the first
+  screen asks for more scripts than these four.
 
 ## [2026.12.0] — 2026-12-29
 
