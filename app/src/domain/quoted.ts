@@ -16,18 +16,11 @@ export const lookAlike = (text: string): string => text.replace(/</g, '‹').rep
 const SEPARATORS = /[\u0085\u2028\u2029]/g
 const escaped = (c: string) => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`
 
-/** What inert() writes as an escape: every C0 control but tab (VT and FF break a
-    line too, review Y1; JSON escapes them all), and the separators quoted() escapes. */
-const breaks = (c: string): boolean => {
-  const n = c.charCodeAt(0)
-  return (n < 0x20 && n !== 0x09) || n === 0x85 || n === 0x2028 || n === 0x2029
-}
-
 /** SEC 5b (task 163): words in a line the model reads that are not quoted (a standing
     rule's name and words), kept to that line: angle brackets as look-alikes, and each
-    line break as an escape (a newline and a return as JSON writes them). */
+    line break as the escape quoted() writes for it. */
 export function inert(text: string): string {
-  return Array.from(lookAlike(text), (c) =>
-    c === '\n' ? '\\n' : c === '\r' ? '\\r' : breaks(c) ? escaped(c) : c
-  ).join('')
+  return lookAlike(text).replace(/[\n\r\u0085\u2028\u2029]/g, (c) =>
+    c === '\n' ? '\\n' : c === '\r' ? '\\r' : escaped(c)
+  )
 }
