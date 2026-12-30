@@ -96,8 +96,8 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
 ### Changed
 
 - The desktop window now goes down to 520 × 360, as small as the Focus view holds, so MEW can sit
-  beside your work as a strip with what is on now. The Week shows in any size of window, and below
-  the room it was laid out for it says that Focus fits the window, with a tap that opens it.
+  beside your work as a strip with what is on now. The Week shows in any size of window, and on a
+  window too narrow for the whole week it says that Focus fits the window, with a tap that opens it.
   Settings stacks its cards in one column, and the first-run tour scrolls inside its card on a
   short window.
 - With no model key, a time you state lands where you said it. "Block 14:00 to 15:00 today for

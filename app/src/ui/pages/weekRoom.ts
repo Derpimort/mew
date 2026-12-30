@@ -1,14 +1,16 @@
 /* Task 69: the desktop window goes down to the Focus view's minimum
-   (FOCUS_HOLDS, 520×360), as the web build always has. The Week was laid out
-   for the old minimum, 1100 px: a stage 648 px wide once the 452 px chat column
-   is beside it. On a narrower stage it still draws, and one line at the
-   stage's foot says Focus fits the window, with the tap that opens it. Its
-   height needs no line: the grid scrolls, so every hour stays in reach. */
+   (FOCUS_HOLDS, 520×360), as the web build always has. The Week's block is
+   WEEK_W wide (730 px). On a narrower stage it still draws, cut on both
+   sides, and one line at the stage's foot says Focus fits the window, with
+   the tap that opens it. Its height needs no line: the grid scrolls, so
+   every hour stays in reach. */
 
 import { useEffect, useState, type RefObject } from 'react'
+import { WEEK_W } from '../components/weekWidth'
 
-/** the stage width the Week was laid out for: 1100 px less the chat column */
-export const WEEK_ROOM = 1100 - 452
+/** the stage width the whole Week needs: its block's own width, the one
+    number WeekColumns sets the block from */
+export const WEEK_ROOM = WEEK_W
 
 export const weekHasRoom = (stageW: number): boolean => stageW >= WEEK_ROOM
 

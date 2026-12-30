@@ -1247,9 +1247,9 @@ await page.screenshot({ path: path.join(outDir, 'focusmode-onboarding-narrow.png
    (tauri.conf.json, FOCUS_HOLDS). Each view at that size:
    - the tour's card fits the window and scrolls inside itself, so its last tap
      is in reach;
-   - the Week on a stage narrower than it was laid out for (648 px: 1100 less
-     the 452 px chat column) still draws, and one line at the stage's foot says
-     Focus fits, with the tap that opens it; with that room it shows none;
+   - the Week on a stage narrower than its 730 px block (WEEK_W) still draws,
+     cut on both sides, and one line at the stage's foot says Focus fits, with
+     the tap that opens it; with that room it shows none;
    - Settings stacks its cards in one column and scrolls nothing sideways. */
 const WEEK_ROOM_LINE = 'The Week reads best in a wider window. Focus fits this one.'
 const weekRoom = page.locator('[data-week-room]')
@@ -1309,11 +1309,18 @@ const weekWithRoom = async (width, height, why) => {
   await page.waitForTimeout(300)
   assert((await weekRoom.count()) === 0, `the Week at ${width}x${height} (${why}) shows no line`)
 }
-await page.setViewportSize({ width: 1100, height: 740 })
+await page.setViewportSize({ width: 1200, height: 740 })
 await page.getByRole('button', { name: 'Week', exact: true }).click()
 await page.waitForSelector('.nxb-dl')
-await weekWithRoom(1100, 740, '648 px of stage beside the chat')
+await weekWithRoom(1200, 740, '748 px of stage beside the chat')
 await weekWithRoom(800, 600, '800 px of stage, the chat folded')
+/* the ruling on the look by eye: a stage of 648 to 729 px cuts the 730 px
+   block, so the old minimum, 1100x740 with the chat beside it, says Focus
+   fits too (it showed no line while the room was 648) */
+await page.setViewportSize({ width: 1100, height: 740 })
+await weekRoom
+  .waitFor({ state: 'visible' })
+  .catch(() => assert(false, 'the Week at 1100x740 (648 px of stage) says Focus fits'))
 await page.setViewportSize({ width: 1000, height: 740 })
 await weekRoom
   .waitFor({ state: 'visible' })
