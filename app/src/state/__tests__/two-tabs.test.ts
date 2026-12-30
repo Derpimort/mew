@@ -2335,3 +2335,46 @@ describe('two-tabs: a write the disk turned away (#291 M5) meets the seat', () =
     warn.mockRestore()
   }, 15_000)
 })
+
+/* PERF 25 (task 204): the tool executors ride their own chunk, and a line
+   sent before it is in waits for it inside its turn. A tab whose seat moves
+   while it waits acts on nothing once the chunk lands (cutBySeat, as a
+   restore does): the page says its change is not in the week, and the week
+   is the one the new writer reads. */
+describe("two-tabs: a turn waiting for the executors' chunk when the seat moves (PERF 25)", () => {
+  it('the turn acts on nothing once the chunk lands: the follower shows the week as storage holds it, and says the change is not in it', async () => {
+    let asks = 0
+    let open: () => void = () => {}
+    const gate = new Promise<void>((done) => (open = done))
+    vi.doMock('../executors', async (importOriginal) => {
+      /* A's start asks first and that load fails, so A's line asks again;
+         that ask, and any after it, wait at the gate */
+      if (++asks === 1) throw new Error('chunk load failed')
+      await gate
+      return importOriginal()
+    })
+    try {
+      await profile()
+      const a = await openTab()
+      const b = await openTab()
+      const paperwork = (s: Store) => s.getState().blocks.some((x) => /paperwork/i.test(x.title))
+      const turn = a.getState().speak('block paperwork at 15:00 today')
+      await until(() => asks === 2, "A's line asks for the chunk")
+      expect(paperwork(a)).toBe(false)
+      /* the owner says "use MEW here" in B while A's line waits */
+      const taking = b.getState().takeOverHere()
+      await until(() => a.getState().writerSeat === 'follower', 'A follows')
+      open()
+      await turn
+      await taking
+      await landed()
+      expect(b.getState().writerSeat).toBe('writer')
+      expect(paperwork(a)).toBe(false)
+      expect(a.getState().seatLostWrite).toBe(true)
+      expect(paperwork(b)).toBe(false)
+      expect((await stored()).blocks.some((x) => /paperwork/i.test(x.title))).toBe(false)
+    } finally {
+      vi.doUnmock('../executors')
+    }
+  })
+})
