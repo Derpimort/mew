@@ -273,6 +273,7 @@ import {
 import { budgetsReply, fitReply, planningContextText } from '../domain/planningContext'
 import {
   choicesActive,
+  lastUserIndex,
   scenariosActive,
   typedChipLabel,
   typedRemoveAnswer,
@@ -10657,7 +10658,18 @@ export const useMew = create<MewState>((set, get) => {
          failed leaves the chip live, beside the line that a reload brings them */
       if (choice.appliesTool || choice.id.startsWith(OFFER_ALL)) {
         const tools = offerTools.ready() ?? (await offerTools.load())
-        if (!tools) return get().noteNotLoaded(NOT_LOADED.offer)
+        if (!tools) {
+          /* B7: the line a refused tap already brought since the owner last
+             wrote is still the answer: it comes back into view */
+          const chat = get().chat
+          const from = Math.max(
+            chat.findIndex((m) => m.id === msgId),
+            lastUserIndex(chat)
+          )
+          const said = chat.findLast((m, i) => i > from && m.body === NOT_LOADED.offer)
+          if (said) return set({ scrollToMsgId: said.id })
+          return get().noteNotLoaded(NOT_LOADED.offer)
+        }
         if (turnInFlight) return get().pickChoice(msgId, choiceId)
         const now = get().chat.find((m) => m.id === msgId)
         if (!now || !choicesActive(get().chat, now)) return

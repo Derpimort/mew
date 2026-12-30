@@ -20,7 +20,8 @@ const PAGE = { url: 'https://research.example/leisure-trial', title: 'Leisure sc
 const RULE = { kind: 'fact', match: 'meetings', value: 'none before noon' }
 const CLEAR_LINE = "clear the week's open blocks"
 const RULE_LINE = 'keep the rule "meetings: none before noon" (fact)'
-const RELOAD_LINE = 'This change is one reload away'
+/* a nudge row shows its words in lower case */
+const RELOAD_LINE = /this change is one reload away/i
 
 const sse = (events: Ev[]) =>
   events.map((e) => `event: ${String(e.type)}\ndata: ${JSON.stringify(e)}\n\n`).join('')
@@ -126,13 +127,15 @@ test.describe('SEC 3: a searched turn’s offers in use (B2, B5, B7)', () => {
 
   test('after a tap, by mouse or by Enter, the chat input has focus', async ({ page }) => {
     const { offer, box } = await searchedTurn(page)
+    /* the boot's own nudges may land after the line a tap brings */
+    const said = (text: string) => page.locator('.session-scroll [data-msg]', { hasText: text })
     await doIt(offer, CLEAR_LINE).click()
-    await expect(page.locator('.session-scroll [data-msg]').last()).toContainText('Done:')
+    await expect(said('Done: ')).toHaveCount(1)
     await expect(box).toBeFocused()
 
     await doIt(offer, RULE_LINE).focus()
     await page.keyboard.press('Enter')
-    await expect(page.locator('.session-scroll [data-msg]').last()).toContainText('Remembered')
+    await expect(said('Remembered — meetings')).toHaveCount(1)
     await expect(box).toBeFocused()
   })
 
@@ -145,7 +148,7 @@ test.describe('SEC 3: a searched turn’s offers in use (B2, B5, B7)', () => {
     await page.reload()
     await expect(offer).toHaveCount(1, { timeout: 15_000 })
     const reloadLine = page.locator('.session-scroll [data-msg]', { hasText: RELOAD_LINE })
-    const reloadButton = reloadLine.getByRole('button', { name: /reload MEW/ })
+    const reloadButton = reloadLine.getByRole('button', { name: /reload mew/i })
 
     await doIt(offer, CLEAR_LINE).click()
     await expect(reloadLine).toHaveCount(1)

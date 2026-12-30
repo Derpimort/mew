@@ -177,9 +177,21 @@ describe('SEC 3 — MEW’s tools on the tap of an offer, cold', () => {
     expect(line.body).not.toMatch(NEGATION)
     expect(line.actions?.map((a) => a.label)).toEqual(['reload MEW'])
 
+    /* B7: a second refused tap, with a nudge landed after the line, brings that
+       same line back into view and adds none */
+    useMew.setState((s) => ({
+      chat: [...s.chat, { id: 'later', role: 'nudge', body: 'a later nudge', ts: AT.getTime() }],
+      scrollToMsgId: null,
+    }))
+    chunk.failNext = true
+    await tap(m)
+    expect(offline()).toHaveLength(1)
+    expect(st().scrollToMsgId).toBe(line.id)
+    expect(picked(m)).toBe(false)
+
     /* the loader still tries again on the next tap */
     await tap(m)
-    expect(chunk.loads).toBe(2)
+    expect(chunk.loads).toBe(3) // the first load, the refused second, this one
     expect(ours()).toEqual([])
     expect(picked(m)).toBe(true)
   })

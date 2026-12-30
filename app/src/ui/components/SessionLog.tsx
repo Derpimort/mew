@@ -831,16 +831,19 @@ function ChoiceChips({
 }
 
 /** SEC 3 (B5, B7): after an offer's tap, by mouse or Enter, focus returns to
-    the chat input. A tap the reload line answered goes to its reload button,
-    which keeps that line in view. */
+    the chat input. A tap the reload line answered (the newest of MEW's lines
+    and that line, other nudges aside) goes to its reload button, which keeps
+    that line in view. */
 function focusAfterOffer() {
   if (typeof document === 'undefined') return
   requestAnimationFrame(() => {
-    const last = useMew.getState().chat.at(-1)
+    const said = useMew
+      .getState()
+      .chat.findLast((m) => m.role === 'mew' || m.nudgeType === 'reload')
     const reload =
-      last?.nudgeType === 'reload'
+      said?.nudgeType === 'reload'
         ? document.querySelector<HTMLButtonElement>(
-            `[data-msg="${CSS.escape(last.id)}"] .tui-acts button`
+            `[data-msg="${CSS.escape(said.id)}"] .tui-acts button`
           )
         : null
     ;(reload ?? document.querySelector<HTMLTextAreaElement>('.prompt-card textarea'))?.focus()
