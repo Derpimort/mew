@@ -192,3 +192,102 @@ describe('task 139: the replay chunk, cold', () => {
     expect(later.getState().chat.some((m) => m.body === NOT_LOADED.keylessTap)).toBe(false)
   })
 })
+
+/* Task 239 (DATA SAFETY): a journal the start could not lay (its chunk was
+   out) waits for the reload its line offers. A write made meanwhile, by the
+   start's own pass or by the owner, was read from the copy the journal was
+   not laid over, so it outdates only the fields it changed: the journal's
+   other edits wait, and the reload lays them with the newer ones kept. Keys
+   and tokens stay out of the journal throughout. */
+describe('task 239: a journal waiting for its chunk keeps what a later write left as it was', () => {
+  const settingsJournal = (patch: object) =>
+    JSON.stringify({
+      v: SCHEMA_VERSION,
+      rows: { settings: { settings: { ...fakeDb.settings, ...patch } } },
+    })
+  const stored = () => fakeDb.settings as unknown as Record<string, unknown>
+  /** the writes the store made have landed (the store's own tracker, of this start) */
+  const settled = async () => (await import('../pendingWrites')).writesSettled()
+
+  it("(1) the start's own settings write, the chunk out: the reload brings the journal's change back, and the start's write stays", async () => {
+    const today = dayKey(AT)
+    fakeDb.blocks.set('walk', {
+      ...deck,
+      id: 'walk',
+      title: 'Walk',
+      startMin: 7 * 60,
+      endMin: 7 * 60 + 30,
+      recurringBlockId: 'walk-s',
+      rrule: { freq: 'DAILY', interval: 1 },
+    })
+    fakeDb.settings = {
+      ...fakeDb.settings!,
+      seriesFill: { 'walk-s': { from: today, through: today } },
+    }
+    ls.setItem(JOURNAL, settingsJournal({ showReasoning: true }))
+    chunk.failNext = true
+    const cold = await start()
+    expect(
+      cold.getState().chat.some((m) => m.body === NOT_LOADED.closeEdits),
+      '(precondition) the start says the reload line'
+    ).toBe(true)
+    await settled()
+    const filled = (stored().seriesFill as Record<string, { through: string }>)['walk-s'].through
+    expect(filled > today, "(precondition) the start's own pass wrote settings").toBe(true)
+    const next = await start()
+    expect(next.getState().settings.showReasoning, "the journal's change is back").toBe(true)
+    expect(stored().showReasoning, '... on disk too').toBe(true)
+    expect(
+      (stored().seriesFill as Record<string, { through: string }>)['walk-s'].through,
+      "the start's own write stays"
+    ).toBe(filled)
+    expect(ls.getItem(JOURNAL), 'laid, the journal goes').toBeNull()
+  })
+
+  it("(2) the owner changes settings before the reload: the journal's fields the owner left are back, and the owner's newer field wins", async () => {
+    ls.setItem(JOURNAL, settingsJournal({ showReasoning: true, mewName: 'Nova' }))
+    chunk.failNext = true
+    const cold = await start()
+    expect(cold.getState().chat.some((m) => m.body === NOT_LOADED.closeEdits)).toBe(true)
+    cold.getState().updateSettings({ mewName: 'Kit', showScience: false })
+    await settled()
+    const next = await start()
+    const s = next.getState().settings
+    expect(s.showReasoning, "the journal's field the owner left").toBe(true)
+    expect(s.mewName, "the owner's newer field wins").toBe('Kit')
+    expect(s.showScience, "the owner's own change stays").toBe(false)
+    expect(stored().showReasoning).toBe(true)
+    expect(stored().mewName).toBe('Kit')
+  })
+
+  it('(3) a block the journal holds, edited before the reload: its journal edit is back, and the newer edit stays', async () => {
+    ls.setItem(JOURNAL, journal())
+    chunk.failNext = true
+    const cold = await start()
+    expect(deckIn(cold), '(precondition) the week as stored meanwhile').toBe('open')
+    cold.getState().toggleProtected('deck')
+    await settled()
+    expect(
+      (fakeDb.blocks.get('deck') as Block).protected,
+      '(precondition) the edit is on disk'
+    ).toBe(true)
+    const next = await start()
+    const laid = next.getState().blocks.find((b) => b.id === 'deck')
+    expect(laid?.status, "the journal's edit is back").toBe('done')
+    expect(laid?.protected, 'the newer edit stays').toBe(true)
+    expect((fakeDb.blocks.get('deck') as Block).status).toBe('done')
+  })
+
+  it('guard (4): a key set while the journal waits never reaches the journal', async () => {
+    ls.setItem(JOURNAL, settingsJournal({ showReasoning: true }))
+    chunk.failNext = true
+    const cold = await start()
+    cold
+      .getState()
+      .updateSettings({ anthropicKey: 'sk-ant-test-0000', brainToken: 'tok-test-0000' })
+    await settled()
+    const text = ls.getItem(JOURNAL) ?? ''
+    expect(text).not.toContain('sk-ant-test-0000')
+    expect(text).not.toContain('tok-test-0000')
+  })
+})
