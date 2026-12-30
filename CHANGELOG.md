@@ -146,11 +146,16 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   opens only http and https links this way. The desktop's content policy names one Google
   address, the Calendar API, since sign-in runs in your browser, and the file holding your ChatGPT
   sign-in is set to owner-only access each time MEW writes it.
+- Ticking a block done, dropping it on another time or day, or deleting it now saves only the blocks
+  that changed. Before, every change saved every block MEW has ever held, so with a year of history
+  (about 5,000 blocks) each tick or drop saved all 5,000 and the page paused while it did. A restore,
+  an import and the first start still save everything, as they replace it all.
 - Settings rows are set apart by spacing, and the chat column by tinted, rounded surfaces, in
   place of divider lines. A nudge's choices are tinted chips 24 px tall, the main one solid and
   the others a quieter tint, and every chip under a question is 24 px tall too. A chosen option
-  in Settings and in the Focus/Week switch has a solid ring around it, and the time under each
-  label on a hovered dial reads at 6.4:1 or better in Carbon.
+  in Settings and in the Focus/Week switch has a solid ring around it, the Focus/Week switch tells
+  a screen reader which view is chosen, and the time under each label on a hovered dial reads at
+  6.4:1 or better in Carbon.
 
 ### Fixed
 
