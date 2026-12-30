@@ -546,10 +546,12 @@ export interface CollisionDrift {
   drifts: FlexDrift[]
   /** external/fixed collisions — never moved, an honest overlap note */
   fixed: Block[]
-  /** own-flexible blocks that keep their time — no clean slot, or (PLANNER 5)
-      they outrank the new work in the owner's priorities — the offer_choices
-      fallback */
+  /** own-flexible blocks with no clean slot — the offer_choices fallback */
   stuck: Block[]
+  /** PLANNER 5: own-flexible blocks the owner ranks above the new work — they
+      keep their time, and the caller names why and offers the choice; present
+      only when one does, so a week with no priorities reads as before */
+  kept?: Block[]
   /** #122: protected rest the placement runs over — never moved here (the
       protect-rest flow owns sacred rest), but named in the reply */
   rests: Block[]
@@ -591,8 +593,8 @@ function driftSlot(
     nothing. A drag reads the owner's protected blocks as held
     (`holdProtected`, PLANNER 1b): they stay where they are, and the caller
     names them with the way back. PLANNER 5: rank decides who yields — a
-    flexible block the owner ranks above the new work keeps its time and joins
-    `stuck`, so the reply names it and offers the choice. */
+    flexible block the owner ranks above the new work keeps its time (`kept`),
+    so the reply says why and offers the choice. */
 export function driftCollisions(
   blocks: Block[],
   placed: Block,
@@ -604,6 +606,7 @@ export function driftCollisions(
   const drifts: FlexDrift[] = []
   const fixed: Block[] = []
   const stuck: Block[] = []
+  const kept: Block[] = []
   const rests: Block[] = []
   if (isBackground(placed)) return { drifts, fixed, stuck, rests }
   const clash = conflictsWith(
@@ -627,7 +630,7 @@ export function driftCollisions(
     }
     if (holdProtected && c.protected) continue // held: it stays, the caller names it
     if (outranks(rankFor(c, prefs), placedRank)) {
-      stuck.push(c) // ranked above the new work: it keeps its time, the owner chooses
+      kept.push(c) // ranked above the new work: it keeps its time, the owner chooses
       continue
     }
     const slot = driftSlot(working, c, placed, todayKey, nowMin, prefs)
@@ -644,7 +647,7 @@ export function driftCollisions(
     })
     working = move(working, c.id, slot.dayKey, slot.startMin)
   }
-  return { drifts, fixed, stuck, rests }
+  return { drifts, fixed, stuck, rests, ...(kept.length ? { kept } : {}) }
 }
 
 /* ── direct-manipulation drop validity (#347) ──────────────────────────

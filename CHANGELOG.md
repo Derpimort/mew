@@ -43,10 +43,12 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
 - MEW picks the day when you leave it open. Ask for three sessions of personal time and they land
   on three days, inside your weekly cap whenever the days ahead have room. Placement follows
   your planner rules: a block lands near its usual time, starts inside its window, work after the
-  time you stop work ranks last, and a day behind its daily floor comes first. When a pick goes past
+  time you stop work ranks low, and a day behind its daily floor comes first. When a pick goes past
   a cap or outside a window, MEW says so and puts the best slot your rules are happy with one tap
   away, with a preview. When a time you name lands on flexible work you rank higher, that block
-  keeps its time and MEW offers which one moves.
+  keeps its time, MEW says why ("personal time comes before paperwork in your priorities"), and
+  offers to move the new block, drop the other, or keep both. A day MEW picks is always a new
+  session; name the day to re-plan a block that is already on the week.
 
 ### Changed
 - An ask now lands even when the day you named is full. "Block 1h for taxes today" at 22:00 holds

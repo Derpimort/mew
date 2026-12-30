@@ -7,7 +7,8 @@
    its few slots before a roomy one spreads over them. Each placement goes
    onto phantom blocks the next one sees (the technique scenarios.buildDraft
    uses), and each item's sessions take a day of their own while the week has
-   one, so three sessions land on three days.
+   one, so three sessions land on three days; a day that already holds a
+   session of the item counts as taken.
 
    The scorer weighs every planner rule (anchor, flex window, weekly budget,
    the work stop), so each placement carries the notes those rules wrote. A
@@ -56,6 +57,11 @@ const query = (it: PlanItem): SlotQuery => ({
   ...(it.window ? { window: it.window, windowFirm: it.windowFirm } : {}),
 })
 
+/** the same item by its base title ("Personal time — reading" is personal time) */
+const sameItem = (title: string, item: string) =>
+  baseTitle(title).toLowerCase() === baseTitle(item).toLowerCase()
+const baseTitle = (t: string) => t.split('—')[0].trim()
+
 /** smaller rank first; an unranked item after every ranked one */
 const byRank = (a: number | null, b: number | null) =>
   a == null ? (b == null ? 0 : 1) : b == null ? -1 : a - b
@@ -91,7 +97,13 @@ export function planAcross(
   for (const { it } of order) {
     const want = Math.max(1, it.count ?? 1)
     const most = Math.max(want, it.upTo ?? want)
-    const days = new Set<string>()
+    /* a day already holding a session of the item counts as taken: new
+       sessions go to days of their own */
+    const days = new Set(
+      blocks
+        .filter((b) => b.status !== 'rolled' && sameItem(b.title, it.title))
+        .map((b) => b.dayKey)
+    )
     for (let n = 0; n < most; n++) {
       const all = ranked([...blocks, ...phantoms], it)
       const fresh = all.filter((c) => !days.has(c.dayKey))

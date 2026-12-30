@@ -147,8 +147,12 @@ describe('scoreSlots — the planner terms', () => {
   })
 
   it('the work stop: work past the owner’s stop ranks low and says so; other tags keep the classic day', () => {
-    const prefs = [anchor('stop work', 17 * 60, 0)]
+    const prefs = [anchor('work stop', 17 * 60, 0)]
     expect(workStopMin(prefs)).toBe(17 * 60)
+    /* the remember tool's convention names it; other anchors about work stay anchors */
+    expect(workStopMin([anchor('Work  Stop', 17 * 60, 0)])).toBe(17 * 60)
+    expect(workStopMin([anchor('end-of-week work review', 16 * 60, 30)])).toBeNull()
+    expect(workStopMin([anchor('stop work', 17 * 60, 0)])).toBeNull()
     const list = score([], q('Paperwork', 'work'), prefs)
     const plain = score([], q('Paperwork', 'work'), [])
     const late = at(list, MON, 16 * 60 + 30)
@@ -246,7 +250,8 @@ describe('priority rank', () => {
     expect(plain.drifts.map((d) => d.block.id)).toEqual(['pt'])
     const ranked = driftCollisions(blocks, placed, MON, EARLY, ranks)
     expect(ranked.drifts).toEqual([])
-    expect(ranked.stuck.map((b) => b.id)).toEqual(['pt'])
+    expect(ranked.kept?.map((b) => b.id)).toEqual(['pt'])
+    expect(ranked.stuck).toEqual([])
     /* ranked below the new work, it yields as before */
     const below = driftCollisions(blocks, placed, MON, EARLY, [
       priorityPref('paperwork', 1, 'paperwork first'),

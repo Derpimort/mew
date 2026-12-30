@@ -39,12 +39,15 @@ const specOf = <T extends PrefSpec['t']>(
   return p ? { match: p.match, spec: p.spec as Extract<PrefSpec, { t: T }> } : undefined
 }
 
-/** "stop work at 18:00", "work ends 17:30": an anchor about the end of work */
-const WORK_STOP = /\b(?:stop|end|finish)\w*\b.*\bwork\b|\bwork\b.*\b(?:stop|end|finish)\w*\b/i
+/** The convention the remember tool states: the time the owner stops work
+    each day is an anchor whose match is "work stop". */
+export const WORK_STOP_MATCH = 'work stop'
+const isWorkStop = (match: string) =>
+  match.trim().toLowerCase().replace(/\s+/g, ' ') === WORK_STOP_MATCH
 
-/** The owner's work-stop minute: an anchor rule about the end of work. */
+/** The owner's work-stop minute: the anchor named by the convention. */
 export function workStopMin(prefs: readonly PrefPayload[]): number | null {
-  const p = prefs.find((x) => x.spec?.t === 'anchor' && WORK_STOP.test(x.match))
+  const p = prefs.find((x) => x.spec?.t === 'anchor' && isWorkStop(x.match))
   return p?.spec?.t === 'anchor' ? p.spec.atMin : null
 }
 
@@ -60,7 +63,7 @@ export function plannerTermsFor(
   const stop = q.tag === 'work' ? workStopMin(prefs) : null
   const terms: PlannerTerms = {
     /* the work-stop anchor shapes the evening for work; it pulls no block */
-    ...(anchor && !WORK_STOP.test(anchor.match) ? { anchor } : {}),
+    ...(anchor && !isWorkStop(anchor.match) ? { anchor } : {}),
     ...(flex ? { flex } : {}),
     ...(budget ? { budget } : {}),
     ...(stop != null ? { workStopMin: stop } : {}),

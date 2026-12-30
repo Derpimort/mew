@@ -137,7 +137,7 @@ export const MEW_TOOLS: NeutralTool[] = [
               dayOffset: {
                 type: 'integer',
                 description:
-                  'Days from today (0 = today). Resolve weekday words against the context date. Leave it out when the owner leaves the day open: MEW picks the day from their priorities, budgets and windows, and spreads several sessions of one activity (one place each) across the week.',
+                  'Days from today (0 = today). Resolve weekday words against the context date. Leave it out when the owner leaves the day open: MEW picks the day from their priorities, budgets and windows, and spreads several sessions of one activity (one place each) across the week; each such place is a new session. To re-plan a block already on the week, name its day.',
               },
               startMin: {
                 type: 'integer',
@@ -493,7 +493,7 @@ export const MEW_TOOLS: NeutralTool[] = [
         spec: {
           type: 'object',
           description:
-            'The structured rule for a planner kind; clock values are minutes from midnight. priority: rank (1 = first), tag. budget: unit (min or count), floor, target, cap, dailyFloorMin, days. anchor: atMin, durationMin, toleranceMin, weekendToleranceMin. flex: minMin, maxMin, earliestStartMin, latestStartMin, skippable. float: startMin, endMin, uses, useByDay. if-then: when, then.',
+            'The structured rule for a planner kind; clock values are minutes from midnight. priority: rank (1 = first), tag. budget: unit (min or count), floor, target, cap, dailyFloorMin, days. anchor: atMin, durationMin, toleranceMin, weekendToleranceMin; the time the owner stops work each day is an anchor with match "work stop". flex: minMin, maxMin, earliestStartMin, latestStartMin, skippable. float: startMin, endMin, uses, useByDay. if-then: when, then.',
           properties: {
             rank: { type: 'integer', minimum: 1 },
             tag: { type: 'string', enum: ['work', 'private', 'health', 'rest'] },

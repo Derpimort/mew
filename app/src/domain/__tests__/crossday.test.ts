@@ -15,7 +15,7 @@ import { weekKeys, fromDayKey } from '../time'
 
 /* the existing ranking, digested: every scorer, tier and drift output over a
    varied week, with no planner prefs, and with planner prefs that name other
-   items. The expected digests were recorded on v2026.12-rc2 009bfe2, before
+   items. The expected digest was recorded on v2026.12-rc2 6eed48e, before
    this slice. */
 const TODAY = '2026-06-09' // a Tuesday
 const NOW = 9 * 60 + 10
@@ -276,6 +276,15 @@ describe('no planner prefs: the ranking stays as it was', () => {
   it('no planner prefs gives identical ranking', () => {
     const out = rankingOutputs(OLD_RULES)
     expect(digest(out)).toBe(BEFORE)
+    /* nothing ranks above the new work, so nothing keeps its time for rank */
+    const placed = fx({
+      id: 'new',
+      title: 'Paperwork',
+      dayKey: '2026-06-10',
+      startMin: 15 * 60,
+      endMin: 16 * 60,
+    })
+    expect(driftCollisions([...WEEK, placed], placed, TODAY, NOW, OLD_RULES).kept).toBeUndefined()
     /* the scorer's own candidates carry no notes key at all */
     expect(JSON.stringify(out.slice(0, QUERIES.length * 2))).not.toContain('"notes"')
   })

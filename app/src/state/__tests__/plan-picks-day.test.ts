@@ -165,4 +165,111 @@ describe('PLANNER slice 5 — MEW picks the day', () => {
     expect(out).toMatch(/^Best slots for "Paperwork", highest first: tomorrow /)
     expect(out).toContain('; takes paperwork past your 1h a week)')
   })
+
+  it('a day-less place is a new session: the block already on today stays, the new one takes another day', async () => {
+    const pt: Block = {
+      id: 'pt-today',
+      title: 'Personal time',
+      tag: 'private',
+      dayKey: TODAY,
+      startMin: 19 * 60,
+      endMin: 20 * 60,
+      protected: false,
+      status: 'open',
+      calendarRefs: [],
+      estimateSource: 'user',
+    }
+    await boot([], [pt])
+    await plan([{ title: 'Personal time', tag: 'private', durationMin: 60 }])
+    const all = titled('Personal time')
+    expect(all).toHaveLength(2)
+    expect(all.find((b) => b.id === 'pt-today')).toMatchObject({ dayKey: TODAY, startMin: 19 * 60 })
+    expect(all.find((b) => b.id !== 'pt-today')!.dayKey).not.toBe(TODAY)
+  })
+
+  it('under a weekly budget, the sessions already on the week count, and none of them moves', async () => {
+    const at = (id: string, dayKey: string): Block => ({
+      id,
+      title: 'Personal time',
+      tag: 'private',
+      dayKey,
+      startMin: 19 * 60,
+      endMin: 20 * 60,
+      protected: false,
+      status: 'open',
+      calendarRefs: [],
+      estimateSource: 'user',
+    })
+    await boot(
+      [rule('budget', 'personal time', { t: 'budget', unit: 'min', cap: 240 }, 0)],
+      [at('tue', TODAY), at('wed', '2026-06-10')]
+    )
+    const one = { title: 'Personal time', tag: 'private', durationMin: 60 }
+    await plan([one, one])
+    const all = titled('Personal time')
+    expect(all).toHaveLength(4)
+    expect(new Set(all.map((b) => b.dayKey)).size).toBe(4)
+    expect(all.filter((b) => b.id === 'tue' || b.id === 'wed').map((b) => b.dayKey)).toEqual([
+      TODAY,
+      '2026-06-10',
+    ])
+  })
+
+  it('a time named over flexible work the owner ranks higher: that block keeps its time, and MEW says why', async () => {
+    const pt: Block = {
+      id: 'pt',
+      title: 'Personal time',
+      tag: 'private',
+      dayKey: TODAY,
+      startMin: 14 * 60,
+      endMin: 15 * 60,
+      protected: false,
+      status: 'open',
+      calendarRefs: [],
+      estimateSource: 'user',
+    }
+    await boot([rule('priority', 'personal time', { t: 'priority', rank: 1 }, 0)], [pt])
+    const out = await plan([
+      { title: 'Paperwork', tag: 'work', durationMin: 60, dayOffset: 0, startMin: 14 * 60 },
+    ])
+    expect(useMew.getState().blocks.find((b) => b.id === 'pt')).toMatchObject({
+      startMin: 14 * 60,
+    })
+    expect(out).toContain(
+      'Personal time comes before Paperwork in your priorities, so it keeps 14:00–15:00'
+    )
+    const ask = useMew
+      .getState()
+      .chat.filter((m) => m.choices?.some((c) => c.id === 'keep'))
+      .at(-1)!
+    expect(ask.body).toBe(
+      'Personal time comes before Paperwork in your priorities, so it keeps 14:00–15:00. How should it go?'
+    )
+    expect(ask.choices!.map((c) => c.label)).toContain('keep both')
+  })
+
+  it('with a session on every day ahead, a day-less place still adds one and moves none', async () => {
+    const days = Array.from({ length: 7 }, (_, n) => {
+      const d = new Date(2026, 5, 9 + n)
+      return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+    })
+    const week: Block[] = days.map((dayKey, n) => ({
+      id: `pt-${n}`,
+      title: 'Personal time',
+      tag: 'private',
+      dayKey,
+      startMin: 19 * 60,
+      endMin: 20 * 60,
+      protected: false,
+      status: 'open',
+      calendarRefs: [],
+      estimateSource: 'user',
+    }))
+    await boot([], week)
+    await plan([{ title: 'Personal time', tag: 'private', durationMin: 60 }])
+    const all = titled('Personal time')
+    expect(all).toHaveLength(8)
+    for (const b of week)
+      expect(all.find((x) => x.id === b.id)).toMatchObject({ dayKey: b.dayKey, startMin: 19 * 60 })
+  })
 })
