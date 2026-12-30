@@ -14,7 +14,7 @@
    At the end of the week, what the sessions leave short goes into the free
    spans left, more than one a day if need be (round 2, B2). */
 
-import { budgetFor, ledgerLine, spanText, type BudgetSpec } from './ledger'
+import { budgetFor, budgetTag, countsFor, ledgerLine, spanText, type BudgetSpec } from './ledger'
 import type { PlanCtx } from './placement'
 import { planAcross, type PlanItem } from './planAcross'
 import { addGhost, ghostOf, previewFresh, previewOf, type OptionPreview } from './preview'
@@ -88,9 +88,14 @@ export function budgetWeek(
   ctx: PlanCtx
 ): BudgetWeek {
   const { match, spec } = budget
+  /* round 4 (R2): a block counts toward the budget it is placed for. The
+     owner's words title it when the budget's ledger counts them, else the
+     budget's own phrase does, so a floor met in blocks is met in the ledger
+     and the same ask again finds it met */
+  const ownTag = budgetTag(match) ?? tag
   const item: PlanItem = {
-    title,
-    tag,
+    title: countsFor(match)({ title, tag: ownTag }) ? title : match,
+    tag: ownTag,
     durationMin: own.durationMin ?? 60,
     ...(own.window != null ? { window: own.window, windowFirm: own.windowFirm } : {}),
   }

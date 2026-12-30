@@ -5409,16 +5409,56 @@ export const useMew = create<MewState>((set, get) => {
       and gym" or "paperwork, gym & reading"; a budget whose own name holds
       the joiner ("R&D", "research & development") stays whole. */
   function budgetNames(title: string): string[] {
-    const exact = rulebookNow().some(
-      (p) => p.kind === 'budget' && p.match.toLowerCase() === title.toLowerCase()
-    )
-    const names = exact
-      ? [title]
-      : title
-          .split(/\s*,\s*(?:and\s+|&\s+)?|\s+(?:and|&)\s+/i)
-          .map((n) => n.trim())
-          .filter(Boolean)
+    /* round 4 (R1): a budget's own phrase that stands between joiners is one
+       name, whole, longest first, before what is left splits on "and", "&"
+       and commas: "research & development and gym" is two names */
+    const JOIN = /\s*,\s*(?:and\s+|&\s+)?|\s+(?:and|&)\s+/gi
+    const before = /(?:^|,|\s(?:and|&))\s*$/i
+    const after = /^\s*(?:$|,|(?:and|&)\s)/i
+    const phrases = [
+      ...new Set(rulebookNow().flatMap((p) => (p.kind === 'budget' ? [p.match] : []))),
+    ].sort((a, b) => b.length - a.length)
+    const named: [number, string][] = []
+    let rest = title
+    for (const phrase of phrases) {
+      const want = phrase.toLowerCase()
+      let at = rest.toLowerCase().indexOf(want)
+      while (at >= 0) {
+        const end = at + want.length
+        if (before.test(rest.slice(0, at)) && after.test(rest.slice(end))) {
+          named.push([at, rest.slice(at, end)])
+          rest = `${rest.slice(0, at)}${','.repeat(want.length)}${rest.slice(end)}`
+        }
+        at = rest.toLowerCase().indexOf(want, at + 1)
+      }
+    }
+    let last = 0
+    for (const m of rest.matchAll(JOIN)) {
+      named.push([last, rest.slice(last, m.index)])
+      last = m.index + m[0].length
+    }
+    named.push([last, rest.slice(last)])
+    const names = named
+      .map(([at, n]): [number, string] => [at, n.replace(/,+/g, ' ').trim()])
+      .filter(([, n]) => n && !/^(?:and|&)$/i.test(n))
+      .sort((a, b) => a[0] - b[0])
+      .map(([, n]) => n)
     return names.length ? names : [title]
+  }
+
+  /** Round 4 (R1): each budget once. Two names for one budget plan it once,
+      under its own phrase; a name with no budget stays as typed, once. */
+  function eachBudgetOnce(names: string[]): string[] {
+    const prefs = rulebookNow()
+    const seen = new Map<string, { name: string; budget: string | null; times: number }>()
+    for (const name of names) {
+      const budget = budgetFor(prefs, name)?.match ?? null
+      const key = budget ? `budget ${budget.toLowerCase()}` : `name ${name.toLowerCase()}`
+      const had = seen.get(key)
+      if (had) had.times++
+      else seen.set(key, { name, budget, times: 1 })
+    }
+    return [...seen.values()].map((s) => (s.budget && s.times > 1 ? s.budget : s.name))
   }
 
   /** One budget's week as the planner chunk reads it, and its "one block
@@ -5450,7 +5490,7 @@ export const useMew = create<MewState>((set, get) => {
   }
 
   function execPlanBudget(args: PlanBudgetArgs): string {
-    const names = budgetNames(args.title.trim())
+    const names = eachBudgetOnce(budgetNames(args.title.trim()))
     if (names.length > 1) return planEachBudget(names)
     const { budget, w, offer, todayKey } = budgetWeekOf(names[0])
     if (w.tail == null) {
