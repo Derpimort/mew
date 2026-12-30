@@ -163,13 +163,22 @@ const Preloader: React.FC<PreloaderProps> = ({
     void Promise.all(leaving.map((a) => a.finished))
       .catch(() => {})
       .then(() => {
-        if (!live) return
-        setPhase('gone')
-        onLoadingComplete?.()
+        if (live) setPhase('gone')
       })
     return () => {
       live = false
     }
+  }, [phase])
+
+  /* onLoadingComplete runs in the commit that takes the curtain out of the
+     DOM, not in the task that asks for that commit. Called beside
+     setPhase('gone'), it ran a render early: what it starts (the app's Motion
+     features) asked for its chunk while the curtain was still in the DOM. */
+  const lastPhase = useRef(phase)
+  useLayoutEffect(() => {
+    const was = lastPhase.current
+    lastPhase.current = phase
+    if (was === 'leaving' && phase === 'gone') onLoadingComplete?.()
   }, [phase, onLoadingComplete])
 
   return (
