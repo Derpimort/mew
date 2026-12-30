@@ -1,0 +1,191 @@
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
+import {
+  CLAUDE_SETUP_URL,
+  claudeProbe,
+  isTauri,
+  openClaudeSetup,
+  type AgentProbe,
+} from '../../adapters/desktop'
+import {
+  CLAUDE_PLAN_MODELS,
+  CLAUDE_PROBE_FIXES,
+  claudeProbeState,
+  claudeSignedIn,
+  isClaudePlanModel,
+} from '../../adapters/model/claudeProbe'
+import { useMew } from '../../state/store'
+import { Button } from '../primitives'
+import { recheckOnFocus } from './recheckOnFocus'
+
+export interface ClaudePlanAccessCardProps {
+  desktop: boolean
+  checked: boolean
+  probe: AgentProbe | null
+  selectedModel: string
+  onModel: (model: string) => void
+  /** Probe Claude Code again (the 'Check again' chip). */
+  onCheck?: () => void
+  /** A check is running: the chip waits for it. */
+  checking?: boolean
+}
+
+/* The fix lines, as the card shows them: the same words chat uses (CLAUDE_PROBE_FIXES),
+   with the setup page as a link the owner opens and each command set as code. */
+function fixLine(state: keyof typeof CLAUDE_PROBE_FIXES): ReactNode {
+  if (state === 'missing') {
+    return (
+      <>
+        Install Claude Code from{' '}
+        <a
+          className="md-link"
+          href={CLAUDE_SETUP_URL}
+          onClick={(event) => {
+            event.preventDefault()
+            void openClaudeSetup()
+          }}
+        >
+          code.claude.com/docs/en/setup
+        </a>
+        , then come back to MEW.
+      </>
+    )
+  }
+  if (state === 'update') {
+    return (
+      <>
+        Update Claude Code to 2.1.221 or newer: run <code>claude update</code> in a terminal, then
+        come back to MEW.
+      </>
+    )
+  }
+  if (state === 'signed-out') {
+    return (
+      <>
+        Sign in to Claude Code: run <code>claude auth login</code> in a terminal, then come back to
+        MEW.
+      </>
+    )
+  }
+  return CLAUDE_PROBE_FIXES[state]
+}
+
+export function ClaudePlanAccessCard({
+  desktop,
+  checked,
+  probe,
+  selectedModel,
+  onModel,
+  onCheck,
+  checking = false,
+}: ClaudePlanAccessCardProps) {
+  const state = checked ? claudeProbeState(desktop, probe) : null
+  /* A restored backup can hold a model this list does not offer: show it as unchosen, so
+     picking any model is a change that saves. */
+  const listed = isClaudePlanModel(selectedModel)
+  /* `claude --version` prints "2.1.336 (Claude Code)"; the line names Claude Code once */
+  const version = probe?.version?.replace(/\s*\(Claude Code\)\s*$/, '')
+  return (
+    <section className="set-card" aria-label="Use your Claude plan">
+      <h2>Use your Claude plan</h2>
+      <div className="sub">Runs your installed Claude Code, signed in by you.</div>
+      {state === null ? (
+        <p className="rs" role="status">
+          Checking your Claude Code install…
+        </p>
+      ) : state !== 'ready' ? (
+        <>
+          <p className="rs plan-fix" role="status">
+            {fixLine(state)}
+          </p>
+          {/* the web build has nothing to check; on the desktop, one chip checks again
+              (MEW also checks when its window gets focus back) */}
+          {state !== 'web' && onCheck && (
+            <Button variant="chip" size="sm" onClick={onCheck} disabled={checking}>
+              {checking ? 'Checking…' : 'Check again'}
+            </Button>
+          )}
+        </>
+      ) : (
+        <>
+          <p className="rs">
+            Claude Code {version} · {claudeSignedIn(probe?.authMethod)}.
+          </p>
+          {/* the model choice shows once the route can run, so every pick here is one a
+              turn can use */}
+          <label className="rs plan-model">
+            Model
+            <select
+              className="modelsel"
+              aria-label="Claude plan model"
+              value={selectedModel}
+              onChange={(event) => onModel(event.target.value)}
+            >
+              {!listed && (
+                <option value={selectedModel} disabled>
+                  Choose a model
+                </option>
+              )}
+              {CLAUDE_PLAN_MODELS.map((model) => (
+                <option key={model.id} value={model.id}>
+                  {model.label}
+                </option>
+              ))}
+            </select>
+          </label>
+        </>
+      )}
+    </section>
+  )
+}
+
+export function ClaudePlanAccess() {
+  const updateSettings = useMew((state) => state.updateSettings)
+  const selectedModel = useMew((state) => state.settings.claudePlanModel)
+  const [checked, setChecked] = useState(() => !isTauri())
+  const [checking, setChecking] = useState(false)
+  const [probe, setProbe] = useState<AgentProbe | null>(null)
+  const alive = useRef(true)
+  const inFlight = useRef(false)
+
+  const check = useCallback(() => {
+    if (!isTauri() || inFlight.current) return
+    inFlight.current = true
+    setChecking(true)
+    void claudeProbe()
+      .then((result) => {
+        if (alive.current) setProbe(result)
+      })
+      .catch(() => {})
+      .finally(() => {
+        inFlight.current = false
+        if (alive.current) {
+          setChecked(true)
+          setChecking(false)
+        }
+      })
+  }, [])
+
+  /* Check on open, and again each time the window gets focus back: the owner installs,
+     updates or signs in to Claude Code outside MEW, then returns here. */
+  useEffect(() => {
+    alive.current = true
+    check()
+    const stop = isTauri() ? recheckOnFocus(window, check) : () => {}
+    return () => {
+      alive.current = false
+      stop()
+    }
+  }, [check])
+
+  return (
+    <ClaudePlanAccessCard
+      desktop={isTauri()}
+      checked={checked}
+      probe={probe}
+      selectedModel={selectedModel}
+      onModel={(claudePlanModel) => updateSettings({ claudePlanModel })}
+      onCheck={check}
+      checking={checking}
+    />
+  )
+}
