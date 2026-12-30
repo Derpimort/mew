@@ -3,14 +3,7 @@
    exactly as the Dexie vehicle does, so the engine above the seam is unchanged.
    ARCHITECTURE.md §2: "the core never changes; B/C just swap the adapter." */
 import { Database } from 'bun:sqlite'
-import {
-  CHAT_BOOT_PAGE,
-  backupOf,
-  chatOrder,
-  restoredSettings,
-  stripSecrets,
-  usableRow,
-} from '../../../app/src/adapters/storage-port'
+import { CHAT_BOOT_PAGE, chatOrder, stripSecrets } from '../../../app/src/adapters/storage-port'
 import type { AuditEntry, PersistedState, StoragePort } from '../../../app/src/adapters/storage-port'
 import type { Block, Capture, ChatMessage, MemoryEvent, Settings } from '../../../app/src/domain/types'
 import type { SyncEntry } from '../../../app/src/adapters/calendar/types'
@@ -139,29 +132,24 @@ export function createSqliteStorage(path = ':memory:'): StoragePort {
       return JSON.stringify({ ...state, settings: stripSecrets(state.settings) }, null, 2)
     },
     async importJson(json) {
-      /* the Dexie vehicle's rules: a file that holds no MEW backup changes
-         nothing, and a row MEW cannot read is left out, counted */
-      const state = backupOf(json)
-      if (!state) throw new Error('this file holds no MEW backup: blocks and memory arrays')
+      const state = JSON.parse(json) as PersistedState
       const current = getSettings()
-      let setAside = 0
-      const usable = <T>(table: 'blocks' | 'captures' | 'chat' | 'memory', rows: T[]): T[] => {
-        const kept = rows.filter((row) => usableRow(table, row))
-        setAside += rows.length - kept.length
-        return kept
-      }
       db.transaction(() => {
         for (const t of ['blocks', 'captures', 'chat', 'memory']) db.run(`DELETE FROM ${t}`)
-        putRows('blocks', usable('blocks', state.blocks ?? []))
-        putRows('captures', usable('captures', state.captures ?? []))
-        putRows('chat', usable('chat', state.chat ?? []))
-        putRows('memory', usable('memory', state.memory ?? []))
+        putRows('blocks', state.blocks ?? [])
+        putRows('captures', state.captures ?? [])
+        putRows('chat', state.chat ?? [])
+        putRows('memory', state.memory ?? [])
         if (state.settings) {
-          /* SEC 2: the backup's data and choices; this device's keys and connections */
-          putSettingsRow(restoredSettings(state.settings, current).settings)
+          /* this device's keys survive a restore — backups carry none */
+          putSettingsRow({
+            ...state.settings,
+            anthropicKey: state.settings.anthropicKey || current?.anthropicKey || '',
+            openaiKey: state.settings.openaiKey || current?.openaiKey || '',
+            brainToken: state.settings.brainToken || current?.brainToken || '',
+          })
         }
       })()
-      return { setAside }
     },
     async getAuditLog(): Promise<AuditEntry[]> {
       /* newest first — the most recent load's story reads at the top */
