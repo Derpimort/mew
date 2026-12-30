@@ -101,8 +101,8 @@ export interface GhostBlock extends GhostSpan {
   relinks?: NonNullable<Block['external']>
   /** "put it back" after a merge, split or batch the owner asked for (PLANNER
       1c): the block as it stood. The pick puts back its slot and its
-      calendar link, and keeps the owner's edits since (task 170,
-      wayBackBlock). On an add, it returns a block the change removed. */
+      calendar link, and keeps the owner's edits since (task 170, mover.ts
+      wayBack). On an add, it returns a block the change removed. */
   restores?: Block
   /** task 170: on a way back's remove, the block as the change added it.
       Edited since, it holds the owner's edit, so the way back is stale */
@@ -269,32 +269,15 @@ export function addGhost(title: string, tag: Tag, at: GhostSpan): GhostBlock {
   return { kind: 'add', title, tag, dayKey: at.dayKey, startMin: at.startMin, endMin: at.endMin }
 }
 
-type Fields = Record<string, unknown>
-const sameField = (a: Block, b: Block, k: string) =>
-  JSON.stringify((a as unknown as Fields)[k]) === JSON.stringify((b as unknown as Fields)[k])
-const keysOf = (...bs: Block[]) => new Set(bs.flatMap((b) => Object.keys(b)))
-
 /** Whether two versions of a block are the same in every field. */
 function sameBlock(a: Block, b: Block): boolean {
-  return a === b || [...keysOf(a, b)].every((k) => sameField(a, b, k))
-}
-
-/** Task 170: the block a way-back pick leaves. A drift, merge, split or
-    batch changes a block's slot and, taking a calendar event as MEW's own
-    copy, its link; the pick puts those back on the LIVE block (`was` holds
-    them as they stood), so a rename, a tag, protected or a series edit made
-    since stays. `kept` names the fields that still differ from `was`: the
-    owner's edits since, for the receipt. */
-export function wayBackBlock(live: Block, was: Block): { block: Block; kept: string[] } {
-  const { external: _link, ...rest } = live
-  const block: Block = {
-    ...rest,
-    dayKey: was.dayKey,
-    startMin: was.startMin,
-    endMin: was.endMin,
-    ...(was.external ? { external: was.external } : {}),
-  }
-  return { block, kept: [...keysOf(block, was)].filter((k) => !sameField(block, was, k)) }
+  if (a === b) return true
+  const keys = new Set([...Object.keys(a), ...Object.keys(b)])
+  return [...keys].every(
+    (k) =>
+      JSON.stringify((a as unknown as Record<string, unknown>)[k]) ===
+      JSON.stringify((b as unknown as Record<string, unknown>)[k])
+  )
 }
 
 /** The way back after a merge, split or batch the owner asked for (PLANNER

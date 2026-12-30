@@ -383,7 +383,7 @@ function everyOf(parts: readonly string[]): string {
 }
 
 /* task 170: the owner's own edits a way-back pick keeps, named for its
-   receipt (the planner chunk's words; store.ts applyRestore) */
+   receipt */
 const KEPT: Record<string, string> = {
   title: 'its new name',
   tag: 'its tag',
@@ -393,9 +393,39 @@ const KEPT: Record<string, string> = {
   recurringBlockId: 'its series',
   rrule: 'its series',
 }
-export function keptSince(fields: readonly string[]): string {
-  const words = [...new Set(fields.map((k) => KEPT[k] ?? 'your other edits'))]
-  return words.length ? ` Your changes since stay: ${andList(words)}.` : ''
+
+/** Task 170: what a way-back pick puts back (store.ts applyRestore). A
+    drift, merge, split, batch or drag changes a block's slot and, taking a
+    calendar event as MEW's own copy, its link; the pick puts those back on
+    the LIVE block (`restores` holds them as they stood), so a rename, a tag,
+    protection or a series edit made since stays. `since` names those edits
+    for the receipt ('' when none stay). */
+export function wayBack(
+  live: readonly Block[],
+  ghosts: readonly GhostBlock[]
+): { back: Map<string, Block>; since: string } {
+  const now = new Map(live.map((b) => [b.id, b]))
+  const back = new Map<string, Block>()
+  const kept = new Set<string>()
+  for (const g of ghosts) {
+    const was = g.restores
+    if (g.kind === 'add' || !was || !g.blockId) continue
+    const { external: _link, ...rest } = now.get(g.blockId) ?? was
+    const b: Block = {
+      ...rest,
+      dayKey: was.dayKey,
+      startMin: was.startMin,
+      endMin: was.endMin,
+      ...(was.external ? { external: was.external } : {}),
+    }
+    const field = (x: Block, k: string) =>
+      JSON.stringify((x as unknown as Record<string, unknown>)[k])
+    for (const k of new Set([...Object.keys(b), ...Object.keys(was)]))
+      if (k !== 'tagBy' && field(b, k) !== field(was, k)) kept.add(k)
+    back.set(g.blockId, b)
+  }
+  const words = [...new Set([...kept].map((k) => KEPT[k] ?? 'your other edits'))]
+  return { back, since: words.length ? ` Your changes since stay: ${andList(words)}.` : '' }
 }
 
 /** The way back after a receipt that moved blocks to make room: its line,
