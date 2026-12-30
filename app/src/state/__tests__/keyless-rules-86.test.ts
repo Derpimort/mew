@@ -241,8 +241,13 @@ describe('task 86 (e): a weekly time is the weekly series (blocks, the documente
       await boot()
       await say('add team sync every tuesday at 10:00')
       const asDocumented = blockRows(useMew.getState().blocks)
-      expect(asDocumented.length).toBeGreaterThan(1)
+      expect(
+        asDocumented.filter((r) => r.startsWith('team sync ')).length,
+        'the documented form makes the series'
+      ).toBeGreaterThan(1)
       await boot()
+      /* the first-run week, as it stands before the line */
+      const seeded = blockRows(useMew.getState().blocks)
       await say(plain)
       expect(captures(), 'it never goes to the inbox').toEqual([])
       expect(blockRows(useMew.getState().blocks)).toEqual(asDocumented)
@@ -252,7 +257,7 @@ describe('task 86 (e): a weekly time is the weekly series (blocks, the documente
       )
       expect(said).toContain('"undo that" takes the series back.')
       await say('undo that')
-      expect(useMew.getState().blocks).toEqual([])
+      expect(blockRows(useMew.getState().blocks), 'the week as it was').toEqual(seeded)
       expect(captures()).toEqual([])
     })
 
