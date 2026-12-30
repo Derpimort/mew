@@ -3,9 +3,10 @@
 
    - After a drag that carries a block to another day, the first click on another block opens
      its card (a drop that lands off its block once swallowed the next click, wherever it was).
-   - At 1440x900 an hour of the full-day grid is about 23 px. A 1 h block shows its title whole,
-     and it resizes by a grip at each edge, each a target 24 px tall or more, read by hit-testing
-     what a pointer there reaches. Its body still moves it, and the block under it stays reachable.
+   - At 1440x900 an hour of the full-day grid is about 23 px. A 1 h block shows its title whole.
+     It resizes by a grip at each edge, each a target 24 px tall or more, read by hit-testing
+     what a pointer there reaches (a grip drawn in parts, inside the tile and beyond its edge,
+     is one target). Its body still moves it, and the block under it stays reachable.
    - A block shorter than 30 min with another right after it never paints over that block, at
      1440x900 and 1280x720 (20 min then 40, and 15 then 30).
    - A block carried straight across to another day keeps its time.
@@ -221,12 +222,17 @@ function edgeTarget(p: Page, title: string, edge: 'top' | 'bottom') {
       const x = r.left + r.width / 2
       const y0 = edge === 'top' ? r.top + 1 : r.bottom - 1
       const at = (y: number) => document.elementFromPoint(x, y)
+      /* one target: the element a pointer reaches, or, for a grip drawn in parts (inside
+         the tile and beyond its edge), every part of the same block's same edge */
+      const target = (el: Element | null) =>
+        el?.closest('[data-grip]')?.getAttribute('data-grip') ?? el
       const hit = at(y0)
       if (!hit) return { grip: false, height: 0, y: y0, x, what: 'nothing' }
+      const same = target(hit)
       let top = y0
       let bottom = y0
-      while (top > y0 - 60 && at(top - 1) === hit) top--
-      while (bottom < y0 + 60 && at(bottom + 1) === hit) bottom++
+      while (top > y0 - 60 && target(at(top - 1)) === same) top--
+      while (bottom < y0 + 60 && target(at(bottom + 1)) === same) bottom++
       return {
         grip: getComputedStyle(hit).cursor === 'ns-resize',
         height: bottom - top + 1,
@@ -285,10 +291,7 @@ test.describe('task 89: the Week holds an hour at laptop size', () => {
       .toBe(span(THU, H(13, 30), H(14, 30)))
   })
 
-  test('at 1440x900 a 1 h block shows its title whole and resizes by a 24 px grip at each edge', async ({
-    page,
-    context,
-  }) => {
+  test('at 1440x900 a 1 h block shows its title whole', async ({ page, context }) => {
     await weekOf(page, context, { width: 1440, height: 900 })
     const paper = tile(page, 'Paperwork')
     await paper.scrollIntoViewIfNeeded()
@@ -319,7 +322,15 @@ test.describe('task 89: the Week holds an hour at laptop size', () => {
     })
     expect(title, 'one line holds the title').toHaveLength(1)
     expect(title[0], `"${title[0]?.text}" reads whole`).toMatchObject({ cut: false, inside: true })
+  })
 
+  test('at 1440x900 a 1 h block resizes by a 24 px grip at each edge', async ({
+    page,
+    context,
+  }) => {
+    await weekOf(page, context, { width: 1440, height: 900 })
+    const paper = tile(page, 'Paperwork')
+    await paper.scrollIntoViewIfNeeded()
     /* the bottom grip: a pointer on the tile's bottom edge reaches it, 24 px tall or more */
     await paper.hover()
     const bottom = await edgeTarget(page, 'Paperwork', 'bottom')
