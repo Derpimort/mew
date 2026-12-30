@@ -309,7 +309,7 @@ import {
 } from '../adapters/calendar/merge'
 import type { RemoteCalendar } from '../adapters/calendar/types'
 import { ReauthRequiredError } from '../adapters/calendar/types'
-import { firstUse, NOT_LOADED } from './firstUse'
+import { firstUse, NOT_LOADED, SEED_LANDED } from './firstUse'
 import { trackWrites, writesSettled } from './pendingWrites'
 import { reloadMew, reloadOffer } from './reloadMew'
 
@@ -8194,10 +8194,16 @@ export const useMew = create<MewState>((set, get) => {
            and the seed fills only what is still at its default, and their
            chat stays ahead of the seed's */
         const settings = { ...s.settings, ...ownSettings(loaded.settings) }
+        /* the reload offer an earlier start made for the seed is settled now
+           that the sample week is here */
+        const settled = loaded.chat
+          .filter((m) => m.nudgeType === 'reload' && m.body === NOT_LOADED.seed && !m.resolved)
+          .map((m) => ({ ...m, resolved: SEED_LANDED }))
+        const ownChat = loaded.chat.map((m) => settled.find((o) => o.id === m.id) ?? m)
         set({
           blocks: s.blocks,
           memory: s.memory,
-          chat: [...loaded.chat, ...s.chat],
+          chat: [...ownChat, ...s.chat],
           chatHasEarlier: false, // a fresh seed IS the whole history
           settings,
           hydrated: true,
@@ -8206,7 +8212,7 @@ export const useMew = create<MewState>((set, get) => {
         await Promise.all([
           storage.putBlocks(s.blocks),
           storage.putMemory(s.memory),
-          storage.putChat(s.chat),
+          storage.putChat([...settled, ...s.chat]),
           storage.putSettings(settings),
         ]).catch(() => {})
         /* desktop first boot on an empty DB: a disk backup may hold the real

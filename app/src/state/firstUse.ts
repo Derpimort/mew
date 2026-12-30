@@ -88,3 +88,7 @@ export const NOT_LOADED = {
   review: `Your week in review is one reload away: reloading MEW brings it, and your week and chats stay as they are.`,
   seed: `Your week starts as a clean page. The sample week is one reload away while the page stays empty: reloading MEW brings it, and your settings stay as they are.`,
 } as const
+
+/** How the seed's reload offer reads once a later start brings the sample
+    week: settled, so its chip is gone and the line stays true. */
+export const SEED_LANDED = 'the sample week is here'
