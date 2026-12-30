@@ -9,7 +9,7 @@
    Pure data + types. No SDK, no fetch, no I/O — importable from a unit test. */
 
 import type { Settings } from '../../domain/types'
-import { searchRefusalFor } from './searchRefusals'
+import { claudePlanSearchRefusal, searchRefusalFor } from './searchRefusals'
 
 /** The provider keys MEW can place a conversational model call through. The
     deterministic `rules` floor isn't a network provider, so it has no contract. */
@@ -168,7 +168,8 @@ export const PROVIDER_CONTRACT: Readonly<Record<ProviderKey, ProviderContract>> 
     answers research questions, and that the switch brings search back. A key
     whose provider turned search away this session: that, until the app next
     opens, and where to switch it on when the provider said it is off. A
-    transport with its own access path adds its case here. */
+    transport with its own access path adds its case here. `desktop`: the
+    app runs in the desktop shell (the Claude plan route runs only there). */
 export function webResearchNote(
   s: Pick<
     Settings,
@@ -178,7 +179,8 @@ export function webResearchNote(
     | 'openaiKey'
     | 'modelAccess'
     | 'webResearch'
-  >
+  >,
+  desktop = true
 ): string {
   const table = "MEW's built-in evidence table"
   const on = s.webResearch !== 'off'
@@ -191,6 +193,20 @@ export function webResearchNote(
     return on
       ? `With your ChatGPT plan, research questions get answers from ${table}. Switch to your OpenAI key for live, cited web search.`
       : `With your ChatGPT plan, research questions get answers from ${table}. Switch to your OpenAI key and turn this on for live, cited web search.`
+  /* the Claude plan's transport (ACCESS 2) runs the installed Claude Code, whose own
+     WebSearch tool runs the searches under the owner's sign-in; the switch decides
+     whether the child gets that tool. MEW asks for three searches a turn in its prompt;
+     Claude Code has no per-turn cap of its own to set, so the line says "asks". */
+  if (s.remoteProvider === 'anthropic' && s.modelAccess === 'plan') {
+    if (!desktop)
+      return `On the web, research questions get answers from ${table}. Open MEW on your desktop for live, cited web search through your Claude Code.`
+    const refusal = claudePlanSearchRefusal()
+    if (refusal)
+      return `Claude Code turned web search away for this sign-in, so research questions get answers from what Claude knows and ${table}. MEW asks Claude Code again the next time you open the app${on ? '' : ' with this switch on'}.${refusal.switchedOff ? " Web search for your plan follows your Claude organization's settings." : ''}`
+    return on
+      ? `When you ask what research says, or about something current, Claude Code can search the web on your Claude plan, and MEW lists its sources under the reply. MEW asks it for up to three searches a turn, each in general terms. The searches count toward your plan's usage.`
+      : `Research questions get answers from what Claude knows and ${table}. Switch this on and Claude Code runs live, cited web searches on your Claude plan.`
+  }
   const openai = s.remoteProvider === 'openai'
   const provider = openai ? ('openai' as const) : ('anthropic' as const)
   const name = openai ? 'OpenAI' : 'Anthropic'
@@ -213,6 +229,15 @@ export function webResearchNote(
   if (!on)
     return `Research questions get answers from what the model knows and ${table}. Switch this on and ${name} runs live, cited web searches, billed to your ${name} key.`
   return `When you ask what research says, or about something current, MEW can search the web, up to three searches a turn, and lists its sources under the reply. MEW asks for each search in general terms, and ${name} runs it. Each search is billed to your ${name} key, plus the tokens its results add.`
+}
+
+/** The Settings line under "Show the plan first" (#166). With a key, the switch buys a
+    thinking budget, billed to the key. On the Claude plan there is no key: Claude Code
+    decides when it thinks, and the switch shows what it shares. */
+export function reasoningNote(s: Pick<Settings, 'remoteProvider' | 'modelAccess'>): string {
+  return s.remoteProvider === 'anthropic' && s.modelAccess === 'plan'
+    ? 'When Claude Code shares its thinking, see that plan, collapsed under each reply.'
+    : 'Claude thinks before it acts; see that plan, collapsed under each reply. A little slower, costs a touch more on your key.'
 }
 
 /** The DEFAULT_SETTINGS field each provider's default model must match — the
