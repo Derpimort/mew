@@ -19,6 +19,13 @@ vi.mock('../../../state/store', () => ({
       moveToNextFree: () => {},
       toggleProtected: () => {},
       removeBlock: () => {},
+      /* the calendars a shared meeting names (#80) */
+      settings: {
+        calendars: [
+          { id: 'work@acme', name: 'Google · Work (primary)' },
+          { id: 'family@home', name: 'Google · Family' },
+        ],
+      } as unknown as () => void,
     }),
 }))
 
@@ -65,5 +72,41 @@ describe('BlockCard — remove affordance (#334)', () => {
     const html = render(mk({ status: 'done' }))
     expect(html).toContain('>Remove<')
     expect(html).not.toContain('Remove the mew?')
+  })
+})
+
+describe('BlockCard — one meeting on two calendars (#80)', () => {
+  it('names both calendars on the card', () => {
+    const html = render(
+      mk({
+        external: {
+          calId: 'work@acme',
+          eventId: 'a1',
+          alsoOn: [{ calId: 'family@home', eventId: 'b1' }],
+        },
+        calendarRefs: ['work@acme', 'family@home'],
+      })
+    )
+    expect(html).toContain('on Work and Family')
+  })
+
+  it("the calendars' full names are the line's title, for a line the card cuts short", () => {
+    const html = render(
+      mk({
+        external: {
+          calId: 'work@acme',
+          eventId: 'a1',
+          alsoOn: [{ calId: 'family@home', eventId: 'b1' }],
+        },
+        calendarRefs: ['work@acme', 'family@home'],
+      })
+    )
+    expect(html).toMatch(/class="cm" title="on Work and Family"/)
+  })
+
+  it('a meeting on one calendar names none', () => {
+    const html = render(mk({ external: { calId: 'work@acme', eventId: 'a1' } }))
+    expect(html).not.toContain(' on Work')
+    expect(html).not.toMatch(/class="cm" title=/)
   })
 })

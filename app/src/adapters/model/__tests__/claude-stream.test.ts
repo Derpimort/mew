@@ -1,5 +1,10 @@
 import { describe, expect, it, vi } from 'vitest'
-import { CLAUDE_STOPPED, readClaudeStream, type ClaudeStreamOptions } from '../claudeStream'
+import {
+  CLAUDE_STOPPED,
+  CLAUDE_TURN_FAILED,
+  readClaudeStream,
+  type ClaudeStreamOptions,
+} from '../claudeStream'
 import type { ConverseChunk } from '../types'
 
 const INIT = JSON.stringify({
@@ -76,7 +81,8 @@ describe('Claude Code NDJSON stream', () => {
     await expect(
       collect([INIT, JSON.stringify({ type: 'result', subtype: 'success', is_error: true })])
     ).rejects.toMatchObject({
-      mewNote: 'Claude Code could not finish this turn. Restart MEW and try again.',
+      mewNote:
+        'Claude Code ended this turn with an error. Restart MEW, and your next message starts it fresh.',
     })
   })
 
@@ -94,9 +100,10 @@ describe('Claude Code NDJSON stream', () => {
     await expect(async () => {
       for await (const _ of readClaudeStream(lines)) void _
     }).rejects.toMatchObject({ mewNote: CLAUDE_STOPPED })
-    /* My plan is already chosen when this shows: the line names the step that works */
+    /* My plan is already chosen when this shows: the line says what is true, and no
+       resend, since the rules floor may already have acted on the message (task 95) */
     expect(CLAUDE_STOPPED).toBe(
-      'Claude Code stopped before finishing this turn. Send your message again to start it fresh.'
+      'Claude Code stopped before finishing this turn. Your next message starts it fresh.'
     )
   })
 
@@ -275,7 +282,7 @@ describe('Claude Code WebSearch in the stream', () => {
         })()
       ))
         seen.push(chunk)
-    }).rejects.toMatchObject({ mewNote: expect.stringContaining('could not finish') })
+    }).rejects.toMatchObject({ mewNote: CLAUDE_TURN_FAILED })
     expect(seen).toEqual(['Partway.', { sources: [A] }])
   })
 

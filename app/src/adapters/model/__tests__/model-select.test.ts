@@ -359,7 +359,7 @@ describe('Claude Code plan selection', () => {
   ])('never starts a turn with a model outside the card’s list: %s', async (claudePlanModel) => {
     await expectFallback(
       { claudePlanModel },
-      'Choose a model under Use your Claude plan in Settings, then send your message again.'
+      'Choose a model under Use your Claude plan in Settings, and your next message uses it.'
     )
     expect(shell.start).not.toHaveBeenCalled()
   })
@@ -509,8 +509,8 @@ describe('Claude Code plan selection', () => {
   })
 
   it.each([
-    'Choose a model under Use your Claude plan in Settings, then send your message again.',
-    'Turn on Local tool server in Settings, then try again.',
+    'Choose a model under Use your Claude plan in Settings, and your next message uses it.',
+    'Turn on Local tool server in Settings, and your next message uses it.',
     'Sign in to Claude Code: run claude auth login in a terminal, then come back to MEW.',
   ])('passes Rust’s start fix line through as written: %s', async (fix) => {
     // Tauri rejects a command's Err(String) with the bare string.
@@ -522,7 +522,7 @@ describe('Claude Code plan selection', () => {
     shell.start.mockRejectedValue('The system cannot find the file specified. (os error 2)')
     await expectFallback(
       {},
-      'Claude Code could not start. Restart MEW, then send your message again.'
+      'Claude Code failed to start. Restart MEW, and your next message starts it fresh.'
     )
   })
 
@@ -536,6 +536,37 @@ describe('Claude Code plan selection', () => {
       .map((file) => readFileSync(resolve(root, file), 'utf8'))
       .join('\n')
     for (const fix of [...CLAUDE_START_FIXES, CLAUDE_START_FIX]) expect(rust).toContain(`"${fix}"`)
+  })
+
+  it('no Claude Code line asks the owner to send the message again, in either language', async () => {
+    /* task 95 (D-M1): these lines reach the owner after the rules floor has handled
+       the turn, and a resend would act on the message twice. The stop, turn-error,
+       unreadable-line and tool-server lines have no Rust twin (the app writes them);
+       the model, start and tools-off lines are Rust's too (reviewer-mem's M1). */
+    const { CLAUDE_START_FIX, CLAUDE_MODEL_FIX, CLAUDE_MCP_FIX, CLAUDE_TOOLS_OFF } =
+      await import('../claudeProbe')
+    const { CLAUDE_STOPPED, CLAUDE_TURN_FAILED, CLAUDE_UNREADABLE } =
+      await import('../claudeStream')
+    const root = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..', '..', '..', '..')
+    const rust = [
+      'desktop/src-tauri/src/claude.rs',
+      'desktop/src-tauri/crates/mew-agent/src/lib.rs',
+    ]
+      .map((file) => readFileSync(resolve(root, file), 'utf8'))
+      .join('\n')
+    for (const line of [
+      CLAUDE_STOPPED,
+      CLAUDE_TURN_FAILED,
+      CLAUDE_UNREADABLE,
+      CLAUDE_MCP_FIX,
+      CLAUDE_TOOLS_OFF,
+      CLAUDE_MODEL_FIX,
+      CLAUDE_START_FIX,
+    ])
+      expect(line).not.toMatch(/\bagain\b/i)
+    for (const line of [CLAUDE_MODEL_FIX, CLAUDE_START_FIX, CLAUDE_TOOLS_OFF])
+      expect(rust).toContain(`"${line}"`)
+    expect(rust).not.toMatch(/send your message again|\btry again\b/i)
   })
 
   it('stops a fake child within a second without touching the week', async () => {
