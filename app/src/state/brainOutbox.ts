@@ -1148,6 +1148,12 @@ export function createBrainOutbox(deps: BrainSyncDeps): BrainSync {
       await schedule()
       await report().catch(() => {})
     },
+    async fold(events, ids) {
+      const now = deps.now()
+      const device = await by()
+      await st().foldMemory(events, ids, marksFor(deps.brainKey(), device, now))
+      await schedule()
+    },
     drain,
     reconcile,
     kept: () => st().kept(),

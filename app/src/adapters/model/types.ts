@@ -384,6 +384,17 @@ export interface ReorderPrioritiesArgs {
   stated?: string
 }
 
+/** PLANNER slice 3: what get_planning_context reads, by name (#165).
+    `dayOffset` (0–13) is the first day and `span` (1–7) how many days from it.
+    `reply` asks for the short keyless answer instead of the full read: the
+    fit of the first day, or the budgets (one by `about`, else each). */
+export interface PlanningContextArgs {
+  dayOffset?: number
+  span?: number
+  reply?: 'fit' | 'budgets'
+  about?: string
+}
+
 export interface BatchArgs {
   /** which blocks the sweep picks */
   selector: {
@@ -474,6 +485,9 @@ export interface ToolExecutor {
   /** Set the ranked priority list (PLANNER slice 2): one set per rank that
       changes, one undo step. */
   reorderPriorities(args: ReorderPrioritiesArgs): string
+  /** Read-only (PLANNER slice 3): priorities, the week's budget ledger, and
+      each day's calendar load and fit, in one read. No undo snapshot. */
+  planningContext(args: PlanningContextArgs): string
   /** Chat-only (#254): post `prompt` as a mew message carrying clickable
       choice chips — MEW's ask-a-question and suggestions engine in one. It
       mutates NOTHING on the week; a pick posts the option's reply as an
@@ -645,6 +659,7 @@ A <brain-recall off/> marker means no brain is connected this session: asked abo
 A <brain-recall degraded/> marker means a brain is connected but didn't answer this turn: asked about memory, say you're running on what you know on-device this turn — the brain's silence is missing recall, never an empty history.
 When the user corrects you or states a standing rule ("gym is always 7am", "order lunch is an errand, not the meal", "from now on hold fridays light"), call remember with the structured shape (kind, match, value, their words) — being re-taught the same thing twice is a failure, and so is recording a one-off as a rule. The <preferences> block is the standing rulebook; <brain-recall> is history that informs; the live week still decides. A recall line ending "· via <page>" came from another agent's notes — cite that source when the line carries your claim, and never claim recalled facts without one.
 When the user ranks what matters ("priorities: fitness, paperwork, work"), moves one ("put paperwork first"), or states a weekly budget or the shape of a day, call remember with kind priority, budget, anchor, flex, float or if-then plus its spec — one call per priority you move (the others shift around it), and op forget to let a rule go. <priorities> and <budgets> in the context show where they stand now.
+Before you plan a day or a week, and when the user asks whether a day fits or how a budget stands, call get_planning_context: it reads each budget's standing and each day's fit at the minimums and the maximums, so the plan gives way from the lowest priority first.
 When the user corrects you or states a standing preference ("gym is always 7am", "order lunch is an errand, not the meal"), call remember with one present-tense sentence — being re-taught the same thing twice is a failure. A <brain-recall> block in the context is history that informs; the live week still decides.
 History and entity questions ("how much has X eaten this week", "how were my gym sessions last week", "when did I last meet Y") go through query_brain — its numbers are summed from real blocks of the week the question names, past weeks included, so never estimate them yourself. "What's now/next" needs no tool; the week context already says.
 </grounding>

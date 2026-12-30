@@ -106,6 +106,8 @@ export interface OutboxLedger {
   putMemory(events: MemoryEvent[], marksFor: MarksFor): Promise<void>
   /** Delete memory rows and mark their pages in one transaction. */
   deleteMemory(ids: string[], marksFor: MarksFor): Promise<void>
+  /** Fold summaries and delete every raw/absorbed row in one transaction. */
+  foldMemory(events: MemoryEvent[], removeIds: string[], marksFor: MarksFor): Promise<void>
   /** Mark pages with no memory write (the boot safety net). */
   mark(rows: DirtyRow[]): Promise<void>
   dirty(brainKey: string): Promise<DirtyRow[]>
@@ -255,6 +257,14 @@ export function createMemoryOutboxLedger(t: OutboxTables): OutboxLedger & {
       tables.kv.set(RETIRED_KEY, retiresAfter(retired(), marks, true))
       tables.kv.set(CHANGED_KEY, changesAfter(changed(), marks))
     },
+    async foldMemory(events, removeIds, marksFor) {
+      const before = events.map((e) => tables.memory.get(e.id)).filter((e) => e !== undefined)
+      const gone = removeIds.map((id) => tables.memory.get(id)).filter((e) => e !== undefined)
+      const marks = marksFor([...events, ...before, ...gone])
+      for (const id of removeIds) tables.memory.delete(id)
+      for (const e of events) tables.memory.set(e.id, e)
+      putMarks(marks)
+    },
     async mark(rows) {
       putMarks(rows)
     },
@@ -365,6 +375,16 @@ export function createDexieOutboxLedger(): OutboxLedger {
         await db.memory.bulkDelete(ids)
         await putMarks(marks)
         await putRetires(marks, true)
+      })
+    },
+    async foldMemory(events, removeIds, marksFor) {
+      await db.transaction('rw', [db.memory, db.brainDirty, db.kv], async () => {
+        const before = await stored(events.map((e) => e.id))
+        const gone = await stored(removeIds)
+        const marks = marksFor([...events, ...before, ...gone])
+        await db.memory.bulkDelete(removeIds)
+        await db.memory.bulkPut(events)
+        await putMarks(marks)
       })
     },
     async mark(rows) {
