@@ -24,6 +24,7 @@ vi.mock('../../adapters/brain/gbrainHttp', () => brainMock())
 vi.mock('../../adapters/model/aiAdapter', () => aiAdapterMock())
 
 import { useMew } from '../store'
+import { mealRoomNotes } from '../../domain/mealRoom'
 
 const pristine = useMew.getState()
 const TUE = (h: number, m = 0) => new Date(2026, 5, 9, h, m) // Tuesday, June 9
@@ -200,6 +201,44 @@ describe('task 90 item 1: a list typed in chat is a braindump for the day it nam
   })
 })
 
+/* review round 1: a list read never takes chat. A question or a sign-off reads
+   as it does without these reads; each list read sits after the check that
+   keeps a question as chat */
+describe('task 90 item 1: a question or a sign-off is never a list', () => {
+  const daySet = () => mewSaid().filter((m) => /\bis set\b/.test(m.body))
+
+  it.each([
+    /* M1: a question led by a day */
+    ['tomorrow: what do I have?'],
+    ['today — anything left?'],
+    ['tomorrow: does it all fit?'],
+    /* a day-led list in a rule's words is the rule's, as for the bare list */
+    ['monday: paperwork 1h every week'],
+    /* the sweep: a sign-off led by a day, and a list ending in a sign-off */
+    ['tomorrow: sounds good, thanks!'],
+    ['I need to do paperwork, thanks!'],
+    /* a bare list that asks */
+    ['paperwork 1h, fitness 40 min, does that fit?'],
+  ])('"%s" adds no block and sets no day', async (line) => {
+    await boot(TUE(9), HISTORY)
+    await say(line)
+    expect(added()).toEqual([])
+    expect(daySet()).toEqual([])
+  })
+
+  /* M2: sign-offs stay one inbox capture each, as on the RC */
+  it.each([["I've got to run, thanks!"], ['I have to go, bye'], ['I must say, nice work']])(
+    '"%s" stays one inbox capture: no block, no day set',
+    async (line) => {
+      await boot(TUE(9), HISTORY)
+      await say(line)
+      expect(added()).toEqual([])
+      expect(daySet()).toEqual([])
+      expect(useMew.getState().captures).toHaveLength(1)
+    }
+  )
+})
+
 describe('task 90 item 6: a block in a taught meal window says so, and where the meal still fits', () => {
   it('paperwork at 12:00 tomorrow: lunch still fits at 11:00–12:00', async () => {
     await boot(TUE(9), [LUNCH])
@@ -231,6 +270,36 @@ describe('task 90 item 6: a block in a taught meal window says so, and where the
     expect(receipt()).toContain(
       'today 12:00–13:00 is held for paperwork — it sits in your 11:00–13:30 window for lunch, and lunch still fits there at 13:00–14:00'
     )
+  })
+
+  /* review round 1, n1: today, when the window's only room lies behind now,
+     the line says what is true of today, not that the window is full */
+  it('today at 12:30, with the rest of the window taken: "the rest of that window is taken today"', async () => {
+    await boot(
+      TUE(12, 30),
+      [LUNCH],
+      [
+        block({
+          id: 'busy',
+          title: 'Spec review',
+          dayKey: TODAY,
+          startMin: 13 * 60 + 30,
+          endMin: 15 * 60,
+        }),
+      ]
+    )
+    await say('block paperwork 45 min today at 12:45')
+    expect(receipt()).toContain(
+      'today 12:45–13:30 is held for paperwork — it sits in your 11:00–13:30 window for lunch, and the rest of that window is taken today'
+    )
+  })
+
+  it('today, once the window has passed: "that window has passed for today"', () => {
+    const placed = block({ id: 'p', dayKey: TODAY, startMin: 12 * 60, endMin: 13 * 60 })
+    const notes = mealRoomNotes(placed, [placed], [LUNCH.pref!], 14 * 60)
+    expect(notes.map((x) => x.text)).toEqual([
+      'it sits in your 11:00–13:30 window for lunch, and that window has passed for today',
+    ])
   })
 
   it.each<[string, MemoryEvent[], Block[], string]>([
