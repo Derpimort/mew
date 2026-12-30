@@ -2922,7 +2922,7 @@ export const useMew = create<MewState>((set, get) => {
       if (modelBody !== m.body) copies.set(m.id, modelBody)
     }
     if (!copies.size) return msgs
-    const kept = (m: ChatMessage) => (copies.has(m.id) ? { ...m, modelBody: copies.get(m.id)! } : m)
+    const kept = (m: ChatMessage) => (copies.has(m.id) ? { ...m, body: copies.get(m.id)!, modelBody: copies.get(m.id)! } : m)
     set((s) => ({ chat: s.chat.map(kept) }))
     return msgs.map(kept)
   }

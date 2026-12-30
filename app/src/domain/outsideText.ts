@@ -34,7 +34,7 @@ export const wordsFrom = (b: Pick<Block, 'external' | 'takenFrom'>): string | un
     calendar keeps the original) and the copy keeps where its words came from. A block
     that is the owner's already comes back as it is. */
 export const ownCopy = <T extends Block>(b: T): T =>
-  b.external ? { ...b, external: undefined, takenFrom: undefined } : b
+  b.external ? { ...b, external: undefined, takenFrom: b.external.calId } : b
 
 /** The owner's copy back on its calendar ("put it back"): the link returns and the
     mark of where its words came from goes with it. */
