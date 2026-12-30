@@ -34,6 +34,7 @@ export type {
   ResizeArgs,
   SuggestSlotsArgs,
   RemoveArgs,
+  RememberAllArgs,
   ReorderPrioritiesArgs,
   PlanningContextArgs,
   ProposeDayArgs,

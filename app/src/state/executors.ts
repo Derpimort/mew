@@ -112,6 +112,7 @@ import {
   type ProposeDayArgs,
   type ProposeScenariosArgs,
   type RelativeMoveArgs,
+  type RememberAllArgs,
   type RemoveArgs,
   type ReorderPrioritiesArgs,
   type ResizeArgs,
@@ -3361,6 +3362,15 @@ export function createExecutors(ctx: ExecCtx) {
     return `Remembered — ${rememberedText(pref, also)}.${standingSaid(before)}`
   }
 
+  /** Task 86 (d): the records one line said, kept in one step; the first
+      leads the receipt */
+  function execRememberAll(args: RememberAllArgs): string {
+    const [first, ...rest] = args.prefs
+    return first
+      ? execRemember(first, rest)
+      : 'what should I remember? A rule needs a subject and a value'
+  }
+
   /** Task 86: what a remember's receipt names. A note kept in the owner's
       words says them once (the keyless note's name is its own first words),
       and a length kept with a count of the same thing reads "40 min a
@@ -4712,6 +4722,7 @@ export function createExecutors(ctx: ExecCtx) {
     execQueryBrainForModel,
     execRelativeMove,
     execRemember,
+    execRememberAll,
     execRemove,
     execReorderPriorities,
     execResize,

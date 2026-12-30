@@ -732,6 +732,9 @@ const ruleSubject = (raw: string): string =>
     .replace(/^(?:my|the)\s+/i, '')
     .trim()
 const ASK_VERB = /^(?:block|schedule|add|plan|put|find|move|hold|book|make|set|keep|free)\b/i
+/* task 161's series chip verb: a line led by "repeat" reads as it did
+   before task 86 (a series MEW makes, or the inbox), never as a rule */
+const REPEAT_LEAD = /^repeat\b/i
 /* task 86 (g): the words that make a line read as a standing rule */
 const RULE_SHAPED =
   /\b(?:every|always|each\s+(?:week|day|morning|evening|night|month)|(?:\d+|once|twice|one|two|three|four|five|six|seven)\s*(?:times?|x)?\s+(?:a|per|each)\s+week|comes?\s+(?:before|after)|priority|priorities)\b|^i\s+(?:stop|start)\b/i
@@ -966,7 +969,7 @@ const WEEKLY_SAID = new RegExp(
 )
 function weeklySaid(t: string, now: Date): ScheduleIntent | null {
   const m = t.match(WEEKLY_SAID)
-  if (!m || /\d/.test(m[1]) || m[1].split(/\s+/).length > 5) return null
+  if (!m || REPEAT_LEAD.test(t) || /\d/.test(m[1]) || m[1].split(/\s+/).length > 5) return null
   const days = (m[2] ?? m[3]).replace(/(day)s\b/gi, '$1')
   const ask = parseCommandInner(`add ${m[1]} every ${days} at ${m[4]}`, now)
   const place = ask.kind === 'plan' && ask.places?.length === 1 ? ask.places[0] : null
@@ -2323,7 +2326,7 @@ function parseCommandInner(text: string, now: Date): ScheduleIntent {
 
   /* task 86 (g): a line that reads as a standing rule is kept as one: the
      kind it fits, or in the owner's words, never a to-do */
-  if (RULE_SHAPED.test(trimmed)) {
+  if (RULE_SHAPED.test(trimmed) && !REPEAT_LEAD.test(trimmed)) {
     const pref = parsePref(trimmed)
     return pref.kind === 'fact'
       ? { kind: 'remember', pref, note: true }

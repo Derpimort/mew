@@ -327,6 +327,12 @@ export interface RelativeMoveArgs {
   at?: string
 }
 
+/** The records one line said, by name (#165; task 86): the first is the
+    rule the receipt leads with, the rest are kept with it in the same step. */
+export interface RememberAllArgs {
+  prefs: readonly import('../brain/types').PrefPayload[]
+}
+
 /** Everything `edit` needs, by name (#165). */
 export interface EditArgs {
   /** the block to reshape, as the owner named it */
@@ -551,11 +557,11 @@ export interface ToolExecutor {
   edit(args: EditArgs): string
   /** Persist a standing rule the user stated. Brain-off it falls back to a
       local MemoryEvent — the feature works single-device; gbrain upgrades it. */
-  remember(
-    pref: import('../brain/types').PrefPayload,
-    /** task 86: more records the same words wrote, kept in the same undo step */
-    more?: readonly import('../brain/types').PrefPayload[]
-  ): string
+  remember(pref: import('../brain/types').PrefPayload): string
+  /** Persist the standing rules one line said, in one step (task 86, d:
+      "fitness 3 times a week, 40 min" is the budget and the length), so one
+      "undo that" takes them all back and the receipt names them all. */
+  rememberAll(args: RememberAllArgs): string
   /** Let go of a standing rule (PLANNER slice 2): a tombstone, so it stays
       gone with the brain on, undoable in one step. Letting a priority go moves
       the ones below it up. */

@@ -8863,15 +8863,26 @@ export const useMew = create<MewState>((set, get) => {
         closeStreamRow()
         return runToolWithCard('queryBrain', { question: q }, () => ex().execQueryBrainForModel(q)) // read-only
       },
-      remember: (pref, more) => {
+      remember: (pref) => {
         onAct()
         snapshotForUndo()
         working('remembering that…')
         closeStreamRow()
-        /* task 86: more records from the same words land in this one step */
         return runChange('remember', { match: pref.match, value: pref.value }, () =>
-          ex().execRemember(pref, more)
+          ex().execRemember(pref)
         )
+      },
+      /* task 86 (d): the records one line said land in this one step */
+      rememberAll: (args) => {
+        onAct()
+        snapshotForUndo()
+        working('remembering that…')
+        closeStreamRow()
+        const card = {
+          match: args.prefs[0]?.match,
+          value: args.prefs.map((p) => p.value).join(', '),
+        }
+        return runChange('remember', card, () => ex().execRememberAll(args))
       },
       forget: (args) => {
         onAct()

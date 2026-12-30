@@ -308,7 +308,9 @@ export function runIntent(
       return exec.giveRoom(intent.focusClass ?? 'deep')
     case 'remember': {
       if (!intent.pref) return 'what should I remember? A rule needs a subject and a value'
-      const out = exec.remember(intent.pref, intent.more)
+      const out = intent.more?.length
+        ? exec.rememberAll({ prefs: [intent.pref, ...intent.more] })
+        : exec.remember(intent.pref)
       /* task 86 (g): a line that reads as a standing rule and fits no kind is
          kept in the owner's words, and the to-do is the one tap */
       if (intent.note)
