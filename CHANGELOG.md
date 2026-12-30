@@ -414,6 +414,16 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   an earlier sync made for it become one. A sync cut off partway picks up the event it already
   created instead of adding a second, and a calendar event you move while a sync is fetching stays
   yours.
+- MEW open in two tabs no longer undoes itself. Before, a tab left open put back what you deleted
+  or moved in the other, its reminders rewrote settings you changed there, both placed meals, and
+  both synced your calendar. Now one tab writes and any other shows your week as it stands, to
+  scroll, read and switch between Focus and Week, with a line that says so and one tap, "use MEW
+  here", to write from that tab instead; a restore or a put-back under way finishes first. Close
+  the writing tab and the next one takes over, and a tab that slept while another took over writes
+  nothing over it, here, in your calendar or in your brain. In a browser, the way back from a
+  restore or a put-back is kept in the tab where you made it: one tap there brings it back, also
+  after another tab has written, and the other tabs say where it is. After updating MEW in a
+  browser, reload any other MEW tab that was left open.
 - Your week stays safe when this device's storage has trouble. A change the device turns away is
   held in the window and saved again after 1, 5 and 15 seconds, then every half minute. If that
   keeps happening, MEW says so once, with one tap that keeps a copy (on the desktop, the backup in

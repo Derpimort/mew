@@ -3,6 +3,7 @@
    loads while the switch is off. What it does is described there. */
 
 import {
+  canonicalJson,
   recordHash,
   recordSlug,
   renderRecord,
@@ -74,6 +75,18 @@ import {
   type DaySlice,
   type LedgerTimes,
 } from './brainSync'
+
+/** storage, or the store before a brain call, refused because another tab
+    holds the writer seat (task 77, adapters/storage SeatMoved) */
+const isSeatMoved = (err: unknown) => err instanceof Error && err.name === 'SeatMoved'
+
+/** `event` is a row the local copy holds as it is: its id, its time and
+    what it says (an edit by hand changes what it says) */
+function heldAsIs(memory: readonly MemoryEvent[], event: MemoryEvent | null): boolean {
+  if (!event) return false
+  const says = (e: MemoryEvent) => canonicalJson(e.pref ?? e.rule ?? null)
+  return memory.some((e) => e.id === event.id && e.ts === event.ts && says(e) === says(event))
+}
 
 const log = logger.withContext('brain-outbox')
 
@@ -838,8 +851,14 @@ export function createBrainOutbox(deps: BrainSyncDeps): BrainSync {
     const bases = new Map((await s.base(key)).map((b) => [b.slug, b]))
     const retired = await s.retiredAt()
     for (const row of rows) {
-      /* the switch, the brain or the boot changed under us: stop here */
-      if (!brainRecordsOn() || gen !== generation || deps.brainKey() !== key || !deps.brainOn())
+      /* the switch, the brain, the boot or the seat changed under us: stop here */
+      if (
+        !brainRecordsOn() ||
+        !deps.ready() ||
+        gen !== generation ||
+        deps.brainKey() !== key ||
+        !deps.brainOn()
+      )
         return
       const base = bases.get(row.slug)
       /* the brain's page does not read: it stays exactly as it is, and the
@@ -872,6 +891,9 @@ export function createBrainOutbox(deps: BrainSyncDeps): BrainSync {
           if (base?.deleted) await deps.brain.restorePage(row.slug)
           await deps.brain.putRecord(page)
         } catch (err) {
+          /* the seat moved before the put went (task 77): this tab follows,
+             and the writer sends; nothing here waits a backoff for it */
+          if (isSeatMoved(err)) return
           if (err instanceof BrainRejected) {
             /* the brain refuses this page as written, and asking again soon
                changes nothing: it waits the longest backoff, the rest go on */
@@ -909,10 +931,14 @@ export function createBrainOutbox(deps: BrainSyncDeps): BrainSync {
         await inLane(() => drainOnce(all, gen))
       } catch (err) {
         /* the device's own side failed (the ledger, or a render): the marks
-           stay, and the next pass waits its backoff like a failed send */
-        failures++
-        holdUntil = deps.now() + backoffMs(failures)
-        log.warn('brain-outbox/local', { note: 'the outbox tries again after a pause' }, err)
+           stay, and the next pass waits its backoff like a failed send. A
+           ledger write refused because the seat moved is no failure: this
+           tab follows (task 77) */
+        if (!isSeatMoved(err)) {
+          failures++
+          holdUntil = deps.now() + backoffMs(failures)
+          log.warn('brain-outbox/local', { note: 'the outbox tries again after a pause' }, err)
+        }
       } finally {
         if (gen === generation) draining = null
       }
@@ -1255,7 +1281,11 @@ export function createBrainOutbox(deps: BrainSyncDeps): BrainSync {
     if (await s.putBack()) return
     const device = await by()
     const moved = () =>
-      !brainRecordsOn() || gen !== generation || deps.brainKey() !== key || !deps.brainOn()
+      !brainRecordsOn() ||
+      !deps.ready() ||
+      gen !== generation ||
+      deps.brainKey() !== key ||
+      !deps.brainOn()
     let state = await s.syncState(key)
     const metaPage = await deps.brain.getPage(META_SLUG)
     if (moved()) return
@@ -1362,6 +1392,8 @@ export function createBrainOutbox(deps: BrainSyncDeps): BrainSync {
       ref: StateRef | null
       updatedAt: string
       code: RecordWarning
+      /** the device that rendered the page */
+      by?: string
     }
     const seen = new Map<string, Seen>()
     /* pages an older MEW wrote again under a slug the move let go */
@@ -1422,6 +1454,7 @@ export function createBrainOutbox(deps: BrainSyncDeps): BrainSync {
           ref: { rec: rule.rec, key: rule.key },
           updatedAt,
           code: 'record/bad-shape',
+          by: rule.by,
         })
       } else if (rule && hash !== null && rule.status !== 'active') {
         /* a rule the move let go under an older slug: nothing to read */
@@ -1523,12 +1556,17 @@ export function createBrainOutbox(deps: BrainSyncDeps): BrainSync {
       /* an older MEW's page over what this device landed: what landed is
          the base, also where a build before task 72 held the page */
       const isOlder = 'older' in got.remote
+      /* this device's own page of a row it holds as it is: a late landing
+         (task 77), not an edit */
+      const late =
+        'page' in got.remote && got.by === device && heldAsIs(memory, got.remote.page.event)
+      const remote = late ? { ...got.remote, late } : got.remote
       const step = planReconcile(
         b && (b.held === undefined || isOlder)
           ? { hash: b.hash, ts: b.ts, deleted: b.deleted }
           : undefined,
         local,
-        got.remote
+        remote
       )
       switch (step.do) {
         case 'settle': {
@@ -1544,9 +1582,10 @@ export function createBrainOutbox(deps: BrainSyncDeps): BrainSync {
              put, which alone would leave it deleted */
           if (b && 'deletedAt' in got.remote)
             baseRows.push({ ...withoutHeld(b), deleted: got.remote.deletedAt })
-          else if (isOlder && b) {
-            /* an older MEW's page: what landed is no longer there, so the
-               send goes even where the render matches it */
+          else if ((isOlder || late) && b) {
+            /* an older MEW's page, or a late one of this device's: what
+               landed is no longer there, so the send goes even where the
+               render matches it */
             baseRows.push({ ...withoutHeld(b), hash: '' })
           } else if (unheld) baseRows.push(unheld)
           break
