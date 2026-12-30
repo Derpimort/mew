@@ -80,6 +80,7 @@ import {
   splitSeriesFrom,
 } from '../domain/recurrence'
 import { fillSeries } from '../domain/seriesFill'
+import type { ScopeKind } from '../domain/seriesWords'
 import { liveNow } from '../domain/liveNow'
 import {
   aggregates,
@@ -1040,6 +1041,14 @@ const putBackLineId = (which: 'said' | 'wait' | 'again' | 'unread', id: string) 
   `${PUT_BACK_LINE}${which}-${id}`
 /** task 132: the tap that moves a series off what it shares time with */
 const SERIES_CLASH = 'series-clash-'
+/** task 136: the wider scopes offered after a change pinned to one day */
+const SERIES_SCOPE = 'series-scope-'
+/** task 136: how a chip's typed ask names its block's day, as the edit and
+    move grammars read it back (#160); empty past the week ahead */
+function dayPin(k: string, todayKey: string): string {
+  const w = dayWord(k, todayKey)
+  return !w ? '' : w === 'today' || w === 'tomorrow' ? ` ${w}` : ` on ${w}`
+}
 /* task 161 (round 5): the chip under a series the owner typed that keeps its
    first day alone; the series id follows */
 const SERIES_ONE = 'series-one-'
@@ -5378,6 +5387,88 @@ export const useMew = create<MewState>((set, get) => {
     else queueMicrotask(() => post([msg]))
   }
 
+  /** Task 136: the field a pinned change set on one occurrence, as a patch
+      the wider scopes apply to the rest */
+  function kindPatch(b: Block, kind: ScopeKind): EditPatch {
+    return kind === 'title'
+      ? { title: b.title }
+      : kind === 'start'
+        ? { startMin: b.startMin }
+        : kind === 'span'
+          ? { startMin: b.startMin, endMin: b.endMin }
+          : { durationMin: week.duration(b) }
+  }
+
+  /** Task 136: after a change the owner pinned to one day of a series, the
+      wider scopes, one tap each, said after the receipt. The planner chunk
+      holds the words; while it is out, the offer waits for its load. */
+  function offerWiderScope(id: string, kind: ScopeKind): void {
+    if (!dayPlanner) {
+      afterPlanner.set(SERIES_SCOPE + id, () => offerWiderScope(id, kind))
+      void loadDayPlanner()
+      return
+    }
+    const s = get()
+    const occ = s.blocks.find((b) => b.id === id)
+    if (!occ || occ.status !== 'open') return
+    const todayKey = dayKey(new Date(s.nowMs))
+    const base = baseOf(occ.title)
+    const at = `${dayPin(occ.dayKey, todayKey)} at ${fmtTime(occ.startMin)}`
+    const o = dayPlanner.scopeOffer(s.blocks, occ, kind, todayKey, SERIES_SCOPE, (sc) =>
+      kind === 'start'
+        ? `move ${base}${at} to ${fmtTime(occ.startMin)} ${scopeWord(sc)}`
+        : editReissue(base, occ, kindPatch(occ, kind), sc)
+    )
+    if (!o) return
+    const msg = choicesMsg(o.body, o.choices)
+    if (turnInFlight) pendingAltMsgs.push(msg)
+    else queueMicrotask(() => post([msg]))
+  }
+
+  /** Task 136: a wider-scope tap. Its id carries the occurrence as the change
+      left it; changed since (moved, renamed, done or gone), it says so and the
+      week stays. Otherwise the same change reaches that scope, one undo step,
+      in the label's own words as the owner's line. */
+  function pickWiderScope(choice: ChatChoice): void {
+    post([{ id: uid(), role: 'user', body: choice.label, ts: nowFn() }])
+    const [head, kind, id, day, start, end, ...rest] = choice.id.split('|')
+    const title = rest.join('|')
+    const scope = head.slice(SERIES_SCOPE.length) as 'following' | 'series'
+    const s = get()
+    const todayKey = dayKey(new Date(s.nowMs))
+    const occ = s.blocks.find((b) => b.id === id)
+    if (
+      !occ ||
+      occ.status !== 'open' ||
+      occ.dayKey !== day ||
+      occ.startMin !== Number(start) ||
+      occ.endMin !== Number(end) ||
+      occ.title !== title
+    )
+      return post([mewMsg(dayPlanner!.scopeStale(title, day, todayKey))])
+    const k = kind as ScopeKind
+    const earlier = s.blocks.filter(
+      (b) =>
+        b.recurringBlockId === occ.recurringBlockId && b.dayKey < occ.dayKey && b.status === 'open'
+    )
+    snapshotForUndo()
+    post([
+      mewMsg(
+        runChange(k === 'start' ? 'move' : 'edit', { query: baseOf(occ.title) }, () =>
+          applyEditScope(
+            occ,
+            kindPatch(occ, k),
+            scope,
+            k === 'start'
+              ? (moved) =>
+                  dayPlanner!.scopeMoveLine(occ, moved, occ.startMin, scope, earlier, todayKey)
+              : undefined
+          )
+        )
+      ),
+    ])
+  }
+
   /** A series' first block and the others, in day order. */
   function seriesParts(
     blocks: readonly Block[],
@@ -8274,12 +8365,22 @@ export const useMew = create<MewState>((set, get) => {
             `Moved — ${target.title.split('—')[0].trim()} to ${fmtTime(to)}: ${moved.length} block${moved.length === 1 ? '' : 's'}.`
         )
       }
+      const pin = `${dayPin(target.dayKey, todayKey)} at ${fmtTime(target.startMin)}`
       if (!scope && !fromDay) {
         const base = baseOf(query)
         return offerRecurringScope(
           base,
-          (sc) => `move ${base} at ${fmtTime(target.startMin)} to ${fmtTime(to)} ${scopeWord(sc)}`
+          (sc) => `move ${base}${pin} to ${fmtTime(to)} ${scopeWord(sc)}`
         )
+      }
+      /* task 136: a day the owner named moves that one; the wider scopes
+         follow, one tap each, once it has landed there */
+      if (!scope) {
+        const said = moveResolved(target, toKey, toStartMin, relStartMin, allowOverlap)
+        const moved = get().blocks.find((b) => b.id === target.id)
+        if (moved?.startMin === to && moved.dayKey === target.dayKey)
+          offerWiderScope(moved.id, 'start')
+        return said
       }
     }
     return moveResolved(target, toKey, toStartMin, relStartMin, allowOverlap)
@@ -8584,12 +8685,13 @@ export const useMew = create<MewState>((set, get) => {
       signed delta ("30 min longer"). */
   /* one named object (#165) — see ResizeArgs */
   function execResize(args: ResizeArgs): string {
-    const { query, resize, at, scope } = args
+    const { query, resize, at, scope, fromDayOffset } = args
     return execEdit({
       query,
       patch: { durationMin: resize.durationMin, relDurationMin: resize.relDurationMin },
       at,
       scope,
+      fromDayOffset,
     })
   }
 
@@ -9690,18 +9792,24 @@ export const useMew = create<MewState>((set, get) => {
       pinned by the target's name + current start so the pick lands on the same
       occurrence. Mirrors the keyless edit grammar (rename / range / duration) so
       a keyless pick parses it back identically; times are canonical HH:MM. */
-  function editReissue(base: string, target: Block, patch: EditPatch, scope: RecurScope): string {
-    const at = fmtTime(target.startMin)
+  function editReissue(
+    base: string,
+    target: Block,
+    patch: EditPatch,
+    scope: RecurScope | 'following' | 'series'
+  ): string {
+    /* task 136: the day as well as the time ("stretch on friday at 7:00") */
+    const at = `${dayPin(target.dayKey, dayKey(new Date(get().nowMs)))} at ${fmtTime(target.startMin)}`
     const w = scopeWord(scope)
-    if (patch.title != null) return `rename ${base} at ${at} to ${patch.title} ${w}`
+    if (patch.title != null) return `rename ${base}${at} to ${patch.title} ${w}`
     if (patch.startMin != null && patch.endMin != null)
-      return `${base} at ${at} should be ${fmtTime(patch.startMin)}-${fmtTime(patch.endMin)} ${w}`
+      return `${base}${at} should be ${fmtTime(patch.startMin)}-${fmtTime(patch.endMin)} ${w}`
     if (patch.startMin != null)
-      return `${base} at ${at} should be ${fmtTime(patch.startMin)}-${fmtTime(patch.startMin + week.duration(target))} ${w}`
-    if (patch.durationMin != null) return `make ${base} at ${at} ${patch.durationMin} min ${w}`
+      return `${base}${at} should be ${fmtTime(patch.startMin)}-${fmtTime(patch.startMin + week.duration(target))} ${w}`
+    if (patch.durationMin != null) return `make ${base}${at} ${patch.durationMin} min ${w}`
     if (patch.relDurationMin != null)
-      return `make ${base} at ${at} ${Math.max(5, Math.min(720, week.duration(target) + patch.relDurationMin))} min ${w}`
-    return `${base} at ${at} ${w}`
+      return `make ${base}${at} ${Math.max(5, Math.min(720, week.duration(target) + patch.relDurationMin))} min ${w}`
+    return `${base}${at} ${w}`
   }
 
   /** Apply an edit to a whole series ('series') or from the target's day forward
@@ -9797,23 +9905,35 @@ export const useMew = create<MewState>((set, get) => {
      same-named blocks (#334, distinct from patch.startMin, a retime); `scope` is
      the recurring-edit scope, and absent asks with chips (#343). */
   function execEdit(args: EditArgs): string {
-    const { query, at, scope } = args
+    const { query, at, scope, fromDayOffset } = args
     const patch: EditPatch = args.patch
     const s = get()
+    const todayKey = dayKey(new Date(s.nowMs))
+    /* task 136: a day the ask named pins the target to that day's blocks */
+    const onDay = fromDayOffset != null ? addDaysKey(todayKey, fromDayOffset) : undefined
     const res = resolveTarget(query, 'edit')
     if ('reply' in res) return res.reply
     let target: Block | undefined
     if ('block' in res) target = res.block
     else {
-      const r = resolvePrecise(query, 'edit', at, true, (b) => {
-        const t = fmtTime(b.startMin)
-        const base = baseOf(query)
-        if (patch.title) return `rename ${base} at ${t} to ${patch.title}`
-        if (patch.durationMin != null) return `make ${base} at ${t} ${patch.durationMin} min`
-        if (patch.startMin != null && patch.endMin != null)
-          return `${base} at ${t} should be ${fmtTime(patch.startMin)}-${fmtTime(patch.endMin)}`
-        return `${base} at ${t}` // retag/attention/due-only — the keyed model re-issues with at
-      })
+      const r = resolvePrecise(
+        query,
+        'edit',
+        at,
+        true,
+        (b) => {
+          /* each chip names its block's day as well as its time (task 136) */
+          const t = `${dayPin(b.dayKey, todayKey)} at ${fmtTime(b.startMin)}`
+          const base = baseOf(query)
+          if (patch.title) return `rename ${base}${t} to ${patch.title}`
+          if (patch.durationMin != null) return `make ${base}${t} ${patch.durationMin} min`
+          if (patch.startMin != null && patch.endMin != null)
+            return `${base}${t} should be ${fmtTime(patch.startMin)}-${fmtTime(patch.endMin)}`
+          return `${base}${t}` // retag/attention/due-only — the keyed model re-issues with at
+        },
+        onDay,
+        onDay
+      )
       if ('reply' in r) return r.reply
       target = r.block
     }
@@ -9825,14 +9945,17 @@ export const useMew = create<MewState>((set, get) => {
        set. A retag/attention/due-only edit skips the CHIP offer (the keyless
        floor can't reconstruct that ask), but still honors an explicit scope. */
     const membership = week.seriesMembership(s.blocks, target)
+    const reissuable =
+      patch.title != null ||
+      patch.startMin != null ||
+      patch.endMin != null ||
+      patch.durationMin != null ||
+      patch.relDurationMin != null
+    /* task 136: a day the owner named is that one occurrence; the wider
+       scopes follow the change, one tap each */
+    const oneDay = !!onDay && !scope && reissuable && !!membership && membership.count > 1
     if (membership && membership.count > 1 && target.status === 'open') {
-      const reissuable =
-        patch.title != null ||
-        patch.startMin != null ||
-        patch.endMin != null ||
-        patch.durationMin != null ||
-        patch.relDurationMin != null
-      if (!scope && reissuable) {
+      if (!scope && reissuable && !onDay) {
         const base = baseOf(query)
         return offerRecurringScope(base, (sc) => editReissue(base, target!, patch, sc))
       }
@@ -9878,7 +10001,18 @@ export const useMew = create<MewState>((set, get) => {
         ? []
         : week.conflictsWith(s.blocks, target.dayKey, startMin, endMin, target.id, prefs)
     setBlocks(s.blocks.map((b) => (b.id === target.id ? next : b)))
-    return `Updated — ${next.title.split('—')[0].trim()} is now ${fmtTime(startMin)}–${fmtTime(endMin)} (${endMin - startMin} min)${patch.tag ? `, tagged ${patch.tag}` : ''}${patch.attention ? `, ${patch.attention === 'background' ? 'running in the background' : 'holding your focus'}` : ''}${patch.due != null ? `, due ${fmtTime(patch.due)}` : ''}.${clashNote(clash, prefs)}`
+    if (oneDay && target.status === 'open')
+      offerWiderScope(
+        next.id,
+        patch.title != null
+          ? 'title'
+          : patch.startMin != null
+            ? patch.endMin != null
+              ? 'span'
+              : 'start'
+            : 'length'
+      )
+    return `Updated — ${next.title.split('—')[0].trim()}${oneDay ? (next.dayKey === todayKey ? ' today' : ` on ${fmtDowLong(next.dayKey)}`) : ''} is now ${fmtTime(startMin)}–${fmtTime(endMin)} (${endMin - startMin} min)${patch.tag ? `, tagged ${patch.tag}` : ''}${patch.attention ? `, ${patch.attention === 'background' ? 'running in the background' : 'holding your focus'}` : ''}${patch.due != null ? `, due ${fmtTime(patch.due)}` : ''}${oneDay ? ', just this one' : ''}.${clashNote(clash, prefs)}`
   }
 
   /** The standing times the rulebook makes (task 100), read through the
@@ -12742,6 +12876,7 @@ export const useMew = create<MewState>((set, get) => {
       if (
         (choice.id === REMOVE_NAMED ||
           choice.id.startsWith(SERIES_CLASH) ||
+          choice.id.startsWith(SERIES_SCOPE) ||
           choice.preview?.ghosts.some((g) => g.restores)) &&
         !dayPlanner
       ) {
@@ -12796,6 +12931,7 @@ export const useMew = create<MewState>((set, get) => {
         return
       }
       if (choice.id === REMOVE_NAMED) return removeNamed(choice)
+      if (choice.id.startsWith(SERIES_SCOPE)) return pickWiderScope(choice)
       /* task 103 R3: the life pass's way back */
       if (choice.id === LIFE_BACK) {
         putLifeBack(new Set(choice.preview?.touches?.map((t) => t.blockId) ?? []))

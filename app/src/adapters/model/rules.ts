@@ -192,6 +192,7 @@ export function runIntent(
           patch: intent.edit ?? {},
           at: intent.at,
           scope: intent.seriesScope,
+          fromDayOffset: intent.fromDayOffset, // task 136: a day names which
         })
       )
     case 'resize':
@@ -204,6 +205,7 @@ export function runIntent(
           resize: intent.resize ?? {},
           at: intent.at,
           scope: intent.seriesScope,
+          fromDayOffset: intent.fromDayOffset, // task 136: a day names which
         })
       )
     case 'duplicate':

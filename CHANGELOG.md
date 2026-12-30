@@ -232,6 +232,12 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   are offered first: one tap makes the series, the other holds just that day. "Every 1st monday"
   or "every last friday" holds that day once, as "every month" does, and the title keeps its own
   name.
+- An edit names its day as a move does: "rename gym on friday to swim", "make gym on friday 45 min"
+  and "gym on friday should be 8-9" change that day's block. On a repeating block that is Friday's
+  alone, and the reply says so; then "this & the ones after" and "the whole series" take the same
+  change further, one tap each, and "undo that" takes back the tap. A tap on a block that has
+  changed since says so and leaves it as it is. Every "which one?" tap for a repeating block names
+  its day as well as its time.
 - Disconnecting a Google calendar removes each event MEW put there in one request: a sync that runs
   at the same moment leaves that calendar to the disconnect, which cleans it up and then forgets it.
 - A budget named for a kind of time counts every block of that kind. "At most 20h of work a week"

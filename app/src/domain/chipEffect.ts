@@ -85,9 +85,16 @@ export function chipReplyEffect(
   /* the target the executor resolves: `at` pins which of same-named blocks; a
      done block is reachable where the executor allows it (complete, edit,
      resize and duplicate do; move and a relative nudge don't) */
+  /* task 136: a day the reply names pins the target to that day's blocks, as
+     execMove (#160) and execEdit resolve it ("move stretch on friday at 7:00
+     to 8:00" is Friday's stretch, not the soonest one) */
+  const pinned =
+    ask.fromDayOffset != null
+      ? blocks.filter((b) => b.dayKey === addDaysKey(todayKey, ask.fromDayOffset!))
+      : blocks
   const target = (includeDone: boolean) =>
     targetOf(
-      week.findTarget(blocks, ask.query ?? '', todayKey, {
+      week.findTarget(pinned, ask.query ?? '', todayKey, {
         at: ask.at ? parseTimeValue(ask.at) : null,
         includeDone,
       })

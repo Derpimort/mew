@@ -584,6 +584,8 @@ export {
   removedNames,
   restKeepsLine,
   scopeMoveLine,
+  scopeOffer,
+  scopeStale,
   seriesMove,
   seriesOffer,
 } from './seriesWords'
