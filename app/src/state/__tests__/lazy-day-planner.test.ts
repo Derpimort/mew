@@ -107,6 +107,72 @@ describe('PLANNER slice 6 — the day planner loads after first paint', () => {
     expect(useMew.getState().blocks.map((b) => b.title)).toContain('Lunch')
   })
 
+  it('a planner chunk that fails to load leaves the day as it is, and the next ask loads it and sets the day', async () => {
+    let failures = 1
+    vi.doMock('../../domain/dayProposal', async (importOriginal) => {
+      if (failures-- > 0) throw new Error('chunk load failed')
+      return importOriginal()
+    })
+    try {
+      const { useMew } = await coldStore(TUE(8, 0), true)
+      const mewSaid = () =>
+        useMew
+          .getState()
+          .chat.filter((m) => m.role === 'mew')
+          .map((m) => m.body)
+      await useMew.getState().speak('plan my day')
+      /* lazy-load rule 7: what happened, and that a reload brings it */
+      expect(mewSaid().at(-1)).toBe(
+        'The day planner did not load this time, so today stays as it is. Your week is saved, and reloading MEW brings it.'
+      )
+      expect(useMew.getState().blocks).toEqual([])
+      /* the loader: the failed load is forgotten, so this ask loads it afresh */
+      await useMew.getState().speak('plan my day')
+      expect(mewSaid().filter((b) => /^Today is set: lunch /.test(b))).toHaveLength(1)
+      expect(useMew.getState().blocks.map((b) => b.title)).toContain('Lunch')
+    } finally {
+      vi.doUnmock('../../domain/dayProposal')
+    }
+  })
+
+  it('a stale day chip tapped after a boot whose planner failed to load says so, and the week stays as it is', async () => {
+    /* this morning's proposal, posted by a session whose planner loaded */
+    const first = await coldStore(TUE(8, 40), true)
+    first.useMew.getState().tick()
+    await vi.dynamicImportSettled()
+    const [proposal] = first.proposals()
+    expect(proposal).toBeDefined()
+    vi.doMock('../../domain/dayProposal', () => {
+      throw new Error('chunk load failed')
+    })
+    try {
+      /* a reload: the chat comes back, paperwork now sits on lunch, and
+         this boot's planner chunk fails */
+      const { useMew } = await coldStore(TUE(9, 0), true)
+      const paperwork = {
+        id: 'pw',
+        title: 'Paperwork',
+        tag: 'work' as const,
+        dayKey: TODAY,
+        startMin: 12 * 60,
+        endMin: 13 * 60,
+        protected: false,
+        status: 'open' as const,
+        calendarRefs: [],
+        estimateSource: 'user' as const,
+      }
+      useMew.setState({ chat: [proposal], blocks: [paperwork] })
+      await useMew.getState().pickChoice(proposal.id, 'day-use')
+      const said = useMew.getState().chat.filter((m) => m.role === 'mew')
+      expect(said.at(-1)!.body).toBe(
+        'Today changed since this shape was drawn, so everything stays as it is. The day planner did not load this time. Your week is saved, and reloading MEW brings it.'
+      )
+      expect(useMew.getState().blocks).toEqual([paperwork])
+    } finally {
+      vi.doUnmock('../../domain/dayProposal')
+    }
+  })
+
   it('no source file binds a value from the planner: the store reaches it through import() alone', () => {
     const SRC = path.resolve(__dirname, '../..')
     const PLANNER = path.join(SRC, 'domain/dayProposal')

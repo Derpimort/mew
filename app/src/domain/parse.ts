@@ -370,6 +370,42 @@ function parsePlannerAsk(text: string, now: Date): ScheduleIntent | null {
     if (dayOffset != null)
       return { kind: 'proposeDay', proposeDay: { dayOffset, apply: !/^propose$/i.test(dayM[1]) } }
   }
+  /* "plan my day: paperwork 1h, call the bank, gym" sets the day, and the
+     braindump after the colon goes in on it: one place per task, each with
+     the length or time it was given, so every task the owner named lands */
+  const dumpM = t.match(
+    /^(?:plan(?:\s+out)?|shape|set\s+up|lay\s+out)\s+(?:my\s+|the\s+)?(today|tonight|tomorrow|day|[a-z]+day)\s*[:—–-]\s*([\s\S]+)$/i
+  )
+  if (dumpM) {
+    const dayOffset = dayWordOffset(/^day$/i.test(dumpM[1]) ? 'today' : dumpM[1], now)
+    /* commas, new lines and "then" split the list; " and " splits only when
+       each side carries its own time or length ("gym 1h and paperwork 30m"),
+       so "call mom and dad" and "lunch and learn 12:00" stay one task each */
+    const timed = (x: string) => parseDuration(x) != null || parseDestTime(x) != null
+    const items = dumpM[2].split(/\s*[,;\n]\s*|\s+then\s+/i).flatMap((part) => {
+      const sides = part.split(/\s+and\s+/i)
+      return sides.every(timed) ? sides : [part]
+    })
+    const places = items.flatMap((item) => {
+      const title = cleanTitle(
+        stripTimeWords(item).replace(/\b\d{1,2}(?::\d\d)?\s*(?:am|pm)\b|\b\d{1,2}:\d\d\b/gi, ' ')
+      )
+      if (!title) return []
+      const time = parseDestTime(item)
+      const dur = parseDuration(item)
+      return [
+        {
+          title,
+          tag: inferTag(title),
+          ...(time != null ? { startMin: time } : {}),
+          ...(dur != null ? { durationMin: dur } : {}),
+          protected: true,
+        },
+      ]
+    })
+    if (dayOffset != null && places.length)
+      return { kind: 'proposeDay', proposeDay: { dayOffset, apply: true }, places }
+  }
   /* "how is personal time this week?" · "how am I doing on paperwork?" ·
      "how are my budgets?" */
   if (

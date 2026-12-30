@@ -193,6 +193,24 @@ describe('proposeDay — the day against its calendar', () => {
     expect(at(p.alternates[1])).toBeUndefined()
   })
 
+  it('a stated meal shape holds in every alternate: "meals only" keeps lunch inside 11:00-13:30', () => {
+    const shape = rule('flex', 'personal time', {
+      t: 'flex',
+      minMin: 30,
+      maxMin: 90,
+      earliestStartMin: 20 * 60,
+      latestStartMin: 21 * 60,
+    })
+    const p = proposeDay([meeting(12 * 60, 13 * 60 + 30)], TUE, [lunchShape, shape], ctx())!
+    expect(p.alternates.map((a) => a.label)).toEqual(['at your minimums', 'meals only'])
+    const lunchOf = (o: { pieces: { title: string; startMin: number; endMin: number }[] }) =>
+      spans(o.pieces.filter((x) => x.title === 'Lunch'))
+    expect(lunchOf(p.recommended)).toEqual([['Lunch', 11 * 60, 12 * 60]])
+    /* meals only: the stated shape at its shortest, inside the window the owner gave */
+    expect(lunchOf(p.alternates[1])).toEqual([['Lunch', 11 * 60, 11 * 60 + 45]])
+    expect(p.alternates[1].pieces.map((x) => x.title)).not.toContain('Personal time')
+  })
+
   it('a day that already holds what its rules and meals ask of it has nothing to propose', () => {
     const fed = [
       block({ id: 'l', title: 'Lunch', tag: 'private', startMin: 12 * 60, endMin: 12 * 60 + 45 }),

@@ -411,10 +411,16 @@ export function proposeDay(
   const min = resolve(blocks, dayKey, rules, shortest, ctx, prefs, true)
   if (min.pieces.length && !sameDay(min.pieces, rec.pieces))
     alternates.push(option('day-min', 'at your minimums', min))
-  /* the meals and breathers alone */
+  /* the meals and breathers alone; a meal the owner gave a shape ("lunch
+     between 11:00 and 13:30") keeps that shape here too, at its shortest */
   if (withMeals && rules.length) {
-    const meals = resolve(blocks, dayKey, [], new Map(), ctx, prefs, true)
-    if (meals.pieces.length && !sameDay(meals.pieces, rec.pieces))
+    const mealRules = rules.filter((r) => mealClassOf(r.p.match) != null)
+    const meals = resolve(blocks, dayKey, mealRules, shortest, ctx, prefs, true)
+    if (
+      meals.pieces.length &&
+      !sameDay(meals.pieces, rec.pieces) &&
+      !sameDay(meals.pieces, min.pieces)
+    )
       alternates.push(option('day-meals', 'meals only', meals))
   }
   return { dayKey, fit, recommended, alternates: alternates.slice(0, 2), waits: rec.waits }

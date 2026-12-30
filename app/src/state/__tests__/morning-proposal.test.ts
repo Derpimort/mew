@@ -185,9 +185,23 @@ describe('PLANNER slice 6 — the morning day proposal', () => {
       Breather: 'pacing',
       'Personal time': null,
     })
-    expect(chat().at(-1)!.body).toBe(
+    expect(chat().at(-2)!.body).toBe(
       'Today is set: lunch 11:00–12:00 · breather 13:30–13:45 · dinner 18:30–19:30 · personal time 20:00–21:30. "undo that" takes it back in one step.'
     )
+    /* the other shapes stay one tap away, as after "plan my day" */
+    const others = chat().at(-1)!
+    expect(others.body).toBe('Or shape today another way:')
+    expect(others.choices!.map((c) => c.label)).toEqual([
+      'at your minimums',
+      'meals only',
+      'keep the day as it is',
+    ])
+    await pick(others, 'day-min')
+    expect(shape(added(beforeIds))).toEqual([
+      `Dinner ${TODAY} 1110 1170 private`,
+      `Lunch ${TODAY} 660 705 private`,
+      `Personal time ${TODAY} 1200 1230 private`,
+    ])
   })
 
   it('one a morning: a proposal the owner asked for before the brief stands, and the brief adds none', async () => {
@@ -211,7 +225,7 @@ describe('PLANNER slice 6 — the morning day proposal', () => {
   it('one a morning: a day set by "plan my day" before the brief takes no second proposal', async () => {
     await boot(SHAPES)
     await say('plan my day')
-    expect(chat().at(-1)!.body).toMatch(/^The other ways to shape today: /)
+    expect(chat().at(-1)!.body).toBe('Or shape today another way:')
     const before = week()
     const said = chat().length
 
@@ -234,7 +248,7 @@ describe('PLANNER slice 6 — the morning day proposal', () => {
     expect(week()).toBe(before)
   })
 
-  it('a tap on a day that moved since asks afresh, and the week stays as MEW found it', async () => {
+  it('a tap on a day that moved since: MEW says so and offers a fresh shape as its own message, and the week stays as MEW found it', async () => {
     await boot(SHAPES)
     tick(TUE(8, 31))
     /* the owner holds 11:00–12:00 for paperwork, where the proposal drew lunch */
@@ -249,14 +263,126 @@ describe('PLANNER slice 6 — the morning day proposal', () => {
     )
     await flush()
     const before = week()
+    const said = chat().length
     await pick(proposals()[0], 'day-use')
-    /* the chip's reply ("propose today again") speaks: a fresh proposal around the paperwork */
+    /* MEW's line says the day changed, then the fresh proposal around the
+       paperwork follows as MEW's own message; the owner's side holds only the
+       tap (the picked chip), with nothing sent in their name */
+    const after = chat().slice(said)
+    expect(after.map((m) => m.role)).toEqual(['mew', 'mew'])
+    expect(after[0].body).toBe(
+      'Today changed since this shape was drawn, so everything stays as it is. Here is a fresh shape from the day as it stands.'
+    )
+    expect(after[1]).toBe(proposals()[1])
+    expect(proposals()[0].choices!.find((c) => c.id === 'day-use')!.picked).toBe(true)
     expect(proposals()).toHaveLength(2)
     expect(week()).toBe(before)
     const fresh = proposals()[1].choices!.find((c) => c.id === 'day-use')!.preview!
     expect(fresh.ghosts.find((g) => g.title === 'Lunch')!.startMin).toBeGreaterThanOrEqual(
       13 * 60 + 30
     )
+  })
+
+  it('keyless, the chips are the reply: no proposal path shows the line written for a model', async () => {
+    await boot(SHAPES)
+    for (const ask of [
+      'propose today',
+      'propose tomorrow',
+      'propose saturday',
+      'propose today again',
+    ]) {
+      const said = chat().length
+      await say(ask)
+      const mew = chat()
+        .slice(said)
+        .filter((m) => m.role === 'mew')
+      /* each ask posts its proposal, and MEW's words are the proposal's own */
+      expect(
+        mew.some((m) => m.choices?.some((c) => c.id === 'day-use')),
+        ask
+      ).toBe(true)
+      expect(
+        mew.filter((m) => /clickable chips|END your turn|owner's tap/.test(m.body)),
+        ask
+      ).toEqual([])
+    }
+  })
+
+  it('"keep the day as it is" is answered in words that say so, and the week stays as it is', async () => {
+    await boot(SHAPES)
+    tick(TUE(8, 31))
+    const before = week()
+    const said = chat().length
+    await pick(proposals()[0], 'day-keep')
+    expect(
+      chat()
+        .slice(said)
+        .map((m) => [m.role, m.body])
+    ).toEqual([['mew', 'Today stays as it is; "propose today again" brings the shapes back.']])
+    expect(week()).toBe(before)
+  })
+
+  it('keyless "plan my day: paperwork 1h, call the bank, gym": the day is set and every task goes in on it, one undo for all', async () => {
+    await boot(SHAPES)
+    const beforeIds = new Set(useMew.getState().blocks.map((b) => b.id))
+    const before = week()
+    await say('plan my day: paperwork 1h, call the bank, gym')
+    const now = added(beforeIds)
+    /* the shaped day, then each task the owner named, on today; none dropped */
+    expect(now.map((b) => b.title).sort()).toEqual(
+      ['Breather', 'Dinner', 'Lunch', 'Personal time', 'call the bank', 'gym', 'paperwork'].sort()
+    )
+    expect(now.every((b) => b.dayKey === TODAY)).toBe(true)
+    const paperwork = now.find((b) => b.title === 'paperwork')!
+    expect(paperwork.endMin - paperwork.startMin).toBe(60)
+    const reply = chat()
+      .filter((m) => m.role === 'mew' && / is set: /.test(m.body))
+      .at(-1)!
+    expect(reply.body).toMatch(/^Today is set: lunch 11:00–12:00 · /)
+    expect(reply.body).toMatch(/paperwork/)
+    expect(reply.body).toMatch(/"undo that" takes all of it back in one step\.$/)
+    expect(useMew.getState().captures).toEqual([])
+    await say('undo that')
+    expect(week()).toBe(before)
+  })
+
+  it('a braindump on a day already set says the day holds its shapes, and its tasks land', async () => {
+    await boot(SHAPES)
+    await say('plan my day')
+    const beforeIds = new Set(useMew.getState().blocks.map((b) => b.id))
+    await say('plan my day: gym')
+    expect(added(beforeIds).map((b) => b.title)).toEqual(['gym'])
+    const reply = chat()
+      .filter((m) => m.role === 'mew')
+      .at(-1)!.body
+    expect(reply).toMatch(
+      /^Today already holds what your rules and meals ask of it\. Done — today .* is held for gym/
+    )
+    expect(reply).not.toMatch(/stays as it is/)
+  })
+
+  it('keyless braindump: a task with no time to be found goes to the inbox, and one undo takes it all back', async () => {
+    await boot(SHAPES)
+    const beforeIds = new Set(useMew.getState().blocks.map((b) => b.id))
+    const before = week()
+    /* thirty hours fits in no day, past the usual hours or beside other work */
+    await say('plan my day: paperwork 1h, retreat 30h')
+    expect(added(beforeIds).map((b) => b.title)).toContain('paperwork')
+    expect(added(beforeIds).map((b) => b.title)).not.toContain('retreat')
+    expect(useMew.getState().captures.map((c) => [c.title, c.durationMin])).toEqual([
+      ['retreat', 30 * 60],
+    ])
+    /* MEW has just said where retreat stands, so no when-&-where offer follows */
+    expect(chat().some((m) => m.nudgeType === 'when-where')).toBe(false)
+    const reply = chat()
+      .filter((m) => m.role === 'mew' && / is set: /.test(m.body))
+      .at(-1)!
+    expect(reply.body).toMatch(
+      /"retreat" is in your inbox meanwhile\. "undo that" takes all of it back in one step\.$/
+    )
+    await say('undo that')
+    expect(week()).toBe(before)
+    expect(useMew.getState().captures).toEqual([])
   })
 
   it('works keyless: "plan my day" sets it and offers the others; "propose tomorrow" waits for a tap', async () => {
@@ -270,16 +396,18 @@ describe('PLANNER slice 6 — the morning day proposal', () => {
       `Personal time ${TODAY} 1200 1290 private`,
     ])
     const others = chat().at(-1)!
-    expect(others.body).toBe(
-      'The other ways to shape today: at your minimums (lunch 11:00–11:45 · dinner 18:30–19:30 · personal time 20:00–20:30); meals only (lunch 14:00–14:45 · dinner 19:00–20:00).'
-    )
+    /* the receipt lists the other shapes once; their chips follow with a lead */
+    expect(others.body).toBe('Or shape today another way:')
     expect(others.choices!.map((c) => c.label)).toEqual([
       'at your minimums',
       'meals only',
-      'keep this day',
+      'keep the day as it is',
     ])
     const reply = chat()[chat().indexOf(others) - 1]
-    expect(reply.body).toMatch(/^Today is set: lunch 11:00–12:00 · breather 13:30–13:45 · /)
+    expect(reply.body).toBe(
+      'Today is set: lunch 11:00–12:00 · breather 13:30–13:45 · dinner 18:30–19:30 · personal time 20:00–21:30. The other options, one tap away on screen: at your minimums (lunch 11:00–11:45 · dinner 18:30–19:30 · personal time 20:00–20:30); meals only (lunch 11:00–11:45 · dinner 18:30–19:30). "undo that" takes it back in one step.'
+    )
+    expect(chat().filter((m) => m.body.includes('at your minimums ('))).toHaveLength(1)
 
     /* an alternate takes the set day's pieces back first, then lands its own */
     await pick(others, 'day-min')
@@ -302,6 +430,63 @@ describe('PLANNER slice 6 — the morning day proposal', () => {
     expect(week()).toBe(set)
   })
 
+  it('an alternate after a set day survives a relaunch without the set day pieces', async () => {
+    await boot(SHAPES)
+    const beforeIds = new Set(useMew.getState().blocks.map((b) => b.id))
+    await say('plan my day')
+    await pick(chat().at(-1)!, 'day-min')
+    const picked = shape(added(beforeIds))
+    expect(picked).toEqual([
+      `Dinner ${TODAY} 1110 1170 private`,
+      `Lunch ${TODAY} 660 705 private`,
+      `Personal time ${TODAY} 1200 1230 private`,
+    ])
+    /* storage holds the day as the alternate set it: one lunch, one dinner */
+    await restartAt(TUE(9))
+    expect(shape(added(beforeIds))).toEqual(picked)
+  })
+
+  it('a proposal tapped after the owner put in their own lunch lands no second lunch', async () => {
+    await boot(SHAPES)
+    tick(TUE(8, 31))
+    const msg = proposals()[0]
+    /* the owner's own lunch, later in the day, in free air of the proposal's */
+    const own: Block = {
+      ...MEETING,
+      id: 'own-lunch',
+      title: 'Lunch with Sam',
+      startMin: 14 * 60,
+      endMin: 14 * 60 + 30,
+      external: undefined,
+      tag: 'private',
+    }
+    useMew.setState({ blocks: [...useMew.getState().blocks, own] })
+    await pick(msg, 'day-use')
+    const lunches = useMew.getState().blocks.filter((b) => /lunch/i.test(b.title))
+    expect(lunches.map((b) => b.title)).toEqual(['Lunch with Sam'])
+    expect(chat().some((m) => m.body.startsWith('Today changed since this shape was drawn'))).toBe(
+      true
+    )
+  })
+
+  it('an alternate leaves a set piece the owner renamed where it is', async () => {
+    await boot(SHAPES)
+    await say('plan my day')
+    const others = chat().at(-1)!
+    useMew.setState({
+      blocks: useMew
+        .getState()
+        .blocks.map((b) => (b.title === 'Personal time' ? { ...b, title: 'Reading' } : b)),
+    })
+    await pick(others, 'day-min')
+    const titles = useMew.getState().blocks.map((b) => b.title)
+    expect(titles).toContain('Reading')
+    expect(titles.filter((t) => t === 'Lunch')).toHaveLength(1)
+    expect(chat().some((m) => m.body.startsWith('Today changed since this shape was drawn'))).toBe(
+      true
+    )
+  })
+
   it('propose_day({apply:true}) acts when the owner asked in that turn and returns the alternates', async () => {
     await boot(SHAPES)
     useMew.getState().updateSettings({ modelLocation: 'local' }) // the scripted model path
@@ -313,12 +498,12 @@ describe('PLANNER slice 6 — the morning day proposal', () => {
     }
     await say('plan my day around the meeting')
     expect(result).toBe(
-      'Today is set: lunch 11:00–12:00 · breather 13:30–13:45 · dinner 18:30–19:30 · personal time 20:00–21:30. The other options, one tap away on screen: at your minimums (lunch 11:00–11:45 · dinner 18:30–19:30 · personal time 20:00–20:30); meals only (lunch 14:00–14:45 · dinner 19:00–20:00). "undo that" takes it back in one step.'
+      'Today is set: lunch 11:00–12:00 · breather 13:30–13:45 · dinner 18:30–19:30 · personal time 20:00–21:30. The other options, one tap away on screen: at your minimums (lunch 11:00–11:45 · dinner 18:30–19:30 · personal time 20:00–20:30); meals only (lunch 11:00–11:45 · dinner 18:30–19:30). "undo that" takes it back in one step.'
     )
     expect(added(beforeIds)).toHaveLength(4)
     /* the alternates land after the reply, as the turn's own other options */
     const reply = chat().findIndex((m) => m.role === 'mew' && m.body === 'done, today is set.')
-    const others = chat().findIndex((m) => m.body.startsWith('The other ways to shape today'))
+    const others = chat().findIndex((m) => m.body === 'Or shape today another way:')
     expect(reply).toBeGreaterThanOrEqual(0)
     expect(others).toBeGreaterThan(reply)
 

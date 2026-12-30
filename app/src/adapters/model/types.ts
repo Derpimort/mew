@@ -406,6 +406,10 @@ export interface PlanningContextArgs {
 export interface ProposeDayArgs {
   dayOffset?: number
   apply?: boolean
+  /** the keyless floor's braindump ("plan my day: paperwork 1h, call the
+      bank, gym"): placed on the day once it is set, in the same undo step.
+      The propose_day tool leaves it out: a model places tasks with plan_blocks. */
+  places?: PlaceSpec[]
 }
 
 export interface BatchArgs {

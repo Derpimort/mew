@@ -294,12 +294,32 @@ export function runIntent(
     case 'fit':
       /* PLANNER slice 3: "does today fit?" — the same fit check the model reads */
       return exec.planningContext({ dayOffset: intent.fit?.dayOffset ?? 0, reply: 'fit' })
-    case 'proposeDay':
-      /* PLANNER slice 6: "plan my day" sets it; "propose today" offers it */
-      return exec.proposeDay({
-        dayOffset: intent.proposeDay?.dayOffset ?? 0,
-        apply: intent.proposeDay?.apply === true,
-      })
+    case 'proposeDay': {
+      /* PLANNER slice 6: "plan my day" sets it; "propose today" offers it,
+         and then the chips ARE the reply: the floor stays quiet on the
+         model's CHOICES_POSTED line, as on every chip path. A braindump after
+         the colon ("plan my day: paperwork 1h, call the bank, gym") goes in on
+         the day in the same step, each task with the length or time it was
+         given. */
+      const dayOffset = intent.proposeDay?.dayOffset ?? 0
+      const tasks = (intent.places ?? []).map((p) => ({
+        title: p.title,
+        tag: p.tag,
+        dayOffset,
+        startMin: p.startMin,
+        startStated: p.startMin != null || undefined,
+        durationMin: p.durationMin,
+        durationStated: p.durationMin != null || undefined,
+        protected: p.protected,
+      }))
+      return exec
+        .proposeDay({
+          dayOffset,
+          apply: intent.proposeDay?.apply === true,
+          ...(tasks.length ? { places: tasks } : {}),
+        })
+        .then(quietIfChoices)
+    }
     case 'budgets':
       /* PLANNER slice 3: "how is personal time this week?" — the ledger line */
       return exec.planningContext({
