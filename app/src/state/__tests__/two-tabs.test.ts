@@ -123,8 +123,15 @@ function ownStorage() {
     const out: Record<string, unknown> = { ...steps }
     for (const [key, step] of Object.entries(out))
       if (typeof step === 'function' && !keep.includes(key))
-        out[key] = (...a: unknown[]) =>
-          test === br.test ? (step as (...x: unknown[]) => unknown)(...a) : new Promise(() => {})
+        out[key] = (...a: unknown[]) => {
+          if (test !== br.test && key === 'claim')
+            console.error(
+              `[t236] row ${br.test} (${expect.getState().currentTestName}): a seat claim of row ${test}'s tab waits`
+            )
+          return test === br.test
+            ? (step as (...x: unknown[]) => unknown)(...a)
+            : new Promise(() => {})
+        }
     return out as T
   }
   vi.doMock('../../adapters/storage', async (real) => {
