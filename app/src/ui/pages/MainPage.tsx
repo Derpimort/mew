@@ -8,6 +8,7 @@ import { WeekColumns } from '../components/WeekColumns'
 import { CompanionStage } from '../components/CompanionStage'
 import { SessionLog } from '../components/SessionLog'
 import { ErrorBoundary } from '../components/ErrorBoundary'
+import { Segc } from '../primitives'
 import { CommandPaletteHost } from '../components/CommandPaletteHost'
 import { firstUse, NOT_LOADED } from '../../state/firstUse'
 import { useFirstUse } from '../useFirstUse'
@@ -117,22 +118,16 @@ export function MainPage() {
             maxWidth: 'calc(50% - 150px)',
           }}
         >
-          <span className="seg2">
-            <button
-              type="button"
-              className={view === 'focus' ? 'on' : ''}
-              onClick={() => setView('focus')}
-            >
-              Focus
-            </button>
-            <button
-              type="button"
-              className={view === 'week' ? 'on' : ''}
-              onClick={() => setView('week')}
-            >
-              Week
-            </button>
-          </span>
+          <Segc
+            look="nav"
+            label="View"
+            options={[
+              { id: 'focus', label: 'Focus' },
+              { id: 'week', label: 'Week' },
+            ]}
+            value={view}
+            onChange={(id) => setView(id === 'week' ? 'week' : 'focus')}
+          />
           <span style={{ display: 'flex', gap: 14, alignItems: 'baseline' }}>
             <button type="button" className="navlink" onClick={() => setPage('inbox')}>
               inbox{inboxCount > 0 ? ` · ${inboxCount}` : ''}
