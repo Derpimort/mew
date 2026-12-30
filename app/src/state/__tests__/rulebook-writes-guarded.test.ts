@@ -32,6 +32,21 @@ import ts from 'typescript'
 import { describe, expect, it } from 'vitest'
 
 const STORE = fileURLToPath(new URL('../store.ts', import.meta.url))
+/* PERF 25 (task 204): the executors and the helpers only they use moved, as
+   they were, to their own chunk; the store reaches them as `ex().execX(…)`.
+   The pin reads both files, and a call through `ex()` counts as the call. */
+const EXECUTORS = fileURLToPath(new URL('../executors.ts', import.meta.url))
+const SOURCES = [STORE, EXECUTORS]
+
+/** the name a call reaches: `name(…)`, or `ex().name(…)` into the executors */
+const calleeOf = (call: ts.CallExpression): string => {
+  const e = call.expression
+  return ts.isPropertyAccessExpression(e) &&
+    ts.isCallExpression(e.expression) &&
+    e.expression.getText() === 'ex()'
+    ? e.name.text
+    : e.getText()
+}
 
 /** the memory kinds the owner authors and can take back */
 const RULEBOOK = new Set(['learned_rule', 'dismissed_rule', 'preference'])
@@ -70,6 +85,7 @@ const TOOL_PATH = ['execRemember', 'execForget', 'execReorderPriorities']
 const PINNED_TOOL_PATH = ['execForget', 'execReorderPriorities']
 
 interface Site {
+  file: string
   line: number
   kind: string
   owner: string
@@ -81,11 +97,9 @@ interface Site {
 function callSites(
   names: string[]
 ): { callee: string; owner: string; scope: string; viaRunChange: boolean }[] {
-  const src = readFileSync(STORE, 'utf8')
-  const sf = ts.createSourceFile(STORE, src, ts.ScriptTarget.Latest, true)
   const out: { callee: string; owner: string; scope: string; viaRunChange: boolean }[] = []
   const walk = (n: ts.Node): void => {
-    if (ts.isCallExpression(n) && names.includes(n.expression.getText())) {
+    if (ts.isCallExpression(n) && names.includes(calleeOf(n))) {
       const scope: string[] = []
       let owner = '(top level)'
       let up: ts.Node | undefined = n.parent
@@ -110,11 +124,12 @@ function callSites(
         if (owner !== '(top level)' && bounded) break
         up = up.parent
       }
-      out.push({ callee: n.expression.getText(), owner, scope: scope.join('\n'), viaRunChange })
+      out.push({ callee: calleeOf(n), owner, scope: scope.join('\n'), viaRunChange })
     }
     n.forEachChild(walk)
   }
-  walk(sf)
+  for (const file of SOURCES)
+    walk(ts.createSourceFile(file, readFileSync(file, 'utf8'), ts.ScriptTarget.Latest, true))
   return out
 }
 
@@ -134,9 +149,8 @@ const nameOf = (fn: ts.Node): string => {
 }
 
 function rulebookSites(): Site[] {
-  const src = readFileSync(STORE, 'utf8')
-  const sf = ts.createSourceFile(STORE, src, ts.ScriptTarget.Latest, true)
   const sites: Site[] = []
+  let sf: ts.SourceFile
 
   /* ancestors of the write, up to and INCLUDING the first case clause or
      function body — never past it, so sibling cases cannot vouch for it */
@@ -187,6 +201,7 @@ function rulebookSites(): Site[] {
           up = up.parent
         }
         sites.push({
+          file: sf.fileName.endsWith('executors.ts') ? 'executors.ts' : 'store.ts',
           line: sf.getLineAndCharacterOfPosition(n.getStart()).line + 1,
           kind,
           owner,
@@ -198,7 +213,10 @@ function rulebookSites(): Site[] {
     }
     n.forEachChild(walk)
   }
-  walk(sf)
+  for (const file of SOURCES) {
+    sf = ts.createSourceFile(file, readFileSync(file, 'utf8'), ts.ScriptTarget.Latest, true)
+    walk(sf)
+  }
   return sites
 }
 
@@ -236,7 +254,7 @@ describe('#182 — every rulebook write is inside a snapshot and a mark', () => 
   it('no rulebook write is left unguarded', () => {
     const unguarded = rulebookSites()
       .filter((s) => !s.guarded && !EXEMPT.includes(s.owner) && !CORES.includes(s.owner))
-      .map((s) => `${s.owner} writes ${s.kind} at store.ts:${s.line} with no snapshot or no mark`)
+      .map((s) => `${s.owner} writes ${s.kind} at ${s.file}:${s.line} with no snapshot or no mark`)
     expect(unguarded).toEqual([])
   })
 

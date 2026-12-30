@@ -259,7 +259,7 @@ describe('PLANNER slice 6 — the morning day proposal', () => {
           { title: 'Paperwork', tag: 'work', dayOffset: 0, startMin: 11 * 60, durationMin: 60 },
         ],
       },
-      makeExecutor()
+      await makeExecutor()
     )
     await flush()
     const before = week()
@@ -515,7 +515,7 @@ describe('PLANNER slice 6 — the morning day proposal', () => {
 
     /* apply false (MEW's own offer) posts and changes nothing */
     const set = week()
-    const offered = await runTool('propose_day', { dayOffset: 1 }, makeExecutor())
+    const offered = await runTool('propose_day', { dayOffset: 1 }, await makeExecutor())
     expect(offered).toMatch(
       /^The options are on screen as clickable chips: the proposal for tomorrow/
     )
