@@ -437,14 +437,14 @@ function storageNudge(written: string | null): ChatMessage {
   }
 }
 
-/** Machine state in settings (seedPrint, backupHold, backupOffer): set in the
-    store and on disk before the caller goes on, so the export that follows
-    carries it. */
+/** Machine state in settings (seedPrint, backupHold, backupOffer,
+    backupDated): set in the store and on disk before the caller goes on, so
+    the export that follows carries it. */
 async function saveMachineSettings(
-  patch: Pick<Settings, 'seedPrint' | 'backupHold' | 'backupOffer'>
+  patch: Partial<Pick<Settings, 'seedPrint' | 'backupHold' | 'backupOffer' | 'backupDated'>>
 ) {
   const settings: Settings = { ...useMew.getState().settings, ...patch }
-  for (const key of ['seedPrint', 'backupHold', 'backupOffer'] as const)
+  for (const key of ['seedPrint', 'backupHold', 'backupOffer', 'backupDated'] as const)
     if (key in patch && patch[key] === undefined) delete settings[key]
   useMew.setState({ settings })
   await storage.putSettings(settings)
@@ -463,12 +463,18 @@ async function settleKeep(): Promise<'kept' | 'gone' | 'unread' | 'refused'> {
   const where = json === null ? null : await keepBackup(json)
   if (json !== null && where === null) return 'refused'
   heldBackup = null // from here the offer reads the kept copy
+  /* the hold lifts, and the dated copy it kept going (backupDated) with it */
   if (offered && where) {
-    await saveMachineSettings({ backupHold: undefined, backupOffer: fileOf(where) })
+    await saveMachineSettings({
+      backupHold: undefined,
+      backupDated: undefined,
+      backupOffer: fileOf(where),
+    })
     sayBackup(restoreNudge(backupLines.keptAndOffered(where)), 'kept as a dated copy')
   } else
     await saveMachineSettings({
       backupHold: undefined,
+      backupDated: undefined,
       ...(offered ? { backupOffer: undefined } : {}),
     })
   return where ? 'kept' : 'gone'
@@ -494,8 +500,17 @@ async function backupToDisk(): Promise<string | null> {
       const seeded = settings.seedPrint && untouchedSeed(settings.seedPrint, useMew.getState())
       log.warn('backup/write', { note: 'mew-backup.json waits until it is kept' })
       if (seeded) return null
-      const wrote = await writeBackup(await storage.exportJson(), { datedOnly: true })
-      return wrote === true ? datedBackupPath() : null
+      /* the dated copy this profile wrote at an earlier start today, kept
+         with the hold, is its own: a restart rewrites it (round 2, R2) */
+      const wrote = await writeBackup(await storage.exportJson(), {
+        datedOnly: true,
+        own: settings.backupDated,
+      })
+      if (wrote !== true) return null
+      const file = fileOf(datedBackupPath())
+      if (file && useMew.getState().settings.backupDated !== file)
+        await saveMachineSettings({ backupDated: file })
+      return datedBackupPath()
     }
     if (kept === 'refused') {
       log.warn('backup/write', { note: 'waits until the earlier backup is kept' })
@@ -2874,8 +2889,11 @@ export const useMew = create<MewState>((set, get) => {
     json: string,
     opts: { restore?: boolean; imported?: () => Promise<void> } = {}
   ): Promise<ImportReport | void> {
-    /* DS-1: a copy still owed to a declined offer stays owed */
+    /* DS-1: a copy still owed to a declined offer stays owed, and the dated
+       copy this device writes meanwhile stays its own (a backup's names
+       another device's) */
     const keepOwed = get().settings.backupHold === 'keep'
+    const ownDated = get().settings.backupDated
     /* PERF 3: a restore replaces every table whole, a full write; the
        hydrate after it makes the restored rows the base persistBlocks
        compares with */
@@ -2891,10 +2909,15 @@ export const useMew = create<MewState>((set, get) => {
        is the owner's choice, so it answers any offer, and an offer's hold
        never comes back with it, even in a copy taken while one was open */
     const hold = keepOwed ? ('keep' as const) : undefined
+    const dated = keepOwed ? ownDated : undefined
     heldBackup = null
     const machine = get().settings
-    if (machine.backupHold !== hold || machine.backupOffer !== undefined)
-      await saveMachineSettings({ backupHold: hold, backupOffer: undefined })
+    if (
+      machine.backupHold !== hold ||
+      machine.backupOffer !== undefined ||
+      machine.backupDated !== dated
+    )
+      await saveMachineSettings({ backupHold: hold, backupOffer: undefined, backupDated: dated })
     return report
   }
 

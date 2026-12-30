@@ -67,6 +67,9 @@ const desktopFake = {
   written: [] as string[],
   /* DS-1 ruling 7: today's dated copies written while mew-backup.json is held */
   dated: [] as string[],
+  /* the name the store handed back with each dated write (its own from an
+     earlier start that day), round 2 R2 */
+  datedOwn: [] as (string | undefined)[],
   /* the next writeBackup fails (a disk that refuses the write) */
   writeFails: false,
   /* DS-1: the copies a declined offer keeps, and what the shell did in order */
@@ -94,6 +97,7 @@ const desktopFake = {
     this.backupDate = null
     this.written = []
     this.dated = []
+    this.datedOwn = []
     this.writeFails = false
     this.kept = []
     this.keepRefuse = false
@@ -231,10 +235,11 @@ vi.mock('../../adapters/desktop', () => ({
   latestBackupDate: async () => desktopFake.backupDate,
   /* one disk: what writeBackup puts is what readBackup reads next (DS-1);
      a dated copy alone leaves mew-backup.json as it is (ruling 7) */
-  writeBackup: async (json: string, opts: { datedOnly?: boolean } = {}) => {
+  writeBackup: async (json: string, opts: { datedOnly?: boolean; own?: string } = {}) => {
     if (desktopFake.writeFails) return false
     if (opts.datedOnly) {
       desktopFake.dated.push(json)
+      desktopFake.datedOwn.push(opts.own)
       desktopFake.ops.push('dated')
       return true
     }
@@ -3765,6 +3770,40 @@ describe("DS-1: a seeded boot keeps the owner's backup", () => {
     )
     expect(desktopFake.backup).toBe(theirs)
     expect(desktopFake.dated.at(-1)).toContain('inbox')
+  })
+
+  it("two starts on one held day write one dated file: the store keeps its name with the hold, a restore keeps this device's, and it goes with the hold (round 2, R2)", async () => {
+    const theirs = ownWeek()
+    desktopFake.readFails = true
+    await seededBoot(theirs)
+    await say('block 1h for spec review today at 15')
+    await vi.advanceTimersByTimeAsync(31_000)
+    const name = `mew-backup-${dayKey(new Date())}.json`
+    expect(desktopFake.datedOwn).toEqual([undefined])
+    expect(useMew.getState().settings.backupDated).toBe(name)
+    /* a second start the same day hands that name back to the writer */
+    vi.setSystemTime(TUE(11))
+    useMew.setState({ ...pristine, nowMs: TUE(11).getTime() }, true)
+    await useMew.getState().hydrate()
+    await drain()
+    await say('block 30m for inbox today at 16:30')
+    await vi.advanceTimersByTimeAsync(31_000)
+    expect(desktopFake.datedOwn.at(-1)).toBe(name)
+    /* a restore of a backup that names another device's dated copy keeps
+       this device's own */
+    const backup = JSON.parse(await useMew.getState().exportData()) as {
+      settings: Record<string, unknown>
+    }
+    backup.settings.backupDated = `mew-backup-${dayKey(new Date())}-7.json`
+    await useMew.getState().importData(JSON.stringify(backup))
+    await drain()
+    expect(useMew.getState().settings.backupDated).toBe(name)
+    /* the file opens: the hold lifts, and the name goes with it */
+    desktopFake.readFails = false
+    await say('block 15m for a stretch today at 17')
+    await vi.advanceTimersByTimeAsync(31_000)
+    expect(useMew.getState().settings.backupHold).toBeUndefined()
+    expect(useMew.getState().settings.backupDated).toBeUndefined()
   })
 
   it('an untouched seed writes nothing over a backup that arrives after the boot', async () => {

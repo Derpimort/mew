@@ -123,11 +123,13 @@ export function datedBackupPath(): string {
     today's dated copy alone, so backups keep going. It never replaces a
     dated copy this run did not write: when the owner's own from earlier
     today is there, the week goes to the next free dated name (-2, -3, …),
-    rewritten whole for the rest of the day (round 2, R2). Nothing is
-    pruned: the dated copies from before the hold are the owner's way back. */
+    rewritten whole for the rest of the day (round 2, R2). `own` is the name
+    this profile wrote at an earlier start that day, kept by the store with
+    the hold, so a restart rewrites that one. Nothing is pruned: the dated
+    copies from before the hold are the owner's way back. */
 export async function writeBackup(
   json: string,
-  opts: { datedOnly?: boolean } = {}
+  opts: { datedOnly?: boolean; own?: string } = {}
 ): Promise<boolean | null> {
   const t = api()
   if (!t) return null
@@ -138,9 +140,13 @@ export async function writeBackup(
     const dated = `mew-backup-${day}.json`
     if (opts.datedOnly) {
       if (held?.day !== day) {
+        /* `own`: the dated copy this profile wrote at an earlier start today
+           (the store keeps it with the hold), so a restart rewrites it */
+        const ownToday =
+          !!opts.own && new RegExp(`^mew-backup-${day}(-\\d+)?\\.json$`).test(opts.own)
         const names = new Set((await t.fs.readDir(DIR, { baseDir })).map((e) => e.name))
-        let file = dated
-        for (let n = 2; names.has(file); n++) file = `mew-backup-${day}-${n}.json`
+        let file = ownToday ? opts.own! : dated
+        if (!ownToday) for (let n = 2; names.has(file); n++) file = `mew-backup-${day}-${n}.json`
         held = { day, file }
       }
       await writeWhole(t, `${DIR}/${held.file}`, json)

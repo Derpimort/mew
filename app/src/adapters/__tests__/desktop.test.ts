@@ -232,6 +232,49 @@ describe('desktop adapter', () => {
     }
   })
 
+  it('two starts on one held day write one dated file: the name this profile wrote is its own (round 2, R2)', async () => {
+    vi.useFakeTimers()
+    try {
+      vi.setSystemTime(new Date(2026, 6, 24, 9))
+      const shell = fakeShell()
+      shell.files.set('MEW/mew-backup.json', '{"unread')
+      shell.files.set('MEW/mew-backup-2026-07-24.json', '{"today":"theirs"}')
+      vi.stubGlobal('window', shell.win)
+      /* the first start takes the next free name */
+      vi.resetModules()
+      const first = await import('../desktop')
+      expect(await first.writeBackup('{"week":"start-1"}', { datedOnly: true })).toBe(true)
+      const own = first.datedBackupPath().replace('Documents/MEW/', '')
+      expect(own).toBe('mew-backup-2026-07-24-2.json')
+      /* a second start the same day: the store hands back the name it kept */
+      vi.setSystemTime(new Date(2026, 6, 24, 15))
+      vi.resetModules()
+      const second = await import('../desktop')
+      expect(await second.writeBackup('{"week":"start-2"}', { datedOnly: true, own })).toBe(true)
+      expect(second.datedBackupPath()).toBe('Documents/MEW/mew-backup-2026-07-24-2.json')
+      expect(shell.files.get('MEW/mew-backup-2026-07-24-2.json')).toBe('{"week":"start-2"}')
+      expect(
+        [...shell.files.keys()].filter((n) => n.startsWith('MEW/mew-backup-2026-07-24'))
+      ).toEqual(['MEW/mew-backup-2026-07-24.json', 'MEW/mew-backup-2026-07-24-2.json'])
+      expect(shell.files.get('MEW/mew-backup-2026-07-24.json')).toBe('{"today":"theirs"}')
+      /* a name from another day, or one that is not a dated copy, is not taken */
+      vi.setSystemTime(new Date(2026, 6, 25, 9))
+      vi.resetModules()
+      const third = await import('../desktop')
+      expect(await third.writeBackup('{"week":"next-day"}', { datedOnly: true, own })).toBe(true)
+      expect(third.datedBackupPath()).toBe('Documents/MEW/mew-backup-2026-07-25.json')
+      vi.resetModules()
+      const fourth = await import('../desktop')
+      expect(
+        await fourth.writeBackup('{"week":"odd"}', { datedOnly: true, own: 'mew-backup.json' })
+      ).toBe(true)
+      expect(fourth.datedBackupPath()).toBe('Documents/MEW/mew-backup-2026-07-25-2.json')
+      expect(shell.files.get('MEW/mew-backup.json')).toBe('{"unread')
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it("a same-day reinstall: today's dated copy is the owner's, so the week goes to the next free dated name, rewritten whole all day (round 2, R2)", async () => {
     vi.useFakeTimers()
     try {
