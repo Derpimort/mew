@@ -148,6 +148,10 @@ describe.skipIf(!LIVE)('the move, live on the pinned gbrain', () => {
     adoptions.push(batch)
     const gone = new Set([...batch.del, ...batch.put.map((e) => e.id)])
     memory = [...memory.filter((e) => !gone.has(e.id)), ...batch.put].sort((a, b) => a.ts - b.ts)
+    /* the move's stamp: only rows still held take this device's id */
+    const stamp = batch.stamp
+    if (stamp)
+      memory = memory.map((e) => (stamp.ids.includes(e.id) && !e.by ? { ...e, by: stamp.by } : e))
   }
   /* a launch: a new outbox over the same ledger */
   const launch = (stopAt = Number.POSITIVE_INFINITY) =>

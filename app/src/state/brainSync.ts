@@ -158,6 +158,10 @@ export interface BrainAdoption {
   put: MemoryEvent[]
   /** ids of rows to let go */
   del: string[]
+  /** rows from before origins that carry this device's id from now on
+      (MEMORY S6): only a row still held takes it; a row let go meanwhile
+      stays gone */
+  stamp?: { by: string; ids: string[] }
   /** the one receipt line; absent when nothing that applies changed */
   receipt?: string
   /** pages left exactly as the brain holds them, or a brain left as it is */
@@ -173,6 +177,8 @@ export interface BrainSync {
   save(events: MemoryEvent[]): Promise<void>
   /** Delete memory rows and mark their pages, in one transaction. */
   remove(ids: string[]): Promise<void>
+  /** Fold summaries and remove raw/absorbed rows in one local transaction. */
+  fold(events: MemoryEvent[], removeIds: string[]): Promise<void>
   /** Send what is due now; `all` (a reconnect, the window closing) sends
       every waiting page, debounce or backoff. */
   drain(all?: boolean): Promise<void>
@@ -253,6 +259,7 @@ export function createBrainSync(deps: BrainSyncDeps): BrainSync {
     origin: () => (recordsOn && outbox ? outbox.origin() : {}),
     save: async (events) => (await load()).save(events),
     remove: async (ids) => (await load()).remove(ids),
+    fold: async (events, ids) => (await load()).fold(events, ids),
     drain: async (all) => (await load()).drain(all),
     restored: async () => (await load()).restored(),
     reconcile: async () => (await load()).reconcile(),

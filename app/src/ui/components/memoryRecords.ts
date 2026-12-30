@@ -45,8 +45,16 @@ export function recordsView(
     return {
       on,
       phase: 'waiting',
-      copy: `Saved here, ${waiting} change${waiting === 1 ? '' : 's'} waiting for your brain.`,
-      chip: { label: `${waiting} waiting`, tone: 'gold' },
+      /* a count only when there is one */
+      ...(waiting > 0
+        ? {
+            copy: `Saved here, ${waiting} change${waiting === 1 ? '' : 's'} waiting for your brain.`,
+            chip: { label: `${waiting} waiting`, tone: 'gold' as const },
+          }
+        : {
+            copy: 'Saved here. Your brain picks it up as soon as it answers.',
+            chip: null,
+          }),
     }
   if (status?.phase !== 'kept')
     return {

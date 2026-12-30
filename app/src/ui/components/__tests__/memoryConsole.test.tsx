@@ -163,6 +163,13 @@ describe('MemoryConsole — where memory is kept (MEMORY S6)', () => {
       phase: 'waiting',
       copy: 'Saved here, 1 change waiting for your brain.',
     })
+    /* nothing waits: no count, and no chip */
+    expect(recordsView(true, false, { waiting: 0, phase: 'kept' })).toEqual({
+      on: true,
+      phase: 'waiting',
+      copy: 'Saved here. Your brain picks it up as soon as it answers.',
+      chip: null,
+    })
     expect(recordsView(true, true, { waiting: 0, phase: 'read-only' })).toMatchObject({
       phase: 'read-only',
     })
@@ -170,6 +177,7 @@ describe('MemoryConsole — where memory is kept (MEMORY S6)', () => {
       recordsView(false, true, null),
       recordsView(true, true, null),
       recordsView(true, false, null),
+      recordsView(true, false, { waiting: 0, phase: 'kept' }),
       recordsView(true, true, { waiting: 0, phase: 'read-only' }),
     ])
       expect(v.copy).not.toMatch(/\b(not|no|never|cannot|can't|won't|fail|lost|error)\b/i)
