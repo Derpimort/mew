@@ -47,6 +47,8 @@ const slow = vi.hoisted(() => ({
   /** the tabs that read the put-back mark, a read each (only a put-back
       and its resume read it) */
   markReads: [] as number[],
+  /** the tabs whose put-back mark removal went through, one entry each */
+  saids: [] as number[],
 }))
 /* the brain both tabs reach, and what each tab asked of it and wrote to its
    outbox ledger. A tab's ports are made as its store module loads, so they
@@ -59,6 +61,9 @@ const br = vi.hoisted(() => ({
   stamp: 0,
   calls: [] as { tab: number; call: string }[],
   ledgers: [] as { writes: number }[],
+  /** the test running now: a ledger a tab of an earlier test opens late
+      (its outbox chunk lands after that test ended) is not this test's */
+  test: 0,
   /** hold this tab's next brain call (or its next that starts with `call`)
       until `until` settles */
   hold: null as { tab: number; call?: string; until: Promise<void> } | null,
@@ -75,6 +80,7 @@ const br = vi.hoisted(() => ({
    vi.resetModules, so every tab would share one; `ownStorage` registers them
    again after each reset instead. */
 function ownStorage() {
+  const test = br.test
   vi.doMock('../../adapters/storage', async (real) => {
     const mod = await real<typeof import('../../adapters/storage')>()
     return {
@@ -130,7 +136,9 @@ function ownStorage() {
               if (fail.until) await fail.until
               throw new Error('the disk did not answer')
             }
-            return port.putBackSaid?.(id)
+            const out = await port.putBackSaid?.(id)
+            slow.saids.push(tab)
+            return out
           },
           exportJson: async () => {
             const held = slow.exporting?.tab === tab ? slow.exporting : null
@@ -189,7 +197,7 @@ function ownStorage() {
       createDexieOutboxLedger: (): OutboxLedger => {
         const ledger = mod.createDexieOutboxLedger()
         const count = { writes: 0 }
-        br.ledgers.push(count)
+        if (test === br.test) br.ledgers.push(count)
         const out: Record<string, unknown> = { ...ledger }
         for (const key of writes) {
           const write = ledger[key] as (...a: unknown[]) => Promise<void>
@@ -473,6 +481,7 @@ beforeEach(async () => {
   br.pages.clear()
   br.calls = []
   br.ledgers = []
+  br.test++
   br.hold = null
   br.stamp = 0
   slow.next = slow.tab = null
@@ -482,6 +491,7 @@ beforeEach(async () => {
   slow.failSeatRead = null
   slow.failSaid = null
   slow.markReads.length = 0
+  slow.saids.length = 0
   slow.exporting = null
   copies.length = 0
   toasts.length = 0
@@ -1450,6 +1460,22 @@ async function putBackUnderWay(): Promise<unknown> {
   db.close()
   return row?.value ?? null
 }
+/** The minutes a put-back step's wait sets (putBackWaits), each one's run
+    in the order set, whatever the minute then runs (task 141 changes that).
+    Found by who sets them, so a test waits for them, never for a time. */
+function putBackMinutes() {
+  const realTimeout = globalThis.setTimeout
+  const set: (() => void)[] = []
+  const spy = vi.spyOn(globalThis, 'setTimeout').mockImplementation(((
+    run: () => void,
+    ms?: number,
+    ...rest: unknown[]
+  ) => {
+    if (ms === 60_000 && /\bputBackWaits\b/.test(new Error().stack ?? '')) set.push(run)
+    return realTimeout(run, ms, ...rest)
+  }) as typeof setTimeout)
+  return { minutes: () => [...set], restore: () => spy.mockRestore() }
+}
 /** the put-back whose import landed and whose line is still owed (task
     118's mark), read past any seat */
 async function putBackMark(): Promise<unknown> {
@@ -1630,28 +1656,22 @@ describe('two-tabs: a restore and its way back are the writer’s', () => {
   it("a put-back step that waits is tried again by the writer only: the old writer's minute does nothing", async () => {
     const { a } = await restoredInA()
     const b = await openTab()
-    const timers = vi.spyOn(globalThis, 'setTimeout')
-    const minutes = () =>
-      timers.mock.calls
-        .filter(([run, ms]) => ms === 60_000 && String(run).includes('resumePutBack'))
-        .map(([run]) => run)
+    const { minutes, restore } = putBackMinutes()
     try {
       /* A's import lands and its line is said; the mark's last step waits */
       slow.failSaid = { tab: tabNo.get(a)!, reached: false }
       await tapPutBack(a)
-      await landed()
+      await until(() => minutes().length === 1, "A's try in a minute")
       expect(mewSaid(a.getState().chat, /step waiting/)).toHaveLength(1)
-      expect(minutes(), "A's try in a minute").toHaveLength(1)
       /* B takes the seat before the minute, and its own last step waits */
       slow.failSaid = { tab: tabNo.get(b)!, reached: false }
       await b.getState().takeOverHere()
       await until(() => a.getState().writerSeat === 'follower', 'A follows')
-      await landed()
-      expect(minutes(), "B's try in a minute").toHaveLength(2)
+      await until(() => minutes().length === 2, "B's try in a minute")
       expect(await putBackMark()).not.toBeNull()
       /* A's minute comes: a tab that no longer writes does nothing, and
          does not look for a put-back */
-      const [aMinute, bMinute] = minutes() as (() => void)[]
+      const [aMinute, bMinute] = minutes()
       const aReads = () => slow.markReads.filter((t) => t === tabNo.get(a)).length
       const looked = aReads()
       aMinute()
@@ -1661,26 +1681,23 @@ describe('two-tabs: a restore and its way back are the writer’s', () => {
       expect(minutes(), 'A tries no more').toHaveLength(2)
       /* B's minute: the writer finishes it */
       bMinute()
-      await until(() => slow.failSaid === null, 'B tried')
+      await until(() => slow.saids.includes(tabNo.get(b)!), "B's last step went through")
       await landed()
+      expect(slow.saids, 'only B finished a step').toEqual([tabNo.get(b)!])
       expect(await putBackMark(), 'B finished it').toBeNull()
       const kept = await stored()
       expect(mewSaid(kept.chat, /^Put back/), 'said once').toHaveLength(1)
       expect(mewSaid(kept.chat, /step waiting/), 'the wait said once').toHaveLength(1)
       expect(kept.blocks.map((x) => x.id).sort()).toEqual(['gym', 'report', 'review'])
     } finally {
-      timers.mockRestore()
+      restore()
     }
   })
 
   it('a put-back step that fails after the seat moved is the new writer’s: no line, no try in a minute', async () => {
     const { a } = await restoredInA()
     const b = await openTab()
-    const timers = vi.spyOn(globalThis, 'setTimeout')
-    const minutes = () =>
-      timers.mock.calls.filter(
-        ([run, ms]) => ms === 60_000 && String(run).includes('resumePutBack')
-      )
+    const { minutes, restore } = putBackMinutes()
     try {
       let fail = () => {}
       slow.failSaid = {
@@ -1694,13 +1711,15 @@ describe('two-tabs: a restore and its way back are the writer’s', () => {
       await until(() => a.getState().writerSeat === 'follower', 'A follows')
       fail()
       await tapping
+      /* B's start finishes the step that waited */
+      await until(() => slow.saids.includes(tabNo.get(b)!), "B's start finished the step")
       await landed()
       expect(mewSaid(a.getState().chat, /step waiting/), 'A says nothing of it').toEqual([])
       expect(minutes(), 'A tries nothing in a minute').toEqual([])
       expect(await putBackMark(), "B's start finished it").toBeNull()
       expect(mewSaid((await stored()).chat, /^Put back/)).toHaveLength(1)
     } finally {
-      timers.mockRestore()
+      restore()
     }
   })
 
