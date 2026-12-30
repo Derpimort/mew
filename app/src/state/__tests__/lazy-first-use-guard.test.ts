@@ -24,8 +24,11 @@ const LAZY: { module: string; loader: string }[] = [
   { module: 'adapters/calendar/ics.ts', loader: 'state/store.ts' },
   { module: 'adapters/calendar/allDay.ts', loader: 'state/store.ts' },
   { module: 'state/seed.ts', loader: 'state/store.ts' },
+  { module: 'adapters/model/tools.ts', loader: 'state/store.ts' },
   { module: 'domain/mover.ts', loader: 'state/store.ts' },
   { module: 'state/backupCare.ts', loader: 'state/store.ts' },
+  /* task 185: the sample pass, loaded at a start whose memory may hold one */
+  { module: 'domain/sampleHistory.ts', loader: 'state/store.ts' },
   { module: 'adapters/desktopShell.ts', loader: 'adapters/desktop.ts' },
   { module: 'ui/components/CommandPalette.tsx', loader: 'ui/components/CommandPaletteHost.tsx' },
   { module: 'ui/components/GlobalSearch.tsx', loader: 'ui/components/CommandPaletteHost.tsx' },
@@ -43,6 +46,11 @@ const LAZY: { module: string; loader: string }[] = [
   { module: 'ui/components/allDayLane.ts', loader: 'ui/pages/MainPage.tsx' },
   { module: 'ui/components/lanes.ts', loader: 'ui/pages/MainPage.tsx' },
   { module: 'ui/components/hoverPreview.ts', loader: 'ui/pages/MainPage.tsx' },
+  /* VIEW 5: the drawing of an option's picture, loaded on the first hover or
+     focus on an option (ui/focus/ghostLoad.ts) */
+  { module: 'ui/focus/ghostDrawing.ts', loader: 'ui/focus/ghostLoad.ts' },
+  { module: 'ui/focus/ghostLayers.tsx', loader: 'ui/focus/ghostLoad.ts' },
+  { module: 'ui/focus/ghostModel.ts', loader: 'ui/focus/ghostLoad.ts' },
   /* PERF 17: the key probe, which only the key screens (Onboarding, opened from
      MainPage; Settings) import. The build's `app` group takes every module on
      the entry's static chain, so this guard is what keeps it in their chunk. */

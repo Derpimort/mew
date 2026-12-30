@@ -281,8 +281,14 @@ export const NUDGES: NudgeDef[] = [
       const left = c.live.openToday
       const tail =
         left === 0 ? ' The day is clear — rest is earned.' : left === 1 ? ' One to go.' : ''
+      /* task 88: a block of another day counts for that day: today's count
+         speaks for today's blocks only */
+      const day = c.justCompleted!.dayKey
       return {
-        body: `That's a mew — ${spell(n)} today.${tail}`,
+        body:
+          day === c.todayKey
+            ? `That's a mew — ${spell(n)} today.${tail}`
+            : `That's a mew for ${fmtDowLong(day)}.`,
         footnote: `Progress on meaningful work is the strongest motivator there is. (Amabile & Kramer, 2011)`,
         actions: [],
         payload: { blockId: c.justCompleted!.id },
@@ -410,7 +416,8 @@ export const NUDGES: NudgeDef[] = [
           { id: 'take', label: `Take ${take}`, kind: 'primary' },
           { id: 'keep', label: 'Keep going', kind: 'secondary' },
         ],
-        payload: { durMin: take },
+        /* doneId: the Done this offer answers (task 88 browser walk, finding A, as ruled) */
+        payload: { durMin: take, doneId: c.justCompleted!.id },
         key: c.todayKey,
       }
     },
@@ -431,7 +438,13 @@ export const NUDGES: NudgeDef[] = [
           { id: 'pull', label: 'Pull it in', kind: 'primary' },
           { id: 'leave', label: 'Leave the gap', kind: 'secondary' },
         ],
-        payload: { kind: n.kind, id: n.id, title: n.title, durMin: n.durMin },
+        payload: {
+          kind: n.kind,
+          id: n.id,
+          title: n.title,
+          durMin: n.durMin,
+          doneId: c.justCompleted!.id,
+        },
         key: n.id,
       }
     },

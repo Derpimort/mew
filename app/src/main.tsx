@@ -1,3 +1,5 @@
+/* first: zod's config, ahead of any chunk that carries zod (SEC 3 rider) */
+import './adapters/model/zodJitless'
 import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
 import './ui/tailwind.css'

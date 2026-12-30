@@ -34,6 +34,7 @@ import { useGridDrag } from './useGridDrag'
 import { rovingFocusId } from './orbitGeometry'
 import { applyWeekKey, blockAriaLabel, weekFocusOrder, weekKeyIntent } from './weekKeys'
 import { BlockCard } from './BlockCard'
+import { WeekGhosts } from '../focus/WeekGhosts'
 import {
   LANE_LINE_PX,
   laneBoxPx,
@@ -598,6 +599,8 @@ export function WeekColumns() {
                   </div>
                 )
               })}
+              {/* VIEW 5: the day a pointed-at option would make, on this day */}
+              <WeekGhosts dayKey={k} H={H} />
               {isToday && <div className="nxb-now" style={{ top: nxwY(nowH, H) }} />}
             </div>
           )
@@ -683,7 +686,9 @@ export function WeekColumns() {
         {card ? (
           <BlockCard
             variant="dock"
-            block={card}
+            /* task 88: the dock shows the block as it is now, so a Done
+               tapped here turns the card to the done block's own actions */
+            block={allBlocks.find((b) => b.id === card.id) ?? card}
             isNow={live.current?.id === card.id}
             pinned={pinnedId === card.id}
             onClose={() => {
