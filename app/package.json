@@ -36,6 +36,7 @@
     "shoot:oauth": "node scripts/shoot-oauth.mjs",
     "shoot:one-writer": "node scripts/shoot-one-writer.mjs",
     "shoot:review": "node scripts/shoot-review.mjs",
+    "shoot:keys": "node scripts/shoot-keys.mjs",
     "shoot:readable": "node scripts/shoot-readable.mjs",
     "shoot:rescue": "node scripts/shoot-rescue.mjs",
     "shoot:sustenance": "node scripts/shoot-sustenance.mjs",
