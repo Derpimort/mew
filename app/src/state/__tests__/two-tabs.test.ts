@@ -619,13 +619,20 @@ async function openTab(): Promise<Store> {
 }
 /** what the stores hand to storage has landed */
 const landed = () => new Promise((r) => setTimeout(r, 30))
+/* up to 6 s of real time: a loaded CI runner took more than 2 s for an
+   outbox's boot to land a rule (4aa5cd6, run 52770394556); what is waited
+   for is still the thing checked, so the green path is as fast as before */
 async function waitFor(ok: () => boolean) {
-  for (let i = 0; i < 200 && !ok(); i++) await new Promise((r) => setTimeout(r, 10))
+  for (let i = 0; i < 600 && !ok(); i++) await new Promise((r) => setTimeout(r, 10))
 }
 async function until(ok: () => boolean, what: string) {
   await waitFor(ok)
   expect(ok(), what).toBe(true)
 }
+
+/* every row may wait for real work (a chunk, an outbox's boot) under a
+   loaded runner: the file's rows get room for the waits above */
+vi.setConfig({ testTimeout: 20_000 })
 
 beforeEach(async () => {
   vi.useFakeTimers({ toFake: ['Date'] })
