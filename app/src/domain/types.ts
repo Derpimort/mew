@@ -761,6 +761,9 @@ export interface ScheduleIntent {
     halfDay?: boolean
     /** the rest of a range past midnight: its bends are said on the first piece */
     continues?: boolean
+    /** the day came from a date the owner said ("on the 3rd"): the receipt
+        names the date (task 144) */
+    dated?: boolean
   }[]
   frees?: { dayKey: string; startMin: number; endMin: number; label: string }[]
   /** the keyless floor's plan: what the line said past the blocks it placed

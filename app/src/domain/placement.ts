@@ -90,12 +90,13 @@ export function dayLabel(key: string, todayKey: string): string {
   return w === 'today' || w === 'tomorrow' ? w : dayInWords(key, todayKey)
 }
 
-/** "today 22:00–23:00"; an end at the day's close reads "midnight" */
+/** "today 22:00–23:00"; an end at the day's close reads "midnight", and an
+    end past it reads its clock time ("today 23:30–0:30"), as the receipt does */
 export function placementLabel(
   p: Pick<Placement, 'dayKey' | 'startMin' | 'endMin'>,
   todayKey: string
 ) {
-  const end = p.endMin >= DAY_MIN ? 'midnight' : fmtTime(p.endMin)
+  const end = p.endMin === DAY_MIN ? 'midnight' : fmtTime(p.endMin)
   return `${dayLabel(p.dayKey, todayKey)} ${fmtTime(p.startMin)}–${end}`
 }
 

@@ -579,6 +579,96 @@ describe('PLANNER slice 6 — the day planner loads after first paint', () => {
     }
   })
 
+  it("while the planner chunk is out, a way back's tap waits for it, then puts back the slot and keeps the rename (task 170)", async () => {
+    let fail = true
+    vi.doMock('../../domain/dayProposal', async (importOriginal) => {
+      if (fail) throw new Error('chunk load failed')
+      return importOriginal()
+    })
+    try {
+      const { useMew } = await coldStore(TUE(9, 0), true)
+      const lunch = {
+        id: 'lunch',
+        title: 'Lunch',
+        tag: 'private' as const,
+        dayKey: TODAY,
+        startMin: 12 * 60,
+        endMin: 12 * 60 + 45,
+        protected: false,
+        status: 'open' as const,
+        calendarRefs: [],
+        estimateSource: 'user' as const,
+      }
+      /* the drift moved Lunch to 13:00 and the owner renamed it since; the
+         offer as the last session left it in chat */
+      const live = { ...lunch, title: 'Team lunch', startMin: 13 * 60, endMin: 13 * 60 + 45 }
+      const offer = {
+        id: 'drift-offer',
+        role: 'mew' as const,
+        body: 'Moved Lunch to 13:00 to make room for report.',
+        ts: TUE(8, 50).getTime(),
+        choices: [
+          {
+            id: 'drift-back',
+            label: 'put Lunch back',
+            reply: 'put the Lunch back',
+            appliesPreview: true,
+            preview: {
+              v: 1 as const,
+              todayKey: TODAY,
+              notes: [],
+              ghosts: [
+                {
+                  kind: 'move' as const,
+                  blockId: 'lunch',
+                  title: 'Lunch',
+                  tag: 'private' as const,
+                  dayKey: TODAY,
+                  startMin: 12 * 60,
+                  endMin: 12 * 60 + 45,
+                  from: { dayKey: TODAY, startMin: 13 * 60, endMin: 13 * 60 + 45 },
+                  restores: lunch,
+                },
+              ],
+            },
+          },
+        ],
+      }
+      useMew.setState({ blocks: [live], chat: [offer] })
+      const said = () =>
+        useMew
+          .getState()
+          .chat.filter((m) => m.role === 'mew')
+          .at(-1)!.body
+      const chip = () =>
+        useMew
+          .getState()
+          .chat.find((m) => m.id === offer.id)!
+          .choices!.find((c) => c.id === 'drift-back')!
+      /* the tap tries the load; while it fails, the reload line, the week as
+         it is, and the chip live */
+      await useMew.getState().pickChoice(offer.id, 'drift-back')
+      expect(said()).toBe(
+        'The day planner is one reload away: reloading MEW brings it, and the week stays as it is.'
+      )
+      expect(useMew.getState().blocks).toEqual([live])
+      expect(chip().picked).toBeFalsy()
+      /* once the chunk can land, the same tap loads it: the slot goes back
+         and the new name stays */
+      fail = false
+      await useMew.getState().pickChoice(offer.id, 'drift-back')
+      expect(useMew.getState().blocks).toEqual([
+        { ...live, startMin: 12 * 60, endMin: 12 * 60 + 45 },
+      ])
+      expect(said()).toBe(
+        'Back where it was — Team lunch 12:00–12:45. Your changes since stay: its new name.'
+      )
+      expect(said()).not.toMatch(NEGATION)
+    } finally {
+      vi.doUnmock('../../domain/dayProposal')
+    }
+  })
+
   it('a series made while the planner chunk fails says its clash once a later load lands (task 132)', async () => {
     let fail = true
     vi.doMock('../../domain/dayProposal', async (importOriginal) => {

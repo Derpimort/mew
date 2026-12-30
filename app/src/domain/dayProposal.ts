@@ -27,7 +27,7 @@
 
 import { aboutText, bentLine, fitCheck, unionMin, type FitReport } from './fit'
 import { dowOf, spanText } from './ledger'
-import { inferTag } from './parse'
+import { inferTag } from './parseWords'
 import { lifeTag } from './lifeTag'
 import { heldOn, proposalDay, rankFor, workStopMin } from './plannerTerms'
 import { matchesPref, parseTimeValue, type LearnedRule } from './prefs'
