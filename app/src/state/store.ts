@@ -4452,6 +4452,24 @@ export const useMew = create<MewState>((set, get) => {
           keepNotes = [...keepNotes.filter((n) => n.kind !== 'order'), orderAlt.note]
         }
       }
+      /* a stated time already passed today lands as asked, named, and the same
+         span tomorrow waits as the one-tap alternative */
+      if (!auto && !bg && !alternative && landKey === todayKey && placed.startMin < minOfDay(now)) {
+        landNotes = [
+          ...landNotes,
+          { kind: 'passed', text: `${fmtTime(placed.startMin)} has already passed today` },
+        ]
+        alternative = {
+          dayKey: addDaysKey(todayKey, 1),
+          startMin: placed.startMin,
+          endMin: placed.endMin,
+          score: 0,
+          why: '',
+          tier: 'other-day',
+          notes: [],
+        }
+        keepNotes = []
+      }
       if (alternative) alternatives.push({ placedId: placed.id, alternative, notes: keepNotes })
       lines.push(
         `${landKey === todayKey ? 'today' : fmtDowLong(landKey)} ${fmtTime(placed.startMin)}–${fmtTime(placed.endMin)} is held for ${p.title}${week.isBackground(placed) ? ' (running in the background)' : ''}${credit ? ` — ${credit}` : applied.length ? ' (your standing rule)' : usual ? ' (your usual)' : ''}${placed.due != null ? ` · due ${fmtTime(placed.due)}` : ''}${pickAfter && !named ? ` — ${orderKeptText(pickAfter)}` : ''}${landNotes.length ? ` — ${notesText(landNotes)}` : ''}${clashPart}${alternative ? `; the other option is ${placementLabel(alternative, todayKey)}${dayWord(alternative.dayKey, todayKey) ? ', one tap away on screen' : ''}` : ''}`

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { extractSeriesScope, parseCommand } from '../parse'
+import { dayKey } from '../time'
 
 // Tuesday, June 9 2026 — the design's canonical day.
 const NOW = new Date(2026, 5, 9, 9, 40)
@@ -786,5 +787,109 @@ describe('the day proposal (PLANNER slice 6)', () => {
       'paperwork',
       'call the bank',
     ])
+  })
+})
+
+/* A time range the owner states lands where it says: each form, on today,
+   tomorrow, a weekday and a date, with and without "for <title>". Read as
+   { dayKey, startMin, endMin, title } from NOW (Tuesday, June 9, 9:40).
+   Before task 71's fix every case in this table read wrong (64 of 64): the
+   range forms lost their time or kept it in the title, and the verbless
+   forms went to chat or to the inbox.
+   Already right then: a start with "at" behind the verb, pinned below as
+   the two "already right" cases. The last case here, words that only look
+   like a time, read right before and after. */
+describe('the keyless floor reads a stated time where it says', () => {
+  const keyOf = (offset = 0) => dayKey(new Date(2026, 5, 9 + offset))
+  const landed = (text: string) => {
+    const out = parseCommand(text, NOW)
+    return out.kind === 'plan'
+      ? out.places!.map((p) => ({
+          dayKey: keyOf(p.dayOffset),
+          startMin: p.startMin,
+          endMin: p.startMin! + (p.durationMin ?? 60),
+          title: p.title,
+        }))
+      : out
+  }
+  const DAYS: [string, string][] = [
+    ['today', keyOf(0)],
+    ['tomorrow', keyOf(1)],
+    ['friday', keyOf(3)],
+    ['on june 15', keyOf(6)],
+  ]
+  /* the form, where the title goes ("…" before the day, or "for" after it), the span */
+  const FORMS: [string, number, number][] = [
+    ['block 14:00 to 15:00', 840, 900],
+    ['14:00-15:00', 840, 900],
+    ['from 2 to 3pm', 840, 900],
+    ['2pm to 3:30pm', 840, 930],
+    ['at 14:00 for 1h', 840, 900],
+    ['1h at 2pm', 840, 900],
+    ['14-15', 840, 900],
+  ]
+  const TABLE = FORMS.flatMap(([form, startMin, endMin]) =>
+    DAYS.flatMap(([day, key]) => [
+      [`${form} ${day} for paperwork`, key, startMin, endMin] as const,
+      [`${form} paperwork ${day}`, key, startMin, endMin] as const,
+    ])
+  )
+  it.each(TABLE)('"%s" -> %s %i-%i paperwork', (text, key, startMin, endMin) => {
+    expect(landed(text)).toEqual([{ dayKey: key, startMin, endMin, title: 'paperwork' }])
+  })
+
+  it.each([
+    ['block 1h at 2pm for paperwork', keyOf(0), 840, 900],
+    ['block paperwork at 14:00 friday', keyOf(3), 840, 900],
+  ] as const)('already right before the fix: "%s" -> %s %i-%i', (text, key, startMin, endMin) => {
+    expect(landed(text)).toEqual([{ dayKey: key, startMin, endMin, title: 'paperwork' }])
+  })
+
+  it.each([
+    ['block 12pm to 1pm for lunch', 720, 780, 'lunch'],
+    ['block 12am to 1am for backup', 0, 60, 'backup'],
+    ['block backup at 12am for 1h', 0, 60, 'backup'],
+    ['block review at 12pm for 30m', 720, 750, 'review'],
+    ['block 11-1 for lunch', 660, 780, 'lunch'],
+    ['block 20th of june 9:00-10:00 for taxes', 540, 600, 'taxes'],
+  ] as const)(
+    '12 am, 12 pm, a bare range and a day-month date: "%s"',
+    (text, startMin, endMin, title) => {
+      const [p] = landed(text) as {
+        dayKey: string
+        startMin: number
+        endMin: number
+        title: string
+      }[]
+      expect({ startMin: p.startMin, endMin: p.endMin, title: p.title }).toEqual({
+        startMin,
+        endMin,
+        title,
+      })
+    }
+  )
+
+  it('a range past midnight runs into the next day, one piece on each', () => {
+    expect(landed('block 23:00 to 01:00 tomorrow for deploy')).toEqual([
+      { dayKey: keyOf(1), startMin: 1380, endMin: 1439, title: 'deploy' },
+      { dayKey: keyOf(2), startMin: 0, endMin: 60, title: 'deploy' },
+    ])
+  })
+
+  it('an end before the start by more than half a day is asked about, in one line', () => {
+    expect(parseCommand('block 15:00 to 14:00 today for paperwork', NOW)).toEqual({
+      kind: 'chat',
+      reply:
+        '"15:00 to 14:00" ends before it starts. Did you mean 14:00–15:00? "block 14:00 to 15:00 for paperwork" puts it there.',
+    })
+  })
+
+  it('words that only look like a date or a range stay the title', () => {
+    expect(parseCommand('block 3 marbles', NOW).places![0].title).toBe('3 marbles')
+    expect(parseCommand('block 1-2h for reading', NOW).places![0]).toMatchObject({
+      title: 'reading',
+      durationMin: 120,
+    })
+    expect(parseCommand('block 1-2h for reading', NOW).places![0].startMin).toBeUndefined()
   })
 })

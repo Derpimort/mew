@@ -3,7 +3,7 @@
    produces the same ScheduleIntent through strict tool use. */
 
 import type { ScheduleIntent, Tag } from './types'
-import { dayKey, fromDayKey, weekdayOffset } from './time'
+import { dayKey, fmtTime, fromDayKey, weekdayOffset } from './time'
 import { parseClockRange } from './split'
 import { parseBudget, parseFlex, parsePlannerPref, parsePriorityList } from './planPrefs'
 
@@ -174,6 +174,75 @@ function parseDuration(text: string): number | null {
   const m = text.match(/\b(\d+)\s*m(?:in(?:utes?)?)?\b/i)
   if (m) return Number(m[1])
   return null
+}
+
+/* The times an owner states for a block, read once: a clock range ("14:00 to
+   15:00", "from 2 to 3pm", "14-15"), a length said with "for" ("at 14:00 for
+   1h"), and a date ("june 12", "12th of june": its next one). A bare range hour from 1 to 7 is the
+   afternoon, the way a due time reads, and a bare end at or before its start
+   is half a day on ("11-1"). A range past midnight runs into the next day
+   (`next`: its minutes there); an end before the start by over half a day is
+   asked about (`flip`). Each phrase read leaves `rest`, so the title is what
+   is left. */
+const CLOCK = '(\\d{1,2})(?::(\\d\\d))?\\s*(am|pm)?'
+const SPAN_RE = new RegExp(
+  `\\b(from\\s+)?${CLOCK}\\s*(-|–|—|to|until|till)\\s*${CLOCK}(?![\\d:hm])`,
+  'i'
+)
+const MON =
+  '(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\\.?'
+const DATE_RE = new RegExp(
+  `\\b(?:on\\s+)?(?:the\\s+)?(?:(${MON})\\s+(\\d{1,2})(?:st|nd|rd|th)?|(\\d{1,2})(?:st|nd|rd|th)?\\s+(?:of\\s+)?(${MON}))\\b`,
+  'i'
+)
+interface Stated {
+  rest: string
+  offset?: number
+  start?: number
+  dur?: number
+  next?: number
+  flip?: [number, number]
+}
+function readStated(text: string, now: Date): Stated {
+  const out: Stated = { rest: text }
+  const d = text.match(DATE_RE)
+  if (d) {
+    const mon =
+      'janfebmaraprmayjunjulaugsepoctnovdec'.indexOf((d[1] ?? d[4]).slice(0, 3).toLowerCase()) / 3
+    const day = +(d[2] ?? d[3])
+    const today = new Date(now.getFullYear(), now.getMonth(), now.getDate())
+    let at = new Date(now.getFullYear(), mon, day)
+    if (at < today) at = new Date(now.getFullYear() + 1, mon, day)
+    if (at.getDate() === day) {
+      out.offset = Math.round((at.getTime() - today.getTime()) / 864e5)
+      out.rest = text.replace(d[0], ' ')
+    }
+  }
+  const r = out.rest.match(SPAN_RE)
+  if (r) {
+    const [, , h1, m1, a1, , h2, m2, a2] = r.map((x) => x?.toLowerCase())
+    const bare = !a1 && !a2 && !m1 && !m2 && +h1 < 13 && +h2 < 13
+    const at = (h: number, m: number, ap?: string) =>
+      h > (ap ? 12 : 23) || m > 59
+        ? NaN
+        : (ap ? (h % 12) + (ap === 'pm' ? 12 : 0) : bare && h > 0 && h < 8 ? h + 12 : h) * 60 + m
+    let s = at(+h1, +(m1 ?? 0), a1 ?? a2)
+    let e = at(+h2, +(m2 ?? 0), a2)
+    if (!a1 && a2 && s >= e) s = at(+h1, +(m1 ?? 0), a2 === 'pm' ? 'am' : 'pm')
+    if (bare && e <= s) e += 720
+    if (s >= 0 && e >= 0) {
+      out.rest = out.rest.replace(r[0], ' ')
+      if (e > s) [out.start, out.dur] = [s, e - s]
+      else if (e + 1440 - s <= 720) [out.start, out.dur, out.next] = [s, 1439 - s, e]
+      else out.flip = [s, e]
+    }
+  }
+  const f = out.rest.match(/\bfor\s+(\d+(?:\.\d+)?\s*(?:h|hours?|m|min|minutes?))\b/i)
+  if (f) {
+    out.dur ??= parseDuration(f[1]) ?? undefined
+    out.rest = out.rest.replace(f[0], ' ')
+  }
+  return out
 }
 
 function parsePart(text: string): { start: number; end: number; matched: string } | null {
@@ -1513,10 +1582,21 @@ function parseCommandInner(text: string, now: Date): ScheduleIntent {
     /* "block thursday morning for the deck" · "block 2h for X [tomorrow] [at 9]" · "schedule X thursday at 9"
        — and verb-less asks whose cues make the intent unmistakable:
        "swap iphone 3h in the background due 1pm" (duration + background/due) */
-    const blockM = cl.match(/^(?:block|schedule|add|hold|plan)\s+(.+)$/)
-    const cueM = !blockM && parseDuration(cl) != null && (BG_CUE.test(cl) || DUE_CUE.test(cl))
+    const st = readStated(clause, now)
+    const blockM = st.rest
+      .trim()
+      .toLowerCase()
+      .match(/^(?:block|schedule|add|hold|plan)(?:\s+(.+))?$/)
+    /* a stated range, or a time with its length ("1h at 2pm paperwork"), is
+       a block too, said without the verb */
+    const cueM =
+      !blockM &&
+      (st.start != null ||
+        st.flip != null ||
+        ((st.dur ?? parseDuration(cl)) != null &&
+          (parseTime(cl) != null || BG_CUE.test(cl) || DUE_CUE.test(cl))))
     if (blockM || cueM) {
-      let rest = blockM ? blockM[1] : clause
+      let rest = blockM ? (blockM[1] ?? '') : st.rest
       let title: string
       const forM = rest.match(/^(.*?)\s+for\s+(.+)$/)
       const eveningM = clause.match(EVENING_CUE)
@@ -1528,15 +1608,23 @@ function parseCommandInner(text: string, now: Date): ScheduleIntent {
         /* "schedule the deck thursday morning" — title is what's left after day/part/time words */
         title = stripTimeWords(stripAttentionWords(unEvening(rest)))
       }
-      const day = parseDayOffset(clause, now)
-      const time = parseTime(clause)
+      const dayOffset = st.offset ?? parseDayOffset(clause, now)?.offset
+      const time = st.start ?? parseTime(clause)
       /* an evening cue with no clock time is the evening window (#117) */
       const evening = eveningM != null && time == null
       const part = evening ? null : parsePart(clause)
       const due = parseDue(clause)
       const background = BG_CUE.test(clause)
-      const dur = parseDuration(rest) ?? parseDuration(clause)
-      title = cleanTitle(title)
+      const dur = st.dur ?? parseDuration(rest) ?? parseDuration(clause)
+      /* "block 14:00 to 15:00 for paperwork": with the range read, "for" leads */
+      title = cleanTitle(title.replace(/^\s*for\s+/i, ''))
+      if (st.flip) {
+        const [a, b] = st.flip.map(fmtTime)
+        return {
+          kind: 'chat',
+          reply: `"${a} to ${b}" ends before it starts. Did you mean ${b}–${a}? "block ${b} to ${a}${title ? ` for ${title}` : ''}" puts it there.`,
+        }
+      }
       if (!title) continue
       places.push({
         title,
@@ -1545,7 +1633,7 @@ function parseCommandInner(text: string, now: Date): ScheduleIntent {
            distinguishable from an explicit "today" — the plan-mode route only
            fires on truly un-pinned items. Every consumer defaults absent to 0
            (runIntent `?? 0`), so classic placement is byte-unchanged. */
-        dayOffset: day?.offset,
+        dayOffset,
         startMin: time ?? part?.start,
         endMin: time != null || part == null ? undefined : part.end,
         durationMin: dur ?? (part && time == null ? part.end - part.start : undefined), // unstated stays open for duration prefs; place() still defaults 60
@@ -1555,6 +1643,16 @@ function parseCommandInner(text: string, now: Date): ScheduleIntent {
         ...(evening ? { window: 'evening' as const } : {}),
         ...(evening && /after\s+dinner/i.test(eveningM![0]) ? { afterDinner: true } : {}),
       })
+      /* past midnight: the rest of the range on the next day */
+      if (st.next)
+        places.push({
+          title,
+          tag: inferTag(title),
+          dayOffset: (dayOffset ?? 0) + 1,
+          startMin: 0,
+          durationMin: st.next,
+          protected: true,
+        })
       continue
     }
 
