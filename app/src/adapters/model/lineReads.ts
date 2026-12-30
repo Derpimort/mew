@@ -1,10 +1,11 @@
 /* Task 144: what the keyless floor reads in a line before the grammar, and
    the two reads after it, from ui-tester-view's check of #292 (each sentence
-   typed on Wednesday 2026-12-30 at 08:30). The floor loads this module in its
-   own chunk; while it stays out, the grammar reads the line as before. */
+   typed on Wednesday 2026-12-30 at 08:30). It rides the keyless floor's
+   chunk with the grammar (PERF 8, task 119). */
 
 import { normTitle } from '../../domain/insights'
-import { inferTag, parseCommand as ruleParse } from '../../domain/parse'
+import { parseCommand as ruleParse } from '../../domain/parse'
+import { inferTag } from '../../domain/parseWords'
 import { addDaysKey, dayKey, dayWord, fmtShortDate, fmtTime } from '../../domain/time'
 import type { ScheduleIntent } from '../../domain/types'
 import { CHOICES_POSTED } from './choicesPosted'

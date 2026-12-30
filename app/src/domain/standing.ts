@@ -3,7 +3,7 @@
    store reads), so none of it rides in the main chunk. */
 
 import { normTitle } from './insights'
-import { workThing } from './parse'
+import { workThing } from './parseWords'
 import { matchesPref, parseDurationValue, parseTimeValue } from './prefs'
 import { addDaysKey, dayKey as keyOf, fmtTime, fromDayKey, mondayOf } from './time'
 import type { Block, Dow, PrefPayload, PrefSpec } from './types'
