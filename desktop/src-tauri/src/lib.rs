@@ -36,8 +36,9 @@ async fn apply_update(state: tauri::State<'_, PendingUpdate>) -> Result<(), Stri
    the shell — the webview's notification click route (#216) invokes it
    without any extra core:window capability grants. Best-effort on purpose:
    a window op the platform refuses must never surface as an error. The tray
-   routes (#283) and a second launch (task 187, the single-instance plugin in
-   run) share this exact logic, so it lives in a plain fn. */
+   routes (#283), a second launch (task 187, the single-instance plugin in
+   run) and a Dock reopen on macOS (run's RunEvent::Reopen) share this exact
+   logic, so it lives in a plain fn. */
 fn focus_main(app: &AppHandle) {
     if let Some(win) = app.get_webview_window("main") {
         let _ = win.show();
@@ -557,6 +558,21 @@ pub fn run() {
         .expect("error while launching MEW");
 
     app.run(|handle, event| {
+        /* macOS: opening MEW from the Dock or Finder while it runs starts no
+           second process; the system asks this one to reopen. With the window
+           hidden to the tray there is no visible window, and the system shows
+           none by itself, so MEW brings it forward here, as a second launch
+           does on Windows and Linux (task 187) */
+        #[cfg(target_os = "macos")]
+        {
+            if let tauri::RunEvent::Reopen {
+                has_visible_windows: false,
+                ..
+            } = event
+            {
+                focus_main(handle);
+            }
+        }
         if let tauri::RunEvent::Exit = event {
             claude::kill_on_exit(handle);
             if let Ok(mut server) = handle.state::<mcp::McpServerState>().0.try_lock() {

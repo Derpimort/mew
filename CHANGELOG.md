@@ -195,8 +195,8 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
 ### Fixed
 
 - On the desktop, MEW runs once. Opening it again while it sits in the tray (the Start menu, a
-  shortcut, or the installer's "run now") brings the running window forward, and your brain keeps
-  one MEW reading and writing it.
+  shortcut, the Dock, or the installer's "run now") brings the running window forward, and your
+  brain keeps one MEW reading and writing it.
 - Disconnecting a Google calendar removes each event MEW put there in one request: a sync that runs
   at the same moment leaves that calendar to the disconnect, which cleans it up and then forgets it.
 - A budget named for a kind of time counts every block of that kind. "At most 20h of work a week"
