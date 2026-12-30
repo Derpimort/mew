@@ -26,12 +26,20 @@ export function CommandPaletteHost() {
   const mod = useFirstUse(palette, open, paletteMissing)
 
   /* the keys pressed while the palette loaded, in order (a letter, 'Backspace',
-     'Enter' or 'Shift+Enter'); it starts empty on every open */
+     'Enter' or 'Shift+Enter'); it starts empty on every open. They belong to
+     the pane they were typed for: a hotkey for another pane while it loads
+     opens that pane empty. */
+  const mode = useMew((s) => s.commandPaletteMode)
   const [held, setHeld] = useState<readonly string[]>([])
   const [wasOpen, setWasOpen] = useState(open)
+  const [heldFor, setHeldFor] = useState(mode)
   if (open !== wasOpen) {
     setWasOpen(open)
     if (!open) setHeld([])
+  }
+  if (mode !== heldFor) {
+    setHeldFor(mode)
+    if (!mod) setHeld([])
   }
 
   /* ── global hotkeys (always listening, even while closed) ─────────── */

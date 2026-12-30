@@ -254,6 +254,38 @@ test.describe('PERF 1 — first use with the chunk cold', () => {
     expect(await palette(page).locator('.cmdk-toast').allTextContents()).toEqual([])
   })
 
+  /* the keys typed while it loads belong to the pane they were typed for: a
+     hotkey for another pane before the palette comes in opens that pane
+     empty, and the keys stay with the first */
+  test('a pane switched while the palette loads opens empty: the keys typed for the first pane stay there', async ({
+    page,
+  }) => {
+    let release!: () => void
+    const held = new Promise<void>((resolve) => (release = resolve))
+    await page.route(PALETTE_CHUNK, async (route) => {
+      await held
+      await route.continue()
+    })
+    await boot(page)
+    await composer(page).focus()
+    await page.keyboard.press('ControlOrMeta+k')
+    await page.keyboard.type('zzq')
+    await page.keyboard.press('Enter')
+    await page.keyboard.press('ControlOrMeta+Shift+c')
+    release()
+    await expect(palette(page).getByRole('tab', { name: 'capture' })).toHaveAttribute(
+      'aria-selected',
+      'true'
+    )
+    const input = palette(page).locator('.cmdk-input')
+    await expect(input).toHaveValue('')
+    /* a capture of zzq would say so in the toast: read once, as a waiting
+       check would outlast its 3 s */
+    expect(await palette(page).locator('.cmdk-toast').allTextContents()).toEqual([])
+    await page.keyboard.type('x')
+    await expect(input).toHaveValue('x')
+  })
+
   test('the weekly review opens from its chip', async ({ page }) => {
     /* Friday 2026-06-12 at 18:15: after the 17:30 wrap, so the boot tick offers
        the review; the seed's "Rest — earned" block is running */
