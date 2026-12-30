@@ -31,16 +31,31 @@ import { writesSettled } from '../pendingWrites'
 /* the positive-voice ratchet's negation pattern (positive-voice.test.ts) */
 const NEGATION = /\b(never|not|no|without|nothing|neither|nor|cannot)\b|\w+n't/i
 
-/* the remote calendar: what it lists, and no network */
-const remote = { events: [] as RemoteEvent[], calendars: [] as RemoteCalendar[] }
+/* the remote calendar: what it lists per calendar, what MEW writes to it,
+   and no network */
+const remote = {
+  events: [] as RemoteEvent[],
+  calendars: [] as RemoteCalendar[],
+  listed: [] as string[],
+  created: [] as { calId: string; title: string }[],
+  deleted: [] as { calId: string; eventId: string }[],
+}
 vi.mock('../../adapters/calendar/google', () => ({
   googleAccount: () => ({
     authorize: async () => {},
     listCalendars: async () => remote.calendars,
-    listEvents: async () => remote.events,
-    createEvent: async () => 'g-1',
+    listEvents: async (calId: string) => {
+      remote.listed.push(calId)
+      return remote.events.filter((e) => e.calId === calId)
+    },
+    createEvent: async (calId: string, body: { title: string }) => {
+      remote.created.push({ calId, title: body.title })
+      return `g-${remote.created.length}`
+    },
     updateEvent: async () => {},
-    deleteEvent: async () => {},
+    deleteEvent: async (calId: string, eventId: string) => {
+      remote.deleted.push({ calId, eventId })
+    },
   }),
 }))
 
@@ -60,6 +75,8 @@ const countedChunk = async (importOriginal: () => Promise<unknown>) => {
 type Store = typeof import('../store')
 let useMew: Store['useMew']
 const st = () => useMew.getState()
+/* the store as it first loads: a relaunch empties it to this, then hydrates */
+let pristine: ReturnType<Store['useMew']['getState']>
 
 const AT = new Date(2026, 5, 9, 9, 40) // Tuesday, June 9
 const TODAY = '2026-06-09'
@@ -120,9 +137,13 @@ beforeEach(async () => {
   vi.doMock('../calendarChunk', countedChunk)
   remote.events = []
   remote.calendars = []
+  remote.listed = []
+  remote.created = []
+  remote.deleted = []
   chunk.loads = 0
   chunk.failNext = false
   ;({ useMew } = await import('../store'))
+  pristine = useMew.getState()
 })
 afterEach(() => {
   vi.useRealTimers()
@@ -255,11 +276,14 @@ describe('PERF 7 — the calendar and settings actions, cold', () => {
     expect(chunk.loads).toBe(0)
 
     const tap = st().cycleVisibility(CAL, 'private')
-    /* the chunk is on its way: nothing changed yet */
+    /* the chunk is on its way: nothing changed yet, and the card's chunk
+       controls wait with the tap (round 3) */
     expect(visibility()).toBe('hidden')
+    expect(st().calendarLanding).toBe(true)
     await tap
     expect(chunk.loads).toBe(1)
     expect(visibility()).toBe('details')
+    expect(st().calendarLanding).toBe(false)
     expect(st().lastSyncAt).toBe(0)
 
     /* warm: the next tap acts in the same turn */
@@ -308,6 +332,8 @@ describe('PERF 7 — the calendar and settings actions, cold', () => {
     chunk.failNext = true
     await st().cycleVisibility(CAL, 'private')
     expect(st().settings).toBe(settingsBefore)
+    /* the card's controls free with the line */
+    expect(st().calendarLanding).toBe(false)
     /* the line is said where the tap was: the Settings calendar card shows
        calendarReload, whole, with the "reload MEW" chip (calendarCard.test) */
     expect(st().calendarReload).toBe(NOT_LOADED.calendarSettings)
@@ -368,6 +394,151 @@ describe('PERF 7 — the calendar and settings actions, cold', () => {
     await vi.waitFor(() => expect(st().lastSyncAt).toBe(AT.getTime() + 60_000))
     expect(st().syncError).toBeNull()
     expect(chunk.loads).toBe(2)
+  })
+
+  /* round 3 (ui-tester-focus, 5081): the tap that brings the chunk acts
+     first; the sync the chunk owed runs after it, on the calendars and the
+     matrix the tap leaves */
+  const WORK = 'work@example.com'
+  const FAMILY = 'family@example.com'
+  const workMeetings: RemoteEvent[] = [
+    {
+      eventId: 'w1',
+      calId: WORK,
+      title: 'Team standup',
+      dayKey: TODAY,
+      startMin: 600,
+      endMin: 615,
+    },
+    { eventId: 'w2', calId: WORK, title: 'Vendor call', dayKey: TODAY, startMin: 690, endMin: 720 },
+  ]
+  /** Work and Family connected, Work's two meetings in the week as an
+      earlier launch's sync left them. */
+  async function twoCalendars() {
+    await returning()
+    const live = (id: string, name: string) =>
+      ({ id, name, who: 'me', provider: 'google', kind: 'live', defaultTag: 'work' }) as const
+    const shown = { work: 'details', private: 'hidden', health: 'hidden' } as const
+    st().updateSettings({
+      calendars: [live(WORK, 'Google · Work'), live(FAMILY, 'Google · Family')],
+      matrix: { [WORK]: shown, [FAMILY]: shown },
+    })
+    remote.events = workMeetings
+    useMew.setState({
+      blocks: [
+        ...st().blocks,
+        ...workMeetings.map((e) => ({
+          ...anchor,
+          id: `meeting-${e.eventId}`,
+          title: e.title,
+          startMin: e.startMin,
+          endMin: e.endMin,
+          external: { calId: WORK, eventId: e.eventId },
+        })),
+      ],
+    })
+  }
+  /** a sync cut off from the chunk: one is owed */
+  async function cutOffSync() {
+    chunk.failNext = true
+    await st().syncNow()
+    expect(st().syncError).toBe(NOT_LOADED.calendarSync)
+    expect(remote.listed).toEqual([])
+  }
+  const syncRan = () =>
+    vi.waitFor(() => {
+      expect(st().lastSyncAt).toBe(AT.getTime())
+      expect(st().syncing).toBe(false)
+    })
+  const workGone = () => {
+    expect(st().settings.calendars.map((c) => c.id)).toEqual([FAMILY])
+    expect(titled('Team standup')).toBeUndefined()
+    expect(titled('Vendor call')).toBeUndefined()
+    expect(st().blocks.filter((b) => b.external?.calId === WORK)).toEqual([])
+  }
+
+  it('a disconnect that brings the chunk acts before the sync it owed: nothing of that calendar returns, and nothing of it is written to another', async () => {
+    await twoCalendars()
+    await cutOffSync()
+
+    await st().disconnectCalendar(WORK)
+    await syncRan()
+    /* the owed sync ran after the tap, on Family alone */
+    expect(remote.listed).toEqual([FAMILY])
+    workGone()
+
+    /* the next launch, and its sync: Work's meetings stay gone, and none
+       is written to Family */
+    useMew.setState(pristine, true)
+    await st().hydrate()
+    await st().syncNow()
+    workGone()
+    expect(remote.created.map((c) => c.title)).not.toContain('Team standup')
+    expect(remote.created.map((c) => c.title)).not.toContain('Vendor call')
+  })
+
+  it('a visibility tap that brings the chunk acts before the sync it owed: the holds it hides leave on that sync', async () => {
+    await returning()
+    st().updateSettings({
+      matrix: { [CAL]: { work: 'busy', private: 'hidden', health: 'hidden' } },
+    })
+    /* MEW's hold for Deep work, which an earlier sync put on the calendar */
+    remote.events = [
+      {
+        eventId: 'hold-anchor',
+        calId: CAL,
+        title: 'Busy',
+        dayKey: TODAY,
+        startMin: 540,
+        endMin: 600,
+        mewBlockId: 'anchor',
+      },
+    ]
+    await cutOffSync()
+
+    await st().cycleVisibility(CAL, 'work')
+    expect(st().settings.matrix[CAL].work).toBe('hidden')
+    /* the sync the tap asks for is the owed one, at once: the hold leaves */
+    await syncRan()
+    expect(remote.deleted).toEqual([{ calId: CAL, eventId: 'hold-anchor' }])
+  })
+
+  it('the card opening and a disconnect on the same load: the disconnect acts, then the owed sync', async () => {
+    await twoCalendars()
+    await cutOffSync()
+
+    const warm = st().warmCalendar()
+    const tap = st().disconnectCalendar(WORK)
+    await Promise.all([warm, tap])
+    await syncRan()
+    expect(chunk.loads).toBe(2)
+    expect(remote.listed).toEqual([FAMILY])
+    workGone()
+  })
+
+  it('a sync that brings the chunk reads the calendars once the taps that waited on the same load have acted', async () => {
+    await twoCalendars()
+    const sync = st().syncNow()
+    const tap = st().disconnectCalendar(WORK)
+    await Promise.all([sync, tap])
+    expect(chunk.loads).toBe(1)
+    expect(st().lastSyncAt).toBe(AT.getTime())
+    expect(remote.listed).toEqual([FAMILY])
+    workGone()
+  })
+
+  it('a connect that brings the chunk runs the sync it owed after the connect', async () => {
+    await returning()
+    remote.calendars = [
+      { id: 'studio@example.com', summary: 'Studio', primary: false, readOnly: false },
+    ]
+    await cutOffSync()
+
+    await st().connectGoogle()
+    expect(st().googlePicker).toEqual(remote.calendars)
+    await syncRan()
+    expect(remote.listed).toEqual([CAL])
+    expect(st().syncError).toBeNull()
   })
 
   it('a card line is settled when the chunk lands, whichever use brings it', async () => {

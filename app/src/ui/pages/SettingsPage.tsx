@@ -523,6 +523,9 @@ function CalendarsCard() {
   const lastSyncAt = useMew((s) => s.lastSyncAt)
   const syncError = useMew((s) => s.syncError)
   const calendarReload = useMew((s) => s.calendarReload)
+  /* a tap waiting for the calendar chunk: the chunk's controls wait with
+     it, so a second tap starts nothing (PERF 7 round 3) */
+  const landing = useMew((s) => s.calendarLanding)
   const warmCalendar = useMew((s) => s.warmCalendar)
   const [editing, setEditing] = useState<string | null>(null)
   const [askClientId, setAskClientId] = useState(false)
@@ -621,6 +624,8 @@ function CalendarsCard() {
                     type="button"
                     className={'vis-chip ' + VIS_CLASS[v]}
                     onClick={() => cycleVisibility(c.id, t)}
+                    disabled={landing}
+                    aria-busy={landing || undefined}
                     title="click to cycle details → busy → hidden"
                   >
                     {VIS_LABEL[v]}
@@ -717,6 +722,8 @@ function CalendarsCard() {
                 type="button"
                 className="vis-chip det"
                 onClick={() => cycleDefaultTag(editing)}
+                disabled={landing}
+                aria-busy={landing || undefined}
               >
                 {editingCal.defaultTag ?? 'work'}
               </button>
@@ -742,6 +749,8 @@ function CalendarsCard() {
                   disconnectCalendar(editing)
                   setEditing(null)
                 }}
+                disabled={landing}
+                aria-busy={landing || undefined}
               >
                 {editingCal.kind === 'import' ? 'remove import' : 'disconnect'}
               </button>
@@ -813,6 +822,8 @@ function CalendarsCard() {
               type="button"
               className="vis-chip det"
               onClick={() => addGoogleCalendar(c)}
+              disabled={landing}
+              aria-busy={landing || undefined}
             >
               + {c.summary}
               {c.readOnly ? ' (ro)' : ''}

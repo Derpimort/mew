@@ -1116,6 +1116,10 @@ export interface MewState {
       (as it shows a connect's or a sync's NOT_LOADED.calendarSync). Both
       settle when the chunk lands. */
   calendarReload: string | null
+  /** PERF 7 round 3: a Settings calendar tap waits for the calendar chunk.
+      The card's chunk controls wait with it (pressed, aria-busy), so a
+      second tap during the wait starts nothing; they free once it acts. */
+  calendarLanding: boolean
   /** Desktop pause (#25): google needs a fresh sign-in and the browser may
       only open on a deliberate click — Settings shows `reconnect` while true. */
   needsReconnect: boolean
@@ -2411,41 +2415,84 @@ export const useMew = create<MewState>((set, get) => {
     dismissedSet,
     storage,
   }
-  /** The calendar chunk's load. Once it lands, the card's reload line and a
-      connect's or sync's NOT_LOADED line are settled: what they named is in.
-      Callers ask `calendarLive.ready()` first, so a caller that finds the
-      chunk in goes on in the same turn. */
-  const loadCalendar = async () => {
-    const chunk = await calendarLive.load()
-    if (!chunk) return null
-    const { calendarReload, syncError } = get()
-    const syncWaited = syncError === NOT_LOADED.calendarSync
-    if (calendarReload || syncWaited)
-      set({
-        calendarReload: null,
-        ...(syncWaited ? { syncError: null } : {}),
-      })
-    /* a sync cut off from the chunk runs now that it is in (round 2: the
-       status line reads the last sync that ran, so this one runs to say it) */
-    if (syncWaited) void get().syncNow()
-    return chunk
+  /** Calls of loadCalendar between their ask and the end of their act, and
+      what waits for them all: the sync a cut-off chunk owed, and a sync
+      that loaded the chunk itself (round 3, ui-tester-focus 5081). */
+  let calendarWaiters = 0
+  let afterCalendarActs: (() => void)[] = []
+  /** Settles once every act that waited on the calendar chunk's load has
+      run; at once when none waits. */
+  const calendarActsRun = () =>
+    new Promise<void>((done) => {
+      if (calendarWaiters === 0) done()
+      else afterCalendarActs.push(done)
+    })
+  /** The calendar chunk's load, then `act` (the tap that asked for it).
+      Once it lands, the card's reload line and a connect's or sync's
+      NOT_LOADED line are settled: what they named is in. Callers ask
+      `calendarLive.ready()` first, so a caller that finds the chunk in goes
+      on in the same turn.
+
+      A sync cut off from the chunk runs once it lands, after every act that
+      waited on the same load: it reads the calendars and the matrix those
+      acts leave, so a disconnect's calendar is out of it and a visibility
+      tap's push goes out with it (round 3). */
+  const loadCalendar = async (act?: (chunk: CalendarChunk) => unknown) => {
+    calendarWaiters++
+    try {
+      const chunk = await calendarLive.load()
+      if (!chunk) return null
+      const { calendarReload, syncError } = get()
+      const syncWaited = syncError === NOT_LOADED.calendarSync
+      if (syncWaited) calendarSyncOwed = true
+      if (calendarReload || syncWaited)
+        set({
+          calendarReload: null,
+          ...(syncWaited ? { syncError: null } : {}),
+        })
+      if (act) await act(chunk)
+      return chunk
+    } finally {
+      if (--calendarWaiters === 0) {
+        const waiting = afterCalendarActs
+        afterCalendarActs = []
+        for (const done of waiting) done()
+        /* the sync cut off from the chunk, now that it is in and the taps
+           have acted (the status line reads the last sync that ran, so this
+           one runs to say it) */
+        if (calendarSyncOwed) {
+          calendarSyncOwed = false
+          void get().syncNow()
+        }
+      }
+    }
   }
+  let calendarSyncOwed = false
   /** When a calendar sync was last tried, run or cut off: the tick's back-off
       clock. lastSyncAt is the last sync that ran, which the card shows. */
   let syncTriedAt = 0
   /** One of those actions: in the same turn when the chunk is in, else once
-      it loads; a load that fails says `missing` (the reload line) and
-      changes nothing: in the chat, or on the Settings calendar card where
-      the tap was (`onCard`). The promise settles once the action has run. */
+      it loads, ahead of a sync it owed; a load that fails says `missing`
+      (the reload line) and changes nothing: in the chat, or on the Settings
+      calendar card where the tap was (`onCard`). The promise settles once
+      the action has run. */
   const withCalendar = async (
     act: (chunk: CalendarChunk) => unknown,
     missing: string,
     onCard = false
   ) => {
-    const chunk = calendarLive.ready() ?? (await loadCalendar())
-    if (!chunk) return onCard ? set({ calendarReload: missing }) : get().noteNotLoaded(missing)
-    await act(chunk)
+    const ready = calendarLive.ready()
+    if (ready) return void (await act(ready))
+    /* a card tap: the card's controls wait with it (round 3) */
+    if (onCard && cardWaits++ === 0) set({ calendarLanding: true })
+    try {
+      if (await loadCalendar(act)) return
+    } finally {
+      if (onCard && --cardWaits === 0) set({ calendarLanding: false })
+    }
+    return onCard ? set({ calendarReload: missing }) : get().noteNotLoaded(missing)
   }
+  let cardWaits = 0
   /* tombstone imported events the user deleted or took ownership of (moved/
      edited) — a re-sync (mergePull reads dismissedEvents) won't resurrect them. */
   const dismissExternal = (blocks: Block[]) => {
@@ -9604,6 +9651,7 @@ export const useMew = create<MewState>((set, get) => {
     lastSyncAt: 0,
     syncError: null,
     calendarReload: null,
+    calendarLanding: false,
     needsReconnect: false,
 
     commandPaletteOpen: false,
@@ -12103,19 +12151,25 @@ export const useMew = create<MewState>((set, get) => {
     async connectGoogle() {
       const s = get()
       if (!s.settings.googleClientId.trim()) return
+      /* a sync cut off from the chunk stays owed past the line this clears */
+      if (s.syncError === NOT_LOADED.calendarSync) calendarSyncOwed = true
       set({ connecting: true, syncError: null })
-      const live = calendarLive.ready() ?? (await loadCalendar())
-      if (!live) return set({ syncError: NOT_LOADED.calendarSync, connecting: false })
-      return live.actions.connectGoogle(calendarDeps, s)
+      const ready = calendarLive.ready()
+      if (ready) return ready.actions.connectGoogle(calendarDeps, s)
+      const live = await loadCalendar((c) => c.actions.connectGoogle(calendarDeps, s))
+      if (!live) set({ syncError: NOT_LOADED.calendarSync, connecting: false })
     },
 
     async reconnectGoogle() {
       const s = get()
       if (!s.settings.googleClientId.trim()) return
+      /* a sync cut off from the chunk stays owed past the line this clears */
+      if (s.syncError === NOT_LOADED.calendarSync) calendarSyncOwed = true
       set({ connecting: true, syncError: null })
-      const live = calendarLive.ready() ?? (await loadCalendar())
-      if (!live) return set({ syncError: NOT_LOADED.calendarSync, connecting: false })
-      return live.actions.reconnectGoogle(calendarDeps, s)
+      const ready = calendarLive.ready()
+      if (ready) return ready.actions.reconnectGoogle(calendarDeps, s)
+      const live = await loadCalendar((c) => c.actions.reconnectGoogle(calendarDeps, s))
+      if (!live) set({ syncError: NOT_LOADED.calendarSync, connecting: false })
     },
 
     addGoogleCalendar(cal) {
@@ -12143,8 +12197,10 @@ export const useMew = create<MewState>((set, get) => {
     },
 
     async syncNow() {
-      const s = get()
-      const live = s.settings.calendars.filter((c) => c.kind === 'live' && c.provider === 'google')
+      let s = get()
+      const liveIn = (st: MewState) =>
+        st.settings.calendars.filter((c) => c.kind === 'live' && c.provider === 'google')
+      let live = liveIn(s)
       if (!live.length || s.syncing || !s.settings.googleClientId.trim()) return
       set({ syncing: true })
       /* the pull's before-snapshot for rescue detection (#286) — captured the
@@ -12155,13 +12211,22 @@ export const useMew = create<MewState>((set, get) => {
       try {
         /* the first sync waits for the calendar chunk; one that can't load
            backs off like any failed sync and says when it picks up */
-        const chunk = calendarLive.ready() ?? (await loadCalendar())
+        let chunk = calendarLive.ready()
         if (!chunk) {
-          /* no sync ran: the back-off clock moves, the card's "synced"
-             time stays the last sync that did */
-          syncTriedAt = nowFn()
-          set({ syncError: NOT_LOADED.calendarSync })
-          return
+          chunk = await loadCalendar()
+          if (!chunk) {
+            /* no sync ran: the back-off clock moves, the card's "synced"
+               time stays the last sync that did */
+            syncTriedAt = nowFn()
+            set({ syncError: NOT_LOADED.calendarSync })
+            return
+          }
+          /* taps that waited on the same load act first; the sync reads the
+             calendars they leave (a disconnect's calendar is out of it) */
+          await calendarActsRun()
+          s = get()
+          live = liveIn(s)
+          if (!live.length || !s.settings.googleClientId.trim()) return
         }
         const report = await chunk.runSync({
           account: chunk.googleAccount(s.settings.googleClientId.trim()),

@@ -76,6 +76,7 @@ function start(settings: Partial<Settings>, lastSyncAt = 0) {
   useMew.setState({
     settings: { ...DEFAULT_SETTINGS, ...settings },
     calendarReload: null,
+    calendarLanding: false,
     syncError: null,
     lastSyncAt,
     syncing: false,
@@ -120,6 +121,23 @@ describe('PERF 7 — the calendar card says what a reload brings', () => {
     expect(text(html)).toContain(NOT_LOADED.calendarSettings)
     expect(text(html)).toMatch(/reload MEW/)
     expect(text(html)).not.toMatch(/sync hiccup/)
+  })
+
+  it('while a tap waits for the chunk, the card holds its chunk controls: pressed, a second tap starts nothing', async () => {
+    start(LIVE)
+    const chips = (html: string) => html.match(/<button[^>]*class="vis-chip [^"]*"[^>]*>/g) ?? []
+    expect(chips(card())).toHaveLength(3)
+    expect(card()).not.toMatch(/aria-busy/)
+
+    const tap = useMew.getState().cycleVisibility('team@example.com', 'work')
+    const held = chips(card())
+    expect(held).toHaveLength(3)
+    for (const chip of held)
+      expect(chip).toMatch(/disabled="".*aria-busy="true"|aria-busy="true".*disabled=""/)
+    await tap
+    /* the tap answered (here with the line): the controls are free */
+    expect(card()).not.toMatch(/aria-busy/)
+    expect(chips(card()).every((c) => !/disabled/.test(c))).toBe(true)
   })
 
   it('a connect cut off with no calendar yet: the sync line whole and the chip, on the card', async () => {
