@@ -167,7 +167,7 @@ describe('#291 J7 — the backup chunk, cold', () => {
     })
     const putBackRow = {
       ...row,
-      body: 'Put back: your data is as it was before the restore. What changed since is kept while this tab stays open, and one tap brings it back.',
+      body: 'Put back: your data is as it was before the restore. What changed since is kept until this tab is reloaded or closed, and one tap brings it back.',
       choices: [{ id: 'bring-back-p1', label: 'bring it back', reply: 'bring it back' }],
     }
     expect(wayBackHere(putBackRow, elsewhere).body).toBe(
@@ -175,7 +175,7 @@ describe('#291 J7 — the backup chunk, cold', () => {
     )
     const askRow = {
       ...row,
-      body: 'Putting it back sets aside what changed here since the restore. I keep a copy of that first, for as long as this tab stays open, and one tap brings it back.',
+      body: 'Putting it back sets aside what changed here since the restore. I keep a copy of that first, until this tab is reloaded or closed, and one tap brings it back.',
       choices: [{ id: 'set-aside-r1', label: 'put it back', reply: 'put it back' }],
     }
     expect(wayBackHere(askRow, elsewhere).body).toBe(

@@ -951,14 +951,14 @@ describe('MEMORY S6b — a restore keeps a way back', () => {
     await putBack()
     const ask = chat().at(-1)!
     expect(ask.body).toBe(
-      'Putting it back sets aside what changed here since the restore: 1 capture. I keep a copy of that first, for as long as this tab stays open, and one tap brings it back.'
+      'Putting it back sets aside what changed here since the restore: 1 capture. I keep a copy of that first, until this tab is reloaded or closed, and one tap brings it back.'
     )
     await useMew.getState().pickChoice(ask.id, ask.choices![0].id)
     await settle((ms) => vi.advanceTimersByTime(ms))
     await run(5_000)
     expect(h.calls).not.toContain('aside')
     expect(mewSaid(/^Put back:/).at(-1)!.body).toBe(
-      `${PUT_BACK_LINE} What changed since is kept while this tab stays open, and one tap brings it back.`
+      `${PUT_BACK_LINE} What changed since is kept until this tab is reloaded or closed, and one tap brings it back.`
     )
     const bringing = () =>
       chat()
@@ -3193,7 +3193,7 @@ describe('task 197 — a second restore keeps the first way back', () => {
     expect(useMew.getState().restoreSnapshot!.id).not.toBe(first.id)
     const line = restoreLine()
     expect(line.body).toBe(
-      `${RESTORED_OFF} What you had before these restores is kept in the tab where you restored them, while that tab stays open, and "put back the earlier copy" there brings it back.`
+      `${RESTORED_OFF} What you had before these restores is kept in the tab where you restored them, until that tab is reloaded or closed, and "put back the earlier copy" there brings it back.`
     )
     expect(chips(line)).toEqual([
       [`put-back-${useMew.getState().restoreSnapshot!.id}`, 'put it back'],
