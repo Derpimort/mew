@@ -389,8 +389,9 @@ function replyParts(
       )
     }
     case 'merge': {
-      /* execMerge's resolution: the parts on one day, joined across free air
-         into the first, or nothing at all (MEW says what holds them apart) */
+      /* execMerge's resolution: the parts on one day, joined into the first
+         over whatever holds time between them (PLANNER 1c), or nothing at all
+         (MEW says what keeps them apart) */
       const ask = parseCommand(reply, now)
       const cands = week.mergeCandidates(blocks, ask.query ?? '', todayKey, {
         dayKey:

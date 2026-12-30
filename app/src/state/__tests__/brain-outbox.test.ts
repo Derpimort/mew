@@ -24,6 +24,7 @@ import { parseRecord, type MemRecord } from '../../adapters/brain/records'
 import {
   dayLogSlug,
   isoWeekKey,
+  renderRecord,
   slugOfRef,
   stateKey,
   weekLogSlug,
@@ -52,6 +53,7 @@ const h = vi.hoisted(() => ({
   /* every send that reached a brain, in order */
   sends: [] as { url: string; slug: string }[],
   refusing: false,
+  backups: 0,
   /* a page the brain refuses outright (BrainRejected: retrying cannot fix it) */
   rejectSlug: null as string | null,
   /* hold the next send of this slug in flight until release() */
@@ -95,6 +97,9 @@ vi.mock('../../adapters/brain/syncStore', async (importOriginal) => {
 vi.mock('../../adapters/desktop', () => ({
   ...desktopMock(),
   isTauri: () => true,
+  writeBackup: async () => {
+    h.backups++
+  },
   setCaptureHotkey: async () => true,
   onBrainEndpoint: (cb: (e: { url: string; token: string } | null) => void) => {
     h.onEndpoint = cb
@@ -109,8 +114,6 @@ vi.mock('../../adapters/brain/gbrainHttp', () => ({
     ...brainMock().createGbrainHttp(),
     /* no mew/meta: a brain MEW has not moved into, so the reconcile (S4)
        takes nothing from it and these cases are the outbox alone */
-    getPage: async () => null,
-    listChanged: async () => ({ pages: [], cursor: null }),
     restorePage: async () => {},
     async putRecord(page: BrainPage) {
       if (!cfg.enabled()) throw new Error('brain is not enabled')
@@ -125,6 +128,20 @@ vi.mock('../../adapters/brain/gbrainHttp', () => ({
       }
       if (!h.brains.has(url)) h.brains.set(url, new Map())
       h.brains.get(url)!.set(page.slug, { body: page.body ?? '' })
+    },
+    async getPage(slug: string) {
+      return h.brains.get(cfg.url())?.get(slug) ?? null
+    },
+    async listChanged() {
+      const pages = [...(h.brains.get(cfg.url())?.keys() ?? [])].sort()
+      return {
+        pages: pages.map((slug) => ({
+          slug,
+          updatedAt: '2026-06-10T00:00:00.000Z',
+          deletedAt: null,
+        })),
+        cursor: pages.length ? '2026-06-10T00:00:00.000Z' : null,
+      }
     },
   }),
 }))
@@ -203,9 +220,13 @@ beforeEach(() => {
   vi.useFakeTimers()
   h.dirty.clear()
   h.base.clear()
+  h.kv.delete('brainRemoteLogs')
+  h.kv.delete('brainEventMarks')
+  h.kv.delete('brainRetired')
   h.brains.clear()
   h.sends.length = 0
   h.refusing = false
+  h.backups = 0
   h.rejectSlug = null
   h.holdSlug = null
   h.release = null
@@ -486,6 +507,13 @@ describe('MEMORY S3 — the brain outbox', () => {
       by: 'd-elsewhere',
     } as MemoryEvent
     await boot([theirs])
+    const originPage = renderRecord({
+      rec: 'events',
+      period: theirs.dayKey,
+      by: 'd-elsewhere',
+      events: [theirs],
+    })
+    h.brains.set(SIDECAR.url, new Map([[originPage.slug, { body: originPage.body }]]))
     await connect(SIDECAR)
     useMew.getState().toggleComplete('b1')
     useMew.getState().confirmTaskRule(rule('deck polish', 60))
@@ -608,6 +636,7 @@ describe('MEMORY S3 — the brain outbox', () => {
     h.sends.length = 0
     vi.setSystemTime(new Date(2026, 5, 11, 0, 1))
     useMew.getState().tick()
+    await run(0)
     const summary = newest('weekly_summary')
     const week = isoWeekKey(oldDay)
     const summarySlug = weekLogSlug(week, device())
@@ -620,5 +649,44 @@ describe('MEMORY S3 — the brain outbox', () => {
     expect(h.sends.map((send) => send.slug)).toEqual([summarySlug, daySlug])
     expect(landed(SIDECAR.url, summarySlug)).toMatchObject({ events: [summary] })
     expect(landed(SIDECAR.url, daySlug)).toMatchObject({ events: [] })
+  })
+
+  it("the store's merged read covers days and weeks, with one backup per reconcile", async () => {
+    await boot()
+    await connect(SIDECAR)
+    const first = {
+      id: 'remote-1',
+      ts: 1,
+      kind: 'completed',
+      dayKey: '2026-03-25',
+      by: 'd-origin',
+    } as MemoryEvent
+    const second = { ...first, id: 'remote-2', dayKey: '2026-03-26', ts: 2 }
+    const summary = {
+      id: 'ws:2026-w13:d-origin',
+      ts: 3,
+      kind: 'weekly_summary',
+      dayKey: '2026-03-25',
+      by: 'd-origin',
+      foldedAt: 4,
+      summary: { completed: 2, rolled: 0, deepMin: 60, restKept: 0, restSkipped: 0, drifts: 0 },
+    } as MemoryEvent
+    const remote = new Map<string, { body: string }>()
+    for (const record of [
+      { rec: 'events', period: first.dayKey, by: 'd-origin', events: [first] },
+      { rec: 'events', period: second.dayKey, by: 'd-origin', events: [second] },
+      { rec: 'weekly_summary', period: '2026-w13', by: 'd-origin', events: [summary] },
+    ] satisfies MemRecord[]) {
+      const page = renderRecord(record)
+      remote.set(page.slug, { body: page.body })
+    }
+    h.brains.set(SIDECAR.url, remote)
+
+    await connect({ ...SIDECAR, token: 'read-remote' })
+
+    expect(memory()).toEqual(expect.arrayContaining([first, second, summary]))
+    expect(h.backups).toBe(1)
+    await connect({ ...SIDECAR, token: 'read-unchanged' })
+    expect(h.backups).toBe(1)
   })
 })

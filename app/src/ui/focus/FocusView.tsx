@@ -6,7 +6,7 @@ import { dayLine, spokenDay, stepDay } from '../components/dialDay'
 import { DayList } from './DayList'
 import { dayRowsFor } from './dayRows'
 import { NowPanel } from './NowPanel'
-import { nowPanelModel, offDayPanelModel } from './nowPanel'
+import { nowPanelModel, offDayPanelModel } from './nowPanelModel'
 import {
   focusModeOverride,
   focusScaleOverride,

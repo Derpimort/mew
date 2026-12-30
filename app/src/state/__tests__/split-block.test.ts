@@ -3,11 +3,12 @@
    deck around the 1pm call"), the keyed split_block tool, and the rescue chip's
    exact split (its golden lives in rescue-split-golden.test.ts). Pinned here:
    the call's span stays free between the pieces and the total length is kept;
-   keyless and keyed land identically; a calendar block is never split; a series
-   occurrence asks its scope first; an ambiguous name asks which; a gap outside
-   the block or a too-short piece asks; part 2 never lands on a fixed or
-   protected block, while a paced breather yields (#324); one undo takes the
-   whole split back. The granular-ops harness (a scripted local model fires the
+   keyless and keyed land identically; a calendar block splits as MEW's own copy
+   (PLANNER 1c); a series occurrence asks its scope first; an ambiguous name
+   asks which; a gap outside the block or a too-short piece asks; part 2 lands
+   over a fixed or protected block, named, with the way back on screen (PLANNER
+   1c), while a paced breather yields (#324); one undo takes the whole split
+   back. The granular-ops harness (a scripted local model fires the
    executor); no jsdom. */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -206,6 +207,11 @@ const lastMew = () =>
   chat()
     .filter((m) => m.role === 'mew')
     .at(-1)!.body
+/** the reply itself: the way back posts after it as its own chip row */
+const lastReply = () =>
+  chat()
+    .filter((m) => m.role === 'mew' && !m.choices?.length)
+    .at(-1)!.body
 const snapshot = () =>
   JSON.stringify(
     [...blocks()]
@@ -312,14 +318,19 @@ describe('#73 — split the deck around the 1pm call', () => {
 })
 
 describe('#73 — the laws hold', () => {
-  it('a calendar block is never split, and the reply says so plainly', async () => {
+  it("PLANNER 1c: a calendar block splits as MEW's own copy, and the calendar keeps the original", async () => {
     await fresh([DECK(), CALL()])
-    const before = snapshot()
     await say('split the client call around 13:15-13:30')
     await settle()
-    expect(snapshot()).toBe(before)
-    expect(lastMew()).toBe(
-      "Client call came in from a connected calendar — it's not mine to split. I can split one of your own blocks around it instead."
+    expect(byId('call')).toMatchObject({ startMin: 13 * 60, endMin: 13 * 60 + 15 })
+    expect(byId('call')!.external).toBeUndefined()
+    expect(part2('Client call (part 2)')).toMatchObject({
+      startMin: 13 * 60 + 30,
+      endMin: 14 * 60,
+    })
+    expect(useMew.getState().settings.dismissedEvents).toContain('c:e1')
+    expect(lastReply()).toBe(
+      'Split — Client call now runs 13:00–13:15, and Client call (part 2) picks up 13:30–14:00, leaving 13:15–13:30 free — Client call (part 2) shares 13:30–14:00 with Deck, a protected block. It is your own copy now; your calendar keeps the original. Putting it back is one tap away on screen.'
     )
   })
 
@@ -372,18 +383,18 @@ describe('#73 — the laws hold', () => {
     )
   })
 
-  it('part 2 never lands on a protected or fixed block: nothing changes and the reply names it', async () => {
+  it('PLANNER 1c: part 2 lands over a fixed block, which stays where it is, and the reply names it; a breather still yields', async () => {
     await fresh([
       DECK(),
       CALL(),
       block({ id: 'standup', title: 'Standup', startMin: 15 * 60, endMin: 15 * 60 + 30 }),
     ])
-    const before = snapshot()
     await say('split the deck around the 1pm call')
     await settle()
-    expect(snapshot()).toBe(before)
-    expect(lastMew()).toBe(
-      "the rest of Deck (120 min, 13:45–15:45) would run into Standup 15:00–15:30, and part 2 only goes where it fits — clear that or pick another gap, and I'll split it."
+    expect(part2()).toMatchObject({ startMin: 13 * 60 + 45, endMin: 15 * 60 + 45 })
+    expect(byId('standup')).toMatchObject({ startMin: 15 * 60, endMin: 15 * 60 + 30 })
+    expect(lastReply()).toBe(
+      'Split — Deck now runs 12:00–13:00, and Deck (part 2) picks up 13:45–15:45, around Client call 13:00–13:45 — moved Breather to 15:45 to clear Deck (part 2) — Deck (part 2) shares 15:00–15:30 with Standup, a fixed time. Putting it back is one tap away on screen.'
     )
   })
 

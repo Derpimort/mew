@@ -9,6 +9,7 @@
    Pure data + types. No SDK, no fetch, no I/O — importable from a unit test. */
 
 import type { Settings } from '../../domain/types'
+import { searchRefusalFor } from './searchRefusals'
 
 /** The provider keys MEW can place a conversational model call through. The
     deterministic `rules` floor isn't a network provider, so it has no contract. */
@@ -55,6 +56,12 @@ export interface ProviderContract {
         · displayChars — the visible slice cap on the captured plan, so the note
           stays short (the AC's ≤300 tokens ≈ ~1200 chars; we sit well under). */
   reasoning: { budgetTokens: number; displayChars: number } | null
+
+  /** Cited web research (PLANNER 4): true when this provider runs a hosted web
+      search MEW can hand the model as a tool. A transport that reaches the
+      provider another way (a plan sign-in, say) and offers no hosted search
+      sets `AiAdapterSpec.hostedSearch: false`, which wins over this. */
+  hostedSearch: boolean
 }
 
 /* Anthropic — BYO key, browser-direct through the SDK provider. `max_tokens` is
@@ -77,6 +84,24 @@ const ANTHROPIC: ProviderContract = {
      1024 minimum — enough headroom to plan a multi-item placement without
      inviting a long, costly deliberation; the visible slice is capped tighter. */
   reasoning: { budgetTokens: 1500, displayChars: 600 },
+  hostedSearch: true,
+}
+
+/** Major and minor version from a family-first Anthropic id
+    (`claude-<family>-<major>[-<minor>]`); 0.0 for a legacy version-first id. */
+function anthropicVersion(model: string): { major: number; minor: number } {
+  const m = /^claude-(?:opus|sonnet|haiku|fable|mythos)-(\d+)(?:-(\d+))?/.exec(model)
+  return { major: m ? parseInt(m[1], 10) : 0, minor: m?.[2] ? parseInt(m[2], 10) : 0 }
+}
+
+/** Which web-search tool a given Anthropic model takes (PLANNER 4), parsed from
+    the id the same way as the thinking shape: 4.6+ and the 5 family take
+    `web_search_20260209` (results filtered server-side before they reach the
+    context); older models take `web_search_20250305`. The names are the
+    factory names @ai-sdk/anthropic@4.0.49 exports. */
+export function anthropicWebSearch(model: string): 'webSearch_20260209' | 'webSearch_20250305' {
+  const { major, minor } = anthropicVersion(model)
+  return major > 4 || (major === 4 && minor >= 6) ? 'webSearch_20260209' : 'webSearch_20250305'
 }
 
 /** How to ask a given Anthropic model to think (#166). The wire changed under
@@ -90,9 +115,7 @@ const ANTHROPIC: ProviderContract = {
 export function anthropicThinking(
   model: string
 ): { type: 'adaptive' } | { type: 'enabled'; budgetTokens: number } {
-  const m = /^claude-(?:opus|sonnet|haiku|fable|mythos)-(\d+)(?:-(\d+))?/.exec(model)
-  const major = m ? parseInt(m[1], 10) : 0
-  const minor = m?.[2] ? parseInt(m[2], 10) : 0
+  const { major, minor } = anthropicVersion(model)
   const adaptive = major > 4 || (major === 4 && minor >= 6)
   return adaptive
     ? { type: 'adaptive' }
@@ -102,15 +125,19 @@ export function anthropicThinking(
 /* OpenAI — BYO key through the SDK provider, which speaks the Responses API
    (`/v1/responses`); its cap field is `max_output_tokens`, and the deprecated
    `max_tokens` the gpt-5.x family rejects can never reappear (wire-pinned).
-   1024 is ample for MEW's voice and well within the model's output cap. */
+   4096 sits well within the model's output cap. On the gpt-5 family the
+   model's hidden reasoning counts against this cap too, so 1024 could run out
+   mid-reply on a searched, cited answer or a day proposal (PLANNER 4); 4096
+   leaves room for both and still guards a runaway turn on the user's key. */
 const OPENAI: ProviderContract = {
   tokenLimitParam: 'max_output_tokens',
-  tokenCeiling: 1024,
+  tokenCeiling: 4096,
   requiredHeaders: {}, // SDK sets Authorization + Content-Type
   defaultModel: 'gpt-5.4-mini',
   /* MEW doesn't request reasoning summaries on the Responses path; leave it
      off rather than ship a half-feature (#166). */
   reasoning: null,
+  hostedSearch: true,
 }
 
 /* Ollama — fully local, through the SDK's openai-compatible provider against
@@ -122,6 +149,7 @@ const OLLAMA: ProviderContract = {
   requiredHeaders: {}, // SDK sets Content-Type; a local server needs no auth
   defaultModel: 'llama3.2',
   reasoning: null, // local path: no reasoning stream wired (#166)
+  hostedSearch: false, // a local server has no hosted search; the evidence table answers
 }
 
 /** The single source of truth. The adapter READS from this; it never
@@ -130,6 +158,61 @@ export const PROVIDER_CONTRACT: Readonly<Record<ProviderKey, ProviderContract>> 
   anthropic: ANTHROPIC,
   openai: OPENAI,
   ollama: OLLAMA,
+}
+
+/** The Settings line under the web-research switch (PLANNER 4), true to
+    what a research question gets right now. Switch on with a key: when MEW
+    searches, what it sends (it asks the model for general terms; the provider
+    runs the search), and what the key pays: each search plus the tokens its
+    results add. Prices change, so the line names none. Switch off: what
+    answers research questions, and that the switch brings search back. A key
+    whose provider turned search away this session: that, until the app next
+    opens, and where to switch it on when the provider said it is off. A
+    transport with its own access path adds its case here. */
+export function webResearchNote(
+  s: Pick<
+    Settings,
+    | 'modelLocation'
+    | 'remoteProvider'
+    | 'anthropicKey'
+    | 'openaiKey'
+    | 'modelAccess'
+    | 'webResearch'
+  >
+): string {
+  const table = "MEW's built-in evidence table"
+  const on = s.webResearch !== 'off'
+  if (s.modelLocation === 'local')
+    return on
+      ? `Your local model answers research questions from ${table}. Use an Anthropic or OpenAI key for live, cited web search.`
+      : `Your local model answers research questions from ${table}. Switch to an Anthropic or OpenAI key and turn this on for live, cited web search.`
+  /* the ChatGPT plan's transport (#241) runs MEW's tools only */
+  if (s.remoteProvider === 'openai' && s.modelAccess === 'plan')
+    return on
+      ? `With your ChatGPT plan, research questions get answers from ${table}. Switch to your OpenAI key for live, cited web search.`
+      : `With your ChatGPT plan, research questions get answers from ${table}. Switch to your OpenAI key and turn this on for live, cited web search.`
+  const openai = s.remoteProvider === 'openai'
+  const provider = openai ? ('openai' as const) : ('anthropic' as const)
+  const name = openai ? 'OpenAI' : 'Anthropic'
+  const key = (openai ? s.openaiKey : s.anthropicKey).trim()
+  if (!key || !PROVIDER_CONTRACT[provider].hostedSearch)
+    return on
+      ? `Research questions get answers from ${table}. Add your ${name} key for live, cited web search.`
+      : `Research questions get answers from ${table}. Add your ${name} key and switch this on for live, cited web search.`
+  /* a refusal reads first, switch on or off: either way search waits for the
+     next time the app opens */
+  const refusal = searchRefusalFor(provider, key)
+  if (refusal) {
+    const where = refusal.switchedOff
+      ? provider === 'anthropic'
+        ? ' An admin can switch web search on in the Claude Console under Settings → Capabilities.'
+        : " Web search for this key follows your OpenAI organization's settings."
+      : ''
+    return `${name} turned web search away for this key, so research questions get answers from what the model knows and ${table}. MEW asks ${name} again the next time you open the app${on ? '' : ' with this switch on'}.${where}`
+  }
+  if (!on)
+    return `Research questions get answers from what the model knows and ${table}. Switch this on and ${name} runs live, cited web searches, billed to your ${name} key.`
+  return `When you ask what research says, or about something current, MEW can search the web, up to three searches a turn, and lists its sources under the reply. MEW asks for each search in general terms, and ${name} runs it. Each search is billed to your ${name} key, plus the tokens its results add.`
 }
 
 /** The DEFAULT_SETTINGS field each provider's default model must match — the
