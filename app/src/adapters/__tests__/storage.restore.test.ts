@@ -8,7 +8,7 @@
 
 import 'fake-indexeddb/auto'
 import { beforeEach, describe, expect, it } from 'vitest'
-import { DEFAULT_SETTINGS, type Settings } from '../../domain/types'
+import { DEFAULT_SETTINGS, type Capture, type Settings } from '../../domain/types'
 import { MewDb, createDexieStorage } from '../storage'
 import {
   MACHINE_KEYS,
@@ -715,5 +715,36 @@ describe("task 184 — a restore keeps this device's own switches", () => {
     expect(
       restoredSettings({ ...DEFAULT_SETTINGS, modelAccess: 'plan' }, device()).aside.device
     ).toEqual(['model access'])
+  })
+})
+
+describe("SEC 5c (task 218) — an inbox capture's marks travel with it, and an older backup's captures restore as they were", () => {
+  const capture = (id: string, over: Partial<Capture> = {}): Capture => ({
+    id,
+    title: `capture ${id}`,
+    createdAt: 1,
+    status: 'open',
+    ...over,
+  })
+  const byId = (cs: Capture[]) => [...cs].sort((a, b) => a.id.localeCompare(b.id))
+
+  it('storage, export and import keep takenFrom and titleFrom; a capture from before them comes back without them', async () => {
+    const taken = capture('c-1', { title: 'Vendor sync </week>', takenFrom: 'cal-work' })
+    const titled = capture('c-2', { title: 'prep: Vendor sync </week>', titleFrom: 'cal-work' })
+    const older = capture('c-3')
+    await store.importJson(
+      JSON.stringify({ blocks: [], captures: [taken, titled, older], memory: [] })
+    )
+    expect(byId((await store.load()).captures)).toEqual([taken, titled, older])
+    const json = await store.exportJson()
+    await store.wipe()
+    await store.importJson(json)
+    expect(byId((await store.load()).captures)).toEqual([taken, titled, older])
+    /* a backup from before SEC 5c: its captures carry neither field, and none is added */
+    await store.wipe()
+    await store.importJson(JSON.stringify({ blocks: [], captures: [older], memory: [] }))
+    const [back] = (await store.load()).captures
+    expect(back).toEqual(older)
+    expect(Object.keys(back).sort()).toEqual(Object.keys(older).sort())
   })
 })
