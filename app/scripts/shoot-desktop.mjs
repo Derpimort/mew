@@ -22,6 +22,7 @@ import {
 } from './lib/harness.mjs'
 import { SHOOT_DATE } from './lib/shootClock.mjs'
 import { installTauriStub } from './lib/tauri-stub.mjs'
+import { configure } from './lib/configure.mjs'
 
 const base = baseUrl()
 await assertBuild(base)
@@ -120,11 +121,11 @@ check(snapshot.includes('"restoreSnapshot"'), 'the copy from before the restore 
 const bothThemes = async (name) => {
   await page.locator('.session-scroll').evaluate((el) => (el.scrollTop = el.scrollHeight))
   await shot(page, `${out}/${name}.png`)
-  await page.evaluate(() => window.__mewConfigure?.({ themeMode: 'white' }))
+  await configure(page, { themeMode: 'white' })
   await page.waitForTimeout(150)
   await page.locator('.session-scroll').evaluate((el) => (el.scrollTop = el.scrollHeight))
   await shot(page, `${out}/${name}-white.png`)
-  await page.evaluate(() => window.__mewConfigure?.({ themeMode: 'carbon' }))
+  await configure(page, { themeMode: 'carbon' })
   await page.waitForTimeout(150)
 }
 await bothThemes('desktop-3-restored')

@@ -37,7 +37,7 @@
 
 import {
   addDaysKey,
-  fmtShortDate,
+  fmtShortDateFrom as fmtDay,
   fromDayKey,
   spell,
   stripWeekPhrase,
@@ -142,11 +142,6 @@ const addMonths = (key: string, n: number): string => {
 }
 const lastOfMonth = (y: number, m: number): string => ymd(y, m, daysIn(y, m))
 
-/** "Aug 1", or "Aug 1, 2025" when the year isn't today's */
-function fmtDay(key: string, todayKey: string): string {
-  const y = key.slice(0, 4)
-  return y === todayKey.slice(0, 4) ? fmtShortDate(key) : `${fmtShortDate(key)}, ${y}`
-}
 const MONTH_NAMES = [
   'January',
   'February',

@@ -10,7 +10,9 @@
 import { test, expect, type Page } from '@playwright/test'
 import { boot } from './helpers'
 
-const BACKUP_CHUNK = /\/assets\/backupCare-[\w-]+\.js$/
+/* every request for the chunk, the loader's fresh-URL retry (`?retry=N`)
+   included: the chunk is gone until the route lets it through */
+const BACKUP_CHUNK = /\/assets\/backupCare-[\w-]+\.js/
 /* lazy-load rule 7: the line says what stays and that a reload brings it */
 const NEGATION = /\b(never|not|no|without|nothing|neither|nor|cannot)\b|\w+n't/i
 
