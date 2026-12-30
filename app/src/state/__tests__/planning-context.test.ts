@@ -73,7 +73,7 @@ describe('PLANNER slice 3 — does the day fit, keyless', () => {
     await boot(true, EARLY)
     await say('does today fit?')
     expect(lastMew()).toBe(
-      'Today fits at your minimums with zero slack; at your maximums it runs 2h over (measured against your hours, 5:30–22:00).'
+      'Today has room at your minimums, with no time left over; at your maximums it runs 2 hours over (measured against your hours, 5:30–22:00).'
     )
   })
 
@@ -81,7 +81,7 @@ describe('PLANNER slice 3 — does the day fit, keyless', () => {
     await boot()
     await say('does today fit?')
     expect(lastMew()).toBe(
-      'Today fits at your minimums with zero slack; at your maximums it runs 1h over (measured from now, 9:00, to the end of your hours at 22:00). Already past today: wake, workout, morning personal time and breakfast.'
+      'Today has room at your minimums, with no time left over; at your maximums it runs 1 hour over (measured from now, 9:00, to the end of your hours at 22:00). Already past today: wake, workout, morning personal time and breakfast.'
     )
   })
 
@@ -97,7 +97,7 @@ describe('PLANNER slice 3 — does the day fit, keyless', () => {
     /* tomorrow reads whole, as before */
     await say('will tomorrow fit?')
     expect(lastMew()).toMatch(
-      /^Tomorrow fits at your maximums with \d+h( \d+m)? to spare \(measured against your hours, 5:30–22:00\)/
+      /^Tomorrow has room for your maximums: .* free around your blocks \(measured against your hours, 5:30–22:00\)/
     )
   })
 
@@ -105,12 +105,40 @@ describe('PLANNER slice 3 — does the day fit, keyless', () => {
     await boot()
     await say('will tomorrow fit?')
     /* tomorrow holds no blocks: only the rules ask anything of it */
-    expect(lastMew()).toMatch(/^Tomorrow fits at your maximums with \d+h( \d+m)? to spare \(/)
+    expect(lastMew()).toMatch(/^Tomorrow has room for your maximums: .* free around your blocks \(/)
     await boot(false)
     await say('does today fit?')
     expect(lastMew()).toBe(
-      'Today fits with 4h to spare (measured from now, 9:00, to the end of your hours at 22:00). Tell me the shape of your day, like "lunch between 11:00 and 13:30 for 45-60 min", and I\'ll weigh it in.'
+      'Today has room: 4 hours free around your blocks (measured from now, 9:00, to the end of your hours at 22:00). Tell me the shape of your day, like "lunch between 11:00 and 13:30 for 45-60 min", and I\'ll weigh it in.'
     )
+  })
+})
+
+/* task 101 item 5: "does my week fit?" answered for the week (the walk got
+   the "I can place that for you" fallback): each day's line from today to
+   Sunday, then the budgets still short of their floor */
+describe('task 101 — does the week fit, keyless', () => {
+  it('"does my week fit?" reads each day ahead, then the budgets still short', async () => {
+    await boot()
+    await say('does my week fit?')
+    const lines = lastMew().split('\n')
+    expect(lines[0]).toBe('This week, from today to Sunday:')
+    expect(lines[1]).toBe(
+      '• Today, from 9:00, has room at your minimums, with no time left over; at your maximums it runs 1 hour over.'
+    )
+    expect(lines.slice(2, 7).map((l) => l.split(' ')[1])).toEqual([
+      'Tomorrow',
+      'Thursday',
+      'Friday',
+      'Saturday',
+      'Sunday',
+    ])
+    const short = lines.indexOf('Still short of their floor this week:')
+    expect(short).toBe(7)
+    expect(lines.slice(short + 1).every((l) => l.startsWith('• '))).toBe(true)
+    expect(lines.slice(short + 1).join('\n')).toMatch(/partner time/)
+    /* a read: nothing in the week moved */
+    expect(useMew.getState().blocks).toEqual(DAY)
   })
 })
 

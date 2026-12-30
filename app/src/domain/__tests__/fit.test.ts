@@ -12,7 +12,9 @@ import { DAY, HOURS, RULES, SAT, TUE, at, block, rule } from './referenceDay'
 describe('PLANNER slice 3 — does the day fit?', () => {
   it('the neutral reference fixture fits at its minimums with zero slack and runs 2h over at its maximums', () => {
     const r = fitCheck(DAY, TUE, RULES, HOURS)
-    expect(r.line).toBe('fits at your minimums with zero slack; at your maximums it runs 2h over')
+    expect(r.line).toBe(
+      'has room at your minimums, with no time left over; at your maximums it runs 2 hours over'
+    )
     expect(r).toMatchObject({
       availableMin: 990,
       heldMin: 580,
@@ -60,7 +62,7 @@ describe('PLANNER slice 3 — does the day fit?', () => {
       maxDemandMin: 525,
     })
     expect(r.line).toBe(
-      'fits at your minimums with zero slack; at your maximums it runs 45 min over'
+      'has room at your minimums, with no time left over; at your maximums it runs 45 min over'
     )
   })
 
@@ -148,17 +150,88 @@ describe('PLANNER slice 3 — does the day fit?', () => {
     ])
   })
 
-  it('reads every case in the positive voice, each starting with its verb', () => {
-    expect(fitLine(990, 600, 800, true)).toBe('fits at your maximums with 3h 10m to spare')
-    expect(fitLine(990, 600, 990, true)).toBe('fits at your maximums with zero slack')
+  /* task 101 item 6 (task 90 item 6): a plan, not a computation: the time
+     is said to the quarter hour, "about" when it was rounded */
+  it('reads every case as a plan in the positive voice, each starting with its verb', () => {
+    expect(fitLine(990, 600, 800, true)).toBe(
+      'has room for your maximums: about 3h 15m free around your blocks'
+    )
+    expect(fitLine(990, 600, 990, true)).toBe('has room for your maximums, with no time left over')
     expect(fitLine(990, 960, 1035, true)).toBe(
-      'fits at your minimums with 30 min of slack; at your maximums it runs 45 min over'
+      'has room at your minimums, with 30 min free; at your maximums it runs 45 min over'
     )
     expect(fitLine(990, 1020, 1110, true)).toBe(
-      'runs 30 min over at your minimums and 2h over at your maximums; trimming the lowest priority first makes room'
+      'runs 30 min over at your minimums and 2 hours over at your maximums; trimming the lowest priority first makes room'
     )
-    expect(fitLine(600, 420, 420, false)).toBe('fits with 3h to spare')
-    expect(fitLine(600, 660, 660, false)).toBe('runs 1h past your hours')
+    expect(fitLine(600, 420, 420, false)).toBe('has room: 3 hours free around your blocks')
+    expect(fitLine(600, 660, 660, false)).toBe('runs 1 hour past your hours')
+    /* the walk's "7h 59m to spare" */
+    expect(fitLine(990, 511, 511, false)).toBe('has room: about 8 hours free around your blocks')
+    expect(fitLine(990, 984, 984, false)).toBe('has room: a few minutes free around your blocks')
+  })
+})
+
+/* task 101 item 4: the walk's Friday read "fits at your maximums with 2h 45m
+   to spare" with 165 min past 22:00 and 2 h two blocks shared. The check
+   counts the time outside the owner's hours and the time two blocks share,
+   and says them first. */
+describe('task 101 — the fit check tells the truth about a bent day', () => {
+  const FRI = '2026-06-12'
+  const on = (title: string, s: number, e: number) => block(title, s, e, { dayKey: FRI })
+
+  it("time past the hours' end and time two blocks share are counted and said", () => {
+    const day = [
+      on('report', at(13, 30), at(15, 30)),
+      on('paperwork', at(20, 30), at(23, 30)),
+      on('budget review', at(21, 15), at(23, 15)),
+    ]
+    const r = fitCheck(day, FRI, [], HOURS)
+    expect(r).toMatchObject({ pastEndMin: 90, beforeStartMin: 0, sharedMin: 120 })
+    expect(r.shares).toEqual([{ a: 'paperwork', b: 'budget review', min: 120 }])
+    /* inside the hours the blocks hold 3h 30m; counted in too, the 1h 30m
+       past 22:00 and the 2 hours shared leave 9h 30m of 16h 30m free */
+    expect(r.minDemandMin).toBe(210 + 90 + 120)
+    expect(r.line).toBe(
+      'runs 1h 30m past 22:00, and paperwork and budget review share 2 hours; counting those inside your hours, it has room: 9h 30m free around your blocks'
+    )
+  })
+
+  it("the walk's Friday: a bent day with rules is never read as fitting", () => {
+    const day = [
+      on('meetings', at(9), at(12)),
+      on('report', at(13, 30), at(15, 30)),
+      on('client follow-ups', at(17, 30), at(19, 30)),
+      on('paperwork', at(20, 30), at(23, 30)),
+      on('budget review', at(21, 15), at(23, 15)),
+    ]
+    const r = fitCheck(day, FRI, RULES, HOURS)
+    expect(r.sharedMin).toBe(120)
+    expect(r.line).toMatch(
+      /^runs 1h 30m past 22:00, and paperwork and budget review share 2 hours; counting those inside your hours, it /
+    )
+    expect(r.line).not.toMatch(/^fits|^has room/)
+  })
+
+  it('time before the hours start is said too, and a day with no bend reads as before', () => {
+    const r = fitCheck([on('early call', at(5), at(6))], FRI, [], HOURS)
+    expect(r.beforeStartMin).toBe(30)
+    expect(r.line).toBe(
+      'starts 30 min before 5:30; counting that inside your hours, it has room: 15h 30m free around your blocks'
+    )
+    const plain = fitCheck([on('report', at(13), at(15))], FRI, [], HOURS)
+    expect(plain).toMatchObject({ pastEndMin: 0, beforeStartMin: 0, sharedMin: 0, shares: [] })
+    expect(plain.line).toBe('has room: 14h 30m free around your blocks')
+  })
+
+  it('today read with the clock counts what is still ahead: a past overlap is not said', () => {
+    const today = [
+      block('standup', at(9), at(10)),
+      block('review', at(9, 30), at(10, 30)),
+      block('late call', at(21, 30), at(22, 30)),
+    ]
+    const r = fitCheck(today, TUE, [], HOURS, at(14))
+    expect(r).toMatchObject({ sharedMin: 0, pastEndMin: 30, beforeStartMin: 0 })
+    expect(r.line).toMatch(/^runs 30 min past 22:00; counting that inside your hours, it has room/)
   })
 })
 
@@ -175,6 +248,22 @@ describe('PLANNER slice 3 — the keyless grammar', () => {
       ['fit check for friday', 3],
     ] as const)
       expect(parseCommand(ask, NOW), ask).toEqual({ kind: 'fit', fit: { dayOffset } })
+  })
+
+  /* task 101 item 5: the week is asked about as a week */
+  it('"does my week fit?" and its kin read as a fit check of the week', () => {
+    for (const ask of [
+      'does my week fit?',
+      'will this week fit',
+      'does the week hold it all?',
+      'is my week too full?',
+      'fit check for the week',
+      'fit check this week',
+    ])
+      expect(parseCommand(ask, NOW), ask).toEqual({
+        kind: 'fit',
+        fit: { dayOffset: 0, week: true },
+      })
   })
 
   it('"how is X this week?" reads that budget; "how are my budgets?" reads each', () => {
