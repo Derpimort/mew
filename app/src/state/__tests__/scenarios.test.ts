@@ -1055,8 +1055,9 @@ describe('a seeded Tuesday morning', () => {
       const offer = chat()
         .filter((m) => m.choices?.length)
         .at(-1)!
+      /* task 105 (round 1): one drag, one message: the receipt carries the way back */
       expect(offer.body).toMatch(
-        /^Reply to Sam sits today .*, as you asked: it shares 11:30–12:00 with Team standup, a fixed time\. It stood today 14:30–15:00 before\.$/
+        /^Moved — Reply to Sam now lives today at 11:30 — it shares 11:30–12:00 with Team standup, a fixed time\. Putting it back at 14:30 is one tap away on screen\.$/
       )
       const [back, keep] = offer.choices!
       expect([back.label, keep.label]).toEqual(['put it back', 'keep it here'])
@@ -3869,6 +3870,9 @@ describe("DS-1: a seeded boot keeps the owner's backup", () => {
     await vi.advanceTimersByTimeAsync(31_000)
     expect(desktopFake.kept).toEqual([theirs])
     expect(desktopFake.ops).toEqual(['keep', 'write'])
+    /* task 113, R2: the copy that line promised is kept, and said where, once */
+    const where = `Your earlier backup is kept as Documents/MEW/${keptName(1)}, and this week's backups go on from here.`
+    expect(useMew.getState().chat.filter((m) => m.body === where)).toHaveLength(1)
   })
 
   it('a backup on disk that does not open at boot is kept as it is, and offered once it opens', async () => {
