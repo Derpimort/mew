@@ -395,6 +395,7 @@ describe('restore safety (M4) — a file that holds no MEW backup changes nothin
   const FOREIGN: Record<string, string> = {
     'not JSON': 'title,start\nWeekly review,14:00',
     'JSON of another shape': JSON.stringify({ events: [{ title: 'Weekly review' }] }),
+    'a list of another kind': JSON.stringify({ name: 'Groceries', items: ['milk', 'bread'] }),
     'an empty object': '{}',
     'a MEW backup with blocks but no memory array': JSON.stringify({
       blocks: [{ ...REVIEW, id: 'b-other', title: 'Other review' }],
