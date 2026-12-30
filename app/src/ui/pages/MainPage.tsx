@@ -54,16 +54,28 @@ export function MainPage() {
             MEW
           </span>
         </div>
+        {/* the Focus/Week switch and the two page links share one row where it
+            fits, so the overlay is one control tall and ends above the week's
+            day headers (as a second row, the links sat over 'Sun sep 20' at
+            1280x800). The row keeps clear of the week's centred ‹ this week ›
+            control: half the stage, less that control's half-width (118px) and
+            the overlay's 24px inset, with a small gap. A narrower window wraps
+            the links under the switch, as before. Left to right, top to bottom
+            is also the Tab order: switch, inbox, settings. */}
         <div
+          className="stage-nav"
           style={{
             position: 'absolute',
             top: 20,
             right: 24,
             zIndex: 10,
             display: 'flex',
-            flexDirection: 'column',
-            alignItems: 'flex-end',
-            gap: 7,
+            flexWrap: 'wrap',
+            justifyContent: 'flex-end',
+            alignItems: 'center',
+            columnGap: 14,
+            rowGap: 7,
+            maxWidth: 'calc(50% - 150px)',
           }}
         >
           <span className="seg2">
@@ -82,8 +94,6 @@ export function MainPage() {
               Week
             </button>
           </span>
-          {/* the two page links share one row so the overlay stays the same
-              height it was before the inbox link (never crowds the week grid) */}
           <span style={{ display: 'flex', gap: 14, alignItems: 'baseline' }}>
             <button type="button" className="navlink" onClick={() => setPage('inbox')}>
               inbox{inboxCount > 0 ? ` · ${inboxCount}` : ''}

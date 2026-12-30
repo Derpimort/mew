@@ -321,6 +321,19 @@ await page.click('.seg2 button:has-text("Week")').catch(() => {})
 await settle('week')
 await detect('week')
 
+/* 2a · a 1280x800 window, where the week's day headers reach the top band: the
+   Focus/Week switch and the inbox/settings links sit clear of every header (the
+   'Sun sep 20' header once sat under the links), in both views. */
+await page.setViewportSize({ width: 1280, height: 800 })
+await settle('week-1280x800')
+await detect('week-1280x800')
+await page.click('.seg2 button:has-text("Focus")').catch(() => {})
+await settle('focus-1280x800')
+await detect('focus-1280x800')
+await page.click('.seg2 button:has-text("Week")').catch(() => {})
+await page.setViewportSize({ width: 1280, height: 840 })
+await settle('week')
+
 /* 3 · settings */
 await page.click('text=settings').catch(() => {})
 await settle('settings')

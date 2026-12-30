@@ -107,7 +107,8 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
 
 - Every Settings switch now tells a screen reader what it switches, by the title written beside it, and
   each choice such as My key / My plan says which option is chosen. Settings
-  stacks into one column on a narrow window, so every card shows whole. In Pet white, the labels a hovered
+  stacks into one column on a narrow window, so every card shows whole. In the Week view, the
+  Focus/Week switch and the inbox and settings links share one row, clear of Sunday's header. In Pet white, the labels a hovered
   dial shows are solid, so they read at 4.6:1 or better instead of 2.4:1.
 
 ### Use your ChatGPT plan
