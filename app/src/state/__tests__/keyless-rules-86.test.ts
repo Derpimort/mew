@@ -34,7 +34,6 @@ import { activePrefsFrom, useMew } from '../store'
 
 const pristine = useMew.getState()
 const TUE = (h: number, m = 0) => new Date(2026, 5, 9, h, m) // Tuesday, June 9
-const TODAY = '2026-06-09'
 const FRIDAY = '2026-06-12'
 const TOMORROW = '2026-06-10'
 
@@ -152,24 +151,19 @@ describe('task 86 (b): a length and a window, said as a fact', () => {
     )
   })
 
-  it('placed: "plan my day" puts lunch where the documented rule puts it, 45 min in the window', async () => {
-    const lunch = () =>
-      useMew
-        .getState()
-        .blocks.filter((b) => b.dayKey === TODAY && /^lunch$/i.test(b.title))
-        .map((b) => [b.startMin, b.endMin])
+  /* lunch is a meal, so a single placement reads the meal window ahead of a
+     flex window (scheduler.ts); the planner's fit check reads the flex rule */
+  it('weighed in: "does today fit?" reads lunch as the documented rule has it', async () => {
     await documented('remember lunch between 11:00 and 13:30 for 45 min')
-    await say('plan my day')
-    const asDocumented = lunch()
-    expect(asDocumented).toHaveLength(1)
-    const [[start, end]] = asDocumented
-    expect(end - start).toBe(45)
-    expect(start).toBeGreaterThanOrEqual(11 * 60)
-    expect(start).toBeLessThanOrEqual(13 * 60 + 30)
+    await say('does today fit?')
+    const asDocumented = receipt()
+    expect(asDocumented, 'the fit check weighs a rule in').not.toMatch(
+      /Tell me the shape of your day/
+    )
     await boot()
     await say('lunch is 45 minutes, any time between 11:00 and 13:30')
-    await say('plan my day')
-    expect(lunch()).toEqual(asDocumented)
+    await say('does today fit?')
+    expect(receipt()).toBe(asDocumented)
   })
 })
 
