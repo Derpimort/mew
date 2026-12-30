@@ -676,7 +676,7 @@ describe('MEMORY S3 — the brain outbox', () => {
     expect(landed(SIDECAR.url, daySlug)).toMatchObject({ events: [] })
   })
 
-  it("the store's merged read covers days and weeks, with one backup per reconcile", async () => {
+  it("the store's merged read covers days and weeks, with one backup per reconcile that changed something", async () => {
     await boot()
     await connect(SIDECAR)
     const first = {
@@ -707,12 +707,20 @@ describe('MEMORY S3 — the brain outbox', () => {
     }
     h.brains.set(SIDECAR.url, remote)
 
+    const before = h.backups
     await connect({ ...SIDECAR, token: 'read-remote' })
 
     expect(memory()).toEqual(expect.arrayContaining([first, second, summary]))
-    expect(h.backups).toBe(1)
+    /* PERF 11: the reconcile's backup goes through the one queue: queued,
+       and written by the queue's flush (the window's close here, as this
+       file's launches share one store) */
+    expect(h.backups).toBe(before)
+    const flushBackup = h.closing[0].flush // the backup queue's, the store's first
+    await flushBackup()
+    expect(h.backups).toBe(before + 1)
     await connect({ ...SIDECAR, token: 'read-unchanged' })
-    expect(h.backups).toBe(1)
+    await flushBackup()
+    expect(h.backups).toBe(before + 1)
   })
 })
 
