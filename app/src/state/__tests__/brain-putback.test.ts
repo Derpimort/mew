@@ -73,6 +73,14 @@ const h = vi.hoisted(() => ({
   /* PERF 6: MEW's desktop side did not load at this start: every call
      answers as the facade does then (lazy-desktop.test.ts pins it) */
   shellOut: false,
+  /* task 141: the way back is read through the shell's own code, over a
+     stand-in disk where a copy can be there and not open */
+  viaShell: false,
+  unreadable: [] as ('restore' | 'put-back')[],
+  /* every hydrate's read of the tables */
+  loads: 0,
+  /* the block writes fail (IndexedDB over quota, say) */
+  blockWritesFail: false,
 }))
 const keptName = (n: number) => `mew-backup-kept-2026-06-10${n > 1 ? `-${n}` : ''}.json`
 const keptAt = (file: string) => {
@@ -100,8 +108,17 @@ vi.mock('../../adapters/storage', () => {
         ...base,
         /* a hydrate's read can be cut off (the app goes before it shows) */
         load: async () => {
+          h.loads++
           cut('load')
           return base.load()
+        },
+        putBlocks: async (bs: { id: string }[]) => {
+          if (h.blockWritesFail) throw new Error('QuotaExceededError')
+          return base.putBlocks(bs as never)
+        },
+        deleteBlocks: async (ids: string[]) => {
+          if (h.blockWritesFail) throw new Error('QuotaExceededError')
+          return base.deleteBlocks(ids)
         },
         exportJson: async () =>
           JSON.stringify({
@@ -205,8 +222,18 @@ vi.mock('../../adapters/desktop', () =>
         }
         return true
       },
-      readRestoreSnapshot: async (which = 'restore') =>
-        h.tauri ? (which === 'restore' ? h.file : h.asideFile) : null,
+      SNAPSHOT_FILE: {
+        restore: 'mew-backup-before-restore.json',
+        'put-back': 'mew-backup-before-put-back.json',
+      },
+      readRestoreSnapshot: async (which: 'restore' | 'put-back' = 'restore') =>
+        !h.tauri
+          ? null
+          : h.viaShell
+            ? readThroughShell(which)
+            : which === 'restore'
+              ? h.file
+              : h.asideFile,
       /* DS-1: mew-backup.json, or a kept copy by its name (the n-th is kept[n-1]) */
       backupPath: (file = 'mew-backup.json') => `Documents/MEW/${file}`,
       readBackup: async (file = 'mew-backup.json') =>
@@ -234,6 +261,37 @@ vi.mock('../../adapters/desktop', () =>
   )
 )
 vi.mock('../../adapters/notify', () => notifyMock())
+/** task 141: the shell's own read of the way back, over a stand-in disk
+    that holds the two copies; one named in h.unreadable is there and does
+    not open */
+let actualShell: typeof import('../../adapters/desktopShell') | null = null
+async function readThroughShell(which: 'restore' | 'put-back') {
+  const shell = actualShell!
+  const files = new Map<string, string | null>([
+    ['MEW/mew-backup-before-restore.json', h.file],
+    ['MEW/mew-backup-before-put-back.json', h.asideFile],
+  ])
+  const fs = {
+    readTextFile: async (path: string) => {
+      if (h.unreadable.some((w) => path.endsWith(`before-${w}.json`)))
+        throw new Error(`EACCES: permission denied, open '${path}'`)
+      const c = files.get(path)
+      if (c == null) throw new Error(`ENOENT: ${path}`)
+      return c
+    },
+    readDir: async (dir: string) =>
+      [...files.entries()]
+        .filter(([p, c]) => c !== null && p.startsWith(`${dir}/`))
+        .map(([p]) => ({ name: p.slice(dir.length + 1) })),
+  }
+  const g = globalThis as { window?: unknown }
+  g.window = { __TAURI__: { fs, path: { BaseDirectory: { Document: 6 } } } }
+  try {
+    return await shell.readRestoreSnapshot(which)
+  } finally {
+    delete g.window
+  }
+}
 vi.mock('../../adapters/brain/gbrainHttp', () => {
   /* the server's clock: never twice the same instant */
   const now = () => (h.stamp = Math.max(Date.now(), h.stamp + 1))
@@ -421,6 +479,10 @@ const PUT_BACK_LINE =
    timers cannot advance, so it loads once here, as a running app has it */
 beforeAll(async () => {
   await import('../brainOutbox')
+  /* task 141: the shell's own code, loaded once for the same reason */
+  actualShell = await vi.importActual<typeof import('../../adapters/desktopShell')>(
+    '../../adapters/desktopShell'
+  )
 })
 beforeEach(() => {
   vi.useFakeTimers()
@@ -442,6 +504,10 @@ beforeEach(() => {
   h.backup = null
   h.readFails = false
   h.shellOut = false
+  h.viaShell = false
+  h.unreadable = []
+  h.loads = 0
+  h.blockWritesFail = false
   h.kept = []
   h.ops = []
   setBrainRecords(true)
@@ -2012,5 +2078,159 @@ describe('task 118 — a resume finishes only a landed import', () => {
     /* the tables stayed the owner's, with the rule told since */
     expect(h.calls.slice(calls)).not.toContain('import')
     expect(useMew.getState().blocks).toEqual(week)
+  })
+})
+
+describe('task 141 — a way back that does not open stays, and the minute retry runs only the step that waits', () => {
+  const WAITING = /the week on screen is whole/
+  const OUT_OF_REACH = (which: 'restore' | 'put-back') =>
+    `The copy in Documents/MEW/mew-backup-before-${which}.json is out of reach just now, so the way back stays as it is. The next tap reads it again.`
+  const storedChips = (id: string) =>
+    (fakeDb.chat.get(id) as ChatMessage | undefined)?.choices?.map((c) => c.id) ?? []
+  const onScreen = () => useMew.getState().blocks.map((b) => `${b.id}@${b.startMin}`)
+  const onDisk = () =>
+    [...fakeDb.blocks.values()].map((b) => {
+      const { id, startMin } = b as { id: string; startMin: number }
+      return `${id}@${startMin}`
+    })
+
+  it("F1: a start keeps the chip of a way back that is there and does not open; its tap says so and keeps it; once it opens, the tap puts back", async () => {
+    const before = await restored()
+    const offered = chip()!
+    h.viaShell = true
+    h.unreadable = ['restore']
+    await relaunch()
+    expect(chip()?.choice.id).toBe(offered.choice.id)
+    expect(storedChips(offered.msg.id)).toContain(offered.choice.id)
+    const imports = h.imports
+    await putBack()
+    expect(chat().at(-1)?.body).toBe(OUT_OF_REACH('restore'))
+    expect(chat().at(-1)?.body).not.toMatch(/\b(never|not|no|without|nothing|cannot)\b|\w+n't/i)
+    expect(chip()?.choice.id).toBe(offered.choice.id)
+    expect(storedChips(offered.msg.id)).toContain(offered.choice.id)
+    expect(h.imports).toBe(imports)
+    expect(mewSaid(/^Put back:/)).toEqual([])
+    /* it opens: the next start has the chip, and its tap puts back */
+    h.unreadable = []
+    await relaunch()
+    expect(chip()?.choice.id).toBe(offered.choice.id)
+    await putBack()
+    expect(await exported()).toEqual(before.local)
+    expectBrainAsBefore(before.brain)
+    expect(mewSaid(/^Put back:/).map((m) => m.body)).toEqual([PUT_BACK_LINE])
+  })
+
+  it('F1: a put-back whose import never landed, at a start whose way back does not open: the plan goes, the chip stays as it is, and no step waits; once it opens, the tap puts back', async () => {
+    const before = await restored()
+    h.failAt = 'import'
+    h.also = ['drop']
+    await putBack()
+    expect(h.kv.get('brainPutBack')).toMatchObject({ stage: 'planned' })
+    const offered = chip()!
+    /* as an app cut off before its tap said anything: no line waits */
+    for (const m of mewSaid(WAITING)) fakeDb.chat.delete(m.id)
+    useMew.setState({ chat: chat().filter((m) => !WAITING.test(m.body)) })
+    h.viaShell = true
+    h.unreadable = ['restore']
+    await relaunch()
+    expect(h.kv.get('brainPutBack')).toBeUndefined()
+    expect(chip()?.choice.id).toBe(offered.choice.id)
+    expect(storedChips(offered.msg.id)).toContain(offered.choice.id)
+    /* nothing is left to try a minute later: the chip waits for its file */
+    expect(mewSaid(WAITING)).toEqual([])
+    await run(60_000)
+    expect(mewSaid(WAITING)).toEqual([])
+    expect(chip()?.choice.id).toBe(offered.choice.id)
+    h.unreadable = []
+    await relaunch()
+    expect(chip()?.choice.id).toBe(offered.choice.id)
+    await putBack()
+    expect(await exported()).toEqual(before.local)
+    expect(mewSaid(/^Put back:/).map((m) => m.body)).toEqual([PUT_BACK_LINE])
+  })
+
+  it('F1: a bring-back whose copy does not open says so and keeps its chip; once it opens, it brings back', async () => {
+    await restored()
+    useMew.getState().capture('Call the dentist')
+    await putBack()
+    const ask = chat().at(-1)!
+    await tap(ask, ask.choices![0].id)
+    const bringMsg = () =>
+      chat().findLast((m) => m.choices?.some((c) => c.id.startsWith('bring-back-')))
+    const line = bringMsg()!
+    const bring = line.choices!.find((c) => c.id.startsWith('bring-back-'))!
+    h.viaShell = true
+    h.unreadable = ['put-back']
+    await relaunch()
+    expect(bringMsg()?.id).toBe(line.id)
+    await tap(bringMsg()!, bring.id)
+    expect(chat().at(-1)?.body).toBe(OUT_OF_REACH('put-back'))
+    expect(storedChips(line.id)).toContain(bring.id)
+    expect(useMew.getState().captures).toEqual([])
+    h.unreadable = []
+    await relaunch()
+    await tap(bringMsg()!, bring.id)
+    expect(useMew.getState().captures.map((c) => c.title)).toEqual(['Call the dentist'])
+  })
+
+  it('F1: a way back that is gone from the disk still lets its chip go', async () => {
+    await restored()
+    expect(chip()).not.toBeNull()
+    h.viaShell = true
+    h.file = null
+    await relaunch()
+    expect(chip()).toBeNull()
+  })
+
+  it('F2: the minute retry runs only the step that waits: a move and a delete made while block writes fail stay on screen, and the next change writes them', async () => {
+    await restored()
+    h.failAt = 'apply'
+    h.also = ['apply']
+    await putBack()
+    expect(mewSaid(WAITING)).toHaveLength(1)
+    /* a block of the owner's, written */
+    useMew.getState().capture('Call the dentist')
+    useMew.getState().placeCapture(useMew.getState().captures.at(-1)!.id)
+    await run(5_000)
+    const placed = useMew.getState().blocks.find((b) => b.id !== 'b1')!
+    expect(fakeDb.blocks.has(placed.id)).toBe(true)
+    /* the block writes fail: the review moves to 16:00, the placed block goes */
+    h.blockWritesFail = true
+    useMew.getState().dragMove('b1', '2026-06-10', 16 * 60, 60)
+    useMew.getState().removeBlock(placed.id)
+    await run(5_000)
+    expect(onScreen()).toEqual(['b1@960'])
+    const loads = h.loads
+    /* a minute later the step is tried again, and waits again */
+    await run(60_000)
+    expect(h.also).toEqual([])
+    expect(onScreen()).toEqual(['b1@960'])
+    /* the next minute it is done */
+    await run(60_000)
+    expect(mewSaid(/^Put back:/)).toHaveLength(1)
+    expect(onScreen()).toEqual(['b1@960'])
+    expect(h.loads).toBe(loads)
+    /* the writes work again: the next change writes the moved block, and the
+       one removed stays removed */
+    h.blockWritesFail = false
+    useMew.getState().capture('Book the vet')
+    useMew.getState().placeCapture(useMew.getState().captures.at(-1)!.id)
+    await run(5_000)
+    const vet = useMew.getState().blocks.find((b) => b.id !== 'b1')!
+    expect(onDisk().sort()).toEqual([`${vet.id}@${vet.startMin}`, 'b1@960'].sort())
+    expect(fakeDb.blocks.has(placed.id)).toBe(false)
+  })
+
+  it('F2: a start with a landed put-back reads the tables once, and finishes it', async () => {
+    const before = await restored()
+    h.failAt = 'committed'
+    await putBack()
+    expect(h.failAt).toBeNull()
+    h.loads = 0
+    await relaunch()
+    expect(h.loads).toBe(1)
+    expect(await exported()).toEqual(before.local)
+    expectBrainAsBefore(before.brain)
+    expect(mewSaid(/^Put back:/).map((m) => m.body)).toEqual([PUT_BACK_LINE])
   })
 })

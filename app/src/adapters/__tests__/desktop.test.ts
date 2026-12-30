@@ -263,6 +263,56 @@ describe('desktop adapter', () => {
     expect(await readRestoreSnapshot('put-back')).toBe('{"memory":["set aside"]}')
   })
 
+  it('a way back that is there and does not open rejects, so it stays offered; null only when it is not there (task 141)', async () => {
+    const shell = fakeShell()
+    vi.stubGlobal('window', shell.win)
+    expect(await writeRestoreSnapshot('{"memory":["kept"]}')).toBe(true)
+    const fs = shell.win.__TAURI__.fs
+    const read = fs.readTextFile
+    const list = fs.readDir
+    /* on disk and unreadable for now: a mode change, a file another
+       process holds, a cloud-only file while offline */
+    fs.readTextFile = async (path: string) => {
+      if (path.endsWith('before-restore.json')) throw new Error('EACCES: permission denied')
+      return read(path)
+    }
+    await expect(readRestoreSnapshot()).rejects.toThrow(/EACCES/)
+    /* a folder that does not list may hold it too */
+    fs.readDir = async () => {
+      throw new Error('EACCES: permission denied')
+    }
+    await expect(readRestoreSnapshot()).rejects.toThrow(/EACCES/)
+    await expect(readRestoreSnapshot('put-back')).rejects.toThrow()
+    /* the folder lists, and the put-back's copy is not in it: none */
+    fs.readDir = list
+    expect(await readRestoreSnapshot('put-back')).toBeNull()
+    /* it opens again: the copy, as it was kept */
+    fs.readTextFile = read
+    expect(await readRestoreSnapshot()).toBe('{"memory":["kept"]}')
+  })
+
+  it('a way back whose whole folder is gone reads as none: the folder is made again and lists empty (task 141)', async () => {
+    const shell = fakeShell()
+    vi.stubGlobal('window', shell.win)
+    const fs = shell.win.__TAURI__.fs
+    const list = fs.readDir
+    let folder = false
+    fs.readDir = async (dir: string) => {
+      if (!folder) throw new Error('ENOENT: no such file or directory')
+      return list(dir)
+    }
+    fs.mkdir = async () => {
+      folder = true
+    }
+    expect(await readRestoreSnapshot()).toBeNull()
+    expect(folder).toBe(true)
+    /* one that is there and does not list stays as there, after the same try */
+    fs.readDir = async () => {
+      throw new Error('EACCES: permission denied')
+    }
+    await expect(readRestoreSnapshot()).rejects.toThrow(/ENOENT|EACCES/)
+  })
+
   it('the copy from before a restore: false when it cannot be written, null in a plain browser', async () => {
     const shell = fakeShell()
     shell.win.__TAURI__.fs.writeTextFile = async () => {
