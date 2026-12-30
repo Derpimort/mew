@@ -4,8 +4,11 @@
    DERIVED from the chat itself (a picked flag, a newer user message), never
    stored — the same computed-not-stored law as liveNow. */
 
-import { dayKey } from './time'
 import type { ChatChoice, ChatMessage } from './types'
+
+/** The which-block ask's "both" / "all of them" chip: its pick removes exactly
+    the blocks the ask named, read from its preview by id (task 138) */
+export const REMOVE_NAMED = 'remove-named'
 
 /** True once any option on the message was picked; a side chip's pick (the
     day's start, an anchor's room on a proposal) leaves the others live. */
@@ -161,7 +164,9 @@ function norm(s: string): string {
 export function typedRemoveAnswer(
   chat: ChatMessage[],
   text: string,
-  nowMs: number
+  /* the clock, kept for the callers: since task 138 the re-offered ask reads
+     the same on any day */
+  _nowMs: number
 ): { msgId: string; choiceId: string } | { clarify: string; choices?: ChatChoice[] } | null {
   let ask: ChatMessage | undefined
   for (let i = chat.length - 1; i >= 0; i--) {
@@ -186,28 +191,30 @@ export function typedRemoveAnswer(
 
   const exact = one(options.filter((c) => label(c) === said || label(c) === bare))
   if (exact) return pick(exact)
-  const allChip = one(options.filter((c) => /^remove\s+all\s/i.test(c.reply)))
+  /* the which-block ask's named chip, by its id (task 138): an ask posted
+     before it carries its own "remove all" chip, which a tap or its label
+     still picks as it always did */
+  const allChip = options.find((c) => c.id === REMOVE_NAMED)
   if (allChip && (ALL_WORDS.test(said) || BOTH_WORDS.test(said) || ALL_N_WORDS.test(said))) {
     /* how many the ask is about: its line leads with the count ("3 "lunch" blocks") */
     const count = Number(ask.body.match(/^(\d+)\s/)?.[1] ?? options.length - 1)
     const n = said.match(ALL_N_WORDS)?.[1]
     const named = BOTH_WORDS.test(said) ? 2 : n ? (COUNT_WORDS[n] ?? Number(n)) : count
     if (named === count) return pick(allChip)
-    const base = allChip.reply.replace(/^remove\s+all\s+/i, '')
+    /* "remove lunch: both" -> "lunch" (a title's own "all" stays: "All hands") */
+    const base = allChip.reply.replace(/^remove |: (both|all of them)$/g, '')
     const many = count === 2 ? 'them both' : `all ${count}`
     /* The answer retired the ask's chips (#254: a newer user message settles
-       them), so the line has to leave a way through. On the ask's own day the
-       very same chips come back under it — a tap, a label, a day or a time all
-       answer again, and the line leads with the count so this message reads as
-       the ask it repeats. Once the day has turned, those day words would point
-       at other days (#94), so the line names words that stand on their own. */
-    if (dayKey(new Date(ask.ts)) !== dayKey(new Date(nowMs)))
-      return {
-        clarify: `${count} "${base}" blocks ahead — say "remove all ${base}" to drop ${many}, or "remove ${base}" to pick one.`,
-      }
+       them), so the line has to leave a way through: the very same chips come
+       back under it — a tap, a label, a day or a time all answer again, and
+       the line leads with the count so this message reads as the ask it
+       repeats. That holds on a later day too: the named chip reads its blocks
+       by id (task 138), and each time chip's own pick re-checks its day words
+       (#94). */
     return {
       clarify: `${count} "${base}" blocks ahead — say "${allChip.label}" to drop ${many}, or tell me which one.`,
-      choices: options.map((c) => ({ id: c.id, label: c.label, reply: c.reply })),
+      /* the named chip keeps the blocks it names (its preview) */
+      choices: options.map(({ picked: _picked, ...c }) => c),
     }
   }
   const day = bare.match(
