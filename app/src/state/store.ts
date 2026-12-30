@@ -1832,6 +1832,23 @@ export const nowFn = () => Date.now() + CLOCK_OFFSET
 /** The app clock (honors the ?t= override) — for UI that ticks faster than the store. */
 export const clockNow = nowFn
 
+/** How far past the clock a line's stamp may run to keep the chat's order */
+const JOIN_AHEAD_MS = 1_000
+/** Task 247: the stamp a line joins the chat with, given the stamp of the
+    last line shown. Chat is read back by stamp, then id (chatOrder), so a
+    line stamps after the one before it, and a reload reads the chat in the
+    order it was shown: a line made earlier and shown later (an offer parked
+    until its turn's reply) or one in the same millisecond takes the next
+    millisecond after the last. A last line more than a second ahead of the
+    clock (a clock set back, a chat brought back from a clock that ran ahead)
+    leaves the stamp as made, so a line keeps to the clock's own time. Rows
+    already stored keep theirs: a restore's, an import's, a page of older
+    lines; this stamps a line only as it joins. */
+function joinTs(ts: number, last: number | undefined): number {
+  if (last == null || ts > last || last >= nowFn() + JOIN_AHEAD_MS) return ts
+  return last + 1
+}
+
 /** A restore's answer: restored; no MEW backup in it (nothing changed); not
     here: another tab writes the profile now (task 77), or (task 197) the
     backup chunk that keeps an earlier restore's way back is out and its
@@ -2812,7 +2829,7 @@ function streamedReply() {
         id: msgId,
         role: 'mew',
         body: buffer,
-        ts: nowFn(),
+        ts: joinTs(nowFn(), useMew.getState().chat.at(-1)?.ts),
         ...extras(),
       }
       useMew.setState((s) => ({ thinking: false, chat: [...s.chat, msg] }))
@@ -2899,7 +2916,7 @@ function openToolCard(name: string, args?: Record<string, unknown>): string {
     id: uid(),
     role: 'tool',
     body: '',
-    ts: nowFn(),
+    ts: joinTs(nowFn(), useMew.getState().chat.at(-1)?.ts),
     tool: { name, verb, ...(target ? { target } : {}), state: 'running' },
   }
   useMew.setState((s) => ({ chat: [...s.chat, card] }))
@@ -5589,6 +5606,10 @@ export const useMew = create<MewState>((set, get) => {
        later digest carries them to the brain */
     if (!msgs.some((m) => m.role === 'user') && untouchedSeed(get().settings.seedPrint, get()))
       for (const m of msgs) if (m.role === 'mew') m.sample = true
+    /* task 247: each line stamps after the one shown before it (joinTs), so
+       an offer parked during a turn reads back under its reply */
+    let last = get().chat.at(-1)?.ts
+    for (const m of msgs) last = m.ts = joinTs(m.ts, last)
     set((s) => ({ chat: [...s.chat, ...msgs] }))
     /* whether the line is in the week: a write the seat refused is not
        (task 77); one that failed otherwise is said as before. SEC 5b: each line
