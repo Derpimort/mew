@@ -51,7 +51,7 @@ const reading = [TODAY, TOMORROW].map((dayKey, i) =>
   block({
     id: `r-${i}`,
     title: 'Reading',
-    tag: 'personal',
+    tag: 'private',
     dayKey,
     startMin: 21 * 60,
     endMin: 22 * 60 + 30,
