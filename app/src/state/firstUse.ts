@@ -83,14 +83,23 @@ export function firstUse<T extends object>(
    chat lines carry the "reload MEW" chip (state/reloadMew.ts); Settings' sync
    line is a status line. */
 export const NOT_LOADED = {
+  backupCare: `The answers to the backup offer are one reload away: reloading MEW brings them, and the offer stays open, with your week and chats as they are.`,
   calendarFile: `The calendar file reader is one reload away: reloading MEW brings it, and your week and chats stay as they are.`,
   calendarSync: `Calendar sync is one reload away: reloading MEW brings it, and your week stays as it is.`,
   desktop: `MEW's desktop side (backups, the tray, updates, sign-in) is one reload away: reloading MEW brings it, and your week and chats stay as they are.`,
   palette: `The command palette is one reload away: reloading MEW brings it, and your week and chats stay as they are.`,
   review: `Your week in review is one reload away: reloading MEW brings it, and your week and chats stay as they are.`,
   seed: `Your week starts as a clean page. The sample week is one reload away while the page stays empty: reloading MEW brings it, and your settings stay as they are.`,
+  /* PERF 2: the brain stack (state/lazyBrain.ts); the week plans from this
+     device's copy meanwhile */
+  brain: `Your brain's recall is one reload away: reloading MEW brings it, and your week stays as it is.`,
+  brainRow: `Your brain's connection is one reload away: reloading MEW brings it, and MEW plans from your on-device memory meanwhile.`,
 } as const
 
 /** How the seed's reload offer reads once a later start brings the sample
     week: settled, so its chip is gone and the line stays true. */
 export const SEED_LANDED = 'the sample week is here'
+
+/** How the brain's reload offer reads once its stack is in (a later load in
+    this page, or the next start): settled, so its chip is gone. */
+export const BRAIN_LANDED = "your brain's recall is here"

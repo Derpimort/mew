@@ -201,6 +201,8 @@ const say = async (t: string) => {
 }
 const connect = async (e: { url: string; token: string } | null) => {
   h.onEndpoint!(e)
+  /* PERF 2: the handshake is the brain's first use, so its stack loads now */
+  await useMew.getState().brainReady()
   await run(0)
 }
 /* a crash: every timer gone, the store emptied, then a launch */

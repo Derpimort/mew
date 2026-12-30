@@ -59,15 +59,24 @@ describe('MCP protocol', () => {
     }
   )
 
-  it('marks exactly the five read-only tools, defaulting unknown names to destructive', () => {
-    const readOnly = ['find_slot', 'suggest_slots', 'analyze_day', 'query_brain', 'list_blocks']
+  it('marks exactly the eight read-only tools, defaulting unknown names to destructive', () => {
+    const readOnly = [
+      'find_slot',
+      'suggest_slots',
+      'analyze_day',
+      'query_brain',
+      'list_blocks',
+      'get_planning_context',
+      'offer_choices',
+      'propose_scenarios',
+    ]
     for (const name of readOnly) {
       expect(toolAnnotations(name)).toMatchObject({ readOnlyHint: true, destructiveHint: false })
     }
-    expect(toolAnnotations('plan_blocks')).toMatchObject({
-      readOnlyHint: false,
-      destructiveHint: true,
-    })
+    /* propose_day sets the day when apply is true */
+    for (const name of ['plan_blocks', 'propose_day']) {
+      expect(toolAnnotations(name)).toMatchObject({ readOnlyHint: false, destructiveHint: true })
+    }
     expect(toolAnnotations('a_future_tool')).toMatchObject({
       readOnlyHint: false,
       destructiveHint: true,

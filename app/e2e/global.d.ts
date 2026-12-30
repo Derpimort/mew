@@ -16,5 +16,8 @@ declare global {
     __mewMemoryKinds?: () => { kind: string; dayKey: string }[]
     /** Captured Notification mirrors, installed by the drift test's init script. */
     __mewNotifications?: { title: string; body?: string }[]
+    /** Patch settings through the store's updateSettings (the brain spec turns
+        a brain on with it). */
+    __mewConfigure?: (patch: { brainEnabled?: boolean; brainUrl?: string }) => void
   }
 }
