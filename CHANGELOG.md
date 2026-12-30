@@ -164,6 +164,14 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   copy. "Start fresh" keeps it the same way, and your brain gets none of the demo's history. A
   backup that does not open at first (a cloud file still offline) stays as it is, with "try again
   now" one tap away, and MEW offers it as soon as it opens.
+- Every Settings switch now tells a screen reader what it switches, by the title written beside it, and
+  each choice such as My key / My plan says which option is chosen. Settings
+  stacks into one column on a narrow window, so every card shows whole, and a row whose controls
+  don't fit beside its text (the Brain row with My gbrain chosen) puts them on their own line
+  inside its card. In the Week view, the Focus/Week switch and the inbox and settings links share
+  one row, and on a window shorter than the week the week starts below that row and scrolls, so
+  the row stays clear of every day header from 1366x768 up. In Pet white, the labels a hovered
+  dial shows are solid, so they read at 4.6:1 or better instead of 2.4:1.
 
 ### Use your ChatGPT plan
 
