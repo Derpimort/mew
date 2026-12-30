@@ -20,7 +20,8 @@ import {
   useRef,
   useState,
 } from 'react'
-import { motion, useReducedMotion } from 'motion/react'
+import { m, useReducedMotion } from 'motion/react'
+import { useMotionCold } from '../motion/lazyFeatures'
 import { useMew, useLive, clockNow } from '../../state/store'
 import { Button } from '../primitives/Button'
 import { Markdown } from './Markdown'
@@ -493,24 +494,27 @@ const SessionRow = memo(function SessionRow({
   thinking?: boolean
 }) {
   const live = useMew((s) => liveTail(s.chat, msg.id))
-  const m = live ?? msg
-  if (!animate) {
+  const row = live ?? msg
+  /* PERF 5: a row that lands before Motion's animation features do renders
+     plain, in its final state, rather than wait invisible for them */
+  const cold = useMotionCold()
+  if (!animate || cold) {
     /* history and paged-in rows: plain div — no motion instance for rows whose
        entrance moment is long past */
     return (
       <div>
-        <LogLine msg={m} superseded={superseded} thinking={thinking} />
+        <LogLine msg={row} superseded={superseded} thinking={thinking} />
       </div>
     )
   }
   return (
-    <motion.div
+    <m.div
       initial={{ opacity: 0, y: 6, filter: 'blur(3px)' }}
       animate={{ opacity: 1, y: 0, filter: 'blur(0px)' }}
       transition={{ duration: 0.25, ease: 'easeOut' }}
     >
-      <LogLine msg={m} superseded={superseded} thinking={thinking} />
-    </motion.div>
+      <LogLine msg={row} superseded={superseded} thinking={thinking} />
+    </m.div>
   )
 })
 

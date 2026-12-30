@@ -53,10 +53,13 @@ describe('Motion 15 on-demand features', () => {
     expect(vendor).toBeDefined()
     expect(Object.keys(vendor!.modules).filter((id) => motionOnDemand(id))).toEqual([])
 
+    /* Since PERF 5 the app renders `m` components with domAnimation, which
+       has no layout or drag, so the build may hold none of these modules (the
+       one list that drags brings domMax itself, and nothing renders it yet).
+       Wherever they are, they stay out of the first load. */
     const onDemand = chunks.filter((chunk) =>
       Object.keys(chunk.modules).some((id) => motionOnDemand(id))
     )
-    expect(onDemand.length).toBeGreaterThan(0)
     const eager = new Set<string>()
     const visit = (file: string) => {
       if (eager.has(file)) return

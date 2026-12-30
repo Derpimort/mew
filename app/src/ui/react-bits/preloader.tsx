@@ -1,7 +1,13 @@
 'use client'
 
 import { useEffect, useState, useRef } from 'react'
-import { motion, AnimatePresence } from 'motion/react'
+/* PERF 5: the light `m` components, inside App.tsx's LazyMotion. The boot
+   curtain mounts before Motion's animation features land, and keeps its
+   initial values until they do: its letters wait at opacity 0, as their
+   entrance starts anyway, and play it once the features arrive. If the
+   curtain leaves before then, it leaves at once, without its wipe (an exit
+   needs the features). */
+import { m, AnimatePresence } from 'motion/react'
 /* the boot curtain joins its classes with clsx alone, so tailwind-merge (~26 KB)
    stays off the first-load path (#80 headroom): every class set MEW renders here
    is conflict-free, so a merge has nothing to resolve (pinned in
@@ -246,7 +252,7 @@ const Preloader: React.FC<PreloaderProps> = ({
       >
         <div className="flex flex-wrap justify-center gap-x-3 px-8">
           {words.map((word, index) => (
-            <motion.span
+            <m.span
               key={index}
               initial={{ opacity: 0, filter: 'blur(10px)' }}
               animate={
@@ -262,7 +268,7 @@ const Preloader: React.FC<PreloaderProps> = ({
               className={cn('text-4xl font-bold', textClassName)}
             >
               {word}
-            </motion.span>
+            </m.span>
           ))}
         </div>
       </div>
@@ -299,7 +305,7 @@ const Preloader: React.FC<PreloaderProps> = ({
         aria-live={ariaLive}
       >
         {stairs.map((_, index) => (
-          <motion.div
+          <m.div
             key={`stair-${index}`}
             initial={{ y: '0%', opacity: 1 }}
             animate={{ y: '0%', opacity: 1 }}
@@ -315,7 +321,7 @@ const Preloader: React.FC<PreloaderProps> = ({
             }}
           >
             {!bgColor && <div className="w-full h-full bg-black dark:bg-[#5227FF]" />}
-          </motion.div>
+          </m.div>
         ))}
         {renderLoadingText()}
       </div>
@@ -337,7 +343,7 @@ const Preloader: React.FC<PreloaderProps> = ({
     const shouldAnimate = !prefersReducedMotion || reducedMotionFallback !== 'none'
 
     return (
-      <motion.div
+      <m.div
         initial={{ opacity: 1 }}
         animate={{ opacity: 1 }}
         exit={{ opacity: 0 }}
@@ -377,7 +383,7 @@ const Preloader: React.FC<PreloaderProps> = ({
               progressBarPosition === 'top' ? 'top-0' : 'bottom-0'
             )}
           >
-            <motion.div
+            <m.div
               initial={{ width: '0%' }}
               animate={{ width: `${progress}%` }}
               transition={{ duration: 0.05, ease: 'linear' }}
@@ -385,7 +391,7 @@ const Preloader: React.FC<PreloaderProps> = ({
             />
           </div>
         )}
-      </motion.div>
+      </m.div>
     )
   }
 
@@ -404,7 +410,7 @@ const Preloader: React.FC<PreloaderProps> = ({
         aria-label={ariaLabel}
         aria-live={ariaLive}
       >
-        <motion.div
+        <m.div
           initial={{ scale: 1, opacity: 1 }}
           animate={{ scale: 1, opacity: 1 }}
           exit={isReducedFade ? { opacity: 0 } : shouldAnimate ? { scale: 0 } : { opacity: 0 }}
@@ -436,7 +442,7 @@ const Preloader: React.FC<PreloaderProps> = ({
         aria-label={ariaLabel}
         aria-live={ariaLive}
       >
-        <motion.div
+        <m.div
           initial={{ x: '0%' }}
           exit={isReducedFade ? { opacity: 0 } : shouldAnimate ? { x: '100%' } : { opacity: 0 }}
           transition={{
@@ -447,7 +453,7 @@ const Preloader: React.FC<PreloaderProps> = ({
           style={{ backgroundColor: bgColor || undefined }}
         >
           {!bgColor && <div className="w-full h-full bg-black dark:bg-[#5227FF]" />}
-        </motion.div>
+        </m.div>
         {renderLoadingText()}
       </div>
     )
@@ -466,7 +472,7 @@ const Preloader: React.FC<PreloaderProps> = ({
         aria-live={ariaLive}
       >
         {/* Left Panel */}
-        <motion.div
+        <m.div
           initial={{ x: '0%' }}
           exit={isReducedFade ? { opacity: 0 } : shouldAnimate ? { x: '-100%' } : { opacity: 0 }}
           transition={{
@@ -477,10 +483,10 @@ const Preloader: React.FC<PreloaderProps> = ({
           style={{ backgroundColor: bgColor || undefined }}
         >
           {!bgColor && <div className="w-full h-full bg-black dark:bg-[#5227FF]" />}
-        </motion.div>
+        </m.div>
 
         {/* Right Panel */}
-        <motion.div
+        <m.div
           initial={{ x: '0%' }}
           exit={isReducedFade ? { opacity: 0 } : shouldAnimate ? { x: '100%' } : { opacity: 0 }}
           transition={{
@@ -491,7 +497,7 @@ const Preloader: React.FC<PreloaderProps> = ({
           style={{ backgroundColor: bgColor || undefined }}
         >
           {!bgColor && <div className="w-full h-full bg-black dark:bg-[#5227FF]" />}
-        </motion.div>
+        </m.div>
         {renderLoadingText()}
       </div>
     )

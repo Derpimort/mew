@@ -1,9 +1,11 @@
 import { lazy, Suspense, useEffect, useRef } from 'react'
+import { LazyMotion } from 'motion/react'
 import { useMew } from './state/store'
 import { MainPage } from './ui/pages/MainPage'
 import { ErrorBoundary } from './ui/components/ErrorBoundary'
 import { OpenFailed } from './ui/components/OpenFailed'
 import Preloader from './ui/react-bits/preloader'
+import { loadMotionFeatures } from './ui/motion/lazyFeatures'
 
 /* Settings is a first-paint-optional route (#340): the app always lands on the
    week, and Settings — the heaviest single surface, and the eager home of the
@@ -85,45 +87,49 @@ export default function App() {
      the wipe), so layout is already settled when the curtain moves */
   return (
     <div className={rootClass} data-pet={pet} data-uifont={uiFont} style={{ height: '100%' }}>
-      <Preloader
-        loading={!hydrated && !openFailed}
-        variant="slide"
-        position="fixed"
-        duration={600}
-        zIndex={300}
-        bgColor="var(--bg)"
-        loadingText="MEW"
-        textClassName="!text-[var(--ink)] !font-mono !text-2xl !font-bold tracking-[0.28em]"
-        respectReducedMotion
-        ariaLabel="MEW loading"
-      >
-        {/* the copy on this device did not open: one line, one tap (M5) */}
-        {!hydrated && openFailed && <OpenFailed onRetry={() => hydrate()} />}
-        {hydrated && (
-          <>
-            <div className="sys-wash" />
-            {/* outermost last-resort catch: a render error nothing else caught
-                still lands on a calm fallback, never a white screen */}
-            <ErrorBoundary variant="full" label="mew">
-              {page === 'week' ? (
-                <MainPage />
-              ) : page === 'inbox' ? (
-                <ErrorBoundary label="inbox">
-                  <Suspense fallback={null}>
-                    <InboxPage />
-                  </Suspense>
-                </ErrorBoundary>
-              ) : (
-                <ErrorBoundary label="settings">
-                  <Suspense fallback={null}>
-                    <SettingsPage />
-                  </Suspense>
-                </ErrorBoundary>
-              )}
-            </ErrorBoundary>
-          </>
-        )}
-      </Preloader>
+      {/* PERF 5: Motion's animation features load after the first paint; until
+          they land, what mounts renders its final state (ui/motion/lazyFeatures.ts) */}
+      <LazyMotion features={loadMotionFeatures}>
+        <Preloader
+          loading={!hydrated && !openFailed}
+          variant="slide"
+          position="fixed"
+          duration={600}
+          zIndex={300}
+          bgColor="var(--bg)"
+          loadingText="MEW"
+          textClassName="!text-[var(--ink)] !font-mono !text-2xl !font-bold tracking-[0.28em]"
+          respectReducedMotion
+          ariaLabel="MEW loading"
+        >
+          {/* the copy on this device did not open: one line, one tap (M5) */}
+          {!hydrated && openFailed && <OpenFailed onRetry={() => hydrate()} />}
+          {hydrated && (
+            <>
+              <div className="sys-wash" />
+              {/* outermost last-resort catch: a render error nothing else caught
+                  still lands on a calm fallback, never a white screen */}
+              <ErrorBoundary variant="full" label="mew">
+                {page === 'week' ? (
+                  <MainPage />
+                ) : page === 'inbox' ? (
+                  <ErrorBoundary label="inbox">
+                    <Suspense fallback={null}>
+                      <InboxPage />
+                    </Suspense>
+                  </ErrorBoundary>
+                ) : (
+                  <ErrorBoundary label="settings">
+                    <Suspense fallback={null}>
+                      <SettingsPage />
+                    </Suspense>
+                  </ErrorBoundary>
+                )}
+              </ErrorBoundary>
+            </>
+          )}
+        </Preloader>
+      </LazyMotion>
     </div>
   )
 }
