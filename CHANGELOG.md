@@ -153,6 +153,13 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
 - The end-to-end test that closes the day picker by pressing empty dial space now finds that space
   from the page itself. The Focus view's day list had moved under the fixed spot it used to press,
   so the test failed though a press anywhere outside the picker still closes it.
+- Three security advisories that came out on 29 December are cleared, so the scan in front of a
+  release passes again. The desktop app's Linux D-Bus libraries, zbus and zvariant, move to their
+  patched releases, together with the two companion crates those releases require. The lint
+  tooling's pattern matcher, minimatch, moves to 11.0.25 with the two small helpers it needs; one of
+  them was held a step back by the age pin from the last advisory sweep, and that pin moves up to the
+  version the fix asks for. These releases are less than a week old, which the security fix
+  justifies; nothing else in either lockfile changed version.
 
 ## [2026.12.0] — 2026-12-29
 
