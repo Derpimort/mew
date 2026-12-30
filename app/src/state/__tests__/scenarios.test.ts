@@ -3306,6 +3306,40 @@ describe("DS-1: a seeded boot keeps the owner's backup", () => {
     expect(JSON.parse(desktopFake.backup!).settings.seedPrint).toBeUndefined()
   })
 
+  it("a profile brought back by a tap never brings an open offer's hold with it", async () => {
+    await seededBoot(ownWeek())
+    expect(useMew.getState().settings.backupHold).toBe('offer')
+    /* a copy of this profile taken while its offer was open (a put-back
+       snapshot, a file the owner saved), brought back by a tap */
+    const copy = JSON.stringify({
+      blocks: useMew.getState().blocks,
+      captures: [],
+      chat: [],
+      memory: [],
+      settings: { ...useMew.getState().settings },
+    })
+    await useMew.getState().importData(copy)
+    expect(useMew.getState().settings.backupHold).toBeUndefined()
+    await say('block 1h for spec review today at 15')
+    await vi.advanceTimersByTimeAsync(31_000)
+    expect(desktopFake.written).toHaveLength(1)
+  })
+
+  it('a copy still owed to a declined offer stays owed through an import', async () => {
+    const theirs = ownWeek()
+    await seededBoot(theirs)
+    desktopFake.keepRefuse = true
+    act(nudges('restore')[0], 'decline')
+    await vi.waitFor(() => expect(lastMsg().body).toMatch(/^Starting fresh/))
+    await useMew.getState().importData(ownWeek('a file the owner opened'))
+    expect(useMew.getState().settings.backupHold).toBe('keep')
+    desktopFake.keepRefuse = false
+    await say('block 1h for spec review today at 15')
+    await vi.advanceTimersByTimeAsync(31_000)
+    expect(desktopFake.kept).toEqual([theirs])
+    expect(desktopFake.ops).toEqual(['keep', 'write'])
+  })
+
   it('a new install with no backup on disk still writes its first one', async () => {
     await seededBoot(null)
     useMew.getState().updateSettings({ mewName: 'Pixie' })

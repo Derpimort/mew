@@ -9873,8 +9873,15 @@ export const useMew = create<MewState>((set, get) => {
     },
 
     async importData(json: string) {
+      /* DS-1: a copy still owed to a declined offer stays owed */
+      const keepOwed = get().settings.backupHold === 'keep'
       await storage.importJson(json)
       await get().hydrate()
+      /* DS-1: a profile brought back by a tap (a restore, a put-back, a file)
+         is the owner's choice, so an offer's hold never comes back with it,
+         even in a copy taken while one was open */
+      const hold = keepOwed ? ('keep' as const) : undefined
+      if (get().settings.backupHold !== hold) await saveMachineSettings({ backupHold: hold })
       /* MEMORY S3: the brain gets the restored copy as new; nothing is retired */
       const kept = brainRecordsOn()
       if (kept) await records.restored().catch(() => {})
