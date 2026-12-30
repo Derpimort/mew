@@ -90,7 +90,7 @@ describe('Claude plan Settings card', () => {
     expect(text(card(STATES[2][1]))).toContain(CLAUDE_PROBE_FIXES.update)
     expect(text(card(STATES[3][1]))).toContain(CLAUDE_PROBE_FIXES['signed-out'])
     expect(card(STATES[1][1])).toContain(
-      '<a href="https://code.claude.com/docs/en/setup">code.claude.com/docs/en/setup</a>'
+      '<a class="md-link" href="https://code.claude.com/docs/en/setup">code.claude.com/docs/en/setup</a>'
     )
     expect(card(STATES[2][1])).toContain('<code>claude update</code>')
     expect(card(STATES[3][1])).toContain('<code>claude auth login</code>')

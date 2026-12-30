@@ -37,6 +37,7 @@ function fixLine(state: keyof typeof CLAUDE_PROBE_FIXES): ReactNode {
       <>
         Install Claude Code from{' '}
         <a
+          className="md-link"
           href={CLAUDE_SETUP_URL}
           onClick={(event) => {
             event.preventDefault()
@@ -93,7 +94,7 @@ export function ClaudePlanAccessCard({
         </p>
       ) : state !== 'ready' ? (
         <>
-          <p className="rs" role="status">
+          <p className="rs plan-fix" role="status">
             {fixLine(state)}
           </p>
           {/* the web build has nothing to check; on the desktop, one chip checks again
