@@ -724,7 +724,7 @@ export interface PixieInputs {
 
 /* The scopes a clear reads: one list for the tool's schema, its dispatch and the
    web gate, so a scope the tool clears is always one the gate offers (task 78, m8) */
-export const CLEAR_SCOPES = ['today', 'tomorrow', 'week', 'upcoming'] as const
+export const CLEAR_SCOPES = ['today', 'tomorrow', 'week', 'upcoming', 'month'] as const
 export type ClearScope = (typeof CLEAR_SCOPES)[number]
 
 export interface ScheduleIntent {
