@@ -23,6 +23,7 @@ import { PUT_BACK_LANDED_KEY, restoredSettings } from '../../adapters/storage-po
 import {
   aiAdapterMock,
   brainMock,
+  clearTimersKeepClock,
   desktopMock,
   fakeDb,
   freshStore,
@@ -333,7 +334,7 @@ const boot = async (records = true) => {
 /* the next launch (a reload on the web): every timer gone, the store
    emptied, then hydrated */
 const relaunch = async () => {
-  vi.clearAllTimers()
+  clearTimersKeepClock()
   useMew.setState(pristine, true)
   await useMew.getState().hydrate()
   await run(5_000)
