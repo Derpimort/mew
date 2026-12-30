@@ -120,4 +120,152 @@ describe('task 96: the day proposal and the braindump leave each task once', () 
     expect(useMew.getState().blocks.filter((b) => /q3 deck/i.test(b.title))).toHaveLength(1)
     expect(useMew.getState().captures.filter((c) => /q3 deck/i.test(c.title))).toEqual([])
   })
+
+  /* reviewer-mem's round (PR comment 8215723602): the draw and the tap read one day */
+  const block = (over: Partial<Block>): Block => ({
+    id: 'x',
+    title: 'gym',
+    tag: 'private',
+    dayKey: TOMORROW,
+    startMin: 600,
+    endMin: 660,
+    protected: false,
+    status: 'open',
+    calendarRefs: [],
+    estimateSource: 'user',
+    ...over,
+  })
+  const offerOf = () =>
+    chat()
+      .filter((m) => m.choices?.some((c) => c.id === 'day-use'))
+      .at(-1)!
+
+  it('a gym added and finished after the shape was drawn: the tap lands no second gym', async () => {
+    await boot([GYM])
+    await say('propose tomorrow')
+    const offer = offerOf()
+    useMew.setState((st) => ({
+      blocks: [
+        ...st.blocks,
+        block({ id: 'done-gym', status: 'done', completedAt: TUE(8, 30).getTime() }),
+      ],
+    }))
+    await useMew.getState().pickChoice(offer.id, 'day-use')
+    await flush()
+    expect(on(TOMORROW, /gym/i).map((b) => b.id)).toEqual(['done-gym'])
+    expect(mewSaid().some((b) => b.startsWith('Tomorrow already holds gym 10:00–11:00'))).toBe(true)
+  })
+
+  it("an all-day 'Fun run' event with a run rule: the shape's tap lands; the draw and the tap agree", async () => {
+    const RUN = rule(
+      'flex',
+      'run',
+      { t: 'flex', minMin: 60, maxMin: 60, earliestStartMin: 420, latestStartMin: 540 },
+      1
+    )
+    const funRun = block({
+      id: 'fun-run',
+      title: 'Fun run',
+      startMin: 0,
+      endMin: 24 * 60,
+      allDay: true,
+      external: { calId: 'cal', eventId: 'fun' },
+    })
+    await boot([RUN], [funRun])
+    await say('propose tomorrow')
+    const offer = offerOf()
+    expect(
+      offer.choices!.find((c) => c.id === 'day-use')!.preview!.ghosts.map((g) => g.title)
+    ).toContain('Run')
+    await useMew.getState().pickChoice(offer.id, 'day-use')
+    await flush()
+    expect(on(TOMORROW, /^run$/i)).toHaveLength(1)
+    expect(mewSaid().some((b) => /already holds Fun run/.test(b))).toBe(false)
+  })
+
+  it("a float with uses is held by its own rule: the owner put that rule's block there, so no second", async () => {
+    const EVENING = rule(
+      'float',
+      'evening time',
+      { t: 'float', startMin: 19 * 60, endMin: 20 * 60, uses: ['reading', 'walk'] },
+      2
+    )
+    await boot([EVENING])
+    await say('propose tomorrow')
+    const offer = offerOf()
+    expect(
+      offer.choices!.find((c) => c.id === 'day-use')!.preview!.ghosts.map((g) => g.title)
+    ).toContain('Reading or walk')
+    useMew.setState((st) => ({
+      blocks: [
+        ...st.blocks,
+        block({ id: 'own-evening', title: 'Evening time', startMin: 18 * 60, endMin: 19 * 60 }),
+      ],
+    }))
+    await useMew.getState().pickChoice(offer.id, 'day-use')
+    await flush()
+    expect(on(TOMORROW, /reading|walk/i)).toEqual([])
+    expect(
+      mewSaid().some((b) => b.startsWith('Tomorrow already holds Evening time 18:00–19:00'))
+    ).toBe(true)
+  })
+
+  it("a 'meals only' shape that no longer lands names no gym: what is held comes from the tapped shape", async () => {
+    await boot([GYM])
+    await say('propose tomorrow')
+    const offer = offerOf()
+    const meals = offer.choices!.find((c) => c.id === 'day-meals')!
+    expect(meals.preview!.ghosts.map((g) => g.title)).not.toContain('Gym')
+    const ghost = meals.preview!.ghosts.find((g) => g.kind === 'add')!
+    /* the owner puts their own gym on the day, and a call over the shape's
+       first meal */
+    useMew.setState((st) => ({
+      blocks: [
+        ...st.blocks,
+        block({ id: 'own-gym' }),
+        block({
+          id: 'call',
+          title: 'Client call',
+          tag: 'work',
+          startMin: ghost.startMin,
+          endMin: ghost.endMin,
+        }),
+      ],
+    }))
+    await useMew.getState().pickChoice(offer.id, 'day-meals')
+    await flush()
+    expect(mewSaid().some((b) => b.startsWith('Tomorrow changed since this shape was drawn'))).toBe(
+      true
+    )
+    expect(mewSaid().some((b) => /already holds gym/.test(b))).toBe(false)
+  })
+
+  /* reviewer-mem's D-m3 case. It does not drop a task through execPlan: its
+     tiers land every place somewhere (here review shares code review's hour
+     and the overlap ask follows), so each task is kept exactly once. withTasks
+     now decides by the places execPlan reports landed, never by names. */
+  it('plan my day: code review 1h, review 30m, with room for one hour: each task is kept once', async () => {
+    /* the fortnight ahead is held by fixed meetings, with one free hour today
+       (15:00-16:00) */
+    const days = Array.from({ length: 15 }, (_, d) => {
+      const k = new Date(2026, 5, 9 + d)
+      return `${k.getFullYear()}-${String(k.getMonth() + 1).padStart(2, '0')}-${String(k.getDate()).padStart(2, '0')}`
+    })
+    const meeting = (id: string, dayKey: string, startMin: number, endMin: number) =>
+      block({ id, title: 'Client meeting', tag: 'work', dayKey, startMin, endMin, protected: true })
+    const held = days.flatMap((k, d) =>
+      d === 0
+        ? [meeting('m0a', k, 0, 15 * 60), meeting('m0b', k, 16 * 60, 24 * 60)]
+        : [meeting(`m${d}`, k, 0, 24 * 60)]
+    )
+    await boot([], held)
+    await useMew.getState().updateSettings({ sustenance: 'off' })
+    await say('plan my day: code review 1h, review 30m')
+    const blocks = useMew.getState().blocks
+    const kept = (title: string) =>
+      blocks.filter((b) => b.title.toLowerCase() === title).length +
+      useMew.getState().captures.filter((c) => c.title.toLowerCase() === title).length
+    expect(kept('code review')).toBe(1)
+    expect(kept('review')).toBe(1)
+  })
 })

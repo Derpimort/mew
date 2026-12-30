@@ -90,6 +90,9 @@ export interface GhostBlock extends GhostSpan {
   range?: { earliestStartMin: number; latestStartMin: number; minMin: number; maxMin: number }
   /** a float: time held for one of several uses (drawn dashed) */
   float?: { uses: string[] }
+  /** a day proposal's piece: the planner rule it stands for, so a tap checks
+      the day by the same match the draw did (task 96) */
+  match?: string
   /** "put it back" on a calendar event the owner moved: the pick returns the
       block as that event again, linked to its calendar and following its
       changes (PLANNER slice 1b) */

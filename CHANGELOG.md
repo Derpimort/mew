@@ -255,9 +255,15 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   away says its date ("Tuesday 15 June", with the year when it is another year's), and tool rows
   write weekdays as receipts do.
 - The day proposal and "plan my day: …" leave each task once. A shape tapped after you put your own
-  gym on that day lands no second gym, and the line names the one already there. A list sent while
+  gym on that day lands no second gym, and the line names the one already there; the tap reads the
+  day exactly as the proposal did, so a gym you already finished counts, an all-day "Fun run" event
+  leaves a run's shape free to land, and an evening float is held by its own rule. A list sent while
   the day planner is a reload away still lands each task or keeps it in your inbox, and a task that
   re-plans a block such as "Q3 deck — deep work" leaves no inbox copy of it.
+- A side chip on a day proposal ("start my day at 5:45", "fitness at 6:30") keeps the proposal's
+  shapes one tap away: "undo that" takes the chip back and offers the shapes again, and a chip that
+  places one piece says so ("Fitness 6:30–7:30 is placed tomorrow; the rest of tomorrow's shape
+  waits for "use this day"").
 - Switching "Where memory is kept" off and on again keeps every rule in step with your brain. While
   it is off, a rule you change still reaches a brain MEW has moved into, now as the same page MEW
   keeps there, and a launch with nothing changed writes nothing, also past 30 rules. Before, those
