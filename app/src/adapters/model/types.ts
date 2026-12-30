@@ -366,6 +366,8 @@ export interface PlanArgs {
   places: PlaceSpec[]
   /** the stretches to leave free */
   frees: FreeSpec[]
+  /** the keyless floor's: what the line said past its blocks (task 73) */
+  left?: { said: string; again?: string }[]
 }
 
 /** Everything `duplicate` needs, by name (#165). The opts bag is flattened in,

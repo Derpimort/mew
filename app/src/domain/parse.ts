@@ -347,8 +347,10 @@ export function asDayDump(text: string): string {
 
 /** Strip scheduling words so they never leak into block titles. */
 function stripTimeWords(s: string): string {
-  /* a length takes its "of" with it: "an hour of piano" is piano */
+  /* a length takes its "of" with it: "an hour of piano" is piano; "at your
+     usual time" is the rule's time, never the title (ruling 5116) */
   return s
+    .replace(/\b(?:at\s+)?(?:your|my|the)\s+usual\s+time\b/gi, ' ')
     .replace(
       /\b(today|tomorrow|tonight|monday|tuesday|wednesday|thursday|friday|saturday|sunday|mon|tue|tues|wed|thu|thur|thurs|fri|sat|sun|morning|afternoon|evening)\b/gi,
       ' '
@@ -1761,6 +1763,23 @@ function parseCommandInner(text: string, now: Date): ScheduleIntent {
 
   const places: NonNullable<ScheduleIntent['places']> = []
   const frees: { dayOffset: number; startMin: number; endMin: number; label: string }[] = []
+  /* task 73: what a line says past its blocks, and the ask of the block before */
+  const left: NonNullable<ScheduleIntent['left']> = []
+  let ask = ''
+  /* a clause after a block that places nothing is named in the receipt
+     (ruling 5116); a time, a day or a length alone ("block focus 9-11, 1-3")
+     is one tap away as the same ask */
+  const leave = (clause: string) => {
+    if (!places.length) return
+    const sp = specOf(clause, now)
+    const said = clause.trim()
+    left.push({
+      said,
+      ...(!sp.words && (sp.day != null || sp.clock != null || sp.part != null || sp.len != null)
+        ? { again: `${ask} ${said}` }
+        : {}),
+    })
+  }
 
   for (const clause of clauses(trimmed, now)) {
     const cl = clause.toLowerCase()
@@ -1841,7 +1860,10 @@ function parseCommandInner(text: string, now: Date): ScheduleIntent {
           reply: `"${a} to ${b}" ends before it starts. Did you mean ${b}–${a}? "block ${b} to ${a}${title ? ` for ${title}` : ''}" puts it there.`,
         }
       }
-      if (!title) continue
+      if (!title) {
+        leave(clause)
+        continue
+      }
       places.push({
         title,
         tag: inferTag(title),
@@ -1863,6 +1885,8 @@ function parseCommandInner(text: string, now: Date): ScheduleIntent {
         /* "add" always makes a new block (task 73) */
         ...(blockM?.[1] === 'add' ? { fresh: true } : {}),
       })
+      /* the second span is a block of its own: "add" always makes one */
+      ask = `add ${title}`
       /* past midnight: the rest of the range on the next day */
       if (st.next)
         places.push({
@@ -1889,6 +1913,7 @@ function parseCommandInner(text: string, now: Date): ScheduleIntent {
         continue
       }
     }
+    leave(clause)
   }
 
   if (places.length || frees.length) {
@@ -1901,6 +1926,7 @@ function parseCommandInner(text: string, now: Date): ScheduleIntent {
         endMin: f.endMin,
         label: f.label,
       })),
+      ...(left.length ? { left } : {}),
     }
   }
 
