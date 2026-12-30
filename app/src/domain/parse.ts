@@ -22,26 +22,37 @@ const PARTS: Record<string, { start: number; end: number }> = {
   evening: { start: 18 * 60, end: 21 * 60 },
 }
 
-/* the root knows the owner's life (round-299 R1, carried by #298): gaming,
-   partner and personal time, the chores and a float (the owner's free slot:
-   it takes its use's tag, else private) are private, and the fitness words
-   are health (ruling 4309) */
+/* the root knows the owner's life (round-299 R1, carried by #298): partner
+   and personal time, the chores and a float (the owner's free slot: it takes
+   its use's tag, else private) are private wherever they stand; paperwork,
+   housework and chores name the owner's own errands, so "paperwork review"
+   stays private (#298) */
 const PRIVATE_WORDS =
-  /\b(walk|lunch|dinner|family|(?:partner|personal|me)[\s-]time|time\s+with\s+(?:my\s+)?partner|kids?|friends?|groceries|errand|date|movie|read(ing)?|gaming|games|paperwork|housework|chores?|floats?)\b/i
+  /\b(walk|lunch|dinner|family|(?:partner|personal|me)[\s-]time|time\s+with\s+(?:my\s+)?partner|kids?|friends?|groceries|errand|date|movie|read(ing)?|paperwork|housework|chores?|floats?)\b/i
 /* fitness is health, whether or not a rule names it (ruling 4309): a tag that
    flipped when a rule was taught would recolour the owner's blocks */
-const HEALTH_WORDS =
-  /\b(doctor|dentist|therapy|checkup|meditat|health|fitness|workout|exercise|training|gym|yoga)\b/i
-/* a run or a swim is health when the title is the activity itself ("run",
-   "morning run", "run 5k", "evening swim"); "Release dry run", "Run payroll"
-   and "Test run" keep their root tag (round-299 R1) */
+const HEALTH_WORDS = /\b(doctor|dentist|therapy|checkup|meditat|health|gym|yoga)\b/i
+/* a run, a swim, fitness, a workout, exercise and training are health, and
+   gaming and games private, when the title (its head before a dash) is the
+   activity itself: "morning run", "run 5k", "leg training", "training at 6",
+   "exercise 30 min", "gaming after work", "board games". "Release dry run",
+   "Run payroll", "Training plan for new hires", "Exercise the release
+   checklist" and "Security training" keep their root tag (round-299 R1;
+   task 145 gives the rule to the root's own activity words) */
 const ACTIVITY =
-  /^(?:(?:early|morning|lunch(?:time)?|afternoon|evening|night|long|easy|quick|short|slow|tempo|go\s+for\s+a|\d+(?:\.\d+)?\s*(?:k|km|mi|miles?))\s+)*(?:run|running|jog|jogging|swim|swimming)(?:\s+(?:\d+(?:\.\d+)?\s*(?:k|km|mi|miles?|m|laps?|min|mins|minutes?|h|hrs?|hours?)|laps?))*(?:\s+with\s+[\w'-]+)?$/i
+  /^(?:(?:early|morning|lunch(?:time)?|afternoon|evening|night|long|easy|quick|short|slow|tempo|go\s+for\s+a|legs?|arms?|core|back|\w+[\s-]body|strength|weights?|cardio|hiit|interval|circuit|home|personal|board|video|\d+(?:\.\d+)?[\s-]*(?:km?|mi(?:les?|n(?:s|utes?)?)?))\s+)*(?:((?:runn?|jogg?|swimm?)(?:ing)?|fitness|workouts?|exercises?|training)|gaming|games)(?:\s+(?:\d+(?:\.\d+)?\s*(?:km?|m|mi(?:les?|n(?:s|utes?)?)?|laps?|h(?:rs?|ours?)?)|laps?|session|class|night|at\s+\d[\d:\sapm]*|(?:with|after|before)\s+[\w'-]+))*$/i
+/** The tag of a title that is one of the root's activities, else null. */
+function activityTag(title: string): Tag | null {
+  const m = ACTIVITY.exec(title.split('—')[0].trim())
+  return m ? (m[1] ? 'health' : 'private') : null
+}
 const REST_WORDS = /\b(rest|break|recover|nap|unwind|off)\b/i
 
 export function inferTag(title: string): Tag {
   if (REST_WORDS.test(title)) return 'rest'
-  if (HEALTH_WORDS.test(title) || ACTIVITY.test(title.trim())) return 'health'
+  if (HEALTH_WORDS.test(title)) return 'health'
+  const activity = activityTag(title)
+  if (activity) return activity
   if (PRIVATE_WORDS.test(title)) return 'private'
   return 'work'
 }

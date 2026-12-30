@@ -344,6 +344,11 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   after the rule takes those moves back with it, and your usual and your best stop counting past
   sessions of them as work. A block you tagged yourself keeps its tag, also when you tag a block
   that already had it.
+- Training, exercise, a workout and fitness count as health, and gaming and games as life, when the
+  block is the activity itself ("training at 6", "morning exercise", "leg training", "gaming after
+  work"). A work block that names one, such as "Training plan for new hires", "Exercise the release
+  checklist" or "Security training", stays work, also once you teach a rule of the same name.
+  Paperwork, housework and chores stay life wherever they appear.
 
 ### Use your ChatGPT plan
 
