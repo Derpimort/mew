@@ -4,7 +4,14 @@
    its turn searched, and the guidance the model reads. */
 
 import { describe, expect, it, vi } from 'vitest'
-import { changesSomething, gate, offerLine, offeredResult, searchWatch } from '../webGate'
+import {
+  changesSomething,
+  gate,
+  offerDone,
+  offerLine,
+  offeredResult,
+  searchWatch,
+} from '../webGate'
 import { linkKey, linkOpens } from '../../../domain/links'
 import { mewTools, runTool } from '../tools'
 import { RESEARCH_GUIDANCE } from '../research'
@@ -102,13 +109,30 @@ function stand(searched: boolean) {
   return { exec, offers, ran }
 }
 
+describe("the offer's lines", () => {
+  it('names what the tap changed, with the undo hint only when undo would act', () => {
+    expect(offerDone(['Paperwork was removed'], true, 'x')).toBe(
+      'Done: Paperwork was removed. "undo that" takes it back.'
+    )
+    expect(offerDone(['Paperwork was removed', 'Q3 deck was removed'], false, 'x')).toBe(
+      'Done: Paperwork was removed, Q3 deck was removed.'
+    )
+    expect(offerDone([], true, 'Kept the rule "gym: 07:00".')).toBe('Kept the rule "gym: 07:00".')
+  })
+})
+
 describe('runTool through the gate', () => {
   it('after a search, a change is offered and its executor stays idle', async () => {
     const { exec, offers, ran } = stand(true)
     const said = await runTool('clear_blocks', { scope: 'week' }, exec)
     expect(ran).toEqual([])
     expect(offers).toEqual([
-      { name: 'clear_blocks', input: { scope: 'week' }, line: "clear the week's open blocks" },
+      {
+        name: 'clear_blocks',
+        input: { scope: 'week' },
+        line: "clear the week's open blocks",
+        body: "I can clear the week's open blocks. This turn read the web, so the change waits for your tap.",
+      },
     ])
     expect(said).toBe(offeredResult("clear the week's open blocks"))
   })

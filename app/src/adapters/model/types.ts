@@ -611,6 +611,8 @@ export interface ToolOffer {
   name: string
   input: unknown
   line: string
+  /** the chat line above the chips (webGate's offerBody) */
+  body: string
 }
 
 /** What `converse` yields. A plain string is a reply-text delta (the common

@@ -24,6 +24,7 @@ vi.mock('../../adapters/model/aiAdapter', () => aiAdapterMock())
 
 import type { Block, ChatMessage } from '../../domain/types'
 import { NOT_LOADED } from '../firstUse'
+import { offerBody } from '../../adapters/model/webGate'
 
 /* the positive-voice ratchet's negation pattern (positive-voice.test.ts) */
 const NEGATION = /\b(never|not|no|without|nothing|neither|nor|cannot)\b|\w+n't/i
@@ -64,7 +65,7 @@ const DECK = block('deck', 'Q3 deck', '2026-06-11', 10 * 60)
 
 /* an offer as a turn that read the web posts it */
 const offer = (name: string, input: unknown, line: string): ChatMessage => {
-  makeExecutor().offer!({ name, input, line })
+  makeExecutor().offer!({ name, input, line, body: offerBody(line) })
   return st().chat.at(-1)!
 }
 const doIt = (m: ChatMessage) => m.choices!.find((c) => c.appliesTool)!

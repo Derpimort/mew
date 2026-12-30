@@ -4,6 +4,7 @@
 
 import type { ToolExecutor } from './types'
 import { gate } from './webGate'
+export { offerDone } from './webGate'
 import { normalizeRrule, type Rrule } from '../../domain/recurrence'
 import { PREF_KINDS, type PlanMode, type PrefKind } from '../../domain/types'
 import { normalizeSpec, PLANNER_KINDS, specValueText } from '../../domain/planPrefs'

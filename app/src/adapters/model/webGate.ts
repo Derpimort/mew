@@ -190,6 +190,20 @@ export function offerLine(name: string, input: unknown): string {
   }
 }
 
+/** The offer's line in the chat, above its two chips. */
+export function offerBody(line: string): string {
+  return `I can ${line}. This turn read the web, so the change waits for your tap.`
+}
+
+/** The line after the owner's tap: what changed the week, or the executor's own
+    words for a change outside it (a rule). */
+export function offerDone(changed: string[], undo: boolean, said: string): string {
+  if (!changed.length) return said
+  const named =
+    changed.length > 1 ? `${changed.slice(0, -1).join(', ')}, ${changed.at(-1)}` : changed[0]
+  return `Done: ${named}.${undo ? ' "undo that" takes it back.' : ''}`
+}
+
 /** What the model reads in place of the change: the offer is on screen. */
 export function offeredResult(line: string): string {
   return `Offered to the owner: ${line}. This turn read the web, so this change waits on screen for their tap on "do it". Say in one short line that it is there.`
@@ -206,7 +220,7 @@ export function gate(
   if (!exec.searched?.()) return null
   if (changesSomething(name, input)) {
     const line = offerLine(name, input)
-    exec.offer?.({ name, input, line })
+    exec.offer?.({ name, input, line, body: offerBody(line) })
     return { offered: offeredResult(line) }
   }
   if (name === 'offer_choices' && isRecord(input) && Array.isArray(input.options))
