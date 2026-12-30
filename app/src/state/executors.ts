@@ -548,9 +548,11 @@ export function createExecutors(ctx: ExecCtx) {
       if (fit) {
         const rest = `The rest of ${word} holds what your rules and meals ask of it.`
         if (tasks) {
-          /* read once the tasks are in, so the tap's picture is the day's */
-          const line = withTasks(rest)
-          offerRuleFit({ dayKey: key }, todayKey)
+          /* read once the tasks are in, so the tap's picture is the day's;
+             the offer names the block outside the rule, then the rest of
+             the day (review n2) */
+          const line = withTasks('').trim()
+          offerRuleFit({ dayKey: key }, todayKey, rest)
           return line
         }
         if (!fit.choices.length) return `${fit.body} ${rest}`
@@ -3289,10 +3291,14 @@ export function createExecutors(ctx: ExecCtx) {
   /** Task 106: the blocks a rule names that sit outside it, said under the
       receipt that changed it (or for the day asked), with the tap that fits
       them; while the planner chunk is out, it waits for the next load. */
-  function offerRuleFit(scope: { dayKey?: string; match?: string }, todayKey: string): void {
+  function offerRuleFit(
+    scope: { dayKey?: string; match?: string },
+    todayKey: string,
+    after = ''
+  ): void {
     const id = `${RULE_FIT}${scope.dayKey ?? ''}|${scope.match ?? ''}`
     if (!dayPlanner) {
-      afterPlanner.set(id, () => offerRuleFit(scope, dayKey(new Date(get().nowMs))))
+      afterPlanner.set(id, () => offerRuleFit(scope, dayKey(new Date(get().nowMs)), after))
       void loadDayPlanner()
       return
     }
@@ -3304,7 +3310,8 @@ export function createExecutors(ctx: ExecCtx) {
       id
     )
     if (!o) return
-    const msg = o.choices.length ? choicesMsg(o.body, o.choices) : mewMsg(o.body)
+    const body = after ? `${o.body} ${after}` : o.body
+    const msg = o.choices.length ? choicesMsg(body, o.choices) : mewMsg(body)
     if (ctx.turnInFlight) ctx.pendingAltMsgs.push(msg)
     else queueMicrotask(() => post([msg]))
   }

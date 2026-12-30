@@ -3,7 +3,8 @@
    week (or on one day), are counted and offered one tap: each is fitted on
    its own day, its start inside the rule's window and its length inside its
    range (a flex rule), or its start at the rule's time within its tolerance
-   (an anchor), nearest where the rule wants it; one whose day has no room
+   and its length the rule's when it names one (an anchor), nearest where the
+   rule wants it; one whose day has no room
    there stays, and the line names it. The work stop is an anchor that pulls
    no block, so it names none. Pure: the store posts the offer and applies the
    tap as one undo step. Rides the planner chunk (re-exported by dayProposal). */
@@ -14,6 +15,7 @@ import { WORK_STOP_MATCH } from './plannerTerms'
 import { specValueText } from './planPrefs'
 import { matchesPref } from './prefs'
 import { ghostOf, previewOf } from './preview'
+import { mealClassOf } from './sustenance'
 import { fmtTime, fromDayKey, weekKeys } from './time'
 import type { Block, ChatChoice, PrefPayload, PrefSpec } from './types'
 import { freeWindows, isAllDay, isBackground, isFixedTime } from './week'
@@ -47,8 +49,9 @@ function shapeOf(spec: FitSpec, dayKey: string): Shape {
   return {
     earliestStartMin: spec.atMin - tol,
     latestStartMin: spec.atMin + tol,
-    minMin: 0,
-    maxMin: DAY_END,
+    /* a length the rule names is the one it asks for (review M1) */
+    minMin: spec.durationMin ?? 0,
+    maxMin: spec.durationMin ?? DAY_END,
     at: spec.atMin,
   }
 }
@@ -148,6 +151,12 @@ export function ruleMisfits(blocks: Block[], prefs: PrefPayload[], at: FitScope)
 
 const nameOf = (m: RuleMisfit) => m.match.toLowerCase()
 const plural = (w: string) => (/(s|x|z|ch|sh)$/.test(w) ? `${w}es` : `${w}s`)
+/** "5 lunches" for a meal's one word; any other name may be a mass noun
+    ("deep work"), so its blocks are counted: "3 deep work blocks" */
+const counted = (n: number, w: string) =>
+  mealClassOf(w) && !w.includes(' ')
+    ? `${n} ${n === 1 ? w : plural(w)}`
+    : `${n} ${w} block${n === 1 ? '' : 's'}`
 const spanOf = (b: { startMin: number; endMin: number }) =>
   `${fmtTime(b.startMin)}–${fmtTime(b.endMin)}`
 const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1)
@@ -173,7 +182,7 @@ export function ruleFitOffer(
       ? `${cap(dayLabel(at.dayKey, at.todayKey))}'s ${names.join(' and ')} ${one ? 'sits' : 'sit'} outside your ${
           names.length === 1 ? `rule for ${it} (${specValueText(all[0].spec)})` : 'rules for them'
         }.`
-      : `${n} ${one ? names[0] : plural(names[0])} this week ${one ? 'sits' : 'sit'} outside that.`
+      : `${counted(n, names[0])} this week ${one ? 'sits' : 'sit'} outside that.`
   const moves = all.filter((m) => m.to)
   if (!moves.length)
     return {
@@ -238,7 +247,7 @@ export function ruleFitMove(
   const to = new Map(moves.map((m) => [m.block.id, m.to!]))
   const oneName = new Set(moves.map(nameOf)).size === 1
   const what = oneName
-    ? `${moves.length === 1 ? nameOf(moves[0]) : `${moves.length} ${plural(nameOf(moves[0]))}`} inside your rule`
+    ? `${moves.length === 1 ? nameOf(moves[0]) : counted(moves.length, nameOf(moves[0]))} inside your rule`
     : 'inside your rules'
   return {
     name,
