@@ -4,7 +4,7 @@
    only in e2e/keys-focus.spec.ts. */
 
 import { describe, expect, it } from 'vitest'
-import { escapeTarget, neighbourOf, trapStep, type LayerLike } from '../layers'
+import { escapeTarget, neighbourOf, openAt, trapStep, type LayerLike } from '../layers'
 
 const el = (name: string) => ({ name }) as unknown as Element
 const inDock = el('dock button')
@@ -105,5 +105,32 @@ describe('neighbourOf: after an act, focus goes to a place that still exists', (
   it('never seen before: the first that is left; nothing left: null', () => {
     expect(neighbourOf(['a'], 'x', ['b', 'c'])).toBe('b')
     expect(neighbourOf(['a'], 'a', [])).toBeNull()
+  })
+})
+
+/* a child's effects run before its parent's: Settings opens after the key
+   offer's field (or its key setup dialog) it mounts with */
+describe('openAt: a layer that opens around open ones goes under them', () => {
+  const field = layer('key offer field', false)
+  const setup = layer('key setup', true)
+  const dock = layer('dock', false)
+
+  it('a layer opens on top of what it does not hold', () => {
+    expect(openAt([dock], () => false)).toBe(1)
+    expect(openAt([], () => true)).toBe(0)
+  })
+
+  it('it goes under the open layers at the top that sit inside it or are dialogs, so Escape reaches them first', () => {
+    const stack = [dock, field, setup]
+    const at = openAt(stack, (l) => l === field || l === setup)
+    expect(at).toBe(1)
+    const settings = layer('settings', false, [el('serve key field')])
+    const after = [...stack]
+    after.splice(at, 0, settings)
+    expect(after.map((l) => l.name)).toEqual(['dock', 'settings', 'key offer field', 'key setup'])
+  })
+
+  it('only the run at the top: a layer under one it does not hold stays where it is', () => {
+    expect(openAt([field, dock], (l) => l === field)).toBe(2)
   })
 })

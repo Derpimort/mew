@@ -35,6 +35,8 @@ import { rovingFocusId } from './orbitGeometry'
 import { applyWeekKey, blockAriaLabel, weekFocusOrder, weekKeyIntent } from './weekKeys'
 import { BlockCard } from './BlockCard'
 import { neighbourOf, useLayer } from '../layers'
+import { WEEK_W } from './weekWidth'
+import { WeekGhosts } from '../focus/WeekGhosts'
 import {
   LANE_LINE_PX,
   laneBoxPx,
@@ -358,7 +360,7 @@ export function WeekColumns() {
     <div
       ref={wrapRef}
       className="nxs1"
-      style={{ width: 730, position: 'relative' }}
+      style={{ width: WEEK_W, position: 'relative' }}
       onClick={() => {
         setPinnedId(null)
         setCard(null)
@@ -620,6 +622,8 @@ export function WeekColumns() {
                   </div>
                 )
               })}
+              {/* VIEW 5: the day a pointed-at option would make, on this day */}
+              <WeekGhosts dayKey={k} H={H} />
               {isToday && <div className="nxb-now" style={{ top: nxwY(nowH, H) }} />}
             </div>
           )
@@ -705,7 +709,9 @@ export function WeekColumns() {
         {card ? (
           <BlockCard
             variant="dock"
-            block={card}
+            /* task 88: the dock shows the block as it is now, so a Done
+               tapped here turns the card to the done block's own actions */
+            block={allBlocks.find((b) => b.id === card.id) ?? card}
             isNow={live.current?.id === card.id}
             pinned={pinnedId === card.id}
             onClose={closeDock}
@@ -782,7 +788,7 @@ function WeekHoverCard({
   const place = sidePlacement(
     preview.rect,
     { width: PREVIEW_W, height: PREVIEW_H },
-    { width: 730, height: H }
+    { width: WEEK_W, height: H }
   )
   const life = b.tag !== 'work'
   const stroke = life ? 'var(--teal)' : 'var(--ice)'

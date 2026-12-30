@@ -32,9 +32,12 @@ export interface ApiKeySetupFlowProps {
   onClose: () => void
   /** Injected only by tests; production uses the global fetch. */
   validate?: typeof validateKey
-  /** Which step to open on. Production always starts at the beginning (0); a
-      test renders a later step directly (the headless env can't click through). */
+  /** Which step to open on: the beginning (0), or "Paste & test" (2) for a
+      key held from the chat box (task 194); a test renders any step directly
+      (the headless env can't click through). */
   initialStep?: Step
+  /** The key "Paste & test" opens with, for the owner to test (task 194). */
+  initialKey?: string
 }
 
 const HOST_LABEL: Record<RemoteProvider, string> = { anthropic: 'Anthropic', openai: 'OpenAI' }
@@ -62,6 +65,7 @@ export function ApiKeySetupFlow({
   onClose,
   validate = validateKey,
   initialStep = 0,
+  initialKey,
 }: ApiKeySetupFlowProps) {
   const [step, setStep] = useState<Step>(initialStep)
   const [copied, setCopied] = useState(false)
@@ -188,6 +192,7 @@ export function ApiKeySetupFlow({
                   model={model}
                   onValidated={onDone}
                   validate={validate}
+                  initialKey={initialKey}
                 />
               </div>
             )}

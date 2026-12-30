@@ -19,6 +19,13 @@ import { scenarioPicked } from '../../domain/choices'
 import type { ChatMessage, StoredScenario } from '../../domain/types'
 import { addDaysKey } from '../../domain/time'
 import { loadClass, sliverRect, STRIP_DAYS, stripSummary } from './scenarioStrip'
+import { scenarioPreview } from '../../domain/preview'
+import {
+  clearOptionPreview,
+  optionKey,
+  optionPreviewHandlers,
+  useClearSpentPreviews,
+} from '../focus/optionPreview'
 import { chatInput, focusSoon } from '../layers'
 
 /** One day column: the density tint carries the class; the slivers are the
@@ -45,15 +52,28 @@ function DayColumn({ sc, dayOffset }: { sc: StoredScenario; dayOffset: number })
 
 function ScenarioCard({
   sc,
+  previewKey,
   active,
   onPick,
 }: {
   sc: StoredScenario
+  previewKey: string
   active: boolean
   onPick: () => void
 }) {
+  /* VIEW 5: the pointer over the card, or focus on its pick, shows the week
+     the scenario would make: its own preview, else its places as ghosts */
+  const { onPointerEnter, onPointerLeave, onFocus, onBlur } = optionPreviewHandlers(
+    previewKey,
+    active ? (sc.preview ?? scenarioPreview(sc)) : undefined
+  )
   return (
-    <article className="scn-card" aria-label={`plan option — ${sc.name}`}>
+    <article
+      className="scn-card"
+      aria-label={`plan option — ${sc.name}`}
+      onPointerEnter={onPointerEnter}
+      onPointerLeave={onPointerLeave}
+    >
       <div className="scn-head">
         <span className="scn-name">{sc.name}</span>
         <Button
@@ -61,7 +81,12 @@ function ScenarioCard({
           size="sm"
           disabled={!active}
           aria-label={sc.picked ? `${sc.name} — picked` : `pick ${sc.name}`}
-          onClick={onPick}
+          onFocus={onFocus}
+          onBlur={onBlur}
+          onClick={() => {
+            clearOptionPreview(previewKey)
+            onPick()
+          }}
         >
           {sc.picked && <span className="ok">✓ </span>}
           {sc.picked ? 'picked' : 'pick'}
@@ -92,12 +117,17 @@ export function ScenarioCards({
 }) {
   const pickScenario = useMew((s) => s.pickScenario)
   const active = !superseded && !thinking && !scenarioPicked(msg)
+  useClearSpentPreviews(
+    msg.scenarios!.map((sc) => optionKey(msg.id, sc.id)),
+    active
+  )
   return (
     <div className="scn-cards" role="group" aria-label="plan options">
       {msg.scenarios!.map((sc) => (
         <ScenarioCard
           key={sc.id}
           sc={sc}
+          previewKey={optionKey(msg.id, sc.id)}
           active={active}
           onPick={() => {
             pickScenario(msg.id, sc.id)

@@ -89,7 +89,7 @@ function mockExec(): ToolExecutor & { calls: string[] } {
     planningContext: vi.fn((args: { reply?: string }) => {
       calls.push('planningContext')
       return args.reply === 'fit'
-        ? 'Today fits at your maximums with 1h to spare.'
+        ? 'Today has room for your maximums: 1 hour free around your blocks.'
         : 'Priorities, in order: 1 fitness'
     }),
     proposeDay: vi.fn(async (args: { dayOffset?: number; apply?: boolean }) => {
@@ -445,7 +445,11 @@ describe('tool dispatch — runTool (every provider rides this)', () => {
       'Slot 45m day 0 [-,1020].'
     )
     expect(await runTool('clear_blocks', { scope: 'week' }, exec)).toBe('Cleared week.')
-    expect(await runTool('clear_blocks', { scope: 'junk' }, exec)).toBe('Cleared upcoming.')
+    /* task 78 (m7): a scope it cannot read clears nothing and asks which */
+    expect(await runTool('clear_blocks', { scope: 'junk' }, exec)).toBe(
+      'Say which to clear: today, tomorrow, the rest of this week or everything upcoming.'
+    )
+    expect(exec.clear).toHaveBeenCalledTimes(1)
     expect(await runTool('nope', {}, exec)).toMatch(/unknown tool/)
     expect(
       await runTool('query_brain', { question: 'how much has spicanova eaten' }, exec)

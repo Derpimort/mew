@@ -48,7 +48,7 @@ const boot = async (memory: MemoryEvent[] = [], blocks: Block[] = []) => {
   await freshStore(useMew, { at: TUE, memory, blocks, settings: { sustenance: 'off' }, pristine })
 }
 const plan = async (places: Record<string, unknown>[]) => {
-  const out = await runTool('plan_blocks', { places }, makeExecutor())
+  const out = await runTool('plan_blocks', { places }, await makeExecutor())
   await settle((ms) => vi.advanceTimersByTime(ms))
   return out
 }
@@ -160,7 +160,7 @@ describe('PLANNER slice 5 — MEW picks the day', () => {
     const out = await runTool(
       'suggest_slots',
       { title: 'Paperwork', tag: 'work', durationMin: 60 },
-      makeExecutor()
+      await makeExecutor()
     )
     expect(out).toMatch(/^Best slots for "Paperwork", highest first: tomorrow /)
     expect(out).toContain('; takes paperwork past your 1h a week)')
