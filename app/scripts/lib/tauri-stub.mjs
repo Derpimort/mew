@@ -45,6 +45,13 @@ export function installTauriStub(options = {}) {
       remove: async (p) => {
         files.delete(p)
       },
+      /* each copy goes to a temp file first and is renamed over its name
+         (DATA-SAFETY m2), so the fake tree moves it the way the shell does */
+      rename: async (from, to) => {
+        if (!files.has(from)) throw new Error(`ENOENT: ${from}`)
+        files.set(to, files.get(from))
+        files.delete(from)
+      },
     },
     path: {
       BaseDirectory: { Document: 6 },
