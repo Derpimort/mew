@@ -1,0 +1,333 @@
+/* Task 101, through the REAL store: an over-full day is planned by rank,
+   every bend is said, and an offered slot is real. A neutral week shaped like
+   the scenario walk's: meetings 9:00–12:00, a work stop at 16:45, hours
+   5:30–22:00, the owner's rules taught the keyless way (a "work stop" time,
+   a work start, fitness's time and length) and as specs (priorities, flex
+   pieces, a skippable one). Keyless; storeHarness fakes the adapters. */
+
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import type { Block, ChatChoice, MemoryEvent, PrefPayload } from '../../domain/types'
+import { at, block, HOURS, rule } from '../../domain/__tests__/referenceDay'
+import {
+  aiAdapterMock,
+  brainMock,
+  desktopMock,
+  freshStore,
+  notifyMock,
+  settle,
+  storageMock,
+} from './storeHarness'
+
+vi.mock('../../adapters/storage', () => storageMock())
+vi.mock('../../adapters/desktop', () => desktopMock())
+vi.mock('../../adapters/notify', () => notifyMock())
+vi.mock('../../adapters/brain/gbrainHttp', () => brainMock())
+vi.mock('../../adapters/model/aiAdapter', () => aiAdapterMock())
+
+import { useMew } from '../store'
+
+const pristine = useMew.getState()
+const NOW = new Date(2026, 5, 8, 8, 30) // Monday, June 8, 08:30
+const [MON, TUE, WED, THU, FRI, SAT, SUN] = [8, 9, 10, 11, 12, 13, 14].map(
+  (d) => `2026-06-${String(d).padStart(2, '0')}`
+)
+const STOP = at(16, 45)
+
+const said = (kind: PrefPayload['kind'], match: string, value: string): PrefPayload => ({
+  kind,
+  match,
+  value,
+  stated: `${match} ${value}`,
+})
+const RULES: PrefPayload[] = [
+  rule('priority', 'fitness', { t: 'priority', rank: 1 }),
+  rule('priority', 'paperwork', { t: 'priority', rank: 2 }),
+  rule('priority', 'work', { t: 'priority', rank: 3 }),
+  rule('priority', 'personal time', { t: 'priority', rank: 4 }),
+  /* taught the keyless way: the planner reads the stop, the work start and
+     fitness's anchor from them */
+  said('time-default', 'work stop', 'starts 16:45'),
+  said('time-default', 'work', 'starts 08:20'),
+  said('time-default', 'fitness', 'starts 05:45'),
+  said('duration-default', 'fitness', '60m'),
+  said('time-default', 'paperwork', 'starts 20:30'),
+  rule('flex', 'gaming', {
+    t: 'flex',
+    minMin: 45,
+    maxMin: 45,
+    earliestStartMin: at(16, 45),
+    latestStartMin: at(18),
+    skippable: true,
+  }),
+  rule('flex', 'lunch', {
+    t: 'flex',
+    minMin: 45,
+    maxMin: 60,
+    earliestStartMin: at(11),
+    latestStartMin: at(13, 30),
+  }),
+  rule('flex', 'personal time', {
+    t: 'flex',
+    minMin: 60,
+    maxMin: 90,
+    earliestStartMin: at(6, 45),
+    latestStartMin: at(7, 15),
+  }),
+  rule('flex', 'evening float', {
+    t: 'flex',
+    minMin: 45,
+    maxMin: 45,
+    earliestStartMin: at(20, 30),
+    latestStartMin: at(21, 15),
+  }),
+]
+const memoryOf = (rules: PrefPayload[]): MemoryEvent[] =>
+  rules.map((pref, i) => ({
+    id: `p${i}`,
+    ts: NOW.getTime() - 60_000 + i,
+    kind: 'preference',
+    dayKey: MON,
+    pref,
+  }))
+
+const cal = { external: { calId: 'c', eventId: 'e' } }
+/** a day of the week: its own blocks plus the ones every day holds */
+const dayOf = (dayKey: string, own: [string, number, number, Partial<Block>?][]): Block[] =>
+  [
+    ['Fitness', at(5, 45), at(6, 45), { tag: 'health' }] as const,
+    ['Personal time', at(6, 45), at(8, 15), { tag: 'private' }] as const,
+    ['Dinner', at(18, 30), at(19, 30), { tag: 'private' }] as const,
+    ['partner time', at(19, 30), at(20, 30), { tag: 'private' }] as const,
+    ['Evening float', at(20, 30), at(21, 15), { tag: 'private' }] as const,
+    ...own,
+  ].map(([title, s, e, over]) => block(title, s, e, { dayKey, ...over }))
+const WORKDAY: [string, number, number, Partial<Block>?][] = [
+  ['team sync', at(9), at(12), cal],
+  ['Lunch', at(12), at(13), { tag: 'private' }],
+  ['Breather', at(13), at(13, 15), { tag: 'rest' }],
+  ['Gaming', at(16, 45), at(17, 30), { tag: 'private' }],
+]
+const WEEK: Block[] = [
+  ...dayOf(MON, WORKDAY),
+  ...dayOf(TUE, WORKDAY),
+  ...dayOf(WED, [
+    ['team sync', at(9), at(13, 30), cal],
+    ['Lunch', at(13, 30), at(14, 30), { tag: 'private' }],
+    ['Breather', at(14, 30), at(14, 45), { tag: 'rest' }],
+    ['Gaming', at(16, 45), at(17, 30), { tag: 'private' }],
+  ]),
+  ...dayOf(THU, [
+    ...WORKDAY.slice(0, 3),
+    ['team sync', at(16, 30), at(17, 30), cal],
+    ['Gaming', at(17, 30), at(18, 15), { tag: 'private' }],
+  ]),
+  ...dayOf(FRI, WORKDAY),
+  ...dayOf(SAT, [
+    ['paperwork', at(9), at(11)],
+    ['Lunch', at(11), at(12), { tag: 'private' }],
+    ['Breather', at(12), at(12, 15), { tag: 'rest' }],
+    ['partner time', at(12, 30), at(15, 30), { tag: 'private' }],
+    ['Gaming', at(16, 45), at(17, 30), { tag: 'private' }],
+  ]),
+  ...dayOf(SUN, [
+    ['Lunch', at(11), at(12), { tag: 'private' }],
+    ['Gaming', at(16, 45), at(17, 30), { tag: 'private' }],
+  ]),
+]
+
+const boot = async (blocks = WEEK, rules = RULES) => {
+  vi.setSystemTime(NOW)
+  await freshStore(useMew, {
+    at: NOW,
+    blocks,
+    memory: memoryOf(rules),
+    settings: { sustenance: 'off', plannableHours: HOURS },
+    pristine,
+  })
+}
+const say = async (t: string) => {
+  await useMew.getState().speak(t)
+  await settle((ms) => vi.advanceTimersByTime(ms))
+}
+const chat = () => useMew.getState().chat
+const mew = () => chat().filter((m) => m.role === 'mew')
+const blocks = () => useMew.getState().blocks
+const added = (before: readonly Block[]) => {
+  const was = new Set(before.map((b) => b.id))
+  return blocks().filter((b) => !was.has(b.id))
+}
+const one = (title: string, from: readonly Block[]) => {
+  const out = from.filter((b) => b.title === title)
+  expect(out, title).toHaveLength(1)
+  return out[0]
+}
+/** every one-tap alternative the reply offered: where its block would go */
+const offers = () =>
+  chat()
+    .flatMap((m) => m.choices ?? [])
+    .filter((c): c is ChatChoice => c.id === 'alt')
+    .map((c) => {
+      const g = c.preview!.ghosts.find((x) => x.kind === 'move')!
+      return { dayKey: g.dayKey, startMin: g.startMin, endMin: g.endMin, label: c.label }
+    })
+const overlaps = (
+  a: { dayKey: string; startMin: number; endMin: number },
+  b: { dayKey: string; startMin: number; endMin: number }
+) => a.dayKey === b.dayKey && a.startMin < b.endMin && b.startMin < a.endMin
+
+beforeEach(() => {
+  vi.useFakeTimers()
+})
+afterEach(() => {
+  vi.useRealTimers()
+})
+
+describe('task 101 — the three Friday asks land by the order of choices', () => {
+  it('no work lands past the 16:45 stop while another day has room, and each line says where and why', async () => {
+    await boot()
+    const before = blocks()
+    await say('plan friday: report 2h, budget review 2h, client follow-ups 2h')
+    const mine = added(before)
+    const report = one('report', mine)
+    const review = one('budget review', mine)
+    const follow = one('client follow-ups', mine)
+    /* (a) the report has a clean slot on Friday, before the stop */
+    expect(report).toMatchObject({ dayKey: FRI })
+    expect(report.endMin).toBeLessThanOrEqual(STOP)
+    /* (c) Friday has no 2 h before the stop and nothing lower gives one, so
+       the other two go to the nearest days with room, before their stop */
+    expect(review.dayKey).toBe(THU)
+    expect(review.endMin).toBeLessThanOrEqual(at(16, 30))
+    expect(follow.dayKey).toBe(WED)
+    expect(follow.endMin).toBeLessThanOrEqual(STOP)
+    for (const b of mine) {
+      expect(b.endMin, b.title).toBeLessThanOrEqual(STOP)
+      expect(b.endMin, b.title).toBeLessThanOrEqual(HOURS.endMin)
+    }
+    /* nothing yielded: every block the week held is still there */
+    expect(blocks().filter((b) => before.some((x) => x.id === b.id))).toHaveLength(before.length)
+    const line = mew().find((m) => m.body.includes('is held for budget review'))!.body
+    expect(line).toMatch(
+      /Thursday [0-9:]+–[0-9:]+ is held for budget review — the nearest day with room/
+    )
+    expect(line).toMatch(
+      /Wednesday [0-9:]+–[0-9:]+ is held for client follow-ups — the nearest day with room/
+    )
+  })
+
+  it('every slot offered is real: ahead of now, clear of the anchors, and clear of what the same reply placed or offered', async () => {
+    await boot()
+    const before = blocks()
+    await say('plan friday: report 2h, budget review 2h, client follow-ups 2h')
+    const mine = added(before)
+    const offered = offers()
+    expect(offered.length).toBeGreaterThan(0)
+    offered.forEach((o, i) => {
+      expect(o.dayKey >= MON, o.label).toBe(true)
+      if (o.dayKey === MON) expect(o.startMin, o.label).toBeGreaterThanOrEqual(at(8, 30))
+      /* fitness's anchor, 5:45–6:45, read from its keyless time and length */
+      expect(o.startMin < at(6, 45) && o.endMin > at(5, 45), o.label).toBe(false)
+      for (const b of mine) expect(overlaps(o, b), `${o.label} over ${b.title}`).toBe(false)
+      offered.slice(0, i).forEach((p) => expect(overlaps(o, p), `${o.label} twice`).toBe(false))
+    })
+    /* the late slot is the offer, never the act: Friday past the day's end */
+    const review = mew().find((m) => m.body.startsWith('budget review is held'))!.body
+    expect(review).toMatch(
+      /and Friday 21:15–23:15 is the other option \(runs 75 min past your usual 22:00\)/
+    )
+  })
+})
+
+describe('task 101 — a lower-ranked or skippable piece yields, named, with one tap to give it back', () => {
+  const walk = rule('flex', 'walk', {
+    t: 'flex',
+    minMin: 30,
+    maxMin: 30,
+    earliestStartMin: at(14),
+    latestStartMin: at(15, 30),
+    skippable: true,
+  })
+  /* Friday: a shorter meeting and lunch, and a skippable walk in the afternoon */
+  const week = (extra: [string, number, number, Partial<Block>?][]) => [
+    ...WEEK.filter((b) => b.dayKey !== FRI),
+    ...dayOf(FRI, [
+      ['team sync', at(9), at(11), cal],
+      ['Lunch', at(12), at(12, 45), { tag: 'private' }],
+      ['Gaming', at(16, 45), at(17, 30), { tag: 'private' }],
+      ...extra,
+    ]),
+  ]
+
+  it('the walk rests Friday and gives its time to budget review; the tap gives it back and the review takes the other option', async () => {
+    await boot(week([['walk', at(14, 45), at(15, 15), { tag: 'health' }]]), [...RULES, walk])
+    const before = blocks()
+    const walkId = one(
+      'walk',
+      before.filter((b) => b.dayKey === FRI)
+    ).id
+    await say('plan friday: report 2h, budget review 2h')
+    const mine = added(before)
+    expect(one('report', mine)).toMatchObject({
+      dayKey: FRI,
+      startMin: at(12, 45),
+      endMin: at(14, 45),
+    })
+    const review = one('budget review', mine)
+    expect(review).toMatchObject({ dayKey: FRI, startMin: at(14, 45), endMin: at(16, 45) })
+    expect(blocks().some((b) => b.id === walkId)).toBe(false)
+    const line = mew().find((m) => m.body.includes('is held for budget review'))!.body
+    expect(line).toContain('walk rests Friday and gives it 14:45–15:15, as a skippable piece')
+    /* one tap: the walk is back where it was, and budget review moves to its
+       other option, the nearest day with room */
+    const ask = chat().find((m) => m.body.startsWith('budget review is held'))!
+    const back = ask.choices!.find((c) => c.id === 'alt')!
+    expect(back.preview!.ghosts.map((g) => [g.kind, g.title])).toEqual([
+      ['move', 'budget review'],
+      ['add', 'walk'],
+    ])
+    await useMew.getState().pickChoice(ask.id, back.id)
+    await settle((ms) => vi.advanceTimersByTime(ms))
+    expect(blocks().find((b) => b.id === walkId)).toMatchObject({
+      dayKey: FRI,
+      startMin: at(14, 45),
+      endMin: at(15, 15),
+    })
+    expect(blocks().find((b) => b.id === review.id)!.dayKey).toBe(THU)
+  })
+
+  it('the lowest priority yields first; swap the two ranks and the other piece yields', async () => {
+    const pieces: [string, number, number, Partial<Block>?][] = [
+      ['journaling', at(13), at(13, 30), { tag: 'private' }],
+      ['reading', at(15), at(15, 30), { tag: 'private' }],
+    ]
+    const ranked = (journaling: number, reading: number) => [
+      ...RULES,
+      rule('priority', 'journaling', { t: 'priority', rank: journaling }),
+      rule('priority', 'reading', { t: 'priority', rank: reading }),
+    ]
+    await boot(week(pieces), ranked(4, 5))
+    let before = blocks()
+    await say('plan friday: budget review 2h')
+    expect(one('budget review', added(before))).toMatchObject({ dayKey: FRI, startMin: at(13, 30) })
+    expect(blocks().some((b) => b.title === 'reading' && b.dayKey === FRI)).toBe(false)
+    expect(blocks().some((b) => b.title === 'journaling' && b.dayKey === FRI)).toBe(true)
+
+    await boot(week(pieces), ranked(5, 4))
+    before = blocks()
+    await say('plan friday: budget review 2h')
+    expect(one('budget review', added(before))).toMatchObject({ dayKey: FRI, startMin: at(12, 45) })
+    expect(blocks().some((b) => b.title === 'journaling' && b.dayKey === FRI)).toBe(false)
+    expect(blocks().some((b) => b.title === 'reading' && b.dayKey === FRI)).toBe(true)
+  })
+})
+
+describe('task 101 — a bend is always said', () => {
+  it('"plan friday: paperwork 3h" at its standing 20:30 says it runs past 22:00', async () => {
+    await boot()
+    await say('plan friday: paperwork 3h')
+    const line = mew().find((m) => m.body.includes('is held for paperwork'))!.body
+    expect(line).toMatch(
+      /Friday 20:30–23:30 is held for paperwork \(your standing rule\) — runs 90 min past your usual 22:00/
+    )
+  })
+})
