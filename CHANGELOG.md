@@ -488,6 +488,12 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
 
 ### Under the hood
 
+- The release check reads the desktop updater's public key on a promotion and on a tag. While
+  the key is empty or still the placeholder, the check says that build updates by a fresh
+  download; run with a signing key set, it stops the release instead and names the file to copy
+  the public key from. In release CI the check sees the signing key once desktop.yml passes it to
+  the two release-check steps; until then every CI run reads as one without a signing key, and
+  the release goes ahead with the fresh-download line.
 - MEW's first load is about 46 KB lighter again: the part that reads your lines on MEW's own
   rules (the command grammar, its replies and the check on a choice tapped a day later) now
   loads as MEW opens, right after the first screen. A line sent or a choice tapped while it
