@@ -2,7 +2,7 @@ import { chromium } from 'playwright-core'
 import { mkdirSync } from 'node:fs'
 import path from 'node:path'
 import { findChromium } from './lib/chromium.mjs'
-import { clockUrl } from './lib/shootClock.mjs'
+import { clockUrl, SHOOT_DATE } from './lib/shootClock.mjs'
 
 const base = process.argv[2] ?? 'http://localhost:5199'
 const outDir = path.resolve('shots/latest')
@@ -177,7 +177,20 @@ await page.waitForFunction(
 assert((await hiddenReply.count()) === 0, 'a fit-hidden label stays hidden on keyboard focus')
 const keyboardReveal = page.locator('.focus-dial-reveal-label').filter({ hasText: 'Reply to Sam' })
 assert(
-  (await keyboardReveal.evaluate((label) => getComputedStyle(label).opacity)) === '1',
+  await keyboardReveal
+    .evaluate((label) => {
+      /* the chip fades in over 0.14 s; the readout was already up from the last arc */
+      const shown = () => getComputedStyle(label).opacity === '1'
+      return new Promise((resolve) => {
+        const started = performance.now()
+        const poll = () =>
+          shown() || performance.now() - started > 2000
+            ? resolve(shown())
+            : requestAnimationFrame(poll)
+        poll()
+      })
+    })
+    .catch(() => false),
   'keyboard focus reveals a fit-hidden label in the overlay'
 )
 const keyboardReadout = await page.locator('.focus-readout-item[aria-hidden="false"]').textContent()
@@ -187,6 +200,134 @@ assert(
     keyboardReadout.includes('Reply to Sam'),
   'keyboard focus drives the same range and title readout as hover'
 )
+/* Every reveal, by keyboard and by hover: exactly one opaque chip, its own
+   resting callout hidden, and its box clear of every hour numeral, the top bar
+   and the readout. Fit-hidden callouts (Reply to Sam beside the 3) included. */
+const revealClearance = async (where) => {
+  const total = await page.locator('.focus-dial-reveal-label').count()
+  const checked = new Set()
+  let minGap = Infinity
+  for (let index = 0; index < (await arcs.count()); index++) {
+    const arc = arcs.nth(index)
+    const name = await arc.getAttribute('aria-label')
+    for (const how of ['keyboard', 'hover']) {
+      await page.mouse.move(2, 2)
+      await page.evaluate(() => document.activeElement?.blur())
+      await page.waitForFunction(() => !document.querySelector('.focus-row.lit'))
+      if (how === 'keyboard') await arc.focus()
+      else await page.mouse.move(...Object.values(await arcPoint(arc)))
+      await page.waitForSelector('.focus-row.lit')
+      await page.waitForTimeout(240) // past the 0.14 s chip and 0.18 s callout fades
+      const state = await page.evaluate(() => {
+        const box = (element) => {
+          const rect = element.getBoundingClientRect()
+          return { left: rect.left, right: rect.right, top: rect.top, bottom: rect.bottom }
+        }
+        const gap = (a, b) =>
+          Math.max(b.left - a.right, a.left - b.right, b.top - a.bottom, a.top - b.bottom)
+        const shown = [...document.querySelectorAll('.focus-dial-reveal-label')].filter(
+          (label) => getComputedStyle(label).opacity !== '0'
+        )
+        if (shown.length === 0) return { shown: 0 }
+        const reveal = shown[0]
+        const chip = box(reveal)
+        const id = reveal.dataset.blockId
+        const resting = document.querySelector(`.pri-lbl[data-block-id="${id}"]`)
+        const named = (element) => element.textContent?.trim() || element.className
+        const blockers = [
+          ...[...document.querySelectorAll('.nx-num')].map((n) => ['numeral ' + n.textContent, n]),
+          ...[...document.querySelectorAll('.nx-topbar *')]
+            .filter(
+              (element) =>
+                element.getBoundingClientRect().width > 1 &&
+                getComputedStyle(element).opacity !== '0'
+            )
+            .map((element) => ['top bar ' + named(element), element]),
+          ...[...document.querySelectorAll('.focus-readout-item[aria-hidden="false"]')].map(
+            (element) => ['readout', element]
+          ),
+        ].map(([what, element]) => ({ what, gap: gap(chip, box(element)) }))
+        const background = getComputedStyle(reveal)
+          .backgroundColor.match(/[\d.]+/g)
+          .map(Number)
+        return {
+          shown: shown.length,
+          id,
+          text: reveal.textContent,
+          opacity: getComputedStyle(reveal).opacity,
+          opaque: background.length === 3 || background[3] === 1,
+          restingOpacity: resting ? getComputedStyle(resting).opacity : null,
+          /* callouts hidden at rest (opacity 0 on the element) must stay hidden */
+          surfaced: [...document.querySelectorAll('.pri-lbl')]
+            .filter(
+              (label) =>
+                label.getAttribute('opacity') === '0' && getComputedStyle(label).opacity !== '0'
+            )
+            .map((label) => label.textContent),
+          tightest: blockers.sort((a, b) => a.gap - b.gap)[0],
+        }
+      })
+      if (state.shown === 0) continue // a done block keeps no callout, so no reveal
+      const label = `${where} ${how} ${name}`
+      assert(state.shown === 1 && state.opacity === '1', `${label}: one reveal shows`)
+      assert(state.opaque, `${label}: the reveal chip is opaque`)
+      assert(
+        state.restingOpacity === null || state.restingOpacity === '0',
+        `${label}: its resting callout hides under the reveal (${state.restingOpacity})`
+      )
+      if (how === 'keyboard')
+        assert(
+          state.surfaced.length === 0,
+          `${label}: a keyboard reveal surfaces no hidden callout: ${state.surfaced}`
+        )
+      assert(
+        state.tightest.gap >= 1.5,
+        `${label}: reveal "${state.text}" clears ${state.tightest.what} (gap ${state.tightest.gap.toFixed(1)} px)`
+      )
+      minGap = Math.min(minGap, state.tightest.gap)
+      checked.add(state.id)
+    }
+  }
+  assert(checked.size === total, `${where}: checked ${checked.size} of ${total} reveals`)
+  await page.mouse.move(2, 2)
+  await page.evaluate(() => document.activeElement?.blur())
+  console.log(
+    `reveal clearance ${where}: ${total} reveals x 2 ways, tightest gap ${minGap.toFixed(1)} px`
+  )
+}
+await revealClearance('1440x900 9:40')
+
+/* A hover over another arc and away hands the readout back to the keyboard. */
+await page.locator('.nx-stage path[role="button"][aria-label^="Reply to Sam"]').focus()
+await page.mouse.move(
+  ...Object.values(
+    await arcPoint(page.locator('.nx-stage path[role="button"][aria-label^="Walk"]'))
+  )
+)
+await page.waitForFunction(() =>
+  document.querySelector('.focus-readout-item[aria-hidden="false"]')?.textContent?.includes('Walk')
+)
+await page.mouse.move(1000, 100)
+await page
+  .waitForFunction(
+    () =>
+      document
+        .querySelector('.focus-readout-item[aria-hidden="false"]')
+        ?.textContent?.includes('Reply to Sam'),
+    undefined,
+    { timeout: 3000 }
+  )
+  .catch(() =>
+    assert(false, 'leaving a hovered arc hands the readout back to the keyboard-focused arc')
+  )
+assert(
+  (await page
+    .locator('.focus-dial-reveal-label[data-block-id]')
+    .filter({ hasText: 'Reply to Sam' })
+    .evaluate((label) => getComputedStyle(label).opacity)) !== '0',
+  'leaving a hovered arc restores the keyboard-focused reveal'
+)
+
 await page.mouse.move(1000, 100)
 for (let index = 0; index < 4; index++) {
   await page.keyboard.press('Tab')
@@ -376,6 +517,7 @@ const navOverlaps = await page.locator('.navlink').evaluateAll((links) => {
   }).length
 })
 assert(navOverlaps === 0, 'side layout keeps nav links off the now panel')
+await revealClearance('1920x1080 side 12:12')
 await page.screenshot({ path: path.join(outDir, 'focusview-side.png') })
 
 await page.setViewportSize({ width: 1440, height: 900 })
@@ -510,6 +652,36 @@ assert((await page.locator('.focus-row.current').count()) === 0, 'demote clears 
 assert(
   (await page.locator('.focus-row.next').count()) === 1,
   'demote selects the next foreground block with the panel rule'
+)
+
+/* Keyboard focus on an all-day badge drives its readout, as a hover does. */
+await openAt('9:40')
+await page.evaluate(
+  (dayKey) =>
+    window.__mewSimulatePull?.([
+      { eventId: 'fv-offsite', title: 'Offsite', startMin: 0, endMin: 0, allDay: true, dayKey },
+    ]),
+  SHOOT_DATE
+)
+const badge = page.locator('.dial-badges .dial-badge:not(.more)').first()
+await badge.waitFor({ timeout: 5000 })
+await page.mouse.move(1000, 100)
+await badge.focus()
+await page.waitForFunction(
+  () => getComputedStyle(document.querySelector('.pri-readout')).opacity === '1'
+)
+const badgeReadout = await page.evaluate(() => ({
+  item: document.querySelector('.focus-readout-item[aria-hidden="false"]')?.textContent ?? '',
+  idle: document.querySelector('.pri-idle')?.getAttribute('aria-hidden'),
+}))
+assert(
+  badgeReadout.item.includes('all day') && badgeReadout.item.includes('Offsite'),
+  `keyboard focus on a badge shows its whole-day readout: ${JSON.stringify(badgeReadout)}`
+)
+assert(badgeReadout.idle === 'true', 'the idle hint steps aside for the badge readout')
+await page.evaluate(() => document.activeElement?.blur())
+await page.waitForFunction(
+  () => document.querySelector('.pri-idle')?.getAttribute('aria-hidden') === 'false'
 )
 
 console.log(
