@@ -171,6 +171,14 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   that changed. Before, every change saved every block MEW has ever held, so with a year of history
   (about 5,000 blocks) each tick or drop saved all 5,000 and the page paused while it did. A restore,
   an import and the first start still save everything, as they replace it all.
+- Settings rows, the calendar table and the thread list are set apart by spacing, and the chat
+  column by tinted, rounded surfaces, in place of divider lines. Every chip is one tinted, rounded
+  target 24 px tall: a nudge's main choice solid, its others, the choices under a question, a plan
+  option's pick, stop and cancel in a quieter tint that deepens on hover. A chosen option in
+  Settings and in the Focus/Week switch has a solid ring around it, and keyboard focus draws its
+  ring outside that one, so a focused choice shows both. The Focus/Week switch tells a screen
+  reader which view is chosen, and the time under each label on a hovered dial reads at 6.4:1 or
+  better in Carbon.
 
 ### Fixed
 
