@@ -126,6 +126,11 @@ describe('the three edit grammars read a day, as move does (#160)', () => {
       'rename walk today at 7:00 to jog',
       { kind: 'edit', query: 'walk', at: '7:00', edit: { title: 'jog' }, fromDayOffset: 0 },
     ],
+    /* review Y2: a possessive today / tomorrow comes off whole */
+    [
+      "rename tomorrow's walk to jog",
+      { kind: 'edit', query: 'walk', edit: { title: 'jog' }, fromDayOffset: 1 },
+    ],
     ['rename walk to jog', { kind: 'edit', query: 'walk', edit: { title: 'jog' } }],
     ['rename it on friday to jog', { kind: 'edit', query: '@referent', edit: { title: 'jog' } }],
     [
@@ -162,8 +167,72 @@ describe('the three edit grammars read a day, as move does (#160)', () => {
       { kind: 'move', query: 'walk', at: '7:00', toStartMin: 480, fromDayOffset: 0 },
     ],
     ['move it on friday to 8:00', { kind: 'move', query: '@referent', toStartMin: 480 }],
+    [
+      "move today's walk to 8:00",
+      { kind: 'move', query: 'walk', toStartMin: 480, fromDayOffset: 0 },
+    ],
   ])('"%s"', (line, want) => {
     expect(read(line)).toEqual(want)
+  })
+
+  /* review R1: "next <weekday>" is a day MEW leaves unpinned (#72: this week's
+     or the one after is the owner's call). Remove asks among every match, so
+     lifting it there is safe; an edit and a move take the soonest, so here it
+     stays in the name, and the name finds no block by it */
+  it.each([
+    [
+      'rename review next friday to retro',
+      { kind: 'edit', query: 'review next friday', edit: { title: 'retro' } },
+    ],
+    [
+      "rename next friday's review to retro",
+      { kind: 'edit', query: "next friday's review", edit: { title: 'retro' } },
+    ],
+    [
+      'make review next friday 45 min',
+      { kind: 'edit', query: 'review next', edit: { durationMin: 45 } },
+    ],
+    [
+      'review next friday should be 8-9',
+      { kind: 'edit', query: 'review next friday', edit: { startMin: 480, endMin: 540 } },
+    ],
+    [
+      'make review next friday 15 min longer',
+      { kind: 'resize', query: 'review next', resize: { relDurationMin: 15 } },
+    ],
+    [
+      'move review next friday to 8:00',
+      { kind: 'move', query: 'review next friday', toStartMin: 480 },
+    ],
+  ])('"%s" keeps "next <weekday>" in the name, unpinned', (line, want) => {
+    expect(read(line)).toEqual(want)
+  })
+})
+
+describe('"next <weekday>" on an edit or a move: the soonest block keeps its shape (review R1)', () => {
+  /* one review this Thursday and one on the Friday after this one, both one-offs */
+  const TWO = [
+    block({ id: 'rev-thu', title: 'review', dayKey: THU }),
+    block({ id: 'rev-nfri', title: 'review', dayKey: addDaysKey(FRI, 7) }),
+  ]
+  const shape = () =>
+    TWO.map((b) => {
+      const now = of(b.id)
+      return [now.title, now.dayKey, now.startMin, now.endMin]
+    })
+  it.each([
+    'rename review next friday to retro',
+    "rename next friday's review to retro",
+    'make review next friday 45 min',
+    'review next friday should be 8-9',
+    'make review next friday 15 min longer',
+    'move review next friday to 8:00',
+  ])('"%s": both reviews keep their name, day, time and length', async (line) => {
+    vi.setSystemTime(NOW)
+    await freshStore(useMew, { at: NOW, blocks: [...STRETCH, ...TWO], memory: [], pristine })
+    const before = shape()
+    await say(line)
+    expect(shape()).toEqual(before)
   })
 })
 
@@ -208,7 +277,8 @@ describe('a day on a series: that occurrence changes, and the wider scopes follo
     expect(msg.body).toBe('The other 9 walk blocks keep their name. The same for more of them?')
     expect(msg.body).not.toMatch(NEGATION)
     expect(msg.choices!.map((c) => c.label)).toEqual(['this & the ones after', 'the whole series'])
-    /* each chip draws what it reaches: the later six, or all nine others */
+    /* each chip draws what it reaches, up to seven blocks: the later six, or
+       seven of the nine others */
     expect(msg.choices!.map((c) => c.preview!.touches!.length)).toEqual([6, 7])
     expect(msg.choices![0].preview!.touches![0]).toEqual({
       blockId: 'wlk-4',
@@ -290,6 +360,77 @@ describe('a day on a series: that occurrence changes, and the wider scopes follo
     expect(starts()).toEqual(STRETCH.map((b) => (b.dayKey === FRI ? 8 : 7)))
     await pick('this & the ones after')
     expect(starts()).toEqual(STRETCH.map((b) => (b.dayKey >= FRI ? 8 : 7)))
+  })
+})
+
+describe('a possessive today / tomorrow names that day (review Y2)', () => {
+  it('"rename tomorrow\'s walk to jog" renames Wednesday\'s walk alone', async () => {
+    await boot()
+    await say("rename tomorrow's walk to jog")
+    const WED = addDaysKey(TUE, 1)
+    expect(titles()).toEqual(STRETCH.map((b) => (b.dayKey === WED ? 'jog' : 'walk')))
+  })
+})
+
+describe('a resize with a day, and each chip for every kind of change (review Y3)', () => {
+  const lengths = () => STRETCH.map((b) => of(b.id).endMin - of(b.id).startMin)
+
+  it('"make walk on friday 15 min longer": Friday grows; "the whole series" makes every one that length', async () => {
+    await boot()
+    await say('make walk on friday 15 min longer')
+    expect(lengths()).toEqual(STRETCH.map((b) => (b.dayKey === FRI ? 45 : 30)))
+    expect(starts()).toEqual(STRETCH.map(() => 7))
+    await pick('the whole series')
+    expect(lengths()).toEqual(STRETCH.map(() => 45))
+    expect(starts()).toEqual(STRETCH.map(() => 7))
+  })
+
+  type Row = [
+    kind: string,
+    scope: string,
+    line: string,
+    read: (id: string) => unknown,
+    was: unknown,
+    now: unknown,
+    reaches: (b: Block) => boolean,
+  ]
+  const KINDS: [string, string, (id: string) => unknown, unknown, unknown][] = [
+    ['title', 'rename walk on friday to jog', (id) => of(id).title, 'walk', 'jog'],
+    [
+      'start',
+      'move walk on friday to 8:00',
+      (id) => [of(id).startMin, of(id).endMin],
+      [420, 450],
+      [480, 510],
+    ],
+    [
+      'length',
+      'make walk on friday 45 min',
+      (id) => [of(id).startMin, of(id).endMin],
+      [420, 450],
+      [420, 465],
+    ],
+    [
+      'span',
+      'walk on friday should be 8-8:30',
+      (id) => [of(id).startMin, of(id).endMin],
+      [420, 450],
+      [480, 510],
+    ],
+  ]
+  const SCOPES: [string, (b: Block) => boolean][] = [
+    ['this & the ones after', (b) => b.dayKey >= FRI],
+    ['the whole series', () => true],
+  ]
+  const ROWS = KINDS.flatMap(([kind, line, read, was, now]) =>
+    SCOPES.map(([scope, reaches]): Row => [kind, scope, line, read, was, now, reaches])
+  )
+  it.each(ROWS)('%s, "%s": the chip reaches exactly its blocks', async (...row) => {
+    const [, scope, line, read, was, now, reaches] = row
+    await boot()
+    await say(line)
+    await pick(scope)
+    expect(STRETCH.map((b) => read(b.id))).toEqual(STRETCH.map((b) => (reaches(b) ? now : was)))
   })
 })
 
