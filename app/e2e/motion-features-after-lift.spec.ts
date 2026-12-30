@@ -14,14 +14,18 @@
      started at the lift, not before. A tap on the first screen opens its card while the chunk is
      still held. Once the features have landed and things have settled, every element of the
      record looks the same (elements that move by design, measured from two settled records
-     300 ms apart, are left out).
+     300 ms apart, are left out). And from the lift through that settled read, the first screen's
+     chat rows are read every frame and at every change in the log, in the page: none of them is
+     ever faded, moved or blurred, so a row that ran its entrance again when the features landed
+     shows. Read once at the end, never polled.
    - Refused, for the whole session: the curtain lifts and stays gone. The record at the lift and
      another 3 s later both match a settled record of the same profile with the features loaded.
      Taps work (a card, the Week and back), a line typed afterwards shows, and there are 0 page
      errors.
    Chat rows are checked directly, since their own looks change as later lines arrive: from each
    row up to the log, nothing is faded, moved or blurred (Motion's entrance is opacity 0, y 6,
-   blur 3 px on the row's wrapper).
+   blur 3 px on the row's wrapper). With the features in, the rows read are the ones on the first
+   screen at the lift: a row that arrives later (a tick's nudge) makes its entrance by design.
 
    A returning profile (onboarding done on a first start), so the first screen is the week. The
    clock: Wednesday 2026-11-25 at 09:40, on a shifted Date set by an init script. Every host but this
@@ -45,14 +49,27 @@ interface Lift {
   at: number
   s1?: Shot
 }
+/** every chat row's chain, read each frame and at each change in the log from the lift on
+    (__rowWatch) */
+interface RowWatch {
+  frames: number
+  /** the last frame read, and the longest wait between two frames (ms) */
+  last: number
+  maxGap: number
+  /** row id → its first reading off its final look, with when */
+  off: Record<string, string>
+  stopped: boolean
+}
 type Probe = Window & {
   __lift?: Lift
   __shot?: () => Shot
   __chatChain?: (ids?: string[]) => string[]
+  __rowWatch?: RowWatch
 }
 
 /** In the page, before any script: a record of the first screen (__shot), the chat rows' chain
-    check (__chatChain), and the lift, with its record 100 ms later (__lift) */
+    check (__chatChain), the lift, with its record 100 ms later (__lift), and from the lift on,
+    every chat row's chain each frame and at each change in the log (__rowWatch) */
 function liftWatch(curtain: string) {
   const w = window as Probe
   const norm = (v: string) =>
@@ -109,24 +126,31 @@ function liftWatch(curtain: string) {
     }
     return { at: performance.now(), rows }
   }
+  /* from a chat row up to the log: what is faded (above the row), moved or blurred */
+  const chainOff = (el: Element) => {
+    const id = el.getAttribute('data-msg') ?? ''
+    const off: string[] = []
+    for (
+      let n: Element | null = el;
+      n && !n.classList.contains('session-scroll');
+      n = n.parentElement
+    ) {
+      const s = getComputedStyle(n)
+      const faded = n !== el && parseFloat(s.opacity) < 0.99
+      if (faded || norm(s.transform) !== 'none' || norm(s.filter) !== 'none')
+        off.push(
+          `${id}: <${n.tagName.toLowerCase()}> opacity ${s.opacity}, transform ${s.transform}, filter ${s.filter}`
+        )
+    }
+    return off
+  }
   /* from each chat row on screen (or each of `ids`) up to the log: nothing faded, moved or blurred */
   w.__chatChain = (ids?: string[]) => {
     const bad: string[] = []
     for (const el of Array.from(document.querySelectorAll('.session-scroll [data-msg]'))) {
       const id = el.getAttribute('data-msg') ?? ''
       if (ids ? !ids.includes(id) : !onScreen(el)) continue
-      for (
-        let n: Element | null = el;
-        n && !n.classList.contains('session-scroll');
-        n = n.parentElement
-      ) {
-        const s = getComputedStyle(n)
-        const faded = n !== el && parseFloat(s.opacity) < 0.99
-        if (faded || norm(s.transform) !== 'none' || norm(s.filter) !== 'none')
-          bad.push(
-            `${id}: <${n.tagName.toLowerCase()}> opacity ${s.opacity}, transform ${s.transform}, filter ${s.filter}`
-          )
-      }
+      bad.push(...chainOff(el))
     }
     return bad
   }
@@ -137,6 +161,52 @@ function liftWatch(curtain: string) {
       const lift: Lift = { at: performance.now() }
       w.__lift = lift
       setTimeout(() => (lift.s1 = w.__shot!()), 100)
+      /* from the lift until the test stops it: every chat row's chain, keeping a row's first
+         reading off its final look (the test keeps the first screen's rows, s1's) */
+      const watch: RowWatch = { frames: 0, last: lift.at, maxGap: 0, off: {}, stopped: false }
+      w.__rowWatch = watch
+      const read = (how: string) => {
+        const t = performance.now()
+        for (const el of Array.from(document.querySelectorAll('.session-scroll [data-msg]'))) {
+          const id = el.getAttribute('data-msg') ?? ''
+          if (id in watch.off) continue
+          const off = chainOff(el)
+          if (off.length)
+            watch.off[id] =
+              `${Math.round(t - lift.at)} ms after the lift (${how}): ${off.join('; ')}`
+        }
+      }
+      /* each frame */
+      const frame = () => {
+        if (watch.stopped) return
+        const t = performance.now()
+        watch.maxGap = Math.max(watch.maxGap, t - watch.last)
+        watch.last = t
+        watch.frames++
+        read('a frame')
+        requestAnimationFrame(frame)
+      }
+      requestAnimationFrame(frame)
+      /* and at each change in the log between frames (a row mounted again, a style written on a
+         wrapper), so an entrance's first look is read even if a long frame follows it */
+      const changes = new MutationObserver((records) => {
+        if (watch.stopped) {
+          changes.disconnect()
+          return
+        }
+        const inLog = records.some((r) =>
+          (r.target instanceof Element ? r.target : r.target.parentElement)?.closest(
+            '.session-scroll'
+          )
+        )
+        if (inLog) read('a change in the log')
+      })
+      changes.observe(document, {
+        childList: true,
+        subtree: true,
+        attributes: true,
+        attributeFilter: ['style', 'class'],
+      })
     }
   }
   new MutationObserver(look).observe(document, { childList: true, subtree: true })
@@ -182,6 +252,9 @@ function landmarksShown(s: Shot) {
 const shot = (p: Page) => p.evaluate(() => (window as Probe).__shot!())
 const chatChain = (p: Page, ids?: string[]) =>
   p.evaluate((ids) => (window as Probe).__chatChain!(ids), ids)
+/** the chat rows a record holds: the rows on screen when it was taken (their keys are msg:<id>) */
+const rowsOf = (s: Shot) =>
+  s.rows.filter((r) => r[0].startsWith('msg:') && !r[0].includes('>')).map((r) => r[0].slice(4))
 async function settled(p: Page) {
   await p.waitForTimeout(1200)
   const a = await shot(p)
@@ -335,7 +408,9 @@ test.describe('task 209: the animation features load after the curtain has lifte
     const s1 = lift.s1!
     expect(s1.at - lift.at, 'the record is taken about 100 ms after the lift').toBeLessThan(600)
     landmarksShown(s1)
-    expect(await chatChain(page), 'chat rows: faded, moved or blurred').toEqual([])
+    /* the rows on the first screen at the lift (a tick's nudge that lands later is no part of it) */
+    const liftRows = rowsOf(s1)
+    expect(await chatChain(page, liftRows), 'chat rows: faded, moved or blurred').toEqual([])
     /* a tap while the chunk is still held */
     const tapped = await tapWorks(page)
 
@@ -358,7 +433,32 @@ test.describe('task 209: the animation features load after the curtain has lifte
       drift(s1, end.shot, end.moving),
       'first-screen elements that changed once the features came'
     ).toEqual([])
-    expect(await chatChain(page)).toEqual([])
+    /* the same rows, settled with the features in. Not every row on screen: a nudge a tick posts
+       now makes its entrance with the features, by design (e2e 52833321686 read learn-offer and
+       break-smaller, posted together between the two settled records, 3.6-3.9 s after the lift) */
+    expect(
+      await chatChain(page, liftRows),
+      "the first screen's chat rows, settled: faded, moved or blurred"
+    ).toEqual([])
+    /* and at no moment between: the watch, stopped here and read once, saw none of those rows
+       faded, moved or blurred from the lift through the settled read (a row that ran its entrance
+       again when the features came would have been) */
+    const watched = await page.evaluate(() => {
+      const watch = (window as Probe).__rowWatch!
+      watch.stopped = true
+      return { frames: watch.frames, last: watch.last, maxGap: watch.maxGap, off: watch.off }
+    })
+    test.info().annotations.push({
+      type: 'row watch',
+      description: `${watched.frames} frames from the lift, the longest gap ${Math.round(watched.maxGap)} ms`,
+    })
+    expect(watched.last, 'the watch read frames after the features arrived').toBeGreaterThan(
+      entry.responseEnd
+    )
+    expect(
+      liftRows.filter((id) => id in watched.off).map((id) => watched.off[id]),
+      "the first screen's chat rows, every frame and every change in the log from the lift to the settled read: faded, moved or blurred"
+    ).toEqual([])
     expect(
       errs.consoleErrors.map((m) => m.text),
       'console errors'
