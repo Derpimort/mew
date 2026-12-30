@@ -11,15 +11,24 @@
    SUM, the eager app: the entry chunk plus every chunk it statically imports
    outside the named families (#80); every other budget rates each chunk alone.
 
-   Usage: node scripts/check-bundle-size.mjs [distDir]   (default: ./dist)
-   Exit 0 = within budget, 1 = over budget, 2 = no manifest (build first).
+   Usage: node scripts/check-bundle-size.mjs [distDir] [--app-group]   (default: ./dist)
+   Exit 0 = within budget, 1 = over budget or the app group moved a module,
+   2 = no manifest (build first) or an app-group build failed.
+
+   In CI (CI=true), or with --app-group, it also runs the app group's
+   standing check (PERF 17, scripts/lib/appGroup.mjs): the app built with
+   vite.config.ts's `app` group and without it must load the same src modules
+   first. That is two more builds, so a local run asks for it.
 
    The pure pieces (BUDGETS, categorize, evaluate, eagerFiles, formatReport) are
    exported so scripts/__tests__/check-bundle-size.test.ts can exercise the
    policy without a real build. */
 
-import { readFileSync, statSync, existsSync, appendFileSync } from 'node:fs'
+import { readFileSync, statSync, existsSync, appendFileSync, mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import path from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { appGroupMoves, buildTwice, formatMoves, readBuild } from './lib/appGroup.mjs'
 
 const KB = 1024
 
@@ -257,8 +266,30 @@ const invokedDirectly =
   process.argv[1] &&
   path.resolve(process.argv[1]) === path.resolve(new URL(import.meta.url).pathname)
 
+/** The app group's standing check (scripts/lib/appGroup.mjs): the app built
+    with the `app` group and without it; ok when the same src modules load
+    first in both. Two builds, so CI runs it (CI=true) and `--app-group` runs
+    it here. */
+function checkAppGroup() {
+  const appDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
+  const out = mkdtempSync(path.join(tmpdir(), 'mew-app-group-'))
+  try {
+    const dirs = buildTwice(appDir, out)
+    const grouped = readBuild(dirs.grouped, eagerFiles)
+    const plain = readBuild(dirs.plain, eagerFiles)
+    const moves = appGroupMoves(grouped, plain)
+    const summary = moves.length
+      ? `app group: it moved ${moves.length} module(s) between the first load and a lazy chunk`
+      : `app group: the first load carries the same ${grouped.eager.size} src modules with the group and without it`
+    return { ok: !moves.length, summary, lines: formatMoves(moves) }
+  } finally {
+    rmSync(out, { recursive: true, force: true })
+  }
+}
+
 if (invokedDirectly) {
-  const distDir = path.resolve(process.argv[2] ?? 'dist')
+  const args = process.argv.slice(2)
+  const distDir = path.resolve(args.find((a) => !a.startsWith('--')) ?? 'dist')
   let chunks, manifest
   try {
     ;({ chunks, manifest } = readChunks(distDir))
@@ -276,9 +307,33 @@ if (invokedDirectly) {
     appendFileSync(process.env.GITHUB_STEP_SUMMARY, report + '\n')
   }
 
-  if (!result.ok) {
+  let group = null
+  if (args.includes('--app-group') || process.env.CI === 'true') {
+    try {
+      group = checkAppGroup()
+    } catch (err) {
+      console.error(`check-bundle-size: the app-group builds failed: ${err.message}`)
+      process.exit(2)
+    }
+    console.log(`\n${group.summary}`)
+    for (const line of group.lines) console.log(line)
+    if (process.env.GITHUB_STEP_SUMMARY) {
+      appendFileSync(process.env.GITHUB_STEP_SUMMARY, `\n${group.summary}\n`)
+    }
+  } else {
+    console.log('\napp group: checked in CI; --app-group checks it here (two builds)')
+  }
+
+  if (!result.ok || (group && !group.ok)) {
     console.error('\ncheck-bundle-size: FAIL')
     for (const line of result.failures) console.error(`  - ${line}`)
+    if (group && !group.ok) {
+      console.error(`  - ${group.summary} (scripts/lib/appGroup.mjs, vite.config.ts):`)
+      for (const line of group.lines) console.error(`    ${line}`)
+      console.error(
+        '    A lazy module an eager barrel re-exports: import it from its own file where the lazy side uses it.'
+      )
+    }
     process.exit(1)
   }
   console.log('\ncheck-bundle-size: OK')

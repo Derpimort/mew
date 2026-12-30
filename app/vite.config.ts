@@ -7,6 +7,7 @@ import path from 'node:path'
 import { defineConfig } from 'vitest/config'
 import react from '@vitejs/plugin-react'
 import tailwindcss from '@tailwindcss/vite'
+import { chunkModulesPlugin } from './scripts/lib/appGroup.mjs'
 
 /* Match an installed package by name, wherever it sits in the tree. pnpm nests
    real packages under `…/node_modules/.pnpm/<pkg>@<ver>/node_modules/<pkg>/…`,
@@ -28,6 +29,13 @@ export const motionOnDemand = (id: string) =>
 /** The app's own source files (src/), which the `app` group may hold. */
 const appSrc = path.resolve(__dirname, 'src') + path.sep
 const appSource = (id: string) => id.startsWith(appSrc)
+/* check-bundle-size.mjs's app-group check (scripts/lib/appGroup.mjs) builds
+   the app with the `app` group and without it (MEW_APP_GROUP=off), each
+   writing its chunks' modules (MEW_CHUNK_MODULES=1), and fails when the group
+   moves a module between the first load and a lazy chunk. A plain build sets
+   neither. */
+const withAppGroup = process.env.MEW_APP_GROUP !== 'off'
+const chunkModules = process.env.MEW_CHUNK_MODULES === '1'
 
 const vendorPackages = pkg(
   'react',
@@ -56,7 +64,7 @@ if (!shippedCsp)
 
 // https://vite.dev/config/
 export default defineConfig({
-  plugins: [react(), tailwindcss()],
+  plugins: [react(), tailwindcss(), ...(chunkModules ? [chunkModulesPlugin()] : [])],
   resolve: {
     alias: {
       '@': path.resolve(__dirname, './src'),
@@ -126,7 +134,9 @@ export default defineConfig({
     //            through a barrel the entry loads (the key probe, validate.ts).
     //            The entry module itself keeps the entry chunk.
     //            check-bundle-size.mjs counts `app` in main, as it counts every
-    //            chunk the entry statically imports.
+    //            chunk the entry statically imports, and in CI it builds the app
+    //            without the group too and fails if the group moved any module
+    //            between the first load and a lazy chunk (scripts/lib/appGroup.mjs).
     rolldownOptions: {
       output: {
         codeSplitting: {
@@ -139,7 +149,9 @@ export default defineConfig({
               test: (id) => vendorPackages.test(id) && !motionOnDemand(id),
               priority: 10,
             },
-            { name: 'app', test: appSource, tags: ['$initial'], priority: 5 },
+            ...(withAppGroup
+              ? [{ name: 'app', test: appSource, tags: ['$initial' as const], priority: 5 }]
+              : []),
           ],
         },
       },
