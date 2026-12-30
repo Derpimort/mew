@@ -277,6 +277,46 @@ describe('task 105 — one tap puts the moved blocks back', () => {
     /* and the move it made has its own way back */
     expect(chipMsg('drift-back')!.choices![0].label).toBe('put Q3 deck v2 back')
   })
+
+  it('a braindump whose own items collide: a new block the act also moved is named by where the tap returns it (ui-tester-putback, c6-dump-tap)', async () => {
+    /* tomorrow's afternoon is a workshop, so what the morning's new blocks
+       clear lands on Thursday: the deck, and then paperwork, which fitness
+       cleared after paperwork had cleared the deck */
+    await boot([
+      block({ id: 'v2', title: 'Q3 deck v2', dayKey: TOMORROW, startMin: h(8), endMin: h(12) }),
+      block({
+        id: 'ws',
+        title: 'Workshop',
+        dayKey: TOMORROW,
+        startMin: h(12),
+        endMin: h(22, 30),
+        external: { calId: 'cal', eventId: 'ws' },
+      } as Partial<Block> & Pick<Block, 'id' | 'title' | 'startMin' | 'endMin'>),
+    ])
+    await say(
+      'plan tomorrow: paperwork 8:00 1h, team sync 9:00 1h, partner time 10:00 1h, gaming 11:00 1h, fitness 8:30 30m'
+    )
+    expect(at(byId('v2'))).toEqual({ dayKey: THURSDAY, startMin: h(8), endMin: h(12) })
+    expect(at(byTitle('paperwork'))).toEqual({ dayKey: THURSDAY, startMin: h(12), endMin: h(13) })
+    const offer = chipMsg('drift-back')!
+    /* "keeps" names only what the tap leaves where it is: paperwork is named
+       by where the tap returns it, the morning it was asked for */
+    expect(offer.body).toBe(
+      'Moved Q3 deck v2 to Thursday 8:00 and paperwork to Thursday 12:00 to make room for paperwork and fitness. Putting them back returns paperwork to tomorrow 8:00–9:00 and keeps fitness at 8:30–9:00 too, and they share that time.'
+    )
+    expect(offer.body).not.toMatch(/keeps[^.]*paperwork/)
+
+    await pick(offer, 'drift-back')
+    expect(at(byTitle('paperwork'))).toEqual({ dayKey: TOMORROW, startMin: h(8), endMin: h(9) })
+    expect(at(byId('v2'))).toEqual({ dayKey: TOMORROW, startMin: h(8), endMin: h(12) })
+    for (const [title, start, end] of [
+      ['team sync', h(9), h(10)],
+      ['partner time', h(10), h(11)],
+      ['gaming', h(11), h(12)],
+      ['fitness', h(8, 30), h(9)],
+    ] as const)
+      expect(at(byTitle(title))).toEqual({ dayKey: TOMORROW, startMin: start, endMin: end })
+  })
 })
 
 describe('task 105 — a drag that takes a block away from its own rule asks once', () => {

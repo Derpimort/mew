@@ -360,9 +360,25 @@ export function driftBackOffer(
     const day = now.dayKey === old.dayKey ? '' : `${dayLabel(now.dayKey, todayKey)} `
     return `${baseOf(now)} to ${day}${fmtTime(now.startMin)}`
   })
-  const spans = placed.map((b) => `${baseOf(b)} at ${fmtTime(b.startMin)}–${fmtTime(b.endMin)}`)
+  /* "keeps" names only the new blocks the tap leaves where they are; a new
+     block the act also moved (a braindump whose own items collide) is named
+     by where the tap returns it */
+  const span = (b: Block) => `${fmtTime(b.startMin)}–${fmtTime(b.endMin)}`
+  const keeps = placed.filter((b) => !moved.some(([old]) => old.id === b.id))
+  const returns = moved
+    .filter(([old]) => placed.some((b) => b.id === old.id))
+    .map(([old, now]) => {
+      const day = now.dayKey === old.dayKey ? '' : `${dayLabel(old.dayKey, todayKey)} `
+      return `${baseOf(old)} to ${day}${span(old)}`
+    })
+  const tapDoes = [
+    ...(returns.length ? [`returns ${andList(returns)}`] : []),
+    ...(keeps.length
+      ? [`keeps ${andList(keeps.map((b) => `${baseOf(b)} at ${span(b)}`))} too`]
+      : []),
+  ].join(' and ')
   return {
-    body: `Moved ${andList(moves)} to make room for ${andList(placed.map(baseOf))}. Putting ${name} back keeps ${andList(spans)} too, and ${one ? 'the two share' : 'they share'} that time.`,
+    body: `Moved ${andList(moves)} to make room for ${andList(placed.map(baseOf))}. Putting ${name} back ${tapDoes}, and ${one ? 'the two share' : 'they share'} that time.`,
     label: `put ${name} back`,
     reply: one ? `put the ${name} back` : 'put them back',
     ghosts: moved.map(([old, now]) => ({ ...ghostOf('move', now, old), restores: old })),
