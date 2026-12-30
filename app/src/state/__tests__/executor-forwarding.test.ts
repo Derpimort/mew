@@ -122,9 +122,10 @@ interface Wrapper {
 
 /** the `const exec: ToolExecutor = { … }` literal in store.ts, one entry per
     property. `properties` comes back for the same reason `members` does above.
-    The literal lives inside the factory `makeExecutor` calls (PLANNER slice 0);
-    the walk finds it at any depth, and the last describe below pins that there
-    is exactly one and that every caller reaches it through makeExecutor. */
+    The literal lives inside the factory `executorFor` calls (PLANNER slice 0;
+    PERF 25 put makeExecutor's wait in front of it); the walk finds it at any
+    depth, and the last describe below pins that there is exactly one and that
+    every caller reaches it through that one door. */
 /** the name an exec* call reaches: `execX(…)` in executors.ts, or
     `ex().execX(…)` where the store's wrappers reach the chunk (PERF 25) */
 function execCallee(e: ts.Expression): string | null {
@@ -536,9 +537,15 @@ describe('#165 part 1 — every executor wrapper forwards every argument it decl
    calls that factory; and speak() takes its executor from `makeExecutor(…)`, not
    from a literal of its own. A second literal (a hand-built executor for some
    new caller) would fail the first count, by name of the walk, before any
-   forwarding question is asked about it. */
+   forwarding question is asked about it.
+   PERF 25 (task 204) put one step in that door: the executors are in their own
+   chunk, so `makeExecutor` is async and waits for it, then calls `executorFor`,
+   the one function that calls the factory. speak() waits for the chunk at the
+   top of its turn and builds through `executorFor` directly, so its turn keeps
+   its timing. The pin follows: one function calls the factory, makeExecutor
+   reaches it after its wait, and speak() builds through it. */
 describe('PLANNER slice 0 — one executor, and makeExecutor is its door', () => {
-  it('one exec literal (by name and by its ToolExecutor type), inside the factory makeExecutor calls; speak() builds its executor through makeExecutor', () => {
+  it('one exec literal (by name and by its ToolExecutor type), inside the factory executorFor calls; makeExecutor waits and then calls executorFor; speak() builds its executor through executorFor', () => {
     const sf = parse(STORE)
     const literals: ts.VariableDeclaration[] = []
     /* the slice 0 review's nit: a second executor need not be named `exec`.
@@ -557,7 +564,9 @@ describe('PLANNER slice 0 — one executor, and makeExecutor is its door', () =>
       return false
     }
     let exported = false
-    let callsFactory = false
+    let isAsync = false
+    let makeCalls: string[] = []
+    const factoryCallers: string[] = []
     const speakExec: string[] = []
     const walk = (n: ts.Node): void => {
       if (
@@ -595,12 +604,20 @@ describe('PLANNER slice 0 — one executor, and makeExecutor is its door', () =>
         typed.push(unwrap(n.body as ts.Expression) as ts.ObjectLiteralExpression)
       if (ts.isFunctionDeclaration(n) && n.name?.text === 'makeExecutor') {
         exported = !!n.modifiers?.some((m) => m.kind === ts.SyntaxKind.ExportKeyword)
+        isAsync = !!n.modifiers?.some((m) => m.kind === ts.SyntaxKind.AsyncKeyword)
         const calls = (x: ts.Node): void => {
-          if (ts.isCallExpression(x) && x.expression.getText() === 'executorFactory')
-            callsFactory = true
+          if (ts.isCallExpression(x)) makeCalls.push(x.expression.getText())
           x.forEachChild(calls)
         }
         if (n.body) calls(n.body)
+        makeCalls = [...new Set(makeCalls)]
+      }
+      if (ts.isCallExpression(n) && n.expression.getText() === 'executorFactory') {
+        let at: ts.Node | undefined = n.parent
+        while (at && !ts.isFunctionDeclaration(at)) at = at.parent
+        factoryCallers.push(
+          at && ts.isFunctionDeclaration(at) ? (at.name?.text ?? '?') : '(module)'
+        )
       }
       if (ts.isMethodDeclaration(n) && n.name.getText() === 'speak' && n.body) {
         const find = (x: ts.Node): void => {
@@ -634,7 +651,11 @@ describe('PLANNER slice 0 — one executor, and makeExecutor is its door', () =>
     ).toBe(true)
 
     expect(exported).toBe(true)
-    expect(callsFactory).toBe(true)
-    expect(speakExec).toEqual(['call:makeExecutor'])
+    /* the one call of the factory is executorFor's */
+    expect(factoryCallers).toEqual(['executorFor'])
+    /* makeExecutor is async, waits for the executors' chunk, then takes that door */
+    expect(isAsync).toBe(true)
+    expect(makeCalls).toEqual(['executorsChunk.load', 'executorFor'])
+    expect(speakExec).toEqual(['call:executorFor'])
   })
 })

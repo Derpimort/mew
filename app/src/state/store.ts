@@ -282,7 +282,8 @@ import { keepWrites, type WriteHooks, type WriteKeeper } from './writeKeeper'
 import { heldLines } from './heldLines'
 import { downloadJson } from '../adapters/download'
 import type { OfferDoor } from './backupCare'
-import { createExecutors, type ExecCtx, type Executors } from './executors'
+import { executorsChunk, loadAtIdle } from './executorsChunk'
+import type { ExecCtx, Executors } from './executors'
 
 /* PERF 1: the calendar's network side (Google, the two-way sync run, the .ics
    reader) and the first-run seed load on first use, each in its own chunk. A
@@ -2924,8 +2925,9 @@ export interface ExecutorHooks {
 }
 
 /* set once, by the store below, the moment it is created (module load): the
-   executor's wrappers reach the store's own exec* functions, so the literal
-   lives inside the store and makeExecutor is its one door out */
+   executor's wrappers reach the store's own exec* functions (in their chunk
+   since PERF 25), so the literal lives inside the store and executorFor is its
+   one door out, which speak() and makeExecutor share */
 let executorFactory: ((hooks: Required<ExecutorHooks>) => ToolExecutor) | null = null
 /* the chat turn's phase, read and awaited from outside the store (slice 0
    review): set once, by the store below, beside executorFactory */
@@ -7448,18 +7450,21 @@ export const useMew = create<MewState>((set, get) => {
       }))
   }
 
-  /* ── the tool executors (PERF 25, task 204) ─────────────────────────────
+  /* ── the tool executors' chunk (PERF 25, task 204) ─────────────────────
      The 28 exec* functions and the helpers only they use live in
-     state/executors.ts. What they read of the store comes in one context
-     object: its helpers by reference, and the variables the store shares
-     with them through accessors, so both sides read and write the same ones
-     (the store's own module-level lets, such as brainPrefs, the module
-     imports: an import is a live binding). Built at first use, once per
-     store, so every name below is set by then. */
+     state/executors.ts, loaded through executorsChunk (lazy-load rule 1):
+     hydrate starts it at idle once the week is on screen. What they read of
+     the store comes in one context object: its helpers by reference, and the
+     variables the store shares with them through accessors, so both sides
+     read and write the same ones (the store's own module-level lets, such as
+     brainPrefs, the chunk imports: an import is a live binding). Built at
+     first use, once per store, so every name below is set by then. */
   let executors: Executors | null = null
-  /** the executors, built at first use */
-  function ex(): Executors {
+  /** the executors once their chunk is in, else null */
+  function exReady(): Executors | null {
     if (executors) return executors
+    const chunk = executorsChunk.ready()
+    if (!chunk) return null
     const ctx: ExecCtx = {
       get,
       set,
@@ -7549,13 +7554,27 @@ export const useMew = create<MewState>((set, get) => {
         undoLeft = v
       },
     }
-    return (executors = createExecutors(ctx))
+    return (executors = chunk.createExecutors(ctx))
+  }
+  /** the executors, for a caller past its wait for them (a turn, a tap, the
+      executor makeExecutor hands out): the chunk is in by then */
+  function ex(): Executors {
+    const x = exReady()
+    if (!x) throw new Error('the executors run once their chunk is in: wait on loadExecutors first')
+    return x
+  }
+  /** Wait for the executors' chunk: true once they are in. A failed load is
+      forgotten (firstUse), so the next call fetches again (H5). */
+  async function loadExecutors(): Promise<boolean> {
+    await executorsChunk.load()
+    return exReady() != null
   }
 
   /* ── the tool executor (PLANNER slice 0) ─────────────────────────────────
-     The ONE ToolExecutor, built by makeExecutor (exported below the store):
-     speak() builds it for each turn, and any other caller (the ACCESS lane's MCP
-     bridge) builds the same one through the same door. The caller lends the
+     The ONE ToolExecutor, built through executorFor (below the store): speak()
+     builds it for each turn, and any other caller (the ACCESS lane's MCP
+     bridge) builds the same one through makeExecutor, which waits for the
+     executors' chunk and then takes the same door. The caller lends the
      hooks that belong to it: the turn's no-replay flag (onAct), its working
      label, the live streamed row to close before a card lands (beforeCard), and
      its read-only dedup (#325). Everything else, the undo snapshot, the cards,
@@ -7900,7 +7919,14 @@ export const useMew = create<MewState>((set, get) => {
     hotkeyCollision: false,
 
     queryBrain(question: string) {
-      return ex().execQueryBrain(question)
+      /* PERF 25 (task 204): the answer is the executors' (state/executors.ts).
+         Before their chunk is in, the question waits for that one load; when
+         it does not arrive, the answer is the reload line */
+      const x = exReady()
+      if (x) return x.execQueryBrain(question)
+      return loadExecutors().then((ok) =>
+        ok ? ex().execQueryBrain(question) : NOT_LOADED.executors
+      )
     },
 
     async startProfile() {
@@ -8200,13 +8226,27 @@ export const useMew = create<MewState>((set, get) => {
          own place in it. With the brain off it resolves at once and loads
          nothing. */
       const brainStack = brainChunk.load()
+      /* PERF 25 (task 204): the tool executors' chunk, once the week is on
+         screen and the page is idle, so first paint goes first. A line or a
+         tap that runs an executor waits on this same load; nothing of theirs
+         runs here */
+      const executorsIn = loadAtIdle()
       /* nobody waits on hydrate to paint (App fires and forgets it); a caller
          that does (a test, a restore) gets the boot chunks in, and with the
          planner the morning pass that waited for it has run: its re-run is
          queued on the same load, ahead of this await. With the brain, every
          brain call made in hydrate has run. This is the one wait every boot
          shares. */
-      await Promise.all([reader, planner, floor, care, backupSaid, shellCalls, brainStack])
+      await Promise.all([
+        reader,
+        planner,
+        floor,
+        care,
+        backupSaid,
+        shellCalls,
+        brainStack,
+        executorsIn,
+      ])
       /* a reload line an earlier start left open is answered now the stack
          is in */
       settleBrainOffers()
@@ -8417,7 +8457,11 @@ export const useMew = create<MewState>((set, get) => {
          undo step, keyless or not. Anywhere else "forget that" stays the
          shrug it always was (parse.ts). */
       const learned = !typed && FORGET_THAT.test(trimmed) ? learnedJustNow() : null
-      if (learned) {
+      /* PERF 25 (task 204): letting the rule go is the forget executor's, in
+         the executors' chunk. Before it is in, the line goes to the turn
+         below, which waits for it with the turn's gate up and lets the rule go
+         there (H2) */
+      if (learned && exReady()) {
         post([{ id: uid(), role: 'user', body: trimmed, ts: nowFn() }])
         snapshotForUndo()
         post([
@@ -8455,11 +8499,6 @@ export const useMew = create<MewState>((set, get) => {
          loader, which hydrate started, so what reads the grammar in this turn
          (the floor, the drift offer's chips) finds it in or knows it is out */
       await keyless.load()
-      /* "undo that" reaches MEW's last change through this one message (#120,
-         #162, #293): a snapshot taken before this entry survives it once, and
-         one older than that clears here */
-      if (snapshotHolds) snapshotHolds = false
-      else preMutationSnapshot = null
       /* fresh cancel handle for this turn; .signal rides into the adapter so a
          user 'stop' aborts the live stream/fetch (#117) */
       const abort = new AbortController()
@@ -8524,9 +8563,11 @@ export const useMew = create<MewState>((set, get) => {
       /* one short, positive label per tool — what MEW is doing right now. The
          thinking row shows it while `thinking`; speak's finally clears it. */
       const working = (label: string) => set({ workingStatus: label })
-      /* the one executor (makeExecutor): this turn lends it the hooks that keep
-         the log chronological and the no-replay law (`acted`) exact */
-      const exec = makeExecutor({
+      /* the one executor (makeExecutor's door, executorFor): this turn lends
+         it the hooks that keep the log chronological and the no-replay law
+         (`acted`) exact. Its tools wait for nothing: the turn waits for the
+         executors' chunk first (PERF 25, the top of the try below) */
+      const exec = executorFor({
         onAct: () => {
           acted = true
         },
@@ -8537,6 +8578,38 @@ export const useMew = create<MewState>((set, get) => {
       const floorOut = watchFloorOut(exec)
 
       try {
+        /* PERF 25 (task 204, lazy-load rule 3): the tools this turn may call
+           run in the executors' chunk (state/executors.ts), which hydrate
+           starts at idle once the week is on screen. A line sent before it is
+           in waits here for that one load, with the turn's gate up, so a line
+           typed meanwhile queues behind this one (#280). When it does not
+           arrive, the turn says the reload line and ends here: no model runs,
+           no snapshot is taken, and the line stays in the chat. A turn that
+           waited acts only while this tab still writes the week (task 77:
+           cutBySeat, as a restore does). */
+        if (!exReady()) {
+          if (!(await loadExecutors())) return get().noteNotLoaded(NOT_LOADED.executors)
+          if (cutBySeat()) return
+        }
+        /* "undo that" reaches MEW's last change through this one message (#120,
+           #162, #293): a snapshot taken before this entry survives it once, and
+           one older than that clears here. (PERF 25: after the wait above, so
+           a line that met the reload line leaves the undo hold as it was, and
+           "undo that" sent again reaches the same change) */
+        if (snapshotHolds) snapshotHolds = false
+        else preMutationSnapshot = null
+        /* "forget that" right after a kept rule (PLANNER slice 8), sent before
+           the executors' chunk was in (H2): the rulebook is read again now that
+           it is, and the snapshot and the forget run in this same step, as
+           they do above when the chunk is in at the send. A rule let go
+           meanwhile leaves the line to this turn, as a line typed now would */
+        if (learned && rulebookNow().some((p) => prefKey(p) === prefKey(learned))) {
+          snapshotForUndo()
+          post([
+            mewMsg(runChange('forget', { match: learned.match }, () => ex().execForget(learned))),
+          ])
+          return
+        }
         /* hybrid recall rides into context — raced so a slow brain can never
            hold the turn hostage (history informs; liveNow decides). null from
            either leg = the brain didn't answer: the context carries an
@@ -9137,6 +9210,17 @@ export const useMew = create<MewState>((set, get) => {
       const scenario = msg?.scenarios?.find((x) => x.id === scenarioId)
       if (!msg || !scenario) return
       if (!scenariosActive(s.chat, msg)) return // picked or superseded — inert by law
+      /* PERF 25 (task 204): the pick runs the plan executor (and a stale one
+         the scenarios' re-offer), in the executors' chunk. A pick before it
+         is in waits for that one load and comes back through here, so every
+         gate above is read again once it is: of two picks made meanwhile, the
+         first applies and the second finds the picker settled. When it does
+         not arrive, the picker stays open as it is and the reload line says
+         what brings it */
+      if (!exReady())
+        return void loadExecutors().then((ok) =>
+          ok ? get().pickScenario(msgId, scenarioId) : get().noteNotLoaded(NOT_LOADED.executorsTap)
+        )
 
       const now = new Date(s.nowMs)
       const todayKey = dayKey(now)
@@ -9279,6 +9363,19 @@ export const useMew = create<MewState>((set, get) => {
       const s = get()
       const msg = s.chat.find((m) => m.id === msgId)
       if (!msg || msg.resolved || !msg.nudgeType) return
+      /* PERF 25 (task 204): "update it" on a rule that drifted and the
+         hand-off's capture run an executor (state/executors.ts). A tap before
+         their chunk is in waits for that one load and comes back through here,
+         so taps made during the load act once: the first answers the nudge,
+         and the rest find it answered. When it does not arrive, the nudge
+         stays open as it is and the reload line says what brings it */
+      const runsExecutor = ['pref-drift:update', 'delegate:capture'].includes(
+        `${msg.nudgeType}:${actionId}`
+      )
+      if (runsExecutor && !exReady())
+        return loadExecutors().then((ok) =>
+          ok ? get().nudgeAction(msgId, actionId) : get().noteNotLoaded(NOT_LOADED.executorsTap)
+        )
       const label = msg.actions?.find((a) => a.id === actionId)?.label ?? actionId
       const now = new Date(s.nowMs)
       const todayKey = dayKey(now)
@@ -10419,6 +10516,14 @@ export const useMew = create<MewState>((set, get) => {
     },
     bringBackRule({ pref, rule }) {
       if (!pref && !rule) return
+      /* PERF 25 (task 204): a rule comes back through the remember executor,
+         in the executors' chunk. A tap before it is in waits for that one
+         load and comes back through here; when it does not arrive, the
+         console stays as it is and the reload line says what brings it */
+      if (pref && !exReady())
+        return void loadExecutors().then((ok) =>
+          ok ? get().bringBackRule({ pref, rule }) : get().noteNotLoaded(NOT_LOADED.executorsTap)
+        )
       snapshotForUndo()
       if (pref) ex().execRemember(pref)
       if (rule) {
@@ -10437,7 +10542,14 @@ export const useMew = create<MewState>((set, get) => {
     },
     saveStandingPref(pref) {
       /* the same remember path a typed rule takes (append + mirror to brain);
-         the console re-renders from memory, so no chat confirmation is posted. */
+         the console re-renders from memory, so no chat confirmation is posted.
+         PERF 25 (task 204): that path is in the executors' chunk; a save
+         before it is in waits for that one load and comes back through here,
+         and when it does not arrive, the reload line says what brings it */
+      if (!exReady())
+        return void loadExecutors().then((ok) =>
+          ok ? get().saveStandingPref(pref) : get().noteNotLoaded(NOT_LOADED.executorsTap)
+        )
       ex().execRemember(pref)
     },
     forgetStandingPref(pref) {
@@ -11207,8 +11319,20 @@ useMew.subscribe(() => {
     - The turn-start step that scopes undo to one exchange does not run. Each
       change still takes its own snapshot, so undo_last_action takes back the
       last change made through any door, and the next chat message can still
-      undo it once (the hold a scenario pick gets, #293). */
-export function makeExecutor(hooks: ExecutorHooks = {}): ToolExecutor {
+      undo it once (the hold a scenario pick gets, #293).
+    PERF 25 (task 204): the executors behind it are in their own chunk, so
+    this waits for that one load first (lazy-load rule 3), and a caller
+    awaits it, which the compiler holds every caller to. When the chunk does
+    not arrive, it rejects with the reload line, for the caller to say. */
+export async function makeExecutor(hooks: ExecutorHooks = {}): Promise<ToolExecutor> {
+  if (!(await executorsChunk.load())) throw new Error(NOT_LOADED.executors)
+  return executorFor(hooks)
+}
+
+/** The executor itself, for speak() (which has waited for the executors'
+    chunk at the top of its turn) and makeExecutor (once it has): one door to
+    the factory, so both get the same wrappers. */
+function executorFor(hooks: ExecutorHooks): ToolExecutor {
   if (!executorFactory)
     throw new Error(
       'makeExecutor runs once the store exists: it is created as state/store.ts loads'

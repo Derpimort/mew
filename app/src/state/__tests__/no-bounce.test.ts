@@ -310,7 +310,7 @@ describe('PLANNER slice 1 — an ask lands, the other option one tap away', () =
     const placement = /(today|tomorrow|[A-Z][a-z]+day) \d+:\d\d–(\d+:\d\d|midnight)/
     for (const c of cases) {
       await boot(c.at, c.blocks)
-      const exec = makeExecutor()
+      const exec = await makeExecutor()
       const found = await runTool('find_slot', { durationMin: 60, dayOffset: 0 }, exec)
       const suggested = await runTool(
         'suggest_slots',

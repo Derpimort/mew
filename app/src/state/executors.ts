@@ -1,9 +1,13 @@
 /* PERF 25 (task 204): the tool executors. The 28 exec* functions every tool
    call runs (plan, batch, undo, remove and the rest), with the helpers only
-   they use, lived inside the store's create(). The code below is the store's
-   own, moved as it was: what it reads of the store comes through ExecCtx, its
-   helpers by reference and the turn's flags and the undo hold through
-   accessors, so a write from here lands in the store. */
+   they use, lived inside the store's create(), so main shipped them although
+   first paint runs none of them. They load through one loader
+   (executorsChunk.ts, lazy-load rule 1), which hydrate starts at idle once
+   the week is on screen; a send, and a tap that runs one, wait for it (rule
+   3). The code below is the store's own, moved as it was: what it reads of
+   the store comes through ExecCtx, its helpers by reference and the turn's
+   flags and the undo hold through accessors, so a write from here lands in
+   the store. */
 
 import type { StoreApi } from 'zustand'
 import type {
