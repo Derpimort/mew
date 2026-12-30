@@ -32,6 +32,15 @@ vi.mock('../../../state/store', async (importOriginal) => {
   return { ...real, useMew: Object.assign(live, real.useMew) }
 })
 
+/* The desktop shell draws switches the web page never shows (Local tool server,
+   Global quick-capture). isTauri() answers from here, false unless a case turns it
+   on, so the desktop page renders too. */
+const shell = vi.hoisted(() => ({ desktop: false }))
+vi.mock('../../../adapters/desktop', async (importOriginal) => {
+  const real = await importOriginal<typeof import('../../../adapters/desktop')>()
+  return { ...real, isTauri: () => shell.desktop }
+})
+
 const initial = useMew.getState().settings
 
 function switchNames(settings: Partial<Settings>): string[] {
@@ -51,7 +60,10 @@ function switchNames(settings: Partial<Settings>): string[] {
   })
 }
 
-afterEach(() => useMew.setState({ settings: initial }))
+afterEach(() => {
+  useMew.setState({ settings: initial })
+  shell.desktop = false
+})
 
 describe('Settings switches are named', () => {
   it('names every switch by role, on the keyless default page', () => {
@@ -73,6 +85,15 @@ describe('Settings switches are named', () => {
     expect(switchNames({ modelLocation: 'local' })).not.toContain('Show the plan first')
     expect(names.filter((name) => !name)).toEqual([])
     expect(names).toContain('Show the plan first')
+  })
+
+  it('names the switches only the desktop shell draws, Local tool server among them', () => {
+    /* the web page draws neither */
+    expect(switchNames({})).not.toContain('Local tool server')
+    shell.desktop = true
+    const names = switchNames({})
+    expect(names.filter((name) => !name)).toEqual([])
+    expect(names).toEqual(expect.arrayContaining(['Local tool server', 'Global quick-capture']))
   })
 
   it('names a switch by the visible row title, so the name holds the label', () => {

@@ -12,6 +12,7 @@ import { chromium } from 'playwright-core'
 import { mkdirSync } from 'node:fs'
 import path from 'node:path'
 import { findChromium } from './lib/chromium.mjs'
+import { installTauriStub } from './lib/tauri-stub.mjs'
 import { clockUrl } from './lib/shootClock.mjs'
 
 const base = process.argv[2] ?? 'http://localhost:5199'
@@ -229,11 +230,11 @@ const ready = () => page.waitForSelector('.nx-stage', { timeout: 20000 })
    1.3 s wait raced it under CI load: focus-15:20 measured the title mid-fade.
    Infinite animations (a pulse) have no end and are not waited for. */
 const SETTLE_FRAMES = 12
-const settle = async (label) => {
-  await page.evaluate(() => {
+const settle = async (label, on = page) => {
+  await on.evaluate(() => {
     window.__settle = { sig: '', frames: 0 }
   })
-  await page
+  await on
     .waitForFunction(
       (need) => {
         const running = document
@@ -339,19 +340,11 @@ await page.click('text=settings').catch(() => {})
 await settle('settings')
 await detect('settings')
 
-/* 3a · Settings on short and narrow windows (a 720 px tall laptop, a 720 px wide
-   window): every card is whole across, and the grid scrolls to each card, so
-   nothing is cut off without a way to reach it. The shots join the Settings
-   proofs: shots/overlap/settings-<w>x<h>.png */
-for (const [width, height] of [
-  [1280, 720],
-  [1440, 720],
-  [720, 720],
-]) {
-  const label = `settings-${width}x${height}`
-  await page.setViewportSize({ width, height })
-  await settle(label)
-  const cut = await page.evaluate(() => {
+/* Settings at one window size: every card whole across and reachable by the
+   grid's scroll, and every row's controls (.set-row .rc) inside the card's
+   padding. Returns what is cut off, in words. */
+const settingsCut = (on) =>
+  on.evaluate(() => {
     const grid = document.querySelector('.set-grid')
     if (!grid) return ['no .set-grid on the Settings page']
     const problems = []
@@ -373,10 +366,44 @@ for (const [width, height] of [
       const fits = c.height <= view.bottom - view.top
       if (c.top < view.top - 1 || (fits ? c.bottom > view.bottom + 1 : c.top > view.bottom - 40))
         problems.push(`${name}: the grid cannot scroll to it whole`)
+      /* a row's controls stay inside the card's padding: a column narrower than
+         its widest row wraps the row's text, and the controls must still fit */
+      const pad = getComputedStyle(card)
+      const inner = {
+        left: c.left + parseFloat(pad.borderLeftWidth) + parseFloat(pad.paddingLeft),
+        right: c.right - parseFloat(pad.borderRightWidth) - parseFloat(pad.paddingRight),
+      }
+      for (const rc of card.querySelectorAll('.set-row .rc')) {
+        const r = rc.getBoundingClientRect()
+        if (r.width === 0) continue
+        const row = rc.closest('.set-row')?.querySelector('.rt')?.textContent?.trim() || 'a row'
+        if (r.right > inner.right + 1 || r.left < inner.left - 1)
+          problems.push(
+            `${name} / ${row}: its controls reach ${Math.round(r.right - inner.right)}px past the card`
+          )
+      }
     }
     grid.scrollTop = 0
     return problems
   })
+
+/* 3a · Settings on short and narrow windows (a 720 px tall laptop, a 720 px wide
+   window): every card is whole across, and the grid scrolls to each card, so
+   nothing is cut off without a way to reach it. 1024 and 961 sit just above the
+   960 px breakpoint, where the two columns are narrowest: every row's controls
+   (.set-row .rc) stay inside their card's padding there too. The shots join the
+   Settings proofs: shots/overlap/settings-<w>x<h>.png */
+for (const [width, height] of [
+  [1280, 720],
+  [1440, 720],
+  [1024, 720],
+  [961, 720],
+  [720, 720],
+]) {
+  const label = `settings-${width}x${height}`
+  await page.setViewportSize({ width, height })
+  await settle(label)
+  const cut = await settingsCut(page)
   if (cut.length) {
     console.log(`✗ ${label}: ${cut.join('; ')}`)
     findings.push({
@@ -384,11 +411,60 @@ for (const [width, height] of [
       hits: cut.map((a) => ({ a, b: 'window', overlap: 'cut off', at: label })),
     })
   } else {
-    console.log(`✓ ${label}: every card whole and reachable`)
+    console.log(`✓ ${label}: every card whole and reachable, every row's controls inside it`)
   }
   await detect(label)
 }
 await page.setViewportSize({ width: 1280, height: 840 })
+
+/* 3a' · the desktop Settings page: the rows only the desktop shell draws (Local
+   tool server, Global quick-capture with its key field, the brain's endpoint)
+   measured the same way, through the shell stand-in (scripts/lib/tauri-stub.mjs) */
+{
+  const desk = await (
+    await browser.newContext({ viewport: { width: 1280, height: 720 } })
+  ).newPage()
+  desk.on('pageerror', (e) => console.log('PAGE ERROR (desktop):', e.message))
+  await desk.addInitScript(installTauriStub)
+  await desk.goto(clockUrl(base, '09:40'))
+  await desk.waitForSelector('.nx-stage', { timeout: 20000 })
+  await desk.evaluate(() => window.__mewConfigure?.({ hasSeenOnboarding: true }))
+  await desk.waitForSelector('.ob-scrim', { state: 'detached', timeout: 5000 }).catch(() => {})
+  await desk.click('text=settings')
+  await desk.waitForSelector('.set-grid')
+  const rows = await desk.$$eval('.set-row .rt', (els) => els.map((e) => e.textContent?.trim()))
+  const shellRows = ['Local tool server', 'Global quick-capture']
+  const missing = shellRows.filter((t) => !rows.includes(t))
+  if (missing.length) {
+    console.log(`✗ settings-desktop: the shell's rows never drew: ${missing.join(', ')}`)
+    findings.push({
+      label: 'settings-desktop-rows',
+      hits: missing.map((a) => ({ a, b: 'desktop Settings', overlap: 'not drawn', at: '-' })),
+    })
+  }
+  for (const [width, height] of [
+    [1280, 720],
+    [1024, 720],
+    [961, 720],
+    [720, 720],
+  ]) {
+    const label = `settings-desktop-${width}x${height}`
+    await desk.setViewportSize({ width, height })
+    await settle(label, desk)
+    const cut = await settingsCut(desk)
+    await desk.screenshot({ path: `${outDir}/${label}.png` })
+    if (cut.length) {
+      console.log(`✗ ${label}: ${cut.join('; ')}`)
+      findings.push({
+        label: `${label}-reach`,
+        hits: cut.map((a) => ({ a, b: 'window', overlap: 'cut off', at: label })),
+      })
+    } else {
+      console.log(`✓ ${label}: every card whole and reachable, every row's controls inside it`)
+    }
+  }
+  await desk.close()
+}
 
 /* 3b · the quick-capture inbox (#348) — the capture field, waiting items, and
    each item's fitting-slot offer must never collide at any width */

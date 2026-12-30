@@ -887,7 +887,9 @@
 .set-grid {
   display: grid;
   /* minmax(0, …): a card's widest row can never push its column (and the page)
-     past the window; the row wraps instead */
+     past the window. The row's text wraps; its controls (.rc) keep their width,
+     and the overlap proof (shoot-overlap.mjs, 961 to 1440 px, web and desktop)
+     checks they stay inside the card */
   grid-template-columns: minmax(0, 1.18fr) minmax(0, 1fr);
   gap: 18px;
   padding: 22px 28px 26px;
