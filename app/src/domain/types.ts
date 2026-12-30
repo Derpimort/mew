@@ -769,6 +769,9 @@ export interface ScheduleIntent {
     }
     /** "every month": the words left the title, and the block is held once */
     repeatOnce?: boolean
+    /** the day came from a date the owner said ("on the 3rd"): the receipt
+        names the date (task 144) */
+    dated?: boolean
   }[]
   frees?: { dayKey: string; startMin: number; endMin: number; label: string }[]
   /** the keyless floor's plan: what the line said past the blocks it placed
