@@ -775,6 +775,34 @@ assert(
   (await page.locator('.focus-row.next').count()) === 1,
   'demote selects the next foreground block with the panel rule'
 )
+/* the panel phase below starts from this demote, two page loads later: wait
+   until the block's row is stored, since a navigation can drop an IndexedDB
+   write still in flight (a slow runner, #269's d5a7cfe ui-proofs) */
+const storedAttention = (title, day) =>
+  page.evaluate(
+    ({ title, day }) =>
+      new Promise((resolve) => {
+        const open = indexedDB.open('mew')
+        open.onerror = () => resolve(null)
+        open.onsuccess = () => {
+          const db = open.result
+          const rows = db.transaction('blocks').objectStore('blocks').getAll()
+          rows.onerror = () => (db.close(), resolve(null))
+          rows.onsuccess = () => {
+            db.close()
+            const block = rows.result.find(
+              (row) => row.dayKey === day && row.title?.startsWith(title)
+            )
+            resolve(block ? (block.attention ?? 'focus') : null)
+          }
+        }
+      }),
+    { title, day }
+  )
+for (let tries = 0; (await storedAttention('Q3 deck', SHOOT_DATE)) !== 'background'; tries++) {
+  assert(tries < 30, 'the demote is stored before the page moves on')
+  await page.waitForTimeout(100)
+}
 
 /* Escape on the dial lets go: the readout, the reveal and the lit row clear. */
 await openAt('12:12')
