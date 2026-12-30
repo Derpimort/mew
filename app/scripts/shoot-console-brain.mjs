@@ -16,6 +16,7 @@ import { mkdirSync } from 'node:fs'
 import path from 'node:path'
 import { findChromium } from './lib/chromium.mjs'
 import { clockUrl } from './lib/shootClock.mjs'
+import { configure } from './lib/configure.mjs'
 
 const base = process.argv[2] ?? 'http://localhost:5199'
 const outDir = path.resolve('shots')
@@ -116,7 +117,7 @@ const statedRows = () => page.locator('[data-card="memory"] [data-claim="stated"
 
 await page.goto(clockUrl(base, '9:40'))
 await page.waitForSelector('.nx-count', { timeout: 15000 })
-await page.evaluate(() => window.__mewConfigure?.({ hasSeenOnboarding: true }))
+await configure(page, { hasSeenOnboarding: true })
 /* one rule of the device's own, told the keyless way, so the console has a local
    row to contrast */
 const composer =
@@ -128,10 +129,7 @@ await page.click('text=settings')
 await page.waitForSelector('[data-card="memory"]')
 
 /* 1 · brain on → the brain-only rule is listed and traced to the brain */
-await page.evaluate(
-  (url) => window.__mewConfigure?.({ brainEnabled: true, brainUrl: url, brainToken: 'proof' }),
-  `${base}/brainstub`
-)
+await configure(page, { brainEnabled: true, brainUrl: `${base}/brainstub`, brainToken: 'proof' })
 check(
   !!(await until(async () => (await brainRows().count()) === 1)),
   'brain on: one brain-only rule is listed'
@@ -184,8 +182,8 @@ pages.set('pref/time-default-yoga', {
   tags: ['mew', 'preference', 'time-default'],
   body: `yoga → starts 18:00\n\n\`\`\`json\n${JSON.stringify(YOGA)}\n\`\`\`\n`,
 })
-await page.evaluate(() => window.__mewConfigure?.({ brainEnabled: false }))
-await page.evaluate(() => window.__mewConfigure?.({ brainEnabled: true }))
+await configure(page, { brainEnabled: false })
+await configure(page, { brainEnabled: true })
 await page.waitForTimeout(1500) // listPrefs → the stand-in still lists yoga
 check(
   (await brainRows().count()) === 0,
@@ -193,7 +191,7 @@ check(
 )
 
 /* 4 · brain off → no brain row at all */
-await page.evaluate(() => window.__mewConfigure?.({ brainEnabled: false }))
+await configure(page, { brainEnabled: false })
 await page.waitForTimeout(400)
 check((await brainRows().count()) === 0, 'brain off: no brain row')
 
