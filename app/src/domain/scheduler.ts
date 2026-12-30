@@ -507,7 +507,7 @@ export function restInsertion(
     startMin: run.startMin,
     endMin: run.endMin,
     kind: 'suggest',
-    why: 'a long unbroken stretch with no room for a break',
+    why: 'a long unbroken stretch that needs a break',
   }
 }
 

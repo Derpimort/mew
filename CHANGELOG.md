@@ -108,6 +108,12 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   copied profile takes its own device id once it sees the other copy writing, so both machines' days
   reach the brain. A restore says when the brain's pages match the backup. With your own gbrain connected, MEW asks once
   whether to keep memory there.
+- MEW's instructions to the model, the description of every action it can take, and the answers
+  actions hand back now say what to do rather than what to avoid: "I'm looking for "deck" to move —
+  say it the way it reads on the week?" where it used to report a miss, and "Read-only" on every
+  lookup. Tests read the instructions, every description and the answers each action gives across
+  a sample week, and the planner behaves as before. The drift check-in's footnote now quotes what
+  its study found.
 
 ### Use your ChatGPT plan
 

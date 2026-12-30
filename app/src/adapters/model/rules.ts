@@ -215,9 +215,9 @@ export function runIntent(
       /* #75: a wide batch posts its confirm as chips — the floor stays quiet,
          the chips ARE the reply; a yes re-asks with the count it named */
       const bt = intent.batch
-      if (!bt) return `nothing to batch — name the blocks and the change`
+      if (!bt) return `which blocks, and what change? Name them both`
       if (bt.op === 'setTag' && !bt.toTag)
-        return `nothing to tag — say which tag (work, private, health or rest)`
+        return `which tag should they take? Say it (work, private, health or rest)`
       const op =
         bt.op === 'shift'
           ? { kind: 'shift' as const, deltaMin: bt.deltaMin ?? 0 }
@@ -259,7 +259,7 @@ export function runIntent(
     case 'remember':
       return intent.pref
         ? exec.remember(intent.pref)
-        : 'nothing to remember — the rule needs a subject and a value'
+        : 'what should I remember? A rule needs a subject and a value'
     case 'forget':
       /* PLANNER slice 2: let a standing rule go (one undo step) */
       return intent.forget ? exec.forget(intent.forget) : 'name the rule to forget by its match'

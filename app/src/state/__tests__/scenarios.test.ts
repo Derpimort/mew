@@ -756,7 +756,7 @@ describe('a seeded Tuesday morning', () => {
     await say('block 1h for interview with pooran today at 1:30pm')
     await say('block 15m for pooran prep today at 1:30pm')
     expect(lastDone().body).toMatch(
-      /note: it overlaps .*interview with pooran 13:30–14:30 \(fixed — it can't move\); the other option is today \d+:\d\d–\d+:\d\d, one tap away on screen\.$/i
+      /note: it overlaps .*interview with pooran 13:30–14:30 \(fixed — it holds its time\); the other option is today \d+:\d\d–\d+:\d\d, one tap away on screen\.$/i
     )
     /* the chip after it: the nearest clean slot, applied with one tap */
     expect(lastMsg().choices!.map((c) => c.appliesPreview ?? false)).toEqual([true, false])
@@ -2110,8 +2110,8 @@ describe('recall honesty — degraded vs empty', () => {
     await settle() // let the enable-connect replay drain out of the way
     brainFake.recallImpl = () => []
     const out = await useMew.getState().queryBrain('how did the pottery class go last week')
-    expect(out).toContain('or the brain mentions it')
-    expect(out).not.toContain(`didn't answer`)
+    expect(out).toContain('and the brain hold other things')
+    expect(out).not.toContain(`stayed quiet`)
   })
 
   it("query_brain, brain errored: MEW says it's on-device, the brain didn't answer — never that it was empty (#329)", async () => {
@@ -2125,8 +2125,8 @@ describe('recall honesty — degraded vs empty', () => {
     /* reframed still-helpful (#329): leads with the on-device floor, names the
        silent brain honestly, never passes its silence off as an empty history */
     expect(out).toContain('running on what I know on-device')
-    expect(out).toContain(`didn't answer just now`)
-    expect(out).not.toContain('or the brain')
+    expect(out).toContain(`the brain stayed quiet just now`)
+    expect(out).not.toContain('and the brain')
   })
 
   it('query_brain, brain hung: the race frees the answer at ~2500ms (raised from 1200) and says so', async () => {
@@ -2144,7 +2144,7 @@ describe('recall honesty — degraded vs empty', () => {
     await vi.advanceTimersByTimeAsync(2_400)
     expect(out).toBeUndefined() // still waiting well past the old 1200ms bound
     await vi.advanceTimersByTimeAsync(200)
-    expect(out).toContain(`didn't answer`)
+    expect(out).toContain(`stayed quiet`)
   })
 
   it('chat turn: a hung brain marks the context degraded — the model is told recall is missing, not empty', async () => {
@@ -2510,7 +2510,7 @@ describe('queryBrain (project rollups)', () => {
   it('unknown project: honest "can\'t see", no invented numbers', async () => {
     await fresh(TUE(9, 40))
     const reply = await useMew.getState().queryBrain('how much has nebulon eaten this week')
-    expect(reply).toMatch(/can't see nebulon yet/i)
+    expect(reply).toMatch(/nebulon is outside what I can see yet/i)
     expect(reply).not.toMatch(/\d+h/)
   })
 
@@ -2592,7 +2592,7 @@ describe('queryBrain (past weeks)', () => {
     seedLastWeekGym()
     const reply = await useMew.getState().queryBrain('how were my gym sessions last week?')
     expect(reply).toContain('gym last week: 5h across 2 blocks')
-    expect(reply).not.toContain('or the brain')
+    expect(reply).not.toContain('and the brain')
     expect(brainFake.recalls).toHaveLength(0) // never asked — the sums are local
   })
 
@@ -2617,7 +2617,7 @@ describe('queryBrain (past weeks)', () => {
     await fresh(TUE(9, 40))
     seedLastWeekGym() // data sits in week -1, the question asks about -2
     const reply = await useMew.getState().queryBrain('how much time did gym take two weeks ago')
-    expect(reply).toMatch(/can't see gym two weeks ago/i)
+    expect(reply).toMatch(/gym two weeks ago is outside what I can see/i)
     expect(reply).toContain("that week's blocks")
     expect(reply).not.toContain("this week's")
     expect(reply).not.toMatch(/missed|overdue|failed/)
@@ -2648,10 +2648,10 @@ describe('queryBrain (past weeks)', () => {
       ],
     }))
     const many = await useMew.getState().queryBrain('how many sessions did I do last week')
-    expect(many).toMatch(/can't see that last week/i) // not Germany's 2.5h
+    expect(many).toMatch(/that last week is outside what I can see/i) // not Germany's 2.5h
     expect(many).not.toMatch(/\dh across/)
     const my = await useMew.getState().queryBrain('how were my sessions last week?')
-    expect(my).toMatch(/can't see that last week/i) // not Anatomy's 2.5h
+    expect(my).toMatch(/that last week is outside what I can see/i) // not Anatomy's 2.5h
     expect(my).not.toMatch(/\dh across/)
   })
 
@@ -4550,7 +4550,7 @@ describe('undo an AI action (#162)', () => {
       reply = exec.undoLast() // no mutation happened first
     }
     await say('undo that')
-    expect(reply).toMatch(/nothing to undo/i)
+    expect(reply).toMatch(/the week is as it was/i)
     expect(useMew.getState().blocks.length).toBe(before) // untouched
   })
 
@@ -4598,7 +4598,7 @@ describe('undo an AI action (#162)', () => {
       secondUndo = exec.undoLast()
     }
     await say('undo that')
-    expect(secondUndo).toMatch(/nothing to undo/i)
+    expect(secondUndo).toMatch(/the week is as it was/i)
   })
 })
 
@@ -5016,7 +5016,7 @@ describe('honest fallback copy per failure class (#153)', () => {
 
   it('an unknown model id (404) points at the model name in Settings', async () => {
     await remoteFail(sdkErr(404))
-    expect(note().body).toMatch(/couldn't reach that model — check the model name in Settings/)
+    expect(note().body).toMatch(/that model was out of reach — check the model name in Settings/)
   })
 
   it('a refused request (400) says rejected — not busy, not unreachable', async () => {
@@ -5032,7 +5032,7 @@ describe('honest fallback copy per failure class (#153)', () => {
 
   it('an unclassifiable failure stays honest: could not reach, no diagnosis invented', async () => {
     await remoteFail(new Error('mystery'))
-    expect(note().body).toMatch(/couldn't reach the model just now/)
+    expect(note().body).toMatch(/the model was out of reach just now/)
   })
 
   it('a local 503 claims its retry truthfully — the SDK backoff really ran (#116)', async () => {

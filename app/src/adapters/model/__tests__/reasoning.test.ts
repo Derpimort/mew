@@ -437,7 +437,7 @@ describe('graceful step-cap (#153) — a capped turn pauses kindly, never dead-s
     const last = chunks[chunks.length - 1]
     expect(typeof last).toBe('string')
     expect(last as string).toContain('say "keep going"')
-    expect(last as string).toContain("nothing's half-done")
+    expect(last as string).toContain('so every change is whole')
   })
 
   it('a normally finished turn adds nothing', async () => {
