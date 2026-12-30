@@ -23,6 +23,7 @@ const LAZY: { module: string; loader: string }[] = [
   { module: 'adapters/calendar/allDay.ts', loader: 'state/store.ts' },
   { module: 'state/seed.ts', loader: 'state/store.ts' },
   { module: 'domain/mover.ts', loader: 'state/store.ts' },
+  { module: 'adapters/desktopShell.ts', loader: 'adapters/desktop.ts' },
   { module: 'ui/components/CommandPalette.tsx', loader: 'ui/components/CommandPaletteHost.tsx' },
   { module: 'ui/components/GlobalSearch.tsx', loader: 'ui/components/CommandPaletteHost.tsx' },
   { module: 'ui/components/QuickCapture.tsx', loader: 'ui/components/CommandPaletteHost.tsx' },

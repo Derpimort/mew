@@ -25,11 +25,12 @@
    With no planner preferences the proposal is the meal scaffold alone: the
    meals and breathers MEW used to place each morning, now offered. */
 
-import { fitCheck, type FitReport } from './fit'
+import { fitCheck, unionMin, type FitReport } from './fit'
 import { dowOf, spanText } from './ledger'
 import { inferTag } from './parse'
-import { rankFor } from './plannerTerms'
-import { matchesPref, type LearnedRule } from './prefs'
+import { rankFor, workStopMin } from './plannerTerms'
+import { matchesPref, parseTimeValue, type LearnedRule } from './prefs'
+import { asPlannerPrefs, standingLine, weightOf } from './standing'
 import {
   addGhost,
   previewOf,
@@ -88,6 +89,16 @@ export interface DayProposal {
   alternates: DayOption[]
   /** the rules the day has no room for, in owner words */
   waits: string[]
+  /** the earliest anchor placed before the owner's day begins: one tap moves
+      the day's start there (task 100) */
+  dayStart?: number
+  /** why each standing time in the recommended day is held ("fitness is in
+      your priorities, so I hold 5:45 for it each day"); the store says each
+      the first time (ruling 4386) */
+  standing?: string[]
+  /** an anchor the day holds something else on, at the nearest room for it:
+      one tap places it there (round of #298, check 8) */
+  rooms?: { piece: DayPiece; preview: OptionPreview }[]
 }
 
 type Rule = { p: PrefPayload; spec: PrefSpec; rank: number | null }
@@ -186,7 +197,7 @@ function resolve(
   ctx: DayCtx,
   prefs: readonly PrefPayload[],
   withMeals: boolean
-): { pieces: DayPiece[]; notes: PlacementNote[]; waits: string[] } {
+): { pieces: DayPiece[]; notes: PlacementNote[]; waits: string[]; rooms: DayPiece[] } {
   const today = dayKey === ctx.todayKey
   const floor = today ? Math.ceil(ctx.nowMin / 5) * 5 : 0
   const weekend = ['sat', 'sun'].includes(dowOf(dayKey))
@@ -194,6 +205,10 @@ function resolve(
   const pieces: DayPiece[] = []
   const notes: PlacementNote[] = []
   const waits: string[] = []
+  const rooms: DayPiece[] = []
+  /* anchors the day has no room for near their time: said, with the nearest
+     room over the whole shape, once the rest is placed */
+  const held: { match: string; title: string; tag: Tag; atMin: number; len: number }[] = []
   const free = () => freeWindows(working, dayKey, floor, 24 * 60, ctx.bufferMin ?? 0)
   const add = (x: DayPiece) => {
     pieces.push(x)
@@ -207,9 +222,7 @@ function resolve(
         weekend && spec.weekendToleranceMin != null ? spec.weekendToleranceMin : spec.toleranceMin
       const s = nearest(free(), spec.durationMin, spec.atMin - tol, spec.atMin + tol, spec.atMin)
       if (s == null) {
-        waits.push(
-          `${p.match} needs ${spanText(spec.durationMin)} near ${fmtTime(spec.atMin)}, and the day is full there`
-        )
+        held.push({ match: p.match, title, tag, atMin: spec.atMin, len: spec.durationMin })
         continue
       }
       add({ title, tag, startMin: s, endMin: s + spec.durationMin, from: 'anchor' })
@@ -286,8 +299,33 @@ function resolve(
       learned: ctx.learned,
       meals: ctx.meals,
       nowMin: today ? ctx.nowMin : 0,
+      hours: ctx.hours,
     })
-    for (const m of meals)
+    for (const m of meals) {
+      /* a meal time said once is the meal's time; elsewhere, the line says
+         where it went and what holds the said time (task 100) */
+      const cls = mealClassOf(m.title)
+      const rule =
+        cls && prefs.find((x) => x.kind === 'time-default' && mealClassOf(x.match) === cls)
+      const at = rule ? parseTimeValue(rule.value) : null
+      if (at != null && m.startMin !== at) {
+        /* each holder of the said span, by its own span (round 2 of #298) */
+        const by = working
+          .filter(
+            (b) =>
+              b.dayKey === dayKey &&
+              b.status !== 'rolled' &&
+              !isAllDay(b) &&
+              b.startMin < at + m.durationMin &&
+              b.endMin > at
+          )
+          .sort((a, b) => a.startMin - b.startMin)
+          .map((b) => `${b.title} holds ${fmtTime(b.startMin)}–${fmtTime(b.endMin)}`)
+        notes.push({
+          kind: 'window',
+          text: `${m.title.toLowerCase()} sits at ${fmtTime(m.startMin)}, the nearest room to your ${fmtTime(at)}${by.length ? `; ${by.join(' and ')}` : ''}`,
+        })
+      }
       add({
         title: m.title,
         tag: m.tag,
@@ -295,9 +333,29 @@ function resolve(
         endMin: m.startMin + m.durationMin,
         from: m.tag === 'rest' ? 'breather' : 'meal',
       })
+    }
   }
   pieces.sort((a, b) => a.startMin - b.startMin)
-  return { pieces, notes, waits }
+  for (const h of held) {
+    const by = working.find(
+      (b) => b.dayKey === dayKey && b.startMin < h.atMin + h.len && b.endMin > h.atMin
+    )
+    const lo = Math.max(floor, Math.min(ctx.hours.startMin, h.atMin))
+    const s = nearest(free(), h.len, lo, ctx.hours.endMin - h.len, h.atMin)
+    const room = s == null ? null : { start: s, end: s + h.len }
+    waits.push(
+      `${h.match} needs ${spanText(h.len)} near ${fmtTime(h.atMin)}, and ${by ? `${by.title} holds ${fmtTime(by.startMin)}–${fmtTime(by.endMin)}` : 'the day is full there'}${room ? `; ${fmtTime(room.start)}–${fmtTime(room.end)} is the nearest room, one tap away` : ''}`
+    )
+    if (room)
+      rooms.push({
+        title: h.title,
+        tag: h.tag,
+        startMin: room.start,
+        endMin: room.end,
+        from: 'anchor',
+      })
+  }
+  return { pieces, notes, waits, rooms }
 }
 
 const ghostsOf = (dayKey: string, pieces: DayPiece[]): GhostBlock[] =>
@@ -318,9 +376,12 @@ const sameDay = (a: DayPiece[], b: DayPiece[]) =>
 export function proposeDay(
   blocks: readonly Block[],
   dayKey: string,
-  prefs: readonly PrefPayload[],
+  stored: readonly PrefPayload[],
   ctx: DayCtx
 ): DayProposal | null {
+  /* the owner's records as the planner reads them: a taught time with a
+     length is an anchor on the days it stands (task 100, ruling 4386) */
+  const prefs = asPlannerPrefs(stored, { dayKey, blocks })
   const today = dayKey === ctx.todayKey
   const fit = fitCheck(blocks, dayKey, prefs, ctx.hours, today ? ctx.nowMin : undefined)
   const day = blocks.filter(
@@ -382,6 +443,23 @@ export function proposeDay(
   const withMeals = ctx.meals != null
   const rec = resolve(blocks, dayKey, rules, longest, ctx, prefs, true)
   if (!rec.pieces.length) return null
+  /* the time to spare is the shape's own: what it places is counted (meals
+     and breathers too), what waits is left out (round of #298, check 7) */
+  const shapeLine = (r: ReturnType<typeof resolve>, recommended: boolean) => {
+    const taken = unionMin(
+      [...day, ...r.pieces].map((x) => ({ s: x.startMin, e: x.endMin })),
+      fit.fromMin,
+      ctx.hours.endMin
+    )
+    const spare = fit.availableMin - taken
+    if (fit.ended || spare < 0) return fit.line
+    const left = spare > 0 ? `${spanText(spare)} to spare` : 'zero slack'
+    return fit.overAtMaxMin > 0
+      ? `fits as shaped with ${left}; at your maximums it runs ${spanText(fit.overAtMaxMin)} over`
+      : recommended && fit.parts.length + fit.passed.length > 0
+        ? `fits at your maximums with ${left}`
+        : `fits with ${left}`
+  }
   const option = (
     id: DayOption['id'],
     label: string,
@@ -399,11 +477,53 @@ export function proposeDay(
         maxDemandMin: fit.maxDemandMin,
         slackAtMinMin: fit.slackAtMinMin,
         overAtMaxMin: fit.overAtMaxMin,
-        line: fit.line,
+        line: shapeLine(r, id === 'day-use'),
       },
     },
   })
-  const recommended = option('day-use', 'use this day', rec, shortened)
+  /* an anchor before the owner's day begins is placed and said, and one tap
+     moves the day's start to hold it (task 100) */
+  const early = rec.pieces.filter((x) => x.from === 'anchor' && x.startMin < ctx.hours.startMin)
+  const beforeDay: PlacementNote[] = early.map((x) => ({
+    kind: 'window',
+    text: `${x.title.toLowerCase()} ${fmtTime(x.startMin)}–${fmtTime(x.endMin)} starts before your day begins at ${fmtTime(ctx.hours.startMin)}`,
+  }))
+  /* a calendar event that runs past the owner's work stop is named once,
+     with what waits for it */
+  const stop = workStopMin(prefs)
+  const pastStop: PlacementNote[] =
+    stop == null
+      ? []
+      : day
+          .filter((b) => b.external && b.startMin < stop && b.endMin > stop)
+          .map((b) => {
+            const after = rec.pieces.filter(
+              (x) =>
+                x.range &&
+                x.range.earliestStartMin >= b.startMin &&
+                x.range.earliestStartMin < b.endMin &&
+                x.startMin >= b.endMin
+            )
+            return {
+              kind: 'window',
+              text: `${b.title} runs to ${fmtTime(b.endMin)}, ${spanText(b.endMin - stop)} past your ${fmtTime(stop)} stop${after.length ? `; ${after.map((x) => `${x.title.toLowerCase()} starts ${fmtTime(x.startMin)}`).join(', ')} after it` : ''}`,
+            }
+          })
+  /* why a standing time is held, for the store to say the first time
+     (ruling 4386): only a taught time made one; a model-written anchor is
+     the owner's own rule as written */
+  const standing = rules.flatMap(({ p, spec }) => {
+    if (p.kind !== 'time-default' || spec.t !== 'anchor') return []
+    const w = weightOf(p.match, stored)
+    return w && rec.pieces.some((x) => x.from === 'anchor' && x.title === titleOf(p.match))
+      ? [standingLine(p.match, spec.atMin, w)]
+      : []
+  })
+  const recommended = option('day-use', 'use this day', rec, [
+    ...shortened,
+    ...beforeDay,
+    ...pastStop,
+  ])
 
   const alternates: DayOption[] = []
   /* every flex piece at its shortest (a skippable one rests) */
@@ -423,7 +543,23 @@ export function proposeDay(
     )
       alternates.push(option('day-meals', 'meals only', meals))
   }
-  return { dayKey, fit, recommended, alternates: alternates.slice(0, 2), waits: rec.waits }
+  return {
+    dayKey,
+    fit: { ...fit, line: recommended.preview.fit?.line ?? fit.line },
+    recommended,
+    alternates: alternates.slice(0, 2),
+    waits: rec.waits,
+    ...(early.length ? { dayStart: early[0].startMin } : {}),
+    ...(standing.length ? { standing } : {}),
+    ...(rec.rooms.length
+      ? {
+          rooms: rec.rooms.map((x) => ({
+            piece: x,
+            preview: previewOf(ctx.todayKey, ghostsOf(dayKey, [x]), []),
+          })),
+        }
+      : {}),
+  }
 }
 
 /* the pieces' one line lives in plannerTerms, which the store reads without
@@ -432,3 +568,5 @@ export { piecesLine } from './plannerTerms'
 /* the mover and its way back (task 105) ride this chunk: hydrate loads it, and
    the store reaches them through it alone */
 export * from './mover'
+/* the store reads these through the loaded planner, so they stay off main */
+export { asPlannerPrefs, standingTimes, standingChange } from './standing'
