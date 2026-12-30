@@ -367,6 +367,8 @@ export interface MemoryEvent {
   /** the device the event was created on (MEMORY: the brain outbox stamps it,
       migration stamps older rows); travels with the row everywhere */
   by?: string
+  /** Last time a weekly summary folded in another night's events. */
+  foldedAt?: number
   tag?: Tag
   plannedMin?: number
   deep?: boolean
