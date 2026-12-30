@@ -169,6 +169,7 @@ vi.mock('../../adapters/storage', () => ({
 vi.mock('../../adapters/desktop', () => ({
   isTauri: () => desktopFake.tauri,
   desktopShellReady: async () => true,
+  desktopShellLoaded: () => true,
   /* mew-backup.json, or a kept copy by its name (the n-th kept is kept[n-1]) */
   readBackup: async (file = 'mew-backup.json') => {
     if (file === 'mew-backup.json') return desktopFake.readFails ? null : desktopFake.backup
