@@ -270,7 +270,7 @@ describe('PLANNER slice 2 — the remember tool carries the spec and forgets', (
       stated: 'paperwork at least 2h a week',
     })
     expect(await runTool('remember', { kind: 'budget', match: 'gaming' }, exec)).toBe(
-      'nothing to remember — the rule needs a subject and a value'
+      'to remember, the rule needs a subject and a value'
     )
   })
 

@@ -265,7 +265,32 @@ describe('PLANNER 1c — a merge, split or batch the owner asks for lands, noted
     expect(dismissed()).not.toContain('work:partner-ev')
   })
 
-  it('a way back for a week that has changed since leaves the week as it is, and says how to step back', async () => {
+  it('a way back for a week that has changed since leaves the week as it is, and names undo while undo would act', async () => {
+    await boot([
+      block({ id: 'p1', startMin: 10 * 60, endMin: 11 * 60 }),
+      call(11 * 60, 11 * 60 + 30),
+      block({ id: 'p2', startMin: 12 * 60, endMin: 13 * 60 }),
+    ])
+    await say('merge my two paperwork blocks')
+    await tick()
+    const offer = lastChips()
+    const merged = week()
+    expect(useMew.getState().dragMove('p1', TODAY, 14 * 60)).toBe('moved')
+    await tick()
+    const now = week()
+    await useMew.getState().pickChoice(offer.id, offer.choices![0].id)
+    await tick()
+    expect(week()).toEqual(now)
+    expect(chat().at(-1)!.body).toBe(
+      'That way back was for the week as it stood then, and those blocks have changed since, so everything stays as it is. "undo that" takes back the newest change; for anything older, name what to put back and I\'ll move it directly.'
+    )
+    /* the line is true: undo takes back the drag, the newest change */
+    await say('undo that')
+    await tick()
+    expect(week()).toEqual(merged)
+  })
+
+  it('when undo would decline, the way back for a changed week offers the direct move alone', async () => {
     await boot([
       block({ id: 'p1', startMin: 10 * 60, endMin: 11 * 60 }),
       call(11 * 60, 11 * 60 + 30),
@@ -276,13 +301,18 @@ describe('PLANNER 1c — a merge, split or batch the owner asks for lands, noted
     const offer = lastChips()
     expect(useMew.getState().dragMove('p1', TODAY, 14 * 60)).toBe('moved')
     await tick()
+    /* an inbox capture since the drag: undo restores whole, so it would
+       decline now, and the line offers the direct move alone */
+    expect(useMew.getState().quickCapture('call the bank', false).kind).toBe('open')
+    await tick()
     const now = week()
     await useMew.getState().pickChoice(offer.id, offer.choices![0].id)
     await tick()
     expect(week()).toEqual(now)
     expect(chat().at(-1)!.body).toBe(
-      'That way back was for the week as it stood then, and those blocks have changed since, so everything stays as it is. "undo that" steps back through the changes one at a time.'
+      "That way back was for the week as it stood then, and those blocks have changed since, so everything stays as it is. Name what to put back and I'll move it directly."
     )
+    expect(chat().at(-1)!.body).not.toMatch(/undo/)
   })
 
   it('a merge, split or batch over free time lands quietly, with nothing to put back', async () => {

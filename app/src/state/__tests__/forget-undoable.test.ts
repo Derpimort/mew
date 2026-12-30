@@ -154,7 +154,7 @@ describe('#158 — forgetting a standing rule is undoable', () => {
     /* a whole sentence, not the dangling clause #176 removed */
     expect(reply).toBe('Undone.')
     expect(reply).not.toMatch(/—\s*\.$/)
-    expect(reply).not.toMatch(/nothing to undo/i)
+    expect(reply).not.toMatch(/the week is as it was/i)
   })
 
   it('a forget with nothing to forget spends no undo slot', async () => {
