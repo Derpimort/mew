@@ -296,6 +296,18 @@ export const orderNamedNote = (order: OrderTerm): PlacementNote => {
 export const orderKeptText = (y: string, side: 'after' | 'before' = 'after') =>
   `${side} ${y}, as you prefer`
 
+/** The words for a slot that keeps the owner's order, on whichever side it
+    keeps ("before run, as you prefer"), or undefined for a slot that keeps
+    none (task 83). Every receipt that says why a slot was picked reads it. */
+export const keptOrderText = (
+  slot: { after?: string; before?: string } | null | undefined
+): string | undefined =>
+  slot?.before != null
+    ? orderKeptText(slot.before, 'before')
+    : slot?.after != null
+      ? orderKeptText(slot.after)
+      : undefined
+
 /** The order applied to one item's ranked slots (pure). On a day that holds
     Y, X goes into the first fitting slot after Y ends ("X after Y"), or the
     last fitting slot that ends as Y starts ("X before Y", task 83): that slot
