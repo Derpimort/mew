@@ -22,13 +22,6 @@
   white-space: nowrap;
   transition: all 0.18s ease;
 }
-.seg2 button.on {
-  background: var(--ice-soft);
-  color: var(--ice);
-  /* a solid accent ring all round: the pressed option reads by its outline as
-     well as its fill (a 50% ring on a 14% fill read by colour alone, 1.3:1) */
-  box-shadow: inset 0 0 0 1.5px var(--ice);
-}
 /* a pill sits inside a 3px-padded track — an outset ring would spill past the
    track edge, so the segmented controls take the ring INSET (it hugs the pill's
    own radius). Same --focus-ring color; only the offset differs. */
@@ -142,11 +135,14 @@
   white-space: nowrap;
   transition: all 0.18s ease;
 }
+/* the pressed choice of a segmented control (the Segc primitive, both looks): the
+   fill and a solid accent ring all round, so it reads by its outline as well as its
+   colour (a 50% ring on a 14% fill read by colour alone, 1.3:1). One rule for every
+   control, so none differs by colour alone. */
+.seg2 .on,
 .segc .on {
   background: var(--ice-soft);
   color: var(--ice);
-  /* the same solid ring as .seg2: the pressed option has an outline the others
-     lack, so it reads without telling colours apart */
   box-shadow: inset 0 0 0 1.5px var(--ice);
 }
 /* same inset ring as .seg2 — the pill lives inside a 3px-padded track */
