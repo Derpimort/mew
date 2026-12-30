@@ -1553,6 +1553,86 @@ assert(
   "the Week grid draws tomorrow's ghost on tomorrow's column alone"
 )
 await away()
+
+/* a time MEW picks at the tap is drawn as its window: a ranged ghost is a
+   band from its earliest start to its latest end, its words naming the
+   window, in the Week grid and on the dial (one shot each) */
+await ghostPage.evaluate(
+  (day) =>
+    window.__mewSayChoices?.(
+      [
+        {
+          label: 'paperwork this afternoon',
+          reply: 'add paperwork this afternoon',
+          preview: {
+            v: 1,
+            todayKey: day,
+            ghosts: [
+              {
+                kind: 'add',
+                title: 'Paperwork',
+                tag: 'private',
+                dayKey: day,
+                startMin: 12 * 60,
+                endMin: 13 * 60,
+                range: {
+                  earliestStartMin: 12 * 60,
+                  latestStartMin: 17 * 60,
+                  minMin: 60,
+                  maxMin: 60,
+                },
+              },
+            ],
+            notes: [],
+          },
+        },
+      ],
+      'paperwork, some time this afternoon?'
+    ),
+  SHOOT_DATE
+)
+const rangedChip = ghostPage
+  .locator('.chip-choices button', { hasText: 'paperwork this afternoon' })
+  .last()
+const band = `${todayColumn} .wk-preview-ghost[data-ghost-shape="range"]`
+await rangedChip.hover()
+await ghostPage.waitForSelector(band, { timeout: 3000 })
+const drawnBand = await ghostPage.$eval(band, (element) => {
+  const box = element.getBoundingClientRect()
+  const layer = element.parentElement.getBoundingClientRect()
+  return {
+    top: box.top - layer.top,
+    bottom: box.bottom - layer.top,
+    H: layer.height,
+    words: element.querySelector('.wk-preview-time')?.textContent,
+  }
+})
+const hourY = (h) => (h / 24) * drawnBand.H
+assert(
+  Math.abs(drawnBand.top - (hourY(12) + 1.5)) <= 2 &&
+    Math.abs(drawnBand.bottom - (hourY(18) - 2.5)) <= 2,
+  `the Week draws the window as a band from 12:00 to 18:00 ` +
+    `(top ${drawnBand.top}, bottom ${drawnBand.bottom} of ${drawnBand.H})`
+)
+assert(
+  drawnBand.words === 'between 12:00 and 18:00',
+  `the band names its window ("${drawnBand.words}")`
+)
+contrast['window band'] = await checkGhostText(`${band} .wk-preview-time`, 'the Week window band')
+await ghostPage.screenshot({ path: path.join(outDir, 'weekview-ghost-window.png') })
+await away()
+await ghostPage.getByRole('button', { name: 'Focus', exact: true }).click()
+await ghostPage.waitForSelector('.focus-view[data-mode="dial"]')
+await rangedChip.hover()
+await ghostPage.waitForSelector('.focus-dial-ghosts path[data-ghost-shape="range"]', {
+  timeout: 3000,
+})
+assert(
+  (await ghostCount('.focus-dial-ghosts [data-ghost-label="between 12:00 and 18:00"]')) === 1,
+  'the dial labels the window band with its window'
+)
+await ghostPage.screenshot({ path: path.join(outDir, 'focusview-ghost-window.png') })
+await away()
 await ghostCsp.assertNone('the ghost previews')
 await decoder.close()
 await ghostPage.close()

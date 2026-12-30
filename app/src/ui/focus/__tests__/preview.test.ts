@@ -16,6 +16,7 @@ import {
   previewOf,
   type OptionPreview,
 } from '../../../domain/preview'
+import { clockDeg } from '../../components/dialGeometry'
 import { radiiFor, visibleOrbit } from '../../components/orbitGeometry'
 import { DialGhostLayer, PreviewItems } from '../ghostLayers'
 import { WeekGhostLayer } from '../WeekGhosts'
@@ -234,5 +235,45 @@ describe('VIEW 5: ghost previews', () => {
     expect(week('2026-09-18')).toBe('')
     chip(preview).onPointerLeave!()
     expect(week(TOMORROW)).toBe('')
+  })
+
+  /* a time MEW picks at the tap: the views draw the window it picks from */
+  const rangedMove = (latestStartMin: number) => ({
+    ...ghostOf('move', DECK, { dayKey: DAY, startMin: 14 * 60, endMin: 16 * 60 }),
+    range: { earliestStartMin: 12 * 60, latestStartMin, minMin: 120, maxMin: 120 },
+  })
+
+  it('a ranged move is drawn as its window: a band on the dial from the earliest start to the latest end, labelled with the window', () => {
+    const preview = previewOf(DAY, [rangedMove(16 * 60)])
+    chip(preview).onPointerEnter!(mouse)
+    const radii = radiiFor(visibleOrbit(blocks(), DAY, 8), null, 8)
+    const [band] = dialGhosts(blocks(), drawn()!, DAY, radii, null).filter(
+      (ghost) => ghost.kind === 'move'
+    )
+    expect([band.shape, band.d0, band.d1]).toEqual(['range', clockDeg(12), clockDeg(18)])
+    expect(dial()).toContain('data-ghost-label="between 12:00 and 18:00"')
+    const rows = previewRows(BLOCKS, preview, DAY, 8 * 60, true)
+    expect(rows.find((row) => row.ghost?.kind === 'move')?.range).toBe('12:00 – 18:00')
+    expect(line()).toContain('Deck review moves to a time between 12:00 and 18:00')
+  })
+
+  it('a window of twelve hours or more is the whole ring on the 12-hour dial, and the Week draws it as a band, labelled', () => {
+    const preview = previewOf(DAY, [rangedMove(20 * 60 + 30)])
+    chip(preview).onPointerEnter!(mouse)
+    const radii = radiiFor(visibleOrbit(blocks(), DAY, 8), null, 8)
+    const [band] = dialGhosts(blocks(), drawn()!, DAY, radii, null).filter(
+      (ghost) => ghost.kind === 'move'
+    )
+    expect([band.d0, band.d1]).toEqual([clockDeg(12), clockDeg(12) + 359])
+    expect(band.label).toBe('between 12:00 and 22:30')
+    const ghosts = weekGhostsForDay(drawn()!, DAY)
+    const week = ghosts.find((ghost) => ghost.kind === 'move')!
+    expect([week.shape, week.startMin, week.endMin]).toEqual(['range', 12 * 60, 22 * 60 + 30])
+    const html = renderToStaticMarkup(createElement(WeekGhostLayer, { ghosts, H: 560 }))
+    /* 12:00 is half way down 560 px, and 22:30 ends the band */
+    expect(html).toContain('top:281.5px;height:241px')
+    expect(html).toContain(
+      '>Deck review</span><span class="wk-preview-time">between 12:00 and 22:30</span>'
+    )
   })
 })
