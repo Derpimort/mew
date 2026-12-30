@@ -32,7 +32,6 @@ import {
   rescueOptions,
   withinDayWords,
 } from '../domain/rescue'
-import { parseCommand } from '../domain/parse'
 import {
   addDaysKey,
   dayKey,
@@ -120,7 +119,7 @@ import {
 import { eveningStartOf, ownPassDay, plannableLabel, plannableOf } from '../domain/plannable'
 import { correctMeal, mealClassOf, mealWindowNote } from '../domain/sustenance'
 import { CAPTURE_NUDGE_NOTE, DRIFT_OFFER_NOTE } from '../adapters/model/modelNotes'
-import { lineReads } from '../adapters/model/lineReadsChunk'
+import { keyless } from '../adapters/model/keylessChunk'
 import {
   buildCtx,
   evaluateEvent,
@@ -294,7 +293,6 @@ import {
   typedChipLabel,
   typedRemoveAnswer,
 } from '../domain/choices'
-import { chipReplyEffect, chipStillMeans } from '../domain/chipEffect'
 import type { DayProposal } from '../domain/dayProposal'
 import type { CollisionDrift } from '../domain/mover'
 import { heldOn, piecesLine, proposalDay } from '../domain/plannerTerms'
@@ -1964,11 +1962,12 @@ function withPreviews(choices: ChatChoice[]): ChatChoice[] {
 /** Task 144 (m8): a turn whose keyless floor was out gets the floor's
     reload line as its answer. The turn notes it, so the model's note under
     that line says only the model's own part (modelOutLine). The returned
-    read says whether the floor was out this turn. */
+    read says whether the floor was out this turn. PERF 8 (B1): the whole
+    floor's chunk, keylessOut, in place of the line reads' alone. */
 function watchFloorOut(exec: ToolExecutor): () => boolean {
   let out = false
-  const sayOut = exec.lineReadsOut
-  exec.lineReadsOut = () => {
+  const sayOut = exec.keylessOut
+  exec.keylessOut = () => {
     out = true
     sayOut?.()
   }
@@ -2014,7 +2013,9 @@ function dropReplySinglesOut(
   todayKey: string,
   id: string
 ): boolean {
-  const e = chipReplyEffect(blocks, reply, now, todayKey) // #94: the one chip resolver
+  /* #94: the one chip resolver, in the keyless floor's chunk (PERF 8): with
+     it out, no drop chip is offered, since none can be checked */
+  const e = keyless.ready()?.chipReplyEffect(blocks, reply, now, todayKey)
   return (
     e?.kind === 'remove' &&
     Array.isArray(e.remove) &&
@@ -4523,22 +4524,24 @@ export const useMew = create<MewState>((set, get) => {
       const toDay = slot ? dayWord(slot.dayKey, todayKey) : null
       if (slot && toDay) {
         const reply = `move the ${base(placed)} at ${fmtTime(placed.startMin)} to ${toDay} at ${fmtTime(slot.startMin)}`
-        const ask = parseCommand(reply, now)
+        /* PERF 8: the grammar rides the keyless floor's chunk; with it out,
+           the shift chip waits, since its reply cannot be checked */
+        const ask = keyless.ready()?.parseCommand(reply, now)
         const hit =
-          ask.kind === 'move' && ask.at
+          ask?.kind === 'move' && ask.at
             ? week.findTarget(s.blocks, ask.query ?? '', todayKey, {
                 at: parseTimeValue(ask.at),
               })
             : null
         const landsOn =
-          ask.toDayKey != null && /^\d+$/.test(ask.toDayKey)
+          ask?.toDayKey != null && /^\d+$/.test(ask.toDayKey)
             ? addDaysKey(todayKey, Number(ask.toDayKey))
             : null
         if (
           hit?.status === 'ok' &&
           hit.block.id === placed.id &&
           landsOn === slot.dayKey &&
-          ask.toStartMin === slot.startMin
+          ask?.toStartMin === slot.startMin
         )
           choices.push({
             id: 'shift',
@@ -4649,6 +4652,13 @@ export const useMew = create<MewState>((set, get) => {
     if (offer) post([choicesMsg(offer.body, offer.choices)])
   }
 
+  /** PERF 8 (B2): the turn's chain is the keyless floor alone (no model set) */
+  function keylessChain(): boolean {
+    return selectAdapters(get().settings, () => new Date(get().nowMs)).every(
+      (a) => a.id === 'rules'
+    )
+  }
+
   function offerAlternative(
     placedId: string,
     alt: Placement,
@@ -4665,8 +4675,10 @@ export const useMew = create<MewState>((set, get) => {
        pick after the owner nudged it still finds it; otherwise by its time too */
     const to = `to ${toWord} at ${fmtTime(alt.startMin)}`
     const byTitle = `move the ${base} ${to}`
+    /* PERF 8: with the keyless floor's chunk out, the reply names the time too */
     const reply =
-      chipReplyEffect(get().blocks, byTitle, new Date(get().nowMs), todayKey)?.target === placed.id
+      keyless.ready()?.chipReplyEffect(get().blocks, byTitle, new Date(get().nowMs), todayKey)
+        ?.target === placed.id
         ? byTitle
         : `move the ${base} at ${at} ${to}`
     /* task 105: what the tap would move out of the way, by the tap's own
@@ -10825,7 +10837,7 @@ export const useMew = create<MewState>((set, get) => {
           execReorderPriorities(args)
         )
       },
-      lineReadsOut: () => get().noteNotLoaded(NOT_LOADED.lines),
+      keylessOut: () => get().noteNotLoaded(NOT_LOADED.keyless),
       offerChoices: (args) => {
         /* chat-only, but the ask is now on screen — a fallback replay would
            double it, so the turn counts as acted. Never a snapshot: there is
@@ -11181,8 +11193,10 @@ export const useMew = create<MewState>((set, get) => {
          next use tries again, and says the reload line if it fails too */
       const reader = loadReplyReader()
       const planner = loadDayPlanner()
-      /* the keyless floor's line reads, so the first line typed finds them in */
-      const lines = lineReads.load()
+      /* the keyless floor (PERF 8: the grammar, the rules floor and its line
+         reads): a line sent meanwhile, and a chip's recheck, wait on this
+         same load, so the first line typed after a start reads with it */
+      const floor = keyless.load()
       const care = backupCare.load()
       /* inside the desktop shell its calls load at boot (PERF 6): the close
          flush asked for them at store creation, so this waits on that load.
@@ -11223,7 +11237,7 @@ export const useMew = create<MewState>((set, get) => {
          queued on the same load, ahead of this await. With the brain, every
          brain call made in hydrate has run. This is the one wait every boot
          shares. */
-      await Promise.all([reader, planner, lines, care, backupSaid, shellCalls, brainStack])
+      await Promise.all([reader, planner, floor, care, backupSaid, shellCalls, brainStack])
       /* a reload line an earlier start left open is answered now the stack
          is in */
       settleBrainOffers()
@@ -11429,6 +11443,10 @@ export const useMew = create<MewState>((set, get) => {
       }
       set({ thinking: true })
       turnInFlight = true // executors' nudges park until this turn finishes (#115)
+      /* PERF 8 (lazy-load rule 3): a send waits for the keyless floor's one
+         loader, which hydrate started, so what reads the grammar in this turn
+         (the floor, the drift offer's chips) finds it in or knows it is out */
+      await keyless.load()
       /* "undo that" reaches MEW's last change through this one message (#120,
          #162, #293): a snapshot taken before this entry survives it once, and
          one older than that clears here */
@@ -11853,6 +11871,18 @@ export const useMew = create<MewState>((set, get) => {
         return bringBack(msgId, choice.id.slice(BRING_BACK.length)).catch((err) =>
           log.warn('restore/bring-back', { note: 'the next tap tries again' }, err)
         )
+      /* PERF 8 (lazy-load rule 3): a drop chip's guard and the recheck of a
+         chip picked on a later day read the reply with the keyless floor's
+         grammar, so the tap waits for the floor's one loader, which hydrate
+         started. While it stays out, the reload line, and the chip stays live,
+         so the same tap works once it is in (rule 7; task 138's guard) */
+      const readsGrammar =
+        choice.id.startsWith('drop-') || dayKey(new Date(msg.ts)) !== dayKey(new Date(s.nowMs))
+      if (readsGrammar && !keyless.ready()) {
+        await keyless.load()
+        if (!keyless.ready()) return get().noteNotLoaded(NOT_LOADED.keylessTap)
+        return get().pickChoice(msgId, choiceId)
+      }
       set((st) => ({
         chat: st.chat.map((m) =>
           m.id === msgId
@@ -12025,9 +12055,10 @@ export const useMew = create<MewState>((set, get) => {
          says when it was offered, and everything stays as it is. */
       const offeredAt = new Date(msg.ts)
       const pickedAt = new Date(s.nowMs)
+      /* PERF 8: the floor is in here, the guard above waited for it */
       if (
         dayKey(offeredAt) !== dayKey(pickedAt) &&
-        !chipStillMeans(s.blocks, choice.reply, offeredAt, pickedAt)
+        !keyless.ready()?.chipStillMeans(s.blocks, choice.reply, offeredAt, pickedAt)
       ) {
         post([
           mewMsg(
@@ -12035,6 +12066,30 @@ export const useMew = create<MewState>((set, get) => {
           ),
         ])
         return
+      }
+      /* PERF 8 (B2): with no model on the chain, the keyless floor reads the
+         chip's reply. While its chunk stays out, the tap is handed back: the
+         chip stays ready for the same tap once the floor is in, and the reload
+         line says so (rule 7) */
+      if (!keyless.ready() && keylessChain()) {
+        await keyless.load()
+        if (!keyless.ready()) {
+          set((st) => ({
+            chat: st.chat.map((m) =>
+              m.id === msgId
+                ? {
+                    ...m,
+                    choices: m.choices!.map((c) =>
+                      c.id === choiceId ? { ...c, picked: undefined } : c
+                    ),
+                  }
+                : m
+            ),
+          }))
+          const back = get().chat.find((m) => m.id === msgId)
+          if (back) persistChat([back])
+          return get().noteNotLoaded(NOT_LOADED.keylessTap)
+        }
       }
       /* the pick IS the user's next message — the normal turn does the rest */
       restTap = choice.id.startsWith(LINE_REST)
