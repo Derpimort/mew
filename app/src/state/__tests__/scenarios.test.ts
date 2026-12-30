@@ -206,6 +206,10 @@ vi.mock('../../adapters/desktop', () => ({
     return true
   },
   openBackupFolder: async () => {},
+  /* MEMORY S6b: the copy from before a restore lives in memory here */
+  restoreSnapshotPath: () => 'Documents/MEW/mew-backup-before-restore.json',
+  writeRestoreSnapshot: async () => null,
+  readRestoreSnapshot: async () => null,
   onUpdateReady: (cb: (v: string) => void) => {
     desktopFake.updateReady = cb
   },
