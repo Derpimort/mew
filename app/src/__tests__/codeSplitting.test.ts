@@ -127,6 +127,14 @@ describe("PERF 5: Motion's animation features load after the first paint", () =>
     ).toBeGreaterThan(0)
   })
 
+  it("Vite's preload helper rides vendor, as it did while Motion's own import() pulled it there", () => {
+    const vendor = chunks.find((chunk) => chunk.name === 'vendor')
+    const holders = chunks
+      .filter((chunk) => '\0vite/preload-helper.js' in chunk.modules)
+      .map((chunk) => chunk.fileName)
+    expect(holders).toEqual([vendor?.fileName])
+  })
+
   it("Motion's first-paint part rides vendor, so main carries none of it", () => {
     const eager = firstLoad()
     const motion = chunks
