@@ -1732,8 +1732,9 @@ export function createBrainOutbox(deps: BrainSyncDeps): BrainSync {
       nothing more). A restore or a put-back (`wait`) keeps the lane, so
       what the new generation runs waits for the old run to leave it, and the
       promise is that leaving. They restart before their import replaces the
-      tables (quiesce, planPutBack), and no pass starts until the import is
-      told (`importing`), so nothing read before the import lands after it.
+      tables (quiesce, planPutBack), and no pass starts while `importing`
+      holds: until a restore's ledger step has dated the backup's pages, or
+      a put-back is let go. So nothing read before the import lands after it.
       A boot follows a quit or a switch, where the run before may be a send
       that never answers: it takes a fresh lane, as before. */
   function restart(wait = false): Promise<void> {
@@ -1775,6 +1776,10 @@ export function createBrainOutbox(deps: BrainSyncDeps): BrainSync {
       [],
       backup.filter(isDayEvent).map((e) => e.id)
     )
+    /* task 151: passes go once the backup's pages carry the restore's date;
+       a ledger step that fails keeps them held, and the next start finishes
+       the restore first (boot) */
+    importing = false
     await reconcile()
     /* A removal known only to the brain still needs a higher restored mark. */
     knownOriginPages = undefined
@@ -2109,7 +2114,6 @@ export function createBrainOutbox(deps: BrainSyncDeps): BrainSync {
     },
     /* A restore replaced the local copy (afterRestore). */
     async restored() {
-      importing = false
       await restart(true)
       await afterRestore()
     },
