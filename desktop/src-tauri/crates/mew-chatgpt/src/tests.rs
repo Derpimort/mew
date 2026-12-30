@@ -8,7 +8,7 @@ use axum::{
 };
 use jsonwebtoken::{encode, EncodingKey, Header};
 use serde_json::json;
-use std::{collections::HashMap, sync::Mutex as StdMutex};
+use std::{collections::HashMap, sync::Mutex as StdMutex, time::Duration};
 
 const PRIVATE_KEY: &str = include_str!("../tests/fixtures/private-key.pem");
 const PUBLIC_N: &str = "s1VRUiCPAIp02B5UbW8T6pDz5nMG1tvX7I4Om7vHUl-huqAmGIuqf07ok07UJBV5WxNJ9DD35t6e3EIWNDLYgHOs9G6ugQbgkaRtRK-YuQgInFrwnrny3dym3afhdyfcuRliQA8cDUnG4EO_zroD6IJULvVZIrM1462EX7Bt4Mi4qlPlxrBm8C5iWzsakvhFrz1VBZLBANukhPGCJlwHe0Jy8yyIhSMesr3nVQTA5oGnoMOXDxh-jyEwfnXjALh8062ARX4dQdNN4LabluSgPXIXSI73bXLDuHYYWrKY_hvQW4fJvq7v4s4U5zibovItJDQM6P7wTtGQp7SR_Ajycw";
@@ -41,6 +41,22 @@ struct MockState {
     revoke_calls: StdMutex<usize>,
     jwks_calls: StdMutex<usize>,
     fail_refresh: bool,
+    /// a renewal waits at the endpoint until the test releases it
+    hold_refresh: bool,
+    refresh_arrived: tokio::sync::Notify,
+    release_refresh: tokio::sync::Notify,
+    /// a sign-in's code exchange waits at the endpoint until the test releases it
+    hold_exchange: bool,
+    exchange_arrived: tokio::sync::Notify,
+    release_exchange: tokio::sync::Notify,
+    revoke_arrived: tokio::sync::Notify,
+}
+
+#[derive(Default)]
+struct MockOptions {
+    fail_refresh: bool,
+    hold_refresh: bool,
+    hold_exchange: bool,
 }
 
 struct MockServer {
@@ -104,6 +120,14 @@ fn identity_token_with(
 }
 
 async fn mock_server(fail_refresh: bool) -> MockServer {
+    mock_server_with(MockOptions {
+        fail_refresh,
+        ..MockOptions::default()
+    })
+    .await
+}
+
+async fn mock_server_with(options: MockOptions) -> MockServer {
     let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
         .await
         .unwrap();
@@ -113,7 +137,14 @@ async fn mock_server(fail_refresh: bool) -> MockServer {
         token_calls: StdMutex::new(0),
         revoke_calls: StdMutex::new(0),
         jwks_calls: StdMutex::new(0),
-        fail_refresh,
+        fail_refresh: options.fail_refresh,
+        hold_refresh: options.hold_refresh,
+        refresh_arrived: tokio::sync::Notify::new(),
+        release_refresh: tokio::sync::Notify::new(),
+        hold_exchange: options.hold_exchange,
+        exchange_arrived: tokio::sync::Notify::new(),
+        release_exchange: tokio::sync::Notify::new(),
+        revoke_arrived: tokio::sync::Notify::new(),
     });
     let app = Router::new()
         .route("/discovery", get(discovery))
@@ -164,6 +195,14 @@ async fn token(
 ) -> (StatusCode, Json<serde_json::Value>) {
     *state.token_calls.lock().unwrap() += 1;
     let refresh = form.get("grant_type").map(String::as_str) == Some("refresh_token");
+    if refresh && state.hold_refresh {
+        state.refresh_arrived.notify_one();
+        state.release_refresh.notified().await;
+    }
+    if !refresh && state.hold_exchange {
+        state.exchange_arrived.notify_one();
+        state.release_exchange.notified().await;
+    }
     if refresh && state.fail_refresh {
         return (
             StatusCode::BAD_REQUEST,
@@ -184,6 +223,7 @@ async fn token(
 
 async fn revoke(State(state): State<Arc<MockState>>) -> StatusCode {
     *state.revoke_calls.lock().unwrap() += 1;
+    state.revoke_arrived.notify_one();
     StatusCode::OK
 }
 
@@ -286,6 +326,163 @@ async fn sign_out_revokes_and_removes_the_stored_secret() {
     assert_eq!(*server.state.revoke_calls.lock().unwrap(), 1);
     assert!(store.load().unwrap().is_none());
     assert!(service.access_token().await.unwrap().is_none());
+}
+
+/// SEC 4: a renewal in flight when the owner signs out finishes first, and the sign-out
+/// then removes what it saved. The renewal is held at the endpoint while the sign-out
+/// runs, and released once the sign-out has gone as far as it can on its own.
+#[tokio::test]
+async fn a_sign_out_during_a_refresh_in_flight_leaves_no_credential() {
+    let server = mock_server_with(MockOptions {
+        hold_refresh: true,
+        ..MockOptions::default()
+    })
+    .await;
+    let store = Arc::new(MemoryStore::default());
+    let service = service(&server, store.clone());
+    exchange(&service).await;
+    let state = server.state.clone();
+    let signed_out = async {
+        state.refresh_arrived.notified().await;
+        let (result, _) = tokio::join!(service.sign_out(), async {
+            // a sign-out that revokes while the renewal is held has also cleared by
+            // the time the renewal goes on; one that waits for the renewal never
+            // revokes first, and the renewal goes on after half a second
+            tokio::select! {
+                _ = async {
+                    state.revoke_arrived.notified().await;
+                    tokio::time::sleep(Duration::from_millis(100)).await;
+                } => {}
+                _ = tokio::time::sleep(Duration::from_millis(500)) => {}
+            }
+            state.release_refresh.notify_one();
+        });
+        result
+    };
+    let (refreshed, signed_out) = tokio::join!(service.access_token(), signed_out);
+    assert_eq!(refreshed.unwrap().unwrap().token, "renewed-access");
+    assert!(signed_out.unwrap().remote_revoked);
+    assert!(store.load().unwrap().is_none());
+    assert!(service.status().unwrap().is_none());
+    assert!(service.access_token().await.unwrap().is_none());
+}
+
+/// SEC 4: the client's bound ends a stalled renewal, so a sign-out behind it waits at most
+/// that long and then removes the saved session. The renewal is held at the endpoint and
+/// never released.
+#[tokio::test]
+async fn a_sign_out_behind_a_stalled_renewal_ends_within_the_clients_bound() {
+    let server = mock_server_with(MockOptions {
+        hold_refresh: true,
+        ..MockOptions::default()
+    })
+    .await;
+    let store = Arc::new(MemoryStore::default());
+    let bound = Duration::from_millis(400);
+    let service = ChatGptService::with_limits(
+        store.clone(),
+        "urn:uuid:00000000-0000-4000-8000-000000000000".into(),
+        server.endpoints.clone(),
+        HttpLimits {
+            connect: bound,
+            total: bound,
+        },
+    );
+    exchange(&service).await;
+    let state = server.state.clone();
+    let renewal = async {
+        tokio::time::timeout(Duration::from_secs(5), service.access_token())
+            .await
+            .expect("the stalled renewal ends within the client's bound")
+    };
+    let signing_out = async {
+        state.refresh_arrived.notified().await;
+        let asked = std::time::Instant::now();
+        let result = tokio::time::timeout(Duration::from_secs(5), service.sign_out())
+            .await
+            .expect("the sign-out ends behind the stalled renewal");
+        (result, asked.elapsed())
+    };
+    let (renewed, (signed_out, waited)) = tokio::join!(renewal, signing_out);
+    assert_eq!(
+        renewed.err().map(|error| error.kind),
+        Some(ErrorKind::Unavailable)
+    );
+    assert!(signed_out.unwrap().remote_revoked);
+    assert!(waited < bound + Duration::from_secs(1), "{waited:?}");
+    assert!(store.load().unwrap().is_none());
+    assert!(service.status().unwrap().is_none());
+    assert!(service.access_token().await.unwrap().is_none());
+}
+
+/// SEC 4: sign-out is the last word. A sign-in whose code exchange is still running when
+/// the owner signs out saves nothing when it ends, on disk or in memory. The exchange is
+/// held at the endpoint until the sign-out has returned.
+#[tokio::test]
+async fn a_sign_in_that_ends_after_a_sign_out_saves_nothing() {
+    let server = mock_server_with(MockOptions {
+        hold_exchange: true,
+        ..MockOptions::default()
+    })
+    .await;
+    let store = Arc::new(MemoryStore::default());
+    let service = service(&server, store.clone());
+    let state = server.state.clone();
+    let signing_in = service.exchange(
+        "test-code",
+        Some("oaiapp_test"),
+        "http://127.0.0.1:12345/auth/callback",
+        "test-verifier",
+        "test-nonce",
+    );
+    let signing_out = async {
+        state.exchange_arrived.notified().await;
+        let result = tokio::time::timeout(Duration::from_secs(5), service.sign_out())
+            .await
+            .expect("the sign-out returns while the exchange is held")
+            .unwrap();
+        assert!(store.load().unwrap().is_none());
+        state.release_exchange.notify_one();
+        result
+    };
+    let (signed_in, signed_out) = tokio::join!(signing_in, signing_out);
+    // the exchange had saved nothing yet, so there was nothing to revoke
+    assert!(!signed_out.remote_revoked);
+    let error = signed_in.expect_err("a sign-in that ends after a sign-out saves nothing");
+    assert_eq!(error.kind, ErrorKind::SignedOut);
+    assert!(error.message.contains("Continue with ChatGPT"));
+    assert!(store.load().unwrap().is_none());
+    assert!(service.status().unwrap().is_none());
+    assert!(service.access_token().await.unwrap().is_none());
+    assert_eq!(*server.state.token_calls.lock().unwrap(), 1);
+}
+
+/// SEC 4: a device that cannot build the HTTP client still signs out: the saved session
+/// goes, and only the remote revoke is skipped.
+#[tokio::test]
+async fn a_sign_out_with_no_http_client_leaves_no_credential() {
+    let store = Arc::new(MemoryStore::default());
+    store
+        .save(&Credentials {
+            client_id: "oaiapp_test".into(),
+            subject: "user-1".into(),
+            email: None,
+            refresh_token: "saved-refresh".into(),
+            scopes: vec![PLAN_SCOPE.into()],
+        })
+        .unwrap();
+    let service = ChatGptService {
+        store: store.clone(),
+        host_id: "urn:uuid:00000000-0000-4000-8000-000000000000".into(),
+        endpoints: Endpoints::default(),
+        http: None,
+        session: Mutex::new(Session::default()),
+        keys: RwLock::new(HashMap::new()),
+    };
+    let result = service.sign_out().await.unwrap();
+    assert!(!result.remote_revoked);
+    assert!(store.load().unwrap().is_none());
+    assert!(service.status().unwrap().is_none());
 }
 
 #[tokio::test]
