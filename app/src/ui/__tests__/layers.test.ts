@@ -1,7 +1,7 @@
 /* The layer rules (task 91), without a browser: which layer Escape closes, where
    Tab goes at a dialog's edges, and where focus goes after an act takes an item
    away. The browser side (inert, the focus moves themselves) is proven by keys
-   only in scripts/shoot-keys.mjs. */
+   only in e2e/keys-focus.spec.ts. */
 
 import { describe, expect, it } from 'vitest'
 import { escapeTarget, neighbourOf, trapStep, type LayerLike } from '../layers'

@@ -20,7 +20,7 @@
      moved focus on purpose (the palette drafting into the chat) keeps it.
 
    The rules are pure functions below (escapeTarget, trapStep, neighbourOf), so
-   they are tested without a browser; the browser proof is scripts/shoot-keys.mjs. */
+   they are tested without a browser; the browser proof is e2e/keys-focus.spec.ts. */
 
 import { useEffect, useRef } from 'react'
 
