@@ -176,6 +176,10 @@ async function fresh(
     true
   )
   await useMew.getState().hydrate()
+  /* the morning's day proposal (PLANNER slice 6), tapped: the day holds the
+     meals and breather the morning scaffold used to place unasked */
+  const proposal = useMew.getState().chat.find((m) => m.choices?.some((c) => c.id === 'day-use'))
+  if (proposal) await useMew.getState().pickChoice(proposal.id, 'day-use')
 }
 
 const chat = () => useMew.getState().chat

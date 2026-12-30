@@ -467,6 +467,19 @@ async function fresh(start: Date) {
 
 const chat = () => useMew.getState().chat
 const lastMsg = () => chat()[chat().length - 1]
+/** the morning day proposal (PLANNER slice 6): the tick's own message */
+const isDayProposal = (m: ChatMessage) => !!m.choices?.some((c) => c.id === 'day-use')
+/** the chips a turn asked with, read past the morning's day proposal */
+const askedChips = () => chat().filter((m) => (m.choices?.length ?? 0) > 0 && !isDayProposal(m))
+/** tap the morning's "use this day": the meals and breather the morning used
+    to place unasked land now on the owner's tap (PLANNER slice 6) */
+/** what the seeded Tuesday's morning proposes (it already holds a lunch) */
+const PROPOSED_SEED =
+  'Today fits with 7h 15m to spare. A shape for today: breather 12:00–12:15 · dinner 19:00–20:00. Pick one and it lands; the day stays as it is until then.'
+async function useTheDay() {
+  const msg = chat().filter(isDayProposal).at(-1)!
+  await useMew.getState().pickChoice(msg.id, 'day-use')
+}
 /** the plan's own reply: since PLANNER slice 1b a named time over held time
     is followed by its one-tap alternative chip */
 /** the change's own reply line, read past any chips posted after it */
@@ -780,7 +793,7 @@ describe('a seeded Tuesday morning', () => {
     await say('block 1h for interview with pooran today at 1:30pm')
     await say('block 15m for pooran prep today at 1:30pm')
     expect(lastDone().body).toMatch(
-      /note: it overlaps .*interview with pooran 13:30–14:30 \(fixed — it can't move\); the other option is today \d+:\d\d–\d+:\d\d, one tap away on screen\.$/i
+      /note: it overlaps .*interview with pooran 13:30–14:30 \(fixed — it holds its time\); the other option is today \d+:\d\d–\d+:\d\d, one tap away on screen\.$/i
     )
     /* the chip after it: the nearest clean slot, applied with one tap */
     expect(lastMsg().choices!.map((c) => c.appliesPreview ?? false)).toEqual([true, false])
@@ -1581,14 +1594,16 @@ describe('the daily rituals (#285)', () => {
 })
 
 /* ── the sustenance scaffold (#299, v0.5 16b): fed and paced by default ──
-   The whole suite runs the keyless rules floor, so every pin here doubles as
-   the keyless-identical proof: the scaffold is pure domain + executor and
-   never consults a model. */
+   Since PLANNER slice 6 (owner answer Q4: what MEW starts itself waits for a
+   tap) the scaffold folds into the morning day proposal: the day's missing
+   meals and breather are offered in one message after the brief, and land
+   on the owner's tap. The whole suite runs the keyless rules floor, so every
+   pin here doubles as the keyless-identical proof: the proposal is pure
+   domain + executor and never consults a model. */
 
-describe('the sustenance scaffold (#299)', () => {
+describe('the sustenance scaffold (#299), offered through the day proposal', () => {
   const TODAY = () => dayKey(TUE(0))
-  const scaffoldLines = () =>
-    chat().filter((m) => m.role === 'mew' && m.body.startsWith('fed and paced'))
+  const proposals = () => chat().filter(isDayProposal)
   const planCards = () => chat().filter((m) => m.role === 'tool' && m.tool?.name === 'plan')
   const titled = (title: string) =>
     useMew.getState().blocks.filter((b) => b.dayKey === TODAY() && b.title === title)
@@ -1602,9 +1617,21 @@ describe('the sustenance scaffold (#299)', () => {
     await useMew.getState().hydrate()
   }
 
-  it('the seeded morning gains only what it lacks — dinner + a breather, through the executor, one line', async () => {
+  it('the seeded morning offers only what it lacks — dinner + a breather, one message; the tap lands them through the executor', async () => {
     await fresh(TUE(9, 40))
+    const weekBefore = JSON.stringify(useMew.getState().blocks)
     /* the seeded Tuesday already holds a lunch: no second lunch, ever */
+    expect(proposals()).toHaveLength(1)
+    const msg = proposals()[0]
+    expect(msg.body).toBe(PROPOSED_SEED)
+    expect(msg.choices!.map((c) => c.label)).toEqual(['use this day', 'keep the day as it is'])
+    /* one message, straight after the brief; the week is as it was */
+    expect(chat().indexOf(msg)).toBe(chat().indexOf(lastNudge('morning-brief')) + 1)
+    expect(JSON.stringify(useMew.getState().blocks)).toBe(weekBefore)
+    expect(planCards()).toHaveLength(0)
+    expect(fakeDb.settings?.nudgeLastFired?.['day-proposal']?.key).toBe(TODAY())
+
+    await useTheDay()
     const day = useMew.getState().blocks.filter((b) => b.dayKey === TODAY())
     expect(day.filter((b) => mealClassOf(b.title) === 'lunch')).toHaveLength(1)
     expect(titled('Dinner')).toHaveLength(1)
@@ -1614,6 +1641,7 @@ describe('the sustenance scaffold (#299)', () => {
       status: 'open',
       startMin: 19 * 60,
       endMin: 20 * 60,
+      placedBy: 'sustenance',
     })
     expect(titled('Breather')).toHaveLength(1)
     expect(titled('Breather')[0]).toMatchObject({
@@ -1621,80 +1649,67 @@ describe('the sustenance scaffold (#299)', () => {
       protected: false,
       startMin: 12 * 60,
       endMin: 12 * 60 + 15,
+      placedBy: 'pacing',
     })
-    /* one plain line, exact voice — and the executor's receipt precedes it
-       (#282/#294: the card IS the proof the apply went through the plan door) */
-    expect(scaffoldLines()).toHaveLength(1)
-    expect(scaffoldLines()[0].body).toBe(
-      'fed and paced: dinner 19:00, a breather at 12:00 — say the word to reshape'
-    )
+    /* the executor's receipt precedes the line (#282/#294: the card IS the
+       proof the apply went through the plan door) */
     expect(planCards()).toHaveLength(1)
     expect(planCards()[0].tool).toMatchObject({
       name: 'plan',
       verb: 'placing blocks',
       state: 'done',
     })
-    expect(chat().indexOf(planCards()[0])).toBeLessThan(chat().indexOf(scaffoldLines()[0]))
-    /* the shared tick, ordered: the brief composed AFTER the scaffold, so its
-       shape line already counts the meals (8 blocks, day ends at dinner) */
-    expect(lastNudge('morning-brief').body).toMatch(/^today: 8 blocks, 9:00–20:00/)
-    /* the key burned and persisted; nothing celebrated — a mew is a completion */
-    expect(fakeDb.settings?.nudgeLastFired?.sustenance?.key).toBe(TODAY())
+    expect(lastMsg().body).toBe(
+      'Today is set: breather 12:00–12:15 · dinner 19:00–20:00. "undo that" takes it back in one step.'
+    )
+    expect(chat().indexOf(planCards()[0])).toBeLessThan(chat().indexOf(lastMsg()))
+    /* nothing celebrated — a mew is a completion */
     expect(nudges('celebrate')).toHaveLength(0)
   })
 
-  it('once per day across a restart: the persisted key holds, the one line stays one', async () => {
+  it('once per day across a restart: the persisted key holds, the one proposal stays one', async () => {
     await fresh(TUE(9, 40))
     await restartAt(TUE(10, 30))
     at(TUE(10, 31))
-    expect(titled('Dinner')).toHaveLength(1)
-    expect(titled('Breather')).toHaveLength(1)
-    expect(scaffoldLines()).toHaveLength(1) // the stored line, not a fresh one
+    expect(proposals()).toHaveLength(1) // the stored message, not a fresh one
+    expect(titled('Dinner')).toHaveLength(0) // still waiting for the tap
   })
 
-  it('heal, direction one: a burned key with no blocks and no line re-arms — one pass, never zero', async () => {
+  it('heal, direction one: a burned key with no proposal in chat re-arms — one pass, never zero', async () => {
     await fresh(TUE(8, 0)) // pre-brief boot: nothing fired yet
     await say('clear today') // the day empties — no meal-class block remains
     at(TUE(8, 31))
-    expect(scaffoldLines()).toHaveLength(1)
-    expect(titled('Lunch')).toHaveLength(1)
-    expect(titled('Dinner')).toHaveLength(1)
-    /* the crash window the heal exists for: the key persisted, the delivery
-       (blocks + line) never made it to disk */
-    for (const [id, b] of [...fakeDb.blocks]) {
-      const t = (b as { title: string }).title
-      if (t === 'Lunch' || t === 'Dinner') fakeDb.blocks.delete(id)
-    }
-    for (const [id, m] of [...fakeDb.chat]) {
-      if ((m as ChatMessage).body?.startsWith('fed and paced')) fakeDb.chat.delete(id)
-    }
+    expect(proposals()).toHaveLength(1)
+    /* the crash window the heal exists for: the key persisted, the message
+       never made it to disk */
+    for (const [id, m] of [...fakeDb.chat])
+      if (isDayProposal(m as ChatMessage)) fakeDb.chat.delete(id)
     await restartAt(TUE(9, 0))
-    expect(scaffoldLines()).toHaveLength(1) // re-ran once — late is honest, never twice
-    expect(titled('Lunch')).toHaveLength(1)
-    expect(titled('Dinner')).toHaveLength(1)
-    expect(fakeDb.settings?.nudgeLastFired?.sustenance?.key).toBe(TODAY())
+    expect(proposals()).toHaveLength(1) // re-ran once — late is honest, never twice
+    expect(proposals()[0].body).toMatch(/A shape for today: lunch \d+:\d\d–\d+:\d\d · .*dinner /)
+    expect(fakeDb.settings?.nudgeLastFired?.['day-proposal']?.key).toBe(TODAY())
   })
 
-  it('heal, direction two: the spoken line alone keeps the key — a cleared day never re-scaffolds', async () => {
-    await fresh(TUE(9, 40)) // scaffold delivered: blocks + line
-    await say('clear today') // the user unwinds the day; the line stays in chat
+  it('heal, direction two: the proposal alone keeps the key — a cleared day never re-proposes', async () => {
+    await fresh(TUE(9, 40)) // proposal delivered
+    await useTheDay()
+    await say('clear today') // the user unwinds the day; the proposal stays in chat
     expect(titled('Dinner')).toHaveLength(0)
     await restartAt(TUE(11, 0))
     at(TUE(11, 1))
-    expect(scaffoldLines()).toHaveLength(1) // chat as truth: it already spoke today
+    expect(proposals()).toHaveLength(1) // chat as truth: it already spoke today
     expect(titled('Dinner')).toHaveLength(0)
   })
 
-  it('off: byte-identical week, no line, no card, no key — the rituals themselves untouched', async () => {
+  it('off, with no planner rules: byte-identical week, no proposal, no card — the rituals themselves untouched', async () => {
     await fresh(TUE(8, 0))
     useMew.getState().updateSettings({ sustenance: 'off' })
     const weekBefore = JSON.stringify(useMew.getState().blocks)
     const chatBefore = chat().length
     at(TUE(8, 31))
     expect(JSON.stringify(useMew.getState().blocks)).toBe(weekBefore)
-    expect(scaffoldLines()).toHaveLength(0)
+    expect(proposals()).toHaveLength(0)
     expect(planCards()).toHaveLength(0)
-    expect(useMew.getState().settings.nudgeLastFired?.sustenance).toBeUndefined()
     expect(nudges('morning-brief')).toHaveLength(1)
     /* the tick adds only the engine's own nudge cards (brief; the seeded
        heavy tomorrow earns right-size) — never a mew or tool row */
@@ -1708,19 +1723,20 @@ describe('the sustenance scaffold (#299)', () => {
     const blocksBefore = useMew.getState().blocks.length
     at(TUE(8, 31))
     expect(useMew.getState().blocks.length).toBe(blocksBefore) // no meals, no breathers
-    expect(scaffoldLines()).toHaveLength(0)
-    expect(planCards()).toHaveLength(cardsBefore) // the pass never opened the door
-    expect(fakeDb.settings?.nudgeLastFired?.sustenance?.key).toBe(TODAY())
+    expect(proposals()).toHaveLength(0)
+    expect(planCards()).toHaveLength(cardsBefore)
+    expect(fakeDb.settings?.nudgeLastFired?.['day-proposal']?.key).toBe(TODAY())
   })
 
-  it('a remembered "lunch is always at 1pm" personalizes the scaffold end-to-end', async () => {
+  it('a remembered "lunch is always at 1pm" personalizes the proposal end-to-end', async () => {
     await fresh(TUE(8, 0))
     await say('remember that lunch is always at 1pm')
     await say('clear today')
     at(TUE(8, 31))
+    expect(proposals()[0].body).toContain('lunch 13:00–')
+    await useTheDay()
     expect(titled('Lunch')).toHaveLength(1)
     expect(titled('Lunch')[0].startMin).toBe(13 * 60)
-    expect(scaffoldLines()[0].body).toContain('lunch 13:00')
   })
 })
 
@@ -2131,8 +2147,9 @@ describe('recall honesty — degraded vs empty', () => {
     await settle() // let the enable-connect replay drain out of the way
     brainFake.recallImpl = () => []
     const out = await useMew.getState().queryBrain('how did the pottery class go last week')
-    expect(out).toContain('or the brain mentions it')
-    expect(out).not.toContain(`didn't answer`)
+    expect(out).toContain('I looked through that week and the brain')
+    expect(out).toContain('the brain holds other things')
+    expect(out).not.toContain(`stayed quiet`)
   })
 
   it("query_brain, brain errored: MEW says it's on-device, the brain didn't answer — never that it was empty (#329)", async () => {
@@ -2146,8 +2163,8 @@ describe('recall honesty — degraded vs empty', () => {
     /* reframed still-helpful (#329): leads with the on-device floor, names the
        silent brain honestly, never passes its silence off as an empty history */
     expect(out).toContain('running on what I know on-device')
-    expect(out).toContain(`didn't answer just now`)
-    expect(out).not.toContain('or the brain')
+    expect(out).toContain(`the brain stayed quiet just now`)
+    expect(out).not.toContain('and the brain')
   })
 
   it('query_brain, brain hung: the race frees the answer at ~2500ms (raised from 1200) and says so', async () => {
@@ -2165,7 +2182,7 @@ describe('recall honesty — degraded vs empty', () => {
     await vi.advanceTimersByTimeAsync(2_400)
     expect(out).toBeUndefined() // still waiting well past the old 1200ms bound
     await vi.advanceTimersByTimeAsync(200)
-    expect(out).toContain(`didn't answer`)
+    expect(out).toContain(`stayed quiet`)
   })
 
   it('chat turn: a hung brain marks the context degraded — the model is told recall is missing, not empty', async () => {
@@ -2531,7 +2548,9 @@ describe('queryBrain (project rollups)', () => {
   it('unknown project: honest "can\'t see", no invented numbers', async () => {
     await fresh(TUE(9, 40))
     const reply = await useMew.getState().queryBrain('how much has nebulon eaten this week')
-    expect(reply).toMatch(/can't see nebulon yet/i)
+    expect(reply).toBe(
+      "Nebulon: I looked through this week's blocks, and they hold other things so far."
+    )
     expect(reply).not.toMatch(/\d+h/)
   })
 
@@ -2613,7 +2632,7 @@ describe('queryBrain (past weeks)', () => {
     seedLastWeekGym()
     const reply = await useMew.getState().queryBrain('how were my gym sessions last week?')
     expect(reply).toContain('gym last week: 5h across 2 blocks')
-    expect(reply).not.toContain('or the brain')
+    expect(reply).not.toContain('and the brain')
     expect(brainFake.recalls).toHaveLength(0) // never asked — the sums are local
   })
 
@@ -2638,8 +2657,8 @@ describe('queryBrain (past weeks)', () => {
     await fresh(TUE(9, 40))
     seedLastWeekGym() // data sits in week -1, the question asks about -2
     const reply = await useMew.getState().queryBrain('how much time did gym take two weeks ago')
-    expect(reply).toMatch(/can't see gym two weeks ago/i)
-    expect(reply).toContain("that week's blocks")
+    /* that week holds no blocks at all: the line says so, in the week's words */
+    expect(reply).toBe('Gym two weeks ago: I looked through that week. That week was a blank page.')
     expect(reply).not.toContain("this week's")
     expect(reply).not.toMatch(/missed|overdue|failed/)
   })
@@ -2669,10 +2688,10 @@ describe('queryBrain (past weeks)', () => {
       ],
     }))
     const many = await useMew.getState().queryBrain('how many sessions did I do last week')
-    expect(many).toMatch(/can't see that last week/i) // not Germany's 2.5h
+    expect(many).toBe("Last week: I looked through that week's blocks, and they hold other things.") // not Germany's 2.5h
     expect(many).not.toMatch(/\dh across/)
     const my = await useMew.getState().queryBrain('how were my sessions last week?')
-    expect(my).toMatch(/can't see that last week/i) // not Anatomy's 2.5h
+    expect(my).toBe("Last week: I looked through that week's blocks, and they hold other things.") // not Anatomy's 2.5h
     expect(my).not.toMatch(/\dh across/)
   })
 
@@ -4906,7 +4925,9 @@ describe('undo an AI action (#162)', () => {
       reply = exec.undoLast() // no mutation happened first
     }
     await say('undo that')
-    expect(reply).toMatch(/nothing to undo/i)
+    /* the line says what stands, and what the owner can do next */
+    expect(reply).toMatch(/everything on the week stays as it stands/i)
+    expect(reply).toMatch(/name what to put back/i)
     expect(useMew.getState().blocks.length).toBe(before) // untouched
   })
 
@@ -4954,7 +4975,7 @@ describe('undo an AI action (#162)', () => {
       secondUndo = exec.undoLast()
     }
     await say('undo that')
-    expect(secondUndo).toMatch(/nothing to undo/i)
+    expect(secondUndo).toMatch(/everything on the week stays as it stands/i)
   })
 })
 
@@ -5044,27 +5065,36 @@ describe('paged boot hydration (#250 phase 2)', () => {
     fakeDb.reset()
     mirrors.length = 0
     vi.setSystemTime(start)
-    /* a lived-in profile at 9:40 already had its morning brief AND its
-       sustenance pass (#299): each persisted key travels with the artifact
-       its hydrate heal checks — the brief with its delivered card in chat
-       (#285), the scaffold with a meal block on today — so the boot tick
-       stays silent and the window arithmetic below stays exact (re-fire
-       honesty is pinned in the ritual/scaffold suites; here it must hold) */
+    /* a lived-in profile at 9:40 already had its morning brief AND its day
+       proposal (PLANNER slice 6): each persisted key travels with the
+       artifact its hydrate heal checks — the brief with its delivered card
+       in chat (#285), the proposal with its message in today's chat — so
+       the boot tick stays silent and the window arithmetic below stays exact
+       (re-fire honesty is pinned in the ritual/proposal suites; here it must
+       hold) */
     fakeDb.settings = {
       ...DEFAULT_SETTINGS,
       nudgeLastFired: {
         'morning-brief': { ts: start.getTime() - 70 * 60_000, key: dayKey(start) },
-        sustenance: { ts: start.getTime() - 70 * 60_000, key: dayKey(start) },
+        'day-proposal': { ts: start.getTime() - 70 * 60_000, key: dayKey(start) },
       },
     }
     const base = start.getTime() - total * 60_000
     for (let i = 0; i < total; i++) {
       const m = oldMsg(i, base + i * 60_000)
-      /* the newest row is that delivered brief card — same id/ts, so every
-         window and cursor assertion below is untouched */
+      /* the newest row is that delivered brief card, and the one before it
+         the day proposal — same ids/ts, so every window and cursor
+         assertion below is untouched */
       fakeDb.chat.set(
         m.id,
-        i === total - 1 ? { ...m, role: 'nudge' as const, nudgeType: 'morning-brief' as const } : m
+        i === total - 1
+          ? { ...m, role: 'nudge' as const, nudgeType: 'morning-brief' as const }
+          : i === total - 2
+            ? {
+                ...m,
+                choices: [{ id: 'day-use', label: 'use this day', reply: 'propose today again' }],
+              }
+            : m
       )
     }
     fakeDb.blocks.set('b-anchor', {
@@ -5079,8 +5109,7 @@ describe('paged boot hydration (#250 phase 2)', () => {
       calendarRefs: [],
       estimateSource: 'user',
     })
-    /* the meal block the burned sustenance key answers to — without it the
-       #299 heal reads the key as an undelivered pass and re-arms it */
+    /* a lunch already on the day, as a lived-in profile has */
     fakeDb.blocks.set('b-lunch', {
       id: 'b-lunch',
       title: 'Lunch',
@@ -5364,7 +5393,7 @@ describe('honest fallback copy per failure class (#153)', () => {
 
   it('an unknown model id (404) points at the model name in Settings', async () => {
     await remoteFail(sdkErr(404))
-    expect(note().body).toMatch(/couldn't reach that model — check the model name in Settings/)
+    expect(note().body).toMatch(/that model was out of reach — check the model name in Settings/)
   })
 
   it('a refused request (400) says rejected — not busy, not unreachable', async () => {
@@ -5380,7 +5409,7 @@ describe('honest fallback copy per failure class (#153)', () => {
 
   it('an unclassifiable failure stays honest: could not reach, no diagnosis invented', async () => {
     await remoteFail(new Error('mystery'))
-    expect(note().body).toMatch(/couldn't reach the model just now/)
+    expect(note().body).toMatch(/the model was out of reach just now/)
   })
 
   it('a local 503 claims its retry truthfully — the SDK backoff really ran (#116)', async () => {
@@ -6017,6 +6046,7 @@ describe('#293 — plan mode scenario picker', () => {
 
   it("planMode 'off' keeps the one-pass place; 'always' proposes already at two", async () => {
     await fresh(TUE(9, 40))
+    await useTheDay() // dinner and the breather on the day, as the morning had them
     useMew.getState().updateSettings({ planMode: 'off' })
     await say(BRAINDUMP)
     expect(chat().some((m) => (m.scenarios?.length ?? 0) > 0)).toBe(false)
@@ -6308,7 +6338,7 @@ describe('#304 — the weekly planning ritual', () => {
     const pickers = chat().filter((m) => (m.scenarios?.length ?? 0) > 0)
     expect(pickers).toHaveLength(1)
     expect(pickers[0].scenarios!.length).toBeGreaterThanOrEqual(2)
-    expect(chat().filter((m) => (m.choices?.length ?? 0) > 0)).toHaveLength(0)
+    expect(askedChips()).toHaveLength(0)
     /* generation is read-only — the week is untouched until the pick */
     expect(useMew.getState().blocks).toBe(blocksBefore)
     /* the invite accepted into outcome learning */
@@ -6353,7 +6383,7 @@ describe('#304 — the weekly planning ritual', () => {
 
     /* ≤3 questions (keyless: zero) → ONE picker, ≥2 scenarios, all valid
        against the live week including all twelve meetings (zero overlaps) */
-    expect(chat().filter((m) => (m.choices?.length ?? 0) > 0)).toHaveLength(0)
+    expect(askedChips()).toHaveLength(0)
     const pickers = chat().filter((m) => (m.scenarios?.length ?? 0) > 0)
     expect(pickers).toHaveLength(1)
     const msg = pickers[0]
@@ -6426,7 +6456,7 @@ describe('#304 — the weekly planning ritual', () => {
     }
     await say('plan my week')
     expect(asked).toMatch(/^The options are on screen as clickable chips/)
-    const question = chat().find((m) => (m.choices?.length ?? 0) > 0)!
+    const question = askedChips()[0]
     expect(useMew.getState().blocks).toBe(blocksBefore)
 
     /* the answer arrives as the next user turn; the model closes with ONE propose */
@@ -6445,7 +6475,7 @@ describe('#304 — the weekly planning ritual', () => {
     scriptedModel.midTurn = null
 
     /* one question round (≤3 by recipe), one picker, nothing placed yet */
-    expect(chat().filter((m) => (m.choices?.length ?? 0) > 0)).toHaveLength(1)
+    expect(askedChips()).toHaveLength(1)
     const picker = chat().find((m) => (m.scenarios?.length ?? 0) > 0)!
     expect(picker.scenarios!.length).toBeGreaterThanOrEqual(2)
     expect(useMew.getState().blocks).toBe(blocksBefore)

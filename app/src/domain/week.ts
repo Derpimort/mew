@@ -258,12 +258,14 @@ export function contextMarkers(b: Block): string {
 export function proposeCaptureSlot(
   blocks: Block[],
   todayKey: string,
-  nowMin: number
+  nowMin: number,
+  /** the capture's stated length; the offer's slot holds all of it */
+  durationMin = 30
 ): { dayKey: string; startMin: number } | null {
   for (let i = 0; i <= 6; i++) {
     const key = addDaysKey(todayKey, i)
     const windowStart = i === 0 ? Math.max(nowMin + 15, 9 * 60) : 9 * 60
-    const slot = findFreeSlot(blocks, key, 30, windowStart)
+    const slot = findFreeSlot(blocks, key, durationMin, windowStart)
     if (slot) return { dayKey: key, startMin: slot.startMin }
   }
   return null

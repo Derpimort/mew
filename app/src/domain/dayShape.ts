@@ -89,11 +89,11 @@ export function dayShape(blocks: Block[], dayKey: string, fromMin = 0): DayShape
   }
   for (const b of missingBuffers.slice(0, 3)) {
     lines.push(
-      `${b.title.split('—')[0].trim()} ends ${fmtTime(b.endMin)} with no buffer — 15 min of review/notes right after keeps the decisions and resets stress`
+      `${b.title.split('—')[0].trim()} ends ${fmtTime(b.endMin)} straight into the next thing — 15 min of review/notes right after keeps the decisions and resets stress`
     )
   }
   if (!lines.length) {
-    lines.push('the shape reads well: rests where needed, no dead air, buffers in place')
+    lines.push('the shape reads well: rests where needed, the gaps put to use, buffers in place')
   }
   return { longestStreak, gaps, missingBuffers, lines }
 }

@@ -143,7 +143,7 @@ export const brainMock = () => ({
    offline so the keyless floor answers. Nothing touches the network. */
 export const scriptedModel = {
   chunks: [] as string[],
-  midTurn: null as null | ((exec: ToolExecutor) => void),
+  midTurn: null as null | ((exec: ToolExecutor) => void | Promise<void>),
   ctxToday: null as string | null,
   reset() {
     this.chunks = []
@@ -160,7 +160,7 @@ export const aiAdapterMock = () => ({
       scriptedModel.ctxToday = ctx.todayKey
       const [first, ...rest] = scriptedModel.chunks
       if (first) yield first
-      scriptedModel.midTurn?.(exec)
+      await scriptedModel.midTurn?.(exec)
       for (const c of rest) yield c
     },
   }),
