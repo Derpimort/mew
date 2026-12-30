@@ -120,16 +120,18 @@ if (wix !== expectedWix) {
 const shapeOk = `✓ ${conf} version ${version} is CalVer (YYYY.M.PATCH); MSI version ${wix} matches`
 
 // The updater's public key, for a build that publishes (--promotion, --tag): fails
-// while a signing key meets the placeholder, else returns the line to print, if any.
+// while a signing key meets an empty or placeholder key, else returns the line to
+// print, if any. Each line names which of the two it read.
 const PLACEHOLDER_PUBKEY = 'REPLACE_WITH_TAURI_SIGNER_PUBLIC_KEY'
 function checkUpdaterKey() {
   const pubkey = config.plugins?.updater?.pubkey
   if (pubkey !== PLACEHOLDER_PUBKEY && pubkey !== '') return null
+  const empty = pubkey === ''
   const signing =
     process.env.HAS_SIGNING_KEY === 'true' || !!process.env.TAURI_SIGNING_PRIVATE_KEY
   if (signing) {
     fail(
-      `${conf} plugins.updater.pubkey is still the placeholder while a signing key is ` +
+      `${conf} plugins.updater.pubkey is ${empty ? 'empty' : 'still the placeholder'} while a signing key is ` +
         `configured: CI would publish a signed latest.json that every installed MEW drops, ` +
         `since none can check its signature. Put the public half of the signing key (the ` +
         `.key.pub file \`tauri signer generate\` wrote beside the private key) in ` +
@@ -137,7 +139,7 @@ function checkUpdaterKey() {
     )
   }
   return (
-    `• ${conf} plugins.updater.pubkey is the placeholder and no signing key is configured: ` +
+    `• ${conf} plugins.updater.pubkey is ${empty ? 'empty' : 'the placeholder'} and no signing key is configured: ` +
     `this build cannot self-update (a new version installs from a fresh download).`
   )
 }
