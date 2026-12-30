@@ -42,6 +42,8 @@ const slow = vi.hoisted(() => ({
   exporting: null as { tab: number; until: Promise<void>; reached: boolean } | null,
   /** the next launch read of tab `tab` fails */
   failRead: null as number | null,
+  /** the next import of tab `tab` fails before it reaches storage */
+  failImport: null as number | null,
   /** the next read of tab `tab`'s seat row fails (review n2r) */
   failSeatRead: null as number | null,
   /** tab `tab`'s next put-back mark removal (#303's last step) waits for
@@ -194,6 +196,10 @@ function ownStorage() {
             return port.exportJson()
           },
           importJson: async (...a: Parameters<typeof port.importJson>) => {
+            if (slow.failImport === tab) {
+              slow.failImport = null
+              throw new Error('the disk did not take it')
+            }
             const held = slow.importing
             if (held && !held.reached && !held.after) {
               held.reached = true
@@ -667,6 +673,7 @@ beforeEach(async () => {
   slow.importing = null
   slow.writes = null
   slow.failRead = null
+  slow.failImport = null
   slow.failSeatRead = null
   slow.failSaid = null
   slow.markReads.length = 0
@@ -2393,6 +2400,40 @@ describe('two-tabs: an import’s landing window closes where the seat cuts it (
     importing.answer()
     await confirming
     await landed()
+    await backInA(a)
+  })
+
+  /* the exits #289 did not add, each with its release (holdReleased): the
+     window closes on the store's own settings, and the tab works on */
+  it("a restore's import fails: the window closes, and A works on", async () => {
+    await profile()
+    const a = await openTab()
+    slow.failImport = tabNo.get(a)!
+    await a
+      .getState()
+      .importData(BACKUP)
+      .catch(() => {})
+    expect(slow.failImport, 'the import failed').toBeNull()
+    await backInA(a)
+  })
+
+  it("a put-back's import fails: the window closes, and A works on", async () => {
+    await profile()
+    const a = await openTab()
+    expect(await a.getState().importData(BACKUP)).toBe('restored')
+    await landed()
+    vi.setSystemTime(at(7, 5))
+    await a.getState().speak('block paperwork at 15:00 today')
+    await landed()
+    await tapPutBack(a)
+    const ask = lineWith(a.getState().chat, 'set-aside-')!
+    slow.failImport = tabNo.get(a)!
+    await a
+      .getState()
+      .pickChoice(ask.id, chipOf(ask, 'set-aside-')!.id)
+      .catch(() => {})
+    await landed()
+    expect(slow.failImport, 'the import failed').toBeNull()
     await backInA(a)
   })
 
