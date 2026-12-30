@@ -343,27 +343,33 @@ const records = createBrainSync({
     return `${b.url}|${b.token}|${s.brainSidecar}`
   },
   memory: () => useMew.getState().memory,
-  mergeEvents: async (day, events) => {
+  mergeEvents: async (day, merged) => {
+    /* The day keeps only its own events. A row of another kind or day, or
+       one reusing the id of a row kept elsewhere (a rule, a forget, another
+       day's event), is not its to write: storage keeps one row per id. */
+    const inDay = (event: MemoryEvent) => isDayEvent(event) && event.dayKey === day
     const current = useMew.getState().memory
-    const before = current.filter((event) => isDayEvent(event) && event.dayKey === day)
+    const elsewhere = new Set(current.filter((event) => !inDay(event)).map((event) => event.id))
+    const events = merged.filter((event) => inDay(event) && !elsewhere.has(event.id))
+    const before = current.filter(inDay)
     if (
       before.length === events.length &&
       before.every((event, i) => JSON.stringify(event) === JSON.stringify(events[i]))
     )
       return false
-    useMew.setState({
-      memory: [...current.filter((event) => !isDayEvent(event) || event.dayKey !== day), ...events],
-    })
+    useMew.setState({ memory: [...current.filter((event) => !inDay(event)), ...events] })
     await storage.putMemory(events)
     const kept = new Set(events.map((event) => event.id))
     const removed = before.filter((event) => !kept.has(event.id)).map((event) => event.id)
     if (removed.length) await storage.deleteMemory(removed)
     return true
   },
-  mergeSummaries: async (week, events) => {
+  mergeSummaries: async (week, merged) => {
     const current = useMew.getState().memory
     const inWeek = (event: MemoryEvent) =>
       event.kind === 'weekly_summary' && isoWeekKey(event.dayKey) === week
+    const elsewhere = new Set(current.filter((event) => !inWeek(event)).map((event) => event.id))
+    const events = merged.filter((event) => inWeek(event) && !elsewhere.has(event.id))
     const before = current.filter(inWeek)
     if (
       before.length === events.length &&
