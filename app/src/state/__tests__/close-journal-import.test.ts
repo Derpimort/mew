@@ -17,10 +17,14 @@ import { dayKey } from '../../domain/time'
 import { aiAdapterMock, brainMock, desktopMock, notifyMock } from './storeHarness'
 import { memStorage } from './memStorage'
 
-/* the restore's way back, kept on this device's disk across starts */
-const disk = vi.hoisted(() => ({ snapshots: new Map<string, string>() }))
+/* the restore's way back, kept on this device's disk across starts. Only
+   the desktop keeps it there: on the web it lives in the tab that made it
+   (task 77, H8), so a row that puts back from a later start runs as the
+   desktop (`tauri`) */
+const disk = vi.hoisted(() => ({ snapshots: new Map<string, string>(), tauri: false }))
 vi.mock('../../adapters/desktop', () => ({
   ...desktopMock(),
+  isTauri: () => disk.tauri,
   writeRestoreSnapshot: async (json: string, which = 'restore') => {
     disk.snapshots.set(which, json)
     return true
@@ -181,6 +185,7 @@ async function weekStands({ useMew }: Started, want: string) {
 beforeEach(async () => {
   hook.beforeLoad = null
   disk.snapshots.clear()
+  disk.tauri = false
   ls = memStorage()
   vi.stubGlobal('localStorage', ls)
   await new Promise<void>((done) => {
@@ -249,6 +254,7 @@ describe('M1: a waiting journal goes with the copy an import replaces', { timeou
   })
 
   it('a put-back, with the journal of a start whose replay chunk was out and is in at the tap: the same', async () => {
+    disk.tauri = true // the put-back is a later start's
     const first = await start()
     expect(await first.useMew.getState().importData(BACKUP)).toBe('restored')
     await first.writesSettled()
@@ -262,6 +268,7 @@ describe('M1: a waiting journal goes with the copy an import replaces', { timeou
   })
 
   it('a put-back, with that journal and the chunk still out at the tap: the week from before the restore stands, and the journal goes with the copy', async () => {
+    disk.tauri = true // the put-back is a later start's
     const first = await start()
     expect(await first.useMew.getState().importData(BACKUP)).toBe('restored')
     await first.writesSettled()
