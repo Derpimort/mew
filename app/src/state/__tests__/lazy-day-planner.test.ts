@@ -178,6 +178,34 @@ describe('PLANNER slice 6 — the day planner loads after first paint', () => {
     }
   })
 
+  it('a removal while the planner chunk is out says how many it removed (task 132)', async () => {
+    vi.doMock('../../domain/dayProposal', () => {
+      throw new Error('chunk load failed')
+    })
+    try {
+      const { useMew } = await coldStore(TUE(9, 0), true)
+      const paperwork = {
+        id: 'pw',
+        title: 'Paperwork',
+        tag: 'work' as const,
+        dayKey: TODAY,
+        startMin: 14 * 60,
+        endMin: 15 * 60,
+        protected: false,
+        status: 'open' as const,
+        calendarRefs: [],
+        estimateSource: 'user' as const,
+      }
+      useMew.setState({ blocks: [paperwork] })
+      await useMew.getState().speak('remove paperwork')
+      const said = useMew.getState().chat.filter((m) => m.role === 'mew')
+      expect(said.at(-1)!.body).toBe('Removed — 1 block.')
+      expect(useMew.getState().blocks).toEqual([])
+    } finally {
+      vi.doUnmock('../../domain/dayProposal')
+    }
+  })
+
   it('no source file binds a value from the planner: the store reaches it through import() alone', () => {
     const SRC = path.resolve(__dirname, '../..')
     const PLANNER = path.join(SRC, 'domain/dayProposal')
