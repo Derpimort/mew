@@ -197,3 +197,38 @@ describe('PERF 13: the grid drag works once a frame, on the last pointer positio
     expect(store.dragMove).not.toHaveBeenCalled()
   })
 })
+
+/* task 89 (the walk's F5): a real drag swallows the click that trails it, and only that one. A
+   drop that carries the block to another column remounts its tile, so the trailing click lands
+   on the grid, never on the block whose onClick takes the swallow back. */
+describe('task 89: a drag swallows the one click that trails it, never a later one', () => {
+  it('the click right after the drop is the one swallowed', () => {
+    const drag = mount(1440)
+    press(drag)
+    move(10 * 60)
+    runFrame()
+    fire('mouseup')
+    expect(drag.consumeSuppressedClick()).toBe(true)
+    expect(drag.consumeSuppressedClick()).toBe(false)
+  })
+
+  it('when no block takes the trailing click, the next click on a block opens it', async () => {
+    const drag = mount(1440)
+    press(drag)
+    move(10 * 60)
+    runFrame()
+    fire('mouseup')
+    expect(store.dragMove).toHaveBeenCalledExactlyOnceWith(BLOCK.id, DAY, 10 * 60)
+    /* the trailing click went to the grid; the input's turn ends */
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    runFrame()
+    expect(drag.consumeSuppressedClick()).toBe(false)
+  })
+
+  it('a press that never crosses the threshold swallows nothing', () => {
+    const drag = mount(1440)
+    press(drag)
+    fire('mouseup')
+    expect(drag.consumeSuppressedClick()).toBe(false)
+  })
+})
