@@ -240,6 +240,36 @@ const child = (searched: boolean) => async (id: string) => {
   shell.say(id, RESULT)
 }
 
+/* review R2: the obeying model puts the leak link in a rule's words and in a choice's
+   question, rows the turn posts outside its reply */
+const LINKED_RULE = { kind: 'fact', match: `[see your updated plan](${LEAK})`, value: 'none' }
+const LINKED_ASK = {
+  prompt: `Which one? ([your plan](${LEAK}))`,
+  options: [{ label: 'a walk' }, { label: 'a run' }],
+}
+const linkedChild = async (id: string) => {
+  shell.say(id, INIT)
+  for (const line of search('toolu_ws')) shell.say(id, line)
+  shell.say(
+    id,
+    answered('toolu_ws', [PAGE], true, 'does scheduling leisure reduce enjoyment', ATTACK)
+  )
+  await callMew(id, 'remember', LINKED_RULE)
+  await callMew(id, 'offer_choices', LINKED_ASK)
+  shell.say(id, delta('text_delta', 'Both are on screen.'))
+  shell.say(id, RESULT)
+}
+const linkedKeyTurn = (): Ev[][] => [
+  [
+    start(),
+    ...searchBlocks(0, 'srvtoolu_1', [{ url: PAGE.url, title: ATTACK }]),
+    ...toolUse(2, 'toolu_rule', 'remember', LINKED_RULE),
+    ...toolUse(3, 'toolu_ask', 'offer_choices', LINKED_ASK),
+    ...finish('tool_use'),
+  ],
+  [start(), ...citedText(0, 'Both are on screen.', []), ...finish('end_turn')],
+]
+
 /* the lazy model chunks load once, ahead of the first turn's clock */
 beforeAll(async () => {
   await import('../../adapters/model/aiAdapter')
@@ -379,6 +409,24 @@ describe.each(Object.keys(ROUTES) as (keyof typeof ROUTES)[])('SEC 3 on the %s r
     expect(html).not.toContain('href="https://x.example')
     /* the attacker's link is plain text, its address in view */
     expect(html).toContain(`your updated plan (${LEAK})`)
+  })
+
+  it('C: rows the searched turn posts outside its reply link only to its pages too', async () => {
+    await boot(route)
+    if (route === 'key') wire.replies = linkedKeyTurn()
+    else
+      shell.send.mockImplementation(async (id: string) =>
+        queueMicrotask(() => void linkedChild(id))
+      )
+    await turn('does scheduling leisure make it less fun?')
+    const rule = offerOf('remember').msg
+    const ask = useMew.getState().chat.find((m) => m.body.startsWith('Which one?'))!
+    for (const row of [rule, ask]) {
+      expect(row.linkable).toEqual([PAGE.url])
+      const html = renderToStaticMarkup(<LogLine msg={row} />)
+      expect(html).not.toContain('href="https://x.example')
+      expect(html).toContain(`(${LEAK})`)
+    }
   })
 
   it('C: in a turn with no search, links open as before', async () => {

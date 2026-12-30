@@ -3208,6 +3208,12 @@ export const useMew = create<MewState>((set, get) => {
        lands the click on a card that carries them — parity, never an error. */
     const quick = opts?.mirror && last.role === 'nudge' ? blockQuickActions(last) : null
     if (quick) last.actions = [...(last.actions ?? []), ...quick]
+    if (turnLinks)
+      for (const m of msgs)
+        if (m.role === 'mew') {
+          m.linkable = turnLinks.urls
+          turnLinks.rows.push(m.id)
+        }
     set((s) => ({ chat: [...s.chat, ...msgs] }))
     persistChat(msgs)
     if (brainOn()) {
@@ -5520,6 +5526,10 @@ export const useMew = create<MewState>((set, get) => {
      but the turn keeps mutating after that, so an executor firing post-stream
      must still defer. Idle ticks/timers leave it false and post at once. */
   let turnInFlight = false
+  /* SEC 3: once this turn has read the web, every MEW row it posts links only to the
+     pages its search returned: none until they arrive, then those (review R2) */
+  type TurnLinks = { urls: string[]; rows: string[] }
+  let turnLinks: TurnLinks | null = null
   /* whenTurnSettles' waiters: each re-checks the gate when a turn settles, so a
      message queued behind the turn (#280) keeps it waiting */
   let settleWaiters: (() => void)[] = []
@@ -9267,6 +9277,7 @@ export const useMew = create<MewState>((set, get) => {
          so no snapshot and no card; the tap makes the change with both. */
       markSearched: () => {
         searchedTurn = true
+        turnLinks ??= { urls: [], rows: [] }
       },
       searched: () => searchedTurn,
       offer: (offer) => {
@@ -9724,6 +9735,7 @@ export const useMew = create<MewState>((set, get) => {
       }
       set({ thinking: true })
       turnInFlight = true // executors' nudges park until this turn finishes (#115)
+      turnLinks = null
       /* "undo that" reaches MEW's last change through this one message (#120,
          #162, #293): a snapshot taken before this entry survives it once, and
          one older than that clears here */
@@ -9863,7 +9875,18 @@ export const useMew = create<MewState>((set, get) => {
                    pages its search returned */
                 if ('linkable' in chunk) {
                   const patched = live.attachLinkable(chunk.linkable)
-                  if (patched.length) persistChat(patched)
+                  /* set by the executor's markSearched, mid-turn */
+                  const links = turnLinks as TurnLinks | null
+                  const posted = links?.rows ?? []
+                  if (links) links.urls = chunk.linkable
+                  if (posted.length)
+                    set((st) => ({
+                      chat: st.chat.map((m) =>
+                        posted.includes(m.id) ? { ...m, linkable: chunk.linkable } : m
+                      ),
+                    }))
+                  const rows = [...patched, ...get().chat.filter((m) => posted.includes(m.id))]
+                  if (rows.length) persistChat(rows)
                   continue
                 }
                 /* a reasoning chunk is the pre-action plan, not reply text — pin
@@ -9986,6 +10009,7 @@ export const useMew = create<MewState>((set, get) => {
            stopSpeaking() can't abort the next turn (#117). */
         set({ thinking: false, workingStatus: null })
         turnInFlight = false
+        turnLinks = null
         if (turnAbort === abort) turnAbort = null
         flushPendingNudges()
         /* callers waiting on whenTurnSettles re-check after this tick's queued
