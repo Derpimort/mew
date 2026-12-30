@@ -261,3 +261,56 @@ describe('priority rank', () => {
     expect(below.drifts.map((d) => d.block.id)).toEqual(['pt'])
   })
 })
+
+describe('task 158: a budget weighs the items it would count', () => {
+  const prefs = [
+    budget('work', { unit: 'min', cap: 4 * 60 }),
+    budget('paperwork', { unit: 'min', floor: 210 }),
+  ]
+  /* 4h of work-tagged blocks, none of them titled "work" */
+  const week = [
+    block({ id: 'fb', title: 'Feature build', startMin: 9 * 60, endMin: 12 * 60 }),
+    block({ id: 'cr', title: 'Code review', startMin: 13 * 60, endMin: 14 * 60 }),
+  ]
+
+  it('a budget named for a tag speaks for every item that carries the tag, and no other', () => {
+    expect(plannerTermsFor(q('Design review', 'work'), prefs)?.budget?.match).toBe('work')
+    expect(plannerTermsFor(q('Walk after work', 'private'), prefs)?.budget).toBeUndefined()
+    /* a budget named for a title still speaks for that title */
+    expect(plannerTermsFor(q('paperwork', 'private'), prefs)?.budget?.match).toBe('paperwork')
+  })
+
+  it("a new work block past the work cap says so, a walk after work doesn't", () => {
+    const work = at(score(week, q('Design review', 'work'), prefs), TUE, 15 * 60)
+    expect(work.notes ?? []).toContainEqual({
+      kind: 'budget',
+      text: 'takes work past your 4h a week',
+      minutes: 60,
+    })
+    const walk = at(score(week, q('Walk after work'), prefs), TUE, 15 * 60)
+    expect((walk.notes ?? []).filter((n) => n.kind === 'budget')).toEqual([])
+  })
+
+  /* round 2, B1: the budget that names the title speaks before the one named
+     for its tag, in either order; the tag budget speaks for the rest */
+  it.each([
+    ['Email', 'work', ['work', 'email'], 'email'],
+    ['Gym', 'health', ['health', 'gym'], 'gym'],
+    ['Paperwork', 'private', ['life', 'paperwork'], 'paperwork'],
+    ['Feature build', 'work', ['work', 'email'], 'work'],
+  ] as const)('%s [%s] under %j: the %s budget speaks for it', (title, tag, names, who) => {
+    const both = names.map((m) => budget(m, { unit: 'min', cap: 120 }))
+    expect(plannerTermsFor(q(title, tag), both)?.budget?.match).toBe(who)
+    expect(plannerTermsFor(q(title, tag), [...both].reverse())?.budget?.match).toBe(who)
+  })
+
+  it('a gym cap holds under an earlier health floor: 3 sessions placed, not 5', () => {
+    const rules = [
+      budget('health', { unit: 'min', floor: 240 }),
+      budget('gym', { unit: 'count', cap: 3 }),
+    ]
+    const ctx: PlanCtx = { todayKey: MON, nowMin: EARLY, hours: HOURS, prefs: rules }
+    const items = [{ title: 'Gym', tag: 'health' as const, durationMin: 60, count: 2, upTo: 5 }]
+    expect(planAcross([], items, ctx).placed.filter((p) => p.title === 'Gym')).toHaveLength(3)
+  })
+})
