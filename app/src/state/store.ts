@@ -10746,7 +10746,7 @@ export const useMew = create<MewState>((set, get) => {
         const before = outsideNow()
         const read = (said: string) => {
           const after = outsideNow()
-          return modelCopy(said, after === before ? after : new Map([...before, ...after]))
+          return said ?? modelCopy(said, after === before ? after : new Map([...before, ...after]))
         }
         const said = run()
         return typeof said === 'string' ? read(said) : said.then(read)
