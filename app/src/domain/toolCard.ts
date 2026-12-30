@@ -97,6 +97,7 @@ const CLEAR_SCOPE: Record<string, string> = {
 const BASE_VERB: Record<string, string> = {
   plan: 'placing blocks',
   complete: 'marking it done',
+  uncomplete: 'opening it again', // task 88
   move: 'moving it',
   capture: 'jotting it down',
   clear: 'clearing the time',
@@ -138,6 +139,7 @@ const FORMATTERS: Record<string, (a: Record<string, unknown>) => ToolCardLabel> 
     return { verb: BASE_VERB.plan, target: where ? `${where}${more}` : undefined }
   },
   complete: (a) => ({ verb: BASE_VERB.complete, target: namedTarget(a.query) }),
+  uncomplete: (a) => ({ verb: BASE_VERB.uncomplete, target: namedTarget(a.query) }),
   move: (a) => {
     const what = namedTarget(a.query)
     const day = dayWord(a.toDayOffset, a.todayKey)

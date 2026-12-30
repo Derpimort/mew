@@ -686,7 +686,9 @@ export function WeekColumns() {
         {card ? (
           <BlockCard
             variant="dock"
-            block={card}
+            /* task 88: the dock shows the block as it is now, so a Done
+               tapped here turns the card to the done block's own actions */
+            block={allBlocks.find((b) => b.id === card.id) ?? card}
             isNow={live.current?.id === card.id}
             pinned={pinnedId === card.id}
             onClose={() => {
