@@ -127,7 +127,6 @@ export const desktopMock = () => ({
   writeBackup: async () => {},
   registerCloseFlush: () => {},
   backupPath: () => '',
-  datedBackupPath: () => '',
   safetyBackupPath: () => '',
   /* a plain browser: no disk to keep the copy from before the move on */
   writeSafetyBackup: async () => null,
@@ -156,7 +155,7 @@ export const desktopMock = () => ({
    store test that builds its missing shell from it (desktopShellOut) sees the
    whole of it. */
 export const SHELL_MISSING: Record<string, { args: unknown[]; answer: unknown }> = {
-  writeBackup: { args: ['{}'], answer: undefined },
+  writeBackup: { args: ['{}'], answer: false },
   writeSafetyBackup: { args: [async () => '{}'], answer: false },
   writeRestoreSnapshot: { args: ['{}'], answer: false },
   readRestoreSnapshot: { args: [], answer: 'reload' },

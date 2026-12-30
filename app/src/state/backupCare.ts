@@ -9,7 +9,7 @@
    while writes are refused, which a reload would drop), and the put-back of
    a cleared copy (its writes never wait on a chunk; only its line does). */
 
-import { datedBackupPath, writeBackup } from '../adapters/desktop'
+import { backupPath, writeBackup } from '../adapters/desktop'
 import { logger } from '../adapters/logger'
 import { backupLines } from './backupLines'
 
@@ -46,12 +46,12 @@ export async function pickedFile(
 /** DS-1 ruling 7: while mew-backup.json waits to be kept, today's dated copy
     keeps the week on disk. The one this profile wrote at an earlier start
     today (`own`, kept with the hold) is its own, so a restart rewrites it
-    (round 2, R2). Gives the path written and its file name, or null. */
+    (round 2, R2). The shell answers with the name it wrote: gives that
+    name and its display path, or null. */
 export async function datedCopy(
   json: () => Promise<string>,
   own: string | undefined
 ): Promise<{ path: string; file: string } | null> {
-  if ((await writeBackup(await json(), { datedOnly: true, own })) !== true) return null
-  const path = datedBackupPath()
-  return { path, file: path.slice(path.lastIndexOf('/') + 1) }
+  const file = await writeBackup(await json(), { datedOnly: true, own })
+  return typeof file === 'string' ? { path: backupPath(file), file } : null
 }

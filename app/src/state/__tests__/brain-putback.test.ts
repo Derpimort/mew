@@ -200,11 +200,11 @@ vi.mock('../../adapters/desktop', () =>
       },
       /* mew-backup.json, or (while a copy is owed, DS-1 ruling 7) today's
          dated copy alone, which leaves mew-backup.json as it is: the log
-         names which */
+         names which. A dated write answers with the name it wrote. */
       writeBackup: async (json: string, opts: { datedOnly?: boolean } = {}) => {
         if (opts.datedOnly) {
           h.ops.push('dated')
-          return true
+          return 'mew-backup-2026-06-10.json'
         }
         h.backup = json
         h.ops.push('write')

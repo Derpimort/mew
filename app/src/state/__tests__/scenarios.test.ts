@@ -246,7 +246,9 @@ vi.mock('../../adapters/desktop', () => ({
       desktopFake.dated.push(json)
       desktopFake.datedOwn.push(opts.own)
       desktopFake.ops.push('dated')
-      return true
+      /* a dated write answers with the name it wrote: today's */
+      const d = new Date()
+      return `mew-backup-${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}.json`
     }
     desktopFake.written.push(json)
     desktopFake.backup = json
@@ -272,11 +274,6 @@ vi.mock('../../adapters/desktop', () => ({
     closeFlushRef.all.push({ dirty, flush })
   },
   backupPath: (file = 'mew-backup.json') => `Documents/MEW/${file}`,
-  datedBackupPath: () => {
-    const d = new Date()
-    const day = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
-    return `Documents/MEW/mew-backup-${day}.json`
-  },
   /* MEMORY S6: the copy kept before the move, written once */
   safetyBackupPath: () => 'Documents/MEW/mew-backup-before-brain.json',
   writeSafetyBackup: async (json: () => Promise<string>) => {

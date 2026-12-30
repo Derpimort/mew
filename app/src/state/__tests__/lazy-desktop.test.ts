@@ -68,6 +68,14 @@ function fakeShell(files: Record<string, string> = {}) {
       remove: async (path: string) => {
         disk.delete(path)
       },
+      /* every copy goes to a temp file first and is renamed over its name
+         (#291's whole-file writer) */
+      rename: async (from: string, to: string) => {
+        const c = disk.get(from)
+        if (c == null) throw new Error(`ENOENT: ${from}`)
+        disk.delete(from)
+        disk.set(to, c)
+      },
     },
     path: {
       BaseDirectory: { Document: 6 },
@@ -137,7 +145,7 @@ describe('PERF 6 — the desktop calls, in a plain browser', () => {
   it('every call answers as the web always has, and the chunk is never asked for', async () => {
     const d: Desktop = await import('../../adapters/desktop')
     expect(d.isTauri()).toBe(false)
-    await expect(d.writeBackup('{}')).resolves.toBeUndefined()
+    await expect(d.writeBackup('{}')).resolves.toBeNull()
     await expect(d.writeSafetyBackup(async () => '{}')).resolves.toBeNull()
     await expect(d.writeRestoreSnapshot('{}')).resolves.toBeNull()
     await expect(d.readRestoreSnapshot('put-back')).resolves.toBeNull()
