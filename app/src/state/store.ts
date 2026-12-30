@@ -3572,6 +3572,8 @@ export const useMew = create<MewState>((set, get) => {
      the chip, for a fresh tap; one after it is finished from the mark, by
      a try a minute later or the next start, and never imported again. */
   let puttingBack: Promise<void> | null = null
+  /** puttingBack while it is a start's resume (resumePutBack) */
+  let resuming: Promise<void> | null = null
 
   /** `aside`: where the copy of what changed since is kept (a path on the
       desktop, `memory` until MEW closes, `tab` while this tab stays open),
@@ -3711,6 +3713,10 @@ export const useMew = create<MewState>((set, get) => {
       landed, the screen shows those tables, and the rest is tried again a
       minute later, with one line. */
   function putBack(msgId: string, id: string, confirmed = false): Promise<void> {
+    /* a start's resume runs first (a way back's tap in a following tab
+       starts one with the take-over): the tap is its own once that ends */
+    if (puttingBack && puttingBack === resuming)
+      return puttingBack.catch(() => {}).then(() => putBack(msgId, id, confirmed))
     puttingBack ??= ownerOp(
       (async () => {
         /* what this tab kept aside before, kept while nothing is put back */
@@ -4298,7 +4304,7 @@ export const useMew = create<MewState>((set, get) => {
     }
     if (puttingBack || !seated()) return
     let waiting: string | null = null
-    puttingBack = ownerOp(
+    resuming = puttingBack = ownerOp(
       (async () => {
         try {
           /* a vehicle with no mark reads the ledger's own guess instead */
@@ -4339,7 +4345,7 @@ export const useMew = create<MewState>((set, get) => {
             await endPutBack(id, brainRecordsOn() && brainPart)
           })
         } finally {
-          puttingBack = null
+          puttingBack = resuming = null
         }
       })()
     )

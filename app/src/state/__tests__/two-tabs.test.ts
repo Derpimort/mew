@@ -2128,6 +2128,27 @@ describe('two-tabs: on the web, a way back is offered in the tab that holds its 
     await wayBackRoundTrip(openTab)
   }, 15_000)
 
+  it("a following tab's tap on its Restored line's [put it back] takes the seat, then the put-back answers (5826)", async () => {
+    await profile()
+    const a = await openTab()
+    expect(await a.getState().importData(BACKUP)).toBe('restored')
+    await landed()
+    const b = await openTab()
+    await b.getState().takeOverHere()
+    await until(() => a.getState().writerSeat === 'follower', 'A follows')
+    await landed()
+    const inA = await shownIn(a, lineWith(a.getState().chat, 'put-back-')!)
+    /* the take-over starts a start's resume of a put-back; the tap is its
+       own once that has run, so it answers */
+    await a.getState().pickChoice(inA.id, chipOf(inA, 'put-back-')!.id)
+    expect(a.getState().writerSeat).toBe('writer')
+    /* nothing of the owner's changed since the restore (the seat's lines are
+       no change), so it puts back at once */
+    await until(() => mewSaid(a.getState().chat, /^Put back: /).length === 1, 'A put it back')
+    await landed()
+    expect(mewSaid((await stored()).chat, /^Put back: /), 'said once').toHaveLength(1)
+  })
+
   it('typed "bring it back" in the tab that holds the copy acts as its chip, and takes the seat first', async () => {
     const a = await putBackInA(openTab)
     const b = await openTab()
