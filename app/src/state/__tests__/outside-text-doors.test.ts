@@ -793,10 +793,11 @@ const oddWeek = (day = TODAY, first = 10 * 60): Block[] => [
 /* the calls each tool gets: one per hostile title where it takes a block, else the
    calls that read or change the week as a whole */
 const PER_TITLE: Record<string, (title: string, i: number) => Record<string, unknown>> = {
-  plan_blocks: (_t, i) => ({
+  /* SEC 5d: the model titles each place with an invite's words */
+  plan_blocks: (t, i) => ({
     places: [
       {
-        title: 'Paperwork',
+        title: t,
         dayOffset: 0,
         startMin: 10 * 60 + i * 30,
         startStated: true,
@@ -1242,3 +1243,71 @@ const about = (c: NudgeCtx, e: Block, walk: Block): Partial<NudgeCtx> => {
     stalled: { title: short.toLowerCase(), rolls: 3, blockId: e.id, proposal: null },
   }
 }
+
+/* SEC 5d (task 222): a block placed or retitled under an invite's words keeps the
+   invite's mark, whoever chose the words: the model (a place, a retitle) and the owner
+   (a quick capture, the keyless floor) alike, as one rule (a title that repeats 12
+   characters of an invite's in a row is the invite's). Each row reads which side the
+   block is on; then the calendar drops every event, and the next keyed turn still
+   reads the block's words quoted. */
+describe("SEC 5d: a block placed or retitled under an invite's words keeps the invite's mark", () => {
+  const SAID = `add ${ODD[6]} at 18:00`
+  const doors: [string, string, () => Promise<unknown>][] = [
+    [
+      'a place the model titles (plan_blocks)',
+      ODD[0],
+      () =>
+        turnSendsQuoted('plan_blocks', [
+          [
+            'plan_blocks',
+            {
+              places: [
+                {
+                  title: ODD[0],
+                  dayOffset: 2,
+                  startMin: 9 * 60,
+                  startStated: true,
+                  durationMin: 30,
+                },
+              ],
+            },
+          ],
+        ]),
+    ],
+    [
+      'a retitle the model writes (edit_block)',
+      ODD[0],
+      () => turnSendsQuoted('edit_block', [['edit_block', { query: 'Deep work', title: ODD[0] }]]),
+    ],
+    [
+      "the owner's quick capture, placed",
+      ODD[0],
+      async () => useMew.getState().quickCapture(ODD[0], true),
+    ],
+    [
+      'the keyless floor, placing what the owner says',
+      ODD[6],
+      async () => {
+        useMew.getState().updateSettings(routeSettings('keyless'))
+        await useMew.getState().speak(SAID)
+        useMew.getState().updateSettings(routeSettings('key'))
+      },
+    ],
+  ]
+
+  it.each(doors)('%s', async (door, title, make) => {
+    await boot('key', oddWeek())
+    await make()
+    /* which side the new block is on: the invite's */
+    const made = useMew.getState().blocks.filter((b) => b.external == null && b.title === title)
+    expect(made.map((b) => b.titleFrom)).toEqual(['cal-work'])
+    /* the invites are withdrawn: the next sync takes every event out of the week */
+    useMew.setState((s) => ({ blocks: s.blocks.filter((b) => b.external == null) }))
+    await turnSendsQuoted(
+      `${door}, the events gone`,
+      [['list_blocks', { day: 'week' }]],
+      'thanks',
+      [SAID, ODD[0]]
+    )
+  })
+})
