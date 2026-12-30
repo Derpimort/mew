@@ -210,6 +210,7 @@ import {
   type ForgetArgs,
   type ListBlocksArgs,
   type MoveArgs,
+  type PlanningContextArgs,
   type OfferChoicesArgs,
   type ProposeScenariosArgs,
   type RelativeMoveArgs,
@@ -241,6 +242,7 @@ import {
   priorityOrder,
   rankOf,
 } from '../domain/planPrefs'
+import { budgetsReply, fitReply, planningContextText } from '../domain/planningContext'
 import {
   choicesActive,
   scenariosActive,
@@ -6398,6 +6400,27 @@ export const useMew = create<MewState>((set, get) => {
     return `Day shape (${label}, from ${fmtTime(fromMin)}): ${shape.lines.join(' · ')}${load}`
   }
 
+  /* get_planning_context (PLANNER slice 3): priorities, the week's budget
+     ledger, and each day's calendar load and fit — read-only like
+     execAnalyze, no snapshot. The keyless "does today fit?" and "how is
+     personal time this week?" read the same pure functions (`reply`). */
+  function execPlanningContext(args: PlanningContextArgs): string {
+    const s = get()
+    const inp = {
+      blocks: s.blocks,
+      prefs: activePrefsFrom(s.memory, brainIsOn(s.settings) ? s.brainPrefs : null),
+      todayKey: dayKey(new Date(s.nowMs)),
+      hours: plannableOf(s.settings),
+      /* today's fit measures the rest of the day, from now */
+      nowMin: minOfDay(new Date(s.nowMs)),
+    }
+    const dayOffset = Math.min(13, Math.max(0, Math.round(args.dayOffset ?? 0)))
+    if (args.reply === 'fit') return fitReply(inp, dayOffset)
+    if (args.reply === 'budgets') return budgetsReply(inp, args.about)
+    const span = Math.min(7, Math.max(1, Math.round(args.span ?? 1)))
+    return planningContextText(inp, dayOffset, span)
+  }
+
   /* list_blocks (#333): MEW's eyes on the calendar — the itemized, addressable
      readout analyze lacks. Read-only like execAnalyze: reads the live week and
      hands it to the pure formatter, mutating nothing and taking no snapshot. */
@@ -6912,6 +6935,16 @@ export const useMew = create<MewState>((set, get) => {
         working('reading your week…')
         closeStreamRow()
         return runToolWithCard('analyze', { dayOffset: d }, () => execAnalyze(d)) // read-only: not an action
+      },
+      planningContext: (args) => {
+        working('reading your plan…')
+        closeStreamRow()
+        // read-only: not an action — no acted flag, no undo snapshot
+        return runToolWithCard(
+          'planningContext',
+          { dayOffset: args.dayOffset, span: args.span },
+          () => execPlanningContext(args)
+        )
       },
       listBlocks: (args) => {
         working('listing your blocks…')
