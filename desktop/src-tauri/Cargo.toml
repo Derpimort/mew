@@ -5,7 +5,7 @@ description = "MEW — My Entire Week, as a desktop shell around the local-first
 edition = "2021"
 
 [workspace]
-members = ["crates/mew-bridge", "crates/mew-chatgpt"]
+members = ["crates/mew-bridge", "crates/mew-chatgpt", "crates/mew-agent"]
 
 [lib]
 name = "mew_desktop_lib"
@@ -49,6 +49,7 @@ serde = { version = "1", features = ["derive"] }
 tokio = { version = "1", features = ["sync", "time"] }
 mew-bridge = { path = "crates/mew-bridge" }
 mew-chatgpt = { path = "crates/mew-chatgpt" }
+mew-agent = { path = "crates/mew-agent" }
 keyring = { version = "3.6.3", features = ["apple-native", "sync-secret-service", "windows-native"] }
 uuid = { version = "1", features = ["v4"] }
 

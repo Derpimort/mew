@@ -22,6 +22,7 @@ vi.mock('../../adapters/notify', () => notifyMock())
 vi.mock('../../adapters/brain/gbrainHttp', () => brainMock())
 vi.mock('../../adapters/model/aiAdapter', () => aiAdapterMock())
 
+import { setLoggerSink } from '../../adapters/logger'
 import { mewNoteOf, useMew } from '../store'
 
 const pristine = useMew.getState()
@@ -56,11 +57,28 @@ const asides = () =>
     .chat.filter((m) => m.role === 'mew' && /^\(.*\)$/.test(m.body))
     .map((m) => m.body)
 
+/* every line the app-wide logger writes, by level */
+let logged: { level: string; head: string }[] = []
+const adapterLines = (level: string) =>
+  logged.filter((line) => line.level === level && line.head.includes('store/model/adapter'))
+
 beforeEach(() => {
   vi.useFakeTimers()
   scriptedModel.reset()
+  logged = []
+  const record =
+    (level: string) =>
+    (...args: unknown[]) =>
+      logged.push({ level, head: String(args[0]) })
+  setLoggerSink({
+    error: record('error'),
+    warn: record('warn'),
+    info: record('info'),
+    debug: record('debug'),
+  })
 })
 afterEach(() => {
+  setLoggerSink(null)
   vi.useRealTimers()
 })
 
@@ -91,6 +109,9 @@ describe('the keyless floor’s aside after a model failure', () => {
     expect(asides()).toEqual([
       '(Your plan is signed out: sign in again in Settings — I handled this one myself.)',
     ])
+    /* a handled, owner-facing line is an outcome, logged below error level */
+    expect(adapterLines('error')).toEqual([])
+    expect(adapterLines('info')).toHaveLength(1)
   })
 
   it('every other error keeps today’s wording', async () => {
@@ -101,5 +122,7 @@ describe('the keyless floor’s aside after a model failure', () => {
     await useMew.getState().speak('what is on today')
     await tick()
     expect(asides()).toEqual(['(the model was out of reach just now — I handled this myself.)'])
+    /* an unexplained failure stays an error, so its cause shows in devtools */
+    expect(adapterLines('error')).toHaveLength(1)
   })
 })
