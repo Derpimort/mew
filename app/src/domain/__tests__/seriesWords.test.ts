@@ -474,6 +474,28 @@ describe('the time each day really gets (F3)', () => {
     )
   })
 
+  /* reviewer-gate on round 3: the tap when no day has room says why, too */
+  it('tapped when no day has room: the line says why each keeps its time, and nothing moves', () => {
+    const now = { todayKey: TODAY, nowMin: 20 * 60 + 30 }
+    const today = [
+      ...daily('g', TODAY, 1, { title: 'Gym', startMin: 21 * 60, endMin: 22 * 60 }),
+      ...daily('r', TODAY, 1, { title: 'Reading', startMin: 21 * 60, endMin: 22 * 60 + 30 }),
+    ]
+    const m = seriesMove(today, 'g', [], HOURS, now)
+    expect(m.blocks).toBeNull()
+    expect(m.line).toBe(
+      "Tuesday Jun 9's free time has passed, so Gym stays where it is and still shares 21:00–22:00 with Reading."
+    )
+    const full = today.map((b) => (b.id === 'r-0' ? { ...b, startMin: HOURS.startMin } : b))
+    expect(seriesMove(full, 'g', [], HOURS, now).line).toBe(
+      'Tuesday Jun 9 is full around it, so Gym stays where it is and still shares 21:00–22:00 with Reading.'
+    )
+    /* with the clash gone, the days are clear */
+    expect(seriesMove(today.slice(0, 1), 'g', [], HOURS, now).line).toBe(
+      'Those days are clear now, so everything stays as it is.'
+    )
+  })
+
   it('at 19:00, both days move to 20:00, today included', () => {
     const c = seriesClash(reproB(), 'g', [], HOURS, { todayKey: TODAY, nowMin: 19 * 60 })!
     expect(c.moves.map((x) => [x.dayKey, x.startMin])).toEqual([

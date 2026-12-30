@@ -394,12 +394,22 @@ export function seriesMove(
   now: { todayKey: string; nowMin: number }
 ): { name: string; blocks: Block[] | null; line: string } {
   const c = seriesClash(blocks, seriesId, prefs, hours, now)
-  if (!c?.moves.length)
+  if (!c)
     return {
-      name: c?.name ?? '',
+      name: '',
       blocks: null,
       line: 'Those days are clear now, so everything stays as it is.',
     }
+  /* no day has room: each keeps its time, and the line says why (task 142) */
+  if (!c.moves.length) {
+    const why = keptWhy(c.stays, 'days')
+    const span = c.oneSpan ? `${fmtTime(c.startMin)}–${fmtTime(c.endMin)}` : 'time'
+    return {
+      name: c.name,
+      blocks: null,
+      line: `${why.charAt(0).toUpperCase()}${why.slice(1)}, so ${c.name} stays where it is and still shares ${span} with ${listOf(c.holders)}.`,
+    }
+  }
   /* each block gets exactly the span its move names */
   const to = new Map(c.moves.map((m) => [m.id, m]))
   return {
