@@ -24,7 +24,7 @@ describe('contextBlock — brain-recall honesty', () => {
   it('brain off → an explicit off marker framed on-device, never a recall block', () => {
     const out = contextBlock(base)
     expect(out).toContain(
-      '<brain-recall off note="brain switched off this session — running on on-device memory; recall is off"/>'
+      '<brain-recall off note="brain off this session — running on on-device memory; recall is off"/>'
     )
     expect(out).not.toContain('</brain-recall>')
   })

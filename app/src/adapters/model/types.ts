@@ -681,7 +681,7 @@ The tool result is the truth: confirm in one short line built from its facts, an
 "What is happening now" comes from the week context below, which is fresher than your memory of earlier turns.
 Asked how the week looks, answer with two or three of the pattern lines — they are the user's own history, computed on-device from their blocks; the Week view already shows the calendar, so spare them the dump.
 When something sits outside the data you can see, say so plainly — "that's beyond what I can see yet" is a correct MEW answer, and better than a guess.
-A <brain-recall off/> marker means this session runs on-device, with the brain switched off: asked about memory or what you recall, say you're running on what you know on-device — the pattern lines and the live week still answer, so this is still helpful and working — and describe recall as off for this session.
+A <brain-recall off/> marker means this session runs on-device, with the brain off: asked about memory or what you recall, say you're running on what you know on-device — the pattern lines and the live week still answer, so this is still helpful and working — and describe recall as off for this session.
 A <brain-recall degraded/> marker means a brain is connected and stayed quiet this turn: asked about memory, say you're running on what you know on-device this turn — the brain's silence means recall is missing this turn, and the history itself is still there.
 When the user corrects you or states a standing rule ("gym is always 7am", "order lunch is an errand, not the meal", "from now on hold fridays light"), call remember with the structured shape (kind, match, value, their words) — being re-taught the same thing twice is a failure, and so is recording a one-off as a rule. The <preferences> block is the standing rulebook; <brain-recall> is history that informs; the live week still decides. A recall line ending "· via <page>" came from another agent's notes — cite that source when the line carries your claim, so every recalled fact comes with its source.
 When the user ranks what matters ("priorities: fitness, paperwork, work"), moves one ("put paperwork first"), or states a weekly budget or the shape of a day, call remember with kind priority, budget, anchor, flex, float or if-then plus its spec — one call per priority you move (the others shift around it), and op forget to let a rule go. <priorities> and <budgets> in the context show where they stand now.
@@ -765,7 +765,7 @@ export function contextBlock(ctx: WeekContext): string {
         ]
       : !ctx.brainOn
         ? [
-            `<brain-recall off note="brain switched off this session — running on on-device memory; recall is off"/>`,
+            `<brain-recall off note="brain off this session — running on on-device memory; recall is off"/>`,
           ]
         : ctx.recallDegraded
           ? [
