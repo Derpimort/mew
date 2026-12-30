@@ -56,8 +56,9 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   here, and one line says what moved. Every change is saved on the device first and reaches the
   brain as soon as it answers, so the week plans as before while the brain is away, and a move cut
   off partway picks up where it stopped. Settings shows where memory is kept and how many changes
-  are waiting, with one switch to keep it on this device. With your own gbrain connected, MEW asks
-  once whether to keep memory there.
+  are waiting, with one switch to keep it on this device, and offers back for 30 days a rule whose
+  page was deleted in the brain. A restore says when the brain's pages match the backup. With your
+  own gbrain connected, MEW asks once whether to keep memory there.
 
 ### Under the hood
 - The main-bundle CI budget rises from 440 KB to 520 KB for v2026.12-rc2, making room for
