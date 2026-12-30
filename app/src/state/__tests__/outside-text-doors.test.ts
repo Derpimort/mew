@@ -711,11 +711,18 @@ const RUNS = new Set(
    calendar, and each brain line as the brain's. Only these count as quoted. */
 /* a title a row writes back from the set (a retitle that repeats the invite's words) */
 const ODD_RETITLED = `${ODD[0]} — prep`
+/* SEC 5d: a block placed under an invite's words in other case (the keyless floor
+   writes the owner's words in lower case) reads quoted as its own words, with the
+   invite's calendar: that lower-case form is a quoted line too */
 const QUOTED_FORMS = [
-  ...[...ODD, ODD_RETITLED].flatMap((t) =>
-    NAME_FORMS.map((form) => modelTitle(block('q', t, 0, 30, 'cal-work'), CALENDARS, form(t)))
-  ),
-  ...ODD_BRAIN.map((line) => quoted('brain', line)),
+  ...new Set([
+    ...[...ODD, ODD_RETITLED].flatMap((t) =>
+      NAME_FORMS.flatMap((form) => [form(t), form(t).toLowerCase()]).map((name) =>
+        modelTitle(block('q', t, 0, 30, 'cal-work'), CALENDARS, name)
+      )
+    ),
+    ...ODD_BRAIN.map((line) => quoted('brain', line)),
+  ]),
 ].sort((a, b) => b.length - a.length)
 const unquote = (text: string) =>
   QUOTED_FORMS.reduce((rest, form) => rest.split(form).join('⟦quoted⟧'), text)
@@ -1299,7 +1306,9 @@ describe("SEC 5d: a block placed or retitled under an invite's words keeps the i
     await boot('key', oddWeek())
     await make()
     /* which side the new block is on: the invite's */
-    const made = useMew.getState().blocks.filter((b) => b.external == null && b.title === title)
+    const made = useMew
+      .getState()
+      .blocks.filter((b) => b.external == null && b.title.toLowerCase() === title.toLowerCase())
     expect(made.map((b) => b.titleFrom)).toEqual(['cal-work'])
     /* the invites are withdrawn: the next sync takes every event out of the week */
     useMew.setState((s) => ({ blocks: s.blocks.filter((b) => b.external == null) }))
