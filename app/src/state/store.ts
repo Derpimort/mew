@@ -126,9 +126,11 @@ import {
   setBrainRecords,
   type BrainAdoption,
   type BrainMove,
+  type LedgerTimes,
 } from './brainSync'
 import { createGbrainHttp } from '../adapters/brain/gbrainHttp'
-import type { BrainPort } from '../adapters/brain/types'
+import type { BrainPage, BrainPort } from '../adapters/brain/types'
+import type { StateRef } from '../domain/memorySync'
 import type { BrainSyncStore, ChatDigest, KeptRule } from '../adapters/brain/syncStore'
 import { LEGACY_DIGESTS_MARKER } from '../adapters/storage-port'
 import {
@@ -139,9 +141,11 @@ import {
   condensedChatSlug,
   debriefPage,
   forgottenPrefPage,
+  forgottenRulePage,
   knownProjectsFrom,
   learnedRulePage,
   makeChatBatcher,
+  parsePrefBody,
   peopleFrom,
   prefPage,
   slugify,
@@ -208,13 +212,16 @@ import {
   onTrayAction,
   onUpdateReady,
   readBackup,
+  readRestoreSnapshot,
   hasBackup,
   keepBackup,
   registerCloseFlush,
+  restoreSnapshotPath,
   safetyBackupPath,
   setCaptureHotkey,
   updateTray,
   writeBackup,
+  writeRestoreSnapshot,
   writeSafetyBackup,
 } from '../adapters/desktop'
 import { trayShape, type TrayShape } from '../domain/tray'
@@ -304,22 +311,40 @@ import { planAcross, type PlanItem } from '../domain/planAcross'
 import type { ReplyPreviewCtx } from '../domain/replyPreview'
 import { createNotifier, type NotifyActionId } from '../adapters/notify'
 import { logger } from '../adapters/logger'
-import { googleAccount } from '../adapters/calendar/google'
 import {
   adoptOrphanedExternals,
   healAllDayBlocks,
   mergePull,
-  runSync,
   syncWindow,
-} from '../adapters/calendar/sync'
-import { icsToRemoteEvents } from '../adapters/calendar/ics'
+} from '../adapters/calendar/merge'
 import type { RemoteCalendar } from '../adapters/calendar/types'
 import { ReauthRequiredError } from '../adapters/calendar/types'
-import { seed } from './seed'
+import { firstUse, NOT_LOADED, SEED_LANDED } from './firstUse'
+import { trackWrites, writesSettled } from './pendingWrites'
+import { reloadMew, reloadOffer } from './reloadMew'
 import { isSeedRow } from '../domain/seedRow'
 import { printWeek, untouchedSeed } from './seedPrint'
 
-const storage: StoragePort & BrainSyncStore = createDexieStorage()
+/* PERF 1: the calendar's network side (Google, the two-way sync run, the .ics
+   reader) and the first-run seed load on first use, each in its own chunk. A
+   caller that finds the module already in goes on in the same turn. */
+const calendarLive = firstUse(() => import('../adapters/calendar/live'), 'runSync')
+const firstRunSeed = firstUse(() => import('./seed'), 'seed')
+
+/** The settings an owner moved off their defaults: a late seed fills only the
+    rest, so a choice made on a start without the seed is kept. */
+function ownSettings(saved: Settings | null | undefined): Partial<Settings> {
+  if (!saved) return {}
+  const defaults = DEFAULT_SETTINGS as unknown as Record<string, unknown>
+  return Object.fromEntries(
+    Object.entries(saved).filter(
+      ([key, value]) => JSON.stringify(value) !== JSON.stringify(defaults[key])
+    )
+  ) as Partial<Settings>
+}
+
+/* tracked, so "reload MEW" waits for what is in flight (state/pendingWrites.ts) */
+const storage: StoragePort & BrainSyncStore = trackWrites(createDexieStorage())
 const notifier = createNotifier() // native on the desktop shell, browser API on web (#168)
 const log = logger.withContext('store')
 
@@ -531,6 +556,120 @@ const records = createBrainSync({
 const BRAIN_RECORDS_YES = 'brain-records-yes'
 const BRAIN_RECORDS_HERE = 'brain-records-here'
 
+/* MEMORY S6b: the chip after a restore; its id names the snapshot it puts
+   back, so a chip from an earlier restore never puts back a later one */
+const PUT_BACK = 'put-back-'
+/* when something changed since the restore, the tap names it and this chip
+   confirms; and the chip that brings back what a put-back set aside */
+const SET_ASIDE = 'set-aside-'
+const BRING_BACK = 'bring-back-'
+
+/** The local data just after a restore, so a put-back can say what changed
+    here since: each row printed, and the restore line (chat after it is new). */
+interface SinceRestore {
+  at: number
+  msg: string
+  blocks: Record<string, string>
+  captures: Record<string, string>
+  memory: Record<string, string>
+}
+
+interface RestoreSnapshot {
+  json: string
+  memory: MemoryEvent[]
+  times: LedgerTimes | null
+  /** null until the restore it belongs to is done */
+  since: SinceRestore | null
+  /** for the copy a put-back keeps: what it set aside, in counts, said when
+      "bring it back" brings it ('' when not known) */
+  what: string
+}
+
+/** A row as text with its keys sorted, so the same row prints the same
+    however it was built (a row read back from a brain page has its keys in
+    another order). */
+function sortedJson(v: unknown): string {
+  if (v === null || typeof v !== 'object') return JSON.stringify(v) ?? 'null'
+  if (Array.isArray(v)) return `[${v.map((x) => sortedJson(x ?? null)).join(',')}]`
+  const o = v as Record<string, unknown>
+  return `{${Object.keys(o)
+    .filter((k) => o[k] !== undefined)
+    .sort()
+    .map((k) => `${JSON.stringify(k)}:${sortedJson(o[k])}`)
+    .join(',')}}`
+}
+
+/** Each row's print (FNV-1a over its JSON), by id. */
+function printRows(rows: readonly { id: string }[]): Record<string, string> {
+  const out: Record<string, string> = {}
+  for (const row of rows) {
+    const text = sortedJson(row)
+    let h = 0x811c9dc5
+    for (let i = 0; i < text.length; i++) h = Math.imul(h ^ text.charCodeAt(i), 0x01000193)
+    out[row.id] = (h >>> 0).toString(36)
+  }
+  return out
+}
+
+/** The chat messages after the restore line (by time, when that line is no
+    longer loaded). */
+/** The chat messages since the restore line, yours and MEW's, by time: a
+    reload orders chat by time, and lines of the same moment may change places.
+    A nudge is left out: a restore and a put-back replace chat, so hydrate
+    posts today's nudges again where their card is gone, with nothing anyone
+    did. So is the line a tap on "put it back" asks with. */
+function chatAfter(chat: readonly ChatMessage[], since: SinceRestore): number {
+  return chat.filter(
+    (m) =>
+      m.ts > since.at &&
+      m.id !== since.msg &&
+      m.role !== 'nudge' &&
+      !m.choices?.some((c) => c.id.startsWith(SET_ASIDE))
+  ).length
+}
+
+/** How many rows were added, changed or removed between two prints. */
+function printsChanged(then: Record<string, string>, now: Record<string, string>): number {
+  let n = 0
+  for (const [id, print] of Object.entries(now)) if (then[id] !== print) n++
+  for (const id of Object.keys(then)) if (!(id in now)) n++
+  return n
+}
+
+/** The snapshot `id` names, or null when it is gone (a reload on the web,
+    or a later restore replaced it). A snapshot is the backup shape, plus its
+    id and the brain ledger's times then (null while brain records were
+    off); `held` is the one this session holds. */
+async function snapshotFor(
+  id: string,
+  held: { id: string; json: string } | null,
+  which: 'restore' | 'put-back' = 'restore'
+): Promise<RestoreSnapshot | null> {
+  const json = held?.id === id ? held.json : await readRestoreSnapshot(which)
+  if (!json) return null
+  try {
+    const got = JSON.parse(json) as {
+      memory?: MemoryEvent[]
+      restoreSnapshot?: {
+        id?: string
+        times?: LedgerTimes | null
+        since?: SinceRestore
+        what?: string
+      }
+    }
+    if (got.restoreSnapshot?.id !== id) return null
+    return {
+      json,
+      memory: got.memory ?? [],
+      times: got.restoreSnapshot.times ?? null,
+      since: got.restoreSnapshot.since ?? null,
+      what: got.restoreSnapshot.what ?? '',
+    }
+  } catch {
+    return null
+  }
+}
+
 /** The one receipt line of the move (MEMORY S6). */
 function movedInLine({ rules, days }: BrainMove): string {
   const what = [
@@ -666,7 +805,11 @@ function pullLegacyChatDigests(): void {
    the brain once it answers. The plan comes from the pure merge rule
    (prefReplayPlan). A session ledger keyed by brain + rule + value makes each
    replay happen exactly once. Nothing is claimed unless the brain proves
-   reachable, so a down brain is simply retried on the next connect. */
+   reachable, so a down brain is simply retried on the next connect.
+   Task 72: the brain lists only its newest 30 preference pages, so a rule
+   that list leaves out is asked for by its own page before it is written,
+   and a launch with nothing changed writes nothing. A brain MEW has moved
+   into takes each rule as its record (mirrorOff). */
 const replayedPrefs = new Set<string>()
 function replayLocalPrefs(fromBrain: PrefPayload[]): void {
   const s = useMew.getState()
@@ -674,31 +817,90 @@ function replayLocalPrefs(fromBrain: PrefPayload[]): void {
   const plan = prefReplayPlan(s.memory, fromBrain)
   if (!plan.remember.length && !plan.forget.length) return
   const brainKey = effectiveBrainKey(s.settings)
+  const listed = new Set(fromBrain.map(prefKey))
   void (async () => {
     if (!(await brain.health())) return
-    let wrote = false
-    /* claim before the write (a concurrent replay can't double it), then confirm
-       the brain is still there: ingest never throws, so a brain that went away
-       mid-loop releases the claim and stops — the next reachable connect replays
-       it instead of the ledger remembering a write that never landed */
-    const replay = async (id: string, page: Parameters<typeof brain.ingest>[0]) => {
-      if (replayedPrefs.has(id)) return true
-      replayedPrefs.add(id)
-      await brain.ingest(page)
-      if (await brain.health()) return (wrote = true)
-      replayedPrefs.delete(id)
-      return false
+    const todo = [
+      ...plan.remember.map((p) => ({
+        p,
+        id: `${brainKey}|${prefKey(p)}|${p.value}`,
+        page: () => prefPage(p),
+      })),
+      ...plan.forget.map((p) => ({
+        p,
+        id: `${brainKey}|${prefKey(p)}|forgotten`,
+        page: () => forgottenPrefPage(p),
+      })),
+    ].filter((t) => !replayedPrefs.has(t.id))
+    if (!todo.length) return
+    /* claim before the write, so a concurrent replay can't double it; a
+       brain that went away releases what it did not take, and the next
+       reachable connect replays it instead of the ledger remembering a
+       write that never landed */
+    for (const t of todo) replayedPrefs.add(t.id)
+    const release = (from: number) => {
+      for (const t of todo.slice(from)) replayedPrefs.delete(t.id)
     }
-    for (const p of plan.remember)
-      if (!(await replay(`${brainKey}|${prefKey(p)}|${p.value}`, prefPage(p)))) return
-    for (const p of plan.forget)
-      if (!(await replay(`${brainKey}|${prefKey(p)}|forgotten`, forgottenPrefPage(p)))) return
+    let sent: number | null
+    try {
+      sent = await records.offWrite(
+        todo.map((t) => prefRef(t.p)),
+        { ifChanged: true }
+      )
+    } catch {
+      return release(0)
+    }
+    let wrote = !!sent
+    /* a brain MEW has not moved into takes the older pages; ingest never
+       throws, so the brain is asked whether it is still there after each */
+    if (sent === null)
+      for (const [i, t] of todo.entries()) {
+        if (!listed.has(prefKey(t.p)) && (await pageHolds(t.page().slug, t.p.value))) continue
+        await brain.ingest(t.page())
+        if (!(await brain.health())) return release(i)
+        wrote = true
+      }
     // re-read the brain's copy; no second replay, the ledger already holds these
     if (wrote)
       void brain.listPrefs().then((prefs) => {
         setBrainPrefs(prefs)
       })
   })()
+}
+
+/** Whether the brain's page at `slug` holds a rule with this value (a port
+    that cannot read a page holds nothing it can show). */
+async function pageHolds(slug: string, value: string): Promise<boolean> {
+  if (typeof brain.getPage !== 'function') return false
+  const page = await brain.getPage(slug).catch(() => null)
+  return !!page?.body && parsePrefBody(page.body)?.value === value
+}
+
+const prefRef = (p: Pick<PrefPayload, 'kind' | 'match'>): StateRef => ({
+  rec: 'preference',
+  key: prefKey(p),
+})
+/** a learned rule's page, for mirrorOff */
+const ruleOff = (rule: LearnedRule): [StateRef[], () => BrainPage[]] => [
+  [{ rec: 'learned_rule', key: rule.match }],
+  () => [learnedRulePage(rule)],
+]
+
+/** Task 72: with the switch off, a rule change still reaches a connected
+    brain. A brain MEW has moved into (it holds mew/meta) takes the rule's
+    record, as the outbox writes it, at its record's page; a brain never
+    moved takes the older page, as before. When the brain does not answer,
+    the rule stays here, and a standing rule goes with the next connect's
+    replay. */
+function mirrorOff(refs: StateRef[], older: () => BrainPage[]): Promise<void> {
+  return records.offWrite(refs).then(
+    async (sent) => {
+      if (sent === null) await Promise.all(older().map((p) => brain.ingest(p)))
+    },
+    (err: unknown) => {
+      log.warn('brain/off-write', { note: 'the change is kept on this device' }, err)
+    }
+  )
 }
 
 /** newest-first, deduped by kind+match — the standing rulebook, as data */
@@ -829,6 +1031,14 @@ export interface MewState {
       beat). Settings renders it so a dead built-in brain is visibly dead —
       the user can always answer "is my brain on?" (#249). */
   brainSidecar: SidecarStatus
+  /** Non-persisted (MEMORY S6b): the copy from before the last restore,
+      held for this session (on the desktop it is also on disk; on the web
+      it is gone after a reload). Its id names the chip that puts it back. */
+  restoreSnapshot: { id: string; json: string } | null
+  /** Non-persisted (MEMORY S6b): what the last put-back set aside, kept the
+      same way (on disk too on the desktop). Its id names the chip that
+      brings it back. */
+  putBackSnapshot: { id: string; json: string } | null
   /** Non-persisted (#71): the brain's copy of the standing rulebook, as last
       listed this session (null until a brain answers, or with the brain off).
       Mirrors the store's cache so the memory console can show brain-only rules. */
@@ -1058,8 +1268,9 @@ export interface MewState {
   updateSettings(patch: Partial<Settings>): void
   cycleVisibility(calId: string, tag: VisibleTag): void
   cycleDefaultTag(calId: string): void
-  /** Consume an exported .ics snapshot as external events (re-import updates). */
-  importIcs(fileName: string, text: string): void
+  /** Consume an exported .ics snapshot as external events (re-import updates).
+      Resolves once the file is in (the .ics reader loads on first use). */
+  importIcs(fileName: string, text: string): Promise<void>
   /** Full-state backup as JSON (API keys stripped — they stay on-device). */
   exportData(): Promise<string>
   /** Restore a backup, then re-hydrate the live store from storage. */
@@ -1093,6 +1304,11 @@ export interface MewState {
       endDayKey?: string
     }[]
   ): void
+
+  /** A part of MEW that loads on first use did not arrive (offline on the
+      web, or a chunk gone after an update): one positive line with the
+      "reload MEW" chip (state/reloadMew.ts), never twice in a row. */
+  noteNotLoaded(line: string): void
 
   /* ── power-user surface (#169/#170/#171), all additive ─────────────── */
   /** Open the command palette on a pane ('command' unless asked otherwise),
@@ -2293,6 +2509,294 @@ export const useMew = create<MewState>((set, get) => {
     if (brainOn()) claimBrainOffer(effectiveBrainKey(get().settings), ts)
     const known = knownProjectsFrom(get().blocks.map((x) => x.title)).keys()
     void brain.ingest(blockEventPage(b, kind, b.dayKey, atMin, known))
+  }
+
+  /* MEMORY S6b: put back the copy from before a restore: the local data,
+     and with brain records on, the brain's pages as they were. The steps
+     are kept in the brain ledger, so one cut off anywhere is finished by
+     the next tap or the next start: plan, import the snapshot, mark it
+     imported, then the ledger's part and the send. */
+  let puttingBack: Promise<void> | null = null
+
+  /** `aside`: where the copy of what changed since is kept (a path on the
+      desktop, `memory` until MEW closes, `tab` while this tab stays open),
+      or false when nothing was set aside. */
+  function putBackLine(kept: boolean, aside: false | 'tab' | 'memory' | string = false): string {
+    const keptLine = !aside
+      ? ''
+      : aside === 'tab'
+        ? ' What changed since is kept while this tab stays open, and one tap brings it back.'
+        : aside === 'memory'
+          ? ' What changed since is kept until MEW closes, and one tap brings it back.'
+          : ` What changed since is kept in ${aside}, and one tap brings it back.`
+    if (!kept) return `Put back: your data is as it was before the restore.${keptLine}`
+    const status = brainRecordsStatus()
+    if (status?.phase === 'read-only')
+      return `Put back: your data is as it was before the restore, and your brain holds memory from a newer MEW, so I keep it here until this app updates.${keptLine}`
+    return status?.phase === 'kept' && status.waiting === 0 && brainOn()
+      ? `Put back: your data and your brain's pages are as they were before the restore.${keptLine}`
+      : `Put back: your data is as it was before the restore, and your brain's pages follow as soon as it answers.${keptLine}`
+  }
+
+  /** The local data now, printed, for what a put-back would set aside. Memory
+      counts only this device's rows: what syncs in from another device is
+      the brain's, and a put-back keeps it. A row prints without its `by`:
+      the outbox stamping this device on a restored row changes nothing the
+      owner made. */
+  function printsNow(): Omit<SinceRestore, 'at' | 'msg'> {
+    const s = get()
+    const me = records.origin().by
+    return {
+      blocks: printRows(s.blocks),
+      captures: printRows(s.captures),
+      memory: printRows(
+        s.memory.filter((e) => !me || !e.by || e.by === me).map(({ by: _by, ...row }) => row)
+      ),
+    }
+  }
+
+  /** What a put-back of `snap` sets aside: what changed here since its
+      restore finished, counted (null when the restore never finished saying
+      so). Memory counts this device's own rows changed since, with brain
+      records on too: a change that reached the brain can still be one the
+      put-back dates over, and the copy keeps it either way. What the restore
+      itself queued for the brain is no change since. */
+  function setAsideSince(snap: RestoreSnapshot) {
+    const since = snap.since
+    if (!since) return null
+    const now = printsNow()
+    return {
+      blocks: printsChanged(since.blocks, now.blocks),
+      captures: printsChanged(since.captures, now.captures),
+      chat: chatAfter(get().chat, since),
+      memory: printsChanged(since.memory, now.memory),
+    }
+  }
+
+  /** What a put-back sets aside, in counts: "1 block and 2 chat messages". */
+  function asideWhat(aside: ReturnType<typeof setAsideSince>): string {
+    if (!aside) return ''
+    const n = (count: number, one: string) =>
+      count ? [`${count} ${one}${count === 1 ? '' : 's'}`] : []
+    const parts = [
+      ...n(aside.blocks, 'block'),
+      ...n(aside.captures, 'capture'),
+      ...n(aside.chat, 'chat message'),
+      ...n(aside.memory, 'memory change'),
+    ]
+    return parts.length > 1
+      ? `${parts.slice(0, -1).join(', ')} and ${parts.at(-1)}`
+      : (parts[0] ?? '')
+  }
+
+  /** The line a tap gets when a put-back would set something aside. */
+  function setAsideLine(aside: ReturnType<typeof setAsideSince>): string {
+    const where = isTauri()
+      ? ` in ${restoreSnapshotPath('put-back')}`
+      : ', for as long as this tab stays open'
+    const what = asideWhat(aside)
+    return `Putting it back sets aside what changed here since the restore${what ? `: ${what}` : ''}. I keep a copy of that first${where}, and one tap brings it back.`
+  }
+
+  /** A put-back chip whose snapshot is gone is no longer offered. */
+  function dropPutBackChip(msgId: string) {
+    const msg = get().chat.find((m) => m.id === msgId)
+    if (!msg?.choices) return
+    /* the message keeps its words and gives up its options: nothing is
+       offered here, so the two builders stay the only way options are given */
+    const { choices: _gone, ...updated } = msg
+    set((s) => ({ chat: s.chat.map((m) => (m.id === msgId ? updated : m)) }))
+    persistChat([updated])
+  }
+
+  /** A tap on "put it back": with something changed since the restore, the
+      first tap names it and the confirming tap (`confirmed`) acts. What it
+      sets aside is kept first, the way a restore keeps its snapshot. */
+  function putBack(msgId: string, id: string, confirmed = false): Promise<void> {
+    puttingBack ??= (async () => {
+      try {
+        const snap = await snapshotFor(id, get().restoreSnapshot)
+        if (!snap) return dropPutBackChip(msgId)
+        const aside = setAsideSince(snap)
+        const changed = !aside || aside.blocks + aside.captures + aside.chat + aside.memory > 0
+        if (changed && !confirmed) {
+          post([
+            choicesMsg(setAsideLine(aside), [
+              {
+                id: `${SET_ASIDE}${id}`,
+                label: 'put it back',
+                reply: 'put it back',
+                lasting: true,
+              },
+            ]),
+          ])
+          return
+        }
+        const asideId = uid()
+        const asideJson = JSON.stringify({
+          ...(JSON.parse(await storage.exportJson()) as Record<string, unknown>),
+          restoreSnapshot: { id: asideId, times: null, what: asideWhat(aside) },
+        })
+        set({ putBackSnapshot: { id: asideId, json: asideJson } })
+        const wrote = await writeRestoreSnapshot(asideJson, 'put-back')
+        const keptAt = wrote === null ? 'tab' : wrote ? restoreSnapshotPath('put-back') : 'memory'
+        const kept = brainRecordsOn() && snap.times !== null
+        if (kept) await records.planPutBack(id, snap.memory, snap.times!)
+        await importTables(snap.json, kept ? () => records.putBackImported() : undefined)
+        if (kept) await records.finishPutBack()
+        get().tick()
+        post([
+          changed
+            ? choicesMsg(putBackLine(kept, keptAt), [
+                {
+                  id: `${BRING_BACK}${asideId}`,
+                  label: 'bring it back',
+                  reply: 'bring it back',
+                  lasting: true,
+                },
+              ])
+            : mewMsg(putBackLine(kept)),
+        ])
+      } finally {
+        puttingBack = null
+      }
+    })()
+    return puttingBack
+  }
+
+  /** A tap on "bring it back": what a put-back set aside comes back as a
+      restore of that copy, with its own line and its own way back. */
+  async function bringBack(msgId: string, id: string) {
+    const snap = await snapshotFor(id, get().putBackSnapshot, 'put-back')
+    if (!snap) return dropPutBackChip(msgId)
+    await restoreFrom(
+      snap.json,
+      (brain) =>
+        `Brought back what the put-back set aside${snap.what ? `: ${snap.what}` : ''}.${brain ? ` ${brain}` : ''}`
+    )
+  }
+
+  /** While a way back from a restore is open, the typed words for it: its
+      tap, also after other messages. "undo that" stays the last change's. */
+  const TYPED_WAY_BACK = /^(?:put it back|undo the restore)[.!]?$/i
+  function typedWayBack(text: string): { msgId: string; choiceId: string } | null {
+    if (!TYPED_WAY_BACK.test(text.replace(/\s+/g, ' '))) return null
+    const chat = get().chat
+    for (let i = chat.length - 1; i >= 0; i--) {
+      const msg = chat[i]
+      const chip = msg.choices?.find((c) => c.id.startsWith(PUT_BACK) || c.id.startsWith(SET_ASIDE))
+      if (chip && choicesActive(chat, msg)) return { msgId: msg.id, choiceId: chip.id }
+    }
+    return null
+  }
+
+  /** Replace the tables with `json` and hydrate them: the one way a
+      restore, a put-back and a file come in, so each runs DS-1's lines
+      once. `imported` runs between the import and the hydrate (the brain's
+      put-back mark). */
+  async function importTables(json: string, imported?: () => Promise<void>) {
+    /* DS-1: a copy still owed to a declined offer stays owed */
+    const keepOwed = get().settings.backupHold === 'keep'
+    /* PERF 3: a restore replaces every table whole, a full write; the
+       hydrate after it makes the restored rows the base persistBlocks
+       compares with */
+    await storage.importJson(json)
+    if (imported) await imported()
+    importing = true
+    try {
+      await get().hydrate()
+    } finally {
+      importing = false
+    }
+    /* DS-1: a profile brought back by a tap (a restore, a put-back, a file)
+       is the owner's choice, so it answers any offer, and an offer's hold
+       never comes back with it, even in a copy taken while one was open */
+    const hold = keepOwed ? ('keep' as const) : undefined
+    heldBackup = null
+    const machine = get().settings
+    if (machine.backupHold !== hold || machine.backupOffer !== undefined)
+      await saveMachineSettings({ backupHold: hold, backupOffer: undefined })
+  }
+
+  /** Restore `json` with a way back: a snapshot of the local data first,
+      then the import, the brain's part, and one line with "put it back".
+      `say` gives that line's words, handed the brain's part of it. */
+  async function restoreFrom(json: string, say: (brain: string | null) => string) {
+    /* MEMORY S6b: the way back, kept before the import: the local copy as
+       it is now, with the brain ledger's times */
+    const kept = brainRecordsOn()
+    const id = uid()
+    const times = kept ? await records.times().catch(() => null) : null
+    const before = JSON.parse(await storage.exportJson()) as Record<string, unknown>
+    const snapshot = JSON.stringify({ ...before, restoreSnapshot: { id, times } })
+    set({ restoreSnapshot: { id, json: snapshot } })
+    await writeRestoreSnapshot(snapshot)
+    await importTables(json)
+    /* MEMORY S3: the brain gets the restored copy as new; nothing is retired */
+    if (kept) await records.restored().catch(() => {})
+    get().tick()
+    /* MEMORY S6: where the brain keeps memory, say where its pages stand */
+    const status = kept ? brainRecordsStatus() : null
+    const brain = !status
+      ? null
+      : status.phase === 'read-only'
+        ? `Your brain holds memory from a newer MEW, so I keep this restore here until this app updates.`
+        : status.phase === 'kept' && status.waiting === 0
+          ? `Your brain's pages for these records now match this backup.`
+          : `Your brain's pages for these records follow as soon as it answers.`
+    const line = choicesMsg(say(brain), [
+      { id: `${PUT_BACK}${id}`, label: 'put it back', reply: 'put it back', lasting: true },
+    ])
+    post([line])
+    /* what changes from here on is what a put-back would set aside */
+    const since: SinceRestore = { at: line.ts, msg: line.id, ...printsNow() }
+    const done = JSON.stringify({ ...before, restoreSnapshot: { id, times, since } })
+    set({ restoreSnapshot: { id, json: done } })
+    await writeRestoreSnapshot(done)
+  }
+
+  /** At start: a put-back cut off partway is finished; one whose snapshot
+      is gone (a reload on the web before it was imported) lets the restore
+      stand. Chips whose snapshot is gone are no longer offered. */
+  async function resumePutBack() {
+    for (const m of get().chat) {
+      if (!m.choices || !choicesActive(get().chat, m)) continue
+      for (const chip of m.choices) {
+        const [prefix, held, which] = chip.id.startsWith(BRING_BACK)
+          ? ([BRING_BACK, get().putBackSnapshot, 'put-back'] as const)
+          : chip.id.startsWith(SET_ASIDE)
+            ? ([SET_ASIDE, get().restoreSnapshot, 'restore'] as const)
+            : chip.id.startsWith(PUT_BACK)
+              ? ([PUT_BACK, get().restoreSnapshot, 'restore'] as const)
+              : [null, null, null]
+        if (prefix && !(await snapshotFor(chip.id.slice(prefix.length), held, which)))
+          dropPutBackChip(m.id)
+      }
+    }
+    if (puttingBack || !brainRecordsOn()) return
+    puttingBack = (async () => {
+      try {
+        const p = await records.putBackState()
+        if (!p) return
+        if (p.stage === 'planned') {
+          const snap = await snapshotFor(p.id, get().restoreSnapshot)
+          if (snap) {
+            await importTables(snap.json, () => records.putBackImported())
+          } else if (!(await records.putBackLanded())) {
+            /* gone before its import (a reload on the web): the restore stands */
+            return await records.dropPutBack()
+          }
+        }
+        await records.finishPutBack()
+        get().tick()
+        post([mewMsg(putBackLine(true))])
+      } finally {
+        puttingBack = null
+      }
+    })()
+    await puttingBack.catch((err) =>
+      log.warn('restore/put-back', { note: 'the next start finishes it' }, err)
+    )
   }
 
   /* MEMORY S6: with your own gbrain, MEW asks once whether the brain keeps
@@ -4780,6 +5284,8 @@ export const useMew = create<MewState>((set, get) => {
     blocks: Block[]
     captures: Capture[]
     memory: MewState['memory']
+    /** the brain's list as the step found it (switch off; M11) */
+    brainPrefs: PrefPayload[] | null
   } | null = null
   /* the owner's very next message reaches MEW's last change (#120): a change
      made in a turn (typed, keyed or a picked chip) or by a tap outside any turn
@@ -4790,7 +5296,12 @@ export const useMew = create<MewState>((set, get) => {
   let snapshotHolds = false
   function snapshotForUndo() {
     const s = get()
-    preMutationSnapshot = { blocks: s.blocks, captures: s.captures, memory: s.memory }
+    preMutationSnapshot = {
+      blocks: s.blocks,
+      captures: s.captures,
+      memory: s.memory,
+      brainPrefs,
+    }
     snapshotHolds = true
     undoLeft = null
   }
@@ -6762,7 +7273,7 @@ export const useMew = create<MewState>((set, get) => {
        sides (slug = kind+match in the brain; newest event wins locally) */
     logMemory({ kind: 'preference', dayKey: dayKey(new Date(get().nowMs)), pref })
     if (brainOn() && !brainRecordsOn()) {
-      void brain.ingest(prefPage(pref)).then(() => refreshBrainPrefs())
+      void mirrorOff([prefRef(pref)], () => [prefPage(pref)]).then(() => refreshBrainPrefs())
     }
     return `Remembered — ${pref.match} ${pref.value}.`
   }
@@ -6802,7 +7313,9 @@ export const useMew = create<MewState>((set, get) => {
     })
     /* MEMORY S3: with brain records on, the outbox carries the change */
     if (brainOn() && !brainRecordsOn())
-      void brain.ingest(forgottenPrefPage(pref)).then(() => refreshBrainPrefs())
+      void mirrorOff([prefRef(pref)], () => [forgottenPrefPage(pref)]).then(() =>
+        refreshBrainPrefs()
+      )
     else refreshBrainPrefs()
   }
 
@@ -6813,7 +7326,125 @@ export const useMew = create<MewState>((set, get) => {
     const today = dayKey(new Date(get().nowMs))
     for (const pref of prefs) logMemory({ kind: 'preference', dayKey: today, pref })
     if (brainOn() && !brainRecordsOn())
-      void Promise.all(prefs.map((p) => brain.ingest(prefPage(p)))).then(() => refreshBrainPrefs())
+      void mirrorOff(prefs.map(prefRef), () => prefs.map(prefPage)).then(() => refreshBrainPrefs())
+  }
+
+  /** M11 (task 72): an undo with the switch off and the brain on. The step's
+      mirror left its copy of each rule it touched on the brain, and a rule
+      the brain lists that nothing here decides stays in force. So each rule
+      the undo touched goes back on the brain as it stood before the step:
+      as this device holds it; let go where it is let go here; the brain's
+      own earlier copy where only the brain held it; and let go where nothing
+      held it. That last kind also leaves a tombstone here, as a forget does,
+      so the rule stays out while the brain does not answer and the next
+      replay lets the brain's copy go. The rulebook reads the same at once,
+      and the brain is read again once the pages are sent.
+      A learned rule the step confirmed goes back the same way: as this
+      device held it before the step, or let go where it held none (only a
+      confirm writes a learned rule to the brain while off, so a rule only the
+      brain held is not one the step touched). The brain's learned rules are
+      not read while off, so a let-go needs no tombstone here unless the brain
+      does not answer: then a dismissal keeps the rule out at the switch-on,
+      newer than the step's copy. For the same reason, a rule or preference
+      the undo put back is written here again when the brain does not answer:
+      the row the undo put back had landed, so only a newer one outranks the
+      step's copy at the switch-on.
+      A brain MEW has moved into takes each as its record, the brain's own
+      copy too (written as this device's, as the move writes an older copy it
+      takes); a brain never moved takes the older pages. */
+  function undoOffMirror(
+    snap: { memory: MemoryEvent[]; brainPrefs: PrefPayload[] | null },
+    touched: Map<string, Pick<PrefPayload, 'kind' | 'match'>>,
+    rules: ReadonlySet<string> = new Set()
+  ): void {
+    const { live, tombstoned } = localPrefState(snap.memory)
+    const here = new Map(live.map((p) => [prefKey(p), p]))
+    const before = new Map((snap.brainPrefs ?? []).map((p) => [prefKey(p), p]))
+    const now = get().nowMs
+    const today = dayKey(new Date(now))
+    const refs: StateRef[] = []
+    /* for a brain never moved: the older pages */
+    const pages: BrainPage[] = []
+    /* the brain's own earlier copies, for their records */
+    const theirs: MemoryEvent[] = []
+    let cache = brainPrefs
+    /* what the undo put back here: written again if the brain does not answer */
+    const prefsBack: PrefPayload[] = []
+    const rulesBack: LearnedRule[] = []
+    for (const [key, ref] of touched) {
+      const mine = here.get(key)
+      const copy = tombstoned.has(key) ? undefined : before.get(key)
+      if (cache) cache = [...cache.filter((p) => prefKey(p) !== key), ...(copy ? [copy] : [])]
+      if (mine) {
+        refs.push(prefRef(mine))
+        pages.push(prefPage(mine))
+        prefsBack.push(mine)
+      } else if (copy) {
+        refs.push(prefRef(copy))
+        theirs.push({
+          id: `${key}@${now.toString(36)}`,
+          ts: now,
+          kind: 'preference',
+          dayKey: today,
+          pref: copy,
+        })
+        pages.push(prefPage(copy))
+      } else {
+        if (!tombstoned.has(key))
+          logMemory({
+            kind: 'forgotten_pref',
+            dayKey: today,
+            pref: { kind: ref.kind, match: ref.match, value: '', stated: '' },
+          })
+        refs.push(prefRef(ref))
+        pages.push(forgottenPrefPage(ref))
+      }
+    }
+    const unheld: string[] = []
+    for (const match of rules) {
+      const was = snap.memory.findLast(
+        (e) => (e.kind === 'learned_rule' || e.kind === 'dismissed_rule') && e.rule?.match === match
+      )
+      refs.push({ rec: 'learned_rule', key: match })
+      if (was?.kind === 'learned_rule' && was.rule) {
+        pages.push(learnedRulePage(was.rule))
+        rulesBack.push(was.rule)
+      } else {
+        pages.push(forgottenRulePage(match))
+        if (!was) unheld.push(match)
+      }
+    }
+    setBrainPrefs(cache)
+    void records
+      .offWrite(refs, { rows: theirs })
+      .then(async (sent) => {
+        if (sent === null) await Promise.all(pages.map((p) => brain.ingest(p)))
+      })
+      .catch((err: unknown) => {
+        keepUndoneHere({ out: unheld, rules: rulesBack, prefs: prefsBack }, today)
+        log.warn('brain/off-write', { note: 'the undo is kept on this device' }, err)
+      })
+      .then(() => refreshBrainPrefs())
+  }
+
+  /** M11: an undo the brain did not take, kept here newer than the step's
+      copy on the brain, so the switch-on sends it: a dismissal for each
+      learned rule the undo let go (`out`), and a fresh row for each learned
+      rule and preference it put back. Part of the undo (execUndo), so it
+      takes no snapshot of its own: one here would make the next "undo that"
+      take back the undo's own bookkeeping instead of the owner's last step. */
+  function keepUndoneHere(
+    undone: {
+      out: readonly string[]
+      rules: readonly LearnedRule[]
+      prefs: readonly PrefPayload[]
+    },
+    day: string
+  ): void {
+    for (const match of undone.out)
+      logMemory({ kind: 'dismissed_rule', dayKey: day, rule: { match } })
+    for (const rule of undone.rules) logMemory({ kind: 'learned_rule', dayKey: day, rule })
+    for (const pref of undone.prefs) logMemory({ kind: 'preference', dayKey: day, pref })
   }
 
   const rulebookNow = () => activePrefsFrom(get().memory, brainOn() ? brainPrefs : null)
@@ -7840,9 +8471,22 @@ export const useMew = create<MewState>((set, get) => {
     persistDeleteMemory(droppedMemIds)
     if (restoredMem.length) persistMemory(restoredMem) // bring back a deleted completion event (#334)
     /* a reversed `remember` must leave the standing rulebook as it was — the
-       local memory event is already gone above; refresh the brain-backed cache
-       too (the brain's own copy is append-only and not ours to retract here). */
-    if (droppedMemIds.length) refreshBrainPrefs()
+       local memory event is already gone above. With brain records on, the
+       outbox carries that to the brain; with the switch off, the brain holds
+       the mirror's copy, so the undo puts it back too (undoOffMirror). */
+    const touched = new Map<string, Pick<PrefPayload, 'kind' | 'match'>>()
+    const stepRows = s.memory.filter((x) => !snapMemIds.has(x.id))
+    for (const e of [...stepRows, ...restoredMem])
+      if ((e.kind === 'preference' || e.kind === 'forgotten_pref') && e.pref)
+        touched.set(prefKey(e.pref), e.pref)
+    /* the learned rules the step confirmed: the only learned-rule change
+       that reaches the brain with the switch off */
+    const rules = new Set(
+      stepRows.flatMap((e) => (e.kind === 'learned_rule' && e.rule ? [e.rule.match] : []))
+    )
+    if ((touched.size || rules.size) && brainOn() && !brainRecordsOn())
+      undoOffMirror(snap, touched, rules)
+    else if (droppedMemIds.length) refreshBrainPrefs()
 
     preMutationSnapshot = null // one step back; a second undo finds nothing new
 
@@ -8313,6 +8957,8 @@ export const useMew = create<MewState>((set, get) => {
     queuedSpeak: null,
     lastReferent: null,
     brainSidecar: 'off',
+    restoreSnapshot: null,
+    putBackSnapshot: null,
     brainPrefs: null,
 
     engine: { lastFired: {}, lastDriftBlockId: null },
@@ -8348,20 +8994,34 @@ export const useMew = create<MewState>((set, get) => {
          compared with (a restore or an import replaced the tables just
          before this load, so its full write is already done) */
       blocksStored(loaded.blocks)
-      if (loaded.blocks.length === 0 && loaded.memory.length === 0) {
-        const s = seed(new Date(nowFn()))
+      /* a fresh profile: the seed loads in its own chunk (PERF 1) */
+      const fresh = loaded.blocks.length === 0 && loaded.memory.length === 0
+      const seedChunk = fresh ? await firstRunSeed.load() : null
+      if (seedChunk) {
+        const s = seedChunk.seed(new Date(nowFn()))
+        /* a profile that started without its seed (it did not arrive) may
+           have settings and chat of its own by now: the owner's settings win
+           and the seed fills only what is still at its default, and their
+           chat stays ahead of the seed's */
         /* DS-1: the seed's print, so a later backup can tell an untouched
            seed; on the desktop the disk is held from the seed's first write
            until the offer below is answered, or finds no backup to offer */
         const settings: Settings = {
           ...s.settings,
+          ...ownSettings(loaded.settings),
           seedPrint: printWeek(s.blocks),
           ...(isTauri() ? { backupHold: 'offer' as const, backupOffer: LATEST_FILE } : {}),
         }
+        /* the reload offer an earlier start made for the seed is settled now
+           that the sample week is here */
+        const settled = loaded.chat
+          .filter((m) => m.nudgeType === 'reload' && m.body === NOT_LOADED.seed && !m.resolved)
+          .map((m) => ({ ...m, resolved: SEED_LANDED }))
+        const ownChat = loaded.chat.map((m) => settled.find((o) => o.id === m.id) ?? m)
         set({
           blocks: s.blocks,
           memory: s.memory,
-          chat: s.chat,
+          chat: [...ownChat, ...s.chat],
           chatHasEarlier: false, // a fresh seed IS the whole history
           settings,
           hydrated: true,
@@ -8373,7 +9033,7 @@ export const useMew = create<MewState>((set, get) => {
         await Promise.all([
           storage.putBlocks(s.blocks).catch(writeAllNext),
           storage.putMemory(s.memory),
-          storage.putChat(s.chat),
+          storage.putChat([...settled, ...s.chat]),
           storage.putSettings(settings),
         ]).catch(() => {})
         /* desktop first boot on an empty DB: a disk backup may hold the real
@@ -8469,6 +9129,10 @@ export const useMew = create<MewState>((set, get) => {
         })
         if (swept.adopted || healed.healed) persistBlocks(swept.blocks)
         if (cards.flipped.length) persistChat(cards.flipped)
+        /* a fresh profile whose seed did not arrive (offline on the web, or
+           gone after an update) starts as an empty returning one: MEW says
+           the sample week is one reload away while the page stays empty */
+        if (fresh) get().noteNotLoaded(NOT_LOADED.seed)
         /* DS-1: a backup that did not open at the seeded boot is tried again
            at each start, and offered once it opens */
         if (
@@ -8497,6 +9161,7 @@ export const useMew = create<MewState>((set, get) => {
          adopted before memory loaded) gets its offer now that memory exists */
       maybeBackfillBrain()
       maybeAskBrainRecords()
+      void resumePutBack().catch(() => {})
       /* nobody waits on hydrate to paint (App fires and forgets it); a caller
          that does (a test, a restore) gets both lazy chunks in, and with the
          planner the morning pass that waited for it has run: its re-run is
@@ -8638,6 +9303,10 @@ export const useMew = create<MewState>((set, get) => {
          same path as the tap, #94's pick-time re-check included — never a new
          ask or a thought for the inbox */
       syncTurnClock() // #96: one today for the parse, the executors and the model
+      /* MEMORY S6b: "put it back" or "undo the restore" while a restore's way
+         back is open is its tap, whatever was said since */
+      const wayBack = typedWayBack(trimmed)
+      if (wayBack) return get().pickChoice(wayBack.msgId, wayBack.choiceId)
       const typed = typedRemoveAnswer(get().chat, trimmed, get().nowMs)
       if (typed && 'choiceId' in typed) return get().pickChoice(typed.msgId, typed.choiceId)
       /* #139: any live chip, typed exactly as it reads on screen, is that chip's
@@ -9059,6 +9728,20 @@ export const useMew = create<MewState>((set, get) => {
       const choice = msg?.choices?.find((c) => c.id === choiceId)
       if (!msg || !choice) return
       if (!choicesActive(s.chat, msg)) return // picked or superseded — inert by law
+      /* MEMORY S6b: put back the copy from before the restore. The chip
+         stays until the put-back's own import replaces chat, so a put-back
+         cut off before then is finished by the next tap */
+      if (choice.id.startsWith(PUT_BACK) || choice.id.startsWith(SET_ASIDE)) {
+        const confirmed = choice.id.startsWith(SET_ASIDE)
+        const id = choice.id.slice((confirmed ? SET_ASIDE : PUT_BACK).length)
+        return putBack(msgId, id, confirmed).catch((err) =>
+          log.warn('restore/put-back', { note: 'the next tap or the next start finishes it' }, err)
+        )
+      }
+      if (choice.id.startsWith(BRING_BACK))
+        return bringBack(msgId, choice.id.slice(BRING_BACK.length)).catch((err) =>
+          log.warn('restore/bring-back', { note: 'the next tap tries again' }, err)
+        )
       set((st) => ({
         chat: st.chat.map((m) =>
           m.id === msgId
@@ -9419,7 +10102,7 @@ export const useMew = create<MewState>((set, get) => {
                changes nothing and spends no undo slot. */
             snapshotForUndo()
             logMemory({ kind: 'learned_rule', dayKey: todayKey, rule })
-            if (brainOn() && !brainRecordsOn()) void brain.ingest(learnedRulePage(rule))
+            if (brainOn() && !brainRecordsOn()) void mirrorOff(...ruleOff(rule))
             post([mewMsg("Got it — I'll just do that from now on.")])
             markUndoLeft()
           }
@@ -9852,6 +10535,12 @@ export const useMew = create<MewState>((set, get) => {
         case 'next-up:leave':
           decline()
           break
+        /* reload is a system offer, not an engine nudge — no outcome stats.
+           The reload waits for the store's pending writes, this offer's own
+           resolve (below) included (lazy-load rule 7). */
+        case 'reload:reload':
+          void reloadMew(writesSettled)
+          break
         /* update is a system offer, not an engine nudge — no outcome stats */
         case 'update:restart': {
           void applyUpdate().catch((err) => {
@@ -9899,6 +10588,9 @@ export const useMew = create<MewState>((set, get) => {
               return
             }
             try {
+              /* a file that reads as no backup takes the catch's path: the
+                 file kept, the offer answered, one line naming the file */
+              if (!readsAsBackup(json)) throw new Error('the offered file is not a MEW backup')
               await get().importData(json)
               heldBackup = null
             } catch (err) {
@@ -10369,7 +11061,7 @@ export const useMew = create<MewState>((set, get) => {
          unlike the forget below, where there is. */
       snapshotForUndo()
       logMemory({ kind: 'learned_rule', dayKey: dayKey(new Date(get().nowMs)), rule })
-      if (brainOn() && !brainRecordsOn()) void brain.ingest(learnedRulePage(rule))
+      if (brainOn() && !brainRecordsOn()) void mirrorOff(...ruleOff(rule))
       markUndoLeft()
     },
     forgetRule(match) {
@@ -10458,7 +11150,7 @@ export const useMew = create<MewState>((set, get) => {
           persistDeleteMemory(drop)
         }
         logMemory({ kind: 'learned_rule', dayKey: dayKey(new Date(get().nowMs)), rule })
-        if (brainOn() && !brainRecordsOn()) void brain.ingest(learnedRulePage(rule))
+        if (brainOn() && !brainRecordsOn()) void mirrorOff(...ruleOff(rule))
       }
       markUndoLeft()
     },
@@ -10790,56 +11482,33 @@ export const useMew = create<MewState>((set, get) => {
     },
 
     async importData(json: string) {
-      /* DS-1: a copy still owed to a declined offer stays owed */
-      const keepOwed = get().settings.backupHold === 'keep'
-      /* PERF 3: a restore replaces every table whole, a full write; the
-         hydrate after it makes the restored rows the base persistBlocks
-         compares with */
-      await storage.importJson(json)
-      importing = true
-      try {
-        await get().hydrate()
-      } finally {
-        importing = false
+      /* a file that reads as no backup changes nothing, before any snapshot
+         is kept, so an earlier restore's way back stays as it was */
+      if (!readsAsBackup(json)) {
+        post([mewMsg(NOT_A_BACKUP)])
+        return
       }
-      /* DS-1: a profile brought back by a tap (a restore, a put-back, a file)
-         is the owner's choice, so it answers any offer, and an offer's hold
-         never comes back with it, even in a copy taken while one was open */
-      const hold = keepOwed ? ('keep' as const) : undefined
-      heldBackup = null
-      const machine = get().settings
-      if (machine.backupHold !== hold || machine.backupOffer !== undefined)
-        await saveMachineSettings({ backupHold: hold, backupOffer: undefined })
-      /* MEMORY S3: the brain gets the restored copy as new; nothing is retired */
-      const kept = brainRecordsOn()
-      if (kept) await records.restored().catch(() => {})
-      get().tick()
-      /* MEMORY S6: where the brain keeps memory, say where its pages stand */
-      const status = kept ? brainRecordsStatus() : null
-      const brain = !status
-        ? ''
-        : status.phase === 'read-only'
-          ? ` Your brain holds memory from a newer MEW, so I keep this restore here until this app updates.`
-          : status.phase === 'kept' && status.waiting === 0
-            ? ` Your brain's pages for these records now match this backup.`
-            : ` Your brain's pages for these records follow as soon as it answers.`
-      post([
-        mewMsg(
-          `Restored — the week, captures, chat, and memory are back.${brain} Keys stay per-device; check Settings if the brain needs one.`
-        ),
-      ])
+      await restoreFrom(json, (brain) =>
+        !brain
+          ? `Restored — the week, captures, chat, and memory are back. Keys stay per-device; check Settings if the brain needs one.`
+          : `Restored. ${brain} The week, captures, chat, and memory are back; keys stay per-device, so check Settings if the brain needs one.`
+      )
     },
 
-    importIcs(fileName: string, text: string) {
+    async importIcs(fileName: string, text: string) {
+      /* the .ics reader is in the calendar chunk; a pick while it can't load
+         says so once, and the next pick loads it */
+      const live = calendarLive.ready() ?? (await calendarLive.load())
+      if (!live) return get().noteNotLoaded(NOT_LOADED.calendarFile)
       const s = get()
       const now = new Date(s.nowMs)
       const win = syncWindow(now)
       const windowStart = fromDayKey(win.startKey)
       const windowEnd = fromDayKey(win.endKey)
-      let result: ReturnType<typeof icsToRemoteEvents>
+      let result: ReturnType<typeof live.icsToRemoteEvents>
       try {
         const probableOwner = /@/.test(fileName) ? fileName.replace(/\.ics$/i, '') : undefined
-        result = icsToRemoteEvents(text, '', windowStart, windowEnd, probableOwner) // calId set below
+        result = live.icsToRemoteEvents(text, '', windowStart, windowEnd, probableOwner) // calId set below
       } catch {
         post([mewMsg(`That file didn't read as a calendar (.ics) — is it the right export?`)])
         return
@@ -10895,7 +11564,12 @@ export const useMew = create<MewState>((set, get) => {
       if (!s.settings.googleClientId.trim()) return
       set({ connecting: true, syncError: null })
       try {
-        const acct = googleAccount(s.settings.googleClientId.trim())
+        const live = calendarLive.ready() ?? (await calendarLive.load())
+        if (!live) {
+          set({ syncError: NOT_LOADED.calendarSync })
+          return
+        }
+        const acct = live.googleAccount(s.settings.googleClientId.trim())
         await acct.authorize(true)
         const all = await acct.listCalendars()
         const connected = new Set(s.settings.calendars.map((c) => c.id))
@@ -10912,9 +11586,14 @@ export const useMew = create<MewState>((set, get) => {
       if (!s.settings.googleClientId.trim()) return
       set({ connecting: true, syncError: null })
       try {
+        const live = calendarLive.ready() ?? (await calendarLive.load())
+        if (!live) {
+          set({ syncError: NOT_LOADED.calendarSync })
+          return
+        }
         /* same memoized account (and so the same token slot) connectGoogle
            uses — the click is the consent, so interactive is honest here */
-        await googleAccount(s.settings.googleClientId.trim()).authorize(true)
+        await live.googleAccount(s.settings.googleClientId.trim()).authorize(true)
         set({ needsReconnect: false })
         void get().syncNow() // catch the week up right away
       } catch (e) {
@@ -10975,7 +11654,9 @@ export const useMew = create<MewState>((set, get) => {
       void (async () => {
         try {
           const map = (await storage.loadSyncMap()).filter((e) => e.calId === calId)
-          const acct = googleAccount(get().settings.googleClientId.trim())
+          const live = calendarLive.ready() ?? (await calendarLive.load())
+          if (!live) return // offline: the events stay on the remote calendar, like a signed-out cleanup
+          const acct = live.googleAccount(get().settings.googleClientId.trim())
           await acct.authorize(false)
           for (const e of map) await acct.deleteEvent(e.calId, e.eventId).catch(() => {})
         } catch {
@@ -10997,8 +11678,15 @@ export const useMew = create<MewState>((set, get) => {
          nothing and there is nothing to detect. */
       let prePull: Block[] | null = null
       try {
-        const report = await runSync({
-          account: googleAccount(s.settings.googleClientId.trim()),
+        /* the first sync waits for the calendar chunk; one that can't load
+           backs off like any failed sync and says when it picks up */
+        const chunk = calendarLive.ready() ?? (await calendarLive.load())
+        if (!chunk) {
+          set({ lastSyncAt: nowFn(), syncError: NOT_LOADED.calendarSync })
+          return
+        }
+        const report = await chunk.runSync({
+          account: chunk.googleAccount(s.settings.googleClientId.trim()),
           calendars: live,
           matrix: get().settings.matrix,
           now: new Date(nowFn()),
@@ -11077,6 +11765,10 @@ export const useMew = create<MewState>((set, get) => {
         setBlocks(pulled.blocks)
         offerRescues(prev)
       }
+    },
+
+    noteNotLoaded(line) {
+      if (get().chat.at(-1)?.body !== line) post([reloadOffer(uid(), line, nowFn())])
     },
 
     /* ── power-user surface (#169/#170/#171) — additive ──────────────── */
@@ -11341,6 +12033,20 @@ function listShort(parts: string[]): string {
   return parts.length > 3
     ? `${parts.slice(0, 2).join(', ')} and ${parts.length - 2} more`
     : parts.join(', ')
+}
+
+/** The one line a restore of a file that holds no MEW backup gets. */
+const NOT_A_BACKUP =
+  'Your week stays just as it was. To restore, pick a MEW backup: the .json that "download" under Backup & restore saves, with your blocks and memory in it.'
+
+/** Whether `json` reads as a backup at all: JSON text holding one object. */
+function readsAsBackup(json: string): boolean {
+  try {
+    const got: unknown = JSON.parse(json)
+    return typeof got === 'object' && got !== null && !Array.isArray(got)
+  } catch {
+    return false
+  }
 }
 
 /** #90: "a", "a and b", "a, b and c", "a, b and 2 more" — a short, human list */

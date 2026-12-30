@@ -1,3 +1,6 @@
+import { useContext } from 'react'
+import { SwitchLabelContext } from './switchLabel'
+
 export { Button, type ButtonProps } from './Button'
 
 export function Tgl({
@@ -13,6 +16,7 @@ export function Tgl({
   onToggle?: () => void
   title?: string
 }) {
+  const labelledBy = useContext(SwitchLabelContext)
   return (
     <div className="rc" style={{ display: 'flex', alignItems: 'center' }}>
       {lock && cap && <span className="lockcap">{cap}</span>}
@@ -23,6 +27,7 @@ export function Tgl({
         className={'tg' + (on ? ' on' : '') + (lock ? ' lock' : '')}
         onClick={lock ? undefined : onToggle}
         role={lock ? undefined : 'switch'}
+        aria-labelledby={lock ? undefined : labelledBy}
         aria-checked={lock ? true : !!on}
         tabIndex={lock ? undefined : 0}
         onKeyDown={
@@ -59,6 +64,10 @@ export function Tgl({
   )
 }
 
+/* A choice of one among a few. As buttons it is a named group of toggle buttons: the
+   group takes the Settings row's title as its name, and the chosen button says it is
+   pressed, so a screen reader hears "Model access, group; My plan, toggle button,
+   pressed" and not only the gold fill. */
 export function Segc({
   options,
   value,
@@ -68,14 +77,20 @@ export function Segc({
   value: string
   onChange?: (id: string) => void
 }) {
+  const labelledBy = useContext(SwitchLabelContext)
   return (
-    <span className="segc">
+    <span
+      className="segc"
+      role={onChange ? 'group' : undefined}
+      aria-labelledby={onChange ? labelledBy : undefined}
+    >
       {options.map((o) =>
         onChange ? (
           <button
             key={o.id}
             type="button"
             className={value === o.id ? 'on' : ''}
+            aria-pressed={value === o.id}
             onClick={() => onChange(o.id)}
           >
             {o.label}
