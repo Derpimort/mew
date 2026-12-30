@@ -217,6 +217,8 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
 
 ### Fixed
 
+- The events MEW puts on your calendar stay there once their week has passed, as a record of
+  your weeks. A block you remove still takes its event with it.
 - A finished block opens again in one tap. Its card, in the Week dock too, offers "Open again", and
   typing "reopen spec review" or "undo done on spec review" does the same, also before you add a
   model key. MEW says what opened, and "undo that" marks it done again. "undo that" right after a
