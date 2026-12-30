@@ -11,7 +11,8 @@
    take-over is two-tabs.test.ts's, which has two real tabs). The reviewer's
    early look adds H1 (what the executors share with the store, read from the
    AST), H2 ("forget that" sent before the chunk is in) and H3 (two taps made
-   during a cold load act once). */
+   during a cold load act once). The landing merge adds the web offer's tap
+   (#302's offer door) to H3 and to Y2's doors. */
 
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
@@ -428,6 +429,81 @@ describe('PERF 25 — taps that run an executor, cold (H3)', () => {
     await flush()
     expect(titled('paperwork')).toHaveLength(1)
   })
+
+  /* the offer door (#302's offer tap, met in this PR's landing merge): a
+     change a turn that read the web offered runs through MEW's executors, so
+     its tap waits for their chunk as the taps above do */
+  const DO_IT = 'offer-do-web-0'
+  const OFFER: ChatMessage = {
+    id: 'web-offer',
+    role: 'mew',
+    body: 'This turn read the web, so adding “call the plumber” waits for your tap.',
+    ts: AT.getTime(),
+    choices: [
+      {
+        id: DO_IT,
+        label: 'do it',
+        reply: 'do it',
+        appliesTool: {
+          name: 'capture_intention',
+          input: { title: 'call the plumber' },
+          line: 'add "call the plumber"',
+        },
+        lasting: true,
+      },
+      {
+        id: 'offer-keep-web',
+        label: 'keep things as they are',
+        reply: 'keep things as they are',
+        lasting: true,
+      },
+    ],
+  }
+  const plumbers = (st: () => { captures: { title: string }[] }) =>
+    st().captures.filter((c) => c.title === 'call the plumber')
+  const doIt = (st: () => { chat: ChatMessage[] }) =>
+    st()
+      .chat.find((m) => m.id === OFFER.id)!
+      .choices!.find((c) => c.id === DO_IT)!
+
+  it("two taps on one web offer's line during a cold load: its change is made once", async () => {
+    const chunk = onItsWay()
+    const { st, show, flush } = await boot(chunk.answer)
+    show(OFFER)
+    const taps = [st().pickChoice(OFFER.id, DO_IT), st().pickChoice(OFFER.id, DO_IT)]
+    await flush()
+    expect(plumbers(st)).toEqual([])
+    expect(doIt(st).picked).toBeFalsy()
+    chunk.open()
+    await Promise.all(taps)
+    await flush()
+    expect(plumbers(st)).toHaveLength(1)
+    expect(doIt(st).picked).toBe(true)
+  })
+
+  it('a tap on a web offer while the chunk stays out: the reload line, and the line stays live for the same tap', async () => {
+    const chunk = outUntilBack()
+    const { st, show, chunk: loader, flush, week } = await boot(chunk.answer)
+    show(OFFER)
+    const was = week()
+    const tap = st().pickChoice(OFFER.id, DO_IT)
+    await loader.load()
+    await flush()
+    await tap
+    expect(week()).toEqual(was)
+    expect(st().chat.at(-1)).toMatchObject({
+      role: 'nudge',
+      nudgeType: 'reload',
+      body: NOT_LOADED.executorsTap,
+    })
+    expect(doIt(st).picked).toBeFalsy()
+    chunk.back()
+    await st().pickChoice(OFFER.id, DO_IT)
+    await loader.load()
+    await flush()
+    expect(plumbers(st)).toHaveLength(1)
+    expect(doIt(st).picked).toBe(true)
+  })
 })
 
 describe('PERF 25 — "forget that" sent before the chunk is in (H2)', () => {
@@ -726,6 +802,7 @@ const EX_DOORS: Record<string, string> = {
 const FACTORY_DOORS: Record<string, string> = {
   speak: 'builds the turn executor; its tools run past the turn wait',
   makeExecutor: 'waits on the chunk load first, and rejects with the reload line',
+  offerHost: "the offer tap's executor: pickChoice reaches tapOffer past exReady, else tapOnceIn",
 }
 
 /** the door a node sits in: a top-level function, a member of create(), or

@@ -156,7 +156,33 @@ const EXEC_CTX_ENTRIES = `  get: StoreApi<MewState>['getState']
   preMutationSnapshot: UndoSnapshot | null
   restTap: boolean
   turnInFlight: boolean
-  undoLeft: WeekMark | null`
+  undoLeft: WeekMark | null
+  brainOffered: (ev: MemoryEvent | undefined) => boolean
+  completionOf: (
+    memory: MemoryEvent[],
+    b: Block,
+    skip?: ReadonlySet<string>
+  ) => MemoryEvent | undefined
+  ingestBlockEvent: (
+    b: Block,
+    kind: BlockEventKind,
+    atMin: number,
+    ts: number,
+    owed?: boolean
+  ) => void
+  marksFor: (match: string) => Pick<PrefPayload, 'takenFrom' | 'fromBrain'>
+  reopenDone: (target: Block) => void
+  reopenedLine: (b: Block) => string
+  retireDoneOffers: (b: Block) => void
+  seriesParts: (
+    blocks: readonly Block[],
+    seriesId: string
+  ) => { first: Block; others: Block[] } | null
+  setOwed: (owed: NonNullable<Settings['brainEventsOwed']>) => void
+  showBrain: (lines: readonly string[]) => void
+  offerUndo: { snap: UndoSnapshot; left: WeekMark }[]
+  snapFromOffer: boolean
+  snapshotHolds: boolean`
 
 const EXEC_CTX_DOC = `/** What the executors read from the store: the store builds one, typed by
     this, the first time a tool runs with the chunk in. Its helpers come by
@@ -526,7 +552,9 @@ const dedent = (t) =>
     .join('\n')
 const hoisted = []
 for (const h of HOISTED) {
-  if (h.from) {
+  /* the undo hold's type is named in create() once SEC 3 (#302) is in: then
+     it hoists as the others do */
+  if (h.from && !typeDecl.has(h.name)) {
     const v = decl.get(h.from)
     const u = v?.d?.type
     if (!u || !ts.isUnionTypeNode(u) || !ts.isTypeLiteralNode(u.types[0]))

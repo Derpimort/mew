@@ -8,6 +8,7 @@
 import { logger } from './logger'
 import type { Caller, McpHttpRequest, McpHttpResponse } from './mcp/server'
 import { CLAUDE_SETUP_URL, isTauri, OAUTH_PORTS, SNAPSHOT_FILE, type Snapshot } from './desktop'
+import { OAUTH_RESPONSE_HTML } from './oauthLandingPage'
 
 const log = logger.withContext('desktop')
 
@@ -330,7 +331,39 @@ export async function openBackupFolder(): Promise<void> {
     destroys the window whenever a handler returns unclaimed, which would tear
     down what the shell just hid. Then a dirty backup flushes in the
     background — the snapshot lands at the "I closed it" moment instead of
-    waiting out the 30s coalescer under a hidden window's throttled timers. */
+    waiting out the 30s coalescer under a hidden window's throttled timers.
+    A real exit (the tray's quit, the macOS app menu's Quit, an update's
+    install) asks for every registered flush through mew://flush-backup
+    before the shell stops the brain (task 188). ONE listener answers that
+    ask, however many flushes registered (the backup, the brain outbox): it
+    runs each one that has work (dirty, or a write still under way) and
+    sends the one answer, `backup_flushed`, after the last of them settles,
+    at once when none has work. The first answer lets the exit go on, so a
+    second answerer would cut the slower write (B1). The shell waits 3
+    seconds at most. */
+type ExitFlush = { isDirty: () => boolean; flush: () => Promise<void> }
+/* the flushes an exit asks for, kept with the shell they listen on (one
+   shell per app; a test's fake shell starts a list of its own) */
+let exitAsk: { shell: TauriApi; flushes: ExitFlush[] } | null = null
+
+function answerExit(t: TauriApi, flushes: readonly ExitFlush[]): void {
+  const answer = () => {
+    t.core.invoke('backup_flushed').catch((err) => log.warn('backup/exit-answer', {}, err))
+  }
+  const due = flushes.filter((f) => f.isDirty())
+  if (!due.length) {
+    answer()
+    return
+  }
+  /* each runs now; a sync throw becomes that flush's rejection */
+  void Promise.allSettled(due.map((f) => (async () => f.flush())())).then((results) => {
+    for (const r of results) {
+      if (r.status === 'rejected') log.warn('backup/exit-time', {}, r.reason)
+    }
+    answer()
+  })
+}
+
 export function registerCloseFlush(isDirty: () => boolean, flush: () => Promise<void>): void {
   const t = api()
   if (!t) return
@@ -344,6 +377,16 @@ export function registerCloseFlush(isDirty: () => boolean, flush: () => Promise<
   } catch (err) {
     log.warn('close-hook/unavailable', {}, err)
   }
+  const ask = exitAsk && exitAsk.shell === t ? exitAsk : listenForExit(t)
+  ask.flushes.push({ isDirty, flush })
+}
+
+/** The one exit listener on this shell, with the list it answers for. */
+function listenForExit(t: TauriApi): { shell: TauriApi; flushes: ExitFlush[] } {
+  const ask = { shell: t, flushes: [] as ExitFlush[] }
+  exitAsk = ask
+  void t.event.listen('mew://flush-backup', () => answerExit(t, ask.flushes))
+  return ask
 }
 
 /** Raise the MEW window — show if hidden, unminimize, focus — for a
@@ -362,41 +405,6 @@ export async function focusMainWindow(): Promise<void> {
 }
 
 /* ── OAuth loopback (Google blocks sign-in inside embedded webviews) ──── */
-
-/* Served by the loopback for every hit. The token arrives in the URL
-   FRAGMENT (implicit grant), which never reaches a server — this page
-   forwards it as a query string so the listener can see it. Everything is
-   inline (the one-shot listener serves no assets, and nothing on the key
-   path may load off-machine), so the carbon/default-pet terminal values are
-   frozen literals here. The script branches BEFORE claiming success: an
-   error= outcome must never read as connected — but its fragment is still
-   forwarded, so the app-side flow settles the same way a token does. */
-const OAUTH_RESPONSE_HTML = [
-  '<!doctype html><html><head><meta charset="utf-8"><meta name="color-scheme" content="dark"><title>MEW</title></head>',
-  "<body style=\"margin:0;min-height:100vh;display:grid;place-items:center;background:#060708;color:#8f97a3;font-family:'JetBrains Mono',ui-monospace,'SF Mono',monospace;font-size:13px;line-height:1.9\">",
-  '<main>',
-  '<p style="margin:0"><span style="color:#e9b96b;font-weight:600">mew</span> <span style="color:#555c66">❯</span> <span id="m">finishing sign-in…</span></p>',
-  '<p id="p" style="margin:6px 0 0;padding-left:6ch;color:#555c66;display:none">the key went straight to MEW on this device — this tab holds nothing</p>',
-  '</main>',
-  '<script>',
-  'var h = location.hash.slice(1)',
-  "var r = h + '&' + location.search.slice(1)",
-  "var m = document.getElementById('m')",
-  'function done() {',
-  '  if (/(^|&)error=/.test(r)) {',
-  '    m.textContent = "that didn\'t go through — head back to MEW and try again"',
-  "    m.style.color = '#ecedef'",
-  '  } else if (/(^|&)(access_token|code)=/.test(r)) {',
-  "    m.textContent = '✓ connected — you can close this tab'",
-  "    m.style.color = '#d4c8a8'",
-  "    document.getElementById('p').style.display = 'block'",
-  '    setTimeout(() => window.close(), 400)',
-  '  }',
-  '}',
-  "if (h) fetch('/?' + h).finally(done)",
-  'else done()',
-  '</scr' + 'ipt></body></html>',
-].join('\n')
 
 /** The state a loopback hit carries: from its query, or from a fragment (the
     landing page re-posts a fragment as a query). Null when it carries none. */

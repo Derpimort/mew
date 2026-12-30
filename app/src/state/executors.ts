@@ -67,7 +67,8 @@ import {
 } from '../domain/insights'
 import { dayShape } from '../domain/dayShape'
 import { listReadout } from '../domain/listing'
-import { modelTitle } from '../domain/outsideText'
+import { modelTitle, ownCopy, wordsFrom } from '../domain/outsideText'
+import { titled } from '../domain/modelCopy'
 import { quoted } from '../domain/quoted'
 import { type SlotQuery, type TimeWindow, moveBlockedBy, scoreSlots } from '../domain/scheduler'
 import { eveningStartOf, plannableLabel, plannableOf } from '../domain/plannable'
@@ -76,6 +77,7 @@ import { CAPTURE_NUDGE_NOTE } from '../adapters/model/modelNotes'
 import { brainRecordsOn } from './brainSync'
 import type { BrainPage } from '../adapters/brain/types'
 import type { StateRef } from '../domain/memorySync'
+import type { BlockEventKind } from '../adapters/brain/senses'
 import { knownProjectsFrom, slugify } from '../adapters/brain/senseNames'
 import { localPrefState, prefKey } from '../domain/prefMerge'
 import {
@@ -115,6 +117,7 @@ import {
   type ScenarioTaskSpec,
   type SplitArgs,
   type SuggestSlotsArgs,
+  type UncompleteArgs,
 } from '../adapters/model'
 import { type ScenarioTask, generateScenarios, validateScenario } from '../domain/scenarios'
 import {
@@ -129,7 +132,7 @@ import {
 import { budgetsReply, fitReply, planningContextText } from '../domain/planningContext'
 import { REMOVE_NAMED, choicePicked } from '../domain/choices'
 import type { DayProposal } from '../domain/dayProposal'
-import { orderKeptText, piecesLine } from '../domain/plannerTerms'
+import { orderKeptText, piecesLine, plainWorkStop } from '../domain/plannerTerms'
 import {
   type PlacementNote,
   editedSpan,
@@ -141,6 +144,7 @@ import {
 import {
   type Placement,
   andList,
+  bendNotes,
   heldOverlapNotes,
   noteOverlaps,
   notesText,
@@ -148,6 +152,7 @@ import {
   placementTiers,
   placementsFor,
 } from '../domain/placement'
+import type { AskOrder, TakenSpan } from '../domain/askOrder'
 import { linkKeys, wholeEvents } from '../domain/calendarLinks'
 import { type PlanItem, planAcross } from '../domain/planAcross'
 import { NOT_LOADED } from './firstUse'
@@ -186,11 +191,14 @@ import {
   records,
   refreshBrainPrefs,
   replyReader,
+  RESTED,
   scenariosMsg,
   SERIES_CLASH,
+  SERIES_ONE,
   setBrainPrefs,
   sharedTimeNote,
   upFirst,
+  YIELD_BACK,
   type EditPatch,
   type MewState,
   type RecurScope,
@@ -215,9 +223,15 @@ export interface ExecCtx {
     named?: readonly string[]
   ) => { sets: PrefPayload[]; gone: PrefPayload[] }
   baseOf: (text: string) => string
+  brainOffered: (ev: MemoryEvent | undefined) => boolean
   captureInstead: (args: MoveArgs) => string | null
   changedSince: (mark: WeekMark) => string[]
   clearReferent: () => void
+  completionOf: (
+    memory: MemoryEvent[],
+    b: Block,
+    skip?: ReadonlySet<string>
+  ) => MemoryEvent | undefined
   dayName: (key: string, todayKey: string) => string
   dayOfChoices: (choices: readonly ChatChoice[], todayKey: string) => string
   dayProposalMsg: (pr: DayProposal, todayKey: string, applied?: Block[] | null) => ChatMessage
@@ -231,10 +245,18 @@ export interface ExecCtx {
   }) => void
   forgetPrefCore: (pref: Pick<PrefPayload, 'kind' | 'match'>) => void
   histDurations: (s: MewState) => Map<string, TaskDuration>
+  ingestBlockEvent: (
+    b: Block,
+    kind: BlockEventKind,
+    atMin: number,
+    ts: number,
+    owed?: boolean
+  ) => void
   keepPrefs: (prefs: PrefPayload[]) => void
   learnedRules: (s: MewState) => LearnedRule[]
   liftTombstones: (keys: string[]) => void
   logMemory: (ev: Omit<MewState['memory'][number], 'id' | 'ts'> & { ts?: number }) => void
+  marksFor: (match: string) => Pick<PrefPayload, 'takenFrom' | 'fromBrain'>
   moveResolved: (
     target: Block,
     toKey: string,
@@ -288,18 +310,30 @@ export interface ExecCtx {
   persistSettings: (st: Settings) => void
   post: (msgs: ChatMessage[], opts?: { mirror?: boolean }) => void
   proposalFor: (key: string, forModel?: boolean) => DayProposal | null
+  reopenDone: (target: Block) => void
+  reopenedLine: (b: Block) => string
   resolveNudge: (msgId: string, label: string) => void
+  retireDoneOffers: (b: Block) => void
   rulebookNow: () => ReturnType<typeof activePrefsFrom>
+  seriesParts: (
+    blocks: readonly Block[],
+    seriesId: string
+  ) => { first: Block; others: Block[] } | null
   setBlocks: (blocks: Block[]) => void
   setDay: (p: OptionPreview, side?: SidePiece) => string | null
+  setOwed: (owed: NonNullable<Settings['brainEventsOwed']>) => void
+  showBrain: (lines: readonly string[]) => void
   snapshotForUndo: () => void
   standingWhy: (pr: DayProposal) => string
   /* accessors on the store's own variables */
   chatCompletion: boolean
+  offerUndo: { snap: UndoSnapshot; left: WeekMark }[]
   pendingAltMsgs: ChatMessage[]
   pendingEstimateMsgs: ChatMessage[]
   preMutationSnapshot: UndoSnapshot | null
   restTap: boolean
+  snapFromOffer: boolean
+  snapshotHolds: boolean
   turnInFlight: boolean
   undoLeft: WeekMark | null
 }
@@ -310,9 +344,11 @@ export function createExecutors(ctx: ExecCtx) {
     applyEditPatch,
     applyPriorityOrder,
     baseOf,
+    brainOffered,
     captureInstead,
     changedSince,
     clearReferent,
+    completionOf,
     dayName,
     dayOfChoices,
     dayProposalMsg,
@@ -323,10 +359,12 @@ export function createExecutors(ctx: ExecCtx) {
     forgetPrefCore,
     get,
     histDurations,
+    ingestBlockEvent,
     keepPrefs,
     learnedRules,
     liftTombstones,
     logMemory,
+    marksFor,
     moveResolved,
     noteDrifted,
     noteReferentId,
@@ -344,11 +382,17 @@ export function createExecutors(ctx: ExecCtx) {
     persistSettings,
     post,
     proposalFor,
+    reopenDone,
+    reopenedLine,
     resolveNudge,
+    retireDoneOffers,
     rulebookNow,
+    seriesParts,
     set,
     setBlocks,
     setDay,
+    setOwed,
+    showBrain,
     snapshotForUndo,
     standingWhy,
   } = ctx
@@ -388,6 +432,31 @@ export function createExecutors(ctx: ExecCtx) {
     )
     if (!o) return
     const msg = o.choices.length ? choicesMsg(o.body, o.choices) : mewMsg(o.body)
+    if (ctx.turnInFlight) ctx.pendingAltMsgs.push(msg)
+    else queueMicrotask(() => post([msg]))
+  }
+
+  /** Task 161 (round 5, the manager's ruling): a series the owner typed
+      ("add gym every wednesday at 7am") is made as typed; this one chip,
+      under its receipt, is the other reading: its first day alone. */
+  function offerOneDay(
+    t: { seriesId: string; label: string; body: string },
+    todayKey: string
+  ): void {
+    const parts = seriesParts(get().blocks, t.seriesId)
+    if (!parts?.others.length) return
+    const msg = choicesMsg(t.body, [
+      {
+        id: SERIES_ONE + t.seriesId,
+        label: t.label,
+        reply: t.label,
+        /* the preview draws the first week of what the tap takes back */
+        preview: previewOf(
+          todayKey,
+          parts.others.slice(0, 7).map((b) => ghostOf('remove', b))
+        ),
+      },
+    ])
     if (ctx.turnInFlight) ctx.pendingAltMsgs.push(msg)
     else queueMicrotask(() => post([msg]))
   }
@@ -638,7 +707,20 @@ export function createExecutors(ctx: ExecCtx) {
     const mealNotes: string[] = [] // #323: one aside per meal the guardrail moved or named
     /* PLANNER slice 1: a place whose asked span is held lands at the best
        place the tiers find; the runner-up is offered beside it as one tap */
-    const alternatives: { placedId: string; alternative: Placement; notes: PlacementNote[] }[] = []
+    const alternatives: {
+      placedId: string
+      alternative: Placement | null
+      notes: PlacementNote[]
+      /* task 101: the pieces that rested for it (the tap gives them back),
+         and the ask to place again when its offer is taken by the reply */
+      yields?: Block[]
+      redo?: SlotQuery
+    }[] = []
+    /* task 101: each new placement's line, whose "other option" clause is
+       said once every offer of the reply is known to be real */
+    const altLines: { at: number; placedId: string }[] = []
+    /* task 101 (round 3): the pieces each placement's time came from */
+    const restedFor: Block[][] = []
     const twins: [string, string][] = []
     /* slice 1b (owner answers Q1-Q3): a named time re-planned over held time
        stands, with the way back on screen */
@@ -650,6 +732,8 @@ export function createExecutors(ctx: ExecCtx) {
     let placedDeep: Block | null = null
     const touchedDays = new Set<string>() // days a rest-pacing pass should re-check (#103)
     const madeSeries: string[] = [] // task 132: the series this run made
+    /* task 161 (round 5): the series the owner typed, each with its one-day chip */
+    const typedSeries: { seriesId: string; label: string; body: string }[] = []
     const covered = new Set([todayKey, ...weekKeys(now, s.weekOffset)])
     /* #322: blocks this run newly PLACED without a stated duration, by focus
        class — the estimate offer's candidate set (moves keep their length, so
@@ -666,6 +750,17 @@ export function createExecutors(ctx: ExecCtx) {
     const hist = histDurations(s)
     const learned = learnedRules(s) // #328: confirmed rules, once #327 lands
     const bufferMin = s.settings.meetingBufferMin ?? 0 // #302
+    /* task 101: what the order of choices reads (the planner chunk), the
+       offers this reply has made so far */
+    const planCtx = () => ({
+      todayKey,
+      nowMin: minOfDay(now),
+      hours: plannableOf(s.settings),
+      prefs,
+      bufferMin,
+    })
+    const offeredSpans = (): TakenSpan[] =>
+      alternatives.flatMap((a) => (a.alternative ? [a.alternative] : []))
 
     /* #324: a WORK block landing on the user's own flexible blocks drifts them
        clear in this same pass and names what moved (external/fixed stay put, an
@@ -841,6 +936,7 @@ export function createExecutors(ctx: ExecCtx) {
           continue
         }
         markSeriesFilled(seriesId, key, windowEnd)
+        if (p.oneDay) typedSeries.push({ seriesId, ...p.oneDay })
         const cadence = describeRrule(prefd.rrule, key)
         const through = occs[occs.length - 1].dayKey
         lines.push(
@@ -922,6 +1018,7 @@ export function createExecutors(ctx: ExecCtx) {
       let pickAfter: string | undefined
       /* a time the owner named (in this message, or by a standing time rule) */
       const named = start != null && !bg
+      let ordered: AskOrder | null = null
       /* task 73: the hour the owner's finished history keeps for this title
          (the day planner's chunk reads it) */
       const habit = dayPlanner?.usualStart(s.memory, p.title, s.nowMs)
@@ -986,6 +1083,12 @@ export function createExecutors(ctx: ExecCtx) {
           if (clean)
             pickAlt = { ...clean, tier: clean.dayKey === key ? 'fits' : 'other-day', notes: [] }
         }
+        /* task 101: with the planner in, a new ask takes the order of choices
+           (a clean slot, a lower piece's time, the nearest day with room), and
+           a late slot is the offer; an evening ask keeps its own order (#248),
+           and the owner's usual hour, free that day, stands (task 73) */
+        if (!atHabit && !existing && p.window == null && key >= todayKey && dayPlanner)
+          ordered = dayPlanner.orderAsk(occupied, q, { dayKey: key }, planCtx(), offeredSpans())
       }
       /* #323 the meal guardrail: the circadian window + inter-meal gap engage
          through the SCORER above, so an EXPLICIT meal time (a plan_blocks
@@ -1074,9 +1177,24 @@ export function createExecutors(ctx: ExecCtx) {
       /* #116: an auto-placed block never starts in the past — today's first-fit
          looks from now, and a day already lived has no slot to find */
       const planHours = plannableOf(s.settings) // #22: a first-fit fallback stays inside the plannable day
-      const auto = start == null && !bg
-      let placed =
-        auto && key < todayKey
+      const auto = (start == null || ordered?.best != null) && !bg
+      const pick = ordered?.best
+      /* task 101 (b): the pieces that give their time leave that day: a
+         one-off for the inbox, a series day skipped (below, at the commit) */
+      const rested = pick ? (ordered?.yields ?? []) : []
+      if (rested.length) blocks = blocks.filter((b) => !rested.some((y) => y.id === b.id))
+      let placed = pick
+        ? week.place(blocks, {
+            title: p.title,
+            tag,
+            dayKey: pick.dayKey,
+            startMin: pick.startMin,
+            endMin: pick.endMin,
+            protected: prefd.protected ?? !microRest,
+            attention: prefd.attention,
+            due: p.due,
+          })
+        : auto && key < todayKey
           ? null
           : week.place(
               blocks,
@@ -1105,8 +1223,9 @@ export function createExecutors(ctx: ExecCtx) {
          best place the tiers find (past the usual hours that day, the nearest
          other day, or sharing time with own flexible work), named with what it
          costs, and the runner-up waits as a one-tap alternative */
-      let landNotes: PlacementNote[] = pickNotes
-      let alternative: Placement | null = pickAlt
+      let landNotes: PlacementNote[] = pick ? pick.notes : pickNotes
+      let alternative: Placement | null = ordered ? ordered.alternative : pickAlt
+      if (pick) pickAfter = pick.after
       if (!placed && auto && q) {
         const evening = p.window != null // #117: an evening ask is bound to its own day
         const found = placementsFor(
@@ -1208,6 +1327,18 @@ export function createExecutors(ctx: ExecCtx) {
           keepNotes = [...keepNotes.filter((n) => n.kind !== 'order'), orderAlt.note]
         }
       }
+      /* task 101: every bend is said (past the work stop, past the day's
+         end, before its start), wherever the time came from */
+      /* round 4 (b): a range past midnight bends by its whole stretch, once */
+      const rest = places[i + 1]?.continues && placed.endMin >= 1440 ? places[i + 1] : null
+      const bent = rest ? { ...placed, endMin: placed.endMin + (rest.durationMin ?? 0) } : placed
+      const bends =
+        bg || p.continues
+          ? []
+          : dayPlanner
+            ? dayPlanner.bendsFor(bent, tag, planHours, prefs, landNotes)
+            : bendNotes(bent, planHours, tag === 'work' ? plainWorkStop(prefs) : null, landNotes)
+      if (bends.length) landNotes = [...landNotes, ...bends]
       /* a stated time's turns and their one tap: gone by today, "next friday"
          on a Friday, a bare "at 7" read as 19:00 (the planner chunk says them) */
       const turns = dayPlanner?.statedTimeTurns(placed, {
@@ -1225,11 +1356,20 @@ export function createExecutors(ctx: ExecCtx) {
         alternative = turns.alternative
         keepNotes = []
       }
-      if (alternative) alternatives.push({ placedId: placed.id, alternative, notes: keepNotes })
+      if (rested.length) restedFor.push(rested)
+      if (alternative)
+        alternatives.push({
+          placedId: placed.id,
+          alternative,
+          notes: rested.length ? landNotes : keepNotes,
+          ...(rested.length ? { yields: rested } : {}),
+          ...(q && auto ? { redo: q } : {}),
+        })
       if (twin) twins.push([placed.id, twin.id])
       lines.push(
-        `${dayInWords(landKey, todayKey, p.dated)} ${fmtTime(placed.startMin)}–${fmtTime(placed.endMin)} is held for ${p.title}${week.isBackground(placed) ? ' (running in the background)' : ''}${credit ? ` — ${credit}` : applied.length ? ' (your standing rule)' : atHabit || (usual && habit == null) ? ' (your usual)' : usual ? ' (your usual length)' : ''}${placed.due != null ? ` · due ${fmtTime(placed.due)}` : ''}${pickAfter && !named ? ` — ${orderKeptText(pickAfter)}` : ''}${landNotes.length ? ` — ${notesText(landNotes)}` : ''}${twin ? ` — ${p.title} already sits ${placementLabel(twin, todayKey)}` : ''}${clashPart}${alternative ? `; the other option is ${dayWord(alternative.dayKey, todayKey) ? 'one tap away on screen' : placementLabel(alternative, todayKey)}` : ''}`
+        `${dayInWords(landKey, todayKey, p.dated)} ${fmtTime(placed.startMin)}–${fmtTime(placed.endMin)} is held for ${p.title}${week.isBackground(placed) ? ' (running in the background)' : ''}${credit ? ` — ${credit}` : applied.length ? ' (your standing rule)' : atHabit || (usual && habit == null) ? ' (your usual)' : usual ? ' (your usual length)' : ''}${placed.due != null ? ` · due ${fmtTime(placed.due)}` : ''}${pickAfter && !named ? ` — ${orderKeptText(pickAfter)}` : ''}${landNotes.length ? ` — ${notesText(landNotes)}` : ''}${twin ? ` — ${p.title} already sits ${placementLabel(twin, todayKey)}` : ''}${clashPart}`
       )
+      altLines.push({ at: lines.length - 1, placedId: placed.id })
     }
     for (const f of frees) {
       const key = addDaysKey(todayKey, f.dayOffset)
@@ -1261,9 +1401,53 @@ export function createExecutors(ctx: ExecCtx) {
     const restNotes =
       (madeSeries.length && dayPlanner?.breatherNotes(paced.tucked, paced.offered, todayKey)) ||
       paced.notes
+    /* task 101: an offer is real: still ahead, clear of the anchors, and of
+       what this reply placed or offered (the planner chunk checks each) */
+    dayPlanner?.realOffers(alternatives, blocks, targetedIds, planCtx())
+    for (const l of altLines) {
+      const alt = alternatives.find((a) => a.placedId === l.placedId)?.alternative
+      if (alt)
+        lines[l.at] +=
+          `; the other option is ${dayWord(alt.dayKey, todayKey) ? 'one tap away on screen' : placementLabel(alt, todayKey)}`
+    }
     setBlocks(blocks)
+    for (const t of typedSeries) offerOneDay(t, todayKey)
+    /* task 101 (round 3): a piece that gave its time is never deleted: a
+       one-off waits in the inbox (a series day is skipped), and the reply
+       carries its own lasting way back */
+    const waits = restedFor.flat().filter((b) => !b.recurringBlockId)
+    if (waits.length) {
+      const caps = waits.map((b): Capture => ({
+        id: `${RESTED}${b.id}`,
+        title: b.title.split('—')[0].trim(),
+        createdAt: nowFn(),
+        status: 'open',
+        tag: b.tag,
+        durationMin: week.duration(b),
+      }))
+      set((st) => ({ captures: [...st.captures, ...caps] }))
+      persistCaptures(caps)
+    }
     for (const id of madeSeries) offerSeriesClash(id, todayKey)
-    for (const a of alternatives) offerAlternative(a.placedId, a.alternative, todayKey, a.notes)
+    for (const a of alternatives)
+      if (a.alternative) offerAlternative(a.placedId, a.alternative, todayKey, a.notes, a.yields)
+    /* round 4 (d): after the line that says the piece gave its time */
+    for (const rested of restedFor) {
+      const back = dayPlanner?.yieldBackOffer(rested, blocks, todayKey)
+      if (!back) continue
+      const msg = choicesMsg(back.body, [
+        {
+          id: YIELD_BACK,
+          label: back.label,
+          reply: back.reply,
+          preview: previewOf(todayKey, back.ghosts),
+          appliesPreview: true,
+          lasting: true,
+        },
+      ])
+      if (ctx.turnInFlight) ctx.pendingAltMsgs.push(msg)
+      else queueMicrotask(() => post([msg]))
+    }
     for (const [made, kept] of twins) offerTwin(made, kept, todayKey)
     /* task 73 (ruling 5116): what the line said past its blocks is named in
        the receipt, and a time, a day or a length alone is one tap away */
@@ -1349,6 +1533,40 @@ export function createExecutors(ctx: ExecCtx) {
     return `Done — ${joinHuman(lines)}.${observation}${pacing}${mealAside}${choiceAside}${leftAside}`
   }
 
+  /** task 88, finding B: several done blocks answer a reopen; the chips name
+      each one's day when they sit on more than one, the most recent first,
+      and each chip's line pins its day and time */
+  function askWhichReopen(query: string, cands: Block[], todayKey: string): string {
+    const base = baseOf(query)
+    const oneDay = cands.every((b) => b.dayKey === cands[0].dayKey)
+    const shown = oneDay ? [...cands].sort((a, b) => a.startMin - b.startMin) : cands
+    const dayOf = (b: Block) =>
+      b.dayKey === todayKey
+        ? 'today'
+        : dayWord(b.dayKey, todayKey) === 'tomorrow'
+          ? 'tomorrow'
+          : fmtDowLong(b.dayKey)
+    const name = (b: Block) => (oneDay ? fmtTime(b.startMin) : `${dayOf(b)} ${fmtTime(b.startMin)}`)
+    const names = shown.map(name)
+    const tail =
+      names.length === 2
+        ? `${names[0]} or ${names[1]}`
+        : `${names.slice(0, -1).join(', ')}, or ${names[names.length - 1]}`
+    const pin = (b: Block) => {
+      const d = dayOf(b)
+      return d === 'today' ? (oneDay ? '' : ' today') : d === 'tomorrow' ? ' tomorrow' : ` on ${d}`
+    }
+    return postChoices(
+      `${spell(cands.length)} "${base}" blocks${oneDay ? '' : ' are done this week'} — ${tail}? Which one?`,
+      shown.slice(0, 5).map((b) => ({
+        label: oneDay
+          ? `the ${fmtTime(b.startMin)}${b.dayKey === todayKey ? '' : ` (${fmtDowLong(b.dayKey)})`}`
+          : name(b),
+        reply: `reopen ${base}${pin(b)} at ${fmtTime(b.startMin)}`,
+      }))
+    )
+  }
+
   /** Resolve a tool query that MAY be a referent sentinel (#320) to a concrete
       block. A plain title returns { passthrough } so each executor keeps its
       own findByQuery + miss copy, unchanged. A sentinel resolves against the
@@ -1395,7 +1613,10 @@ export function createExecutors(ctx: ExecCtx) {
       reply:
         query === '@referent'
           ? `Which block do you mean? Tap it, or name it, and I'll take it from there.`
-          : `Which block does that point to? Tap the one you mean, or name it.`,
+          : /* parse.ts's PLURAL_REFERENT ("reopen them", task 88) */
+            query === '@them'
+            ? `Which blocks do you mean? Tap one, or name it, and I'll take it from there.`
+            : `Which block does that point to? Tap the one you mean, or name it.`,
     }
   }
 
@@ -1555,7 +1776,123 @@ export function createExecutors(ctx: ExecCtx) {
         : live.openToday === 1
           ? ' One to go.'
           : ''
+    /* task 88: a line that counts today counts today's blocks only */
+    if (target.dayKey !== todayKey)
+      return `Marked ${base} done — that's a mew for ${fmtDowLong(target.dayKey)}.`
     return `Marked ${base} done — that's a mew, ${spell(live.mewsToday)} today.${tail}`
+  }
+
+  /* task 88, review r1 push 5: a description by its day and time ("reopen
+     the one at 9", "the block on monday", parse.ts's DONE_PICK) picks among
+     this week's done blocks, the most recent day first; two ask which, by
+     name and day. An open block there says so, and otherwise MEW asks */
+  function pickDoneByPin(
+    args: UncompleteArgs,
+    todayKey: string
+  ): { block: Block } | { reply: string } {
+    const s = get()
+    const days = weekKeys(new Date(s.nowMs))
+    const onDay = args.fromDayOffset != null ? addDaysKey(todayKey, args.fromDayOffset) : null
+    const atMin = args.at ? parseTimeValue(args.at) : null
+    const fits = (b: Block) =>
+      days.includes(b.dayKey) &&
+      (onDay == null || b.dayKey === onDay) &&
+      (atMin == null || b.startMin === atMin)
+    const done = s.blocks
+      .filter((b) => b.status === 'done' && fits(b))
+      .sort((a, b) => b.dayKey.localeCompare(a.dayKey) || a.startMin - b.startMin)
+    if (done.length === 1) return { block: done[0] }
+    const dayName = (k: string) => (k === todayKey ? 'today' : fmtDowLong(k))
+    const where =
+      (onDay == null ? '' : onDay === todayKey ? ' today' : ` on ${fmtDowLong(onDay)}`) +
+      (atMin == null ? '' : ` at ${fmtTime(atMin)}`) +
+      (onDay == null ? ' this week' : '')
+    if (done.length) {
+      const name = (b: Block) =>
+        [
+          baseOf(b.title),
+          ...(onDay == null ? [dayName(b.dayKey)] : []),
+          ...(atMin == null ? [fmtTime(b.startMin)] : []),
+        ].join(' ')
+      const names = done.map(name)
+      const tail =
+        names.length === 2
+          ? `${names[0]} or ${names[1]}`
+          : `${names.slice(0, -1).join(', ')}, or ${names[names.length - 1]}`
+      const pin = (b: Block) => (b.dayKey === todayKey ? ' today' : ` on ${fmtDowLong(b.dayKey)}`)
+      return {
+        reply: postChoices(
+          `${spell(done.length)} done blocks${where} — ${tail}? Which one?`,
+          done.slice(0, 5).map((b) => ({
+            label: name(b),
+            reply: `reopen ${baseOf(b.title)}${pin(b)} at ${fmtTime(b.startMin)}`,
+          }))
+        ),
+      }
+    }
+    const open = s.blocks.filter((b) => b.status === 'open' && fits(b))
+    if (open.length === 1)
+      return { reply: `${baseOf(open[0].title)} is open already, so everything stays as it is.` }
+    return { reply: `I'm looking for a done block${where} — name it, and I'll open it again.` }
+  }
+
+  /* task 88: "not done with the deck", "reopen the deck": the named done block
+     opens again (the same args as complete) */
+  function execUncomplete(args: UncompleteArgs): string {
+    const { query, at } = args
+    const s = get()
+    const todayKey = dayKey(new Date(s.nowMs))
+    /* parse.ts's DONE_PICK: a description by day and time, read before the
+       referent resolver, which only knows pointers */
+    if (query === '@done') {
+      const pick = pickDoneByPin(args, todayKey)
+      if ('reply' in pick) return pick.reply
+      noteReferentId(pick.block.id)
+      reopenDone(pick.block)
+      return reopenedLine(pick.block)
+    }
+    const res = resolveTarget(query, 'complete')
+    if ('reply' in res) return res.reply
+    let target: Block | undefined
+    if ('block' in res) target = res.block
+    else {
+      /* a done block by that name first: the one the owner means to reopen.
+         Finding B, as ruled: this week's done blocks, past days included,
+         the most recent first; two that match ask which */
+      const days = weekKeys(new Date(s.nowMs))
+      const onDay = args.fromDayOffset != null ? addDaysKey(todayKey, args.fromDayOffset) : null
+      const atMin = at ? parseTimeValue(at) : null
+      const named = week
+        .titleMatches(s.blocks, query)
+        .filter(
+          (b) =>
+            b.status === 'done' && days.includes(b.dayKey) && (onDay == null || b.dayKey === onDay)
+        )
+        .sort((a, b) => b.dayKey.localeCompare(a.dayKey) || a.startMin - b.startMin)
+      const pinned = atMin == null ? named : named.filter((b) => b.startMin === atMin)
+      if (pinned.length === 1) target = pinned[0]
+      else if (pinned.length) return askWhichReopen(query, pinned, todayKey)
+      else {
+        /* no done block answers: an open one by that name says so */
+        const r = resolvePrecise(
+          query,
+          'complete',
+          at,
+          true,
+          (b) => `reopen ${baseOf(query)} at ${fmtTime(b.startMin)}`,
+          onDay ?? undefined,
+          onDay ?? undefined
+        )
+        if ('reply' in r) return r.reply
+        target = r.block
+      }
+    }
+    if (!target) return `I'm looking for "${query}" in the week — say it the way it reads there?`
+    noteReferentId(target.id)
+    if (target.status !== 'done')
+      return `${baseOf(target.title)} is open already, so everything stays as it is.`
+    reopenDone(target)
+    return reopenedLine(target)
   }
 
   function execMove(args: MoveArgs): string {
@@ -1608,6 +1945,43 @@ export function createExecutors(ctx: ExecCtx) {
         ? `I'm looking for "${query}" on ${dayWord(fromDay, todayKey) ?? fmtDowLong(fromDay)} to move — say it the way it reads on the week?`
         : `I'm looking for "${query}" to move — say it the way it reads on the week?`
     const toKey = toDayOffset != null ? addDaysKey(todayKey, toDayOffset) : target.dayKey
+    /* task 161: a new time for a live series takes the scope its words gave;
+       with none and no day named, it asks once (the chips name the scope) */
+    /* a relative move ("30 min later") is the relative-move path: one block */
+    const to = toStartMin
+    const membership = week.seriesMembership(s.blocks, target)
+    if (
+      to != null &&
+      toKey === target.dayKey &&
+      membership &&
+      membership.count > 1 &&
+      target.status === 'open'
+    ) {
+      const { scope } = args
+      if (scope === 'series' || scope === 'following') {
+        const earlier = s.blocks.filter(
+          (b) =>
+            b.recurringBlockId === target.recurringBlockId &&
+            b.dayKey < target.dayKey &&
+            b.status === 'open'
+        )
+        return applyEditScope(
+          target,
+          { startMin: to },
+          scope,
+          (moved) =>
+            dayPlanner?.scopeMoveLine(target, moved, to, scope, earlier, todayKey) ??
+            `Moved — ${target.title.split('—')[0].trim()} to ${fmtTime(to)}: ${moved.length} block${moved.length === 1 ? '' : 's'}.`
+        )
+      }
+      if (!scope && !fromDay) {
+        const base = baseOf(query)
+        return offerRecurringScope(
+          base,
+          (sc) => `move ${base} at ${fmtTime(target.startMin)} to ${fmtTime(to)} ${scopeWord(sc)}`
+        )
+      }
+    }
     return moveResolved(target, toKey, toStartMin, relStartMin, allowOverlap)
   }
 
@@ -1706,6 +2080,7 @@ export function createExecutors(ctx: ExecCtx) {
       for (const occ of occs) {
         const made = week.place(blocks, {
           title: target.title,
+          takenFrom: wordsFrom(target),
           tag: target.tag,
           dayKey: occ.dayKey,
           startMin: occ.startMin,
@@ -1776,6 +2151,7 @@ export function createExecutors(ctx: ExecCtx) {
     }
     const made = week.place(s.blocks, {
       title: target.title,
+      takenFrom: wordsFrom(target),
       tag: target.tag,
       dayKey: copyKey,
       startMin,
@@ -2131,13 +2507,7 @@ export function createExecutors(ctx: ExecCtx) {
       if (!m) return ownerMarked(b)
       return m.tag
         ? { ...b, tag: m.tag, tagBy: 'owner' as const }
-        : {
-            ...b,
-            dayKey: m.dayKey,
-            startMin: m.startMin,
-            endMin: m.endMin,
-            ...(b.external ? { external: undefined } : {}),
-          }
+        : ownCopy({ ...b, dayKey: m.dayKey, startMin: m.startMin, endMin: m.endMin })
     })
     /* the blocks that stay put which each move would share time with (a retag
        moves nothing, so it shares nothing new) */
@@ -2436,9 +2806,7 @@ export function createExecutors(ctx: ExecCtx) {
        the original */
     const owned = !!t.external
     let blocks = s.blocks.map((b) =>
-      b.id === t.id
-        ? { ...t, endMin: geo.head.endMin, ...(owned ? { external: undefined } : {}) }
-        : b
+      b.id === t.id ? { ...ownCopy(t), endMin: geo.head.endMin } : b
     )
     /* part 2 lands where the owner's split puts it (PLANNER 1c). A fixed,
        calendar or protected block there stays where it is, and the reply names
@@ -2460,6 +2828,7 @@ export function createExecutors(ctx: ExecCtx) {
       endMin: geo.tail.endMin,
       protected: t.protected,
       attention: t.attention,
+      takenFrom: wordsFrom(t),
     })!
     blocks = [...blocks, tail]
     let driftNote = ''
@@ -2714,7 +3083,13 @@ export function createExecutors(ctx: ExecCtx) {
       (splitSeriesFrom). Re-links existing occurrences rather than re-expanding,
       so a previously-deleted occurrence stays deleted and no external event is
       ever recreated. */
-  function applyEditScope(target: Block, patch: EditPatch, scope: 'following' | 'series'): string {
+  function applyEditScope(
+    target: Block,
+    patch: EditPatch,
+    scope: 'following' | 'series',
+    /* task 161: a move says its own receipt, from what moved */
+    say?: (moved: Block[]) => string
+  ): string {
     const s = get()
     const rid = target.recurringBlockId
     const split = scope === 'following' ? splitSeriesFrom(target.rrule, target.dayKey) : null
@@ -2746,6 +3121,7 @@ export function createExecutors(ctx: ExecCtx) {
       return b
     })
     setBlocks(next)
+    if (say) return say([...patched.values()])
     const base = (patch.title ?? target.title).split('—')[0].trim()
     const n = patched.size
     const when = target.dayKey === dayKey(new Date(s.nowMs)) ? 'today' : fmtDowLong(target.dayKey)
@@ -2854,12 +3230,12 @@ export function createExecutors(ctx: ExecCtx) {
       endMin = startMin + week.duration(target) // retime keeps length
     }
     if (endMin <= startMin) endMin = startMin + 15
+    const own = ownCopy(target) // taken over — no longer the calendar's
     const next = {
-      ...target,
+      ...own,
       startMin,
       endMin,
-      ...(target.external ? { external: undefined } : {}), // taken over — no longer the calendar's
-      ...(patch.title ? { title: patch.title } : {}),
+      ...(patch.title ? titled(own, patch.title) : {}),
       ...(patch.tag ? { tag: patch.tag, tagBy: 'owner' as const } : {}),
       ...(patch.attention ? { attention: patch.attention } : {}),
       ...(patch.due != null ? { due: patch.due } : {}),
@@ -2888,7 +3264,10 @@ export function createExecutors(ctx: ExecCtx) {
     return before && after && dayPlanner ? dayPlanner.standingChange(before, after) : ''
   }
 
-  function execRemember(pref: PrefPayload): string {
+  function execRemember(said: PrefPayload): string {
+    /* SEC 5b: a match that repeats outside text keeps where its words came from */
+    const marks = marksFor(said.match)
+    const pref = marks.takenFrom == null && !marks.fromBrain ? said : { ...said, ...marks }
     /* the standing times before the change, for its receipt (task 100) */
     const before = standingNow()
     /* a priority at a rank is a move: the others shift around it in the same
@@ -3193,7 +3572,10 @@ export function createExecutors(ctx: ExecCtx) {
         new Promise<null>((resolve) => setTimeout(() => resolve(null), QUERY_BRAIN_RACE_MS)),
       ]).catch(() => null)
       if (got == null) brainAnswered = false
-      else recall = forModel ? got.map((l) => quoted('brain', l)) : got
+      else if (forModel) {
+        showBrain(got)
+        recall = got.map((l) => quoted('brain', l))
+      } else recall = got
     }
 
     if (slug && name && !range.future) {
@@ -3668,6 +4050,9 @@ export function createExecutors(ctx: ExecCtx) {
     }
     const dayOffset = Math.min(13, Math.max(0, Math.round(args.dayOffset ?? 0)))
     if (args.reply === 'fit') return fitReply(inp, dayOffset)
+    /* task 101: the week's answer rides the planner chunk */
+    if (args.reply === 'week')
+      return dayPlanner ? dayPlanner.weekFitReply(inp) : plannerReload('your week')
     if (args.reply === 'budgets') return budgetsReply(inp, args.about)
     const span = Math.min(7, Math.max(1, Math.round(args.span ?? 1)))
     return planningContextText(inp, dayOffset, span)
@@ -3893,6 +4278,34 @@ export function createExecutors(ctx: ExecCtx) {
      cleared. Chat is untouched — the reply about the undone action stays as
      context. The snapshot is consumed: a second "undo that" with nothing new
      finds none and says so (one step back, not a history rewind). */
+  /** Task 88 review Y2: an undo that checks a block off again, or opens it
+      again, says so on the brain's day page, as the day went: "completed"
+      after a "reopened" the brain heard, "reopened" after a "completed" it
+      heard. A reopen still owed to the brain leaves the owed list instead,
+      since the brain never heard it. */
+  function undoOnDayPage(back: Block[], live: Map<string, Block>, memoryBefore: MemoryEvent[]) {
+    const nowMs = nowFn()
+    const atMin = minOfDay(new Date(nowMs))
+    for (const b of back) {
+      const was = live.get(b.id)!
+      if (b.status === was.status) continue
+      if (b.status === 'done') {
+        const owed = get().settings.brainEventsOwed ?? []
+        const mine = owed.find(
+          (o) =>
+            o.kind === 'reopened' &&
+            o.title === b.title &&
+            o.dayKey === b.dayKey &&
+            o.startMin === b.startMin
+        )
+        if (mine) setOwed(owed.filter((o) => o !== mine))
+        else if (brainOffered(completionOf(get().memory, b)))
+          ingestBlockEvent(b, 'completed', atMin, nowMs, true)
+      } else if (was.status === 'done' && brainOffered(completionOf(memoryBefore, was)))
+        ingestBlockEvent(b, 'reopened', atMin, nowMs, true)
+    }
+  }
+
   function execUndo(): string {
     const snap = ctx.preMutationSnapshot
     if (!snap)
@@ -3973,8 +4386,12 @@ export function createExecutors(ctx: ExecCtx) {
         addedCaptureIds.includes(String(m.payload?.captureId))
       )
         resolveNudge(m.id, 'taken back with the undo')
+    /* task 88 browser walk, finding A, as ruled: a Done the undo took back settles that Done's offers */
+    for (const b of changed)
+      if (b.status === 'open' && liveBlockById.get(b.id)?.status === 'done') retireDoneOffers(b)
     persistDeleteMemory(droppedMemIds)
     if (restoredMem.length) persistMemory(restoredMem) // bring back a deleted completion event (#334)
+    undoOnDayPage(changed, liveBlockById, s.memory)
     /* a reversed `remember` must leave the standing rulebook as it was — the
        local memory event is already gone above. With brain records on, the
        outbox carries that to the brain; with the switch off, the brain holds
@@ -3993,7 +4410,15 @@ export function createExecutors(ctx: ExecCtx) {
       undoOffMirror(snap, touched, rules)
     else if (droppedMemIds.length) refreshBrainPrefs()
 
-    ctx.preMutationSnapshot = null // one step back; a second undo finds nothing new
+    /* one step back; a second undo finds nothing new, except after offer taps
+       in a row, whose earlier taps come back newest first (SEC 3, B1) */
+    const earlier = ctx.offerUndo.pop()
+    ctx.preMutationSnapshot = earlier?.snap ?? null
+    ctx.undoLeft = earlier?.left ?? null
+    if (earlier) ctx.snapshotHolds = true
+    else ctx.snapFromOffer = false
+    /* the change undone came from a proposal's side chip: its chips come back,
+       whichever earlier offer tap the pop above brought back */
     if (snap.chipsFrom) chipsBack(snap.chipsFrom)
 
     /* describe what came back, in MEW's voice — the model confirms from this */
@@ -4013,12 +4438,14 @@ export function createExecutors(ctx: ExecCtx) {
        sentence describing a move that never happened. A block that changed in
        several ways takes the largest fact — where it sits — and anything else
        that differs falls back to "as it was", which is true of every field. */
-    const kindOf = (b: Block): 'moved' | 'length' | 'name' | 'tag' | 'other' => {
+    const kindOf = (b: Block): 'moved' | 'length' | 'name' | 'tag' | 'open' | 'done' | 'other' => {
       const live = liveBlockById.get(b.id)!
       if (b.dayKey !== live.dayKey || b.startMin !== live.startMin) return 'moved'
       if (b.endMin !== live.endMin) return 'length'
       if (b.title !== live.title) return 'name'
       if (b.tag !== live.tag) return 'tag'
+      /* task 88 review Y5: a checkbox or "Open again" taken back */
+      if (b.status !== live.status && (b.status === 'open' || b.status === 'done')) return b.status
       return 'other'
     }
     const back = <T>(xs: T[], one: (x: T) => string, many: (n: number) => string) =>
@@ -4053,6 +4480,18 @@ export function createExecutors(ctx: ExecCtx) {
         by('tag'),
         (b) => `put ${base(b)} back to ${b.tag}`,
         (n) => `put ${spell(n)} tags back`
+      ),
+      /* ruling 6207 Y5: say what was taken back (the checkbox) and what
+         stays (the block's time, which a status-only change leaves alone) */
+      ...back(
+        by('open'),
+        (b) => `${base(b)} is open again, still at ${fmtTime(b.startMin)}`,
+        (n) => `${spell(n)} blocks are open again, each still at its time`
+      ),
+      ...back(
+        by('done'),
+        (b) => `${base(b)} is done again, still at ${fmtTime(b.startMin)}`,
+        (n) => `${spell(n)} blocks are done again, each still at its time`
       ),
       ...back(
         by('other'),
@@ -4192,9 +4631,10 @@ export function createExecutors(ctx: ExecCtx) {
     execResize,
     execSplit,
     execSuggestSlots,
+    execUncomplete,
     execUndo,
   }
 }
 
-/** what createExecutors hands back: the 28 executors, once the chunk is in */
+/** what createExecutors hands back: the 29 executors, once the chunk is in */
 export type Executors = ReturnType<typeof createExecutors>

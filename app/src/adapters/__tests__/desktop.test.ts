@@ -48,6 +48,9 @@ function fakeShell() {
   const openedUrls: string[] = []
   const invokes: { cmd: string; args?: Record<string, unknown> }[] = []
   const listeners = new Map<string, (e: { payload: unknown }) => void>()
+  /* every listen, in order: Tauri adds a listener per call, where the map
+     above keeps the last one for a name (task 188 B1 counts them) */
+  const listened: string[] = []
   let destroyed = false
   const t = {
     fs: {
@@ -113,6 +116,7 @@ function fakeShell() {
     },
     event: {
       listen: async (name: string, cb: (e: { payload: unknown }) => void) => {
+        listened.push(name)
         listeners.set(name, cb)
         return () => listeners.delete(name)
       },
@@ -127,6 +131,7 @@ function fakeShell() {
     openedUrls,
     invokes,
     listeners,
+    listened,
     isDestroyed: () => destroyed,
     win: { __TAURI_INTERNALS__: {}, __TAURI__: t },
   }
@@ -686,6 +691,89 @@ describe('desktop adapter', () => {
     expect(flush).toHaveBeenCalledOnce()
     expect(shell.isDestroyed()).toBe(false)
   })
+
+  /* task 188: a real exit asks for the backup that waits before the shell
+     stops the brain, and goes on when the webview answers */
+  it('exit flush: a dirty backup writes once, then the answer goes back; a clean one answers at once', async () => {
+    const shell = fakeShell()
+    vi.stubGlobal('window', shell.win)
+    let dirty = true
+    let release = () => {}
+    const flush = vi.fn(
+      () =>
+        new Promise<void>((resolve) => {
+          release = () => {
+            dirty = false
+            resolve()
+          }
+        })
+    )
+    registerCloseFlush(() => dirty, flush)
+    await Promise.resolve() // listen registration is async
+    const ask = shell.listeners.get('mew://flush-backup')
+    expect(ask).toBeDefined()
+    const answers = () => shell.invokes.filter((i) => i.cmd === 'backup_flushed').length
+
+    ask!({ payload: null })
+    expect(flush).toHaveBeenCalledOnce()
+    await Promise.resolve()
+    expect(answers()).toBe(0) // the copy is still being written
+    release()
+    await vi.waitFor(() => expect(answers()).toBe(1))
+    expect(flush).toHaveBeenCalledOnce()
+
+    /* clean: nothing to write, the answer goes back in the same turn */
+    ask!({ payload: null })
+    expect(flush).toHaveBeenCalledOnce()
+    expect(answers()).toBe(2)
+  })
+
+  /* task 188 B1: the backup and the brain outbox both register; the first
+     answer lets the exit go, so one listener answers for all of them, after
+     the last write that has work lands */
+  it('exit flush: one listener answers once, after every flush with work has landed', async () => {
+    const shell = fakeShell()
+    vi.stubGlobal('window', shell.win)
+    const quick = vi.fn(async () => {})
+    let release = () => {}
+    const writing = vi.fn(
+      () =>
+        new Promise<void>((resolve) => {
+          release = resolve
+        })
+    )
+    const clean = vi.fn(async () => {})
+    registerCloseFlush(() => true, quick)
+    registerCloseFlush(() => true, writing)
+    registerCloseFlush(() => false, clean)
+    await Promise.resolve()
+    expect(shell.listened.filter((name) => name === 'mew://flush-backup')).toHaveLength(1)
+    const answers = () => shell.invokes.filter((i) => i.cmd === 'backup_flushed').length
+
+    shell.listeners.get('mew://flush-backup')!({ payload: null })
+    expect(quick).toHaveBeenCalledOnce()
+    expect(writing).toHaveBeenCalledOnce()
+    expect(clean).not.toHaveBeenCalled()
+    await new Promise((r) => setTimeout(r, 0))
+    expect(answers()).toBe(0) // the quick one landed; the other is still writing
+    release()
+    await vi.waitFor(() => expect(answers()).toBe(1))
+  })
+
+  it('exit flush: a write that fails still answers, so the exit waits no longer than it must', async () => {
+    const shell = fakeShell()
+    vi.stubGlobal('window', shell.win)
+    const flush = vi.fn(async () => {
+      throw new Error('disk full')
+    })
+    registerCloseFlush(() => true, flush)
+    await Promise.resolve()
+    shell.listeners.get('mew://flush-backup')!({ payload: null })
+    await vi.waitFor(() =>
+      expect(shell.invokes.filter((i) => i.cmd === 'backup_flushed')).toHaveLength(1)
+    )
+    expect(flush).toHaveBeenCalledOnce()
+  })
 })
 
 describe('oauthLoopback', () => {
@@ -868,8 +956,15 @@ describe('oauth landing page', () => {
   })
 
   /* drive the page's inline script with hand fakes (no jsdom in this suite);
-     the forward fetch settles only when the test says so */
-  function runPage(loc: { hash?: string; search?: string }) {
+     the forward fetch settles only when the test says so. The address is the
+     object passed in: history.replaceState writes it as a browser does, and
+     each forward records what it held at that moment (SEC, task 193) */
+  type Address = { hash?: string; search?: string; pathname?: string }
+  function runPage(loc: Address, opts: { postThrows?: boolean } = {}) {
+    loc.hash ??= ''
+    loc.search ??= ''
+    loc.pathname ??= '/'
+    const atPost: string[] = []
     const els: Record<string, { textContent: string; style: Record<string, string> }> = {
       m: { textContent: /id="m">([^<]*)</.exec(html)![1], style: {} },
       p: { textContent: '', style: { display: 'none' } },
@@ -879,17 +974,32 @@ describe('oauth landing page', () => {
     const timers: { fn: () => void; ms: number }[] = []
     let closes = 0
     const script = /<script>([\s\S]*)<\/script>/.exec(html)![1]
-    new Function('location', 'document', 'fetch', 'setTimeout', 'window', script)(
-      { hash: loc.hash ?? '', search: loc.search ?? '' },
+    new Function('location', 'history', 'document', 'fetch', 'setTimeout', 'window', script)(
+      loc,
+      {
+        replaceState: (_state: unknown, _title: string, url: string) => {
+          const next = new URL(url, 'http://127.0.0.1')
+          Object.assign(loc, { hash: next.hash, search: next.search, pathname: next.pathname })
+        },
+      },
       { getElementById: (id: string) => els[id] },
       (url: string) => {
+        atPost.push(`${loc.pathname}${loc.search}${loc.hash}`)
+        if (opts.postThrows) throw new Error('the forward failed')
         fetched.push(url)
         return { finally: (cb: () => void) => (settleForward = cb) }
       },
       (fn: () => void, ms: number) => timers.push({ fn, ms }),
       { close: () => closes++ }
     )
-    return { els, fetched, timers, forward: () => settleForward!(), closes: () => closes }
+    return {
+      els,
+      fetched,
+      atPost,
+      timers,
+      forward: () => settleForward!(),
+      closes: () => closes,
+    }
   }
 
   it('is MEW-voiced, fully inline: prompt grammar, both outcome lines, zero external URLs', () => {
@@ -899,7 +1009,9 @@ describe('oauth landing page', () => {
     expect(html).toContain('JetBrains Mono')
     expect(html).toContain('finishing sign-in…')
     expect(html).toContain('✓ connected — you can close this tab')
-    expect(html).toContain('the key went straight to MEW on this device — this tab holds nothing')
+    expect(html).toContain(
+      'the key went straight to MEW on this device — it is gone from this tab’s address'
+    )
     expect(html).toContain("that didn't go through — head back to MEW and try again")
     expect(html).toContain('window.close()')
   })
@@ -932,6 +1044,32 @@ describe('oauth landing page', () => {
     expect(page.fetched).toHaveLength(0)
     expect(page.els.m.textContent).toBe("that didn't go through — head back to MEW and try again")
     expect(page.timers).toHaveLength(0)
+  })
+
+  /* SEC (task 193): the tab keeps the address the page landed on (its address bar
+     and back button), so the page clears it as its first act, before anything can
+     fail */
+  it('the address holds no token when the token leaves the page', () => {
+    const loc: Address = { hash: '#access_token=tok123&state=st' }
+    const page = runPage(loc)
+    expect(page.atPost).toEqual(['/'])
+    expect(page.fetched).toEqual(['/?access_token=tok123&state=st'])
+    page.forward()
+    expect(page.els.m.textContent).toBe('✓ connected — you can close this tab')
+    expect(loc).toEqual({ hash: '', search: '', pathname: '/' })
+  })
+
+  it('a throw after the address is cleared leaves it clear', () => {
+    const loc: Address = { hash: '#access_token=tok123&state=st' }
+    expect(() => runPage(loc, { postThrows: true })).toThrow('the forward failed')
+    expect(loc).toEqual({ hash: '', search: '', pathname: '/' })
+  })
+
+  it('an error in the query is cleared from the address too', () => {
+    const loc: Address = { search: '?error=access_denied' }
+    const page = runPage(loc)
+    expect(page.els.m.textContent).toBe("that didn't go through — head back to MEW and try again")
+    expect(loc).toEqual({ hash: '', search: '', pathname: '/' })
   })
 
   it('a bare hit claims nothing: no response arrived, so no success line', () => {

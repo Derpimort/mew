@@ -2,6 +2,7 @@
    adapters (PRD §9: everything degrades gracefully). The Claude adapter
    produces the same ScheduleIntent through strict tool use. */
 
+import type { Rrule, Weekday } from './recurrence'
 import type { ScheduleIntent, Tag } from './types'
 import {
   addDaysKey,
@@ -25,6 +26,221 @@ const PARTS: Record<string, { start: number; end: number }> = {
   morning: { start: 9 * 60, end: 12 * 60 },
   afternoon: { start: 13 * 60, end: 17 * 60 },
   evening: { start: 18 * 60, end: 21 * 60 },
+}
+
+/* task 161: "every wednesday", "every mon and thu", "every day", "every
+   weekday", "every other week", "every 2 weeks", "every second week", "each
+   wednesday": the place repeats, and the words are never part of its title. Round 2: the series is offered before it
+   is made ("repeat …" makes it), "for 4 weeks", "for 10 days" and "this week"
+   bound it, "every" leading a title is the title's, and "every month" or
+   "every year" leaves the title and the block is held once. */
+const EVERY_WD =
+  "(monday|tuesday|wednesday|thursday|friday|saturday|sunday|mon|tues?|wed|thu(?:rs?)?|fri|sat|sun)s?\\b(?!['\u2019]s)"
+const EVERY_UNIT =
+  "(day|morning|evening|night|afternoon|weekday|weekend|week|fortnight|month|year)s?\\b(?!['\u2019]s)"
+const COUNT_WORDS = [
+  'a',
+  'one',
+  'two',
+  'three',
+  'four',
+  'five',
+  'six',
+  'seven',
+  'eight',
+  'nine',
+  'ten',
+  'eleven',
+  'twelve',
+]
+/** a title that points at a block instead of naming one */
+const POINTER = /^(?:that|this|it|them|these|those|same)(?:\s+(?:one|ones|block|blocks))?$/i
+/* round 3: "every second week" is every two weeks */
+const ORDINALS = ['second', 'third', 'fourth', 'fifth', 'sixth']
+const EVERY = new RegExp(
+  `\\b(?:every|each)\\s+(?:(other|first|last|\\d+(?:st|nd|rd|th)?|${[...COUNT_WORDS.slice(2), ...ORDINALS].join('|')})\\s+)?(?:${EVERY_UNIT}|${EVERY_WD}(?:\\s*(?:,|and|&)\\s*${EVERY_WD})*)`,
+  'i'
+)
+/* round 5: a bound MEW does not read yet keeps the series an offer */
+const UNREAD_BOUND = /\b(?:until|till|through|thru)\b/i
+const BOUND =
+  /\s+(?:for\s+(\d+|an?|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)\s+(weeks?|days?|times?)|this\s+week)\b/i
+const WD_NAMES: Record<string, string> = {
+  mo: 'Monday',
+  tu: 'Tuesday',
+  we: 'Wednesday',
+  th: 'Thursday',
+  fr: 'Friday',
+  sa: 'Saturday',
+  su: 'Sunday',
+}
+const DOW_KEYS = ['su', 'mo', 'tu', 'we', 'th', 'fr', 'sa']
+interface Every {
+  /** absent: a repeat MEW does not make ("every month"), held once */
+  rrule?: Rrule
+  /** the words to lift from the title: the phrase, and its bound */
+  words: RegExp[]
+  dayOffset?: number
+  /** "every Wednesday", as the chips say it */
+  say: string
+  bound?: { said: string; days?: number; count?: number; thisWeek?: true }
+  /** round 5 (the manager's ruling): "every <weekday(s)>", "every day" or
+      "every weekday", with no count and no bound left unread: the owner typed
+      the series, so it is made as typed */
+  plain?: true
+}
+/** the series `rest` (the ask past its verb) names, read only past the
+    title's first word; its first day is the soonest one it names */
+function everyRepeat(rest: string, now: Date): Every | null {
+  const m = rest.match(EVERY)
+  if (!m || !/\w/.test(rest.slice(0, m.index))) return null
+  const words = [new RegExp(EVERY.source, 'i')]
+  const w = m[1]?.toLowerCase()
+  /* round 4 (Y4): after a count the day stays plural ("every two Wednesdays") */
+  const many = !!w && (COUNT_WORDS.slice(2).includes(w) || +w > 1)
+  const say = m[0]
+    .replace(
+      new RegExp(EVERY_WD, 'gi'),
+      (d) => `${WD_NAMES[d.slice(0, 2).toLowerCase()]}${many ? 's' : ''}`
+    )
+    .replace(/\s*&\s*/g, ' and ')
+    .replace(/\s+/g, ' ')
+    .toLowerCase()
+    .replace(/^each/, 'every')
+    .replace(
+      /(monday|tuesday|wednesday|thursday|friday|saturday|sunday)/g,
+      (d) => d[0].toUpperCase() + d.slice(1)
+    )
+    /* round 5 (Y1, ruled): "every second Wednesday" is every other one, said
+       in those words so the reading shows */
+    .replace(/^every second (?=[A-Z])/, 'every other ')
+  const unit = m[2]?.toLowerCase()
+  /* round 5 (Y1, ruled): an ordinal before a weekday names a place in the
+     month ("every 1st Monday", "every last Friday"), and "first" or "last"
+     names one before a unit too: each is held once, as "every month" is */
+  const placeInMonth =
+    w === 'first' ||
+    w === 'last' ||
+    (!unit && !!w && w !== 'second' && (/\d(?:st|nd|rd|th)$/.test(w) || ORDINALS.includes(w)))
+  if (unit === 'month' || unit === 'year' || placeInMonth) return { words, say }
+  const n =
+    w == null
+      ? 1
+      : w === 'other'
+        ? 2
+        : ORDINALS.includes(w)
+          ? ORDINALS.indexOf(w) + 2
+          : Math.max(
+              1,
+              Math.min(52, COUNT_WORDS.includes(w) ? COUNT_WORDS.indexOf(w) : parseInt(w))
+            )
+  const b = rest.match(BOUND)
+  const k = b?.[1]
+    ? /^\d+$/.test(b[1])
+      ? +b[1]
+      : Math.max(1, COUNT_WORDS.indexOf(b[1].toLowerCase()))
+    : 0
+  const bound: Every['bound'] = b
+    ? {
+        said: b[0].trim().toLowerCase(),
+        ...(!b[2]
+          ? { thisWeek: true as const }
+          : /^time/i.test(b[2])
+            ? { count: k }
+            : { days: /^week/i.test(b[2]) ? 7 * k : k }),
+      }
+    : undefined
+  const plain =
+    !w &&
+    /^every/i.test(m[0]) &&
+    (!unit || unit === 'day' || unit === 'weekday') &&
+    !UNREAD_BOUND.test(rest)
+  const out = (rrule: Rrule, dayOffset?: number): Every => ({
+    rrule,
+    words: b ? [...words, new RegExp(BOUND.source, 'i')] : words,
+    say,
+    ...(dayOffset != null ? { dayOffset } : {}),
+    ...(bound ? { bound } : {}),
+    ...(plain ? { plain: true as const } : {}),
+  })
+  const dow = now.getDay()
+  if (unit === 'week' || unit === 'fortnight')
+    return out({ freq: 'WEEKLY', interval: unit === 'fortnight' ? 2 : n })
+  if (unit === 'weekday')
+    return out(
+      { freq: 'WEEKLY', interval: 1, byday: ['MO', 'TU', 'WE', 'TH', 'FR'] },
+      dow === 0 ? 1 : dow === 6 ? 2 : 0
+    )
+  if (unit === 'weekend')
+    return out({ freq: 'WEEKLY', interval: 1, byday: ['SA', 'SU'] }, dow === 0 ? 0 : 6 - dow)
+  if (unit) return out({ freq: 'DAILY', interval: n })
+  const days = [...m[0].matchAll(new RegExp(EVERY_WD, 'gi'))].map((d) => d[1].toLowerCase())
+  const byday = days.map((d) => d.slice(0, 2).toUpperCase() as Weekday)
+  const dayOffset = Math.min(...days.map((d) => weekdayOffset(d.slice(0, 3), now) ?? 7))
+  return out({ freq: 'WEEKLY', interval: n, byday }, dayOffset)
+}
+
+/** What a read repeat puts on its place: the series with its bound, and,
+    unless the verb was "repeat", either the chip that holds its first day
+    alone (a plain series, made as typed) or the offer that makes it (one
+    chip) or holds that day (the other); "every month" is held once */
+function repeatOf(
+  e: Every,
+  title: string,
+  clause: string,
+  dayOffset: number | undefined,
+  time: number | null | undefined,
+  verb: string | undefined,
+  now: Date
+) {
+  if (!e.rrule) return { repeatOnce: true as const }
+  const today = dayKey(now)
+  const first = addDaysKey(today, dayOffset ?? 0)
+  const b = e.bound
+  const rrule: Rrule = {
+    ...e.rrule,
+    ...(b?.count
+      ? { count: b.count }
+      : b?.days
+        ? { until: addDaysKey(first, b.days - 1) }
+        : b?.thisWeek
+          ? { until: addDaysKey(today, (7 - now.getDay()) % 7) }
+          : {}),
+  }
+  if (verb === 'repeat') return { rrule }
+  /* a weekly series' one day is named by its weekday, beside "every Wednesday" */
+  const w = rrule.byday?.length ? null : dayWord(first, today)
+  const day = w === 'today' || w === 'tomorrow' ? w : WD_NAMES[DOW_KEYS[fromDayKey(first).getDay()]]
+  /* round 5 (the manager's ruling): a plain series is made as typed, and
+     one chip holds the other reading: that day alone, the rest taken back */
+  if (e.plain)
+    return {
+      rrule,
+      oneDay: {
+        label: `just ${day}`,
+        body: `If you meant one day, one tap keeps ${title} ${w === 'today' || w === 'tomorrow' ? w : `on ${day}`} alone and takes the rest of the series back.`,
+      },
+    }
+  let once = clause
+  for (const x of e.words) once = once.replace(x, ' ')
+  once = once
+    .replace(/^\s*(?:block|schedule|add|hold|plan)\b/i, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+  return {
+    rrule,
+    offer: {
+      prompt: `One tap makes ${title} repeat ${e.say}${time != null ? ` at ${fmtTime(time)}` : ''}${b ? ` ${b.said}` : ''}, or holds just ${day}.`,
+      series: {
+        label: e.say,
+        reply: `repeat ${clause.replace(/^\s*(?:block|schedule|add|hold|plan)\b/i, '').trim()}`,
+      },
+      once: {
+        label: `just ${day}`,
+        reply: `add ${once} ${w === 'today' || w === 'tomorrow' ? w : `on ${day.toLowerCase()}`}`,
+      },
+    },
+  }
 }
 
 function parseDayOffset(
@@ -87,6 +303,24 @@ function stripRemoveDayPhrases(text: string): string {
          the phrase leaves here instead of two steps later. */
       .replace(new RegExp(`(\\S)\\s+on\\s+${REMOVE_DOW}\\b`, 'gi'), '$1 ')
   )
+}
+
+/** task 88's browser walk, finding B, as ruled: the day a reopen names, read
+    inside this week (Monday to Sunday), past days included, so the offset may
+    be negative. The phrases are remove's (#62): today / tomorrow, "on
+    <weekday>", "<weekday>'s", plus yesterday. A weekday at the front of a
+    title ("the friday demo") stays the title's. */
+function reopenDayPin(text: string, now: Date): number | null {
+  const lower = text.toLowerCase()
+  if (/\btoday\b/.test(lower)) return 0
+  if (/\byesterday\b/.test(lower)) return -1
+  if (/\btomorrow\b/.test(lower)) return 1
+  const m =
+    lower.match(new RegExp(`\\bon\\s+${REMOVE_DOW}\\b`)) ??
+    lower.match(new RegExp(`(?<!\\bnext\\s+)\\b${REMOVE_DOW}['’]s\\b`))
+  const ahead = m ? weekdayOffset(m[1], now) : null
+  if (ahead == null) return null
+  return ((now.getDay() + 6) % 7) + ahead > 6 ? ahead - 7 : ahead
 }
 
 /** #72 peer review: "next <weekday>" names a day MEW never pins (this week's or
@@ -514,6 +748,18 @@ const NOT_A_BUDGET =
 
 function parsePlannerAsk(text: string, now: Date): ScheduleIntent | null {
   const t = text.trim().replace(/[.!]+$/, '')
+  /* task 101 item 5: "does my week fit?" · "is my week too full?" · "fit
+     check for the week" ask about the week as a week */
+  if (
+    /^(?:does|will|can)\s+(?:my|this|the)\s+week\s+(?:fit|work|hold(?:\s+it\s+all|\s+everything)?)(?:\s+(?:it\s+)?all|\s+everything)?\??$/i.test(
+      t
+    ) ||
+    /^(?:is|will)\s+(?:my|this|the)\s+week\s+(?:be\s+)?(?:too\s+full|overbooked|over\s*full)\??$/i.test(
+      t
+    ) ||
+    /^fit\s+check\s+(?:for\s+)?(?:my|this|the)\s+week\??$/i.test(t)
+  )
+    return { kind: 'fit', fit: { dayOffset: 0, week: true } }
   /* PLANNER slice 3: "does today fit?" · "will thursday fit?" · "fit check" */
   const fitM =
     t.match(
@@ -700,6 +946,29 @@ function parsePlannerAsk(text: string, now: Date): ScheduleIntent | null {
 /** Deictic sentinel: "it/that/this" with no other noun → the last-touched
     block. week.resolveReferent swaps it for the session's lastReferent id. */
 export const REFERENT = '@referent'
+
+/** Plural sentinel (task 88, review r1 on #345): "them", "these", "those"
+    point to more than one block, so the reopen grammar asks which rather than
+    reading a title. week.resolveReferent finds none for it, and the store
+    answers with its own question. */
+export const PLURAL_REFERENT = '@them'
+const PLURAL_POINTER = /^(?:them|these|those)(?:\s+(?:ones|blocks))?$/i
+function pluralQuery(phrase: string): string | null {
+  const p = phrase
+    .trim()
+    .replace(/^please\s+/i, '')
+    .replace(/[?.!]+$/, '')
+    .trim()
+  return PLURAL_POINTER.test(p) ? PLURAL_REFERENT : null
+}
+
+/** Done-pick sentinel (task 88, review r1 on #345): "the one", "the block"
+    and "the thing" describe, and a day or a time after them is the
+    description ("reopen the one at 9", "the block on monday", "the 9am
+    one"). The reopen picks among this week's done blocks by that day and
+    time (the intent's `fromDayOffset` and `at`), or asks. */
+export const DONE_PICK = '@done'
+const DESCRIPTIVE_HEAD = /^(?:the|that|this)\s+(?:one|block|thing)$/i
 
 const DEICTIC =
   /^(it|that|this|that one|this one|the one|the block|the thing|it again|the same( one)?|the last (one|thing)( i (added|made|placed|created|did))?|the (one|thing) i just (added|made|placed|created|did))$/i
@@ -1375,6 +1644,8 @@ function parseSaid(text: string, now: Date): ScheduleIntent {
   const cmd = parseCommandInner(scoped, now)
   return scope &&
     (cmd.kind === 'edit' ||
+      /* task 161: a move on a series takes the scope its words gave */
+      cmd.kind === 'move' ||
       cmd.kind === 'remove' ||
       cmd.kind === 'resize' ||
       cmd.kind === 'split' ||
@@ -1614,6 +1885,59 @@ function parseCommandInner(text: string, now: Date): ScheduleIntent {
       }
   }
 
+  /* task 88: a completion taken back ("not done with the deck", "the deck is
+     not done", "reopen the deck", "undo done on the deck", "mark the deck as
+     not done"): the named done block opens again, with a receipt and "undo
+     that". A name+time handle pins which, as for done (#334) */
+  const undoneM =
+    lower.match(
+      /^(?:not\s+done\s+with|undo\s+(?:the\s+)?done\s+(?:on|for|with)|re-?open|un-?complete|unmark)\s+(.+)$/
+    ) ??
+    lower.match(/^(.+?)\s+(?:is|was)(?:\s+not|n't)\s+done(?:\s+yet)?$/) ??
+    lower.match(/^mark\s+(.+?)\s+(?:as\s+)?(?:not\s+done|undone|open)$/)
+  if (undoneM) {
+    /* finding B: a day of this week pins which done block opens again. The
+       pointer is read after each thing that comes off the line, the day
+       (review r1 Y1) and then the time (push 4): "reopen it on monday at 9"
+       is the block "it" points to, which knows its own day and time. Them,
+       these and those point to more than one, so they ask which. Only it,
+       that and this point (push 5): "the one at 9", "the block on monday"
+       and "the 9am one" are descriptions, a DONE_PICK by their day and time */
+    const day = reopenDayPin(undoneM[1], now)
+    const named =
+      day == null
+        ? undoneM[1]
+        : stripRemoveDayPhrases(undoneM[1]).replace(/\b(?:today|yesterday|tomorrow)\b/g, ' ')
+    const { at, rest } = extractTargetAt(named)
+    const whole = referentQuery(named)
+    const atRef = whole?.match(/^@at:(\d+)$/)
+    const head = rest
+      .trim()
+      .replace(/^please\s+/i, '')
+      .replace(/[?.!]+$/, '')
+      .trim()
+    if (atRef || ((at || day != null) && DESCRIPTIVE_HEAD.test(head))) {
+      const min = atRef ? Number(atRef[1]) : null
+      const pinAt =
+        min != null ? `${Math.floor(min / 60)}:${String(min % 60).padStart(2, '0')}` : at
+      return {
+        kind: 'uncomplete',
+        query: DONE_PICK,
+        ...(pinAt ? { at: pinAt } : {}),
+        ...(day != null ? { fromDayOffset: day } : {}),
+      }
+    }
+    const refQ = whole ?? referentQuery(rest) ?? pluralQuery(rest)
+    const query = refQ ?? cleanTitle(rest)
+    if (query)
+      return {
+        kind: 'uncomplete',
+        query,
+        ...(!refQ && at ? { at } : {}),
+        ...(!refQ && day != null ? { fromDayOffset: day } : {}),
+      }
+  }
+
   /* completions: "done with the deck", "finished the walk", "done with it",
      "done with the release at 19:45" (a name+time handle pins which, #334) */
   const doneM = lower.match(/^(?:done(?:\s+with)?|finished?|completed?)\s+(.+)$/)
@@ -1782,10 +2106,14 @@ function parseCommandInner(text: string, now: Date): ScheduleIntent {
        — and verb-less asks whose cues make the intent unmistakable:
        "swap iphone 3h in the background due 1pm" (duration + background/due) */
     const st = readStated(clause, now)
-    const blockM = st.rest
+    const verbM = st.rest
       .trim()
       .toLowerCase()
-      .match(/^(block|schedule|add|hold|plan)(?:\s+(.+))?$/)
+      .match(/^(block|schedule|add|hold|plan|repeat)(?:\s+(.+))?$/)
+    /* round 3: "repeat" is the series chip's verb, so a line that names no
+       series ("repeat that") reads as it did before the verb */
+    const blockM =
+      verbM?.[1] === 'repeat' && !everyRepeat(verbM[2] ?? '', now)?.rrule ? null : verbM
     /* a stated range, or a time with its length ("1h at 2pm paperwork"), is
        a block too, said without the verb */
     const cueM =
@@ -1795,6 +2123,8 @@ function parseCommandInner(text: string, now: Date): ScheduleIntent {
           (parseTime(cl) != null || BG_CUE.test(cl) || DUE_CUE.test(cl))))
     if (blockM || cueM) {
       let rest = blockM ? (blockM[2] ?? '') : st.rest
+      const every = everyRepeat(rest, now)
+      if (every) for (const w of every.words) rest = rest.replace(w, ' ')
       let title: string
       const forM = rest.match(/^(.*?)\s+for\s+(.+)$/)
       const eveningM = clause.match(EVENING_CUE)
@@ -1806,7 +2136,7 @@ function parseCommandInner(text: string, now: Date): ScheduleIntent {
         title = stripTails(stripTimeWords(stripAttentionWords(unEvening(rest))))
       }
       const dayP = st.offset == null ? parseDayOffset(clause, now) : null
-      const dayOffset = st.offset ?? dayP?.offset
+      const dayOffset = st.offset ?? every?.dayOffset ?? dayP?.offset
       /* a bare "at 1" to "at 7" is the afternoon, as a range reads, and a
          guess, so the other half of the day is the one tap (ruling 3988) */
       /* … and a stated morning ("at 7 tomorrow morning", "at 7 a.m.") is the
@@ -1842,6 +2172,15 @@ function parseCommandInner(text: string, now: Date): ScheduleIntent {
         leave(clause)
         continue
       }
+      /* round 4 (B1; the manager's ruling): a pointer ("that", "it", "the
+         same") names no block, so a series asks which one repeats */
+      if (every?.rrule && POINTER.test(title)) {
+        const when = `${every.say}${time != null ? ` at ${fmtTime(time)}` : ''}`
+        return {
+          kind: 'chat',
+          reply: `Which block repeats ${when}? Name it, as in "repeat gym ${when}", which sets up the series at once.`,
+        }
+      }
       places.push({
         title,
         tag: inferTag(title),
@@ -1863,6 +2202,7 @@ function parseCommandInner(text: string, now: Date): ScheduleIntent {
         ...(st.offset != null ? { dated: true } : {}),
         /* "add" always makes a new block (task 73) */
         ...(blockM?.[1] === 'add' ? { fresh: true } : {}),
+        ...(every ? repeatOf(every, title, clause, dayOffset, time, blockM?.[1], now) : {}),
       })
       /* the second span is a block of its own: "add" always makes one */
       ask = `add ${title}`
@@ -1878,6 +2218,7 @@ function parseCommandInner(text: string, now: Date): ScheduleIntent {
           startMin: 0,
           durationMin: st.next,
           protected: true,
+          continues: true,
         })
       continue
     }
