@@ -8758,6 +8758,15 @@ export const useMew = create<MewState>((set, get) => {
         closeStreamRow()
         return runChange('capture', { title: t }, () => ex().execCapture(t))
       },
+      /* task 86: "make it a to-do": the rule goes and the words go to the
+         inbox under one snapshot, so one "undo that" takes the tap back */
+      ruleToTodo: (args) => {
+        onAct()
+        snapshotForUndo()
+        working('jotting it down…')
+        closeStreamRow()
+        return runChange('capture', { title: args.title }, () => ex().execRuleToTodo(args))
+      },
       clear: (scope) => {
         onAct()
         snapshotForUndo()

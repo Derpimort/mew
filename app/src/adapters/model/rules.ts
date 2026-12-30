@@ -192,9 +192,10 @@ export function runIntent(
         })
       )
     case 'capture':
-      /* task 86 (g): "make it a to-do" — the note those words were kept as
-         goes as they go to the inbox */
-      if (intent.forget) exec.forget(intent.forget)
+      /* task 86: "make it a to-do": the rule those words were kept as (a
+         note, an order said bare) goes as they go to the inbox, one step */
+      if (intent.forget)
+        return exec.ruleToTodo({ title: intent.title ?? '', forget: intent.forget })
       return exec.capture(intent.title ?? '')
     case 'undo':
       /* #118: the same undo the keyed model calls — never a capture */
@@ -311,21 +312,23 @@ export function runIntent(
       const out = intent.more?.length
         ? exec.rememberAll({ prefs: [intent.pref, ...intent.more] })
         : exec.remember(intent.pref)
-      /* task 86 (g): a line that reads as a standing rule and fits no kind is
-         kept in the owner's words, and the to-do is the one tap */
+      /* task 86: a line that may be a to-do after all is kept as the rule it
+         reads as, with the to-do one tap away: (g) one that fits no kind, in
+         the owner's words; (f) an order said bare ("taxes before april") */
+      const todo = [{ label: 'make it a to-do', reply: `make it a to-do: ${intent.pref.stated}` }]
       if (intent.note)
         return quietIfChoices(
           exec.offerChoices({
-            prompt: `Kept in your words as a standing note: "${intent.pref.stated}".`,
-            options: [
-              { label: 'make it a to-do', reply: `make it a to-do: ${intent.pref.stated}` },
-            ],
+            prompt: `Kept in your words as a standing note: "${intent.pref.stated}". "undo that" takes it back.`,
+            options: todo,
           })
         )
+      if (!intent.plain || !out.startsWith('Remembered')) return out
       /* task 86: a rule said in plain talk, as MEW read it, with the way back */
-      return intent.plain && out.startsWith('Remembered')
-        ? `${out} "undo that" takes ${intent.more?.length ? 'both' : 'it'} back.`
-        : out
+      const said = `${out} "undo that" takes ${intent.more?.length ? 'both' : 'it'} back.`
+      return intent.pref.kind === 'ordering'
+        ? quietIfChoices(exec.offerChoices({ prompt: said, options: todo }))
+        : said
     }
     case 'forget': {
       /* PLANNER slice 2: let a standing rule go (one undo step) */

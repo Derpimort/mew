@@ -434,6 +434,16 @@ export interface ForgetArgs {
   match: string
 }
 
+/** Task 86: a rule said in plain talk that was a to-do after all (a note kept
+    in the owner's words, an order said bare): the words go to the inbox in
+    place of the rule they were kept as, in one step. */
+export interface RuleToTodoArgs {
+  /** the words, as the owner said them */
+  title: string
+  /** the rule those words were kept as */
+  forget: ForgetArgs
+}
+
 /** PLANNER slice 2: the ranked priority list as it should stand, first first.
     Each entry whose rank changes (or that joins) is set, an entry left out is
     let go, and the whole reorder is one undo step. `stated` is the owner's
@@ -562,6 +572,10 @@ export interface ToolExecutor {
       "fitness 3 times a week, 40 min" is the budget and the length), so one
       "undo that" takes them all back and the receipt names them all. */
   rememberAll(args: RememberAllArgs): string
+  /** The words to the inbox in place of the rule they were kept as (task 86's
+      "make it a to-do"), one step, so one "undo that" brings the rule back
+      and takes the to-do out. */
+  ruleToTodo(args: RuleToTodoArgs): string
   /** Let go of a standing rule (PLANNER slice 2): a tombstone, so it stays
       gone with the brain on, undoable in one step. Letting a priority go moves
       the ones below it up. */

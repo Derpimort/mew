@@ -77,12 +77,14 @@ const EXEMPT = ['execRemember', 'execUndo', 'keepUndoneHere', 'reopenDone']
     the offer's tap takes the one snapshot around it. */
 const CORES = ['forgetPrefCore', 'keepPrefs', 'applyPriorityOrder', 'reorderCore', 'keepObserved']
 /** reached only through runChange from the executor wrapper (execRemember's
-    reason above); the pin checks that every call to the two new ones sits
+    reason above); the pin checks that every call to the pinned ones sits
     inside runChange. (execRemember itself is also called by the console's
     saveStandingPref and a nudge action, older paths this slice leaves as
     they are.) */
-const TOOL_PATH = ['execRemember', 'execForget', 'execReorderPriorities']
-const PINNED_TOOL_PATH = ['execForget', 'execReorderPriorities']
+const TOOL_PATH = ['execRemember', 'execForget', 'execReorderPriorities', 'execRuleToTodo']
+/* task 86: execRuleToTodo ("make it a to-do") lets the rule go through the
+   core and captures the words, under the one snapshot its wrapper takes */
+const PINNED_TOOL_PATH = ['execForget', 'execReorderPriorities', 'execRuleToTodo']
 
 interface Site {
   file: string

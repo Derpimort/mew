@@ -96,6 +96,7 @@ import {
 } from '../domain/energy'
 import {
   type BatchArgs,
+  type RuleToTodoArgs,
   CHOICES_POSTED,
   type ChoiceOption,
   type CompleteArgs,
@@ -3082,6 +3083,17 @@ export function createExecutors(ctx: ExecCtx) {
     return `Captured "${clean}".${CAPTURE_NUDGE_NOTE}`
   }
 
+  /** Task 86: "make it a to-do": the rule the words were kept as goes (each
+      record of that kind and name, as a forget lets it go) and the words go
+      to the inbox, in the one step the wrapper's snapshot holds */
+  function execRuleToTodo(args: RuleToTodoArgs): string {
+    const k = args.forget.match.trim().toLowerCase()
+    for (const p of rulebookNow())
+      if (p.match.trim().toLowerCase() === k && (!args.forget.kind || p.kind === args.forget.kind))
+        forgetPrefCore(p)
+    return execCapture(args.title)
+  }
+
   /** The scope word each chip's re-issued ask carries — parsed back by the
       keyless floor (extractSeriesScope) and understood by the keyed model, so a
       pick applies the scope without re-triggering the offer. */
@@ -4723,6 +4735,7 @@ export function createExecutors(ctx: ExecCtx) {
     execRelativeMove,
     execRemember,
     execRememberAll,
+    execRuleToTodo,
     execRemove,
     execReorderPriorities,
     execResize,

@@ -736,6 +736,13 @@ const ASK_VERB = /^(?:block|schedule|add|plan|put|find|move|hold|book|make|set|k
 /* task 161's series chip verb: a line led by "repeat" reads as it did
    before task 86 (a series MEW makes, or the inbox), never as a rule */
 const REPEAT_LEAD = /^repeat\b/i
+/* task 86 (g): a note kept in the owner's words is named by all of them, so
+   two notes alike in their first words stay two notes, and the to-do tap on
+   one lets that one go (a fact's name is its words before "is", cut to 40) */
+function noteOf(raw: string): NonNullable<ScheduleIntent['pref']> {
+  const said = raw.trim().replace(/\.+$/, '')
+  return { kind: 'fact', match: said, value: said, stated: said }
+}
 /* task 86 (g): the words that make a line read as a standing rule */
 const RULE_SHAPED =
   /\b(?:every|always|each\s+(?:week|day|morning|evening|night|month)|(?:\d+|once|twice|one|two|three|four|five|six|seven)\s*(?:times?|x)?\s+(?:a|per|each)\s+week|comes?\s+(?:before|after)|priority|priorities)\b|^i\s+(?:stop|start)\b/i
@@ -1718,11 +1725,14 @@ function parseCommandInner(text: string, now: Date): ScheduleIntent {
      go to the inbox, and the note they were kept as goes */
   const todoM = trimmed.match(/^make\s+(?:it|that|this)\s+a\s+to-?do:\s*(.+)$/i)
   if (todoM) {
-    const note = parsePref(todoM[1])
+    /* the rule those words were kept as: an order said bare (read as the
+       line was), or a note */
+    const read = plainRule(todoM[1])?.pref ?? parsePref(todoM[1])
+    const kept = read.kind === 'ordering' ? read : noteOf(todoM[1])
     return {
       kind: 'capture',
-      title: cleanTitle(note.stated),
-      forget: { kind: note.kind, match: note.match },
+      title: cleanTitle(kept.stated),
+      forget: { kind: kept.kind, match: kept.match },
     }
   }
 
@@ -2330,7 +2340,7 @@ function parseCommandInner(text: string, now: Date): ScheduleIntent {
   if (RULE_SHAPED.test(trimmed) && !REPEAT_LEAD.test(trimmed)) {
     const pref = parsePref(trimmed)
     return pref.kind === 'fact'
-      ? { kind: 'remember', pref, note: true }
+      ? { kind: 'remember', pref: noteOf(trimmed), note: true }
       : { kind: 'remember', pref, plain: true }
   }
 
