@@ -243,7 +243,8 @@ export const notifyMock = () => {
 
 export const brainMock = () => ({
   createGbrainHttp: () => ({
-    ingest: async () => {},
+    /* the port answers whether the page landed (task 147) */
+    ingest: async () => true,
     recall: async () => [],
     health: async () => false,
     listPrefs: async () => [],

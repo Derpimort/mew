@@ -20,6 +20,9 @@ export interface ListingScope {
   todayKey: string
   /** Optional single-tag filter — list only blocks of this tag. */
   tag?: Tag
+  /** How a block's title reads (SEC 5: the model reads a calendar's event quoted,
+      with its calendar); absent, the title as written. */
+  title?: (b: Block) => string
 }
 
 /** How a block reads beyond its time + title: the tag, then the flags that
@@ -44,10 +47,10 @@ function descriptor(b: Block): string {
 
 /** One block → its list line: exact start–end, exact title, the descriptor, and
     a trailing ✓ when the block is done (a done block is still listed). */
-function line(b: Block): string {
+function line(b: Block, title: (b: Block) => string): string {
   const done = b.status === 'done' ? ' ✓' : ''
   const when = isAllDay(b) ? 'all day' : `${fmtTime(b.startMin)}–${fmtTime(b.endMin)}`
-  return `- ${when} ${b.title} [${descriptor(b)}]${done}`
+  return `- ${when} ${title(b)} [${descriptor(b)}]${done}`
 }
 
 function dayLabel(key: string, todayKey: string): string {
@@ -61,7 +64,8 @@ function dayLabel(key: string, todayKey: string): string {
     non-empty day (empty days are skipped; an all-clear week says so). Positive
     voice throughout — a clear day is open space, never a lack. */
 export function listReadout(blocks: Block[], scope: ListingScope): string {
-  const { dayKeys, todayKey, tag } = scope
+  const { dayKeys, todayKey, tag, title = (b: Block) => b.title } = scope
+  const lineOf = (b: Block) => line(b, title)
   const tagNote = tag ? ` tagged ${tag}` : ''
   const forDay = (key: string): Block[] => {
     /* all-day labels lead their day — EVERY day a span covers (a Mon–Wed OOO
@@ -78,14 +82,14 @@ export function listReadout(blocks: Block[], scope: ListingScope): string {
       return tagNote
         ? `${label} is clear of blocks${tagNote} so far.`
         : `${label} is clear — a blank page so far.`
-    return [`here's ${label}${tagNote}:`, ...day.map(line)].join('\n')
+    return [`here's ${label}${tagNote}:`, ...day.map(lineOf)].join('\n')
   }
 
   const sections: string[] = []
   for (const key of dayKeys) {
     const day = forDay(key)
     if (!day.length) continue
-    sections.push(`${dayLabel(key, todayKey)}:`, ...day.map(line))
+    sections.push(`${dayLabel(key, todayKey)}:`, ...day.map(lineOf))
   }
   if (!sections.length)
     return tagNote

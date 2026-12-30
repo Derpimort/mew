@@ -89,12 +89,6 @@ const NAMED: { file: string; fn: string; call: string; why: string }[] = [
   },
   {
     file: 'state/store.ts',
-    fn: 'sendDebriefs',
-    call: 'ingestClaimed',
-    why: 'an owed debrief, never owed for the untouched seed (oweDebrief), claimed with the gate open',
-  },
-  {
-    file: 'state/store.ts',
     fn: 'seatedPut',
     call: 'putRecord',
     why: "the writer seat's wrap of the port (seatedBrain, task 77): it forwards the outbox's own putRecord (named above) from the tab that holds the seat, and makes none of its own",

@@ -320,9 +320,11 @@ vi.mock('../../adapters/brain/gbrainHttp', () => ({
         const cursor = !after ? (last ?? null) : !last || last < after ? after : last
         return { pages, cursor }
       },
-      /* an ingest resolves as its failures do, as gbrain's does */
+      /* an ingest answers whether the page landed, as gbrain's does (task 147) */
       async ingest(page: BrainPage) {
-        if (cfg.enabled()) await ask(`ingest ${page.slug}`)
+        if (!cfg.enabled()) return false
+        await ask(`ingest ${page.slug}`)
+        return true
       },
       async health() {
         return cfg.enabled() && br.healthy
@@ -1999,9 +2001,12 @@ describe('two-tabs: a restore and its way back are the writer’s', () => {
   })
 })
 
-/* ── a send claimed before it goes (task 77 × task 108, F3) ──────────── */
+/* ── what the brain is sent goes from the seat (task 77 × task 108, F3) ──
+   An event is claimed before it goes, so it goes once. A debrief leaves the
+   owed list once its write has landed (task 147), so a seat move between
+   the two sends it once more: never zero. */
 
-describe('two-tabs: what the brain is sent is claimed under the seat, and goes once', () => {
+describe('two-tabs: what the brain is sent goes from the seat: an event once, a debrief never zero', () => {
   it('the seat moves between a claim and its send, then A takes it back: the debrief goes once, and the mark is not past the last event sent', async () => {
     const brainUrl = BRAIN_ON.brainUrl!
     const key = effectiveBrainKey({ brainEnabled: true, brainUrl })
@@ -2079,7 +2084,7 @@ describe('two-tabs: what the brain is sent is claimed under the seat, and goes o
     expect(kept.brainBackfillAt?.[key], 'the mark is at the last event sent').toBe(evTs)
   })
 
-  it('a claim whose own write finds the seat moved sends nothing; the tab that writes then sends it, once', async () => {
+  it('the seat moves between a debrief landing and its leaving the owed list: it stays owed, and the tab that writes sends it once more (task 147: never zero)', async () => {
     const brainUrl = BRAIN_ON.brainUrl!
     const key = effectiveBrainKey({ brainEnabled: true, brainUrl })
     await profile({
@@ -2089,8 +2094,9 @@ describe('two-tabs: what the brain is sent is claimed under the seat, and goes o
       brainDebriefOwed: [{ key, day: '2026-06-09', body: 'a steady day' }],
     })
     br.healthy = true
-    /* the seat moves just before the debrief's claim is written: its own
-       transaction finds the seat another page's */
+    /* the debrief's write lands (the send asked the seat, and A held it);
+       the seat moves just before its removal from the owed list is written,
+       so that write finds the seat another page's */
     const aTab = opened + 1
     slow.beforeWrite = {
       tab: aTab,
@@ -2099,16 +2105,20 @@ describe('two-tabs: what the brain is sent is claimed under the seat, and goes o
       run: seatTakenElsewhere,
     }
     const a = await openTab()
-    await until(() => slow.beforeWrite === null, "the seat moved under A's claim")
+    await until(() => slow.beforeWrite === null, 'the seat moved under the removal')
     await landed()
     const sent = () => br.calls.filter((c) => c.call.startsWith('ingest week/2026-06-09'))
     /* A heard it from the refusal; it holds the lock and no other tab waits,
-       so it claims again, reads storage, and the debrief is still owed */
+       so it claims again and reads storage: the story is still owed there,
+       so it goes once more, from the tab that writes, and then leaves */
     await until(() => a.getState().writerSeat === 'writer', 'A writes again')
-    await until(() => sent().length > 0, 'the debrief reached the brain')
+    await until(() => sent().length > 1, 'the debrief went once more')
     await landed()
     await landed()
-    expect(sent(), 'the debrief went once, from the tab that writes').toHaveLength(1)
+    /* one page of the profile writes here (the other seat is storage's
+       alone), so both sends are A's: twice at the cut, never zero */
+    expect(sent()).toHaveLength(2)
+    expect(new Set(sent().map((c) => c.tab)).size).toBe(1)
     expect((await stored()).settings!.brainDebriefOwed ?? []).toEqual([])
   })
 })

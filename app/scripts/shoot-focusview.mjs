@@ -5,6 +5,7 @@ import { findChromium } from './lib/chromium.mjs'
 import { clockUrl, SHOOT_DATE } from './lib/shootClock.mjs'
 import { watchCsp } from './lib/cspWatch.mjs'
 import { useTheDay } from './lib/dayProposal.mjs'
+import { configure } from './lib/configure.mjs'
 
 const base = process.argv[2] ?? 'http://localhost:5199'
 const outDir = path.resolve('shots/latest')
@@ -19,7 +20,7 @@ page.on('pageerror', (error) => console.log('PAGE ERROR:', error.message))
 const csp = await watchCsp(page, base)
 await page.goto(clockUrl(base, '9:40'))
 await page.waitForSelector('.nx-stage')
-await page.evaluate(() => window.__mewConfigure?.({ hasSeenOnboarding: true }))
+await configure(page, { hasSeenOnboarding: true })
 await page.waitForSelector('.ob-scrim', { state: 'detached', timeout: 5000 }).catch(() => {})
 /* the day's meals and breather land on the morning proposal's tap (PLANNER 6) */
 await useTheDay(page)
@@ -449,7 +450,7 @@ await page.evaluate(() => document.activeElement?.blur())
 await page.waitForFunction(() => !document.querySelector('.focus-row.lit'))
 await page.goto(clockUrl(base, '9:40'))
 await page.waitForSelector('.focus-row.current')
-await page.evaluate(() => window.__mewConfigure?.({ hasSeenOnboarding: true }))
+await configure(page, { hasSeenOnboarding: true })
 await page.waitForTimeout(500)
 
 const nowInView = await page.locator('.focus-row.current').evaluate((row) => {
@@ -542,7 +543,7 @@ await page.evaluate(() => document.activeElement?.blur())
 // a plain scroll (what a scrollbar drag sends, no wheel or key) counts the same
 await page.goto(clockUrl(base, '9:40'))
 await page.waitForSelector('.focus-row.current')
-await page.evaluate(() => window.__mewConfigure?.({ hasSeenOnboarding: true }))
+await configure(page, { hasSeenOnboarding: true })
 await page.waitForTimeout(500)
 const plainTop = await list.evaluate((element) => {
   element.scrollTop = element.scrollHeight - element.clientHeight
@@ -553,7 +554,7 @@ assert((await rowSweep('after a plain scroll')) === plainTop, 'a plain scroll ke
 console.log(`list follows the owner: now ${nowTop}, PageDown ${pagedTop}, plain scroll ${plainTop}`)
 await page.goto(clockUrl(base, '9:40'))
 await page.waitForSelector('.focus-row.current')
-await page.evaluate(() => window.__mewConfigure?.({ hasSeenOnboarding: true }))
+await configure(page, { hasSeenOnboarding: true })
 await page.waitForTimeout(500)
 await page.screenshot({ path: path.join(outDir, 'focusview-1440.png') })
 
@@ -579,7 +580,7 @@ await page.screenshot({ path: path.join(outDir, 'focusview-half.png') })
 const openAt = async (time) => {
   await page.goto(clockUrl(base, time))
   await page.waitForSelector('.focus-view')
-  await page.evaluate(() => window.__mewConfigure?.({ hasSeenOnboarding: true }))
+  await configure(page, { hasSeenOnboarding: true })
   await page.waitForSelector('.ob-scrim', { state: 'detached', timeout: 5000 }).catch(() => {})
   await page.waitForSelector('.focus-now-title')
   await page.waitForTimeout(1400)
@@ -733,7 +734,7 @@ for (const mode of ['readable', 'none', 'all']) {
   url.searchParams.set('dialtext', mode)
   await page.goto(url.toString())
   await page.waitForSelector('.focus-view')
-  await page.evaluate(() => window.__mewConfigure?.({ hasSeenOnboarding: true }))
+  await configure(page, { hasSeenOnboarding: true })
   await page.waitForTimeout(1400)
   assert(
     (await page.locator('.focus-view').getAttribute('data-dial-text')) === mode,
@@ -1067,7 +1068,7 @@ await page.locator('.focus-list-today').click()
 await page.waitForSelector('.focus-list-today', { state: 'detached' })
 
 await page.reload()
-await page.evaluate(() => window.__mewConfigure?.({ hasSeenOnboarding: true }))
+await configure(page, { hasSeenOnboarding: true })
 await page.waitForSelector('.focus-view[data-mode="list"]')
 assert((await page.locator('.nx-stage').count()) === 0, 'reload remembers list mode')
 await page.setViewportSize({ width: 1920, height: 1080 })
@@ -1080,7 +1081,7 @@ await page.getByRole('button', { name: 'auto', exact: true }).click()
 await page.waitForSelector('.focus-view[data-arrangement="side"]')
 assert((await storedMode()) === 'auto', 'picking auto is stored')
 await page.reload()
-await page.evaluate(() => window.__mewConfigure?.({ hasSeenOnboarding: true }))
+await configure(page, { hasSeenOnboarding: true })
 await page.waitForSelector('.focus-view[data-mode="dial"][data-arrangement="side"]')
 assert(
   (await page.locator('.focus-mode-switch button[aria-pressed="true"]').textContent()) === 'auto',
@@ -1097,7 +1098,7 @@ await page.screenshot({ path: path.join(outDir, 'focusmode-half.png') })
 await page.setViewportSize({ width: 800, height: 600 })
 // loaded at this width, so the chat column mounts folded
 await page.reload()
-await page.evaluate(() => window.__mewConfigure?.({ hasSeenOnboarding: true }))
+await configure(page, { hasSeenOnboarding: true })
 await page.waitForSelector('.focus-view[data-mode="list"]')
 await page.waitForTimeout(1400) // the boot splash fades out
 const chatToggle = page.locator('.main-chat-toggle')
@@ -1238,10 +1239,7 @@ await page.getByRole('button', { name: 'settings', exact: true }).click()
 await page.waitForSelector('.set-card', { state: 'visible' })
 await page.screenshot({ path: path.join(outDir, 'focusmode-settings-narrow.png') })
 await page.goto(clockUrl(base, '12:12'))
-/* the week reads in first: a write made before the launch read lands is
-   refused, so the profile stands (task 77, review n1) */
-await page.waitForSelector('.sys-wash', { state: 'attached' })
-await page.evaluate(() => window.__mewConfigure?.({ hasSeenOnboarding: false }))
+await configure(page, { hasSeenOnboarding: false })
 await page.waitForSelector('.ob-scrim', { state: 'visible' })
 await page.screenshot({ path: path.join(outDir, 'focusmode-onboarding-narrow.png') })
 
@@ -1280,7 +1278,7 @@ await legacy.addInitScript(() => {
 })
 await legacy.goto(clockUrl(base, '9:40'))
 await legacy.waitForSelector('.nx-stage')
-await legacy.evaluate(() => window.__mewConfigure?.({ hasSeenOnboarding: true }))
+await configure(legacy, { hasSeenOnboarding: true })
 await legacy.waitForSelector('.ob-scrim', { state: 'detached', timeout: 5000 }).catch(() => {})
 await legacy.waitForTimeout(1400)
 assert(

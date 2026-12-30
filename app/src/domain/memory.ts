@@ -2,6 +2,7 @@
    Rule: history informs; the live week decides. Nothing here answers "now". */
 
 import type { MemoryEvent, MemoryKind } from './types'
+import { isSeedRow } from './seedRow'
 import { addDaysKey, dayKey, fromDayKey, isoWeek, weekKey } from './time'
 
 export type PageKind = 'preference' | 'learned_rule' | 'events' | 'weekly_summary'
@@ -126,7 +127,9 @@ export function interruptionsLastHour(events: MemoryEvent[], now: number): numbe
    The brain sharpens while you sleep: raw events older than the analysis
    horizon compact into one weekly_summary per ISO week. Aggregates and
    insights only read recent raw events, so nothing they compute changes —
-   this bounds growth while keeping deep history queryable. */
+   this bounds growth while keeping deep history queryable. The sample
+   week's history (DS-1's seed rows) is nobody's: past the horizon it is
+   let go with no summary, so no week's numbers carry it (task 147). */
 
 const CONSOLIDATE_AFTER_DAYS = 56
 
@@ -161,13 +164,16 @@ export function consolidate(
     'dismissed_rule',
     'forgotten_pref', // #15: a forget must outlive compaction, or the brain's copy returns
   ])
+  const dropped: string[] = []
   for (const e of events) {
     /* state, not history — a standing/learned rule (or a recorded dismissal)
        never ages out; compacting it would un-teach MEW (#327). */
-    if (!STATE_KINDS.has(e.kind) && e.dayKey < floor && canFold(e)) old.push(e)
+    if (STATE_KINDS.has(e.kind) || e.dayKey >= floor) kept.push(e)
+    else if (isSeedRow(e)) dropped.push(e.id)
+    else if (canFold(e)) old.push(e)
     else kept.push(e)
   }
-  if (!old.length) return { kept, removedIds: [], summaries: [] }
+  if (!old.length) return { kept, removedIds: dropped, summaries: [] }
 
   const byWeek = new Map<string, { week: string; by?: string; events: MemoryEvent[] }>()
   for (const e of old) {
@@ -241,7 +247,7 @@ export function consolidate(
   }
   return {
     kept: keptWithFolds,
-    removedIds: [...new Set([...old.map((e) => e.id), ...absorbedIds])],
+    removedIds: [...new Set([...dropped, ...old.map((e) => e.id), ...absorbedIds])],
     summaries: folded,
   }
 }

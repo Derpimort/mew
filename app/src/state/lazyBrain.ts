@@ -32,19 +32,22 @@ export interface LazyBrain {
   port: BrainPort
   /** Send a page the brain stack builds. `build` runs once the stack is in,
       in the same queue as every other call, from the values it closed over
-      when it was asked for. */
-  ingestPage(build: (stack: BrainStack) => BrainPage | null): Promise<void>
+      when it was asked for. Answers whether it landed: false while `hears`
+      holds it, with the brain off or the chunk out; true for a build with
+      nothing to send. */
+  ingestPage(build: (stack: BrainStack) => BrainPage | null): Promise<boolean>
   /** Send a page that is the owner's own word: a rule they set, confirmed or
       let go. It is no history of the sample week, so `hears` does not hold
       it (task 108); the outbox sends the same rule as a record. */
-  ingestWord(page: BrainPage): Promise<void>
+  ingestWord(page: BrainPage): Promise<boolean>
   /** Send a page whose claim the store has written and seen land (task 77
       × task 108, F3): the claim was made with the gate open, and its write
       was storage's own check of the writer seat, so neither stops the send
       now. It goes through the port as built, not its `wrap`, which would ask
       the seat again: a seat that moved after the claim landed is the new
-      writer's from there on, and it read the claim. */
-  ingestClaimed(build: (stack: BrainStack) => BrainPage | null): Promise<void>
+      writer's from there on, and it read the claim. Answers whether it
+      landed, as ingestPage does. */
+  ingestClaimed(build: (stack: BrainStack) => BrainPage | null): Promise<boolean>
   /** Load the chunk (the queue runs when it lands). Resolves with the stack,
       or null when the brain is off or the chunk did not arrive; never
       rejects. A brain that is off loads nothing. */
@@ -149,9 +152,10 @@ export function lazyBrain(
     })
   }
 
-  const done = () => Promise.resolve()
+  /** a page that did not go */
+  const unsent = () => Promise.resolve(false)
   const port: BrainPort = {
-    ingest: (page) => (hears() ? call((p) => p.ingest(page), done, done) : done()),
+    ingest: (page) => (hears() ? call((p) => p.ingest(page), unsent, unsent) : unsent()),
     putRecord: (page) => call((p) => p.putRecord(page), notEnabled, stayedQuiet),
     listChanged: (after, opts) => call((p) => p.listChanged(after, opts), notEnabled, stayedQuiet),
     /* a stand-in port with no page read reads no page, as the store's
@@ -197,14 +201,14 @@ export function lazyBrain(
     port,
     ingestPage: (build) =>
       !hears()
-        ? done()
+        ? unsent()
         : call(
             (p, stack) => {
               const page = build(stack)
-              return page ? p.ingest(page) : done()
+              return page ? p.ingest(page) : Promise.resolve(true)
             },
-            done,
-            done
+            unsent,
+            unsent
           ),
     load: () =>
       call(
@@ -212,15 +216,15 @@ export function lazyBrain(
         async () => null,
         async () => null
       ),
-    ingestWord: (page) => call((p) => p.ingest(page), done, done),
+    ingestWord: (page) => call((p) => p.ingest(page), unsent, unsent),
     ingestClaimed: (build) =>
       call(
         (_p, stack) => {
           const page = build(stack)
-          return page && built ? built.ingest(page) : done()
+          return !page ? Promise.resolve(true) : built ? built.ingest(page) : unsent()
         },
-        done,
-        done
+        unsent,
+        unsent
       ),
     loaded: () => live()?.port ?? null,
     missed: () => missed,
