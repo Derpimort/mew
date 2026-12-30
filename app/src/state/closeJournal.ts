@@ -6,7 +6,9 @@
    and its lines ride their own chunk, closeReplay.ts), then lets it go.
    What stays in main is what a close and a write need, and no more.
 
-   - Keys and tokens never go in: settings travel stripped (stripSecrets).
+   - Keys and tokens never go in: settings travel with them blanked
+     (blankSecrets). What this device alone decides (DEVICE_ONLY_KEYS) stays:
+     the journal comes back to this device and to no other.
    - A journal is written under the schema version: one of another version
      is kept aside (its own key, with when), never laid over or mixed in. Its
      line offers to bring it in or let it go, and either ends the copy; one
@@ -25,7 +27,7 @@
      seat refused, so it goes, as those writes did.
    - A storage that refuses, or no localStorage at all, never stops a close. */
 
-import { SCHEMA_VERSION, stripSecrets } from '../adapters/storage-port'
+import { SCHEMA_VERSION, blankSecrets } from '../adapters/storage-port'
 import type { Settings } from '../domain/types'
 import type { KeptTable, Pending } from './writeKeeper'
 
@@ -137,7 +139,7 @@ export function writeJournal(rows: Pending, ask: CloseAsk | null, seat?: number)
     }
     for (const t of Object.keys(rows) as KeptTable[]) next.rows[t] = { ...next.rows[t], ...rows[t] }
     const s = next.rows.settings?.settings
-    if (s) next.rows.settings = { settings: stripSecrets(s as Settings) }
+    if (s) next.rows.settings = { settings: blankSecrets(s as Settings) }
     localStorage.setItem(JOURNAL_KEY, JSON.stringify(next))
     waits = true
   } catch {
