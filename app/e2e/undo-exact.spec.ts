@@ -13,7 +13,7 @@
    one is refused. Written by ui-tester-putback while local runs were paused: CI's e2e job is its
    first run.
 
-   Two rows added at 409c8a0, the round's browser gate:
+   Two rows added at ec83c58 (written at 409c8a0), the round's browser gate:
    - m7, clear_blocks' scope: a keyed turn (web-offers.spec's stand-in Anthropic wire, answered in the
      page's own routes: no key exists and nothing leaves it) whose model calls clear_blocks with no
      scope clears nothing, and the tool tells the model which scopes there are. Named, "today" takes
@@ -46,7 +46,7 @@ const pastReceipt = (base: string, day: string, time: string) =>
 const DONE_Q3 = /^That's a mew — one today/
 const UNDONE_Q3_OPEN = /^Undone — Q3 deck is open again, still at 9:00/
 const UNDONE_Q3_DONE = /^Undone — Q3 deck is done again, still at 9:00/
-/* m7, at 409c8a0: what clear_blocks tells the model for a scope it cannot read (tools.ts:1038),
+/* m7, at ec83c58: what clear_blocks tells the model for a scope it cannot read (tools.ts:1043),
    and the head of execClear's line for a named one (store.ts:11593) */
 const WHICH_TO_CLEAR =
   'Say which to clear: today, tomorrow, the rest of this week or everything upcoming.'
@@ -295,7 +295,7 @@ async function standInModel(
   return told
 }
 /** the key route, at the stand-in (web-offers.spec's settings, with web research off where it
-    defaults on, types.ts:971): a turn that has not searched makes its changes itself
+    defaults on, types.ts:974): a turn that has not searched makes its changes itself
     (webGate.ts's header), and with research off none can */
 const keyed = (page: Page) =>
   page.evaluate(() =>
@@ -598,7 +598,7 @@ test.describe('#352: "undo that" takes back exactly what the action did (the bro
      gbrain that answers all of that is more than an unrun spec can pin; brain-reconcile.test.ts's
      six M10 rows hold it at the store. It walks once there is a stand-in gbrain run locally, or a
      scenario seam beside __mewSimulatePull that hands adoptBrainRecords one batch (an app change).
-     The walk, with its words at 409c8a0:
+     The walk, with its words at ec83c58:
      1. a rule of the owner's own on the device (a keyless "remember …"), and then a change of the
         owner's (move Team standup to 15:30), its undo pending;
      2. the brain holds that rule's page, newer; the reconcile adopts it, and one line reads
