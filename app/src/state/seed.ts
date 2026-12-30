@@ -13,6 +13,7 @@ import type {
 } from '../domain/types'
 import { DEFAULT_SETTINGS } from '../domain/types'
 import { addDaysKey, dayKey, fromDayKey, minOfDay, uid, weekKeys } from '../domain/time'
+import { SEED_ROW } from '../domain/seedRow'
 
 interface DayPlan {
   title: string
@@ -71,12 +72,8 @@ function planFor(offsetFromToday: number): DayPlan[] {
   }
 }
 
-/** DS-1: the seed's demo history carries this mark in its ids, so a device
-    that joins a brain already holding MEW memory lets it go first (the demo is
-    nobody's history). Blocks and chat are the owner's to keep or change. */
-const SEED_ROW = 'seed-'
+/** DS-1: the seed's demo history is marked as the demo's (domain/seedRow). */
 const seedRowId = () => `${SEED_ROW}${uid()}`
-export const isSeedRow = (event: { id: string }) => event.id.startsWith(SEED_ROW)
 
 export interface SeedResult {
   blocks: Block[]

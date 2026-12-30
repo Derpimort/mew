@@ -64,6 +64,7 @@ import { isDayEvent } from '../domain/memory'
 import { dayKey } from '../domain/time'
 import type { LearnedRule } from '../domain/prefs'
 import type { MemoryEvent, PrefPayload } from '../domain/types'
+import { isSeedRow } from '../domain/seedRow'
 import { BrainRejected } from '../adapters/brain/types'
 import { logger } from '../adapters/logger'
 import { brainRecordsOn, type BrainSync, type BrainSyncDeps } from './brainSync'
@@ -511,9 +512,11 @@ export function createBrainOutbox(deps: BrainSyncDeps): BrainSync {
       const ownIds = new Set(own?.rec === 'events' ? own.events.map((event) => event.id) : [])
       const ref: PageRef = { rec: 'events', day }
       const slug = slugOfRef(ref, device)
+      /* a row of this device's that its page lacks; the demo week's history
+         is on no page (DS-1), so it marks none */
       if (
         !queued.has(slug) &&
-        events.some((event) => event.by === device && !ownIds.has(event.id))
+        events.some((event) => event.by === device && !ownIds.has(event.id) && !isSeedRow(event))
       ) {
         const now = deps.now()
         await s.mark([dirtyRow(key, slug, ref, now, now + debounceFor(ref))])

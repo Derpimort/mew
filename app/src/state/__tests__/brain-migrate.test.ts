@@ -69,6 +69,12 @@ const h = vi.hoisted(() => ({
   /* the on-close hooks (the store's backup flush among them) */
   closeFlush: [] as { dirty: () => boolean; flush: () => Promise<void> }[],
 }))
+/* a kept copy by its file name (keepBackup's names below), or undefined for
+   mew-backup.json itself */
+const keptAt = (file: string) => {
+  const n = /^mew-backup-kept-2026-06-10(?:-(\d+))?\.json$/.exec(file)
+  return n ? (h.kept[Number(n[1] ?? 1) - 1] ?? null) : undefined
+}
 /* the move reaches the hold, and waits there until the test lets it on */
 const holdHere = (at: string) => {
   if (h.holdAt !== at) return
@@ -132,9 +138,9 @@ vi.mock('../../adapters/desktop', () => ({
   registerCloseFlush: (dirty: () => boolean, flush: () => Promise<void>) => {
     h.closeFlush.push({ dirty, flush })
   },
-  /* DS-1: one disk for the backup */
-  readBackup: async () => h.backup,
-  hasBackup: async () => h.backup !== null,
+  /* DS-1: one disk for the backup, and the copies kept from it by name */
+  readBackup: async (file = 'mew-backup.json') => keptAt(file) ?? h.backup,
+  hasBackup: async (file = 'mew-backup.json') => (keptAt(file) ?? h.backup) !== null,
   latestBackupDate: async () => '2026-06-08',
   backupPath: (file = 'mew-backup.json') => `Documents/MEW/${file}`,
   writeBackup: async (json: string) => {
@@ -212,7 +218,7 @@ vi.mock('../../adapters/brain/gbrainHttp', () => {
 vi.mock('../../adapters/model/aiAdapter', () => aiAdapterMock())
 
 import { activePrefsFrom, useMew } from '../store'
-import { isSeedRow } from '../seed'
+import { isSeedRow } from '../../domain/seedRow'
 import { setSidecarBrain } from '../../adapters/brain/sidecar'
 import { brainRecordsStatus } from '../brainSync'
 
@@ -716,7 +722,7 @@ describe('MEMORY S6 — the move into a brain with no mew/meta', () => {
   })
 })
 
-describe('DS-1: a seeded boot and a brain the owner already moved into', () => {
+describe('DS-1: a seeded boot and the built-in brain, moved into already or not yet', () => {
   /* a webview data reset leaves the desktop's own brain as it is: it holds the
      owner's memory, written by the device that was here before */
   const OWNER_DAY = dayKey(new Date(YESTERDAY))
@@ -770,6 +776,12 @@ describe('DS-1: a seeded boot and a brain the owner already moved into', () => {
         const r = parseRecord(p.body)
         return r && (r.rec === 'events' || r.rec === 'weekly_summary') ? r.events : []
       })
+  /* the brain's day and week pages that hold no row */
+  const emptyLogPages = () =>
+    [...h.pages.entries()].flatMap(([slug, p]) => {
+      const r = parseRecord(p.body)
+      return (r?.rec === 'events' || r?.rec === 'weekly_summary') && !r.events.length ? [slug] : []
+    })
   afterEach(() => setSidecarBrain(null))
   /* the window closes: every hook with something waiting flushes */
   const closeWindow = async () => {
@@ -830,5 +842,29 @@ describe('DS-1: a seeded boot and a brain the owner already moved into', () => {
     expect(h.asked).toBeGreaterThan(0)
     expect(brainRows().some(isSeedRow)).toBe(false)
     expect(memory().map((e) => e.id)).toContain('e-theirs')
+  })
+
+  it('on a brain MEW has not moved into yet, working on the demo week and then "bring it back" leaves no demo row in the brain or on the device', async () => {
+    await seededBoot() // no mew/meta: the move brings this device's memory in
+    await useMew.getState().speak('block 1h for spec review tomorrow at 15')
+    await settle((ms) => vi.advanceTimersByTime(ms))
+    await closeWindow() // the offered backup is kept, the hold lifts
+    expect(h.kept).toEqual([ownerBackup()])
+    await run(120_000)
+    expect(h.pages.has(META_SLUG)).toBe(true) // the move ran, the offer still open
+    expect(brainRows().some(isSeedRow)).toBe(false)
+    expect(emptyLogPages()).toEqual([]) // and no page for a day only the demo filled
+
+    expect(offer()).toHaveLength(1)
+    useMew.getState().nudgeAction(offer()[0].id, 'accept')
+    await vi.waitFor(() => expect(mewSaid(/^Restored —/)).toHaveLength(1))
+    await run(120_000)
+    expect(brainRows().some(isSeedRow)).toBe(false)
+    expect(memory().some(isSeedRow)).toBe(false)
+    expect(
+      memory()
+        .map((e) => e.id)
+        .sort()
+    ).toEqual(['e-backed', 'e-theirs'])
   })
 })

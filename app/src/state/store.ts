@@ -315,7 +315,8 @@ import {
 import { icsToRemoteEvents } from '../adapters/calendar/ics'
 import type { RemoteCalendar } from '../adapters/calendar/types'
 import { ReauthRequiredError } from '../adapters/calendar/types'
-import { isSeedRow, seed } from './seed'
+import { seed } from './seed'
+import { isSeedRow } from '../domain/seedRow'
 import { printWeek, untouchedSeed } from './seedPrint'
 
 const storage: StoragePort & BrainSyncStore = createDexieStorage()
