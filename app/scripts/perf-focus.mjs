@@ -15,6 +15,36 @@ page.on('pageerror', (error) => {
   errors.push(error.message)
   console.log('PAGE ERROR:', error.message)
 })
+/* the requests on their way, for settled() */
+let inFlight = 0
+page.on('request', () => inFlight++)
+page.on('requestfinished', () => inFlight--)
+page.on('requestfailed', () => inFlight--)
+const layoutsSoFar = async () =>
+  (await cdp.send('Performance.getMetrics')).metrics.find((item) => item.name === 'LayoutCount')
+    ?.value ?? 0
+/** Resolve once nothing is on its way: no request in flight, the fonts
+    loaded, and two frames in a row that lay nothing out. Throws, naming what
+    still moves, when the page does not settle. */
+async function settled() {
+  const start = Date.now()
+  while (inFlight > 0 || !(await page.evaluate(() => document.fonts.status === 'loaded'))) {
+    if (Date.now() - start > 10_000)
+      throw new Error(`the page did not settle before the sweep: ${inFlight} requests in flight`)
+    await page.waitForTimeout(20)
+  }
+  let last = await layoutsSoFar()
+  for (let quiet = 0, frames = 0; quiet < 2; frames++) {
+    if (frames > 120)
+      throw new Error('the page laid out in every frame for 120 frames before the sweep')
+    await page.evaluate(
+      () => new Promise((resolve) => requestAnimationFrame(() => setTimeout(resolve, 0)))
+    )
+    const now = await layoutsSoFar()
+    quiet = now === last ? quiet + 1 : 0
+    last = now
+  }
+}
 
 await page.addInitScript(() => {
   /* The sweep pauses every periodic timer of a second or more: the seconds
@@ -153,17 +183,32 @@ const rowH = await scroller.evaluate((element) =>
   )
 )
 await page.mouse.move(arcPoints[0].x, arcPoints[0].y)
+/* The sweep starts from a settled page (task 130). It waits for the moment a
+   clock writes the dial's time, the worst moment to start: once, the write
+   landed just before the clocks paused, and the frame that laid it out came
+   after the count below began, one layout at the first step that no hover
+   caused. So the clocks pause, and the sweep waits until that frame and
+   anything else on its way has landed: no request in flight (a chunk or a
+   font that lands lays out what it brings), the fonts loaded, and two frames
+   in a row that lay nothing out. The bound stays 0. */
 await page.evaluate(
   () =>
     new Promise((resolve) => {
-      const second = Math.floor(Date.now() / 1000)
-      const check = () => {
-        if (Math.floor(Date.now() / 1000) !== second) resolve(undefined)
-        else setTimeout(check, 10)
-      }
-      check()
+      const written = new MutationObserver(() => {
+        written.disconnect()
+        resolve(undefined)
+      })
+      written.observe(document.querySelector('.nx-time'), {
+        childList: true,
+        characterData: true,
+        subtree: true,
+      })
     })
 )
+await page.evaluate(() => {
+  window.__mewFocusPauseClock = true
+})
+await settled()
 await page.evaluate(() => {
   const metrics = window.__mewFocusPerf
   metrics.commits = 0
