@@ -215,8 +215,9 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   what you had before the first. MEW keeps that copy under its own name (on the desktop in
   Documents/MEW/mew-backup-before-earlier-restore.json; in the browser while the tab stays open),
   the second restore's line says where it is, and "put back the earlier copy" returns it, with the
-  usual one more tap that names what it sets aside. Putting back the second restore leaves the
-  first one's "put it back" ready, and a third restore keeps the copy from before the first.
+  usual one more tap that names what it sets aside; where your brain keeps your memory, the pages
+  both restores brought there go too. Putting back the second restore leaves the first one's "put
+  it back" ready, and a third restore keeps the copy from before the first.
 - On the desktop, MEW runs once. Opening it again while it sits in the tray (the Start menu, a
   shortcut, the Dock, or the installer's "run now") brings the running window forward, and your
   brain keeps one MEW reading and writing it.

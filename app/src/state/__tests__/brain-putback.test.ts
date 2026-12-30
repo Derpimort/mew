@@ -3230,6 +3230,35 @@ describe('task 197 — a second restore keeps the first way back', () => {
     expect(await exported()).toEqual(before)
   })
 
+  it('with brain records on, putting back the earlier copy lets go of the pages both restores brought, and a sync brings neither back', async () => {
+    await boot()
+    const before = await exported()
+    await restore()
+    expect(onBrain(prefSlug(pref('piano', '')))).toMatchObject({ status: 'active' })
+    await restoreOf(OTHER)
+    expect(onBrain(prefSlug(pref('chess', '')))).toMatchObject({ status: 'active' })
+
+    await tap(EARLIER)
+    expect((await exported()).memory).toEqual(before.memory)
+    /* the page only the first restore brought goes too, as the second's does */
+    expect(onBrain(prefSlug(pref('piano', ''))), 'piano: the first restore').toMatchObject({
+      rec: 'preference',
+      status: 'retired',
+    })
+    expect(onBrain(prefSlug(pref('chess', ''))), 'chess: the second restore').toMatchObject({
+      rec: 'preference',
+      status: 'retired',
+    })
+    expect(onBrain(prefSlug(pref('gym', '')))).toMatchObject({
+      event: { pref: { value: 'starts 07:00' } },
+    })
+
+    await run(RECONCILE_EVERY_MS)
+    await relaunch()
+    await run(RECONCILE_EVERY_MS)
+    expect((await exported()).memory).toEqual(before.memory)
+  })
+
   it('a second restore whose earlier copy the disk does not take imports nothing and waits; the first way back stays, and the next try keeps it', async () => {
     await boot(false)
     await restore()

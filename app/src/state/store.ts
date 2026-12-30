@@ -4268,7 +4268,10 @@ export const useMew = create<MewState>((set, get) => {
       three in a row the middle one's copy goes with the next restore, as
       one unanswered way back went before. Gives the kept copy's id and
       where it is (null on the web), null when none is offered, and false
-      when it could not be kept: the restore then waits, as for its own. */
+      when it could not be kept: the restore then waits, as for its own.
+      With brain records on, what the last restore brought is kept with it
+      (records.keepBrought), so its put-back lets go of every restore's
+      pages since, as a put-back of the last one lets go of that one's. */
   async function keepEarlier(
     chat: readonly ChatMessage[]
   ): Promise<{ id: string; at: string | null } | null | false> {
@@ -4297,11 +4300,25 @@ export const useMew = create<MewState>((set, get) => {
     /* the kept copy is read only when a chip offers a copy the last one is
        not, so a file the chat no longer offers never holds a restore up */
     const kept = [...offered].some((o) => o !== last?.id) ? await copyOf('earlier') : null
-    if (kept && offered.has(kept.id)) return { id: kept.id, at }
-    if (!last || !offered.has(last.id)) return null
-    if ((await writeRestoreSnapshot(last.json, 'earlier')) === false) return false
-    set({ restoreEarlier: last })
-    return { id: last.id, at }
+    const keep = kept && offered.has(kept.id) ? kept : last && offered.has(last.id) ? last : null
+    if (!keep) return null
+    if (keep === last) {
+      if ((await writeRestoreSnapshot(keep.json, 'earlier')) === false) return false
+      set({ restoreEarlier: keep })
+    }
+    /* one that does not answer leaves the brain's part as a restore made
+       while the brain is out leaves it (its times are null then too) */
+    if (brainRecordsOn())
+      await records
+        .keepBrought(keep.id)
+        .catch((err: unknown) =>
+          log.warn(
+            'restore/earlier',
+            { note: 'the earlier copy stays; its brain pages may stay' },
+            err
+          )
+        )
+    return { id: keep.id, at }
   }
 
   /** Restore `json` with a way back: a snapshot of the local data first,
