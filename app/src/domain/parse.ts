@@ -151,6 +151,17 @@ const BG_CUE = /\b(?:in the background|background|bg task|while i work)\b/i
    the fixed 18:00 "evening" part, and the phrase never stays in the title */
 const EVENING_CUE = /\b(?:tonight|this\s+evening|after\s+dinner)(?:['’]s)?\b/i // "tonight's reading" too
 
+/* a title and when, said as the whole clause and without a verb (task 93):
+   "fitness at 6pm", "team sync tomorrow at 10", "I have a dentist
+   appointment on friday at 10am", "personal time after dinner". A question,
+   a reminder, "X is at …" (a rule) and words after the time stay as they
+   were */
+const SAID_DAY = `(?:on\\s+)?(?:(?:next|this)\\s+)?(?:today|tomorrow|${REMOVE_DOW})`
+const SAID_WHEN = new RegExp(
+  `^(?:i\\s+have\\s+)?(?!(?:i|we|you|it|this|that|what|when|where|how|who|why|is|are|am|do|does|did|can|could|may|might|shall|should|will|would|please|let|remind|anything|free)\\b)[a-z][\\w' -]*?(?<!\\b(?:is|are|was|were|be))(?:\\s+${SAID_DAY})?\\s+(?:at\\s+\\d{1,2}(?::\\d\\d)?\\s*(?:am|pm)?|after\\s+dinner)(?:\\s+${SAID_DAY})?$`,
+  'i'
+)
+
 /* "due by 1pm" / "due 13:00" / "must finish by 1" — a hard deadline, distinct
    from the block's end. Bare hours ≤ 7 read as afternoon (a 1pm world). */
 const DUE_CUE =
@@ -1505,9 +1516,18 @@ function parseCommandInner(text: string, now: Date): ScheduleIntent {
 
   /* completions: "done with the deck", "finished the walk", "done with it",
      "done with the release at 19:45" (a name+time handle pins which, #334) */
-  const doneM = lower.match(/^(?:done(?:\s+with)?|finished?|completed?)\s+(.+)$/)
+  /* day one (task 93): "done" or "finished" alone is the block the talk is
+     about; "I finished X", "X is done", "X done", "mark X as done" name it */
+  const doneM =
+    lower.match(/^(?:done(?:\s+with)?|finished?|completed?)\s+(.+)$/) ??
+    lower.match(/^(?:done|finished|completed?)()[.!]*$/) ??
+    lower.match(/^i\s+(?:just\s+)?(?:finished|completed)\s+(.+)$/) ??
+    lower.match(/^mark\s+(.*?)\s*(?:as\s+)?(?:done|complete|finished)[.!]*$/) ??
+    lower.match(
+      /^(?!(?:is|are|was|did|has|have|all|i|we|you)\b|\w+['’])(.+?)\s+(?:is\s+)?(?:done|finished|complete)[.!]*$/
+    )
   if (doneM) {
-    const refQ = referentQuery(doneM[1])
+    const refQ = referentQuery(doneM[1] || 'it')
     const { at, rest } = extractTargetAt(doneM[1])
     return {
       kind: 'complete',
@@ -1659,10 +1679,11 @@ function parseCommandInner(text: string, now: Date): ScheduleIntent {
     const cueM =
       !blockM &&
       (((st.start != null || st.flip != null) && st.verbless) ||
+        SAID_WHEN.test(clause) ||
         ((st.dur ?? parseDuration(cl)) != null &&
           (parseTime(cl) != null || BG_CUE.test(cl) || DUE_CUE.test(cl))))
     if (blockM || cueM) {
-      let rest = blockM ? (blockM[2] ?? '') : st.rest
+      let rest = blockM ? (blockM[2] ?? '') : st.rest.replace(/^\s*i\s+have\s+/i, '')
       let title: string
       const forM = rest.match(/^(.*?)\s+for\s+(.+)$/)
       const eveningM = clause.match(EVENING_CUE)

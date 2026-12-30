@@ -410,6 +410,21 @@ describe('PLANNER slice 7 — what tools return says what to do', () => {
     expect(said.some((x) => /move the existing one instead/.test(x.text))).toBe(true)
     expect(said.some((x) => /Friday 8 January/.test(x.text))).toBe(true)
     expect(said.some((x) => /"at 7" reads as 19:00/.test(x.text))).toBe(true)
+    /* task 93's day-one sentences, keyless: a title and a time with no verb,
+       a bare "done" before the block has begun, and the kin of "done" */
+    await run(
+      'day one',
+      TUE(9, 40),
+      [block({ id: 'pw', startMin: 8 * 60, endMin: 9 * 60 })],
+      [
+        'fitness at 6pm',
+        'done',
+        'I have a dentist appointment on friday at 10am',
+        'I finished paperwork',
+        'paperwork is done',
+      ]
+    )
+    expect(said.some((x) => /"done" marks it once it has begun/.test(x.text))).toBe(true)
     /* a change, a read turn, then undo: undo reaches one message back, so
        the change stands, and the line says what stands rather than what was
        taken back (#275) */

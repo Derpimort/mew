@@ -1223,3 +1223,71 @@ describe('review of #292: a stated morning, a question, and the phrases', () => 
     expect(inferTag(title)).toBe('private')
   })
 })
+
+/* Task 93: the day-one sentences (reviewer-gate's day-one table, board 4032;
+   the manager's day-one-table-1.md). Rows as the table writes them, from NOW
+   (Tuesday, June 9). Groups 1 and 2 here; group 3 (the tags) is in the
+   ruling 3988 block above. The guard table comes first: sentences these
+   readings must leave as they are. */
+describe('task 93: the day-one sentences', () => {
+  const read = (text: string) => parseCommand(text, NOW)
+
+  it.each([
+    [
+      'call the bank at 5 about the loan',
+      { kind: 'capture', title: 'call the bank at 5 about the loan' },
+    ],
+    ['I am done with this job', { kind: 'capture', title: 'I am done with this job' }],
+    [
+      'honestly I am done with this job',
+      { kind: 'capture', title: 'honestly I am done with this job' },
+    ],
+    ['finished reading at 3', { kind: 'complete', query: 'reading' }],
+    ['lunch is at 12:30', { kind: 'capture', title: 'lunch is at 12:30' }],
+    ['standup at 9:30 every day', { kind: 'capture', title: 'standup at 9:30 every day' }],
+    ['remind me to call mom at 5', { kind: 'capture', title: 'call mom at 5' }],
+    ['what is at 3pm', { kind: 'chat' }],
+    ['is paperwork done', { kind: 'chat' }],
+    ['paperwork done tomorrow', { kind: 'capture', title: 'paperwork done tomorrow' }],
+    ['all done', { kind: 'capture', title: 'all done' }],
+  ] as const)('guard: "%s" keeps its reading', (text, want) => {
+    expect(read(text)).toMatchObject(want)
+  })
+
+  it.each([
+    ['done', { kind: 'complete', query: '@referent' }],
+    ['I finished paperwork', { kind: 'complete', query: 'paperwork' }],
+    ['paperwork is done', { kind: 'complete', query: 'paperwork' }],
+    ['mark paperwork as done', { kind: 'complete', query: 'paperwork' }],
+    ['paperwork done', { kind: 'complete', query: 'paperwork' }],
+    ['mark it done', { kind: 'complete', query: '@referent' }],
+    ['finished', { kind: 'complete', query: '@referent' }],
+  ] as const)('group 1, A-complete: "%s"', (text, want) => {
+    expect(read(text)).toEqual(want)
+  })
+
+  it.each([
+    ['fitness at 6pm', { kind: 'plan', places: [{ title: 'fitness', startMin: 1080 }] }],
+    ['meeting at 2pm', { kind: 'plan', places: [{ title: 'meeting', startMin: 840 }] }],
+    ['lunch at 12:30', { kind: 'plan', places: [{ title: 'lunch', startMin: 750 }] }],
+    [
+      'I have a dentist appointment on friday at 10am',
+      {
+        kind: 'plan',
+        places: [{ title: 'dentist appointment', tag: 'health', dayOffset: 3, startMin: 600 }],
+      },
+    ],
+    [
+      'team sync tomorrow at 10',
+      { kind: 'plan', places: [{ title: 'team sync', dayOffset: 1, startMin: 600 }] },
+    ],
+    ['dinner at 7pm', { kind: 'plan', places: [{ title: 'dinner', startMin: 1140 }] }],
+    [
+      'personal time after dinner',
+      { kind: 'plan', places: [{ title: 'personal time', window: 'evening', afterDinner: true }] },
+    ],
+    ['gym at 7', { kind: 'plan', places: [{ title: 'gym', startMin: 1140, halfDay: true }] }],
+  ] as const)('group 2, A-verbless: "%s"', (text, want) => {
+    expect(read(text)).toMatchObject(want)
+  })
+})

@@ -5731,6 +5731,14 @@ export const useMew = create<MewState>((set, get) => {
     noteReferentId(target.id) // the turn touched one block — "it" now points here
     const base = target.title.split('—')[0].trim()
     if (target.status === 'done') return `${base} was already done — it counted.`
+    /* a bare "done" (task 93) marks the block the talk is about once it has
+       begun; before then, it says when that is (task 88's rule) */
+    if (
+      query === '@referent' &&
+      (target.dayKey > todayKey ||
+        (target.dayKey === todayKey && target.startMin > minOfDay(new Date(s.nowMs))))
+    )
+      return `${base} is held ${placementLabel(target, todayKey)}; "done" marks it once it has begun.`
     chatCompletion = true
     try {
       get().toggleComplete(target.id)

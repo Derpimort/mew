@@ -203,6 +203,11 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   14:30. "May I block …", "could you schedule …" and "let's plan …" read as the ask itself. A block
   more than this week away says its date ("Tuesday 15 June", with the year when it is another
   year's), and tool rows write weekdays as receipts do.
+- With no model key, the first things owners type to report and plan now work. "Done", "I finished
+  paperwork", "paperwork is done" and "mark it done" mark the block done (a bare "done" waits until
+  the block has begun and says when that is), and "fitness at 6pm", "team sync tomorrow at 10" or "I
+  have a dentist appointment on friday at 10am" place the block, where each used to land in the
+  inbox with a question about a time you had already given.
 
 ### Use your ChatGPT plan
 
