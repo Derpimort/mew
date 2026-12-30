@@ -17,6 +17,7 @@ import {
   anchorTerm,
   budgetTerm,
   flexTerm,
+  followOrder,
   outranks,
   plannerTermsFor,
   rankFor,
@@ -65,6 +66,9 @@ export interface SlotCandidate {
       tolerance, outside the flex window, past the work stop, past a weekly
       cap); present only when one does */
   notes?: PlacementNote[]
+  /** PLANNER 8: the block this slot follows by the owner's "X after Y" rule,
+      on the one slot that keeps that order (the first after Y ends) */
+  after?: string
 }
 
 export interface ScoreWeights {
@@ -274,83 +278,93 @@ export function scoreSlots(
       budgetByDay.set(dayKey, budgetTerm(terms.budget, blocks, dayKey, q.durationMin))
     return budgetByDay.get(dayKey)!
   }
-  return candidateSlots(blocks, q, todayKey, nowMin, horizonDays, dayEnd, bufferMin, hours.startMin)
-    .map((c) => {
-      const inWin = mealWins ? inMealWindow(mealWins, c) : false
-      /* a flex window holds the start when no meal or firm window speaks */
-      const flex = terms?.flex && !mealWins && !firmWindow ? flexTerm(terms.flex, c.startMin) : null
-      const tod = mealWins
-        ? inWin
-          ? 1
-          : mealTimeScore(mealWins, c.startMin)
-        : flex?.inside
-          ? 1
-          : timeOfDayScore(q, c.startMin)
-      const rest = restScore(blocks, c)
-      const notes: PlacementNote[] = []
-      /* an anchor generalises the time-default rule: full inside its
+  const scored = candidateSlots(
+    blocks,
+    q,
+    todayKey,
+    nowMin,
+    horizonDays,
+    dayEnd,
+    bufferMin,
+    hours.startMin
+  ).map((c): SlotCandidate => {
+    const inWin = mealWins ? inMealWindow(mealWins, c) : false
+    /* a flex window holds the start when no meal or firm window speaks */
+    const flex = terms?.flex && !mealWins && !firmWindow ? flexTerm(terms.flex, c.startMin) : null
+    const tod = mealWins
+      ? inWin
+        ? 1
+        : mealTimeScore(mealWins, c.startMin)
+      : flex?.inside
+        ? 1
+        : timeOfDayScore(q, c.startMin)
+    const rest = restScore(blocks, c)
+    const notes: PlacementNote[] = []
+    /* an anchor generalises the time-default rule: full inside its
          tolerance, fading over two hours past it */
-      const anchor = terms?.anchor ? anchorTerm(terms.anchor, c.dayKey, c.startMin) : null
-      if (anchor?.note) notes.push(anchor.note)
-      const pref = anchor ? anchor.score : prefScore(q, c.startMin, prefs)
-      let score = weights.timeOfDay * tod + weights.rest * rest + weights.preference * pref
-      const reasons: string[] = []
-      if (meal && mealWins) {
-        const adj = mealAdjacencyPenalty(meal, c.startMin, blocksForDay(blocks, c.dayKey))
-        if (!inWin) score *= OFF_WINDOW
-        score *= adj
-        reasons.push(inWin ? `${meal} window fit` : `outside the usual ${meal} window`)
-        if (adj < 1) reasons.push('close to another meal')
-      } else if (firmWindow) {
-        const hit = windowOf(c.startMin) === q.window
-        if (!hit) score *= OFF_WINDOW
-        reasons.push(hit ? `your usual ${q.window}` : `outside your usual ${q.window}`)
-      } else if (flex) {
-        if (flex.note) {
-          score *= OFF_WINDOW
-          notes.push(flex.note)
-        }
-        reasons.push(flex.inside ? 'inside your window' : 'outside your window')
-      } else if (tod >= 1) {
-        reasons.push(`${preferredWindow(q)} fit`)
+    const anchor = terms?.anchor ? anchorTerm(terms.anchor, c.dayKey, c.startMin) : null
+    if (anchor?.note) notes.push(anchor.note)
+    const pref = anchor ? anchor.score : prefScore(q, c.startMin, prefs)
+    let score = weights.timeOfDay * tod + weights.rest * rest + weights.preference * pref
+    const reasons: string[] = []
+    if (meal && mealWins) {
+      const adj = mealAdjacencyPenalty(meal, c.startMin, blocksForDay(blocks, c.dayKey))
+      if (!inWin) score *= OFF_WINDOW
+      score *= adj
+      reasons.push(inWin ? `${meal} window fit` : `outside the usual ${meal} window`)
+      if (adj < 1) reasons.push('close to another meal')
+    } else if (firmWindow) {
+      const hit = windowOf(c.startMin) === q.window
+      if (!hit) score *= OFF_WINDOW
+      reasons.push(hit ? `your usual ${q.window}` : `outside your usual ${q.window}`)
+    } else if (flex) {
+      if (flex.note) {
+        score *= OFF_WINDOW
+        notes.push(flex.note)
       }
-      /* the evening ranks low past the work stop the owner set (work only),
+      reasons.push(flex.inside ? 'inside your window' : 'outside your window')
+    } else if (tod >= 1) {
+      reasons.push(`${preferredWindow(q)} fit`)
+    }
+    /* the evening ranks low past the work stop the owner set (work only),
          else past the classic day's end; a flex window there holds its own */
-      const lateAt = terms?.workStopMin ?? DAY_END
-      if (!mealWins && !flex?.inside && c.endMin > lateAt && q.window !== 'evening' && pref <= 0.5)
-        score *= LATE_DAMP
-      if (terms?.workStopMin != null && c.endMin > terms.workStopMin)
-        notes.push({
-          kind: 'past-hours',
-          text: `runs ${spanText(c.endMin - terms.workStopMin)} past your ${fmtTime(terms.workStopMin)} stop`,
-          minutes: c.endMin - terms.workStopMin,
-        })
-      /* a weekly budget: past the cap scores down, a day behind its floor up */
-      const budget = budgetOn(c.dayKey)
-      if (budget) {
-        score = Math.min(1, score * budget.factor)
-        if (budget.note) notes.push(budget.note)
-      }
-      if (pref >= 1) reasons.push('matches your rule')
-      if (rest >= 1) reasons.push('breathing room')
-      else if (rest < 0.6) reasons.push('back-to-back')
-      return {
-        dayKey: c.dayKey,
-        startMin: c.startMin,
-        endMin: c.endMin,
-        score: Number(score.toFixed(3)),
-        why: reasons.length ? reasons.join(', ') : 'fits a free gap',
-        ...(notes.length ? { notes } : {}),
-      }
-    })
-    .sort(
-      (a, b) =>
-        b.score - a.score ||
-        a.dayKey.localeCompare(b.dayKey) ||
-        halfHourOf(a.startMin) - halfHourOf(b.startMin) ||
-        roundness(a.startMin) - roundness(b.startMin) ||
-        a.startMin - b.startMin
-    )
+    const lateAt = terms?.workStopMin ?? DAY_END
+    if (!mealWins && !flex?.inside && c.endMin > lateAt && q.window !== 'evening' && pref <= 0.5)
+      score *= LATE_DAMP
+    if (terms?.workStopMin != null && c.endMin > terms.workStopMin)
+      notes.push({
+        kind: 'past-hours',
+        text: `runs ${spanText(c.endMin - terms.workStopMin)} past your ${fmtTime(terms.workStopMin)} stop`,
+        minutes: c.endMin - terms.workStopMin,
+      })
+    /* a weekly budget: past the cap scores down, a day behind its floor up */
+    const budget = budgetOn(c.dayKey)
+    if (budget) {
+      score = Math.min(1, score * budget.factor)
+      if (budget.note) notes.push(budget.note)
+    }
+    if (pref >= 1) reasons.push('matches your rule')
+    if (rest >= 1) reasons.push('breathing room')
+    else if (rest < 0.6) reasons.push('back-to-back')
+    return {
+      dayKey: c.dayKey,
+      startMin: c.startMin,
+      endMin: c.endMin,
+      score: Number(score.toFixed(3)),
+      why: reasons.length ? reasons.join(', ') : 'fits a free gap',
+      ...(notes.length ? { notes } : {}),
+    }
+  })
+  /* PLANNER 8: on a day that holds what the owner does first, the item goes
+     into the first slot after it */
+  return (terms?.order ? followOrder(scored, blocks, terms.order) : scored).sort(
+    (a, b) =>
+      b.score - a.score ||
+      a.dayKey.localeCompare(b.dayKey) ||
+      halfHourOf(a.startMin) - halfHourOf(b.startMin) ||
+      roundness(a.startMin) - roundness(b.startMin) ||
+      a.startMin - b.startMin
+  )
 }
 
 /* #22 tie-break: among equal scores the earlier half-hour still wins, and

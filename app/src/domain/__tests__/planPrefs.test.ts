@@ -9,6 +9,7 @@ import {
   budgetLine,
   clockMin,
   movedOrder,
+  namedIn,
   normalizeSpec,
   parseBudget,
   parseFlex,
@@ -213,6 +214,63 @@ describe('PLANNER slice 2 — the ranking a reorder needs', () => {
       set: [],
       forget: [],
     })
+  })
+
+  it('a named entry is recorded as told; one only renumbered keeps its words and source', () => {
+    const observed: PrefPayload = {
+      ...priorityPref('work', 1, '16h of the 22h went to work, on 8 days', 'work'),
+      source: 'observed',
+    }
+    const now = [
+      observed,
+      ...ranked('fitness', 'paperwork').map((p, i) => ({
+        ...p,
+        value: `priority ${i + 2}`,
+        spec: { t: 'priority' as const, rank: i + 2 },
+      })),
+    ]
+    const { set } = priorityChanges(
+      now,
+      ['paperwork', 'work', 'fitness'],
+      'put paperwork first',
+      {},
+      ['paperwork']
+    )
+    expect(set).toEqual([
+      priorityPref('paperwork', 1, 'put paperwork first'),
+      {
+        ...priorityPref('work', 2, '16h of the 22h went to work, on 8 days', 'work'),
+        source: 'observed',
+      },
+      priorityPref('fitness', 3, 'priorities: …'),
+    ])
+    /* without `named`, every entry that changes is the owner's */
+    expect(
+      priorityChanges(now, ['paperwork', 'work', 'fitness'], 'x').set.map((p) => p.source)
+    ).toEqual(['stated', 'stated', 'stated'])
+    /* the owner's words name whole words and phrases, any case */
+    expect(
+      namedIn('Put Paperwork first, then deep work', [
+        'paperwork',
+        'work',
+        'deep work',
+        'reading list',
+      ])
+    ).toEqual(['paperwork', 'deep work'])
+    expect(namedIn('put reading first', ['reading list', 'read'])).toEqual([])
+  })
+
+  it('a shorter entry inside a longer one said is left with the longer one, both ways', () => {
+    /* a longer entry, against a shorter word that was said */
+    expect(namedIn('put reading first', ['reading list', 'reading'])).toEqual(['reading'])
+    /* a shorter entry, inside a longer phrase that was said */
+    expect(namedIn('put deep work first', ['work', 'deep work'])).toEqual(['deep work'])
+    expect(namedIn('deep work, then deep work again', ['work', 'deep work'])).toEqual(['deep work'])
+    /* said on its own as well, the shorter entry is named too */
+    expect(namedIn('deep work first, then work', ['work', 'deep work'])).toEqual([
+      'work',
+      'deep work',
+    ])
   })
 
   it('moving one entry keeps the others in order; a new entry joins at its rank', () => {

@@ -69,3 +69,14 @@ export function windowDayRows(rows: DayRowModel[], capacity: number): DayRowWind
   const startIndex = Math.min(preferredStart, Math.max(0, rows.length - fits))
   return { rows: rows.slice(startIndex, startIndex + fits), startIndex, anchorIndex }
 }
+
+export function nearestRowScroll(
+  scrollTop: number,
+  rowTop: number,
+  rowHeight: number,
+  viewportHeight: number
+): number {
+  if (rowTop < scrollTop) return rowTop
+  if (rowTop + rowHeight > scrollTop + viewportHeight) return rowTop + rowHeight - viewportHeight
+  return scrollTop
+}

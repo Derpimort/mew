@@ -17,6 +17,8 @@ import { rankOf } from './planPrefs'
 import { fmtTime, fromDayKey, weekKeys } from './time'
 import type { Block, Dow, PrefPayload, PrefSpec, Tag } from './types'
 import type { PlacementNote } from './preview'
+import type { SlotCandidate } from './scheduler'
+import { isAllDay } from './week'
 
 type AnchorSpec = Extract<PrefSpec, { t: 'anchor' }>
 type FlexSpec = Extract<PrefSpec, { t: 'flex' }>
@@ -28,6 +30,8 @@ export interface PlannerTerms {
   budget?: { match: string; spec: BudgetSpec }
   /** the owner's work-stop anchor, for a work item: past it, a slot ranks low */
   workStopMin?: number
+  /** PLANNER 8: what the item follows ("X after Y"), stated or kept on a tap */
+  order?: OrderTerm
 }
 
 const specOf = <T extends PrefSpec['t']>(
@@ -56,17 +60,19 @@ export function plannerTermsFor(
   q: { title: string; tag: Tag },
   prefs: readonly PrefPayload[]
 ): PlannerTerms | null {
-  if (!prefs.some((p) => p.spec)) return null
+  if (!prefs.some((p) => p.spec || p.kind === 'ordering')) return null
   const anchor = specOf(prefs, 'anchor', q.title)
   const flex = specOf(prefs, 'flex', q.title)
   const budget = specOf(prefs, 'budget', q.title)
   const stop = q.tag === 'work' ? workStopMin(prefs) : null
+  const order = orderFor(q.title, prefs)
   const terms: PlannerTerms = {
     /* the work-stop anchor shapes the evening for work; it pulls no block */
     ...(anchor && !isWorkStop(anchor.match) ? { anchor } : {}),
     ...(flex ? { flex } : {}),
     ...(budget ? { budget } : {}),
     ...(stop != null ? { workStopMin: stop } : {}),
+    ...(order ? { order } : {}),
   }
   return Object.keys(terms).length ? terms : null
 }
@@ -165,6 +171,123 @@ export function budgetTerm(
           }
         : null,
   }
+}
+
+/* ── the owner's order ("X after Y") ──────────────────────────────────── */
+
+/** PLANNER 8 (the manager's ruling on #268): an order the owner keeps. A
+    stated one ("paperwork after partner time") and one kept on a tap from what
+    they do are the same ordering rule, whose words read "after Y". */
+export interface OrderTerm {
+  /** X, as the rule names it */
+  match: string
+  /** Y, what X follows */
+  after: string
+}
+
+const AFTER_WORDS = /^after\s+(?:the\s+|my\s+)?(.+?)\s*$/i
+
+/** The "X after Y" rule for an item, or null. The rulebook comes newest
+    first, so the newest rule for the item is the one that holds. */
+export function orderFor(title: string, prefs: readonly PrefPayload[]): OrderTerm | null {
+  for (const p of prefs) {
+    if (p.kind !== 'ordering' || !matchesPref(title, p.match)) continue
+    const m = p.value.trim().match(AFTER_WORDS)
+    /* an item its own Y names has nothing to follow */
+    if (m && !matchesPref(title, m[1])) return { match: p.match, after: m[1] }
+  }
+  return null
+}
+
+/** The block X follows on a day: the first one Y names (all-day labels and
+    rolled blocks aside); null on a day without Y. */
+export function followedOn(
+  blocks: readonly Block[],
+  dayKey: string,
+  order: OrderTerm
+): Block | null {
+  return (
+    blocks
+      .filter(
+        (b) =>
+          b.dayKey === dayKey &&
+          b.status !== 'rolled' &&
+          !isAllDay(b) &&
+          matchesPref(b.title, order.after) &&
+          !matchesPref(b.title, order.match)
+      )
+      .sort((a, b) => a.startMin - b.startMin)[0] ?? null
+  )
+}
+
+/** The line a slot before Y carries when the hours after Y are full. */
+export const orderFullNote = (order: OrderTerm): PlacementNote => ({
+  kind: 'order',
+  text: `before ${order.after}, since your hours after it are full`,
+})
+
+/** The line a time the owner named before Y carries: their time stands. */
+export const orderNamedNote = (order: OrderTerm): PlacementNote => ({
+  kind: 'order',
+  text: `before ${order.after}, and you like ${order.match} after it`,
+})
+
+/** How a slot that keeps the order reads, given what it follows. */
+export const orderKeptText = (after: string) => `after ${after}, as you prefer`
+
+/** The order applied to one item's ranked slots (pure). On a day that holds
+    Y, X goes into the first fitting slot after Y ends: that slot takes the
+    day's best score, so the day ranks as it did and its pick is the one after
+    Y, and the slots before Y step aside. With no slot after Y inside the
+    owner's hours, every slot that day stays and says the order gives way. A
+    day without Y keeps its slots as they were. Nothing here moves a block:
+    Y, and any fixed-time block, stays where it is. */
+export function followOrder<C extends SlotCandidate>(
+  slots: readonly C[],
+  blocks: readonly Block[],
+  order: OrderTerm
+): C[] {
+  const byDay = new Map<string, C[]>()
+  for (const c of slots) byDay.set(c.dayKey, [...(byDay.get(c.dayKey) ?? []), c])
+  const out: C[] = []
+  for (const [dayKey, day] of byDay) {
+    const y = followedOn(blocks, dayKey, order)
+    if (!y) {
+      out.push(...day)
+      continue
+    }
+    const after = day.filter((c) => c.startMin >= y.endMin).sort((a, b) => a.startMin - b.startMin)
+    if (!after.length) {
+      out.push(...day.map((c) => ({ ...c, notes: [...(c.notes ?? []), orderFullNote(order)] })))
+      continue
+    }
+    const best = Math.max(...day.map((c) => c.score))
+    const [first, ...later] = after
+    out.push(
+      { ...first, score: best, why: orderKeptText(order.after), after: order.after },
+      ...later
+    )
+  }
+  return out
+}
+
+/** A time named for X (in the owner's words, or by a standing time rule) on
+    a day whose Y it lands before: the order and the line that says so; null
+    when the time keeps the order or the day has no Y. The time stands. */
+export function orderGivesWay(
+  blocks: readonly Block[],
+  at: { id?: string; title: string; dayKey: string; startMin: number },
+  prefs: readonly PrefPayload[]
+): { order: OrderTerm; note: PlacementNote } | null {
+  const order = orderFor(at.title, prefs)
+  if (!order) return null
+  const y = followedOn(
+    blocks.filter((b) => b.id !== at.id),
+    at.dayKey,
+    order
+  )
+  if (!y || at.startMin >= y.endMin) return null
+  return { order, note: orderNamedNote(order) }
 }
 
 /* ── priority rank ────────────────────────────────────────────────────── */
