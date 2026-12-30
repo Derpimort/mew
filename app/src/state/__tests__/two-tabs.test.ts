@@ -1258,7 +1258,10 @@ describe('two-tabs: a following tab whose read fails says so (task 240)', () => 
     expect(tab.getState().writerSeat, 'B follows').toBe('follower')
     expect(tab.getState().hydrated, 'no week on screen yet').toBe(false)
     expect(tab.getState().openFailed, 'the open-failed line shows, not the curtain').toBe(true)
-    expect(tab.getState().seatReadFailed, "B's line says its week did not read").toBe(true)
+    expect(
+      tab.getState().seatReadFailed,
+      "its tap reads the week the seat's way (App: a failed seat read takes it over)"
+    ).toBe(true)
     expect(unhandled, 'no rejection is left unhandled').toEqual([])
     /* "try again now" (App: a tab whose seat read failed takes it over) */
     await tab.getState().takeOverHere()

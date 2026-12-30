@@ -606,8 +606,10 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   that was running stops at its next day or page, and the restore or put-back begins once it has
   stopped, so what the put-back set aside stays aside and what the restore left out stays out.
 - A window where MEW is open in another window, and which cannot read your week, says so: "Your
-  week did not read in this tab", with the one tap that reads it here. One that opens that way
-  shows that line in place of the loading screen, and the line goes once your week reads.
+  week did not read in this tab", with the one tap that reads it here, and the line goes once your
+  week reads. A window that opens that way, with no week on screen yet, shows the line a week out
+  of reach shows, in place of the loading screen ("Your week on this device is out of reach just
+  now"), and its "try again now" reads your week in that window.
 
 ### Under the hood
 
