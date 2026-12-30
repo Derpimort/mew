@@ -41,11 +41,12 @@ const RULEBOOK = new Set(['learned_rule', 'dismissed_rule', 'preference'])
       which snapshots before it and marks after — the tool path's own shape.
     - `execUndo` IS the undo: it drops memory while restoring a snapshot, so a
       snapshot of its own would be a loop.
-    - `keepUndoneRulesOut` is part of that undo (task 72, M11): with the switch
-      off, when the brain does not take the let-go of a learned rule the undo
-      took back, it dismisses the rule here. A snapshot of its own would make
-      the next "undo that" take back the undo's bookkeeping. */
-const EXEMPT = ['execRemember', 'execUndo', 'keepUndoneRulesOut']
+    - `keepUndoneHere` is part of that undo (task 72, M11): with the switch
+      off, when the brain does not take the undo, it keeps the undo here newer
+      than the step's copy (a dismissal for a learned rule it let go, a fresh
+      row for a rule or preference it put back). A snapshot of its own would
+      make the next "undo that" take back the undo's bookkeeping. */
+const EXEMPT = ['execRemember', 'execUndo', 'keepUndoneHere']
 
 /** PLANNER slice 2: the shared cores behind forget and reorder. A core writes
     unguarded on purpose (its callers take the one snapshot for the whole

@@ -6721,7 +6721,10 @@ export const useMew = create<MewState>((set, get) => {
       brain held is not one the step touched). The brain's learned rules are
       not read while off, so a let-go needs no tombstone here unless the brain
       does not answer: then a dismissal keeps the rule out at the switch-on,
-      newer than the step's copy.
+      newer than the step's copy. For the same reason, a rule or preference
+      the undo put back is written here again when the brain does not answer:
+      the row the undo put back had landed, so only a newer one outranks the
+      step's copy at the switch-on.
       A brain MEW has moved into takes each as its record, the brain's own
       copy too (written as this device's, as the move writes an older copy it
       takes); a brain never moved takes the older pages. */
@@ -6741,6 +6744,9 @@ export const useMew = create<MewState>((set, get) => {
     /* the brain's own earlier copies, for their records */
     const theirs: MemoryEvent[] = []
     let cache = brainPrefs
+    /* what the undo put back here: written again if the brain does not answer */
+    const prefsBack: PrefPayload[] = []
+    const rulesBack: LearnedRule[] = []
     for (const [key, ref] of touched) {
       const mine = here.get(key)
       const copy = tombstoned.has(key) ? undefined : before.get(key)
@@ -6748,6 +6754,7 @@ export const useMew = create<MewState>((set, get) => {
       if (mine) {
         refs.push(prefRef(mine))
         pages.push(prefPage(mine))
+        prefsBack.push(mine)
       } else if (copy) {
         refs.push(prefRef(copy))
         theirs.push({
@@ -6775,8 +6782,10 @@ export const useMew = create<MewState>((set, get) => {
         (e) => (e.kind === 'learned_rule' || e.kind === 'dismissed_rule') && e.rule?.match === match
       )
       refs.push({ rec: 'learned_rule', key: match })
-      if (was?.kind === 'learned_rule' && was.rule) pages.push(learnedRulePage(was.rule))
-      else {
+      if (was?.kind === 'learned_rule' && was.rule) {
+        pages.push(learnedRulePage(was.rule))
+        rulesBack.push(was.rule)
+      } else {
         pages.push(forgottenRulePage(match))
         if (!was) unheld.push(match)
       }
@@ -6788,19 +6797,30 @@ export const useMew = create<MewState>((set, get) => {
         if (sent === null) await Promise.all(pages.map((p) => brain.ingest(p)))
       })
       .catch((err: unknown) => {
-        keepUndoneRulesOut(unheld, today)
+        keepUndoneHere({ out: unheld, rules: rulesBack, prefs: prefsBack }, today)
         log.warn('brain/off-write', { note: 'the undo is kept on this device' }, err)
       })
       .then(() => refreshBrainPrefs())
   }
 
-  /** M11: learned rules an undo let go while the brain did not take the
-      let-go. A dismissal here keeps each out at the switch-on (newer than the
-      step's copy on the brain). Part of the undo (execUndo), so it takes no
-      snapshot of its own: one here would make the next "undo that" take back
-      the undo's own bookkeeping instead of the owner's last step. */
-  function keepUndoneRulesOut(matches: readonly string[], day: string): void {
-    for (const match of matches) logMemory({ kind: 'dismissed_rule', dayKey: day, rule: { match } })
+  /** M11: an undo the brain did not take, kept here newer than the step's
+      copy on the brain, so the switch-on sends it: a dismissal for each
+      learned rule the undo let go (`out`), and a fresh row for each learned
+      rule and preference it put back. Part of the undo (execUndo), so it
+      takes no snapshot of its own: one here would make the next "undo that"
+      take back the undo's own bookkeeping instead of the owner's last step. */
+  function keepUndoneHere(
+    undone: {
+      out: readonly string[]
+      rules: readonly LearnedRule[]
+      prefs: readonly PrefPayload[]
+    },
+    day: string
+  ): void {
+    for (const match of undone.out)
+      logMemory({ kind: 'dismissed_rule', dayKey: day, rule: { match } })
+    for (const rule of undone.rules) logMemory({ kind: 'learned_rule', dayKey: day, rule })
+    for (const pref of undone.prefs) logMemory({ kind: 'preference', dayKey: day, pref })
   }
 
   const rulebookNow = () => activePrefsFrom(get().memory, brainOn() ? brainPrefs : null)

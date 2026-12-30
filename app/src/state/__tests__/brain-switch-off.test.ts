@@ -486,6 +486,60 @@ describe('MEMORY S6 fix (task 72): the switch off and on again', () => {
     expect(onBrain(slug)).not.toMatchObject({ status: 'active' })
   })
 
+  it('M11: a preference whose undo the brain does not take stays as it was at the switch-on', async () => {
+    const { slug } = await gymAtSeven()
+    await switchTo(false)
+    /* the step changes the rule, and its mirror writes the change */
+    await say('remember that gym is always at 8am')
+    await run(2_000)
+    expect(onBrain(slug)).toMatchObject({ event: { pref: { value: 'starts 08:00' } } })
+
+    h.down = true
+    await say('undo that')
+    await run(2_000)
+    const gym = () => rulebook().filter((r) => r.startsWith('gym'))
+    expect(gym()).toEqual(['gym starts 07:00'])
+
+    h.down = false
+    await switchTo(true)
+    await nextSync()
+    expect(held()).toEqual([])
+    expect(gym()).toEqual(['gym starts 07:00'])
+    expect(mewSaid(/From your brain/)).toEqual([])
+    expect(onBrain(slug)).toMatchObject({ event: { pref: { value: 'starts 07:00' } } })
+  })
+
+  it('M11: a learned rule a confirm changed, whose undo the brain does not take, stays as it was at the switch-on', async () => {
+    await boot()
+    useMew.getState().confirmTaskRule(STANDUP)
+    await run(2_000)
+    const slug = slugOf(newest('learned_rule'))
+    expect(onBrain(slug)).toMatchObject({ rec: 'learned_rule', status: 'active' })
+    await switchTo(false)
+    /* a confirm changes the rule, and its mirror writes the change */
+    useMew.getState().confirmTaskRule({ ...STANDUP, durationMin: 30 })
+    await run(2_000)
+    expect(onBrain(slug)).toMatchObject({ event: { rule: { durationMin: 30 } } })
+
+    h.down = true
+    await say('undo that')
+    await run(2_000)
+    const standup = () =>
+      memory()
+        .filter((e) => e.kind === 'learned_rule' && e.rule?.match === 'standup')
+        .at(-1)?.rule
+    expect(standup()).toEqual(STANDUP)
+
+    h.down = false
+    await switchTo(true)
+    await nextSync()
+    expect(held()).toEqual([])
+    expect(standup()).toEqual(STANDUP)
+    expect(memory().filter((e) => e.kind === 'dismissed_rule')).toEqual([])
+    expect(mewSaid(/From your brain/)).toEqual([])
+    expect(onBrain(slug)).toMatchObject({ status: 'active', event: { rule: STANDUP } })
+  })
+
   it("M11: moved, undo of a remember that changed a rule only the brain held puts the brain's copy back as its record", async () => {
     await gymAtSeven()
     await switchTo(false)
