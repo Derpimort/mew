@@ -435,8 +435,11 @@ describe('ruling 5116: three rows from the browser check, typed exactly', () => 
     await boot(TUE(8))
     await say('block focus 9-11, 1-3')
     expect(fresh().map((b) => [b.title, b.startMin, b.endMin])).toEqual([['focus', 540, 660]])
-    expect(mewSaid().at(-1)!.body).toMatch(/ "1-3" is one tap away on screen\.$/)
+    /* the chip sits under its receipt (task 144) */
+    const receipt = mewSaid().at(-2)!
+    expect(receipt.body).toMatch(/ "1-3" is one tap away on screen\.$/)
     const offer = chat().findLast((m) => m.choices?.length)!
+    expect(offer).toBe(mewSaid().at(-1))
     expect(offer.body).toBe('The rest of that line, one tap away:')
     expect(offer.choices!.map((c) => [c.label, c.reply])).toEqual([['focus 1-3', 'add focus 1-3']])
     await useMew.getState().pickChoice(offer.id, offer.choices![0].id)

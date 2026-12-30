@@ -65,6 +65,9 @@ export interface WeekContext {
       keyless floor: "paperwork and partner time" is two blocks when both
       sides are titles the owner has used (task 73). Never rendered. */
   knownTitles?: string[]
+  /** The week's blocks, for the keyless floor's own reads: which titles the
+      week holds, and whether a span is free (task 144). Never rendered. */
+  blocks?: import('../../domain/types').Block[]
 }
 
 export interface ChatTurn {
@@ -123,6 +126,9 @@ export interface PlaceSpec {
   /** a bare "at 1" to "at 7" (ruling 3988): read as the afternoon, with the
       morning's same time as the one-tap alternative */
   halfDay?: boolean
+  /** the keyless floor's: the day is a date the owner said ("on the 3rd"),
+      so the receipt names the date (task 144) */
+  dated?: boolean
 }
 export interface FreeSpec {
   dayOffset: number
@@ -199,6 +205,9 @@ export interface MoveArgs {
   /** the keyless floor's "put paperwork at 22:00": with no block by that name,
       these words go to the inbox as a capture instead */
   orCapture?: string
+  /** the keyless floor's: the second title of one line ("move standup and
+      lunch to tomorrow"), moved inside the first one's undo step (task 144) */
+  joined?: boolean
 }
 
 /** Everything `merge` needs, by name (#165). Same rule as MoveArgs: the wrapper
