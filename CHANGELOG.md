@@ -95,6 +95,11 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
 
 ### Changed
 
+- MEW keeps your place for the keyboard. A dialog takes focus when it opens and holds it until
+  it closes, so a key never acts on the page behind it. Escape closes the top layer only, and focus
+  goes back to what opened it: the Week block, the "settings" link, the rule's "edit". A chip tap
+  hands focus to the chat input, a Week action keeps it on the block or its neighbour, and a rule
+  you let go from the memory console leaves a line in chat with "undo that".
 - With no model key, a time you state lands where you said it. "Block 14:00 to 15:00 today for
   paperwork" holds 14:00–15:00, and so do "14:00-15:00", "from 2 to 3pm", "2pm to 3:30pm", "at
   14:00 for 1h", "1h at 2pm", "14-15" and "block 2pm today", for today, tomorrow, a weekday or a

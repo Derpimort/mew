@@ -8,7 +8,9 @@
 import type { InboxItem } from '../../domain/types'
 import type { InboxOffer } from '../../domain/inbox'
 import { fmtDowLong, fmtTime } from '../../domain/time'
+import { useRef } from 'react'
 import { Button } from '../primitives'
+import { useLayer } from '../layers'
 
 /** A waiting item paired with its current fitting-slot offer (null ⇒ the horizon
     holds no slot that fits yet — it simply waits). */
@@ -57,11 +59,24 @@ export function InboxView({
   onRemove: (itemId: string) => void
   onBack: () => void
 }) {
+  /* the inbox is a page and a layer (task 91), as Settings is: focus lands on
+     its heading, Escape goes back to the week, onto the "inbox" link */
+  const rootRef = useRef<HTMLDivElement>(null)
+  const headingRef = useRef<HTMLHeadingElement>(null)
+  useLayer(true, {
+    root: () => rootRef.current,
+    scope: 'page',
+    close: onBack,
+    initial: () => headingRef.current,
+    returnTo: () => document.querySelector('.navlink[data-nav="inbox"]'),
+  })
   return (
-    <div className="inbox-page">
+    <div className="inbox-page" ref={rootRef}>
       <div className="inbox-head">
         <div>
-          <h1 className="disp inbox-title">Inbox</h1>
+          <h1 ref={headingRef} tabIndex={-1} className="disp inbox-title">
+            Inbox
+          </h1>
           <p className="inbox-sub">
             Captured intents that hold no time. gbrain offers a slot when one fits — you say when.
           </p>

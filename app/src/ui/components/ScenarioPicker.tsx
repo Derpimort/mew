@@ -19,6 +19,7 @@ import { scenarioPicked } from '../../domain/choices'
 import type { ChatMessage, StoredScenario } from '../../domain/types'
 import { addDaysKey } from '../../domain/time'
 import { loadClass, sliverRect, STRIP_DAYS, stripSummary } from './scenarioStrip'
+import { chatInput, focusSoon } from '../layers'
 
 /** One day column: the density tint carries the class; the slivers are the
     proposed places, positioned by clock time. Decorative — the strip's own
@@ -98,7 +99,10 @@ export function ScenarioCards({
           key={sc.id}
           sc={sc}
           active={active}
-          onPick={() => pickScenario(msg.id, sc.id)}
+          onPick={() => {
+            pickScenario(msg.id, sc.id)
+            focusSoon(chatInput) // the cards turn inert once one is picked (task 91)
+          }}
         />
       ))}
     </div>

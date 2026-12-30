@@ -66,6 +66,7 @@ import {
 import { searchRefusalsVersion, subscribeSearchRefusals } from '../../adapters/model/searchRefusals'
 import { ChatGptPlanAccess } from '../components/PlanAccess'
 import { ClaudePlanAccess } from '../components/ClaudePlanAccess'
+import { useLayer } from '../layers'
 
 const TAGS: VisibleTag[] = ['work', 'private', 'health']
 const VIS_CLASS = { details: 'det', busy: 'busy', hidden: 'hid' } as const
@@ -182,8 +183,24 @@ function ModelPicker({
 
 export function SettingsPage() {
   const setPage = useMew((s) => s.setPage)
+  /* Settings is a page and a layer (task 91): opening it lands focus on its
+     heading; Escape (when no editor or dialog inside it is open) goes back to
+     the week, as "back to your week" does, and focus lands on the "settings"
+     link that opened it */
+  const rootRef = useRef<HTMLDivElement>(null)
+  const headingRef = useRef<HTMLHeadingElement>(null)
+  useLayer(true, {
+    root: () => rootRef.current,
+    scope: 'page',
+    close: () => setPage('week'),
+    initial: () => headingRef.current,
+    returnTo: () => document.querySelector('.navlink[data-nav="settings"]'),
+  })
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', height: '100%', minHeight: 0 }}>
+    <div
+      ref={rootRef}
+      style={{ display: 'flex', flexDirection: 'column', height: '100%', minHeight: 0 }}
+    >
       <div
         style={{
           display: 'flex',
@@ -195,9 +212,14 @@ export function SettingsPage() {
         }}
       >
         <span className="disp brand">MEW</span>
-        <span className="mono" style={{ fontSize: 11, color: 'var(--muted)' }}>
+        <h1
+          ref={headingRef}
+          tabIndex={-1}
+          className="mono"
+          style={{ fontSize: 11, fontWeight: 400, color: 'var(--muted)', margin: 0 }}
+        >
           settings
-        </span>
+        </h1>
         <button
           type="button"
           className="navlink gold"

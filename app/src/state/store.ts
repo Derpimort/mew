@@ -213,8 +213,10 @@ import {
   observedCovered,
   parseObservedPref,
   planDismissLine,
+  letGoLine,
   planOfferPhrase,
   relearnLine,
+  ruleLabel,
   taskRuleCovered,
   type PlanCandidate,
   type RuleCandidate,
@@ -2173,6 +2175,10 @@ export function mewNoteOf(err: unknown): string | null {
 function choicesMsg(body: string, choices: ChatChoice[]): ChatMessage {
   return { id: uid(), role: 'mew', body, ts: nowFn(), choices: withPreviews(choices) }
 }
+
+/** a change's receipt in chat, with the one tap that takes it back */
+const letGoReceipt = (body: string) =>
+  choicesMsg(body, [{ id: 'undo', label: 'undo that', reply: 'undo that' }])
 
 /* The chip reply reader (domain/replyPreview.ts) is code first paint can do
    without, so it loads in its own chunk once the week is on screen (hydrate
@@ -14132,6 +14138,7 @@ export const useMew = create<MewState>((set, get) => {
         (e) => e.kind === 'dismissed_rule' && e.rule?.match === match
       )
       if (!drop.length && dismissed) return
+      const held = get().memory.find((e) => e.kind === 'learned_rule' && e.rule?.match === match)
       snapshotForUndo()
       if (drop.length) {
         const gone = new Set(drop)
@@ -14144,6 +14151,10 @@ export const useMew = create<MewState>((set, get) => {
          rule truly stops applying regardless of the brain. */
       logMemory({ kind: 'dismissed_rule', dayKey: dayKey(new Date(get().nowMs)), rule: { match } })
       markUndoLeft()
+      /* task 91: a rule let go leaves a receipt in chat with its one undo (a
+         first "not a rule" on an offer lets go of nothing stored, so it stays
+         quiet) */
+      if (held?.rule) post([letGoReceipt(letGoLine(match, ruleLabel(held.rule)))])
     },
     reEnableRule(match) {
       const drop = get()
@@ -14221,6 +14232,7 @@ export const useMew = create<MewState>((set, get) => {
       snapshotForUndo()
       forgetPrefCore(pref)
       markUndoLeft()
+      post([letGoReceipt(letGoLine(pref.match, prefValueText(pref)))])
     },
     reorderPriorities(order) {
       /* PLANNER slice 2: the console's reorder, one undo step; a reorder that
