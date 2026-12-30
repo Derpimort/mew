@@ -14,6 +14,7 @@ vi.mock('../../../state/store', () => ({
   useMew: (sel: (s: Record<string, () => void>) => unknown) =>
     sel({
       toggleComplete: () => {},
+      reopenBlock: () => {},
       startNow: () => {},
       interruptBlock: () => {},
       moveToNextFree: () => {},
@@ -72,6 +73,26 @@ describe('BlockCard — remove affordance (#334)', () => {
     const html = render(mk({ status: 'done' }))
     expect(html).toContain('>Remove<')
     expect(html).not.toContain('Remove the mew?')
+  })
+})
+
+/* task 88: a done block opens again from its card, the dock's included (the
+   dock renders this same card for the selected block); the tap is the store's
+   reopenBlock, pinned in done-reversible-88.test.ts */
+describe('BlockCard — a done block opens again (task 88)', () => {
+  it('a done block\'s card offers "Open again" beside Remove', () => {
+    const html = render(mk({ status: 'done' }))
+    expect(html).toMatch(/<button[^>]*>Open again<\/button>/)
+    expect(html).toContain('Remove')
+  })
+
+  it('a done calendar block offers "Open again" too: the mew is the owner\'s', () => {
+    const html = render(mk({ status: 'done', external: { calId: 'g', eventId: 'e' } }))
+    expect(html).toContain('Open again')
+  })
+
+  it('an open block\'s card keeps its own actions, and "Open again" is for done blocks', () => {
+    expect(render(mk({}))).not.toContain('Open again')
   })
 })
 

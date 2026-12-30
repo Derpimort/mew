@@ -46,6 +46,11 @@ const LAZY: { module: string; loader: string }[] = [
   { module: 'ui/components/allDayLane.ts', loader: 'ui/pages/MainPage.tsx' },
   { module: 'ui/components/lanes.ts', loader: 'ui/pages/MainPage.tsx' },
   { module: 'ui/components/hoverPreview.ts', loader: 'ui/pages/MainPage.tsx' },
+  /* VIEW 5: the drawing of an option's picture, loaded on the first hover or
+     focus on an option (ui/focus/ghostLoad.ts) */
+  { module: 'ui/focus/ghostDrawing.ts', loader: 'ui/focus/ghostLoad.ts' },
+  { module: 'ui/focus/ghostLayers.tsx', loader: 'ui/focus/ghostLoad.ts' },
+  { module: 'ui/focus/ghostModel.ts', loader: 'ui/focus/ghostLoad.ts' },
   /* PERF 17: the key probe, which only the key screens (Onboarding, opened from
      MainPage; Settings) import. The build's `app` group takes every module on
      the entry's static chain, so this guard is what keeps it in their chunk. */
