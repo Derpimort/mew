@@ -7137,10 +7137,14 @@ export const useMew = create<MewState>((set, get) => {
        an empty history (#249) */
     if (recall.length) return recall.join('\n')
     const brainChecked = brainOn() && brainAnswered ? ' and the brain' : ''
+    /* PERF 2: a brain stack that did not arrive is one reload away; its line
+       and the "reload MEW" chip go to the chat once (lazy-load rule 7) */
+    const missed = brainOn() && !brainAnswered && brainChunk.missed()
+    if (missed) get().noteNotLoaded(NOT_LOADED.brain)
     const brainSilent =
       brainOn() && !brainAnswered
-        ? brainChunk.missed()
-          ? ` I'm running on what I know on-device. ${NOT_LOADED.brain}`
+        ? missed
+          ? ` I'm running on what I know on-device.`
           : ` I'm running on what I know on-device — the brain stayed quiet just now, so it may know more; worth asking again in a moment.`
         : ''
     if (range.future)

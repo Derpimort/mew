@@ -197,8 +197,12 @@ describe('PERF 2 — the brain stack, cold', () => {
     st().updateSettings({ brainEnabled: true, brainUrl: 'http://127.0.0.1:4242' })
 
     const reply = await st().queryBrain('what happened with the deck')
-    expect(reply).toContain(NOT_LOADED.brain)
+    expect(reply).toContain("I'm running on what I know on-device.")
     expect(reply).not.toMatch(/asking again/)
+    /* the line and its one chip go to the chat (lazy-load rule 7) */
+    const offers = st().chat.filter((m) => m.nudgeType === 'reload')
+    expect(offers.map((m) => m.body)).toEqual([NOT_LOADED.brain])
+    expect(offers[0].actions?.map((a) => a.label)).toEqual(['reload MEW'])
     expect(NOT_LOADED.brain).not.toMatch(NEGATION)
     expect(NOT_LOADED.brainRow).not.toMatch(NEGATION)
     expect(mewBrainMissed()).toBe(true)

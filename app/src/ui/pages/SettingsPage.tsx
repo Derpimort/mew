@@ -12,6 +12,8 @@ import {
   type SidecarStatus,
 } from '../../state/store'
 import { NOT_LOADED } from '../../state/firstUse'
+import { writesSettled } from '../../state/pendingWrites'
+import { reloadMew } from '../../state/reloadMew'
 import {
   DEFAULT_SETTINGS,
   type PetId,
@@ -1605,6 +1607,13 @@ export function PrivacyModelCard() {
               >
                 {brainUp == null ? 'checking…' : brainUp ? 'enriching' : 'on device'}
               </span>
+              {/* PERF 2: the brain's chunk did not arrive; a reload brings it
+                  (lazy-load rule 7), once the pending writes are saved */}
+              {brainUp === false && brainMissed && (
+                <Button variant="primary" size="sm" onClick={() => void reloadMew(writesSettled)}>
+                  reload MEW
+                </Button>
+              )}
             </>
           )}
           {settings.brainEnabled && (

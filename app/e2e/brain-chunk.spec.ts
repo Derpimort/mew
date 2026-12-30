@@ -1,12 +1,12 @@
 /* PERF 2 E2E: the brain stack (the gbrain port, the page builders and the
    record format) loads on first brain use, against the built app. A profile
    with the brain off fetches none of it. A brain stack cut off on its way
-   gives Settings' Brain row one line that a reload brings it; with the route
-   let through, a reload brings the brain and the row reads it as enriching
-   (lazy-load rule 7). The brain is a stand-in on MEW's own origin (the
-   shipped CSP's connect-src lets the web build reach 'self') that answers its
-   health check. Keyless, fixed clock, fresh seed (the construction every spec
-   here shares). */
+   gives Settings' Brain row one line that a reload brings it, with a 'reload
+   MEW' button; with the route let through, the button reloads, the brain
+   arrives and the row reads it as enriching (lazy-load rule 7). The brain is
+   a stand-in on MEW's own origin (the shipped CSP's connect-src lets the web
+   build reach 'self') that answers its health check. Keyless, fixed clock,
+   fresh seed (the construction every spec here shares). */
 
 import { test, expect, type Page } from '@playwright/test'
 import { boot } from './helpers'
@@ -96,10 +96,14 @@ test.describe('PERF 2 — the brain stack loads on first brain use', () => {
     await expect(brainRow(page)).toContainText('on device')
     expect(fetched).toBeGreaterThanOrEqual(1)
 
-    /* the way back: the route let through, a reload starts the stack during
-       hydrate (the brain is on now), and the row reads the brain answering */
+    /* the way back: the route let through, the row's 'reload MEW' saves and
+       reloads; the stack starts during hydrate (the brain is on now), and the
+       row reads the brain answering */
+    const reload = brainRow(page).getByRole('button', { name: 'reload MEW' })
     offline = false
-    await page.reload()
+    const loaded = page.waitForEvent('load')
+    await reload.click()
+    await loaded
     await expect(page.locator('.nx-count')).toBeVisible({ timeout: 15_000 })
     await expect(page.locator('[aria-label="MEW loading"]')).toHaveCount(0, { timeout: 15_000 })
     await expect(page.locator('.ob-scrim')).toHaveCount(0)
@@ -108,5 +112,6 @@ test.describe('PERF 2 — the brain stack loads on first brain use', () => {
       `Enriching your on-device memory with cross-session recall — gbrain at ${brainUrl}.`
     )
     await expect(brainRow(page)).toContainText('enriching')
+    await expect(reload).toHaveCount(0)
   })
 })
