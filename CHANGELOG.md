@@ -193,6 +193,11 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   until the brain takes its timeline entry: a brain that answers yet refuses that write gets the
   story at the next connect, once. Once the sample week is yours, MEW lets go of its print on the
   web as on the desktop, so later changes skip that check.
+- On the desktop, the offer to bring back your earlier backup comes with the reload its line
+  promises: when the offer's words were still on their way at the first start, the next start says
+  the offer once, with its two answers. The line for a way back that is out of reach just now reads
+  the same wherever MEW says it. After a put-back, its line comes first, then the card for the
+  earlier backup it kept.
 - "The whole series" and "this & the ones after" act on that series alone: a one-off block with the
   same name stays where it is. Each answer to "which do you mean?" names the day you asked about, so
   "just this one" takes that day's block. A series' receipt is one or two lines whatever its length
@@ -237,6 +242,14 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
 - MEW's count of how much work rolls over keeps working across the new year. From Monday 4 January
   it would have read the four weeks before as empty for a month, and with more than a year of
   history it mixed each week with the same week a year earlier. Weeks are now told apart by date.
+- A backup MEW says it keeps stays kept. A restore, a put-back, "bring it back" and a yes to the
+  start-up offer keep this device's own backup state and keep count of what your brain was already
+  sent, and a backup due while one of them lands is written once it has landed. So when a copy of
+  mew-backup.json is owed, it is kept under a dated name before anything is written over it, MEW
+  says once where it is kept, and your brain gets each day's history once, also when you restore
+  onto a new profile that uses the same brain. Putting back a restore brings back the offer of your
+  earlier backup as it stood before the restore, with that copy, and a sample week put back stays
+  the sample week, off your brain and off your backup.
 - Restoring keeps your brain and your week safe. A restore made while brain memory is switched off,
   or one cut off partway, finishes the next time MEW starts with it on, and every rule made since the
   backup comes back from your brain. A saved row missing a field MEW reads is kept aside on this
@@ -368,6 +381,17 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
 
 ### Under the hood
 
+- MEW's first load is about 3 KB lighter again: what the calendar settings do (importing an .ics
+  file, connecting Google and adding a calendar, a calendar's visibility and default tag, and
+  removing a calendar) now loads with the calendar connection, when the Settings calendar card
+  opens or at its first use. A tap made while it loads acts once it is in, and the card's
+  calendar controls hold until then, so one tap is one step. One cut off on its way leaves the
+  setting as it was, and the calendar card says that a reload brings it, with the "reload MEW"
+  chip; a connect or a sync cut off that way reads there whole too, the card's "synced" time
+  stays the last sync that ran, and that sync runs as soon as the connection arrives, right after
+  the tap that brought it, with the calendars and visibility as that tap left them. Removing a
+  calendar while it is cut off keeps the calendar and its events in the week until the reload
+  brings it.
 - The test suite gives the same result at any hour in any time zone: a test that starts MEW again
   keeps the test's own clock, where it had taken the real one, which made eight tests fail on CI
   every morning from 08:30 UTC.
@@ -495,6 +519,9 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   part that loads on first use keeps its own file, exactly as before, and the build check holds
   both: it fails when a part that loads on first use moves into the first load, and when the first
   screen asks for more scripts than these four.
+- The build check counts the scripts MEW loads before its first screen from the build's own map of
+  what loads what, and asks for one preload link for each of them and for them alone, so a build
+  that drops those links, or preloads a screen MEW opens later, shows up as the slower start it is.
 
 ## [2026.12.0] — 2026-12-29
 

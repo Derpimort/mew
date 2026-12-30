@@ -3896,6 +3896,9 @@ describe("DS-1: a seeded boot keeps the owner's backup", () => {
     await vi.advanceTimersByTimeAsync(31_000)
     expect(desktopFake.kept).toEqual([theirs])
     expect(desktopFake.ops).toEqual(['keep', 'write'])
+    /* task 113, R2: the copy that line promised is kept, and said where, once */
+    const where = `Your earlier backup is kept as Documents/MEW/${keptName(1)}, and this week's backups go on from here.`
+    expect(useMew.getState().chat.filter((m) => m.body === where)).toHaveLength(1)
   })
 
   it('a backup on disk that does not open at boot is kept as it is, and offered once it opens', async () => {
