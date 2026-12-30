@@ -306,6 +306,12 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   catch-up at connect leave those entries out; the overnight summary keeps them as they are; every
   backup keeps them. One line at the move says how many entries stay, and "send them too" sends
   them. MEW knows them by the exact entries that version wrote, so your own history goes as before.
+- With your Claude plan chosen in Settings, Settings says what Claude Code runs on and where those
+  turns are billed: your plan, an Anthropic API key or auth token in your environment, or the
+  gateway you set. When a key in your environment sits above your plan's sign-in, or above a token
+  Claude Code signs in with, one tap runs Claude Code here on that sign-in, with that key set aside
+  for it alone, and one tap takes it back.
+  The choice is this computer's own: a restore keeps it, and a backup carries none.
 - Dates hold at the day's edges. A copy downloaded from Settings carries your own day in its name.
   An overnight event from your calendar holds the next morning until it ends, the way a range you
   type past midnight does, and one delete takes all of it, with one undo to bring it back. An hour
