@@ -204,6 +204,15 @@ test.describe('the way back after a reload (task 213, case 8)', () => {
     expect(moved.dayKey, 'Lunch stays today').toBe(today)
     expect(moved.startMin, 'Lunch moved to make room').not.toBe(780)
     expect(moved.endMin <= 780 || moved.startMin >= 840, 'Lunch clear of report').toBe(true)
+    await expect
+      .poll(
+        async () =>
+          (await table<Row>(page, 'chat')).filter((m) =>
+            m.choices?.some((c) => c.id === DRIFT_BACK)
+          ).length,
+        { message: 'the way back is stored' }
+      )
+      .toBe(1)
     const offer = await chipRow(page)
     expect(offer.body ?? '').toMatch(
       /^Moved Lunch, away from screen to \d{1,2}:\d{2} to make room for report\./
