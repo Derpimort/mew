@@ -53,6 +53,9 @@ const WEEK_H = 560
    sidePlacement positions the real footprint). */
 const PREVIEW_W = 196
 const PREVIEW_H = 92
+/** how long the card stays after the pointer leaves a block: long enough to
+    cross the gap to the next block, short enough to be gone within 200 ms */
+const LET_GO_MS = 100
 /* Mini focus-clock thumbnail: a ~52px face echoing the FocusOrbit dial. Local
    SVG coords — the block's single arc rides one ring at its real clock angle. */
 const MC = { size: 52, cx: 26, cy: 26, r: 19, band: 5 }
@@ -180,7 +183,8 @@ export function WeekColumns() {
   /* Hover pops a read-only preview BESIDE the block (a tiny block can't show its
      name+time inline). It's pointer-events:none and floats above the grid, so it
      never steals hover from the blocks underneath. Swaps only after a short dwell
-     (crossing blocks en route won't churn it); a pin freezes hover. */
+     (crossing blocks en route won't churn it), goes a beat after the pointer
+     leaves a block for an empty spot; a pin freezes hover. */
   const [slot] = useState(previewSlot)
   const dwellTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
   const hoverPreview = (b: Block, el: HTMLElement) => {
@@ -203,6 +207,14 @@ export function WeekColumns() {
     } else {
       slot.set(next)
     }
+  }
+  /* the pointer left a block: the card goes after LET_GO_MS, unless the
+     pointer lands on a block first (its hoverPreview takes the timer). So the
+     gap between two blocks keeps the card, and an empty spot lets it go:
+     it named the last block there until the pointer left the grid. */
+  const letGoPreview = () => {
+    if (dwellTimer.current) clearTimeout(dwellTimer.current)
+    dwellTimer.current = setTimeout(() => slot.set(null), LET_GO_MS)
   }
   const clearPreview = () => {
     if (dwellTimer.current) clearTimeout(dwellTimer.current)
@@ -546,6 +558,7 @@ export function WeekColumns() {
                     onMouseEnter={(e) => {
                       if (!drag) hoverPreview(b, e.currentTarget)
                     }}
+                    onMouseLeave={letGoPreview}
                     onClick={(e) => {
                       e.stopPropagation()
                       if (consumeSuppressedClick()) return // this click trailed a drag — swallow it

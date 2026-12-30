@@ -194,6 +194,8 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
 
 ### Fixed
 
+- The Week's hover card names the block under the pointer: it goes a moment after the pointer
+  moves onto an empty spot of the grid, and comes back with the next block the pointer rests on.
 - Disconnecting a Google calendar removes each event MEW put there in one request: a sync that runs
   at the same moment leaves that calendar to the disconnect, which cleans it up and then forgets it.
 - A budget named for a kind of time counts every block of that kind. "At most 20h of work a week"
