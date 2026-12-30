@@ -281,6 +281,10 @@ export interface DayPass {
   merge?: BrainSyncDeps['mergeEvents']
   /** a day page of this device's that its page lacks a row of: send it */
   mark: (slug: string, ref: PageRef) => Promise<void>
+  /** whether the pass is still the outbox's own (the same generation, the
+      same brain, the switch on): a restore or a put-back restarts the
+      outbox, and the pass then merges and marks nothing more (task 151) */
+  live: () => boolean
 }
 
 /** Each day with a page, an event or a mark: the merged read goes to the
@@ -288,9 +292,13 @@ export interface DayPass {
     send. PERF 9: marks, pages and memory are grouped by day once per pass
     (memory again only when the store's changed under it), so a day costs
     its own rows, not the whole year's, and the page gets a turn every
-    DAYS_PER_TURN days (the outbox's lane holds every other pass back
-    meanwhile). Same days, same order, same merges and marks as reading
-    everything per day (brain-day-index.test.ts). */
+    DAYS_PER_TURN days. The outbox's lane holds every other pass back
+    meanwhile, and a restart (a restore, a put-back) waits for this one to
+    leave it: a tap can land during a turn or a merge's write, so the pass
+    asks `live()` at each day and before each mark, and once the outbox has
+    restarted it stops there, merging and marking nothing more (task 151).
+    Same days, same order, same merges and marks as reading everything per
+    day (brain-day-index.test.ts). */
 export async function mergeDays(pass: DayPass): Promise<boolean> {
   const { remote, marks, device, queued } = pass
   let changed = false
@@ -323,6 +331,7 @@ export async function mergeDays(pass: DayPass): Promise<boolean> {
   let done = 0
   for (const day of days) {
     if (done > 0 && done % DAYS_PER_TURN === 0) await aTurn()
+    if (!pass.live()) return changed
     done++
     const memory = pass.memory()
     if (index?.of !== memory) index = indexDays(memory)
@@ -345,8 +354,10 @@ export async function mergeDays(pass: DayPass): Promise<boolean> {
     if (
       !queued.has(slug) &&
       events.some((event) => event.by === device && !ownIds.has(event.id) && !isSeedRow(event))
-    )
+    ) {
+      if (!pass.live()) return changed
       await pass.mark(slug, ref)
+    }
   }
   return changed
 }
@@ -507,9 +518,18 @@ export function createBrainOutbox(deps: BrainSyncDeps): BrainSync {
     arm(Math.max(holdUntil, Math.min(...rows.map((r) => r.dueAt))))
   }
 
-  async function syncRemote(key: string, device: string): Promise<ReadonlySet<string> | undefined> {
+  async function syncRemote(
+    key: string,
+    device: string,
+    gen: number
+  ): Promise<ReadonlySet<string> | undefined> {
     if (!deps.brain.listChanged || !deps.brain.getPage) return undefined
     const s = st()
+    /* task 151: a restart (a restore, a put-back) under this pass stops it
+       at its next read, day or week: what it read is from before, so from
+       there it reads, merges and marks nothing more */
+    const live = () =>
+      brainRecordsOn() && gen === generation && deps.brainKey() === key && deps.brainOn()
     const previous = await s.remoteLogs(key)
     const listed = await deps.brain.listChanged(previous.cursor ?? undefined, {
       tag: 'mew-record',
@@ -531,6 +551,7 @@ export function createBrainOutbox(deps: BrainSyncDeps): BrainSync {
     let shared = false
 
     for (const change of listed.pages) {
+      if (!live()) return knownOriginPages
       const day = /^mew\/log\/(\d{4}-\d{2}-\d{2})-(.+)$/.exec(change.slug)
       const week = /^mew\/log\/(\d{4}-w\d{2})-(.+)$/.exec(change.slug)
       const match = day ?? week
@@ -663,6 +684,7 @@ export function createBrainOutbox(deps: BrainSyncDeps): BrainSync {
         const now = deps.now()
         return s.mark([dirtyRow(key, slug, ref, now, now + debounceFor(ref))])
       },
+      live,
     })
 
     const weeks = new Set<string>([
@@ -673,6 +695,7 @@ export function createBrainOutbox(deps: BrainSyncDeps): BrainSync {
         .map((event) => isoWeekKey(event.dayKey)),
     ])
     for (const week of weeks) {
+      if (!live()) return originPages
       const local: MemRecord = {
         rec: 'weekly_summary',
         period: week,
@@ -699,11 +722,12 @@ export function createBrainOutbox(deps: BrainSyncDeps): BrainSync {
         !queued.has(slug) &&
         summaries.some((event) => event.by === device && !ownIds.has(event.id))
       ) {
+        if (!live()) return originPages
         const now = deps.now()
         await s.mark([dirtyRow(key, slug, ref, now, now + debounceFor(ref))])
       }
     }
-    if (changed) await deps.reconciled?.()
+    if (changed && live()) await deps.reconciled?.()
     return originPages
   }
 
@@ -771,9 +795,9 @@ export function createBrainOutbox(deps: BrainSyncDeps): BrainSync {
     )
   }
 
-  async function refresh(key: string, device: string) {
+  async function refresh(key: string, device: string, gen: number) {
     try {
-      return await syncRemote(key, device)
+      return await syncRemote(key, device, gen)
     } catch (err) {
       /* Render with the last complete adoption map so a list outage cannot
          empty an adopted page, but leave foreign folds until a read succeeds. */
@@ -791,7 +815,7 @@ export function createBrainOutbox(deps: BrainSyncDeps): BrainSync {
     /* a put-back under way (MEMORY S6b) sends once its marks are in */
     if (await s.putBack()) return
     const device = await by()
-    const originPages = await refresh(key, device)
+    const originPages = await refresh(key, device, gen)
     /* the read found another install under this id, and this one took a
        new id: the next pass sends under it */
     if ((await by()) !== device) {
@@ -1693,14 +1717,19 @@ export function createBrainOutbox(deps: BrainSyncDeps): BrainSync {
     return reconciling
   }
 
-  /** A new generation: a drain from the one before stops at its next step. */
-  function restart() {
+  /** A new generation: a drain, a reconcile or a pass from the one before
+      stops at its next step (task 151: a pass reads, merges and marks
+      nothing more). A restore or a put-back (`wait`) keeps the lane, so
+      what the new generation runs waits for the old run to leave it, and the
+      promise is that leaving: they wait for it before they touch the ledger.
+      A boot follows a quit or a switch, where the run before may be a send
+      that never answers: it takes a fresh lane, as before. */
+  function restart(wait = false): Promise<void> {
     generation++
     draining = null
     rerun = null
     reconciling = null
     reconcileAgain = false
-    lane = Promise.resolve()
     swept.clear()
     refused.clear()
     checks = 0
@@ -1709,6 +1738,8 @@ export function createBrainOutbox(deps: BrainSyncDeps): BrainSync {
     if (timer) clearTimeout(timer)
     timer = null
     timerAt = Infinity
+    if (!wait) lane = Promise.resolve()
+    return inLane(async () => {})
   }
 
   /** Mark again any page whose render no longer matches what last landed,
@@ -1722,6 +1753,7 @@ export function createBrainOutbox(deps: BrainSyncDeps): BrainSync {
      newer. The reconcile takes from the brain only what the backup lacks
      (nothing is read as a delete), and then what is left goes. */
   async function afterRestore() {
+    const gen = generation
     const key = deps.brainKey()
     const device = await by()
     const now = deps.now()
@@ -1735,7 +1767,7 @@ export function createBrainOutbox(deps: BrainSyncDeps): BrainSync {
     /* A removal known only to the brain still needs a higher restored mark. */
     knownOriginPages = undefined
     originReadsComplete = false
-    await refresh(key, device)
+    await refresh(key, device, gen)
     const known = await st().eventMarks()
     const restoredMarks = backup
       .filter((event) => isDayEvent(event) && removedAtTop(known, event.id))
@@ -2025,7 +2057,7 @@ export function createBrainOutbox(deps: BrainSyncDeps): BrainSync {
       const s = st()
       const p = await s.putBack()
       if (p?.stage !== 'imported') return
-      restart()
+      await restart(true)
       await s.applyPutBack(p)
       await drain(true)
     },
@@ -2037,7 +2069,7 @@ export function createBrainOutbox(deps: BrainSyncDeps): BrainSync {
     },
     /* A restore replaced the local copy (afterRestore). */
     async restored() {
-      restart()
+      await restart(true)
       await afterRestore()
     },
     observe() {
