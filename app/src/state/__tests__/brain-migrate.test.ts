@@ -782,6 +782,19 @@ describe('DS-1: a seeded boot and the built-in brain, moved into already or not 
       const r = parseRecord(p.body)
       return (r?.rec === 'events' || r?.rec === 'weekly_summary') && !r.events.length ? [slug] : []
     })
+  /* every row and every mark any page of the brain holds, by id (a mark
+     that puts a row back carries the row as well) */
+  const brainIds = () =>
+    [...h.pages.values()]
+      .filter((p) => p.deletedAt === null)
+      .flatMap((p) => {
+        const r = parseRecord(p.body)
+        if (r?.rec !== 'events' && r?.rec !== 'weekly_summary') return []
+        return [
+          ...r.events.map((e) => e.id),
+          ...(r.marks ?? []).flatMap((m) => [m.id, ...(m.event ? [m.event.id] : [])]),
+        ]
+      })
   afterEach(() => setSidecarBrain(null))
   /* the window closes: every hook with something waiting flushes */
   const closeWindow = async () => {
@@ -866,5 +879,46 @@ describe('DS-1: a seeded boot and the built-in brain, moved into already or not 
         .map((e) => e.id)
         .sort()
     ).toEqual(['e-backed', 'e-theirs'])
+  })
+
+  it("a demo completion undone and then put back by a restore: when that day's page is written, it carries no demo row and no mark for one", async () => {
+    await seededBoot() // no mew/meta: the move brings this device's memory in
+    await useMew.getState().speak('block 1h for spec review tomorrow at 15')
+    await settle((ms) => vi.advanceTimersByTime(ms))
+    await closeWindow() // the offered backup is kept, the hold lifts
+    await run(120_000)
+    expect(h.pages.has(META_SLUG)).toBe(true)
+    /* the backup written meanwhile holds the demo week and its history */
+    const backup = JSON.stringify({
+      blocks: useMew.getState().blocks,
+      memory: memory(),
+      settings: null,
+    })
+    /* two demo blocks done yesterday; the first one's length is its own, so
+       its un-mew takes its own completion */
+    const done = useMew
+      .getState()
+      .blocks.filter((b) => b.dayKey === OWNER_DAY && b.status === 'done')
+    const len = (b: (typeof done)[number]) => b.endMin - b.startMin
+    const first = done.find((b) => done.filter((o) => len(o) === len(b)).length === 1)!
+    const second = done.find((b) => len(b) !== len(first))!
+    /* un-mewed: its demo completion goes, with a mark */
+    const before = memory().map((e) => e.id)
+    useMew.getState().toggleComplete(first.id)
+    const gone = before.filter((id) => !memory().some((e) => e.id === id))
+    expect(gone).toHaveLength(1)
+    expect(isSeedRow({ id: gone[0] })).toBe(true)
+    await run(60_000)
+    /* the backup puts it back, with a mark that carries it */
+    await useMew.getState().importData(backup)
+    await run(60_000)
+    expect(memory().map((e) => e.id)).toContain(gone[0])
+    /* the owner un-mews another block of that day and marks it done again:
+       the completion is theirs, and the day's page is written */
+    useMew.getState().toggleComplete(second.id)
+    useMew.getState().toggleComplete(second.id)
+    await run(120_000)
+    expect(brainRows().some((e) => e.dayKey === OWNER_DAY && !isSeedRow(e))).toBe(true)
+    expect(brainIds().filter((id) => isSeedRow({ id }))).toEqual([])
   })
 })
