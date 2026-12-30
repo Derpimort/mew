@@ -1,7 +1,7 @@
 /* Code first paint can do without loads on first use, in its own chunk (PERF 1):
    the calendar's network side, the command palette, the weekly review and the
    first-run seed. One load at a time; a load that failed (offline on the web,
-   or a chunk gone after an update) is not kept, so the next use tries again.
+   or a chunk gone after an update) is forgotten, so the next use tries again.
    Some browsers keep a failed module fetch for the life of the page (Chrome
    151 does; 159 fetches again), so the next try asks for the same file under
    a fresh URL, read from the error the browser gave. The guard in
@@ -34,19 +34,30 @@ export function failedChunkUrl(err: unknown): string | null {
 
 const freshImport = (url: string) => import(/* @vite-ignore */ url)
 
-export function firstUse<T>(
+/** The loader for one chunk. `entry` names an export the chunk's own entry
+    module carries: a re-import under a fresh URL counts only when it brings
+    that module, so the fresh URL serves the chunk's entry alone (lazy-load
+    rule 7). A failed static dependency stays failed under any entry URL; a
+    reload is the way through for that, and for an engine whose error names no
+    URL (WebKit), which is why the lines below offer one. */
+export function firstUse<T extends object>(
   importer: () => Promise<T>,
+  entry: keyof T & string,
   reimport: (url: string) => Promise<unknown> = freshImport
 ): FirstUse<T> {
   let mod: T | null = null
   let pending: Promise<T | null> | null = null
   let failed: string | null = null
   let tries = 0
-  const fetchIt = (): Promise<T> => {
+  const isEntry = (m: unknown): m is T => typeof m === 'object' && m !== null && entry in m
+  const fetchIt = async (): Promise<T> => {
     if (!failed) return importer()
     tries++
     const sep = failed.includes('?') ? '&' : '?'
-    return reimport(`${failed}${sep}retry=${tries}`) as Promise<T>
+    const m = await reimport(`${failed}${sep}retry=${tries}`)
+    if (isEntry(m)) return m
+    failed = null // that URL named another module: the next try asks the plain way
+    throw new Error(`the module at that address has no ${entry}`)
   }
   return {
     ready: () => mod,
@@ -62,12 +73,18 @@ export function firstUse<T>(
   }
 }
 
-/* What MEW says when a part of it did not arrive. One positive line each: it
-   names the part, says when it opens, and what to do then. */
+/* What MEW says when a part of it did not arrive (lazy-load rule 7). Trying
+   again may well fetch the same failure (an engine that keeps a failed import,
+   a chunk gone after an update), so each line says what happened in positive
+   words and that a reload brings it, and claims only what is saved on that
+   surface: the reload waits for the store's writes, so the week and the chats
+   are kept (a draft still in the composer is the owner's to send first). The
+   chat lines carry the "reload MEW" chip (state/reloadMew.ts); Settings' sync
+   line is a status line. */
 export const NOT_LOADED = {
-  calendarFile: `I can read that calendar file as soon as you're back online — import it again then.`,
-  calendarSync: `picks up once you're online`,
-  palette: `The command palette opens as soon as you're back online — press the shortcut again then.`,
-  review: `Your week in review opens as soon as you're back online — ask for it again then.`,
-  seed: `Your week starts empty this time — the sample week needs a connection. Everything else works as usual.`,
+  calendarFile: `The calendar file reader is one reload away: reloading MEW brings it, and your week and chats stay as they are.`,
+  calendarSync: `Calendar sync is one reload away: reloading MEW brings it, and your week stays as it is.`,
+  palette: `The command palette is one reload away: reloading MEW brings it, and your week and chats stay as they are.`,
+  review: `Your week in review is one reload away: reloading MEW brings it, and your week and chats stay as they are.`,
+  seed: `Your week starts as a clean page. The sample week is one reload away while the page stays empty: reloading MEW brings it, and your settings stay as they are.`,
 } as const

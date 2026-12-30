@@ -1,17 +1,34 @@
 /* PERF 1 E2E: parts of MEW that load on first use, against the built app, so
    each chunk really is cold on its first open. The command palette's chunk is
    held back while keys are typed, then let through; the weekly review opens
-   from its offer chip on a Friday evening; a palette chunk that can't load
-   says so in one line and the next press opens it. Keyless, fixed clock,
-   fresh seed (the construction every spec here shares). */
+   from its offer chip on a Friday evening. A chunk cut off on its way (the
+   palette's, the review's) gives one chat line that a reload brings it, with a
+   'reload MEW' chip; with the route let through, the chip reloads the page and
+   the surface opens (lazy-load rule 7). Keyless, fixed clock, fresh seed (the
+   construction every spec here shares). */
 
 import { test, expect, type Page } from '@playwright/test'
 import { boot } from './helpers'
 
 const PALETTE_CHUNK = /\/assets\/CommandPalette-[\w-]+\.js$/
+const REVIEW_CHUNK = /\/assets\/WeeklyReview-[\w-]+\.js$/
+/* lazy-load rule 7: the line says what stays and that a reload brings it */
+const NEGATION = /\b(never|not|no|without|nothing|neither|nor|cannot)\b|\w+n't/i
 
 const palette = (page: Page) => page.getByRole('dialog', { name: 'Command palette' })
 const composer = (page: Page) => page.locator('.prompt-row textarea')
+const reloadOffer = (page: Page) => page.locator('.tui-nudge', { hasText: 'nudge/reload' })
+
+/** Tap the offer's chip and wait for the page it reloads into: the boot
+    helper's checks, less onboarding, which the first boot already put away. */
+async function tapReload(page: Page) {
+  const loaded = page.waitForEvent('load')
+  await reloadOffer(page).getByRole('button', { name: 'reload mew' }).click()
+  await loaded
+  await expect(page.locator('.nx-count')).toBeVisible({ timeout: 15_000 })
+  await expect(page.locator('[aria-label="MEW loading"]')).toHaveCount(0, { timeout: 15_000 })
+  await expect(page.locator('.ob-scrim')).toHaveCount(0)
+}
 
 test.describe('PERF 1 — first use with the chunk cold', () => {
   test('the palette opens on the first hotkey press and takes the keys typed meanwhile', async ({
@@ -65,21 +82,67 @@ test.describe('PERF 1 — first use with the chunk cold', () => {
     await expect(review.getByText('celebrate what you finished')).toBeVisible()
   })
 
-  test('a palette that cannot load says so once, and the next press opens it', async ({ page }) => {
+  test('a palette cut off on its way: one line says a reload brings it, and its chip reloads MEW', async ({
+    page,
+  }) => {
     let offline = true
-    await page.route(PALETTE_CHUNK, (route) =>
-      offline ? route.abort('internetdisconnected') : route.continue()
-    )
+    let fetched = 0
+    await page.route(PALETTE_CHUNK, (route) => {
+      fetched++
+      return offline ? route.abort('internetdisconnected') : route.continue()
+    })
     await boot(page)
-    const line = page.getByText(/^The command palette opens as soon as you.re back online/)
 
     await page.keyboard.press('ControlOrMeta+k')
-    await expect(line).toHaveCount(1)
+    await expect(reloadOffer(page)).toHaveCount(1)
+    const line = reloadOffer(page).locator('p')
+    await expect(line).toHaveText(
+      'the command palette is one reload away: reloading mew brings it, and your week and chats stay as they are.'
+    )
+    expect(await line.textContent()).not.toMatch(NEGATION)
     await expect(palette(page)).toHaveCount(0)
+    expect(fetched).toBe(1)
 
+    /* the way back: the route let through, the chip saves and reloads */
     offline = false
+    await tapReload(page)
+    await expect(reloadOffer(page)).toHaveCount(1) // the line stays, answered
+    await expect(reloadOffer(page).getByRole('button')).toHaveCount(0)
+    await expect(reloadOffer(page)).toContainText('✓ reload mew')
     await page.keyboard.press('ControlOrMeta+k')
     await expect(palette(page)).toBeVisible()
-    await expect(line).toHaveCount(1)
+    expect(fetched).toBe(2)
+  })
+
+  test('a weekly review cut off on its way says a reload brings it, and opens after the chip', async ({
+    page,
+  }) => {
+    let offline = true
+    await page.route(REVIEW_CHUNK, (route) =>
+      offline ? route.abort('internetdisconnected') : route.continue()
+    )
+    await boot(page, { at: '?d=2026-06-12&t=18:15' })
+    const offer = page.locator('.tui-nudge', { hasText: 'nudge/weekly-review' })
+    const review = page.getByRole('dialog', { name: 'your week in review' })
+
+    await offer.getByRole('button', { name: 'show me' }).click()
+    await expect(reloadOffer(page)).toHaveCount(1)
+    const line = reloadOffer(page).locator('p')
+    await expect(line).toHaveText(
+      'your week in review is one reload away: reloading mew brings it, and your week and chats stay as they are.'
+    )
+    expect(await line.textContent()).not.toMatch(NEGATION)
+    await expect(review).toHaveCount(0)
+
+    offline = false
+    await tapReload(page)
+    /* the review's own way in after the reload: the command palette's entry */
+    await page.keyboard.press('ControlOrMeta+k')
+    await page.keyboard.type('weekly review')
+    /* the palette's chunk is cold again after the reload: Enter once it is in */
+    await expect(palette(page).locator('.cmdk-input')).toHaveValue('weekly review')
+    await page.keyboard.press('Enter')
+    await expect(review).toBeVisible()
+    await expect(review.getByText('celebrate what you finished')).toBeVisible()
   })
 })

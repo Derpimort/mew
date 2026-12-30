@@ -24,6 +24,10 @@ vi.mock('../../adapters/model/aiAdapter', () => aiAdapterMock())
 import type { RemoteEvent } from '../../adapters/calendar/types'
 import type { Block } from '../../domain/types'
 import { NOT_LOADED } from '../firstUse'
+import { writesSettled } from '../pendingWrites'
+
+/* the positive-voice ratchet's negation pattern (positive-voice.test.ts) */
+const NEGATION = /\b(never|not|no|without|nothing|neither|nor|cannot)\b|\w+n't/i
 
 /* the remote calendar: what it lists, and no network */
 const remote = { events: [] as RemoteEvent[] }
@@ -180,7 +184,7 @@ describe('PERF 1 — the calendar chunk, cold', () => {
     expect(titled('Design sync')).toMatchObject({ startMin: 780, endMin: 825 })
   })
 
-  it('a failed load gets the graceful reply, and the next ask loads it and succeeds', async () => {
+  it('a failed load says a reload brings it, with the chip; the loader still retries on the next ask', async () => {
     await returning()
     const offline = () => st().chat.filter((m) => m.body === NOT_LOADED.calendarFile)
     const file = ics('planning@example', 'Planning review', '1400', '1500')
@@ -189,19 +193,27 @@ describe('PERF 1 — the calendar chunk, cold', () => {
     await st().importIcs('team.ics', file)
     expect(offline()).toHaveLength(1)
     expect(titled('Planning review')).toBeUndefined()
+    /* the line names the part and that a reload brings it, in positive words,
+       and offers the one tap */
+    const [offer] = offline()
+    expect(offer.body).toMatch(/one reload away: reloading MEW brings it/)
+    expect(offer.body).not.toMatch(NEGATION)
+    expect(offer).toMatchObject({ role: 'nudge', nudgeType: 'reload' })
+    expect(offer.actions).toEqual([{ id: 'reload', label: 'reload MEW', kind: 'primary' }])
 
     /* still offline: the same line is not repeated */
     chunk.failNext = true
     await st().importIcs('team.ics', file)
     expect(offline()).toHaveLength(1)
 
-    /* a background sync while offline backs off and says when it picks up */
+    /* a background sync while offline backs off with the reload line */
     chunk.failNext = true
     await st().syncNow()
     expect(st().syncError).toBe(NOT_LOADED.calendarSync)
+    expect(st().syncError).not.toMatch(NEGATION)
     expect(st().syncing).toBe(false)
 
-    /* back online: the next pick loads the chunk and imports the file */
+    /* the loader itself still retries: the next pick loads the chunk */
     await st().importIcs('team.ics', file)
     expect(chunk.loads).toBe(4)
     expect(titled('Planning review')).toMatchObject({
@@ -210,5 +222,23 @@ describe('PERF 1 — the calendar chunk, cold', () => {
       endMin: 15 * 60,
     })
     expect(st().chat.at(-1)!.body).toMatch(/^Imported team — 1 event in this window/)
+  })
+
+  it('the chip reloads MEW once the offer and the week are written', async () => {
+    await returning()
+    chunk.failNext = true
+    await st().importIcs('team.ics', ics('planning@example', 'Planning review', '1400', '1500'))
+    const offer = st().chat.find((m) => m.body === NOT_LOADED.calendarFile)!
+    const reload = vi.fn()
+    vi.stubGlobal('location', { reload })
+    try {
+      st().nudgeAction(offer.id, 'reload')
+      expect(st().chat.find((m) => m.id === offer.id)?.resolved).toBe('reload MEW')
+      await writesSettled()
+      expect(reload).toHaveBeenCalledTimes(1)
+      expect((fakeDb.chat.get(offer.id) as { resolved?: string }).resolved).toBe('reload MEW')
+    } finally {
+      vi.unstubAllGlobals()
+    }
   })
 })

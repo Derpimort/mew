@@ -1,12 +1,13 @@
-/* PERF 1, the seed chunk's cold path (lazy-load-rule.md §5). A fresh profile's
-   sample week (state/seed.ts) loads in hydrate's first-run branch, which awaits
-   it. Each test starts with a fresh module registry, so the chunk is cold.
-   Only hydrate asks for the seed, once per fresh profile: nothing else can ask
-   while it loads (the store is not hydrated yet), and a seed that does not
-   arrive is not asked for again (the week starts empty and becomes the
-   owner's), so the rule's "an ask before the load" and "the next ask
-   succeeds" cases have no trigger here; the calendar chunk carries them
-   (lazy-calendar.test.ts). Every case awaits hydrate; none waits by time. */
+/* PERF 1, the seed chunk's cold path (lazy-load-rule.md §5 and §7). A fresh
+   profile's sample week (state/seed.ts) loads in hydrate's first-run branch,
+   which awaits it. Each test starts with a fresh module registry, so the chunk
+   is cold. Only hydrate asks for the seed, once per start: nothing else can
+   ask while it loads (the store is not hydrated yet), so the rule's "an ask
+   before the load" has no trigger here; the calendar chunk carries it
+   (lazy-calendar.test.ts). A seed that does not arrive leaves an empty week
+   and a line with the reload chip; while the week stays empty, the next start
+   (the reload) seeds it and keeps what the owner chose meanwhile. Every case
+   awaits hydrate; none waits by time. */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
@@ -38,6 +39,10 @@ const countedChunk = async (importOriginal: () => Promise<unknown>) => {
 }
 
 import { NOT_LOADED } from '../firstUse'
+import { writesSettled } from '../pendingWrites'
+
+/* the positive-voice ratchet's negation pattern (positive-voice.test.ts) */
+const NEGATION = /\b(never|not|no|without|nothing|neither|nor|cannot)\b|\w+n't/i
 import { dayKey } from '../../domain/time'
 
 type Store = typeof import('../store')
@@ -73,28 +78,55 @@ describe('PERF 1 — the seed chunk, cold', () => {
     expect(fakeDb.memory.size).toBe(st().memory.length)
   })
 
-  it('a seed that does not arrive gets the graceful reply, and the week starts empty', async () => {
+  it('a seed that does not arrive starts an empty week, and says a reload brings it', async () => {
     chunk.failNext = true
     await st().hydrate()
     expect(chunk.loads).toBe(1)
     expect(st().hydrated).toBe(true)
-    expect(st().chat[0].body).toBe(NOT_LOADED.seed)
-    /* no sample week and no sample memory: only what MEW does for any empty
-       week (its meal pass places lunch and dinner) */
+    expect(st().blocks).toEqual([])
     expect(st().memory).toEqual([])
-    expect(
-      st()
-        .blocks.map((b) => b.title)
-        .sort()
-    ).toEqual(['Dinner', 'Lunch'])
+    const offer = st().chat.find((m) => m.body === NOT_LOADED.seed)!
+    expect(offer).toMatchObject({ role: 'nudge', nudgeType: 'reload' })
+    expect(offer.actions?.map((a) => a.label)).toEqual(['reload MEW'])
+    expect(offer.body).toMatch(/one reload away while the page stays empty/)
+    expect(offer.body).not.toMatch(NEGATION)
+  })
 
-    /* that week is the owner's now: a later start never seeds over it */
+  it('a first start at 23:00 without the seed: the next start seeds it and keeps the setting changed meanwhile', async () => {
+    vi.setSystemTime(new Date(2026, 5, 9, 23, 0))
+    chunk.failNext = true
+    await st().hydrate()
+    expect(st().blocks).toEqual([])
+    /* the owner chooses something on that first start */
+    st().updateSettings({ themeMode: 'white', hasSeenOnboarding: true })
+    await writesSettled()
+    expect(fakeDb.settings).toMatchObject({ themeMode: 'white', hasSeenOnboarding: true })
+
+    /* the next start (the reload), online: the sample week arrives and the
+       owner's choices stay */
+    vi.setSystemTime(new Date(2026, 5, 10, 8, 0))
+    vi.resetModules()
+    vi.doMock('../seed', countedChunk)
+    ;({ useMew } = await import('../store'))
+    await st().hydrate()
+    expect(chunk.loads).toBe(2)
+    expect(st().blocks.length).toBeGreaterThan(0)
+    expect(st().settings).toMatchObject({ themeMode: 'white', hasSeenOnboarding: true })
+    expect(fakeDb.settings).toMatchObject({ themeMode: 'white', hasSeenOnboarding: true })
+    /* the first start's line stays in the chat, ahead of the sample week's */
+    expect(st().chat.findIndex((m) => m.body === NOT_LOADED.seed)).toBe(0)
+  })
+
+  it('a week the owner has started is theirs: a later start never seeds over it', async () => {
+    chunk.failNext = true
+    await st().hydrate()
+    expect(st().quickCapture('Plan the move', true).kind).toBe('placed')
+    await writesSettled()
+    vi.resetModules()
+    vi.doMock('../seed', countedChunk)
+    ;({ useMew } = await import('../store'))
     await st().hydrate()
     expect(chunk.loads).toBe(1)
-    expect(
-      st()
-        .blocks.map((b) => b.title)
-        .sort()
-    ).toEqual(['Dinner', 'Lunch'])
+    expect(st().blocks.map((b) => b.title)).toEqual(['Plan the move'])
   })
 })

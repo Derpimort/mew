@@ -23,9 +23,10 @@ const OnboardingModal = lazy(() =>
 )
 
 /* The weekly review (#346) loads on first open (PERF 1): it renders nothing
-   until openWeeklyReview flips it on. One that can't load closes, MEW says so
-   in one line, and the next open loads it again. */
-const review = firstUse(() => import('../components/WeeklyReview'))
+   until openWeeklyReview flips it on. One that can't load closes, and MEW says
+   in one line that a reload brings it, with a chip that saves first and
+   reloads (lazy-load rule 7). */
+const review = firstUse(() => import('../components/WeeklyReview'), 'WeeklyReviewFromStore')
 
 function reviewMissing() {
   const s = useMew.getState()

@@ -2,15 +2,15 @@
    mount of the palette itself, whose code loads on first open. The keys typed
    while it loads belong to the palette, not the page behind: letters land in
    its input once it is in, Backspace takes one back, Esc closes it. A palette
-   that can't load closes, MEW says so in one line, and the next press loads it
-   again. */
+   that can't load closes, and MEW says in one line that a reload brings it,
+   with a chip that saves first and reloads (lazy-load rule 7). */
 
 import { useEffect, useState } from 'react'
 import { useMew } from '../../state/store'
 import { firstUse, NOT_LOADED } from '../../state/firstUse'
 import { useFirstUse } from '../useFirstUse'
 
-const palette = firstUse(() => import('./CommandPalette'))
+const palette = firstUse(() => import('./CommandPalette'), 'CommandPalette')
 
 function paletteMissing() {
   const s = useMew.getState()

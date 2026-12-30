@@ -310,14 +310,29 @@ import {
 import type { RemoteCalendar } from '../adapters/calendar/types'
 import { ReauthRequiredError } from '../adapters/calendar/types'
 import { firstUse, NOT_LOADED } from './firstUse'
+import { trackWrites, writesSettled } from './pendingWrites'
+import { reloadMew, reloadOffer } from './reloadMew'
 
 /* PERF 1: the calendar's network side (Google, the two-way sync run, the .ics
    reader) and the first-run seed load on first use, each in its own chunk. A
    caller that finds the module already in goes on in the same turn. */
-const calendarLive = firstUse(() => import('../adapters/calendar/live'))
-const firstRunSeed = firstUse(() => import('./seed'))
+const calendarLive = firstUse(() => import('../adapters/calendar/live'), 'runSync')
+const firstRunSeed = firstUse(() => import('./seed'), 'seed')
 
-const storage: StoragePort & BrainSyncStore = createDexieStorage()
+/** The settings an owner moved off their defaults: a late seed fills only the
+    rest, so a choice made on a start without the seed is kept. */
+function ownSettings(saved: Settings | null | undefined): Partial<Settings> {
+  if (!saved) return {}
+  const defaults = DEFAULT_SETTINGS as unknown as Record<string, unknown>
+  return Object.fromEntries(
+    Object.entries(saved).filter(
+      ([key, value]) => JSON.stringify(value) !== JSON.stringify(defaults[key])
+    )
+  ) as Partial<Settings>
+}
+
+/* tracked, so "reload MEW" waits for what is in flight (state/pendingWrites.ts) */
+const storage: StoragePort & BrainSyncStore = trackWrites(createDexieStorage())
 const notifier = createNotifier() // native on the desktop shell, browser API on web (#168)
 const log = logger.withContext('store')
 
@@ -965,8 +980,8 @@ export interface MewState {
   ): void
 
   /** A part of MEW that loads on first use did not arrive (offline on the
-      web, or a chunk gone after an update): one positive line, never twice in
-      a row. The next use loads it again (state/firstUse.ts). */
+      web, or a chunk gone after an update): one positive line with the
+      "reload MEW" chip (state/reloadMew.ts), never twice in a row. */
   noteNotLoaded(line: string): void
 
   /* ── power-user surface (#169/#170/#171), all additive ─────────────── */
@@ -8136,23 +8151,19 @@ export const useMew = create<MewState>((set, get) => {
       /* a fresh profile: the seed loads in its own chunk (PERF 1) */
       const fresh = loaded.blocks.length === 0 && loaded.memory.length === 0
       const seedChunk = fresh ? await firstRunSeed.load() : null
-      if (fresh && !seedChunk) {
-        /* the seed did not arrive (offline on the web, or gone after an
-           update): the week starts empty, MEW says so, and works as usual */
-        set({
-          chat: [mewMsg(NOT_LOADED.seed)],
-          chatHasEarlier: false,
-          hydrated: true,
-          nowMs: nowFn(),
-        })
-      } else if (seedChunk) {
+      if (seedChunk) {
         const s = seedChunk.seed(new Date(nowFn()))
+        /* a profile that started without its seed (it did not arrive) may
+           have settings and chat of its own by now: the owner's settings win
+           and the seed fills only what is still at its default, and their
+           chat stays ahead of the seed's */
+        const settings = { ...s.settings, ...ownSettings(loaded.settings) }
         set({
           blocks: s.blocks,
           memory: s.memory,
-          chat: s.chat,
+          chat: [...loaded.chat, ...s.chat],
           chatHasEarlier: false, // a fresh seed IS the whole history
-          settings: s.settings,
+          settings,
           hydrated: true,
           nowMs: nowFn(),
         })
@@ -8160,7 +8171,7 @@ export const useMew = create<MewState>((set, get) => {
           storage.putBlocks(s.blocks),
           storage.putMemory(s.memory),
           storage.putChat(s.chat),
-          storage.putSettings(s.settings),
+          storage.putSettings(settings),
         ]).catch(() => {})
         /* desktop first boot on an empty DB: a disk backup may hold the real
            week — offer it in chat. Suggest, don't seize: restore only on accept. */
@@ -8248,6 +8259,10 @@ export const useMew = create<MewState>((set, get) => {
         })
         if (swept.adopted || healed.healed) persistBlocks(swept.blocks)
         if (cards.flipped.length) persistChat(cards.flipped)
+        /* a fresh profile whose seed did not arrive (offline on the web, or
+           gone after an update) starts as an empty returning one: MEW says
+           the sample week is one reload away while the page stays empty */
+        if (fresh) get().noteNotLoaded(NOT_LOADED.seed)
       }
       /* the persisted binding registers on every desktop boot — and again
          after a restore re-hydrates (#284); null keeps the OS untouched
@@ -9605,6 +9620,12 @@ export const useMew = create<MewState>((set, get) => {
         case 'next-up:leave':
           decline()
           break
+        /* reload is a system offer, not an engine nudge — no outcome stats.
+           The reload waits for the store's pending writes, this offer's own
+           resolve (below) included (lazy-load rule 7). */
+        case 'reload:reload':
+          void reloadMew(writesSettled)
+          break
         /* update is a system offer, not an engine nudge — no outcome stats */
         case 'update:restart': {
           void applyUpdate().catch((err) => {
@@ -10729,7 +10750,7 @@ export const useMew = create<MewState>((set, get) => {
     },
 
     noteNotLoaded(line) {
-      if (get().chat.at(-1)?.body !== line) post([mewMsg(line)])
+      if (get().chat.at(-1)?.body !== line) post([reloadOffer(uid(), line, nowFn())])
     },
 
     /* ── power-user surface (#169/#170/#171) — additive ──────────────── */

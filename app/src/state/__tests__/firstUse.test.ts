@@ -2,7 +2,8 @@
    chunk that did not arrive resolves null); a failed load is forgotten; and
    since some browsers keep a failed module fetch for the life
    of the page (Chrome 151 does), the next try asks for the chunk the browser
-   named under a fresh URL. */
+   named under a fresh URL, and takes what arrives only when it is the chunk's
+   own entry (lazy-load rule 7). */
 
 import { describe, expect, it, vi } from 'vitest'
 import { failedChunkUrl, firstUse } from '../firstUse'
@@ -14,7 +15,7 @@ const offline = (url?: string) =>
 describe('firstUse', () => {
   it('loads once, and hands the module over in the same turn afterwards', async () => {
     const importer = vi.fn(async () => ({ name: 'palette' }))
-    const chunk = firstUse(importer)
+    const chunk = firstUse(importer, 'name')
     expect(chunk.ready()).toBeNull()
     const [a, b] = await Promise.all([chunk.load(), chunk.load()])
     expect(a).toBe(b)
@@ -28,7 +29,7 @@ describe('firstUse', () => {
     const reimport = vi.fn((url: string) =>
       url.endsWith('retry=1') ? Promise.reject(offline(url)) : Promise.resolve({ name: 'palette' })
     )
-    const chunk = firstUse(importer, reimport)
+    const chunk = firstUse(importer, 'name', reimport)
 
     /* never rejects: a chunk that did not arrive resolves null */
     await expect(chunk.load()).resolves.toBeNull()
@@ -50,12 +51,30 @@ describe('firstUse', () => {
       fail ? Promise.reject(offline()) : Promise.resolve({ name: 'review' })
     )
     const reimport = vi.fn(() => Promise.resolve({}))
-    const chunk = firstUse(importer, reimport)
+    const chunk = firstUse(importer, 'name', reimport)
     await expect(chunk.load()).resolves.toBeNull()
     fail = false
     await expect(chunk.load()).resolves.toEqual({ name: 'review' })
     expect(importer).toHaveBeenCalledTimes(2)
     expect(reimport).not.toHaveBeenCalled()
+  })
+
+  it('a fresh URL that brings another module is a failed load, and the next try asks the plain way', async () => {
+    let fail = true
+    const importer = vi.fn(() =>
+      fail ? Promise.reject(offline(CHUNK)) : Promise.resolve({ name: 'palette' })
+    )
+    /* the address in the error names a module that is not the chunk's entry
+       (a dependency, say): it has none of the entry's exports */
+    const reimport = vi.fn(() => Promise.resolve({ helper: () => 1 }))
+    const chunk = firstUse(importer, 'name', reimport)
+    await expect(chunk.load()).resolves.toBeNull()
+    await expect(chunk.load()).resolves.toBeNull()
+    expect(chunk.ready()).toBeNull()
+    expect(reimport).toHaveBeenCalledTimes(1)
+    fail = false
+    await expect(chunk.load()).resolves.toEqual({ name: 'palette' })
+    expect(importer).toHaveBeenCalledTimes(2)
   })
 
   it('reads the chunk from Chrome and Firefox messages, and nothing from others', () => {
