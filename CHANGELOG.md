@@ -159,6 +159,10 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
 - The end-to-end test that closes the day picker by pressing empty dial space now finds that space
   from the page itself. The Focus view's day list had moved under the fixed spot it used to press,
   so the test failed though a press anywhere outside the picker still closes it.
+- MEW's live brain tests now run in CI. A new job builds the pinned gbrain and starts a fresh brain
+  for each live test file, so the move, the outbox, the reconcile, the records and the round trip
+  are proven on every pull request that changes the brain code, and by hand on any branch. The job
+  fails if a test skips, so a missing brain cannot pass for a green one.
 - Three security advisories that came out on 29 December are cleared, so the scan in front of a
   release passes again. The desktop app's Linux D-Bus libraries, zbus and zvariant, move to their
   patched releases, together with the two companion crates those releases require. The lint
