@@ -30,15 +30,26 @@ export function mealRoomNotes(
     if (placed.startMin >= f.latestStartMin || placed.endMin <= f.earliestStartMin) return []
     if (day.some((b) => matchesPref(b.title, p.match))) return []
     const busy = (s: number, e: number) => day.some((b) => b.startMin < e && s < b.endMin)
+    const roomFrom = (min: number) =>
+      [f.earliestStartMin, ...day.map((b) => b.endMin)]
+        .map((s) => Math.max(s, min))
+        .filter((s) => s >= f.earliestStartMin && s <= f.latestStartMin)
+        .sort((a, b) => a - b)
+        .find((s) => !busy(s, s + f.minMin))
     const from = Math.ceil(fromMin / 5) * 5
-    const at = [f.earliestStartMin, ...day.map((b) => b.endMin)]
-      .map((s) => Math.max(s, from))
-      .filter((s) => s >= f.earliestStartMin && s <= f.latestStartMin)
-      .sort((a, b) => a - b)
-      .find((s) => !busy(s, s + f.minMin))
+    const at = roomFrom(from)
     const window = `your ${fmtTime(f.earliestStartMin)}–${fmtTime(f.latestStartMin)} window for ${p.match}`
-    if (at == null)
-      return [{ kind: 'window', text: `it sits in ${window}, and that window is full that day` }]
+    if (at == null) {
+      /* today, the room may lie behind now: say that, true first (review
+         round 1, n1), and "full" only for a window with room nowhere */
+      const why =
+        roomFrom(0) == null
+          ? 'that window is full that day'
+          : from > f.latestStartMin
+            ? 'that window has passed for today'
+            : 'the rest of that window is taken today'
+      return [{ kind: 'window', text: `it sits in ${window}, and ${why}` }]
+    }
     const next = Math.min(
       f.maxMin,
       ...day.filter((b) => b.startMin >= at).map((b) => b.startMin - at)
