@@ -28,6 +28,13 @@ import { backupPath, isTauri, openBackupFolder } from '../../adapters/desktop'
 import { usePetPalette } from '../components/petPalette'
 import { NoticedCard } from '../components/NoticedCard'
 import { MemoryConsole } from '../components/MemoryConsole'
+import {
+  keptRules,
+  ownDismissals,
+  recordsView,
+  type KeptRuleRows,
+} from '../components/memoryRecords'
+import { brainRecordsStatus, brainRecordsWanted, onBrainRecordsStatus } from '../../state/brainSync'
 import { memoryConsole } from '../../domain/console'
 import { ApiKeySetupFlow } from '../components/ApiKeySetupFlow'
 import { keySetupView } from '../components/apiKeySetup'
@@ -253,6 +260,18 @@ function MemoryConsoleFromStore() {
   const reEnableRule = useMew((s) => s.reEnableRule)
   const saveStandingPref = useMew((s) => s.saveStandingPref)
   const forgetStandingPref = useMew((s) => s.forgetStandingPref)
+  /* MEMORY S6: where memory is kept, and the one switch */
+  const updateSettings = useMew((s) => s.updateSettings)
+  const brainOn = useMew((s) => brainIsOn(s.settings))
+  const status = useSyncExternalStore(onBrainRecordsStatus, brainRecordsStatus)
+  const recordsOn = brainRecordsWanted(settings, isTauri())
+  const records =
+    recordsOn || brainOn
+      ? {
+          ...recordsView(recordsOn, brainOn, status),
+          onToggle: () => updateSettings({ brainRecords: !recordsOn }),
+        }
+      : undefined
   const data = useMemo(() => {
     const now = new Date(nowMs)
     const agg = aggregates(memory, now)
@@ -264,9 +283,31 @@ function MemoryConsoleFromStore() {
       energy: energyProfile(memory, agg, now), // #15: the band × task-type rows
     })
   }, [memory, nowMs, settings, brainPrefs])
+  /* MEMORY S6: rules a delete in the brain let go in the last 30 days,
+     offered back; read again whenever memory changes (a sync can add one) */
+  const loadKept = useMew((s) => s.keptRules)
+  const bringBackRule = useMew((s) => s.bringBackRule)
+  const [keptRows, setKeptRows] = useState<KeptRuleRows[]>([])
+  useEffect(() => {
+    let live = true
+    void loadKept().then((k) => live && setKeptRows(k))
+    return () => {
+      live = false
+    }
+  }, [loadKept, memory, recordsOn])
+  const kept = useMemo(() => keptRules(keptRows, memory, nowMs), [keptRows, memory, nowMs])
+  /* a rule a delete in the brain let go is listed once, under "let go";
+     "not learning" is the owner's own call */
+  const shown = useMemo(
+    () => ({ ...data, dismissed: ownDismissals(data.dismissed, keptRows, memory) }),
+    [data, keptRows, memory]
+  )
   return (
     <MemoryConsole
-      data={data}
+      data={shown}
+      records={records}
+      kept={kept}
+      onBringBack={bringBackRule}
       onConfirm={confirmTaskRule}
       onForget={forgetRule}
       onReEnable={reEnableRule}
