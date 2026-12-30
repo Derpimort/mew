@@ -3,7 +3,7 @@
    clear of what the same reply placed or offered. */
 
 import { describe, expect, it } from 'vitest'
-import { isReal, orderAsk } from '../askOrder'
+import { bendNotes, isReal, orderAsk } from '../askOrder'
 import type { PlanCtx } from '../placement'
 import type { PrefPayload } from '../types'
 import { at, block, HOURS, rule } from './referenceDay'
@@ -87,5 +87,16 @@ describe('task 101 — work keeps to the stop at each step', () => {
     const o = orderAsk([today, wed], report, { dayKey: TUE }, workCtx())
     expect(o.best).toMatchObject({ dayKey: THU, tier: 'other-day' })
     expect(o.best!.endMin).toBeLessThanOrEqual(at(16, 45))
+  })
+})
+
+describe('task 101 — each bend is said once', () => {
+  it('a landing before the day starts says so, and a landing that says it already is not told again', () => {
+    const early = { startMin: at(5), endMin: at(6) }
+    const notes = bendNotes(early, HOURS, null, [])
+    expect(notes).toEqual([
+      { kind: 'past-hours', text: 'starts 30 min before your usual 5:30', minutes: 30 },
+    ])
+    expect(bendNotes(early, HOURS, null, notes)).toEqual([])
   })
 })
