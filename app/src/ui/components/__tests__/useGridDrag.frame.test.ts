@@ -197,3 +197,40 @@ describe('PERF 13: the grid drag works once a frame, on the last pointer positio
     expect(store.dragMove).not.toHaveBeenCalled()
   })
 })
+
+/** press the block's bottom edge, so its end follows the pointer */
+function pressEdge(drag: ReturnType<typeof useGridDrag>) {
+  drag.beginResize(BLOCK, 'bottom', {
+    button: 0,
+    clientX: 50,
+    clientY: BLOCK.endMin,
+    stopPropagation() {},
+    preventDefault() {},
+    currentTarget: { closest: () => ({ focus() {} }) },
+  } as unknown as React.MouseEvent)
+}
+const nextTask = () => new Promise<void>((resolve) => setTimeout(resolve, 0))
+
+describe('task 162: the click a drag leaves behind is swallowed, and only that one', () => {
+  it("a resize released past the block's edge: the owner's next click opens its card", async () => {
+    const drag = mount(1440)
+    pressEdge(drag)
+    move(11 * 60) // the bottom edge follows the pointer past the block
+    runFrame()
+    fire('mouseup') // released off the block, so no click lands on it
+    expect(store.dragMove).toHaveBeenCalledOnce()
+    await nextTask() // the owner's own click comes in a later task
+    expect(drag.consumeSuppressedClick()).toBe(false)
+  })
+
+  it('the click that trails the release on the block is still swallowed, once', () => {
+    const drag = mount(1440)
+    pressEdge(drag)
+    move(11 * 60)
+    runFrame()
+    fire('mouseup')
+    /* the browser fires it in the release's own task */
+    expect(drag.consumeSuppressedClick()).toBe(true)
+    expect(drag.consumeSuppressedClick()).toBe(false)
+  })
+})
