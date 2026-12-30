@@ -12,16 +12,20 @@ import { normTitle, type TaskDuration } from './insights'
     token boundaries in the normalized title (the base half, before any
     em-dash detail). Whole tokens only: "call" never hits "Recall budget". */
 export function matchesPref(title: string, match: string): boolean {
-  const norm = (t: string) =>
-    t
-      .toLowerCase()
-      .split('—')[0]
-      .replace(/[^a-z0-9 ]+/g, ' ')
-      .replace(/\s+/g, ' ')
-      .trim()
-  const t = norm(title)
-  const m = norm(match)
+  const t = prefMatchKey(title)
+  const m = prefMatchKey(match)
   return m.length > 0 && ` ${t} `.includes(` ${m} `)
+}
+
+/** The words matchesPref compares: lower case, the base half before any
+    em-dash, letters and digits only, single spaces. */
+export function prefMatchKey(text: string): string {
+  return text
+    .toLowerCase()
+    .split('—')[0]
+    .replace(/[^a-z0-9 ]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
 }
 
 /** "starts 07:00" → 420; tolerant of a bare "07:00" or "7am". */

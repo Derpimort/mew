@@ -28,6 +28,7 @@
 import { fitCheck, unionMin, type FitReport } from './fit'
 import { dowOf, spanText } from './ledger'
 import { inferTag } from './parse'
+import { lifeTag } from './lifeTag'
 import { heldOn, proposalDay, rankFor, workStopMin } from './plannerTerms'
 import { matchesPref, parseTimeValue, type LearnedRule } from './prefs'
 import { asPlannerPrefs, standingLine, weightOf } from './standing'
@@ -113,17 +114,15 @@ type Rule = { p: PrefPayload; spec: PrefSpec; rank: number | null }
 
 const titleOf = (match: string) => match.charAt(0).toUpperCase() + match.slice(1)
 
-/** A rule's block tag: the area a priority gives it, else its words. */
+/** A rule's block tag: the area a priority gives it, else what the owner
+    keeps apart from work takes (task 103: domain/lifeTag.ts), else its words. */
 function tagOf(match: string, prefs: readonly PrefPayload[]): Tag {
   const named = prefs.find(
     (p) => p.spec?.t === 'priority' && p.spec.tag && matchesPref(match, p.match)
   )
   if (named?.spec?.t === 'priority' && named.spec.tag) return named.spec.tag
   if (mealClassOf(match)) return 'private'
-  const tag = inferTag(match)
-  return tag === 'work' && /\b(personal|partner|me\s+time|family|friends?)\b/i.test(match)
-    ? 'private'
-    : tag
+  return lifeTag(match, prefs) ?? inferTag(match)
 }
 
 /** The span a block of `len` takes in the free air, starting between `lo` and
@@ -570,6 +569,9 @@ export function proposeDay(
 /* the pieces' one line lives in plannerTerms, which the store reads without
    loading this module (it loads lazily: the morning pass and propose_day) */
 export { piecesLine } from './plannerTerms'
+/* the mover and its way back (task 105) ride this chunk: hydrate loads it, and
+   the store reaches them through it alone */
+export * from './mover'
 export { habitFree, statedTimeTurns, usualStart } from './timeAsk'
 /* the store reads these through the loaded planner, so they stay off main */
 export { asPlannerPrefs, standingTimes, standingChange } from './standing'
