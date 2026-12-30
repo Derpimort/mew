@@ -4,7 +4,7 @@
    store says a count. Pure. */
 
 import { ghostOf, previewOf, type GhostBlock } from './preview'
-import { dayWord, fmtDowLong, fmtShortDate, fmtTime } from './time'
+import { dayWord, fmtDowLong, fmtShortDate, fmtShortDateFrom, fmtTime } from './time'
 import { isAllDay, isBackground, isFixedTime, overlaps, resolveRemoval } from './week'
 import type { Block, ChatChoice, PlannableHours, PrefPayload } from './types'
 
@@ -42,9 +42,9 @@ export function removedNames(removed: Block[], todayKey: string): string {
       if (said.has(b.recurringBlockId!)) continue
       said.add(b.recurringBlockId!)
       const last = group.reduce((k, x) => (x.dayKey > k ? x.dayKey : k), b.dayKey)
-      /* the year when the last one is in another year (task 138) */
+      /* the year when the last one is in another year (tasks 138, 142) */
       parts.push(
-        `${nameOf(b)}, the whole series: ${group.length} blocks through ${dated(last, last.slice(0, 4) !== todayKey.slice(0, 4))}`
+        `${nameOf(b)}, the whole series: ${group.length} blocks through ${fmtShortDateFrom(last, todayKey)}`
       )
     } else parts.push(`${nameOf(b)} (${dayOf(b.dayKey, todayKey)} ${fmtTime(b.startMin)})`)
   }
@@ -56,7 +56,7 @@ export function removedNames(removed: Block[], todayKey: string): string {
     another year (task 138). */
 export function followingLine(target: Block, tail: Block[], todayKey: string): string {
   const last = tail.reduce((k, b) => (b.dayKey > k ? b.dayKey : k), target.dayKey)
-  return `Removed — ${nameOf(target)} from ${dayOf(target.dayKey, todayKey)} on: ${tail.length} block${tail.length === 1 ? '' : 's'} through ${dated(last, last.slice(0, 4) !== todayKey.slice(0, 4))}; the earlier ones stay.`
+  return `Removed — ${nameOf(target)} from ${dayOf(target.dayKey, todayKey)} on: ${tail.length} block${tail.length === 1 ? '' : 's'} through ${fmtShortDateFrom(last, todayKey)}; the earlier ones stay.`
 }
 
 /** The which-block ask's "both" (task 138): the blocks its preview named, in
@@ -124,7 +124,8 @@ export interface SeriesClash {
   days: string[]
   /** the series' open occurrences, all told */
   of: number
-  /** one start free on every one of those days that has room, nearest the series' own */
+  /** the one time every move gets; null when the moves land at different
+      times (a dragged day keeps its own offset, task 142) */
   at: number | null
   /** where each occurrence with room goes: the common start, else its day's nearest free one */
   moves: { id: string; dayKey: string; startMin: number }[]
@@ -137,12 +138,15 @@ export interface SeriesClash {
     stays where it is), and the nearest free time for them: one start free on
     all those days when there is one, else each day's own. Free means nothing
     open holds it, inside the owner's day (widened to the series' own span).
-    The search walks 15-minute steps, the later side first on a tie. */
+    The search walks 15-minute steps, the later side first on a tie. With
+    `now` (the store always passes it), only what is still ahead is offered,
+    and today's land at or after now (task 142). */
 export function seriesClash(
   blocks: Block[],
   seriesId: string,
   prefs: PrefPayload[],
-  hours: PlannableHours
+  hours: PlannableHours,
+  now?: { todayKey: string; nowMin: number }
 ): SeriesClash | null {
   const byDay = new Map<string, Block[]>()
   for (const b of blocks) {
@@ -157,7 +161,10 @@ export function seriesClash(
     .sort((a, b) => a.dayKey.localeCompare(b.dayKey))
   const holders = new Set<string>()
   const heldBy = new Map<string, string[]>()
+  const ahead = (dayKey: string, start: number) =>
+    !now || dayKey > now.todayKey || (dayKey === now.todayKey && start >= now.nowMin)
   const hits = own.filter((o) => {
+    if (!ahead(o.dayKey, o.startMin)) return false
     const by = (byDay.get(o.dayKey) ?? []).filter(
       (b) =>
         b.id !== o.id &&
@@ -175,6 +182,7 @@ export function seriesClash(
     return (
       start >= Math.min(hours.startMin, o.startMin) &&
       end <= Math.max(hours.endMin, o.endMin) &&
+      ahead(o.dayKey, start) &&
       !(byDay.get(o.dayKey) ?? []).some(
         (b) => b.id !== o.id && overlaps(b.startMin, b.endMin, start, end)
       )
@@ -206,7 +214,8 @@ export function seriesClash(
     holders: [...holders],
     days: hits.map((o) => o.dayKey),
     of: own.length,
-    at: common == null ? null : first.startMin + common,
+    /* a shared time is named only when every move gets it (task 142) */
+    at: new Set(moves.map((m) => m.startMin)).size === 1 ? moves[0].startMin : null,
     moves,
     stays,
   }
@@ -266,7 +275,7 @@ export function clashLabel(c: SeriesClash): string {
 export function clashMoved(c: SeriesClash): string {
   const n = c.moves.length
   const kept = c.stays.length
-  const on =
+  let on =
     n === 1
       ? `on ${dayDate(c.moves[0].dayKey)}`
       : kept
@@ -275,11 +284,24 @@ export function clashMoved(c: SeriesClash): string {
             'of those days'
           )}`
         : `on those ${n} days`
+  const len = c.endMin - c.startMin
+  const span = `${fmtTime(c.startMin)}–${fmtTime(c.endMin)}`
+  /* the moves by the time each got: one time reads once; a few read each
+     with its days (task 142) */
+  const at = new Map<number, string[]>()
+  for (const m of c.moves) at.set(m.startMin, [...(at.get(m.startMin) ?? []), m.dayKey])
+  if (at.size > 1 && at.size <= 3) {
+    const each = [...at].map(
+      ([t, ks]) => `to ${fmtTime(t)}–${fmtTime(t + len)} on ${someDays(ks, 'days')}`
+    )
+    on = `${each.slice(0, -1).join(', ')}, and ${each[each.length - 1]}`
+  }
   const to =
     c.at != null
-      ? `to ${fmtTime(c.at)}–${fmtTime(c.at + c.endMin - c.startMin)}`
-      : 'to the nearest free time'
-  const span = `${fmtTime(c.startMin)}–${fmtTime(c.endMin)}`
+      ? `to ${fmtTime(c.at)}–${fmtTime(c.at + len)} `
+      : at.size <= 3
+        ? ''
+        : 'to the nearest free time '
   const stay = kept
     ? `; ${someDays(
         c.stays.map((x) => x.dayKey),
@@ -287,7 +309,7 @@ export function clashMoved(c: SeriesClash): string {
       )} ${kept === 1 ? 'is' : 'are'} full around it and still ${kept === 1 ? 'shares' : 'share'} ${span} with ${listOf([...new Set(c.stays.flatMap((x) => x.holders))])}`
     : ''
   const rest = n + kept < c.of ? `; the rest of the series keeps ${fmtTime(c.startMin)}` : ''
-  return `Moved — ${c.name} ${to} ${on}${stay}${rest}.`
+  return `Moved — ${c.name} ${to}${on}${stay}${rest}.`
 }
 
 /** The clash as the store posts it: the line, and (when a free time exists)
@@ -299,9 +321,11 @@ export function seriesOffer(
   prefs: PrefPayload[],
   hours: PlannableHours,
   todayKey: string,
-  chipId: string
+  chipId: string,
+  /* now, in minutes of today: only what is still ahead is offered (task 142) */
+  nowMin: number
 ): { body: string; choices: ChatChoice[] } | null {
-  const c = seriesClash(blocks, seriesId, prefs, hours)
+  const c = seriesClash(blocks, seriesId, prefs, hours, { todayKey, nowMin })
   if (!c) return null
   const len = c.endMin - c.startMin
   /* the preview draws the first week of moves; the tap reads them all afresh */
@@ -338,9 +362,11 @@ export function seriesMove(
   blocks: Block[],
   seriesId: string,
   prefs: PrefPayload[],
-  hours: PlannableHours
+  hours: PlannableHours,
+  /* the tap's now: nothing moves to a time before it (task 142) */
+  now: { todayKey: string; nowMin: number }
 ): { name: string; blocks: Block[] | null; line: string } {
-  const c = seriesClash(blocks, seriesId, prefs, hours)
+  const c = seriesClash(blocks, seriesId, prefs, hours, now)
   if (!c?.moves.length)
     return {
       name: c?.name ?? '',
