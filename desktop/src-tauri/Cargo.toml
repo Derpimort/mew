@@ -18,6 +18,10 @@ tauri-build = { version = "2", features = [] }
 # tray companion (#283): `tray-icon` is core Tauri 2 (no plugin); `image-png`
 # lets the embedded state-dot PNGs (icons/tray/) parse into tray icons
 tauri = { version = "2", features = ["tray-icon", "image-png"] }
+# one MEW at a time (task 187): a second launch hands its arguments to the
+# running MEW and exits, and the running window comes forward. Pinned: the
+# official plugin, released 2026-10-28.
+tauri-plugin-single-instance = "=2.5.5"
 # generate_context!'s expansion references ::serde_json directly in recent
 # tauri point releases — fleet CI broke on every regenerated lockfile
 serde_json = "1"

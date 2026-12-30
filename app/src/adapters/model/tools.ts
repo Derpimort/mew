@@ -3,6 +3,9 @@
    through runTool — one schema, one executor path, identical behavior. */
 
 import type { ToolExecutor } from './types'
+import { gate } from './webGate'
+import { tapOffer as tap, type OfferHost } from './offerTap'
+export { offerDone } from './webGate'
 import { normalizeRrule, type Rrule } from '../../domain/recurrence'
 import { PREF_KINDS, type PlanMode, type PrefKind } from '../../domain/types'
 import { normalizeSpec, PLANNER_KINDS, specValueText } from '../../domain/planPrefs'
@@ -901,8 +904,26 @@ export function mewTools(planMode: PlanMode = 'auto'): NeutralTool[] {
   return MEW_TOOLS
 }
 
-export async function runTool(name: string, input: unknown, exec: ToolExecutor): Promise<string> {
+/** SEC 3: a call that leaves out a field its tool requires (an empty name
+    counts as left out). Its tap changes nothing, and the owner reads that the
+    change is missing a detail, in place of the words written for the model. */
+export function callLacks(name: string, input: unknown): boolean {
+  const required = (MEW_TOOLS.find((t) => t.name === name)?.parameters.required ?? []) as string[]
   const o = (input ?? {}) as Record<string, unknown>
+  return required.some((k) => o[k] == null || (typeof o[k] === 'string' && !o[k].trim()))
+}
+
+/** SEC 3: the owner's tap on a searched turn's offer (offerTap.ts), with this
+    module's runTool */
+export const tapOffer = (host: OfferHost, msgId: string, choiceId: string) =>
+  tap(host, { runTool, callLacks }, msgId, choiceId)
+
+export async function runTool(name: string, input: unknown, exec: ToolExecutor): Promise<string> {
+  /* SEC 3 (task 115): after a web result in this turn, a change is offered to the
+     owner (webGate.ts); a read runs as usual */
+  const gated = gate(name, input, exec)
+  if (gated && 'offered' in gated) return gated.offered
+  const o = ((gated ? gated.input : input) ?? {}) as Record<string, unknown>
   switch (name) {
     case 'plan_blocks': {
       const places = (Array.isArray(o.places) ? o.places : [])
