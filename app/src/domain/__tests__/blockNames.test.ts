@@ -124,3 +124,29 @@ describe('blockNames: one list of the names MEW gives a block', () => {
     expect(droppers).toEqual(['src/domain/blockNames.ts'])
   })
 })
+
+/* SEC 5b: a calendar's event taken as the owner's copy keeps where its words came from
+   (Block.takenFrom), so the model still reads its title quoted. outsideText.ts's
+   ownCopy does it; the two places that take the link off by destructuring set it
+   themselves. A new place that drops the link fails here. */
+describe("the owner's copy of a calendar's event keeps where its words came from", () => {
+  const ALL = readdirSync(`${APP}src`, { recursive: true, encoding: 'utf8' })
+    .map((f) => `src/${f}`)
+    .filter((f) => /\.tsx?$/.test(f) && !f.includes('__tests__'))
+  const DROPS = /external: (?:undefined|_\w+)/g
+  const KNOWN: Record<string, number> = {
+    'src/domain/outsideText.ts': 1, // ownCopy itself
+    'src/domain/week.ts': 1, // a merge: `...(keep.external ? { takenFrom } : {})`
+    'src/adapters/calendar/merge.ts': 1, // a calendar let go
+  }
+
+  it('only ownCopy and the two known places drop a calendar link, and those keep takenFrom', () => {
+    const found: Record<string, number> = {}
+    for (const f of ALL) {
+      const n = (source(f).match(DROPS) ?? []).length
+      if (n) found[f] = n
+    }
+    expect(found).toEqual(KNOWN)
+    for (const f of Object.keys(KNOWN)) expect(source(f), f).toContain('takenFrom')
+  })
+})

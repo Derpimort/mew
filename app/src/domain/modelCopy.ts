@@ -7,7 +7,7 @@
    the save of a chat line for the thread. */
 
 import { NAME_FORMS } from './blockNames'
-import { modelTitle } from './outsideText'
+import { modelTitle, wordsFrom } from './outsideText'
 import { quoted } from './quoted'
 import type { Block, ConnectedCalendar } from './types'
 
@@ -22,8 +22,9 @@ export const LEAK_RUN = 12
    "Gym", "Q3 review") */
 const PLAIN = /^[\p{L}\p{N} '’.,&/-]*$/u
 
-/** The outside text a week holds. A calendar's event counts under each name MEW gives
-    a block (blockNames.ts). Some names stay out, read as written:
+/** The outside text a week holds. A calendar's event, and the owner's copy MEW took of
+    one (its words are still the calendar's), count under each name MEW gives a block
+    (blockNames.ts). Some names stay out, read as written:
     - a name one of the owner's own blocks also carries (the owner wrote those words);
     - a name of plain words under LEAK_RUN characters ("Lunch", "Gym", "today"): no tag
       and no mark, shorter than the run the guard counts, and quoting it would turn
@@ -36,19 +37,60 @@ export function outsideOf(
   brainLines: readonly string[] = []
 ): Map<string, string> {
   const names = (title: string) => NAME_FORMS.map((form) => form(title))
-  const own = new Set(
-    blocks.filter((b) => !b.external).flatMap((b) => names(b.title.toLowerCase()))
+  /* each distinct title once: a year holds thousands of blocks and a few hundred names */
+  const ownTitles = new Set(
+    blocks.filter((b) => wordsFrom(b) == null).map((b) => b.title.toLowerCase())
   )
+  const own = new Set([...ownTitles].flatMap(names))
+  const seen = new Set<string>()
   const out = new Map<string, string>()
   const add = (text: string, read: string) => {
     const key = text.toLowerCase()
     if (key.length > 2 && !own.has(key) && (key.length >= LEAK_RUN || !PLAIN.test(key)))
       out.set(key, read)
   }
-  for (const b of blocks)
-    if (b.external) for (const t of names(b.title)) add(t, modelTitle(b, calendars, t))
+  for (const b of blocks) {
+    const from = wordsFrom(b)
+    if (from == null || seen.has(`${from}\n${b.title}`)) continue
+    seen.add(`${from}\n${b.title}`)
+    for (const t of new Set(names(b.title))) add(t, modelTitle(b, calendars, t))
+  }
   for (const line of brainLines) add(line, quoted('brain', line))
   return out
+}
+
+/* the week's names, with the three letters each starts with and the lengths they
+   come in (every name has three or more letters), so a line is read once: at each
+   place a name could start, only the lengths the week holds are tried */
+const indexOf = new WeakMap<Outside, { heads: Set<string>; lengths: number[] }>()
+function namesIn(low: string, outside: Outside): string[] {
+  let index = indexOf.get(outside)
+  if (!index) {
+    const keys = [...outside.keys()]
+    index = {
+      heads: new Set(keys.map((name) => name.slice(0, 3))),
+      lengths: [...new Set(keys.map((name) => name.length))].sort((a, b) => a - b),
+    }
+    indexOf.set(outside, index)
+  }
+  const found = new Set<string>()
+  for (let i = 0; i + 3 <= low.length; i++) {
+    if (!index.heads.has(low.slice(i, i + 3))) continue
+    for (const length of index.lengths) {
+      if (i + length > low.length) break
+      const name = low.slice(i, i + length)
+      if (outside.has(name)) found.add(name)
+    }
+  }
+  return [...found]
+}
+
+/* the week's own quoted lines (the forms the model reads), once per map */
+const oursIn = new WeakMap<Outside, Set<string>>()
+function oursOf(outside: Outside): Set<string> {
+  let ours = oursIn.get(outside)
+  if (!ours) oursIn.set(outside, (ours = new Set(outside.values())))
+  return ours
 }
 
 const literal = (text: string) => text.replace(/[\\^$.*+?()[\]{}|]/g, '\\$&')
@@ -66,12 +108,10 @@ const WORD = /[\p{L}\p{N}_]/u
     as text, so a title cannot pass itself off as quoted. */
 export function modelCopy(text: string, outside: Outside): string {
   const low = text.toLowerCase()
-  const names = [...outside.keys()]
-    .filter((name) => low.includes(name))
-    .sort((a, b) => b.length - a.length)
+  const names = namesIn(low, outside).sort((a, b) => b.length - a.length)
   if (!names.length) return text
   const byName = names.map((n) => `(${literal(n)})`).join('|')
-  const ours = new Set(outside.values())
+  const ours = oursOf(outside)
   const word = (c: string | undefined) => c != null && WORD.test(c)
   const namesOnly = new RegExp(byName, 'giu')
   const swap = (find: RegExp, part: string): string =>
@@ -100,7 +140,7 @@ export function leaks(copy: string, outside: Outside): boolean {
     runsOf.set(outside, runs)
   }
   if (!runs.size) return false
-  const ours = new Set(outside.values())
+  const ours = oursOf(outside)
   const rest = copy
     .replace(new RegExp(QUOTED_LINE, 'gu'), (line) => (ours.has(line) ? '\n' : line))
     .toLowerCase()
@@ -110,11 +150,11 @@ export function leaks(copy: string, outside: Outside): boolean {
 }
 
 /** What a line is about, when it is about an outside thing: the forms the model reads
-    for the event it names, the brain lines it carries (as written), and the label it
-    goes by alone. */
+    for the event it names, whether every line after its first is brain text (a
+    heads-up's recall), and the label it goes by alone. */
 export interface About {
   reads: readonly string[]
-  lines?: readonly string[]
+  tail?: boolean
   label: string
 }
 
@@ -125,28 +165,29 @@ export function aboutEvent(b: Block, calendars: readonly ConnectedCalendar[]): A
   return { reads, label: `${reads[0].slice(0, reads[0].indexOf('] "') + 1)} event` }
 }
 
-/** A line that carries brain lines (a heads-up), about an event or not. */
-export function carrying(about: About | undefined, lines: readonly string[]): About | undefined {
-  if (!lines.length) return about
-  return {
-    reads: about?.reads ?? [],
-    lines,
-    label: about ? `${about.label}, [brain] lines` : '[brain] lines',
-  }
-}
+/** A heads-up: every line after its first is a line the brain recalled, about an
+    event or not. */
+export const carrying = (about?: About): About => ({
+  reads: about?.reads ?? [],
+  tail: true,
+  label: about ? `${about.label}, [brain] lines` : '[brain] lines',
+})
 
 /* whether a line's copy quotes what it is about: one of the event's names, where the
    week quotes any (a name the owner's own block carries, or a short plain one, reads
-   as written), and each brain line its words hold */
-function quotes(text: string, copy: string, about: About, outside: Outside): boolean {
-  const ours = new Set(outside.values())
+   as written), and, for a heads-up, each line after the first as one of the week's
+   own quoted lines */
+function quotes(copy: string, about: About, outside: Outside): boolean {
+  const ours = oursOf(outside)
   const names = about.reads.filter((read) => ours.has(read))
   if (names.length && !names.some((read) => copy.includes(read))) return false
-  const low = text.toLowerCase()
-  return (about.lines ?? []).every((line) => {
-    const read = outside.get(line.toLowerCase())
-    return !read || !low.includes(line.toLowerCase()) || copy.includes(read)
-  })
+  return (
+    !about.tail ||
+    copy
+      .split('\n')
+      .slice(1)
+      .every((line) => ours.has(line))
+  )
 }
 
 /** A chat line as a later turn's thread reads it: its copy (modelCopy). It FAILS
@@ -156,6 +197,6 @@ function quotes(text: string, copy: string, about: About, outside: Outside): boo
 export function threadCopy(text: string, outside: Outside, about?: About): string {
   const copy = modelCopy(text, outside)
   if (leaks(copy, outside)) return about?.label ?? '[a line that named outside text]'
-  if (about && !quotes(text, copy, about, outside)) return about.label
+  if (about && !quotes(copy, about, outside)) return about.label
   return copy
 }

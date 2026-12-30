@@ -108,8 +108,15 @@ import { composeReviewOffer, shouldOfferReview } from '../domain/nudges/review'
 import { pixieInputs } from '../domain/pixie'
 import { dayShape } from '../domain/dayShape'
 import { listReadout } from '../domain/listing'
-import { modelTitle } from '../domain/outsideText'
-import { aboutEvent, carrying, modelCopy, outsideOf, threadCopy } from '../domain/modelCopy'
+import { modelTitle, ownCopy, relink, wordsFrom } from '../domain/outsideText'
+import {
+  aboutEvent,
+  carrying,
+  modelCopy,
+  outsideOf,
+  threadCopy,
+  type Outside,
+} from '../domain/modelCopy'
 import { bareName } from '../domain/blockNames'
 import { quoted } from '../domain/quoted'
 import {
@@ -2780,30 +2787,45 @@ export const useMew = create<MewState>((set, get) => {
     return storage.putChat(keepModelCopy(msgs)).catch(() => {})
   }
   /* SEC 5b (task 163): the outside text the week holds now (outsideOf): each calendar
-     event's names, and the brain lines MEW holds for a heads-up and the Monday review */
-  const outsideNow = () =>
-    outsideOf(get().blocks, get().settings.calendars, [
-      ...Object.values(personRecall).flat(),
-      ...(weekColor?.lines ?? []),
-    ])
-  /* the calendar event a nudge is about, when its block is one, and the brain lines a
-     heads-up carries */
+     event's names, and the brain lines MEW holds for a heads-up and the Monday review.
+     Kept while the week, the calendars and those lines stay as they are, so a turn
+     that changes nothing reads it (and leaks' index of it) once. */
+  let outsideKept: {
+    blocks: Block[]
+    calendars: ConnectedCalendar[]
+    lines: string
+    outside: Outside
+  } | null = null
+  const outsideNow = (): Outside => {
+    const { blocks, settings } = get()
+    const brain = [...Object.values(personRecall).flat(), ...(weekColor?.lines ?? [])]
+    const lines = brain.join('\n')
+    const kept = outsideKept
+    if (kept?.blocks === blocks && kept.calendars === settings.calendars && kept.lines === lines)
+      return kept.outside
+    const outside = outsideOf(blocks, settings.calendars, brain)
+    outsideKept = { blocks, calendars: settings.calendars, lines, outside }
+    return outside
+  }
+  /* the calendar event a nudge is about, when its block is one; a heads-up carries
+     the brain's lines besides */
   const aboutOf = (m: ChatMessage) => {
     const b = get().blocks.find((x) => x.id === m.payload?.blockId)
-    const event = b?.external ? aboutEvent(b, get().settings.calendars) : undefined
-    return carrying(event, (m.nudgeType === 'heads-up' && b && personRecall[b.id]) || [])
+    const event = b && wordsFrom(b) != null ? aboutEvent(b, get().settings.calendars) : undefined
+    return m.nudgeType === 'heads-up' ? carrying(event) : event
   }
   /* A line MEW saves keeps the model's copy of its words (threadCopy) when they name
      outside text, so a later turn's thread reads them quoted even after the event is
      gone */
   function keepModelCopy(msgs: ChatMessage[]): ChatMessage[] {
+    const lines = msgs.filter((m) => m.role !== 'user' && m.role !== 'tool' && m.modelBody == null)
+    if (!lines.length) return msgs
     const outside = outsideNow()
     const copies = new Map<string, string>()
-    for (const m of msgs)
-      if (m.role !== 'user' && m.modelBody == null) {
-        const modelBody = threadCopy(m.body, outside, aboutOf(m))
-        if (modelBody !== m.body) copies.set(m.id, modelBody)
-      }
+    for (const m of lines) {
+      const modelBody = threadCopy(m.body, outside, aboutOf(m))
+      if (modelBody !== m.body) copies.set(m.id, modelBody)
+    }
     if (!copies.size) return msgs
     const kept = (m: ChatMessage) => (copies.has(m.id) ? { ...m, modelBody: copies.get(m.id)! } : m)
     set((s) => ({ chat: s.chat.map(kept) }))
@@ -2968,7 +2990,7 @@ export const useMew = create<MewState>((set, get) => {
   }
   /** detach an imported block from its source so the user's change sticks */
   const detachExternal = (blocks: Block[], id: string): Block[] =>
-    blocks.map((b) => (b.id === id ? { ...b, external: undefined } : b))
+    blocks.map((b) => (b.id === id ? ownCopy(b) : b))
 
   /* desktop self-update: the shell stages the download and announces it;
      MEW offers a restart in chat and installs only on accept — an update
@@ -5414,7 +5436,7 @@ export const useMew = create<MewState>((set, get) => {
   ): string {
     const back = week
       .move(get().blocks, b.id, to.dayKey, to.startMin, to.endMin - to.startMin)
-      .map((x) => (x.id === b.id ? { ...x, external: { ...link } } : x))
+      .map((x) => (x.id === b.id ? relink(x, link) : x))
     setBlocks(back)
     liftTombstones(linkKeys(link))
     noteReferentId(b.id)
@@ -7799,6 +7821,7 @@ export const useMew = create<MewState>((set, get) => {
       for (const occ of occs) {
         const made = week.place(blocks, {
           title: target.title,
+          takenFrom: wordsFrom(target),
           tag: target.tag,
           dayKey: occ.dayKey,
           startMin: occ.startMin,
@@ -7869,6 +7892,7 @@ export const useMew = create<MewState>((set, get) => {
     }
     const made = week.place(s.blocks, {
       title: target.title,
+      takenFrom: wordsFrom(target),
       tag: target.tag,
       dayKey: copyKey,
       startMin,
@@ -8224,13 +8248,7 @@ export const useMew = create<MewState>((set, get) => {
       if (!m) return ownerMarked(b)
       return m.tag
         ? { ...b, tag: m.tag, tagBy: 'owner' as const }
-        : {
-            ...b,
-            dayKey: m.dayKey,
-            startMin: m.startMin,
-            endMin: m.endMin,
-            ...(b.external ? { external: undefined } : {}),
-          }
+        : ownCopy({ ...b, dayKey: m.dayKey, startMin: m.startMin, endMin: m.endMin })
     })
     /* the blocks that stay put which each move would share time with (a retag
        moves nothing, so it shares nothing new) */
@@ -8529,9 +8547,7 @@ export const useMew = create<MewState>((set, get) => {
        the original */
     const owned = !!t.external
     let blocks = s.blocks.map((b) =>
-      b.id === t.id
-        ? { ...t, endMin: geo.head.endMin, ...(owned ? { external: undefined } : {}) }
-        : b
+      b.id === t.id ? { ...ownCopy(t), endMin: geo.head.endMin } : b
     )
     /* part 2 lands where the owner's split puts it (PLANNER 1c). A fixed,
        calendar or protected block there stays where it is, and the reply names
@@ -8553,6 +8569,7 @@ export const useMew = create<MewState>((set, get) => {
       endMin: geo.tail.endMin,
       protected: t.protected,
       attention: t.attention,
+      takenFrom: wordsFrom(t),
     })!
     blocks = [...blocks, tail]
     let driftNote = ''
@@ -8813,11 +8830,10 @@ export const useMew = create<MewState>((set, get) => {
        the edit itself read one rule (a retime keeps the length) */
     const { startMin, endMin } = editedSpan(b, patch)
     return {
-      ...b,
+      ...ownCopy(b),
       startMin,
       endMin,
-      ...(b.external ? { external: undefined } : {}),
-      ...(patch.title ? { title: patch.title } : {}),
+      ...(patch.title ? { title: patch.title, takenFrom: undefined } : {}),
       ...(patch.tag ? { tag: patch.tag, tagBy: 'owner' as const } : {}),
       ...(patch.attention ? { attention: patch.attention } : {}),
       ...(patch.due != null ? { due: patch.due } : {}),
@@ -8990,11 +9006,10 @@ export const useMew = create<MewState>((set, get) => {
     }
     if (endMin <= startMin) endMin = startMin + 15
     const next = {
-      ...target,
+      ...ownCopy(target), // taken over — no longer the calendar's
       startMin,
       endMin,
-      ...(target.external ? { external: undefined } : {}), // taken over — no longer the calendar's
-      ...(patch.title ? { title: patch.title } : {}),
+      ...(patch.title ? { title: patch.title, takenFrom: undefined } : {}),
       ...(patch.tag ? { tag: patch.tag, tagBy: 'owner' as const } : {}),
       ...(patch.attention ? { attention: patch.attention } : {}),
       ...(patch.due != null ? { due: patch.due } : {}),
@@ -10570,7 +10585,10 @@ export const useMew = create<MewState>((set, get) => {
          and after it, so an event the call took out is still known */
       forModel: (run) => {
         const before = outsideNow()
-        const read = (said: string) => modelCopy(said, new Map([...before, ...outsideNow()]))
+        const read = (said: string) => {
+          const after = outsideNow()
+          return modelCopy(said, after === before ? after : new Map([...before, ...after]))
+        }
         const said = run()
         return typeof said === 'string' ? read(said) : said.then(read)
       },

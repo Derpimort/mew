@@ -53,6 +53,11 @@ export interface Block {
       iCalUID, or the same start, end and title), so a takeover tombstones
       every copy and a pull matches the block by any of them. */
   external?: CalendarLink & { alsoOn?: CalendarLink[] }
+  /** SEC 5b (task 163): the calendar a block's words came from, once MEW took its
+      event as the owner's own copy (a move, an edit, a split, a merge, a copy, a
+      calendar let go; outsideText.ts's ownCopy). Someone else wrote that title, so
+      the model reads it quoted, as it read the event. A title written anew drops it. */
+  takenFrom?: string
   /** Optional events don't hard-block time: invisible to free-slot search,
       load math, the now-headline and close-the-loop; rendered as a thin tint. */
   optional?: boolean
