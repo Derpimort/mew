@@ -784,6 +784,8 @@ const putBackLineId = (which: 'said' | 'wait' | 'again' | 'unread', id: string) 
 const SERIES_CLASH = 'series-clash-'
 /** task 103 R3: the life pass's one tap that puts what it moved back as work */
 const LIFE_BACK = 'life-back'
+/* task 78 (M10): a brain adoption's own way back, on its receipt */
+const ADOPT_BACK = 'adopt-back'
 
 /* task 105: the chip on a receipt that moved blocks to make room: it puts
    them back where they were, and the new block stays */
@@ -6888,6 +6890,9 @@ export const useMew = create<MewState>((set, get) => {
     /** a side chip on a proposal made this change: its undo leaves the
         proposal's chips one tap away (4689) */
     chipsFrom?: { msgId: string; chipId: string }
+    /** the life lines this change made (task 78, 5824 a): its undo takes
+        their way back with it */
+    lifeLines?: string[]
   } | null = null
   /* the owner's very next message reaches MEW's last change (#120): a change
      made in a turn (typed, keyed or a picked chip) or by a tap outside any turn
@@ -6896,7 +6901,36 @@ export const useMew = create<MewState>((set, get) => {
      message only: the entry after that clears it, and a change made in the
      meantime replaces it, so an undo always takes back the newest change. */
   let snapshotHolds = false
+  /* task 78 (M10): a brain adoption is its own step, apart from the owner's
+     undo: the rows it replaced (`before`) and the rows it added. Its receipt's
+     chip takes it back; a typed "undo that" reaches it in the owner's next
+     message only while no change of the owner's own is pending. */
+  let adoptionBack: {
+    msgId: string
+    before: MemoryEvent[]
+    added: string[]
+    /** the owner's messages since: a typed undo reaches it in the first */
+    age: number
+  } | null = null
+  function undoAdoption(): string {
+    const a = adoptionBack
+    adoptionBack = null
+    if (!a) return 'Your rules stay as they are now.'
+    const gone = new Set([...a.added, ...a.before.map((e) => e.id)])
+    const memory = [...get().memory.filter((e) => !gone.has(e.id)), ...a.before].sort(
+      (x, y) => x.ts - y.ts
+    )
+    set({ memory })
+    persistDeleteMemory(a.added)
+    if (a.before.length) persistMemory(a.before)
+    refreshBrainPrefs()
+    return 'Kept what I had: I plan with it again, and your brain gets it back as the newest edit.'
+  }
   function snapshotForUndo() {
+    /* task 78 (5824 c): a rule that came while the last undo was pending
+       moves its blocks now, ahead of this change, with its own line and way
+       back, so this change's undo leaves them */
+    relabelLifeNow()
     const s = get()
     preMutationSnapshot = {
       blocks: s.blocks,
@@ -6973,6 +7007,8 @@ export const useMew = create<MewState>((set, get) => {
       /* R3: nothing moves silently. One line says what moved, with one tap
          that puts it back; after a turn's change it lands after the reply */
       const msg = lifeMovedMsg(r.changed, r.names)
+      /* made inside a change (before its mark): that change's undo takes it */
+      if (preMutationSnapshot && !undoLeft) (preMutationSnapshot.lifeLines ??= []).push(msg.id)
       if (turnInFlight) pendingAltMsgs.push(msg)
       else post([msg])
     }
@@ -10259,6 +10295,9 @@ export const useMew = create<MewState>((set, get) => {
      finds none and says so (one step back, not a history rewind). */
   function execUndo(): string {
     const snap = preMutationSnapshot
+    /* M10: with no change of the owner's own pending, the brain's adoption
+       just before is the step "undo that" takes back */
+    if (!snap && adoptionBack && adoptionBack.age <= 1) return undoAdoption()
     if (!snap)
       return `undo reaches the change from your message just before this one, and everything on the week stays as it stands — name what to put back and I'll move it directly.`
     /* a snapshot with no mark of the week its change left can't be checked:
@@ -10370,6 +10409,17 @@ export const useMew = create<MewState>((set, get) => {
 
     preMutationSnapshot = null // one step back; a second undo finds nothing new
     if (snap.chipsFrom) chipsBack(snap.chipsFrom)
+    /* the life lines the step made are taken back with it (5824 a): their way
+       back lasts no longer, so this "undo that" leaves it at rest */
+    if (snap.lifeLines?.length) {
+      const ids = new Set(snap.lifeLines)
+      const rested = get()
+        .chat.filter((m) => ids.has(m.id) && m.choices)
+        .map((m) => ({ ...m, choices: m.choices!.map((c) => ({ ...c, lasting: false })) }))
+      const byId = new Map(rested.map((m) => [m.id, m]))
+      set((st) => ({ chat: st.chat.map((m) => byId.get(m.id) ?? m) }))
+      persistChat(rested)
+    }
 
     /* describe what came back, in MEW's voice — the model confirms from this */
     const base = (b: Block) => b.title.split('—')[0].trim()
@@ -10907,6 +10957,12 @@ export const useMew = create<MewState>((set, get) => {
       connectShellTray()
       heldBackup = null // a start holds no backup read before it (DS-1)
       storage.keeper.reset() // nor a write held for the screen before it (M5)
+      /* nor an undo: no undo reaches across a start (task 78), as a reloaded
+         page holds none */
+      preMutationSnapshot = null
+      snapshotHolds = false
+      undoLeft = null
+      adoptionBack = null
       let loaded: Awaited<ReturnType<typeof storage.load>>
       try {
         loaded = await storage.load()
@@ -11335,6 +11391,7 @@ export const useMew = create<MewState>((set, get) => {
       }
       set({ thinking: true })
       turnInFlight = true // executors' nudges park until this turn finishes (#115)
+      if (adoptionBack) adoptionBack.age++
       /* "undo that" reaches MEW's last change through this one message (#120,
          #162, #293): a snapshot taken before this entry survives it once, and
          one older than that clears here */
@@ -11771,6 +11828,17 @@ export const useMew = create<MewState>((set, get) => {
         return
       }
       if (choice.id === REMOVE_NAMED) return removeNamed(choice)
+      /* task 78 (M10): an adoption's own way back, whatever the owner's undo holds */
+      if (choice.id === ADOPT_BACK) {
+        post([
+          mewMsg(
+            adoptionBack?.msgId === msg.id
+              ? undoAdoption()
+              : 'Your rules stay as they are now; a later sync changed them since.'
+          ),
+        ])
+        return
+      }
       /* task 103 R3: the life pass's way back */
       if (choice.id === LIFE_BACK) {
         putLifeBack(new Set(choice.preview?.touches?.map((t) => t.blockId) ?? []))
@@ -13181,8 +13249,15 @@ export const useMew = create<MewState>((set, get) => {
          and "undo that" puts back what this device had, which then goes back
          to the brain as the newer edit. */
       const msgs = (notes ?? []).map((n) => mewMsg(n))
+      /* task 78 (M10): the owner's own pending undo stays theirs; this
+         adoption keeps the rows it replaces for its own way back */
+      const had = new Map(get().memory.map((e) => [e.id, e]))
+      const before = [...del, ...put.map((e) => e.id)].flatMap((id) => {
+        const e = had.get(id)
+        return e ? [e] : []
+      })
+      const added = put.filter((e) => !had.has(e.id)).map((e) => e.id)
       if (put.length || del.length) {
-        if (receipt) snapshotForUndo()
         const gone = new Set([...del, ...put.map((e) => e.id)])
         const memory = get().memory.filter((e) => !gone.has(e.id))
         /* each where a reload puts it: memory loads in ts order */
@@ -13192,7 +13267,6 @@ export const useMew = create<MewState>((set, get) => {
           memory.splice(at, 0, e)
         }
         set({ memory })
-        if (receipt) markUndoLeft()
       }
       if (stamp?.ids.length) {
         const ids = new Set(stamp.ids)
@@ -13200,8 +13274,13 @@ export const useMew = create<MewState>((set, get) => {
           memory: s.memory.map((e) => (ids.has(e.id) && !e.by ? { ...e, by: stamp.by } : e)),
         }))
       }
-      if (receipt)
-        msgs.push(choicesMsg(receipt, [{ id: 'undo', label: 'undo that', reply: 'undo that' }]))
+      if (receipt) {
+        const msg = choicesMsg(receipt, [
+          { id: ADOPT_BACK, label: 'keep what I had', reply: 'keep what I had' },
+        ])
+        adoptionBack = { msgId: msg.id, before, added, age: 0 }
+        msgs.push(msg)
+      }
       if (msgs.length) post(msgs)
     },
     brainMovedIn(move) {

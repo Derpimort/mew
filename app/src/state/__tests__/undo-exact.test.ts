@@ -24,6 +24,8 @@ vi.mock('../../adapters/model/aiAdapter', () => aiAdapterMock())
 
 import { makeExecutor, useMew } from '../store'
 import { runTool } from '../../adapters/model/tools'
+import { choicesActive } from '../../domain/choices'
+import { isoWeekKey } from '../../domain/memory'
 
 const pristine = useMew.getState()
 const TUE = (h: number, m = 0) => new Date(2026, 5, 9, h, m) // Tuesday, June 9
@@ -212,5 +214,100 @@ describe('task 78 (5824 b) — a tap that changes nothing takes no undo step', (
     expect(lastMew()).toBe('Gaming keeps the tag you gave it, so everything stays as it is.')
     await say('undo that')
     expect(byId('paper').startMin).toBe(h(10))
+  })
+})
+
+describe('task 78 (5824 a, c) — the life line and the undo', () => {
+  const GAMING_BLOCK = block({ id: 'gaming', title: 'Gaming', startMin: h(19), endMin: h(20) })
+  const lifeLines = () => st().chat.filter((m) => m.choices?.some((c) => c.id === 'life-back'))
+
+  it('(a) undo withdraws the life line its step made: its way back goes with it', async () => {
+    await boot([PAPER, GAMING_BLOCK])
+    await runTool(
+      'remember',
+      { kind: 'budget', match: 'gaming', value: 'gaming', spec: GAMING.spec },
+      makeExecutor()
+    )
+    await flush()
+    const line = lifeLines().at(-1)!
+    expect(byId('gaming').tag).not.toBe('work')
+    expect(choicesActive(st().chat, line)).toBe(true)
+    await say('undo that')
+    expect(byId('gaming').tag).toBe('work')
+    const now = st().chat.find((m) => m.id === line.id)!
+    expect(choicesActive(st().chat, now)).toBe(false)
+    /* a tap on it changes nothing and says nothing */
+    const said = st().chat.length
+    await useMew.getState().pickChoice(line.id, 'life-back')
+    await flush()
+    expect(st().chat.length).toBe(said)
+  })
+
+  it('(c) a rule that arrives while an undo is pending moves its blocks in a step of their own, with one line', async () => {
+    await boot([PAPER, GAMING_BLOCK])
+    await say('move paperwork to 15:00')
+    /* the console saves the rule while that undo is pending: the tick's
+       life pass waits */
+    st().saveStandingPref(GAMING)
+    await flush()
+    st().tick()
+    await flush()
+    /* the next change: the rule's retags are not part of its step */
+    await runTool('edit_block', { query: 'paperwork', title: 'Paperwork draft' }, makeExecutor())
+    await flush()
+    expect(byId('gaming').tag).not.toBe('work')
+    await say('undo that')
+    expect(byId('paper').title).toBe('Paperwork')
+    expect(byId('gaming').tag).not.toBe('work')
+    vi.setSystemTime(TUE(9, 30))
+    st().tick()
+    await flush()
+    expect(lifeLines()).toHaveLength(1)
+  })
+})
+
+describe('task 78 m6 — an undo across the overnight fold', () => {
+  it("undo after the overnight fold leaves the week's summary counted once, on disk too", async () => {
+    /* the week of April 13: its Monday folded on an earlier night; its
+       Tuesday's rolled block crosses the 56-day horizon at tonight's
+       midnight */
+    const WEEK = isoWeekKey('2026-04-13')
+    const summary = {
+      id: `ws:${WEEK}:local`,
+      ts: new Date(2026, 3, 13, 18).getTime(),
+      kind: 'weekly_summary',
+      dayKey: '2026-04-13',
+      foldedAt: new Date(2026, 5, 9, 0, 1).getTime(),
+      summary: { completed: 0, rolled: 1, deepMin: 0, restKept: 0, restSkipped: 0, drifts: 0 },
+    } as MemoryEvent
+    const raw = {
+      id: 'raw-apr14',
+      ts: new Date(2026, 3, 14, 18).getTime(),
+      kind: 'rolled',
+      dayKey: '2026-04-14',
+    } as MemoryEvent
+    const planning = block({
+      id: 'plan',
+      title: 'Planning',
+      dayKey: '2026-06-10',
+      startMin: h(10),
+      endMin: h(11),
+    })
+    await boot([planning], [summary, raw], TUE(23, 55))
+    await runTool('edit_block', { query: 'planning', title: 'Planning review' }, makeExecutor())
+    await flush()
+    vi.setSystemTime(new Date(2026, 5, 10, 0, 1))
+    st().tick()
+    await flush()
+    const rolledIn = (rows: MemoryEvent[]) =>
+      rows
+        .filter((e) => isoWeekKey(e.dayKey) === WEEK)
+        .reduce((n, e) => n + (e.kind === 'rolled' ? 1 : (e.summary?.rolled ?? 0)), 0)
+    expect(st().memory.some((e) => e.id === 'raw-apr14')).toBe(false)
+    expect(rolledIn(st().memory)).toBe(2)
+    await say('undo that')
+    expect(byId('plan').title).toBe('Planning')
+    expect(rolledIn(st().memory)).toBe(2)
+    expect(rolledIn(onDisk())).toBe(2)
   })
 })

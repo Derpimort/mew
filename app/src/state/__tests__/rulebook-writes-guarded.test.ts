@@ -45,8 +45,12 @@ const RULEBOOK = new Set(['learned_rule', 'dismissed_rule', 'preference'])
       off, when the brain does not take the undo, it keeps the undo here newer
       than the step's copy (a dismissal for a learned rule it let go, a fresh
       row for a rule or preference it put back). A snapshot of its own would
-      make the next "undo that" take back the undo's bookkeeping. */
-const EXEMPT = ['execRemember', 'execUndo', 'keepUndoneHere']
+      make the next "undo that" take back the undo's bookkeeping.
+    - `undoAdoption` is a brain adoption's own undo (task 78, M10), as
+      `execUndo` is the owner's: the adoption keeps the rows it replaced, and
+      this puts them back. A snapshot of its own would take the owner's
+      pending undo, which is the bug M10 fixed. */
+const EXEMPT = ['execRemember', 'execUndo', 'keepUndoneHere', 'undoAdoption']
 
 /** PLANNER slice 2: the shared cores behind forget and reorder. A core writes
     unguarded on purpose (its callers take the one snapshot for the whole

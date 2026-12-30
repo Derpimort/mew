@@ -332,15 +332,17 @@ describe('round-299 R3: the pass says what it moved, with one tap that puts it b
     expect(lifeLine()).toEqual([])
   })
 
-  it('"put them back" after "undo that" took the retags back: they are work already, and nothing changes', async () => {
+  /* task 78 (5824 a) changed this row: the undo takes the life line's way
+     back with the retags it made, so the tap after it is at rest. It used
+     to answer "they are work already" and take an undo step of its own. */
+  it('"put them back" after "undo that" took the retags back: the way back went with them, and a tap changes nothing', async () => {
     await boot(TUE(9, 40), [], DAY())
     await say('at least 3h of gaming a week')
     await say('undo that')
     const before = useMew.getState().blocks
+    const said = chat().length
     await pick('life-back')
-    expect(chat().at(-1)!.body).toBe(
-      'Those blocks count as work already, so everything stays as it is.'
-    )
+    expect(chat().length).toBe(said)
     expect(useMew.getState().blocks).toEqual(before)
   })
 })
