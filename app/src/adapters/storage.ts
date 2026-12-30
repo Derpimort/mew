@@ -269,6 +269,11 @@ export interface SeatStore {
   claim(expected: SeatRow | null | 'any', tab: string): Promise<SeatRow | null>
   /** this tab holds no seat: every write it makes is refused */
   drop(): void
+  /** Whether this tab still holds the seat storage records (true while no
+      seat is in play): for what no transaction checks, a call to the brain
+      or the calendar, a file. A read: the seat can move right after it, so
+      it guards what cannot be taken back, and the writes stay checked. */
+  holds(): Promise<boolean>
 }
 
 export function createSeatStore(): SeatStore {
@@ -290,6 +295,11 @@ export function createSeatStore(): SeatStore {
     },
     drop() {
       Object.assign(seatGuard, { on: true, held: null })
+    },
+    async holds() {
+      if (!seatGuard.on) return true
+      const held = seatGuard.held
+      return !!held && sameSeat(await read(), held)
     },
   }
 }

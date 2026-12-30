@@ -35,10 +35,17 @@ const seats = (): SeatStore & { held: SeatRow | null | undefined } => ({
   drop() {
     this.held = null
   },
+  async holds() {
+    return this.held === undefined || (!!this.held && this.held === row)
+  },
 })
 
-/** a tab's seat on the channel, and what it was told */
-async function tab() {
+/** how long "use MEW here" waits for a writer's answer here */
+const SETTLE = LISTEN * 8
+
+/** a tab's seat on the channel, and what it was told; `settle` is what it
+    has in flight when another tab asks for the seat */
+async function tab(settle?: () => Promise<void>) {
   const heard: string[] = []
   const store = seats()
   const seat = await claimSeat(
@@ -47,8 +54,9 @@ async function tab() {
       writer: () => heard.push('writer'),
       follower: () => heard.push('follower'),
       stale: () => heard.push('stale'),
+      settle,
     },
-    { channel: (c) => new BroadcastChannel(c), store, listenMs: LISTEN }
+    { channel: (c) => new BroadcastChannel(c), store, listenMs: LISTEN, settleMs: SETTLE }
   )
   open.push(seat)
   return { seat, heard, store }
@@ -82,6 +90,34 @@ describe('the writer seat without Web Locks (BroadcastChannel and the seat row)'
     b.seat.changed()
     await sleep(20)
     expect(a.heard).toContain('stale')
+  })
+
+  it('"use MEW here" waits for what the writer has in flight, then the seat moves', async () => {
+    name = `seat-test-${n++}`
+    let land = () => {}
+    const a = await tab(() => new Promise<void>((r) => (land = r)))
+    const b = await tab()
+    const taking = b.seat.takeOver()
+    await sleep(SETTLE / 2)
+    expect([a.seat.seat, b.seat.seat], 'the seat waits').toEqual(['writer', 'follower'])
+    expect(row?.n).toBe(1)
+    land()
+    await taking
+    expect(b.seat.seat).toBe('writer')
+    await until(a.seat, 'follower')
+    expect(row?.n).toBe(2)
+  })
+
+  it('a writer that does not answer is not waited for past the hand-over time', async () => {
+    name = `seat-test-${n++}`
+    const a = await tab(() => new Promise<void>(() => {}))
+    const b = await tab()
+    const asked = Date.now()
+    await b.seat.takeOver()
+    expect(b.seat.seat).toBe('writer')
+    expect(Date.now() - asked).toBeGreaterThanOrEqual(SETTLE - 5)
+    expect(Date.now() - asked).toBeLessThan(SETTLE * 3)
+    await until(a.seat, 'follower')
   })
 
   it('a writer that closes hands the profile to the follower', async () => {

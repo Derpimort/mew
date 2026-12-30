@@ -118,7 +118,12 @@ import {
 import type { NudgeInstance } from '../domain/nudges/library'
 import { coalesceNudges } from '../domain/nudges/queue'
 import { NEW_CALENDAR_DEFAULTS } from '../domain/project'
-import { createDexieStorage, createSeatStore, type StoragePort } from '../adapters/storage'
+import {
+  createDexieStorage,
+  createSeatStore,
+  type SeatStore,
+  type StoragePort,
+} from '../adapters/storage'
 import {
   brainRecordsOn,
   brainRecordsStatus,
@@ -381,6 +386,81 @@ function seatMovedUnder(): void {
   seat?.moved()
   useMew.setState({ seatLostWrite: true })
 }
+/** The seat moved before this tab heard, and nothing of the owner's was
+    lost (a background step, or what already landed): it follows. */
+function seatMovedAway(): void {
+  if (!following) seat?.moved()
+}
+/** the seat's row in storage (startProfile), for the reads below */
+let seatStore: SeatStore | null = null
+/** this tab writes: it holds the seat, as far as it has heard, and its
+    launch read has landed */
+const seated = () => !following && doorsOpen
+/** Whether this tab still writes, asking storage: before what no
+    transaction checks (a brain call, a calendar write, a file), since the
+    outside world cannot be un-sent (H5). A tab that finds the seat moved
+    follows; the write after the read stays checked as every write is. */
+async function stillSeated(): Promise<boolean> {
+  return seated() && (await seatHeld()) && seated()
+}
+/** stillSeated, for what goes on while the launch read lands too (the
+    brain's pages): this tab holds the seat storage records */
+async function seatHeld(): Promise<boolean> {
+  if (following) return false
+  if (seatStore && !(await seatStore.holds())) seatMovedAway()
+  return !following
+}
+/** An operation the owner asked for (a restore, a put-back, a file) stops
+    where this tab no longer writes, says nothing of what it did not do and
+    touches no ledger after it (H8); the page says once that it is not in
+    the week, naming the other tab (FollowerLine). true: it stops. */
+function cutBySeat(): boolean {
+  if (seated()) return false
+  if (following) useMew.setState({ seatLostWrite: true })
+  return true
+}
+/** What reaches the brain cannot be taken back (task 77, H5): each call that
+    changes it goes only once storage says this tab holds the seat. One that
+    finds the seat moved is not sent: the tab follows, an ingest resolves as
+    its failures do, and a put or a restore rejects with SeatMoved, which
+    the outbox takes as "the writer sends". A read changes nothing there,
+    and what a tab does with one is a write here, which storage checks. */
+function seatedBrain(port: BrainPort): BrainPort {
+  const notHere = () =>
+    Object.assign(new Error('the writer seat is held by another tab'), { name: 'SeatMoved' })
+  return {
+    ...port,
+    ingest: async (page) => {
+      if (await seatHeld()) return port.ingest(page)
+    },
+    putRecord: async (page) => {
+      if (!(await seatHeld())) throw notHere()
+      return port.putRecord(page)
+    },
+    restorePage: async (slug) => {
+      if (!(await seatHeld())) throw notHere()
+      return port.restorePage(slug)
+    },
+  }
+}
+/** cutBySeat, asking storage first: before a file every window reads */
+const cutBySeatAsked = async () => !(await stillSeated()) && cutBySeat()
+/** The owner's operations of several steps in flight here (a restore, a
+    put-back, keeping the earlier backup): "use MEW here" in another tab
+    waits for them, so none is cut halfway by the owner's own tap (H6). */
+const ownerOps = new Set<Promise<unknown>>()
+function ownerOp<T>(op: Promise<T>): Promise<T> {
+  ownerOps.add(op)
+  const done = () => ownerOps.delete(op)
+  op.then(done, done)
+  return op
+}
+/** Another tab asks for the seat: what this one has in flight lands first,
+    the operations, then every write they and others queued. */
+async function handOverSettled(): Promise<void> {
+  while (ownerOps.size) await Promise.allSettled([...ownerOps])
+  await writesSettled()
+}
 const WRITES = [
   'putBlocks',
   'deleteBlocks',
@@ -496,7 +576,10 @@ async function saveMachineSettings(
     and MEW offers it again in one line. 'unread': the file is there and did
     not open; 'refused': the copy could not be written; 'gone': no backup to
     keep. Either of the first two leaves the hold as it is. */
-async function settleKeep(): Promise<'kept' | 'gone' | 'unread' | 'refused'> {
+function settleKeep(): Promise<'kept' | 'gone' | 'unread' | 'refused'> {
+  return ownerOp(keepEarlierBackup())
+}
+async function keepEarlierBackup(): Promise<'kept' | 'gone' | 'unread' | 'refused'> {
   const offered = useMew.getState().settings.backupOffer === LATEST_FILE
   const json = (offered ? heldBackup : null) ?? (await readBackup())
   if (json === null && (await hasBackup())) return 'unread'
@@ -548,11 +631,13 @@ async function backupToDisk(): Promise<void> {
 /* the optional knowledge brain — config read per call so Settings edits
    (and the desktop sidecar's handshake) apply live; every method is a no-op
    while no brain is on. effectiveBrain ranks: Settings opt-in > sidecar > off */
-const brain: BrainPort = createGbrainHttp({
-  url: () => effectiveBrain(useMew.getState().settings).url,
-  token: () => effectiveBrain(useMew.getState().settings).token,
-  enabled: () => effectiveBrain(useMew.getState().settings).on,
-})
+const brain: BrainPort = seatedBrain(
+  createGbrainHttp({
+    url: () => effectiveBrain(useMew.getState().settings).url,
+    token: () => effectiveBrain(useMew.getState().settings).token,
+    enabled: () => effectiveBrain(useMew.getState().settings).on,
+  })
+)
 /** brain-on truth for the store's own gates — same ranking the port reads */
 const brainOn = () => effectiveBrain(useMew.getState().settings).on
 /* the brain outbox (MEMORY S3): with brainRecords on, every memory write
@@ -1064,9 +1149,10 @@ const nowFn = () => Date.now() + CLOCK_OFFSET
 /** The app clock (honors the ?t= override) — for UI that ticks faster than the store. */
 export const clockNow = nowFn
 
-/** What a restore made of a file: restored, or no MEW backup in it (nothing
-    changed). */
-export type ImportOutcome = 'restored' | 'not-a-backup'
+/** What a restore made of a file: restored, no MEW backup in it (nothing
+    changed), or not here: another tab writes the profile now (task 77), and
+    nothing changed. */
+export type ImportOutcome = 'restored' | 'not-a-backup' | 'not-here'
 
 export interface MewState {
   hydrated: boolean
@@ -2789,52 +2875,84 @@ export const useMew = create<MewState>((set, get) => {
       first tap names it and the confirming tap (`confirmed`) acts. What it
       sets aside is kept first, the way a restore keeps its snapshot. */
   function putBack(msgId: string, id: string, confirmed = false): Promise<void> {
-    puttingBack ??= (async () => {
-      try {
-        const snap = await snapshotFor(id, get().restoreSnapshot)
-        if (!snap) return dropPutBackChip(msgId)
-        const aside = setAsideSince(snap)
-        const changed = !aside || aside.blocks + aside.captures + aside.chat + aside.memory > 0
-        if (changed && !confirmed) {
-          post([
-            choicesMsg(setAsideLine(aside), [
-              {
-                id: `${SET_ASIDE}${id}`,
-                label: 'put it back',
-                reply: 'put it back',
-                lasting: true,
-              },
-            ]),
-          ])
-          return
-        }
-        const asideId = uid()
-        /* `of` and `changed`: the restore this put-back undoes, and whether
+    puttingBack ??= ownerOp(
+      (async () => {
+        /* what this tab kept aside before, kept while nothing is put back */
+        const wasAside = get().putBackSnapshot
+        let landedHere = false
+        try {
+          /* task 77 (H8): a put-back is the writer's. One the seat cuts says
+           nothing of a put-back and makes no ledger call after the cut; a
+           plan it left in the ledger is the new writer's to finish or drop,
+           as after a crash (resumePutBack) */
+          if (cutBySeat()) return
+          const snap = await snapshotFor(id, get().restoreSnapshot)
+          if (cutBySeat()) return
+          if (!snap) return dropPutBackChip(msgId)
+          const aside = setAsideSince(snap)
+          const changed = !aside || aside.blocks + aside.captures + aside.chat + aside.memory > 0
+          if (changed && !confirmed) {
+            post([
+              choicesMsg(setAsideLine(aside), [
+                {
+                  id: `${SET_ASIDE}${id}`,
+                  label: 'put it back',
+                  reply: 'put it back',
+                  lasting: true,
+                },
+              ]),
+            ])
+            return
+          }
+          const asideId = uid()
+          /* `of` and `changed`: the restore this put-back undoes, and whether
            it set anything aside, so a start that finishes it offers the
            copy as this tap does */
-        const asideJson = JSON.stringify({
-          ...(JSON.parse(await storage.exportJson()) as Record<string, unknown>),
-          restoreSnapshot: { id: asideId, times: null, what: asideWhat(aside), of: id, changed },
-        })
-        set({ putBackSnapshot: { id: asideId, json: asideJson } })
-        const wrote = await writeRestoreSnapshot(asideJson, 'put-back')
-        const keptAt = wrote === null ? 'tab' : wrote ? restoreSnapshotPath('put-back') : 'memory'
-        const kept = brainRecordsOn() && snap.times !== null
-        if (kept) await records.planPutBack(id, snap.memory, snap.times!)
-        await importTables(snap.json, {
-          imported: kept ? () => records.putBackImported() : undefined,
-        })
-        if (kept) await records.finishPutBack()
-        get().tick()
-        post([
-          changed
-            ? choicesMsg(putBackLine(kept, keptAt), [bringBackChoice(asideId)])
-            : mewMsg(putBackLine(kept)),
-        ])
-      } finally {
-        puttingBack = null
-      }
-    })()
+          const asideJson = JSON.stringify({
+            ...(JSON.parse(await storage.exportJson()) as Record<string, unknown>),
+            restoreSnapshot: { id: asideId, times: null, what: asideWhat(aside), of: id, changed },
+          })
+          /* on the desktop the copy is a file every window reads */
+          if (await cutBySeatAsked()) return
+          set({ putBackSnapshot: { id: asideId, json: asideJson } })
+          const wrote = await writeRestoreSnapshot(asideJson, 'put-back')
+          const keptAt = wrote === null ? 'tab' : wrote ? restoreSnapshotPath('put-back') : 'memory'
+          const kept = brainRecordsOn() && snap.times !== null
+          if (kept) await records.planPutBack(id, snap.memory, snap.times!)
+          if (cutBySeat()) return set({ putBackSnapshot: wasAside })
+          const landed = await importTables(snap.json, {
+            imported: async () => {
+              landedHere = true
+              if (kept) await records.putBackImported()
+            },
+          })
+          if (!landed) {
+            set({ putBackSnapshot: wasAside })
+            cutBySeat()
+            return
+          }
+          /* landed, and the seat moved since: the new writer finishes the
+           ledger's part (resumePutBack), as after a crash */
+          if (!seated()) return
+          if (kept) await records.finishPutBack()
+          if (!seated()) return
+          get().tick()
+          post([
+            changed
+              ? choicesMsg(putBackLine(kept, keptAt), [bringBackChoice(asideId)])
+              : mewMsg(putBackLine(kept)),
+          ])
+        } catch (err) {
+          /* the ledger refused a step: the seat moved under it */
+          if (!seatMovedError(err)) throw err
+          if (landedHere) return seatMovedAway()
+          set({ putBackSnapshot: wasAside })
+          seatMovedUnder()
+        } finally {
+          puttingBack = null
+        }
+      })()
+    )
     return puttingBack
   }
 
@@ -2901,29 +3019,33 @@ export const useMew = create<MewState>((set, get) => {
       caller's to say: importData posts the not-a-backup line. */
   async function restoreBackup(json: string): Promise<ImportOutcome> {
     if (!backupOf(json)) return 'not-a-backup'
-    await restoreFrom(json, (brain) =>
+    const landed = await restoreFrom(json, (brain) =>
       !brain
         ? `Restored — the week, captures, chat, and memory are back. Keys stay per-device; check Settings if the brain needs one.`
         : `Restored. ${brain} The week, captures, chat, and memory are back; keys stay per-device, so check Settings if the brain needs one.`
     )
-    return 'restored'
+    return landed ? 'restored' : 'not-here'
   }
 
   /** Replace the tables with `json` and hydrate them: the one way a
       restore, a put-back and a file come in, so each runs DS-1's lines
       once, and gives the import's report. `restore` is a restore's import
       (M1); `imported` runs between the import and the hydrate (the brain's
-      put-back mark). */
+      put-back mark). null: the import did not land, since this tab no
+      longer writes (task 77), and nothing after it ran. */
   async function importTables(
     json: string,
     opts: { restore?: boolean; imported?: () => Promise<void> } = {}
-  ): Promise<ImportReport | void> {
+  ): Promise<{ report: ImportReport | void } | null> {
     /* DS-1: a copy still owed to a declined offer stays owed */
     const keepOwed = get().settings.backupHold === 'keep'
     /* PERF 3: a restore replaces every table whole, a full write; the
        hydrate after it makes the restored rows the base persistBlocks
        compares with */
     const report = await storage.importJson(json, opts.restore ? { restore: true } : undefined)
+    /* the seat moved: storage refused the import (the tab follows and reads
+       storage again), or this tab heard first and shut its doors */
+    if (!seated()) return null
     if (opts.imported) await opts.imported()
     importing = true
     try {
@@ -2939,14 +3061,21 @@ export const useMew = create<MewState>((set, get) => {
     const machine = get().settings
     if (machine.backupHold !== hold || machine.backupOffer !== undefined)
       await saveMachineSettings({ backupHold: hold, backupOffer: undefined })
-    return report
+    return { report }
   }
 
   /** Restore `json` with a way back: a snapshot of the local data first,
       then the import, the brain's part, and one line with "put it back".
       `say` gives that line's words, handed the brain's part of it; what this
-      device kept its own of, and the rows kept aside, follow it. */
-  async function restoreFrom(json: string, say: (brain: string | null) => string) {
+      device kept its own of, and the rows kept aside, follow it. false: it
+      did not land, since this tab no longer writes (task 77, H8): no line,
+      no chip, no ledger call, and the page says so (cutBySeat). */
+  function restoreFrom(json: string, say: (brain: string | null) => string): Promise<boolean> {
+    /* "use MEW here" in another tab waits for it (H6) */
+    return ownerOp(restoreNow(json, say))
+  }
+  async function restoreNow(json: string, say: (brain: string | null) => string) {
+    if (cutBySeat()) return false
     /* MEMORY S6b: the way back, kept before the import: the local copy as
        it is now, with the brain ledger's times */
     const kept = brainRecordsOn()
@@ -2954,6 +3083,10 @@ export const useMew = create<MewState>((set, get) => {
     const times = kept ? await records.times().catch(() => null) : null
     const before = JSON.parse(await storage.exportJson()) as Record<string, unknown>
     const snapshot = JSON.stringify({ ...before, restoreSnapshot: { id, times } })
+    /* on the desktop the copy is a file every window reads: only the tab
+       that writes keeps it */
+    if (await cutBySeatAsked()) return false
+    const was = get().restoreSnapshot
     set({ restoreSnapshot: { id, json: snapshot } })
     await writeRestoreSnapshot(snapshot)
     /* SEC 2: what of the backup's this device keeps its own of, for the line */
@@ -2961,10 +3094,23 @@ export const useMew = create<MewState>((set, get) => {
     const aside = theirs ? restoredSettings(theirs, get().settings).aside : {}
     /* the import forgets what landed on the brain in its own transaction,
        and leaves the rest of the restore to the outbox (M1) */
-    const report = await importTables(json, { restore: true })
+    const landed = await importTables(json, { restore: true })
+    /* nothing was restored here: an earlier restore's way back stays */
+    if (!landed) {
+      set({ restoreSnapshot: was })
+      return !cutBySeat()
+    }
+    /* landed, and the seat moved since: the new writer's outbox finishes
+       the brain's part, as after a crash (M1), and the week it reads says
+       the rest */
+    if (!seated()) return true
     /* MEMORY S3: the brain gets the restored copy as new; nothing is
        retired. With the switch off, it happens when the switch is on. */
-    if (kept) await records.restored().catch(() => {})
+    if (kept)
+      await records.restored().catch((err: unknown) => {
+        if (seatMovedError(err)) seatMovedAway()
+      })
+    if (!seated()) return true
     get().tick()
     /* MEMORY S6: where the brain keeps memory, say where its pages stand */
     const status = kept ? brainRecordsStatus() : null
@@ -2975,21 +3121,27 @@ export const useMew = create<MewState>((set, get) => {
         : status.phase === 'kept' && status.waiting === 0
           ? `Your brain's pages for these records now match this backup.`
           : `Your brain's pages for these records follow as soon as it answers.`
-    const line = choicesMsg(`${say(brain)}${restoreAsideLine(aside)}${keptAsideLine(report)}`, [
-      { id: `${PUT_BACK}${id}`, label: 'put it back', reply: 'put it back', lasting: true },
-    ])
+    const line = choicesMsg(
+      `${say(brain)}${restoreAsideLine(aside)}${keptAsideLine(landed.report)}`,
+      [{ id: `${PUT_BACK}${id}`, label: 'put it back', reply: 'put it back', lasting: true }]
+    )
     post([line])
     /* what changes from here on is what a put-back would set aside */
     const since: SinceRestore = { at: line.ts, msg: line.id, ...printsNow() }
     const done = JSON.stringify({ ...before, restoreSnapshot: { id, times, since } })
     set({ restoreSnapshot: { id, json: done } })
     await writeRestoreSnapshot(done)
+    return true
   }
 
   /** At start: a put-back cut off partway is finished; one whose snapshot
       is gone (a reload on the web before it was imported) lets the restore
-      stand. Chips whose snapshot is gone are no longer offered. */
+      stand. Chips whose snapshot is gone are no longer offered. Only the
+      tab that writes does this (task 77, H9): another tab's put-back is
+      that tab's to finish, and a tab that takes the seat over one cut
+      partway finishes or drops it here, as a start after a crash would. */
   async function resumePutBack() {
+    if (!seated()) return
     for (const m of get().chat) {
       if (!m.choices || !choicesActive(get().chat, m)) continue
       for (const chip of m.choices) {
@@ -3000,39 +3152,50 @@ export const useMew = create<MewState>((set, get) => {
             : chip.id.startsWith(PUT_BACK)
               ? ([PUT_BACK, get().restoreSnapshot, 'restore'] as const)
               : [null, null, null]
-        if (prefix && !(await snapshotFor(chip.id.slice(prefix.length), held, which)))
+        if (prefix && !(await snapshotFor(chip.id.slice(prefix.length), held, which)) && seated())
           dropPutBackChip(m.id)
       }
     }
-    if (puttingBack || !brainRecordsOn()) return
-    puttingBack = (async () => {
-      try {
-        const p = await records.putBackState()
-        if (!p) return
-        if (p.stage === 'planned') {
-          const snap = await snapshotFor(p.id, get().restoreSnapshot)
-          if (snap) {
-            await importTables(snap.json, { imported: () => records.putBackImported() })
-          } else if (!(await records.putBackLanded())) {
-            /* gone before its import (a reload on the web): the restore stands */
-            return await records.dropPutBack()
+    if (puttingBack || !brainRecordsOn() || !seated()) return
+    puttingBack = ownerOp(
+      (async () => {
+        try {
+          const p = await records.putBackState()
+          if (!p || !seated()) return
+          if (p.stage === 'planned') {
+            const snap = await snapshotFor(p.id, get().restoreSnapshot)
+            if (!seated()) return
+            if (snap) {
+              const landed = await importTables(snap.json, {
+                imported: () => records.putBackImported(),
+              })
+              if (!landed) return
+            } else if (!(await records.putBackLanded())) {
+              /* gone before its import (a reload on the web): the restore stands */
+              return await records.dropPutBack()
+            }
           }
+          if (!seated()) return
+          await records.finishPutBack()
+          if (!seated()) return
+          get().tick()
+          /* what the put-back set aside is offered back, as its tap offers it */
+          const aside = await setAsideCopy(p.id)
+          post([
+            aside
+              ? choicesMsg(putBackLine(true, aside.at), [bringBackChoice(aside.id)])
+              : mewMsg(putBackLine(true)),
+          ])
+        } finally {
+          puttingBack = null
         }
-        await records.finishPutBack()
-        get().tick()
-        /* what the put-back set aside is offered back, as its tap offers it */
-        const aside = await setAsideCopy(p.id)
-        post([
-          aside
-            ? choicesMsg(putBackLine(true, aside.at), [bringBackChoice(aside.id)])
-            : mewMsg(putBackLine(true)),
-        ])
-      } finally {
-        puttingBack = null
-      }
-    })()
-    await puttingBack.catch((err) =>
-      log.warn('restore/put-back', { note: 'the next start finishes it' }, err)
+      })()
+    )
+    await puttingBack.catch((err: unknown) =>
+      /* the seat moved under a step: the new writer finishes it */
+      seatMovedError(err)
+        ? seatMovedAway()
+        : log.warn('restore/put-back', { note: 'the next start finishes it' }, err)
     )
   }
 
@@ -3243,7 +3406,9 @@ export const useMew = create<MewState>((set, get) => {
     const quick = opts?.mirror && last.role === 'nudge' ? blockQuickActions(last) : null
     if (quick) last.actions = [...(last.actions ?? []), ...quick]
     set((s) => ({ chat: [...s.chat, ...msgs] }))
-    persistChat(msgs)
+    /* whether the line is in the week: a write the seat refused is not
+       (task 77); one that failed otherwise is said as before */
+    const written = storage.putChat(msgs).then(seated, seated)
     if (brainOn()) {
       const day = dayKey(new Date(get().nowMs))
       for (const m of msgs) if (m.role !== 'nudge') chatBatcher.add(m, day)
@@ -3259,19 +3424,24 @@ export const useMew = create<MewState>((set, get) => {
             : last.nudgeType === 'weekly-ritual'
               ? 'mew — weekly ritual'
               : `${get().settings.mewName} · MEW`
-      notifier.mirror({
-        title,
-        body: last.body.split('\n')[0],
-        tag: last.id,
-        onClick: () => {
-          useMew.setState({ page: 'week', scrollToMsgId: last.id })
-        },
-        ...(quick
-          ? {
-              actions: quick.map((a) => ({ id: a.id as NotifyActionId, label: a.label })),
-              onAction: (aid: NotifyActionId) => get().nudgeAction(last.id, aid),
-            }
-          : {}),
+      /* the toast goes once the line is written: a tab whose seat moved (a
+         page that woke still thinking it writes) shows none (H5) */
+      void written.then((inWeek) => {
+        if (!inWeek) return
+        notifier.mirror({
+          title,
+          body: last.body.split('\n')[0],
+          tag: last.id,
+          onClick: () => {
+            useMew.setState({ page: 'week', scrollToMsgId: last.id })
+          },
+          ...(quick
+            ? {
+                actions: quick.map((a) => ({ id: a.id as NotifyActionId, label: a.label })),
+                onAction: (aid: NotifyActionId) => get().nudgeAction(last.id, aid),
+              }
+            : {}),
+        })
       })
     }
   }
@@ -9277,9 +9447,11 @@ export const useMew = create<MewState>((set, get) => {
                 if (following) void readStored()
               }, 400)
             },
+            /* "use MEW here" elsewhere: what is in flight here lands first (H6) */
+            settle: handOverSettled,
           },
           /* the seat row in the profile's storage decides who writes */
-          { ...seatEnv(), store: createSeatStore() }
+          { ...seatEnv(), store: (seatStore = createSeatStore()) }
         )
       } catch (err) {
         log.warn('writer/claim', { note: 'this tab writes, as before' }, err)
@@ -9303,6 +9475,10 @@ export const useMew = create<MewState>((set, get) => {
       connectShellTray()
       heldBackup = null // a start holds no backup read before it (DS-1)
       const loaded = await storage.load()
+      /* the seat moved while it read (task 77): the tab follows, and its
+         follower's read, newer than this one, shows the week; nothing of a
+         writer's start runs here (H9) */
+      if (following) return
       /* PERF 3: what storage holds now, the base every later change is
          compared with (a restore or an import replaced the tables just
          before this load, so its full write is already done) */

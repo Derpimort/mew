@@ -23,7 +23,14 @@
    - With neither, the tab claims and writes, as before.
 
    A write refused because the seat moved is an outcome, not an error: the
-   tab follows and reads storage again (`moved`). */
+   tab follows and reads storage again (`moved`).
+
+   "use MEW here" asks the writer first: it says it heard, lands what it has
+   in flight (an operation of several steps, pending writes) and answers,
+   and then the seat moves. A writer that does not hear within the listen
+   window (a frozen page, an older build) or answer in time is not waited
+   for longer: whatever it was doing is cut as a crash cuts it, and every
+   write it makes after is refused. */
 
 import type { SeatRow, SeatStore } from '../adapters/storage'
 
@@ -37,6 +44,9 @@ export interface SeatEvents {
   follower(): void
   /** the writer changed storage (followers only) */
   stale(): void
+  /** another tab asks for the seat (writer only): resolves once what this
+      tab has in flight has landed */
+  settle?(): Promise<void>
 }
 
 export interface WriterSeat {
@@ -58,9 +68,24 @@ interface Env {
   store?: SeatStore
   /** how long a tab that opens listens for a writer (tests) */
   listenMs?: number
+  /** how long "use MEW here" waits for a writer that heard it to land what
+      it has in flight (tests) */
+  settleMs?: number
 }
 
-type Msg = { t: 'who' | 'here' | 'take' | 'bye' | 'changed'; id: string; seat?: SeatRow | null }
+/** how long a tab listens for a writer (who is open; did it hear "use MEW
+    here") */
+const LISTEN_MS = 500
+/** how long "use MEW here" waits at most for a writer that heard it */
+export const HAND_OVER_MS = 2000
+
+type Msg = {
+  t: 'who' | 'here' | 'take' | 'bye' | 'changed' | 'ask' | 'settling' | 'settled'
+  id: string
+  seat?: SeatRow | null
+  /** the tab a 'settling' or 'settled' answers */
+  to?: string
+}
 
 /** this page's Web Locks and BroadcastChannel, where it has them */
 export const seatEnv = (): Env => ({
@@ -80,8 +105,14 @@ export async function claimSeat(
   let closed = false
   /** the seat this tab holds (null while it follows) */
   let held: SeatRow | null = null
-  const send = (t: Msg['t'], seat?: SeatRow | null) => {
-    if (!closed) bc?.postMessage({ t, id, ...(seat !== undefined ? { seat } : {}) } satisfies Msg)
+  const send = (t: Msg['t'], seat?: SeatRow | null, to?: string) => {
+    if (!closed)
+      bc?.postMessage({
+        t,
+        id,
+        ...(seat !== undefined ? { seat } : {}),
+        ...(to ? { to } : {}),
+      } satisfies Msg)
   }
   const close = () => {
     closed = true
@@ -116,12 +147,44 @@ export async function claimSeat(
     held = null
     store?.drop()
   }
+  const writing = () => handle.seat === 'writer'
+  /** "use MEW here": the writer elsewhere lands what it has in flight, and
+      answers; one that does not answer in time is not waited for longer.
+      Only the answers of the tab holding the seat storage records count (a
+      tab that woke still thinking it writes answers at once) */
+  let answered: ((m: Msg) => void) | null = null
+  const askWriter = async () => {
+    if (!bc) return
+    const writer = store ? await store.read() : null
+    await new Promise<void>((done) => {
+      const finish = () => {
+        clearTimeout(timer)
+        answered = null
+        done()
+      }
+      let timer = setTimeout(finish, env.listenMs ?? LISTEN_MS)
+      answered = (m) => {
+        if (writer && !(m.seat && m.seat.n === writer.n && m.seat.tab === writer.tab)) return
+        if (m.t === 'settled') return finish()
+        clearTimeout(timer)
+        timer = setTimeout(finish, env.settleMs ?? HAND_OVER_MS)
+      }
+      send('ask')
+    })
+  }
   let heardWriter = false
   if (bc)
     bc.onmessage = (e: MessageEvent<Msg>) => {
       const m = e.data
       if (m.id === id) return
       if (m.t === 'changed' && handle.seat === 'follower') on.stale()
+      if (m.t === 'ask' && handle.seat === 'writer') {
+        send('settling', held, m.id)
+        void (on.settle?.() ?? Promise.resolve())
+          .catch(() => {})
+          .then(() => send('settled', held, m.id))
+      }
+      if ((m.t === 'settling' || m.t === 'settled') && m.to === id) answered?.(m)
       if (env.locks) return
       /* where Web Locks are missing: who is open, and when to claim */
       if (m.t === 'who' && handle.seat === 'writer') send('here')
@@ -178,6 +241,9 @@ export async function claimSeat(
     }
     handle.takeOver = async () => {
       if (handle.seat === 'writer') return
+      await askWriter()
+      /* the writer said goodbye while it settled, and this tab took the seat */
+      if (writing()) return
       waiting?.abort()
       waiting = null
       await new Promise<void>((done) => {
@@ -210,12 +276,15 @@ export async function claimSeat(
 
   if (bc) {
     send('who')
-    await new Promise((r) => setTimeout(r, env.listenMs ?? 500))
+    await new Promise((r) => setTimeout(r, env.listenMs ?? LISTEN_MS))
     const seen = store ? await store.read() : null
     if (!heardWriter && (await claim(seen))) handle.seat = 'writer'
     else startFollowing()
     handle.takeOver = async () => {
       if (handle.seat === 'writer') return
+      await askWriter()
+      /* the writer said goodbye while it settled, and this tab took the seat */
+      if (writing()) return
       if (!(await claim('any'))) return
       send('take', held)
       become('writer')
