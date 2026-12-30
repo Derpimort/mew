@@ -1044,6 +1044,9 @@
   box-shadow: 0 0 10px var(--glowc);
   z-index: 6;
   border-radius: 2px;
+  /* the pointer goes through to the block under the line: resting on it
+     keeps that block's hover card (a leave lets the card go) */
+  pointer-events: none;
 }
 .nxb-now::before {
   content: '';

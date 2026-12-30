@@ -2,12 +2,14 @@
    way the review measured it: 6,500 blocks (5,000 owned
    over 365 days and 1,500 from two calendars), 20,000 memory events, 3,000
    chat messages and 40 rules, loaded through Settings' restore, with the CPU
-   at 4x. Three passes:
+   at 4x. Four passes:
    - a control: a tap on a block pins its card, so the grid renders, and the
      count below sees it;
    - pointer moves over the grid with no drag (rows across every day, through
      blocks and the gaps between them): how often the grid renders, every
      commit, long tasks and frame times;
+   - the hover card, at 1x (task 178): from a block to an empty spot it goes
+     within 200 ms, and back on the block it names it;
    - a 2 s drag across the days and hours: frame times (p50, p95, longest,
      frames over two frames' time) and long tasks.
    "The grid renders" is WeekColumns running: its first hook is a new object
@@ -334,6 +336,77 @@ const scrub = await page.evaluate(() => {
 })
 await page.mouse.move(grid.x + grid.width / 2, grid.y - 40)
 
+/* the hover card names the block under the pointer, or none (task 178): it
+   kept naming the last block over an empty spot until the pointer left the
+   grid. From a block's middle to an empty spot (3:00, clear of every block)
+   of its own column and of another, the card goes within 200 ms and stays
+   gone; back on the block, it names that block. At 1x CPU: the time the
+   owner sees. The grid renders 0 times here too. */
+await cdp.send('Emulation.setCPUThrottlingRate', { rate: 1 })
+const aim = await page.evaluate(() => {
+  const cols = [...document.querySelectorAll('.wk-grid .nxb-col')]
+  const emptyAt = (col) => {
+    const r = col.getBoundingClientRect()
+    const x = (r.left + r.right) / 2
+    const y = r.top + (3 / 24) * r.height
+    const hit = document.elementFromPoint(x, y)
+    if (!hit || hit.closest('.nxb-col') !== col || hit.closest('.nxb-blk')) return null
+    return { x, y, at: `${col.dataset.daykey} 3:00` }
+  }
+  for (const col of cols) {
+    const own = emptyAt(col)
+    const other = cols
+      .filter((c) => c !== col)
+      .map(emptyAt)
+      .find(Boolean)
+    if (!own || !other) continue
+    for (const b of col.querySelectorAll('.nxb-blk')) {
+      const r = b.getBoundingClientRect()
+      const x = (r.left + r.right) / 2
+      const y = (r.top + r.bottom) / 2
+      const said = /^(.*), (\d+:\d\d) to (\d+:\d\d)/.exec(b.getAttribute('aria-label') ?? '')
+      if (r.height >= 24 && said && document.elementFromPoint(x, y)?.closest('.nxb-blk') === b)
+        return { block: { x, y, names: `${said[1]} ${said[2]}–${said[3]}` }, own, other }
+    }
+  }
+  return null
+})
+/* what the card names: its title and its time, or null with no card */
+const cardNames = () =>
+  page.evaluate(() => {
+    const t = document.querySelector('.wk-preview .wk-preview-t')
+    const m = document.querySelector('.wk-preview .wk-preview-m')
+    if (!t || !m) return null
+    return `${t.textContent.replace(/^✓ /, '')} ${m.textContent.split(' · ')[0]}`
+  })
+const cardSteps = []
+/* the card shows `want` within `withinMs` of the move and holds it to 600 ms */
+async function cardAt(over, point, want, withinMs) {
+  await page.mouse.move(point.x, point.y)
+  const t0 = Date.now()
+  let ms = null
+  let held = true
+  while (Date.now() - t0 < 600) {
+    const names = await cardNames()
+    if (ms == null && names === want) ms = Date.now() - t0
+    else if (ms != null && names !== want) held = false
+    await page.waitForTimeout(10)
+  }
+  const after = await cardNames()
+  const ok = ms != null && ms <= withinMs && held && after === want
+  cardSteps.push({ over, want, withinMs, ms, held, after, ok })
+}
+await reset()
+if (aim) {
+  await cardAt(`block ${aim.block.names}`, aim.block, aim.block.names, 500)
+  await cardAt(`empty, its column: ${aim.own.at}`, aim.own, null, 200)
+  await cardAt(`block ${aim.block.names}`, aim.block, aim.block.names, 500)
+  await cardAt(`empty, another column: ${aim.other.at}`, aim.other, null, 200)
+}
+const carded = await read()
+await page.mouse.move(grid.x + grid.width / 2, grid.y - 40)
+await cdp.send('Emulation.setCPUThrottlingRate', { rate: RATE })
+
 /* a 2 s drag across the days and hours */
 await page.evaluate(() => (window.__mewWeekPerf.watch = false))
 const handle = page.locator('.wk-grid .nxb-col:not(.past) .nxb-blk:not(.done):not(.thin)').first()
@@ -384,6 +457,11 @@ const result = {
     frameMs: stats(swept.frames),
     scrubber: scrub,
   },
+  hoverCard: {
+    cpu: '1x',
+    steps: cardSteps,
+    gridRenders: carded.gridRenders,
+  },
   drag: {
     moves,
     ghostShown: ghost > 0,
@@ -400,6 +478,15 @@ if (asserting) {
   if (swept.gridRenders !== 0)
     throw new Error(`the grid rendered ${swept.gridRenders} times under the pointer`)
   if (!scrub.shown) throw new Error('the scrubber is hidden after the sweep')
+  if (!aim) throw new Error('the hover card: no block with an empty spot in view')
+  for (const s of cardSteps)
+    if (!s.ok)
+      throw new Error(
+        `the hover card over ${s.over}: want ${s.want ?? 'no card'} within ${s.withinMs} ms, ` +
+          `got ${s.after ?? 'no card'}${s.ms == null ? '' : ` (right after ${s.ms} ms, held ${s.held})`}`
+      )
+  if (carded.gridRenders !== 0)
+    throw new Error(`the grid rendered ${carded.gridRenders} times for the hover card`)
   if (!ghost) throw new Error('the drag drew no ghost')
 }
 if (errors.length) throw new Error(errors.join('\n'))
