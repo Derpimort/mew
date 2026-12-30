@@ -72,4 +72,22 @@ export const backupLines = {
       finishes that put-back: the put-back is done, the copy stays put */
   putBackCopyOutOfReach: (path: string) =>
     `What changed since stays in ${path}, out of reach just now.`,
+
+  /* ── task 77 (H8): on the web a way back's copy is in the memory of the tab
+     that made it; another tab shows its line in these words, with no chip ── */
+  /** a put-back line's sentence about what it set aside */
+  tabKeptThere:
+    ' What changed since is kept in the tab where you put it back, while it stays open.',
+  /** the ask before a put-back that sets something aside */
+  askKeptThere:
+    ', for as long as the tab where you restored it stays open, and one tap there brings it back.',
+  /** a restore's line: its one tap, and where its way back is */
+  restoreTapThere: 'One tap in the tab where you restored it puts it back',
+  restoreKeptThere:
+    ' Its way back is kept in the tab where you restored it, while that tab stays open.',
+  /** a way back typed in a tab that holds no copy of it */
+  bringBackThere:
+    'What the put-back set aside is kept in the tab where you put it back, while that tab stays open: one tap there brings it back.',
+  putBackThere:
+    'The way back from that restore is kept in the tab where you restored it, while that tab stays open: one tap there puts it back.',
 }
