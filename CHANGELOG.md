@@ -187,7 +187,9 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   keeps that time, with the shared time named. The line that moved a block carries "put Lunch
   back": one tap puts it back while the new block keeps its time, and one undo takes that back. An
   "instead" option names what its tap would move before you tap it, and dragging a block away from
-  its usual time asks once: "keep it at 12:05 today?" with "just today" and "put it back".
+  its usual time asks once: "keep it at 12:05 today?" with "just today" and "put it back", in the
+  same one message as the move. A move that takes a block off its usual time says the time it
+  leaves, and undoing a put-back names the blocks it returns.
 - "Put it back" keeps its copy of what you changed since the restore. A put-back cut off partway
   is finished by your next tap or the next start. Once it has brought back your earlier data, the
   copy it kept first stays as it was; until then, your next tap keeps a fresh copy, with anything
