@@ -557,6 +557,67 @@ await page.click('text=settings').catch(() => {})
 await settle('settings')
 await detect('settings')
 
+/* 3a · settings with the brain on and its chunk cut off (PERF 2, #293): the
+   Brain row offers "reload MEW". Besides the text net, the row's own shape is
+   measured, since a squeezed line collides with nothing: a button beside the
+   line once pressed it into a 40 px column, one word to a line. The button
+   sits under the line, and the line keeps a reading width. The brain's
+   address is a placeholder: with its chunk cut off, the brain calls answer
+   on the device. Silence is failure: the button must show. */
+const brainChunk = (url) => /\/brainStack-[^/]*\.js$/.test(url.pathname)
+await page.route(brainChunk, (route) => route.abort())
+await page.evaluate(() =>
+  window.__mewConfigure?.({ brainEnabled: true, brainUrl: 'http://127.0.0.1:9' })
+)
+const reloadShown = await page
+  .waitForSelector('.set-row button:has-text("reload MEW")', { timeout: 15000 })
+  .then(
+    () => true,
+    () => false
+  )
+await page.waitForTimeout(400)
+const brainRow = await page.evaluate(() => {
+  const row = [...document.querySelectorAll('.set-row')].find(
+    (r) => r.querySelector('.rt')?.textContent.trim() === 'Brain'
+  )
+  const line = row?.querySelector('.rs')?.getBoundingClientRect()
+  const button = [...(row?.querySelectorAll('button') ?? [])]
+    .find((b) => b.textContent.trim() === 'reload MEW')
+    ?.getBoundingClientRect()
+  return line && button
+    ? { lineWidth: line.width, lineBottom: line.bottom, buttonTop: button.top }
+    : null
+})
+await detect('settings-brain-chunk-cut-off')
+const rowHits = []
+if (!reloadShown || !brainRow)
+  rowHits.push({ a: 'reload MEW', b: 'Brain row', overlap: 'never showed', at: '-' })
+else {
+  if (brainRow.lineWidth < 120)
+    rowHits.push({
+      a: 'Brain row line',
+      b: 'reload MEW',
+      overlap: `line squeezed to ${Math.round(brainRow.lineWidth)} px`,
+      at: '-',
+    })
+  if (brainRow.buttonTop < brainRow.lineBottom - 0.5)
+    rowHits.push({
+      a: 'reload MEW',
+      b: 'Brain row line',
+      overlap: `button starts ${Math.round(brainRow.lineBottom - brainRow.buttonTop)} px above the line's end`,
+      at: '-',
+    })
+}
+console.log(
+  rowHits.length
+    ? `✗ settings-brain-row: ${rowHits.map((h) => h.overlap).join('; ')}`
+    : `✓ settings-brain-row: line ${Math.round(brainRow.lineWidth)} px wide, reload MEW under it`
+)
+findings.push({ label: 'settings-brain-row', hits: rowHits })
+/* the brain goes off again, and its chunk is let through for the passes below */
+await page.evaluate(() => window.__mewConfigure?.({ brainEnabled: false }))
+await page.unroute(brainChunk)
+
 /* Settings at one window size: the page never scrolls sideways, every card is
    whole across and reachable by the grid's scroll, and every row's controls
    (.set-row .rc) sit inside the card's padding. Returns what is cut off, in
