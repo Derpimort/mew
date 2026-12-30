@@ -2,15 +2,17 @@
    A turn that read the web offers its changes; the tap runs the call through MEW's
    tools (adapters/model/tools.ts, a lazy chunk). A turn that searched has loaded them
    already; an offer kept from an earlier session, tapped after a reload, loads them
-   on its tap. Each test starts with a fresh module registry, so the chunk is cold
-   while the store has hydrated. Every case awaits the tap it drives; none waits by
-   time. */
+   on its tap. So every case here taps after a reload: one store posts the offers and
+   writes them, then a fresh module registry boots the next store from the same disk,
+   with the chunk cold while the store has hydrated (lazy-load rule §5, manager 5126).
+   Every case awaits the tap it drives; none waits by time. */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   aiAdapterMock,
   brainMock,
   desktopMock,
+  fakeDb,
   freshStore,
   notifyMock,
   storageMock,
@@ -23,6 +25,7 @@ vi.mock('../../adapters/brain/gbrainHttp', () => brainMock())
 vi.mock('../../adapters/model/aiAdapter', () => aiAdapterMock())
 
 import type { Block, ChatMessage } from '../../domain/types'
+import { dayKey } from '../../domain/time'
 import { NOT_LOADED } from '../firstUse'
 import { offerBody } from '../../adapters/model/webGate'
 
@@ -63,12 +66,33 @@ const block = (id: string, title: string, dayKey: string, startMin: number): Blo
 const PAPER = block('paper', 'Paperwork', '2026-06-10', 14 * 60)
 const DECK = block('deck', 'Q3 deck', '2026-06-11', 10 * 60)
 
+/* the store's module, cold MEW's tools beside it (doMock after resetModules, so the
+   registry's first import of the chunk runs countedChunk) */
+async function loadStore() {
+  vi.resetModules()
+  vi.doMock('../../adapters/model/tools', countedChunk)
+  ;({ useMew, makeExecutor } = await import('../store'))
+}
+
+/* a reload, as the owner makes one: the store's writes land, then the next store
+   boots from the same disk with the tools chunk cold; it counts from here */
+async function reload() {
+  const { writesSettled } = await import('../pendingWrites')
+  await writesSettled()
+  await loadStore()
+  useMew.setState({ lastTickDay: dayKey(AT), nowMs: AT.getTime(), lastActivityMs: AT.getTime() })
+  await st().hydrate()
+  chunk.loads = 0
+}
+
 /* an offer as a turn that read the web posts it */
 const offer = (name: string, input: unknown, line: string): ChatMessage => {
   makeExecutor().offer!({ name, input, line, body: offerBody(line) })
   return st().chat.at(-1)!
 }
 const doIt = (m: ChatMessage) => m.choices!.find((c) => c.appliesTool)!
+/* the same message, as the store holds it now */
+const held = (m: ChatMessage) => st().chat.find((x) => x.id === m.id)
 const tap = (m: ChatMessage) => st().pickChoice(m.id, doIt(m).id)
 const picked = (m: ChatMessage) =>
   st()
@@ -79,11 +103,9 @@ const ours = () => st().blocks.filter((b) => b.id === 'paper' || b.id === 'deck'
 beforeEach(async () => {
   vi.useFakeTimers({ toFake: ['Date'] })
   vi.setSystemTime(AT)
-  vi.resetModules()
-  vi.doMock('../../adapters/model/tools', countedChunk)
   chunk.loads = 0
   chunk.failNext = false
-  ;({ useMew, makeExecutor } = await import('../store'))
+  await loadStore()
   await freshStore(useMew, {
     at: AT,
     blocks: [PAPER, DECK],
@@ -98,6 +120,8 @@ afterEach(() => {
 describe('SEC 3 — MEW’s tools on the tap of an offer, cold', () => {
   it('the tap waits for its tools, then makes exactly that change', async () => {
     const m = offer('clear_blocks', { scope: 'week' }, "clear the week's open blocks")
+    await reload()
+    expect(held(m)?.choices).toEqual(m.choices)
     expect(chunk.loads).toBe(0)
 
     const tapped = tap(m)
@@ -115,6 +139,8 @@ describe('SEC 3 — MEW’s tools on the tap of an offer, cold', () => {
   it('taps that arrive while the tools load are answered after it, on one load', async () => {
     const clear = offer('clear_blocks', { scope: 'week' }, "clear the week's open blocks")
     const jot = offer('capture_intention', { title: 'call the plumber' }, 'add "call the plumber"')
+    await reload()
+    expect([held(clear), held(jot)].every(Boolean)).toBe(true)
     const taps = [tap(jot), tap(clear)]
     expect(st().captures.some((c) => c.title === 'call the plumber')).toBe(false)
 
@@ -145,7 +171,10 @@ describe('SEC 3 — MEW’s tools on the tap of an offer, cold', () => {
         ...m.choices!.filter((c) => !c.appliesTool),
       ],
     }
-    useMew.setState((s) => ({ chat: [...s.chat, two] }))
+    /* stored as the turn's one message is */
+    fakeDb.chat.set(two.id, two)
+    await reload()
+    expect(held(two)?.choices).toHaveLength(two.choices!.length)
     const rows = st().chat.length
     await Promise.all([
       st().pickChoice('two', 'offer-do-x-0'),
@@ -166,6 +195,8 @@ describe('SEC 3 — MEW’s tools on the tap of an offer, cold', () => {
   it('a failed load says a reload brings it, with the chip; the offer stays live, and the next tap makes it', async () => {
     const m = offer('clear_blocks', { scope: 'week' }, "clear the week's open blocks")
     const offline = () => st().chat.filter((x) => x.body === NOT_LOADED.offer)
+    await reload()
+    expect(held(m)).toBeDefined()
 
     chunk.failNext = true
     await tap(m)

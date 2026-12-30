@@ -3,7 +3,9 @@
    calls two changes, so MEW offers them: one message under the reply, in view, each
    change on its own line with its own "do it". After a tap, by mouse or by Enter, the
    chat input has focus. With MEW's tools chunk refused, a tap brings the reload line
-   and its button into view, and a second tap does the same, with one line. */
+   and its button into view, and a second tap does the same, with one line; with the
+   chunk served again, "reload MEW" reloads, and the offer's tap makes its change
+   (lazy-load rule 7). */
 
 import { test, expect, type Locator, type Page } from '@playwright/test'
 import { boot } from './helpers'
@@ -139,12 +141,13 @@ test.describe('SEC 3: a searched turn’s offers in use (B2, B5, B7)', () => {
     await expect(box).toBeFocused()
   })
 
-  test('with the tools chunk refused, each tap brings the reload line into view, one line', async ({
+  test('with the tools chunk refused, each tap brings the reload line into view, one line; reload MEW brings the tap back', async ({
     page,
   }) => {
     const { offer } = await searchedTurn(page)
     /* the offer outlives a reload; this session's tools chunk is refused */
-    await page.route(/\/assets\/tools-[^/]*\.js$/, (route) => route.abort())
+    const TOOLS_CHUNK = /\/assets\/tools-[^/]*\.js$/
+    await page.route(TOOLS_CHUNK, (route) => route.abort())
     await page.reload()
     await expect(offer).toHaveCount(1, { timeout: 15_000 })
     const reloadLine = page.locator('.session-scroll [data-msg]', { hasText: RELOAD_LINE })
@@ -160,5 +163,15 @@ test.describe('SEC 3: a searched turn’s offers in use (B2, B5, B7)', () => {
     await expect.poll(() => firstLineInView(page, reloadLine)).toBe(true)
     await expect(reloadLine).toHaveCount(1)
     await expect(doIt(offer, CLEAR_LINE)).toBeEnabled()
+
+    /* the chunk is served again: the line's chip reloads MEW, and the tap makes it */
+    await page.unroute(TOOLS_CHUNK)
+    await Promise.all([page.waitForEvent('load'), reloadButton.click()])
+    await expect(offer).toHaveCount(1, { timeout: 15_000 })
+    await doIt(offer, CLEAR_LINE).click()
+    await expect(page.locator('.session-scroll [data-msg]', { hasText: 'Done: ' })).toHaveCount(1)
+    await expect(
+      offer.getByRole('button', { name: `do it: ${CLEAR_LINE} — picked`, exact: true })
+    ).toBeDisabled()
   })
 })
