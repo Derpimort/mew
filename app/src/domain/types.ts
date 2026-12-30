@@ -122,6 +122,7 @@ export type NudgeId =
   | 'micro-break'
   | 'update' // system offer (desktop update staged), not an engine nudge
   | 'restore' // system offer (desktop backup found on first boot), not an engine nudge
+  | 'reload' // system offer (a part that loads on first use did not arrive; state/reloadMew.ts), not an engine nudge
   | 'start-by'
   | 'pref-drift'
   | 'delegate'
@@ -188,6 +189,10 @@ export interface ChatChoice {
       beside what it just did); otherwise, and without this, the pick speaks
       `reply` */
   appliesPreview?: boolean
+  /** a way back MEW keeps open (MEMORY S6b, the restore's "put it back" and
+      what follows it): live until it is picked or withdrawn, whatever is said
+      in between */
+  lasting?: boolean
 }
 
 /** A plan scenario as chat carries it (#293 · propose_scenarios): the engine's

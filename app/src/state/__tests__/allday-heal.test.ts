@@ -391,7 +391,7 @@ describe('the other doors: the dev seam and ICS import', () => {
       'END:VEVENT',
       'END:VCALENDAR',
     ].join('\r\n')
-    useMew.getState().importIcs('holidays.ics', ics)
+    await useMew.getState().importIcs('holidays.ics', ics)
     expect(blocks().find((b) => b.title === 'Civic Holiday')).toMatchObject({
       allDay: true,
       dayKey: MON,

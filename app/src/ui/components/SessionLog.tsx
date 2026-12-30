@@ -25,7 +25,7 @@ import { useMew, useLive, clockNow } from '../../state/store'
 import { Button } from '../primitives/Button'
 import { Markdown } from './Markdown'
 import type { ChatMessage } from '../../domain/types'
-import { choicePicked, lastUserIndex } from '../../domain/choices'
+import { choicePicked, choicesLast, lastUserIndex } from '../../domain/choices'
 import { dayKey, fmtDowLong, fmtTime, minOfDay } from '../../domain/time'
 import { TOOL_ERROR_NOTE, TOOL_INTERRUPTED_NOTE } from '../../domain/toolCard'
 import { blocksForDay } from '../../domain/week'
@@ -383,7 +383,9 @@ export function SessionWindow({
   const lastUser = lastUserIndex(chat)
   const hasChoices = (m: ChatMessage) =>
     (m.choices?.length ?? 0) > 0 || (m.scenarios?.length ?? 0) > 0
-  const supersededAt = (m: ChatMessage, globalIdx: number) => hasChoices(m) && globalIdx < lastUser
+  /* a way back that lasts (MEMORY S6b) stays live through newer messages */
+  const supersededAt = (m: ChatMessage, globalIdx: number) =>
+    hasChoices(m) && globalIdx < lastUser && !choicesLast(m)
   /* the chat thread as a live log: new lines are announced politely and
      one at a time (aria-atomic=false), each row is its own article so a
      reader can step message-to-message; aria-busy parks those announcements
@@ -785,7 +787,10 @@ function ChoiceChips({
           size="sm"
           disabled={!active}
           aria-label={c.picked ? `${c.label} — picked` : `choose ${c.label}`}
-          onClick={() => void pickChoice(msg.id, c.id)}
+          onClick={() => {
+            const picked = pickChoice(msg.id, c.id)
+            if (c.lasting) void picked.then(focusAfterWayBack)
+          }}
         >
           {c.picked && <span className="ok">✓ </span>}
           {c.label.toLowerCase()}
@@ -793,6 +798,23 @@ function ChoiceChips({
       ))}
     </div>
   )
+}
+
+/** MEMORY S6b: after a way back acts, focus goes to what MEW offers next:
+    the newest line's chip, or the composer when that line offers none. The
+    chip that was tapped may be gone with the chat it lived in, and focus
+    never falls to the page itself. */
+function focusAfterWayBack() {
+  if (typeof document === 'undefined') return
+  requestAnimationFrame(() => {
+    const last = useMew.getState().chat.at(-1)
+    const chip = last?.choices?.length
+      ? document.querySelector<HTMLButtonElement>(
+          `[data-msg="${CSS.escape(last.id)}"] .chip-choices button:not([disabled])`
+        )
+      : null
+    ;(chip ?? document.querySelector<HTMLTextAreaElement>('.prompt-card textarea'))?.focus()
+  })
 }
 
 /** A source's site name, for a link the provider sent without a title. */
@@ -859,12 +881,14 @@ function Prompt({ inputRef }: { inputRef: React.RefObject<HTMLTextAreaElement | 
 
   /* auto-grow: the box follows the content up to ~6 comfortable rows, then
      scrolls internally — multi-line asks (and pastes) stop fighting a
-     single-line slit. Runs after every value change, paste included. */
+     single-line slit. Runs after every value change, paste included. A
+     composer mounted folded (the chat column below 860 px) measures nothing:
+     it keeps its one-row height instead of a 0 px slit. */
   useLayoutEffect(() => {
     const el = inputRef.current
     if (!el) return
     el.style.height = 'auto'
-    el.style.height = `${Math.min(el.scrollHeight, 150)}px`
+    if (el.scrollHeight) el.style.height = `${Math.min(el.scrollHeight, 150)}px`
   }, [text, inputRef])
 
   const submit = () => {
