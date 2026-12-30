@@ -430,6 +430,11 @@ export interface ProposeDayArgs {
   places?: PlaceSpec[]
 }
 
+export interface PlanBudgetArgs {
+  /** the name as the owner gave it, the week words left out ("paperwork") */
+  title: string
+}
+
 export interface BatchArgs {
   /** which blocks the sweep picks */
   selector: {
@@ -526,6 +531,12 @@ export interface ToolExecutor {
   /** PLANNER 6: propose (or, asked, set) a day from the owner's shapes and
       meals. Async: the day planner loads in its own chunk on first use. */
   proposeDay(args: ProposeDayArgs): Promise<string>
+  /** Task 169: "plan paperwork this week", the budget's own ask. A floor still
+      short gets its missing time placed across the days left in the week, one
+      block now one tap away; a cap or a floor met says its ledger line; a name
+      no budget has is one block today, as plan does. Async: the words and the
+      placing ride the day planner's chunk. */
+  planBudget(args: PlanBudgetArgs): Promise<string>
   /** Chat-only (#254): post `prompt` as a mew message carrying clickable
       choice chips — MEW's ask-a-question and suggestions engine in one. It
       mutates NOTHING on the week; a pick posts the option's reply as an

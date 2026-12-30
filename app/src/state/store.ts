@@ -32,7 +32,8 @@ import {
   rescueOptions,
   withinDayWords,
 } from '../domain/rescue'
-import { parseCommand } from '../domain/parse'
+import { inferTag, parseCommand } from '../domain/parse'
+import { budgetFor, type BudgetSpec } from '../domain/ledger'
 import {
   addDaysKey,
   dayKey,
@@ -778,6 +779,8 @@ const putBackLineId = (which: 'said' | 'wait' | 'again' | 'unread', id: string) 
 const SERIES_CLASH = 'series-clash-'
 /** task 103 R3: the life pass's one tap that puts what it moved back as work */
 const LIFE_BACK = 'life-back'
+/** task 169: one block now, in place of what a budget's week placed */
+const BUDGET_ONE = 'budget-one'
 
 /* task 105: the chip on a receipt that moved blocks to make room: it puts
    them back where they were, and the new block stays */
@@ -4648,6 +4651,70 @@ export const useMew = create<MewState>((set, get) => {
     return runChange('move', { query: m.name }, () => {
       setBlocks(next)
       return m.line
+    })
+  }
+
+  /** Task 169: a budget's week. The planner chunk reads what the week still
+      wants and words it; the sessions go in through plan, one undo step, and
+      one block now waits beside them as the other option. A cap, or a floor
+      met, says its ledger line and the week stays as it is. */
+  function execPlanBudget(title: string, budget: PrefPayload & { spec: BudgetSpec }): string {
+    const s = get()
+    const now = new Date(s.nowMs)
+    const todayKey = dayKey(now)
+    const prefs = rulebookNow()
+    const tag = placeTag(title, inferTag(title), prefs)
+    const { spec } = resolveTaskSpec(title, { tag }, prefs, histDurations(s), learnedRules(s))
+    const item = {
+      title,
+      tag,
+      durationMin: spec.durationMin ?? 60,
+      ...(spec.window != null ? { window: spec.window, windowFirm: spec.windowFirm } : {}),
+    }
+    const ctx = {
+      todayKey,
+      nowMin: minOfDay(now),
+      hours: plannableOf(s.settings),
+      prefs,
+      bufferMin: s.settings.meetingBufferMin ?? 0,
+    }
+    const w = dayPlanner!.budgetWeek(s.blocks, budget, item, ctx)
+    if (!w) return execPlanningContext({ reply: 'budgets', about: budget.match })
+    if (!w.places.length) return w.tail
+    snapshotForUndo()
+    const was = new Set(s.blocks.map((b) => b.id))
+    const out = runChange('plan', { places: w.places, todayKey }, () =>
+      execPlan({ places: w.places, frees: [] })
+    )
+    const placed = get().blocks.filter((b) => !was.has(b.id))
+    const o = dayPlanner!.budgetOneOffer(get().blocks, placed, item, ctx)
+    if (o)
+      postOffer(
+        'alt',
+        [
+          choicesMsg(o.body, [
+            { id: BUDGET_ONE, label: o.label, reply: `add ${title} today`, preview: o.preview },
+          ]),
+        ],
+        pendingAltMsgs
+      )
+    return `${out} ${w.tail}`
+  }
+
+  /** Task 169: one block now in place of a budget's week, while the week
+      stands as it was offered (the planner chunk reads it); one undo step */
+  function oneBlockNow(choice: ChatChoice): string {
+    const s = get()
+    const at = new Date(s.nowMs)
+    const r = dayPlanner!.budgetOne(s.blocks, choice.preview, dayKey(at), minOfDay(at))
+    const { blocks, gone } = r
+    if (!blocks || !gone) return r.line
+    const one = blocks.filter((b) => !s.blocks.some((x) => x.id === b.id))
+    snapshotForUndo()
+    return runChange('plan', { places: one, todayKey: dayKey(at) }, () => {
+      setBlocks(blocks)
+      storage.deleteBlocks(gone).catch(() => {})
+      return r.line
     })
   }
 
@@ -10607,6 +10674,19 @@ export const useMew = create<MewState>((set, get) => {
           execProposeDay(args)
         )
       },
+      planBudget: async (args) => {
+        onAct()
+        working('placing blocks…')
+        closeStreamRow()
+        const title = args.title.trim()
+        const budget = budgetFor(rulebookNow(), title)
+        /* a name no budget has keeps today's path: one block today */
+        if (!budget)
+          return exec.plan({ places: [{ title, tag: inferTag(title), dayOffset: 0 }], frees: [] })
+        await loadDayPlanner()
+        if (!dayPlanner) return plannerReload('the week')
+        return execPlanBudget(title, budget)
+      },
       planningContext: (args) => {
         working('reading your plan…')
         closeStreamRow()
@@ -11685,7 +11765,12 @@ export const useMew = create<MewState>((set, get) => {
       /* a series clash's chip moves blocks through the same chunk: the same
          guard, so a chip kept across a restart and tapped before the chunk
          lands is still live once it does */
-      if ((choice.id === REMOVE_NAMED || choice.id.startsWith(SERIES_CLASH)) && !dayPlanner) {
+      if (
+        (choice.id === REMOVE_NAMED ||
+          choice.id === BUDGET_ONE ||
+          choice.id.startsWith(SERIES_CLASH)) &&
+        !dayPlanner
+      ) {
         await loadDayPlanner()
         if (!dayPlanner) return post([mewMsg(plannerReload('the week'))])
         return get().pickChoice(msgId, choiceId)
@@ -11721,6 +11806,7 @@ export const useMew = create<MewState>((set, get) => {
         return
       }
       if (choice.id === REMOVE_NAMED) return removeNamed(choice)
+      if (choice.id === BUDGET_ONE) return post([mewMsg(oneBlockNow(choice))])
       /* task 103 R3: the life pass's way back */
       if (choice.id === LIFE_BACK) {
         putLifeBack(new Set(choice.preview?.touches?.map((t) => t.blockId) ?? []))

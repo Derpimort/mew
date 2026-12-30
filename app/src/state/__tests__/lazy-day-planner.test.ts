@@ -543,6 +543,96 @@ describe('PLANNER slice 6 — the day planner loads after first paint', () => {
     }
   })
 
+  it('while the planner chunk is out, a kept "one block now" chip stays live until the chunk lands (task 169)', async () => {
+    let fail = true
+    vi.doMock('../../domain/dayProposal', async (importOriginal) => {
+      if (fail) throw new Error('chunk load failed')
+      return importOriginal()
+    })
+    try {
+      const { useMew } = await coldStore(TUE(9, 0), true)
+      const piece = {
+        id: 'pw-wed',
+        title: 'paperwork',
+        tag: 'private' as const,
+        dayKey: '2026-06-10',
+        startMin: 9 * 60,
+        endMin: 10 * 60,
+        protected: false,
+        status: 'open' as const,
+        calendarRefs: [],
+        estimateSource: 'mew' as const,
+      }
+      /* the offer as the last session left it in chat */
+      const offer = {
+        id: 'budget-offer',
+        role: 'mew' as const,
+        body: 'One block now is the other option: paperwork today 10:00–11:00, in place of this one.',
+        ts: TUE(8, 50).getTime(),
+        choices: [
+          {
+            id: 'budget-one',
+            label: 'one block now',
+            reply: 'add paperwork today',
+            preview: {
+              v: 1 as const,
+              todayKey: TODAY,
+              ghosts: [
+                {
+                  kind: 'remove' as const,
+                  blockId: 'pw-wed',
+                  title: 'paperwork',
+                  tag: 'private' as const,
+                  dayKey: '2026-06-10',
+                  startMin: 9 * 60,
+                  endMin: 10 * 60,
+                },
+                {
+                  kind: 'add' as const,
+                  title: 'paperwork',
+                  tag: 'private' as const,
+                  dayKey: TODAY,
+                  startMin: 10 * 60,
+                  endMin: 11 * 60,
+                },
+              ],
+              notes: [],
+            },
+          },
+        ],
+      }
+      useMew.setState({ blocks: [piece], chat: [offer] })
+      const said = () =>
+        useMew
+          .getState()
+          .chat.filter((m) => m.role === 'mew')
+          .at(-1)!.body
+      const chip = () =>
+        useMew
+          .getState()
+          .chat.find((m) => m.id === offer.id)!
+          .choices!.find((c) => c.id === 'budget-one')!
+      await useMew.getState().pickChoice(offer.id, 'budget-one')
+      expect(said()).toBe(
+        'The day planner is one reload away: reloading MEW brings it, and the week stays as it is.'
+      )
+      expect(useMew.getState().blocks).toEqual([piece])
+      expect(chip().picked).toBeFalsy()
+      /* once the chunk can land, the same tap loads it and lands the one block */
+      fail = false
+      await useMew.getState().pickChoice(offer.id, 'budget-one')
+      expect(said()).toBe(
+        'Paperwork is one block now, today 10:00–11:00; the block placed for the week is taken back, and "undo that" returns it.'
+      )
+      expect(
+        useMew.getState().blocks.map((b) => [b.title, b.dayKey, b.startMin, b.endMin])
+      ).toEqual([['paperwork', TODAY, 10 * 60, 11 * 60]])
+      expect(chip().picked).toBe(true)
+    } finally {
+      vi.doUnmock('../../domain/dayProposal')
+    }
+  })
+
   it('a series made while the planner chunk fails says its clash once a later load lands (task 132)', async () => {
     let fail = true
     vi.doMock('../../domain/dayProposal', async (importOriginal) => {

@@ -711,6 +711,7 @@ export interface ScheduleIntent {
     | 'priorities'
     | 'fit'
     | 'budgets'
+    | 'planBudget'
     | 'proposeDay'
     | 'chat'
     | 'insights'
@@ -820,6 +821,9 @@ export interface ScheduleIntent {
   /** budgets (PLANNER slice 3): how the week stands against one budget (by
       its match) or all of them — read-only */
   budgets?: { about?: string }
+  /** planBudget (task 169): "plan paperwork this week", the budget's own ask
+      for the name it gives; the executor reads whether a budget has it */
+  planBudget?: { title: string }
   /** proposeDay (PLANNER slice 6): shape one day (0–6 days out); `apply`
       sets it at once ("plan my day"), otherwise it is offered as chips
       ("propose today") */

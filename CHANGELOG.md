@@ -89,6 +89,12 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
 - Focus offers auto, dial, list and panel modes on the device, down to a minimised panel strip. Rows open the
   same block actions by mouse or keyboard, the loose threads stay at hand in every mode, and at narrow widths
   the chat column folds behind a toggle that counts MEW's new messages.
+- "Plan paperwork this week" plans your paperwork budget. With "at least 3h of paperwork a week"
+  and an hour done, MEW places the two hours still to go across the days left in the week, a day
+  each where your rules allow, names each block, and keeps "one block now" one tap away; "undo
+  that" takes all of it back. A budget already covered, or a cap, gets its line for the week
+  ("work: 12h planned this week — within your cap of 20h"). Any other name is one block today, as
+  before, with "this week" left out of its title. It reads the same with a model key.
 
 ### Changed
 

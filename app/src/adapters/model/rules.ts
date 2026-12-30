@@ -364,6 +364,10 @@ export function runIntent(
         reply: 'budgets',
         ...(intent.budgets?.about ? { about: intent.budgets.about } : {}),
       })
+    case 'planBudget':
+      /* task 169: "plan paperwork this week", the executor the keyed
+         plan_budget tool calls, so both floors read it the same */
+      return exec.planBudget({ title: intent.planBudget?.title ?? '' })
     case 'remove':
       /* the executor may have asked "which one?" as clickable chips (#254), or
          surfaced a done-block removal confirm (#334), or (with no scope on a

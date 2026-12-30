@@ -424,6 +424,22 @@ export const MEW_TOOLS: NeutralTool[] = [
     },
   },
   {
+    name: 'plan_budget',
+    description:
+      "Plan one of the owner's weekly budgets for THIS week when they name it: 'plan paperwork this week', 'plan my work for this week'. MEW reads the budget by that name. A floor (or a target) still short gets its missing time placed across the days left in this week, a day each while days last, where the owner's rules allow; the result names each block, and 'one block now' waits on screen as the one-tap alternative. A cap, or a floor already met, gets its ledger line, and the week stays as it is. A name outside the budgets is placed as one block today, as plan_blocks places it. Pass the name alone, the week words left out.",
+    parameters: {
+      type: 'object',
+      properties: {
+        title: {
+          type: 'string',
+          description: "The budget's name as the owner said it ('paperwork', 'work')",
+        },
+      },
+      required: ['title'],
+      additionalProperties: false,
+    },
+  },
+  {
     name: 'analyze_day',
     description:
       "X-ray one day's shape before optimizing it: dead gaps, unbroken stretches past the ~90-minute focus ceiling, big meetings missing a post-buffer, and load vs the user's realistic best. Read-only. Call it when asked to optimize, tidy, or review a day, then fix the findings with the other tools.",
@@ -986,6 +1002,13 @@ export async function runTool(name: string, input: unknown, exec: ToolExecutor):
         dayOffset: clampInt(o.dayOffset, 0, 6, 0),
         apply: o.apply === true,
       })
+    case 'plan_budget': {
+      /* task 169: the same executor the keyless "plan paperwork this week" calls */
+      const title =
+        typeof o.title === 'string' ? o.title.replace(/\s+this\s+week$/i, '').trim() : ''
+      if (!title) return "to plan a budget's week, name it ('paperwork')"
+      return exec.planBudget({ title })
+    }
     case 'get_planning_context':
       /* PLANNER slice 3: read-only, so out-of-range values clamp to the
          nearest day the read can answer for */

@@ -268,6 +268,64 @@ describe('task 169: "plan <a budget> this week" is the budget\'s own ask', () =>
     expect(pieces.map((b) => b.dayKey)).toEqual(['2026-06-13', SUN])
     expect(pieces.reduce((s, b) => s + b.endMin - b.startMin, 0)).toBe(180)
   })
+
+  it("a full weekend: what fits is placed and the line says what is still to go; Monday is next week's", async () => {
+    const SAT = new Date(2026, 5, 13, 8, 0)
+    const SATK = '2026-06-13'
+    /* Saturday has 16:30–18:00 free; Sunday is full */
+    const full = [block('Garden day', SATK, 9, 7.5), block('Family visit', SUN, 9, 9)]
+    await boot(SAT, full)
+    await say('plan paperwork this week')
+    expect(open('paperwork').map((b) => [b.dayKey, b.startMin, b.endMin])).toEqual([
+      [SATK, 16 * 60 + 30, 18 * 60],
+    ])
+    expect(mew().find((m) => m.body.startsWith('Done — '))?.body).toBe(
+      'Done — today 16:30–18:00 is held for paperwork. With this one, paperwork is 1h 30m from your 3h floor this week, and the rest of the week is full. "undo that" takes all of it back.'
+    )
+    /* with the weekend full, the week stays as it is and the line says so */
+    await boot(SAT, [block('Garden day', SATK, 9, 9), block('Family visit', SUN, 9, 9)])
+    await say('plan paperwork this week')
+    expect(open('paperwork')).toEqual([])
+    expect(mew().at(-1)!.body).toBe(
+      'The rest of this week is full: paperwork is 3h from your 3h floor, and the week stays as it is.'
+    )
+    expect(oneNow()).toBeUndefined()
+  })
+
+  it('a target with no floor is planned to the target', async () => {
+    await boot(NOW, WEEK(), [rule('reading', { t: 'budget', unit: 'min', target: 120 })])
+    await say('plan reading this week')
+    expect(open('reading')).toHaveLength(2)
+    expect(mew().find((m) => m.body.startsWith('Done — '))?.body).toMatch(
+      / With these two, reading reaches your 2h target this week\. "undo that" takes all of it back\.$/
+    )
+  })
+
+  it("a tap once today's span is taken, or once the clock is past it, keeps the week as it is", async () => {
+    const stale =
+      'The week has changed since that offer, so everything stays as it is; "plan paperwork this week" reads it again.'
+    for (const change of ['a block lands', 'the clock moves'] as const) {
+      await boot()
+      await say('plan paperwork this week')
+      const offer = oneNow()!
+      const chip = offer.choices!.find((c) => c.label === 'one block now')!
+      const add = chip.preview!.ghosts.find((g) => g.kind === 'add')!
+      if (change === 'a block lands')
+        /* a calendar event arrives on the span, as a sync brings it */
+        useMew.setState((st) => ({
+          blocks: [
+            ...st.blocks,
+            block('Dentist', TODAY, add.startMin / 60, 1, { calendarRefs: ['c'] }),
+          ],
+        }))
+      else vi.setSystemTime(new Date(2026, 5, 9, 9, 30))
+      const before = week()
+      await useMew.getState().pickChoice(offer.id, chip.id)
+      await flush()
+      expect(week(), change).toEqual(before)
+      expect(mew().at(-1)!.body, change).toBe(stale)
+    }
+  })
 })
 
 describe('task 169: the keyed route reads it the same', () => {

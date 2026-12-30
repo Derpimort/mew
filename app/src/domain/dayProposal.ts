@@ -585,3 +585,5 @@ export {
   seriesMove,
   seriesOffer,
 } from './seriesWords'
+/* task 169: a budget's week, its one block now and their words */
+export { budgetOne, budgetOneOffer, budgetWeek } from './budgetWeek'
