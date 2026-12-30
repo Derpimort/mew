@@ -171,6 +171,14 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   that changed. Before, every change saved every block MEW has ever held, so with a year of history
   (about 5,000 blocks) each tick or drop saved all 5,000 and the page paused while it did. A restore,
   an import and the first start still save everything, as they replace it all.
+- Settings rows, the calendar table and the thread list are set apart by spacing, and the chat
+  column by tinted, rounded surfaces, in place of divider lines. Every chip is one tinted, rounded
+  target 24 px tall: a nudge's main choice solid, its others, the choices under a question, a plan
+  option's pick, stop and cancel in a quieter tint that deepens on hover. A chosen option in
+  Settings and in the Focus/Week switch has a solid ring around it, and keyboard focus draws its
+  ring outside that one, so a focused choice shows both. The Focus/Week switch tells a screen
+  reader which view is chosen, and the time under each label on a hovered dial reads at 6.4:1 or
+  better in Carbon.
 
 ### Fixed
 
@@ -221,6 +229,17 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   value back. If the brain does not answer at the time, the undo still holds on this device: a rule
   it took back stays out and the brain's copy is let go later, at the next launch or when you switch
   back on, and a rule it set back to an earlier value keeps that value when you switch back on.
+- A repeating block keeps going past its first year. Each time MEW starts, and again each new day,
+  every series you keep reaches 52 weeks ahead, as far as a series made today, so a weekly gym slot
+  made 53 weeks ago is still there next week. An occurrence you deleted or moved stays as you left
+  it, a series with an end date or a count ends where it says, and a series you removed whole, or
+  cleared everything ahead of, stays that way.
+- With your Claude plan, a change you ask for lands once. When Claude Code stops before finishing
+  a turn, ends it with an error, sends a reply MEW can't read, or its model, start or Local tool
+  server needs a fix, MEW handles the message itself and its note now says the change is done and
+  names it ("it's done: Paperwork changed"), with the fixing step and what your next message does
+  ("your next message starts it fresh"). Before, the note asked you to send the message again, and
+  sending it moved a block a second time or put a second copy in your inbox.
 
 ### Use your ChatGPT plan
 
