@@ -555,8 +555,28 @@ const brainChunk = lazyBrain(
     enabled: () => effectiveBrain(useMew.getState().settings).on,
   },
   firstUse(() => import('../adapters/brain/brainStack'), 'createGbrainHttp'),
-  { landed: () => brainBack() }
+  { landed: () => brainBack(), hears: () => brainHears() }
 )
+
+/** DS-1's hold, the outbox's `ready`: brain sync waits until the store has
+    loaded, and while a seeded boot's restore offer is open on the untouched
+    seed (no page is read into or sent from the demo week). */
+const brainSyncReady = (s: { hydrated: boolean; settings: Settings }) =>
+  s.hydrated && s.settings.backupHold !== 'offer'
+
+/** Task 108: what the brain may hear. The sample week is nobody's history:
+    besides the hold above, while the profile is still the untouched seed
+    (seedPrint.ts), no page, timeline entry, link or recall query goes to
+    the brain, and nothing is claimed as sent. The owner's first change makes
+    the week theirs (DS-1's own rule), the gate opens, and what waited goes
+    then (the store's subscription below runs brainBack). Seed rows never go:
+    the backfill leaves them out, and the outbox's pages never carry one
+    (round 284). The outbox reads and writes records on `brainSyncReady`: its
+    rows are the owner's and MEW's own, never a seed row. */
+function brainHears(): boolean {
+  const s = useMew.getState()
+  return brainSyncReady(s) && !untouchedSeed(s.settings.seedPrint, s)
+}
 const brain: BrainPort = brainChunk.port
 /** brain-on truth for the store's own gates — same ranking the port reads */
 const brainOn = () => effectiveBrain(useMew.getState().settings).on
@@ -605,10 +625,7 @@ const records = createBrainSync({
   },
   /* DS-1: while a seeded boot's restore offer is open on the untouched seed,
      the brain waits: no page is read into or sent from the demo week */
-  ready: () => {
-    const s = useMew.getState()
-    return s.hydrated && s.settings.backupHold !== 'offer'
-  },
+  ready: () => brainSyncReady(useMew.getState()),
   now: () => Date.now(),
   onClose: registerCloseFlush,
   adopt: (batch) => useMew.getState().adoptBrainRecords(batch),
@@ -962,7 +979,7 @@ function replayLocalPrefs(fromBrain: PrefPayload[]): void {
       for (const [i, t] of todo.entries()) {
         if (!listed.has(prefKey(t.p)) && (await pageHolds(stack, t.page().slug, t.p.value)))
           continue
-        await brain.ingest(t.page())
+        await brainChunk.ingestWord(t.page())
         if (!(await brain.health())) return release(i)
         wrote = true
       }
@@ -1013,7 +1030,7 @@ function mirrorOff(refs: StateRef[], older: (k: BrainStack) => BrainPage[]): Pro
     sends none, and the rule stays here for the next connect's replay */
 async function olderPages(older: (k: BrainStack) => BrainPage[]): Promise<void> {
   const k = await brainChunk.load()
-  if (k) await Promise.all(older(k).map((p) => brain.ingest(p)))
+  if (k) await Promise.all(older(k).map((p) => brainChunk.ingestWord(p)))
 }
 
 /** newest-first, deduped by kind+match — the standing rulebook, as data */
@@ -2733,11 +2750,14 @@ export const useMew = create<MewState>((set, get) => {
       the replay offers it, once, in order with the history it joins: when
       this load lands, when a later one lands (brainBack), or at the next
       start. The replay runs a microtask later, after the caller has logged
-      the event (every caller logs it in the same turn). */
+      the event (every caller logs it in the same turn).
+      Task 108: the same while the brain may not hear (brainHears): the
+      event stays under the mark, and the replay offers it once the gate
+      opens (the owner's change that opens it may land in this very turn). */
   function ingestBlockEvent(b: Block, kind: BlockEventKind, atMin: number, ts: number) {
     /* the port sends nothing while no brain is on, so the page waits for one */
     if (!brainOn()) return
-    if (!brainChunk.loaded()) return queueMicrotask(maybeBackfillBrain)
+    if (!brainChunk.loaded() || !brainHears()) return queueMicrotask(maybeBackfillBrain)
     claimBrainOffer(effectiveBrainKey(get().settings), ts)
     const known = [...knownProjectsFrom(get().blocks.map((x) => x.title)).keys()]
     void brainChunk.ingestPage((k) => k.blockEventPage(b, kind, b.dayKey, atMin, known))
@@ -3351,13 +3371,16 @@ export const useMew = create<MewState>((set, get) => {
       a page can't be honest about a block it can't describe. */
   function maybeBackfillBrain() {
     const s = get()
-    if (!s.hydrated || !effectiveBrain(s.settings).on) return
+    /* task 108: a shut gate claims nothing; its opening runs this again */
+    if (!brainHears() || !effectiveBrain(s.settings).on) return
+    void sendDebriefs()
     const key = effectiveBrainKey(s.settings)
     const mark = s.settings.brainBackfillAt?.[key]
     const since = Math.max(mark ?? 0, nowFn() - BACKFILL_WINDOW_MS)
     const events = s.memory
       .filter(
         (e) =>
+          !isSeedRow(e) &&
           (e.kind === 'completed' || e.kind === 'rolled') &&
           e.ts > since &&
           e.title != null &&
@@ -3392,6 +3415,7 @@ export const useMew = create<MewState>((set, get) => {
              the last event actually offered, so switching back resumes
              exactly there; at most the event in flight straddles a switch. */
         if (backfillPass.get(key) !== pass || effectiveBrainKey(get().settings) !== key) return
+        if (!brainHears()) return // the gate shut mid-pass: the rest waits under the mark
         claimBrainOffer(key, ev.ts)
         /* the sense reads only title/tag/times — the rest is shape filler */
         const b: Block = {
@@ -3412,6 +3436,50 @@ export const useMew = create<MewState>((set, get) => {
         )
       }
     })()
+  }
+
+  /* task 108: the evening debrief's page is kept owed until a brain takes
+     it: a stack that missed or a brain that is down leaves it owed, and it
+     goes when the brain comes back (brainBack), at the next connect and at
+     the next start (the backfill's moments). Claimed before its send, as the
+     backfill claims, so it goes once. A debrief of the untouched sample
+     week is nobody's story: it is never owed. */
+  const DEBRIEFS_KEPT = 14
+  let debriefsSending = false
+  function oweDebrief(day: string, body: string) {
+    const s = get()
+    if (untouchedSeed(s.settings.seedPrint, s)) return
+    const key = effectiveBrainKey(s.settings)
+    const owed = [
+      ...(s.settings.brainDebriefOwed ?? []).filter((d) => d.key !== key || d.day !== day),
+      { key, day, body },
+    ].slice(-DEBRIEFS_KEPT)
+    const settings = { ...s.settings, brainDebriefOwed: owed }
+    set({ settings })
+    persistSettings(settings)
+    void sendDebriefs()
+  }
+  async function sendDebriefs() {
+    const key = effectiveBrainKey(get().settings)
+    const mine = () => (get().settings.brainDebriefOwed ?? []).filter((d) => d.key === key)
+    if (debriefsSending || !mine().length || !brainOn() || !brainHears()) return
+    debriefsSending = true
+    try {
+      if (!(await brainChunk.load()) || !(await brain.health())) return
+      for (let d = mine()[0]; d; d = mine()[0]) {
+        if (!brainHears() || effectiveBrainKey(get().settings) !== key) return
+        const settings = {
+          ...get().settings,
+          brainDebriefOwed: (get().settings.brainDebriefOwed ?? []).filter((x) => x !== d),
+        }
+        set({ settings })
+        persistSettings(settings)
+        const { day, body } = d
+        await brainChunk.ingestPage((k) => k.debriefPage(body, day))
+      }
+    } finally {
+      debriefsSending = false
+    }
   }
 
   /** PERF 2: an open "reload MEW" line for the brain reads as answered once
@@ -3437,7 +3505,10 @@ export const useMew = create<MewState>((set, get) => {
      batcher comes with the brain stack (PERF 2): a turn told while it loads
      waits in the brain's queue, in order, and joins the batch when it lands */
   let chatBatcher: ReturnType<BrainStack['makeChatBatcher']> | null = null
-  const chatToBrain = (turn: ChatMessage, day: string) =>
+  /* a turn told while the brain may not hear is no turn of the owner's
+     story: it never joins a batch, so no later flush carries it (task 108) */
+  const chatToBrain = (turn: ChatMessage, day: string) => {
+    if (!brainHears()) return
     void brainChunk.load().then((k) => {
       if (!k) return
       chatBatcher ??= k.makeChatBatcher((turns, d) => {
@@ -3445,6 +3516,7 @@ export const useMew = create<MewState>((set, get) => {
       })
       chatBatcher.add(turn, day)
     })
+  }
 
   /* ── chat condensation (#250 phase 2) ────────────────────────────────
      At the day-debrief moment, chat older than the horizon distills into one
@@ -3480,7 +3552,8 @@ export const useMew = create<MewState>((set, get) => {
       const todayKey = dayKey(new Date(get().nowMs))
       /* everything before the first kept day (today − horizon) condenses */
       const cutoffTs = fromDayKey(addDaysKey(todayKey, -CONDENSE_HORIZON_DAYS)).getTime()
-      const old = await storage.loadChatOlderThan(cutoffTs)
+      /* task 108: MEW's lines on the sample week stay on this device */
+      const old = (await storage.loadChatOlderThan(cutoffTs)).filter((m) => !m.sample)
       if (!old.length) return
       const byDay = new Map<string, ChatMessage[]>()
       for (const m of old) {
@@ -3554,6 +3627,10 @@ export const useMew = create<MewState>((set, get) => {
        lands the click on a card that carries them — parity, never an error. */
     const quick = opts?.mirror && last.role === 'nudge' ? blockQuickActions(last) : null
     if (quick) last.actions = [...(last.actions ?? []), ...quick]
+    /* task 108: MEW's lines on the untouched sample week are marked, so no
+       later digest carries them to the brain */
+    if (!msgs.some((m) => m.role === 'user') && untouchedSeed(get().settings.seedPrint, get()))
+      for (const m of msgs) if (m.role === 'mew') m.sample = true
     set((s) => ({ chat: [...s.chat, ...msgs] }))
     persistChat(msgs)
     if (brainOn()) {
@@ -4712,8 +4789,10 @@ export const useMew = create<MewState>((set, get) => {
      Brain off → never fetched → the nudge cannot exist. */
   let brainLinks: { weekOf: string; pairs: { from: string; to: string }[] } | null = null
   let brainLinksPending = false
+  /* task 108: the three primes ask only a brain that may hear, so a shut
+     gate caches no empty answer for the day */
   function primeBrainLinks(s: MewState, todayKey: string, nowMin: number, now: Date) {
-    if (!brainOn()) return
+    if (!brainOn() || !brainHears()) return
     const dowMon0 = (now.getDay() + 6) % 7
     if (dowMon0 !== 0 || nowMin < 8 * 60 || nowMin >= 11 * 60) return
     if (brainLinks?.weekOf === todayKey || brainLinksPending) return
@@ -4758,7 +4837,7 @@ export const useMew = create<MewState>((set, get) => {
   let weekColor: { day: string; lines: string[] } | null = null
   let weekColorPending = false
   function primeWeekColor(todayKey: string, now: Date) {
-    if (!brainOn()) return
+    if (!brainOn() || !brainHears()) return
     if ((now.getDay() + 6) % 7 !== 0) return
     if (weekColor?.day === todayKey || weekColorPending) return
     weekColorPending = true
@@ -4785,7 +4864,7 @@ export const useMew = create<MewState>((set, get) => {
   const personRecall: Record<string, string[]> = {}
   const personRecallPending = new Set<string>()
   function primePersonRecall(s: MewState, todayKey: string, nowMin: number) {
-    if (!brainOn()) return
+    if (!brainOn() || !brainHears()) return
     /* the names come with the brain stack (PERF 2): with it in, this runs on
        the next microtask; on its way, once it lands */
     void brainChunk.load().then((k) => k && primeFrom(k, s, todayKey, nowMin))
@@ -5133,7 +5212,7 @@ export const useMew = create<MewState>((set, get) => {
          The same once-an-evening moment runs the condensation pass: old chat
          distills into digests and prunes (#250 phase 2, brain-gated). */
       if (n.type === 'debrief' && brainOn()) {
-        void brainChunk.ingestPage((k) => k.debriefPage(n.body, todayKey))
+        oweDebrief(todayKey, n.body)
         void condenseOldChat()
       }
     }
@@ -12750,10 +12829,19 @@ export const useMew = create<MewState>((set, get) => {
 })
 /* the outbox boots once memory has loaded, and sends what waited whenever
    the brain comes back or changes */
+let brainShut = false
 useMew.subscribe(() => {
   /* MEMORY S6: the switch follows its setting */
   setBrainRecords(brainRecordsWanted(useMew.getState().settings, isTauri()))
   records.observe()
+  /* task 108: the brain's gate opens on a loaded store (the owner's first
+     change to the sample week, or DS-1's hold lifting): what waited behind
+     it goes now, as when the brain stack comes back. A microtask later, so
+     the change that opened it has logged its own event first. */
+  if (!useMew.getState().hydrated) return
+  const hears = brainHears()
+  if (hears && brainShut) queueMicrotask(() => brainBack())
+  brainShut = !hears
 })
 
 /** The store's tool executor, the same one every chat turn uses: every tool
