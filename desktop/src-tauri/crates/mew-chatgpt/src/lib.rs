@@ -364,12 +364,20 @@ impl ChatGptService {
         Ok(Some(access))
     }
 
+    /// Sign out (SEC 4). The session lock comes first: a renewal holds it across its
+    /// network call, so one in flight finishes before the saved session goes, and nothing
+    /// writes the session back after. The saved session goes next, whatever else fails (a
+    /// client this device cannot build, a revoke that cannot connect); the revoke is the
+    /// remote half, best effort, once the lock is free again.
     pub async fn sign_out(&self) -> Result<SignOutResult, ServiceError> {
-        let credentials = self.load()?;
+        let mut session = self.session.lock().await;
+        session.access = None;
+        let credentials = self.load().ok().flatten();
+        self.store.clear().map_err(ServiceError::unavailable)?;
+        drop(session);
         let mut remote_revoked = false;
-        if let Some(credentials) = credentials {
-            remote_revoked = self
-                .client()?
+        if let (Some(credentials), Some(client)) = (credentials, self.http.as_ref()) {
+            remote_revoked = client
                 .post(&self.endpoints.revoke)
                 .form(&[
                     ("token", credentials.refresh_token.as_str()),
@@ -380,8 +388,6 @@ impl ChatGptService {
                 .await
                 .is_ok_and(|response| response.status().is_success());
         }
-        self.store.clear().map_err(ServiceError::unavailable)?;
-        self.session.lock().await.access = None;
         Ok(SignOutResult { remote_revoked })
     }
 
