@@ -24,6 +24,15 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
 
 ### Added
 
+- Point at an option and see the day it would make. Hover or focus a chip in the chat, a nudge's
+  action or a plan card, and the Focus view draws what it adds and moves on the dial and in the
+  day list, the Week grid shows it on its day, and a line under the panel says it in words
+  ("tomorrow: Lunch 12:00–13:00" for a change on another day). The picture goes as the pointer or
+  focus leaves, and a tap lands the blocks where they were drawn, with a model connected and
+  without. A time MEW picks at the tap is drawn as its window, a band from its earliest start to
+  its latest end ("Paperwork moves to a time between 8:00 and 22:30"), and the tap lands inside
+  it. The short Breather MEW's pacing adds after a long run of work arrives with the tap, beside
+  what the picture drew.
 - Tell MEW what matters most and it keeps the order: "priorities: fitness, paperwork, work",
   "put paperwork first", "what are my priorities?" and "forget paperwork" all work without a model
   key, and one undo brings back the last change. Weekly budgets ("at least 21h of personal time a
@@ -107,6 +116,13 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   as `[brain] "…"`, so a newline, a quote mark or a tag in an invite's title stays inside its
   quote, and the model takes what to do from your own message. Your own blocks, every screen and
   MEW's answers without a model read every title as written.
+- That quote now holds wherever a calendar's title or a recalled line reaches the model: in what
+  a change says back ("Moved — … now lives Friday", a clash, a split, a batch), in the earlier
+  messages a later turn carries (a heads-up's recalled lines included), and for an event MEW took
+  as your own copy by moving, editing, merging or copying it, whose title someone else still
+  wrote (until it is renamed in new words). A standing rule that repeats an event's title or a
+  recalled line reads it quoted too, after the event or the line is gone. What you read on screen
+  is unchanged.
 - An ask now lands even when the day you named is full. "Block 1h for taxes today" at 22:00 holds
   tomorrow morning and puts 22:00–23:00 beside it as one tap, saying it runs 30 minutes past your
   usual end; that tap moves the same block, and one undo brings it back. Moves, copies, the inbox,
@@ -229,6 +245,17 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
 
 ### Fixed
 
+- A finished block opens again in one tap. Its card, in the Week dock too, offers "Open again", and
+  typing "reopen spec review" or "undo done on spec review" does the same, also before you add a
+  model key. MEW says what opened, and "undo that" marks it done again. "undo that" right after a
+  Done takes it back, also when MEW has posted a line since. A nudge offers Done for a block of
+  today's that has started, and +15 for one still to come. Checking off a block of another day
+  counts for that day ("That's a mew for Monday"), and each day's count holds what stays done. A
+  Done on a nudge for a block still to come says when the block starts and leaves it open. Your
+  brain's page for the block's day records a reopen under that day, and a reopen made while the
+  brain is away reaches it once it is back. A typed reopen reaches a block done earlier this week
+  too, and when two match, MEW asks which day. What a Done offers next (pulling in the next block, a
+  short break) settles once that block is open again.
 - After you sign in to Google from the desktop app, the browser's address bar and back button hold
   no sign-in token: the page the browser lands on clears its own address before it hands the
   sign-in to MEW.

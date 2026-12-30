@@ -903,6 +903,13 @@ export const tapOffer = (host: OfferHost, msgId: string, choiceId: string) =>
   tap(host, { runTool, callLacks }, msgId, choiceId)
 
 export async function runTool(name: string, input: unknown, exec: ToolExecutor): Promise<string> {
+  /* SEC 5b (task 163): the model reads what the call says through the executor's door,
+     with the outside text in it quoted */
+  const call = () => callTool(name, input, exec)
+  return exec.forModel ? exec.forModel(call) : call()
+}
+
+function callTool(name: string, input: unknown, exec: ToolExecutor): string | Promise<string> {
   /* SEC 3 (task 115): after a web result in this turn, a change is offered to the
      owner (webGate.ts); a read runs as usual */
   const gated = gate(name, input, exec)
