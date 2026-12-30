@@ -296,6 +296,7 @@ import {
   placementTiers,
   type Placement,
 } from '../domain/placement'
+import { planAcross, type PlanItem } from '../domain/planAcross'
 import type { ReplyPreviewCtx } from '../domain/replyPreview'
 import { createNotifier, type NotifyActionId } from '../adapters/notify'
 import { logger } from '../adapters/logger'
@@ -1609,6 +1610,10 @@ function driftReply(
   driftNote: string
   driftedIds: string[]
   stuckIds: string[]
+  /** PLANNER 5: blocks ranked above the new work, keeping their time */
+  keptIds: string[]
+  /** why those blocks keep their time, in owner words (a drag adds it too) */
+  keptNote: string
 } {
   const res = driftCollisions(blocks, placed, todayKey, nowMin, prefs, holdProtected)
   let next = blocks
@@ -1638,13 +1643,28 @@ function driftReply(
      stays too, so the reply names the time it runs over; a rest the owner kept
      after protect-rest's one ask would otherwise go unmentioned */
   const restPart = restRunsOver(res.rests)
+  /* PLANNER 5: a block the owner ranks above the new work keeps its time */
+  const kept = res.kept ?? []
+  const keptPart = kept.length ? ` — ${keptLine(kept, placedBase)}` : ''
   return {
     blocks: next,
-    note: `${driftPart}${fixedPart}${stuckPart}${restPart}`,
+    note: `${driftPart}${fixedPart}${stuckPart}${keptPart}${restPart}`,
     driftNote: driftPart,
     driftedIds,
     stuckIds: res.stuck.map((b) => b.id),
+    keptIds: kept.map((b) => b.id),
+    keptNote: keptPart,
   }
+}
+
+/** "Personal time comes before Paperwork in your priorities, so it keeps
+    14:00–15:00": why a block stays where the new work wanted to be */
+function keptLine(kept: Block[], placedBase: string): string {
+  const names = kept.map((b) => b.title.split('—')[0].trim())
+  const spans = kept.map((b) => `${fmtTime(b.startMin)}–${fmtTime(b.endMin)}`)
+  const list = (xs: string[]) =>
+    xs.length > 1 ? `${xs.slice(0, -1).join(', ')} and ${xs[xs.length - 1]}` : xs[0]
+  return `${list(names)} ${kept.length === 1 ? 'comes' : 'come'} before ${placedBase} in your priorities, so ${kept.length === 1 ? 'it keeps' : 'they keep'} ${list(spans)}`
 }
 
 function weekContext(s: MewState, recallLines: string[] = [], recallDegraded = false): WeekContext {
@@ -2513,7 +2533,7 @@ export const useMew = create<MewState>((set, get) => {
 
   let pendingDriftMsgs: ChatMessage[] = []
   function offerDriftChoices(
-    stuck: { placedId: string; stuckIds: string[] }[],
+    stuck: { placedId: string; stuckIds: string[]; keptIds?: string[] }[],
     todayKey: string
   ): boolean {
     const s = get()
@@ -2524,7 +2544,7 @@ export const useMew = create<MewState>((set, get) => {
     for (const rec of stuck) {
       const placed = s.blocks.find((b) => b.id === rec.placedId)
       if (!placed) continue
-      const flex = rec.stuckIds
+      const flex = [...rec.stuckIds, ...(rec.keptIds ?? [])]
         .map((id) => s.blocks.find((b) => b.id === id))
         .filter(
           (b): b is Block =>
@@ -2584,15 +2604,21 @@ export const useMew = create<MewState>((set, get) => {
 
       if (!choices.length) continue // no exact way to act — the plain note stands
       choices.push({ id: 'keep', label: 'keep both', reply: 'ok, keep both as they are' })
-      const overlapStart = Math.max(placed.startMin, Math.min(...flex.map((b) => b.startMin)))
-      const overlapEnd = Math.min(placed.endMin, Math.max(...flex.map((b) => b.endMin)))
-      const names = [...flex.map(base), base(placed)] // "a, b and c", however many are stuck
-      msgs.push(
-        choicesMsg(
-          `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]} share ${fmtTime(overlapStart)}\u2013${fmtTime(overlapEnd)}, with no clean slot to drift to. How should it go?`,
-          choices
+      /* PLANNER 5: a block ranked above the new work keeps its time for that
+         reason, so it is named apart from the ones with no clean slot */
+      const ranked = flex.filter((b) => rec.keptIds?.includes(b.id))
+      const loose = flex.filter((b) => !rec.keptIds?.includes(b.id))
+      const parts: string[] = []
+      if (loose.length) {
+        const overlapStart = Math.max(placed.startMin, Math.min(...loose.map((b) => b.startMin)))
+        const overlapEnd = Math.min(placed.endMin, Math.max(...loose.map((b) => b.endMin)))
+        const names = [...loose.map(base), base(placed)] // "a, b and c", however many are stuck
+        parts.push(
+          `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]} share ${fmtTime(overlapStart)}\u2013${fmtTime(overlapEnd)}, with no clean slot to drift to.`
         )
-      )
+      }
+      if (ranked.length) parts.push(`${keptLine(ranked, base(placed))}.`)
+      msgs.push(choicesMsg(`${parts.join(' ')} How should it go?`, choices))
     }
     if (!msgs.length) return false
     if (turnInFlight) pendingDriftMsgs.push(...msgs)
@@ -3579,11 +3605,12 @@ export const useMew = create<MewState>((set, get) => {
        clear in this same pass and names what moved (external/fixed stay put, an
        honest note); every other placement keeps the place-then-offer note
        (#102). `blocks` must already hold `landed`. Mutates blocks + touchedDays. */
-    const stuckDrifts: { placedId: string; stuckIds: string[] }[] = [] // #12
+    const stuckDrifts: { placedId: string; stuckIds: string[]; keptIds?: string[] }[] = [] // #12
     const collisionNote = (landed: Block, key: string): string => {
       if (landed.tag === 'work' && !week.isBackground(landed)) {
         const d = driftReply(blocks, landed, todayKey, minOfDay(now), prefs)
-        if (d.stuckIds.length) stuckDrifts.push({ placedId: landed.id, stuckIds: d.stuckIds })
+        if (d.stuckIds.length || d.keptIds.length)
+          stuckDrifts.push({ placedId: landed.id, stuckIds: d.stuckIds, keptIds: d.keptIds })
         blocks = d.blocks
         for (const id of d.driftedIds) {
           const b = blocks.find((x) => x.id === id)
@@ -3596,8 +3623,63 @@ export const useMew = create<MewState>((set, get) => {
         : week.conflictsWith(blocks, key, landed.startMin, landed.endMin, landed.id, prefs)
       return clashNote(clash, prefs)
     }
-    for (const p of places) {
-      const key = addDaysKey(todayKey, p.dayOffset)
+    /* PLANNER 5: MEW picks the day. The places that name no day and leave
+       their time to MEW go through planAcross together: the one the owner
+       ranks first chooses first, the scarcest next, and several sessions of
+       one activity take a day each, inside its weekly budget. This settles
+       the day; the scorer below picks the slot on it, as for any other day. */
+    const pickedDay = new Map<number, string>()
+    const dayless = new Set<number>()
+    {
+      const groups = new Map<string, { item: PlanItem; at: number[] }>()
+      places.forEach((p, i) => {
+        if (p.dayOffset != null || p.startMin != null || p.window != null) return
+        const { spec } = resolveTaskSpec(
+          p.title,
+          { durationMin: p.durationMin, tag: p.tag, attention: p.attention, rrule: p.rrule },
+          prefs,
+          hist,
+          learned
+        )
+        if (spec.startMin != null || spec.rrule || spec.attention === 'background') return
+        const tag = spec.tag ?? p.tag
+        dayless.add(i)
+        const id = `${p.title.toLowerCase()}|${tag}`
+        const g = groups.get(id)
+        if (g) {
+          g.at.push(i)
+          g.item.count = g.at.length
+          return
+        }
+        groups.set(id, {
+          item: {
+            title: p.title,
+            tag,
+            durationMin: spec.durationMin ?? 60,
+            count: 1,
+            ...(spec.window != null ? { window: spec.window, windowFirm: spec.windowFirm } : {}),
+          },
+          at: [i],
+        })
+      })
+      if (groups.size) {
+        const across = planAcross(
+          blocks,
+          [...groups.values()].map((g) => g.item),
+          { todayKey, nowMin: minOfDay(now), hours: plannableOf(s.settings), prefs, bufferMin }
+        )
+        for (const g of groups.values()) {
+          const days = across.placed
+            .filter((x) => x.title === g.item.title && x.tag === g.item.tag)
+            .map((x) => x.dayKey)
+          g.at.forEach((i, n) => {
+            if (days[n]) pickedDay.set(i, days[n])
+          })
+        }
+      }
+    }
+    for (const [i, p] of places.entries()) {
+      const key = pickedDay.get(i) ?? addDaysKey(todayKey, p.dayOffset ?? 0)
       /* deterministic apply (#328): one resolver fills every field the user left
          open this message — their explicit words this turn always win over any
          confirmed rule or history. Seeded with everything a place may leave
@@ -3693,11 +3775,12 @@ export const useMew = create<MewState>((set, get) => {
          qualifier), not a fuzzy/substring tier — so "lunch" never collapses the
          distinct "order lunch" errand. Generic pacing rests repeat freely
          (exempt), and a background hold doesn't contend for a slot. */
-      const existing = week.replanTarget(
-        blocks,
-        { title: p.title, tag: p.tag, background: bg },
-        key
-      )
+      /* PLANNER 5: a place with no day is a new session (MEW picked its day
+         among the days without one), so it never re-plans a block; a re-plan
+         names its day */
+      const existing = dayless.has(i)
+        ? undefined
+        : week.replanTarget(blocks, { title: p.title, tag: p.tag, background: bg }, key)
       /* #135: a re-plan has ONE length for choosing its slot and for the block
          that lands there: the length the owner stated this turn, else the block's
          own. Scoring with one and moving with the other landed it over the next
@@ -3726,6 +3809,10 @@ export const useMew = create<MewState>((set, get) => {
             : [])
         )
       let q: SlotQuery | null = null // the slot query, kept for the placement fallback
+      /* PLANNER 5: what the owner's planner rules say about the slot MEW
+         picked, and the best slot they say nothing about, as the one tap */
+      let pickNotes: PlacementNote[] = []
+      let pickAlt: Placement | null = null
       if (start == null && !bg) {
         const occupied = existing ? blocks.filter((b) => b.id !== existing.id) : blocks
         q = {
@@ -3742,7 +3829,7 @@ export const useMew = create<MewState>((set, get) => {
               ? { window: prefd.window, windowFirm: prefd.windowFirm }
               : {}),
         }
-        const best = scoreSlots(
+        const slots = scoreSlots(
           occupied,
           q,
           todayKey,
@@ -3753,8 +3840,17 @@ export const useMew = create<MewState>((set, get) => {
           undefined, // mealBase: the circadian default (#298)
           bufferMin, // #302: keep MEW's placements shy of external meetings
           plannableOf(s.settings) // #22: the owner's plannable day
-        ).find((c) => c.dayKey === key && (p.window == null || c.startMin >= eveningFrom(key)))
+        )
+        const best = slots.find(
+          (c) => c.dayKey === key && (p.window == null || c.startMin >= eveningFrom(key))
+        )
         if (best) start = best.startMin
+        if (best?.notes?.length) {
+          pickNotes = best.notes
+          const clean = slots.find((c) => !c.notes?.length)
+          if (clean)
+            pickAlt = { ...clean, tier: clean.dayKey === key ? 'fits' : 'other-day', notes: [] }
+        }
       }
       /* #323 the meal guardrail: the circadian window + inter-meal gap engage
          through the SCORER above, so an EXPLICIT meal time (a plan_blocks
@@ -3866,8 +3962,8 @@ export const useMew = create<MewState>((set, get) => {
          best place the tiers find (past the usual hours that day, the nearest
          other day, or sharing time with own flexible work), named with what it
          costs, and the runner-up waits as a one-tap alternative */
-      let landNotes: PlacementNote[] = []
-      let alternative: Placement | null = null
+      let landNotes: PlacementNote[] = pickNotes
+      let alternative: Placement | null = pickAlt
       if (!placed && auto && q) {
         const evening = p.window != null // #117: an evening ask is bound to its own day
         const found = placementsFor(
@@ -4679,6 +4775,7 @@ export const useMew = create<MewState>((set, get) => {
        the honest place-then-offer note. External/fixed are never moved. */
     let clashPart: string
     let moveStuck: string[] = [] // #12
+    let moveKept: string[] = [] // PLANNER 5: ranked above the moved work
     if (grant) {
       clashPart = sharedTimeNote([...grant.shares, ...grant.refuse]) // #49: as the owner said — no drift
     } else if (landedBlock.tag === 'work' && !week.isBackground(landedBlock)) {
@@ -4693,8 +4790,9 @@ export const useMew = create<MewState>((set, get) => {
         offerBack === 'gesture'
       )
       moved = d.blocks
-      clashPart = offerBack === 'gesture' ? d.driftNote : d.note
+      clashPart = offerBack === 'gesture' ? `${d.driftNote}${d.keptNote}` : d.note
       moveStuck = d.stuckIds
+      moveKept = d.keptIds
     } else {
       const landed = week.conflictsWith(
         moved,
@@ -4708,9 +4806,13 @@ export const useMew = create<MewState>((set, get) => {
     }
     setBlocks(moved)
     noteReferentId(target.id) // the turn touched one block — "it" now points here
-    const moveAsk = moveStuck.length
-      ? offerDriftChoices([{ placedId: target.id, stuckIds: moveStuck }], todayKey)
-      : false
+    const moveAsk =
+      moveStuck.length || moveKept.length
+        ? offerDriftChoices(
+            [{ placedId: target.id, stuckIds: moveStuck, keptIds: moveKept }],
+            todayKey
+          )
+        : false
     const altOffered = landAlt ? offerAlternative(target.id, landAlt, todayKey, landNotes) : false
     /* slice 1b: the owner's own time over held time stands, with the way back */
     const held =
@@ -4932,11 +5034,13 @@ export const useMew = create<MewState>((set, get) => {
        external clashes exactly like plan/move (#324) — never moving a neighbor. */
     let note: string
     let copyStuck: string[] = [] // #12
+    let copyKept: string[] = [] // PLANNER 5: ranked above the copy
     if (made.tag === 'work' && !week.isBackground(made)) {
       const d = driftReply(blocks, made, todayKey, minOfDay(now), prefs)
       blocks = d.blocks
       note = d.note
       copyStuck = d.stuckIds
+      copyKept = d.keptIds
     } else {
       const clash = week.isBackground(made)
         ? []
@@ -4945,9 +5049,13 @@ export const useMew = create<MewState>((set, get) => {
     }
     setBlocks(blocks)
     noteReferentId(made.id) // the fresh copy is now "it"
-    const copyAsk = copyStuck.length
-      ? offerDriftChoices([{ placedId: made.id, stuckIds: copyStuck }], todayKey)
-      : false
+    const copyAsk =
+      copyStuck.length || copyKept.length
+        ? offerDriftChoices(
+            [{ placedId: made.id, stuckIds: copyStuck, keptIds: copyKept }],
+            todayKey
+          )
+        : false
     const altOffered = copyAlt ? offerAlternative(made.id, copyAlt, todayKey, copyNotes) : false
     const when = copyKey === todayKey ? 'today' : fmtDowLong(copyKey)
     return `Copied — ${base} now also lives ${when} at ${fmtTime(startMin)}–${fmtTime(startMin + dur)}${copyNotes.length ? ` — ${notesText(copyNotes)}` : ''}.${copyAlt ? ` The other option is ${placementLabel(copyAlt, todayKey)}${altOffered ? ', one tap away on screen' : ''}.` : ''}${note}${copyAsk ? ' The options for that overlap are on screen.' : ''}`
@@ -5575,21 +5683,24 @@ export const useMew = create<MewState>((set, get) => {
     blocks = [...blocks, tail]
     let driftNote = ''
     let stuckIds: string[] = []
+    let keptIds: string[] = [] // PLANNER 5: ranked above the second part
     if (focusWork) {
       /* the held blocks stay where they are, and the notes below name them */
       const d = driftReply(blocks, tail, todayKey, minOfDay(now), prefs, true)
       blocks = d.blocks
-      driftNote = over.length ? d.driftNote : d.note
+      driftNote = over.length ? `${d.driftNote}${d.keptNote}` : d.note
       stuckIds = d.stuckIds
+      keptIds = d.keptIds
     }
     const paced = focusWork
       ? paceRest(blocks, [t.dayKey], todayKey, minOfDay(now), plannableOf(get().settings))
       : { blocks, notes: [] }
     if (owned) dismissExternal([t])
     setBlocks(paced.blocks)
-    const choices = stuckIds.length
-      ? offerDriftChoices([{ placedId: tail.id, stuckIds }], todayKey)
-      : false
+    const choices =
+      stuckIds.length || keptIds.length
+        ? offerDriftChoices([{ placedId: tail.id, stuckIds, keptIds }], todayKey)
+        : false
     const pacing = asideSentences(paced.notes)
     const onWhen = when === 'today' ? '' : ` on ${when}`
     const between = aroundName ? `, around ${aroundName}` : `, leaving ${gapName} free`
@@ -6934,8 +7045,10 @@ export const useMew = create<MewState>((set, get) => {
     const label = (k: string) =>
       k === todayKey ? 'today' : k === addDaysKey(todayKey, 1) ? 'tomorrow' : fmtDowLong(k)
     const shown = ranked.slice(0, 4)
+    /* PLANNER 5: what a planner rule says about a slot rides beside its reason */
     const top = shown.map(
-      (c) => `${label(c.dayKey)} ${fmtTime(c.startMin)}–${fmtTime(c.endMin)} (${c.why})`
+      (c) =>
+        `${label(c.dayKey)} ${fmtTime(c.startMin)}–${fmtTime(c.endMin)} (${c.why}${c.notes?.length ? `; ${notesText(c.notes)}` : ''})`
     )
     /* #22: an evening slot ranks low by design, so tomorrow can fill the list —
        when tonight still has room, say so, or the model reads it as held */
