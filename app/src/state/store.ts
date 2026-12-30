@@ -885,7 +885,9 @@ async function offerBackupAtStart(): Promise<void> {
    the store shows an offer and a hold the landing is about to answer, over
    tables it has already replaced. It waits by being asked again, never by awaiting: the
    reconcile that asks for one runs inside a put-back's landing, and would
-   wait on itself. This guards every vehicle and door, also one whose
+   wait on itself. Only the flush the shell asks for (the exit's, the
+   window's close) waits for that write to land (task 188 m4); nothing
+   inside a landing awaits it. This guards every vehicle and door, also one whose
    settings do not come through restoredSettings (the keys rule, the first
    guard, covers the ones that do). */
 let importsLanding = 0
@@ -898,11 +900,40 @@ async function whileLanding<T>(run: () => Promise<T>): Promise<T> {
     importsLanding--
     if (!importsLanding && backupAfterLanding) {
       backupAfterLanding = false
-      void backupToDisk().catch((err: unknown) =>
-        log.warn('backup/write', { note: 'will retry on the next change' }, err)
-      )
+      /* the write asked during the landing: its mark, set at the ask, ends
+         once this write lands (task 188 m4) */
+      void backupToDisk()
+        .catch((err: unknown) =>
+          log.warn('backup/write', { note: 'will retry on the next change' }, err)
+        )
+        .finally(backupLanded)
     }
   }
+}
+
+/* Task 188 m4: every backup write under way, whoever asked for it (the
+   30 s flush, the write a landing defers, the storage trouble line, a
+   put-back's end), so an exit waits for each of them. A write asked
+   during a landing counts from the ask. Writes go one at a time, in the
+   order asked, so the newest copy lands last. */
+let backupsUnderWay = 0
+let backupQueue: Promise<unknown> = Promise.resolve()
+let backupIdle: (() => void)[] = []
+function backupLanded(): void {
+  if (--backupsUnderWay) return
+  const waiting = backupIdle
+  backupIdle = []
+  for (const done of waiting) done()
+}
+/** Resolves once no backup write is under way: at once when none is. */
+function backupsLanded(): Promise<void> {
+  return backupsUnderWay ? new Promise((done) => backupIdle.push(done)) : Promise.resolve()
+}
+/** A write asked while an import lands: whileLanding writes it after. */
+function backupAfterTheLanding(): null {
+  if (!backupAfterLanding) backupsUnderWay++
+  backupAfterLanding = true
+  return null
 }
 
 /** The backup just written with the week on screen (its display path), or
@@ -910,10 +941,20 @@ async function whileLanding<T>(run: () => Promise<T>): Promise<T> {
 async function backupToDisk(): Promise<string | null> {
   /* a tab that follows writes nothing to the disk either (task 77) */
   if (!isTauri() || following) return null
-  if (importsLanding) {
-    backupAfterLanding = true
-    return null
+  if (importsLanding) return backupAfterTheLanding()
+  backupsUnderWay++
+  const write = backupQueue.then(() =>
+    following ? null : importsLanding ? backupAfterTheLanding() : writeBackupNow()
+  )
+  backupQueue = write.catch(() => undefined)
+  try {
+    return await write
+  } finally {
+    backupLanded()
   }
+}
+
+async function writeBackupNow(): Promise<string | null> {
   let settings = useMew.getState().settings
   if (settings.backupHold === 'offer') {
     if (settings.seedPrint && untouchedSeed(settings.seedPrint, useMew.getState())) return null
@@ -3202,17 +3243,24 @@ export const useMew = create<MewState>((set, get) => {
   /* the settings a backup carries (keys stripped), as last written */
   let backedSettings = ''
   const flushBackup = async () => {
-    if (!backupDirty || following) return
-    backupDirty = false
-    if (backupTimer) {
-      clearTimeout(backupTimer)
-      backupTimer = null
+    /* task 77: a tab that follows writes no backup */
+    if (following) return
+    if (backupDirty) {
+      backupDirty = false
+      if (backupTimer) {
+        clearTimeout(backupTimer)
+        backupTimer = null
+      }
+      try {
+        await backupToDisk()
+      } catch (err) {
+        log.warn('backup/write', { note: 'will retry on the next change' }, err)
+      }
     }
-    try {
-      await backupToDisk()
-    } catch (err) {
-      log.warn('backup/write', { note: 'will retry on the next change' }, err)
-    }
+    /* task 188 B2, m4: dirty is cleared as a write starts, so the flush
+       (the exit's) also waits for every write still under way, whoever
+       asked for it, a write a landing holds until it ends included */
+    await backupsLanded()
   }
   /** One write per quiet window (coalesced): 30 s after a write. PERF 22:
       every backup carries all of chat, so a chat line alone asks for one
@@ -3221,24 +3269,38 @@ export const useMew = create<MewState>((set, get) => {
   const queueBackup = (wait = 30_000) => {
     if (!isTauri() || following) return
     backupDirty = true
-    const due = Date.now() + wait
-    if (backupTimer) {
-      if (due >= backupDue) return
-      clearTimeout(backupTimer)
-    }
+    /* the sooner of the asks, on a timer armed afresh at each one, so the
+       backup that waits always has a live timer (task 188: under a hold the
+       way out leaves it waiting; a test harness that discards its pending
+       timers leaves no handle that could hold a later ask back). A time that
+       has passed while its timer had not run yet (a wake from sleep, a busy
+       thread) is still the sooner one, so that backup writes at once (n1) */
+    const now = Date.now()
+    const due = backupTimer ? Math.min(backupDue, now + wait) : now + wait
+    if (backupTimer) clearTimeout(backupTimer)
     backupDue = due
-    backupTimer = setTimeout(() => {
-      backupTimer = null
-      void flushBackup()
-    }, wait)
+    backupTimer = setTimeout(
+      () => {
+        backupTimer = null
+        void flushBackup()
+      },
+      Math.max(0, due - now)
+    )
   }
-  registerCloseFlush(() => backupDirty, flushBackup)
-  /* a reload and an update's restart write the backup that waits too. A
-     disk DS-1 holds (an offer open, or a backup kept first) stays as it is
-     for the start that reads it: the page that goes keeps no copy and moves
-     no offer through the shell (PERF 6: a reload is what brings the shell's
-     calls, and the start after it keeps and offers the backup) */
-  beforeLeave(() => (get().settings.backupHold ? Promise.resolve() : flushBackup()))
+  /* every way out (the window's close, the shell's exit, a reload, an
+     update's restart) writes the backup that waits. A disk DS-1 holds (an
+     offer open, or a backup kept first) stays as it is for the start that
+     reads it: the way out keeps no copy and moves no offer (#341's round 4
+     (e) for a reload; PERF 6: a reload is what brings the shell's calls, and
+     the start after it keeps and offers the backup). The shell's close and
+     exit carry the same check (task 188, the second of the two to land). A
+     write already under way still lands first (m4). */
+  const flushOnTheWayOut = () => (get().settings.backupHold ? backupsLanded() : flushBackup())
+  registerCloseFlush(
+    () => backupsUnderWay > 0 || (backupDirty && !get().settings.backupHold),
+    flushOnTheWayOut
+  )
+  beforeLeave(flushOnTheWayOut)
   queueBackupSoon = queueBackup
   /* DS-1: the backup door's own lines; a new offer answers any earlier one */
   sayBackup = (message, settled) => {
@@ -15060,13 +15122,23 @@ export const useMew = create<MewState>((set, get) => {
         /* update is a system offer, not an engine nudge — no outcome stats */
         case 'update:restart': {
           /* the restart waits for the store's writes and the backup, as a
-             reload does (PERF 22) */
+             reload does (PERF 22). Then the shell hands the staged update
+             over (it is MEW's no longer) and rejects with the installer's
+             own words, a string. On Windows, an installer that fails to
+             start after the exit routine restarts MEW at once (task 188),
+             and that start offers the update again. */
           void writesSettled()
             .then(() => applyUpdate())
             .catch((err) => {
+              const why =
+                typeof err === 'string' && err
+                  ? err
+                  : err instanceof Error
+                    ? err.message
+                    : 'the installer gave no reason'
               post([
                 mewMsg(
-                  `The restart didn't take — ${err instanceof Error ? err.message : 'unknown error'}. The update stays staged; relaunching will pick it up.`
+                  `The update is on hold: ${why}. MEW keeps this version running and offers the update again at its next start.`
                 ),
               ])
             })

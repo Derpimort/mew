@@ -269,6 +269,11 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
 - On the desktop, MEW runs once. Opening it again while it sits in the tray (the Start menu, a
   shortcut, the Dock, or the installer's "run now") brings the running window forward, and your
   brain keeps one MEW reading and writing it.
+- Quitting MEW from the tray or the macOS app menu writes the backup that waits first, then stops
+  MEW's brain and Claude Code, so nothing of MEW's keeps running after it. Installing an update does
+  the same before the installer starts. A Windows shutdown or a Quit from the macOS Dock stops them
+  too, and there the backup is the copy MEW last wrote. On Windows, ending MEW from Task Manager ends
+  its brain and Claude Code with it.
 - The sample history MEW 2026.9 and 2026.12 started each new profile with stays on this device when
   your memory moves into your brain. The move, a second device joining the same brain and the
   catch-up at connect leave those entries out; the overnight summary keeps them as they are; every
