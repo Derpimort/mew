@@ -699,8 +699,10 @@ const RUNS = new Set(
 )
 /* what quoted() writes for each of them: each name MEW gives a hostile event, with its
    calendar, and each brain line as the brain's. Only these count as quoted. */
+/* a title a row writes back from the set (a retitle that repeats the invite's words) */
+const ODD_RETITLED = `${ODD[0]} — prep`
 const QUOTED_FORMS = [
-  ...ODD.flatMap((t) =>
+  ...[...ODD, ODD_RETITLED].flatMap((t) =>
     NAME_FORMS.map((form) => modelTitle(block('q', t, 0, 30, 'cal-work'), CALENDARS, form(t)))
   ),
   ...ODD_BRAIN.map((line) => quoted('brain', line)),
@@ -870,16 +872,47 @@ describe('SEC 5b: the property, no run of 12 characters of outside text reaches 
     async (name) => {
       const calls = callsFor(name)
       expect(calls.length, `give the property a call for ${name}`).toBeGreaterThan(0)
-      /* a standing rule keeps the words the model wrote for it (here, a title it
-         copied): the model's, as its call's arguments are */
-      const model = name === 'remember' ? calls.map(([, args]) => String(args.match)) : []
+      /* remember: each rule's match is a title the model copied; the rulebook reads it
+         quoted (and after the calendar drops the event: the row below) */
       brain.lines = ODD_BRAIN
       await boot('key', oddWeek(), { brainOn: true })
-      const { results } = await turnSendsQuoted(name, calls, 'go ahead', [], model)
+      const { results } = await turnSendsQuoted(name, calls)
       expect(results).toHaveLength(calls.length)
-      await turnSendsQuoted(`${name}, the next turn`, [], 'thanks', [], model)
+      await turnSendsQuoted(`${name}, the next turn`, [], 'thanks')
     }
   )
+
+  it('a rule whose match repeats an invite keeps it quoted after the calendar drops the event', async () => {
+    await boot('key', oddWeek(), { brainOn: true })
+    await turnSendsQuoted('rules that repeat the invites', callsFor('remember'))
+    const marks = useMew
+      .getState()
+      .memory.flatMap((e) => (e.pref ? [[e.pref.match, e.pref.takenFrom] as const] : []))
+    /* every title of 12 characters or more is marked; 'today' is shorter than the run */
+    expect(marks).toEqual(ODD.map((t) => [t, t.length < 12 ? undefined : 'cal-work']))
+    /* the invites are withdrawn: the next sync takes every event out of the week */
+    useMew.setState((s) => ({ blocks: s.blocks.filter((b) => b.external == null) }))
+    await turnSendsQuoted('the next turn, the events gone', [], 'thanks')
+    const rule = `${modelTitle(block('q', ODD[0], 0, 30, 'cal-work'), CALENDARS)} → 45m`
+    expect(strings(wire.bodies.at(-1)?.system).join('\n')).toContain(rule)
+  })
+
+  it("a retitle that repeats the invite's words keeps them quoted; new words read as written", async () => {
+    await boot('key', oddWeek(), { brainOn: true })
+    const kept = ODD_RETITLED
+    await turnSendsQuoted('a retitle that repeats the invite', [
+      ['edit_block', { query: ODD[0], title: kept }],
+      ['edit_block', { query: ODD[1], title: 'Board prep' }],
+    ])
+    const { blocks } = useMew.getState()
+    expect(blocks.find((b) => b.id === 'odd0')).toMatchObject({
+      title: kept,
+      takenFrom: 'cal-work',
+    })
+    expect(blocks.find((b) => b.id === 'odd1')).toMatchObject({ title: 'Board prep' })
+    expect(blocks.find((b) => b.id === 'odd1')?.takenFrom).toBeUndefined()
+    await turnSendsQuoted('the next turn', [], 'thanks')
+  })
 
   /* every nudge kind, as a later turn's thread carries it. Each kind is built (its
      NudgeDef) about each of the Monday's hostile events, with the day's rituals

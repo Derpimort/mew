@@ -121,6 +121,10 @@ export const BASE_SCREENS: Record<string, string> = {
     '924fdfec9b99c423',
   'SEC 5b: the property, no run of 12 characters of outside text reaches the model unquoted > a change or read through split_block, and the next turn':
     'cf0380fe8bc341cc',
+  'SEC 5b: the property, no run of 12 characters of outside text reaches the model unquoted > a rule whose match repeats an invite keeps it quoted after the calendar drops the event':
+    'd897be72009d6fc5',
+  "SEC 5b: the property, no run of 12 characters of outside text reaches the model unquoted > a retitle that repeats the invite's words keeps them quoted; new words read as written":
+    'dc6abe6583b5b459',
   'SEC 5b: the property, no run of 12 characters of outside text reaches the model unquoted > every nudge kind about each hostile event, from its saved copy and as a line saved before it had one':
     'f33e851fd6be8220',
   "SEC 5b: the property, no run of 12 characters of outside text reaches the model unquoted > the keyless floor's lines about the hostile week reach a later keyed turn quoted":

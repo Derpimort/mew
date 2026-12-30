@@ -390,6 +390,9 @@ export interface PrefPayload {
   spec?: PrefSpec
   /** told by the owner, or offered from what they do and confirmed */
   source?: 'stated' | 'observed'
+  /** SEC 5b: the calendar whose event's words the match repeats (12 characters in a
+      row), set when it is remembered; the model reads that match quoted */
+  takenFrom?: string
 }
 
 export type MemoryKind =

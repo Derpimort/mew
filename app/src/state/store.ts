@@ -112,9 +112,12 @@ import { modelTitle, ownCopy, relink, wordsFrom } from '../domain/outsideText'
 import {
   aboutEvent,
   carrying,
+  markOf,
   modelCopy,
   outsideOf,
+  ruleLine,
   threadCopy,
+  titled,
   type Outside,
 } from '../domain/modelCopy'
 import { bareName } from '../domain/blockNames'
@@ -1250,14 +1253,18 @@ export function dragRulebook(): PrefPayload[] {
 /** the same rulebook, rendered for the context block: "match → value", in
     the positive wording (PLANNER slice 2). Priorities and budgets ride their
     own one-line blocks (<priorities>, <budgets>), so they are left out here. */
-export function prefLinesFrom(memory: MemoryEvent[], fromBrain: PrefPayload[] | null): string[] {
+export function prefLinesFrom(
+  memory: MemoryEvent[],
+  fromBrain: PrefPayload[] | null,
+  line: (p: PrefPayload) => string = prefLine
+): string[] {
   /* the prompt carries at most PREF_CAP rules (the merge already caps when
      brain records are off, so this changes nothing there); priorities and
      budgets ride their own context lines and take no cap slot */
   return activePrefsFrom(memory, fromBrain)
     .filter((p) => p.kind !== 'priority' && p.kind !== 'budget')
     .slice(0, PREF_CAP)
-    .map(prefLine)
+    .map(line)
 }
 
 /* Dev/design affordance: `?t=HH:MM` shifts the app clock so any moment of the
@@ -2498,7 +2505,12 @@ function clearingFor(
   return dayPlanner.clearingOf(blocks, d, id, to, todayKey)
 }
 
-function weekContext(s: MewState, recallLines: string[] = [], recallDegraded = false): WeekContext {
+function weekContext(
+  s: MewState,
+  recallLines: string[] = [],
+  recallDegraded = false,
+  ruleRead: (p: PrefPayload) => string = prefLine
+): WeekContext {
   const now = new Date(s.nowMs)
   const todayKey = dayKey(now)
   const live = liveNow(s.blocks, todayKey, minOfDay(now))
@@ -2557,7 +2569,7 @@ function weekContext(s: MewState, recallLines: string[] = [], recallDegraded = f
     recallLines,
     recallDegraded,
     brainOn: brainOn(),
-    prefLines: prefLinesFrom(s.memory, brainOn() ? brainPrefs : null),
+    prefLines: prefLinesFrom(s.memory, brainOn() ? brainPrefs : null, ruleRead),
     /* PLANNER slice 2: the ranking and the budgets, one line each */
     ...plannerContextLines(activePrefsFrom(s.memory, brainOn() ? brainPrefs : null)),
     /* the structured rulebook + open captures ride along un-rendered (#304):
@@ -8829,11 +8841,12 @@ export const useMew = create<MewState>((set, get) => {
     /* the span math lives in domain/preview.ts, so an edit chip's preview and
        the edit itself read one rule (a retime keeps the length) */
     const { startMin, endMin } = editedSpan(b, patch)
+    const own = ownCopy(b)
     return {
-      ...ownCopy(b),
+      ...own,
       startMin,
       endMin,
-      ...(patch.title ? { title: patch.title, takenFrom: undefined } : {}),
+      ...(patch.title ? titled(own, patch.title) : {}),
       ...(patch.tag ? { tag: patch.tag, tagBy: 'owner' as const } : {}),
       ...(patch.attention ? { attention: patch.attention } : {}),
       ...(patch.due != null ? { due: patch.due } : {}),
@@ -9005,11 +9018,12 @@ export const useMew = create<MewState>((set, get) => {
       endMin = startMin + week.duration(target) // retime keeps length
     }
     if (endMin <= startMin) endMin = startMin + 15
+    const own = ownCopy(target) // taken over — no longer the calendar's
     const next = {
-      ...ownCopy(target), // taken over — no longer the calendar's
+      ...own,
       startMin,
       endMin,
-      ...(patch.title ? { title: patch.title, takenFrom: undefined } : {}),
+      ...(patch.title ? titled(own, patch.title) : {}),
       ...(patch.tag ? { tag: patch.tag, tagBy: 'owner' as const } : {}),
       ...(patch.attention ? { attention: patch.attention } : {}),
       ...(patch.due != null ? { due: patch.due } : {}),
@@ -9038,7 +9052,10 @@ export const useMew = create<MewState>((set, get) => {
     return before && after && dayPlanner ? dayPlanner.standingChange(before, after) : ''
   }
 
-  function execRemember(pref: PrefPayload): string {
+  function execRemember(said: PrefPayload): string {
+    /* SEC 5b: a match that repeats a calendar's title keeps where its words came from */
+    const from = markOf(said.match, get().blocks)
+    const pref = from == null ? said : { ...said, takenFrom: from }
     /* the standing times before the change, for its receipt (task 100) */
     const before = standingNow()
     /* a priority at a rank is a move: the others shift around it in the same
@@ -11456,7 +11473,13 @@ export const useMew = create<MewState>((set, get) => {
           if (got == null) recallDegraded = true
           else recallLines = got
         }
-        const ctx = weekContext(get(), recallLines, recallDegraded)
+        /* SEC 5b: a rule whose match repeats a calendar's title reads it quoted (the
+           rulebook is the model's alone; the floor never shows these lines) */
+        const outside = outsideNow()
+        const { calendars } = get().settings
+        const ctx = weekContext(get(), recallLines, recallDegraded, (p) =>
+          ruleLine(p, calendars, outside)
+        )
         const thread = buildThread(get().chat)
         /* #96: the rules floor counts day words ("on thursday") from the SAME clock
            every executor resolves them against — never the wall clock beside it */

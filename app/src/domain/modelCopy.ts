@@ -8,8 +8,9 @@
 
 import { NAME_FORMS } from './blockNames'
 import { modelTitle, wordsFrom } from './outsideText'
+import { prefLine, prefValueText } from './planPrefs'
 import { quoted } from './quoted'
-import type { Block, ConnectedCalendar } from './types'
+import type { Block, ConnectedCalendar, PrefPayload } from './types'
 
 /** Outside text, by its words in lower case, each with the form the model reads. */
 export type Outside = ReadonlyMap<string, string>
@@ -147,6 +148,44 @@ export function leaks(copy: string, outside: Outside): boolean {
   for (let i = 0; i + LEAK_RUN <= rest.length; i++)
     if (runs.has(rest.slice(i, i + LEAK_RUN))) return true
   return false
+}
+
+/* whether a text repeats LEAK_RUN characters in a row of an outside title */
+function repeats(title: string, text: string): boolean {
+  const old = title.toLowerCase()
+  const low = text.toLowerCase()
+  for (let i = 0; i + LEAK_RUN <= old.length; i++)
+    if (low.includes(old.slice(i, i + LEAK_RUN))) return true
+  return false
+}
+
+/** A block's new title, and whether it keeps the mark of where its old words came
+    from: it does while it repeats LEAK_RUN characters in a row of them (the invite's
+    words written back are still the invite's), and words of its own drop it. */
+export function titled(b: Block, title: string): Pick<Block, 'title' | 'takenFrom'> {
+  return { title, takenFrom: repeats(b.title, title) ? b.takenFrom : undefined }
+}
+
+/** The calendar whose event a text repeats LEAK_RUN characters in a row of, if any. A
+    standing rule keeps it as its mark, so its match reads quoted after the event goes. */
+export function markOf(text: string, blocks: readonly Block[]): string | undefined {
+  for (const b of blocks) {
+    const from = wordsFrom(b)
+    if (from != null && repeats(b.title, text)) return from
+  }
+  return undefined
+}
+
+/** A standing rule as the model reads it: a marked match as its calendar's quoted
+    text, never a line of the rulebook, and the rest through modelCopy. */
+export function ruleLine(
+  p: PrefPayload,
+  calendars: readonly ConnectedCalendar[],
+  outside: Outside
+): string {
+  if (p.takenFrom == null) return modelCopy(prefLine(p), outside)
+  const match = modelTitle({ title: p.match, takenFrom: p.takenFrom }, calendars)
+  return `${match} → ${modelCopy(prefValueText(p), outside)}`
 }
 
 /** What a line is about, when it is about an outside thing: the forms the model reads

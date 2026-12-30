@@ -15,7 +15,7 @@ const named = (name: string) => quoted('', name).slice('[] '.length)
     as it is. `title` is the words to show (the whole title unless a reader shortens
     it). */
 export function modelTitle(
-  b: Block,
+  b: Pick<Block, 'title' | 'external' | 'takenFrom'>,
   calendars: readonly ConnectedCalendar[],
   title = b.title
 ): string {

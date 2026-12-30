@@ -108,7 +108,8 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   a change says back ("Moved — … now lives Friday", a clash, a split, a batch), in the earlier
   messages a later turn carries (a heads-up's recalled lines included), and for an event MEW took
   as your own copy by moving, editing, merging or copying it, whose title someone else still
-  wrote. What you read on screen is unchanged.
+  wrote (until it is renamed in new words). A standing rule that repeats an event's title reads
+  it quoted too, after the event is gone. What you read on screen is unchanged.
 - An ask now lands even when the day you named is full. "Block 1h for taxes today" at 22:00 holds
   22:00–23:00, says it runs 30 minutes past your usual end, and puts tomorrow morning beside it as
   one tap; that tap moves the same block, and one undo brings it back. Moves, copies, the inbox,
