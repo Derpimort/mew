@@ -166,6 +166,19 @@ describe('PLANNER slice 6 — the day planner loads after first paint', () => {
       const receipt = s.chat.filter((m) => m.role === 'mew').find((m) => /paperwork/.test(m.body))
       expect(receipt?.body).toContain('Lunch still shares that time')
       expect(s.chat.some((m) => m.choices?.some((c) => c.id === 'drift-back'))).toBe(false)
+      /* task 105 round 1 (lazy-load rule 7): the line names the overlap and
+         that a reload brings the planner, with the "reload MEW" chip; it
+         gives no reason the mover never weighed */
+      const line =
+        'Lunch and paperwork share 12:00–12:45 for now. The day planner is one reload away: reloading MEW brings it, and Lunch stays as it is.'
+      const reload = s.chat.find((m) => m.nudgeType === 'reload')
+      expect(reload?.body).toBe(line)
+      expect(reload?.actions?.map((a) => a.label)).toEqual(['reload MEW'])
+      expect(line).not.toMatch(NEGATION)
+      expect(s.chat.map((m) => m.body).join('\n')).not.toMatch(
+        /nearby slots|options for that overlap/
+      )
+      expect(s.chat.some((m) => m.choices?.some((c) => c.id === 'keep'))).toBe(false)
     } finally {
       vi.doUnmock('../../domain/dayProposal')
     }

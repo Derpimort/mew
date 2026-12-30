@@ -1549,8 +1549,8 @@ let dayPlanner: typeof import('../domain/dayProposal') | null = null
 /** what a failed planner load tells the owner (lazy-load rule 7, the
     manager's ruling on reviewer-gate's line): a reload is the way through,
     and the day it was asked about stays as it is */
-const plannerReload = (word: string) =>
-  `The day planner is one reload away: reloading MEW brings it, and ${word} stays as it is.`
+const plannerReload = (word: string, many = false) =>
+  `The day planner is one reload away: reloading MEW brings it, and ${word} ${many ? 'stay as they are' : 'stays as it is'}.`
 let dayPlannerLoad: Promise<void> | null = null
 
 /** Load the day planner once; a failed chunk load tries again on the next
@@ -3472,6 +3472,22 @@ export const useMew = create<MewState>((set, get) => {
             b.endMin > placed.startMin
         )
       if (!flex.length) continue // resolved in the meantime — nothing to ask
+      /* task 105 round 1 (lazy-load rule 7): with the mover's chunk out,
+         nothing was tried, so no reason is given: the line names the overlap
+         and says a reload brings the planner, with the "reload MEW" chip */
+      if (!dayPlanner) {
+        const names = flex.map(base)
+        const from = Math.max(placed.startMin, Math.min(...flex.map((b) => b.startMin)))
+        const to = Math.min(placed.endMin, Math.max(...flex.map((b) => b.endMin)))
+        const msg = reloadOffer(
+          uid(),
+          `${andList([...names, base(placed)])} share ${fmtTime(from)}\u2013${fmtTime(to)} for now. ${plannerReload(andList(names), names.length > 1)}`,
+          nowFn()
+        )
+        if (turnInFlight) pendingDriftMsgs.push(msg)
+        else queueMicrotask(() => post([msg]))
+        continue
+      }
       const choices: ChatChoice[] = []
 
       /* shift the work: its next clean slot at or after where it asked to be */
