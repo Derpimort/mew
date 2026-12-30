@@ -219,26 +219,28 @@ const week = () => [
 ]
 
 describe('#116 — a placement MEW times never starts in the past', () => {
-  it('at 20:46 "block 2h for writing": nothing lands this morning; it lands tonight, tomorrow one tap away', async () => {
+  it('at 20:46 "block 2h for writing": nothing lands this morning; it lands tomorrow, tonight one tap away', async () => {
     await fresh(week())
     clock(20, 46)
     const before = onToday().map((b) => b.id)
     await say('block 2h for writing')
     await settle()
-    /* still ahead of the clock, past the usual 22:30, never in the morning */
+    /* task 101: tonight holds no 2 h inside the hours, so the nearest day
+       with room takes it, and tonight past the usual 22:30 is the one tap;
+       never this morning */
     expect(titled('writing').map((b) => [b.dayKey, b.startMin, b.endMin])).toEqual([
-      [TODAY, 21 * 60, 23 * 60],
+      [WED, 10 * 60 + 30, 12 * 60 + 30],
     ])
     const writing = titled('writing')[0]
-    expect(onToday().map((b) => b.id)).toEqual([...before, writing.id]) // no breather tucked in
+    expect(onToday().map((b) => b.id)).toEqual(before)
     expect(chat().some((m) => /runs 30 min past your usual 22:30/.test(m.body))).toBe(true)
     const offer = chipMsgs().at(-1)!
-    expect(offer.choices!.map((c) => c.label)).toEqual(['tomorrow 10:30 instead', 'keep 21:00'])
+    expect(offer.choices!.map((c) => c.label)).toEqual(['today 21:00 instead', 'keep 10:30'])
     await useMew.getState().pickChoice(offer.id, offer.choices![0].id)
     await settle()
-    /* the same block moves */
+    /* the same block moves, still ahead of the clock */
     expect(titled('writing').map((b) => [b.id, b.dayKey, b.startMin, b.endMin])).toEqual([
-      [writing.id, WED, 10 * 60 + 30, 12 * 60 + 30],
+      [writing.id, TODAY, 21 * 60, 23 * 60],
     ])
   })
 
@@ -250,7 +252,7 @@ describe('#116 — a placement MEW times never starts in the past', () => {
     const offer = chipMsgs().at(-1)!
     await useMew.getState().pickChoice(offer.id, offer.choices![1].id)
     await settle()
-    expect(titled('writing').map((b) => [b.dayKey, b.startMin])).toEqual([[TODAY, 21 * 60]])
+    expect(titled('writing').map((b) => [b.dayKey, b.startMin])).toEqual([[WED, 10 * 60 + 30]])
   })
 
   it('"tonight" too', async () => {
@@ -281,14 +283,12 @@ describe('#116 — a placement MEW times never starts in the past', () => {
     clock(9, 40)
     await say('block 1h for reading')
     await settle()
-    /* it lands tonight, after the deck, never in the hour already gone */
-    expect(
-      titled('reading')
-        .filter((b) => b.dayKey === TODAY)
-        .map((b) => [b.startMin, b.endMin])
-    ).toEqual([[22 * 60 + 30, 23 * 60 + 30]])
+    /* never in the hour already gone: it lands on the nearest day with room,
+       and tonight after the deck is the one tap (task 101) */
+    expect(titled('reading').filter((b) => b.dayKey === TODAY)).toEqual([])
+    expect(titled('reading').map((b) => b.dayKey)).toEqual([WED])
     expect(chipMsgs().at(-1)!.body).toMatch(
-      /^reading is held today 22:30–23:30 \(past your usual 22:30\), and tomorrow /
+      /^reading is held tomorrow [0-9:]+–[0-9:]+ \(the nearest day with room\), and today 22:30–23:30 is the other option \(past your usual 22:30\)\.$/
     )
   })
 
@@ -299,12 +299,11 @@ describe('#116 — a placement MEW times never starts in the past', () => {
     useMew.setState({ nowMs: TUE(6, 30).getTime(), lastActivityMs: TUE(6, 30).getTime() })
     await say('block 1h for reading')
     await settle()
-    /* nothing before the plannable start: the first free air past the deck */
-    expect(
-      titled('reading')
-        .filter((b) => b.dayKey === TODAY)
-        .map((b) => b.startMin)
-    ).toEqual([22 * 60 + 30])
+    /* nothing before the plannable start: the nearest day with room, and
+       the first free air past the deck is the one tap (task 101) */
+    expect(titled('reading').filter((b) => b.dayKey === TODAY)).toEqual([])
+    expect(titled('reading')[0].startMin).toBeGreaterThanOrEqual(8 * 60)
+    expect(chipMsgs().at(-1)!.body).toMatch(/and today 22:30–23:30 is the other option/)
   })
 
   it('keyed: work logged on a day already gone gets no breather there', async () => {

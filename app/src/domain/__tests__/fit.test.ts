@@ -13,7 +13,7 @@ describe('PLANNER slice 3 — does the day fit?', () => {
   it('the neutral reference fixture fits at its minimums with zero slack and runs 2h over at its maximums', () => {
     const r = fitCheck(DAY, TUE, RULES, HOURS)
     expect(r.line).toBe(
-      'has room at your minimums, with no time left over; at your maximums it runs 2 hours over'
+      'has room at your minimums, filling your hours exactly; at your maximums it runs 2 hours over'
     )
     expect(r).toMatchObject({
       availableMin: 990,
@@ -62,7 +62,7 @@ describe('PLANNER slice 3 — does the day fit?', () => {
       maxDemandMin: 525,
     })
     expect(r.line).toBe(
-      'has room at your minimums, with no time left over; at your maximums it runs 45 min over'
+      'has room at your minimums, filling your hours exactly; at your maximums it runs 45 min over'
     )
   })
 
@@ -156,7 +156,9 @@ describe('PLANNER slice 3 — does the day fit?', () => {
     expect(fitLine(990, 600, 800, true)).toBe(
       'has room for your maximums: about 3h 15m free around your blocks'
     )
-    expect(fitLine(990, 600, 990, true)).toBe('has room for your maximums, with no time left over')
+    expect(fitLine(990, 600, 990, true)).toBe(
+      'has room for your maximums, filling your hours exactly'
+    )
     expect(fitLine(990, 960, 1035, true)).toBe(
       'has room at your minimums, with 30 min free; at your maximums it runs 45 min over'
     )
@@ -210,6 +212,31 @@ describe('task 101 — the fit check tells the truth about a bent day', () => {
       /^runs 1h 30m past 22:00, and paperwork and budget review share 2 hours; counting those inside your hours, it /
     )
     expect(r.line).not.toMatch(/^fits|^has room/)
+  })
+
+  it("the walk's Friday after the drag, block for block: 165 block-minutes past 22:00 and 120 shared, counted and said", () => {
+    const day = [
+      on('Personal time', at(6, 45), at(8, 15)),
+      on('team sync', at(9), at(12)),
+      on('fitness', at(12, 5), at(13, 5)),
+      on('Breather', at(13, 15), at(13, 30)),
+      on('report', at(13, 30), at(15, 30)),
+      on('Lunch', at(15, 30), at(16, 30)),
+      on('Gaming', at(16, 45), at(17, 30)),
+      on('Dinner', at(18, 30), at(19, 30)),
+      on('partner time', at(19, 30), at(20, 30)),
+      on('paperwork', at(20, 30), at(23, 30)),
+      on('budget review', at(21, 15), at(23, 15)),
+    ]
+    const r = fitCheck(day, FRI, [], HOURS)
+    /* paperwork's 90 and budget review's 75 past 22:00 are 165 block-minutes:
+       on the clock the day runs to 23:30, 90 past, and the other 75 are inside
+       the 120 the two share. Both are counted in what the day is asked to hold */
+    expect(r).toMatchObject({ pastEndMin: 90, sharedMin: 120 })
+    expect(r.minDemandMin - r.heldMin).toBe(165 + 45)
+    expect(r.line).toMatch(
+      /^runs 1h 30m past 22:00, and paperwork and budget review share 2 hours; counting those inside your hours, it /
+    )
   })
 
   it('time before the hours start is said too, and a day with no bend reads as before', () => {

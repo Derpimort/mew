@@ -1,0 +1,70 @@
+/* Task 101: the order of choices for an over-full day's ask, pure (askOrder):
+   an offered slot is real — still ahead, clear of the owner's anchors, and
+   clear of what the same reply placed or offered. */
+
+import { describe, expect, it } from 'vitest'
+import { isReal, orderAsk } from '../askOrder'
+import type { PlanCtx } from '../placement'
+import type { PrefPayload } from '../types'
+import { at, block, HOURS, rule } from './referenceDay'
+
+const TUE = '2026-06-09'
+const WED = '2026-06-10'
+const THU = '2026-06-11'
+const said = (kind: PrefPayload['kind'], match: string, value: string): PrefPayload => ({
+  kind,
+  match,
+  value,
+  stated: `${match} ${value}`,
+})
+/* fitness at 5:45 for an hour, taught the keyless way: an anchor to the planner */
+const PREFS: PrefPayload[] = [
+  rule('priority', 'fitness', { t: 'priority', rank: 1 }),
+  said('time-default', 'fitness', 'starts 05:45'),
+  said('duration-default', 'fitness', '60m'),
+]
+const ctx = (nowMin = at(9)): PlanCtx => ({ todayKey: TUE, nowMin, hours: HOURS, prefs: PREFS })
+/* today held to the end of the hours; tomorrow free only before 8:30 */
+const WEEK = [
+  block('Workshop', at(9), at(22), { dayKey: TUE }),
+  block('Workshop', at(8, 30), at(22), { dayKey: WED }),
+]
+const ask = { title: 'partner time', tag: 'private' as const, durationMin: 180 }
+const overFitness = (p: { dayKey: string; startMin: number; endMin: number } | null) =>
+  !!p && p.startMin < at(6, 45) && p.endMin > at(5, 45)
+
+describe('task 101 — an offered slot is real', () => {
+  it("tomorrow's only free 3 h sits on fitness's anchor: neither the act nor the offer takes it", () => {
+    const o = orderAsk(WEEK, ask, { dayKey: TUE }, ctx())
+    expect(o.best).toMatchObject({ dayKey: THU, tier: 'other-day' })
+    expect(overFitness(o.best)).toBe(false)
+    expect(o.alternative).not.toBeNull()
+    expect(o.alternative!.dayKey === WED && overFitness(o.alternative)).toBe(false)
+  })
+
+  it('an offer the same reply already made is never offered twice', () => {
+    const first = orderAsk(WEEK, ask, { dayKey: TUE }, ctx())
+    const next = orderAsk(WEEK, ask, { dayKey: TUE }, ctx(), [first.alternative!])
+    expect(next.alternative).not.toMatchObject({
+      dayKey: first.alternative!.dayKey,
+      startMin: first.alternative!.startMin,
+    })
+  })
+
+  it('a slot already gone, over an anchor, or over what the reply took is not real', () => {
+    /* today before the clock (9:00) has gone by */
+    expect(isReal({ dayKey: TUE, startMin: at(7), endMin: at(8, 30) }, ask, ctx())).toBe(false)
+    expect(isReal({ dayKey: TUE, startMin: at(7), endMin: at(8, 30) }, ask, ctx(at(6)))).toBe(true)
+    expect(isReal({ dayKey: WED, startMin: at(5, 30), endMin: at(8, 30) }, ask, ctx())).toBe(false)
+    expect(isReal({ dayKey: WED, startMin: at(6, 45), endMin: at(8, 30) }, ask, ctx())).toBe(true)
+    expect(
+      isReal({ dayKey: WED, startMin: at(6, 45), endMin: at(8, 30) }, ask, ctx(), [
+        { dayKey: WED, startMin: at(8), endMin: at(9) },
+      ])
+    ).toBe(false)
+    /* fitness itself may sit on its own anchor */
+    expect(
+      isReal({ dayKey: WED, startMin: at(5, 45), endMin: at(6, 45) }, { title: 'fitness' }, ctx())
+    ).toBe(true)
+  })
+})

@@ -456,7 +456,7 @@ export function proposeDay(
     const spare = fit.availableMin - taken - (fit.pastEndMin + fit.beforeStartMin + fit.sharedMin)
     if (fit.ended || spare < 0) return fit.line
     const left =
-      spare > 0 ? `: ${aboutText(spare)} free around your blocks` : ', with no time left over'
+      spare > 0 ? `: ${aboutText(spare)} free around your blocks` : ', filling your hours exactly'
     return bentLine(
       fit,
       ctx.hours,
@@ -576,3 +576,6 @@ export { piecesLine } from './plannerTerms'
 export { asPlannerPrefs, standingTimes, standingChange } from './standing'
 /* task 132: a series' receipts and where it lands on another standing thing */
 export { breatherNotes, oneOffLine, removedNames, seriesMove, seriesOffer } from './seriesWords'
+/* task 101: where an over-full day's ask lands, and whether an offer is real */
+export { bendsFor, isReal, orderAsk, realOffers } from './askOrder'
+export { weekFitReply } from './weekFit'

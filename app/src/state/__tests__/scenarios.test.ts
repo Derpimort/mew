@@ -6109,8 +6109,9 @@ describe('#293 — plan mode scenario picker', () => {
        (before, two "couldn't hold — the day is full" while 18:30–22:30 sat
        empty) and the day-load kindness line leads the reply. #116: the sixth
        has no hour left inside today's hours from 9:40, and it is never
-       back-filled into 8:00–9:00, which had already gone by. PLANNER slice 1:
-       it lands tonight past the usual end, tomorrow one tap away */
+       back-filled into 8:00–9:00, which had already gone by. Task 101: it
+       lands on the nearest day with room, tonight past the usual end one tap
+       away */
     expect(lastMsg().body).toMatch(
       /^that's \S+h of work against your usual \S+ — want me to keep it kind\?$/
     )
@@ -6124,15 +6125,17 @@ describe('#293 — plan mode scenario picker', () => {
         .getState()
         .blocks.filter((b) => b.title === 'reading time')
         .map((b) => [b.dayKey, b.startMin, b.endMin])
-    ).toEqual([[dayKey(TUE(9, 40)), 22 * 60 + 30, 23 * 60 + 30]])
+    ).toEqual([[addDaysKey(dayKey(TUE(9, 40)), 1), 12 * 60, 13 * 60]])
     expect(
       chat().some((m) =>
-        m.body.includes('today 22:30–23:30 is held for reading time — past your usual 22:30;')
+        m.body.includes(
+          'Wednesday 12:00–13:00 is held for reading time — the nearest day with room; the other option is today 22:30–23:30'
+        )
       )
     ).toBe(true)
     expect(
       chat().some((m) =>
-        m.choices?.some((c) => c.appliesPreview && c.label.startsWith('tomorrow '))
+        m.choices?.some((c) => c.appliesPreview && c.label === 'today 22:30 instead')
       )
     ).toBe(true)
 

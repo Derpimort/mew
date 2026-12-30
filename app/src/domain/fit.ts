@@ -1,7 +1,7 @@
 /* The fit check (PLANNER slice 3, design 1.2) — pure. Does a day hold what the
    owner asked of it? Two sums against the plannable hours: every flexible
    piece at its shortest, and every one at its longest. "Has room at your
-   minimums, with no time left over; at your maximums it runs 2 hours over" is
+   minimums, filling your hours exactly; at your maximums it runs 2 hours over" is
    the answer, a plain calculation for the model and the person, said as a plan
    (to the quarter hour). Time a block holds past the hours and time two blocks
    share are the day's bends: counted, and said first (task 101). It informs;
@@ -256,7 +256,7 @@ export function fitCheck(
 export function aboutText(min: number): string {
   const m = Math.max(0, Math.round(min))
   const q = Math.round(m / 15) * 15
-  if (q === 0) return m === 0 ? 'no time' : 'a few minutes'
+  if (q === 0) return m === 0 ? '0 min' : 'a few minutes'
   const h = Math.floor(q / 60)
   const r = q % 60
   const text = q < 60 ? `${q} min` : r ? `${h}h ${r}m` : `${h} hour${h === 1 ? '' : 's'}`
@@ -303,13 +303,13 @@ export function fitLine(
       return `runs ${aboutText(minDemandMin - availableMin)} past your hours`
     return availableMin > minDemandMin
       ? `has room: ${free(availableMin - minDemandMin)}`
-      : 'has room for your blocks, with no time left over'
+      : 'has room for your blocks, filling your hours exactly'
   }
   if (maxDemandMin <= availableMin)
     return availableMin > maxDemandMin
       ? `has room for your maximums: ${free(availableMin - maxDemandMin)}`
-      : 'has room for your maximums, with no time left over'
+      : 'has room for your maximums, filling your hours exactly'
   if (minDemandMin <= availableMin)
-    return `has room at your minimums, with ${availableMin > minDemandMin ? `${aboutText(availableMin - minDemandMin)} free` : 'no time left over'}; at your maximums it runs ${aboutText(maxDemandMin - availableMin)} over`
+    return `has room at your minimums, ${availableMin > minDemandMin ? `with ${aboutText(availableMin - minDemandMin)} free` : 'filling your hours exactly'}; at your maximums it runs ${aboutText(maxDemandMin - availableMin)} over`
   return `runs ${aboutText(minDemandMin - availableMin)} over at your minimums and ${aboutText(maxDemandMin - availableMin)} over at your maximums; trimming the lowest priority first makes room`
 }

@@ -217,6 +217,29 @@ describe('PLANNER slice 6 — the day planner loads after first paint', () => {
     }
   })
 
+  it('while the planner chunk is out, "does my week fit?" says the reload line, and an over-full ask still lands with its other option (task 101)', async () => {
+    vi.doMock('../../domain/dayProposal', () => {
+      throw new Error('chunk load failed')
+    })
+    try {
+      const { useMew } = await coldStore(TUE(21, 50), true)
+      const mewSaid = () => useMew.getState().chat.filter((m) => m.role === 'mew')
+      await useMew.getState().speak('does my week fit?')
+      const line = mewSaid().at(-1)!.body
+      expect(line).toBe(
+        'The day planner is one reload away: reloading MEW brings it, and your week stays as it is.'
+      )
+      expect(line).not.toMatch(NEGATION)
+      /* the main-bundle order: the nearest day with room, tonight one tap away */
+      await useMew.getState().speak('block 2h for writing today')
+      const writing = useMew.getState().blocks.filter((b) => b.title === 'writing')
+      expect(writing.map((b) => b.dayKey)).toEqual(['2026-06-10'])
+      expect(mewSaid().some((m) => /is the other option/.test(m.body))).toBe(true)
+    } finally {
+      vi.doUnmock('../../domain/dayProposal')
+    }
+  })
+
   it('a series made while the planner chunk fails says its clash once a later load lands (task 132)', async () => {
     let fail = true
     vi.doMock('../../domain/dayProposal', async (importOriginal) => {

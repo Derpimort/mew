@@ -233,7 +233,7 @@ describe('task 101 — the three Friday asks land by the order of choices', () =
     /* the late slot is the offer, never the act: Friday past the day's end */
     const review = mew().find((m) => m.body.startsWith('budget review is held'))!.body
     expect(review).toMatch(
-      /and Friday 21:15–23:15 is the other option \(runs 75 min past your usual 22:00\)/
+      /and Friday 21:15–23:15 is the other option \(runs 75 min past your usual 22:00; after your 16:45 stop\)\.$/
     )
   })
 })

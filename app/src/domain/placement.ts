@@ -8,9 +8,13 @@
    placementsFor walks four tiers, best first, and stops at the first that has
    room:
      1. fits        free air in the asked span, inside the owner's hours
-     2. past-hours  free air on the asked day, running past the owner's hours
-     3. other-day   the nearest other day with room (its top-ranked slot)
+     2. other-day   the nearest other day with room (its top-ranked slot)
+     3. past-hours  free air on the asked day, running past the owner's hours
      4. shares      the asked day, sharing time with own flexible work
+   (task 101: the late slot is the offer, not the act. An ask that names a
+   part of the day, "tonight", keeps past-hours second, by the ruling on
+   #248.) With the planner chunk in, a new ask takes askOrder's fuller order:
+   the work stop, and a lower piece's time before another day.
    The best placement is the first tier that has one; the alternative is the
    first placement of any later tier, so it is a different kind of answer
    (tonight past the usual end, or tomorrow morning), never a near-twin slot.
@@ -33,7 +37,8 @@ const DAY_MIN = 24 * 60
 /** the other-day tier looks this many days past the asked day */
 const OTHER_DAY_REACH = 7
 
-export type PlacementTier = 'fits' | 'past-hours' | 'other-day' | 'shares'
+/** `yields`: a lower-ranked or skippable piece gives its time (task 101, askOrder) */
+export type PlacementTier = 'fits' | 'past-hours' | 'other-day' | 'shares' | 'yields'
 
 export interface Placement extends SlotCandidate {
   tier: PlacementTier
@@ -404,7 +409,13 @@ export function placementsFor(
   scope: AskScope,
   ctx: PlanCtx
 ): Placements {
-  const tiers = placementTiers(blocks, q, scope, ctx)
+  const [fits, pastHours, otherDay, shares] = placementTiers(blocks, q, scope, ctx)
+  /* task 101: the nearest day with room comes before running past the hours,
+     so the late slot is the offer, not the act; an ask that names a part of
+     the day keeps its own order (the manager's ruling on #248) */
+  const tiers = scope.dayBound
+    ? [fits, pastHours, otherDay, shares]
+    : [fits, otherDay, pastHours, shares]
   const at = tiers.findIndex((t) => t.length > 0)
   if (at < 0) return { best: null, alternative: null }
   const best = tiers[at][0]

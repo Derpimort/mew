@@ -44,6 +44,8 @@ export type PlacementNoteKind =
   | 'length'
   /** PLANNER 8: the place sits before the block the owner's "X after Y" puts first */
   | 'order'
+  /** task 101: a lower-ranked or skippable piece rests so the ask fits */
+  | 'yields'
 
 export interface PlacementNote {
   kind: PlacementNoteKind
