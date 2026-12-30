@@ -457,13 +457,15 @@ describe("task 186: the first start's fill says what it added", () => {
     expect(gymDays()).toHaveLength(63)
   })
 
-  /* review M1: "this & following" gives the tail a new id and no mark */
+  /* review M1: "this & following" gives the tail a new id and no mark. Made
+     at the first Monday, the head keeps no block, the case a reading through
+     the head's first day would miss */
   it('a series split here, then a start a week later: the tail fills on, and no line', async () => {
     await makeGym()
     const was = gyms()[0].recurringBlockId
     await runTool(
       'edit_block',
-      { query: 'Gym', at: '18:00', scope: 'following' },
+      { query: 'Gym', startMin: 18 * 60, endMin: 19 * 60, scope: 'following' },
       await makeExecutor()
     )
     /* the split was made: a series of its own, at 18:00 */
