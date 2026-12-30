@@ -978,14 +978,23 @@ describe('SEC 3 (B4): on every tool’s tap, what reaches the chat is MEW’s ow
   })
 
   it.each(CHANGING)('%s', async (name) => {
-    /* task 78 (m7): a clear with no scope it reads is no offer: it runs,
-       clears nothing and asks which (web-gate.test.ts), so its bare call
-       has no tap to read here */
-    const bare = name === 'propose_day' ? { apply: true } : name === 'clear_blocks' ? null : {}
-    for (const input of bare ? [ACTING[name], bare] : [ACTING[name]]) {
+    const bare = name === 'propose_day' ? { apply: true } : {}
+    for (const input of [ACTING[name], bare]) {
       await boot('key')
       const exec = makeExecutor()
       exec.markSearched!()
+      /* task 78 (m7): a clear with no scope it reads is no offer: it runs,
+         clears nothing and asks which, so its bare call leaves no tap */
+      if (name === 'clear_blocks' && input === bare) {
+        const [before, rows] = [week(), useMew.getState().chat.length]
+        expect(await runTool(name, input, exec)).toBe(
+          'Say which to clear: today, tomorrow, the rest of this week or everything upcoming.'
+        )
+        expect(offers()).toEqual([])
+        expect(week()).toEqual(before)
+        expect(useMew.getState().chat.length).toBe(rows)
+        continue
+      }
       const forModel = await runTool(name, input, exec)
       expect(forModel).toContain('Offered to the owner')
       const rows = useMew.getState().chat.length
