@@ -46,6 +46,7 @@ const desktopFake = {
   backup: null as string | null,
   backupDate: null as string | null,
   written: [] as string[],
+  safety: null as string | null,
   updateReady: null as ((v: string) => void) | null,
   applied: 0,
   brain: null as { url: string; token: string } | null,
@@ -62,6 +63,7 @@ const desktopFake = {
     this.backup = null
     this.backupDate = null
     this.written = []
+    this.safety = null
     /* updateReady/brainReady/brainBeat/shellTick/trayAction survive reset:
        the real listeners register once per app process and outlive any data
        wipe — the fake models that lifetime */
@@ -151,13 +153,21 @@ vi.mock('../../adapters/desktop', () => ({
   writeBackup: async (json: string) => {
     desktopFake.written.push(json)
   },
-  /* the store registers this once during its module init (before this file's
-     consts exist — hence the hoisted ref, same as brainCfg); afterEach invokes
-     it to model the shell's on-close backup flush */
-  registerCloseFlush: (_dirty: () => boolean, flush: () => Promise<void>) => {
-    closeFlushRef.current = flush
+  /* the store registers its backup flush once during its module init (before
+     this file's consts exist — hence the hoisted ref, same as brainCfg), and
+     the brain outbox its own on first boot; like the shell, every registered
+     hook runs on close, and only when it says it has something waiting.
+     afterEach invokes them to model the window closing */
+  registerCloseFlush: (dirty: () => boolean, flush: () => Promise<void>) => {
+    closeFlushRef.all.push({ dirty, flush })
   },
   backupPath: () => 'Documents/MEW/mew-backup.json',
+  /* MEMORY S6: the copy kept before the move, written once */
+  safetyBackupPath: () => 'Documents/MEW/mew-backup-before-brain.json',
+  writeSafetyBackup: async (json: () => Promise<string>) => {
+    desktopFake.safety ??= await json()
+    return true
+  },
   openBackupFolder: async () => {},
   onUpdateReady: (cb: (v: string) => void) => {
     desktopFake.updateReady = cb
@@ -209,8 +219,11 @@ vi.mock('../../adapters/calendar/google', () => ({
 const brainCfg = vi.hoisted(() => ({
   current: null as { url(): string; token(): string; enabled(): boolean } | null,
 }))
-/* the store's on-close backup flush — captured at store module init */
-const closeFlushRef = vi.hoisted(() => ({ current: null as (() => Promise<void>) | null }))
+/* the on-close hooks: the store's backup flush, captured at store module
+   init, and the brain outbox's, taken on its first boot */
+const closeFlushRef = vi.hoisted(() => ({
+  all: [] as { dirty: () => boolean; flush: () => Promise<void> }[],
+}))
 const brainFake = {
   ingests: [] as { slug: string; links?: string[] }[],
   /* replaces the default push when set — a backfill test scripts a hang
@@ -454,7 +467,7 @@ afterEach(async () => {
      — model that lifecycle, so a backup timer armed in one scenario (e.g. the
      boot brief's settings write, #285) can't leak a stale handle into the
      next: useFakeTimers() discards pending timers but not the store's token */
-  await closeFlushRef.current?.()
+  for (const hook of closeFlushRef.all) if (hook.dirty()) await hook.flush().catch(() => {})
   vi.useRealTimers()
   brainFake.reset()
   desktopFake.reset()
@@ -1842,6 +1855,10 @@ describe('brain senses', () => {
       { kind: 'time-default', match: 'gym', value: 'starts 07:00', stated: 'gym is always at 7am' },
     ]
     await fresh(TUE(9, 40))
+    /* the brainRecords switch off: this is the read path for memory kept on
+       the device. With it on (the desktop default), the move takes the
+       brain's rule into the local copy instead (brain-migrate.test.ts) */
+    useMew.getState().updateSettings({ brainRecords: false })
     desktopFake.brainReady?.({ url: 'http://127.0.0.1:43217', token: 'gbrain_fresh' })
     await vi.advanceTimersByTimeAsync(0) // the handshake's listPrefs settles
     await say('add gym tomorrow')
@@ -3062,10 +3079,11 @@ describe('desktop backup & restore', () => {
     expect(useMew.getState().blocks.some((b) => b.title === restored.title)).toBe(false)
 
     useMew.getState().nudgeAction(offer[0].id, 'accept')
-    await drain()
-    await drain()
+    /* with memory kept in the brain (the desktop default), the restore also
+       hands the outbox the restored copy, loading it on first use, before
+       the receipt */
+    await vi.waitFor(() => expect(lastMsg().body).toMatch(/^Restored —/))
     expect(useMew.getState().blocks.some((b) => b.title === restored.title)).toBe(true)
-    expect(lastMsg().body).toMatch(/^Restored —/)
   })
 
   it('declining the offer keeps the fresh week and resolves the nudge', async () => {
