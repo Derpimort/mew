@@ -98,7 +98,9 @@ export function BlockCard({
       )}
       <div className="cbody">
         <div className="ct">{block.title}</div>
-        <div className="cm">
+        {/* the calendars' full names are the line's title: a long pair ends in
+            an ellipsis on the narrow card (#80) */}
+        <div className="cm" title={carried ?? undefined}>
           {allDay ? (
             <>
               all day

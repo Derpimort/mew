@@ -90,8 +90,23 @@ describe('BlockCard — one meeting on two calendars (#80)', () => {
     expect(html).toContain('on Work and Family')
   })
 
+  it("the calendars' full names are the line's title, for a line the card cuts short", () => {
+    const html = render(
+      mk({
+        external: {
+          calId: 'work@acme',
+          eventId: 'a1',
+          alsoOn: [{ calId: 'family@home', eventId: 'b1' }],
+        },
+        calendarRefs: ['work@acme', 'family@home'],
+      })
+    )
+    expect(html).toMatch(/class="cm" title="on Work and Family"/)
+  })
+
   it('a meeting on one calendar names none', () => {
     const html = render(mk({ external: { calId: 'work@acme', eventId: 'a1' } }))
     expect(html).not.toContain(' on Work')
+    expect(html).not.toMatch(/class="cm" title=/)
   })
 })

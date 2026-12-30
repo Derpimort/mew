@@ -187,9 +187,10 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   the row stays clear of every day header from 1366x768 up. In Pet white, the labels a hovered
   dial shows are solid, so they read at 4.6:1 or better instead of 2.4:1.
 - Calendar sync keeps one copy of everything. A meeting on two of your calendars is one block that
-  names both, and two blocks an earlier sync made for it become one. A sync cut off partway picks
-  up the event it already created instead of adding a second, and a calendar event you move while
-  a sync is fetching stays yours.
+  names both (long names end in an ellipsis on the card and show in full on hover), and two blocks
+  an earlier sync made for it become one. A sync cut off partway picks up the event it already
+  created instead of adding a second, and a calendar event you move while a sync is fetching stays
+  yours.
 
 ### Use your ChatGPT plan
 

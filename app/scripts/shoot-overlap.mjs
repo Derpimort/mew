@@ -663,6 +663,95 @@ await seed([
 await settle('focus-crowded')
 await detect('focus-crowded')
 
+/* 4b · one meeting on two calendars with long names (#80): the Week dock card
+   names both on one line. At 1280x720, with the names #288's browser check
+   used (56 + 51 characters), the line ends in its ellipsis, the card stays
+   inside the week and clear of the chat column, and the full names are the
+   line's title. Two simulated calendars (only a live one syncs) and one
+   simulated pull through the real merge. Shot: week-dock-two-calendars.png */
+{
+  const label = 'week-dock-two-calendars'
+  const WORK = 'Work — shared team calendar for the whole platform group'
+  const FAMILY = 'Family and friends and the neighbours on our street'
+  await page.setViewportSize({ width: 1280, height: 720 })
+  await page.goto(clockUrl(base, '09:40'))
+  await ready()
+  await page.evaluate(
+    ([work, family]) => {
+      const cal = (id, name, defaultTag) => ({
+        id,
+        name,
+        who: 'overlap proof',
+        provider: 'google',
+        kind: 'simulated',
+        defaultTag,
+      })
+      window.__mewConfigure?.({
+        calendars: [cal('proof-work', work, 'work'), cal('proof-family', family, 'private')],
+      })
+      const at = { title: 'Shared planning', startMin: 20 * 60, endMin: 21 * 60 }
+      window.__mewSimulatePull?.([
+        { eventId: 'shared-1', calId: 'proof-work', ...at },
+        { eventId: 'shared-2', calId: 'proof-family', ...at },
+      ])
+    },
+    [WORK, FAMILY]
+  )
+  await page.click('.seg2 button:has-text("Week")').catch(() => {})
+  await page
+    .locator('.nxb-blk', { hasText: 'Shared planning' })
+    .first()
+    .click()
+    .catch(() => {})
+  await page
+    .locator('.wk-dock .nx-card.dock')
+    .scrollIntoViewIfNeeded()
+    .catch(() => {})
+  await settle(label)
+  const dock = await page.evaluate(() => {
+    const card = document.querySelector('.wk-dock .nx-card.dock')
+    const cm = card?.querySelector('.cm')
+    const stage = document.querySelector('.left-stage')?.getBoundingClientRect()
+    const chat = document.querySelector('.right-col')?.getBoundingClientRect()
+    if (!card || !cm || !stage || !chat) return null
+    const r = card.getBoundingClientRect()
+    return {
+      width: r.width,
+      right: r.right,
+      stageRight: stage.right,
+      chatLeft: chat.left,
+      line: cm.textContent ?? '',
+      title: cm.getAttribute('title') ?? '',
+      cut: cm.scrollWidth > cm.clientWidth + 1,
+    }
+  })
+  await page.screenshot({ path: `${outDir}/${label}.png` })
+  const problems = []
+  if (!dock) problems.push('the dock card for "Shared planning" did not open')
+  else {
+    if (!dock.line.includes(`on ${WORK} and ${FAMILY}`))
+      problems.push(`the line names the two calendars wrongly: "${dock.line}"`)
+    if (dock.right > dock.stageRight + 0.5)
+      problems.push(`the card ends ${(dock.right - dock.stageRight).toFixed(0)} px past the week`)
+    if (dock.right > dock.chatLeft + 0.5)
+      problems.push(`the card runs ${(dock.right - dock.chatLeft).toFixed(0)} px over the chat`)
+    if (!dock.cut) problems.push('the line shows whole, so no long pair was tested')
+    if (!dock.title.includes(WORK) || !dock.title.includes(FAMILY))
+      problems.push(`the line's title lacks a full name: "${dock.title}"`)
+  }
+  if (problems.length) {
+    console.log(`✗ ${label}: ${problems.join('; ')}`)
+    findings.push({
+      label,
+      hits: problems.map((a) => ({ a, b: 'the week', overlap: 'card', at: label })),
+    })
+  } else {
+    console.log(
+      `✓ ${label}: the card is ${dock.width.toFixed(0)} px, inside the week and clear of the chat; the line ends in its ellipsis and its title names both`
+    )
+  }
+}
+
 await browser.close()
 
 /* the ring net must have ENGAGED on the dial states — if a design drop renames

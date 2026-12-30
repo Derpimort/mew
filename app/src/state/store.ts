@@ -11525,20 +11525,29 @@ export const useMew = create<MewState>((set, get) => {
       const s = get()
       const todayKey = dayKey(new Date(s.nowMs))
       const calId = events[0]?.calId ?? 'demo@sim'
-      /* a synthetic source calendar so mergePull tags/keys the events exactly
+      const listing = events.map((e) => ({ calId, dayKey: todayKey, ...e }))
+      /* each event's own calendar: one in Settings keeps its name, tag and
+         order, so a meeting on two calendars is one simulated pull (#80). Any
+         other is a synthetic source, so mergePull tags/keys the events exactly
          as a live pull would; it never enters Settings, so a later hydrate's
          orphan sweep adopts anything left behind — self-healing by design */
-      const cal: ConnectedCalendar = {
-        id: calId,
-        name: 'Simulated',
-        who: 'dev seam',
-        provider: 'google',
-        kind: 'simulated',
-        defaultTag: 'work',
-      }
-      const listing = events.map((e) => ({ calId, dayKey: todayKey, ...e }))
+      const ids = new Set(listing.map((e) => e.calId))
+      const known = s.settings.calendars.filter((c) => ids.has(c.id))
+      const cals: ConnectedCalendar[] = [
+        ...known,
+        ...[...ids]
+          .filter((id) => !known.some((c) => c.id === id))
+          .map((id): ConnectedCalendar => ({
+            id,
+            name: 'Simulated',
+            who: 'dev seam',
+            provider: 'google',
+            kind: 'simulated',
+            defaultTag: 'work',
+          })),
+      ]
       const prev = s.blocks
-      const pulled = mergePull(prev, listing, [cal], syncWindow(new Date(s.nowMs)), dismissedSet())
+      const pulled = mergePull(prev, listing, cals, syncWindow(new Date(s.nowMs)), dismissedSet())
       if (pulled.added || pulled.updated || pulled.removed) {
         setBlocks(pulled.blocks)
         offerRescues(prev)
