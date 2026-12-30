@@ -140,6 +140,7 @@ import {
   LEGACY_DIGESTS_MARKER,
   backupOf,
   restoredSettings,
+  stripSecrets,
   type ImportReport,
   type RestoreAside,
 } from '../adapters/storage-port'
@@ -212,6 +213,7 @@ import {
   readRestoreSnapshot,
   hasBackup,
   keepBackup,
+  openBackupFolder,
   registerCloseFlush,
   restoreSnapshotPath,
   safetyBackupPath,
@@ -274,6 +276,7 @@ import {
 } from '../domain/planPrefs'
 import { budgetsReply, fitReply, planningContextText } from '../domain/planningContext'
 import {
+  REMOVE_NAMED,
   choicePicked,
   choicesActive,
   scenariosActive,
@@ -326,6 +329,9 @@ import { trackWrites, writesSettled } from './pendingWrites'
 import { reloadMew, reloadOffer } from './reloadMew'
 import { isSeedRow } from '../domain/seedRow'
 import { printWeek, untouchedSeed } from './seedPrint'
+import { keepWrites, type WriteHooks, type WriteKeeper } from './writeKeeper'
+import { heldLines } from './heldLines'
+import { downloadJson } from '../adapters/download'
 import type { OfferDoor } from './backupCare'
 
 /* PERF 1: the calendar's network side (Google, the two-way sync run, the .ics
@@ -333,9 +339,11 @@ import type { OfferDoor } from './backupCare'
    caller that finds the module already in goes on in the same turn. */
 const calendarLive = firstUse(() => import('../adapters/calendar/live'), 'runSync')
 const firstRunSeed = firstUse(() => import('./seed'), 'seed')
-/* PERF 16: DS-1's answers to the restore offer (state/backupCare). On the
-   desktop hydrate starts it in its one wait; a tap on the offer before it is
-   in waits for it (nudgeAction). */
+/* the backup chunk (state/backupCare): what MEW says about this device's
+   copy and its backups, Settings' restore picker, a held backup's dated copy
+   (#291 J7) and DS-1's answers to the restore offer (PERF 16). hydrate
+   starts it in its one wait; each use waits for that load (withBackupCare),
+   and a tap on the offer before it is in waits in nudgeAction. */
 const backupCare = firstUse(() => import('./backupCare'), 'answerOffer')
 
 /** The settings an owner moved off their defaults: a late seed fills only the
@@ -350,8 +358,16 @@ function ownSettings(saved: Settings | null | undefined): Partial<Settings> {
   ) as Partial<Settings>
 }
 
-/* tracked, so "reload MEW" waits for what is in flight (state/pendingWrites.ts) */
-const storage: StoragePort & BrainSyncStore = trackWrites(createDexieStorage())
+/* DATA-SAFETY M5: every write of the owner's data is kept until it lands
+   (state/writeKeeper.ts). Its lines and the backup queue are the store's,
+   wired where the store is made. The writes are tracked, so "reload MEW"
+   waits for what is in flight (state/pendingWrites.ts); the tracker sits
+   next to the store, so the keeper's retries are tracked too. */
+const writeHooks: WriteHooks = { trouble: () => {}, recovered: () => {}, wrote: () => {} }
+const storage: StoragePort & BrainSyncStore & { keeper: WriteKeeper } = keepWrites(
+  trackWrites(createDexieStorage()),
+  writeHooks
+)
 const notifier = createNotifier() // native on the desktop shell, browser API on web (#168)
 const log = logger.withContext('store')
 
@@ -380,6 +396,23 @@ const fileOf = (where: string) => where.slice(where.lastIndexOf('/') + 1)
    `settled` marks an earlier open offer as answered by this one */
 let sayBackup: (message: ChatMessage, settled?: string) => void = () => {}
 
+/* #291 J7: the backup side MEW needs only now and then is a chunk of its
+   own, off main (the backupCare loader above). The keeper's lines and the
+   open-failed line stay in main (heldLines). */
+type BackupLines = (typeof import('./backupCare'))['backupLines']
+
+/** The backup chunk once it is in; null when it did not arrive. */
+const withBackupCare = () => backupCare.load()
+
+/** Post the line `make` writes from the backup lines (sayBackup's
+    `settled` as there). When their chunk did not arrive, the reload line goes
+    in its place, with its "reload MEW" chip (lazy-load rule 7). */
+async function sayBackupLine(make: (lines: BackupLines) => ChatMessage, settled?: string) {
+  const care = await withBackupCare()
+  if (care) sayBackup(make(care.backupLines), settled)
+  else useMew.getState().noteNotLoaded(NOT_LOADED.backupLines)
+}
+
 /** DS-1: the restore offer, or with `retry` the one tap that tries a backup
     that did not open again. */
 function restoreNudge(body: string, retry = false): ChatMessage {
@@ -399,14 +432,31 @@ function restoreNudge(body: string, retry = false): ChatMessage {
   }
 }
 
-/** Machine state in settings (seedPrint, backupHold, backupOffer): set in the
-    store and on disk before the caller goes on, so the export that follows
-    carries it. */
+/** DATA-SAFETY M5: the one line MEW posts when this device keeps refusing
+    its writes: what is safe (the backup just written, named), and the one
+    tap that keeps a copy. */
+function storageNudge(written: string | null): ChatMessage {
+  return {
+    id: uid(),
+    role: 'nudge',
+    body: heldLines.held(written),
+    ts: nowFn(),
+    nudgeType: 'storage',
+    nudgeLabel: 'saving',
+    actions: written
+      ? [{ id: 'folder', label: 'open the folder', kind: 'secondary' }]
+      : [{ id: 'download', label: 'download a copy', kind: 'primary' }],
+  }
+}
+
+/** Machine state in settings (seedPrint, backupHold, backupOffer,
+    backupDated): set in the store and on disk before the caller goes on, so
+    the export that follows carries it. */
 async function saveMachineSettings(
-  patch: Pick<Settings, 'seedPrint' | 'backupHold' | 'backupOffer'>
+  patch: Partial<Pick<Settings, 'seedPrint' | 'backupHold' | 'backupOffer' | 'backupDated'>>
 ) {
   const settings: Settings = { ...useMew.getState().settings, ...patch }
-  for (const key of ['seedPrint', 'backupHold', 'backupOffer'] as const)
+  for (const key of ['seedPrint', 'backupHold', 'backupOffer', 'backupDated'] as const)
     if (key in patch && patch[key] === undefined) delete settings[key]
   useMew.setState({ settings })
   await storage.putSettings(settings)
@@ -425,17 +475,18 @@ async function settleKeep(): Promise<'kept' | 'gone' | 'unread' | 'refused'> {
   const where = json === null ? null : await keepBackup(json)
   if (json !== null && where === null) return 'refused'
   heldBackup = null // from here the offer reads the kept copy
+  /* the hold lifts, and the dated copy it kept going (backupDated) with it */
   if (offered && where) {
-    await saveMachineSettings({ backupHold: undefined, backupOffer: fileOf(where) })
-    sayBackup(
-      restoreNudge(
-        `Your earlier backup is kept as ${where}, and this week's backups go on from here. Want me to bring it back?`
-      ),
-      'kept as a dated copy'
-    )
+    await saveMachineSettings({
+      backupHold: undefined,
+      backupDated: undefined,
+      backupOffer: fileOf(where),
+    })
+    await sayBackupLine((l) => restoreNudge(l.keptAndOffered(where)), 'kept as a dated copy')
   } else
     await saveMachineSettings({
       backupHold: undefined,
+      backupDated: undefined,
       ...(offered ? { backupOffer: undefined } : {}),
     })
   return where ? 'kept' : 'gone'
@@ -450,29 +501,47 @@ async function settleKeepAtStart(): Promise<void> {
   if (!landed) await settleKeep()
 }
 
-async function backupToDisk(): Promise<void> {
-  if (!isTauri()) return
+/** The backup just written with the week on screen (its display path), or
+    null when none was written. */
+async function backupToDisk(): Promise<string | null> {
+  if (!isTauri()) return null
   let settings = useMew.getState().settings
   if (settings.backupHold === 'offer') {
-    if (settings.seedPrint && untouchedSeed(settings.seedPrint, useMew.getState())) return
+    if (settings.seedPrint && untouchedSeed(settings.seedPrint, useMew.getState())) return null
     /* the week is the owner's now, with the offer still open: the offered
        backup is kept first, then backups and the brain run again */
     settings = await saveMachineSettings({ backupHold: 'keep' })
   }
   if (settings.backupHold === 'keep') {
     const kept = await settleKeep()
-    if (kept === 'unread' || kept === 'refused') {
+    if (kept === 'unread') {
+      /* DS-1 ruling 7: mew-backup.json stays as it is, and today's dated
+         copy keeps the week on disk meanwhile (an untouched seed's is no
+         one's week, so it writes none). The copy rides the backup chunk:
+         while it is out of reach, this backup waits for the next change. */
+      const seeded = settings.seedPrint && untouchedSeed(settings.seedPrint, useMew.getState())
+      log.warn('backup/write', { note: 'mew-backup.json waits until it is kept' })
+      if (seeded) return null
+      const dated = await (
+        await withBackupCare()
+      )?.datedCopy(() => storage.exportJson(), settings.backupDated)
+      if (!dated) return null
+      if (dated.file && useMew.getState().settings.backupDated !== dated.file)
+        await saveMachineSettings({ backupDated: dated.file })
+      return dated.path
+    }
+    if (kept === 'refused') {
       log.warn('backup/write', { note: 'waits until the earlier backup is kept' })
-      return
+      return null
     }
     settings = useMew.getState().settings
   }
   if (settings.seedPrint) {
     if (untouchedSeed(settings.seedPrint, useMew.getState())) {
-      if (await hasBackup()) return
+      if (await hasBackup()) return null
     } else await saveMachineSettings({ seedPrint: undefined })
   }
-  await writeBackup(await storage.exportJson())
+  return (await writeBackup(await storage.exportJson())) === true ? backupPath() : null
 }
 
 /* the optional knowledge brain — config read per call so Settings edits
@@ -556,7 +625,9 @@ const records = createBrainSync({
       (event) => event.kind === 'weekly_summary' && isoWeekKey(event.dayKey) === week,
       merged
     ),
-  reconciled: () => backupToDisk(),
+  reconciled: async () => {
+    await backupToDisk()
+  },
   /* DS-1: while a seeded boot's restore offer is open on the untouched seed,
      the brain waits: no page is read into or sent from the demo week */
   ready: () => brainSyncReady(useMew.getState()),
@@ -686,9 +757,16 @@ async function snapshotFor(
   id: string,
   held: { id: string; json: string } | null,
   which: 'restore' | 'put-back' = 'restore'
-): Promise<RestoreSnapshot | null> {
+): Promise<RestoreSnapshot | 'unread' | null> {
   const json = held?.id === id ? held.json : await readRestoreSnapshot(which)
   if (!json) return null
+  /* forward join J2: a copy that is there and reads as something other than
+     whole JSON is out of reach, never "none": its chip stays */
+  try {
+    JSON.parse(json)
+  } catch {
+    return 'unread'
+  }
   try {
     const got = JSON.parse(json) as {
       memory?: MemoryEvent[]
@@ -1046,6 +1124,9 @@ export const RESTORE_WAITS =
 
 export interface MewState {
   hydrated: boolean
+  /** DATA-SAFETY M5: this device's copy did not open at the last start.
+      Nothing is written until it opens (hydrate again: "try again now"). */
+  openFailed: boolean
   blocks: Block[]
   captures: Capture[]
   /** The hydrated chat window (#250 phase 2): boot loads only the newest
@@ -1357,6 +1438,11 @@ export interface MewState {
       that holds no MEW backup changes nothing and gets one line; the outcome
       says which, for a caller that branches on it. */
   importData(json: string): Promise<ImportOutcome>
+  /** DATA-SAFETY m2: Settings' restore picker. A file that does not open as
+      a backup, or a restore that does not go through, keeps the week as it
+      is; the line to show where the tap was comes back (null once restored:
+      the restore says so in chat). */
+  restoreFile(text: string | null): Promise<string | null>
   connectGoogle(): Promise<void>
   /** The deliberate click that ends a `needsReconnect` pause: interactive
       sign-in, then an immediate catch-up sync. The ONLY silent-path exit. */
@@ -1917,7 +2003,9 @@ function settleToolCard(id: string, state: 'done' | 'error', note?: string) {
 
 /** Run one executor tool inside its card lifecycle. On throw the card settles
     `error` (MEW-voiced note), the raw error goes to log.error, and the throw
-    travels on UNCHANGED — the SDK/model sees the failure exactly as before. */
+    travels on UNCHANGED — the SDK/model sees the failure exactly as before.
+    A remove or a move that left the week as it was takes its card away, so
+    "✓ taking it off" / "✓ moving it" names only what happened (task 138). */
 export function runToolWithCard(
   name: string,
   args: Record<string, unknown> | undefined,
@@ -1938,12 +2026,18 @@ export function runToolWithCard(
     log.error(`tool/${name}`, { tool: name }, err)
     settleToolCard(id, 'error', TOOL_ERROR_NOTE)
   }
+  const was = name === 'remove' || name === 'move' ? useMew.getState().blocks : null
+  const done = () => {
+    if (useMew.getState().blocks !== was) return settleToolCard(id, 'done')
+    useMew.setState((s) => ({ chat: s.chat.filter((m) => m.id !== id) }))
+    storage.deleteChat([id]).catch(() => {})
+  }
   try {
     const out = run()
     if (out instanceof Promise) {
       return out.then(
         (line) => {
-          settleToolCard(id, 'done')
+          done()
           return line
         },
         (err) => {
@@ -1952,7 +2046,7 @@ export function runToolWithCard(
         }
       )
     }
-    settleToolCard(id, 'done')
+    done()
     return out
   } catch (err) {
     fail(err)
@@ -2311,6 +2405,58 @@ export const useMew = create<MewState>((set, get) => {
           resolveNudge(m.id, settled)
     post([message])
   }
+  /* DATA-SAFETY M5: the write keeper's lines and the backup queue. Every
+     write of the owner's data queues a backup, a chat line's too (m5). */
+  writeHooks.wrote = () => queueBackup()
+  writeHooks.trouble = (err) => {
+    log.warn('storage/write', { note: 'kept on screen, tried again every 30 s' }, err)
+    void (async () => {
+      /* on the desktop a backup now carries everything on screen: the export
+         lays what is held over this device's copy */
+      const written = isTauri() ? await backupToDisk().catch(() => null) : null
+      post([storageNudge(written)])
+    })()
+  }
+  writeHooks.recovered = () => post([mewMsg(heldLines.saved)])
+  /* DATA-SAFETY M6: this device's copy was cleared while MEW ran (deleted,
+     evicted). Everything the screen holds goes back into it, and one line
+     says so; the chat older than the screen's window lives on in the backups
+     on the desktop. Only after a start: before one, the screen holds none of
+     the owner's week. */
+  /** A backup of what the screen holds, for a download when this device's
+      copy reads nothing: the week, captures, the chat on screen, memory and
+      settings (keys stripped). The chat older than the screen's window and
+      the day digests live in the backups from earlier days. */
+  const screenCopy = () => {
+    const s = get()
+    return JSON.stringify(
+      {
+        blocks: s.blocks,
+        captures: s.captures,
+        chat: s.chat,
+        memory: s.memory,
+        chatDigests: [],
+        settings: stripSecrets(s.settings),
+      },
+      null,
+      2
+    )
+  }
+
+  storage.onLost?.(() => {
+    const s = get()
+    if (!s.hydrated) return
+    log.warn('storage/lost', { note: 'everything on screen is put back' })
+    const back = (write: Promise<void>) => write.catch(() => {}) // the keeper holds a refusal
+    void back(storage.putSettings(s.settings))
+    void back(storage.putBlocks(s.blocks))
+    void back(storage.putCaptures(s.captures))
+    void back(storage.putMemory(s.memory))
+    void back(storage.putChat(s.chat))
+    void sayBackupLine((l) =>
+      mewMsg(l.cleared(isTauri() ? backupPath().replace(/\/[^/]+$/, '') : null))
+    )
+  })
   /* PERF 16: what DS-1's answers to the offer (state/backupCare) use of the store */
   const offerDoor: OfferDoor = {
     latest: LATEST_FILE,
@@ -2721,6 +2867,12 @@ export const useMew = create<MewState>((set, get) => {
     return `Putting it back sets aside what changed here since the restore${what ? `: ${what}` : ''}. I keep a copy of that first${where}, and one tap brings it back.`
   }
 
+  /** A tap on a way back whose copy is on disk and out of reach: the week
+      and the copy stay as they are, the chip stays, one line says so. */
+  function snapshotUnread(which: 'restore' | 'put-back') {
+    return sayBackupLine((l) => mewMsg(l.snapshotOutOfReach(restoreSnapshotPath(which))))
+  }
+
   /** PERF 6: a way back MEW could not read stays as it is: the chip, a
       planned put-back, the copy on disk. A tap says what brings it (the
       reload line, when the desktop side is not in), and the next tap or the
@@ -2759,15 +2911,16 @@ export const useMew = create<MewState>((set, get) => {
         const snap = await snapshotFor(id, get().restoreSnapshot).catch(keptUnread)
         if (snap === UNREAD) return
         if (!snap) return dropPutBackChip(msgId)
+        if (snap === 'unread') return snapshotUnread('restore')
         const kept = brainRecordsOn() && snap.times !== null
-        /* DS-1: a copy still owed to a declined offer stays owed */
-        const keepOwed = get().settings.backupHold === 'keep'
+        /* DS-1: what an offer still owes, read before the import */
+        const owed = owedNow()
         /* task 110: its import landed before a cut (the mark commits in the
            import's own transaction): the tables are the snapshot's, so it
            is finished from here, with the copy its first tap kept */
         if ((await storage.putBackLanded?.()) === id) {
           landed = true
-          await landImport(keepOwed)
+          await landImport(owed)
           return await endPutBack(id, kept)
         }
         const copy = await keepPutBackCopy(id, snap, confirmed)
@@ -2785,11 +2938,11 @@ export const useMew = create<MewState>((set, get) => {
             throw err
           }
           landed = true
-          await landImport(keepOwed)
+          await landImport(owed)
           throw err
         }
         landed = true
-        await landImport(keepOwed, kept ? () => records.putBackImported() : undefined)
+        await landImport(owed, kept ? () => records.putBackImported() : undefined)
         await endPutBack(id, kept)
       } catch (err) {
         if (!landed) throw err
@@ -2844,7 +2997,9 @@ export const useMew = create<MewState>((set, get) => {
 
   /** The copy a put-back of restore `id` kept before its import, and where
       it is kept (putBackLine's `aside`). A tap reads it only once that
-      import has landed (putBack). */
+      import has landed (putBack). A copy that does not parse is 'unread',
+      never "none": endPutBack then finishes the put-back, and its line says
+      the copy is out of reach, with no chip (#291 J2). */
   async function putBackCopy(id: string) {
     const onDisk = await readRestoreSnapshot('put-back')
     const json = get().putBackSnapshot?.json ?? onDisk
@@ -2860,7 +3015,7 @@ export const useMew = create<MewState>((set, get) => {
       const at = json === onDisk ? restoreSnapshotPath('put-back') : isTauri() ? 'memory' : 'tab'
       return { id: got.id, changed: got.changed === true, at }
     } catch {
-      return null
+      return 'unread' as const
     }
   }
 
@@ -2870,6 +3025,7 @@ export const useMew = create<MewState>((set, get) => {
     const snap = await snapshotFor(id, get().putBackSnapshot, 'put-back').catch(keptUnread)
     if (snap === UNREAD) return
     if (!snap) return dropPutBackChip(msgId)
+    if (snap === 'unread') return snapshotUnread('put-back')
     const outcome = await restoreFrom(
       snap.json,
       (brain) =>
@@ -2915,25 +3071,33 @@ export const useMew = create<MewState>((set, get) => {
     json: string,
     opts: { restore?: boolean } = {}
   ): Promise<ImportReport | void> {
-    /* DS-1: a copy still owed to a declined offer stays owed */
-    const keepOwed = get().settings.backupHold === 'keep'
+    /* DS-1: what an offer still owes, read before the import */
+    const owed = owedNow()
     /* PERF 3: a restore replaces every table whole, a full write; the
        hydrate after it makes the restored rows the base persistBlocks
        compares with */
     const report = await storage.importJson(json, opts.restore ? { restore: true } : undefined)
-    await landImport(keepOwed)
+    await landImport(owed)
     return report
   }
 
   /** DS-1: the label an offer's card takes when an import answers it */
   const OFFER_ANSWERED = 'answered by the data brought back'
+  /** DS-1, read before an import and handed to landImport: a copy still
+      owed to a declined offer stays owed, and the dated copy this device
+      writes meanwhile stays its own (a backup's names another device's) */
+  type Owed = { keep: boolean; dated: string | undefined }
+  const owedNow = (): Owed => ({
+    keep: get().settings.backupHold === 'keep',
+    dated: get().settings.backupDated,
+  })
   /** What follows an import that landed, the one way it lands (a restore, a
       put-back's tap, and a put-back's resume after a cut): `imported` (the
       brain's put-back mark), then the hydrate and DS-1's lines in a finally
       (task 118), so the screen shows the tables the import landed even when
       the mark fails, and no offer's hold or card comes back with them.
-      `keepOwed` is read before the import. */
-  async function landImport(keepOwed: boolean, imported?: () => Promise<void>) {
+      `owed` is read before the import (owedNow). */
+  async function landImport(owed: Owed, imported?: () => Promise<void>) {
     try {
       if (imported) await imported()
     } finally {
@@ -2947,11 +3111,16 @@ export const useMew = create<MewState>((set, get) => {
          file) is the owner's choice, so it answers any offer, and an
          offer's hold never comes back with it, even in a copy taken while
          one was open */
-      const hold = keepOwed ? ('keep' as const) : undefined
+      const hold = owed.keep ? ('keep' as const) : undefined
+      const dated = owed.keep ? owed.dated : undefined
       heldBackup = null
       const machine = get().settings
-      if (machine.backupHold !== hold || machine.backupOffer !== undefined)
-        await saveMachineSettings({ backupHold: hold, backupOffer: undefined })
+      if (
+        machine.backupHold !== hold ||
+        machine.backupOffer !== undefined ||
+        machine.backupDated !== dated
+      )
+        await saveMachineSettings({ backupHold: hold, backupOffer: undefined, backupDated: dated })
       /* the offer's card a copy brings with it reads as answered too */
       for (const m of get().chat)
         if (m.nudgeType === 'restore' && !m.resolved && m.actions?.length)
@@ -3033,10 +3202,19 @@ export const useMew = create<MewState>((set, get) => {
          says it */
       const copy = await putBackCopy(id).catch(unreadWhileShellOut)
       if (copy === UNREAD) return
-      const line = copy?.changed
-        ? choicesMsg(putBackLine(kept, copy.at), [bringBackChoice(copy.id)])
-        : mewMsg(putBackLine(kept))
+      /* #291 J2: a copy on disk that does not parse is out of reach, never
+         none: the line says where it stays, in words from the backup chunk */
+      const lines = copy === 'unread' ? (await withBackupCare())?.backupLines : null
+      const line =
+        copy === 'unread'
+          ? mewMsg(
+              `${putBackLine(kept)}${lines ? ` ${lines.putBackCopyOutOfReach(restoreSnapshotPath('put-back'))}` : ''}`
+            )
+          : copy?.changed
+            ? choicesMsg(putBackLine(kept, copy.at), [bringBackChoice(copy.id)])
+            : mewMsg(putBackLine(kept))
       post([{ ...line, id: said }])
+      if (copy === 'unread' && !lines) get().noteNotLoaded(NOT_LOADED.backupLines)
     }
     await storage.putBackSaid?.(id)
   }
@@ -3054,9 +3232,10 @@ export const useMew = create<MewState>((set, get) => {
       comes again as the newest line's, so a tap takes a fresh copy with its
       ask. Its older chips give way to it. */
   async function offerPutBackAgain(id: string) {
-    /* PERF 6: a snapshot that did not read keeps the chips as they are */
+    /* PERF 6: a snapshot that did not read keeps the chips as they are,
+       and so does one on disk that does not parse (#291 J2) */
     const snap = await snapshotFor(id, get().restoreSnapshot).catch(unreadWhileShellOut)
-    if (snap === UNREAD) return
+    if (snap === UNREAD || snap === 'unread') return
     for (const m of get().chat)
       if (m.choices?.some((c) => c.id === `${PUT_BACK}${id}` || c.id === `${SET_ASIDE}${id}`))
         dropPutBackChip(m.id)
@@ -3082,7 +3261,10 @@ export const useMew = create<MewState>((set, get) => {
     log.warn('restore/put-back', { note: 'the step waits for the next try' }, err)
     if (!id) return
     const wait = putBackLineId('wait', id)
-    if (!get().chat.some((m) => m.id === wait))
+    /* #291 J6: a load that failed after the import took the week off the
+       screen, and the open-failed line with "try again now" shows in its
+       place, so no line here says the week is whole */
+    if (!get().openFailed && !get().chat.some((m) => m.id === wait))
       post([
         {
           ...mewMsg(
@@ -3146,7 +3328,7 @@ export const useMew = create<MewState>((set, get) => {
         /* its import landed: it lands on screen as the tap's does (the
            hydrate, DS-1's lines), whether or not the tap got that far, and
            with the desktop side out too (ui-tester-putback, B) */
-        await landImport(get().settings.backupHold === 'keep')
+        await landImport(owedNow())
         /* with records on and the ledger let go, the snapshot says whether
            the brain had a part; one that does not read keeps the line for
            the next start */
@@ -3155,7 +3337,10 @@ export const useMew = create<MewState>((set, get) => {
             ? null
             : await snapshotFor(id, get().restoreSnapshot).catch(unreadWhileShellOut)
         if (snap === UNREAD) return
-        await endPutBack(id, brainRecordsOn() && (p !== null || !!snap?.times))
+        /* a copy on disk that does not parse (#291 J2) stays out of reach at
+           every start, so its line is said now, claiming no brain part */
+        const brainPart = p !== null || (snap !== 'unread' && !!snap?.times)
+        await endPutBack(id, brainRecordsOn() && brainPart)
       } finally {
         puttingBack = null
       }
@@ -3969,6 +4154,26 @@ export const useMew = create<MewState>((set, get) => {
       setBlocks(next)
       return m.line
     })
+  }
+
+  /** Task 138: the which-block ask's "both" takes exactly the blocks it
+      named, by id, while each is where the ask saw it (the planner chunk
+      reads which, and says so when they changed); one undo step */
+  function removeNamed(choice: ChatChoice): void {
+    /* the owner's answer reads in the chip's own words */
+    post([{ id: uid(), role: 'user', body: choice.label, ts: nowFn() }])
+    const s = get()
+    /* the tap loaded the chunk before it spent the chip */
+    const named = dayPlanner!.namedStill(s.blocks, choice.preview?.ghosts ?? [])
+    if (typeof named === 'string') return post([mewMsg(named)])
+    snapshotForUndo()
+    post([
+      mewMsg(
+        runChange('remove', { query: baseOf(named[0].title) }, () =>
+          dropBlocks(named, false, dayKey(new Date(s.nowMs)))
+        )
+      ),
+    ])
   }
 
   /* PLANNER slice 1b (owner answers Q1-Q3): a time the owner named, or a
@@ -7877,10 +8082,12 @@ export const useMew = create<MewState>((set, get) => {
       )
     set({ blocks: kept, nowMs: nowFn() })
     persistBlocks(kept)
-    const base = target.title.split('—')[0].trim()
-    const when = target.dayKey === todayKey ? 'today' : fmtDowLong(target.dayKey)
-    const last = tail.reduce((k, b) => (b.dayKey > k ? b.dayKey : k), target.dayKey)
-    return `Removed — ${base} from ${when} on: ${tail.length} block${tail.length === 1 ? '' : 's'} through ${fmtShortDate(last)}; the earlier ones stay.`
+    /* the planner chunk's words: what, from when, how many, through when,
+       with the year when it crosses one (task 138) */
+    return (
+      dayPlanner?.followingLine(target, tail, todayKey) ??
+      'Removed — that one and the ones after it.'
+    )
   }
 
   /* one named object (#165) — see EditArgs. `at` pins which of several
@@ -8507,14 +8714,15 @@ export const useMew = create<MewState>((set, get) => {
   function execOfferChoices(args: OfferChoicesArgs): string {
     return postChoices(args.prompt, args.options)
   }
-  function postChoices(prompt: string, options: ChoiceOption[]): string {
-    post([
-      choicesMsg(
-        prompt,
-        options.map((o, i) => ({ id: `c${i + 1}`, label: o.label, reply: o.reply }))
-      ),
-    ])
-    return `${CHOICES_POSTED}: ${options.map((o) => `"${o.label}"`).join(' · ')}. END your turn here; the pick (or the user's own typed words) arrives as the next user message.`
+  /** `own`: a last chip of MEW's own, with its id and preview (task 138: the
+      which-block ask's named chip); a model's options carry words only */
+  function postChoices(prompt: string, options: ChoiceOption[], own?: ChatChoice): string {
+    const chips = [
+      ...options.map((o, i) => ({ id: `c${i + 1}`, label: o.label, reply: o.reply })),
+      ...(own ? [own] : []),
+    ]
+    post([choicesMsg(prompt, chips)])
+    return `${CHOICES_POSTED}: ${chips.map((o) => `"${o.label}"`).join(' · ')}. END your turn here; the pick (or the user's own typed words) arrives as the next user message.`
   }
 
   /* insights' follow-through bands → the scenario engine's window vocabulary.
@@ -8757,6 +8965,9 @@ export const useMew = create<MewState>((set, get) => {
          which is what the bracketed form used to carry. */
       const spansDays = new Set(candidates.map((b) => b.dayKey)).size > 1
       const seen = new Set<string>()
+      /* task 138: with a day named, each chip carries it, as the scope ask
+         names its occurrence, so the pick reaches that day's block */
+      const on = day == null ? '' : onWeekday(day, todayKey)
       /* each chip remembers the block it speaks for, so the question can be
          written in the chips' own words (#161) rather than in a second dialect */
       const chips = spansDays
@@ -8780,7 +8991,7 @@ export const useMew = create<MewState>((set, get) => {
             .map((b) => ({
               block: b,
               label: `the ${fmtTime(b.startMin)}`,
-              reply: `remove ${base} ${fmtTime(b.startMin)}`,
+              reply: `remove ${base}${on}${on && ' at'} ${fmtTime(b.startMin)}`,
             }))
       const timeOptions = chips.map(({ label, reply }) => ({ label, reply }))
       /* #161: the question names each block in the WORDS OF ITS OWN CHIP, so the
@@ -8805,9 +9016,20 @@ export const useMew = create<MewState>((set, get) => {
       /* #124: the line names the all-chip in its own words — "both" for two,
          "all of them" for three or more */
       const everyOne = candidates.length === 2 ? 'both' : 'all of them'
+      /* task 138: the all chip takes exactly the blocks this ask names, by id
+         (its preview), never a sweep by name */
       return postChoices(
         `${candidates.length} "${base}" blocks ahead — ${tail}? Tell me which, or say "${everyOne}" to drop them all.`,
-        [...timeOptions, { label: everyOne, reply: `remove all ${base}` }]
+        timeOptions,
+        {
+          id: REMOVE_NAMED,
+          label: everyOne,
+          reply: `remove ${base}: ${everyOne}`,
+          preview: previewOf(
+            todayKey,
+            candidates.map((b) => ghostOf('remove', b))
+          ),
+        }
       )
     }
     /* #160: when a day was named and understood, the reply that explains the miss
@@ -8834,10 +9056,16 @@ export const useMew = create<MewState>((set, get) => {
       const group = wholeSeries ? week.seriesOf(s.blocks, m) : [m]
       for (const b of group) removeSet.set(b.id, b)
     }
-    const removed = [...removeSet.values()]
+    return dropBlocks([...removeSet.values()], wholeSeries, todayKey)
+  }
+
+  /** Take `removed` off the week and say what went: a remove's last step, and
+      the which-block ask's named chip (task 138) */
+  function dropBlocks(removed: Block[], wholeSeries: boolean, todayKey: string): string {
+    const s = get()
     /* the touched block is gone — a dangling "it" would resolve to nothing, so
        clear it (subsequent "it" then asks, never guesses) (#320) */
-    if (removed.some((b) => b.id === get().lastReferent?.blockId)) clearReferent()
+    if (removed.some((b) => b.id === s.lastReferent?.blockId)) clearReferent()
     /* imported events CAN be removed now — tombstone them so a re-sync won't
        resurrect them; everything else just deletes */
     dismissExternal(removed)
@@ -9743,6 +9971,7 @@ export const useMew = create<MewState>((set, get) => {
 
   return {
     hydrated: false,
+    openFailed: false,
     blocks: [],
     captures: [],
     chat: [],
@@ -9801,13 +10030,40 @@ export const useMew = create<MewState>((set, get) => {
       connectSidecarBrain()
       connectShellTray()
       heldBackup = null // a start holds no backup read before it (DS-1)
-      const loaded = await storage.load()
+      storage.keeper.reset() // nor a write held for the screen before it (M5)
+      let loaded: Awaited<ReturnType<typeof storage.load>>
+      try {
+        loaded = await storage.load()
+      } catch (err) {
+        /* DATA-SAFETY M5: this device's copy did not open. The screen holds
+           none of the owner's week, so nothing is written (it would land over
+           the copy on disk); the app says so in one line, with one tap that
+           tries again (App.tsx, OpenFailed) */
+        log.warn('storage/open', { note: 'nothing is written until it opens' }, err)
+        storage.keeper.close(true)
+        /* a read-back (a restore's, a put-back's) that fails leaves the
+           screen holding the week from before it: that goes too, so the line
+           shows instead of a screen whose changes reach no disk, and the
+           error reaches the restore, which stops there as it always has */
+        const again = get().hydrated
+        set({ openFailed: true, hydrated: false })
+        /* an import's landing rejects too when the screen was already down
+           (task 118's resume, a minute later), so its line waits */
+        if (again || importing) throw err
+        return
+      }
+      storage.keeper.close(false)
+      if (get().openFailed) set({ openFailed: false })
       /* PERF 3: what storage holds now, the base every later change is
          compared with (a restore or an import replaced the tables just
          before this load, so its full write is already done) */
       blocksStored(loaded.blocks)
       /* a fresh profile: the seed loads in its own chunk (PERF 1) */
       const fresh = loaded.blocks.length === 0 && loaded.memory.length === 0
+      /* DS-1's word at the start (the offer, or a held backup tried again):
+         it waits on the backup chunk, and hydrate's one wait below
+         takes it in (lazy-load rule 2) */
+      let backupSaid: Promise<unknown> | undefined
       const seedChunk = fresh ? await firstRunSeed.load() : null
       if (seedChunk) {
         const s = seedChunk.seed(new Date(nowFn()))
@@ -9852,7 +10108,7 @@ export const useMew = create<MewState>((set, get) => {
            week — offer it in chat. Suggest, don't seize: restore only on
            accept, and restore the backup this offer read (DS-1). */
         if (isTauri()) {
-          void (async () => {
+          backupSaid = (async () => {
             /* PERF 6: without the shell's calls the disk is held as it is,
                nothing written over it, and the next start reads it (the
                reload line hydrate posts says why) */
@@ -9867,23 +10123,16 @@ export const useMew = create<MewState>((set, get) => {
                    offline, a locked file): it stays as it is, nothing is
                    written over it, and it is offered once it opens */
                 await saveMachineSettings({ backupHold: 'keep' })
-                post([
-                  restoreNudge(
-                    `Your backup in ${backupPath()} is there and did not open just now, so I keep it as it is and write nothing over it. I try it again at the next start.`,
-                    true
-                  ),
-                ])
+                await sayBackupLine((l) => restoreNudge(l.outOfReachAtStart(backupPath()), true))
               } else await saveMachineSettings({ backupHold: undefined, backupOffer: undefined })
               return
             }
             heldBackup = json
             const when = (await latestBackupDate()) ?? 'earlier'
-            post([
-              restoreNudge(
-                `found a backup from ${when} in Documents/MEW — want me to bring it back?`
-              ),
-            ])
-          })()
+            await sayBackupLine((l) => restoreNudge(l.offer(when)))
+          })().catch((err) =>
+            log.warn('backup/offer', { note: 'the backup stays on disk as it is' }, err)
+          )
         }
       } else {
         /* loaded.chat is the newest window (#250 phase 2); counting after the
@@ -9969,15 +10218,22 @@ export const useMew = create<MewState>((set, get) => {
           settings.backupHold === 'keep' &&
           settings.backupOffer === LATEST_FILE
         )
-          void settleKeepAtStart()
+          backupSaid = settleKeepAtStart().catch((err) =>
+            log.warn('backup/keep', { note: 'tried again at the next backup' }, err)
+          )
       }
       /* the persisted binding registers on every desktop boot — and again
          after a restore re-hydrates (#284); null keeps the OS untouched
          beyond releasing whatever this session held */
       if (isTauri()) void syncCaptureHotkey(get().settings.globalCaptureHotkey)
-      /* the week is set: the chip reply reader loads in its own chunk now */
+      /* the week is set: the chip reply reader loads in its own chunk now,
+         and so does the backup chunk (#291 J7, PERF 16); a line said
+         meanwhile (DS-1's word above, a put-back's) and a tap on the restore
+         offer wait on this same load. A failed load says nothing here: the
+         next use tries again, and says the reload line if it fails too */
       const reader = loadReplyReader()
       const planner = loadDayPlanner()
+      const care = backupCare.load()
       /* inside the desktop shell its calls load at boot (PERF 6): the close
          flush asked for them at store creation, so this waits on that load.
          The start says the reload line; the hydrate that lands an import
@@ -9988,10 +10244,6 @@ export const useMew = create<MewState>((set, get) => {
             if (!ok && !landing) get().noteNotLoaded(NOT_LOADED.desktop)
           })
         : null
-      /* the restore offer is the desktop's alone: its answers' chunk loads
-         there now, so a tap on it goes on in the same turn (PERF 16). A load
-         that fails says nothing here; a tap tries it again */
-      const care = isTauri() ? backupCare.load() : null
       runTickEngine({ skipLearn: true })
       /* an update announced during boot waits for chat to exist */
       if (stagedUpdateVersion) {
@@ -10016,7 +10268,7 @@ export const useMew = create<MewState>((set, get) => {
          queued on the same load, ahead of this await. With the brain, every
          brain call made in hydrate has run. This is the one wait every boot
          shares. */
-      await Promise.all([reader, planner, care, shellCalls, brainStack])
+      await Promise.all([reader, planner, care, backupSaid, shellCalls, brainStack])
       /* a reload line an earlier start left open is answered now the stack
          is in */
       settleBrainOffers()
@@ -10054,6 +10306,7 @@ export const useMew = create<MewState>((set, get) => {
     },
 
     tick() {
+      if (get().openFailed) return // nothing to tick until the copy opens (M5)
       const prevDay = get().lastTickDay
       const nowMs = nowFn()
       const todayKey = dayKey(new Date(nowMs))
@@ -10603,6 +10856,14 @@ export const useMew = create<MewState>((set, get) => {
       if (!msg || !choice) return
       if (!choicesActive(s.chat, msg)) return // picked or superseded — inert by law
       if (choice.picked) return // a side chip taken once (task 100)
+      /* task 138: the named chip reads its blocks through the planner chunk.
+         Its tap loads it first; while it stays out, the reload line, and the
+         chip stays live, so the same tap works once it is in (rule 7) */
+      if (choice.id === REMOVE_NAMED && !dayPlanner) {
+        await loadDayPlanner()
+        if (!dayPlanner) return post([mewMsg(plannerReload('the week'))])
+        return get().pickChoice(msgId, choiceId)
+      }
       /* MEMORY S6b: put back the copy from before the restore. The chip
          stays until the put-back's own import replaces chat, so a put-back
          cut off before then is finished by the next tap */
@@ -10633,6 +10894,7 @@ export const useMew = create<MewState>((set, get) => {
         post([mewMsg(moveSeriesClash(choice.id.slice(SERIES_CLASH.length)))])
         return
       }
+      if (choice.id === REMOVE_NAMED) return removeNamed(choice)
       /* MEMORY S6: the answer to the once-only ask about your own gbrain */
       if (choice.id === BRAIN_RECORDS_YES || choice.id === BRAIN_RECORDS_HERE) {
         const yes = choice.id === BRAIN_RECORDS_YES
@@ -11576,6 +11838,20 @@ export const useMew = create<MewState>((set, get) => {
         case 'scaffold-week:later':
           decline()
           break
+        /* DATA-SAFETY M5: a system line, not an engine nudge (no outcome stats) */
+        case 'storage:download':
+          void storage
+            .exportJson()
+            .catch((err: unknown) => {
+              /* this device reads nothing either: the copy is the screen's */
+              log.warn('storage/export', { note: 'the copy comes from the screen' }, err)
+              return screenCopy()
+            })
+            .then((json) => downloadJson(json, `mew-backup-${todayKey}.json`))
+          break
+        case 'storage:folder':
+          void openBackupFolder()
+          break
         default:
           decline()
       }
@@ -12301,6 +12577,27 @@ export const useMew = create<MewState>((set, get) => {
       /* G1: one that waits for its way back is said on the Settings row */
       else if (outcome !== 'restored') set({ restoreWait: outcome })
       return outcome
+    },
+
+    async restoreFile(text) {
+      if (get().restoreWait) set({ restoreWait: null })
+      /* Settings' restore picker rides the backup chunk (#291 J7); while it
+         is out of reach, the picker's line says a reload brings it. A failed
+         read-back says so on the screen instead (hydrate). */
+      const care = await withBackupCare()
+      return care
+        ? care.pickedFile(
+            text,
+            async (json) => {
+              const outcome = await restoreBackup(json)
+              /* G1: one that waits for its way back is said on the row */
+              if (outcome === 'needs-reload' || outcome === 'copy-waits')
+                set({ restoreWait: outcome })
+              return outcome
+            },
+            () => get().openFailed
+          )
+        : NOT_LOADED.backupLines
     },
 
     async importIcs(fileName: string, text: string) {

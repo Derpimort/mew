@@ -204,6 +204,12 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   sign-in finishes only on the reply that carries the code MEW sent, Claude Code reads each message
   you send as your own words, and MEW's local tool server closes a slow connection after a short
   wait.
+- When a day holds a repeating block and a one-off of the same name, "which do you mean?" keeps
+  what it named: "both" takes exactly those two blocks and leaves the rest of the series and that
+  name's blocks on other days where they are, and "undo that" brings back the two. Each time chip
+  carries the day you named, so "just this one" takes that day's block and "this and following"
+  starts there. A removal receipt that runs into next year says the year ("through Jun 14, 2027"),
+  and "✓ taking it off" or "✓ moving it" shows only when a block went or moved.
 - A ChatGPT-plan reply still at work when you sign out stops at its next step: MEW reads the sign-in
   for every request it sends, so nothing goes to OpenAI after the sign-out. What the reply already
   changed stays and one undo takes it back, and its last line says "Your ChatGPT plan is signed out.
@@ -330,6 +336,23 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   an earlier sync made for it become one. A sync cut off partway picks up the event it already
   created instead of adding a second, and a calendar event you move while a sync is fetching stays
   yours.
+- Your week stays safe when this device's storage has trouble. A change the device turns away is
+  held in the window and saved again after 1, 5 and 15 seconds, then every half minute. If that
+  keeps happening, MEW says so once, with one tap that keeps a copy (on the desktop, the backup in
+  Documents/MEW already holds everything in the window), and says so again once saving works. If
+  the copy on this device is cleared while MEW is open, everything on screen goes back into it,
+  also when the browser takes a while to give it back. If it is out of reach at the start, MEW
+  keeps it exactly as it is, shows one line and "try again now", which asks for it again and opens
+  your week once it answers. Backups, and the copy kept before a restore, are written whole,
+  through a temp file renamed into place, and only you can read them on macOS and Linux; a way back
+  whose copy is out of reach keeps its tap and says so. A chat line now queues a backup like every
+  other change, and a dated copy keeps going while a backup that is out of reach is held (under
+  the next free name when an earlier install wrote today's). A cut-off copy from before the brain
+  is written again, an export is one snapshot, and the restore in Settings says what happened when
+  a file is out of reach or is something other than a backup, or when a restore stops before it
+  changes anything, and what the window holds then keeps saving. What MEW says about backups is
+  worded positively throughout, the lines from a reinstall's backup offer included, and a path or
+  the name MEW keeps its capitals in a card.
 
 ### Use your ChatGPT plan
 
