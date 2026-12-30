@@ -66,7 +66,9 @@ describe('the journal a close writes', () => {
     ls.setItem('mew-close-journal', other)
     const { writeJournal } = await mod()
     writeJournal({ blocks: { b1: { id: 'b1' } as never } }, null)
-    expect(ls.getItem('mew-close-journal-aside')).toBe(other)
+    expect(JSON.parse(ls.getItem('mew-close-journal-aside')!)).toEqual([
+      { at: expect.any(Number), text: other },
+    ])
     expect(stored()).toEqual({ v: SCHEMA_VERSION, rows: { blocks: { b1: { id: 'b1' } } } })
   })
 
@@ -129,5 +131,29 @@ describe('a later write to the same row wins', () => {
     journalWaits()
     journalSent('blocks', ['b1'])
     expect(stored().rows.blocks).toEqual({ b2: { id: 'b2' } })
+  })
+})
+
+describe('a journal kept aside has an end (review m1)', () => {
+  const DAY = 24 * 60 * 60 * 1000
+  const AT = new Date(2026, 11, 30, 9, 0).getTime()
+  const other = JSON.stringify({ v: SCHEMA_VERSION + 1, rows: { blocks: { b1: { id: 'b1' } } } })
+  const copy = { blocks: [], captures: [], chat: [], memory: [], settings: null }
+  afterEach(() => vi.useRealTimers())
+
+  it('an open MEW lets it go at its 7 days, with no start between', async () => {
+    vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] })
+    vi.setSystemTime(AT)
+    ls.setItem('mew-close-journal', other)
+    const { lay } = await import('../closeReplay')
+    const line = (body: string) => ({ id: 'l', role: 'mew' as const, body, ts: 0 })
+    const { lines } = await lay({} as never, copy, line, line)
+    expect(lines.map((l) => l.body)).toEqual([expect.stringMatching(/for 7 days/)])
+    vi.advanceTimersByTime(7 * DAY - 60_000)
+    expect(JSON.parse(ls.getItem('mew-close-journal-aside')!)).toMatchObject([
+      { at: AT, text: other },
+    ])
+    vi.advanceTimersByTime(60_000)
+    expect(ls.getItem('mew-close-journal-aside')).toBeNull()
   })
 })

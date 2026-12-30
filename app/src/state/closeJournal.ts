@@ -8,7 +8,9 @@
 
    - Keys and tokens never go in: settings travel stripped (stripSecrets).
    - A journal is written under the schema version: one of another version
-     is kept aside (its own key), never laid over or mixed in.
+     is kept aside (its own key, with when), never laid over or mixed in. Its
+     line offers to bring it in or let it go, and either ends the copy; one
+     left unanswered goes after 7 days (closeReplay.ts).
    - A close over a journal still waiting lays its rows over it: the later
      version of a row wins.
    - A later write outdates its row: while a journal waits (this page wrote
@@ -24,6 +26,9 @@ import type { KeptTable, Pending } from './writeKeeper'
 
 export const JOURNAL_KEY = 'mew-close-journal'
 export const JOURNAL_ASIDE_KEY = 'mew-close-journal-aside'
+/** the aside line's two chips, each with its aside's time:
+    `close-aside-in-<at>` and `close-aside-go-<at>` */
+export const CLOSE_ASIDE = 'close-aside-'
 /** the chip that lets an ask from before a close go (its other chip asks it
     again, as any reply chip does) */
 export const CLOSE_ASK_GO = 'close-ask-go'
@@ -33,12 +38,34 @@ export interface CloseAsk {
   id: string
   text: string
   ts: number
+  /** what the model's tools were doing when the page closed (their working
+      labels): a turn whose tools ran is told, never offered again */
+  ran?: string[]
 }
 
 export interface Journal {
   v: number
   rows: Pending
   ask?: CloseAsk
+}
+
+/** A journal kept aside, with when. `base`: a print of each of its rows as
+    this device's copy held it when its line was said, so bringing it in
+    leaves a row changed since as it was changed (closeReplay.ts). */
+export interface Aside {
+  at: number
+  text: string
+  base?: Record<string, string>
+}
+
+/** The journals kept aside (none, for a storage that refuses). */
+export function asides(): Aside[] {
+  try {
+    const list: unknown = JSON.parse(localStorage.getItem(JOURNAL_ASIDE_KEY)!)
+    return Array.isArray(list) ? list : []
+  } catch {
+    return []
+  }
 }
 
 /** this page wrote the journal, or heard of one */
@@ -65,7 +92,11 @@ export function writeJournal(rows: Pending, ask: CloseAsk | null): void {
   if (!Object.keys(rows).length && !ask) return
   const [text, was] = readJournal()
   try {
-    if (text && !was) localStorage.setItem(JOURNAL_ASIDE_KEY, text)
+    if (text && !was)
+      localStorage.setItem(
+        JOURNAL_ASIDE_KEY,
+        JSON.stringify([...asides(), { at: Date.now(), text }])
+      )
     const next: Journal = { v: SCHEMA_VERSION, rows: { ...was?.rows }, ask: ask ?? was?.ask }
     for (const t of Object.keys(rows) as KeptTable[]) next.rows[t] = { ...next.rows[t], ...rows[t] }
     const s = next.rows.settings?.settings

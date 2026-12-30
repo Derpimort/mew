@@ -344,8 +344,10 @@ import { isSeedRow } from '../domain/seedRow'
 import { printWeek, untouchedSeed } from './seedPrint'
 import { keepWrites, type WriteHooks, type WriteKeeper } from './writeKeeper'
 import {
+  CLOSE_ASIDE,
   CLOSE_ASK_GO,
   JOURNAL_KEY,
+  asides,
   journalReplaced,
   journalSent,
   journalWaits,
@@ -6875,11 +6877,13 @@ export const useMew = create<MewState>((set, get) => {
       addEventListener('pagehide', closeJournal)
       addEventListener('storage', heardJournal)
     }
-    if (!journalWaits()) return { loaded, lines: [] }
+    /* a journal kept aside brings the chunk too: its 7 days are counted there */
+    const waits = journalWaits()
+    if (!waits && !asides().length) return { loaded, lines: [] }
     const chunk = await closeReplay.load()
     return chunk
       ? chunk.lay(storage, loaded, mewMsg, choicesMsg)
-      : { loaded, lines: [reloadOffer(uid(), NOT_LOADED.closeEdits, nowFn())] }
+      : { loaded, lines: waits ? [reloadOffer(uid(), NOT_LOADED.closeEdits, nowFn())] : [] }
   }
   /* whenTurnSettles' waiters: each re-checks the gate when a turn settles, so a
      message queued behind the turn (#280) keeps it waiting */
@@ -11425,7 +11429,12 @@ export const useMew = create<MewState>((set, get) => {
       }
       /* one short, positive label per tool — what MEW is doing right now. The
          thinking row shows it while `thinking`; speak's finally clears it. */
-      const working = (label: string) => set({ workingStatus: label })
+      const working = (label: string) => {
+        set({ workingStatus: label })
+        /* task 139 (review m2): a turn whose tools ran is told at the next
+           start, never asked again */
+        if (closeAsk && !closeAsk.ran?.includes(label)) (closeAsk.ran ??= []).push(label)
+      }
       /* the one executor (makeExecutor): this turn lends it the hooks that keep
          the log chronological and the no-replay law (`acted`) exact */
       const exec = makeExecutor({
@@ -11767,6 +11776,9 @@ export const useMew = create<MewState>((set, get) => {
         if (!dayPlanner) return post([mewMsg(plannerReload('the week'))])
         return get().pickChoice(msgId, choiceId)
       }
+      /* task 139: a journal kept aside is answered in the replay's chunk */
+      if (choice.id.startsWith(CLOSE_ASIDE) && !(await closeReplay.load()))
+        return post([reloadOffer(uid(), NOT_LOADED.closeAside, nowFn())])
       /* MEMORY S6b: put back the copy from before the restore. The chip
          stays until the put-back's own import replaces chat, so a put-back
          cut off before then is finished by the next tap */
@@ -11794,6 +11806,10 @@ export const useMew = create<MewState>((set, get) => {
       const updated = get().chat.find((m) => m.id === msgId)
       if (updated) persistChat([updated]) // delta putChat, same as resolveNudge
       if (choice.id === CLOSE_ASK_GO) return // task 139: let go, and nothing asked
+      if (choice.id.startsWith(CLOSE_ASIDE))
+        return closeReplay
+          .ready()!
+          .answerAside(choice.id, get(), (b) => post([mewMsg(b)]), writesSettled)
       if (choice.id.startsWith(SERIES_CLASH)) {
         post([mewMsg(moveSeriesClash(choice.id.slice(SERIES_CLASH.length)))])
         return

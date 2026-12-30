@@ -5,21 +5,37 @@
    the journal never holds. Once the writes have gone (a failed one is held
    by the write keeper, which retries it), the journal's job is done. A
    journal of another version, or one that does not read, is kept aside
-   under its own key and never laid over. */
+   under its own key and never laid over: its line offers to bring it in or
+   let it go (review m1), and either ends the copy. Left unanswered, it goes
+   after 7 days, so no row of the owner's sits in localStorage without an end.
+
+   Bringing it in writes the rows this version reads, and that this device
+   has kept as they were when the line was said, as a journal of this
+   version, and reloads: the start lays it, as it lays any journal, before
+   the week is read. A row changed since stays as it was changed. */
 
 import {
+  SCHEMA_VERSION,
   SECRET_SETTING_KEYS,
+  stripSecrets,
+  usableRow,
   type PersistedState,
   type StoragePort,
 } from '../adapters/storage-port'
 import type { ChatChoice, ChatMessage, Settings } from '../domain/types'
 import {
+  CLOSE_ASIDE,
   CLOSE_ASK_GO,
   JOURNAL_ASIDE_KEY,
   JOURNAL_KEY,
+  asides,
+  journalWaits,
   readJournal,
+  type Aside,
   type Journal,
 } from './closeJournal'
+import { reloadMew } from './reloadMew'
+import type { Pending } from './writeKeeper'
 
 type Row = { id: string; ts?: number }
 const ROWS = {
@@ -31,9 +47,26 @@ const ROWS = {
 
 /** the line a start says for the command asked just before a close */
 export const closeAskLine = (text: string) => `You asked "${text}" just before MEW closed.`
+/** ... and for one whose tools had begun (review m2): what they were doing,
+    and never [ask it again], since what went through stays */
+export const closeRanLine = (text: string, ran: string[]) =>
+  `You asked "${text}" just before MEW closed, while I was ${ran
+    .map((r) => r.replace(/…$/, ''))
+    .join(', then ')}. What went through is in your week.`
 /** the line a start says when the journal was written by another version */
 export const ASIDE_LINE =
-  'Your last edits before MEW closed were saved by another version of MEW, so I kept them aside and your week is as stored.'
+  'Your last edits before MEW closed were saved by another version of MEW, so I kept them aside for 7 days and your week is as stored.'
+/** what [bring them in] says before MEW reloads to lay them */
+export const BRINGING_LINE = 'Bringing them in: MEW reloads, and your week has them.'
+/** ... of rows changed since the line was said */
+export const CHANGED_SINCE = 'The ones you changed since stay as you changed them.'
+/** ... when the copy has gone (answered in another tab, or 7 days on) */
+export const ASIDE_GONE = 'Those edits are let go already, so your week stays as it is.'
+/** ... when none of its rows reads in this version */
+export const ASIDE_UNREAD =
+  'Those edits are in a shape only another version of MEW reads, so your week stays as it is.'
+/** how long a journal kept aside waits for its answer */
+export const ASIDE_KEPT_MS = 7 * 24 * 60 * 60 * 1000
 
 /** Write the journal's rows to the copy; answer the state as it now reads. */
 export async function replay(
@@ -73,8 +106,9 @@ export async function replay(
 
 /** Lay the journal waiting over the copy, let it go, and answer what the
     start says of it once the week is in: only of an ask with no reply (its
-    two chips), or of a journal kept aside. A storage that refuses keeps the
-    journal where it is; the start goes on. */
+    two chips, or what its tools were doing), or of a journal kept aside (its
+    two chips, once). A journal kept aside 7 days goes. A storage that
+    refuses keeps the journal where it is; the start goes on. */
 export async function lay(
   port: StoragePort,
   loaded: PersistedState,
@@ -82,30 +116,170 @@ export async function lay(
   offer: (body: string, choices: ChatChoice[]) => ChatMessage
 ): Promise<{ loaded: PersistedState; lines: ChatMessage[] }> {
   const [text, journal] = readJournal()
-  const done = () => {
-    try {
-      if (!journal && text) localStorage.setItem(JOURNAL_ASIDE_KEY, text)
-      localStorage.removeItem(JOURNAL_KEY)
-    } catch {
-      /* kept where it is: it is still never laid over */
-    }
+  const now = Date.now()
+  const list = asides()
+  if (text && !journal) list.push({ at: now, text })
+  const laid = journal ? await replay(port, loaded, journal) : loaded
+  const lines: ChatMessage[] = []
+  /* a journal set aside here, or by a close since the last start, gets its
+     line and the print of what its rows hold here now */
+  const kept = list
+    .filter((a) => a.at + ASIDE_KEPT_MS > now)
+    .map((a): Aside => {
+      if (a.base) return a
+      /* lasting: the chips stay live through the chat, for its 7 days */
+      lines.push(
+        offer(ASIDE_LINE, [
+          {
+            id: `${CLOSE_ASIDE}in-${a.at}`,
+            label: 'bring them in',
+            reply: 'bring them in',
+            lasting: true,
+          },
+          {
+            id: `${CLOSE_ASIDE}go-${a.at}`,
+            label: 'let them go',
+            reply: 'let them go',
+            lasting: true,
+          },
+        ])
+      )
+      return { ...a, base: baseOf(laid, a.text) }
+    })
+  try {
+    keepAsides(kept)
+    if (text) localStorage.removeItem(JOURNAL_KEY)
+  } catch {
+    /* kept where it is: it is still never laid over */
   }
-  if (!journal) {
-    done()
-    return { loaded, lines: text ? [say(ASIDE_LINE)] : [] }
-  }
-  const laid = await replay(port, loaded, journal)
-  done()
-  const ask = journal.ask
-  return {
-    loaded: laid,
-    lines: ask
-      ? [
-          offer(closeAskLine(ask.text), [
+  goLater(kept)
+  const ask = journal?.ask
+  if (ask)
+    lines.push(
+      ask.ran?.length
+        ? say(closeRanLine(ask.text, ask.ran))
+        : offer(closeAskLine(ask.text), [
             { id: `close-ask-${ask.id}`, label: 'ask it again', reply: ask.text },
             { id: CLOSE_ASK_GO, label: 'let it go', reply: 'let it go' },
-          ]),
-        ]
-      : [],
+          ])
+    )
+  return { loaded: laid, lines }
+}
+
+const keepAsides = (list: Aside[]) =>
+  list.length
+    ? localStorage.setItem(JOURNAL_ASIDE_KEY, JSON.stringify(list))
+    : localStorage.removeItem(JOURNAL_ASIDE_KEY)
+
+/* an open MEW lets a copy go at its 7 days too, without a start */
+let goTimer: ReturnType<typeof setTimeout> | undefined
+function goLater(list: Aside[]) {
+  clearTimeout(goTimer)
+  if (!list.length) return
+  const wait = Math.min(...list.map((a) => a.at)) + ASIDE_KEPT_MS - Date.now()
+  goTimer = setTimeout(
+    () => {
+      const kept = asides().filter((a) => a.at + ASIDE_KEPT_MS > Date.now())
+      try {
+        keepAsides(kept)
+      } catch {
+        /* a storage that refuses: the next start tries again */
+      }
+      goLater(kept)
+    },
+    Math.min(Math.max(wait, 0), 2 ** 31 - 1)
+  )
+}
+
+type Copy = Pick<PersistedState, 'blocks' | 'captures' | 'chat' | 'memory' | 'settings'>
+
+/** a row as text, keys in order, so the same row reads the same */
+const sorted = (v: unknown) =>
+  JSON.stringify(v, (_k, x: unknown) =>
+    x && typeof x === 'object' && !Array.isArray(x)
+      ? Object.fromEntries(Object.entries(x).sort(([a], [b]) => (a < b ? -1 : 1)))
+      : x
+  )
+/** a short print of a row (never the row: no personal text in it) */
+function print(copy: Copy, table: string, id: string): string {
+  const row =
+    table === 'settings'
+      ? copy.settings && stripSecrets(copy.settings)
+      : (copy[table as keyof typeof ROWS] as Row[]).find((r) => r.id === id)
+  if (!row) return ''
+  const text = sorted(row)
+  let h = 5381
+  for (let i = 0; i < text.length; i++) h = (h * 33) ^ text.charCodeAt(i)
+  return (h >>> 0).toString(36)
+}
+
+/** The rows of a journal kept aside that this version reads: each table's
+    rows (a delete as null) and the settings, by id. */
+function rowsOf(text: string): [string, string, unknown][] {
+  let rows: Record<string, Record<string, unknown>> | undefined
+  try {
+    rows = (JSON.parse(text) as { rows?: typeof rows })?.rows
+  } catch {
+    return []
   }
+  if (!rows || typeof rows !== 'object') return []
+  const out: [string, string, unknown][] = []
+  for (const table of [...Object.keys(ROWS), 'settings']) {
+    const t = rows[table]
+    if (!t || typeof t !== 'object') continue
+    for (const [id, row] of Object.entries(t)) {
+      const reads =
+        table === 'settings'
+          ? id === 'settings' && !!row && typeof row === 'object'
+          : row === null || (usableRow(table as keyof typeof ROWS, row) && (row as Row).id === id)
+      if (reads) out.push([table, id, row])
+    }
+  }
+  return out
+}
+
+const baseOf = (copy: Copy, text: string) =>
+  Object.fromEntries(rowsOf(text).map(([t, id]) => [`${t}:${id}`, print(copy, t, id)]))
+
+/** The aside line's chips. Either ends the copy. [bring them in] writes the
+    rows this version reads, and this device has kept as they were when the
+    line was said, as a journal of this version (a journal of this version
+    still waiting is later, so its rows go over them), then reloads: the
+    start lays it before the week is read. */
+export async function answerAside(
+  choiceId: string,
+  copy: Copy,
+  say: (body: string) => void,
+  settled: () => Promise<void>,
+  reload?: () => void
+): Promise<void> {
+  const at = Number(choiceId.slice(choiceId.lastIndexOf('-') + 1))
+  const list = asides()
+  const aside = list.find((a) => a.at === at)
+  try {
+    keepAsides(list.filter((a) => a !== aside))
+  } catch {
+    /* a storage that refuses: the next start tries again */
+  }
+  if (!choiceId.startsWith(`${CLOSE_ASIDE}in-`)) return
+  if (!aside) return say(ASIDE_GONE)
+  const rows: Pending = {}
+  let changed = 0
+  for (const [table, id, row] of rowsOf(aside.text)) {
+    if (aside.base?.[`${table}:${id}`] !== print(copy, table, id)) changed++
+    else (rows[table as keyof Pending] ??= {})[id] = row as never
+  }
+  if (!Object.keys(rows).length) return say(changed ? CHANGED_SINCE : ASIDE_UNREAD)
+  const [, waiting] = readJournal()
+  for (const [t, r] of Object.entries(waiting?.rows ?? {}))
+    rows[t as keyof Pending] = { ...rows[t as keyof Pending], ...r }
+  try {
+    const next: Journal = { v: SCHEMA_VERSION, rows, ask: waiting?.ask }
+    localStorage.setItem(JOURNAL_KEY, JSON.stringify(next))
+  } catch {
+    return say(ASIDE_GONE)
+  }
+  journalWaits() // this page's writes from now on outdate its rows
+  say(changed ? `${BRINGING_LINE} ${CHANGED_SINCE}` : BRINGING_LINE)
+  await reloadMew(settled, reload)
 }

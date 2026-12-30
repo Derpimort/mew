@@ -129,4 +129,45 @@ describe('task 139: the replay chunk, cold', () => {
     expect(deckIn(next)).toBe('done')
     expect(ls.getItem(JOURNAL)).toBeNull()
   })
+
+  /* review m1: a journal kept aside counts its 7 days in the chunk, and
+     its two chips are answered there */
+  const other = () => journal({ v: SCHEMA_VERSION + 1 })
+  const asideLine = (useMew: Awaited<ReturnType<typeof start>>) =>
+    useMew.getState().chat.find((m) => /another version of MEW/.test(m.body))!
+
+  it('(d) a start with only a copy kept aside loads the chunk; with it out, nothing is said and the copy stays', async () => {
+    ls.setItem(JOURNAL, other())
+    await start()
+    expect(chunk.loads).toBe(1)
+    const kept = ls.getItem('mew-close-journal-aside')
+    expect(kept).not.toBeNull()
+    chunk.failNext = true
+    const cold = await start()
+    expect(chunk.loads).toBe(2)
+    expect(cold.getState().chat.some((m) => m.body === NOT_LOADED.closeEdits)).toBe(false)
+    expect(ls.getItem('mew-close-journal-aside')).toBe(kept)
+  })
+
+  it('(e) a chip tapped while the chunk is out: the reload line with its chip, and the same chip answers once it is in', async () => {
+    ls.setItem(JOURNAL, other())
+    await start()
+    chunk.failNext = true
+    const cold = await start()
+    chunk.failNext = true
+    const line = asideLine(cold)
+    const go = line.choices!.find((c) => c.label === 'let them go')!
+    await cold.getState().pickChoice(line.id, go.id)
+    const reload = cold.getState().chat.find((m) => m.body === NOT_LOADED.closeAside)
+    expect(reload?.actions?.map((a) => a.label)).toEqual(['reload MEW'])
+    expect(NOT_LOADED.closeAside).not.toMatch(NEGATION)
+    expect(
+      asideLine(cold).choices!.some((c) => c.picked),
+      'the chip stays live'
+    ).toBe(false)
+    expect(ls.getItem('mew-close-journal-aside')).not.toBeNull()
+    await cold.getState().pickChoice(line.id, go.id)
+    expect(ls.getItem('mew-close-journal-aside')).toBeNull()
+    expect(asideLine(cold).choices!.find((c) => c.id === go.id)?.picked).toBe(true)
+  })
 })

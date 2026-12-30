@@ -99,6 +99,7 @@ export const NOT_LOADED = {
   week: `The Week view is one reload away: reloading MEW brings it, and your blocks and chats stay as they are.`,
   /* task 139: the replay of a close's journal; the journal waits for it */
   closeEdits: `Your last edits before MEW closed are one reload away: reloading MEW lays them in, and your week and chats stay as they are.`,
+  closeAside: `The answers for your edits kept aside are one reload away: reloading MEW brings them, and the edits stay aside as they are.`,
 } as const
 
 /** How the seed's reload offer reads once a later start brings the sample

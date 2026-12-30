@@ -225,7 +225,7 @@ describe('a journal is never applied blind', () => {
     const b = await start()
     expect(b.getState().blocks.find((x) => x.id === 'deck')?.status).toBe('open')
     expect(ls.getItem(JOURNAL)).toBeNull()
-    expect(ls.getItem('mew-close-journal-aside')).toBe(other)
+    expect(JSON.parse(ls.getItem('mew-close-journal-aside')!)).toMatchObject([{ text: other }])
     const lines = said(b).filter((x) => /another version of MEW/.test(x))
     expect(lines).toHaveLength(1)
   })
@@ -234,8 +234,131 @@ describe('a journal is never applied blind', () => {
     ls.setItem(JOURNAL, '{"v":')
     const b = await start()
     expect(ls.getItem(JOURNAL)).toBeNull()
-    expect(ls.getItem('mew-close-journal-aside')).toBe('{"v":')
+    expect(JSON.parse(ls.getItem('mew-close-journal-aside')!)).toMatchObject([{ text: '{"v":' }])
     expect(b.getState().hydrated).toBe(true)
+  })
+})
+
+describe('a journal kept aside: two chips, and 7 days at most (review m1)', () => {
+  const DAY = 24 * 60 * 60 * 1000
+  const ASIDE = 'mew-close-journal-aside'
+  /* another version's close: the deck done, and a new row */
+  const other = JSON.stringify({
+    v: SCHEMA_VERSION + 1,
+    rows: {
+      blocks: {
+        deck: { ...WEEK[1], status: 'done' },
+        late: block('late', 'Call the dentist', 15 * 60),
+      },
+    },
+  })
+  let reloads = 0
+  beforeEach(() => {
+    reloads = 0
+    vi.stubGlobal('location', { reload: () => reloads++ })
+  })
+  const asideLine = (s: Awaited<ReturnType<typeof start>>) =>
+    s.getState().chat.find((m) => /another version of MEW/.test(m.body))!
+  const tap = async (s: Awaited<ReturnType<typeof start>>, label: string) => {
+    const line = asideLine(s)
+    await s.getState().pickChoice(line.id, line.choices!.find((c) => c.label === label)!.id)
+  }
+  const deckOf = (s: Awaited<ReturnType<typeof start>>) =>
+    s.getState().blocks.find((b) => b.id === 'deck')
+
+  it("the line says 'for 7 days' and carries [bring them in] and [let them go], which a later message leaves live", async () => {
+    ls.setItem(JOURNAL, other)
+    const b = await start()
+    const line = asideLine(b)
+    expect(line.body).toMatch(/kept them aside for 7 days/)
+    expect(line.choices?.map((c) => c.label)).toEqual(['bring them in', 'let them go'])
+    await b.getState().speak('what is on today')
+    const { choicesActive } = await import('../../domain/choices')
+    expect(choicesActive(b.getState().chat, asideLine(b))).toBe(true)
+  })
+
+  it('[let them go]: the copy goes, the week stays as stored, and nothing more is said', async () => {
+    ls.setItem(JOURNAL, other)
+    const b = await start()
+    const before = said(b).length
+    await tap(b, 'let them go')
+    expect(ls.getItem(ASIDE)).toBeNull()
+    expect(said(b)).toHaveLength(before)
+    expect(reloads).toBe(0)
+    const c = await start()
+    expect(deckOf(c)?.status).toBe('open')
+    expect(said(c).filter((x) => /another version of MEW/.test(x))).toHaveLength(1)
+  })
+
+  it('[bring them in]: one line, MEW reloads, and the next start has them; the copy goes', async () => {
+    ls.setItem(JOURNAL, other)
+    const b = await start()
+    await tap(b, 'bring them in')
+    expect(said(b).at(-1)).toBe('Bringing them in: MEW reloads, and your week has them.')
+    expect(reloads).toBe(1)
+    expect(ls.getItem(ASIDE)).toBeNull()
+    const c = await start()
+    expect(deckOf(c)?.status).toBe('done')
+    expect(c.getState().blocks.find((x) => x.id === 'late')?.title).toBe('Call the dentist')
+    expect((fakeDb.blocks.get('deck') as Block | undefined)?.status).toBe('done')
+    expect(ls.getItem(JOURNAL)).toBeNull()
+  })
+
+  it('[bring them in] leaves a row changed since the line as it was changed, and says so', async () => {
+    ls.setItem(JOURNAL, other)
+    const b = await start()
+    b.getState().toggleProtected('deck')
+    await tap(b, 'bring them in')
+    expect(said(b).at(-1)).toBe(
+      'Bringing them in: MEW reloads, and your week has them. The ones you changed since stay as you changed them.'
+    )
+    const c = await start()
+    expect(deckOf(c)).toMatchObject({ protected: true, status: 'open' })
+    expect(c.getState().blocks.find((x) => x.id === 'late')?.title).toBe('Call the dentist')
+  })
+
+  it('[bring them in] on a copy that does not read says so, and the week stays', async () => {
+    ls.setItem(JOURNAL, '{"v":')
+    const b = await start()
+    await tap(b, 'bring them in')
+    expect(said(b).at(-1)).toBe(
+      'Those edits are in a shape only another version of MEW reads, so your week stays as it is.'
+    )
+    expect(reloads).toBe(0)
+    expect(ls.getItem(ASIDE)).toBeNull()
+  })
+
+  it('unanswered, the copy stays 7 days and goes at the first start after; its line is said once', async () => {
+    ls.setItem(JOURNAL, other)
+    await start()
+    vi.setSystemTime(AT.getTime() + 6 * DAY)
+    const six = await start()
+    expect(JSON.parse(ls.getItem(ASIDE)!)).toHaveLength(1)
+    expect(said(six).filter((x) => /another version of MEW/.test(x))).toHaveLength(1)
+    vi.setSystemTime(AT.getTime() + 7 * DAY)
+    const seven = await start()
+    expect(ls.getItem(ASIDE)).toBeNull()
+    await tap(seven, 'bring them in')
+    expect(said(seven).at(-1)).toBe('Those edits are let go already, so your week stays as it is.')
+    expect(reloads).toBe(0)
+    expect(deckOf(seven)?.status).toBe('open')
+  })
+
+  it("a close over another version's journal sets it aside; the next start lays its own and says the aside's line", async () => {
+    const a = await start()
+    ls.setItem(JOURNAL, other) // another version's tab closed meanwhile
+    io.hold = true
+    a.getState().toggleComplete('sam')
+    close()
+    io.hold = false
+    const b = await start()
+    expect(b.getState().blocks.find((x) => x.id === 'sam')?.status).toBe('done')
+    expect(deckOf(b)?.status).toBe('open')
+    expect(asideLine(b).choices?.map((c) => c.label)).toEqual(['bring them in', 'let them go'])
+    await tap(b, 'bring them in')
+    const c = await start()
+    expect(deckOf(c)?.status).toBe('done')
+    expect(c.getState().blocks.find((x) => x.id === 'sam')?.status).toBe('done')
   })
 })
 
@@ -330,6 +453,45 @@ describe('a command asked of a model that had no reply when the page went', () =
     close()
     const b = await start(model)
     expect(said(b)).not.toContain(line)
+  })
+
+  /* review m2: the ask-again mark clears at the first tool run or the first
+     text, whichever comes first */
+  async function toolsRanThenClosed(first: string[]) {
+    const a = await start(model)
+    let reached = () => {}
+    const atTheModel = new Promise<void>((r) => (reached = r))
+    scriptedModel.chunks = first
+    scriptedModel.midTurn = (exec) => {
+      exec.capture('Call the dentist')
+      exec.complete({ query: 'Q3 deck' } as never)
+      reached()
+      return new Promise(() => {}) // the page goes before the reply
+    }
+    void a.getState().speak(ASKED)
+    await atTheModel
+    io.hold = true
+    close()
+    io.hold = false
+    scriptedModel.reset()
+    return start(model)
+  }
+
+  it('a turn whose tools ran is never offered again: the line says what ran, and what went through is there', async () => {
+    const b = await toolsRanThenClosed([])
+    const told = b.getState().chat.find((m) => m.body.startsWith(`You asked "${ASKED}"`))
+    expect(told?.body).toBe(
+      `You asked "${ASKED}" just before MEW closed, while I was jotting it down, then marking it done. What went through is in your week.`
+    )
+    expect(told?.choices ?? []).toEqual([])
+    expect(b.getState().blocks.find((x) => x.id === 'deck')?.status).toBe('done')
+    expect(b.getState().captures.map((c) => c.title)).toContain('Call the dentist')
+    expect(said(b).filter((x) => x === ASKED)).toHaveLength(1)
+  })
+
+  it('a turn whose text came first offers nothing, whatever ran after', async () => {
+    const b = await toolsRanThenClosed(['On it: '])
+    expect(said(b).some((x) => /just before MEW closed/.test(x))).toBe(false)
   })
 
   it('a keyless command is not offered again: the floor answers at once', async () => {
