@@ -318,21 +318,24 @@ const holdsRule = (rows: Row[]) =>
 const line = (p: Page, text: string) => p.locator('.session-scroll [data-msg]', { hasText: text })
 const chipIn = (r: Locator, label: string) => r.getByRole('button', { name: `choose ${label}` })
 
+/** Settings' backup row, by its own title: with the brain on, the Serve key row's words
+    ("backups never carry it") hold "Backup" too */
+const backupRow = (page: Page) =>
+  page.locator('.set-row', { has: page.locator('.rt', { hasText: /^Backup & restore$/ }) })
 async function toSettings(page: Page) {
   await page.getByRole('button', { name: 'settings', exact: true }).click()
-  await expect(page.locator('.set-row', { hasText: 'Backup' })).toBeVisible()
+  await expect(backupRow(page)).toBeVisible()
 }
 async function toWeek(page: Page) {
   await page.getByText('back to your week').first().click()
-  await expect(page.locator('.set-row', { hasText: 'Backup' })).toHaveCount(0)
+  await expect(backupRow(page)).toHaveCount(0)
 }
 /** the backup's download: its tables, and the file */
 async function download(page: Page) {
   await toSettings(page)
   const [dl] = await Promise.all([
     page.waitForEvent('download'),
-    page
-      .locator('.set-row', { hasText: 'Backup' })
+    backupRow(page)
       .getByRole('button', { name: /^download$/i })
       .click(),
   ])
@@ -446,8 +449,7 @@ test.describe('task 213 case 10: a restore during a brain pass (#329)', () => {
     /* the restore, while the call hangs; then the call answers */
     const tap = brain.calls.length
     await toSettings(page)
-    await page
-      .locator('.set-row', { hasText: 'Backup' })
+    await backupRow(page)
       .locator('input[type="file"]')
       .setInputFiles({ name: 'mew-backup.json', mimeType: 'application/json', buffer })
     await page.waitForTimeout(1_000)
