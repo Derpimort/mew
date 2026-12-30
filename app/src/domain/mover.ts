@@ -4,7 +4,7 @@
    chunks; the store reaches it through that chunk alone (the guard in
    state/__tests__/lazy-first-use-guard.test.ts). Pure. */
 
-import type { Block, PrefPayload } from './types'
+import type { Block, ChatChoice, ChatMessage, PrefPayload } from './types'
 import { DEFAULT_PLANNABLE_HOURS, type PlannableHours } from './types'
 import { addDaysKey, fmtTime } from './time'
 import { outranks, plannerTermsFor, rankFor } from './plannerTerms'
@@ -12,7 +12,14 @@ import { mealClassOf, mealWindowFor } from './sustenance'
 import { flexOverride, matchesPref, parseTimeValue } from './prefs'
 import { conflictsWith, duration, findFreeSlot, isBackground, isFixedTime, move } from './week'
 import { DEFAULT_WEIGHTS, scoreSlots, type SlotQuery } from './scheduler'
-import { ghostOf, type GhostBlock, type GhostSpan, type PlacementNote } from './preview'
+import {
+  ghostOf,
+  previewOf,
+  restoreGhosts,
+  type GhostBlock,
+  type GhostSpan,
+  type PlacementNote,
+} from './preview'
 import { andList, dayLabel, notesText } from './placement'
 import { fmtDowLong } from './time'
 
@@ -439,4 +446,82 @@ export function sharesLine(blocks: readonly Block[], b: Block): string {
   const from = Math.max(b.startMin, Math.min(...others.map((o) => o.startMin)))
   const to = Math.min(b.endMin, Math.max(...others.map((o) => o.endMin)))
   return `${baseOf(b)} shares ${fmtTime(from)}–${fmtTime(to)} with ${andList(others.map(baseOf))}.`
+}
+
+/** A drag's offers, gathered by kind while its move ran (the store's
+    postOffer): the overlap's choices, a runner-up's swap, the way back. */
+export type DragOffers = Partial<Record<'overlap' | 'alt' | 'back', readonly ChatMessage[]>>
+
+/** Task 105 (round 1): one drag, one message. The words after the drag's
+    "Moved — …" sentence, and its one row of chips. With a question (a bent
+    rule, or the way back from held time) the receipt asks it, and the row is
+    the question's two chips: "put it back" takes back the whole act, every
+    block the drag moved (`before` is the week before it, when it moved
+    others), and keeping the drop is what brings the overlap's choices
+    (`keepId`). Without one, the receipt carries the overlap's choices and the
+    drift's way back (`way`) in one row. A runner-up's swap chip joins either. */
+export function dragMessage(d: {
+  offers: DragOffers
+  /** the dragged block as it stood before the drag, and where it landed */
+  target: Block
+  landed: Block
+  todayKey: string
+  prefs: readonly PrefPayload[]
+  /** ruleBentBy's words for the drop, when it bends the block's own rule */
+  bent: string | null
+  /** the week before the drag, when the drag moved other blocks; the week now */
+  before: readonly Block[] | null
+  after: readonly Block[]
+  /** the sentence a calendar copy adds ('' for the owner's own block) */
+  copy: string
+  keepId: string
+  way: () => { tail: string; chip: ChatChoice } | null
+}): { tail: string; chips: ChatChoice[] } {
+  const { offers, target, landed, todayKey } = d
+  const ask = offers.back?.[0]
+  const chips: ChatChoice[] = []
+  let tail = d.copy
+  if (ask) {
+    /* "put it back" goes where the drag began; when that start bends the
+       rule too, the chip says where it goes */
+    const startBent = d.bent ? ruleBentBy(target, target.startMin, d.prefs) : null
+    /* with blocks the drag moved out of its way, the way back restores
+       every block it touched exactly as it stood (PLANNER 1c's restore) */
+    const whole = d.before ? restoreGhosts(d.before, d.after) : null
+    for (const c of ask.choices ?? []) {
+      if (c.id === 'keep') chips.push({ ...c, id: d.keepId })
+      else if (c.id === 'back')
+        chips.push({
+          ...c,
+          ...(startBent
+            ? { label: `back to ${dayLabel(target.dayKey, todayKey)} ${fmtTime(target.startMin)}` }
+            : {}),
+          ...(whole ? { preview: previewOf(todayKey, whole) } : {}),
+        })
+    }
+    if (d.bent) tail += ` ${bentAsk(d.bent, landed, [], todayKey)}`
+    else {
+      /* the one message names the day the way back returns to, when the
+         drop changed it (the put-back's own line said it before) */
+      const from = dayLabel(target.dayKey, todayKey)
+      const day =
+        target.dayKey === landed.dayKey
+          ? ''
+          : ` ${from === 'today' || from === 'tomorrow' ? from : `on ${from}`}`
+      tail += ` Putting it back${day} at ${fmtTime(target.startMin)} is one tap away on screen.`
+    }
+  } else {
+    for (const m of offers.overlap ?? []) {
+      tail += ` ${m.body}`
+      chips.push(...(m.choices ?? []))
+    }
+    const way = d.way()
+    if (way) {
+      tail += ` ${way.tail}`
+      chips.push(way.chip)
+    }
+  }
+  /* an order's or a held day's runner-up: its swap chip joins the row */
+  for (const m of offers.alt ?? []) chips.push(...(m.choices ?? []).filter((c) => c.id === 'alt'))
+  return { tail, chips }
 }

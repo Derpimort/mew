@@ -184,6 +184,67 @@ describe('PLANNER slice 6 — the day planner loads after first paint', () => {
     }
   })
 
+  it("a drag's one message rides the planner chunk: with it out, the drag still says its move and offers the way back", async () => {
+    vi.doMock('../../domain/dayProposal', () => {
+      throw new Error('chunk load failed')
+    })
+    try {
+      const { useMew } = await coldStore(TUE(14), true)
+      const at = (h: number, m = 0) => h * 60 + m
+      const base = {
+        dayKey: TODAY,
+        status: 'open' as const,
+        calendarRefs: [],
+        estimateSource: 'user' as const,
+      }
+      useMew.setState({
+        blocks: [
+          {
+            ...base,
+            id: 'walk',
+            title: 'Walk',
+            tag: 'health',
+            startMin: at(16),
+            endMin: at(17),
+            protected: false,
+          },
+          {
+            ...base,
+            id: 'call',
+            title: 'Client call',
+            tag: 'work',
+            startMin: at(17),
+            endMin: at(18),
+            protected: true,
+          },
+        ],
+      })
+      const from = useMew.getState().chat.length
+      expect(useMew.getState().dragMove('walk', TODAY, at(17, 5))).toBe('moved')
+      await vi.dynamicImportSettled()
+      const said = useMew
+        .getState()
+        .chat.slice(from)
+        .filter((m) => m.role === 'mew')
+      /* the one message is the chunk's (domain/mover.ts); with it out, the
+         drag's receipt and its way back post as two lines, the way a typed
+         move's do, and the tap still puts it back */
+      expect(said).toHaveLength(2)
+      expect(said[0].body).toMatch(/^Moved — Walk now lives today at 17:05/)
+      expect(said[0].body).toContain('Putting it back at 16:00 is one tap away on screen.')
+      expect(said[1].choices?.map((c) => c.label)).toEqual(['put it back', 'keep it here'])
+      expect(useMew.getState().blocks.find((b) => b.id === 'walk')).toMatchObject({
+        startMin: at(17, 5),
+      })
+      await useMew.getState().pickChoice(said[1].id, 'back')
+      expect(useMew.getState().blocks.find((b) => b.id === 'walk')).toMatchObject({
+        startMin: at(16),
+      })
+    } finally {
+      vi.doUnmock('../../domain/dayProposal')
+    }
+  })
+
   it('a stale day chip tapped after a boot whose planner failed to load says so, and the week stays as it is', async () => {
     /* this morning's proposal, posted by a session whose planner loaded */
     const first = await coldStore(TUE(8, 40), true)

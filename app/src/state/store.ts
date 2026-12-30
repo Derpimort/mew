@@ -6388,7 +6388,7 @@ export const useMew = create<MewState>((set, get) => {
     noteReferentId(target.id) // the turn touched one block — "it" now points here
     /* task 105 (round 1): a drag's offers are gathered for its one message */
     const gesture = offerBack === 'gesture'
-    if (gesture) gathered = {}
+    if (gesture && dayPlanner) gathered = {}
     const moveAsk =
       moveStuck.length || moveKept.length
         ? offerDriftChoices(
@@ -6465,64 +6465,28 @@ export const useMew = create<MewState>((set, get) => {
       ? ' It is your own copy now; your calendar keeps the original.'
       : ''
     const backLine = ` Putting it back at ${fmtTime(target.startMin)} is one tap away on screen.`
-    if (!offers)
-      return `${lives}${moveAsk ? ' The options for that overlap are on screen.' : ''}${copy}${backOffered ? backLine : ''}`
-    /* a drag's one message names the day the way back returns to, when the
-       drop changed it (the put-back's own line said it before) */
-    const fromWord = dayLabel(target.dayKey, todayKey)
-    const backDay =
-      target.dayKey === landKey
-        ? ''
-        : ` ${fromWord === 'today' || fromWord === 'tomorrow' ? fromWord : `on ${fromWord}`}`
-    const dragBackLine = ` Putting it back${backDay} at ${fmtTime(target.startMin)} is one tap away on screen.`
-    /* task 105 (round 1): one drag, one message. With a question (a bent
-       rule, or the way back from held time) the receipt asks it, and its row
-       is the question's two chips: "put it back" takes back the whole act,
-       every block the drag moved, and keeping the drop is what brings the
-       overlap's choices (DRAG_KEEP). Without one, the receipt carries the
-       overlap's choices and the drift's way back in one row. */
-    const ask = offers.back?.[0]
-    const chips: ChatChoice[] = []
-    let tail = copy
-    if (ask) {
-      /* "put it back" goes where the drag began; when that start bends the
-         rule too, the chip says where it goes */
-      const startBent = bent ? dayPlanner?.ruleBentBy(target, target.startMin, prefs) : null
-      /* with blocks the drag moved out of its way, the way back restores
-         every block it touched exactly as it stood (PLANNER 1c's restore) */
-      const whole = driftWas.size ? restoreGhosts(s.blocks, get().blocks) : null
-      for (const c of ask.choices ?? []) {
-        if (c.id === 'keep') chips.push({ ...c, id: `${DRAG_KEEP}${target.id}` })
-        else if (c.id === 'back')
-          chips.push({
-            ...c,
-            ...(startBent
-              ? {
-                  label: `back to ${dayLabel(target.dayKey, todayKey)} ${fmtTime(target.startMin)}`,
-                }
-              : {}),
-            ...(whole ? { preview: previewOf(todayKey, whole) } : {}),
+    /* task 105 (round 1): one drag, one message, in the planner chunk's
+       words (domain/mover.ts); a drag gathers its offers only with it in */
+    const drag =
+      offers && dayPlanner
+        ? dayPlanner.dragMessage({
+            offers,
+            target,
+            landed: landedBlock,
+            todayKey,
+            prefs,
+            bent,
+            before: driftWas.size ? s.blocks : null,
+            after: get().blocks,
+            copy,
+            keepId: `${DRAG_KEEP}${target.id}`,
+            way: () => (driftWas.size ? driftBackWay(driftWas, [target.id], todayKey) : null),
           })
-      }
-      tail +=
-        bent && dayPlanner
-          ? ` ${dayPlanner.bentAsk(bent, landedBlock, [], todayKey)}`
-          : dragBackLine
-    } else {
-      for (const m of offers.overlap ?? []) {
-        tail += ` ${m.body}`
-        chips.push(...(m.choices ?? []))
-      }
-      const way = driftWas.size ? driftBackWay(driftWas, [target.id], todayKey) : null
-      if (way) {
-        tail += ` ${way.tail}`
-        chips.push(way.chip)
-      }
-    }
-    /* an order's or a held day's runner-up: its swap chip joins the row */
-    for (const m of offers.alt ?? []) chips.push(...(m.choices ?? []).filter((c) => c.id === 'alt'))
-    dragRow = chips.length ? chips : null
-    return `${lives}${tail}`
+        : null
+    if (!drag)
+      return `${lives}${moveAsk ? ' The options for that overlap are on screen.' : ''}${copy}${backOffered ? backLine : ''}`
+    dragRow = drag.chips.length ? drag.chips : null
+    return `${lives}${drag.tail}`
   }
 
   /* ── granular calendar ops (#335) ────────────────────────────────────────
