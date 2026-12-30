@@ -7071,11 +7071,11 @@ export const useMew = create<MewState>((set, get) => {
       .map((g) => `${baseOf(g.title)} ${fmtTime(g.startMin)}–${fmtTime(g.endMin)}`)
       .join(' · ')
     const waits = stays.length
-      ? ` ${joinHuman(stays.map((b) => baseOf(b.title)))} ${stays.length === 1 ? 'waits' : 'wait'} for a day with room.`
+      ? ` ${andList(stays.map((b) => baseOf(b.title)))} ${stays.length === 1 ? 'waits' : 'wait'} for a day with room.`
       : ''
     post([
       choicesMsg(
-        `${Cap(spell(n))}${more} from yesterday ${n === 1 ? 'is' : 'are'} still open: ${joinHuman(waiting.map((b) => baseOf(b.title)))}. Into today: ${lands}.${waits} Pick one and it lands; the week stays as it is until then.`,
+        `${Cap(spell(n))}${more} from yesterday ${n === 1 ? 'is' : 'are'} still open: ${andList(waiting.map((b) => baseOf(b.title)))}. Into today: ${lands}.${waits} Pick one and it lands; the week stays as it is until then.`,
         [
           {
             id: 'yesterday-bring',
