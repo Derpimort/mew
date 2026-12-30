@@ -324,6 +324,8 @@ export async function oauthLoopback(
 ): Promise<string> {
   const t = api()
   if (!t) throw new Error('sign-in via the system browser needs the desktop shell')
+  /* SEC 4: the state is what settles the flow, so each sign-in brings its own */
+  if (!state) throw new Error('sign-in via the system browser needs its own state')
   const port = await t.core.invoke<number>('plugin:oauth|start', {
     config: { ports: OAUTH_PORTS, response: OAUTH_RESPONSE_HTML },
   })

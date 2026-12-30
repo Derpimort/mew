@@ -424,6 +424,13 @@ describe('oauthLoopback', () => {
     await expect(oauthLoopback(STATE, () => 'https://x')).rejects.toThrow(/desktop shell/)
   })
 
+  it('needs a state of its own: an empty one starts no loopback (SEC 4)', async () => {
+    const shell = fakeShell()
+    vi.stubGlobal('window', shell.win)
+    await expect(oauthLoopback('', () => 'https://x')).rejects.toThrow(/its own state/)
+    expect(shell.invokes.map((i) => i.cmd)).toEqual([])
+  })
+
   it('opens the auth URL for the bound port and resolves on the token-bearing hit only', async () => {
     const shell = fakeShell()
     vi.stubGlobal('window', shell.win)
