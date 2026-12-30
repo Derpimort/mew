@@ -10,11 +10,13 @@ const desktopFake = {
   tauri: true,
   redirect: '' as string,
   calls: [] as string[],
+  states: [] as string[],
 }
 
 vi.mock('../../desktop', () => ({
   isTauri: () => desktopFake.tauri,
-  oauthLoopback: async (buildAuthUrl: (port: number) => string) => {
+  oauthLoopback: async (state: string, buildAuthUrl: (port: number) => string) => {
+    desktopFake.states.push(state)
     desktopFake.calls.push(buildAuthUrl(17893))
     return desktopFake.redirect
   },
@@ -27,6 +29,7 @@ beforeEach(() => {
   desktopFake.tauri = true
   desktopFake.redirect = ''
   desktopFake.calls = []
+  desktopFake.states = []
 })
 
 afterEach(() => {
@@ -52,6 +55,18 @@ describe('google authorize via loopback', () => {
     expect(u.searchParams.get('scope')).toContain('calendar.readonly')
     expect(u.searchParams.get('prompt')).toBe('consent') // interactive
     expect(desktopFake.calls[0]).not.toMatch(/secret/i)
+  })
+
+  /* SEC 4: the loopback settles only on the hit that brings this value back */
+  it('sends Google a fresh state per sign-in and waits on that same state', async () => {
+    desktopFake.redirect = 'http://localhost:17893/?access_token=tok&expires_in=3599'
+    await googleAccount(freshId()).authorize(true)
+    await googleAccount(freshId()).authorize(true)
+    expect(desktopFake.states).toHaveLength(2)
+    const sent = desktopFake.calls.map((c) => new URL(c).searchParams.get('state'))
+    expect(sent).toEqual(desktopFake.states)
+    expect(desktopFake.states[0]).toMatch(/^[0-9a-f-]{36}$/)
+    expect(desktopFake.states[1]).not.toBe(desktopFake.states[0])
   })
 
   it('caches the token: a second authorize inside the hour does not reopen the browser', async () => {
