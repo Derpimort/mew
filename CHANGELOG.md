@@ -480,6 +480,11 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
 
 ### Under the hood
 
+- The boot curtain moves in CSS: its letters and its wipe draw the same frames on the same
+  curve, with prefers-reduced-motion as before, and nothing on the first screen waits for
+  Motion. Its exit machinery (AnimatePresence) leaves the first load, the four curtain
+  variants MEW never showed go, and Motion's animation features load once the curtain has
+  lifted, after the first screen's largest paint.
 - MEW's first load is about 46 KB lighter again: the part that reads your lines on MEW's own
   rules (the command grammar, its replies and the check on a choice tapped a day later) now
   loads as MEW opens, right after the first screen. A line sent or a choice tapped while it

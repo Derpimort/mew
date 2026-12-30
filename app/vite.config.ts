@@ -59,14 +59,16 @@ const vendorPackages = pkg(
    features (src/ui/motion/motionFeatures.ts: the renderer, the animation
    engine and the gestures) load with import() after the first paint. Vendor
    takes the modules behind the names the first load takes from Motion (m,
-   LazyMotion, AnimatePresence, useReducedMotion) and, through the group's
-   default recursion, what they import. Rolldown places every other Motion
-   module by what uses it after tree-shaking, so the features ride their own
-   lazy chunk. Taking Motion whole here would pull them back into the first
-   load (codeSplitting.test.ts holds that). */
+   LazyMotion, useReducedMotion) and, through the group's default recursion,
+   what they import. Rolldown places every other Motion module by what uses
+   it after tree-shaking, so the features ride their own lazy chunk. Taking
+   Motion whole here would pull them back into the first load
+   (codeSplitting.test.ts holds that). PERF 26: AnimatePresence is not among
+   them: the boot curtain, its one eager user, moves in CSS, and it rides the
+   lazy chunks of the surfaces that animate an exit. */
 const motionPackages = pkg('motion', 'framer-motion', 'motion-dom', 'motion-utils')
 const motionFirstPaint =
-  /[\\/]node_modules[\\/](?:motion[\\/]dist[\\/]es[\\/]react|framer-motion[\\/]dist[\\/]es[\\/](?:render[\\/]components[\\/]m[\\/]proxy|components[\\/](?:LazyMotion|AnimatePresence)[\\/]index|utils[\\/]reduced-motion[\\/]use-reduced-motion))\.mjs$/
+  /[\\/]node_modules[\\/](?:motion[\\/]dist[\\/]es[\\/]react|framer-motion[\\/]dist[\\/]es[\\/](?:render[\\/]components[\\/]m[\\/]proxy|components[\\/]LazyMotion[\\/]index|utils[\\/]reduced-motion[\\/]use-reduced-motion))\.mjs$/
 /* Vite's preload helper, which every import() in the build calls. It rode
    vendor as a dependency of Motion's own import() of layout and drag; with
    those gone from the build it would land in main (1.6 KB), so vendor names it. */

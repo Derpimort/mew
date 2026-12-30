@@ -1,42 +1,30 @@
 'use client'
 
-import { useEffect, useState, useRef } from 'react'
-/* PERF 5: the light `m` components, inside App.tsx's LazyMotion. The boot
-   curtain mounts before Motion's animation features land, and keeps its
-   initial values until they do: its letters wait at opacity 0, as their
-   entrance starts anyway, and play it once the features arrive. If the
-   curtain leaves before then, it leaves at once, without its wipe (an exit
-   needs the features). */
-import { m, AnimatePresence } from 'motion/react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 /* the boot curtain joins its classes with clsx alone, so tailwind-merge (~26 KB)
    stays off the first-load path (#80 headroom): every class set MEW renders here
    is conflict-free, so a merge has nothing to resolve (pinned in
    __tests__/preloader-classes.test.tsx). The settings graph keeps `cn`. */
 import { clsx as cn } from 'clsx'
+/* PERF 26: the curtain moves in CSS, not Motion, so the first screen needs
+   neither Motion's animation features nor AnimatePresence. The frames are
+   the ones Motion drew (preloader.css; scripts/shoot-curtain.mjs reads them). */
+import './preloader.css'
 
 export interface PreloaderProps {
   /** Whether the preloader is active */
   loading: boolean
 
-  /** Visual variant of the preloader */
-  variant?: 'stairs' | 'percentage' | 'circle' | 'slide' | 'curtain'
-
   /** Position type of the preloader container */
   position?: 'fixed' | 'absolute'
 
-  /** Duration of the loading animation in milliseconds */
+  /** How long the loading takes, as the text fade threshold reads it, in milliseconds */
   duration?: number
 
-  /** Loading text to display (for stairs and circle variants) */
+  /** Loading text, one letter at a time */
   loadingText?: string
 
-  /** Callback when loading completes */
-  onComplete?: () => void
-
-  /** Callback when loading starts */
-  onLoadingStart?: () => void
-
-  /** Callback when exit animation completes */
+  /** Callback once the curtain has left and is gone from the DOM */
   onLoadingComplete?: () => void
 
   /** Additional CSS classes */
@@ -54,11 +42,8 @@ export interface PreloaderProps {
   /** Content to show after loading */
   children?: React.ReactNode
 
-  /** Respect prefers-reduced-motion setting */
+  /** Respect prefers-reduced-motion: the curtain fades instead of wiping */
   respectReducedMotion?: boolean
-
-  /** Fallback behavior when reduced motion is preferred */
-  reducedMotionFallback?: 'fade' | 'none'
 
   /** ARIA label for screen readers */
   ariaLabel?: string
@@ -66,48 +51,28 @@ export interface PreloaderProps {
   /** ARIA live region politeness */
   ariaLive?: 'polite' | 'assertive' | 'off'
 
-  /** Progress threshold (0-100) when text starts fading */
+  /** Progress (0-100) at which the text fades while still loading. Progress
+      runs to 90 over `duration`, then at a tenth of the pace, and stops at 99. */
   textFadeThreshold?: number
+}
 
-  /** Backdrop blur amount in pixels */
-  backdropBlur?: number
+/** the letters' fade before the curtain leaves, and its curve (Motion's) */
+const TEXT_FADE_MS = 300
+const EASE = 'cubic-bezier(0.65, 0, 0.35, 1)'
 
-  /** Custom content to replace default loader (render prop) */
-  customContent?: (progress: number) => React.ReactNode
-
-  /** Position of percentage counter */
-  percentagePosition?: 'center' | 'bottom-left' | 'top-left'
-
-  /** Show percentage sign */
-  showPercentageSign?: boolean
-
-  /** CSS classes for percentage text */
-  percentageTextClassName?: string
-
-  /** Show progress bar */
-  showProgressBar?: boolean
-
-  /** Progress bar position */
-  progressBarPosition?: 'top' | 'bottom'
-
-  /** Number of stairs */
-  stairCount?: number
-
-  /** Direction stairs reveal from */
-  stairsRevealFrom?: 'left' | 'right' | 'center'
-
-  /** Direction stairs move when revealing */
-  stairsRevealDirection?: 'up' | 'down'
+/** When the loading's progress reaches `threshold`, in ms from its start, or
+    null when it never does. */
+function textFadeAt(duration: number, threshold: number): number | null {
+  if (threshold > 99) return null
+  if (threshold <= 90) return (duration * Math.max(threshold, 0)) / 100
+  return (duration * (90 + (threshold - 90) * 10)) / 100
 }
 
 const Preloader: React.FC<PreloaderProps> = ({
   loading,
-  variant = 'stairs',
   position = 'absolute',
   duration = 2500,
-  loadingText = 'Loading your next level experience',
-  onComplete,
-  onLoadingStart,
+  loadingText = 'Loading',
   onLoadingComplete,
   className = '',
   zIndex = 50,
@@ -115,422 +80,144 @@ const Preloader: React.FC<PreloaderProps> = ({
   textClassName = '',
   children,
   respectReducedMotion = false,
-  reducedMotionFallback = 'fade',
   ariaLabel = 'Loading content',
   ariaLive = 'polite',
   textFadeThreshold = 99,
-  backdropBlur = 0,
-  customContent,
-  percentagePosition = 'center',
-  showPercentageSign = true,
-  percentageTextClassName = '',
-  showProgressBar = true,
-  progressBarPosition = 'bottom',
-  stairCount = 10,
-  stairsRevealFrom = 'left',
-  stairsRevealDirection = 'up',
 }) => {
-  const [progress, setProgress] = useState(loading ? 0 : 100)
-  const [showPreloader, setShowPreloader] = useState(loading)
-  const [hideText, setHideText] = useState(!loading)
-  const rafRef = useRef<number | null>(null)
-  const textHiddenRef = useRef(false)
+  /* shown: it covers the app. leaving: it wipes (or fades) away over the app,
+     which shows beneath it. gone: it is out of the DOM. */
+  const [phase, setPhase] = useState<'shown' | 'leaving' | 'gone'>(loading ? 'shown' : 'gone')
+  const [hideText, setHideText] = useState(false)
+  /* a curtain that shows again after leaving is a new one: its letters enter anew */
+  const [round, setRound] = useState(0)
+  const [wasLoading, setWasLoading] = useState(loading)
   const [prefersReducedMotion, setPrefersReducedMotion] = useState(false)
-  const hasStartedRef = useRef(false)
+  const letters = useRef<(HTMLSpanElement | null)[]>([])
+  const panel = useRef<HTMLDivElement | null>(null)
+
+  if (loading !== wasLoading) {
+    setWasLoading(loading)
+    if (loading) {
+      if (phase !== 'shown') setRound(round + 1)
+      setPhase('shown')
+      setHideText(false)
+    }
+  }
 
   useEffect(() => {
     if (!respectReducedMotion) return
-
     const mediaQuery = window.matchMedia('(prefers-reduced-motion: reduce)')
-
-    const handleChange = (e: MediaQueryListEvent | MediaQueryList) => {
-      setPrefersReducedMotion(e.matches)
-    }
-
-    handleChange(mediaQuery)
-
+    const handleChange = () => setPrefersReducedMotion(mediaQuery.matches)
+    handleChange()
     mediaQuery.addEventListener('change', handleChange)
     return () => mediaQuery.removeEventListener('change', handleChange)
   }, [respectReducedMotion])
 
+  /* a long load: the letters fade where the progress would reach the threshold */
   useEffect(() => {
-    let timeoutId: NodeJS.Timeout
-    let completeTimeoutId: NodeJS.Timeout
+    if (!loading) return
+    const at = textFadeAt(duration, textFadeThreshold)
+    if (at === null) return
+    const timer = setTimeout(() => setHideText(true), at)
+    return () => clearTimeout(timer)
+  }, [loading, duration, textFadeThreshold, round])
 
-    if (loading) {
-      const startTime = Date.now()
-      let isActive = true
-      textHiddenRef.current = false
+  /* loaded: the letters fade on the next frame, and 300 ms later the curtain leaves */
+  useEffect(() => {
+    if (loading || phase !== 'shown') return
+    const frame = requestAnimationFrame(() => setHideText(true))
+    const timer = setTimeout(() => setPhase('leaving'), TEXT_FADE_MS)
+    return () => {
+      cancelAnimationFrame(frame)
+      clearTimeout(timer)
+    }
+  }, [loading, phase])
 
-      if (!hasStartedRef.current) {
-        hasStartedRef.current = true
-        onLoadingStart?.()
-      }
-
-      const updateProgress = () => {
-        if (!isActive) return
-
-        const elapsed = Date.now() - startTime
-        let newProgress = (elapsed / duration) * 100
-
-        if (newProgress > 90) {
-          const excess = newProgress - 90
-          newProgress = 90 + excess * 0.1
+  /* The letters fade from wherever their entrance is (Motion's way): from their
+     computed values, over 300 ms, to faint and blurred, and they stay there. */
+  useLayoutEffect(() => {
+    if (!hideText) return
+    for (const el of letters.current) {
+      if (!el?.animate) continue
+      const { opacity, filter } = getComputedStyle(el)
+      el.animate(
+        [
+          { opacity, filter },
+          { opacity: 0, filter: 'blur(10px)' },
+        ],
+        {
+          duration: TEXT_FADE_MS,
+          easing: EASE,
+          fill: 'forwards',
         }
+      )
+    }
+  }, [hideText])
 
-        newProgress = Math.min(newProgress, 99)
-        setProgress(newProgress)
-
-        if (newProgress >= textFadeThreshold && !textHiddenRef.current) {
-          textHiddenRef.current = true
-          setHideText(true)
-        }
-
-        rafRef.current = requestAnimationFrame(updateProgress)
-      }
-
-      requestAnimationFrame(() => {
-        if (!isActive) return
-        setShowPreloader(true)
-        setHideText(false)
-        setProgress(0)
-        updateProgress()
+  /* The curtain is gone once its wipe (or fade) ends, and at once when no
+     animation runs, so it can never stay up over the app. */
+  useLayoutEffect(() => {
+    if (phase !== 'leaving') return
+    let live = true
+    const leaving = panel.current?.getAnimations?.() ?? []
+    void Promise.all(leaving.map((a) => a.finished))
+      .catch(() => {})
+      .then(() => {
+        if (!live) return
+        setPhase('gone')
+        onLoadingComplete?.()
       })
-
-      return () => {
-        isActive = false
-        if (rafRef.current) {
-          cancelAnimationFrame(rafRef.current)
-          rafRef.current = null
-        }
-      }
-    } else if (showPreloader) {
-      hasStartedRef.current = false
-
-      if (rafRef.current) {
-        cancelAnimationFrame(rafRef.current)
-        rafRef.current = null
-      }
-
-      rafRef.current = requestAnimationFrame(() => {
-        setProgress(100)
-        if (!textHiddenRef.current) {
-          textHiddenRef.current = true
-          setHideText(true)
-        }
-      })
-
-      const textFadeDelay = 300
-      const exitDelay = variant === 'percentage' ? 2000 : 0
-
-      timeoutId = setTimeout(() => {
-        setShowPreloader(false)
-
-        completeTimeoutId = setTimeout(() => {
-          onComplete?.()
-        }, 800)
-      }, textFadeDelay + exitDelay)
-
-      return () => {
-        if (rafRef.current) {
-          cancelAnimationFrame(rafRef.current)
-          rafRef.current = null
-        }
-        clearTimeout(timeoutId)
-        clearTimeout(completeTimeoutId)
-      }
+    return () => {
+      live = false
     }
-  }, [loading, duration, onComplete, onLoadingStart, variant, textFadeThreshold, showPreloader])
-
-  const renderLoadingText = () => {
-    const words = loadingText.split('')
-
-    return (
-      <div
-        className="absolute inset-0 flex items-center justify-center pointer-events-none"
-        style={{ zIndex: zIndex + 1 }}
-      >
-        <div className="flex flex-wrap justify-center gap-x-3 px-8">
-          {words.map((word, index) => (
-            <m.span
-              key={index}
-              initial={{ opacity: 0, filter: 'blur(10px)' }}
-              animate={
-                hideText
-                  ? { opacity: 0, filter: 'blur(10px)' }
-                  : { opacity: 1, filter: 'blur(0px)' }
-              }
-              transition={{
-                duration: hideText ? 0.3 : 0.6,
-                delay: hideText ? 0 : index * 0.1,
-                ease: [0.65, 0, 0.35, 1],
-              }}
-              className={cn('text-4xl font-bold', textClassName)}
-            >
-              {word}
-            </m.span>
-          ))}
-        </div>
-      </div>
-    )
-  }
-
-  const renderStairsVariant = () => {
-    const stairs = Array.from({ length: stairCount })
-
-    const getStairDelay = (index: number) => {
-      if (stairsRevealFrom === 'left') {
-        return index * 0.06
-      } else if (stairsRevealFrom === 'right') {
-        return (stairCount - 1 - index) * 0.06
-      } else {
-        const middle = (stairCount - 1) / 2
-        const distanceFromCenter = Math.abs(index - middle)
-        return distanceFromCenter * 0.06
-      }
-    }
-
-    const exitY = stairsRevealDirection === 'up' ? '-100%' : '100%'
-    const shouldAnimate = !prefersReducedMotion || reducedMotionFallback !== 'none'
-    const isReducedFade = prefersReducedMotion && reducedMotionFallback === 'fade'
-
-    return (
-      <div
-        className={cn('inset-0 flex overflow-hidden', position === 'fixed' ? 'fixed' : 'absolute')}
-        style={{
-          zIndex,
-        }}
-        role="status"
-        aria-label={ariaLabel}
-        aria-live={ariaLive}
-      >
-        {stairs.map((_, index) => (
-          <m.div
-            key={`stair-${index}`}
-            initial={{ y: '0%', opacity: 1 }}
-            animate={{ y: '0%', opacity: 1 }}
-            exit={isReducedFade ? { opacity: 0 } : shouldAnimate ? { y: exitY } : { opacity: 0 }}
-            transition={{
-              duration: isReducedFade ? 0.3 : shouldAnimate ? 0.5 : 0.3,
-              delay: shouldAnimate && !isReducedFade ? getStairDelay(index) : 0,
-              ease: [0.65, 0, 0.35, 1],
-            }}
-            className="flex-1"
-            style={{
-              backgroundColor: bgColor || undefined,
-            }}
-          >
-            {!bgColor && <div className="w-full h-full bg-black dark:bg-[#5227FF]" />}
-          </m.div>
-        ))}
-        {renderLoadingText()}
-      </div>
-    )
-  }
-
-  const renderPercentageVariant = () => {
-    const displayProgress = Math.floor(progress)
-
-    const getPositionClasses = () => {
-      if (percentagePosition === 'bottom-left') {
-        return 'justify-end items-start p-8'
-      } else if (percentagePosition === 'top-left') {
-        return 'justify-start items-start p-8'
-      }
-      return 'items-center justify-center'
-    }
-
-    const shouldAnimate = !prefersReducedMotion || reducedMotionFallback !== 'none'
-
-    return (
-      <m.div
-        initial={{ opacity: 1 }}
-        animate={{ opacity: 1 }}
-        exit={{ opacity: 0 }}
-        transition={{ duration: shouldAnimate ? 0.4 : 0.2, ease: 'easeInOut' }}
-        className={cn(
-          'inset-0 flex flex-col',
-          getPositionClasses(),
-          position === 'fixed' ? 'fixed' : 'absolute',
-          bgColor ? '' : 'bg-oklch(1 0 0) dark:bg-oklch(0.145 0 0)'
-        )}
-        style={{
-          zIndex,
-          backgroundColor: bgColor,
-          backdropFilter: backdropBlur > 0 ? `blur(${backdropBlur}px)` : undefined,
-        }}
-        role="progressbar"
-        aria-label={ariaLabel}
-        aria-live={ariaLive}
-        aria-valuenow={displayProgress}
-        aria-valuemin={0}
-        aria-valuemax={100}
-      >
-        <div
-          className={cn(
-            'text-[min(25vw,200px)] font-bold leading-none text-oklch(0.145 0 0) tabular-nums tracking-tighter dark:text-oklch(0.985 0 0)',
-            percentageTextClassName
-          )}
-        >
-          {displayProgress}
-          {showPercentageSign && <span className="text-[min(12vw,100px)] opacity-50">%</span>}
-        </div>
-
-        {showProgressBar && (
-          <div
-            className={cn(
-              'absolute left-0 right-0 h-0.5 bg-oklch(0.922 0 0) dark:bg-oklch(1 0 0 / 10%)',
-              progressBarPosition === 'top' ? 'top-0' : 'bottom-0'
-            )}
-          >
-            <m.div
-              initial={{ width: '0%' }}
-              animate={{ width: `${progress}%` }}
-              transition={{ duration: 0.05, ease: 'linear' }}
-              className="h-full bg-oklch(0.145 0 0) dark:bg-oklch(0.985 0 0)"
-            />
-          </div>
-        )}
-      </m.div>
-    )
-  }
-
-  const renderCircleVariant = () => {
-    const shouldAnimate = !prefersReducedMotion || reducedMotionFallback !== 'none'
-    const isReducedFade = prefersReducedMotion && reducedMotionFallback === 'fade'
-
-    return (
-      <div
-        className={cn(
-          'inset-0 flex items-center justify-center overflow-hidden bg-transparent',
-          position === 'fixed' ? 'fixed' : 'absolute'
-        )}
-        style={{ zIndex }}
-        role="status"
-        aria-label={ariaLabel}
-        aria-live={ariaLive}
-      >
-        <m.div
-          initial={{ scale: 1, opacity: 1 }}
-          animate={{ scale: 1, opacity: 1 }}
-          exit={isReducedFade ? { opacity: 0 } : shouldAnimate ? { scale: 0 } : { opacity: 0 }}
-          transition={{
-            duration: isReducedFade ? 0.3 : shouldAnimate ? 0.7 : 0.3,
-            ease: [0.65, 0, 0.35, 1],
-          }}
-          className={cn('rounded-full aspect-square', bgColor ? '' : 'bg-black dark:bg-[#5227FF]')}
-          style={{
-            width: '300vmax',
-            height: '300vmax',
-            backgroundColor: bgColor,
-          }}
-        />
-        {renderLoadingText()}
-      </div>
-    )
-  }
-
-  const renderSlideVariant = () => {
-    const shouldAnimate = !prefersReducedMotion || reducedMotionFallback !== 'none'
-    const isReducedFade = prefersReducedMotion && reducedMotionFallback === 'fade'
-
-    return (
-      <div
-        className={cn('inset-0 flex overflow-hidden', position === 'fixed' ? 'fixed' : 'absolute')}
-        style={{ zIndex }}
-        role="status"
-        aria-label={ariaLabel}
-        aria-live={ariaLive}
-      >
-        <m.div
-          initial={{ x: '0%' }}
-          exit={isReducedFade ? { opacity: 0 } : shouldAnimate ? { x: '100%' } : { opacity: 0 }}
-          transition={{
-            duration: isReducedFade ? 0.3 : shouldAnimate ? 0.8 : 0.3,
-            ease: [0.65, 0, 0.35, 1],
-          }}
-          className="w-full h-full"
-          style={{ backgroundColor: bgColor || undefined }}
-        >
-          {!bgColor && <div className="w-full h-full bg-black dark:bg-[#5227FF]" />}
-        </m.div>
-        {renderLoadingText()}
-      </div>
-    )
-  }
-
-  const renderCurtainVariant = () => {
-    const shouldAnimate = !prefersReducedMotion || reducedMotionFallback !== 'none'
-    const isReducedFade = prefersReducedMotion && reducedMotionFallback === 'fade'
-
-    return (
-      <div
-        className={cn('inset-0 flex overflow-hidden', position === 'fixed' ? 'fixed' : 'absolute')}
-        style={{ zIndex }}
-        role="status"
-        aria-label={ariaLabel}
-        aria-live={ariaLive}
-      >
-        {/* Left Panel */}
-        <m.div
-          initial={{ x: '0%' }}
-          exit={isReducedFade ? { opacity: 0 } : shouldAnimate ? { x: '-100%' } : { opacity: 0 }}
-          transition={{
-            duration: isReducedFade ? 0.3 : shouldAnimate ? 0.8 : 0.3,
-            ease: [0.65, 0, 0.35, 1],
-          }}
-          className="w-1/2 h-full"
-          style={{ backgroundColor: bgColor || undefined }}
-        >
-          {!bgColor && <div className="w-full h-full bg-black dark:bg-[#5227FF]" />}
-        </m.div>
-
-        {/* Right Panel */}
-        <m.div
-          initial={{ x: '0%' }}
-          exit={isReducedFade ? { opacity: 0 } : shouldAnimate ? { x: '100%' } : { opacity: 0 }}
-          transition={{
-            duration: isReducedFade ? 0.3 : shouldAnimate ? 0.8 : 0.3,
-            ease: [0.65, 0, 0.35, 1],
-          }}
-          className="w-1/2 h-full"
-          style={{ backgroundColor: bgColor || undefined }}
-        >
-          {!bgColor && <div className="w-full h-full bg-black dark:bg-[#5227FF]" />}
-        </m.div>
-        {renderLoadingText()}
-      </div>
-    )
-  }
+  }, [phase, onLoadingComplete])
 
   return (
     <div className={cn('relative w-full h-full', className)}>
-      <AnimatePresence onExitComplete={onLoadingComplete}>
-        {showPreloader && (
-          <div key="preloader">
-            {customContent ? (
-              <div
-                className={cn('inset-0', position === 'fixed' ? 'fixed' : 'absolute')}
-                style={{ zIndex }}
-                role="status"
-                aria-label={ariaLabel}
-                aria-live={ariaLive}
-              >
-                {customContent(progress)}
-              </div>
-            ) : (
-              <>
-                {variant === 'stairs' && renderStairsVariant()}
-                {variant === 'percentage' && renderPercentageVariant()}
-                {variant === 'circle' && renderCircleVariant()}
-                {variant === 'slide' && renderSlideVariant()}
-                {variant === 'curtain' && renderCurtainVariant()}
-              </>
+      {phase !== 'gone' && (
+        <div
+          key={round}
+          className={cn(
+            'mew-curtain inset-0 flex overflow-hidden',
+            position === 'fixed' ? 'fixed' : 'absolute'
+          )}
+          style={{ zIndex }}
+          role="status"
+          aria-label={ariaLabel}
+          aria-live={ariaLive}
+        >
+          <div
+            ref={panel}
+            className={cn(
+              'mew-curtain-panel w-full h-full',
+              phase === 'leaving' && (prefersReducedMotion ? 'is-fading' : 'is-leaving')
             )}
+            style={{ backgroundColor: bgColor || undefined }}
+          >
+            {!bgColor && <div className="w-full h-full bg-black dark:bg-[#5227FF]" />}
           </div>
-        )}
-      </AnimatePresence>
-      <div className={cn('w-full h-full', showPreloader && 'invisible')}>{children}</div>
+          <div
+            className="absolute inset-0 flex items-center justify-center pointer-events-none"
+            style={{ zIndex: zIndex + 1 }}
+          >
+            <div className="flex flex-wrap justify-center gap-x-3 px-8">
+              {loadingText.split('').map((letter, index) => (
+                <span
+                  key={index}
+                  ref={(el) => {
+                    letters.current[index] = el
+                  }}
+                  className={cn('mew-curtain-letter text-4xl font-bold', textClassName)}
+                  style={{ '--i': index } as React.CSSProperties}
+                >
+                  {letter}
+                </span>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
+      <div className={cn('w-full h-full', phase === 'shown' && 'invisible')}>{children}</div>
     </div>
   )
 }

@@ -7,14 +7,7 @@ import { ErrorBoundary } from './ui/components/ErrorBoundary'
 import { Button } from './ui/primitives'
 import { OpenFailed } from './ui/components/OpenFailed'
 import Preloader from './ui/react-bits/preloader'
-import { loadMotionFeatures } from './ui/motion/lazyFeatures'
-
-/* PERF 5: Motion's animation features start loading as the app starts, while
-   React renders the first screen, not after it. The boot curtain's letters
-   wait for them to start their entrance, and a request that waited for the
-   first render sat behind it on the boot's critical path. LazyMotion's own
-   call (below) gets this same load; a failed one is tried again there. */
-void loadMotionFeatures().catch(() => {})
+import { curtainLifted, loadMotionFeaturesAfterCurtain } from './ui/motion/lazyFeatures'
 
 /* A following tab's line and the handlers that keep its pages read-only
    (task 77) load when a tab first follows: most tabs never do. Until they
@@ -152,8 +145,10 @@ export default function App() {
       style={{ height: '100%', display: 'flex', flexDirection: 'column' }}
     >
       {/* PERF 5: Motion's animation features load after the first paint; until
-          they land, what mounts renders its final state (ui/motion/lazyFeatures.ts) */}
-      <LazyMotion features={loadMotionFeatures}>
+          they land, what mounts renders its final state (ui/motion/lazyFeatures.ts).
+          PERF 26: the boot curtain moves in CSS, and they load once it has lifted
+          (its onLoadingComplete), after the first screen's largest paint */}
+      <LazyMotion features={loadMotionFeaturesAfterCurtain}>
         {/* a following tab's line takes its own band above the pages, so it
             covers nothing they show (task 77) */}
         {hydrated &&
@@ -166,7 +161,6 @@ export default function App() {
         <Preloader
           className="min-h-0 flex-1"
           loading={!hydrated && !openFailed}
-          variant="slide"
           position="fixed"
           duration={600}
           zIndex={300}
@@ -175,6 +169,7 @@ export default function App() {
           textClassName="!text-[var(--ink)] !font-mono !text-2xl !font-bold tracking-[0.28em]"
           respectReducedMotion
           ariaLabel="MEW loading"
+          onLoadingComplete={curtainLifted}
         >
           {/* the copy on this device did not open: one line, one tap (M5). A
               tab that took the seat reads it again the seat's way (task 77, M1) */}

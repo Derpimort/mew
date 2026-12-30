@@ -1,7 +1,8 @@
 /* PERF 5: Motion's animation features load after the first paint.
 
    MEW renders Motion's light `m` components inside one <LazyMotion> (App.tsx)
-   whose `features` is loadMotionFeatures. Its first call imports
+   whose `features` is loadMotionFeaturesAfterCurtain: once the boot curtain
+   has lifted, it calls loadMotionFeatures (PERF 26, below). Its first call imports
    ./motionFeatures (domAnimation) as its own chunk, so the first load carries
    the components and none of the renderer, animation engine or gestures.
 
@@ -35,6 +36,27 @@ export function loadMotionFeatures(): Promise<FeatureBundle> {
     }
   )
   return animation
+}
+
+/* PERF 26: the app's LazyMotion asks for its features at its mount, during
+   the boot. The boot curtain moves in CSS, so nothing on the first screen
+   needs them, and the request waits for the curtain to lift (App.tsx passes
+   curtainLifted as its onLoadingComplete). It starts after the first
+   screen's largest paint, off the boot's critical path. What mounts before
+   the features land renders its final state (useMotionCold). */
+let lift: () => void = () => {}
+const lifted = new Promise<void>((resolve) => {
+  lift = resolve
+})
+
+/** The boot curtain has lifted: the app's features may load now. */
+export function curtainLifted(): void {
+  lift()
+}
+
+/** The app's LazyMotion features: domAnimation, once the boot curtain has lifted. */
+export function loadMotionFeaturesAfterCurtain(): Promise<FeatureBundle> {
+  return lifted.then(loadMotionFeatures)
 }
 
 /** domMax (drag and layout as well), for a LazyMotion around the one component that drags. */
