@@ -105,12 +105,12 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   browser, the renewal stays in protected storage on this device, and MEW's tools run through the
   plan.
 - By keys, the first Tab goes to a "to chat" link, so the chat input is one Tab and Enter from any
-  load. The chat input shows a clear edge while you type, and a done or past block in the Week
-  shows its focus ring at full strength. A screen reader hears what each button is about ("keep as
-  is: Thursday's plan", "done: Inbox sweep"), finds the page's main area, its views and headings,
-  and hears Done, Remove and Hold or Release from the Week's block card said in the Week. When MEW
-  asks the same thing again, only the newest card's buttons answer, and the "↓ new" button says it
-  shows the new messages.
+  load. The chat input shows a clear edge while you type, and a done or past block in the Week shows
+  its focus ring at full strength. A screen reader hears what each button is about ("keep as is:
+  Thursday's plan", "done: Inbox sweep"), finds the page's main area, its views and headings, and
+  hears Done, Open again, Remove and Hold or Release from the Week's block card said in the Week.
+  When MEW asks the same thing again, only the newest card's buttons answer, and the "↓ new" button
+  says it shows the new messages.
 
 ### Changed
 
