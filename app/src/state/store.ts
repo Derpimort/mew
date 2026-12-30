@@ -5749,6 +5749,17 @@ export const useMew = create<MewState>((set, get) => {
     for (const id of madeSeries) offerSeriesClash(id, todayKey)
     for (const a of alternatives) offerAlternative(a.placedId, a.alternative, todayKey, a.notes)
     for (const [made, kept] of twins) offerTwin(made, kept, todayKey)
+    /* task 73 (ruling 5116): what the line said past its blocks is named in
+       the receipt, and a time, a day or a length alone is one tap away */
+    const left = args.left ?? []
+    const again = left.filter((l) => l.again)
+    if (again.length)
+      post([
+        choicesMsg(
+          'The rest of that line, one tap away:',
+          again.map((l) => ({ id: uid(), label: l.again!.replace(/^\S+\s+/, ''), reply: l.again! }))
+        ),
+      ])
     for (const b of putBacks) offerPutBack(b.id, b.from, todayKey, b.notes)
     /* #12: any own flexible block left overlapping gets a real choice (chips) */
     const driftAsk = stuckDrifts.length ? offerDriftChoices(stuckDrifts, todayKey) : false
@@ -5803,7 +5814,13 @@ export const useMew = create<MewState>((set, get) => {
        the same positive voice as the pacing note above */
     const mealAside = asideSentences(mealNotes)
     const choiceAside = driftAsk ? ' The options for that overlap are on screen.' : ''
-    return `Done — ${joinHuman(lines)}.${observation}${pacing}${mealAside}${choiceAside}`
+    const leftAside = left
+      .map(
+        (l) =>
+          ` "${l.said}" ${l.again ? 'is one tap away on screen' : 'stays here as you said it'}.`
+      )
+      .join('')
+    return `Done — ${joinHuman(lines)}.${observation}${pacing}${mealAside}${choiceAside}${leftAside}`
   }
 
   /* completions through CHAT celebrate in the reply itself — the celebrate

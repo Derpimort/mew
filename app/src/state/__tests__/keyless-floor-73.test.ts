@@ -111,9 +111,20 @@ describe('task 73 (1): a bare "forget that" asks, and captures nothing', () => {
     await boot(TUE(9))
     await say('forget it')
     expect(mewSaid().at(-1)!.body).toBe(
-      'Your standing rules are open for now. Once you set one ("lunch between 11:00 and 13:30"), "forget lunch" lets it go.'
+      'Your standing rules are open for now. Once you set one ("lunch between 11:00 and 13:30 for 45-60 min"), "forget lunch" lets it go.'
     )
     expect(captures()).toEqual([])
+    /* the line's own example, typed exactly as it reads, is a rule, and its
+       own "forget lunch" lets it go (ruling 5116) */
+    const example = mewSaid()
+      .at(-1)!
+      .body.match(/\("(.+?)"\)/)![1]
+    await say(example)
+    expect(captures()).toEqual([])
+    await say('forget lunch')
+    expect(mewSaid().at(-1)!.body).toMatch(
+      /^Let go of lunch \(45–60 min, starting between 11:00 and 13:30\)/
+    )
   })
 })
 
@@ -406,5 +417,33 @@ describe('round of #287 (round-287.md, items 2, 3 and 5)', () => {
     expect(offer.body).toBe(
       'paperwork is held today 14:00–15:00, and tomorrow 14:00–15:00 is the other option.'
     )
+  })
+})
+
+describe('ruling 5116: three rows from the browser check, typed exactly', () => {
+  it('"add gym at your usual time" is titled gym, taught or not', async () => {
+    await boot(TUE(9))
+    await say('remember that gym is always at 18:00')
+    await say('add gym at your usual time')
+    expect(fresh().map((b) => [b.title, b.dayKey, b.startMin])).toEqual([['gym', TODAY, 18 * 60]])
+    await boot(TUE(9))
+    await say('add gym at your usual time')
+    expect(fresh().map((b) => b.title)).toEqual(['gym'])
+  })
+
+  it('"block focus 9-11, 1-3": the receipt names "1-3", and its chip places it', async () => {
+    await boot(TUE(8))
+    await say('block focus 9-11, 1-3')
+    expect(fresh().map((b) => [b.title, b.startMin, b.endMin])).toEqual([['focus', 540, 660]])
+    expect(mewSaid().at(-1)!.body).toMatch(/ "1-3" is one tap away on screen\.$/)
+    const offer = chat().findLast((m) => m.choices?.length)!
+    expect(offer.body).toBe('The rest of that line, one tap away:')
+    expect(offer.choices!.map((c) => [c.label, c.reply])).toEqual([['focus 1-3', 'add focus 1-3']])
+    await useMew.getState().pickChoice(offer.id, offer.choices![0].id)
+    await flush()
+    expect(fresh().map((b) => [b.title, b.startMin, b.endMin])).toEqual([
+      ['focus', 540, 660],
+      ['focus', 780, 900],
+    ])
   })
 })
