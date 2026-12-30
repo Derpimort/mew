@@ -9,6 +9,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { DEFAULT_SETTINGS, type Block, type Settings } from '../../domain/types'
 import { addDaysKey, dayKey } from '../../domain/time'
 import { SCHEMA_VERSION } from '../../adapters/storage-port'
+import { leavesWeekAsIs, type OptionPreview } from '../../domain/preview'
+import { previewItems } from '../../ui/focus/ghostModel'
 import {
   aiAdapterMock,
   brainMock,
@@ -93,6 +95,17 @@ function journalFromAnotherTab(rows: object) {
 }
 const said = (useMew: Awaited<ReturnType<typeof start>>) =>
   useMew.getState().chat.map((m) => m.body)
+/** a chip that changes nothing shows the week as it is on hover: its own
+    no-change picture (no ghost, no touch, nothing worked out at the pick),
+    so the option's line says nothing, as a stay reply's does (review m1) */
+function showsWeekAsIs(useMew: Awaited<ReturnType<typeof start>>, preview?: OptionPreview) {
+  expect(preview, 'the chip carries a picture').toBeDefined()
+  expect(preview).toMatchObject({ ghosts: [], notes: [] })
+  expect(preview!.unresolved, 'nothing is worked out at the pick').toBeUndefined()
+  expect(leavesWeekAsIs(preview!)).toBe(true)
+  const { blocks } = useMew.getState()
+  expect(previewItems(blocks, preview!, TODAY, TODAY), 'the hover line').toEqual([])
+}
 
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ['Date'] })
@@ -276,6 +289,13 @@ describe('a journal kept aside: two chips, and 7 days at most (review m1)', () =
     await b.getState().speak('what is on today')
     const { choicesActive } = await import('../../domain/choices')
     expect(choicesActive(b.getState().chat, asideLine(b))).toBe(true)
+  })
+
+  it('[let them go] shows the week as it is on hover, as its tap leaves it (task 228)', async () => {
+    ls.setItem(JOURNAL, other)
+    const b = await start()
+    const chip = asideLine(b).choices!.find((c) => c.label === 'let them go')
+    showsWeekAsIs(b, chip?.preview)
   })
 
   it('[let them go]: the copy goes, the week stays as stored, and nothing more is said', async () => {
@@ -496,6 +516,13 @@ describe('a command asked of a model that had no reply when the page went', () =
        rules floor, and this ask reads to the floor as a plan for the afternoon */
     expect(offer.choices![0].preview).toMatchObject({ ghosts: [], unresolved: true })
     expect(offer.choices![0].preview?.touches).toBeUndefined()
+  })
+
+  it('[let it go] shows the week as it is on hover, as its tap leaves it (task 228)', async () => {
+    await askedThenClosed()
+    const b = await start(model)
+    const offer = b.getState().chat.find((m) => m.body === line)!
+    showsWeekAsIs(b, offer.choices!.find((c) => c.label === 'let it go')?.preview)
   })
 
   it('"ask it again" runs it once; a second tap does nothing', async () => {
