@@ -1,7 +1,7 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "Least privilege: the SPA needs only the core window APIs, plus the auto-backup's narrow slice (fs strictly under $DOCUMENT/MEW, opener for that folder), the calendar-connect slice (loopback start/cancel, opener for Google's auth origin only), and the nudge-notification slice (notification:default — ask permission + post local OS alerts; no network). The gbrain sidecar is deliberately absent: Rust spawns, restarts, and kills it — granting the webview shell:allow-execute (even sidecar-scoped) would hand it arbitrary-argument spawn rights it never needs; it only receives {url, token} via the brain_endpoint handshake. The system tray (#283) is equally absent: the tray, its menu, and the state icon live entirely in Rust behind app commands (update_tray) and mew:// events, so the webview needs no core:tray or core:menu grants — and since close now hides to the tray shell-side, the webview never destroys a window (core:window:allow-destroy dropped with its last caller). The global quick-capture hotkey (#284) follows the same convention: registration lives Rust-side behind one app command (set_capture_hotkey), so the webview gets no global-shortcut:allow-register/unregister grants — it could otherwise bind arbitrary OS shortcuts. ChatGPT plan access opens only the OpenAI sign-in host and the exact ChatGPT Settings → Usage URL. Claude plan access opens only Claude Code's exact setup page (code.claude.com/docs/en/setup), the install link on its Settings card; the installed Claude Code itself is started from Rust (claude_start), never from the webview.",
+  "description": "Least privilege: the SPA needs only the core window APIs, plus the auto-backup's narrow slice (fs strictly under $DOCUMENT/MEW, opener for that folder), the calendar-connect slice (loopback start/cancel), and the nudge-notification slice (notification:default — ask permission + post local OS alerts; no network). The gbrain sidecar is deliberately absent: Rust spawns, restarts, and kills it — granting the webview shell:allow-execute (even sidecar-scoped) would hand it arbitrary-argument spawn rights it never needs; it only receives {url, token} via the brain_endpoint handshake. The system tray (#283) is equally absent: the tray, its menu, and the state icon live entirely in Rust behind app commands (update_tray) and mew:// events, so the webview needs no core:tray or core:menu grants — and since close now hides to the tray shell-side, the webview never destroys a window (core:window:allow-destroy dropped with its last caller). The global quick-capture hotkey (#284) follows the same convention: registration lives Rust-side behind one app command (set_capture_hotkey), so the webview gets no global-shortcut:allow-register/unregister grants — it could otherwise bind arbitrary OS shortcuts. The URL opener (opener:allow-open-url) grants exactly this: any script in the main window may ask the OS to open an address that begins with http:// or https:// in the default browser. Every entry leaves the program unnamed, so the default browser is the only handler; file:, custom schemes, javascript:, data:, mailto: and tel: stay outside the scope, and paths keep their own grant ($DOCUMENT/MEW above). It exists for links clicked in chat (a reply's links, its sources row): MEW's click hook (desktop.ts installLinkHook) opens http and https links and nothing else, with the opener plugin's own link script switched off in lib.rs. The same scope covers the fixed pages MEW opens itself: Google's and OpenAI's sign-in pages, ChatGPT Settings → Usage, and Claude Code's setup page. The installed Claude Code itself is started from Rust (claude_start), never from the webview.",
   "windows": [
     "main"
   ],
@@ -33,18 +33,7 @@
     },
     {
       "identifier": "opener:allow-open-url",
-      "allow": [{ "url": "https://accounts.google.com/*" }]
-    },
-    {
-      "identifier": "opener:allow-open-url",
-      "allow": [
-        { "url": "https://auth.openai.com/*" },
-        { "url": "https://chatgpt.com/settings/usage" }
-      ]
-    },
-    {
-      "identifier": "opener:allow-open-url",
-      "allow": [{ "url": "https://code.claude.com/docs/en/setup" }]
+      "allow": [{ "url": "http://*" }, { "url": "https://*" }]
     },
     "oauth:allow-start",
     "oauth:allow-cancel",
