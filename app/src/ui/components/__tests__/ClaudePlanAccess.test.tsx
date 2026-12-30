@@ -93,28 +93,42 @@ describe('Claude plan Settings card', () => {
       'signed in with a Claude Console API key',
       'Turns through Claude Code here are billed to that API key. For your Claude plan, run claude auth logout and then claude auth login in a terminal, sign in with your Claude account, and come back to MEW. If your Claude Code settings set ANTHROPIC_API_KEY in their env, take it out there as well.',
       ['claude auth logout', 'claude auth login', 'ANTHROPIC_API_KEY'],
+      true,
     ],
     [
       'api_key_helper',
       'signed in with the key from apiKeyHelper',
       'Claude Code here takes its key from apiKeyHelper in its settings, and turns through it are billed to that key. For your Claude plan, remove apiKeyHelper from your Claude Code settings, or ask whoever manages them, then come back to MEW.',
       ['apiKeyHelper'],
+      true,
     ],
     [
       'third_party',
       'signed in through a cloud provider',
-      'Claude Code here runs through the cloud provider a CLAUDE_CODE_USE_… variable sets, and turns through it are billed there. For your Claude plan, take that variable out of your environment and your Claude Code settings, then restart MEW.',
+      'Claude Code here runs through the cloud provider that a CLAUDE_CODE_USE_… variable sets, and turns through it are billed there. For your Claude plan, take that variable out of your environment and your Claude Code settings, then restart MEW.',
       ['CLAUDE_CODE_USE_…'],
+      false,
     ],
   ])(
     '%s: the sign-in by name, where its turns are billed, and the step in Claude Code',
-    (authMethod, said, note, codes) => {
+    (authMethod, said, note, codes, check) => {
       const html = card({ probe: { ...READY, authMethod } })
       expect(text(html)).toContain(`Claude Code 2.1.336 · ${said}.`)
       expect(text(html)).toContain(note)
       for (const code of codes) expect(html).toContain(`<code>${code}</code>`)
       /* the model choice stays: the route runs, on that sign-in */
       expect(html).toContain('aria-label="Claude plan model"')
+      /* the second look, ruled: each step that ends "come back to MEW" keeps Check again
+         beside it; the cloud provider's step ends in restarting MEW */
+      const onCheck = vi.fn()
+      const buttons = tree({ probe: { ...READY, authMethod }, onCheck }).filter(
+        (element) => element.type === Button
+      )
+      expect(buttons.map((chip) => (chip.props as { children: string }).children)).toEqual(
+        check ? ['Check again'] : []
+      )
+      buttons.forEach((chip) => (chip.props as { onClick: () => void }).onClick())
+      expect(onCheck).toHaveBeenCalledTimes(check ? 1 : 0)
     }
   )
 
@@ -406,7 +420,7 @@ describe('Claude plan Settings card', () => {
     /* task 208: the provider's own sign-in and line */
     expect(text(html)).toContain('Claude Code 2.1.336 · signed in through a cloud provider.')
     expect(text(html)).toContain(
-      'Claude Code here runs through the cloud provider a CLAUDE_CODE_USE_… variable sets'
+      'Claude Code here runs through the cloud provider that a CLAUDE_CODE_USE_… variable sets'
     )
     expect(chips(patch)).toEqual([])
   })

@@ -128,18 +128,18 @@ try {
       'a Console API key',
       { probe: { ...ready, authMethod: 'api_key' } },
       ['signed in with a Claude Console API key', 'billed to that API key'],
-      [],
+      ['Check again'],
     ],
     [
       'a key helper',
       { probe: { ...ready, authMethod: 'api_key_helper' } },
       ['signed in with the key from apiKeyHelper', 'or ask whoever manages them'],
-      [],
+      ['Check again'],
     ],
     [
       'a cloud provider',
       { probe: { ...ready, authMethod: 'third_party' } },
-      ['signed in through a cloud provider', 'CLAUDE_CODE_USE_…'],
+      ['signed in through a cloud provider', 'the cloud provider that a CLAUDE_CODE_USE_…'],
       [],
     ],
   ]
