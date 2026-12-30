@@ -15,6 +15,7 @@ import { reloadMew } from '../../state/reloadMew'
 import { writesSettled } from '../../state/pendingWrites'
 import { useFirstUse } from '../useFirstUse'
 import { startWeekAtIdle, useWeekStage } from './weekStage'
+import { useStageWidth, WEEK_ROOM_LINE, weekHasRoom } from './weekRoom'
 import { chatToggleLabel, latestTs, ownerLastSpoke, unseenMewTurns } from './chatFold'
 
 /* First-run onboarding is lazy (#340): the tour + guided steps (and their
@@ -84,6 +85,11 @@ export function MainPage() {
   /* the Week's columns (weekStage.ts): asked for once the first paint is up */
   useEffect(() => startWeekAtIdle(), [])
   const week = useWeekStage(view)
+  /* task 69: a Week on a stage narrower than it was laid out for says Focus
+     fits, at the stage's foot (weekRoom.ts) */
+  const stageRef = useRef<HTMLElement>(null)
+  const stageW = useStageWidth(stageRef)
+  const weekCramped = !!week.Week && stageW !== null && !weekHasRoom(stageW)
   /* Escape in the opened (folded) chat closes it and hands focus back to the
      toggle; an Escape the composer used (stopping a turn) is its own */
   const onChatKeyDown = (event: React.KeyboardEvent) => {
@@ -106,7 +112,12 @@ export function MainPage() {
           </Suspense>
         </ErrorBoundary>
       )}
-      <main className={'left-stage' + (week.Week ? ' week-stage' : '')}>
+      <main
+        ref={stageRef}
+        className={
+          'left-stage' + (week.Week ? ' week-stage' : '') + (weekCramped ? ' week-cramped' : '')
+        }
+      >
         <div style={{ position: 'absolute', top: 20, left: 28, zIndex: 10 }}>
           {/* crisp wordmark — the GlitchText canvas mangled "MEW" at bold weight
               (autoFit + scatter in an 88px box); brand text renders clean */}
@@ -189,7 +200,9 @@ export function MainPage() {
         {week.Week && <h2 className="sr-only">Your week</h2>}
         <ErrorBoundary label="the stage">{week.Week ? <week.Week /> : <FocusView />}</ErrorBoundary>
         {/* a Week that could not load says so here, where the owner asked
-            for it; the live region stays mounted so the line is read */}
+            for it; the live region stays mounted so the line is read. In the
+            Week, the room line rides after the week block, at the stage's
+            visible foot, so it covers no row (components.css, task 69) */}
         <div role="status" className="stage-reload">
           {week.missing && (
             <div data-week-reload className="stage-reload-line">
@@ -197,6 +210,17 @@ export function MainPage() {
               <Button variant="ghost" size="sm" onClick={() => void reloadMew(writesSettled)}>
                 reload MEW
               </Button>
+            </div>
+          )}
+          {weekCramped && (
+            <div data-week-room className="stage-reload-line">
+              <span>{WEEK_ROOM_LINE}</span>
+              {/* looking is not writing: a following tab switches it too */}
+              <span data-reads style={{ display: 'contents' }}>
+                <Button variant="ghost" size="sm" onClick={() => setView('focus')}>
+                  Focus view
+                </Button>
+              </span>
             </div>
           )}
         </div>

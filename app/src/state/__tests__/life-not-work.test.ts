@@ -240,7 +240,7 @@ describe('new blocks take the tags', () => {
       latestStartMin: 18 * 60,
     })
     await boot(TUE(9, 40), [...RULES(), flex])
-    await runTool('propose_day', { dayOffset: 0, apply: true }, makeExecutor())
+    await runTool('propose_day', { dayOffset: 0, apply: true }, await makeExecutor())
     await flush()
     const placed = useMew.getState().blocks.filter((b) => b.dayKey === TODAY && !b.placedBy)
     expect(Object.fromEntries(placed.map((b) => [b.title, b.tag]))).toMatchObject({
@@ -332,15 +332,17 @@ describe('round-299 R3: the pass says what it moved, with one tap that puts it b
     expect(lifeLine()).toEqual([])
   })
 
-  it('"put them back" after "undo that" took the retags back: they are work already, and nothing changes', async () => {
+  /* task 78 (5824 a) changed this row: the undo takes the life line's way
+     back with the retags it made, so the tap after it is at rest. It used
+     to answer "they are work already" and take an undo step of its own. */
+  it('"put them back" after "undo that" took the retags back: the way back went with them, and a tap changes nothing', async () => {
     await boot(TUE(9, 40), [], DAY())
     await say('at least 3h of gaming a week')
     await say('undo that')
     const before = useMew.getState().blocks
+    const said = chat().length
     await pick('life-back')
-    expect(chat().at(-1)!.body).toBe(
-      'Those blocks count as work already, so everything stays as it is.'
-    )
+    expect(chat().length).toBe(said)
     expect(useMew.getState().blocks).toEqual(before)
   })
 })
@@ -349,7 +351,7 @@ describe('a block the owner tagged by hand keeps its tag', () => {
   it('tagged work by hand: a new rule and every later pass leave it as work', async () => {
     await boot(TUE(9, 40), [], DAY())
     /* the owner's edit, before any rule names gaming */
-    await runTool('edit_block', { query: 'Gaming', tag: 'work' }, makeExecutor())
+    await runTool('edit_block', { query: 'Gaming', tag: 'work' }, await makeExecutor())
     /* the rules arrive (as from the brain); the tick's pass runs */
     useMew.setState((s) => ({ memory: [...s.memory, ...RULES()] }))
     /* the pass waits while "undo that" could still take the edit back */
@@ -365,7 +367,7 @@ describe('a block the owner tagged by hand keeps its tag', () => {
   it('a retag back to work after the pass stays work', async () => {
     await boot(TUE(9, 40), RULES(), DAY())
     expect(tagOf('Gaming')).toBe('private')
-    await runTool('edit_block', { query: 'Gaming', tag: 'work' }, makeExecutor())
+    await runTool('edit_block', { query: 'Gaming', tag: 'work' }, await makeExecutor())
     tick(TUE(10, 30))
     await say('at least 4h of paperwork a week')
     tick(TUE(10, 31))
@@ -492,7 +494,7 @@ describe('task 145: the life line and its put-back name the titles that moved', 
 
   it('the put-back names only what it puts back: a block the owner tagged since keeps its tag and goes unnamed', async () => {
     await boot(TUE(9, 40), RULES(), DAY())
-    await runTool('edit_block', { query: 'Gaming', tag: 'health' }, makeExecutor())
+    await runTool('edit_block', { query: 'Gaming', tag: 'health' }, await makeExecutor())
     await pick('life-back')
     expect(chat().at(-1)!.body).toBe(
       'Put back: paperwork, partner time and Evening float count as work again, and keep that tag as yours.'

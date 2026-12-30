@@ -43,6 +43,7 @@ export function BlockCard({
   onActed?: (before: Block, act: DockAct) => void
 }) {
   const toggleComplete = useMew((s) => s.toggleComplete)
+  const reopenBlock = useMew((s) => s.reopenBlock)
   const startNow = useMew((s) => s.startNow)
   const interruptBlock = useMew((s) => s.interruptBlock)
   const moveToNextFree = useMew((s) => s.moveToNextFree)
@@ -230,8 +231,22 @@ export function BlockCard({
         </div>
       )}
       {/* a done block keeps its ✓ but is no longer walled off (#334): the same
-          remove control, one-line confirm, deletes the block and its mew. */}
-      {done && !block.external && <div className="cacts">{removeControl}</div>}
+          remove control, one-line confirm, deletes the block and its mew.
+          Task 88: "Open again" takes the mew back with a receipt, and "undo
+          that" marks it done again */}
+      {done && (
+        <div className="cacts">
+          <button
+            type="button"
+            className="ca sec"
+            title="takes its mew back and opens the block again; undo that marks it done again"
+            onClick={act(() => reopenBlock(block.id), 'reopen')}
+          >
+            Open again
+          </button>
+          {!block.external && removeControl}
+        </div>
+      )}
     </div>
   )
 }

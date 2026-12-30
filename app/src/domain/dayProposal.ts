@@ -25,7 +25,7 @@
    With no planner preferences the proposal is the meal scaffold alone: the
    meals and breathers MEW used to place each morning, now offered. */
 
-import { fitCheck, unionMin, type FitReport } from './fit'
+import { aboutText, bentLine, fitCheck, unionMin, type FitReport } from './fit'
 import { dowOf, spanText } from './ledger'
 import { inferTag } from './parseWords'
 import { lifeTag } from './lifeTag'
@@ -455,14 +455,21 @@ export function proposeDay(
       fit.fromMin,
       ctx.hours.endMin
     )
-    const spare = fit.availableMin - taken
+    /* time past the hours and time two blocks share are the day's bends:
+       counted against it and said first (task 101 item 4) */
+    const spare = fit.availableMin - taken - (fit.pastEndMin + fit.beforeStartMin + fit.sharedMin)
     if (fit.ended || spare < 0) return fit.line
-    const left = spare > 0 ? `${spanText(spare)} to spare` : 'zero slack'
-    return fit.overAtMaxMin > 0
-      ? `fits as shaped with ${left}; at your maximums it runs ${spanText(fit.overAtMaxMin)} over`
-      : recommended && fit.parts.length + fit.passed.length > 0
-        ? `fits at your maximums with ${left}`
-        : `fits with ${left}`
+    const left =
+      spare > 0 ? `: ${aboutText(spare)} free around your blocks` : ', filling your hours exactly'
+    return bentLine(
+      fit,
+      ctx.hours,
+      fit.overAtMaxMin > 0
+        ? `has room as shaped${left}; at your maximums it runs ${aboutText(fit.overAtMaxMin)} over`
+        : recommended && fit.parts.length + fit.passed.length > 0
+          ? `has room for your maximums${left}`
+          : `has room${left}`
+    )
   }
   const option = (
     id: DayOption['id'],
@@ -566,6 +573,63 @@ export function proposeDay(
   }
 }
 
+/** Task 84: a day already set holds the pieces a shape laid (`setBy`):
+    open blocks on that day, still ahead, each named as a piece of a shape.
+    The planner reads them as its own (movable): it names the pieces from a
+    draw without them, then draws the shapes with only those pieces out, so
+    every other block on the day stands in the draw. It gives the shapes
+    other than the one those pieces make, with the pieces, which each shape
+    takes back first. What the owner placed stays put, also a block of
+    theirs that MEW rolled onto the day. Null when the day holds none of
+    them, or no other shape. */
+export function otherShapes(
+  blocks: readonly Block[],
+  dayKey: string,
+  stored: readonly PrefPayload[],
+  ctx: DayCtx
+): { set: Block[]; shapes: DayOption[] } | null {
+  const ahead = dayKey > ctx.todayKey ? 0 : ctx.nowMin
+  const mine = blocks.filter(
+    (b) =>
+      b.dayKey === dayKey &&
+      b.status === 'open' &&
+      b.setBy === 'shape' &&
+      !b.external &&
+      b.startMin >= ahead
+  )
+  if (!mine.length) return null
+  const without = (out: readonly Block[]) => {
+    const ids = new Set(out.map((b) => b.id))
+    return proposeDay(
+      blocks.filter((b) => !ids.has(b.id)),
+      dayKey,
+      stored,
+      ctx
+    )
+  }
+  const first = without(mine)
+  if (!first) return null
+  const named = new Set(
+    [first.recommended, ...first.alternates].flatMap((o) =>
+      o.pieces.map((x) => x.title.toLowerCase())
+    )
+  )
+  const set = mine.filter((b) => named.has(b.title.toLowerCase()))
+  /* a laid block no shape names now (the owner renamed it) stays in the
+     day's draw, so no shape lays a piece across it */
+  const pr = set.length === mine.length ? first : without(set)
+  if (!pr) return null
+  const all = [pr.recommended, ...pr.alternates]
+  const shape = (xs: readonly { title: string; startMin: number; endMin: number }[]) =>
+    xs
+      .map((x) => `${x.title.toLowerCase()} ${x.startMin} ${x.endMin}`)
+      .sort()
+      .join('|')
+  const now = shape(set)
+  const shapes = all.filter((o) => shape(o.pieces) !== now)
+  return set.length && shapes.length ? { set, shapes } : null
+}
+
 /* the pieces' one line lives in plannerTerms, which the store reads without
    loading this module (it loads lazily: the morning pass and propose_day) */
 export { piecesLine } from './plannerTerms'
@@ -575,13 +639,21 @@ export * from './mover'
 export { habitFree, statedTimeTurns, usualStart } from './timeAsk'
 /* the store reads these through the loaded planner, so they stay off main */
 export { asPlannerPrefs, standingTimes, standingChange } from './standing'
-/* task 132: a series' receipts and where it lands on another standing thing */
+/* task 132: a series' receipts and where it lands on another standing thing;
+   task 186: the first fill's line and what its tap says */
 export {
   breatherNotes,
+  endFillLine,
+  fillLine,
   followingLine,
   namedStill,
   oneOffLine,
   removedNames,
+  restKeepsLine,
+  scopeMoveLine,
   seriesMove,
   seriesOffer,
 } from './seriesWords'
+/* task 101: where an over-full day's ask lands, and whether an offer is real */
+export { bendsFor, isReal, orderAsk, realOffers, yieldBackOffer } from './askOrder'
+export { weekFitReply } from './weekFit'

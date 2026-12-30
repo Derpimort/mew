@@ -1,6 +1,7 @@
 use mew_agent::{
-    agent_command, check_model, claude_args, end_process_tree, is_child_file, mcp_json,
-    user_turn_line, version_is_supported, AgentProbe, AuthStatus, PrivateFile,
+    agent_command, agent_probe, check_model, claude_args, end_process_tree, is_child_file,
+    mcp_json, probe_plan_route, read_status, route_command, start_binary, user_turn_line,
+    AgentProbe, KillOnClose, PlanRoute, PrivateFile,
 };
 use mew_bridge::{Caller, McpBridge};
 use serde::Serialize;
@@ -112,37 +113,37 @@ fn not_installed() -> AgentProbe {
         supported: false,
         logged_in: false,
         auth_method: None,
+        route: PlanRoute::AsIs,
+        environment_key: false,
+        environment_gateway: false,
+        aside_method: None,
     }
 }
 
-fn probe() -> AgentProbe {
+fn probe(keys_aside: bool) -> AgentProbe {
     let Some(path) = resolve_claude() else {
         return not_installed();
     };
     let version =
         output(&path, &["--version"]).and_then(|value| value.lines().next().map(str::to_string));
-    let auth = output(&path, &["auth", "status", "--json"])
-        .and_then(|value| serde_json::from_str::<AuthStatus>(&value).ok());
-    AgentProbe {
-        installed: true,
-        path: Some(path.to_string_lossy().into_owned()),
-        supported: version.as_deref().is_some_and(version_is_supported),
-        version,
-        logged_in: auth.as_ref().is_some_and(|status| status.logged_in),
-        auth_method: auth.and_then(|status| status.auth_method),
-    }
+    // The sign-in is asked in the environment the plan child will get (task 195).
+    let plan = probe_plan_route(&path, keys_aside, read_status);
+    agent_probe(&path, version, plan)
 }
 
-/// The probe starts Claude Code twice; it runs on a blocking thread, never the main one.
-async fn probe_off_main() -> AgentProbe {
-    tauri::async_runtime::spawn_blocking(probe)
+/// The probe starts Claude Code two or three times (its version, then its sign-in on one route
+/// or two); it runs on a blocking thread, never the main one.
+async fn probe_off_main(keys_aside: bool) -> AgentProbe {
+    tauri::async_runtime::spawn_blocking(move || probe(keys_aside))
         .await
         .unwrap_or_else(|_| not_installed())
 }
 
+/// `keys_aside` is the owner's choice in Settings to run Claude Code here on the plan with
+/// the two credentials set aside (task 195); a webview that sends none has not chosen it.
 #[tauri::command]
-pub async fn claude_probe() -> AgentProbe {
-    probe_off_main().await
+pub async fn claude_probe(keys_aside: Option<bool>) -> AgentProbe {
+    probe_off_main(keys_aside.unwrap_or(false)).await
 }
 
 /// Ends the child and everything it started, revokes its token, then removes its files.
@@ -248,6 +249,8 @@ struct StartPlan {
     model: String,
     voice: String,
     web_search: bool,
+    /// The route the probe chose; the child starts on it (task 195).
+    route: PlanRoute,
 }
 
 struct Spawned {
@@ -256,7 +259,12 @@ struct Spawned {
     stderr: ChildStderr,
 }
 
-fn spawn_child(plan: StartPlan, id: &str, token: &str) -> Result<Spawned, String> {
+fn spawn_child(
+    plan: StartPlan,
+    id: &str,
+    token: &str,
+    job: Option<&KillOnClose>,
+) -> Result<Spawned, String> {
     let voice = PrivateFile::create(plan.directory.join(format!("voice-{id}.txt")), &plan.voice)
         .map_err(|error| error.to_string())?;
     let config = PrivateFile::create(
@@ -265,7 +273,9 @@ fn spawn_child(plan: StartPlan, id: &str, token: &str) -> Result<Spawned, String
     )
     .map_err(|error| error.to_string())?;
     let args = claude_args(&plan.model, voice.path(), config.path(), plan.web_search)?;
-    let mut process = agent_command(&plan.binary)
+    // The child starts on the route the probe chose and Settings names (task 195): without
+    // ANTHROPIC_AUTH_TOKEN and ANTHROPIC_API_KEY only on WithoutKeys.
+    let mut process = route_command(&plan.binary, plan.route)
         .args(args)
         .current_dir(&plan.directory)
         .stdin(Stdio::piped())
@@ -273,6 +283,11 @@ fn spawn_child(plan: StartPlan, id: &str, token: &str) -> Result<Spawned, String
         .stderr(Stdio::piped())
         .spawn()
         .map_err(|error| error.to_string())?;
+    // On Windows, into MEW's job right after the spawn, so what it starts from then on is in
+    // the job too: End task on MEW ends Claude Code and what it started (task 188).
+    if let Some(job) = job {
+        job.adopt(&process);
+    }
     let (Some(stdin), Some(stdout), Some(stderr)) = (
         process.stdin.take(),
         process.stdout.take(),
@@ -322,7 +337,13 @@ fn start_child(app: &AppHandle, plan: StartPlan) -> Result<ClaudeSession, String
         child,
         stdout,
         stderr,
-    } = spawn_child(plan, &id, &token).inspect_err(|_| bridge.revoke_token(&token))?;
+    } = spawn_child(
+        plan,
+        &id,
+        &token,
+        app.state::<crate::ProcessJob>().0.as_ref(),
+    )
+    .inspect_err(|_| bridge.revoke_token(&token))?;
     // Starts are serialized and the previous child was taken above, so this is always None.
     let stray = state
         .child
@@ -347,28 +368,12 @@ pub async fn claude_start(
     model: String,
     voice: String,
     web_search: bool,
+    keys_aside: Option<bool>,
 ) -> Result<ClaudeSession, String> {
     check_model(&model)?;
     let _one_start = state.starting.lock().await;
-    let probe = probe_off_main().await;
-    let Some(binary) = probe.path.filter(|_| probe.installed).map(PathBuf::from) else {
-        return Err(
-            "Install Claude Code from code.claude.com/docs/en/setup, then come back to MEW."
-                .into(),
-        );
-    };
-    if !probe.supported {
-        return Err(
-            "Update Claude Code to 2.1.221 or newer: run claude update in a terminal, then come back to MEW."
-                .into(),
-        );
-    }
-    if !probe.logged_in {
-        return Err(
-            "Sign in to Claude Code: run claude auth login in a terminal, then come back to MEW."
-                .into(),
-        );
-    }
+    let probe = probe_off_main(keys_aside.unwrap_or(false)).await;
+    let binary = start_binary(&probe)?;
     let (port, bridge) = {
         let server = mcp.0.lock().await;
         let Some(server) = server.as_ref() else {
@@ -391,6 +396,7 @@ pub async fn claude_start(
         model,
         voice,
         web_search,
+        route: probe.route,
     };
     let starter = app.clone();
     tauri::async_runtime::spawn_blocking(move || start_child(&starter, plan))

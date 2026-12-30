@@ -3,8 +3,16 @@
    it), so the words cost the first paint nothing; while the chunk is out the
    store says a count. Pure. */
 
-import { ghostOf, previewOf, type GhostBlock } from './preview'
-import { dayWord, fmtDowLong, fmtShortDate, fmtShortDateFrom, fmtTime } from './time'
+import { ghostOf, noChangePreview, previewOf, type GhostBlock } from './preview'
+import {
+  dayInWords,
+  dayWord,
+  fmtDowLong,
+  fmtShortDate,
+  fmtShortDateFrom,
+  fmtTime,
+  spell,
+} from './time'
 import { isAllDay, isBackground, isFixedTime, overlaps, resolveRemoval } from './week'
 import type { Block, ChatChoice, PlannableHours, PrefPayload } from './types'
 
@@ -49,6 +57,37 @@ export function removedNames(removed: Block[], todayKey: string): string {
     } else parts.push(`${nameOf(b)} (${dayOf(b.dayKey, todayKey)} ${fmtTime(b.startMin)})`)
   }
   return parts.join(', ')
+}
+
+/** "18:00" when every block keeps one start, else "its times" */
+const keptTime = (kept: Block[]) =>
+  kept.length && kept.every((b) => b.startMin === kept[0].startMin)
+    ? fmtTime(kept[0].startMin)
+    : 'its times'
+
+/** Task 161: a typed move on a series, in the scope its words gave: "Moved —
+    gym to 20:00 across the whole series: 52 blocks through Jun 10, 2027." or
+    "Moved — gym to 20:00 from Thursday on: 51 blocks through …; the earlier
+    ones keep 18:00." `earlier` is what the series holds before the move's day. */
+export function scopeMoveLine(
+  target: Block,
+  moved: Block[],
+  toMin: number,
+  scope: 'following' | 'series',
+  earlier: Block[],
+  todayKey: string
+): string {
+  const last = moved.reduce((k, b) => (b.dayKey > k ? b.dayKey : k), target.dayKey)
+  const n = `${moved.length} block${moved.length === 1 ? '' : 's'} through ${fmtShortDateFrom(last, todayKey)}`
+  const head = `Moved — ${nameOf(target)} to ${fmtTime(toMin)}`
+  if (scope === 'series') return `${head} across the whole series: ${n}.`
+  const keep = earlier.length ? `; the earlier ones keep ${keptTime(earlier)}` : ''
+  return `${head} from ${dayOf(target.dayKey, todayKey)} on: ${n}${keep}.`
+}
+
+/** Task 161: one day of a series moved; the rest says where it stays. */
+export function restKeepsLine(rest: Block[]): string {
+  return rest.length ? ` The rest of the series keeps ${keptTime(rest)}.` : ''
 }
 
 /** A series from one day on: "Removed — gym from Monday on: 53 blocks through
@@ -420,4 +459,45 @@ export function seriesMove(
     }),
     line: clashMoved(c),
   }
+}
+
+/** Task 186: the line the first start that fills a series an older MEW made
+    says once: how many series and blocks, through which day, and its one tap
+    (`id`), whose preview names the blocks that come off. */
+export function fillLine(
+  fresh: Block[],
+  todayKey: string,
+  id: string
+): { body: string; choices: ChatChoice[] } {
+  const k = new Set(fresh.map((b) => b.recurringBlockId)).size
+  const n = fresh.length
+  const last = fresh.reduce((d, b) => (b.dayKey > d ? b.dayKey : d), todayKey)
+  const end = k === 1 ? 'end it where it was' : 'end them where they were'
+  const several = spell(k)
+  return {
+    body: `${k === 1 ? 'A series' : `${several.charAt(0).toUpperCase()}${several.slice(1)} series`} from before this update now ${k === 1 ? 'runs' : 'run'} through ${dayInWords(last, todayKey, true)}, with ${spell(n)} more block${n === 1 ? '' : 's'}.`,
+    choices: [
+      {
+        id,
+        label: end,
+        reply: end,
+        lasting: true,
+        preview: {
+          ...noChangePreview(todayKey),
+          touches: fresh.map((b) => ({ blockId: b.id, label: 'comes off' })),
+        },
+      },
+    ],
+  }
+}
+
+/** Task 186: what that tap says when the blocks `gone` came off. It names
+    "undo that" only when `undo` says the owner's next message would take the
+    change back (task 78: a line names undo only while undo would act). */
+export function endFillLine(gone: Block[], undo: boolean): string {
+  const n = gone.length
+  const one = new Set(gone.map((b) => b.recurringBlockId)).size === 1
+  return n
+    ? `Ended where ${one ? 'it was' : 'they were'}: ${spell(n)} block${n === 1 ? '' : 's'} came off${undo ? `, and "undo that" brings ${n === 1 ? 'it' : 'them'} back` : ''}.`
+    : 'Those blocks are off your week already, so it stays as it is.'
 }

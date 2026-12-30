@@ -20,13 +20,20 @@ import {
   useRef,
   useState,
 } from 'react'
-import { motion, useReducedMotion } from 'motion/react'
+import { m, useReducedMotion } from 'motion/react'
+import { useMotionCold } from '../motion/lazyFeatures'
 import { useMew, useLive, clockNow, takesSeat, wayBackHere, wayBackWords } from '../../state/store'
 import { isTauri } from '../../adapters/desktop'
 import { Button } from '../primitives/Button'
 import { Markdown } from './Markdown'
 import type { ChatChoice, ChatMessage } from '../../domain/types'
 import { choicePicked, choicesLast, lastUserIndex, nudgesAskedAgain } from '../../domain/choices'
+import {
+  clearOptionPreview,
+  optionKey,
+  optionPreviewHandlers,
+  useClearSpentPreviews,
+} from '../focus/optionPreview'
 import { dayKey, fmtDowLong, fmtTime, minOfDay } from '../../domain/time'
 import { TOOL_ERROR_NOTE, TOOL_INTERRUPTED_NOTE } from '../../domain/toolCard'
 import { blocksForDay } from '../../domain/week'
@@ -523,24 +530,27 @@ const SessionRow = memo(function SessionRow({
   thinking?: boolean
 }) {
   const live = useMew((s) => liveTail(s.chat, msg.id))
-  const m = live ?? msg
-  if (!animate) {
+  const row = live ?? msg
+  /* PERF 5: a row that lands before Motion's animation features do renders
+     plain, in its final state, rather than wait invisible for them */
+  const cold = useMotionCold()
+  if (!animate || cold) {
     /* history and paged-in rows: plain div — no motion instance for rows whose
        entrance moment is long past */
     return (
       <div>
-        <LogLine msg={m} superseded={superseded} thinking={thinking} />
+        <LogLine msg={row} superseded={superseded} thinking={thinking} />
       </div>
     )
   }
   return (
-    <motion.div
+    <m.div
       initial={{ opacity: 0, y: 6, filter: 'blur(3px)' }}
       animate={{ opacity: 1, y: 0, filter: 'blur(0px)' }}
       transition={{ duration: 0.25, ease: 'easeOut' }}
     >
-      <LogLine msg={m} superseded={superseded} thinking={thinking} />
-    </motion.div>
+      <LogLine msg={row} superseded={superseded} thinking={thinking} />
+    </m.div>
   )
 })
 
@@ -629,14 +639,16 @@ const ROLE_WORD: Record<ChatMessage['role'], string> = {
    tabs read where the copy is. The row in storage stays as it is. */
 function useWayBackHere(msg: ChatMessage): ChatMessage {
   const restore = useMew((s) => s.restoreSnapshot?.id ?? null)
+  /* task 197: an earlier restore's copy, held beside the last */
+  const earlier = useMew((s) => s.restoreEarlier?.id)
   const putBack = useMew((s) => s.putBackSnapshot?.id ?? null)
   /* the words for a way back held elsewhere ride the backup chunk: a row
      that needs them asks, and reads them once they are in */
   const [wordsIn, setWordsIn] = useState(false)
   const shown = useMemo(
-    () => wayBackHere(msg, { web: !isTauri(), restore, putBack }),
+    () => wayBackHere(msg, { web: !isTauri(), restore, earlier, putBack }),
     // eslint-disable-next-line react-hooks/exhaustive-deps -- wordsIn: the chunk landed
-    [msg, restore, putBack, wordsIn]
+    [msg, restore, earlier, putBack, wordsIn]
   )
   const asks = shown !== msg && !wordsIn
   useEffect(() => {
@@ -813,30 +825,62 @@ export const LogLine = memo(function LogLine({
         </div>
       )}
       {(msg.actions?.length ?? 0) > 0 && !msg.resolved && (
-        <div className="tui-acts">
-          {msg.actions!.map((a) => (
-            <button
-              key={a.id}
-              type="button"
-              className={'tui-btn' + (a.kind === 'primary' ? ' pri' : '')}
-              aria-label={`${cardCase(a.label)}: ${subject}${superseded ? ', asked again below' : ''}`}
-              disabled={superseded}
-              onClick={(e) => {
-                const tapped = e.currentTarget
-                nudgeAction(msg.id, a.id)
-                /* the answered card drops its taps: focus goes to the input */
-                focusAfterTap(tapped)
-              }}
-            >
-              {cardCase(a.label)}
-            </button>
-          ))}
-        </div>
+        <NudgeActions
+          msg={msg}
+          subject={subject}
+          superseded={superseded}
+          onAction={(id) => nudgeAction(msg.id, id)}
+        />
       )}
       {msg.resolved && <div className="ok">✓ {cardCase(msg.resolved)}</div>}
     </div>
   )
 })
+
+/* A nudge's actions. VIEW 5: hover or focus on one shows the day it would
+   make, while the nudge is unresolved (a resolved one renders none). Task 92:
+   each name carries the card's subject, and a card a newer card asks again
+   keeps its words with its actions inert, so it shows no day either. */
+function NudgeActions({
+  msg,
+  subject,
+  superseded,
+  onAction,
+}: {
+  msg: ChatMessage
+  subject: string
+  superseded: boolean
+  onAction: (id: string) => void
+}) {
+  const live = !msg.resolved && !superseded
+  useClearSpentPreviews(
+    msg.actions!.map((a) => optionKey(msg.id, a.id)),
+    live
+  )
+  return (
+    <div className="tui-acts">
+      {msg.actions!.map((a) => (
+        <button
+          key={a.id}
+          type="button"
+          className={'tui-btn' + (a.kind === 'primary' ? ' pri' : '')}
+          aria-label={`${cardCase(a.label)}: ${subject}${superseded ? ', asked again below' : ''}`}
+          disabled={superseded}
+          {...optionPreviewHandlers(optionKey(msg.id, a.id), live ? a.preview : undefined)}
+          onClick={(e) => {
+            const tapped = e.currentTarget
+            clearOptionPreview(optionKey(msg.id, a.id))
+            onAction(a.id)
+            /* the answered card drops its taps: focus goes to the input */
+            focusAfterTap(tapped)
+          }}
+        >
+          {cardCase(a.label)}
+        </button>
+      ))}
+    </div>
+  )
+}
 
 /** Where a jump puts the view: a row that fits sits in the middle, a taller one
     shows from its first line. Measured from the row's place in the log, not from
@@ -879,6 +923,11 @@ function ChoiceChips({
 }) {
   const pickChoice = useMew((s) => s.pickChoice)
   const active = !superseded && !thinking && !choicePicked(msg)
+  /* VIEW 5: hover or focus shows the day the pick would make */
+  useClearSpentPreviews(
+    msg.choices!.map((c) => optionKey(msg.id, c.id)),
+    active
+  )
   /* SEC 3 (B2): the changes a searched turn offers, each on its own line with
      its own "do it"; the line is plain text, so a link in it stays words */
   const lines = msg.choices!.filter((c) => c.side && c.appliesTool)
@@ -895,9 +944,11 @@ function ChoiceChips({
         aria-label={
           result ? `${said} — ${result}` : c.picked ? `${said} — picked` : `choose ${said}`
         }
+        {...optionPreviewHandlers(optionKey(msg.id, c.id), active ? c.preview : undefined)}
         /* a following tab lets a way back's tap through (task 77) */
         data-takes-seat={takesSeat(c.id) || undefined}
         onClick={() => {
+          clearOptionPreview(optionKey(msg.id, c.id))
           const picked = pickChoice(msg.id, c.id)
           if (c.appliesTool || c.id.startsWith('offer-')) void picked.then(focusAfterOffer)
           else if (c.lasting) void picked.then(focusAfterWayBack)

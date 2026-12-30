@@ -300,7 +300,8 @@ export function commitAnnouncement(
 }
 
 /** An action the dock's card takes on its block (task 92). */
-export type DockAct = 'done' | 'interrupt' | 'start' | 'move' | 'hold' | 'release' | 'remove'
+export type DockAct =
+  'done' | 'reopen' | 'interrupt' | 'start' | 'move' | 'hold' | 'release' | 'remove'
 
 /** What the Week's status says after a dock action (task 92): read from the
     block before the tap and the store's block after it, so the line never
@@ -313,6 +314,8 @@ export function dockAnnouncement(before: Block, after: Block | undefined, act: D
   switch (act) {
     case 'done':
       return after.status === 'done' ? `${t}, done — a mew` : `${t} stays open`
+    case 'reopen':
+      return after.status === 'done' ? `${t} stays done` : `${t}, open again — its mew taken back`
     case 'start':
       return after.startedAt != null && after.startedAt !== before.startedAt
         ? `${t}, started at ${fmtTime(after.startMin)}`

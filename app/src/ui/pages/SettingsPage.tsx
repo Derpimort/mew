@@ -50,10 +50,13 @@ import {
 } from '../components/memoryRecords'
 import { brainRecordsStatus, brainRecordsWanted, onBrainRecordsStatus } from '../../state/brainSync'
 import { NOT_LOADED } from '../../state/firstUse'
+import { keyProvider } from '../../adapters/keyProvider'
 import { reloadMew } from '../../state/reloadMew'
 import { writesSettled } from '../../state/pendingWrites'
 import { memoryConsole } from '../../domain/console'
 import { ApiKeySetupFlow } from '../components/ApiKeySetupFlow'
+import { OfferedKeySetup, OfferedServeKey } from '../components/KeyOfferFields'
+import { BRAIN_KEY_WAITS, settleKeyOffer } from '../components/keyOffer'
 import { keySetupView } from '../components/apiKeySetup'
 import SimpleGraph from '../react-bits/simple-graph'
 import { PlannableHoursField } from '../components/PlannableHoursField'
@@ -329,6 +332,9 @@ function MemoryConsoleFromStore() {
   const reEnableRule = useMew((s) => s.reEnableRule)
   const saveStandingPref = useMew((s) => s.saveStandingPref)
   const forgetStandingPref = useMew((s) => s.forgetStandingPref)
+  /* PERF 25 (task 204): a save or a bring-back made while the executors'
+     chunk stayed out says so here, where the tap was, with the chip */
+  const consoleReload = useMew((s) => s.consoleReload)
   /* MEMORY S6: where memory is kept, and the one switch */
   const updateSettings = useMew((s) => s.updateSettings)
   const brainOn = useMew((s) => brainIsOn(s.settings))
@@ -371,18 +377,43 @@ function MemoryConsoleFromStore() {
     () => ({ ...data, dismissed: ownDismissals(data.dismissed, keptRows, memory) }),
     [data, keptRows, memory]
   )
+  /* one child of the column, so the empty live region adds no gap */
   return (
-    <MemoryConsole
-      data={shown}
-      records={records}
-      kept={kept}
-      onBringBack={bringBackRule}
-      onConfirm={confirmTaskRule}
-      onForget={forgetRule}
-      onReEnable={reEnableRule}
-      onSavePref={saveStandingPref}
-      onForgetPref={forgetStandingPref}
-    />
+    <div>
+      {/* the live region stays mounted, so a line that arrives in it is read */}
+      <div role="status">
+        {consoleReload && (
+          <div
+            data-console-reload
+            style={{
+              marginBottom: 12,
+              display: 'flex',
+              gap: 10,
+              alignItems: 'center',
+              flexWrap: 'wrap',
+              fontSize: 12.5,
+              color: 'var(--ice)',
+            }}
+          >
+            <span style={{ flex: '1 1 260px' }}>{consoleReload}</span>
+            <Button variant="ghost" size="md" onClick={() => void reloadMew(writesSettled)}>
+              reload MEW
+            </Button>
+          </div>
+        )}
+      </div>
+      <MemoryConsole
+        data={shown}
+        records={records}
+        kept={kept}
+        onBringBack={bringBackRule}
+        onConfirm={confirmTaskRule}
+        onForget={forgetRule}
+        onReEnable={reEnableRule}
+        onSavePref={saveStandingPref}
+        onForgetPref={forgetStandingPref}
+      />
+    </div>
   )
 }
 
@@ -1445,6 +1476,26 @@ const SIDECAR_STATE: Record<
 export function PrivacyModelCard() {
   const settings = useMew((s) => s.settings)
   const updateSettings = useMew((s) => s.updateSettings)
+  /* SEC (task 194): a key held from the chat box, offered for the provider its
+     shape names. Its field opens with it, and the owner tests and saves it */
+  const keyOffer = useMew((s) => s.keyOffer)
+  const offeredTo = keyOffer ? keyProvider(keyOffer) : null
+  const brainOffer = offeredTo === 'brain' ? keyOffer : null
+  const serveRow = settings.brainEnabled && settings.brainMode !== 'sidecar'
+  const waitsRef = useRef<HTMLSpanElement>(null)
+  useEffect(() => {
+    if (brainOffer) waitsRef.current?.scrollIntoView?.({ block: 'center' })
+  }, [brainOffer])
+  /* task 91, joined with the keys law: the offered serve key's field is a layer,
+     as a rule's editor is. Escape settles the offer ahead of Settings' own
+     Escape, and focus goes back to the row's stored key */
+  const serveCellRef = useRef<HTMLSpanElement>(null)
+  useLayer(serveRow && !!brainOffer, {
+    root: () => serveCellRef.current,
+    close: settleKeyOffer,
+    initial: () => serveCellRef.current?.querySelector('input') ?? null,
+    returnTo: () => serveCellRef.current?.querySelector('button.keyfield') ?? null,
+  })
   const exportData = useMew((s) => s.exportData)
   const restoreFile = useMew((s) => s.restoreFile)
   /* DATA-SAFETY m2: what the restore picker said, shown where the tap was */
@@ -1767,6 +1818,11 @@ export function PrivacyModelCard() {
           />
         </span>
       </SetRow>
+      {brainOffer && !serveRow && (
+        <SetRow t="Serve key" s={BRAIN_KEY_WAITS}>
+          <span ref={waitsRef} />
+        </SetRow>
+      )}
       {/* the built-in brain's live state — connected / starting / restarting /
           unavailable ("on device only"). Rendered whenever the shell has
           reported a beat and the user hasn't opted into their own endpoint, so
@@ -1793,34 +1849,38 @@ export function PrivacyModelCard() {
           />
         </SetRow>
       )}
-      {settings.brainEnabled && settings.brainMode !== 'sidecar' && (
+      {serveRow && (
         <SetRow
           t="Serve key"
           s="Sent only to your gbrain serve (Authorization: Bearer). Stays on this device — backups never carry it. Blank is fine for a local, unauthed serve."
         >
-          {editingBrainToken ? (
-            <span className="keyfield">
-              <input
-                autoFocus
-                type="password"
-                placeholder="serve API key"
-                defaultValue={settings.brainToken}
-                onBlur={(e) => {
-                  updateSettings({ brainToken: e.target.value.trim() })
-                  setEditingBrainToken(false)
-                }}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter') (e.target as HTMLInputElement).blur()
-                }}
-              />
-            </span>
-          ) : (
-            <button type="button" className="keyfield" onClick={() => setEditingBrainToken(true)}>
-              {settings.brainToken
-                ? `••••••••${settings.brainToken.slice(-4)}`
-                : 'no key (local serve)'}
-            </button>
-          )}
+          <span ref={serveCellRef} style={{ display: 'contents' }}>
+            {brainOffer ? (
+              <OfferedServeKey offered={brainOffer} />
+            ) : editingBrainToken ? (
+              <span className="keyfield">
+                <input
+                  autoFocus
+                  type="password"
+                  placeholder="serve API key"
+                  defaultValue={settings.brainToken}
+                  onBlur={(e) => {
+                    updateSettings({ brainToken: e.target.value.trim() })
+                    setEditingBrainToken(false)
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') (e.target as HTMLInputElement).blur()
+                  }}
+                />
+              </span>
+            ) : (
+              <button type="button" className="keyfield" onClick={() => setEditingBrainToken(true)}>
+                {settings.brainToken
+                  ? `••••••••${settings.brainToken.slice(-4)}`
+                  : 'no key (local serve)'}
+              </button>
+            )}
+          </span>
         </SetRow>
       )}
       {settings.brainEnabled && settings.brainMode === 'supabase' && (
@@ -1917,6 +1977,7 @@ export function PrivacyModelCard() {
           }}
         />
       )}
+      {keyOffer && <OfferedKeySetup offer={keyOffer} settings={settings} />}
     </div>
   )
 }

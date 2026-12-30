@@ -9,6 +9,7 @@ import { googleAccount } from '../adapters/calendar/google'
 import { seatedAccount } from '../adapters/calendar/seated'
 import { icsToRemoteEvents } from '../adapters/calendar/ics'
 import { dropCalendar, mergePull, syncWindow } from '../adapters/calendar/merge'
+import { ledgerDay } from '../adapters/calendar/sync'
 import type { RemoteCalendar } from '../adapters/calendar/types'
 import type { StoragePort } from '../adapters/storage'
 import { NEW_CALENDAR_DEFAULTS } from '../domain/project'
@@ -216,10 +217,16 @@ export function disconnectCalendar(d: CalendarDeps, calId: string): void {
   d.persistSettings(settings)
   d.persistBlocks(blocks)
   if (!wasLiveGoogle) return // .ics imports have nothing remote to clean up
-  /* best-effort: remove the events MEW pushed there, then forget the ledger */
+  /* best-effort: remove the events MEW pushed there from the sync window's
+     Monday on, then forget the ledger. Earlier ones stay as the calendar's
+     history (task 198): a past week's row is in the ledger until the first
+     sync after its week has ended, so a disconnect before that skips it */
+  const { startKey } = syncWindow(new Date(s.nowMs))
   void (async () => {
     try {
-      const map = (await d.storage.loadSyncMap()).filter((e) => e.calId === calId)
+      const map = (await d.storage.loadSyncMap()).filter(
+        (e) => e.calId === calId && ledgerDay(e.hash) >= startKey
+      )
       /* task 77 (H5): each delete is made only by the tab that writes */
       const acct = seatedAccount(googleAccount(d.get().settings.googleClientId.trim()), d.seatHeld)
       await acct.authorize(false)

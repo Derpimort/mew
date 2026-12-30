@@ -435,6 +435,8 @@ describe('dockAnnouncement — a dock action reads out what the store did', () =
     expect(dockAnnouncement(b, { ...b, protected: true }, 'hold')).toBe('Paperwork, held')
     const held = { ...b, protected: true }
     expect(dockAnnouncement(held, b, 'release')).toBe('Paperwork, hold released')
+    const done = { ...b, status: 'done' as const }
+    expect(dockAnnouncement(done, b, 'reopen')).toBe('Paperwork, open again — its mew taken back')
   })
 
   it('a move names where the block went: the time on its day, or the day and time', () => {
@@ -461,5 +463,7 @@ describe('dockAnnouncement — a dock action reads out what the store did', () =
     expect(dockAnnouncement(b, b, 'interrupt')).toBe('Paperwork stays open')
     expect(dockAnnouncement(b, b, 'hold')).toBe('Paperwork stays as it was')
     expect(dockAnnouncement(b, b, 'remove')).toBe('Paperwork stays')
+    const done = { ...b, status: 'done' as const }
+    expect(dockAnnouncement(done, done, 'reopen')).toBe('Paperwork stays done')
   })
 })

@@ -41,6 +41,11 @@ export interface Block {
       so the weekly review never offers it to roll into next week. Unset for
       every block the owner asked for, including meals and rest they named. */
   placedBy?: 'pacing' | 'sustenance'
+  /** Task 84: a day's shape laid this block (the store's setDay, on every
+      piece it adds). "propose today again" reads the day's pieces from it:
+      the ones a new shape may take back. A block the owner placed carries
+      none, also once MEW has rolled it to another day. */
+  setBy?: 'shape'
   rolledToId?: string
   completedAt?: number
   /** Set by "Start now" — a started block completes or gets interrupted; it
@@ -53,6 +58,11 @@ export interface Block {
       iCalUID, or the same start, end and title), so a takeover tombstones
       every copy and a pull matches the block by any of them. */
   external?: CalendarLink & { alsoOn?: CalendarLink[] }
+  /** SEC 5b (task 163): the calendar a block's words came from, once MEW took its
+      event as the owner's own copy (a move, an edit, a split, a merge, a copy, a
+      calendar let go; outsideText.ts's ownCopy). Someone else wrote that title, so
+      the model reads it quoted, as it read the event. A title written anew drops it. */
+  takenFrom?: string
   /** Optional events don't hard-block time: invisible to free-slot search,
       load math, the now-headline and close-the-loop; rendered as a thin tint. */
   optional?: boolean
@@ -166,6 +176,9 @@ export type FiredKey =
   | NudgeId
   | 'sustenance'
   | 'day-proposal'
+  /* task 221: a weekly review that came due inside quiet hours, held under
+     its week's key for the first tick after them that week */
+  | 'review-held'
   | `rescue:${string}`
   | `dayload:${string}`
   | `buffer:${string}`
@@ -286,6 +299,10 @@ export interface ChatMessage {
      (task 108). It is no part of the owner's story: the brain's chat digest
      leaves it out, and it stays in chat on this device. */
   sample?: true
+  /* MEW's lines (SEC 5b, task 163): the words as the model reads them in a later
+     turn's thread, kept from when the line was saved, when they name outside text
+     (a calendar's title, a brain line). The screen reads `body`. */
+  modelBody?: string
   /* nudge messages */
   nudgeType?: NudgeId
   nudgeLabel?: string
@@ -395,6 +412,12 @@ export interface PrefPayload {
   spec?: PrefSpec
   /** told by the owner, or offered from what they do and confirmed */
   source?: 'stated' | 'observed'
+  /** SEC 5b: the calendar whose event's words the match repeats (modelCopy.ts markOf),
+      set when it is remembered; the model reads that match quoted */
+  takenFrom?: string
+  /** SEC 5b: the match repeats a line the brain gave the model, set when it is
+      remembered; the model reads that match quoted as the brain's */
+  fromBrain?: true
 }
 
 export type MemoryKind =
@@ -431,6 +454,9 @@ export interface MemoryEvent {
   /** whether the completed block held your focus or ran in the background —
       the fourth signal repetition-learning reads (#327). undefined ⇒ focus. */
   attention?: 'focus' | 'background'
+  /** task 78 (M12): the block a completion belongs to, so its un-complete
+      takes back its own (rows written before it match by their moment) */
+  blockId?: string
   nudgeType?: NudgeId
   outcome?: 'accepted' | 'declined' | 'ignored'
   /* preference payload (kind:'preference') */
@@ -442,6 +468,11 @@ export interface MemoryEvent {
       (MEMORY S4), not the owner's own "not a rule". It travels with the row,
       so a restore onto another machine still reads it as the brain's */
   letGo?: true
+  /** task 185: a row of the sample history 2026.9.0's first-run seed wrote
+      (domain/sampleHistory). It stays on this device: on no brain page, kept
+      raw by the fold, and in every backup, until the owner sends it too. It
+      travels with the row, as `letGo` does. */
+  sample?: true
   /* weekly_summary payload */
   summary?: {
     completed: number
@@ -626,6 +657,10 @@ export interface Settings {
   brainRecords?: boolean
   /** MEMORY S6: MEW has asked once whether your own gbrain keeps its memory */
   brainRecordsAsked?: boolean
+  /** task 185: the owner tapped "send them too", so the sample history an
+      earlier MEW started this profile with goes to the brain as theirs, and
+      no later start marks it again. A profile key: it follows the memory. */
+  sampleSent?: true
   /** Backfill ledger (#249), machine state like dismissedEvents — not a
       preference. Per-brain watermark: the newest event ts that brain has
       already been OFFERED (live dispatch or replay), keyed by
@@ -637,6 +672,20 @@ export interface Settings {
       state like brainBackfillAt: kept from the evening until a reachable
       brain stack takes the page, keyed by effectiveBrainKey. */
   brainDebriefOwed?: { key: string; day: string; body: string }[]
+  /** Block events a brain has yet to hear that memory keeps no row of, so
+      the backfill cannot offer them (task 88): a completion taken back while
+      the brain was away, and an undo's own line. Machine state like
+      brainDebriefOwed, keyed by effectiveBrainKey. */
+  brainEventsOwed?: {
+    key: string
+    kind: 'completed' | 'rolled' | 'interrupted' | 'reopened'
+    ts: number
+    title: string
+    tag: Tag
+    dayKey: string
+    startMin: number
+    endMin: number
+  }[]
   /** Quick-capture default (Cmd/Ctrl+Shift+C, #171): 'open' queues a capture
       with no when-where interrupt; 'auto-place' drops it in the first free
       30-min slot today, falling back to 'open' when the day is full. Default
@@ -691,6 +740,10 @@ export interface Settings {
   /** ACCESS: use the owner's provider key or their existing plan sign-in. */
   modelAccess: 'key' | 'plan'
   claudePlanModel: string
+  /** Task 195: the owner chose, in Settings, to run this device's Claude Code on the plan
+      with any ANTHROPIC_API_KEY or ANTHROPIC_AUTH_TOKEN in MEW's environment set aside.
+      This device's own: a restore keeps it, and a backup carries none. Absent until chosen. */
+  claudeKeysAside?: true
   chatgptPlanModel: string
   /** The desktop loopback tool listener; no bearer is valid until MEW mints one. */
   mcpServer: boolean
@@ -705,7 +758,10 @@ export interface PixieInputs {
   attention: boolean // a nudge is waiting in chat
 }
 
-export type ClearScope = 'today' | 'tomorrow' | 'week' | 'upcoming'
+/* The scopes a clear reads: one list for the tool's schema, its dispatch and the
+   web gate, so a scope the tool clears is always one the gate offers (task 78, m8) */
+export const CLEAR_SCOPES = ['today', 'tomorrow', 'week', 'upcoming'] as const
+export type ClearScope = (typeof CLEAR_SCOPES)[number]
 
 export interface ScheduleIntent {
   /** insights: read-only — surface what local memory computed (#287); no fields.
@@ -713,6 +769,7 @@ export interface ScheduleIntent {
   kind:
     | 'plan'
     | 'complete'
+    | 'uncomplete'
     | 'move'
     | 'capture'
     | 'undo'
@@ -778,6 +835,21 @@ export interface ScheduleIntent {
     fresh?: boolean
     /** a bare "at 7", read as 19:00, with 7:00 one tap away */
     halfDay?: boolean
+    /** task 161 (round 2): a series read from "every …" is offered before
+        it is made: the line, the chip that makes it ("repeat …"), and the
+        chip that holds its first day alone */
+    offer?: {
+      prompt: string
+      series: { label: string; reply: string }
+      once: { label: string; reply: string }
+    }
+    /** "every month": the words left the title, and the block is held once */
+    repeatOnce?: boolean
+    /** task 161 (round 5): a plain series, made as typed; the chip that keeps
+        its first day alone and takes the rest back */
+    oneDay?: { label: string; body: string }
+    /** the rest of a range past midnight: its bends are said on the first piece */
+    continues?: boolean
     /** the day came from a date the owner said ("on the 3rd"): the receipt
         names the date (task 144) */
     dated?: boolean
@@ -800,7 +872,9 @@ export interface ScheduleIntent {
       <weekday>" — through the same reader, so one vocabulary addresses a block
       whichever verb is acting on it. Distinct from toDayKey, which is where the
       block is going. A weekday at the FRONT of a title ("the friday demo") is
-      the title's and never a day, on both verbs: #72's decision, pinned. */
+      the title's and never a day, on both verbs: #72's decision, pinned.
+      uncomplete (task 88, finding B): the done block's day, read inside this
+      week, past days included, so it may be negative; yesterday counts too. */
   fromDayOffset?: number
   /** a keyless "put paperwork at 22:00": a move when a block answers to the
       name, and these words go to the inbox when none does */
@@ -838,7 +912,8 @@ export interface ScheduleIntent {
     | { op: 'move'; match: string; to: number | 'last'; named?: boolean }
   /** fit (PLANNER slice 3): does this day (0–13 days out) hold what the
       owner's rules ask of it — read-only */
-  fit?: { dayOffset: number }
+  /** `week`: the week from today asked about as a week (task 101) */
+  fit?: { dayOffset: number; week?: boolean }
   /** budgets (PLANNER slice 3): how the week stands against one budget (by
       its match) or all of them — read-only */
   budgets?: { about?: string }

@@ -17,9 +17,13 @@
      there, else to `returnTo()` (that control remounted, or the neighbour of a
      block that went), else `fallback()`, else the chat input — and only when
      the close left focus nowhere or inside the layer, so a close that already
-     moved focus on purpose (the palette drafting into the chat) keeps it.
+     moved focus on purpose (the palette drafting into the chat) keeps it;
+   - React runs a child's effects before its parent's, so a layer can open
+     around one that is already open: Settings mounting with the key offer's
+     field or its key setup in it. It goes under the open layers that sit inside
+     it, and under an open dialog, and leaves focus where they put it (openAt).
 
-   The rules are pure functions below (escapeTarget, trapStep, neighbourOf), so
+   The rules are pure functions below (escapeTarget, trapStep, neighbourOf, openAt), so
    they are tested without a browser; the browser proof is e2e/keys-focus.spec.ts. */
 
 import { useEffect, useRef } from 'react'
@@ -41,6 +45,15 @@ export function escapeTarget<L extends LayerLike>(stack: readonly L[], active: E
     if (stack[i].modal || stack[i].holds(active)) return stack[i]
   }
   return null
+}
+
+/** Where a layer that opens goes in the stack (top = stack.length): under the
+    run of open layers at the top that `under` names (they sit inside it, or are
+    dialogs it opened behind), so the inner one keeps Escape first. */
+export function openAt<L>(stack: readonly L[], under: (l: L) => boolean): number {
+  let at = stack.length
+  while (at > 0 && under(stack[at - 1])) at--
+  return at
 }
 
 /** Tab's stop inside a dialog: wraps at either end, and comes in from outside at
@@ -274,12 +287,18 @@ export function openLayer(spec: () => LayerSpec): () => void {
       return (cur.scope?.() ?? []).some((x) => !!x && (x === el || x.contains(el)))
     },
   }
-  stack.push(layer)
   const root = s.root()
+  const at = openAt(stack, (l) => {
+    const inner = l.spec().root()
+    return (!!root && !!inner && inner !== root && root.contains(inner)) || (l.modal && !s.modal)
+  })
+  stack.splice(at, 0, layer)
+  /* a layer that went under one already open leaves focus where that one put it */
+  const top = at === stack.length - 1
   if (s.modal && root) {
     layer.inerted = inertAround(root)
-    focusIntoSoon(root, s.initial)
-  } else if (s.initial) {
+    if (top) focusIntoSoon(root, s.initial)
+  } else if (s.initial && top) {
     focusSoon(s.initial)
   }
 

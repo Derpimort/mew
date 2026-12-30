@@ -76,7 +76,7 @@ describe('which calls a turn that searched offers', () => {
   it('the lines say the change itself', () => {
     expect(offerLine('clear_blocks', { scope: 'week' })).toBe("clear the week's open blocks")
     expect(offerLine('clear_blocks', { scope: 'today' })).toBe("clear today's open blocks")
-    expect(offerLine('clear_blocks', {})).toBe('clear all upcoming open blocks')
+    expect(offerLine('clear_blocks', { scope: 'upcoming' })).toBe('clear all upcoming open blocks')
     const weekly = (count: number) =>
       offerLine('plan_blocks', {
         places: [
@@ -89,6 +89,10 @@ describe('which calls a turn that searched offers', () => {
       'move "Q3 deck" to tomorrow at 9:00'
     )
     expect(offerLine('move_task', { query: 'Q3 deck' })).toBe('move "Q3 deck"')
+    /* task 161: a move of a repeating block names the reach the call gives */
+    expect(offerLine('move_task', { query: 'gym', toStartMin: 480, scope: 'following' })).toBe(
+      'move "gym" to 8:00, for this one and the ones after it'
+    )
     expect(offerLine('batch_blocks', { op: 'shift', tag: 'work', deltaMin: -30 })).toBe(
       'shift your work blocks 30 minutes earlier'
     )
@@ -363,6 +367,29 @@ describe('runTool through the gate', () => {
       },
     ])
     expect(said).toBe(offeredResult("clear the week's open blocks"))
+  })
+
+  it('after a search, a clear with no scope it reads is no offer: it runs, clears nothing and asks which (task 78, m7)', async () => {
+    const { exec, offers, ran } = stand(true)
+    for (const input of [{}, { scope: 'everything' }]) {
+      expect(await runTool('clear_blocks', input, exec)).toBe(
+        'Say which to clear: today, tomorrow, the rest of this week or everything upcoming.'
+      )
+    }
+    expect(ran).toEqual([])
+    expect(offers).toEqual([])
+  })
+
+  it("after a search, every scope the clear's schema lists is offered, and none runs (task 78, m8)", async () => {
+    const { properties } = mewTools().find((t) => t.name === 'clear_blocks')!.parameters as {
+      properties: { scope: { enum: string[] } }
+    }
+    const scopes = properties.scope.enum
+    expect(scopes.length).toBeGreaterThan(0)
+    const { exec, offers, ran } = stand(true)
+    for (const scope of scopes) await runTool('clear_blocks', { scope }, exec)
+    expect(ran).toEqual([])
+    expect(offers.map((o) => o.input)).toEqual(scopes.map((scope) => ({ scope })))
   })
 
   it('after a search, a read runs', async () => {
