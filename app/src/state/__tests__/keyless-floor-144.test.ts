@@ -412,6 +412,23 @@ describe('(3b) a length after a resize verb, a range after "from"', () => {
     )
   })
 
+  /* the manager's ruling 6144 on reviewer-mem's review of round 7: after
+     extend or shorten, a forward pair in hours that starts before the
+     owner's day start (8:00 here) names lengths, so Focus keeps its start
+     and takes the second one; from the day's start on, the pair is the span */
+  it.each([
+    ['extend focus from 1h to 2h', 780, 900],
+    ['shorten focus from 1h to 2h', 780, 900],
+    ['extend focus from 9h to 11h', 540, 660],
+    ['make focus from 1h to 2h', 60, 120],
+  ])('"%s": Focus runs %i–%i (ruling 6144)', async (line, start, end) => {
+    await boot(WED(8, 30), [desk, focus])
+    await say(line)
+    const b = useMew.getState().blocks.find((x) => x.id === 'focus')!
+    expect([b.startMin, b.endMin]).toEqual([start, end])
+    expect(fresh()).toEqual([])
+  })
+
   it('"block focus from 9h30 to 11h30": 9:30–11:30 today', async () => {
     await boot()
     await say('block focus from 9h30 to 11h30')
