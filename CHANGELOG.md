@@ -287,6 +287,10 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   existing backup on disk as it is until a start that reads it. On the desktop a restore starts
   only once its way back is on disk; until then the week stays as it is, and the place you
   restored from says what the restore waits for.
+- On the desktop, the window stays smooth while MEW checks its memory against the brain, even with
+  a year of it. The check now reads each day's own entries instead of the whole year for every day,
+  and lets the window take a turn every few weeks of days. On a synthetic year it went from about
+  2 s in one go to about 50 ms in all, in steps of about 12 ms.
 - Every option MEW offers in chat now carries a picture of what picking it would do to the week:
   the blocks it adds, moves, resizes or removes, the blocks it renames, retags or marks done, or a
   plain flag when MEW works the change out only once the option is picked, ready for the dial and
