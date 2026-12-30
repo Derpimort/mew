@@ -450,9 +450,11 @@ function seatedBrain(port: BrainPort): BrainPort {
     Object.assign(new Error('the writer seat is held by another tab'), { name: 'SeatMoved' })
   return {
     ...port,
-    ingest: async (page) => {
-      if (await seatHeld()) return port.ingest(page)
-    },
+    /* with no seat in play (nothing claimed one), at once, as before */
+    ingest: (page) =>
+      seatStore
+        ? seatHeld().then((held) => (held ? port.ingest(page) : undefined))
+        : port.ingest(page),
     putRecord: async (page) => {
       if (!(await seatHeld())) throw notHere()
       return port.putRecord(page)
@@ -3507,8 +3509,9 @@ export const useMew = create<MewState>((set, get) => {
               ? 'mew — weekly ritual'
               : `${get().settings.mewName} · MEW`
       /* the toast goes once the line is written: a tab whose seat moved (a
-         page that woke still thinking it writes) shows none (H5) */
-      void written.then((inWeek) => {
+         page that woke still thinking it writes) shows none (H5). With no
+         seat in play (nothing claimed one), it goes at once, as before */
+      const toast = (inWeek: boolean) => {
         if (!inWeek) return
         notifier.mirror({
           title,
@@ -3524,7 +3527,9 @@ export const useMew = create<MewState>((set, get) => {
               }
             : {}),
         })
-      })
+      }
+      if (seatStore) void written.then(toast)
+      else toast(seated())
     }
   }
 
