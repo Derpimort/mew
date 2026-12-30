@@ -39,10 +39,15 @@
   overflow-x: hidden;
 }
 /* the stage's ErrorBoundary wraps the week in a display: contents div, so the
-   week block is the flex item without being a direct child */
+   week block is the flex item without being a direct child. Task 69: the
+   week block is one layer, under the room line (z-index 10). What stacks in
+   it (the dock's card at 20, the ghosts and their chips at 25 to 27, the
+   hover preview at 30) stacks inside it, so none of it paints over the line
+   or its Focus view button when the stage scrolls it to the foot. */
 .left-stage.week-stage .nxs1 {
   margin-block: auto;
   flex-shrink: 0;
+  isolation: isolate;
 }
 /* PERF 15: the Week that could not load says so in the stage, at its foot,
    over the Focus that stays on screen and usable (its day list scrolls past
