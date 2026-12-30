@@ -749,7 +749,7 @@ describe('the day proposal (PLANNER slice 6)', () => {
       kind: 'proposeDay',
       proposeDay: { dayOffset: 0, apply: true },
       places: [
-        { title: 'paperwork', tag: 'work', durationMin: 60, protected: true },
+        { title: 'paperwork', tag: 'private', durationMin: 60, protected: true },
         { title: 'call the bank', tag: 'work', protected: true },
         { title: 'gym', tag: 'private', protected: true },
       ],
@@ -772,7 +772,7 @@ describe('the day proposal (PLANNER slice 6)', () => {
     /* two timed tasks: two */
     expect(titles('plan my day: gym 1h and paperwork 30m')).toEqual([
       { title: 'gym', tag: 'private', durationMin: 60, protected: true },
-      { title: 'paperwork', tag: 'work', durationMin: 30, protected: true },
+      { title: 'paperwork', tag: 'private', durationMin: 30, protected: true },
     ])
     /* one task whose name holds "and": one */
     expect(titles('plan my day: call mom and dad')).toEqual([
@@ -1364,6 +1364,18 @@ describe('review of #292, round 3: the spelling table and the lead-in table', ()
     ['can you schedule gym at 6pm tomorrow, or is that too late?', 'chat'],
     ['could you add gym at 6pm if the evening is free?', 'chat'],
     ['can you add gym at 6pm so I can rest?', 'chat'],
+    /* a time, a day or a length after a comma is the same ask (review of b68569f) */
+    ['can you add deep work tomorrow at 9, 2 hours', [[1, 540, 'deep work']]],
+    ['can you add gym at 6pm, tomorrow', [[1, 1080, 'gym']]],
+    ['can you add gym at 6pm, 1h', [[null, 1080, 'gym']]],
+    ['can you add gym at 6pm, 45 mins', [[null, 1080, 'gym']]],
+    ['can you add gym tomorrow, at 6pm', [[1, 1080, 'gym']]],
+    /* the plain ask too: the day after the comma is the block's (b68569f: today) */
+    ['add gym at 6pm, tomorrow', [[1, 1080, 'gym']]],
+    /* and the near misses: more than a spec after the comma is a second clause */
+    ['can you add gym at 6pm, then remind me', 'chat'],
+    ['can you add gym at 6pm, tomorrow is busy', 'chat'],
+    ['can you add gym at 6pm, 2 hours if possible', 'chat'],
   ] as const)('a lead-in as a statement, a question or a choice: "%s"', (text, want) => {
     expect(read(text)).toEqual(want)
   })
@@ -1376,6 +1388,10 @@ describe('review of #292, round 3: the spelling table and the lead-in table', ()
     ['can I add gym at 6pm to the calendar?', [[null, 1080, 'gym']]],
     ['add gym at 6pm to my calendar', [[null, 1080, 'gym']]],
     ['block review at 10 on my calendar', [[null, 600, 'review']]],
+    ['add gym in my calendar at 6pm', [[null, 1080, 'gym']]],
+    ['add gym to my diary at 6pm', [[null, 1080, 'gym']]],
+    /* "in my diary" can be what the block is about */
+    ['add write in my diary at 9pm', [[null, 1260, 'write in my diary']]],
     /* the same words outside a block's title read as before */
     ['what is on my calendar today', 'list'],
     ['move paperwork to the week after', 'move'],

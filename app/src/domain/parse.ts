@@ -2,8 +2,9 @@
    adapters (PRD §9: everything degrades gracefully). The Claude adapter
    produces the same ScheduleIntent through strict tool use. */
 
-import type { ScheduleIntent, Tag } from './types'
+import type { PrefPayload, ScheduleIntent, Tag } from './types'
 import { dayKey, fmtTime, fromDayKey, weekdayOffset } from './time'
+import { normTitle } from './insights'
 import { parseClockRange } from './split'
 import { parseBudget, parseFlex, parsePlannerPref, parsePriorityList } from './planPrefs'
 
@@ -13,9 +14,13 @@ const PARTS: Record<string, { start: number; end: number }> = {
   evening: { start: 18 * 60, end: 21 * 60 },
 }
 
+/* the root knows the owner's life (round-299 R1, carried by #298): gaming,
+   partner and personal time and the chores are private, and the fitness
+   words are health (ruling 4309) */
 const PRIVATE_WORDS =
-  /\b(walk|run|gym|yoga|swim|fitness|workout|exercise|lunch|dinner|family|(?:partner|personal|me)[\s-]time|time\s+with\s+(?:my\s+)?partner|kids?|friends?|groceries|errand|date|movie|read(ing)?)\b/i
-const HEALTH_WORDS = /\b(doctor|dentist|therapy|checkup|meditat|health)\b/i
+  /\b(walk|run|gym|yoga|swim|lunch|dinner|family|(?:partner|personal|me)[\s-]time|time\s+with\s+(?:my\s+)?partner|kids?|friends?|groceries|errand|date|movie|read(ing)?|gaming|games|paperwork|housework|chores?)\b/i
+const HEALTH_WORDS =
+  /\b(doctor|dentist|therapy|checkup|meditat|health|fitness|workout|exercise|training)\b/i
 const REST_WORDS = /\b(rest|break|recover|nap|unwind|off)\b/i
 
 export function inferTag(title: string): Tag {
@@ -23,6 +28,19 @@ export function inferTag(title: string): Tag {
   if (HEALTH_WORDS.test(title)) return 'health'
   if (PRIVATE_WORDS.test(title)) return 'private'
   return 'work'
+}
+
+/** Whether a thing is work, from one source (ruling 4441; round 2 of #298,
+    item 10): the owner's word first, a rule of theirs that names the thing's
+    area (a priority's tag), else the root tag above. The standing days and
+    the life tags both read it. */
+export function workThing(match: string, prefs: readonly PrefPayload[] = []): boolean {
+  const own = prefs
+    .map((p) =>
+      normTitle(p.match) === normTitle(match) && p.spec && 'tag' in p.spec ? p.spec.tag : undefined
+    )
+    .find(Boolean)
+  return (own ?? inferTag(match)) === 'work'
 }
 
 function parseDayOffset(
@@ -330,16 +348,25 @@ function stripTimeWords(s: string): string {
     )
     .replace(/\bat\s+\d{1,2}(?::\d{2})?(?!\d)(?:\s*[ap]\.?m\b\.?)?/gi, ' ')
     .replace(/\b\d+(?:\.\d+)?\s*h(?:ours?)?\b/gi, ' ')
-    .replace(/\b\d+\s*m(?:in(?:utes?)?)?\b/gi, ' ')
+    .replace(/\b\d+\s*m(?:ins?|inutes?)?\b/gi, ' ')
     .replace(/\bon\s*$/i, ' ')
 }
 
-/** Split a multi-clause command on commas / " and " (but not inside short titles). */
+/** Split a multi-clause command on commas / " and " (but not inside short titles).
+    A part that only says a time, a day or a length ("…, tomorrow", "…, 2
+    hours") belongs to the clause before it (review of #292 at b68569f). */
 function clauses(text: string): string[] {
   return text
     .split(/,| and (?=(?:block|keep|move|add|schedule|free|hold)\b)/i)
     .map((s) => s.trim())
     .filter(Boolean)
+    .reduce<string[]>(
+      (out, part) =>
+        out.length && onlySpec(part)
+          ? [...out.slice(0, -1), `${out[out.length - 1]} ${part}`]
+          : [...out, part],
+      []
+    )
 }
 
 /* "gym is always at 7am" → a structured rule. Deliberate shapes only;
@@ -1255,13 +1282,29 @@ const FILLER = /^(?:something|some\s*time|me|it|this|that|anything|stuff)?$/i
 const PARTICLE = /^(?:around|up|out|over|through|about|ahead|back|off)\b/i
 /** a choice ("or") or a second clause after the ask: the sentence is a
     question, and reads as it did before (ruling 4473) */
-const CHOICE = /\b(?:or|if|so|because|but|unless|since|while|when)\b|,\s*\w/i
+const CHOICE = /\b(?:or|if|so|because|but|unless|since|while|when)\b/i
+/** the words a time, a day or a length is said with */
+const SPEC_WORDS =
+  /\b(?:for|at|on|in|from|to|until|till|by|the|next|this|a|an|and|about|around|half|hours?|hrs?|mins?|minutes?|week|noon|midnight|[ap]m)\b|[\d:.\-–]+/gi
+/** a comma starts a second clause when what follows it says more than a
+    time, a day or a length: ", 2 hours" and ", tomorrow" belong to the ask
+    (review of #292 at b68569f) */
+const onlySpec = (part: string) => stripTimeWords(part).replace(SPEC_WORDS, ' ').trim() === ''
+const secondClause = (ask: string) =>
+  ask
+    .split(',')
+    .slice(1)
+    .some((part) => !onlySpec(part))
 
 /** What closes a block ask and names nothing (review of #292 at aab12ed):
-    "please"/"thanks" at the end, and where it goes ("to my calendar"). */
+    "please"/"thanks" at the end, and where it goes ("to my calendar"). "in my
+    diary" stays a title's own words ("write in my diary", review of b68569f). */
 function stripTails(s: string): string {
   return s
-    .replace(/\s+(?:to|on|in|into)\s+(?:the|my)\s+(?:calendar|schedule|diary)\b/gi, ' ')
+    .replace(
+      /\s+(?:(?:to|on|onto|into)\s+(?:the|my)\s+(?:calendar|schedule|diary)|in\s+(?:the|my)\s+(?:calendar|schedule))\b/gi,
+      ' '
+    )
     .replace(/[\s,]+(?:please|pls|thanks|thank\s+you)[\s.!]*$/i, '')
     .trim()
 }
@@ -1281,7 +1324,8 @@ export function parseCommand(text: string, now: Date): ScheduleIntent {
   const lead = said.match(LEAD_IN)
   if (!lead?.[0].trim()) return parseSaid(said, now)
   const rest = said.slice(lead[0].length).replace(/\s*\?+\s*$/, '')
-  if (CHOICE.test(stripTails(rest))) return parseSaid(said, now)
+  const asked = stripTails(rest)
+  if (CHOICE.test(asked) || secondClause(asked)) return parseSaid(said, now)
   const ask = parseSaid(rest, now)
   const real = (title: string) => {
     const t = title.replace(/[^\w\s]/g, '').trim()
