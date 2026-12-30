@@ -154,6 +154,9 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   each night's new events into the week's totals, so retries and restores preserve the whole week.
 - Events follow you across devices and brains: days with no origin page are adopted, removals use revisioned
   marks, and MEW reads one merged day without duplicate history.
+- A copied profile used on separate days takes its own device id the first time it reads a page the
+  other copy wrote under their shared id, weeks before either copy folds that week. Each machine then
+  folds only its own blocks, so the week's totals hold on both, also when one folds while its brain is away.
 - The app's animation runtime is now Motion 15.0.3, and its layout and drag code loads only when needed,
   making the first download smaller.
 - The desktop app now hosts a guarded local tool-server foundation with a Settings off switch, ready for upcoming plan sign-in and external connections.
@@ -168,6 +171,13 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   for each live test file, so the move, the outbox, the reconcile, the records and the round trip
   are proven on every pull request that changes the brain code, and by hand on any branch. The job
   fails if a test skips, so a missing brain cannot pass for a green one.
+- Three security advisories that came out on 29 December are cleared, so the scan in front of a
+  release passes again. The desktop app's Linux D-Bus libraries, zbus and zvariant, move to their
+  patched releases, together with the two companion crates those releases require. The lint
+  tooling's pattern matcher, minimatch, moves to 11.0.25 with the two small helpers it needs; one of
+  them was held a step back by the age pin from the last advisory sweep, and that pin moves up to the
+  version the fix asks for. These releases are less than a week old, which the security fix
+  justifies; nothing else in either lockfile changed version.
 
 ## [2026.12.0] — 2026-12-29
 
