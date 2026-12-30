@@ -390,12 +390,24 @@ test.describe('VIEW 5: a ranged option is drawn as its window at each width (#34
                 `${at}: the band runs on the dial's right half (arc left ${geo.arc.left}, centre ${cx})`
               )
               .toBeGreaterThanOrEqual(cx - 16)
+            /* the band rides a ring inside the numerals, so its box is that ring's right half:
+               its middle is level with the dial's centre (halfway between the 12 and the 6),
+               and it is about half as wide as it is tall */
+            const cy = (geo.twelve.top + geo.twelve.bottom + geo.six.top + geo.six.bottom) / 4
+            const mid = (geo.arc.top + geo.arc.bottom) / 2
             expect
-              .soft(geo.arc.top, `${at}: the band reaches the 12`)
-              .toBeLessThanOrEqual(geo.twelve.bottom + 24)
+              .soft(
+                Math.abs(mid - cy),
+                `${at}: the band runs from the 12 to the 6 (arc ${geo.arc.top}–${geo.arc.bottom}, centre ${cy})`
+              )
+              .toBeLessThanOrEqual(4)
+            const ratio = (geo.arc.right - geo.arc.left) / (geo.arc.bottom - geo.arc.top)
             expect
-              .soft(geo.arc.bottom, `${at}: the band reaches the 6`)
-              .toBeGreaterThanOrEqual(geo.six.top - 24)
+              .soft(ratio, `${at}: the band is a half circle, about half as wide as tall`)
+              .toBeGreaterThan(0.4)
+            expect
+              .soft(ratio, `${at}: the band is a half circle, about half as wide as tall`)
+              .toBeLessThan(0.65)
           }
         }
       }
