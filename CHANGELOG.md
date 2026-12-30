@@ -123,6 +123,10 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   names it and "undo that", so a rule you let go stays let go. An event that another device's page
   lists under this device's name stays that page's, and lines recalled from the brain reach the
   model as plain text, at most 120 characters each.
+- Ticking a block done, dropping it on another time or day, or deleting it now saves only the blocks
+  that changed. Before, every change saved every block MEW has ever held, so with a year of history
+  (about 5,000 blocks) each tick or drop saved all 5,000 and the page paused while it did. A restore,
+  an import and the first start still save everything, as they replace it all.
 
 ### Fixed
 
