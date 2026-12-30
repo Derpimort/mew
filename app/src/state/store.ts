@@ -9587,6 +9587,9 @@ export const useMew = create<MewState>((set, get) => {
         const failed: string[] = []
         let lastModelErr: unknown = null // why a model adapter threw, for honest fallback copy
 
+        /* the week as this turn found it: the floor's line names what the floor
+           changed since (task 95) */
+        const turnMark = weekMark()
         for (const adapter of adapters) {
           /* the one per-chunk paint path (streamedReply, #281) — each text
              delta repaints the same growing message row. Assigned to speak's
@@ -9653,10 +9656,20 @@ export const useMew = create<MewState>((set, get) => {
               /* a transport that knows the fixing step says it itself (ACCESS:
                  not installed, signed out, usage limit) — its ready line wins */
               const own = mewNoteOf(lastModelErr)
+              /* task 95 (D-M1): when the floor acted, the change is done, and the
+                 line says so by name. A transport's own line says only its fixing
+                 step: asked to send the message again, the owner would have the
+                 floor act on it a second time (a relative move twice, a capture
+                 doubled). */
+              const done = acted ? changedSince(turnMark) : []
+              const handled =
+                own && acted
+                  ? `(${own}. I handled this one myself, and ${done.length ? `it's done: ${joinHuman(done)}` : `what's above stands`}.)`
+                  : null
               post([
                 mewMsg(
                   own
-                    ? `(${own} — I handled this one myself.)`
+                    ? (handled ?? `(${own} — I handled this one myself.)`)
                     : kind === 'auth'
                       ? `(your API key was rejected — open Settings to check it. I handled this one myself.)`
                       : kind === 'model'
