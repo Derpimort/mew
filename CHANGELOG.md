@@ -206,6 +206,9 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
 
 ### Fixed
 
+- On the desktop, MEW runs once. Opening it again while it sits in the tray (the Start menu, a
+  shortcut, the Dock, or the installer's "run now") brings the running window forward, and your
+  brain keeps one MEW reading and writing it.
 - The sample history MEW 2026.9 and 2026.12 started each new profile with stays on this device when
   your memory moves into your brain. The move, a second device joining the same brain and the
   catch-up at connect leave those entries out; the overnight summary keeps them as they are; every
