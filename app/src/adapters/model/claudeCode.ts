@@ -37,6 +37,9 @@ export interface ClaudeAdapterOptions {
   planMode?: PlanMode
   /** The owner's Web research switch (Settings.webResearch). */
   webResearch?: boolean
+  /** Task 195: the owner chose to run on the plan here, with any key or token in MEW's
+      environment set aside (Settings.claudeKeysAside). */
+  keysAside?: boolean
 }
 
 interface LiveSession {
@@ -105,13 +108,14 @@ const searchFor = (options: ClaudeAdapterOptions) =>
 async function ensureSession(options: ClaudeAdapterOptions) {
   const { model, planMode } = options
   const search = searchFor(options)
-  const key = `${model}:${planMode ?? 'auto'}:${search ? 'search' : 'tools'}`
+  const keysAside = options.keysAside === true
+  const key = `${model}:${planMode ?? 'auto'}:${search ? 'search' : 'tools'}:${keysAside ? 'aside' : 'as-is'}`
   if (live?.key === key) return { session: live, fresh: false }
   if (starting) await starting.catch(() => {})
   if (live?.key === key) return { session: live, fresh: false }
   /* Probe only when a child has to start: the probe runs Claude Code twice, and a warm
      child already passed it. claude_start probes again before it spawns. */
-  const fix = claudeProbeFix(isTauri(), await claudeProbe())
+  const fix = claudeProbeFix(isTauri(), await claudeProbe(keysAside))
   if (fix) throw claudeNote(fix)
   /* The card's list is the one source: a value a restored backup holds outside it never
      reaches claude_start (Rust checks the same list again). The card shows its model
@@ -123,7 +127,7 @@ async function ensureSession(options: ClaudeAdapterOptions) {
     if (live) await stopSession(live.caller.id)
     try {
       const voice = search ? `${MEW_VOICE}\n\n${RESEARCH_GUIDANCE}` : MEW_VOICE
-      const { caller } = await claudeStart(model, voice, search)
+      const { caller } = await claudeStart(model, voice, search, keysAside)
       const session = { caller, key }
       live = session
       return { session, fresh: true }

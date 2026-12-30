@@ -7,7 +7,7 @@
 import { describe, expect, it } from 'vitest'
 import type { Block, PrefPayload, PrefSpec } from '../types'
 import { DEFAULT_SUSTENANCE_MEALS } from '../types'
-import { piecesLine, proposeDay, type DayCtx } from '../dayProposal'
+import { otherShapes, piecesLine, proposeDay, type DayCtx } from '../dayProposal'
 import { scaffoldDay } from '../sustenance'
 import { priorityPref } from '../planPrefs'
 
@@ -218,5 +218,121 @@ describe('proposeDay — the day against its calendar', () => {
     ]
     expect(proposeDay(fed, TUE, [], ctx())).toBeNull()
     expect(proposeDay([], TUE, [], ctx({ meals: null }))).toBeNull()
+  })
+})
+
+/* Task 84: a day a shape set. Its pieces are the blocks a shape laid
+   (`setBy`), still ahead, named as a piece of a shape; the planner reads
+   them as movable and gives the shapes other than the one they make. The
+   owner's blocks stay put, also one of theirs MEW rolled onto the day
+   (a roll writes `estimateSource: 'mew'`). Two flex rules, so the day has
+   other shapes with or without its lunch. */
+describe('otherShapes — a set day', () => {
+  const personalShape = rule('flex', 'personal time', {
+    t: 'flex',
+    minMin: 30,
+    maxMin: 90,
+    earliestStartMin: 20 * 60,
+    latestStartMin: 21 * 60,
+  })
+  const rules = [lunchShape, personalShape]
+  const day = [meeting(12 * 60, 13 * 60 + 30)]
+  /* a shape's pieces, as setting it lays them */
+  const lay = (pieces: { title: string; tag: Block['tag']; startMin: number; endMin: number }[]) =>
+    pieces.map((x, i) =>
+      block({
+        id: `set-${i}`,
+        title: x.title,
+        tag: x.tag,
+        startMin: x.startMin,
+        endMin: x.endMin,
+        estimateSource: 'mew',
+        setBy: 'shape',
+      })
+    )
+  const first = proposeDay(day, TUE, rules, ctx())!
+  const set = lay(first.recommended.pieces)
+  /* the same block, placed by the owner: no mark */
+  const owners = ({ setBy: _laid, ...b }: Block): Block => ({ ...b, estimateSource: 'user' })
+  const ids = (bs: readonly Block[]) => bs.map((b) => b.id)
+  const overlaps = (o: { preview: { ghosts: { startMin: number; endMin: number }[] } }, b: Block) =>
+    o.preview.ghosts.some((g) => g.startMin < b.endMin && b.startMin < g.endMin)
+
+  it('gives the shapes the set one is not, with the pieces it set', () => {
+    const o = otherShapes([...day, ...set], TUE, rules, ctx())!
+    expect(o.set.map((b) => b.id)).toEqual(set.map((b) => b.id))
+    expect(o.shapes.map((s) => s.id)).toEqual(first.alternates.map((a) => a.id))
+    expect(o.shapes.length).toBeGreaterThan(0)
+  })
+
+  it("leaves the owner's blocks out of the set, a piece's name included", () => {
+    expect(otherShapes([...day, ...set.map(owners)], TUE, rules, ctx())).toBeNull()
+    /* the owner's own lunch stays theirs; MEW's other pieces are still the set */
+    const mixed = set.map((b) => (b.title === 'Lunch' ? owners(b) : b))
+    const o = otherShapes([...day, ...mixed], TUE, rules, ctx())
+    expect(o, 'the day still has other shapes').not.toBeNull()
+    expect(ids(o!.set)).toEqual(ids(set.filter((b) => b.title !== 'Lunch')))
+  })
+
+  it('leaves a piece already under way where it is', () => {
+    /* at 11:30 the 11:00 lunch has started: it is no longer the planner's to move */
+    const o = otherShapes([...day, ...set], TUE, rules, ctx({ nowMin: 11 * 60 + 30 }))
+    expect(o, 'the day still has other shapes').not.toBeNull()
+    expect(ids(o!.set)).toEqual(ids(set.filter((b) => b.title !== 'Lunch')))
+  })
+
+  it('gives nothing when the day holds no set piece: none at all, or only on another day', () => {
+    expect(otherShapes(day, TUE, rules, ctx())).toBeNull()
+    const elsewhere = set.map((b) => ({ ...b, dayKey: SAT }))
+    expect(otherShapes([...day, ...elsewhere], TUE, rules, ctx())).toBeNull()
+  })
+
+  it("an owner's block MEW rolled onto the day, under a name no shape uses, stands in every shape's draw", () => {
+    /* rolled to 20:00 before the day was set, so the set drew around it */
+    const deck = block({
+      id: 'deck',
+      title: 'Q3 deck',
+      startMin: 20 * 60,
+      endMin: 21 * 60,
+      estimateSource: 'mew',
+    })
+    const around = proposeDay([...day, deck], TUE, rules, ctx())!
+    expect(overlaps(around.recommended, deck), 'the set drew around it').toBe(false)
+    const o = otherShapes([...day, deck, ...lay(around.recommended.pieces)], TUE, rules, ctx())
+    expect(o, 'the day still has other shapes').not.toBeNull()
+    expect(ids(o!.set)).not.toContain('deck')
+    expect(o!.shapes.filter((s) => overlaps(s, deck)).map((s) => s.id)).toEqual([])
+  })
+
+  it("an owner's lunch MEW rolled onto the day stays out of the set", () => {
+    const lunch = block({
+      id: 'own-lunch',
+      title: 'Lunch',
+      tag: 'private',
+      startMin: 11 * 60,
+      endMin: 12 * 60,
+      estimateSource: 'mew',
+    })
+    const around = proposeDay([...day, lunch], TUE, rules, ctx())!
+    const laid = lay(around.recommended.pieces)
+    const o = otherShapes([...day, lunch, ...laid], TUE, rules, ctx())
+    expect(o, 'the day still has other shapes').not.toBeNull()
+    expect(ids(o!.set)).not.toContain('own-lunch')
+    expect(ids(o!.set)).toEqual(ids(laid))
+  })
+
+  it('a laid piece the owner renamed, still marked, stays out of the set and stands in every shape’s draw', () => {
+    /* Personal time, renamed "Reading" where it was laid */
+    const personal = set.find((b) => b.title.toLowerCase() === 'personal time')
+    expect(personal, 'the set day has its personal time').toBeDefined()
+    const reading: Block = { ...personal!, title: 'Reading' }
+    expect(reading.setBy, 'still marked').toBe('shape')
+    /* a draw with it out lays personal time across it */
+    expect(overlaps(first.recommended, reading), 'the first draw lays across it').toBe(true)
+    const renamed = set.map((b) => (b.id === reading.id ? reading : b))
+    const o = otherShapes([...day, ...renamed], TUE, rules, ctx())
+    expect(o, 'the day still has other shapes').not.toBeNull()
+    expect(ids(o!.set)).toEqual(ids(set.filter((b) => b.id !== reading.id)))
+    expect(o!.shapes.filter((s) => overlaps(s, reading)).map((s) => s.id)).toEqual([])
   })
 })
