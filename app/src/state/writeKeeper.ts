@@ -21,6 +21,18 @@ export { RETRY_EVERY_MS, RETRY_MS }
 
 export type KeptTable = 'blocks' | 'captures' | 'chat' | 'memory' | 'settings'
 const TABLES: readonly KeptTable[] = ['blocks', 'captures', 'chat', 'memory', 'settings']
+/** each row table's put and delete on the port (settings is one row, put
+    whole and never deleted) */
+const ROWS = {
+  blocks: ['putBlocks', 'deleteBlocks'],
+  captures: ['putCaptures', 'deleteCaptures'],
+  chat: ['putChat', 'deleteChat'],
+  memory: ['putMemory', 'deleteMemory'],
+} as const
+type RowTable = keyof typeof ROWS
+/** a port's put or delete, by name */
+const call = (port: object, method: string, arg: unknown): Promise<void> =>
+  (port as Record<string, (arg: unknown) => Promise<void>>)[method](arg)
 
 export interface WriteHooks {
   /** the retries keep failing: said once, until the writes land again */
@@ -124,34 +136,13 @@ export function keepWrites<S extends StoragePort>(
   }
 
   function putsOf(table: KeptTable, rows: Row[]): Promise<void> {
-    switch (table) {
-      case 'blocks':
-        return wrapped.putBlocks(rows as never)
-      case 'captures':
-        return wrapped.putCaptures(rows as never)
-      case 'chat':
-        return wrapped.putChat(rows as never)
-      case 'memory':
-        return wrapped.putMemory(rows as never)
-      case 'settings':
-        return wrapped.putSettings(settingsOf(rows[rows.length - 1]))
-    }
+    return table === 'settings'
+      ? wrapped.putSettings(settingsOf(rows[rows.length - 1]))
+      : call(wrapped, ROWS[table][0], rows)
   }
 
-  function delsOf(table: KeptTable, ids: string[]): Promise<void> {
-    switch (table) {
-      case 'blocks':
-        return wrapped.deleteBlocks(ids)
-      case 'captures':
-        return wrapped.deleteCaptures(ids)
-      case 'chat':
-        return wrapped.deleteChat(ids)
-      case 'memory':
-        return wrapped.deleteMemory(ids)
-      case 'settings':
-        return Promise.resolve() // settings is never deleted
-    }
-  }
+  /* settings is never deleted, so a held delete is a row table's */
+  const delsOf = (table: KeptTable, ids: string[]) => call(wrapped, ROWS[table as RowTable][1], ids)
 
   async function retry() {
     if (closed || replacing) return
@@ -252,14 +243,6 @@ export function keepWrites<S extends StoragePort>(
   const fold = inner.foldMemory
   const wrapped: S & { keeper: WriteKeeper } = {
     ...inner,
-    putBlocks: (blocks) => send('blocks', blocks, [], () => inner.putBlocks(blocks)),
-    deleteBlocks: (ids) => send('blocks', [], ids, () => inner.deleteBlocks(ids)),
-    putCaptures: (captures) => send('captures', captures, [], () => inner.putCaptures(captures)),
-    deleteCaptures: (ids) => send('captures', [], ids, () => inner.deleteCaptures(ids)),
-    putChat: (msgs) => send('chat', msgs, [], () => inner.putChat(msgs)),
-    deleteChat: (ids) => send('chat', [], ids, () => inner.deleteChat(ids)),
-    putMemory: (events) => send('memory', events, [], () => inner.putMemory(events)),
-    deleteMemory: (ids) => send('memory', [], ids, () => inner.deleteMemory(ids)),
     ...(fold
       ? {
           foldMemory: (put: Parameters<typeof fold>[0], removeIds: string[]) =>
@@ -280,6 +263,12 @@ export function keepWrites<S extends StoragePort>(
         closed = c
       },
     },
+  }
+  /* every row table's puts and deletes go through send */
+  for (const [table, [put, del]] of Object.entries(ROWS) as [RowTable, readonly string[]][]) {
+    const port = wrapped as unknown as Record<string, (arg: unknown) => Promise<void>>
+    port[put] = (rows) => send(table, rows as Row[], [], () => call(inner, put, rows))
+    port[del] = (ids) => send(table, [], ids as string[], () => call(inner, del, ids))
   }
   return wrapped
 }
