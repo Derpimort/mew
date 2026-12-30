@@ -6999,7 +6999,9 @@ export const useMew = create<MewState>((set, get) => {
      and outside quiet hours, yesterday's own open blocks are offered in one
      message: each moved into today where the owner's rules place it (the
      scoring oracle a move uses), highest rank first. One tap lands them all
-     as one undo step; "leave them" changes nothing */
+     as one undo step; "leave them" changes nothing. Main holds the gate and
+     the wait; the offer is built in the planner chunk
+     (dayProposal.yesterdayOffer), and its key burns only once it has run */
   function runYesterdayOfferPass() {
     const s = get()
     if (!s.hydrated) return
@@ -7010,6 +7012,24 @@ export const useMew = create<MewState>((set, get) => {
     if (s.engine.lastFired['morning-brief']?.key !== todayKey) return // the brief first
     if (spentFor(s.engine.lastFired['yesterday-offer']?.key, todayKey)) return
     if (inQuietHours(nowMin, s.settings.quietHours)) return
+    const prefs = activePrefsFrom(s.memory, brainOn() ? brainPrefs : null)
+    /* one offer per subject (ruled): a close-loop the morning's flush made
+       again today carries its block, so the offer leaves that block out */
+    const carried = new Set(
+      s.chat
+        .filter((m) => m.nudgeType === 'close-loop' && dayKey(new Date(m.ts)) === todayKey)
+        .map((m) => String(m.payload?.blockId))
+    )
+    const open = waitingFromYesterday(s.blocks, todayKey, prefs)
+    const waiting = open.filter((b) => !carried.has(b.id))
+    if (waiting.length && !dayPlanner) {
+      /* the chunk is out: nothing is offered or marked, and the pass runs
+         again once it lands (a refused load says nothing; the next tick asks) */
+      void loadDayPlanner().then(() => {
+        if (dayPlanner) runYesterdayOfferPass()
+      })
+      return
+    }
     set((st) => {
       const lastFired = {
         ...st.engine.lastFired,
@@ -7021,78 +7041,16 @@ export const useMew = create<MewState>((set, get) => {
       }
     })
     persistSettings(get().settings)
-    const prefs = activePrefsFrom(s.memory, brainOn() ? brainPrefs : null)
-    /* one offer per subject (ruled): a close-loop the morning's flush made
-       again today carries its block, so the offer leaves that block out */
-    const carried = new Set(
-      s.chat
-        .filter((m) => m.nudgeType === 'close-loop' && dayKey(new Date(m.ts)) === todayKey)
-        .map((m) => String(m.payload?.blockId))
-    )
-    const open = waitingFromYesterday(s.blocks, todayKey, prefs)
-    const waiting = open.filter((b) => !carried.has(b.id))
-    if (!waiting.length) return
-    const more = waiting.length < open.length ? ' more' : ''
-    const hours = plannableOf(s.settings)
-    const bufferMin = s.settings.meetingBufferMin ?? 0
-    let blocks = s.blocks
-    const ghosts: GhostBlock[] = []
-    const stays: Block[] = []
-    for (const b of waiting) {
-      const durationMin = week.duration(b)
-      const best = scoreSlots(
-        blocks.filter((x) => x.id !== b.id),
-        { title: b.title, tag: b.tag, durationMin },
-        todayKey,
-        nowMin,
-        prefs,
-        undefined, // weights: the default profile
-        undefined, // horizonDays: the default week
-        undefined, // mealBase: the circadian default
-        bufferMin,
-        hours
-      ).find((c) => c.dayKey === todayKey)
-      if (!best) {
-        stays.push(b)
-        continue
-      }
-      blocks = week.move(blocks, b.id, todayKey, best.startMin)
-      ghosts.push(
-        ghostOf('move', b, {
-          dayKey: todayKey,
-          startMin: best.startMin,
-          endMin: best.startMin + durationMin,
-        })
-      )
-    }
-    if (!ghosts.length) return // the brief names them; today holds room for none
-    const n = waiting.length
-    const lands = ghosts
-      .map((g) => `${baseOf(g.title)} ${fmtTime(g.startMin)}–${fmtTime(g.endMin)}`)
-      .join(' · ')
-    const waits = stays.length
-      ? ` ${andList(stays.map((b) => baseOf(b.title)))} ${stays.length === 1 ? 'waits' : 'wait'} for a day with room.`
-      : ''
-    post([
-      choicesMsg(
-        `${Cap(spell(n))}${more} from yesterday ${n === 1 ? 'is' : 'are'} still open: ${andList(waiting.map((b) => baseOf(b.title)))}. Into today: ${lands}.${waits} Pick one and it lands; the week stays as it is until then.`,
-        [
-          {
-            id: 'yesterday-bring',
-            label: `bring ${ghosts.length} from yesterday`,
-            reply: 'bring them in',
-            preview: previewOf(todayKey, ghosts),
-            appliesPreview: true,
-          },
-          {
-            id: 'yesterday-leave',
-            label: 'leave them',
-            reply: 'ok, keep it as it is',
-            preview: noChangePreview(todayKey),
-          },
-        ]
-      ),
-    ])
+    if (!waiting.length || !dayPlanner) return
+    const offer = dayPlanner.yesterdayOffer(s.blocks, waiting, {
+      todayKey,
+      nowMin,
+      prefs,
+      hours: plannableOf(s.settings),
+      bufferMin: s.settings.meetingBufferMin ?? 0,
+      more: waiting.length < open.length,
+    })
+    if (offer) post([choicesMsg(offer.body, offer.choices)])
   }
 
   function runDayProposalPass() {

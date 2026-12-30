@@ -34,15 +34,21 @@ import { matchesPref, parseTimeValue, type LearnedRule } from './prefs'
 import { asPlannerPrefs, standingLine, weightOf } from './standing'
 import {
   addGhost,
+  ghostOf,
+  noChangePreview,
   previewOf,
   type GhostBlock,
   type OptionPreview,
   type PlacementNote,
 } from './preview'
+import { andList } from './placement'
+import { bareName } from './blockNames'
+import { scoreSlots } from './scheduler'
 import { mealClassOf, scaffoldDay } from './sustenance'
-import { fmtTime } from './time'
+import { fmtTime, spell } from './time'
 import type {
   Block,
+  ChatChoice,
   PlannableHours,
   PrefPayload,
   PrefSpec,
@@ -50,7 +56,7 @@ import type {
   ScaffoldMealPlan,
   Tag,
 } from './types'
-import { freeWindows, isAllDay } from './week'
+import { duration, freeWindows, isAllDay, move } from './week'
 
 export interface DayCtx {
   todayKey: string
@@ -597,3 +603,82 @@ export {
 /* task 101: where an over-full day's ask lands, and whether an offer is real */
 export { bendsFor, isReal, orderAsk, realOffers, yieldBackOffer } from './askOrder'
 export { weekFitReply } from './weekFit'
+
+/** Task 104: the morning's offer of yesterday's open blocks, built in this
+    chunk (the store keeps the gate and the wait). `waiting` comes highest rank
+    first (the brief's own list, less a block that a close-loop made again
+    this morning carries; `more` when it left one out). Each is placed in turn
+    on today by the scoring a move uses, inside the owner's hours from now on;
+    one with no room today waits for a day with room. The words and the two
+    chips, or null when today holds room for none (the brief names them). */
+export function yesterdayOffer(
+  blocks: Block[],
+  waiting: Block[],
+  at: {
+    todayKey: string
+    nowMin: number
+    prefs: PrefPayload[]
+    hours: PlannableHours
+    bufferMin: number
+    more: boolean
+  }
+): { body: string; choices: ChatChoice[] } | null {
+  const { todayKey } = at
+  let week = blocks
+  const ghosts: GhostBlock[] = []
+  const stays: Block[] = []
+  for (const b of waiting) {
+    const durationMin = duration(b)
+    const best = scoreSlots(
+      week.filter((x) => x.id !== b.id),
+      { title: b.title, tag: b.tag, durationMin },
+      todayKey,
+      at.nowMin,
+      at.prefs,
+      undefined, // weights: the default profile
+      undefined, // horizonDays: the default week
+      undefined, // mealBase: the circadian default
+      at.bufferMin,
+      at.hours
+    ).find((c) => c.dayKey === todayKey)
+    if (!best) {
+      stays.push(b)
+      continue
+    }
+    week = move(week, b.id, todayKey, best.startMin)
+    ghosts.push(
+      ghostOf('move', b, {
+        dayKey: todayKey,
+        startMin: best.startMin,
+        endMin: best.startMin + durationMin,
+      })
+    )
+  }
+  if (!ghosts.length) return null
+  const n = waiting.length
+  const count = spell(n)
+  const lands = ghosts
+    .map((g) => `${bareName(g.title)} ${fmtTime(g.startMin)}–${fmtTime(g.endMin)}`)
+    .join(' · ')
+  const waits = stays.length
+    ? ` ${andList(stays.map((b) => bareName(b.title)))} ${stays.length === 1 ? 'waits' : 'wait'} for a day with room.`
+    : ''
+  return {
+    body: `${count.charAt(0).toUpperCase()}${count.slice(1)}${at.more ? ' more' : ''} from yesterday ${n === 1 ? 'is' : 'are'} still open: ${andList(waiting.map((b) => bareName(b.title)))}. Into today: ${lands}.${waits} Pick one and it lands; the week stays as it is until then.`,
+    choices: [
+      {
+        id: 'yesterday-bring',
+        label: `bring ${ghosts.length} from yesterday`,
+        reply: 'bring them in',
+        preview: previewOf(todayKey, ghosts),
+        appliesPreview: true,
+      },
+      {
+        id: 'yesterday-leave',
+        label: 'leave them',
+        reply: 'ok, keep it as it is',
+        preview: noChangePreview(todayKey),
+      },
+    ],
+  }
+}
