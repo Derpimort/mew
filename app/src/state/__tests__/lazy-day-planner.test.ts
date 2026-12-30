@@ -1,10 +1,11 @@
 /* PLANNER slice 6, the bundle budget: the day planner (domain/dayProposal.ts)
    runs once a morning and on propose_day, so it loads in its own chunk, the
-   way the chip reply reader does. Hydrate starts the load; the morning pass
-   waits for it and burns its once-a-day key only once it has run, so a boot
-   after the brief still gets the day's one proposal. Its own file, so the
-   store module here has never loaded the planner. Fixtures use the neutral
-   scenario. */
+   way the chip reply reader does. Hydrate starts the load and resolves once it
+   is in (the one wait every boot shares); the morning pass waits for it and
+   burns its once-a-day key only once it has run; an ask that arrives first is
+   answered once it loads. Each store test takes a cold store module
+   (vi.resetModules), so the planner starts unloaded whatever ran before.
+   Fixtures use the neutral scenario. */
 
 import { readdirSync, readFileSync, statSync } from 'node:fs'
 import path from 'node:path'
@@ -26,33 +27,51 @@ vi.mock('../../adapters/brain/gbrainHttp', () => brainMock())
 vi.mock('../../adapters/model/aiAdapter', () => aiAdapterMock())
 
 import { dayKey } from '../../domain/time'
-import { useMew } from '../store'
 
-const pristine = useMew.getState()
-const AT = new Date(2026, 5, 9, 8, 40) // Tuesday, June 9, after the 08:30 brief
+const TUE = (h: number, m = 0) => new Date(2026, 5, 9, h, m) // Tuesday, June 9; the brief is 08:30
 const TODAY = '2026-06-09'
 
-describe('PLANNER slice 6 — the day planner loads after first paint', () => {
-  it('the morning pass waits for the planner, then posts the one proposal and burns the key', async () => {
-    vi.setSystemTime(AT)
-    fakeDb.reset()
-    fakeDb.settings = { ...pristine.settings }
-    /* a hydrated session whose planner chunk has yet to arrive (hydrate would
-       start the load; this file never ran it, so the tick below is the first
-       to ask) */
-    useMew.setState(
-      {
-        ...pristine,
-        hydrated: true,
-        lastTickDay: dayKey(AT),
-        nowMs: AT.getTime(),
-        lastActivityMs: AT.getTime(),
-      },
-      true
-    )
-    const proposals = () =>
-      useMew.getState().chat.filter((m) => m.choices?.some((c) => c.id === 'day-use'))
+/** a fresh store module whose planner chunk has never loaded, at `at`, over
+    an empty week with the default settings (meals on) */
+async function coldStore(at: Date, hydrated: boolean) {
+  vi.resetModules()
+  const { useMew } = await import('../store')
+  const pristine = useMew.getState()
+  vi.setSystemTime(at)
+  fakeDb.reset()
+  fakeDb.settings = { ...pristine.settings }
+  useMew.setState(
+    {
+      ...pristine,
+      hydrated,
+      lastTickDay: dayKey(at),
+      nowMs: at.getTime(),
+      lastActivityMs: at.getTime(),
+    },
+    true
+  )
+  const proposals = () =>
+    useMew.getState().chat.filter((m) => m.choices?.some((c) => c.id === 'day-use'))
+  return { useMew, proposals }
+}
 
+describe('PLANNER slice 6 — the day planner loads after first paint', () => {
+  it('hydrate resolves with the planner in: a boot after the brief has its one proposal when hydrate returns', async () => {
+    const { useMew, proposals } = await coldStore(TUE(8, 40), false)
+    /* the chip reply reader warm, the planner cold: the race the suites
+       booting their own store met, where hydrate's wait for the reader alone
+       returned before the planner was in */
+    await import('../../domain/replyPreview')
+    await useMew.getState().hydrate()
+    expect(useMew.getState().chat.some((m) => m.nudgeType === 'morning-brief')).toBe(true)
+    expect(proposals()).toHaveLength(1)
+    expect(useMew.getState().engine.lastFired['day-proposal']?.key).toBe(TODAY)
+  })
+
+  it('the morning pass waits for the planner, then posts the one proposal and burns the key', async () => {
+    /* a hydrated session whose planner chunk has yet to arrive: the tick
+       below is the first to ask for it */
+    const { useMew, proposals } = await coldStore(TUE(8, 40), true)
     useMew.getState().tick()
     /* the brief is out; the planner is still loading, so the key waits too */
     expect(useMew.getState().chat.some((m) => m.nudgeType === 'morning-brief')).toBe(true)
@@ -68,6 +87,24 @@ describe('PLANNER slice 6 — the day planner loads after first paint', () => {
     useMew.getState().tick()
     await vi.dynamicImportSettled()
     expect(proposals()).toHaveLength(1)
+  })
+
+  it('an ask that arrives before the planner has loaded is answered once it loads', async () => {
+    /* 08:00, before the brief: only the ask asks for the planner */
+    const { useMew } = await coldStore(TUE(8, 0), true)
+    const mewSaid = () =>
+      useMew
+        .getState()
+        .chat.filter((m) => m.role === 'mew')
+        .map((m) => m.body)
+    const asked = useMew.getState().speak('plan my day')
+    /* the ask is in; its answer waits for the planner */
+    expect(mewSaid().some((b) => / is set: /.test(b))).toBe(false)
+    await asked
+    const set = mewSaid().filter((b) => /^Today is set: lunch /.test(b))
+    expect(set).toHaveLength(1)
+    expect(mewSaid().some((b) => /still loading/.test(b))).toBe(false)
+    expect(useMew.getState().blocks.map((b) => b.title)).toContain('Lunch')
   })
 
   it('no source file binds a value from the planner: the store reaches it through import() alone', () => {

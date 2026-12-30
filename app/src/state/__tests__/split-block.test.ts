@@ -182,7 +182,6 @@ async function fresh(
     true
   )
   await useMew.getState().hydrate()
-  await vi.dynamicImportSettled() // the day planner's chunk (PLANNER slice 6)
   /* the morning's day proposal (PLANNER slice 6), tapped: the day holds the
      meals and breather the morning scaffold used to place unasked */
   const proposal = useMew.getState().chat.find((m) => m.choices?.some((c) => c.id === 'day-use'))

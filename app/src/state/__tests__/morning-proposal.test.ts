@@ -90,7 +90,6 @@ const restartAt = async (d: Date) => {
     true
   )
   await useMew.getState().hydrate()
-  await vi.dynamicImportSettled()
 }
 const tick = (d: Date) => {
   vi.setSystemTime(d)
