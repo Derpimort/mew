@@ -40,7 +40,7 @@ import { backupPath, isTauri, openBackupFolder } from '../../adapters/desktop'
 import { backupDownloadName, downloadJson } from '../../adapters/download'
 import { usePetPalette } from '../components/petPalette'
 import { NoticedCard } from '../components/NoticedCard'
-import { MemoryConsole } from '../components/MemoryConsole'
+import { FitInPlace, MemoryConsole } from '../components/MemoryConsole'
 import {
   keptRules,
   ownDismissals,
@@ -186,6 +186,9 @@ function ModelPicker({
 
 export function SettingsPage() {
   const setPage = useMew((s) => s.setPage)
+  /* task 106 (review M2): a count shown in place goes with the page */
+  const pickRuleFitHere = useMew((s) => s.pickRuleFitHere)
+  useEffect(() => () => pickRuleFitHere('keep'), [pickRuleFitHere])
   return (
     <div style={{ display: 'flex', flexDirection: 'column', height: '100%', minHeight: 0 }}>
       <div
@@ -305,6 +308,9 @@ function MemoryConsoleFromStore() {
   const reEnableRule = useMew((s) => s.reEnableRule)
   const saveStandingPref = useMew((s) => s.saveStandingPref)
   const forgetStandingPref = useMew((s) => s.forgetStandingPref)
+  /* task 106 (review M2): a rule saved here counts the blocks outside it here */
+  const ruleFitHere = useMew((s) => s.ruleFitHere)
+  const pickRuleFitHere = useMew((s) => s.pickRuleFitHere)
   /* PERF 25 (task 204): a save or a bring-back made while the executors'
      chunk stayed out says so here, where the tap was, with the chip */
   const consoleReload = useMew((s) => s.consoleReload)
@@ -385,6 +391,8 @@ function MemoryConsoleFromStore() {
         onReEnable={reEnableRule}
         onSavePref={saveStandingPref}
         onForgetPref={forgetStandingPref}
+        fitHere={ruleFitHere?.place === 'console' ? ruleFitHere : null}
+        onFitHere={pickRuleFitHere}
       />
     </div>
   )
@@ -1163,6 +1171,8 @@ function MealRow({ meal, t, s }: { meal: ScaffoldMealId; t: string; s: string })
   const settings = useMew((x) => x.settings)
   const brainPrefs = useMew((x) => x.brainPrefs)
   const saveStandingPref = useMew((x) => x.saveStandingPref)
+  const here = useMew((x) => x.ruleFitHere)
+  const pick = useMew((x) => x.pickRuleFitHere)
   const taught = useMemo(
     () => taughtMeal(standingRulebook({ memory, settings, brainPrefs }).prefs, meal),
     [memory, settings, brainPrefs, meal]
@@ -1175,11 +1185,18 @@ function MealRow({ meal, t, s }: { meal: ScaffoldMealId; t: string; s: string })
     )
   const words = taughtMealText(taught)
   const tap = (which: 'starts' | 'length') =>
-    void saveStandingPref(taughtMealNext(taught, meal, which))
+    void saveStandingPref(taughtMealNext(taught, meal, which), 'meal')
   return (
     <SetRow
       t={t}
       s="When it starts and how long it holds, as you told me. A tap here changes that rule."
+      /* review M2: the count of the blocks outside the changed rule, here */
+      under={
+        <FitInPlace
+          fit={here?.place === 'meal' && here.match === taught.match ? here : null}
+          onPick={pick}
+        />
+      }
     >
       <span className="segc">
         <button

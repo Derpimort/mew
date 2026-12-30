@@ -203,6 +203,7 @@ import {
   type EditPatch,
   type MewState,
   type RecurScope,
+  type RuleFitPlace,
   type SidePiece,
   type UndoSnapshot,
   type WeekMark,
@@ -3294,11 +3295,12 @@ export function createExecutors(ctx: ExecCtx) {
   function offerRuleFit(
     scope: { dayKey?: string; match?: string },
     todayKey: string,
-    after = ''
+    after = '',
+    place?: RuleFitPlace
   ): void {
     const id = `${RULE_FIT}${scope.dayKey ?? ''}|${scope.match ?? ''}`
     if (!dayPlanner) {
-      afterPlanner.set(id, () => offerRuleFit(scope, dayKey(new Date(get().nowMs)), after))
+      afterPlanner.set(id, () => offerRuleFit(scope, dayKey(new Date(get().nowMs)), after, place))
       void loadDayPlanner()
       return
     }
@@ -3309,6 +3311,12 @@ export function createExecutors(ctx: ExecCtx) {
       { todayKey, nowMin: minOfDay(new Date(s.nowMs)), ...scope },
       id
     )
+    /* review M2: a rule changed in Settings or the console counts in place,
+       under the row it changed from; chat says nothing */
+    if (place) {
+      if (o) set({ ruleFitHere: { match: scope.match ?? '', place, ...o } })
+      return
+    }
     if (!o) return
     const body = after ? `${o.body} ${after}` : o.body
     const msg = o.choices.length ? choicesMsg(body, o.choices) : mewMsg(body)
@@ -3317,9 +3325,10 @@ export function createExecutors(ctx: ExecCtx) {
   }
 
   /** Task 106: the blocks a flex or anchor rule names that sit outside it
-      are offered the fit under the receipt; `quiet`, a save from the memory
-      console or Settings, which posts nothing in chat. */
-  function execRemember(said: PrefPayload, quiet = false): string {
+      are offered the fit under the receipt; with a `place` (a save from
+      Settings' meal row or the memory console, which posts nothing in chat),
+      the count shows in place, under that row (review M2). */
+  function execRemember(said: PrefPayload, place?: RuleFitPlace): string {
     /* SEC 5b: a match that repeats outside text keeps where its words came from */
     const marks = marksFor(said.match)
     const pref = marks.takenFrom == null && !marks.fromBrain ? said : { ...said, ...marks }
@@ -3346,8 +3355,8 @@ export function createExecutors(ctx: ExecCtx) {
     if (brainOn() && !brainRecordsOn()) {
       void mirrorOff([prefRef(pref)], (k) => [k.prefPage(pref)]).then(() => refreshBrainPrefs())
     }
-    if (!quiet && (pref.spec?.t === 'flex' || pref.spec?.t === 'anchor'))
-      offerRuleFit({ match: pref.match }, dayKey(new Date(get().nowMs)))
+    if (pref.spec?.t === 'flex' || pref.spec?.t === 'anchor')
+      offerRuleFit({ match: pref.match }, dayKey(new Date(get().nowMs)), '', place)
     return `Remembered — ${pref.match} ${pref.value}.${standingSaid(before)}`
   }
 

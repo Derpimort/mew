@@ -12168,7 +12168,10 @@ export const useMew = create<MewState>((set, get) => {
          console stays as it is and its reload line says what brings it */
       if (pref && !exReady()) return tapOnceIn(() => get().bringBackRule({ pref, rule }), true)
       snapshotForUndo()
-      if (pref) ex().execRemember(pref, true) // quiet: the console's own tap
+      if (pref) {
+        set({ ruleFitHere: null })
+        ex().execRemember(pref, 'console') // the console's own tap: its count shows there
+      }
       if (rule) {
         const drop = get()
           .memory.filter((e) => e.kind === 'dismissed_rule' && e.rule?.match === rule.match)
@@ -12183,17 +12186,30 @@ export const useMew = create<MewState>((set, get) => {
       }
       markUndoLeft()
     },
-    saveStandingPref(pref) {
+    saveStandingPref(pref, place = 'console') {
       /* the same remember path a typed rule takes (append + mirror to brain);
          the console re-renders from memory, so no chat confirmation is posted.
          PERF 25 (task 204): that path is in the executors' chunk; a save
          before it is in waits for that one load and comes back through here,
          and when it does not arrive, the console's reload line says what
          brings it */
-      if (!exReady()) return tapOnceIn(() => get().saveStandingPref(pref), true)
-      ex().execRemember(pref, true) // quiet: Settings and the console post nothing in chat
+      if (!exReady()) return tapOnceIn(() => get().saveStandingPref(pref, place), true)
+      /* Settings and the console post nothing in chat; a count of the blocks
+         outside the rule shows under the row it changed from (review M2) */
+      set({ ruleFitHere: null })
+      ex().execRemember(pref, place)
     },
-    pickRuleFitHere() {},
+    pickRuleFitHere(choiceId) {
+      const here = get().ruleFitHere
+      if (!here) return
+      /* "leave them" clears it; "fit them to it" is the chat's own tap, one
+         undo step, and its line takes the count's place */
+      set({
+        ruleFitHere: choiceId.startsWith(RULE_FIT)
+          ? { ...here, body: fitToRule(choiceId.slice(RULE_FIT.length)), choices: [] }
+          : null,
+      })
+    },
     forgetStandingPref(pref) {
       if (!prefHeld(pref)) return
       /* #158: forgetting a rule is undoable, like every other action that takes
