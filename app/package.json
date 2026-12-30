@@ -34,6 +34,7 @@
     "shoot:claude-plan": "node scripts/shoot-claude-plan.mjs",
     "shoot:oauth": "node scripts/shoot-oauth.mjs",
     "shoot:review": "node scripts/shoot-review.mjs",
+    "shoot:readable": "node scripts/shoot-readable.mjs",
     "shoot:rescue": "node scripts/shoot-rescue.mjs",
     "shoot:sustenance": "node scripts/shoot-sustenance.mjs",
     "shoot:threads": "node scripts/shoot-threads.mjs",

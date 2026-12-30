@@ -12192,8 +12192,7 @@ export const useMew = create<MewState>((set, get) => {
       /* a re-import that changes nothing says the events are already here (task 89):
          "0 events landed" read as a failure */
       const inWeek = merged.blocks.filter(
-        (b) =>
-          b.calendarRefs?.includes(calId) && b.dayKey >= win.startKey && b.dayKey < win.endKey
+        (b) => b.calendarRefs?.includes(calId) && b.dayKey >= win.startKey && b.dayKey < win.endKey
       ).length
       const landed =
         merged.added || merged.updated || merged.removed || !inWeek

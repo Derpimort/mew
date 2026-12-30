@@ -128,10 +128,7 @@ const contrastOf = async (el) => {
   const [a, b] = await Promise.all([pixels(drawn), pixels(bare)])
   const found = []
   for (let i = 0; i < a.length; i += 4) {
-    if (
-      Math.abs(a[i] - b[i]) + Math.abs(a[i + 1] - b[i + 1]) + Math.abs(a[i + 2] - b[i + 2]) <
-      12
-    )
+    if (Math.abs(a[i] - b[i]) + Math.abs(a[i + 1] - b[i + 1]) + Math.abs(a[i + 2] - b[i + 2]) < 12)
       continue
     found.push(ratio(lum(a[i], a[i + 1], a[i + 2]), lum(b[i], b[i + 1], b[i + 2])))
   }
@@ -200,7 +197,9 @@ const SMALL_TEXT = (min) => {
     }
     if (px < min - 0.05) {
       const cls = typeof el.className === 'string' ? el.className.split(' ')[0] : ''
-      out.push(`"${text.slice(0, 24)}" ${px.toFixed(1)} px (${el.tagName.toLowerCase()}${cls ? `.${cls}` : ''})`)
+      out.push(
+        `"${text.slice(0, 24)}" ${px.toFixed(1)} px (${el.tagName.toLowerCase()}${cls ? `.${cls}` : ''})`
+      )
     }
   }
   return out
@@ -251,8 +250,16 @@ for (const mode of ['carbon', 'white']) {
   await boot('9:40')
   await theme(mode)
   /* the method's own check: a coming row's title in --ink reads near its tokens' ratio */
-  const ink = await measure(`${mode} calibration: a coming row's title (--ink)`, '.focus-row:not(.past) .focus-row-title', { take: 1 })
-  if (ink) check(ink >= 10, `${mode} calibration: --ink reads ${ink.toFixed(2)}:1 from pixels (the method sees a glyph's core)`)
+  const ink = await measure(
+    `${mode} calibration: a coming row's title (--ink)`,
+    '.focus-row:not(.past) .focus-row-title',
+    { take: 1 }
+  )
+  if (ink)
+    check(
+      ink >= 10,
+      `${mode} calibration: --ink reads ${ink.toFixed(2)}:1 from pixels (the method sees a glyph's core)`
+    )
   await measure(`${mode} "companion · vector"`, '.stage-tag')
   await measure(`${mode} a nudge's science line`, '.tui-nudge .research')
   await sizes(`${mode} focus 09:40`)
