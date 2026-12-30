@@ -3,7 +3,7 @@
    other days are shapes. ‹ › pages week by week; the summary line carries the
    pending-nudge teaser. */
 
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { livedMemory, useMew, useLive } from '../../state/store'
 import type { Block } from '../../domain/types'
 import {
@@ -12,11 +12,13 @@ import {
   fmtDowLong,
   fmtShortDate,
   fmtTime,
+  fromDayKey,
   minOfDay,
   weekKeys,
   addDaysKey,
 } from '../../domain/time'
-import { blocksForDay, duration, isAllDay } from '../../domain/week'
+import { duration, isAllDay } from '../../domain/week'
+import { blocksByDay } from '../../domain/blocksByDay'
 import { aggregates } from '../../domain/memory'
 import {
   dayLoadAria,
@@ -55,6 +57,33 @@ const PREVIEW_H = 92
    SVG coords — the block's single arc rides one ring at its real clock angle. */
 const MC = { size: 52, cx: 26, cy: 26, r: 19, band: 5 }
 
+/** a day with no timed blocks */
+const NO_BLOCKS: readonly Block[] = []
+
+type Preview = { block: Block; rect: Rect }
+
+/** The hover preview, held outside React state (PERF 13): hovering a block
+    re-renders the card alone, never the grid under it. */
+function previewSlot() {
+  let value: Preview | null = null
+  const listeners = new Set<() => void>()
+  return {
+    get: (): Preview | null => value,
+    set(next: Preview | null) {
+      if (next === value) return
+      value = next
+      for (const fn of listeners) fn()
+    },
+    subscribe(fn: () => void) {
+      listeners.add(fn)
+      return () => {
+        listeners.delete(fn)
+      }
+    },
+  }
+}
+type PreviewSlot = ReturnType<typeof previewSlot>
+
 export function WeekColumns() {
   const allBlocks = useMew((s) => s.blocks)
   /* all-day entries are day labels, not time (#27): the timed grid — its
@@ -76,7 +105,10 @@ export function WeekColumns() {
   const nowH = minOfDay(now) / 60
   const anchor = new Date(nowMs)
   anchor.setDate(anchor.getDate() + weekOffset * 7)
-  const keys = weekKeys(anchor)
+  /* PERF 13: the week's days change with the anchor's day, not with each
+     tick or pointer move, so everything keyed on them holds between */
+  const anchorKey = dayKey(anchor)
+  const keys = useMemo(() => weekKeys(fromDayKey(anchorKey)), [anchorKey])
   /* selection: explicit pick if it's in this week; else today; else Monday */
   const selectedKey =
     focusedDayKey && keys.includes(focusedDayKey)
@@ -121,6 +153,26 @@ export function WeekColumns() {
   )
   const H = WEEK_H - laneSpacePx(lane.lines)
 
+  /* PERF 13: each day's timed blocks and their lanes, worked out once per
+     change of the blocks or the week, not in every render */
+  const byDay = useMemo(() => blocksByDay(blocks), [blocks])
+  const dayLanes = useMemo(
+    () =>
+      new Map(
+        keys.map((k) => {
+          const day = byDay.get(k) ?? []
+          const slots = layoutLanes(
+            day,
+            (b) => b.startMin,
+            (b) => b.endMin,
+            (b) => b.id
+          )
+          return [k, { day, slots }] as const
+        })
+      ),
+    [byDay, keys]
+  )
+
   /* Clicking a block pins its interactive details in the footer dock — reserved
      space, so the pinned card never sits on top of other blocks. */
   const [card, setCard] = useState<Block | null>(null)
@@ -129,7 +181,7 @@ export function WeekColumns() {
      name+time inline). It's pointer-events:none and floats above the grid, so it
      never steals hover from the blocks underneath. Swaps only after a short dwell
      (crossing blocks en route won't churn it); a pin freezes hover. */
-  const [preview, setPreview] = useState<{ block: Block; rect: Rect } | null>(null)
+  const [slot] = useState(previewSlot)
   const dwellTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
   const hoverPreview = (b: Block, el: HTMLElement) => {
     if (pinnedId) return
@@ -145,15 +197,16 @@ export function WeekColumns() {
       height: br.height,
     }
     const next = { block: b, rect }
+    const preview = slot.get()
     if (preview && preview.block.id !== b.id) {
-      dwellTimer.current = setTimeout(() => setPreview(next), 150)
+      dwellTimer.current = setTimeout(() => slot.set(next), 150)
     } else {
-      setPreview(next)
+      slot.set(next)
     }
   }
   const clearPreview = () => {
     if (dwellTimer.current) clearTimeout(dwellTimer.current)
-    setPreview(null)
+    slot.set(null)
   }
   useEffect(
     () => () => {
@@ -161,17 +214,22 @@ export function WeekColumns() {
     },
     []
   )
-  /* a scroll moves the blocks but not the captured rect — clear so the preview
-     never strands away from its block. (A pin already clears at the click site,
-     and hover early-returns while pinned, so no preview survives a pin.) */
-  useEffect(() => {
-    if (!preview) return
-    const onScroll = () => setPreview(null)
-    window.addEventListener('scroll', onScroll, { passive: true, capture: true })
-    return () =>
-      window.removeEventListener('scroll', onScroll, { capture: true } as EventListenerOptions)
-  }, [preview])
-  const [scrubY, setScrubY] = useState<number | null>(null)
+  /* the scrubber follows the pointer through refs (PERF 13): a move over the
+     grid redraws the line and its time, never the grid */
+  const scrubLine = useRef<HTMLDivElement>(null)
+  const scrubTag = useRef<HTMLSpanElement>(null)
+  const scrubTo = (y: number | null) => {
+    const line = scrubLine.current
+    const tag = scrubTag.current
+    if (!line || !tag) return
+    const shown = y == null ? 'none' : ''
+    line.style.display = shown
+    tag.style.display = shown
+    if (y == null) return
+    line.style.top = `${y}px`
+    tag.style.top = `${y - 9}px`
+    tag.textContent = fmtTime(Math.round(((y / H) * 24 * 60) / 5) * 5)
+  }
 
   /* drag-to-reschedule (#158): grab a block, slide it across the time-true grid,
      drop it. All gesture/geometry lives in useGridDrag; the store's dragMove is
@@ -232,11 +290,11 @@ export function WeekColumns() {
   /* the week's true hours: timed blocks only — an all-day label holds none */
   const plannedH = useMemo(() => {
     const total = keys.reduce(
-      (sum, k) => sum + blocksForDay(blocks, k).reduce((s, b) => s + duration(b), 0),
+      (sum, k) => sum + (byDay.get(k) ?? NO_BLOCKS).reduce((s, b) => s + duration(b), 0),
       0
     )
     return Math.round(total / 30) / 2
-  }, [blocks, keys])
+  }, [byDay, keys])
 
   const restKept = useMemo(() => {
     const floor = addDaysKey(todayKey, -7)
@@ -386,11 +444,10 @@ export function WeekColumns() {
           if (drag) return // a live drag owns the pointer; the scrubber steps aside
           const r = e.currentTarget.getBoundingClientRect()
           const y = e.clientY - r.top
-          if (y >= 0 && y <= H) setScrubY(y)
-          else setScrubY(null)
+          scrubTo(y >= 0 && y <= H ? y : null)
         }}
         onMouseLeave={() => {
-          setScrubY(null)
+          scrubTo(null)
           clearPreview()
         }}
       >
@@ -409,13 +466,7 @@ export function WeekColumns() {
           const isToday = k === todayKey
           const isSel = k === selectedKey
           const isPast = k < todayKey
-          const day = blocksForDay(blocks, k)
-          const slots = layoutLanes(
-            day,
-            (b) => b.startMin,
-            (b) => b.endMin,
-            (b) => b.id
-          )
+          const { day, slots } = dayLanes.get(k)!
           const loadLevel = dayLoads.get(k)?.level
           return (
             <div
@@ -551,14 +602,9 @@ export function WeekColumns() {
             </div>
           )
         })}
-        {scrubY != null && (
-          <>
-            <div className="scrub-line" style={{ top: scrubY }} />
-            <span className="scrub-tag" style={{ top: scrubY - 9 }}>
-              {fmtTime(Math.round(((scrubY / H) * 24 * 60) / 5) * 5)}
-            </span>
-          </>
-        )}
+        {/* drawn by scrubTo, hidden until the pointer is over the grid */}
+        <div ref={scrubLine} className="scrub-line" style={{ display: 'none' }} />
+        <span ref={scrubTag} className="scrub-tag" style={{ display: 'none' }} />
         {/* drag ghost — a 50%-opacity dashed echo of the block at its candidate
             drop, spanning the full target column so a multi-lane landing reads
             honestly. A drop beside held time takes the calm amber 'lands with a
@@ -630,75 +676,7 @@ export function WeekColumns() {
       {/* hover preview — read-only, beside the block, never over it. pointer-events
           none keeps every block underneath hoverable (preserves the dock's old
           invariant for a now-safe floating card). */}
-      {preview &&
-        (() => {
-          const b = preview.block
-          const place = sidePlacement(
-            preview.rect,
-            { width: PREVIEW_W, height: PREVIEW_H },
-            { width: 730, height: H }
-          )
-          const life = b.tag !== 'work'
-          const stroke = life ? 'var(--teal)' : 'var(--ice)'
-          const isNow = todayKey === b.dayKey && live.current?.id === b.id
-          // single-block arc at its real clock angle (clockDeg); a thin annular
-          // wedge (sector) between two mini-rings — no new geometry.
-          const d0 = clockDeg(b.startMin / 60)
-          const d1 = clockDeg(Math.min(b.endMin, 24 * 60) / 60)
-          const arc = sector(MC.cx, MC.cy, MC.r - MC.band, MC.r, d0, d1 <= d0 ? d0 + 2 : d1)
-          const [tx, ty] = rPolar(MC.cx, MC.cy, MC.r + 1, 0) // 12-o'clock tick
-          const state = b.protected
-            ? ' · held'
-            : isNow
-              ? ' · now'
-              : b.due != null
-                ? ` · due ${fmtTime(b.due)}`
-                : b.optional
-                  ? ' · optional'
-                  : ''
-          return (
-            <div
-              className={'wk-preview' + (life ? ' life' : '')}
-              style={{ left: place.x, top: place.y, width: PREVIEW_W }}
-            >
-              <svg
-                className="wk-preview-clock"
-                width={MC.size}
-                height={MC.size}
-                viewBox={`0 0 ${MC.size} ${MC.size}`}
-              >
-                <circle
-                  cx={MC.cx}
-                  cy={MC.cy}
-                  r={MC.r}
-                  fill="none"
-                  stroke="var(--line)"
-                  strokeWidth="1.2"
-                />
-                <circle
-                  cx={MC.cx}
-                  cy={MC.cy}
-                  r={MC.r - MC.band}
-                  fill="none"
-                  stroke="var(--line2)"
-                  strokeWidth="1"
-                />
-                <line x1={tx} y1={ty} x2={tx} y2={ty - 3} stroke="var(--faint)" strokeWidth="1.4" />
-                <path d={arc} fill={stroke} opacity={0.9} />
-              </svg>
-              <div className="wk-preview-body">
-                <div className="wk-preview-t">
-                  {b.status === 'done' ? '✓ ' : ''}
-                  {b.title}
-                </div>
-                <div className="wk-preview-m">
-                  {fmtTime(b.startMin)}–{fmtTime(b.endMin)}
-                  {state}
-                </div>
-              </div>
-            </div>
-          )
-        })()}
+      <WeekHoverCard slot={slot} H={H} todayKey={todayKey} liveId={live.current?.id ?? null} />
 
       {/* the dock: pinned details live HERE on click, never floating over the grid */}
       <div className="wk-dock">
@@ -750,6 +728,95 @@ export function WeekColumns() {
         ) : (
           <> · the shape looks kind</>
         )}
+      </div>
+    </div>
+  )
+}
+
+/** The hover preview card (read-only, beside the block, never over it). It
+    reads the preview from its slot, so a hover re-renders this card alone
+    (PERF 13). pointer-events none keeps every block underneath hoverable. */
+function WeekHoverCard({
+  slot,
+  H,
+  todayKey,
+  liveId,
+}: {
+  slot: PreviewSlot
+  /** the grid's height, for where the card fits */
+  H: number
+  todayKey: string
+  /** the block live now, if any */
+  liveId: string | null
+}) {
+  const preview = useSyncExternalStore(slot.subscribe, slot.get, slot.get)
+  /* a scroll moves the blocks but not the captured rect — clear so the preview
+     never strands away from its block. (A pin already clears at the click site,
+     and hover early-returns while pinned, so no preview survives a pin.) */
+  useEffect(() => {
+    if (!preview) return
+    const onScroll = () => slot.set(null)
+    window.addEventListener('scroll', onScroll, { passive: true, capture: true })
+    return () =>
+      window.removeEventListener('scroll', onScroll, { capture: true } as EventListenerOptions)
+  }, [preview, slot])
+  if (!preview) return null
+  const b = preview.block
+  const place = sidePlacement(
+    preview.rect,
+    { width: PREVIEW_W, height: PREVIEW_H },
+    { width: 730, height: H }
+  )
+  const life = b.tag !== 'work'
+  const stroke = life ? 'var(--teal)' : 'var(--ice)'
+  const isNow = todayKey === b.dayKey && liveId === b.id
+  // single-block arc at its real clock angle (clockDeg); a thin annular
+  // wedge (sector) between two mini-rings — no new geometry.
+  const d0 = clockDeg(b.startMin / 60)
+  const d1 = clockDeg(Math.min(b.endMin, 24 * 60) / 60)
+  const arc = sector(MC.cx, MC.cy, MC.r - MC.band, MC.r, d0, d1 <= d0 ? d0 + 2 : d1)
+  const [tx, ty] = rPolar(MC.cx, MC.cy, MC.r + 1, 0) // 12-o'clock tick
+  const state = b.protected
+    ? ' · held'
+    : isNow
+      ? ' · now'
+      : b.due != null
+        ? ` · due ${fmtTime(b.due)}`
+        : b.optional
+          ? ' · optional'
+          : ''
+  return (
+    <div
+      className={'wk-preview' + (life ? ' life' : '')}
+      style={{ left: place.x, top: place.y, width: PREVIEW_W }}
+    >
+      <svg
+        className="wk-preview-clock"
+        width={MC.size}
+        height={MC.size}
+        viewBox={`0 0 ${MC.size} ${MC.size}`}
+      >
+        <circle cx={MC.cx} cy={MC.cy} r={MC.r} fill="none" stroke="var(--line)" strokeWidth="1.2" />
+        <circle
+          cx={MC.cx}
+          cy={MC.cy}
+          r={MC.r - MC.band}
+          fill="none"
+          stroke="var(--line2)"
+          strokeWidth="1"
+        />
+        <line x1={tx} y1={ty} x2={tx} y2={ty - 3} stroke="var(--faint)" strokeWidth="1.4" />
+        <path d={arc} fill={stroke} opacity={0.9} />
+      </svg>
+      <div className="wk-preview-body">
+        <div className="wk-preview-t">
+          {b.status === 'done' ? '✓ ' : ''}
+          {b.title}
+        </div>
+        <div className="wk-preview-m">
+          {fmtTime(b.startMin)}–{fmtTime(b.endMin)}
+          {state}
+        </div>
       </div>
     </div>
   )
