@@ -3,7 +3,7 @@
    faked (in-memory storage, captured notifications); the brain is the
    keyless rules floor, so every scenario is deterministic and offline. */
 
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { DEFAULT_SETTINGS } from '../../domain/types'
 import type { Block, ChatMessage, MemoryEvent, PrefPayload, Settings } from '../../domain/types'
 import { addDaysKey, dayKey, uid, weekKey, weekKeys as domainWeekKeys } from '../../domain/time'
@@ -515,6 +515,18 @@ function act(msg: ChatMessage, actionId: string) {
   useMew.getState().nudgeAction(msg.id, actionId)
 }
 
+/* Task 85: brain records are on by default on the desktop, so a desktop
+   scenario's memory save goes through the outbox (state/brainSync.ts), and
+   the first save loads its chunk. A module load runs in real time, which fake
+   timers cannot advance: the save of 'desktop sidecar: the shell handshake
+   turns the brain on' and of 'events that land while the brain is down' (a
+   Q3 deck completion each) finished during a later test, and the storage
+   fallback wrote both rows into that test's database, where 'the ledger
+   survives a restart' replayed them. The chunk loads once here, as a running
+   app has it, so each scenario's save finishes inside its own scenario. */
+beforeAll(async () => {
+  await import('../brainOutbox')
+})
 beforeEach(() => {
   vi.useFakeTimers()
 })
