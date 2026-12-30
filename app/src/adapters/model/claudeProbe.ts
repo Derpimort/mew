@@ -206,8 +206,9 @@ export const CLAUDE_NOTE_CODES = [
     with no words here reads plainly. */
 export const CLAUDE_SIGN_INS: Record<string, { said: string; note?: string }> = {
   'claude.ai': { said: 'signed in with your Claude plan' },
-  /* a claude setup-token token authenticates with the Claude subscription */
-  oauth_token: { said: 'signed in with your Claude plan, through a token from claude setup-token' },
+  /* review round 3: a token from claude setup-token and an ANTHROPIC_AUTH_TOKEN both report
+     'oauth_token' (measured on 2.1.336), so a token is said as one, with both readings */
+  oauth_token: { said: 'signed in with a token', note: TOKEN_READINGS },
   /* a key Claude Code keeps from a Console sign-in, or one its settings set: a key in MEW's
      own environment is the environmentKey route's */
   api_key: {
@@ -222,16 +223,6 @@ export const CLAUDE_SIGN_INS: Record<string, { said: string; note?: string }> = 
     said: 'signed in through a cloud provider',
     note: 'Claude Code here runs through the cloud provider a CLAUDE_CODE_USE_… variable sets, and turns through it are billed there. For your Claude plan, take that variable out of your environment and your Claude Code settings, then restart MEW.',
   },
-}
-
-/** The method whose words the card may say. With the environment as it is, a key or token
-    in it reaches Claude Code and ranks above every sign-in but a cloud provider's, so a method
-    Claude Code reports there beyond the plan login is the key's own report: it reads plainly,
-    and the route has the words for that key. */
-export function claudeNamedMethod(probe?: AgentProbe | null): string | null {
-  const method = probe?.authMethod ?? null
-  const keyReaches = probe?.environmentKey === true && probe.route !== 'withoutKeys'
-  return keyReaches && method !== 'claude.ai' && method !== 'third_party' ? null : method
 }
 
 const signIn = (authMethod?: string | null) =>

@@ -243,7 +243,7 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   The choice is this computer's own: a restore keeps it, and a backup carries none.
 - Settings also names a Claude Console API key, a key from apiKeyHelper and a cloud provider when
   Claude Code reports one, with where those turns are billed and the step in Claude Code that puts
-  them on your plan.
+  them on your plan. A token sign-in is named as a token, with where each kind of token is billed.
 - Dates hold at the day's edges. A copy downloaded from Settings carries your own day in its name.
   An overnight event from your calendar holds the next morning until it ends, the way a range you
   type past midnight does, and one delete takes all of it, with one undo to bring it back. An hour
