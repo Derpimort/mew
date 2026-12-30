@@ -276,6 +276,7 @@ import {
 } from '../domain/planPrefs'
 import { budgetsReply, fitReply, planningContextText } from '../domain/planningContext'
 import {
+  REMOVE_NAMED,
   choicePicked,
   choicesActive,
   scenariosActive,
@@ -2012,7 +2013,9 @@ function settleToolCard(id: string, state: 'done' | 'error', note?: string) {
 
 /** Run one executor tool inside its card lifecycle. On throw the card settles
     `error` (MEW-voiced note), the raw error goes to log.error, and the throw
-    travels on UNCHANGED — the SDK/model sees the failure exactly as before. */
+    travels on UNCHANGED — the SDK/model sees the failure exactly as before.
+    A remove or a move that left the week as it was takes its card away, so
+    "✓ taking it off" / "✓ moving it" names only what happened (task 138). */
 export function runToolWithCard(
   name: string,
   args: Record<string, unknown> | undefined,
@@ -2033,12 +2036,18 @@ export function runToolWithCard(
     log.error(`tool/${name}`, { tool: name }, err)
     settleToolCard(id, 'error', TOOL_ERROR_NOTE)
   }
+  const was = name === 'remove' || name === 'move' ? useMew.getState().blocks : null
+  const done = () => {
+    if (useMew.getState().blocks !== was) return settleToolCard(id, 'done')
+    useMew.setState((s) => ({ chat: s.chat.filter((m) => m.id !== id) }))
+    storage.deleteChat([id]).catch(() => {})
+  }
   try {
     const out = run()
     if (out instanceof Promise) {
       return out.then(
         (line) => {
-          settleToolCard(id, 'done')
+          done()
           return line
         },
         (err) => {
@@ -2047,7 +2056,7 @@ export function runToolWithCard(
         }
       )
     }
-    settleToolCard(id, 'done')
+    done()
     return out
   } catch (err) {
     fail(err)
@@ -4166,6 +4175,26 @@ export const useMew = create<MewState>((set, get) => {
       setBlocks(next)
       return m.line
     })
+  }
+
+  /** Task 138: the which-block ask's "both" takes exactly the blocks it
+      named, by id, while each is where the ask saw it (the planner chunk
+      reads which, and says so when they changed); one undo step */
+  function removeNamed(choice: ChatChoice): void {
+    /* the owner's answer reads in the chip's own words */
+    post([{ id: uid(), role: 'user', body: choice.label, ts: nowFn() }])
+    const s = get()
+    /* the tap loaded the chunk before it spent the chip */
+    const named = dayPlanner!.namedStill(s.blocks, choice.preview?.ghosts ?? [])
+    if (typeof named === 'string') return post([mewMsg(named)])
+    snapshotForUndo()
+    post([
+      mewMsg(
+        runChange('remove', { query: baseOf(named[0].title) }, () =>
+          dropBlocks(named, false, dayKey(new Date(s.nowMs)))
+        )
+      ),
+    ])
   }
 
   /* PLANNER slice 1b (owner answers Q1-Q3): a time the owner named, or a
@@ -8074,10 +8103,12 @@ export const useMew = create<MewState>((set, get) => {
       )
     set({ blocks: kept, nowMs: nowFn() })
     persistBlocks(kept)
-    const base = target.title.split('—')[0].trim()
-    const when = target.dayKey === todayKey ? 'today' : fmtDowLong(target.dayKey)
-    const last = tail.reduce((k, b) => (b.dayKey > k ? b.dayKey : k), target.dayKey)
-    return `Removed — ${base} from ${when} on: ${tail.length} block${tail.length === 1 ? '' : 's'} through ${fmtShortDate(last)}; the earlier ones stay.`
+    /* the planner chunk's words: what, from when, how many, through when,
+       with the year when it crosses one (task 138) */
+    return (
+      dayPlanner?.followingLine(target, tail, todayKey) ??
+      'Removed — that one and the ones after it.'
+    )
   }
 
   /* one named object (#165) — see EditArgs. `at` pins which of several
@@ -8704,14 +8735,15 @@ export const useMew = create<MewState>((set, get) => {
   function execOfferChoices(args: OfferChoicesArgs): string {
     return postChoices(args.prompt, args.options)
   }
-  function postChoices(prompt: string, options: ChoiceOption[]): string {
-    post([
-      choicesMsg(
-        prompt,
-        options.map((o, i) => ({ id: `c${i + 1}`, label: o.label, reply: o.reply }))
-      ),
-    ])
-    return `${CHOICES_POSTED}: ${options.map((o) => `"${o.label}"`).join(' · ')}. END your turn here; the pick (or the user's own typed words) arrives as the next user message.`
+  /** `own`: a last chip of MEW's own, with its id and preview (task 138: the
+      which-block ask's named chip); a model's options carry words only */
+  function postChoices(prompt: string, options: ChoiceOption[], own?: ChatChoice): string {
+    const chips = [
+      ...options.map((o, i) => ({ id: `c${i + 1}`, label: o.label, reply: o.reply })),
+      ...(own ? [own] : []),
+    ]
+    post([choicesMsg(prompt, chips)])
+    return `${CHOICES_POSTED}: ${chips.map((o) => `"${o.label}"`).join(' · ')}. END your turn here; the pick (or the user's own typed words) arrives as the next user message.`
   }
 
   /* insights' follow-through bands → the scenario engine's window vocabulary.
@@ -8954,6 +8986,9 @@ export const useMew = create<MewState>((set, get) => {
          which is what the bracketed form used to carry. */
       const spansDays = new Set(candidates.map((b) => b.dayKey)).size > 1
       const seen = new Set<string>()
+      /* task 138: with a day named, each chip carries it, as the scope ask
+         names its occurrence, so the pick reaches that day's block */
+      const on = day == null ? '' : onWeekday(day, todayKey)
       /* each chip remembers the block it speaks for, so the question can be
          written in the chips' own words (#161) rather than in a second dialect */
       const chips = spansDays
@@ -8977,7 +9012,7 @@ export const useMew = create<MewState>((set, get) => {
             .map((b) => ({
               block: b,
               label: `the ${fmtTime(b.startMin)}`,
-              reply: `remove ${base} ${fmtTime(b.startMin)}`,
+              reply: `remove ${base}${on}${on && ' at'} ${fmtTime(b.startMin)}`,
             }))
       const timeOptions = chips.map(({ label, reply }) => ({ label, reply }))
       /* #161: the question names each block in the WORDS OF ITS OWN CHIP, so the
@@ -9002,9 +9037,20 @@ export const useMew = create<MewState>((set, get) => {
       /* #124: the line names the all-chip in its own words — "both" for two,
          "all of them" for three or more */
       const everyOne = candidates.length === 2 ? 'both' : 'all of them'
+      /* task 138: the all chip takes exactly the blocks this ask names, by id
+         (its preview), never a sweep by name */
       return postChoices(
         `${candidates.length} "${base}" blocks ahead — ${tail}? Tell me which, or say "${everyOne}" to drop them all.`,
-        [...timeOptions, { label: everyOne, reply: `remove all ${base}` }]
+        timeOptions,
+        {
+          id: REMOVE_NAMED,
+          label: everyOne,
+          reply: `remove ${base}: ${everyOne}`,
+          preview: previewOf(
+            todayKey,
+            candidates.map((b) => ghostOf('remove', b))
+          ),
+        }
       )
     }
     /* #160: when a day was named and understood, the reply that explains the miss
@@ -9031,10 +9077,16 @@ export const useMew = create<MewState>((set, get) => {
       const group = wholeSeries ? week.seriesOf(s.blocks, m) : [m]
       for (const b of group) removeSet.set(b.id, b)
     }
-    const removed = [...removeSet.values()]
+    return dropBlocks([...removeSet.values()], wholeSeries, todayKey)
+  }
+
+  /** Take `removed` off the week and say what went: a remove's last step, and
+      the which-block ask's named chip (task 138) */
+  function dropBlocks(removed: Block[], wholeSeries: boolean, todayKey: string): string {
+    const s = get()
     /* the touched block is gone — a dangling "it" would resolve to nothing, so
        clear it (subsequent "it" then asks, never guesses) (#320) */
-    if (removed.some((b) => b.id === get().lastReferent?.blockId)) clearReferent()
+    if (removed.some((b) => b.id === s.lastReferent?.blockId)) clearReferent()
     /* imported events CAN be removed now — tombstone them so a re-sync won't
        resurrect them; everything else just deletes */
     dismissExternal(removed)
@@ -10818,6 +10870,14 @@ export const useMew = create<MewState>((set, get) => {
       if (!msg || !choice) return
       if (!choicesActive(s.chat, msg)) return // picked or superseded — inert by law
       if (choice.picked) return // a side chip taken once (task 100)
+      /* task 138: the named chip reads its blocks through the planner chunk.
+         Its tap loads it first; while it stays out, the reload line, and the
+         chip stays live, so the same tap works once it is in (rule 7) */
+      if (choice.id === REMOVE_NAMED && !dayPlanner) {
+        await loadDayPlanner()
+        if (!dayPlanner) return post([mewMsg(plannerReload('the week'))])
+        return get().pickChoice(msgId, choiceId)
+      }
       /* MEMORY S6b: put back the copy from before the restore. The chip
          stays until the put-back's own import replaces chat, so a put-back
          cut off before then is finished by the next tap */
@@ -10848,6 +10908,7 @@ export const useMew = create<MewState>((set, get) => {
         post([mewMsg(moveSeriesClash(choice.id.slice(SERIES_CLASH.length)))])
         return
       }
+      if (choice.id === REMOVE_NAMED) return removeNamed(choice)
       /* MEMORY S6: the answer to the once-only ask about your own gbrain */
       if (choice.id === BRAIN_RECORDS_YES || choice.id === BRAIN_RECORDS_HERE) {
         const yes = choice.id === BRAIN_RECORDS_YES
