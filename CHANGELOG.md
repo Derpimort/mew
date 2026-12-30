@@ -196,6 +196,14 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
 
 - Disconnecting a Google calendar removes each event MEW put there in one request: a sync that runs
   at the same moment leaves that calendar to the disconnect, which cleans it up and then forgets it.
+- A budget named for a kind of time counts every block of that kind. "At most 20h of work a week"
+  counts each block in your work area, whatever its name, so "how are my budgets?" reads the week
+  you planned ("work: 31h planned this week"), and the plan's "hour-plus work block" count reads
+  the same blocks. A new work block that takes the week past your cap says so, with a slot next
+  week one tap away. A block you tagged yourself counts where you put it, the time MEW keeps apart
+  from work stays apart, and health, life and rest budgets read their kind the same way. A budget
+  named for a thing ("paperwork", "gym") counts the blocks by that name, as before, and it is the
+  one the planner weighs for them: a gym session meets your gym limit.
 - A MEW left open overnight opens the morning with lines that are true that morning. Yesterday's
   brief, wrap and debrief stay with yesterday, a heads-up or check-in from earlier that morning posts
   while its moment still holds, and Sunday's invite to shape the coming week gives way to Monday's
