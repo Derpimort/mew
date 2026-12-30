@@ -4,7 +4,7 @@
    the REAL store on the keyless floor, a fixed clock and neutral fixtures;
    storeHarness fakes the adapters, so `fakeDb` is the disk. */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import type { Block, MemoryEvent, PrefPayload, Settings } from '../../domain/types'
+import type { Block, ChatMessage, MemoryEvent, PrefPayload, Settings } from '../../domain/types'
 import {
   aiAdapterMock,
   brainMock,
@@ -95,6 +95,34 @@ describe('task 78 — the tip walk: a check-off is a change of its own', () => {
     expect(onDisk().filter((e) => e.kind === 'completed')).toEqual([])
     /* the move before it is its own step, and stays */
     expect(byId('paper').startMin).toBe(h(15))
+  })
+})
+
+describe('task 78 — a carry-over tap is a change of its own (#336 browser check, N1c, N7l)', () => {
+  it('after "Held — Paperwork lives tomorrow", "undo that" puts Paperwork back where it was', async () => {
+    await boot([PAPER], [], TUE(18, 5))
+    const before = st().blocks
+    const offer: ChatMessage = {
+      id: 'close-loop-1',
+      role: 'mew',
+      body: "Paperwork isn't done — shall it live tomorrow at 12:00?",
+      ts: TUE(18, 5).getTime(),
+      nudgeType: 'close-loop',
+      payload: { blockId: 'paper', toDayKey: '2026-06-10', toStartMin: h(12) },
+      actions: [
+        { id: 'roll', label: 'yes, tomorrow', kind: 'primary' },
+        { id: 'leave', label: 'leave it', kind: 'secondary' },
+      ],
+    }
+    useMew.setState({ chat: [...st().chat, offer] })
+    st().nudgeAction(offer.id, 'roll')
+    await flush()
+    expect(lastMew()).toBe('Held — Paperwork lives tomorrow at 12:00. Let it go for tonight.')
+    expect(byId('paper').status).toBe('rolled')
+    await say('undo that')
+    expect(st().blocks).toEqual(before)
+    expect(st().memory.filter((e) => e.kind === 'rolled')).toEqual([])
+    expect(onDisk().filter((e) => e.kind === 'rolled')).toEqual([])
   })
 })
 

@@ -12440,7 +12440,10 @@ export const useMew = create<MewState>((set, get) => {
           const toStart = Number(payload.toStartMin)
           const target = s.blocks.find((b) => b.id === id)
           if (target && target.status === 'open') {
-            const { blocks } = week.roll(s.blocks, id, toKey, toStart)
+            /* task 78: the carry-over is a change of its own, so "undo that"
+               puts the block back where it was (#336's browser check) */
+            snapshotForUndo()
+            const { blocks } = week.roll(get().blocks, id, toKey, toStart)
             setBlocks(blocks)
             const evTs = nowFn() // one ts for the event and its brain offer
             ingestBlockEvent(target, 'rolled', minOfDay(new Date(evTs)), evTs)
@@ -12461,6 +12464,7 @@ export const useMew = create<MewState>((set, get) => {
                 `Held — ${target.title.split('—')[0].trim()} lives ${dayLabel} at ${fmtTime(toStart)}. Let it go for tonight.`
               ),
             ])
+            markUndoLeft()
           }
           accept()
           break
