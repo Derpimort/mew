@@ -114,7 +114,7 @@ function repeats(raw: unknown): string {
     cadence,
     days,
     r.until ? `until ${r.until}` : '',
-    r.count ? `for ${r.count} times` : '',
+    r.count ? (r.count === 1 ? '(once)' : `(${r.count} times)`) : '',
   ])
 }
 
@@ -332,7 +332,7 @@ export function offerLine(name: string, input: unknown, today?: string): string 
           ? `${scope}'s`
           : scope === 'week'
             ? "the week's"
-            : 'every upcoming'
+            : 'all upcoming'
       return `clear ${what} open blocks`
     }
     case 'remember': {

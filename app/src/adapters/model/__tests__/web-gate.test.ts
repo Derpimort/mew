@@ -76,6 +76,15 @@ describe('which calls a turn that searched offers', () => {
   it('the lines say the change itself', () => {
     expect(offerLine('clear_blocks', { scope: 'week' })).toBe("clear the week's open blocks")
     expect(offerLine('clear_blocks', { scope: 'today' })).toBe("clear today's open blocks")
+    expect(offerLine('clear_blocks', {})).toBe('clear all upcoming open blocks')
+    const weekly = (count: number) =>
+      offerLine('plan_blocks', {
+        places: [
+          { title: 'gym', startMin: 420, recurrence: { freq: 'WEEKLY', byday: ['MO'], count } },
+        ],
+      })
+    expect(weekly(4)).toContain('repeating every week on Monday (4 times)')
+    expect(weekly(1)).toContain('repeating every week on Monday (once)')
     expect(offerLine('move_task', { query: 'Q3 deck', toDayOffset: 1, toStartMin: 540 })).toBe(
       'move "Q3 deck" to tomorrow at 9:00'
     )
