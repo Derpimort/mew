@@ -71,4 +71,8 @@ export const backupLines = {
       something other than whole JSON (cut off by a write in place) */
   snapshotOutOfReach: (path: string) =>
     `${path} is out of reach just now, so your week stays as it is, and so does that copy, ready for another try.`,
+  /** the same for the copy a put-back kept, read when the next start
+      finishes that put-back: the put-back is done, the copy stays put */
+  putBackCopyOutOfReach: (path: string) =>
+    `What changed since stays in ${path}, out of reach just now.`,
 }

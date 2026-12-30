@@ -241,14 +241,18 @@ describe('what is held travels in an export, and goes with a restore', () => {
     expect(await s.exportJson()).toBe(await port.exportJson())
   })
 
-  it('importJson passes its options through; {restore:true} reaches the store', async () => {
+  it('importJson passes its options through; {restore:true} and {putBack} reach the store', async () => {
     const { port } = fakeStore()
-    /* a restore's import forgets what landed on the brain (#285 M1): the
-       option and the import's report both cross the keeper */
+    /* a restore's import forgets what landed on the brain (#285 M1), and a
+       put-back's import writes its landed mark in its own transaction
+       (#296, task 110): both options and the import's report cross the
+       keeper */
     const importJson = vi.fn(async () => ({ keptAside: 2 }))
     const s = keepWrites({ ...port, importJson } as unknown as StoragePort, hooks())
     expect(await s.importJson('{"blocks":[]}', { restore: true })).toEqual({ keptAside: 2 })
     expect(importJson).toHaveBeenCalledWith('{"blocks":[]}', { restore: true })
+    await s.importJson('{"blocks":[]}', { putBack: 'restore-1' })
+    expect(importJson).toHaveBeenLastCalledWith('{"blocks":[]}', { putBack: 'restore-1' })
     await s.importJson('{"blocks":[]}')
     expect(importJson).toHaveBeenLastCalledWith('{"blocks":[]}', undefined)
   })

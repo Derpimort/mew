@@ -45,6 +45,9 @@ const forms: Record<keyof typeof backupLines, () => string[]> = {
     backupLines.snapshotOutOfReach('Documents/MEW/mew-backup-before-restore.json'),
     backupLines.snapshotOutOfReach('Documents/MEW/mew-backup-before-put-back.json'),
   ],
+  putBackCopyOutOfReach: () => [
+    backupLines.putBackCopyOutOfReach('Documents/MEW/mew-backup-before-put-back.json'),
+  ],
 }
 
 describe('what MEW says about this device and its backups is positive', () => {

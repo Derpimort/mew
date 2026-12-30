@@ -1415,6 +1415,32 @@ describe('a put-back cut off partway keeps the copy its first tap wrote', () => 
     expect(useMew.getState().captures.map((c) => c.title)).toEqual(['Call the dentist'])
   })
 
+  /* the copy a landed put-back reads is never "none" when it does not
+     parse (#291 J2, joined into #296's putBackCopy). A start reads it from
+     disk; a tap in the same session reads the copy held in memory, and the
+     import's chat holds no chip after a start, so the start is the case */
+  it('cut off after its import landed, then the next start finishes it while its copy no longer parses: the line names where that copy stays, and the file is left as it is', async () => {
+    const before = await restored()
+    useMew.getState().capture('Call the dentist')
+    await run(5_000)
+    await putBack()
+    const ask = chat().at(-1)!
+    h.failAt = 'committed'
+    await tap(ask, ask.choices![0].id)
+    expect(h.failAt).toBeNull()
+    const torn = h.asideFile!.slice(0, Math.floor(h.asideFile!.length / 2))
+    h.asideFile = torn
+    await relaunch()
+    expect(await exported()).toEqual(before.local)
+    const line = mewSaid(/^Put back:/)
+    expect(line).toHaveLength(1)
+    expect(line[0].body).toMatch(
+      / What changed since stays in Documents\/MEW\/mew-backup-before-put-back\.json, out of reach just now\.$/
+    )
+    expect(line[0].choices ?? []).toEqual([])
+    expect(h.asideFile).toBe(torn)
+  })
+
   /* cut off before its import: the tables are still the owner's, so what
      they change next belongs in the copy too */
   it.each(['plan', 'import'] as Step[])(

@@ -2771,6 +2771,7 @@ export const useMew = create<MewState>((set, get) => {
            afresh, with the ask when something changed. */
         const landed = (await storage.putBackLanded?.()) === id
         const copy = landed ? await putBackCopy(id) : await keepPutBackCopy(id, snap, confirmed)
+        if (copy === 'unread') return snapshotUnread('put-back')
         if (!landed && !copy) return
         const kept = brainRecordsOn() && snap.times !== null
         if (kept) await records.planPutBack(id, snap.memory, snap.times!)
@@ -2835,7 +2836,9 @@ export const useMew = create<MewState>((set, get) => {
 
   /** The copy a put-back of restore `id` kept before its import, and where
       it is kept (putBackLine's `aside`). A tap reads it only once that
-      import has landed (putBack). */
+      import has landed (putBack). A copy that does not parse is 'unread',
+      never "none": the tap says it is out of reach and the chip stays
+      (#291 J2). */
   async function putBackCopy(id: string) {
     const onDisk = await readRestoreSnapshot('put-back')
     const json = get().putBackSnapshot?.json ?? onDisk
@@ -2851,7 +2854,7 @@ export const useMew = create<MewState>((set, get) => {
       const at = json === onDisk ? restoreSnapshotPath('put-back') : isTauri() ? 'memory' : 'tab'
       return { id: got.id, changed: got.changed === true, at }
     } catch {
-      return null
+      return 'unread' as const
     }
   }
 
@@ -3027,9 +3030,13 @@ export const useMew = create<MewState>((set, get) => {
         /* what the put-back set aside is offered back, as its tap offers it */
         const aside = await putBackCopy(p.id)
         post([
-          aside?.changed
-            ? choicesMsg(putBackLine(true, aside.at), [bringBackChoice(aside.id)])
-            : mewMsg(putBackLine(true)),
+          aside === 'unread'
+            ? mewMsg(
+                `${putBackLine(true)} ${backupLines.putBackCopyOutOfReach(restoreSnapshotPath('put-back'))}`
+              )
+            : aside?.changed
+              ? choicesMsg(putBackLine(true, aside.at), [bringBackChoice(aside.id)])
+              : mewMsg(putBackLine(true)),
         ])
       } finally {
         puttingBack = null
