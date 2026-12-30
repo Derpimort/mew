@@ -816,6 +816,9 @@ const PER_TITLE: Record<string, (title: string, i: number) => Record<string, unk
   split_block: (t) => ({ query: 'Deep work', aroundQuery: t }),
   remember: (t) => ({ kind: 'duration-default', match: t, value: '45m' }),
   offer_choices: (t) => ({ prompt: 'Which one?', options: [{ label: 'That one', reply: t }] }),
+  /* task 169: the budget's name is the model's words, split on "and", "&" and commas,
+     so it meets every hostile title */
+  plan_budget: (t) => ({ title: t }),
 }
 const ONCE: Record<string, readonly Call[]> = {
   propose_scenarios: [

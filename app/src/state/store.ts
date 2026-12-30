@@ -5846,7 +5846,9 @@ export const useMew = create<MewState>((set, get) => {
   function budgetNames(title: string): string[] {
     /* round 4 (R1): a budget's own phrase that stands between joiners is one
        name, whole, longest first, before what is left splits on "and", "&"
-       and commas: "research & development and gym" is two names */
+       and commas: "research & development and gym" is two names. Each phrase
+       taken out leaves a comma a letter, which the split passes over: that
+       ask's rest is ",,,,,,,,,,,,,,,,,,,,,, and gym" */
     const JOIN = /\s*,\s*(?:and\s+|&\s+)?|\s+(?:and|&)\s+/gi
     const before = /(?:^|,|\s(?:and|&))\s*$/i
     const after = /^\s*(?:$|,|(?:and|&)\s)/i
