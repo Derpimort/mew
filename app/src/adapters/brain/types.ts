@@ -81,8 +81,10 @@ export type { PrefKind, PrefPayload } from '../../domain/types'
 import type { PrefPayload } from '../../domain/types'
 
 export interface BrainPort {
-  /** Fire-and-forget write; failures warn and flip health, never throw. */
-  ingest(page: BrainPage): Promise<void>
+  /** Fire-and-forget write; failures warn and flip health, never throw.
+      Answers whether every write of the page landed (task 147): false with
+      the brain off, or when a write did not land after its one retry. */
+  ingest(page: BrainPage): Promise<boolean>
   /** Durable record write for the sync outbox. Rejects when disabled or when
       the brain does not acknowledge the write. BrainRejected is permanent. */
   putRecord(page: BrainRecordPage): Promise<void>
