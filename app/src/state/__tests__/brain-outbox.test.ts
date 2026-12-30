@@ -37,6 +37,7 @@ import { addDaysKey } from '../../domain/time'
 import {
   aiAdapterMock,
   brainMock,
+  clearTimersKeepClock,
   desktopMock,
   fakeDb,
   freshStore,
@@ -206,7 +207,7 @@ const connect = async (e: { url: string; token: string } | null) => {
 }
 /* a crash: every timer gone, the store emptied, then a launch */
 const restart = async () => {
-  vi.clearAllTimers()
+  clearTimersKeepClock()
   useMew.setState(pristine, true)
   await useMew.getState().hydrate()
   await run(0)
