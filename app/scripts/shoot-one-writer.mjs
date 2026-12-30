@@ -69,10 +69,14 @@ const contrast = (p) =>
     const under = behind(line)
     const fill = [r, g, b].map((v, i) => a * v + (1 - a) * under[i])
     const [f, u] = [lum(fill), lum(under)]
+    /* the chat's own tinted chip (the composer's send), for the same fill */
+    const send = document.querySelector('.prompt-hints .send')
     return {
       text: ratio(line.querySelector('span')),
       chip: ratio(chip),
       fill: (Math.max(f, u) + 0.05) / (Math.min(f, u) + 0.05),
+      sameTint:
+        !!send && getComputedStyle(send).backgroundColor === getComputedStyle(chip).backgroundColor,
     }
   })
 /** typed keys reach the composer? (null when there is none) */
@@ -122,7 +126,7 @@ console.log(
   `carbon contrast: text ${carbon.text.toFixed(1)}, chip ${carbon.chip.toFixed(1)}, chip fill on the band ${carbon.fill.toFixed(2)}`
 )
 check(carbon.text >= 4.5 && carbon.chip >= 4.5, 'carbon: line and chip read at 4.5:1 or more')
-check(carbon.fill >= 1.15, 'carbon: the chip has a tinted fill')
+check(carbon.sameTint, "carbon: the chip's fill is the chat's tinted chip")
 await shot(b, `${out}/one-writer-1-follower-carbon.png`)
 
 /* 2b · the line covers nothing at 900, 1280 and 1440 wide */
@@ -155,15 +159,19 @@ await b.setViewportSize({ width: 1280, height: 840 })
 /* 3 · the writer's change reaches the follower: the writer turns white */
 await a.evaluate(() => window.__mewConfigure?.({ themeMode: 'white' }))
 check(!!(await until(() => light(b), 5000)), "the follower shows the writer's change (white)")
+await new Promise((r) => setTimeout(r, 600)) // the chip's colour transition settles
 const white = await contrast(b)
 console.log(`white contrast: text ${white.text.toFixed(1)}, chip ${white.chip.toFixed(1)}`)
 console.log(`white chip fill on the band ${white.fill.toFixed(2)}`)
 check(white.text >= 4.5 && white.chip >= 4.5, 'white: line and chip read at 4.5:1 or more')
-check(white.fill >= 1.1, 'white: the chip has a tinted fill')
+check(white.sameTint, "white: the chip's fill is the chat's tinted chip")
 await shot(b, `${out}/one-writer-2-follower-white.png`)
 
-/* 4 · keyboard: Tab from the top lands on the chip, Enter takes over */
+/* 4 · keyboard: Tab from the top lands on the chip, Enter takes over. The
+   follower's pages take focus now (they are read, not inert), so the walk
+   starts from the top: a click on the band's own empty edge */
 await b.evaluate(() => document.activeElement?.blur?.())
+await b.mouse.click(3, 3)
 await b.keyboard.press('Tab')
 const focused = await b.evaluate(() => ({
   text: document.activeElement?.textContent?.trim(),
