@@ -256,8 +256,8 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   I'm free" holds it when the time is free, or says what holds it and offers the nearest free
   time. "On the 3rd" is the next 3rd, named as a date in the receipt, "1h30", "1h30m" and "1:30h"
   are lengths ("shorten focus to 1:30h" too), and "at 11h30", "at 14:30h" and "at 14:30 hrs"
-  are 11:30 and 14:30. "Change focus to 14h" moves Focus to 14:00, and "change focus from 9h
-  to 11h", "from 9h30 to 11h30" or "from 9:30 to 11:30" gives it that span. A plan's activity row shows the day and span the block really got. A
+  are 11:30 and 14:30. "Change focus to 14h" moves Focus to 14:00, and "change focus from 9h30
+  to 11h30" or "from 9h to 14h" gives it that span. A plan's activity row shows the day and span the block really got. A
   time your rules set that has already passed today goes to the next free time, with
   tomorrow at that time one tap away. A question MEW leaves with you names the block it read in
   it, one tap away. The rest of a line sits under its receipt, and its tap places beside the
