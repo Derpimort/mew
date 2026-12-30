@@ -537,19 +537,17 @@ export function createDexieStorage(): StoragePort & BrainSyncStore {
       /* a backup travels (downloads folder, cloud drives) — API keys don't.
          stripSecrets owns the redaction (storage-port.ts) so the SQLite vehicle
          and the key-audit suite share one source of truth; restore re-enters
-         this device's keys in Settings. */
-      return JSON.stringify(
-        {
-          blocks,
-          captures,
-          chat,
-          memory,
-          chatDigests,
-          settings: stripSecrets((settingsRow?.value as Settings) ?? null),
-        },
-        null,
-        2
-      )
+         this device's keys in Settings. Compact (PERF 11): a restore reads it
+         with JSON.parse, which reads an older indented backup the same, and a
+         year of history is a third smaller and quicker to write. */
+      return JSON.stringify({
+        blocks,
+        captures,
+        chat,
+        memory,
+        chatDigests,
+        settings: stripSecrets((settingsRow?.value as Settings) ?? null),
+      })
     },
     async importJson(json, opts = {}) {
       const state = backupOf(json)
