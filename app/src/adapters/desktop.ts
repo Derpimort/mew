@@ -526,6 +526,15 @@ export async function openChatGptUsage(): Promise<void> {
   await t.opener.openUrl('https://chatgpt.com/settings/usage')
 }
 
+/** Claude Code's own install page (an exact opener scope in capabilities/default.json). */
+export const CLAUDE_SETUP_URL = 'https://code.claude.com/docs/en/setup'
+
+export async function openClaudeSetup(): Promise<void> {
+  const t = api()
+  if (!t) return
+  await t.opener.openUrl(CLAUDE_SETUP_URL)
+}
+
 export interface AgentProbe {
   installed: boolean
   path: string | null
@@ -565,10 +574,16 @@ export async function claudeProbe(): Promise<AgentProbe> {
   return await t.core.invoke('claude_probe')
 }
 
-export async function claudeStart(model: string, voice: string): Promise<ClaudeSession> {
+/** Start the installed Claude Code. `webSearch` is the Web research switch: on, the
+    child's one built-in tool is WebSearch; off, it has MEW's tools only. */
+export async function claudeStart(
+  model: string,
+  voice: string,
+  webSearch: boolean
+): Promise<ClaudeSession> {
   const t = api()
   if (!t) throw new Error('Claude Code needs the desktop app')
-  return await t.core.invoke('claude_start', { model, voice })
+  return await t.core.invoke('claude_start', { model, voice, webSearch })
 }
 
 export async function claudeSend(id: string, line: string): Promise<void> {

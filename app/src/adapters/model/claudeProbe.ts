@@ -4,26 +4,66 @@ export function claudeNote(message: string): Error {
   return Object.assign(new Error(message), { mewNote: message })
 }
 
-export function claudeProbeFix(desktop: boolean, probe?: AgentProbe): string | null {
-  if (!desktop) return 'Open MEW on your desktop to use your installed Claude Code.'
-  if (!probe?.installed) return 'Install Claude Code, then choose My plan again.'
-  if (!probe.supported) return 'Update Claude Code to 2.1.221 or newer, then choose My plan again.'
-  if (!probe.loggedIn) return 'Open Claude Code and sign in, then choose My plan again.'
-  return null
+/* The models the Settings card offers, and the only values that start a turn. Rust's
+   mew-agent PLAN_MODELS is the same list (model-select.test.ts reads it). */
+export const CLAUDE_PLAN_MODELS = [
+  { id: 'sonnet', label: 'Sonnet' },
+  { id: 'opus', label: 'Opus' },
+  { id: 'fable', label: 'Fable' },
+] as const
+
+export const isClaudePlanModel = (model: string): boolean =>
+  CLAUDE_PLAN_MODELS.some((offered) => offered.id === model)
+
+/** Rust's MODEL_FIX: the saved model is outside the card's list. */
+export const CLAUDE_MODEL_FIX =
+  'Choose a model under Use your Claude plan in Settings, then send your message again.'
+
+export type ClaudeProbeState = 'web' | 'missing' | 'update' | 'signed-out' | 'ready'
+
+export function claudeProbeState(desktop: boolean, probe?: AgentProbe | null): ClaudeProbeState {
+  if (!desktop) return 'web'
+  if (!probe?.installed) return 'missing'
+  if (!probe.supported) return 'update'
+  if (!probe.loggedIn) return 'signed-out'
+  return 'ready'
+}
+
+/* Each line says what works, and how: where Claude Code comes from, the command that
+   updates it, the command that signs it in. The card checks again when MEW gets focus
+   back, and the next message checks again in chat, so "come back to MEW" is the step. */
+export const CLAUDE_PROBE_FIXES: Record<Exclude<ClaudeProbeState, 'ready'>, string> = {
+  web: 'Open MEW on your desktop to use your installed Claude Code.',
+  missing: 'Install Claude Code from code.claude.com/docs/en/setup, then come back to MEW.',
+  update:
+    'Update Claude Code to 2.1.221 or newer: run claude update in a terminal, then come back to MEW.',
+  'signed-out':
+    'Sign in to Claude Code: run claude auth login in a terminal, then come back to MEW.',
+}
+
+export function claudeProbeFix(desktop: boolean, probe?: AgentProbe | null): string | null {
+  const state = claudeProbeState(desktop, probe)
+  return state === 'ready' ? null : CLAUDE_PROBE_FIXES[state]
+}
+
+/** How the card words Claude Code's sign-in: its plan sign-in by name, any other kind
+    (a Console key, a token) plainly. */
+export function claudeSignedIn(authMethod?: string | null): string {
+  return authMethod === 'claude.ai' ? 'signed in with your Claude plan' : 'signed in'
 }
 
 /* Fix lines Rust's claude_start answers with, passed to the user as written. Tauri rejects
    a command's Err(String) with the bare string, not an Error. */
 export const CLAUDE_START_FIXES = [
-  'Install Claude Code, then choose My plan again.',
-  'Update Claude Code to 2.1.221 or newer, then choose My plan again.',
-  'Open Claude Code and sign in, then choose My plan again.',
+  CLAUDE_PROBE_FIXES.missing,
+  CLAUDE_PROBE_FIXES.update,
+  CLAUDE_PROBE_FIXES['signed-out'],
   'Turn on Local tool server in Settings, then try again.',
-  'Choose a model under Use your Claude plan in Settings, then send your message again.',
+  CLAUDE_MODEL_FIX,
 ]
 
 export const CLAUDE_START_FIX =
-  'Claude Code could not start. Restart MEW, then choose My plan again.'
+  'Claude Code could not start. Restart MEW, then send your message again.'
 
 export function claudeStartNote(error: unknown): Error {
   const message = typeof error === 'string' ? error : error instanceof Error ? error.message : ''

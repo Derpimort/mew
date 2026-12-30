@@ -1,5 +1,5 @@
-import { describe, expect, it } from 'vitest'
-import { readClaudeStream } from '../claudeStream'
+import { describe, expect, it, vi } from 'vitest'
+import { CLAUDE_STOPPED, readClaudeStream, type ClaudeStreamOptions } from '../claudeStream'
 import type { ConverseChunk } from '../types'
 
 const INIT = JSON.stringify({
@@ -18,13 +18,17 @@ function delta(type: string, text: string): string {
   })
 }
 
-async function collect(lines: string[], reasoning = false): Promise<ConverseChunk[]> {
+async function collect(
+  lines: string[],
+  reasoning = false,
+  options: ClaudeStreamOptions = {}
+): Promise<ConverseChunk[]> {
   const chunks: ConverseChunk[] = []
   for await (const chunk of readClaudeStream(
     (async function* () {
       yield* lines
     })(),
-    { reasoning }
+    { reasoning, ...options }
   )) {
     chunks.push(chunk)
   }
@@ -89,14 +93,227 @@ describe('Claude Code NDJSON stream', () => {
     })()
     await expect(async () => {
       for await (const _ of readClaudeStream(lines)) void _
-    }).rejects.toMatchObject({
-      mewNote: 'Claude Code stopped before finishing this turn. Choose My plan to try again.',
-    })
+    }).rejects.toMatchObject({ mewNote: CLAUDE_STOPPED })
+    /* My plan is already chosen when this shows: the line names the step that works */
+    expect(CLAUDE_STOPPED).toBe(
+      'Claude Code stopped before finishing this turn. Send your message again to start it fresh.'
+    )
   })
 
   it('rejects an init that does not connect MEW tools', async () => {
     await expect(
       collect([JSON.stringify({ type: 'system', subtype: 'init', mcp_servers: [] })])
     ).rejects.toMatchObject({ mewNote: expect.stringContaining('Local tool server') })
+  })
+})
+
+/* Web research on the Claude plan. The shapes are Claude Code 2.1.336's own, read from
+   the installed program (no model turn): its WebSearch tool_use, the tool_result the model
+   reads ("Web search results for query: …" then one "Links: [{title,url}]" line per
+   search), and the structured output it puts on that user message as tool_use_result
+   ({ query, results: [{ tool_use_id, content: [{ title, url }] }], durationSeconds }). */
+describe('Claude Code WebSearch in the stream', () => {
+  const RESULT = JSON.stringify({ type: 'result', subtype: 'success', is_error: false })
+  const A = { title: 'Leisure scheduling trial', url: 'https://a.example/trial' }
+  const B = { title: 'Time-use survey', url: 'https://b.example/survey' }
+
+  function search(id: string, query = 'does scheduling leisure reduce enjoyment'): string[] {
+    return [
+      JSON.stringify({
+        type: 'stream_event',
+        event: {
+          type: 'content_block_start',
+          index: 1,
+          content_block: { type: 'tool_use', id, name: 'WebSearch', input: {} },
+        },
+      }),
+      JSON.stringify({
+        type: 'assistant',
+        message: {
+          role: 'assistant',
+          content: [{ type: 'tool_use', id, name: 'WebSearch', input: { query } }],
+        },
+      }),
+    ]
+  }
+
+  function answered(
+    id: string,
+    pages: { title: string; url: string }[],
+    structured = true,
+    query = 'does scheduling leisure reduce enjoyment'
+  ): string {
+    return JSON.stringify({
+      type: 'user',
+      message: {
+        role: 'user',
+        content: [
+          {
+            type: 'tool_result',
+            tool_use_id: id,
+            content: `Web search results for query: "${query}"\n\nLinks: ${JSON.stringify(pages)}\n\nREMINDER: You MUST include the sources above in your response to the user using markdown hyperlinks.`,
+          },
+        ],
+      },
+      ...(structured
+        ? {
+            tool_use_result: {
+              query,
+              results: [{ tool_use_id: 'srvtoolu_1', content: pages }],
+              durationSeconds: 1.4,
+            },
+          }
+        : {}),
+    })
+  }
+
+  function failed(id: string, said: string): string {
+    return JSON.stringify({
+      type: 'user',
+      message: {
+        role: 'user',
+        content: [
+          {
+            type: 'tool_result',
+            tool_use_id: id,
+            is_error: true,
+            content: `<tool_use_error>Error: ${said}</tool_use_error>`,
+          },
+        ],
+      },
+    })
+  }
+
+  it('pins the pages the reply links as its sources row, after the text', async () => {
+    const chunks = await collect([
+      INIT,
+      ...search('toolu_1'),
+      answered('toolu_1', [A, B]),
+      delta(
+        'text_delta',
+        `One trial found scheduled leisure felt more like work ([trial](${A.url})).`
+      ),
+      RESULT,
+    ])
+    expect(chunks).toEqual([
+      `One trial found scheduled leisure felt more like work ([trial](${A.url})).`,
+      { sources: [A] },
+    ])
+  })
+
+  it('shows every page a search returned when the reply links none, one per URL', async () => {
+    const chunks = await collect([
+      INIT,
+      ...search('toolu_1'),
+      answered('toolu_1', [A, B]),
+      ...search('toolu_2', 'leisure time use'),
+      answered('toolu_2', [B], true, 'leisure time use'),
+      delta('text_delta', 'Several studies agree.'),
+      RESULT,
+    ])
+    expect(chunks.at(-1)).toEqual({ sources: [A, B] })
+  })
+
+  it('reads the Links line when the message carries no structured output', async () => {
+    const chunks = await collect([
+      INIT,
+      ...search('toolu_1'),
+      answered('toolu_1', [A], false),
+      delta('text_delta', 'One small study.'),
+      RESULT,
+    ])
+    expect(chunks.at(-1)).toEqual({ sources: [A] })
+  })
+
+  it('keeps http(s) pages only, at most five, and reads only WebSearch results', async () => {
+    const many = Array.from({ length: 7 }, (_, i) => ({
+      title: `Page ${i}`,
+      url: `https://p${i}.example/`,
+    }))
+    const chunks = await collect([
+      INIT,
+      ...search('toolu_1'),
+      answered('toolu_1', [{ title: 'local', url: 'file:///etc/hosts' }, ...many]),
+      /* a MEW tool's answer that happens to look like a search result adds nothing */
+      answered('toolu_mcp', [{ title: 'week', url: 'https://week.example/' }]),
+      delta('text_delta', 'Here is what I found.'),
+      RESULT,
+    ])
+    expect(chunks.at(-1)).toEqual({ sources: many.slice(0, 5) })
+  })
+
+  it('falls back to the evidence-table papers the reply quotes when no page came back', async () => {
+    const fallbackSources = vi.fn((reply: string) =>
+      reply.includes('Leroy') ? [{ url: 'https://doi.example/leroy', title: 'Leroy, 2009' }] : []
+    )
+    const chunks = await collect(
+      [INIT, delta('text_delta', 'Leroy (2009) found attention residue.'), RESULT],
+      false,
+      { fallbackSources }
+    )
+    expect(fallbackSources).toHaveBeenCalledWith('Leroy (2009) found attention residue.')
+    expect(chunks.at(-1)).toEqual({
+      sources: [{ url: 'https://doi.example/leroy', title: 'Leroy, 2009' }],
+    })
+    /* a plain reply gets no row */
+    expect(await collect([INIT, delta('text_delta', 'Done.'), RESULT])).toEqual(['Done.'])
+  })
+
+  it('a reply that ended in an error result keeps the sources it streamed', async () => {
+    const lines = [
+      INIT,
+      ...search('toolu_1'),
+      answered('toolu_1', [A]),
+      delta('text_delta', 'Partway.'),
+      JSON.stringify({ type: 'result', subtype: 'success', is_error: true }),
+    ]
+    const seen: ConverseChunk[] = []
+    await expect(async () => {
+      for await (const chunk of readClaudeStream(
+        (async function* () {
+          yield* lines
+        })()
+      ))
+        seen.push(chunk)
+    }).rejects.toMatchObject({ mewNote: expect.stringContaining('could not finish') })
+    expect(seen).toEqual(['Partway.', { sources: [A] }])
+  })
+
+  it('tells the adapter when Claude Code turns web search away, and whether a setting did', async () => {
+    const onSearchRefused = vi.fn()
+    await collect(
+      [
+        INIT,
+        ...search('toolu_1'),
+        failed('toolu_1', 'Web search is not enabled for this organization'),
+        delta('text_delta', 'From what I know: shorter blocks suit most people.'),
+        RESULT,
+      ],
+      false,
+      { onSearchRefused }
+    )
+    expect(onSearchRefused).toHaveBeenCalledExactlyOnceWith(true)
+
+    onSearchRefused.mockClear()
+    await collect(
+      [
+        INIT,
+        ...search('toolu_1'),
+        failed('toolu_1', 'Web search is not available on this Foundry deployment.'),
+        RESULT,
+      ],
+      false,
+      { onSearchRefused }
+    )
+    expect(onSearchRefused).toHaveBeenCalledExactlyOnceWith(false)
+
+    /* any other failure (a timeout, a spent budget) is the turn's own business */
+    onSearchRefused.mockClear()
+    await collect(
+      [INIT, ...search('toolu_1'), failed('toolu_1', 'The request timed out.'), RESULT],
+      false,
+      { onSearchRefused }
+    )
+    expect(onSearchRefused).not.toHaveBeenCalled()
   })
 })
