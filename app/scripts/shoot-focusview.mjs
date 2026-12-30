@@ -1,0 +1,407 @@
+import { chromium } from 'playwright-core'
+import { mkdirSync } from 'node:fs'
+import path from 'node:path'
+import { findChromium } from './lib/chromium.mjs'
+import { clockUrl } from './lib/shootClock.mjs'
+
+const base = process.argv[2] ?? 'http://localhost:5199'
+const outDir = path.resolve('shots/latest')
+mkdirSync(outDir, { recursive: true })
+const assert = (condition, message) => {
+  if (!condition) throw new Error(`Focus view proof: ${message}`)
+}
+
+const browser = await chromium.launch({ executablePath: findChromium(), args: ['--disable-gpu'] })
+const page = await browser.newPage({ viewport: { width: 1440, height: 900 } })
+page.on('pageerror', (error) => console.log('PAGE ERROR:', error.message))
+await page.goto(clockUrl(base, '9:40'))
+await page.waitForSelector('.nx-stage')
+await page.evaluate(() => window.__mewConfigure?.({ hasSeenOnboarding: true }))
+await page.waitForSelector('.ob-scrim', { state: 'detached', timeout: 5000 }).catch(() => {})
+await page.waitForSelector('.focus-now-title')
+await page.waitForTimeout(1400)
+
+assert((await page.locator('.focus-now-title').textContent())?.includes('Q3 deck'), 'panel name')
+assert((await page.locator('.focus-now-range').textContent())?.includes('9:00'), 'panel range')
+assert((await page.locator('.focus-now-left').textContent())?.includes('left'), 'panel time left')
+assert(await page.locator('.focus-row.current').isVisible(), 'NOW row rendered')
+assert((await page.locator('.focus-row.current').textContent())?.includes('NOW'), 'NOW pill')
+
+const arcs = page.locator('.nx-stage path[role="button"]')
+const arcCount = await arcs.count()
+assert(arcCount === 8, `expected the original 8 arc buttons, found ${arcCount}`)
+for (let index = 0; index < arcCount; index++) {
+  console.log('arc click:', index + 1, await arcs.nth(index).getAttribute('aria-label'))
+  const point = await arcs.nth(index).evaluate((arc) => {
+    const midpoint = arc.getPointAtLength(arc.getTotalLength() / 2)
+    const screen = new DOMPoint(midpoint.x, midpoint.y).matrixTransform(arc.getScreenCTM())
+    return { x: screen.x, y: screen.y }
+  })
+  await page.mouse.click(point.x, point.y)
+  await page.waitForSelector('.nx-card.center', { state: 'visible', timeout: 3000 })
+  await page.locator('.nx-card.center .cx').click()
+  await page.waitForSelector('.nx-card.center', { state: 'detached' })
+}
+
+const labelBounds = await page.locator('.pri-lbl').evaluateAll((labels) =>
+  labels.map((label) => {
+    const box = label.getBBox()
+    const view = label.ownerSVGElement.viewBox.baseVal
+    return {
+      text: label.textContent,
+      left: box.x,
+      right: box.x + box.width,
+      viewLeft: view.x,
+      viewRight: view.x + view.width,
+    }
+  })
+)
+assert(
+  labelBounds.every(
+    (label) => label.left >= label.viewLeft - 0.5 && label.right <= label.viewRight + 0.5
+  ),
+  `every label stays inside the dial viewBox: ${JSON.stringify(labelBounds)}`
+)
+const labelText = labelBounds.map((label) => label.text).join(' ')
+assert(labelText.includes('@ 13:00'), '13:00 is never clipped to @ 1')
+for (const label of labelBounds) {
+  const text = label.text ?? ''
+  assert(!/@ \d{1,2}$/.test(text), `no label ends at a clipped hour: ${text}`)
+  const ellipsis = text.indexOf('…')
+  if (ellipsis >= 0) {
+    const letters = (text.slice(0, ellipsis).match(/[\p{L}\p{N}]/gu) ?? []).length
+    assert(letters >= 3, `an ellipsized title keeps at least 3 letters: ${text}`)
+  }
+}
+
+const revealFor = async (name, time) => {
+  await page.locator(`.nx-stage path[role="button"][aria-label^="${name}"]`).focus()
+  await page.waitForTimeout(80)
+  return page
+    .locator('.pri-lbl')
+    .filter({ hasText: time })
+    .evaluate((label) => {
+      const box = (element) => {
+        const rect = element.getBBox()
+        return {
+          text: element.textContent,
+          left: rect.x,
+          right: rect.x + rect.width,
+          top: rect.y,
+          bottom: rect.y + rect.height,
+        }
+      }
+      return {
+        lines: [...label.querySelectorAll('tspan')].map(box),
+        twelve: box([...document.querySelectorAll('.nx-num')].find((n) => n.textContent === '12')),
+      }
+    })
+}
+const overlaps = (a, b) =>
+  a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top
+const assertRevealLines = (reveal) => {
+  for (let index = 1; index < reveal.lines.length; index++) {
+    assert(
+      reveal.lines[index - 1].bottom <= reveal.lines[index].top,
+      `reveal lines stay separate: ${JSON.stringify(reveal.lines)}`
+    )
+  }
+}
+const lunchReveal = await revealFor('Lunch', '@ 13:00')
+assert(
+  lunchReveal.lines
+    .slice(0, -1)
+    .map((line) => line.text)
+    .join(' ') === 'Lunch, away from screen',
+  `reveal keeps whole words: ${JSON.stringify(lunchReveal.lines)}`
+)
+assertRevealLines(lunchReveal)
+await page.screenshot({ path: path.join(outDir, 'focusview-reveal.png') })
+const breatherReveal = await revealFor('Breather', '@ 12:00')
+assertRevealLines(breatherReveal)
+assert(
+  !overlaps(breatherReveal.lines.at(-1), breatherReveal.twelve),
+  `reveal time stays clear of the 12 numeral: ${JSON.stringify(breatherReveal)}`
+)
+const standupReveal = await revealFor('Team standup', '@ 11:30')
+assertRevealLines(standupReveal)
+const standupTime = standupReveal.lines.at(-1)
+const standupGap = Math.max(
+  standupReveal.twelve.top - standupTime.bottom,
+  standupTime.top - standupReveal.twelve.bottom,
+  standupReveal.twelve.left - standupTime.right,
+  standupTime.left - standupReveal.twelve.right
+)
+assert(standupGap >= 2, `standup time leaves 2px clear of 12: ${JSON.stringify(standupReveal)}`)
+
+const hiddenReply = page.locator('.pri-lbl').filter({ hasText: 'Reply to Sam' })
+assert((await hiddenReply.count()) === 0, 'the readable fit rule hides the Reply label at rest')
+await page.locator('.nx-stage path[role="button"][aria-label^="Reply to Sam"]').focus()
+await page.waitForFunction(
+  () => getComputedStyle(document.querySelector('.pri-readout')).opacity === '1'
+)
+assert((await hiddenReply.count()) === 0, 'a fit-hidden label stays hidden on keyboard focus')
+const keyboardReadout = await page.locator('.pri-readout').textContent()
+assert(
+  keyboardReadout?.includes('14:30') &&
+    keyboardReadout.includes('15:00') &&
+    keyboardReadout.includes('Reply to Sam'),
+  'keyboard focus drives the same range and title readout as hover'
+)
+await page.mouse.move(1000, 100)
+await page.keyboard.press('Tab')
+await page.waitForFunction(
+  () => getComputedStyle(document.querySelector('.pri-readout')).opacity === '0'
+)
+assert((await hiddenReply.count()) === 0, 'leaving arc focus restores the idle dial')
+
+const keyboard = await page.locator('.focus-row').evaluateAll((rows) =>
+  rows.map((row) => ({
+    tabIndex: row.tabIndex,
+    label: row.getAttribute('aria-label') ?? '',
+  }))
+)
+assert(keyboard.length === arcCount, 'every dial block also has a day row')
+assert(
+  keyboard.filter((row) => row.tabIndex === 0).length === 1 &&
+    keyboard.every((row) => row.tabIndex <= 0 && /\d{1,2}:\d{2}/.test(row.label)),
+  'one roving tab stop and every row announces its time'
+)
+await page.locator('.focus-row[tabindex="0"]').focus()
+await page.keyboard.press('ArrowDown')
+await page.waitForFunction(() => document.activeElement?.getAttribute('tabindex') === '0')
+assert(
+  await page.locator('.focus-row[tabindex="0"]').evaluate((row) => row === document.activeElement),
+  'arrow keys move the row tab stop'
+)
+
+const nowInView = await page.locator('.focus-row.current').evaluate((row) => {
+  const list = row.closest('.focus-day-list').getBoundingClientRect()
+  const rect = row.getBoundingClientRect()
+  return rect.top >= list.top - 1 && rect.bottom <= list.bottom + 1
+})
+assert(nowInView, 'NOW row is visible inside the faded list window')
+await page.screenshot({ path: path.join(outDir, 'focusview-1440.png') })
+
+await page.setViewportSize({ width: 960, height: 1080 })
+await page.waitForSelector('.focus-view[data-mode="list"]')
+assert((await page.locator('.nx-stage').count()) === 0, 'half-screen list mode hides the dial')
+assert(await page.locator('.focus-now-title').isVisible(), 'half-screen panel remains')
+assert((await page.locator('.focus-row').count()) === arcCount, 'half-screen keeps every row')
+await page.locator('.focus-list-day button').first().click()
+await page.waitForFunction(() =>
+  document.querySelector('.focus-now-eyebrow')?.textContent?.includes('SEP 15')
+)
+assert(
+  (await page.locator('.focus-now-left').textContent()) === 'on this day',
+  'list mode describes the selected past day without a live countdown'
+)
+await page.locator('.focus-list-today').click()
+await page.waitForFunction(() =>
+  document.querySelector('.focus-now-eyebrow')?.textContent?.startsWith('NOW')
+)
+await page.screenshot({ path: path.join(outDir, 'focusview-half.png') })
+
+const openAt = async (time) => {
+  await page.goto(clockUrl(base, time))
+  await page.waitForSelector('.focus-view')
+  await page.evaluate(() => window.__mewConfigure?.({ hasSeenOnboarding: true }))
+  await page.waitForSelector('.ob-scrim', { state: 'detached', timeout: 5000 }).catch(() => {})
+  await page.waitForSelector('.focus-now-title')
+  await page.waitForTimeout(1400)
+}
+
+await page.setViewportSize({ width: 1440, height: 600 })
+await openAt('10:05')
+await page.waitForSelector('.focus-view[data-mode="list"]')
+assert(
+  await page.locator('.focus-day-list').evaluate((list) => list.getBoundingClientRect().height > 0),
+  '1440x600 keeps day rows visible'
+)
+assert(
+  await page
+    .locator('.focus-now')
+    .evaluate((panel) => panel.getBoundingClientRect().bottom <= innerHeight),
+  '1440x600 keeps the whole panel in view'
+)
+
+await page.setViewportSize({ width: 1100, height: 500 })
+await page.waitForSelector('.focus-view[data-mode="list"]')
+assert(
+  await page.locator('.focus-day-list').evaluate((list) => list.getBoundingClientRect().height > 0),
+  '1100x500 keeps day rows visible'
+)
+assert(
+  await page
+    .locator('.focus-now')
+    .evaluate((panel) => panel.getBoundingClientRect().bottom <= innerHeight),
+  '1100x500 keeps the whole panel in view'
+)
+await page.screenshot({ path: path.join(outDir, 'focusview-short.png') })
+
+await page.setViewportSize({ width: 1280, height: 720 })
+await page.waitForSelector('.focus-view[data-mode="dial"]')
+assert(
+  await page
+    .locator('.focus-day-list')
+    .evaluate((list) => list.getBoundingClientRect().height >= 115),
+  '1280x720 preserves three compact rows'
+)
+
+await page.setViewportSize({ width: 1920, height: 1080 })
+await openAt('12:12')
+await page.waitForSelector('.focus-view[data-arrangement="side"]')
+const navOverlaps = await page.locator('.navlink').evaluateAll((links) => {
+  const panel = document.querySelector('.focus-now').getBoundingClientRect()
+  return links.filter((link) => {
+    const rect = link.getBoundingClientRect()
+    return (
+      rect.left < panel.right &&
+      rect.right > panel.left &&
+      rect.top < panel.bottom &&
+      rect.bottom > panel.top
+    )
+  }).length
+})
+assert(navOverlaps === 0, 'side layout keeps nav links off the now panel')
+await page.screenshot({ path: path.join(outDir, 'focusview-side.png') })
+
+await page.setViewportSize({ width: 1440, height: 900 })
+await openAt('10:05')
+await page.locator('.nx-day-step.prev').click()
+await page.waitForFunction(() =>
+  document.querySelector('.focus-now-eyebrow')?.textContent?.includes('SEP 15')
+)
+assert(
+  (await page.locator('.focus-now-left').textContent()) === 'on this day',
+  'past day panel uses its date, not TODAY'
+)
+await page.locator('.nx-day-step.next').click()
+await page.locator('.nx-day-step.next').click()
+await page.waitForFunction(() =>
+  document.querySelector('.focus-now-eyebrow')?.textContent?.includes('SEP 17')
+)
+assert(
+  (await page.locator('.focus-now-left').textContent()) === 'on this day',
+  'future day panel uses its date, not NEXT 0:00'
+)
+
+await openAt('12:12')
+for (let index = 0; index < 10; index++) await page.locator('.nx-day-step.prev').click()
+assert(
+  (await page.locator('.focus-now-title').textContent()) === 'A clear day.',
+  'past empty title'
+)
+assert(
+  (await page.locator('.focus-now-meta').count()) === 0 &&
+    (await page.locator('.focus-now-next').count()) === 0,
+  'past empty panel has no second line'
+)
+assert((await page.locator('.focus-day-empty').textContent()) === 'A clear day.', 'past empty list')
+assert(
+  (await page.locator('.clk-center .nx-meta').textContent()) === 'a clear day',
+  'past empty centre'
+)
+await openAt('12:12')
+for (let index = 0; index < 10; index++) await page.locator('.nx-day-step.next').click()
+const futurePanel = await page.locator('.focus-now').textContent()
+assert(
+  futurePanel?.includes('Open time all day') &&
+    futurePanel.includes('Room for whatever you choose.'),
+  'future empty panel keeps open time and choice'
+)
+assert(
+  (await page.locator('.focus-day-empty').textContent()) === 'A clear day — room for what matters.',
+  'future empty list'
+)
+assert(
+  (await page.locator('.clk-center .nx-meta').textContent()) === 'a clear day · open all day',
+  'future empty centre'
+)
+
+await page.setViewportSize({ width: 1440, height: 900 })
+await openAt('11:45')
+await page.waitForSelector('.focus-row.current')
+await page.waitForTimeout(500)
+assert(
+  (await page.locator('.focus-day-list').evaluate((list) => list.scrollTop)) === 0,
+  'initial scroll lands exactly on the row above NOW'
+)
+await page.screenshot({ path: path.join(outDir, 'focusview-initial.png') })
+await openAt('12:12')
+await page.waitForSelector('.focus-next-pill')
+await page.waitForTimeout(100)
+assert(
+  (await page.locator('.focus-day-list').evaluate((list) => list.scrollTop)) === 56,
+  'initial NEXT scroll lands on one past row without a cancelled animation'
+)
+
+await page.setViewportSize({ width: 1100, height: 740 })
+await openAt('10:05')
+const textSizes = await page.locator('.focus-view').evaluate((root) => {
+  const scale = Number(root.style.getPropertyValue('--dial-s'))
+  return ['.nx-num', '.nx-meta', '.pri-demote'].map((selector) => {
+    const element = root.querySelector(selector)
+    return parseFloat(getComputedStyle(element).fontSize) * scale
+  })
+})
+assert(
+  textSizes.every((size) => size >= 9.9),
+  `dial text stays readable: ${textSizes.join(', ')}`
+)
+await page.screenshot({ path: path.join(outDir, 'focusview-compact.png') })
+
+for (const mode of ['readable', 'none', 'all']) {
+  const url = new URL(clockUrl(base, '10:05'))
+  url.searchParams.set('dial', '0.8')
+  url.searchParams.set('dialtext', mode)
+  await page.goto(url.toString())
+  await page.waitForSelector('.focus-view')
+  await page.evaluate(() => window.__mewConfigure?.({ hasSeenOnboarding: true }))
+  await page.waitForTimeout(1400)
+  assert(
+    (await page.locator('.focus-view').getAttribute('data-dial-text')) === mode,
+    `${mode} variant selected`
+  )
+  assert(
+    (await page
+      .locator('.focus-view')
+      .evaluate((root) => root.style.getPropertyValue('--dial-s'))) === '0.8',
+    `${mode} honours dial=0.8`
+  )
+  const variantArcs = page.locator('.nx-stage path[role="button"]')
+  assert((await variantArcs.count()) === arcCount, `${mode} keeps every arc`)
+  if (mode === 'none') {
+    assert((await page.locator('.pri-lbl').count()) === 0, 'none hides arc labels')
+    assert((await page.locator('.nx-num').count()) === 0, 'none hides numerals')
+    assert(
+      (await page.locator('.clk-center').evaluate((center) => getComputedStyle(center).opacity)) ===
+        '0',
+      'none hides centre text'
+    )
+  }
+  const point = await variantArcs.first().evaluate((arc) => {
+    const midpoint = arc.getPointAtLength(arc.getTotalLength() / 2)
+    const screen = new DOMPoint(midpoint.x, midpoint.y).matrixTransform(arc.getScreenCTM())
+    return { x: screen.x, y: screen.y }
+  })
+  await page.mouse.click(point.x, point.y)
+  await page.waitForSelector('.nx-card.center', { state: 'visible' })
+  await page.locator('.nx-card.center .cx').click()
+}
+
+await openAt('9:40')
+await page.locator('.pri-demote').focus()
+await page.keyboard.press('Enter')
+await page.waitForSelector('.focus-now[data-kind="gap"]')
+assert((await page.locator('.focus-row.current').count()) === 0, 'demote clears NOW in the list')
+assert(
+  (await page.locator('.focus-row.next').count()) === 1,
+  'demote selects the next foreground block with the panel rule'
+)
+
+console.log(
+  `focus view: ${arcCount} arcs clickable · panel name/range/time left · NOW visible · ` +
+    `${keyboard.length} keyboard rows · short windows + side nav + initial scroll + text size → ${outDir}`
+)
+await browser.close()
