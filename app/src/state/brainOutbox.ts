@@ -608,11 +608,12 @@ export function createBrainOutbox(deps: BrainSyncDeps): BrainSync {
     }
     /* rows from before origins carry this device's id from now on */
     const taken = new Set(put.map((e) => e.id))
+    const stamped: MemoryEvent[] = []
     for (const e of memory)
-      if (!e.by && !del.has(e.id) && !taken.has(e.id)) put.push({ ...e, by: device })
+      if (!e.by && !del.has(e.id) && !taken.has(e.id)) stamped.push({ ...e, by: device })
 
-    const gone = new Set([...del, ...put.map((e) => e.id)])
-    const memoryAfter = [...memory.filter((e) => !gone.has(e.id)), ...put]
+    const gone = new Set([...del, ...put.map((e) => e.id), ...stamped.map((e) => e.id)])
+    const memoryAfter = [...memory.filter((e) => !gone.has(e.id)), ...put, ...stamped]
     const retiredAfter = { ...retired }
     for (const [k, t] of Object.entries(retiredSet)) {
       if (t === null) delete retiredAfter[k]
@@ -621,7 +622,26 @@ export function createBrainOutbox(deps: BrainSyncDeps): BrainSync {
     const marks = allRefs(memoryAfter, retiredAfter).map((ref) =>
       dirtyRow(key, slugOfRef(ref, device), ref, now, now)
     )
-    await s.adopt({ put, del: [...del], retired: retiredSet, base: baseRows, marks, kept: [] })
+    await s.adopt({
+      put: [...put, ...stamped],
+      del: [...del],
+      retired: retiredSet,
+      base: baseRows,
+      marks,
+      kept: [],
+    })
+    /* the store shows it at once, before anything waits on the brain. A row
+       the owner let go while the ledger wrote stays gone: the stamp only
+       touches rows still held (the ledger write came first, so the owner's
+       delete is the later one there too) */
+    if (put.length || del.size || stamped.length || notes.length)
+      deps.adopt?.({
+        put,
+        del: [...del],
+        ...(stamped.length ? { stamp: { by: device, ids: stamped.map((e) => e.id) } } : {}),
+        ...(items.length ? { receipt: receiptLine(items) } : {}),
+        notes,
+      })
     /* what an older MEW left under an older slug goes retired there */
     for (const { slug, ref } of leftBehind) {
       if (moved()) return 'wait'
@@ -631,13 +651,6 @@ export function createBrainOutbox(deps: BrainSyncDeps): BrainSync {
       })
     }
     await s.setSyncState(key, { ...state, moving: true })
-    if (put.length || del.size || notes.length)
-      deps.adopt?.({
-        put,
-        del: [...del],
-        ...(items.length ? { receipt: receiptLine(items) } : {}),
-        notes,
-      })
     return 'drain'
   }
 
@@ -752,7 +765,13 @@ export function createBrainOutbox(deps: BrainSyncDeps): BrainSync {
     }
     if (state.moving) {
       /* the move wrote mew/meta and stopped before it read it back, or
-         another device moved this brain in meanwhile: either way it is done */
+         another device moved this brain in meanwhile: either way it is done.
+         What the move sent is no agreed base: another device moving at the
+         same time may have put its older copy over it. So what landed goes,
+         and this first reconcile weighs every page by date, as a device
+         joining a brain moved in elsewhere does (a page that matches
+         settles without a send) */
+      await reseed(key, device)
       const { moving: _, ...rest } = state
       state = rest
       await s.setSyncState(key, { ...state, brainId: meta.brainId, readOnly: false })

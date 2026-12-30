@@ -9128,7 +9128,7 @@ export const useMew = create<MewState>((set, get) => {
       applyPriorityOrder(want, `priorities: ${want.join(', ')}`)
       markUndoLeft()
     },
-    adoptBrainRecords({ put, del, receipt, notes }) {
+    adoptBrainRecords({ put, del, stamp, receipt, notes }) {
       /* MEMORY S4: the rows are already on the device (the reconcile wrote
          them in one transaction), so this shows them. A change the owner can
          see is undoable like the forget above: snapshot before, mark after,
@@ -9147,6 +9147,12 @@ export const useMew = create<MewState>((set, get) => {
         }
         set({ memory })
         if (receipt) markUndoLeft()
+      }
+      if (stamp?.ids.length) {
+        const ids = new Set(stamp.ids)
+        set((s) => ({
+          memory: s.memory.map((e) => (ids.has(e.id) && !e.by ? { ...e, by: stamp.by } : e)),
+        }))
       }
       if (receipt)
         msgs.push(choicesMsg(receipt, [{ id: 'undo', label: 'undo that', reply: 'undo that' }]))

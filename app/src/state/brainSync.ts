@@ -158,6 +158,10 @@ export interface BrainAdoption {
   put: MemoryEvent[]
   /** ids of rows to let go */
   del: string[]
+  /** rows from before origins that carry this device's id from now on
+      (MEMORY S6): only a row still held takes it; a row let go meanwhile
+      stays gone */
+  stamp?: { by: string; ids: string[] }
   /** the one receipt line; absent when nothing that applies changed */
   receipt?: string
   /** pages left exactly as the brain holds them, or a brain left as it is */

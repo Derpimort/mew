@@ -57,7 +57,17 @@ const h = vi.hoisted(() => ({
   /* what writing the safety backup comes to: kept, could not, or no disk */
   safetyKept: true as boolean | null,
   safety: null as string | null,
+  /* the move waits here once: after its ledger write ('adopt'), or at the
+     put of this slug; `go` lets it on */
+  holdAt: null as string | null,
+  go: null as (() => void) | null,
 }))
+/* the move reaches the hold, and waits there until the test lets it on */
+const holdHere = (at: string) => {
+  if (h.holdAt !== at) return
+  h.holdAt = null
+  return new Promise<void>((resolve) => (h.go = resolve))
+}
 
 /* a backup holds memory (the shape exportJson writes) */
 vi.mock('../../adapters/storage', () => {
@@ -74,13 +84,22 @@ vi.mock('../../adapters/brain/syncStore', async (importOriginal) => {
   const real = await importOriginal<typeof import('../../adapters/brain/syncStore')>()
   return {
     ...real,
-    createDexieOutboxLedger: () =>
-      real.createMemoryOutboxLedger({
+    createDexieOutboxLedger: () => {
+      const ledger = real.createMemoryOutboxLedger({
         memory: fakeDb.memory as Map<string, MemoryEvent>,
         dirty: h.dirty,
         base: h.base,
         kv: h.kv,
-      }),
+      })
+      /* a transaction is written before its promise resolves */
+      return {
+        ...ledger,
+        async adopt(batch: Parameters<typeof ledger.adopt>[0]) {
+          await ledger.adopt(batch)
+          await holdHere('adopt')
+        },
+      }
+    },
   }
 })
 vi.mock('../../adapters/desktop', () => ({
@@ -111,6 +130,7 @@ vi.mock('../../adapters/brain/gbrainHttp', () => {
       async putRecord(page: BrainRecordPage) {
         await answer()
         if (!cfg.enabled()) throw new Error('brain is not enabled')
+        await holdHere(page.slug)
         h.calls.push(`put ${page.slug}`)
         const was = h.pages.get(page.slug)
         if (was?.body === page.body) return
@@ -333,6 +353,8 @@ beforeEach(() => {
   h.tauri = true
   h.safetyKept = true
   h.safety = null
+  h.holdAt = null
+  h.go = null
 })
 afterEach(() => {
   vi.clearAllTimers()
@@ -463,6 +485,37 @@ describe('MEMORY S6 — the move into a brain with no mew/meta', () => {
       expect({ k, ...holdings() }).toEqual({ k, ...done })
       expect(mewSaid(RECEIPT).length, `receipts when stopped at call ${k}`).toBe(1)
       expect(writes()[0], `the first write when stopped at call ${k}`).toBe('safety backup')
+    }
+  })
+
+  it('a rule let go while the move waits on the brain stays let go, here and there', async () => {
+    /* the move waits once its ledger write is in, or at the put that lets
+       an older slug go; meanwhile the owner forgets a rule told before origins */
+    for (const at of ['adopt', learnedRulePage(CAFE).slug]) {
+      h.dirty.clear()
+      h.base.clear()
+      for (const key of [...h.kv.keys()]) if (key !== 'deviceId') h.kv.delete(key)
+      h.pages.clear()
+      plantRc1()
+      h.holdAt = at
+      await boot()
+      expect(h.go, at).not.toBeNull()
+      useMew.getState().forgetRule(STANDUP.match)
+      h.go!()
+      await run(10_000)
+
+      expect(
+        memory()
+          .filter((e) => e.rule?.match === STANDUP.match)
+          .map((e) => e.kind),
+        at
+      ).toEqual(['dismissed_rule'])
+      expect([...fakeDb.memory.keys()], at).not.toContain('r-standup')
+      expect(onBrain(ruleSlug(STANDUP)), at).toMatchObject({ status: 'dismissed' })
+      /* the rest moved as it does: every row carries this device's id */
+      for (const e of memory()) expect(e.by, `${at} ${e.id}`).toBe(device())
+      expect(onBrain(META_SLUG), at).toMatchObject({ rec: 'meta' })
+      h.go = null
     }
   })
 

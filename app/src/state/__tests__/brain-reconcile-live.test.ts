@@ -148,6 +148,9 @@ describe.skipIf(!LIVE)('the reconcile, live on the pinned gbrain', () => {
         migratedAt: Date.now(),
       })
     )
+    /* a launch's first sync reads mew/meta; pages go to a brain once it has
+       (MEMORY S6) */
+    await outbox.reconcile()
   })
   afterAll(() => setBrainRecords(false))
 
