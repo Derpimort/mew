@@ -203,7 +203,9 @@ describe('task 171 (C): a settings write while a restore lands', () => {
       await device({})
       const { useMew, writesSettled } = await launch()
       hook.at = at
-      hook.run = () => useMew.getState().updateSettings({ browserMirror: true })
+      /* the default and the backup's are both on: the change is one
+         neither row holds, so only a change laid on the row reads off */
+      hook.run = () => useMew.getState().updateSettings({ browserMirror: false })
       expect(await useMew.getState().importData(BACKUP)).toBe('restored')
       await writesSettled()
 
@@ -213,7 +215,7 @@ describe('task 171 (C): a settings write while a restore lands', () => {
         expect(s.mewName, 'the backup’s name').toBe('Mochi')
         expect(s.briefMin).toBe(25)
         expect(s.quietHours).toEqual({ startMin: 20 * 60, endMin: 7 * 60 })
-        expect(s.browserMirror, 'the change made during the landing').toBe(true)
+        expect(s.browserMirror, 'the change made during the landing').toBe(false)
       }
       /* and the next start reads the same */
       const next = await launch()
