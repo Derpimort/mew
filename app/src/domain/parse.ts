@@ -14,7 +14,8 @@ import {
   weekdayOffset,
 } from './time'
 import { parseClockRange } from './split'
-import { parseBudget, parseFlex, parsePlannerPref, parsePriorityList, plainRule } from './planPrefs'
+import { parseBudget, parseFlex, parsePlannerPref, parsePriorityList } from './planPrefs'
+import { plainRule } from './plainRules'
 import { inferTag } from './parseWords'
 
 /* PERF 8 (task 119): the root tag and the onboarding box's ask stay in the
