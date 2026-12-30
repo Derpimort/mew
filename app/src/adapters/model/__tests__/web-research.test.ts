@@ -27,6 +27,15 @@ import { searchRefusalsVersion, subscribeSearchRefusals } from '../searchRefusal
 import { DEFAULT_SETTINGS } from '../../../domain/types'
 import type { ConverseChunk, ToolExecutor, WeekContext } from '../types'
 import type { SourceRef } from '../../../domain/types'
+import {
+  anthropicSse,
+  citedText,
+  finish,
+  searchBlocks,
+  start,
+  textTurn,
+  type Ev,
+} from './anthropicSse'
 
 const ctx: WeekContext = {
   todayKey: '2026-06-18',
@@ -603,72 +612,7 @@ describe('the guidance and the Settings line', () => {
   })
 })
 
-/* ── Anthropic Messages SSE fixtures ──────────────────────────────────── */
-
-type Ev = Record<string, unknown>
-
-function anthropicSse(events: Ev[]): Response {
-  const enc = new TextEncoder()
-  return new Response(
-    new ReadableStream({
-      start(c) {
-        for (const e of events)
-          c.enqueue(enc.encode(`event: ${String(e.type)}\ndata: ${JSON.stringify(e)}\n\n`))
-        c.close()
-      },
-    }),
-    { status: 200, headers: { 'content-type': 'text/event-stream' } }
-  )
-}
-
-const start = (): Ev => ({
-  type: 'message_start',
-  message: {
-    id: 'msg_1',
-    model: 'claude-sonnet-5',
-    role: 'assistant',
-    content: [],
-    usage: { input_tokens: 10 },
-  },
-})
-
-const finish = (reason: string): Ev[] => [
-  { type: 'message_delta', delta: { stop_reason: reason }, usage: { output_tokens: 5 } },
-  { type: 'message_stop' },
-]
-
-/** one hosted search: the call, then its results, at block indexes i and i+1 */
-function searchBlocks(i: number, id: string, hits: { url: string; title: string }[]): Ev[] {
-  return [
-    {
-      type: 'content_block_start',
-      index: i,
-      content_block: {
-        type: 'server_tool_use',
-        id,
-        name: 'web_search',
-        input: { query: 'focus length' },
-      },
-    },
-    { type: 'content_block_stop', index: i },
-    {
-      type: 'content_block_start',
-      index: i + 1,
-      content_block: {
-        type: 'web_search_tool_result',
-        tool_use_id: id,
-        content: hits.map((h) => ({
-          type: 'web_search_result',
-          url: h.url,
-          title: h.title,
-          encrypted_content: 'enc',
-          page_age: null,
-        })),
-      },
-    },
-    { type: 'content_block_stop', index: i + 1 },
-  ]
-}
+/* ── Anthropic Messages SSE fixtures: anthropicSse.ts ──────────────────── */
 
 /** a step that runs `n` hosted searches, then calls MEW's list_blocks */
 function searchTurn(n: number, id: string): Ev[] {
@@ -694,33 +638,6 @@ function searchTurn(n: number, id: string): Ev[] {
     { type: 'content_block_stop', index: t },
     ...finish('tool_use'),
   ]
-}
-
-/** a text block at index i whose words cite the given pages */
-function citedText(i: number, text: string, cites: { url: string; title: string }[]): Ev[] {
-  return [
-    { type: 'content_block_start', index: i, content_block: { type: 'text', text: '' } },
-    { type: 'content_block_delta', index: i, delta: { type: 'text_delta', text } },
-    ...cites.map((c) => ({
-      type: 'content_block_delta',
-      index: i,
-      delta: {
-        type: 'citations_delta',
-        citation: {
-          type: 'web_search_result_location',
-          cited_text: text,
-          url: c.url,
-          title: c.title,
-          encrypted_index: 'idx',
-        },
-      },
-    })),
-    { type: 'content_block_stop', index: i },
-  ]
-}
-
-function textTurn(text: string): Ev[] {
-  return [start(), ...citedText(0, text, []), ...finish('end_turn')]
 }
 
 /* ── an OpenAI Responses SSE fixture: one message, then completed ─────── */

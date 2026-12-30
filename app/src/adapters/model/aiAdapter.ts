@@ -19,6 +19,7 @@ import {
   tool,
   jsonSchema,
   isStepCount,
+  wrapLanguageModel,
   type LanguageModel,
   type Tool,
 } from 'ai'
@@ -26,6 +27,7 @@ import type { PlanMode } from '../../domain/types'
 import type { ChatTurn, ConverseChunk, ModelPort, ToolExecutor, WeekContext } from './types'
 import { contextBlock, MEW_VOICE } from './types'
 import { mewTools, runTool } from './tools'
+import { isWebPart, searchWatch } from './webGate'
 import { PROVIDER_CONTRACT, anthropicThinking } from './contract'
 import { logger } from '../logger'
 import { noteChatGptPlanError } from './planState'
@@ -211,6 +213,15 @@ export function createAiAdapter(spec: AiAdapterSpec): ModelPort {
          context, so every model (local ones included) answers from it */
         const context = `${contextBlock(ctx)}${evidenceNote(thread)}`
         const sources = sourceCollector()
+        /* SEC 3: from the turn's first web result, every page its search returned,
+           each time that list grows: a link in the reply opens only to these */
+        let linkableSent = -1
+        const linkableNow = function* (): Generator<ConverseChunk> {
+          const urls = sources.returned()
+          if (urls.length === linkableSent) return
+          linkableSent = urls.length
+          yield { linkable: urls }
+        }
         /* the reply's words, so a keyed answer that quotes the evidence table
            can pin its paper when the provider returned no pages */
         let replyText = ''
@@ -242,7 +253,13 @@ export function createAiAdapter(spec: AiAdapterSpec): ModelPort {
           })
         }
         const result = streamText({
-          model,
+          /* SEC 3: the watch marks the turn searched as the provider's stream
+             passes its first web result, before the SDK runs a tool called
+             after it; runTool then offers each change instead of making it */
+          model: wrapLanguageModel({
+            model,
+            middleware: searchWatch(() => exec.markSearched?.()),
+          }),
           /* Anthropic prompt caching (#153): the frozen MEW_VOICE gets the cache
            breakpoint — on Anthropic's wire the prefix INCLUDING the tool
            definitions up to that block is cached, and the per-turn context
@@ -403,6 +420,7 @@ export function createAiAdapter(spec: AiAdapterSpec): ModelPort {
                 finishReason = part.finishReason
                 break
             }
+            if (isWebPart(part)) yield* linkableNow()
           }
           yield* epilogue()
           return
@@ -462,6 +480,7 @@ export function createAiAdapter(spec: AiAdapterSpec): ModelPort {
               finishReason = part.finishReason
               break
           }
+          if (isWebPart(part)) yield* linkableNow()
         }
         // a thinking-only turn (no text, no tool) still surfaces its plan
         yield* flushReasoning()

@@ -181,7 +181,12 @@ type SourcePart = {
 /** Gathers a turn's `source` parts into the sources row: http(s) pages only,
     one per URL, at most MAX_SOURCES. Pages the reply cites come first; a turn
     that searched but cited nothing shows the pages its searches returned. */
-export function sourceCollector(): { add(part: SourcePart): void; take(): SourceRef[] } {
+export function sourceCollector(): {
+  add(part: SourcePart): void
+  take(): SourceRef[]
+  /** every page the turn's search returned or cited, once each (SEC 3) */
+  returned(): string[]
+} {
   const cited = new Map<string, SourceRef>()
   const found = new Map<string, SourceRef>()
   return {
@@ -198,6 +203,9 @@ export function sourceCollector(): { add(part: SourcePart): void; take(): Source
     take() {
       const pick = cited.size ? cited : found
       return [...pick.values()].slice(0, MAX_SOURCES)
+    },
+    returned() {
+      return [...new Set([...found.keys(), ...cited.keys()])]
     },
   }
 }
