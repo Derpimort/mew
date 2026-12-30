@@ -456,12 +456,17 @@ describe('PLANNER slice 0 — store.ts (and its executors, executors.ts) gives a
            shows it: the same options, fewer (a view; the stored row keeps
            them all) */
         const narrowsTheView = where === 'wayBackHere'
+        /* task 197: a line can offer two ways back; the one whose copy is
+           gone gives up its own options and the other's stay: the same
+           options, fewer, stored */
+        const dropsAGoneWayBack = where === 'dropPutBackChip'
         if (
           where !== 'choicesMsg' &&
           where !== 'scenariosMsg' &&
           !marksAPick &&
           !fillsPreviews &&
-          !narrowsTheView
+          !narrowsTheView &&
+          !dropsAGoneWayBack
         )
           stray.push(text)
       }
@@ -473,6 +478,7 @@ describe('PLANNER slice 0 — store.ts (and its executors, executors.ts) gives a
     expect(seen.filter((s) => s.startsWith('scenariosMsg')).length).toBe(1)
     expect(seen.filter((s) => s.startsWith('refillUnreadPreviews')).length).toBe(1)
     expect(seen.filter((s) => s.startsWith('wayBackHere')).length).toBe(1)
+    expect(seen.filter((s) => s.startsWith('dropPutBackChip')).length).toBe(1)
     expect(seen.length).toBeGreaterThanOrEqual(4)
     expect(stray).toEqual([])
   })
