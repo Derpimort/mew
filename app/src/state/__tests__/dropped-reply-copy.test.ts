@@ -189,7 +189,7 @@ describe('a dropped reply reads as a hiccup, handled — never "unreachable", ne
     await say('hello pixie')
     expect(modelCalls.filter((u) => u.includes('11434'))).toHaveLength(1) // one request, no retry
     expect(notes()).toEqual([DROPPED])
-    expect(notes().join()).not.toMatch(/I retried|couldn't reach|busy/)
+    expect(notes().join()).not.toMatch(/I retried|couldn't reach|out of reach|busy/)
     // graceful degradation: the rules floor still answered the turn
     expect(mewLines().some((b) => !b.startsWith('('))).toBe(true)
   })

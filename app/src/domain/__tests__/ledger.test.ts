@@ -98,7 +98,7 @@ describe('PLANNER slice 3 — the budget ledger', () => {
     const weekends = ledgerLine([], 'partner time', { ...spec, days: ['sat', 'sun'] }, WEEK, WED)
     expect(weekends.shortDays.map((d) => d.dayKey)).toEqual([WEEK[5], WEEK[6]])
     expect(weekends.line).toBe(
-      'partner time: nothing planned yet this week — two days ahead still want their daily 1h'
+      'partner time: ready to plan this week — two days ahead still want their daily 1h'
     )
   })
 
@@ -129,7 +129,7 @@ describe('PLANNER slice 3 — the budget ledger', () => {
     )
     expect(l).toMatchObject({ done: 0, planned: 0, toFloor: 420, daysLeft: 7, perDayNeededMin: 60 })
     expect(l.line).toBe(
-      'partner time: nothing planned yet this week — 7h more reaches your 7h floor, about 1h a day over the seven days left'
+      'partner time: ready to plan this week — 7h more reaches your 7h floor, about 1h a day over the seven days left'
     )
     /* the last day of the week: whatever is left lands on it */
     expect(
