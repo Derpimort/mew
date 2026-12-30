@@ -3030,3 +3030,21 @@
   gap: 8px;
   margin-top: 10px;
 }
+
+/* MEMORY S6: the memory card's small words on a soft tint (its chips and the
+   "let go" rows). In white an accent alone sits just under 4.5:1 on its own
+   tint, so the words deepen toward ink there; carbon keeps the accent. The
+   date on a tint moves a step toward ink in both themes.
+   colorContrast.test.ts holds every pet to 4.5:1 in both themes. */
+.set-card[data-card='memory'] {
+  --mem-teal: var(--teal);
+  --mem-ice: var(--ice);
+  --mem-gold: var(--gold);
+  --mem-muted: color-mix(in srgb, var(--muted) 75%, var(--ink));
+}
+.sys--light .set-card[data-card='memory'] {
+  --mem-teal: color-mix(in srgb, var(--teal) 75%, var(--ink));
+  --mem-ice: color-mix(in srgb, var(--ice) 75%, var(--ink));
+  --mem-gold: color-mix(in srgb, var(--gold) 75%, var(--ink));
+  --mem-muted: color-mix(in srgb, var(--muted) 75%, var(--ink));
+}

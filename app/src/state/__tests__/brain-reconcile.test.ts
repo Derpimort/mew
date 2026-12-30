@@ -163,6 +163,8 @@ vi.mock('../../adapters/model/aiAdapter', () => aiAdapterMock())
 
 import { activePrefsFrom, prefLinesFrom, useMew } from '../store'
 import { setBrainRecords } from '../brainSync'
+import { keptRules, ownDismissals } from '../../ui/components/memoryRecords'
+import { dismissedMatchesFrom } from '../../domain/learn'
 import * as gbrain from '../../adapters/brain/gbrainHttp'
 
 const brainSide = (
@@ -199,7 +201,13 @@ const boot = async (memory: MemoryEvent[] = []) => {
     /* a profile with a week in it (an empty one is seeded fresh) */
     blocks: [REVIEW] as never,
     memory,
-    settings: { sustenance: 'off', brainEnabled: true, brainUrl: BRAIN } as never,
+    /* your own gbrain, and you said yes to keeping memory there (S6 asks once) */
+    settings: {
+      sustenance: 'off',
+      brainEnabled: true,
+      brainUrl: BRAIN,
+      brainRecords: true,
+    } as never,
     pristine,
   })
   await run(0)
@@ -237,6 +245,9 @@ const mewSaid = (re: RegExp) =>
 const placed = (title: RegExp) =>
   useMew.getState().blocks.find((b) => b.dayKey === TOMORROW && title.test(b.title))
 const rule = (match: string, durationMin = 30): LearnedRule => ({ match, durationMin })
+/* what Settings offers back (MEMORY S6), as of `at` */
+const offeredBack = async (at: number) =>
+  keptRules(await useMew.getState().keptRules(), memory(), at)
 
 /* the outbox loads on first use; a module load is real time, which fake
    timers cannot advance, so it loads once here, as a running app has it */
@@ -496,13 +507,18 @@ describe('MEMORY S4 — reconcile', () => {
     expect(mewSaid(/^From your brain/).map((m) => m.body)).toEqual([
       'From your brain: let go of gym, whose page was deleted there. I plan with that from now on; say "undo that" to keep what I had.',
     ])
-    /* the rule's rows are kept on the device for the undo */
+    /* the rule's rows are kept on the device for the undo, and Settings
+       offers it back for 30 days (MEMORY S6) */
     expect(fakeDb.memory.get(pref.id)).toBeDefined()
+    expect((await offeredBack(deletedAt)).map((k) => [k.match, k.value, k.when])).toEqual([
+      ['gym', 'starts 07:00', 'let go today'],
+    ])
     expect(h.calls.filter((c) => c.endsWith(slug))).toEqual([`put ${slug}`])
 
     /* undo brings the rule back here, and on the brain: restored before the put */
     await say('undo that')
     expect(activePrefsFrom(memory(), null)).toEqual([pref.pref])
+    expect(await offeredBack(deletedAt)).toEqual([])
     await run(2_000)
     expect(h.calls.filter((c) => c.endsWith(slug))).toEqual([
       `put ${slug}`,
@@ -511,6 +527,102 @@ describe('MEMORY S4 — reconcile', () => {
     ])
     expect(h.pages.get(slug)!.deletedAt).toBeNull()
     expect(onBrain(slug)).toMatchObject({ status: 'active', event: { id: pref.id } })
+  })
+
+  it('a page deleted in gbrain by a clock behind this one is still a forget, and the line says so truly', async () => {
+    const { pref, slug } = await gymAtSeven()
+
+    /* the brain's clock runs a minute behind: its delete is dated before
+       the rule it let go */
+    brainSide.softDelete(slug)
+    h.pages.get(slug)!.deletedAt = pref.ts - 60_000
+    await relaunch()
+
+    /* the page held this device's copy when it was deleted: the rule goes,
+       dated just after that copy, and the one line says what happened */
+    expect(activePrefsFrom(memory(), null)).toEqual([])
+    expect(newest('forgotten_pref')).toMatchObject({ ts: pref.ts + 1, pref: { match: 'gym' } })
+    expect(mewSaid(/^From your brain/).map((m) => m.body)).toEqual([
+      'From your brain: let go of gym, whose page was deleted there. I plan with that from now on; say "undo that" to keep what I had.',
+    ])
+    expect((await offeredBack(pref.ts + 1)).map((k) => k.match)).toEqual(['gym'])
+    await say('add gym tomorrow')
+    expect(placed(/gym/i)?.startMin).not.toBe(7 * 60)
+
+    /* and the next sync agrees: nothing more is said or sent */
+    const calls = h.calls.length
+    await nextSync()
+    expect(mewSaid(/^From your brain/)).toHaveLength(1)
+    expect(
+      h.calls.slice(calls).filter((c) => c.startsWith('put') || c.startsWith('restore'))
+    ).toEqual([])
+  })
+
+  it('a learned rule whose page was deleted in gbrain comes back with one tap from Settings', async () => {
+    await boot()
+    useMew.getState().confirmTaskRule(rule('deep work', 90))
+    await run(2_000)
+    const learned = newest('learned_rule')
+    const slug = pageOf(learned)
+    expect(onBrain(slug)).toMatchObject({ status: 'active' })
+
+    brainSide.softDelete(slug)
+    const deletedAt = h.pages.get(slug)!.deletedAt!
+    await relaunch()
+    expect(memory().some((e) => e.kind === 'learned_rule')).toBe(false)
+    const [back, ...more] = await offeredBack(deletedAt)
+    expect(more).toEqual([])
+    expect(back).toMatchObject({
+      match: 'deep work',
+      value: '90 min',
+      when: 'let go today',
+      rule: rule('deep work', 90),
+    })
+    /* past 30 days it is no longer offered */
+    expect(await offeredBack(deletedAt + 31 * 86_400_000)).toEqual([])
+
+    /* one tap: confirmed again, off the "not learning" list, and the page is
+       live in the brain again (restored before the put) */
+    useMew.getState().bringBackRule(back)
+    await run(2_000)
+    expect(
+      memory()
+        .filter((e) => e.kind === 'learned_rule')
+        .map((e) => e.rule)
+    ).toEqual([rule('deep work', 90)])
+    expect(memory().some((e) => e.kind === 'dismissed_rule')).toBe(false)
+    expect(h.pages.get(slug)!.deletedAt).toBeNull()
+    expect(onBrain(slug)).toMatchObject({
+      status: 'active',
+      event: { rule: rule('deep work', 90) },
+    })
+    expect(await offeredBack(deletedAt)).toEqual([])
+  })
+
+  it("a learned rule a delete in the brain let go is not listed as the owner's call, also after a restore onto another machine", async () => {
+    await boot()
+    useMew.getState().confirmTaskRule(rule('deep work', 90))
+    await run(2_000)
+    brainSide.softDelete(pageOf(newest('learned_rule')))
+    await relaunch()
+    /* what Settings lists under "not learning" */
+    const notLearning = async () =>
+      ownDismissals(dismissedMatchesFrom(memory()), await useMew.getState().keptRules(), memory())
+    expect(dismissedMatchesFrom(memory())).toEqual(['deep work'])
+    expect(await notLearning()).toEqual([])
+
+    /* the backup carries the dismissal and not the ledger: another machine,
+       with its own empty ledger, restores it */
+    const backup = await useMew.getState().exportData()
+    h.dirty.clear()
+    h.base.clear()
+    h.kv.clear()
+    await boot()
+    await useMew.getState().importData(backup)
+    await run(2_000)
+    expect(await useMew.getState().keptRules()).toEqual([])
+    expect(dismissedMatchesFrom(memory())).toEqual(['deep work'])
+    expect(await notLearning()).toEqual([])
   })
 
   it('a rule removed here while the ledger could not mark it reaches the brain let go, dated when it landed', async () => {
@@ -589,6 +701,10 @@ describe('MEMORY S4 — reconcile', () => {
     expect(activePrefsFrom(memory(), null)).toEqual([pref.pref])
     expect(onBrain(slug)).toMatchObject({ status: 'active', event: { id: pref.id } })
     expect(mewSaid(/^From your brain/)).toEqual([])
+    /* MEMORY S6: one line, and it says where the brain's pages stand */
+    expect(mewSaid(/^Restored —/).map((m) => m.body)).toEqual([
+      "Restored — the week, captures, chat, and memory are back. Your brain's pages for these records now match this backup. Keys stay per-device; check Settings if the brain needs one.",
+    ])
 
     /* the brain now holds what MEW holds: the next sync agrees */
     await nextSync()
@@ -611,6 +727,9 @@ describe('MEMORY S4 — reconcile', () => {
     await useMew.getState().importData(backup)
     await run(60_000)
     expect(onBrain(slug)).toMatchObject({ event: { pref: { value: 'starts 08:00' } } })
+    expect(mewSaid(/^Restored —/).map((m) => m.body)).toEqual([
+      "Restored — the week, captures, chat, and memory are back. Your brain's pages for these records follow as soon as it answers. Keys stay per-device; check Settings if the brain needs one.",
+    ])
 
     useMew.getState().updateSettings({ brainEnabled: true })
     await run(2_000)

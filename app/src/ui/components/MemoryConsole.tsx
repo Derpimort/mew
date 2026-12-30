@@ -9,11 +9,13 @@
    The store wiring lives in SettingsPage (MemoryConsoleFromStore); this
    component never reads the store, so it stays a pinnable skin. */
 
-import { useState, type CSSProperties } from 'react'
+import { useEffect, useRef, useState, type CSSProperties } from 'react'
 import type { MemoryConsoleData, StandingRuleView, TaskRuleView } from '../../domain/console'
 import { ruleSource } from '../../domain/console'
 import type { LearnedRule } from '../../domain/prefs'
 import type { PrefPayload, TimeWindow } from '../../domain/types'
+import { Tgl } from '../primitives'
+import { focusAfterBringBack, type KeptRuleView, type RecordsView } from './memoryRecords'
 
 const LABEL: CSSProperties = {
   fontSize: 10,
@@ -29,8 +31,39 @@ const PRIMARY: CSSProperties = { fontSize: 10.5, color: 'var(--gold)' }
 
 const WINDOWS: (TimeWindow | 'any')[] = ['morning', 'afternoon', 'evening', 'any']
 
+/* the words on a tint read 4.5:1 in both themes (--mem-*, components.css) */
+const TINT: Record<'teal' | 'ice' | 'gold', CSSProperties> = {
+  teal: { background: 'var(--teal-soft)', color: 'var(--mem-teal)' },
+  ice: { background: 'var(--ice-soft)', color: 'var(--mem-ice)' },
+  gold: { background: 'var(--gold-soft)', color: 'var(--mem-gold)' },
+}
+/* a rule kept after it was let go: a tinted rounded row, no dividers */
+const KEPT: CSSProperties = {
+  display: 'flex',
+  alignItems: 'center',
+  gap: 12,
+  padding: '8px 12px',
+  marginTop: 6,
+  borderRadius: 10,
+  background: 'var(--ice-soft)',
+}
+const CHIP: CSSProperties = {
+  fontSize: 10.5,
+  fontWeight: 600,
+  padding: '3px 10px',
+  borderRadius: 999,
+  whiteSpace: 'nowrap',
+}
+
 export interface MemoryConsoleProps {
   data: MemoryConsoleData
+  /** MEMORY S6: where memory is kept and its switch; absent where there is
+      no brain to keep it in */
+  records?: RecordsView & { onToggle: () => void }
+  /** MEMORY S6: rules a delete in the brain let go in the last 30 days
+      (keptRules), each with one tap to bring it back */
+  kept?: KeptRuleView[]
+  onBringBack?: (rule: KeptRuleView) => void
   onConfirm: (rule: LearnedRule) => void
   onForget: (match: string) => void
   onReEnable: (match: string) => void
@@ -40,19 +73,55 @@ export interface MemoryConsoleProps {
 
 export function MemoryConsole({
   data,
+  records,
+  kept,
+  onBringBack,
   onConfirm,
   onForget,
   onReEnable,
   onSavePref,
   onForgetPref,
 }: MemoryConsoleProps) {
+  /* a bring-back takes its row away: focus moves on once the card shows it */
+  const card = useRef<HTMLDivElement>(null)
+  const broughtBack = useRef<{ match: string; index: number } | null>(null)
+  useEffect(() => {
+    const was = broughtBack.current
+    if (!was || !card.current) return
+    broughtBack.current = null
+    focusAfterBringBack(card.current, was.match, was.index)
+  }, [kept])
   return (
-    <div className="set-card" data-card="memory">
-      <h2>{data.title}</h2>
+    <div className="set-card" data-card="memory" ref={card}>
+      <h2 tabIndex={-1}>{data.title}</h2>
       <div className="sub">
-        Everything here is learned on this device from what you do and say — see it, correct it, or
-        tell me to forget it. Nothing is sent anywhere.
+        {records?.on
+          ? 'Everything here is learned from what you do and say — see it, correct it, or tell me to forget it. Your brain keeps it, and every change is saved here first.'
+          : records
+            ? 'Everything here is learned on this device from what you do and say — see it, correct it, or tell me to forget it. Your brain still receives a readable copy of your rules and week.'
+            : 'Everything here is learned on this device from what you do and say — see it, correct it, or tell me to forget it. It stays on this device.'}
       </div>
+      {records && (
+        <div
+          data-records={records.phase}
+          style={{ display: 'flex', alignItems: 'center', gap: 12, padding: '10px 0' }}
+        >
+          <div style={{ minWidth: 0 }}>
+            <div style={{ fontSize: 13.5, fontWeight: 600 }}>Where memory is kept</div>
+            <div style={{ fontSize: 11.5, color: 'var(--muted)', marginTop: 1 }}>
+              {records.copy}
+            </div>
+          </div>
+          <div style={{ marginLeft: 'auto', display: 'flex', alignItems: 'center', gap: 8 }}>
+            {records.chip && (
+              <span className="mono" style={{ ...CHIP, ...TINT[records.chip.tone] }}>
+                {records.chip.label}
+              </span>
+            )}
+            <Tgl on={records.on} onToggle={records.onToggle} title="keep memory in your brain" />
+          </div>
+        </div>
+      )}
 
       {data.empty ? (
         <div className="sub" style={{ marginTop: 8 }}>
@@ -169,6 +238,38 @@ export function MemoryConsole({
           )}
         </>
       )}
+
+      {kept && kept.length > 0 && (
+        <>
+          <div className="mono" style={LABEL}>
+            let go, kept for 30 days
+          </div>
+          {kept.map((k, index) => (
+            <div key={`${k.pref?.kind ?? 'learned'}:${k.match}`} data-claim="kept" style={KEPT}>
+              <div style={{ minWidth: 0 }}>
+                <div style={{ fontSize: 13.5, fontWeight: 500 }}>{k.match}</div>
+                <div style={{ fontSize: 11.5, color: 'var(--mem-muted)', marginTop: 1 }}>
+                  {k.value} · {k.when}
+                </div>
+              </div>
+              <button
+                type="button"
+                className="mono"
+                style={{ ...PRIMARY, color: 'var(--mem-gold)', marginLeft: 'auto', flex: 'none' }}
+                onClick={() => {
+                  broughtBack.current = { match: k.match, index }
+                  onBringBack?.(k)
+                }}
+              >
+                bring it back
+              </button>
+            </div>
+          ))}
+          <div style={SRC}>
+            each one stays here for 30 days after it goes, so one tap brings it back.
+          </div>
+        </>
+      )}
     </div>
   )
 }
@@ -198,7 +299,13 @@ function TaskRuleRow({
   }
 
   return (
-    <div data-claim="support" className="set-row" style={{ alignItems: 'flex-start' }}>
+    <div
+      data-claim="support"
+      data-match={r.match}
+      tabIndex={-1}
+      className="set-row"
+      style={{ alignItems: 'flex-start' }}
+    >
       <div style={{ minWidth: 0, flex: 1 }}>
         <div className="rt">{r.title}</div>
         <div className="rs">{r.label}</div>
@@ -306,6 +413,8 @@ function StandingRuleRow({
     <div
       /* #71: a brain-only rule traces to the brain; a local one to your own words */
       data-claim={r.fromBrain ? 'brain' : 'stated'}
+      data-match={r.match}
+      tabIndex={-1}
       className="set-row"
       style={{ alignItems: 'flex-start' }}
     >

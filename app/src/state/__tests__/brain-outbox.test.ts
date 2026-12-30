@@ -109,42 +109,54 @@ vi.mock('../../adapters/desktop', () => ({
   },
 }))
 vi.mock('../../adapters/notify', () => notifyMock())
-vi.mock('../../adapters/brain/gbrainHttp', () => ({
-  createGbrainHttp: (cfg: { url: () => string; enabled: () => boolean }) => ({
-    ...brainMock().createGbrainHttp(),
-    /* no mew/meta: a brain MEW has not moved into, so the reconcile (S4)
-       takes nothing from it and these cases are the outbox alone */
-    restorePage: async () => {},
-    async putRecord(page: BrainPage) {
-      if (!cfg.enabled()) throw new Error('brain is not enabled')
-      /* addressed now, like a request on the wire */
-      const url = cfg.url()
-      if (h.refusing) throw new Error('put_page: connection refused')
-      if (page.slug === h.rejectSlug) throw new BrainRejected('invalid_params', 'put_page refused')
-      h.sends.push({ url, slug: page.slug })
-      if (page.slug === h.holdSlug) {
-        h.holdSlug = null
-        await new Promise<void>((r) => (h.release = r))
-      }
-      if (!h.brains.has(url)) h.brains.set(url, new Map())
-      h.brains.get(url)!.set(page.slug, { body: page.body ?? '' })
-    },
-    async getPage(slug: string) {
-      return h.brains.get(cfg.url())?.get(slug) ?? null
-    },
-    async listChanged() {
-      const pages = [...(h.brains.get(cfg.url())?.keys() ?? [])].sort()
-      return {
-        pages: pages.map((slug) => ({
-          slug,
-          updatedAt: '2026-06-10T00:00:00.000Z',
-          deletedAt: null,
-        })),
-        cursor: pages.length ? '2026-06-10T00:00:00.000Z' : null,
-      }
-    },
-  }),
-}))
+vi.mock('../../adapters/brain/gbrainHttp', async () => {
+  /* a brain MEW has moved into (S6 writes mew/meta), so the move does not
+     run; the feed lists the day and week logs put here (S5b reads them
+     back) and no rule page, so the reconcile (S4) takes nothing and these
+     cases are the outbox alone */
+  const { renderRecord } = await import('../../adapters/brain/recordRender')
+  const { META_SLUG, RECORD_V } = await import('../../adapters/brain/records')
+  const meta = renderRecord({ rec: 'meta', format: RECORD_V, brainId: 'moved-in', migratedAt: 0 })
+  return {
+    createGbrainHttp: (cfg: { url: () => string; enabled: () => boolean }) => ({
+      ...brainMock().createGbrainHttp(),
+      restorePage: async () => {},
+      async putRecord(page: BrainPage) {
+        if (!cfg.enabled()) throw new Error('brain is not enabled')
+        /* addressed now, like a request on the wire */
+        const url = cfg.url()
+        if (h.refusing) throw new Error('put_page: connection refused')
+        if (page.slug === h.rejectSlug)
+          throw new BrainRejected('invalid_params', 'put_page refused')
+        h.sends.push({ url, slug: page.slug })
+        if (page.slug === h.holdSlug) {
+          h.holdSlug = null
+          await new Promise<void>((r) => (h.release = r))
+        }
+        if (!h.brains.has(url)) h.brains.set(url, new Map())
+        h.brains.get(url)!.set(page.slug, { body: page.body ?? '' })
+      },
+      async getPage(slug: string) {
+        if (slug === META_SLUG)
+          return { slug, body: meta.body, updatedAt: '2026-06-01T00:00:00.000Z' }
+        return h.brains.get(cfg.url())?.get(slug) ?? null
+      },
+      async listChanged() {
+        const pages = [...(h.brains.get(cfg.url())?.keys() ?? [])]
+          .filter((slug) => slug.startsWith('mew/log/'))
+          .sort()
+        return {
+          pages: pages.map((slug) => ({
+            slug,
+            updatedAt: '2026-06-10T00:00:00.000Z',
+            deletedAt: null,
+          })),
+          cursor: pages.length ? '2026-06-10T00:00:00.000Z' : null,
+        }
+      },
+    }),
+  }
+})
 vi.mock('../../adapters/model/aiAdapter', () => aiAdapterMock())
 
 import { useMew } from '../store'
@@ -334,13 +346,18 @@ describe('MEMORY S3 — the brain outbox', () => {
     await run(2_000)
     expect(h.sends).toEqual([{ url: SIDECAR.url, slug: pageOf(a) }])
 
-    useMew.getState().updateSettings({ brainEnabled: true, brainUrl: OWN_BRAIN })
+    /* your own gbrain, and you said yes to keeping memory there */
+    useMew
+      .getState()
+      .updateSettings({ brainEnabled: true, brainUrl: OWN_BRAIN, brainRecords: true })
     await run(0)
     h.release!()
     await run(0)
 
-    /* the own brain gets none of the sidecar's queue … */
-    expect(h.brains.get(OWN_BRAIN)).toBeUndefined()
+    /* the own brain was moved into elsewhere (it has mew/meta), so this
+       device joins it: what it holds goes there, under the own brain's key
+       (MEMORY S6) … */
+    for (const ev of [a, b, c]) expect(landed(OWN_BRAIN, pageOf(ev))).toMatchObject({ event: ev })
     /* … and all three stay queued for the sidecar: the one in flight too,
        since a switch mid-send leaves where it landed unknown */
     expect(
@@ -533,8 +550,8 @@ describe('MEMORY S3 — the brain outbox', () => {
   })
 
   it('with the switch off, a new event is exactly what it was', async () => {
-    setBrainRecords(false)
     await boot()
+    useMew.getState().updateSettings({ brainRecords: false })
     useMew.getState().confirmTaskRule(rule('deck polish', 60))
     const learned = newest('learned_rule')
     expect(Object.keys(learned).sort()).toEqual(['dayKey', 'id', 'kind', 'rule', 'ts'])
