@@ -572,6 +572,12 @@ async function offerBackupAtStart(): Promise<void> {
    settings do not come through restoredSettings (the keys rule, the first
    guard, covers the ones that do). */
 let importsLanding = 0
+/** Task 125: run `job` once the page is idle, off the paint path (a short
+    timer where there is no idle callback: WebKit, tests) */
+const whenIdle = (job: () => void) =>
+  typeof requestIdleCallback === 'function'
+    ? requestIdleCallback(job, { timeout: 2_000 })
+    : setTimeout(job, 1_000)
 let backupAfterLanding = false
 async function whileLanding<T>(run: () => Promise<T>): Promise<T> {
   importsLanding++
@@ -3016,6 +3022,10 @@ export const useMew = create<MewState>((set, get) => {
      the chip, for a fresh tap; one after it is finished from the mark, by
      a try a minute later or the next start, and never imported again. */
   let puttingBack: Promise<void> | null = null
+  /* task 125: a restore from its snapshot to its line, and an overnight
+     fold from its consolidate to its write; neither runs over the other */
+  let restoring = 0
+  let folding: Promise<void> | null = null
 
   /** `aside`: where the copy of what changed since is kept (a path on the
       desktop, `memory` until MEW closes, `tab` while this tab stays open),
@@ -3158,6 +3168,7 @@ export const useMew = create<MewState>((set, get) => {
     puttingBack ??= (async () => {
       let landed = false
       try {
+        await folding // task 125: a fold in flight lands first
         const snap = await snapshotFor(id, get().restoreSnapshot).catch((err: unknown) =>
           keptUnread(err, { id, which: 'restore' })
         )
@@ -3432,6 +3443,20 @@ export const useMew = create<MewState>((set, get) => {
     json: string,
     say: (brain: string | null) => string
   ): Promise<'restored' | 'needs-reload' | 'copy-waits'> {
+    /* task 125: no overnight fold runs while a restore is under way, and a
+       fold in flight lands before its snapshot is taken */
+    restoring++
+    try {
+      await folding
+      return await restoreNow(json, say)
+    } finally {
+      restoring--
+    }
+  }
+  async function restoreNow(
+    json: string,
+    say: (brain: string | null) => string
+  ): Promise<'restored' | 'needs-reload' | 'copy-waits'> {
     /* MEMORY S6b: the way back, kept before the import: the local copy as
        it is now, with the brain ledger's times */
     const kept = brainRecordsOn()
@@ -3622,6 +3647,7 @@ export const useMew = create<MewState>((set, get) => {
     let waiting: string | null = null
     puttingBack = (async () => {
       try {
+        await folding // task 125: a fold in flight lands first
         /* a vehicle with no mark reads the ledger's own guess instead */
         const mark = storage.putBackLanded ? await storage.putBackLanded() : undefined
         waiting = mark ?? null
@@ -4007,6 +4033,88 @@ export const useMew = create<MewState>((set, get) => {
     const full = { id: uid(), ts: ev.ts ?? nowFn(), ...ev, ...records.origin() }
     set((s) => ({ memory: [...s.memory, full] }))
     persistMemory([full])
+  }
+
+  /* Task 125 (PERF 12): the overnight pass, at a midnight MEW is open for or
+     at the first start after a night it was closed. Settings.lastFoldDay is
+     the day of the last pass. */
+  let overnightDay: string | null = null // the day this session's pass ran
+  const overnightBusy = () => !!(importsLanding || restoring || puttingBack || folding)
+  /** The pass at `nowMs`: the verdict on `restDay`'s rest (the day MEW last
+      ran, once: a pass run again says none twice), then the fold of history
+      past its horizon, the one fold either way. The day is marked once the
+      fold has landed, so a fold cut off runs again at the next start. */
+  function overnight(restDay: string | null, nowMs: number) {
+    const today = dayKey(new Date(nowMs))
+    overnightDay = today
+    const s = get()
+    const by = records.origin().by
+    const said = (e: MemoryEvent) =>
+      e.dayKey === restDay && e.by === by && (e.kind === 'rest_kept' || e.kind === 'rest_skipped')
+    if (
+      restDay &&
+      week.blocksForDay(s.blocks, restDay).some((b) => b.tag === 'rest') &&
+      !s.memory.some(said)
+    ) {
+      const workLeftOpen = week.openItems(s.blocks, restDay).length > 0
+      logMemory({ kind: workLeftOpen ? 'rest_skipped' : 'rest_kept', dayKey: restDay, ts: nowMs })
+    }
+    const marked = () => {
+      if (get().settings.lastFoldDay === today) return
+      const settings = { ...get().settings, lastFoldDay: today }
+      set({ settings })
+      persistSettings(settings)
+    }
+    /* overnight consolidation (PRD §8): compact old raw events per ISO week */
+    if (!s.settings.overnightConsolidation) return marked()
+    const fold = (): Promise<void> | undefined => {
+      const result = consolidate(
+        get().memory,
+        new Date(nowMs),
+        uid,
+        records.origin().by,
+        (event) => !brainRecordsOn() || records.canFold(event)
+      )
+      if (!result.removedIds.length) return
+      set({ memory: result.kept })
+      queueBackup()
+      if (brainRecordsOn()) return records.fold(result.summaries, result.removedIds)
+      if (storage.foldMemory) return storage.foldMemory(result.summaries, result.removedIds)
+      /* a vehicle with no fold of its own (none ships one today) saves first,
+         so it must keep what it saves: from a week's second night removedIds
+         also names the summary's own deterministic id. A cut in between
+         leaves the summary beside the rows it counts, and the next fold
+         counts them again */
+      const saving = new Set(result.summaries.map((e) => e.id))
+      return storage
+        .putMemory(result.summaries)
+        .then(() => storage.deleteMemory(result.removedIds.filter((id) => !saving.has(id))))
+    }
+    /* A fold starts from the production merged read, including a weekly
+       summary another adopter landed since this install's last sync. */
+    folding = (brainRecordsOn() ? records.drain(true).then(fold) : Promise.resolve(fold()))
+      .then(marked, (err: unknown) =>
+        log.warn('memory/consolidate', { note: 'the fold will retry on the next launch' }, err)
+      )
+      .finally(() => {
+        folding = null
+      })
+  }
+  /** A pass owed: none has run today in this session, and the mark is before
+      today (a night MEW was closed, or no mark yet). It runs at idle; when a
+      restore, a put-back or a fold is under way then, a later tick asks again. */
+  function overnightOwed() {
+    const today = dayKey(new Date(nowFn()))
+    const due = () => {
+      const mark = get().settings.lastFoldDay
+      return get().hydrated && !(mark && mark >= today)
+    }
+    if (overnightDay === today || !due()) return
+    overnightDay = today
+    whenIdle(() => {
+      if (!due() || overnightBusy()) overnightDay = null
+      else overnight(get().settings.lastFoldDay ?? null, nowFn())
+    })
   }
 
   function logOutcome(nudgeType: NudgeId, outcome: 'accepted' | 'declined' | 'ignored') {
@@ -10574,6 +10682,12 @@ export const useMew = create<MewState>((set, get) => {
       maybeBackfillBrain()
       maybeAskBrainRecords()
       void resumePutBack().catch(() => {})
+      /* task 125: a start after a night MEW was closed runs the overnight
+         pass once, at idle (an import's hydrate is no start) */
+      if (!landing) {
+        overnightDay = null
+        overnightOwed()
+      }
       /* PERF 2: with the brain on, its chunk loads now, off the first paint;
          the brain calls above (the rules' read, the backfill, the tick's
          person recall) wait for it in its one queue, ahead of this load's
@@ -10631,59 +10745,11 @@ export const useMew = create<MewState>((set, get) => {
       set({ nowMs })
 
       if (todayKey !== prevDay) {
-        /* day rollover: log whether yesterday's rest was honored */
-        const s = get()
-        const yRest = week.blocksForDay(s.blocks, prevDay).find((b) => b.tag === 'rest')
-        if (yRest) {
-          const workLeftOpen = week.openItems(s.blocks, prevDay).length > 0
-          logMemory({
-            kind: workLeftOpen ? 'rest_skipped' : 'rest_kept',
-            dayKey: prevDay,
-            ts: nowMs,
-          })
-        }
-        /* overnight consolidation (PRD §8): compact old raw events per ISO week */
-        if (s.settings.overnightConsolidation) {
-          const fold = () => {
-            const result = consolidate(
-              get().memory,
-              new Date(nowMs),
-              uid,
-              records.origin().by,
-              (event) => !brainRecordsOn() || records.canFold(event)
-            )
-            if (!result.removedIds.length) return
-            set({ memory: result.kept })
-            queueBackup()
-            const foldFailed = (err: unknown) =>
-              log.warn(
-                'memory/consolidate',
-                { note: 'the fold will retry on the next launch' },
-                err
-              )
-            if (brainRecordsOn()) {
-              void records.fold(result.summaries, result.removedIds).catch(foldFailed)
-            } else {
-              void (async () => {
-                if (storage.foldMemory)
-                  await storage.foldMemory(result.summaries, result.removedIds)
-                else {
-                  /* saves first, so it must keep what it saves: from a week's
-                     second night removedIds also names the summary's own
-                     deterministic id. A crash in between double-counts until
-                     the next fold and never loses the week. */
-                  const saving = new Set(result.summaries.map((e) => e.id))
-                  await storage.putMemory(result.summaries)
-                  await storage.deleteMemory(result.removedIds.filter((id) => !saving.has(id)))
-                }
-              })().catch(foldFailed)
-            }
-          }
-          /* A fold starts from the production merged read, including a weekly
-             summary another adopter landed since this install's last sync. */
-          if (brainRecordsOn()) void records.drain(true).then(fold)
-          else fold()
-        }
+        /* day rollover: the overnight pass (task 125), the verdict on
+           yesterday's rest and the fold, at once; while a restore, a put-back
+           or a fold is under way, at a later tick (overnightOwed below) */
+        if (overnightDay !== todayKey && !overnightBusy() && get().hydrated)
+          overnight(prevDay, nowMs)
         /* task 81: each new day, every live series reaches a day further. While
            the owner's next message could still undo a change, the fill waits:
            a block it added would read as "something else changed" and the
@@ -10702,6 +10768,7 @@ export const useMew = create<MewState>((set, get) => {
         set({ lastTickDay: todayKey, guardUntilMin: null, guardDayKey: null })
         clearReferent() // a new day: yesterday's "it" no longer means anything (#320)
       }
+      overnightOwed()
 
       /* quiet hours over → flush the queue into chat (morning catch-up) */
       const s = get()
