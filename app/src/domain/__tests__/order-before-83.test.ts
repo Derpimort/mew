@@ -174,9 +174,9 @@ describe('task 83: a kept "X before Y" in placement (pure)', () => {
 
   it('an optional block that is a calendar event holds its time: the hours before Y are full', () => {
     const event = {
-      ...block(SUN, 'school run', 'private', 8 * 60, 20),
+      ...block(SUN, 'dentist', 'private', 8 * 60, 20),
       optional: true,
-      external: { calId: 'family', eventId: 'school-run' },
+      external: { calId: 'family', eventId: 'dentist' },
     }
     const pick = pickOn(SUN, [event, block(SUN, 'run', 'health', 8 * 60 + 20, 60)], [BEFORE_RUN])!
     expect(pick.notes).toContainEqual({
