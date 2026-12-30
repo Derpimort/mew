@@ -26,6 +26,7 @@ import {
 import type { LearnedRule } from './prefs'
 import type { MemoryEvent, PrefPayload } from './types'
 import { ENERGY_BANDS, type EnergyProfile, type FocusClass } from './energy'
+import { prefValueText, prioritiesFrom } from './planPrefs'
 
 export const MEMORY_CONSOLE_TITLE = "what i've picked up about you"
 
@@ -72,11 +73,44 @@ export interface PendingOfferView {
   rule: LearnedRule
 }
 
+/** A priority, in rank order (PLANNER slice 2): `rank` is its place in the
+    list as the owner sees it. */
+export interface PriorityView {
+  rank: number
+  match: string
+  pref: PrefPayload
+  fromBrain?: true
+}
+
+/** A weekly budget (PLANNER slice 2); `line` is the budget in words. */
+export interface BudgetView {
+  match: string
+  line: string
+  pref: PrefPayload
+  fromBrain?: true
+}
+
+/** A shape of the day (PLANNER slice 2): a fixed point, a flexible length,
+    time held for several uses, or a when → then habit. */
+export interface ShapeView {
+  kind: 'anchor' | 'flex' | 'float' | 'if-then'
+  match: string
+  line: string
+  pref: PrefPayload
+  fromBrain?: true
+}
+
 export interface MemoryConsoleData {
   title: string
   taskRules: TaskRuleView[]
   rhythm: RhythmRow[]
   standingRules: StandingRuleView[]
+  /** the planner's rules (PLANNER slice 2), also listed in standingRules so
+      each is editable and forgettable today; memoryConsole always fills them.
+      reorderPriorities (store) takes the list back in a new order. */
+  priorities?: PriorityView[]
+  budgets?: BudgetView[]
+  shapes?: ShapeView[]
   pending: PendingOfferView[]
   /** matches on the won't-learn list (dismissed offers + forgotten rules),
       each re-enablable */
@@ -181,13 +215,36 @@ export function memoryConsole(input: ConsoleInputs): MemoryConsoleData {
     }
   }
 
+  const brainMark = (p: PrefPayload) =>
+    brainOnly?.has(prefKey(p)) ? { fromBrain: true as const } : {}
   const standingRules: StandingRuleView[] = prefs.map((p) => ({
     match: p.match,
-    value: p.value,
+    value: prefValueText(p),
     stated: p.stated,
     pref: p,
-    ...(brainOnly?.has(prefKey(p)) ? { fromBrain: true as const } : {}),
+    ...brainMark(p),
   }))
+  /* PLANNER slice 2: the planner's rules, grouped for the console's sections */
+  const priorities: PriorityView[] = prioritiesFrom(prefs).map((p, i) => ({
+    rank: i + 1,
+    match: p.match,
+    pref: p,
+    ...brainMark(p),
+  }))
+  const budgets: BudgetView[] = prefs
+    .filter((p) => p.kind === 'budget')
+    .map((p) => ({ match: p.match, line: prefValueText(p), pref: p, ...brainMark(p) }))
+  const shapes: ShapeView[] = prefs
+    .filter((p): p is PrefPayload & { kind: ShapeView['kind'] } =>
+      ['anchor', 'flex', 'float', 'if-then'].includes(p.kind)
+    )
+    .map((p) => ({
+      kind: p.kind,
+      match: p.match,
+      line: prefValueText(p),
+      pref: p,
+      ...brainMark(p),
+    }))
 
   /* pending — the next candidates the learn pass would offer (already covered
      rules/prefs skipped, dismissed skipped), shown before they interrupt. */
@@ -214,6 +271,9 @@ export function memoryConsole(input: ConsoleInputs): MemoryConsoleData {
     taskRules,
     rhythm,
     standingRules,
+    priorities,
+    budgets,
+    shapes,
     pending,
     dismissed,
     empty,

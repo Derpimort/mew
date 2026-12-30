@@ -93,6 +93,10 @@ vi.mock('../../adapters/notify', () => notifyMock())
 vi.mock('../../adapters/brain/gbrainHttp', () => ({
   createGbrainHttp: (cfg: { enabled: () => boolean }) => ({
     ...brainMock().createGbrainHttp(),
+    /* MEMORY S4's reconcile reads an empty brain */
+    getPage: async () => null,
+    listChanged: async () => ({ pages: [], cursor: null }),
+    restorePage: async () => {},
     async putRecord(page: BrainPage) {
       if (!cfg.enabled()) throw new Error('brain is not enabled')
       h.sends.push(page.slug)
@@ -175,7 +179,12 @@ describe('MEMORY S3 — the outbox loading, and failing on the device', () => {
     const memory = new Map<string, MemoryEvent>()
     const sync = createBrainSync({
       openLedger: () => createMemoryOutboxLedger({ memory }),
-      brain: { putRecord: async () => {} },
+      brain: {
+        putRecord: async () => {},
+        getPage: async () => null,
+        listChanged: async () => ({ pages: [], cursor: null }),
+        restorePage: async () => {},
+      },
       brainKey: () => 'sidecar',
       brainOn: () => false,
       link: () => '',

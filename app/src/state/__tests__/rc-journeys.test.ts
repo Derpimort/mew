@@ -355,7 +355,7 @@ describe('RC journey 1: an out-of-office week, planned into the evening', () => 
         .map((b) => [b.dayKey, b.startMin, b.endMin])
     ).toEqual([[TODAY, 21 * 60, 23 * 60]])
     expect(lastMew()).toBe(
-      'writing is held today 21:00–23:00, and tomorrow 9:30–11:30 is the other option (the nearest day with room).'
+      'writing is held today 21:00–23:00 (runs 30 min past your usual 22:30), and tomorrow 9:30–11:30 is the other option (the nearest day with room).'
     )
     expect(chips()).toEqual([
       // tomorrow's top-ranked slot; the anchor holds 9:00–9:15

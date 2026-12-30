@@ -1290,7 +1290,7 @@ const SIDECAR_STATE: Record<
   },
 }
 
-function PrivacyModelCard() {
+export function PrivacyModelCard() {
   const settings = useMew((s) => s.settings)
   const updateSettings = useMew((s) => s.updateSettings)
   const exportData = useMew((s) => s.exportData)
@@ -1352,6 +1352,17 @@ function PrivacyModelCard() {
           title="Always on. Your week stays on this device. Nothing to switch off, nothing to leak."
         />
       </SetRow>
+      {isTauri() && (
+        <SetRow
+          t="Local tool server"
+          s="Lets apps you connect later plan with MEW on this computer, only with your permission."
+        >
+          <Tgl
+            on={settings.mcpServer}
+            onToggle={() => updateSettings({ mcpServer: !settings.mcpServer })}
+          />
+        </SetRow>
+      )}
       <SetRow t="Where the model runs" s="Fully local keeps every word on your machine (Ollama).">
         <Segc
           options={[

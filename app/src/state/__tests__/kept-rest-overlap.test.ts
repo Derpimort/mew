@@ -201,6 +201,11 @@ const lastMew = () =>
   chat()
     .filter((m) => m.role === 'mew')
     .at(-1)!.body
+/** the plan's own reply (a one-tap alternative chip may post after it) */
+const lastDone = () =>
+  chat()
+    .filter((m) => m.role === 'mew' && m.body.startsWith('Done — '))
+    .at(-1)!.body
 const restAsks = () => chat().filter((m) => / is set to run over your /.test(m.body))
 const walk = () =>
   block({ id: 'walk', title: 'Evening walk', tag: 'rest', startMin: 18 * 60, endMin: 18 * 60 + 45 })
@@ -230,8 +235,9 @@ describe('#122 — a new placement over a kept rest still names the overlap', ()
 
     await say('block 30 min for the report at 18:00')
     await settle()
-    expect(lastMew()).toBe(
-      'Done — today 18:00–18:30 is held for report — it runs over your evening walk 18:00–18:45.'
+    /* PLANNER slice 1b: the named time stands; the nearest clean half hour waits one tap away */
+    expect(lastDone()).toBe(
+      'Done — today 18:00–18:30 is held for report — it runs over your evening walk 18:00–18:45; the other option is today 17:30–18:00, one tap away on screen.'
     )
     /* the walk stays exactly where the owner kept it */
     expect(blocks().find((b) => b.id === 'walk')).toMatchObject({
@@ -250,8 +256,8 @@ describe('#122 — a new placement over a kept rest still names the overlap', ()
     await fresh([walk()])
     await say('block 30 min for the report at 18:15')
     await settle()
-    expect(lastMew()).toBe(
-      'Done — today 18:15–18:45 is held for report — it runs over your evening walk 18:00–18:45.'
+    expect(lastDone()).toBe(
+      'Done — today 18:15–18:45 is held for report — it runs over your evening walk 18:00–18:45; the other option is today 18:45–19:15, one tap away on screen.'
     )
   })
 

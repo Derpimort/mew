@@ -320,6 +320,33 @@ describe('record sync primitives', () => {
     expect(await port().getPage('pref/missing')).toBeNull()
   })
 
+  /* MEMORY S4: restore_page at the pin answers {status: restored} or
+     {status: already_active}, and page_not_found when there is nothing to
+     bring back (proven live in brain-reconcile-live) */
+  it('restorePage brings a page back, and a live or absent page is fine as it is', async () => {
+    let answer: unknown = toolText({ status: 'restored', slug: 'pref/rule-one' })
+    const calls = fakeTools(() => answer)
+    await expect(port().restorePage('pref/rule-one')).resolves.toBeUndefined()
+    expect(calls).toEqual([{ name: 'restore_page', args: { slug: 'pref/rule-one' } }])
+    answer = toolText({ status: 'already_active', slug: 'pref/rule-one' })
+    await expect(port().restorePage('pref/rule-one')).resolves.toBeUndefined()
+    answer = { isError: true, ...toolText({ error: 'page_not_found', message: 'Page not found' }) }
+    await expect(port().restorePage('pref/rule-one')).resolves.toBeUndefined()
+  })
+
+  it('a failed restore rejects, and a permanent refusal is typed', async () => {
+    fakeTools(() => new Response('boom', { status: 500 }))
+    await expect(port().restorePage('pref/rule-one')).rejects.toThrow('restore_page 500')
+    fakeTools(() => ({
+      isError: true,
+      ...toolText({ error: 'invalid_params', message: 'bad slug' }),
+    }))
+    await expect(port().restorePage('pref/rule-one')).rejects.toBeInstanceOf(BrainRejected)
+    await expect(
+      createGbrainHttp({ url: () => 'x', token: () => 't', enabled: () => false }).restorePage('a')
+    ).rejects.toThrow('brain is not enabled')
+  })
+
   it('getPage rejects a transport failure', async () => {
     vi.stubGlobal(
       'fetch',
