@@ -11,6 +11,7 @@ import { chromium } from 'playwright-core'
 import { mkdirSync, readFileSync } from 'node:fs'
 import path from 'node:path'
 import { findChromium } from './lib/chromium.mjs'
+import { configure } from './lib/configure.mjs'
 
 const base = process.argv[2] ?? 'http://localhost:5217'
 const exe = findChromium()
@@ -78,7 +79,7 @@ console.log('build identity:', wantSrc, '· app day:', key(sunday), '(sunday) 17
 /* 1 · Sunday evening boot; a 12-meeting coming week rides the real pull path */
 phase = 'seed'
 await page.waitForSelector('.nx-stage', { timeout: 15000 })
-await page.evaluate(() => window.__mewConfigure?.({ hasSeenOnboarding: true }))
+await configure(page, { hasSeenOnboarding: true })
 await page.waitForSelector('.ob-scrim', { state: 'detached', timeout: 5000 }).catch(() => {})
 await page.evaluate(
   (days) => {

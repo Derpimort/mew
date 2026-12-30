@@ -14,6 +14,7 @@ import path from 'node:path'
 import { findChromium } from './lib/chromium.mjs'
 import { installTauriStub } from './lib/tauri-stub.mjs'
 import { clockUrl } from './lib/shootClock.mjs'
+import { configure, whenHydrated } from './lib/configure.mjs'
 
 const base = process.argv[2] ?? 'http://localhost:5199'
 const outDir = path.resolve('shots/overlap')
@@ -292,7 +293,7 @@ await ready()
 /* the wipe re-seeds, so the first-run concept tour (#160) reopens — dismiss it
    (persists to storage, so it stays gone across every later goto) before the
    composer seed, which the modal would otherwise cover */
-await page.evaluate(() => window.__mewConfigure?.({ hasSeenOnboarding: true }))
+await configure(page, { hasSeenOnboarding: true })
 await page.waitForSelector('.ob-scrim', { state: 'detached', timeout: 5000 }).catch(() => {})
 await seed([
   'block 1h for standup today at 9',
@@ -408,7 +409,7 @@ await detect('focus-1280x800')
    and a chat choice row, shots/overlap/chips-<theme>-nudge.png / -choices.png */
 for (const theme of ['carbon', 'white']) {
   const label = `chips-${theme}-1280x800`
-  await page.evaluate((t) => window.__mewConfigure?.({ themeMode: t }), theme)
+  await configure(page, { themeMode: theme })
   await page
     .waitForSelector('.tui-acts .tui-btn', { state: 'visible', timeout: 15000 })
     .catch(() => {})
@@ -463,12 +464,12 @@ for (const theme of ['carbon', 'white']) {
 /* 2a'' · the Focus/Week switch's focus ring, in carbon and in white: on the
    pressed "Focus" (Focus is the view here) and on the unpressed "Week" */
 for (const theme of ['carbon', 'white']) {
-  await page.evaluate((t) => window.__mewConfigure?.({ themeMode: t }), theme)
+  await configure(page, { themeMode: theme })
   await settle(`ring-${theme}`)
   await ringOn('.seg2 button[aria-pressed="true"]', `ring-${theme}-view-pressed`)
   await ringOn('.seg2 button[aria-pressed="false"]', `ring-${theme}-view`)
 }
-await page.evaluate(() => window.__mewConfigure?.({ themeMode: 'carbon' }))
+await configure(page, { themeMode: 'carbon' })
 await settle('focus-1280x800-carbon')
 await page.click('.seg2 button:has-text("Week")').catch(() => {})
 
@@ -566,9 +567,7 @@ await detect('settings')
    on the device. Silence is failure: the button must show. */
 const brainChunk = (url) => /\/brainStack-[^/]*\.js$/.test(url.pathname)
 await page.route(brainChunk, (route) => route.abort())
-await page.evaluate(() =>
-  window.__mewConfigure?.({ brainEnabled: true, brainUrl: 'http://127.0.0.1:9' })
-)
+await configure(page, { brainEnabled: true, brainUrl: 'http://127.0.0.1:9' })
 const reloadShown = await page
   .waitForSelector('.set-row button:has-text("reload MEW")', { timeout: 15000 })
   .then(
@@ -615,7 +614,7 @@ console.log(
 )
 findings.push({ label: 'settings-brain-row', hits: rowHits })
 /* the brain goes off again, and its chunk is let through for the passes below */
-await page.evaluate(() => window.__mewConfigure?.({ brainEnabled: false }))
+await configure(page, { brainEnabled: false })
 await page.unroute(brainChunk)
 
 /* Settings at one window size: the page never scrolls sideways, every card is
@@ -751,7 +750,7 @@ const settingsCut = (on) =>
    (settingsCut also checks every row for that), and each part of the page is
    shot: shots/overlap/settings-<theme>-<top|middle|bottom>.png */
 for (const theme of ['carbon', 'white']) {
-  await page.evaluate((t) => window.__mewConfigure?.({ themeMode: t }), theme)
+  await configure(page, { themeMode: theme })
   await settle(`settings-${theme}`)
   const cut = await settingsCut(page)
   if (cut.length) {
@@ -780,7 +779,7 @@ for (const theme of ['carbon', 'white']) {
   }
   await page.$eval('.set-grid', (g) => (g.scrollTop = 0))
 }
-await page.evaluate(() => window.__mewConfigure?.({ themeMode: 'carbon' }))
+await configure(page, { themeMode: 'carbon' })
 await settle('settings')
 
 /* 3a · Settings on short and narrow windows (a 720 px tall laptop, a 720 px wide
@@ -818,13 +817,11 @@ for (const [width, height] of [
    the card and wrap there; the text keeps 24 characters a line; the page
    never scrolls sideways. 1280x720 is where the base fitted and the first
    round spilled by 30px. */
-await page.evaluate(() =>
-  window.__mewConfigure?.({
-    brainEnabled: true,
-    brainMode: 'endpoint',
-    brainUrl: 'http://localhost:3131/a-long-path/for-the-brain-address/that-keeps-going',
-  })
-)
+await configure(page, {
+  brainEnabled: true,
+  brainMode: 'endpoint',
+  brainUrl: 'http://localhost:3131/a-long-path/for-the-brain-address/that-keeps-going',
+})
 for (const [width, height] of [
   [1280, 720],
   [1100, 740],
@@ -851,13 +848,11 @@ for (const [width, height] of [
   }
   await detect(label)
 }
-await page.evaluate(() =>
-  window.__mewConfigure?.({
-    brainEnabled: false,
-    brainMode: 'sidecar',
-    brainUrl: 'http://localhost:3131',
-  })
-)
+await configure(page, {
+  brainEnabled: false,
+  brainMode: 'sidecar',
+  brainUrl: 'http://localhost:3131',
+})
 await page.setViewportSize({ width: 1280, height: 840 })
 
 /* 3a' · the desktop Settings page: the rows only the desktop shell draws (Local
@@ -871,7 +866,7 @@ await page.setViewportSize({ width: 1280, height: 840 })
   await desk.addInitScript(installTauriStub)
   await desk.goto(clockUrl(base, '09:40'))
   await desk.waitForSelector('.nx-stage', { timeout: 20000 })
-  await desk.evaluate(() => window.__mewConfigure?.({ hasSeenOnboarding: true }))
+  await configure(desk, { hasSeenOnboarding: true })
   await desk.waitForSelector('.ob-scrim', { state: 'detached', timeout: 5000 }).catch(() => {})
   await desk.click('text=settings')
   await desk.waitForSelector('.set-grid')
@@ -947,6 +942,8 @@ await detect('focus-crowded')
   await page.setViewportSize({ width: 1280, height: 720 })
   await page.goto(clockUrl(base, '09:40'))
   await ready()
+  /* the calendars and the pull go in one evaluate, as before, so nothing runs between them */
+  await whenHydrated(page)
   await page.evaluate(
     ([work, family]) => {
       const cal = (id, name, defaultTag) => ({
@@ -957,7 +954,7 @@ await detect('focus-crowded')
         kind: 'simulated',
         defaultTag,
       })
-      window.__mewConfigure?.({
+      window.__mewConfigure({
         calendars: [cal('proof-work', work, 'work'), cal('proof-family', family, 'private')],
       })
       const at = { title: 'Shared planning', startMin: 20 * 60, endMin: 21 * 60 }
