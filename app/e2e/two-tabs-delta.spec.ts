@@ -235,10 +235,19 @@ for (const locks of [true, false]) {
       expect(await paperwork(b), 'nothing came back').toBe(0)
 
       /* typed in A while it follows: its composer takes nothing, and nothing is said, in storage
-         (which a follower never writes) or on A's own screen */
+         (which a follower never writes) or on A's own screen. A catches up first: a follower
+         reads storage again 400 ms after the writer's LAST write (store.ts 'stale', debounced),
+         and B wrote faster than that through its four lines (run 52796168395: A showed 7 rows,
+         then B's 9 a second later) */
       const box = page.getByLabel('compose message to MEW')
-      const onScreenA = page.locator('.session-scroll [data-msg]')
-      const shownBefore = await onScreenA.count()
+      const shownA = () =>
+        page
+          .locator('.session-scroll [data-msg]')
+          .evaluateAll((els) => els.map((e) => e.getAttribute('data-msg') ?? ''))
+      const lastAnswer = (await said(page, BRING_BACK_THERE)).at(-1)!
+      await expect(row(page, lastAnswer.id), 'A has caught up with B').toBeVisible()
+      await page.waitForTimeout(600)
+      const shownBefore = await shownA()
       await box.click()
       await box.focus()
       await page.keyboard.type('bring it back')
@@ -246,7 +255,14 @@ for (const locks of [true, false]) {
       await expect(box).toHaveValue('')
       await expect(page.locator('.follower-line')).toBeVisible()
       await page.waitForTimeout(1_000)
-      await expect(onScreenA, "A's screen says nothing").toHaveCount(shownBefore)
+      const shownAfter = await shownA()
+      expect(shownAfter, "A's screen says nothing").toEqual(shownBefore)
+      /* a row A showed and storage lacks could only be A's own: it follows, so it writes none */
+      const stored = new Set((await chat(page)).map((m) => m.id))
+      expect(
+        shownAfter.filter((id) => !stored.has(id)),
+        "every row on A's screen is in storage"
+      ).toEqual([])
       const owners = await said(page, 'bring it back')
       expect(
         owners.filter((m) => m.role === 'user'),
