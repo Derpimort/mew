@@ -428,6 +428,8 @@ function asPass<T>(run: () => T): T {
 }
 /** whether a write made now is the owner's: read when it is made */
 const ownersWrite = () => passDepth === 0
+/** the launch reads under way, each counted in passDepth from start to end */
+let hydrating = 0
 /** A write came back refused: the seat moved. The tab follows and reads
     storage again, if it has not heard yet. When the write was the owner's,
     its page says that it is not in the week, whichever came first, the
@@ -648,7 +650,8 @@ let importUnshown = false
 type LandingHold = {
   base: Settings
   patch: Partial<Record<keyof Settings, unknown>>
-  /** a write in the patch was the owner's (task 77: ownersWrite) */
+  /** a write in the patch was the owner's: made outside a pass, the
+      read-back's own depth aside (heldSettings) */
   owners: boolean
   sync: boolean
   shown: Promise<void>
@@ -678,7 +681,14 @@ function holdForImport() {
 function heldSettings(st: Settings): boolean {
   const h = landingHold
   if (!h) return false
-  if (ownersWrite()) h.owners = true
+  /* An import's read-back is a hydrate with its doors open: the owner's
+     changes go on while it reads, and are held here. Its own settings come
+     after holdLaid has closed the window, so a write held with only the
+     hydrates' depth up is no pass's (review J1). The one settings write a
+     hydrate makes past an await is a start's backup offer on the desktop
+     (an import's read-back skips it): held in a restore's window, it counts
+     as the owner's. */
+  if (passDepth === hydrating) h.owners = true
   for (const k of new Set([...Object.keys(h.base), ...Object.keys(st)]) as Set<keyof Settings>)
     if (st[k] !== h.base[k]) h.patch[k] = st[k]
     else delete h.patch[k]
@@ -15048,10 +15058,12 @@ export const useMew = create<MewState>((set, get) => {
   const read = api.hydrate
   api.hydrate = async () => {
     passDepth++
+    hydrating++
     try {
       await read()
     } finally {
       passDepth--
+      hydrating--
     }
   }
   return api
