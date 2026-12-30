@@ -559,11 +559,12 @@ async function offerBackupAtStart(): Promise<void> {
   await sayBackupLine((l) => restoreNudge(l.offer(when)))
 }
 
-/* Task 113: an import is landing, from its write to DS-1's lines. A backup
-   asked for meanwhile (the 30 s timer, the close flush, the outbox's
-   reconcile) is written once it has landed: in between, the store shows an
-   offer and a hold the landing is about to answer, over tables it has
-   already replaced. It waits by being asked again, never by awaiting: the
+/* Task 113: an import is landing, from its write to DS-1's lines, and a
+   put-back's on to its own line, so a copy it keeps is offered after that
+   line (5512). A backup asked for meanwhile (the 30 s timer, the close
+   flush, the outbox's reconcile) is written once it has landed: in between,
+   the store shows an offer and a hold the landing is about to answer, over
+   tables it has already replaced. It waits by being asked again, never by awaiting: the
    reconcile that asks for one runs inside a put-back's landing, and would
    wait on itself. This guards every vehicle and door, also one whose
    settings do not come through restoredSettings (the keys rule, the first
@@ -3044,8 +3045,10 @@ export const useMew = create<MewState>((set, get) => {
            is finished from here, with the copy its first tap kept */
         if ((await storage.putBackLanded?.()) === id) {
           landed = true
-          await landImport('put-back')
-          return await endPutBack(id, kept)
+          return await whileLanding(async () => {
+            await landImport('put-back')
+            await endPutBack(id, kept)
+          })
         }
         const copy = await keepPutBackCopy(id, snap, confirmed)
         if (!copy) return
@@ -3070,8 +3073,8 @@ export const useMew = create<MewState>((set, get) => {
           landed = true
           importUnshown = true
           await landImport('put-back', kept ? () => records.putBackImported() : undefined)
+          await endPutBack(id, kept)
         })
-        await endPutBack(id, kept)
       } catch (err) {
         if (!landed) throw err
         putBackWaits(id, err)
@@ -3264,16 +3267,9 @@ export const useMew = create<MewState>((set, get) => {
       if (landing === 'put-back') {
         /* task 113, R1: the put-back's import brought back this device's
            own hold and offer from before the restore, where the disk still
-           matches them (putBackDisk). A copy owed is kept, and offered, once
-           the put-back is said (endPutBack); an offer on a kept copy whose
-           card is not in the chat is said once, with its card */
+           matches them (putBackDisk). Both are said after the put-back's
+           line (endPutBack) */
         if (machine.backupKept) await saveMachineSettings({ backupKept: undefined })
-        const offer = machine.backupOffer
-        if (offer && offer !== LATEST_FILE && !offerOn(offer))
-          await sayBackupLine(
-            (l) => restoreNudge(l.keptAndOffered(backupPath(offer))),
-            'kept as a dated copy'
-          )
       } else {
         /* DS-1: a profile brought back by a tap (a restore, a file, a
            bring-back) is the owner's choice, so it answers any offer, and
@@ -3392,8 +3388,15 @@ export const useMew = create<MewState>((set, get) => {
       if (copy === 'unread' && !lines) get().noteNotLoaded(NOT_LOADED.backupLines)
     }
     await storage.putBackSaid?.(id)
-    /* task 113, R1: a copy owed, as it was before the restore, is kept now,
-       and its offer comes after the put-back's line (settleKeep) */
+    /* task 113, R1: after the put-back's line, an offer on a kept copy whose
+       card is not in the chat is said once, with its card; a copy owed, as
+       it was before the restore, is kept now, and offered (settleKeep) */
+    const offer = get().settings.backupOffer
+    if (offer && offer !== LATEST_FILE && !offerOn(offer))
+      await sayBackupLine(
+        (l) => restoreNudge(l.keptAndOffered(backupPath(offer))),
+        'kept as a dated copy'
+      )
     if (get().settings.backupHold === 'keep')
       void backupToDisk().catch((err: unknown) =>
         log.warn('backup/write', { note: 'will retry on the next change' }, err)
@@ -3513,19 +3516,21 @@ export const useMew = create<MewState>((set, get) => {
         /* its import landed: it lands on screen as the tap's does (the
            hydrate, DS-1's lines), whether or not the tap got that far, and
            with the desktop side out too (ui-tester-putback, B) */
-        await landImport('put-back')
-        /* with records on and the ledger let go, the snapshot says whether
-           the brain had a part; one that does not read keeps the line for
-           the next start */
-        const snap =
-          p || !brainRecordsOn()
-            ? null
-            : await snapshotFor(id, get().restoreSnapshot).catch(unreadWhileShellOut)
-        if (snap === UNREAD) return
-        /* a copy on disk that does not parse (#291 J2) stays out of reach at
-           every start, so its line is said now, claiming no brain part */
-        const brainPart = p !== null || (snap !== 'unread' && !!snap?.times)
-        await endPutBack(id, brainRecordsOn() && brainPart)
+        await whileLanding(async () => {
+          await landImport('put-back')
+          /* with records on and the ledger let go, the snapshot says whether
+             the brain had a part; one that does not read keeps the line for
+             the next start */
+          const snap =
+            p || !brainRecordsOn()
+              ? null
+              : await snapshotFor(id, get().restoreSnapshot).catch(unreadWhileShellOut)
+          if (snap === UNREAD) return
+          /* a copy on disk that does not parse (#291 J2) stays out of reach at
+             every start, so its line is said now, claiming no brain part */
+          const brainPart = p !== null || (snap !== 'unread' && !!snap?.times)
+          await endPutBack(id, brainRecordsOn() && brainPart)
+        })
       } finally {
         puttingBack = null
       }
