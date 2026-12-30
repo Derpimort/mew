@@ -194,6 +194,8 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
 
 ### Fixed
 
+- Disconnecting a Google calendar removes each event MEW put there in one request: a sync that runs
+  at the same moment leaves that calendar to the disconnect, which cleans it up and then forgets it.
 - When MEW moves a block to make room for a new one, the block lands where its own rules hold:
   lunch stays in its lunch window, deep work ends by your work stop, and a block with a usual time
   keeps that time, with the shared time named. The line that moved a block carries "put Lunch
@@ -202,6 +204,11 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   its usual time asks once: "keep it at 12:05 today?" with "just today" and "put it back", in the
   same one message as the move. A move that takes a block off its usual time says the time it
   leaves, and undoing a put-back names the blocks it returns.
+- The sample week's history stays the sample's. Past the eight-week mark it is let go, so the weekly
+  summaries MEW keeps (and sends to your brain) count your own days alone. A day's story stays owed
+  until the brain takes its timeline entry: a brain that answers yet refuses that write gets the
+  story at the next connect, once. Once the sample week is yours, MEW lets go of its print on the
+  web as on the desktop, so later changes skip that check.
 - On the desktop, the offer to bring back your earlier backup comes with the reload its line
   promises: when the offer's words were still on their way at the first start, the next start says
   the offer once, with its two answers. The line for a way back that is out of reach just now reads
