@@ -1,12 +1,14 @@
 import { beforeEach, afterEach, describe, expect, it } from 'vitest'
 import {
+  META_SLUG,
+  RECORD_V,
   mergedEvents,
   parseRecord,
   type EventMark,
   type MemRecord,
 } from '../../adapters/brain/records'
 import { dayLogSlug, renderRecord } from '../../adapters/brain/recordRender'
-import { createMemoryOutboxLedger } from '../../adapters/brain/syncStore'
+import { NO_SYNC_STATE, createMemoryOutboxLedger } from '../../adapters/brain/syncStore'
 import type { BrainRecordPage } from '../../adapters/brain/types'
 import { consolidate, isDayEvent, isoWeekKey } from '../../domain/memory'
 import type { MemoryEvent } from '../../domain/types'
@@ -23,6 +25,10 @@ const event = (id: string, by: string, dayKey = DAY): MemoryEvent => ({
   title: id,
   by,
 })
+
+/* a brain MEW has moved into (MEMORY S6): it holds mew/meta */
+const BRAIN_ID = 'shared-brain'
+const META = renderRecord({ rec: 'meta', format: RECORD_V, brainId: BRAIN_ID, migratedAt: 0 })
 
 function sharedBrain() {
   const pages = new Map<string, BrainRecordPage & { updatedAt: string }>()
@@ -51,6 +57,8 @@ function sharedBrain() {
     },
     async restorePage() {},
     async getPage(slug: string) {
+      if (slug === META_SLUG)
+        return { slug, body: META.body, updatedAt: '2026-01-01T00:00:00.000Z' }
       reads++
       if (failReads.has(slug)) throw new Error(`read failed: ${slug}`)
       const page = pages.get(slug)
@@ -83,6 +91,9 @@ function createInstall(remote: Remote, id: string, initial: MemoryEvent[] = []) 
   const disk = new Map(initial.map((event) => [event.id, event]))
   const ledger = createMemoryOutboxLedger({ memory: disk })
   ledger.deviceId = async () => id
+  /* an install that has read the brain's mew/meta, as after its first
+     launch: S6 sends pages only to a brain whose meta it has read */
+  void ledger.setSyncState('sidecar', { ...NO_SYNC_STATE, brainId: BRAIN_ID })
   let memory = [...initial]
   let clock = 1_000
   const outbox = createBrainOutbox({
