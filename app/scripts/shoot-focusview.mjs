@@ -1313,6 +1313,122 @@ await legacy.waitForFunction(
 )
 await legacyCsp.assertNone('the insertRule fallback')
 await legacy.close()
+
+/* PERF 5: the first paint with Motion's animation features held back. They
+   load as their own chunk (assets/motionFeatures-*.js) after the first paint,
+   so a slow fetch must not show: what mounts before they land renders its
+   final state, and stays where it is when they arrive. Hold the chunk, shoot
+   and measure, let it go, measure again (within 1 px). A headline that mounts
+   after they land still plays its entrance. */
+const held = await browser.newPage({ viewport: { width: 1440, height: 900 } })
+const heldCsp = await watchCsp(held, base)
+const featuresChunk = /\/assets\/motionFeatures-[^/]+\.js$/
+const featureFetches = []
+let letFeaturesGo
+const featuresHeld = new Promise((resolve) => (letFeaturesGo = resolve))
+await held.route(featuresChunk, async (route) => {
+  featureFetches.push(route.request().url())
+  await featuresHeld
+  await route.continue()
+})
+await held.goto(clockUrl(base, '9:40'))
+await held.waitForSelector('.nx-stage')
+await configure(held, { hasSeenOnboarding: true })
+await held.waitForSelector('.ob-scrim', { state: 'detached', timeout: 5000 }).catch(() => {})
+await useTheDay(held)
+await held.waitForSelector('.focus-now-title')
+await held.waitForTimeout(600)
+assert(
+  featureFetches.length > 0,
+  "Motion's animation features load as their own chunk (motionFeatures-*.js) after the first paint"
+)
+
+/** What Motion draws at the first paint: the dial headline's words, with the
+    Focus panel's name and the chat's newest rows around them. */
+const motionBoxes = (target) =>
+  target.evaluate(() => {
+    const read = (selector, element) => {
+      const rect = element.getBoundingClientRect()
+      const style = getComputedStyle(element)
+      return {
+        what: `${selector} "${(element.textContent ?? '').trim().slice(0, 32)}"`,
+        box: [rect.x, rect.y, rect.width, rect.height],
+        opacity: style.opacity,
+        transform: style.transform,
+        filter: style.filter,
+      }
+    }
+    const all = (selector) =>
+      [...document.querySelectorAll(selector)].map((element) => read(selector, element))
+    return [
+      ...all('.clk-center .nx-task .staggered-text > span'),
+      ...all('.focus-now-title'),
+      ...all('[data-msg]').slice(-6),
+    ]
+  })
+const heldBoxes = await motionBoxes(held)
+const heldWords = heldBoxes.filter((entry) => entry.what.includes('.staggered-text'))
+assert(heldWords.length > 0, 'the dial headline renders its words with the features held')
+for (const word of heldWords)
+  assert(
+    word.opacity === '1' &&
+      ['none', 'matrix(1, 0, 0, 1, 0, 0)'].includes(word.transform) &&
+      ['none', 'blur(0px)'].includes(word.filter),
+    `with the features held, ${word.what} renders its final state ` +
+      `(opacity ${word.opacity}, transform ${word.transform}, filter ${word.filter})`
+  )
+await held.screenshot({ path: path.join(outDir, 'focusview-motion-held.png') })
+
+const featuresLanded = held.waitForResponse(featuresChunk)
+letFeaturesGo()
+await featuresLanded
+await held.waitForTimeout(1200)
+const loadedBoxes = await motionBoxes(held)
+assert(
+  loadedBoxes.length === heldBoxes.length,
+  `the same ${heldBoxes.length} elements once the features land (now ${loadedBoxes.length})`
+)
+heldBoxes.forEach((before, index) => {
+  const after = loadedBoxes[index]
+  const moved = before.box.map((value, axis) => Math.abs(value - after.box[axis]))
+  assert(
+    after.what === before.what && Math.max(...moved) <= 1 && after.opacity === before.opacity,
+    `${before.what} stays put when the features land: ` +
+      `[${before.box.map((v) => v.toFixed(1))}] opacity ${before.opacity} → ` +
+      `${after.what} [${after.box.map((v) => v.toFixed(1))}] opacity ${after.opacity}`
+  )
+})
+await held.screenshot({ path: path.join(outDir, 'focusview-motion-loaded.png') })
+
+await held.evaluate(() => {
+  window.__firstWordOpacity = null
+  new MutationObserver((records, observer) => {
+    for (const record of records)
+      for (const node of record.addedNodes) {
+        if (node.nodeType !== 1) continue
+        const text = node.matches('.staggered-text') ? node : node.querySelector('.staggered-text')
+        const word = text?.querySelector(':scope > span')
+        if (!word) continue
+        window.__firstWordOpacity = getComputedStyle(word).opacity
+        observer.disconnect()
+        return
+      }
+  }).observe(document.body, { childList: true, subtree: true })
+})
+await held.locator('.nx-day-step.prev').click()
+await held.waitForFunction(() => window.__firstWordOpacity !== null)
+const firstWordOpacity = await held.evaluate(() => window.__firstWordOpacity)
+assert(
+  Number(firstWordOpacity) < 1,
+  `a headline that mounts after the features land plays its entrance (first opacity ${firstWordOpacity})`
+)
+await heldCsp.assertNone('the first paint with the features held, and their landing')
+await held.close()
+console.log(
+  `motion features held: ${heldBoxes.length} elements in their final state, ` +
+    `the same within 1 px once the chunk lands; a later headline starts at opacity ${firstWordOpacity}`
+)
+
 console.log(
   `focus view: ${arcCount} arcs clickable · panel name/range/time left · NOW visible · ` +
     `${keyboard.length} keyboard rows · short windows + side nav + initial scroll + text size · ` +

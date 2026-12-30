@@ -71,6 +71,59 @@ describe('Motion 15 on-demand features', () => {
   })
 })
 
+/* PERF 5: Motion's animation features (domAnimation: the renderer, the
+   animation engine and the gestures) load with import() after the first paint,
+   from src/ui/motion/motionFeatures.ts. The first load keeps the light `m`
+   components and LazyMotion, and none of these modules. */
+const ANIMATION_FEATURES =
+  /[\\/](?:framer-motion[\\/]dist[\\/]es[\\/](?:render[\\/]dom[\\/](?:features-animation|create-visual-element)|motion[\\/]features[\\/](?:animation[\\/]index|gestures))|motion-dom[\\/]dist[\\/]es[\\/]render[\\/](?:VisualElement|dom[\\/]DOMVisualElement|html[\\/]HTMLVisualElement|svg[\\/]SVGVisualElement|utils[\\/]animation-state))\.mjs$/
+const FEATURES_MODULE = /[\\/]src[\\/]ui[\\/]motion[\\/]motionFeatures\.ts$/
+
+/** The entry's file and every file it reaches through static imports. */
+function firstLoad(): Set<string> {
+  const eager = new Set<string>()
+  const visit = (file: string) => {
+    if (eager.has(file)) return
+    eager.add(file)
+    chunks.find((candidate) => candidate.fileName === file)?.imports.forEach(visit)
+  }
+  visit(entry.fileName)
+  return eager
+}
+
+describe("PERF 5: Motion's animation features load after the first paint", () => {
+  it('the features module rides a lazy chunk', () => {
+    const features = chunks.find((chunk) =>
+      Object.keys(chunk.modules).some((id) => FEATURES_MODULE.test(id))
+    )
+    expect(features, 'no chunk holds src/ui/motion/motionFeatures.ts').toBeDefined()
+    expect(firstLoad().has(features!.fileName), `${features!.fileName} is in the first load`).toBe(
+      false
+    )
+  })
+
+  it('the first load holds none of the renderer, animation engine or gestures', () => {
+    const eager = firstLoad()
+    const inFirstLoad = chunks
+      .filter((chunk) => eager.has(chunk.fileName))
+      .flatMap((chunk) =>
+        Object.keys(chunk.modules)
+          .filter((id) => ANIMATION_FEATURES.test(id))
+          .map((id) => `${chunk.fileName}: ${id.replace(/^.*[\\/]node_modules[\\/]/, '')}`)
+      )
+    expect(inFirstLoad).toEqual([])
+    const lazy = chunks.filter(
+      (chunk) =>
+        !eager.has(chunk.fileName) &&
+        Object.keys(chunk.modules).some((id) => ANIMATION_FEATURES.test(id))
+    )
+    expect(
+      lazy.length,
+      'no lazy chunk holds them either, so the check reads nothing'
+    ).toBeGreaterThan(0)
+  })
+})
+
 describe('main chunk budget (acceptance #1)', () => {
   it('the entry chunk is under 500 kB minified', () => {
     const bytes = Buffer.byteLength(entry.code)
