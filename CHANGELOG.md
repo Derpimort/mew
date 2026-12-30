@@ -182,11 +182,27 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
 
 ### Fixed
 
+- "The whole series" and "this & the ones after" act on that series alone: a one-off block with the
+  same name stays where it is. Each answer to "which do you mean?" names the day you asked about, so
+  "just this one" takes that day's block. A series' receipt is one or two lines whatever its length
+  ("gym, the whole series: 53 blocks through Jun 14"). Breathers for a new series go into today and
+  the week on screen. A series that lands on another series or on something that stays put is said
+  once, with the days, and one tap moves those days to the nearest free time; a day full around it
+  is named as keeping its time, and a span into the next year carries its years. "Across the whole
+  series" with a day named that holds a one-off leaves that one-off where it is and says how to
+  take each.
 - "Put it back" keeps its copy of what you changed since the restore. A put-back cut off partway
   is finished by your next tap or the next start. Once it has brought back your earlier data, the
   copy it kept first stays as it was; until then, your next tap keeps a fresh copy, with anything
   you changed in between, and asks first when something changed. Either way, "bring it back"
   returns all of your changes.
+- A put-back cut off before it brought back your earlier data leaves everything you did since as
+  it is: the next start lets that put-back go and offers "put it back" again, and a tap keeps a
+  fresh copy first. One cut off after it is finished from there, with brain records on or off, and
+  its line offers "bring it back". The week on screen is always the data underneath it, a backup
+  offer that came back with your earlier data reads as answered, also at the start that finishes
+  the put-back, and when a step has to wait, MEW says so in one line and tries that step again a
+  minute later.
 - MEW's count of how much work rolls over keeps working across the new year. From Monday 4 January
   it would have read the four weeks before as empty for a month, and with more than a year of
   history it mixed each week with the same week a year earlier. Weeks are now told apart by date.
@@ -279,6 +295,9 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
 - The test suite gives the same result at any hour in any time zone: a test that starts MEW again
   keeps the test's own clock, where it had taken the real one, which made eight tests fail on CI
   every morning from 08:30 UTC.
+- The brain-replay test that failed about one CI run in eight now passes every run: two earlier
+  scenarios' memory saves finished late and landed in its data, and now each scenario's save
+  finishes within that scenario.
 - The main-bundle CI budget rises from 440 KB to 520 KB for v2026.12-rc2, making room for
   the planner, memory flip, plan access and Focus view. The next RC splits the planner into
   a chunk loaded after first paint and lowers the gate again.
@@ -289,6 +308,15 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   MEW" chip that finishes saving before it reloads; a new profile cut off from its sample
   week starts on an empty page and gets the sample on a later start while the page is still
   empty, settings kept.
+- MEW's first load is about 13 KB lighter again. The brain connection, the pages MEW writes to
+  the brain and their record format now load the first time a brain is used, and with a brain on
+  they load while MEW opens. A profile with the brain off keeps the lighter load. What MEW sends
+  the brain while they arrive waits its turn and goes once, in the order it was said. If they are
+  cut off on their way, the Brain row in Settings says a reload brings the brain, with its
+  "reload MEW" button under the line, and MEW plans from your on-device memory meanwhile, asking
+  for them again after a short pause. Once they arrive, the history and rules the brain missed,
+  blocks finished meanwhile included, reach it once, and the reload line in the chat reads as
+  answered.
 - The web's first load is about 6 KB lighter: the desktop app's own calls (backups, the tray,
   updates, sign-in, Claude Code) now load only inside the desktop app, at its start. If they
   are cut off there, MEW says a reload brings them, with the "reload MEW" chip, and keeps an

@@ -178,6 +178,90 @@ describe('PLANNER slice 6 — the day planner loads after first paint', () => {
     }
   })
 
+  it('a removal while the planner chunk is out says how many it removed (task 132)', async () => {
+    vi.doMock('../../domain/dayProposal', () => {
+      throw new Error('chunk load failed')
+    })
+    try {
+      const { useMew } = await coldStore(TUE(9, 0), true)
+      const paperwork = {
+        id: 'pw',
+        title: 'Paperwork',
+        tag: 'work' as const,
+        dayKey: TODAY,
+        startMin: 14 * 60,
+        endMin: 15 * 60,
+        protected: false,
+        status: 'open' as const,
+        calendarRefs: [],
+        estimateSource: 'user' as const,
+      }
+      useMew.setState({ blocks: [paperwork] })
+      /* a scope word with a day that holds a one-off: it stays, said short */
+      await useMew.getState().speak('remove paperwork today across the whole series')
+      expect(
+        useMew
+          .getState()
+          .chat.filter((m) => m.role === 'mew')
+          .at(-1)!.body
+      ).toBe('That one is a one-off, so everything stays as it is.')
+      expect(useMew.getState().blocks).toEqual([paperwork])
+      await useMew.getState().speak('remove paperwork')
+      const said = useMew.getState().chat.filter((m) => m.role === 'mew')
+      expect(said.at(-1)!.body).toBe('Removed — 1 block.')
+      expect(useMew.getState().blocks).toEqual([])
+    } finally {
+      vi.doUnmock('../../domain/dayProposal')
+    }
+  })
+
+  it('a series made while the planner chunk fails says its clash once a later load lands (task 132)', async () => {
+    let fail = true
+    vi.doMock('../../domain/dayProposal', async (importOriginal) => {
+      if (fail) throw new Error('chunk load failed')
+      return importOriginal()
+    })
+    try {
+      const { useMew } = await coldStore(TUE(9, 0), true)
+      const gym = ['2026-06-15', '2026-06-22', '2026-06-29', '2026-07-06'].map((dayKey, i) => ({
+        id: `gym-${i}`,
+        title: 'Gym',
+        tag: 'health' as const,
+        dayKey,
+        startMin: 18 * 60,
+        endMin: 19 * 60,
+        protected: false,
+        status: 'open' as const,
+        calendarRefs: [],
+        estimateSource: 'user' as const,
+        recurringBlockId: 'gym',
+      }))
+      useMew.setState({ blocks: gym })
+      useMew.getState().confirmTaskRule({
+        match: 'stretch',
+        tag: 'health',
+        rrule: { freq: 'DAILY', interval: 1 },
+        stated: 'stretch every day',
+      })
+      const clash = () =>
+        useMew.getState().chat.filter((m) => /shares 18:00–19:00 with Gym on 4 days/.test(m.body))
+      await useMew.getState().speak('block stretch at 18:00 tomorrow')
+      await vi.dynamicImportSettled()
+      expect(useMew.getState().blocks.filter((b) => b.title === 'stretch').length).toBeGreaterThan(
+        300
+      )
+      expect(clash()).toEqual([])
+      /* the next planner ask loads the chunk, and the line it waited for follows */
+      fail = false
+      await useMew.getState().speak('propose tomorrow')
+      await vi.dynamicImportSettled()
+      expect(clash()).toHaveLength(1)
+      expect(clash()[0].choices!.map((c) => c.label)).toEqual(['Mondays at 19:00', 'keep them'])
+    } finally {
+      vi.doUnmock('../../domain/dayProposal')
+    }
+  })
+
   it('no source file binds a value from the planner: the store reaches it through import() alone', () => {
     const SRC = path.resolve(__dirname, '../..')
     const PLANNER = path.join(SRC, 'domain/dayProposal')

@@ -41,6 +41,12 @@ const slow = vi.hoisted(() => ({
   failRead: null as number | null,
   /** the next read of tab `tab`'s seat row fails (review n2r) */
   failSeatRead: null as number | null,
+  /** tab `tab`'s next put-back mark removal (#303's last step) waits for
+      `until`, when given, then fails as a disk that did not answer */
+  failSaid: null as { tab: number; until?: Promise<void>; reached: boolean } | null,
+  /** the tabs that read the put-back mark, a read each (only a put-back
+      and its resume read it) */
+  markReads: [] as number[],
 }))
 /* the brain both tabs reach, and what each tab asked of it and wrote to its
    outbox ledger. A tab's ports are made as its store module loads, so they
@@ -111,6 +117,20 @@ function ownStorage() {
             const loaded = await port.load()
             if (held) await held
             return loaded
+          },
+          putBackLanded: async () => {
+            slow.markReads.push(tab)
+            return port.putBackLanded?.() ?? null
+          },
+          putBackSaid: async (id: string) => {
+            const fail = slow.failSaid?.tab === tab ? slow.failSaid : null
+            if (fail) {
+              slow.failSaid = null
+              fail.reached = true
+              if (fail.until) await fail.until
+              throw new Error('the disk did not answer')
+            }
+            return port.putBackSaid?.(id)
           },
           exportJson: async () => {
             const held = slow.exporting?.tab === tab ? slow.exporting : null
@@ -460,6 +480,8 @@ beforeEach(async () => {
   slow.writes = null
   slow.failRead = null
   slow.failSeatRead = null
+  slow.failSaid = null
+  slow.markReads.length = 0
   slow.exporting = null
   copies.length = 0
   toasts.length = 0
@@ -1428,6 +1450,15 @@ async function putBackUnderWay(): Promise<unknown> {
   db.close()
   return row?.value ?? null
 }
+/** the put-back whose import landed and whose line is still owed (task
+    118's mark), read past any seat */
+async function putBackMark(): Promise<unknown> {
+  const db = new Dexie('mew')
+  await db.open()
+  const row = (await db.table('kv').get('putBackLanded')) as { value?: unknown } | undefined
+  db.close()
+  return row?.value ?? null
+}
 /** A restores the backup with records on, and its outbox lands the
     backup's rules on the brain */
 async function restoredInA() {
@@ -1592,6 +1623,85 @@ describe('two-tabs: a restore and its way back are the writer’s', () => {
       'A shows the one line, read from storage'
     )
     expect(a.getState().seatLostWrite, 'nothing of the owner’s was lost').toBe(false)
+  })
+
+  /* #303's minute: a step of a put-back that waits is tried again a minute
+     later. Only the writer says so and tries (H9, ruling 4703) */
+  it("a put-back step that waits is tried again by the writer only: the old writer's minute does nothing", async () => {
+    const { a } = await restoredInA()
+    const b = await openTab()
+    const timers = vi.spyOn(globalThis, 'setTimeout')
+    const minutes = () =>
+      timers.mock.calls
+        .filter(([run, ms]) => ms === 60_000 && String(run).includes('resumePutBack'))
+        .map(([run]) => run)
+    try {
+      /* A's import lands and its line is said; the mark's last step waits */
+      slow.failSaid = { tab: tabNo.get(a)!, reached: false }
+      await tapPutBack(a)
+      await landed()
+      expect(mewSaid(a.getState().chat, /step waiting/)).toHaveLength(1)
+      expect(minutes(), "A's try in a minute").toHaveLength(1)
+      /* B takes the seat before the minute, and its own last step waits */
+      slow.failSaid = { tab: tabNo.get(b)!, reached: false }
+      await b.getState().takeOverHere()
+      await until(() => a.getState().writerSeat === 'follower', 'A follows')
+      await landed()
+      expect(minutes(), "B's try in a minute").toHaveLength(2)
+      expect(await putBackMark()).not.toBeNull()
+      /* A's minute comes: a tab that no longer writes does nothing, and
+         does not look for a put-back */
+      const [aMinute, bMinute] = minutes() as (() => void)[]
+      const aReads = () => slow.markReads.filter((t) => t === tabNo.get(a)).length
+      const looked = aReads()
+      aMinute()
+      await landed()
+      expect(aReads(), 'A did not look').toBe(looked)
+      expect(await putBackMark(), 'A finished nothing').not.toBeNull()
+      expect(minutes(), 'A tries no more').toHaveLength(2)
+      /* B's minute: the writer finishes it */
+      bMinute()
+      await until(() => slow.failSaid === null, 'B tried')
+      await landed()
+      expect(await putBackMark(), 'B finished it').toBeNull()
+      const kept = await stored()
+      expect(mewSaid(kept.chat, /^Put back/), 'said once').toHaveLength(1)
+      expect(mewSaid(kept.chat, /step waiting/), 'the wait said once').toHaveLength(1)
+      expect(kept.blocks.map((x) => x.id).sort()).toEqual(['gym', 'report', 'review'])
+    } finally {
+      timers.mockRestore()
+    }
+  })
+
+  it('a put-back step that fails after the seat moved is the new writer’s: no line, no try in a minute', async () => {
+    const { a } = await restoredInA()
+    const b = await openTab()
+    const timers = vi.spyOn(globalThis, 'setTimeout')
+    const minutes = () =>
+      timers.mock.calls.filter(
+        ([run, ms]) => ms === 60_000 && String(run).includes('resumePutBack')
+      )
+    try {
+      let fail = () => {}
+      slow.failSaid = {
+        tab: tabNo.get(a)!,
+        until: new Promise<void>((r) => (fail = r)),
+        reached: false,
+      }
+      const tapping = tapPutBack(a)
+      await until(() => slow.failSaid === null, "A's last step is out")
+      await b.getState().takeOverHere()
+      await until(() => a.getState().writerSeat === 'follower', 'A follows')
+      fail()
+      await tapping
+      await landed()
+      expect(mewSaid(a.getState().chat, /step waiting/), 'A says nothing of it').toEqual([])
+      expect(minutes(), 'A tries nothing in a minute').toEqual([])
+      expect(await putBackMark(), "B's start finished it").toBeNull()
+      expect(mewSaid((await stored()).chat, /^Put back/)).toHaveLength(1)
+    } finally {
+      timers.mockRestore()
+    }
   })
 
   it('two web tabs: a put-back under way in A, B opens: A finishes and the brain gets its marks', async () => {
