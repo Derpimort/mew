@@ -152,7 +152,8 @@ describe('a scope acts on the series own id (F1)', () => {
       rrule: DAILY,
       stated: 'stretch every day',
     })
-    await say('block stretch at 7 tomorrow')
+    // "7am": a bare "at 7" is the afternoon (ruling 3988, #292)
+    await say('block stretch at 7am tomorrow')
     // the seed's own Stretch sits tomorrow at 17:30, so the ask names the time
     await say('delete stretch tomorrow at 7:00')
     expect(choicesMsg()!.choices!.map((c) => c.reply)).toEqual([
@@ -189,7 +190,7 @@ describe('a scope acts on the series own id (F1)', () => {
       rrule: DAILY,
       stated: 'stretch every day',
     })
-    await say('block stretch at 7 tomorrow')
+    await say('block stretch at 7am tomorrow')
     const friday = () => blocks().filter((b) => b.title === 'stretch' && b.dayKey === '2026-06-12')
     expect(friday()).toHaveLength(1)
     await say('delete stretch on friday')
@@ -230,7 +231,7 @@ const week0 = [
 
 describe('a series receipt is short; breathers stay inside the days a plan covers (F7)', () => {
   it('a daily stretch at 7 beside a weekly gym at 8: breathers only this week, a two-line receipt', async () => {
-    await stretchBesideGym('8', '7')
+    await stretchBesideGym('8', '7am')
     expect(blocks().filter((b) => b.title === 'stretch')).toHaveLength(365)
     const receipt = chat().findLast((m) => m.role === 'mew' && m.body.startsWith('Done'))!.body
     const breathers = blocks().filter((b) => b.title === 'Breather')
@@ -254,7 +255,7 @@ describe('a series receipt is short; breathers stay inside the days a plan cover
       .getState()
       .confirmTaskRule({ match: 'stretch', rrule: DAILY, stated: 'stretch every day' })
     await say('block gym at 8 monday')
-    await say('block stretch at 7 tomorrow')
+    await say('block stretch at 7am tomorrow')
     const days = new Set(
       blocks()
         .filter((b) => b.title === 'Breather')
@@ -345,7 +346,7 @@ describe('a series over another series or a stays-put block is said once, with o
     useMew
       .getState()
       .confirmTaskRule({ match: 'stretch', rrule: DAILY, stated: 'stretch every day' })
-    await say('block stretch at 7 tomorrow')
+    await say('block stretch at 7am tomorrow')
     const offer = clashMsg()!
     expect(offer.body).toMatch(/shares 7:00–8:00 with Piano on 1 day, Thursday/)
     expect(offer.body).not.toMatch(/Reading/)

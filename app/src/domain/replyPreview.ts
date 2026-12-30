@@ -13,6 +13,7 @@
 
 import type {
   Block,
+  ChatChoice,
   ClearScope,
   PlanMode,
   PlannableHours,
@@ -38,7 +39,8 @@ import { expandRrule, RRULE_DEFAULT_WEEKS, type Rrule } from './recurrence'
 import { planGoesToPicker } from './scenarios'
 import { oracleFloorMin } from './scheduler'
 import { nextPartTitle, splitGeometry } from './split'
-import { addDaysKey, dayKey, fmtTime, minOfDay } from './time'
+import { placementLabel } from './placement'
+import { addDaysKey, dayKey, dayWord, fmtTime, minOfDay } from './time'
 import * as week from './week'
 
 /** What the preview of a chip's reply reads besides the week: the owner's
@@ -572,4 +574,39 @@ function planParts(
     )
   }
   return { ghosts, unresolved: atPick }
+}
+
+/** "add" made a block beside one of the same name that day (task 73): the
+    ask under the receipt. One tap takes the new block back and moves the one
+    already there to its time; the other keeps both. It rides the reader chunk
+    (the bundle rule, board 4486), so a plan made before the reader is in
+    names the twin in its receipt and offers the tap from the next one on. */
+export function twinOffer(
+  made: Block,
+  kept: Block,
+  todayKey: string
+): { body: string; choices: ChatChoice[] } | null {
+  const to = dayWord(made.dayKey, todayKey)
+  if (!to) return null
+  const base = made.title.split('—')[0].trim()
+  return {
+    body: `The new ${base} is held ${placementLabel(made, todayKey)}, and the one already there sits ${placementLabel(kept, todayKey)}.`,
+    choices: [
+      {
+        id: 'alt',
+        label: 'move the existing one instead',
+        reply: `move the ${base} at ${fmtTime(kept.startMin)} to ${to} at ${fmtTime(made.startMin)}`,
+        preview: previewOf(todayKey, [
+          ghostOf('remove', made),
+          ghostOf('move', kept, {
+            dayKey: made.dayKey,
+            startMin: made.startMin,
+            endMin: made.startMin + week.duration(kept),
+          }),
+        ]),
+        appliesPreview: true,
+      },
+      { id: 'keep', label: 'keep both', reply: 'ok, keep both', preview: previewOf(todayKey, []) },
+    ],
+  }
 }

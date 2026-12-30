@@ -149,8 +149,9 @@ describe('PLANNER slice 1b — a named time lands, noted, with a way back', () =
       external: { calId: 'work', eventId: 'r1' },
     })
     expect(replyLine()).toMatch(
-      /^Done — today 14:00–15:00 is held for paperwork — note: it overlaps Team review 14:00–15:00 .*; the other option is today 13:00–14:00, one tap away on screen\./
+      /^Done — today 14:00–15:00 is held for paperwork — note: it overlaps Team review 14:00–15:00 .*; the other option is one tap away on screen\./
     )
+    expect(lastChips().body).toMatch(/, and today 13:00–14:00 is the other option/)
     const [alt] = lastChips().choices!
     expect(alt.label).toBe('today 13:00 instead')
     await useMew.getState().pickChoice(lastChips().id, alt.id)
