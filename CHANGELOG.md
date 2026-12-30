@@ -255,6 +255,10 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   block under way stays, and today's lands at or after the time you tap; when today's free time has
   passed, the receipt says so and today keeps its time. A repeat you make or copy says the year it
   runs through when that is next year ("through Jan 3, 2028").
+- A ChatGPT-plan reply still at work when you sign out stops at its next step: MEW reads the sign-in
+  for every request it sends, so nothing goes to OpenAI after the sign-out. What the reply already
+  changed stays and one undo takes it back, and its last line says "Your ChatGPT plan is signed out.
+  Choose Continue with ChatGPT in Settings to sign in again."
 - "Put it back" keeps its copy of what you changed since the restore. A put-back cut off partway
   is finished by your next tap or the next start. Once it has brought back your earlier data, the
   copy it kept first stays as it was; until then, your next tap keeps a fresh copy, with anything
@@ -445,6 +449,9 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
 - The brain-replay test that failed about one CI run in eight now passes every run: two earlier
   scenarios' memory saves finished late and landed in its data, and now each scenario's save
   finishes within that scenario.
+- The UI proofs set MEW up only once it has opened its saved data. The onboarding proof had needed
+  a second try about one CI run in three, and now passes on the first. Each proof that sets MEW up
+  waits for MEW to say it is ready, and stops with a clear message if it never does.
 - The main-bundle CI budget rises from 440 KB to 520 KB for v2026.12-rc2, making room for
   the planner, memory flip, plan access and Focus view. The next RC splits the planner into
   a chunk loaded after first paint and lowers the gate again.

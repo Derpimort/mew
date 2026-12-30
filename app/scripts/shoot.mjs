@@ -8,6 +8,7 @@ import path from 'node:path'
 import { findChromium } from './lib/chromium.mjs'
 import { PROBING, SHOOT_DATE, clockUrl, shootDay } from './lib/shootClock.mjs'
 import { shotsRelDir } from './lib/shotsPath.mjs'
+import { configure, whenHydrated } from './lib/configure.mjs'
 
 const base = process.argv[2] ?? 'http://localhost:5199'
 /* unpinned chromium (shared resolver, PW_CHROMIUM seam) — this script gates
@@ -64,7 +65,7 @@ page.on('pageerror', (e) => console.log('PAGE ERROR:', e.message))
    returning user already has, so these canonical shots capture the app itself */
 const skipOnboarding = async () => {
   await page.waitForSelector('.nx-stage', { timeout: 10000 })
-  await page.evaluate(() => window.__mewConfigure?.({ hasSeenOnboarding: true }))
+  await configure(page, { hasSeenOnboarding: true })
   await page.waitForSelector('.ob-scrim', { state: 'detached', timeout: 5000 }).catch(() => {})
 }
 
@@ -1007,8 +1008,11 @@ await page.screenshot({ path: `${outDir}/6-settings.png` })
    never open on its own, so the exit is a click that lives right here. */
 {
   phase = 'sync-paused'
+  /* the live calendar and the pause go in one evaluate, as before, so no sync
+     starts between them */
+  await whenHydrated(page)
   await page.evaluate(() => {
-    window.__mewConfigure?.({
+    window.__mewConfigure({
       googleClientId: 'shoot-cid',
       calendars: [
         {
@@ -1045,9 +1049,7 @@ await page.screenshot({ path: `${outDir}/6-settings.png` })
   // put settings back the way the canon shots expect them; the flag itself
   // may linger, but every consumer gates on a live calendar existing, so
   // with none connected the pause is invisible everywhere by construction
-  await page.evaluate(() => {
-    window.__mewConfigure?.({ googleClientId: '', calendars: [], matrix: {} })
-  })
+  await configure(page, { googleClientId: '', calendars: [], matrix: {} })
   await page.waitForTimeout(200)
 }
 phase = 'settings'

@@ -12,6 +12,7 @@ import { chromium } from 'playwright-core'
 import { mkdirSync, readFileSync } from 'node:fs'
 import path from 'node:path'
 import { findChromium } from './lib/chromium.mjs'
+import { configure } from './lib/configure.mjs'
 
 const base = process.argv[2] ?? 'http://localhost:4346'
 const exe = findChromium()
@@ -74,7 +75,7 @@ process.on('uncaughtException', (err) => {
 
 const skipOnboarding = async () => {
   await page.waitForSelector('.nx-stage', { timeout: 10000 })
-  await page.evaluate(() => window.__mewConfigure?.({ hasSeenOnboarding: true }))
+  await configure(page, { hasSeenOnboarding: true })
   await page.waitForSelector('.ob-scrim', { state: 'detached', timeout: 5000 }).catch(() => {})
 }
 

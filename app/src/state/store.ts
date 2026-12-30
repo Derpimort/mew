@@ -11765,9 +11765,16 @@ export const useMew = create<MewState>((set, get) => {
             }
             if (acted || spoke || live.buffer.trim()) {
               /* the week already changed (or MEW already spoke — including a
-                 row a tool card closed, #282) — finish honestly, don't replay */
+                 row a tool card closed, #282) — finish honestly, don't replay.
+                 A transport that knows why the turn ended says so in its own
+                 line (SEC 6: the plan signed out between two steps). */
+              const own = mewNoteOf(err)
               post([
-                mewMsg(`(The connection hiccuped mid-thought — everything above did go through.)`),
+                mewMsg(
+                  own
+                    ? `(${own}. Everything above did go through.)`
+                    : `(The connection hiccuped mid-thought — everything above did go through.)`
+                ),
               ])
               return
             }
@@ -14319,6 +14326,8 @@ declare global {
     __mewReset?: () => Promise<void>
     /** Dev/scenario helper: patch settings programmatically (e.g. inject a test key). */
     __mewConfigure?: (patch: Partial<Settings>) => void
+    /** Dev/scenario helper: true once hydrate has landed (the proofs configure after it). */
+    __mewHydrated?: () => boolean
     /** Dev/scenario helper: force the #25 sync pause so the paused/reconnect
         Settings state is shootable keylessly (the real trigger is a dead
         desktop token, which no keyless CI lane can produce). */
@@ -14405,6 +14414,7 @@ if (typeof window !== 'undefined') {
   window.__mewConfigure = (patch) => {
     useMew.getState().updateSettings(patch)
   }
+  window.__mewHydrated = () => useMew.getState().hydrated
   window.__mewPauseSync = () => {
     useMew.setState({ needsReconnect: true })
   }

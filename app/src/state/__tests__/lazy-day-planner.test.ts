@@ -248,15 +248,25 @@ describe('PLANNER slice 6 — the day planner loads after first paint', () => {
   /* task 96 (D-m2): the braindump's tasks go in before the reload line */
   it('a braindump while the planner chunk fails still lands each task or keeps it in the inbox', async () => {
     let failures = 1
+    /* the load the mock lets through, read in full */
+    let landed: Promise<unknown> | undefined
     vi.doMock('../../domain/dayProposal', async (importOriginal) => {
       if (failures-- > 0) throw new Error('chunk load failed')
-      return importOriginal()
+      landed = importOriginal()
+      return landed
     })
     try {
       const { useMew } = await coldStore(TUE(8, 0), true)
       await useMew.getState().speak('plan my day: paperwork 1h, call the bank')
       /* the planner's next load (the mock lets it through) lands inside this
-         test, so the next one starts with nothing of it in flight */
+         test, so the next one starts with nothing of it in flight: the real
+         module it reads in can still be on its way once the import settles,
+         so this waits for that too */
+      await vi.dynamicImportSettled()
+      await vi.waitFor(() =>
+        expect(landed, 'the braindump asks for the planner again').toBeDefined()
+      )
+      await landed
       await vi.dynamicImportSettled()
       const said = useMew
         .getState()
