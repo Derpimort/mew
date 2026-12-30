@@ -284,6 +284,9 @@ export interface BrainSync {
   /** MEMORY S6b: the ledger's retire and change times now, kept with a
       restore's snapshot (empty while the switch is off). */
   times(): Promise<LedgerTimes>
+  /** Task 197: a later restore keeps the way back to snapshot `id`, so the
+      pages it brings are let go too when that one is put back. */
+  keepBrought(id: string): Promise<void>
   /** MEMORY S6b: plan putting back snapshot `id`, whose local copy is
       `before` and whose ledger times are `times`; kept until it is done. */
   planPutBack(id: string, before: readonly MemoryEvent[], times: LedgerTimes): Promise<void>
@@ -367,6 +370,7 @@ export function createBrainSync(deps: BrainSyncDeps): BrainSync {
       return (await load()).offWrite(refs, opts)
     },
     times: async () => (recordsOn ? (await load()).times() : { changed: {}, retired: {} }),
+    keepBrought: async (id) => (await load()).keepBrought(id),
     planPutBack: async (id, before, times) => (await load()).planPutBack(id, before, times),
     putBackImported: async () => (await load()).putBackImported(),
     putBackLanded: async () => (await load()).putBackLanded(),
