@@ -4,6 +4,7 @@ import path from 'node:path'
 import { findChromium } from './lib/chromium.mjs'
 import { clockUrl, SHOOT_DATE } from './lib/shootClock.mjs'
 import { watchCsp } from './lib/cspWatch.mjs'
+import { useTheDay } from './lib/dayProposal.mjs'
 
 const base = process.argv[2] ?? 'http://localhost:5199'
 const outDir = path.resolve('shots/latest')
@@ -20,6 +21,8 @@ await page.goto(clockUrl(base, '9:40'))
 await page.waitForSelector('.nx-stage')
 await page.evaluate(() => window.__mewConfigure?.({ hasSeenOnboarding: true }))
 await page.waitForSelector('.ob-scrim', { state: 'detached', timeout: 5000 }).catch(() => {})
+/* the day's meals and breather land on the morning proposal's tap (PLANNER 6) */
+await useTheDay(page)
 await page.waitForSelector('.focus-now-title')
 await page.waitForTimeout(1400)
 

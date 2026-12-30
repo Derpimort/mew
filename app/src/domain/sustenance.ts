@@ -409,15 +409,3 @@ export function scaffoldDay(
   }
   return out
 }
-
-/** The one line the scaffold says — meals by name and start time, breathers
-    at the tail; empty placements ⇒ '' (a fed day says nothing). */
-export function scaffoldLine(placed: ScaffoldPlacement[]): string {
-  const parts = placed
-    .filter((p) => p.tag !== 'rest')
-    .map((p) => `${p.title.toLowerCase()} ${fmtTime(p.startMin)}`)
-  const rests = placed.filter((p) => p.tag === 'rest').map((p) => fmtTime(p.startMin))
-  if (rests.length === 1) parts.push(`a breather at ${rests[0]}`)
-  else if (rests.length > 1) parts.push(`breathers at ${rests.join(' and ')}`)
-  return parts.length ? `fed and paced: ${parts.join(', ')} — say the word to reshape` : ''
-}

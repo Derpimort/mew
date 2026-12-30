@@ -78,6 +78,14 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   clear of the hour numerals and the clock, and a keyboard-focused item keeps its readout while the mouse
   passes over another. Moving from one arc to the next keeps the item lit across the gap between them, so
   the dial goes straight from one readout to the next, and the list waits a moment before it scrolls back.
+- Each morning, after the brief, MEW proposes the day around its meetings: your standing shapes
+  first (lunch somewhere between 11:00 and 13:30, an evening of personal time), then the meals and a
+  breather, with how the day fits and which shape it shortens when the day runs over. The day
+  changes when you tap "use this day" or one of up to two other shapes, "at your minimums" and
+  "meals only", each with a preview, and one undo takes it back. "Plan my day" or "shape tomorrow"
+  sets the day at once and keeps the other shapes one tap away, with or without a model key. The
+  meals and breather MEW used to place on its own each morning now come as this proposal and land
+  on your tap.
 
 ### Changed
 

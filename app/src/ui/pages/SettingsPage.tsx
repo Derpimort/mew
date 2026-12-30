@@ -1151,7 +1151,7 @@ function NudgesCard() {
       </SetRow>
       <SetRow
         t="Fed and paced"
-        s="Each morning the day gains its missing meals and a breather, placed around what's there."
+        s="Each morning the day's missing meals and a breather join MEW's proposal for the day, placed around what's there; your tap sets them."
       >
         <Tgl
           on={settings.sustenance !== 'off'}

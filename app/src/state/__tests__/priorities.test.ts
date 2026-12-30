@@ -168,7 +168,11 @@ describe('PLANNER slice 2 — priorities by talk', () => {
     await boot()
     await say('priorities: fitness, paperwork')
     const before = priorityEvents().length
-    const chips = () => useMew.getState().chat.filter((m) => m.choices?.length)
+    /* read past the morning day proposal (PLANNER slice 6), the tick's own message */
+    const chips = () =>
+      useMew
+        .getState()
+        .chat.filter((m) => m.choices?.length && !m.choices.some((c) => c.id === 'day-use'))
     for (const ask of ['put the review on 12th', 'put the dentist on the 5th']) await say(ask)
     expect(chips()).toHaveLength(0)
     await say('put the call first')
