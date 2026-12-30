@@ -14,7 +14,7 @@ const PARTS: Record<string, { start: number; end: number }> = {
 }
 
 const PRIVATE_WORDS =
-  /\b(walk|run|gym|yoga|swim|lunch|dinner|family|partner|personal|kids?|friends?|groceries|errand|date|movie|read(ing)?)\b/i
+  /\b(walk|run|gym|yoga|swim|fitness|workout|exercise|lunch|dinner|family|partner|personal|kids?|friends?|groceries|errand|date|movie|read(ing)?)\b/i
 const HEALTH_WORDS = /\b(doctor|dentist|therapy|checkup|meditat|health)\b/i
 const REST_WORDS = /\b(rest|break|recover|nap|unwind|off)\b/i
 
@@ -1242,7 +1242,10 @@ export function parseCommand(text: string, now: Date): ScheduleIntent {
   /* #343: lift any recurring-edit scope word off the top so it can't pollute the
      grammar below, then attach it to an edit/remove result — the ONLY kinds a
      scope reaches (a scope word on anything else is ignored, harmlessly). */
-  const { scope, text: scoped } = extractSeriesScope(text)
+  /* "2.30pm" is 2:30pm (ruling 3988) */
+  const { scope, text: scoped } = extractSeriesScope(
+    text.replace(/\b(\d{1,2})\.(\d\d)(\s*[ap]m)\b/gi, '$1:$2$3')
+  )
   const cmd = parseCommandInner(scoped, now)
   return scope &&
     (cmd.kind === 'edit' ||
@@ -1663,7 +1666,11 @@ function parseCommandInner(text: string, now: Date): ScheduleIntent {
       }
       const dayP = st.offset == null ? parseDayOffset(clause, now) : null
       const dayOffset = st.offset ?? dayP?.offset
-      const time = st.start ?? parseTime(clause)
+      /* a bare "at 1" to "at 7" is the afternoon, as a range reads, and a
+         guess, so the other half of the day is the one tap (ruling 3988) */
+      const bareAt =
+        st.start == null ? clause.match(/\bat\s+([1-7])\b(?![:.]\d|\s*[ap]m\b)/i) : null
+      const time = st.start ?? (bareAt ? +bareAt[1] * 60 + 720 : parseTime(clause))
       /* an evening cue with no clock time is the evening window (#117) */
       const evening = eveningM != null && time == null
       const part = evening ? null : parsePart(clause)
@@ -1697,6 +1704,7 @@ function parseCommandInner(text: string, now: Date): ScheduleIntent {
         ...(evening ? { window: 'evening' as const } : {}),
         ...(evening && /after\s+dinner/i.test(eveningM![0]) ? { afterDinner: true } : {}),
         ...(dayP?.aWeekOn ? { aWeekOn: true } : {}),
+        ...(bareAt ? { halfDay: true } : {}),
         /* "add" always makes a new block (task 73) */
         ...(blockM?.[1] === 'add' ? { fresh: true } : {}),
       })

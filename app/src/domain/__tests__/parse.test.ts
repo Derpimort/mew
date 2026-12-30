@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { extractSeriesScope, parseCommand } from '../parse'
+import { extractSeriesScope, inferTag, parseCommand } from '../parse'
 import { dayKey } from '../time'
 
 // Tuesday, June 9 2026 — the design's canonical day.
@@ -1066,4 +1066,50 @@ describe('task 73: what owners type first', () => {
     expect(parseCommand('add paperwork 1h tomorrow', NOW).places![0].fresh).toBe(true)
     expect(parseCommand('block paperwork 1h tomorrow', NOW).places![0].fresh).toBeUndefined()
   })
+})
+
+/* Ruling 3988 (reviewer-gate's yellow on #287, 3984): a dot before the
+   minutes with am/pm, a bare single hour, and the root tags (day-one table,
+   board 4032: A-tags). From NOW, Tuesday, June 9. */
+describe('ruling 3988: a dotted time, a bare hour, and the root tags', () => {
+  const read = (text: string) =>
+    parseCommand(text, NOW).places!.map((p) => [
+      p.dayOffset ?? null,
+      p.startMin ?? null,
+      p.durationMin ?? null,
+      p.title,
+      p.halfDay ?? false,
+    ])
+
+  it.each([
+    ['block paperwork at 2.30pm', [[null, 870, null, 'paperwork', false]]],
+    ['block 2.30pm today for paperwork', [[0, 870, null, 'paperwork', false]]],
+    ['block 2.30pm to 3.30pm for paperwork', [[null, 870, 60, 'paperwork', false]]],
+  ] as const)('a dot before the minutes, with am/pm, is a clock time: "%s"', (text, want) => {
+    expect(read(text)).toEqual(want)
+  })
+
+  it.each([
+    ['block gym at 7', [[null, 1140, null, 'gym', true]]],
+    ['block paperwork tomorrow at 4', [[1, 960, null, 'paperwork', true]]],
+    ['block review at 1 for 30m', [[null, 780, 30, 'review', true]]],
+  ] as const)('a bare hour from 1 to 7 is the afternoon, marked as a guess: "%s"', (text, want) => {
+    expect(read(text)).toEqual(want)
+  })
+
+  it.each([
+    ['block paperwork at 9', [[null, 540, null, 'paperwork', false]]],
+    ['block lunch at 12', [[null, 720, null, 'lunch', false]]],
+    ['block paperwork at 4:30', [[null, 270, null, 'paperwork', false]]],
+    ['block paperwork at 7am', [[null, 420, null, 'paperwork', false]]],
+  ] as const)('an hour from 8, a time with minutes, or am/pm reads as said: "%s"', (text, want) => {
+    expect(read(text)).toEqual(want)
+  })
+
+  it.each(['fitness', 'workout', 'exercise', 'partner time', 'personal time'])(
+    '%s is personal, never work',
+    (title) => {
+      expect(inferTag(title)).not.toBe('work')
+    }
+  )
 })

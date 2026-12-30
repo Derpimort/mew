@@ -2761,11 +2761,11 @@ export const useMew = create<MewState>((set, get) => {
   }
 
   /** the same span on another day, as a placement's one-tap alternative */
-  function sameSpanOn(b: Block, dayKey: string): Placement {
+  function sameSpanOn(b: Block, dayKey: string, shift = 0): Placement {
     return {
       dayKey,
-      startMin: b.startMin,
-      endMin: b.endMin,
+      startMin: b.startMin + shift,
+      endMin: b.endMin + shift,
       score: 0,
       why: '',
       tier: 'other-day',
@@ -4564,6 +4564,21 @@ export const useMew = create<MewState>((set, get) => {
       if (!alternative && p.aWeekOn && placed.startMin >= minOfDay(now)) {
         alternative = sameSpanOn(placed, todayKey)
         keepNotes = []
+      }
+      /* a bare "at 7" read as 19:00 says so, and the morning's same time,
+         while it is still ahead, is the one tap (ruling 3988) */
+      if (p.halfDay && placed.startMin >= 720) {
+        landNotes = [
+          ...landNotes,
+          {
+            kind: 'half-day',
+            text: `"at ${placed.startMin / 60 - 12}" reads as ${fmtTime(placed.startMin)}`,
+          },
+        ]
+        if (!alternative && (landKey !== todayKey || placed.startMin - 720 >= minOfDay(now))) {
+          alternative = sameSpanOn(placed, landKey, -720)
+          keepNotes = []
+        }
       }
       if (alternative) alternatives.push({ placedId: placed.id, alternative, notes: keepNotes })
       if (twin) twins.push([placed.id, twin.id])

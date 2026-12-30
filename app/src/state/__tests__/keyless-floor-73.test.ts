@@ -290,3 +290,32 @@ describe('walk D (board 3932): the onboarding box places the list the owner type
     expect(asDayDump('paperwork 1h, gym')).toBe('plan my day: paperwork 1h, gym')
   })
 })
+
+describe('ruling 3988: a bare hour is a guess, and the other half of the day is one tap', () => {
+  it('"block gym at 7 tomorrow" holds 19:00, says how it read "at 7", and 7:00 is one tap away', async () => {
+    await boot(TUE(9))
+    await say('block gym at 7 tomorrow')
+    expect(own()).toEqual([`gym ${TOMORROW} 1140 1200`])
+    const receipt = mewSaid().find((m) => m.body.startsWith('Done — '))!.body
+    expect(receipt).toMatch(
+      /^Done — Wednesday 19:00–20:00 is held for gym — "at 7" reads as 19:00; the other option is tomorrow 7:00–8:00, one tap away on screen/
+    )
+    const offer = chat()
+      .filter((m) => m.choices?.length)
+      .at(-1)!
+    const morning = offer.choices!.find((c) => c.id === 'alt')!
+    expect(morning.label).toBe('tomorrow 7:00 instead')
+    await useMew.getState().pickChoice(offer.id, morning.id)
+    await flush()
+    expect(own()).toEqual([`gym ${TOMORROW} 420 480`])
+  })
+
+  it('today, with 7:00 gone by, it holds 19:00 and offers no morning', async () => {
+    await boot(TUE(10))
+    await say('block gym at 7 today')
+    expect(own()).toEqual([`gym ${TODAY} 1140 1200`])
+    const receipt = mewSaid().find((m) => m.body.startsWith('Done — '))!.body
+    expect(receipt).toMatch(/^Done — today 19:00–20:00 is held for gym — "at 7" reads as 19:00/)
+    expect(receipt).not.toMatch(/the other option/)
+  })
+})

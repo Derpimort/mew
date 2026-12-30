@@ -120,6 +120,9 @@ export interface PlaceSpec {
   /** "add" (task 73): always a new block; beside one of the same name that
       day, the receipt says so and moving the existing one is one tap away */
   fresh?: boolean
+  /** a bare "at 1" to "at 7" (ruling 3988): read as the afternoon, with the
+      morning's same time as the one-tap alternative */
+  halfDay?: boolean
 }
 export interface FreeSpec {
   dayOffset: number

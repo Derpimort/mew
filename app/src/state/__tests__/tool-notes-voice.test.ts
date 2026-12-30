@@ -396,6 +396,7 @@ describe('PLANNER slice 7 — what tools return says what to do', () => {
         'work is my top priority',
         'put dinner first',
         'add paperwork 1h tomorrow',
+        'block gym at 7 tomorrow',
       ]
     )
     await run(
@@ -408,6 +409,7 @@ describe('PLANNER slice 7 — what tools return says what to do', () => {
     expect(said.some((x) => /already sits/.test(x.text))).toBe(true)
     expect(said.some((x) => /move the existing one instead/.test(x.text))).toBe(true)
     expect(said.some((x) => /Friday 8 January/.test(x.text))).toBe(true)
+    expect(said.some((x) => /"at 7" reads as 19:00/.test(x.text))).toBe(true)
     /* a change, a read turn, then undo: undo reaches one message back, so
        the change stands, and the line says what stands rather than what was
        taken back (#275) */

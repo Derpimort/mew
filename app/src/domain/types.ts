@@ -695,6 +695,8 @@ export interface ScheduleIntent {
     aWeekOn?: boolean
     /** "add": a new block, even beside one of the same name that day */
     fresh?: boolean
+    /** a bare "at 7", read as 19:00, with 7:00 one tap away */
+    halfDay?: boolean
   }[]
   frees?: { dayKey: string; startMin: number; endMin: number; label: string }[]
   /* complete / move / remove */

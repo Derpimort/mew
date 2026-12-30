@@ -132,6 +132,7 @@ export function runIntent(
             afterDinner: p.afterDinner,
             aWeekOn: p.aWeekOn,
             fresh: p.fresh,
+            halfDay: p.halfDay,
           })),
           frees: frees.map((f) => ({
             dayOffset: /^\d+$/.test(f.dayKey) ? Number(f.dayKey) : 0,
