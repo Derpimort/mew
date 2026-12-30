@@ -1042,14 +1042,23 @@
   display: flex;
   flex-direction: column;
   justify-content: center;
+  /* a tile too short for its title and its time keeps the title whole: the time
+     wraps into a second column, past the tile's right edge, where the tile clips
+     it away (task 89) */
+  flex-wrap: wrap;
+  align-content: flex-start;
   gap: 1px;
   padding: 3px 8px;
   cursor: pointer;
 }
-/* thin slices (no room for a second line): trim padding so one clamped line still fits */
+/* thin slices (no room for a second line): trim padding so one clamped line still fits.
+   The shortest tile is 12 px, the 10 px title's whole line with a pixel to spare
+   above and below its glyphs (task 89); the grid draws a block under 31 minutes at
+   that height, so one starting right after it meets it a third of a pixel early */
 .nxb-blk.thin {
   padding: 0 7px;
   gap: 0;
+  min-height: 12px;
 }
 /* a focusable time block (tabbable in WeekColumns; Enter/Space opens its card).
    Blocks pack tightly in a lane, so the ring is a crisp 2px outline at a small
@@ -1069,14 +1078,21 @@
   text-overflow: ellipsis;
   line-height: 1.2;
 }
+/* each line keeps its whole box: a line that may not shrink is never clipped by its
+   own overflow, and a full-width line puts the next column outside the tile */
+.nxb-blk .t,
+.nxb-blk .m {
+  width: 100%;
+  flex-shrink: 0;
+}
 .nxb-blk .t.small {
   font-size: 10px;
   font-weight: 650;
 }
-/* the smallest blocks (≈≤35 min): shrink so a single line is still legible in ~10px */
+/* the smallest blocks (under 15 px): one 10 px line, in its whole 1.2 line box so
+   no glyph is cut (task 89) */
 .nxb-blk .t.tiny {
   font-size: 10px;
-  line-height: 1;
 }
 /* inline start time on a wide single-line block — Google's "9:00 Standup" density */
 .nxb-blk .t .ti {
@@ -2037,7 +2053,10 @@
 .ob-art-cap {
   font-family: 'JetBrains Mono', monospace;
   font-size: 10px;
-  letter-spacing: 0.14em;
+  /* 'MIN LEFT' sits 5 units lower and a little tighter, so it clears the hub by
+     4.6 px and stays inside the ring (task 89) */
+  letter-spacing: 0.06em;
+  transform: translateY(5px);
   text-transform: uppercase;
   fill: var(--muted);
 }

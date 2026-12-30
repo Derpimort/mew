@@ -183,8 +183,10 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   and the thread box's group heads, "companion · vector", the Week's hour labels and its dock hint,
   the "#" science line under a nudge, the search palette's group heads, and the day list's past
   rows, which stay quieter than the coming ones by colour in place of fading. Every text size under
-  10 px goes to 10 px. Re-importing a calendar that is already in the week now says "its 2 events
-  in this window are already in the week, up to date".
+  10 px goes to 10 px, with room for its letters: a short Week block shows its whole title and lets
+  its time go, and "MIN LEFT" on the first-run dial sits clear of the needle. Re-importing a
+  calendar that is already in the week now says "its 2 events in this window are already in the
+  week, up to date".
 
 ### Fixed
 
