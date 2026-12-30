@@ -155,7 +155,9 @@ describe.skipIf(!LIVE)('the reconcile, live on the pinned gbrain', () => {
   afterAll(() => setBrainRecords(false))
 
   it('a rule told here lands, and the first sweep takes it as it is', async () => {
-    memory = [pref]
+    /* beside what the first sync took from other runs: a page this device
+       landed and holds no row for reads as one it let go */
+    memory = [...memory, pref]
     await outbox.save([pref])
     await outbox.drain(true)
     slug = slugOfRef(refsOf([pref])[0], await ledger.deviceId())
