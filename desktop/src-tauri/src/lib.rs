@@ -22,7 +22,10 @@ use tauri_plugin_updater::{Update, UpdaterExt};
 struct PendingUpdate(Mutex<Option<(Update, Vec<u8>)>>);
 
 #[tauri::command]
-async fn apply_update(state: tauri::State<'_, PendingUpdate>) -> Result<(), String> {
+async fn apply_update(
+    app: AppHandle,
+    state: tauri::State<'_, PendingUpdate>,
+) -> Result<(), String> {
     let staged = state.0.lock().expect("update lock").take();
     match staged {
         /* install() hands off to the platform installer and exits the app. On
@@ -30,7 +33,16 @@ async fn apply_update(state: tauri::State<'_, PendingUpdate>) -> Result<(), Stri
            the updater's on_before_exit hook (set in setup) runs shut_down
            first. This async command runs off the main thread, so the hook's
            wait for the webview's backup answer can end in that answer. */
-        Some((update, bytes)) => update.install(bytes).map_err(|e| e.to_string()),
+        Some((update, bytes)) => update.install(bytes).map_err(|e| {
+            /* the hook ran (the brain stopped, the tray and the single-instance
+               lock went with the updater's cleanup) and then the installer
+               failed to start: MEW starts again, whole, and its launch check
+               downloads the update and offers it again */
+            if app.state::<ExitState>().installing.load(Ordering::SeqCst) {
+                app.request_restart();
+            }
+            e.to_string()
+        }),
         None => Err("no update staged".into()),
     }
 }
@@ -42,7 +54,8 @@ async fn apply_update(state: tauri::State<'_, PendingUpdate>) -> Result<(), Stri
    - the tray's "quit MEW" and the macOS app menu's Quit: both call app.exit,
      and its ExitRequested holds the exit while the routine runs on a thread of
      its own (the webview's answer travels through the main thread);
-   - an update's install on Windows: the updater's on_before_exit hook;
+   - an update's install on Windows: the updater's on_before_exit hook (an
+     installer that then fails to start restarts MEW, see apply_update);
    - RunEvent::Exit, for every other end of the event loop (a Quit from the
      macOS Dock, a Windows shutdown): the children stop there. The webview can
      no longer answer at that point, so the flush is the one step it skips.
@@ -58,6 +71,9 @@ const FLUSH_WAIT: Duration = Duration::from_secs(3);
 struct ExitState {
     /// an exit is on its way: a second quit while it runs adds nothing
     leaving: AtomicBool,
+    /// the updater's on_before_exit hook has run: an install that fails
+    /// after it restarts MEW (apply_update)
+    installing: AtomicBool,
     /// the routine has run: the next ExitRequested lets MEW go
     done: AtomicBool,
     /// the webview's answer to mew://flush-backup, while one is awaited
@@ -674,6 +690,10 @@ pub fn run() {
                 let Ok(updater) = handle
                     .updater_builder()
                     .on_before_exit(move || {
+                        leaving
+                            .state::<ExitState>()
+                            .installing
+                            .store(true, Ordering::SeqCst);
                         shut_down(&leaving, true);
                         leaving.cleanup_before_exit();
                     })
@@ -725,6 +745,12 @@ pub fn run() {
            waits while shut_down runs on its own thread, then goes on with the
            same code. A second quit meanwhile is held and adds nothing. */
         tauri::RunEvent::ExitRequested { api, code, .. } => {
+            /* a restart (apply_update's, after an installer that failed to
+               start) goes straight on: the hook already ran shut_down, and
+               RunEvent::Exit stops anything left */
+            if code == Some(tauri::RESTART_EXIT_CODE) {
+                return;
+            }
             let exit = handle.state::<ExitState>();
             if exit.done.load(Ordering::SeqCst) {
                 return;

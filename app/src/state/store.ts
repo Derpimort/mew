@@ -12606,10 +12606,20 @@ export const useMew = create<MewState>((set, get) => {
           break
         /* update is a system offer, not an engine nudge — no outcome stats */
         case 'update:restart': {
+          /* the shell hands the staged update over (it is MEW's no longer)
+             and rejects with the installer's own words, a string. On Windows,
+             an installer that fails to start after the exit routine restarts
+             MEW at once (task 188), and that start offers the update again. */
           void applyUpdate().catch((err) => {
+            const why =
+              typeof err === 'string' && err
+                ? err
+                : err instanceof Error
+                  ? err.message
+                  : 'the installer gave no reason'
             post([
               mewMsg(
-                `The restart didn't take — ${err instanceof Error ? err.message : 'unknown error'}. The update stays staged; relaunching will pick it up.`
+                `The update is on hold: ${why}. MEW keeps this version running and offers the update again at its next start.`
               ),
             ])
           })

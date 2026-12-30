@@ -82,6 +82,8 @@ const desktopFake = {
   safety: null as string | null,
   updateReady: null as ((v: string) => void) | null,
   applied: 0,
+  /* the shell's install rejects with this string, as Tauri's invoke does */
+  applyRejects: null as string | null,
   brain: null as { url: string; token: string } | null,
   brainLastBeat: null as string | null,
   brainReady: null as ((e: { url: string; token: string }) => void) | null,
@@ -108,6 +110,7 @@ const desktopFake = {
        the real listeners register once per app process and outlive any data
        wipe — the fake models that lifetime */
     this.applied = 0
+    this.applyRejects = null
     this.brain = null
     this.brainLastBeat = null
     this.trayPushes = []
@@ -290,6 +293,7 @@ vi.mock('../../adapters/desktop', () => ({
   },
   applyUpdate: async () => {
     desktopFake.applied++
+    if (desktopFake.applyRejects) throw desktopFake.applyRejects
   },
   brainEndpoint: async () => desktopFake.brain,
   brainStatus: async () => desktopFake.brainLastBeat,
@@ -3140,6 +3144,23 @@ describe('desktop self-update', () => {
     useMew.getState().nudgeAction(offer[0].id, 'restart')
     await vi.advanceTimersByTimeAsync(0)
     expect(desktopFake.applied).toBe(1)
+  })
+
+  /* task 188: apply_update hands the staged update over, so a failed install
+     leaves nothing staged; the next start's check offers it again (on
+     Windows, after the exit routine, that start is a restart at once) */
+  it('an install that fails names the reason and when the update comes back', async () => {
+    await fresh(TUE(9, 40))
+    desktopFake.applyRejects = 'the installer was blocked by the system'
+    desktopFake.updateReady?.('0.2.0')
+    const offer = nudges('update')[0]
+    useMew.getState().nudgeAction(offer.id, 'restart')
+    await vi.advanceTimersByTimeAsync(0)
+    expect(desktopFake.applied).toBe(1)
+    const line = chat().at(-1)!.body
+    expect(line).toBe(
+      'The update is on hold: the installer was blocked by the system. MEW keeps this version running and offers the update again at its next start.'
+    )
   })
 
   it('announced before hydration, the offer waits for chat to exist', async () => {
