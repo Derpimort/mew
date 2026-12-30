@@ -1509,6 +1509,10 @@
   background: color-mix(in srgb, var(--gold) 8%, var(--panel));
   text-align: center;
 }
+/* a target 24 px tall or more, like the nudge taps (task 79 round 2, R4) */
+.open-failed .open-failed-retry {
+  min-height: 24px;
+}
 .open-failed .open-failed-line {
   margin: 0;
   font-size: 13px;

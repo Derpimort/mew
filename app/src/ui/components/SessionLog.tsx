@@ -32,6 +32,7 @@ import { blocksForDay } from '../../domain/week'
 import { safeHref } from './markdownParser'
 import { streamAnnouncement } from './sessionAnnounce'
 import { cardCase } from './cardCase'
+import { focusAfterTap } from './focusAfterTap'
 import {
   PAGE,
   historyCount,
@@ -752,7 +753,12 @@ export const LogLine = memo(function LogLine({
               key={a.id}
               type="button"
               className={'tui-btn' + (a.kind === 'primary' ? ' pri' : '')}
-              onClick={() => nudgeAction(msg.id, a.id)}
+              onClick={(e) => {
+                const tapped = e.currentTarget
+                nudgeAction(msg.id, a.id)
+                /* the answered card drops its taps: focus goes to the input */
+                focusAfterTap(tapped)
+              }}
             >
               {cardCase(a.label)}
             </button>

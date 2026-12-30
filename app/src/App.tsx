@@ -98,7 +98,7 @@ export default function App() {
         ariaLabel="MEW loading"
       >
         {/* the copy on this device did not open: one line, one tap (M5) */}
-        {!hydrated && openFailed && <OpenFailed onRetry={() => void hydrate()} />}
+        {!hydrated && openFailed && <OpenFailed onRetry={() => hydrate()} />}
         {hydrated && (
           <>
             <div className="sys-wash" />
