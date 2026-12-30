@@ -308,13 +308,10 @@ describe('Claude Code plan selection', () => {
     expect(chunks).toEqual(['done.'])
     /* Web research is on by default: the child gets WebSearch and the research rules */
     expect(shell.start).toHaveBeenCalledWith('opus', expect.stringContaining('You are MEW'), true)
-    const sent = JSON.parse(shell.send.mock.calls[0][1])
-    expect(sent).toMatchObject({
-      type: 'user',
-      message: { role: 'user' },
-      parent_tool_use_id: null,
-    })
-    expect(sent.message.content).toContain('hi')
+    /* the webview hands Rust the turn's text; Rust builds the user line (SEC 4) */
+    const sent: string = shell.send.mock.calls[0][1]
+    expect(sent).toContain('hi')
+    expect(sent).not.toMatch(/"type"\s*:\s*"user"|parent_tool_use_id/)
     expect(createAiAdapter).not.toHaveBeenCalled()
   })
 
@@ -468,8 +465,8 @@ describe('Claude Code plan selection', () => {
         exec
       )
     )
-    const sent = JSON.parse(shell.send.mock.calls[0][1])
-    expect(sent.message.content).toContain('<evidence>')
+    const sent: string = shell.send.mock.calls[0][1]
+    expect(sent).toContain('<evidence>')
   })
 
   it('falls back with one tool-server fix when init lacks mew', async () => {
