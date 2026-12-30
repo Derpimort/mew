@@ -332,6 +332,21 @@ describe('PLANNER slice 6 — the morning day proposal', () => {
     expect(week()).toBe(before)
   })
 
+  it('a braindump on a day already set says the day holds its shapes, and its tasks land', async () => {
+    await boot(SHAPES)
+    await say('plan my day')
+    const beforeIds = new Set(useMew.getState().blocks.map((b) => b.id))
+    await say('plan my day: gym')
+    expect(added(beforeIds).map((b) => b.title)).toEqual(['gym'])
+    const reply = chat()
+      .filter((m) => m.role === 'mew')
+      .at(-1)!.body
+    expect(reply).toMatch(
+      /^Today already holds what your rules and meals ask of it\. Done — today .* is held for gym/
+    )
+    expect(reply).not.toMatch(/stays as it is/)
+  })
+
   it('keyless braindump: a task with no time to be found goes to the inbox, and one undo takes it all back', async () => {
     await boot(SHAPES)
     const beforeIds = new Set(useMew.getState().blocks.map((b) => b.id))

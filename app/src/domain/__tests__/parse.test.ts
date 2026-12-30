@@ -754,7 +754,8 @@ describe('the day proposal (PLANNER slice 6)', () => {
       ],
     })
     /* each task takes the tag the classifier gives it anywhere; a time,
-       "and", a dash and another day word read the same way */
+       "and" between two timed tasks, a dash and another day word read the
+       same way */
     expect(ask('shape tomorrow - deck review at 3pm and reading 30m')).toEqual({
       kind: 'proposeDay',
       proposeDay: { dayOffset: 1, apply: true },
@@ -763,5 +764,27 @@ describe('the day proposal (PLANNER slice 6)', () => {
         { title: 'reading', tag: 'private', durationMin: 30, protected: true },
       ],
     })
+  })
+
+  it('" and " splits braindump tasks only when each side carries its own time or length', () => {
+    const titles = (t: string) => (ask(t) as { places: { title: string }[] }).places
+    /* two timed tasks: two */
+    expect(titles('plan my day: gym 1h and paperwork 30m')).toEqual([
+      { title: 'gym', tag: 'private', durationMin: 60, protected: true },
+      { title: 'paperwork', tag: 'work', durationMin: 30, protected: true },
+    ])
+    /* one task whose name holds "and": one */
+    expect(titles('plan my day: call mom and dad')).toEqual([
+      { title: 'call mom and dad', tag: 'work', protected: true },
+    ])
+    expect(titles('plan my day: lunch and learn 12:00')).toEqual([
+      { title: 'lunch and learn', tag: 'private', startMin: 12 * 60, protected: true },
+    ])
+    /* commas, new lines and "then" split as a list does */
+    expect(titles('plan my day: gym then paperwork\ncall the bank').map((p) => p.title)).toEqual([
+      'gym',
+      'paperwork',
+      'call the bank',
+    ])
   })
 })

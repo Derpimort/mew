@@ -3065,9 +3065,12 @@ export const useMew = create<MewState>((set, get) => {
       return `${line} ${placed.startsWith(CHOICES_POSTED) ? '' : placed}${inbox} "undo that" takes all of it back in one step.`
     }
     const tasks = args.apply === true && (args.places?.length ?? 0) > 0
+    /* the ask that shapes the day afresh: one the owner can send as is, and a
+       bare one, so a braindump's tasks are never sent twice */
+    const ask = `"${word === 'today' ? 'plan my day' : `plan ${word}`}"`
     if (!pr) {
-      const holds = `${Cap(word)} already holds what your rules and meals ask of it, so the day stays as it is.`
-      return tasks ? withTasks(holds) : holds
+      const holds = `${Cap(word)} already holds what your rules and meals ask of it`
+      return tasks ? withTasks(`${holds}.`) : `${holds}, so the day stays as it is.`
     }
     if (!args.apply) {
       post([dayProposalMsg(pr, todayKey)])
@@ -3075,7 +3078,7 @@ export const useMew = create<MewState>((set, get) => {
     }
     const before = new Set(get().blocks.map((b) => b.id))
     if (setDay(pr.recommended.preview) == null) {
-      const moved = `${Cap(word)} moved while MEW was shaping it; ask again and MEW shapes it from the day as it stands.`
+      const moved = `${Cap(word)} moved while MEW was shaping it; ${ask} shapes it from the day as it stands.`
       return tasks ? withTasks(moved) : moved
     }
     const applied = get().blocks.filter((b) => !before.has(b.id))
