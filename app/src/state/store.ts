@@ -7254,9 +7254,15 @@ export const useMew = create<MewState>((set, get) => {
     }
   }
 
-  function burnReviewKey(wk: string, nowMs: number) {
+  /** The review's two persisted marks (task 221): `made`, the week it was
+      offered in (once per ISO week); `held`, a week whose review came due
+      inside quiet hours and waits for them to end, or null to let the mark go */
+  function markReview(nowMs: number, made: string | null, held: string | null) {
     set((s) => {
-      const lastFired = { ...s.engine.lastFired, 'weekly-review': { ts: nowMs, key: wk } }
+      const lastFired = { ...s.engine.lastFired }
+      if (made) lastFired['weekly-review'] = { ts: nowMs, key: made }
+      if (held) lastFired['review-held'] = { ts: nowMs, key: held }
+      else delete lastFired['review-held']
       return {
         engine: { ...s.engine, lastFired },
         settings: { ...s.settings, nudgeLastFired: lastFired },
@@ -7265,17 +7271,31 @@ export const useMew = create<MewState>((set, get) => {
     persistSettings(get().settings)
   }
 
-  function runReviewOfferPass() {
+  /** `quiet`: inside quiet hours. The review comes due on a Friday evening
+      only, so one due inside them is held under its week's key ('review-held',
+      persisted with the other keys, so it outlives a restart), and the first
+      tick after them that same week makes it from the week as it is then. A
+      hold that runs into the next week makes none, and its mark goes. */
+  function runReviewOfferPass(quiet: boolean) {
     const s = get()
     if (!s.hydrated) return
     const now = new Date(s.nowMs)
     const wk = weekKey(now)
+    const mark = s.engine.lastFired['review-held']?.key
+    if (mark && mark !== wk) markReview(s.nowMs, null, null) // its week has ended
     if (s.engine.lastFired['weekly-review']?.key === wk) return // one offer per ISO week
     const dowMon0 = (fromDayKey(dayKey(now)).getDay() + 6) % 7
-    if (!shouldOfferReview(dowMon0, minOfDay(now), s.settings.wrapMin)) return
+    const held = mark === wk
+    if (!held && !shouldOfferReview(dowMon0, minOfDay(now), s.settings.wrapMin)) return
+    if (quiet) {
+      if (!held) markReview(s.nowMs, null, wk)
+      return
+    }
     const prefs = activePrefsFrom(s.memory, brainOn() ? brainPrefs : null)
     const review = weeklyReview(s.blocks, s.memory, wk, prefs)
-    burnReviewKey(wk, s.nowMs) // burn whether or not the week had anything — once per week either way
+    /* burn whether or not the week had anything — once per week either way;
+       the held mark, if any, goes with it */
+    markReview(s.nowMs, wk, null)
     if (review.empty) return // nothing to celebrate or carry: stay silent
     post([reviewOfferMsg(review)])
   }
@@ -7376,17 +7396,23 @@ export const useMew = create<MewState>((set, get) => {
     /* task 103: the life pass, first, so the brief and every count below read
        the tags right; it waits while "undo that" could still act */
     if (!(preMutationSnapshot && (snapshotHolds || turnInFlight))) relabelLifeNow()
+    /* task 221: quiet hours hold the offers a tick makes, as they hold its
+       nudges ("Queued nudges wait for morning", Settings). The learn, scaffold
+       and inbox offers wait for them to end and are then found from the week
+       as it is, so one gone stale overnight is never made; the weekly review,
+       due on a Friday evening only, is held under its week's key */
+    const quiet = inQuietHours(minOfDay(new Date(get().nowMs)), get().settings.quietHours)
     /* the learn offer waits for a regular tick — the boot tick belongs to the
        morning brief (#285); a gentle offer never front-loads the launch. */
-    if (!opts?.skipLearn) runLearnPass()
+    if (!opts?.skipLearn && !quiet) runLearnPass()
     /* the weekly-review offer rides the same tick, once per ISO week (#346) */
-    runReviewOfferPass()
+    runReviewOfferPass(quiet)
     /* the week-scaffold offer rides the same tick, once per coming week (#349) */
-    runScaffoldOfferPass()
+    if (!quiet) runScaffoldOfferPass()
     /* the inbox placement offer rides the same tick — a fitting slot for a
        waiting item, once per item per day; skipped on the boot tick like the
        learn offer, so a gentle offer never front-loads the launch (#348) */
-    if (!opts?.skipLearn) runInboxOfferPass()
+    if (!opts?.skipLearn && !quiet) runInboxOfferPass()
     const s = get()
     const now = new Date(s.nowMs)
     const todayKey = dayKey(now)
