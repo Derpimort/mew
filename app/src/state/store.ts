@@ -346,6 +346,7 @@ import { keepWrites, type WriteHooks, type WriteKeeper } from './writeKeeper'
 import {
   CLOSE_ASK_GO,
   JOURNAL_KEY,
+  journalReplaced,
   journalSent,
   journalWaits,
   writeJournal,
@@ -394,8 +395,10 @@ const writeHooks: WriteHooks = {
   trouble: () => {},
   recovered: () => {},
   wrote: () => {},
-  /* task 139: a later write outdates its row in a close's journal */
+  /* task 139: a later write outdates its row in a close's journal, and an
+     import or a wipe that lands takes a waiting journal with the copy */
   sent: journalSent,
+  replaced: journalReplaced,
 }
 const storage: StoragePort & BrainSyncStore & { keeper: WriteKeeper } = keepWrites(
   trackWrites(createDexieStorage()),
@@ -10940,8 +10943,12 @@ export const useMew = create<MewState>((set, get) => {
       }
       storage.keeper.close(false)
       if (get().openFailed) set({ openFailed: false })
-      /* task 139: a close's journal is laid over the copy first */
-      const closed = await layJournal(loaded)
+      /* task 139: a close's journal is laid over the copy first, at a start.
+         An import's read-back shows the copy the import made, and a journal
+         of the copy before goes, as the keeper's held rows do (review M1) */
+      const closed = importing
+        ? (journalReplaced(), { loaded, lines: [] })
+        : await layJournal(loaded)
       loaded = closed.loaded
       /* PERF 3: what storage holds now, the base every later change is
          compared with (a restore or an import replaced the tables just

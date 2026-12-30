@@ -14,6 +14,8 @@
    - A later write outdates its row: while a journal waits (this page wrote
      it, or heard of it), a write sent for a row drops that row, so a replay
      never puts an older version back.
+   - A restore or a wipe that lands replaces the copy the journal was written
+     for: the journal goes with it, as the write keeper's held rows do.
    - A storage that refuses, or no localStorage at all, never stops a close. */
 
 import { SCHEMA_VERSION, stripSecrets } from '../adapters/storage-port'
@@ -80,6 +82,17 @@ export function writeJournal(rows: Pending, ask: CloseAsk | null): void {
     from now on. */
 export function journalWaits(): boolean {
   return (waits = readJournal()[0] !== null)
+}
+
+/** A restore or a wipe replaced the copy: a journal waiting goes. */
+export function journalReplaced(): void {
+  if (!journalWaits()) return
+  waits = false
+  try {
+    localStorage.removeItem(JOURNAL_KEY)
+  } catch {
+    /* a storage that refuses: the import goes on */
+  }
 }
 
 /** A write went out for these rows: while a journal waits, they leave it.
