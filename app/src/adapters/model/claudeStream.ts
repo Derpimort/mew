@@ -99,13 +99,23 @@ function resultFailure(event: JsonObject): Error {
       'Your Claude plan has reached its usage limit. Check your plan in Claude Code, then come back when it resets.'
     )
   }
-  return claudeNote('Claude Code could not finish this turn. Restart MEW and try again.')
+  return claudeNote(CLAUDE_TURN_FAILED)
 }
 
+/* The lines a turn that failed partway ends with, the same rule as CLAUDE_STOPPED:
+   the floor may already have acted on this message, so each says what is true of the
+   next one and asks for no resend (task 95). */
+export const CLAUDE_TURN_FAILED =
+  'Claude Code ended this turn with an error. Restart MEW, and your next message starts it fresh.'
+export const CLAUDE_UNREADABLE =
+  'Claude Code sent an unreadable response. Restart MEW, and your next message starts it fresh.'
+
 /** A turn that ends before Claude Code's result: the child is stopped, and the next
-    message starts a fresh one. */
+    message starts a fresh one. The line says that and no more (task 95): the rules
+    floor may already have acted on this message, and sending it again would act on
+    it twice (a relative move lands twice, a capture doubles). */
 export const CLAUDE_STOPPED =
-  'Claude Code stopped before finishing this turn. Send your message again to start it fresh.'
+  'Claude Code stopped before finishing this turn. Your next message starts it fresh.'
 
 export async function* readClaudeStream(
   lines: AsyncIterable<string>,
@@ -158,7 +168,7 @@ export async function* readClaudeStream(
       try {
         parsed = JSON.parse(line)
       } catch {
-        throw claudeNote('Claude Code sent an unreadable response. Restart MEW and try again.')
+        throw claudeNote(CLAUDE_UNREADABLE)
       }
       const event = object(parsed)
       if (!event) continue

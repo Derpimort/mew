@@ -8,8 +8,11 @@ use std::{
 pub const MIN_CLAUDE_VERSION: (u64, u64, u64) = (2, 1, 221);
 
 /// The fix line when the saved plan model is outside the card's list (PLAN_MODELS).
+/// It never asks for a resend: MEW's rules floor may already have acted on the
+/// message, and sending it again would act on it twice (task 95). The app's
+/// CLAUDE_MODEL_FIX is the same text (model-select.test.ts reads this file).
 pub const MODEL_FIX: &str =
-    "Choose a model under Use your Claude plan in Settings, then send your message again.";
+    "Choose a model under Use your Claude plan in Settings, and your next message uses it.";
 
 #[cfg(windows)]
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;

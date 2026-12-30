@@ -246,6 +246,12 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   made 53 weeks ago is still there next week. An occurrence you deleted or moved stays as you left
   it, a series with an end date or a count ends where it says, and a series you removed whole, or
   cleared everything ahead of, stays that way.
+- With your Claude plan, a change you ask for lands once. When Claude Code stops before finishing
+  a turn, ends it with an error, sends a reply MEW can't read, or its model, start or Local tool
+  server needs a fix, MEW handles the message itself and its note now says the change is done and
+  names it ("it's done: Paperwork changed"), with the fixing step and what your next message does
+  ("your next message starts it fresh"). Before, the note asked you to send the message again, and
+  sending it moved a block a second time or put a second copy in your inbox.
 
 ### Use your ChatGPT plan
 
