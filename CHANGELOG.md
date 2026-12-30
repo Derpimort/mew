@@ -92,7 +92,8 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
 
 ### Changed
 
-- Text that someone else wrote reaches MEW's model as a quote that names where it came from. A
+- Text that someone else wrote reaches MEW's model as a quote that names where it came from, in
+  the week the model reads with each message and in what its planning tools return. A
   calendar's event reads as `[calendar "Work"] "Quarterly review"` and a line your brain recalls
   as `[brain] "…"`, so a newline, a quote mark or a tag in an invite's title stays inside its
   quote, and the model takes what to do from your own message. Your own blocks, every screen and

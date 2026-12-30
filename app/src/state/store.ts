@@ -4338,8 +4338,9 @@ export const useMew = create<MewState>((set, get) => {
   }
 
   /** The live inputs of a proposal for `key` (the planner is in: the pass and
-      propose_day both wait for it). */
-  function proposalFor(key: string): DayProposal | null {
+      propose_day both wait for it). `forModel`: its lines quote a calendar's
+      titles (SEC 5). */
+  function proposalFor(key: string, forModel = false): DayProposal | null {
     const s = get()
     const now = new Date(s.nowMs)
     if (!dayPlanner) return null
@@ -4354,6 +4355,7 @@ export const useMew = create<MewState>((set, get) => {
         meals: s.settings.sustenance === 'off' ? null : s.settings.sustenanceMeals,
         learned: learnedRules(s),
         bufferMin: s.settings.meetingBufferMin ?? 0,
+        ...(forModel ? { title: (b: Block) => modelTitle(b, s.settings.calendars) } : {}),
       }
     )
   }
@@ -4401,6 +4403,9 @@ export const useMew = create<MewState>((set, get) => {
       post([dayProposalMsg(pr, todayKey)])
       return `${CHOICES_POSTED}: the proposal for ${word} is on screen (${piecesLine(pr.recommended.pieces)}). END your turn here; the owner's tap sets the day.`
     }
+    /* SEC 5: the same proposal, its waits and notes as the model reads them;
+       the chips and every screen keep the titles as written */
+    const told = proposalFor(key, true) ?? pr
     const before = new Set(get().blocks.map((b) => b.id))
     if (setDay(pr.recommended.preview) == null) {
       const moved = `${Cap(word)} moved while MEW was shaping it; ${ask} shapes it from the day as it stands.`
@@ -4412,8 +4417,8 @@ export const useMew = create<MewState>((set, get) => {
       if (turnInFlight) pendingAltMsgs.push(msg)
       else queueMicrotask(() => post([msg]))
     }
-    const notes = notesText(pr.recommended.preview.notes)
-    const waits = pr.waits.map((w) => ` ${Cap(w)}.`).join('')
+    const notes = notesText(told.recommended.preview.notes)
+    const waits = told.waits.map((w) => ` ${Cap(w)}.`).join('')
     const line = `${Cap(word)} is set: ${piecesLine(pr.recommended.pieces)}.${standingWhy(pr)}${notes ? ` ${Cap(notes)}.` : ''}${waits}${pr.alternates.length ? ` The other options, one tap away on screen: ${pr.alternates.map((a) => `${a.label} (${piecesLine(a.pieces)})`).join('; ')}.` : ''}`
     return tasks ? withTasks(line) : `${line} "undo that" takes it back in one step.`
   }
