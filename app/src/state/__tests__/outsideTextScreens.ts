@@ -121,6 +121,8 @@ export const BASE_SCREENS: Record<string, string> = {
     '924fdfec9b99c423',
   'SEC 5b: the property, no run of 12 characters of outside text reaches the model unquoted > a change or read through split_block, and the next turn':
     'cf0380fe8bc341cc',
+  'SEC 5b: the property, no run of 12 characters of outside text reaches the model unquoted > a change or read through plan_budget, and the next turn':
+    '9ceb2e537fba0bc9',
   'SEC 5b: the property, no run of 12 characters of outside text reaches the model unquoted > a rule, a priority or a budget that repeats an invite keeps it quoted after the calendar drops the event':
     '2f8398eb6383b1fe',
   'SEC 5b: the property, no run of 12 characters of outside text reaches the model unquoted > a rule, a priority or a budget copied from a brain line (query_brain) keeps it quoted after the brain stops recalling it':
