@@ -2335,3 +2335,103 @@ describe('two-tabs: a write the disk turned away (#291 M5) meets the seat', () =
     warn.mockRestore()
   }, 15_000)
 })
+
+/* ── task 171 x task 77: an import's landing window, and the seat ──────
+
+   From an import's start until the hydrate that shows its tables, the tick
+   waits and a settings write is held as a patch for the imported row (task
+   171). Each exit #289 added between the two, where the tab stops writing,
+   closes the window too: what it held goes (a tab that follows writes
+   nothing, and its line says a change of the owner's is not in the week),
+   so a tab that takes the seat back ticks and writes as before, and a
+   change made while it followed is never laid later. */
+describe('two-tabs: an import’s landing window closes where the seat cuts it (task 171, J1)', () => {
+  /** A takes the seat back: its tick runs, and a settings change lands */
+  async function backInA(a: Store) {
+    await a.getState().takeOverHere()
+    await until(() => a.getState().writerSeat === 'writer', 'A writes again')
+    a.getState().updateSettings({ wrapMin: 18 * 60 })
+    await landed()
+    expect((await stored()).settings?.wrapMin, 'the change is in storage').toBe(18 * 60)
+    vi.setSystemTime(at(9))
+    a.getState().tick()
+    expect(a.getState().nowMs, 'the tick runs').toBe(at(9).getTime())
+  }
+  const briefIn = async () => (await stored()).settings?.briefMin
+
+  it("importTables: the seat refuses a restore's import; A takes the seat back and works", async () => {
+    await profile()
+    const a = await openTab()
+    const b = await openTab()
+    const disk = holdImport()
+    const restoring = a.getState().importData(BACKUP)
+    await until(disk.reached, "A's import waits on the disk")
+    await b.getState().takeOverHere()
+    await until(() => a.getState().writerSeat === 'follower', 'A follows')
+    disk.answer()
+    expect(await restoring).toBe('not-here')
+    await landed()
+    await backInA(a)
+  })
+
+  it("putBack: the seat refuses a put-back's import; A takes the seat back and works", async () => {
+    await profile()
+    const a = await openTab()
+    expect(await a.getState().importData(BACKUP)).toBe('restored')
+    await landed()
+    vi.setSystemTime(at(7, 5))
+    await a.getState().speak('block paperwork at 15:00 today')
+    await landed()
+    await tapPutBack(a)
+    const ask = lineWith(a.getState().chat, 'set-aside-')!
+    const b = await openTab()
+    const importing = holdImport()
+    const confirming = a.getState().pickChoice(ask.id, chipOf(ask, 'set-aside-')!.id)
+    await until(importing.reached, "A's import waits on the disk, before storage")
+    await b.getState().takeOverHere()
+    await until(() => a.getState().writerSeat === 'follower', 'A follows')
+    importing.answer()
+    await confirming
+    await landed()
+    await backInA(a)
+  })
+
+  it('landTables: the import landed and the seat moved before its landing: a change made while A follows is never laid', async () => {
+    await profile()
+    const a = await openTab()
+    await openTab()
+    const disk = holdImport(true)
+    const restoring = a.getState().importData(BACKUP)
+    await until(disk.reached, "A's import landed, and has not answered A")
+    await seatTakenElsewhere() // A has not heard
+    disk.answer()
+    await restoring
+    await landed()
+    expect(a.getState().writerSeat, 'A found the seat moved').toBe('follower')
+    a.getState().updateSettings({ briefMin: 7 * 60 })
+    await landed()
+    await backInA(a)
+    expect(await briefIn(), 'the change A made while it followed').toBe(8 * 60 + 30)
+  })
+
+  it("hydrate: the seat moves while the landing reads the tables: A's change in the window is let go, and said", async () => {
+    await profile()
+    const a = await openTab()
+    const b = await openTab()
+    let read = () => {}
+    slow.tab = tabNo.get(a)!
+    slow.next = new Promise<void>((r) => (read = r))
+    const restoring = a.getState().importData(BACKUP)
+    await until(() => slow.next === null, "A's landing reads the tables")
+    /* the owner changes a setting while it lands: held for the imported row */
+    a.getState().updateSettings({ briefMin: 7 * 60 })
+    await b.getState().takeOverHere()
+    await until(() => a.getState().writerSeat === 'follower', 'A follows')
+    read()
+    await restoring
+    await landed()
+    expect(a.getState().seatLostWrite, 'the line: a change here is not in the week').toBe(true)
+    await backInA(a)
+    expect(await briefIn(), 'the change held in the window').toBe(8 * 60 + 30)
+  })
+})
