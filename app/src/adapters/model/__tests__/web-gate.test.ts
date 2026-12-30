@@ -365,6 +365,17 @@ describe('runTool through the gate', () => {
     expect(said).toBe(offeredResult("clear the week's open blocks"))
   })
 
+  it('after a search, a clear with no scope it reads is no offer: it runs, clears nothing and asks which (task 78, m7)', async () => {
+    const { exec, offers, ran } = stand(true)
+    for (const input of [{}, { scope: 'everything' }]) {
+      expect(await runTool('clear_blocks', input, exec)).toBe(
+        'Say which to clear: today, tomorrow, the rest of this week or everything upcoming.'
+      )
+    }
+    expect(ran).toEqual([])
+    expect(offers).toEqual([])
+  })
+
   it('after a search, a read runs', async () => {
     const { exec, offers, ran } = stand(true)
     expect(await runTool('list_blocks', { day: 0 }, exec)).toBe('9:00 Q3 deck')
