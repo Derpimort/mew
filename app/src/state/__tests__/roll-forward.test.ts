@@ -753,6 +753,11 @@ describe('a review roll is logged and heard like every roll (#19)', () => {
 
   it('the brain hears each roll as a rolled block page, and nothing for the pick with no room', async () => {
     await fresh(three())
+    /* PERF 2: a page goes only to a brain that is on (the port sends nothing
+       while it is off, and now builds nothing either); this stand-in heard
+       pages with the brain off, so the brain is switched on here */
+    useMew.getState().updateSettings({ brainEnabled: true })
+    await useMew.getState().brainReady()
 
     roll(['rd', 'gym-10', 'spec'])
 
