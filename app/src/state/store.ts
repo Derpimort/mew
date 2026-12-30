@@ -577,6 +577,8 @@ const PUT_BACK = 'put-back-'
    confirms; and the chip that brings back what a put-back set aside */
 const SET_ASIDE = 'set-aside-'
 const BRING_BACK = 'bring-back-'
+/** task 103 R3: the life pass's one tap that puts what it moved back as work */
+const LIFE_BACK = 'life-back'
 
 /** The local data just after a restore, so a put-back can say what changed
     here since: each row printed, and the restore line (chat after it is new). */
@@ -958,25 +960,37 @@ export function standingRulebook(s: Pick<MewState, 'memory' | 'settings' | 'brai
 let livedCache: {
   memory: MemoryEvent[]
   blocks: Block[]
+  /** what the week gives the reading: its blocks tagged work by hand */
+  owned: string
   fromBrain: PrefPayload[] | null
   records: boolean
   out: MemoryEvent[]
 } | null = null
+const ownedWork = (blocks: Block[]) =>
+  blocks
+    .filter((b) => b.tagBy === 'owner' && b.tag === 'work')
+    .map((b) => `${b.dayKey}|${b.title}`)
+    .join('\n')
 export function livedMemory(
   s: Pick<MewState, 'memory' | 'blocks' | 'settings' | 'brainPrefs'>
 ): MemoryEvent[] {
   const fromBrain = brainIsOn(s.settings) ? s.brainPrefs : null
   const records = brainRecordsOn()
   const c = livedCache
+  /* a drag changes the week and not its hand tags: the same history, the
+     same array (reviewer-gate's yellow on #299) */
+  const owned = c?.blocks === s.blocks ? c.owned : ownedWork(s.blocks)
   if (
     c?.memory === s.memory &&
-    c.blocks === s.blocks &&
+    c.owned === owned &&
     c.fromBrain === fromBrain &&
     c.records === records
-  )
+  ) {
+    c.blocks = s.blocks
     return c.out
+  }
   const out = livedEvents(s.memory, activePrefsFrom(s.memory, fromBrain), s.blocks)
-  livedCache = { memory: s.memory, blocks: s.blocks, fromBrain, records, out }
+  livedCache = { memory: s.memory, blocks: s.blocks, owned, fromBrain, records, out }
   return out
 }
 
@@ -5687,8 +5701,58 @@ export const useMew = create<MewState>((set, get) => {
     const { blocks } = get()
     if (lifeSeen?.blocks === blocks && lifeSeen.print === print) return
     const r = relabelLife(blocks, prefs)
-    if (r.changed.length) setBlocks(r.blocks)
+    if (r.changed.length) {
+      setBlocks(r.blocks)
+      /* R3: nothing moves silently. One line says what moved, with one tap
+         that puts it back; after a turn's change it lands after the reply */
+      const msg = lifeMovedMsg(r.changed, r.names)
+      if (turnInFlight) pendingAltMsgs.push(msg)
+      else post([msg])
+    }
     lifeSeen = { blocks: get().blocks, print }
+  }
+  /** The life pass's line (round-299 R3): what it counts apart from work now
+      and how many blocks moved, with "put them back" (the blocks it moved, as
+      the preview's touches) */
+  function lifeMovedMsg(changed: Block[], names: string[]): ChatMessage {
+    const n = changed.length
+    return choicesMsg(
+      `I count ${andList(names)} apart from work now: ${n} block${n === 1 ? '' : 's'}.`,
+      [
+        {
+          id: LIFE_BACK,
+          label: 'put them back',
+          reply: 'put them back',
+          /* a way back, live whatever is said after it, until it is picked */
+          lasting: true,
+          preview: {
+            ...noChangePreview(dayKey(new Date(get().nowMs))),
+            touches: changed.map((b) => ({ blockId: b.id, label: 'counts as work' })),
+          },
+        },
+      ]
+    )
+  }
+  /** "put them back": the blocks the pass moved that still wear its tag count
+      as work again, as the owner's, so no later pass moves them; one undo step */
+  function putLifeBack(ids: Set<string>): void {
+    snapshotForUndo()
+    const line = runChange('batch', { query: 'put them back' }, () => {
+      const back = new Set(
+        get()
+          .blocks.filter((b) => ids.has(b.id) && b.tag !== 'work' && b.tagBy !== 'owner')
+          .map((b) => b.id)
+      )
+      if (!back.size) return 'Those blocks count as work already, so everything stays as it is.'
+      setBlocks(
+        get().blocks.map((b) =>
+          back.has(b.id) ? { ...b, tag: 'work' as const, tagBy: 'owner' as const } : b
+        )
+      )
+      const n = back.size
+      return `Put back: ${n} block${n === 1 ? '' : 's'} count${n === 1 ? 's' : ''} as work again, and keep${n === 1 ? 's' : ''} that tag as yours.`
+    })
+    post([mewMsg(line)])
   }
   /** a change is complete: remember the week it left */
   function markUndoLeft() {
@@ -6806,8 +6870,22 @@ export const useMew = create<MewState>((set, get) => {
 
     if (!plan.selected.length)
       return `The search for ${what} comes up empty, so everything stays as it is.`
-    if (!plan.moves.length)
+    /* task 103 R2: a retag is the owner's act on every block it names, also
+       those already that tag, so a rule or a root word taught later leaves
+       them as the owner said */
+    const owner = new Set(
+      retag
+        ? plan.skipped
+            .filter((sk) => sk.reason === 'already' && sk.block.tagBy !== 'owner')
+            .map((sk) => sk.block.id)
+        : []
+    )
+    const ownerMarked = (b: Block): Block =>
+      owner.has(b.id) ? { ...b, tagBy: 'owner' as const } : b
+    if (!plan.moves.length) {
+      if (owner.size) setBlocks(s.blocks.map(ownerMarked))
       return `${retag ? `Tagging ${change} leaves each block there with the tag it has` : `Moving ${change} leaves each block there where it is`}:${staysLine} Everything stays as it is.`
+    }
 
     const n = plan.moves.length
     /* PLANNER 1c: a calendar event the batch moves becomes MEW's own copy */
@@ -6820,7 +6898,7 @@ export const useMew = create<MewState>((set, get) => {
     const byId = new Map(plan.moves.map((m) => [m.block.id, m]))
     const next = s.blocks.map((b) => {
       const m = byId.get(b.id)
-      if (!m) return b
+      if (!m) return ownerMarked(b)
       return m.tag
         ? { ...b, tag: m.tag, tagBy: 'owner' as const }
         : {
@@ -10178,6 +10256,11 @@ export const useMew = create<MewState>((set, get) => {
       }))
       const updated = get().chat.find((m) => m.id === msgId)
       if (updated) persistChat([updated]) // delta putChat, same as resolveNudge
+      /* task 103 R3: the life pass's way back */
+      if (choice.id === LIFE_BACK) {
+        putLifeBack(new Set(choice.preview?.touches?.map((t) => t.blockId) ?? []))
+        return
+      }
       /* MEMORY S6: the answer to the once-only ask about your own gbrain */
       if (choice.id === BRAIN_RECORDS_YES || choice.id === BRAIN_RECORDS_HERE) {
         const yes = choice.id === BRAIN_RECORDS_YES

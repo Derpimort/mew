@@ -25,7 +25,14 @@ import {
 vi.mock('../../adapters/storage', () => storageMock())
 vi.mock('../../adapters/desktop', () => desktopMock())
 vi.mock('../../adapters/notify', () => notifyMock())
-vi.mock('../../adapters/brain/gbrainHttp', () => brainMock())
+/* the brain's list of rules, as the brain-on undo case sets it */
+const brainSide = vi.hoisted(() => ({ prefs: [] as unknown[] }))
+vi.mock('../../adapters/brain/gbrainHttp', () => ({
+  createGbrainHttp: () => ({
+    ...brainMock().createGbrainHttp(),
+    listPrefs: async () => brainSide.prefs,
+  }),
+}))
 vi.mock('../../adapters/model/aiAdapter', () => aiAdapterMock())
 
 import { livedMemory, makeExecutor, useMew } from '../store'
@@ -133,6 +140,7 @@ const tagsToday = () =>
 
 beforeEach(() => {
   vi.useFakeTimers()
+  brainSide.prefs = []
 })
 afterEach(() => {
   vi.useRealTimers()
@@ -241,6 +249,100 @@ describe('new blocks take the tags', () => {
   })
 })
 
+describe('the history read through the rules stays one array while only the week moves', () => {
+  it('a drag hands back the same history; a hand tag reads it again', async () => {
+    await boot(TUE(9, 40), [...RULES(), ...HISTORY()], DAY())
+    const first = livedMemory(useMew.getState())
+    expect(first).not.toBe(useMew.getState().memory)
+    useMew.setState((s) => ({
+      blocks: s.blocks.map((b) =>
+        b.title === 'team sync' ? { ...b, startMin: b.startMin + 30, endMin: b.endMin + 30 } : b
+      ),
+    }))
+    expect(livedMemory(useMew.getState())).toBe(first)
+    /* partner time tagged work by hand on a day of its history */
+    useMew.setState((s) => ({
+      blocks: [
+        ...s.blocks,
+        block('partner time', 19 * 60, 20 * 60, {
+          id: 'b-partner-hand',
+          dayKey: '2026-06-08',
+          tagBy: 'owner',
+        }),
+      ],
+    }))
+    const handTagged = livedMemory(useMew.getState())
+    expect(handTagged).not.toBe(first)
+    expect(
+      handTagged.find((e) => e.dayKey === '2026-06-08' && e.title === 'partner time')?.tag
+    ).toBe('work')
+  })
+})
+
+describe('round-299 R3: the pass says what it moved, with one tap that puts it back', () => {
+  const lifeLine = () => chat().filter((m) => /apart from work now/.test(m.body))
+  const pick = async (id: string) => {
+    const msg = chat().find((m) => m.choices?.some((c) => c.id === id))!
+    await useMew.getState().pickChoice(msg.id, id)
+    await flush()
+  }
+
+  it('at the start: one line names what moved and how many; "put them back" makes them work, as the owner\'s', async () => {
+    await boot(TUE(9, 40), RULES(), DAY())
+    expect(lifeLine().map((m) => m.body)).toEqual([
+      /* the house's short list (#90) */
+      'I count paperwork, gaming and 2 more apart from work now: 4 blocks.',
+    ])
+    expect(lifeLine()[0].choices!.map((c) => c.label)).toEqual(['put them back'])
+    await pick('life-back')
+    expect(tagsToday()).toMatchObject({
+      paperwork: 'work',
+      Gaming: 'work',
+      'partner time': 'work',
+      'Evening float': 'work',
+    })
+    expect(chat().at(-1)!.body).toBe(
+      'Put back: 4 blocks count as work again, and keep that tag as yours.'
+    )
+    /* past the undo's reach, the next pass leaves them, and says nothing */
+    await say('thanks')
+    tick(TUE(10, 31))
+    expect(tagOf('Gaming')).toBe('work')
+    expect(lifeLine()).toHaveLength(1)
+  })
+
+  it('after a rule is taught: the line lands after the reply, once', async () => {
+    await boot(TUE(9, 40), [], DAY())
+    expect(lifeLine()).toEqual([])
+    await say('at least 3h of gaming a week')
+    expect(tagOf('Gaming')).toBe('private')
+    expect(chat().at(-1)!.body).toBe('I count gaming apart from work now: 1 block.')
+    tick(TUE(10, 30))
+    expect(lifeLine()).toHaveLength(1)
+  })
+
+  it('a start with nothing to move says nothing', async () => {
+    await boot(
+      TUE(9, 40),
+      RULES(),
+      DAY().map((b) => (b.title === 'team sync' ? b : { ...b, tag: 'private' as const }))
+    )
+    expect(lifeLine()).toEqual([])
+  })
+
+  it('"put them back" after "undo that" took the retags back: they are work already, and nothing changes', async () => {
+    await boot(TUE(9, 40), [], DAY())
+    await say('at least 3h of gaming a week')
+    await say('undo that')
+    const before = useMew.getState().blocks
+    await pick('life-back')
+    expect(chat().at(-1)!.body).toBe(
+      'Those blocks count as work already, so everything stays as it is.'
+    )
+    expect(useMew.getState().blocks).toEqual(before)
+  })
+})
+
 describe('a block the owner tagged by hand keeps its tag', () => {
   it('tagged work by hand: a new rule and every later pass leave it as work', async () => {
     await boot(TUE(9, 40), [], DAY())
@@ -275,5 +377,57 @@ describe('a block the owner tagged by hand keeps its tag', () => {
     await say('undo that')
     expect(tagOf('Gaming')).toBe('work')
     expect(chat().at(-1)!.body).not.toMatch(/something else changed/)
+    /* the next tick's pass reads the rulebook without the rule */
+    tick(TUE(10, 30))
+    expect(tagOf('Gaming')).toBe('work')
+    await say('thanks')
+    tick(TUE(10, 31))
+    expect(tagOf('Gaming')).toBe('work')
+  })
+
+  it('"undo that" with the brain on: the tick after it leaves the block as work, also while the brain still lists the rule', async () => {
+    await boot(TUE(9, 40), [], DAY())
+    useMew.getState().updateSettings({ brainEnabled: true, brainUrl: 'http://brain.test' })
+    await flush()
+    await say('at least 3h of gaming a week')
+    expect(tagOf('Gaming')).toBe('private')
+    /* the brain has the rule, and lists it until the undo's word reaches it */
+    brainSide.prefs = useMew
+      .getState()
+      .memory.filter((e) => e.kind === 'preference')
+      .map((e) => e.pref)
+    await say('undo that')
+    await flush()
+    expect(tagOf('Gaming')).toBe('work')
+    expect(useMew.getState().brainPrefs?.map((p) => p.match)).toEqual(['gaming'])
+    tick(TUE(10, 30))
+    expect(tagOf('Gaming')).toBe('work')
+    /* past the undo's reach too */
+    await say('thanks')
+    tick(TUE(10, 31))
+    expect(tagOf('Gaming')).toBe('work')
+  })
+
+  it('"tag all of today\'s gaming as work" over a block already work makes it the owner\'s: a gaming rule taught later leaves it', async () => {
+    await boot(TUE(9, 40), [], DAY())
+    await say("tag all of today's gaming as work")
+    const gaming = () => useMew.getState().blocks.find((b) => b.title === 'Gaming')!
+    expect(gaming()).toMatchObject({ tag: 'work', tagBy: 'owner' })
+    await say('at least 3h of gaming a week')
+    tick(TUE(10, 30))
+    expect(gaming().tag).toBe('work')
+    /* the other life blocks the rule names are not the owner's: paperwork has no rule yet */
+    expect(tagOf('paperwork')).toBe('work')
+  })
+
+  it("the same retag over two gaming blocks, one private and one already work: both are the owner's", async () => {
+    const late = block('Gaming', 22 * 60, 22 * 60 + 30, { id: 'b-gaming-late', tag: 'private' })
+    await boot(TUE(9, 40), [], [...DAY(), late])
+    await say("tag all of today's gaming as work")
+    const gaming = useMew.getState().blocks.filter((b) => b.title === 'Gaming')
+    expect(gaming.map((b) => [b.id, b.tag, b.tagBy])).toEqual([
+      ['b-gaming', 'work', 'owner'],
+      ['b-gaming-late', 'work', 'owner'],
+    ])
   })
 })

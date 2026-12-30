@@ -284,15 +284,18 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   an earlier sync made for it become one. A sync cut off partway picks up the event it already
   created instead of adding a second, and a calendar event you move while a sync is fetching stays
   yours.
-- What you keep apart from work now stays apart from work. Anything you rank, budget, or give a
-  fixed time, a flexible window or a float (gaming, partner time, paperwork, an evening float) is
-  tagged as life, with the area a priority gives it, and fitness, gym, runs, swims and yoga are
-  health. A day of a 3-hour team sync, an hour of paperwork, 45 minutes of gaming, an hour with
-  your partner and an evening float counts 3 hours of work in every place that counts: the plan's
-  reply, the morning brief, "against your usual", the deep-work hours and the right-size offer,
-  which now names work blocks only. Blocks saved before as work are moved once your rule names
-  them, inside the same "undo that" as the rule, and your usual and your best stop counting past
-  sessions of them as work. A block you tagged yourself keeps its tag.
+- What you keep apart from work now stays apart from work. Gaming, partner and personal time,
+  paperwork, housework, chores and an evening float count as life, and fitness, the gym, yoga, a
+  run and a swim count as health ("Run payroll" and "Release dry run" stay work); a priority that
+  names an area gives it. A rule you teach keeps every tag as it is: "team review at 14:00" leaves
+  Team review as work. A day of a 3-hour team sync, an hour of paperwork, 45 minutes of gaming, an
+  hour with your partner and an evening float counts 3 hours of work in every place that counts:
+  the plan's reply, the morning brief, "against your usual", the deep-work hours and the
+  right-size offer, which now names work blocks only. Blocks saved before as work move once your
+  rule names them, and MEW says so in one line with "put them back" one tap away; "undo that"
+  after the rule takes those moves back with it, and your usual and your best stop counting past
+  sessions of them as work. A block you tagged yourself keeps its tag, also when you tag a block
+  that already had it.
 
 ### Use your ChatGPT plan
 
