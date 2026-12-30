@@ -187,7 +187,10 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   "just this one" takes that day's block. A series' receipt is one or two lines whatever its length
   ("gym, the whole series: 53 blocks through Jun 14"). Breathers for a new series go into today and
   the week on screen. A series that lands on another series or on something that stays put is said
-  once, with the days, and one tap moves those days to the nearest free time.
+  once, with the days, and one tap moves those days to the nearest free time; a day full around it
+  is named as keeping its time, and a span into the next year carries its years. "Across the whole
+  series" with a day named that holds a one-off leaves that one-off where it is and says how to
+  take each.
 - "Put it back" keeps its copy of what you changed since the restore. A put-back cut off partway
   is finished by your next tap or the next start. Once it has brought back your earlier data, the
   copy it kept first stays as it was; until then, your next tap keeps a fresh copy, with anything

@@ -1557,6 +1557,9 @@ let dayPlanner: typeof import('../domain/dayProposal') | null = null
 const plannerReload = (word: string) =>
   `The day planner is one reload away: reloading MEW brings it, and ${word} stays as it is.`
 let dayPlannerLoad: Promise<void> | null = null
+/** What waits for the planner chunk: each runs once a load lands, the first
+    or a later one (task 132: a series' clash line, when its load failed) */
+const afterPlanner = new Map<string, () => void>()
 
 /** Load the day planner once; a failed chunk load tries again on the next
     call. Resolves when the attempt ends (`dayPlanner` says whether it is in). */
@@ -1564,6 +1567,9 @@ function loadDayPlanner(): Promise<void> {
   dayPlannerLoad ??= import('../domain/dayProposal').then(
     (m) => {
       dayPlanner = m
+      const waiting = [...afterPlanner.values()]
+      afterPlanner.clear()
+      waiting.forEach((run) => run())
     },
     () => {
       dayPlannerLoad = null
@@ -3617,10 +3623,15 @@ export const useMew = create<MewState>((set, get) => {
   /** Task 132: a series that lands on another series or on a block that stays
       put is said once, with one tap for the nearest free time on those days;
       nothing moves before the tap. The planner chunk reads the clash and its
-      words; a load that failed is tried again, and the line follows once in. */
+      words; when its load fails, the line waits for the next load that lands. */
   function offerSeriesClash(seriesId: string, todayKey: string): void {
+    /* while the chunk is out, the line waits for the next load that lands
+       (this one, or the next planner ask's), read from the week as it is then */
     if (!dayPlanner) {
-      void loadDayPlanner().then(() => dayPlanner && offerSeriesClash(seriesId, todayKey))
+      afterPlanner.set(SERIES_CLASH + seriesId, () =>
+        offerSeriesClash(seriesId, dayKey(new Date(get().nowMs)))
+      )
+      void loadDayPlanner()
       return
     }
     const s = get()
@@ -8190,6 +8201,12 @@ export const useMew = create<MewState>((set, get) => {
 
   /* one named object (#165) — see RemoveArgs. The body reads its pins through
      the same `opts` name, so nothing below this line moved. */
+  /** " on friday": a series chip names its occurrence's weekday, which reads
+      the same day whenever it is tapped this week; "" past the week, where a
+      weekday reads another day (task 132, round 1) */
+  const onWeekday = (key: string, todayKey: string) =>
+    dayWord(key, todayKey) ? ` on ${fmtDowLong(key).toLowerCase()}` : ''
+
   function execRemove(args: RemoveArgs): string {
     const { query } = args
     const opts: { at?: string; all?: boolean; scope?: RecurScope; dayOffset?: number } = args
@@ -8225,8 +8242,17 @@ export const useMew = create<MewState>((set, get) => {
         ))
       resolve(wholeSeries)
       /* a scope over blocks with no series among them ("all of them" after a
-         list) keeps its old meaning: every block by that name */
-      if (scope === 'series' && ![...matches, ...candidates].some((b) => b.recurringBlockId)) {
+         list) keeps its old meaning: every block by that name. With a day or a
+         time named, the scope speaks of that day's series member, so a one-off
+         there stays where it is (task 132, round 1). */
+      const pool0 = [...matches, ...candidates]
+      if (scope === 'series' && pool0.length && !pool0.some((b) => b.recurringBlockId)) {
+        if (day != null || opts.at) {
+          const b = pool0[0]
+          const base = baseOf(query)
+          const when = `${onWeekday(b.dayKey, todayKey) || ` on ${fmtDowLong(b.dayKey)}`} at ${fmtTime(b.startMin)}`
+          return `The ${base}${when} is a one-off, so everything stays as it is: "remove ${base} across the whole series" takes the series, and "remove ${base}${when}" takes that one.`
+        }
         wholeSeries = true
         resolve(true)
       }
@@ -8257,8 +8283,7 @@ export const useMew = create<MewState>((set, get) => {
       const base = baseOf(query)
       const at = fmtTime(seriesTarget.startMin)
       /* each chip names the occurrence's day, so the pick reaches this one */
-      const w = dayWord(seriesTarget.dayKey, todayKey)
-      const on = !w ? '' : w === 'today' || w === 'tomorrow' ? ` ${w}` : ` on ${w}`
+      const on = onWeekday(seriesTarget.dayKey, todayKey)
       return offerRecurringScope(base, (sc) => `remove ${base}${on} at ${at} ${scopeWord(sc)}`)
     }
     if (seriesTarget && scope === 'following') return removeSeriesFollowing(seriesTarget, todayKey)

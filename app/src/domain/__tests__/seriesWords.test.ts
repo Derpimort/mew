@@ -127,7 +127,7 @@ describe('seriesClash', () => {
     const c = seriesClash([call, cal, piano, ...daily('s', '2026-06-10', 5)], 's', [stays], HOURS)!
     expect(c.holders).toEqual(['Client call', 'Dentist', 'Piano'])
     expect(clashLine(c)).toMatch(
-      /^Stretch shares 18:00–19:00 with Client call, Dentist and Piano on 3 days, the Wednesdays, Thursdays and Fridays from Jun 10 to Jun 12\./
+      /^Stretch shares 18:00–19:00 with Client call, Dentist and Piano on 3 days, Wednesday Jun 10, Thursday Jun 11 and Friday Jun 12\./
     )
   })
 
@@ -168,8 +168,8 @@ describe('seriesClash', () => {
     const c = seriesClash([...wed, ...thu, ...daily('s', '2026-06-10', 2)], 's', [], HOURS)!
     expect(c.at).toBeNull()
     expect(c.moves).toEqual([
-      { id: 's-0', startMin: 17 * 60 },
-      { id: 's-1', startMin: 19 * 60 },
+      { id: 's-0', dayKey: '2026-06-10', startMin: 17 * 60 },
+      { id: 's-1', dayKey: '2026-06-11', startMin: 19 * 60 },
     ])
     expect(clashLine(c)).toMatch(/The nearest free time on each of them is one tap away\.$/)
     expect(clashLabel(c)).toBe('nearest free time')
@@ -182,7 +182,49 @@ describe('seriesClash', () => {
     const c = seriesClash([wall, ...daily('s', TODAY, 1)], 's', [], HOURS)!
     expect(c.moves).toEqual([])
     expect(clashLine(c)).toBe(
-      'Stretch shares 18:00–19:00 with Client call on 1 day, Tuesday Jun 9. Each of those days is full around it, so it stays as it is.'
+      'Stretch shares 18:00–19:00 with Client call on 1 day, Tuesday Jun 9. That day is full around it, so it stays as it is.'
+    )
+  })
+
+  /* reviewer-gate's case on 4a205c3 (PR comment 8216224674, item 2) */
+  it('one day full around it: the line and the receipt name the day that moves and the day that keeps its time', () => {
+    // Monday Jan 4: gym at 18:00 and the day held around it; Thursday Jan 7: piano at 18:00, 19:00 free
+    const monday = [
+      block({ id: 'g', title: 'Gym', dayKey: '2027-01-04', recurringBlockId: 'g' }),
+      block({
+        id: 'm1',
+        title: 'Client call',
+        dayKey: '2027-01-04',
+        startMin: 8 * 60,
+        endMin: 18 * 60,
+      }),
+      block({
+        id: 'm2',
+        title: 'Client call',
+        dayKey: '2027-01-04',
+        startMin: 19 * 60,
+        endMin: 22 * 60 + 30,
+      }),
+    ]
+    const piano = block({ id: 'p', title: 'Piano', dayKey: '2027-01-07', recurringBlockId: 'p' })
+    const c = seriesClash([...monday, piano, ...daily('s', '2027-01-04', 4)], 's', [], HOURS)!
+    expect(c.days).toEqual(['2027-01-04', '2027-01-07'])
+    expect(c.at).toBeNull()
+    expect(c.moves).toEqual([{ id: 's-3', dayKey: '2027-01-07', startMin: 19 * 60 }])
+    expect(c.stays).toEqual([{ dayKey: '2027-01-04', holders: ['Gym'] }])
+    expect(clashLine(c)).toBe(
+      'Stretch shares 18:00–19:00 with Gym and Piano on 2 days, Monday Jan 4 and Thursday Jan 7. The nearest free time on Thursday Jan 7 is one tap away; Monday Jan 4 is full around it, so that one keeps 18:00.'
+    )
+    expect(clashMoved(c)).toBe(
+      'Moved — Stretch to the nearest free time on Thursday Jan 7; Monday Jan 4 is full around it and still shares 18:00–19:00 with Gym; the rest of the series keeps 18:00.'
+    )
+  })
+
+  it('a span that crosses a year says the years (item 4)', () => {
+    const gym = weeklyGym('2026-12-14', 4)
+    const c = seriesClash([...gym, ...daily('s', '2026-12-14', 28)], 's', [], HOURS)!
+    expect(clashLine(c)).toMatch(
+      /^Stretch shares 18:00–19:00 with Gym on 4 days, the Mondays from Dec 14, 2026 to Jan 4, 2027\. /
     )
   })
 })

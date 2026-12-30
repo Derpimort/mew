@@ -119,6 +119,42 @@ describe('a scope acts on the series own id (F1)', () => {
     expect(gyms().map((b) => b.id)).toEqual(['oneoff'])
   })
 
+  /* reviewer-gate's item 5 on 4a205c3: a day named, and no series member there */
+  it('"remove gym on friday across the whole series" leaves the lone one-off, and says how to take each', async () => {
+    await fresh([block({ id: 'oneoff', dayKey: '2026-06-12' })])
+    await gymSeries()
+    await say('remove gym on friday across the whole series')
+    expect(gyms()).toHaveLength(54)
+    expect(lastMew()).toBe(
+      'The gym on friday at 17:00 is a one-off, so everything stays as it is: "remove gym across the whole series" takes the series, and "remove gym on friday at 17:00" takes that one.'
+    )
+    expect(lastMew()).not.toMatch(/\b(never|not|no|without|nothing|neither|nor|cannot)\b|\w+n't/i)
+    await say('remove gym on friday at 17:00')
+    expect(gyms().map((b) => b.id)).not.toContain('oneoff')
+    expect(gyms()).toHaveLength(53)
+  })
+
+  it('the scope chips name the weekday, today and tomorrow too, so a tap reads the same day all week', async () => {
+    await fresh()
+    useMew.getState().confirmTaskRule({
+      match: 'stretch',
+      tag: 'health',
+      rrule: DAILY,
+      stated: 'stretch every day',
+    })
+    await say('block stretch at 7 tomorrow')
+    // the seed's own Stretch sits tomorrow at 17:30, so the ask names the time
+    await say('delete stretch tomorrow at 7:00')
+    expect(choicesMsg()!.choices!.map((c) => c.reply)).toEqual([
+      'remove stretch on wednesday at 7:00 just this one',
+      'remove stretch on wednesday at 7:00 this and following',
+      'remove stretch on wednesday at 7:00 across the whole series',
+    ])
+    await pick(/just this one/)
+    expect(blocks().some((b) => b.title === 'stretch' && b.dayKey === '2026-06-10')).toBe(false)
+    expect(blocks().some((b) => b.title === 'stretch' && b.dayKey === '2026-06-11')).toBe(true)
+  })
+
   it('"this & the ones after" keeps a one-off at the same time on another day', async () => {
     // a one-off Gym on Thursday at the series' own 18:00
     await fresh([block({ id: 'oneoff', dayKey: '2026-06-11', startMin: 18 * 60, endMin: 19 * 60 })])
@@ -137,14 +173,12 @@ describe('a scope acts on the series own id (F1)', () => {
 
   it('"just this one" on a daily series removes the day the owner named', async () => {
     await fresh()
-    useMew
-      .getState()
-      .confirmTaskRule({
-        match: 'stretch',
-        tag: 'health',
-        rrule: DAILY,
-        stated: 'stretch every day',
-      })
+    useMew.getState().confirmTaskRule({
+      match: 'stretch',
+      tag: 'health',
+      rrule: DAILY,
+      stated: 'stretch every day',
+    })
     await say('block stretch at 7 tomorrow')
     const friday = () => blocks().filter((b) => b.title === 'stretch' && b.dayKey === '2026-06-12')
     expect(friday()).toHaveLength(1)
@@ -200,14 +234,12 @@ describe('a series receipt is short; breathers stay inside the days a plan cover
   it('the week on screen is the one the owner paged to', async () => {
     await fresh()
     useMew.getState().setWeekOffset(2)
-    useMew
-      .getState()
-      .confirmTaskRule({
-        match: 'gym',
-        tag: 'health',
-        rrule: WEEKLY_MO,
-        stated: 'gym every monday',
-      })
+    useMew.getState().confirmTaskRule({
+      match: 'gym',
+      tag: 'health',
+      rrule: WEEKLY_MO,
+      stated: 'gym every monday',
+    })
     useMew
       .getState()
       .confirmTaskRule({ match: 'stretch', rrule: DAILY, stated: 'stretch every day' })
