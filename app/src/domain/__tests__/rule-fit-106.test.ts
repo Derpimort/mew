@@ -65,7 +65,7 @@ const spans = (bs: Block[] | null) =>
   (bs ?? []).map((b) => `${b.id} ${b.dayKey} ${b.startMin}-${b.endMin}`).sort()
 
 describe('task 106: the blocks a rule leaves outside it', () => {
-  it('an anchor: a walk off its time moves to it, its length kept; one inside its tolerance stays', () => {
+  it('an anchor: a walk off its time moves to it; one inside its tolerance stays', () => {
     const blocks = [
       block('thu', 'Walk', THU, h(7.5) + 5, h(8) + 5), // inside 7:30 ± 10
       block('fri', 'Walk', FRI, h(8.25), h(8.75)), // 8:15, outside
@@ -75,10 +75,37 @@ describe('task 106: the blocks a rule leaves outside it', () => {
       ['fri', { startMin: h(7.5), endMin: h(8) }],
     ])
     const offer = ruleFitOffer(blocks, [WALK], AT, 'rule-fit-|')
-    expect(offer?.body).toBe('1 walk this week sits outside that.')
+    expect(offer?.body).toBe('1 walk block this week sits outside that.')
     expect(offer?.choices.map((c) => c.label)).toEqual(['fit it to the rule', 'leave it'])
     expect(offer?.choices[0].preview?.ghosts).toEqual([
       expect.objectContaining({ kind: 'move', dayKey: FRI, startMin: h(7.5), endMin: h(8) }),
+    ])
+  })
+
+  /* review M1: an anchor that names a length asks for it, as the meal row
+     says ("60 min, as you told me"); one that names none leaves the block's */
+  it("an anchor's length is the rule's: a 60-minute walk at 8:15 lands at 7:30–8:00", () => {
+    const blocks = [block('fri', 'Walk', FRI, h(8.25), h(9.25))]
+    expect(ruleMisfits(blocks, [WALK], AT).map((m) => [m.block.id, m.to])).toEqual([
+      ['fri', { startMin: h(7.5), endMin: h(8) }],
+    ])
+  })
+
+  it('a 60-minute walk at its time is counted, since the rule says 30 minutes', () => {
+    const blocks = [block('thu', 'Walk', THU, h(7.5), h(8.5))]
+    expect(ruleMisfits(blocks, [WALK], AT).map((m) => [m.block.id, m.to])).toEqual([
+      ['thu', { startMin: h(7.5), endMin: h(8) }],
+    ])
+    expect(ruleFitOffer(blocks, [WALK], AT, 'rule-fit-|')?.body).toBe(
+      '1 walk block this week sits outside that.'
+    )
+  })
+
+  it("an anchor with no length keeps the block's own: a 60-minute walk at 8:15 lands at 7:30–8:30", () => {
+    const free = pref('anchor', 'walk', { t: 'anchor', atMin: h(7.5), toleranceMin: 10 })
+    const blocks = [block('fri', 'Walk', FRI, h(8.25), h(9.25))]
+    expect(ruleMisfits(blocks, [free], AT).map((m) => [m.block.id, m.to])).toEqual([
+      ['fri', { startMin: h(7.5), endMin: h(8.5) }],
     ])
   })
 
@@ -86,6 +113,29 @@ describe('task 106: the blocks a rule leaves outside it', () => {
     const blocks = [block('sat', 'Walk', SAT, h(8.25), h(8.75))] // 8:15, inside 7:30 ± 60
     expect(ruleMisfits(blocks, [WALK], AT)).toEqual([])
     expect(ruleFitOffer(blocks, [WALK], AT, 'rule-fit-|')).toBeNull()
+  })
+
+  /* review n1: a meal counts by its name ("2 lunches", above); any other
+     name may be a mass noun, so its blocks are counted */
+  it('a name other than a meal counts its blocks: "3 deep work blocks"', () => {
+    const deep = pref('flex', 'deep work', {
+      t: 'flex',
+      minMin: 120,
+      maxMin: 120,
+      earliestStartMin: h(13),
+      latestStartMin: h(14),
+    })
+    const blocks = [
+      block('d-thu', 'Deep work', THU, h(16), h(18)),
+      block('d-fri', 'Deep work', FRI, h(16), h(18)),
+      block('d-sat', 'Deep work', SAT, h(16), h(18)),
+    ]
+    expect(ruleFitOffer(blocks, [deep], AT, 'rule-fit-|')?.body).toBe(
+      '3 deep work blocks this week sit outside that.'
+    )
+    expect(ruleFitMove(blocks, [deep], AT).line).toBe(
+      'Moved — 3 deep work blocks inside your rule: tomorrow 14:00–16:00, Friday 14:00–16:00, Saturday 14:00–16:00.'
+    )
   })
 
   it('the work stop names no block, and stays out of the count', () => {

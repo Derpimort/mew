@@ -84,6 +84,19 @@ const WIDE: MemoryEvent = {
     source: 'stated',
   },
 }
+/** a gym rule, for the stale day chip's shape: an hour, starting 17:00–18:00 */
+const GYM: MemoryEvent = {
+  ...WIDE,
+  id: 'pref-gym',
+  pref: {
+    kind: 'flex',
+    match: 'gym',
+    value: '1h, starting between 17:00 and 18:00',
+    stated: 'gym between 17:00 and 18:00 for 60 min',
+    spec: { t: 'flex', minMin: 60, maxMin: 60, earliestStartMin: h(17), latestStartMin: h(18) },
+    source: 'stated',
+  },
+}
 const NARROW = 'remember that lunch between 12:00 and 13:00 for 30 min'
 const PUT_BACK = 'remember that lunch between 12:00 and 16:00 for 60 min'
 
@@ -95,12 +108,12 @@ const say = async (t: string) => {
   await st().speak(t)
   await flush()
 }
-async function boot() {
+async function boot(memory: MemoryEvent[] = [WIDE]) {
   vi.setSystemTime(AT)
   await freshStore(useMew, {
     at: AT,
     blocks: WEEK(),
-    memory: [WIDE],
+    memory,
     settings: { sustenance: 'off' },
     pristine,
   })
@@ -235,6 +248,58 @@ describe('task 106: a changed rule names the placed blocks outside it, and offer
     expect(day.choices!.map((c) => c.label)).toEqual(['fit it to the rule', 'leave it'])
     await pick(day, 'fit it to the rule')
     expect(lunches()).toEqual(AS_PLACED.map((l) => (l.startsWith(THU) ? `${THU} 12:00–12:30` : l)))
+  })
+
+  /* review n2: the reply that carries tasks. The tasks go in, then the
+     lunch outside the rule is named, with its tap, ahead of "the rest of"
+     the day; the reply names no "rest" before the lunch is named */
+  it('"plan thursday: gym 1h": the gym goes in, then the lunch outside the rule is named ahead of the rest of the day', async () => {
+    await boot()
+    await say(NARROW)
+    await say('plan thursday: gym 1h')
+    expect(st().blocks.filter((b) => b.dayKey === THU && /gym/i.test(b.title))).toHaveLength(1)
+    const lines = said()
+    const gym = lines.findIndex((b) => /gym/i.test(b))
+    const fit = lines.findIndex((b) => b.startsWith("Tomorrow's lunch sits outside"))
+    expect(gym).toBeGreaterThan(-1)
+    expect(lines[gym]).not.toMatch(/The rest of|already holds/)
+    expect(fit).toBeGreaterThan(gym)
+    expect(lines[fit]).toBe(
+      "Tomorrow's lunch sits outside your rule for it (30 min, starting between 12:00 and 13:00). The rest of tomorrow holds what your rules and meals ask of it."
+    )
+    expect(offers()).toHaveLength(2)
+    expect(offers()[1].choices!.map((c) => c.label)).toEqual(['fit it to the rule', 'leave it'])
+  })
+
+  /* review n2: a day chip tapped after its day changed. The owner puts the
+     shape's gym on Thursday themselves; the tap says so, then names the
+     lunch outside the rule with its tap, in place of "already holds" */
+  it('a stale day chip: the changed line, then the lunch outside the rule with its tap', async () => {
+    await boot([WIDE, GYM])
+    await say(NARROW)
+    await say('propose tomorrow')
+    const shape = st().chat.findLast((m) => m.choices?.some((c) => c.id === 'day-use'))!
+    const ghost = shape
+      .choices!.find((c) => c.id === 'day-use')!
+      .preview!.ghosts.find((g) => g.kind === 'add' && /gym/i.test(g.title))!
+    expect(ghost.dayKey).toBe(THU)
+    useMew.setState((s) => ({
+      blocks: [
+        ...s.blocks,
+        { ...lunch(THU, ghost.startMin), id: 'own-gym', title: 'Gym', endMin: ghost.endMin },
+      ],
+    }))
+    const before = st().chat.length
+    await st().pickChoice(shape.id, 'day-use')
+    await flush()
+    const after = st()
+      .chat.slice(before)
+      .filter((m) => m.role === 'mew')
+    expect(after.map((m) => m.body)).toEqual([
+      `Tomorrow already holds Gym ${fmtTime(ghost.startMin)}–${fmtTime(ghost.endMin)}, so everything stays as it is.`,
+      "Tomorrow's lunch sits outside your rule for it (30 min, starting between 12:00 and 13:00).",
+    ])
+    expect(after[1].choices!.map((c) => c.label)).toEqual(['fit it to the rule', 'leave it'])
   })
 
   it('"plan thursday" says "already holds" when the day does', async () => {
