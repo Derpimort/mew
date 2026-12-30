@@ -2,8 +2,10 @@
    granular-ops harness: a scripted local model firing the executor for the keyed
    path; the rules floor for keyless). The earliest block keeps its id and grows
    to span the run, the others go, and one undo brings every part back. A fixed
-   call or a [calendar] event between the parts, a calendar / done / repeating
-   part, or mixed tags means nothing changes and the reply says which. */
+   call or a [calendar] event between the parts stays where it is and the merge
+   lands over it, named, with the way back on screen; a calendar part joins as
+   MEW's own copy (PLANNER 1c). A done or repeating part, or mixed tags, means
+   nothing changes and the reply says which. */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Block, ChatMessage, MemoryEvent, Settings } from '../../domain/types'
@@ -208,6 +210,15 @@ const lastMew = () =>
   chat()
     .filter((m) => m.role === 'mew')
     .at(-1)!.body
+/** the reply itself: the way back posts after it as its own chip row */
+const lastReply = () =>
+  chat()
+    .filter((m) => m.role === 'mew' && !m.choices?.length)
+    .at(-1)!.body
+const lastOffer = () =>
+  chat()
+    .filter((m) => (m.choices?.length ?? 0) > 0)
+    .at(-1)!
 
 describe('#74 — two same-tag blocks become one', () => {
   it('keyless: "merge my two deck blocks" joins them across free air — the first keeps its id and spans both, the second is gone from the store', async () => {
@@ -295,7 +306,7 @@ describe('#74 — two same-tag blocks become one', () => {
     expect(params.required).toEqual(['query'])
     expect(Object.keys(params.properties).sort()).toEqual(['at', 'dayOffset', 'query'])
     expect(params.additionalProperties).toBe(false)
-    expect(tool.description).toMatch(/nothing changes/)
+    expect(tool.description).toMatch(/one-tap way back/)
   })
 
   it('the tool dispatch passes query, dayOffset and at through to the executor', async () => {
@@ -322,7 +333,7 @@ describe('#74 — two same-tag blocks become one', () => {
 })
 
 describe('#74 — the reply names the day the way it reads', () => {
-  it('tomorrow\'s blocks: "now runs tomorrow …", and a blocker "sits between them tomorrow"', async () => {
+  it('tomorrow\'s blocks: "now runs tomorrow …", over a fixed call too', async () => {
     const TOMORROW = '2026-06-10'
     await fresh([
       deck('d1', 9 * 60, 10 * 60, { dayKey: TOMORROW }),
@@ -342,8 +353,8 @@ describe('#74 — the reply names the day the way it reads', () => {
     expect(lastMew()).toBe('Merged — Deck now runs tomorrow 9:00–11:00 as one block (2 joined).')
     await say('merge my two notes blocks tomorrow')
     await settle()
-    expect(lastMew()).toBe(
-      'Client call 15:00–15:30 (fixed) sits between them tomorrow, so everything stays as it is.'
+    expect(lastReply()).toBe(
+      'Merged — Notes now runs tomorrow 14:00–16:30 as one block (2 joined) — it shares 15:00–15:30 with Client call, a fixed time. Putting it back is one tap away on screen.'
     )
   })
 
@@ -359,23 +370,24 @@ describe('#74 — the reply names the day the way it reads', () => {
   })
 })
 
-describe('#74 — nothing changes when a merge would cover something, and the reply says what', () => {
-  it('a fixed call between the parts: nothing changes, and the call is named', async () => {
+describe('#74 — a merge over held time lands, and the reply says what it shares (PLANNER 1c)', () => {
+  it('a fixed call between the parts stays where it is: the merge lands over it and names it', async () => {
     await fresh([
       deck('d1', 9 * 60, 10 * 60),
       block({ id: 'call', title: 'Client call', startMin: 10 * 60, endMin: 10 * 60 + 30 }),
       deck('d2', 11 * 60, 12 * 60),
     ])
-    const before = snapshot()
     await say('merge my two deck blocks')
     await settle()
-    expect(snapshot()).toBe(before)
-    expect(lastMew()).toBe(
-      'Client call 10:00–10:30 (fixed) sits between them today, so everything stays as it is.'
+    expect(byId('d1')).toMatchObject({ startMin: 9 * 60, endMin: 12 * 60 })
+    expect(byId('d2')).toBeUndefined()
+    expect(byId('call')).toMatchObject({ startMin: 10 * 60, endMin: 10 * 60 + 30 })
+    expect(lastReply()).toBe(
+      'Merged — Deck now runs today 9:00–12:00 as one block (2 joined) — it shares 10:00–10:30 with Client call, a fixed time. Putting it back is one tap away on screen.'
     )
   })
 
-  it('a calendar event between the parts: nothing changes, and it is named as from your calendar', async () => {
+  it('a calendar event between the parts stays where it is, named as from your calendar', async () => {
     await fresh([
       deck('d1', 9 * 60, 10 * 60),
       block({
@@ -387,26 +399,32 @@ describe('#74 — nothing changes when a merge would cover something, and the re
       }),
       deck('d2', 11 * 60, 12 * 60),
     ])
-    const before = snapshot()
     await say('merge my two deck blocks')
     await settle()
-    expect(snapshot()).toBe(before)
-    expect(lastMew()).toBe(
-      'Quarterly planning 10:00–10:30 (from your calendar) sits between them today, so everything stays as it is.'
+    expect(byId('d1')).toMatchObject({ startMin: 9 * 60, endMin: 12 * 60 })
+    expect(byId('mtg')).toMatchObject({ startMin: 10 * 60, external: { calId: 'c', eventId: 'e' } })
+    expect(lastReply()).toBe(
+      'Merged — Deck now runs today 9:00–12:00 as one block (2 joined) — it shares 10:00–10:30 with Quarterly planning, from your calendar. Putting it back is one tap away on screen.'
     )
   })
 
-  it('a calendar part never merges', async () => {
+  it("a calendar part joins as MEW's own copy, and the calendar keeps the original", async () => {
     await fresh([
       deck('d1', 9 * 60, 10 * 60),
       deck('d2', 10 * 60, 11 * 60, { external: { calId: 'c', eventId: 'e2' }, protected: true }),
     ])
-    const before = snapshot()
     await say('merge my two deck blocks')
     await settle()
-    expect(snapshot()).toBe(before)
-    expect(lastMew()).toBe(
-      'Deck at 10:00 came in from your calendar — I merge only blocks I placed, so everything stays as it is.'
+    expect(byId('d1')).toMatchObject({ startMin: 9 * 60, endMin: 11 * 60, protected: true })
+    expect(byId('d1')!.external).toBeUndefined()
+    expect(byId('d2')).toBeUndefined()
+    expect(useMew.getState().settings.dismissedEvents).toContain('c:e2')
+    expect(lastOffer().body).toBe(
+      'Deck runs today 9:00–11:00 as one block, as you asked. It is your own copy now; your calendar keeps the original. The parts stood 9:00–10:00 and 10:00–11:00 before.'
+    )
+    expect(lastOffer().choices!.map((c) => c.label)).toEqual(['put it back', 'keep it here'])
+    expect(lastReply()).toBe(
+      'Merged — Deck now runs today 9:00–11:00 as one block (2 joined). It is your own copy now; your calendar keeps the original. Putting it back is one tap away on screen.'
     )
   })
 

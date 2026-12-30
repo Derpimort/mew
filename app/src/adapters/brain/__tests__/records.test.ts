@@ -18,6 +18,7 @@ import {
   prefFromBody,
   prefSlug,
   ruleSlug,
+  type EventMark,
   type MemRecord,
   type RecordPage,
   type RecordWarning,
@@ -439,6 +440,90 @@ describe('records: round trips', () => {
     const row = { ...EVENT_CASES.preference, tag: 'health' as const, title: 'Gym' }
     const { back } = roundTrip(stateRecord(row, BY)!)
     expect(eventsOf(back!)).toStrictEqual([row])
+  })
+})
+
+describe('records: revisioned merged days', () => {
+  const original = { ...EVENT_CASES.completed, by: 'dev-origin' }
+  const mark = (
+    state: EventMark['state'],
+    revision: number,
+    by: string,
+    withEvent = false
+  ): EventMark => ({
+    id: original.id,
+    day: DAY,
+    by,
+    revision,
+    state,
+    ...(state === 'restored' || withEvent ? { event: original } : {}),
+  })
+  const page = (by: string, events: MemoryEvent[], marks: EventMark[]): MemRecord => ({
+    rec: 'events',
+    period: DAY,
+    by,
+    events,
+    marks,
+  })
+
+  it('marks by revision', () => {
+    const removed = page('dev-origin', [original], [mark('removed', 1, 'dev-origin')])
+    expect(mergedEvents([removed])).toEqual([])
+    const restored = page('dev-undoer', [original], [mark('restored', 2, 'dev-undoer', true)])
+    expect(mergedEvents([removed, restored])).toEqual([original])
+    const removedAgain = page('dev-undoer', [], [mark('removed', 3, 'dev-undoer')])
+    expect(mergedEvents([removed, restored, removedAgain])).toEqual([])
+    /* a removal and a restored mark at the same revision keep the event */
+    const sameRevision = page('dev-other', [original], [mark('restored', 3, 'dev-other', true)])
+    expect(mergedEvents([removed, restored, removedAgain, sameRevision])).toEqual([original])
+  })
+
+  it('two concurrent removals of one id', () => {
+    const a = page('dev-a', [original], [mark('removed', 1, 'dev-a')])
+    const b = page('dev-b', [], [mark('removed', 1, 'dev-b')])
+    expect(mergedEvents([a, b])).toEqual([])
+  })
+
+  it('an offline removal that missed a restore', () => {
+    const offline = page('dev-offline', [original], [mark('removed', 1, 'dev-offline')])
+    const restored = page('dev-restorer', [original], [mark('restored', 2, 'dev-restorer', true)])
+    expect(mergedEvents([offline, restored])).toEqual([original])
+    const afterSync = page('dev-offline', [], [mark('removed', 3, 'dev-offline')])
+    expect(mergedEvents([offline, restored, afterSync])).toEqual([])
+  })
+
+  it('merged day, which copy is read', () => {
+    const edited = { ...original, title: 'a copy edited elsewhere' }
+    expect(
+      mergedEvents([page('dev-adopter', [edited], []), page('dev-origin', [original], [])])
+    ).toEqual([original])
+
+    const oldSummary: MemoryEvent = {
+      ...EVENT_CASES.weekly_summary,
+      by: 'dev-gone',
+      foldedAt: 100,
+      summary: { ...EVENT_CASES.weekly_summary.summary!, completed: 1 },
+    }
+    const newSummary: MemoryEvent = {
+      ...oldSummary,
+      foldedAt: 200,
+      summary: { ...oldSummary.summary!, completed: 2 },
+    }
+    expect(
+      mergedEvents([
+        { rec: 'weekly_summary', period: '2026-w45', by: 'dev-a', events: [oldSummary] },
+        { rec: 'weekly_summary', period: '2026-w45', by: 'dev-b', events: [newSummary] },
+      ])
+    ).toEqual([newSummary])
+
+    const fromA = { ...original, title: 'page A' }
+    const fromB = { ...original, title: 'page B' }
+    expect(mergedEvents([page('dev-b', [fromB], []), page('dev-a', [fromA], [])])).toEqual([fromA])
+  })
+
+  it('revision marks round-trip with the restored event', () => {
+    const rec = page('dev-undoer', [original], [mark('restored', 2, 'dev-undoer', true)])
+    expect(roundTrip(rec).back).toStrictEqual(rec)
   })
 })
 
