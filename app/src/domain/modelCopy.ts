@@ -9,7 +9,8 @@
 import { NAME_FORMS } from './blockNames'
 import { modelTitle, wordsFrom } from './outsideText'
 import { prefValueText, type RuleRead } from './planPrefs'
-import { inert, lookAlike, quoted } from './quoted'
+import { lookAlike, quoted } from './quoted'
+const inert = (text: string) => text
 import type { Block, ConnectedCalendar, PrefPayload } from './types'
 
 /** Outside text, by its words in lower case, each with the form the model reads. */
