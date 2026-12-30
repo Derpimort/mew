@@ -2394,8 +2394,9 @@ export const useMew = create<MewState>((set, get) => {
     void (async () => {
       /* the pages come with the brain stack: a stack that did not arrive
          claims nothing, so the history is offered again when it lands
-         (brainBack) or on the next start */
-      if (!(await brainChunk.load())) return
+         (brainBack) or on the next start. A stack already in goes on in this
+         turn, so the first claim lands with the call. */
+      if (!brainChunk.loaded() && !(await brainChunk.load())) return
       for (const ev of events) {
         /* abort while the loop holds the thread, before claiming or sending:
            — a newer pass owns this brain (it re-selected from the advanced
