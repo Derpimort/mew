@@ -194,6 +194,11 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   ring outside that one, so a focused choice shows both. The Focus/Week switch tells a screen
   reader which view is chosen, and the time under each label on a hovered dial reads at 6.4:1 or
   better in Carbon.
+- On the desktop, chatting keeps MEW quick. A chat line alone reaches the backup in
+  Documents/MEW within ten minutes, or when you close the window, reload MEW or restart it for an
+  update; a change to your week, memory or settings still goes within 30 seconds and takes the chat
+  with it. Each day keeps one dated copy:
+  a start later the same day updates mew-backup.json alone.
 - The lines that read too faint now read at 4.5:1 or better in both themes: the "threads" label
   and the thread box's group heads, "companion · vector", the Week's hour labels and its dock hint,
   the "#" science line under a nudge, the search palette's group heads, and the day list's past
@@ -465,9 +470,10 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   keeps it exactly as it is, shows one line and "try again now", which asks for it again and opens
   your week once it answers. Backups, and the copy kept before a restore, are written whole,
   through a temp file renamed into place, and only you can read them on macOS and Linux; a way back
-  whose copy is out of reach keeps its tap and says so. A chat line now queues a backup like every
-  other change, and a dated copy keeps going while a backup that is out of reach is held (under
-  the next free name when an earlier install wrote today's). A cut-off copy from before the brain
+  whose copy is out of reach keeps its tap and says so. A chat line now reaches the backup too,
+  with the next change or within ten minutes, and a dated copy keeps going while a backup that is
+  out of reach is held (under the next free name when an earlier install wrote today's). A cut-off
+  copy from before the brain
   is written again, an export is one snapshot, and the restore in Settings says what happened when
   a file is out of reach, or when a restore stops before it
   changes anything, and what the window holds then keeps saving. What MEW says about backups is
@@ -570,7 +576,8 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   2 s in one go to about 50 ms in all, in steps of about 12 ms.
 - On the desktop, each backup is about a third smaller and the disk sees half the writes. A backup
   is now one compact line of data. Documents/MEW gets the day's dated copy with the first backup of
-  the day, and mew-backup.json keeps up with every change after it. A backup goes only after a
+  the day, and mew-backup.json keeps up after it: a change to your week, memory or settings within
+  30 seconds, and chat within ten minutes. A backup goes only after a
   change to what it holds, so an hour with MEW open and nothing changing writes none. A backup
   written by an earlier MEW, in the roomier layout, restores as before.
 - Every option MEW offers in chat now carries a picture of what picking it would do to the week:

@@ -352,7 +352,7 @@ import { ReauthRequiredError } from '../adapters/calendar/types'
 import { BRAIN_LANDED, firstUse, NOT_LOADED, SEED_LANDED } from './firstUse'
 import type { CalendarDeps } from './calendarActions'
 import { lazyBrain, type BrainStack } from './lazyBrain'
-import { trackWrites, writesSettled } from './pendingWrites'
+import { beforeLeave, trackWrites, writesSettled } from './pendingWrites'
 import { reloadMew, reloadOffer } from './reloadMew'
 import { claimSeat, seatEnv, type SeatEvents, type WriterSeat } from './writer'
 import { isSeedRow } from '../domain/seedRow'
@@ -642,9 +642,9 @@ let sayBackup: (message: ChatMessage, settled?: string) => void = () => {}
 /* PERF 11: the backup queue, handed in by the store once it exists, for the
    writes made outside it (the brain's reconcile, a digest import) */
 let queueBackupSoon: () => void = () => {}
-/* PERF 11: the local day this run wrote its dated copy on: the first backup
-   of each day writes it, the rest keep mew-backup.json current */
-let datedOn: string | null = null
+/* PERF 22: a chat line alone waits this long for its backup (PERF 11's
+   window for every other write is 30 s) */
+const CHAT_BACKUP_MS = 10 * 60_000
 
 /* #291 J7: the backup side MEW needs only now and then is a chunk of its
    own, off main (the backupCare loader above). The keeper's lines and the
@@ -708,11 +708,14 @@ function storageNudge(written: string | null): ChatMessage {
 }
 
 /** Machine state in settings (seedPrint, backupHold, backupOffer,
-    backupKept, backupDated): set in the store and on disk before the caller goes on, so
+    backupKept, backupDated, backupDatedDay): set in the store and on disk before the caller goes on, so
     the export that follows carries it. */
 async function saveMachineSettings(
   patch: Partial<
-    Pick<Settings, 'seedPrint' | 'backupHold' | 'backupOffer' | 'backupKept' | 'backupDated'>
+    Pick<
+      Settings,
+      'seedPrint' | 'backupHold' | 'backupOffer' | 'backupKept' | 'backupDated' | 'backupDatedDay'
+    >
   >
 ) {
   const settings: Settings = { ...useMew.getState().settings, ...patch }
@@ -722,6 +725,7 @@ async function saveMachineSettings(
     'backupOffer',
     'backupKept',
     'backupDated',
+    'backupDatedDay',
   ] as const)
     if (key in patch && patch[key] === undefined) delete settings[key]
   useMew.setState({ settings })
@@ -886,10 +890,13 @@ async function backupToDisk(): Promise<string | null> {
       if (await hasBackup()) return null
     } else await saveMachineSettings({ seedPrint: undefined })
   }
+  /* PERF 11: the day's first backup writes the dated copy, the rest keep
+     mew-backup.json current. PERF 22: the day is this device's machine
+     state (backupDatedDay), so a start later that day writes none */
   const today = dayKey(new Date(nowFn()))
-  const dated = datedOn !== today
+  const dated = useMew.getState().settings.backupDatedDay !== today
   if ((await writeBackup(await storage.exportJson(), { dated })) !== true) return null
-  if (dated) datedOn = today
+  if (dated) await saveMachineSettings({ backupDatedDay: today })
   return backupPath()
 }
 
@@ -3048,6 +3055,8 @@ export const useMew = create<MewState>((set, get) => {
      never block the week. No-ops outside the desktop shell. */
   let backupTimer: ReturnType<typeof setTimeout> | null = null
   let backupDirty = false
+  /* when the queued backup writes: the sooner of its asks (PERF 22) */
+  let backupDue = 0
   /* the settings a backup carries (keys stripped), as last written */
   let backedSettings = ''
   const flushBackup = async () => {
@@ -3063,16 +3072,31 @@ export const useMew = create<MewState>((set, get) => {
       log.warn('backup/write', { note: 'will retry on the next change' }, err)
     }
   }
-  const queueBackup = () => {
+  /** One write per quiet window (coalesced): 30 s after a write. PERF 22:
+      every backup carries all of chat, so a chat line alone asks for one
+      within 10 minutes; the week's next write, that window or the window's
+      close takes it, whichever is first. */
+  const queueBackup = (wait = 30_000) => {
     if (!isTauri() || following) return
     backupDirty = true
-    if (backupTimer) return // coalesce: one write per quiet 30s window
+    const due = Date.now() + wait
+    if (backupTimer) {
+      if (due >= backupDue) return
+      clearTimeout(backupTimer)
+    }
+    backupDue = due
     backupTimer = setTimeout(() => {
       backupTimer = null
       void flushBackup()
-    }, 30_000)
+    }, wait)
   }
   registerCloseFlush(() => backupDirty, flushBackup)
+  /* a reload and an update's restart write the backup that waits too. A
+     disk DS-1 holds (an offer open, or a backup kept first) stays as it is
+     for the start that reads it: the page that goes keeps no copy and moves
+     no offer through the shell (PERF 6: a reload is what brings the shell's
+     calls, and the start after it keeps and offers the backup) */
+  beforeLeave(() => (get().settings.backupHold ? Promise.resolve() : flushBackup()))
   queueBackupSoon = queueBackup
   /* DS-1: the backup door's own lines; a new offer answers any earlier one */
   sayBackup = (message, settled) => {
@@ -3085,12 +3109,16 @@ export const useMew = create<MewState>((set, get) => {
   /* DATA-SAFETY M5: the write keeper's lines and the backup queue. Every
      write of the owner's data queues a backup, a chat line's too (m5).
      PERF 11: only a write that changed what a backup holds: a settings write
-     equal to the last one, keys aside (a backup carries none), queues none */
-  writeHooks.wrote = (_table, settings) => {
+     equal to the last one, keys aside (a backup carries none), queues none.
+     PERF 22: a chat write waits for the chat window; the dated copy's day
+     is the backup's own bookkeeping, so a change to it alone queues none */
+  writeHooks.wrote = (table, settings) => {
+    if (table === 'chat') return queueBackup(CHAT_BACKUP_MS)
     if (settings) {
-      const held = JSON.stringify(stripSecrets(settings))
-      if (held === backedSettings) return
-      backedSettings = held
+      const { backupDatedDay: _day, ...held } = stripSecrets(settings)!
+      const print = JSON.stringify(held)
+      if (print === backedSettings) return
+      backedSettings = print
     }
     queueBackup()
   }
@@ -7796,7 +7824,10 @@ export const useMew = create<MewState>((set, get) => {
   let lifeSeen: { blocks: Block[]; print: string } | null = null
   function relabelLifeNow(): void {
     const prefs = rulebookNow()
-    const print = JSON.stringify(lifeNames(prefs))
+    const names = lifeNames(prefs)
+    /* PERF 22: while no name leaves work, no block moves: nothing to read */
+    if (!names.some((n) => n.tag)) return
+    const print = JSON.stringify(names)
     const { blocks } = get()
     if (lifeSeen?.blocks === blocks && lifeSeen.print === print) return
     const r = relabelLife(blocks, prefs)
@@ -13761,13 +13792,17 @@ export const useMew = create<MewState>((set, get) => {
           break
         /* update is a system offer, not an engine nudge — no outcome stats */
         case 'update:restart': {
-          void applyUpdate().catch((err) => {
-            post([
-              mewMsg(
-                `The restart didn't take — ${err instanceof Error ? err.message : 'unknown error'}. The update stays staged; relaunching will pick it up.`
-              ),
-            ])
-          })
+          /* the restart waits for the store's writes and the backup, as a
+             reload does (PERF 22) */
+          void writesSettled()
+            .then(() => applyUpdate())
+            .catch((err) => {
+              post([
+                mewMsg(
+                  `The restart didn't take — ${err instanceof Error ? err.message : 'unknown error'}. The update stays staged; relaunching will pick it up.`
+                ),
+              ])
+            })
           break
         }
         case 'update:later':
