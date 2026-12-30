@@ -2440,6 +2440,109 @@ describe('day debrief', () => {
     await vi.advanceTimersByTimeAsync(60_000) // drain the chat batcher
   })
 
+  /* task 108: the story is kept owed until a brain takes it */
+  const stories = () =>
+    brainFake.ingests.filter(
+      (p) =>
+        p.slug === `week/${TUE_KEY}` &&
+        (p as { timeline?: { summary: string }[] }).timeline?.[0]?.summary.startsWith('debrief:')
+    )
+  const owed = () => useMew.getState().settings.brainDebriefOwed ?? []
+  /* the owner's day on the week (deck done on time, Sam reply 40 late),
+     then the evening's story */
+  async function ownersEvening() {
+    at(TUE(11, 30))
+    const deck = useMew
+      .getState()
+      .blocks.find((b) => /Q3 deck/.test(b.title) && b.dayKey === TUE_KEY)!
+    useMew.getState().toggleComplete(deck.id)
+    at(TUE(15, 40))
+    useMew
+      .getState()
+      .toggleComplete(useMew.getState().blocks.find((b) => /Reply to Sam/.test(b.title))!.id)
+    awake(TUE(18, 15))
+    awake(TUE(18, 16))
+    expect(nudges('debrief')).toHaveLength(1)
+    await vi.advanceTimersByTimeAsync(0)
+  }
+  /* the next start, at `when` */
+  async function nextStart(when: Date) {
+    vi.setSystemTime(when)
+    useMew.setState(
+      {
+        ...pristine,
+        lastTickDay: dayKey(when),
+        nowMs: when.getTime(),
+        lastActivityMs: when.getTime(),
+      },
+      true
+    )
+    await useMew.getState().hydrate()
+    await vi.advanceTimersByTimeAsync(0)
+  }
+
+  it('the brain not answering in the evening: the story stays owed, and the next start sends it, once (task 108)', async () => {
+    await fresh(TUE(9, 40))
+    useMew.getState().updateSettings({ brainEnabled: true })
+    brainFake.reset() // the brain does not answer
+    await ownersEvening()
+    expect(stories()).toEqual([])
+    expect(owed()).toEqual([expect.objectContaining({ day: TUE_KEY })])
+
+    brainFake.healthy = true
+    await nextStart(TUE(18, 25))
+    expect(stories()).toHaveLength(1)
+    expect(owed()).toEqual([])
+    await nextStart(TUE(18, 28))
+    expect(stories()).toHaveLength(1)
+    await vi.advanceTimersByTimeAsync(60_000) // drain the chat batcher
+  })
+
+  it('an evening on the untouched sample week owes the brain no story (task 108)', async () => {
+    await fresh(TUE(9, 40))
+    useMew.getState().updateSettings({ brainEnabled: true })
+    brainFake.reset()
+    brainFake.healthy = true
+    awake(TUE(18, 15))
+    awake(TUE(18, 16))
+    await vi.advanceTimersByTimeAsync(0)
+    expect(nudges('debrief')).toHaveLength(1)
+    expect(owed()).toEqual([])
+    expect(stories()).toEqual([])
+    await nextStart(TUE(18, 25))
+    expect(stories()).toEqual([])
+    await vi.advanceTimersByTimeAsync(60_000)
+  })
+
+  it('an owed story goes to the brain it was told for, never to another (task 108)', async () => {
+    await fresh(TUE(9, 40))
+    useMew.getState().updateSettings({ brainEnabled: true })
+    brainFake.reset() // the brain does not answer
+    const told: string[] = []
+    brainFake.ingestImpl = (page) => {
+      brainFake.ingests.push(page as never)
+      told.push(`${brainCfg.current!.url()} ${page.slug}`)
+    }
+    await ownersEvening()
+    expect(owed()).toHaveLength(1)
+    const own = useMew.getState().settings.brainUrl
+
+    /* another brain, answering: the story is not its to take */
+    brainFake.healthy = true
+    useMew.getState().updateSettings({ brainUrl: 'http://brain-two.example.test:3131' })
+    await nextStart(TUE(18, 25))
+    expect(stories()).toEqual([])
+    expect(owed()).toHaveLength(1)
+
+    /* back to the brain it was told for: it goes there */
+    useMew.getState().updateSettings({ brainUrl: own })
+    await nextStart(TUE(18, 28))
+    expect(stories()).toHaveLength(1)
+    expect(told.filter((t) => t.endsWith(`week/${TUE_KEY}`))).toEqual([`${own} week/${TUE_KEY}`])
+    expect(owed()).toEqual([])
+    await vi.advanceTimersByTimeAsync(60_000)
+  })
+
   it('inside quiet hours the story waits in the queue like every other nudge', async () => {
     await fresh(TUE(9, 40))
     awake(TUE(18, 45)) // quiet hours began 18:30 — close-loop queues
