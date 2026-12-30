@@ -62,22 +62,15 @@ describe("task 113 — this device's machine keys stay its own through a restore
     seedPrint: 'print-of-this-device',
     backupHold: 'keep',
     backupOffer: 'mew-backup-kept-2026-06-10.json',
-    brainBackfillAt: { 'endpoint:http://127.0.0.1:3131': 1_781_000_000_000 },
   }
   const THEIRS: Pick<Settings, MachineKey> = {
     seedPrint: 'print-of-the-backup',
     backupHold: 'offer',
     backupOffer: 'mew-backup.json',
-    brainBackfillAt: { 'endpoint:http://127.0.0.1:3131': 1_770_000_000_000 },
   }
 
-  it("the one list names each key that describes this device's disk or brain", () => {
-    expect([...MACHINE_KEYS].sort()).toEqual([
-      'backupHold',
-      'backupOffer',
-      'brainBackfillAt',
-      'seedPrint',
-    ])
+  it("the one list names each key that describes this device's disk", () => {
+    expect([...MACHINE_KEYS].sort()).toEqual(['backupHold', 'backupOffer', 'seedPrint'])
   })
 
   it.each([...MACHINE_KEYS])("%s: this device's value, whatever the backup holds", async (key) => {
@@ -87,6 +80,42 @@ describe("task 113 — this device's machine keys stay its own through a restore
     /* a device that holds none keeps none */
     await store.putSettings(device({ [key]: undefined }))
     expect((await restore({ [key]: THEIRS[key] }))[key]).toBeUndefined()
+  })
+})
+
+describe('task 113, the ruling on M1 — the backfill marks follow the brain they name', () => {
+  const ENDPOINT = 'endpoint:http://127.0.0.1:3131'
+  const OTHER = 'endpoint:http://brain.example.test:3131'
+  const marks = async (here: Record<string, number> | undefined, theirs: Record<string, number> | undefined) => {
+    await store.putSettings(device({ brainBackfillAt: here }))
+    return (await restore({ brainBackfillAt: theirs })).brainBackfillAt
+  }
+
+  it('an older backup on the same profile never rewinds a mark', async () => {
+    expect(await marks({ [ENDPOINT]: 200, sidecar: 200 }, { [ENDPOINT]: 100, sidecar: 100 })).toEqual({
+      [ENDPOINT]: 200,
+      sidecar: 200,
+    })
+    expect(await marks({ [ENDPOINT]: 200, sidecar: 200 }, undefined)).toEqual({
+      [ENDPOINT]: 200,
+      sidecar: 200,
+    })
+  })
+
+  it("an endpoint is the same brain from any profile: a new profile keeps the backup's mark, and a newer one comes in", async () => {
+    expect(await marks(undefined, { [ENDPOINT]: 200, [OTHER]: 50 })).toEqual({
+      [ENDPOINT]: 200,
+      [OTHER]: 50,
+    })
+    expect(await marks({ [ENDPOINT]: 100 }, { [ENDPOINT]: 200 })).toEqual({ [ENDPOINT]: 200 })
+  })
+
+  it("'sidecar' is this machine's own brain: a backup's mark never comes in, so an empty sidecar is offered its window", async () => {
+    expect(await marks(undefined, { sidecar: 200 })).toBeUndefined()
+    expect(await marks({ sidecar: 100 }, { sidecar: 200 })).toEqual({ sidecar: 100 })
+    expect(await marks({ [ENDPOINT]: 100 }, { sidecar: 200, [ENDPOINT]: 50 })).toEqual({
+      [ENDPOINT]: 100,
+    })
   })
 })
 

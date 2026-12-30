@@ -321,6 +321,7 @@ import { NO_SYNC_STATE, createMemoryOutboxLedger } from '../../adapters/brain/sy
 import { isDayEvent } from '../../domain/memory'
 import { choicesActive } from '../../domain/choices'
 import { NOT_LOADED } from '../firstUse'
+import { setSidecarBrain } from '../../adapters/brain/sidecar'
 
 const pristine = useMew.getState()
 const WED = new Date(2026, 5, 10, 9, 40)
@@ -2211,7 +2212,7 @@ describe("task 113 — this device's machine keys, through every door", () => {
     expect(h.ops).toEqual(['write'])
   })
 
-  /* the keys, on their own: the backfill ledger is this device's */
+  /* the backfill ledger: a restore never rewinds a mark this profile holds */
   it('a restore of a backup with an older backfill mark sends the brain no event page twice', async () => {
     const at = (hour: number) => new Date(2026, 5, 9, hour).getTime()
     const ev = (id: string, hour: number, title: string) =>
@@ -2252,5 +2253,61 @@ describe("task 113 — this device's machine keys, through every door", () => {
     await useMew.getState().importData(older)
     await run(5_000)
     expect(sent()).toHaveLength(2)
+  })
+
+  /* the ruling on review M1: the backfill marks follow the brain they name */
+  describe('the backfill marks follow the brain they name', () => {
+    const at = (hour: number) => new Date(2026, 5, 9, hour).getTime()
+    const ev = (id: string, hour: number, title: string) =>
+      ({
+        id,
+        ts: at(hour),
+        kind: 'completed',
+        dayKey: '2026-06-09',
+        title,
+        tag: 'work',
+        startMin: (hour - 1) * 60,
+        endMin: hour * 60,
+      }) as MemoryEvent
+    const DONE = [ev('e-a', 10, 'Draft the brief'), ev('e-b', 12, 'Review the brief')]
+    const sent = () => h.ingests.filter((p) => /Draft the brief|Review the brief/.test(p))
+    /* a new profile: no history, no mark, on the brain `settings` name */
+    const newProfile = async (settings: Partial<Settings>) => {
+      vi.setSystemTime(WED)
+      await freshStore(useMew, {
+        at: WED,
+        blocks: [REVIEW] as never,
+        memory: [],
+        settings: { sustenance: 'off', brainRecords: false, ...settings } as never,
+        pristine,
+      })
+      await run(5_000)
+      expect(useMew.getState().settings.brainBackfillAt).toBeUndefined()
+    }
+    /* a backup whose profile offered its brain both events */
+    const backupWith = (marks: Record<string, number>) =>
+      withSettings(JSON.stringify({ blocks: [REVIEW], captures: [], chat: [], memory: DONE }), {
+        brainBackfillAt: marks,
+      })
+    afterEach(() => setSidecarBrain(null))
+
+    it("a restore on a new profile with the same endpoint brain keeps the backup's mark: the brain is offered nothing again", async () => {
+      await newProfile({ brainEnabled: true, brainUrl: BRAIN })
+      const key = `endpoint:${BRAIN}`
+      await useMew.getState().importData(backupWith({ [key]: at(12) }))
+      await run(5_000)
+      expect(sent()).toEqual([])
+      expect(useMew.getState().settings.brainBackfillAt).toEqual({ [key]: at(12) })
+    })
+
+    it("a restore on a new profile whose own sidecar is empty offers it the backfill: the backup's sidecar mark stays out", async () => {
+      setSidecarBrain({ url: 'http://127.0.0.1:3199', token: 'sidecar-token' })
+      await newProfile({ brainEnabled: false })
+      await useMew.getState().importData(backupWith({ sidecar: at(12) }))
+      await run(5_000)
+      expect(sent()).toHaveLength(2)
+      /* the offers claim this sidecar's own mark */
+      expect(useMew.getState().settings.brainBackfillAt).toEqual({ sidecar: at(12) })
+    })
   })
 })

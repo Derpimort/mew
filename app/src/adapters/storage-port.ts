@@ -73,15 +73,38 @@ function hostOf(url: string): string {
   }
 }
 
-/** Task 113: the settings that describe THIS device's disk and brain, not the
-    owner's data: DS-1's print of the seed this profile started as, the hold
-    and offer on its own Documents/MEW backup, and what it has offered its
-    brain (the backfill ledger). A restore, a put-back, a bring-back and the
-    start-up offer's accept never take them from a backup or a snapshot: a
-    backup's hold would let a backup be written over one still owed a copy,
-    and its older ledger would send the brain what it already holds. */
-export const MACHINE_KEYS = ['seedPrint', 'backupHold', 'backupOffer', 'brainBackfillAt'] as const
+/** Task 113: the settings that describe THIS device's disk, not the owner's
+    data: DS-1's print of the seed this profile started as, and the hold and
+    offer on its own Documents/MEW backup. A restore, a put-back, a
+    bring-back and the start-up offer's accept never take them from a backup
+    or a snapshot: a backup's hold would let a backup be written over one
+    still owed a copy. The backfill ledger follows the brain it names
+    instead (restoredBackfill). */
+export const MACHINE_KEYS = ['seedPrint', 'backupHold', 'backupOffer'] as const
 export type MachineKey = (typeof MACHINE_KEYS)[number]
+
+/** Task 113, by the ruling on review M1: the backfill ledger
+    (brainBackfillAt) is each brain's, keyed by the brain it names, and a
+    restore never lowers a mark this profile holds (the backfill appends a
+    timeline line per event, so an older mark sends the brain what it
+    already holds).
+    - An endpoint ('endpoint:<url>') is the same brain from any profile: it
+      keeps the higher of this profile's mark and the backup's, so a new or
+      reinstalled profile on that brain offers it nothing again.
+    - 'sidecar' is this machine's own brain: its mark is this profile's
+      alone, and none when it holds none, since a backup's mark from another
+      machine's sidecar would leave a silent gap in this one; the backfill
+      then offers its window. */
+export function restoredBackfill(
+  own: Record<string, number> | undefined,
+  backup: Record<string, number> | undefined
+): Record<string, number> | undefined {
+  const marks: Record<string, number> = { ...(own ?? {}) }
+  for (const [key, at] of Object.entries(backup ?? {}))
+    if (key.startsWith('endpoint:') && typeof at === 'number' && !(marks[key] >= at))
+      marks[key] = at
+  return Object.keys(marks).length ? marks : undefined
+}
 
 /** SEC 2: the settings a restore lands. A backup brings the owner's data and
     choices; what points this device somewhere stays this device's own, in
@@ -97,7 +120,8 @@ export type MachineKey = (typeof MACHINE_KEYS)[number]
       here, and an older backup without it would switch memory off;
     - its Ollama address, always;
     - its capture shortcut, when the backup's has no Ctrl, Alt or Cmd key;
-    - its machine keys (MACHINE_KEYS), always, and none when it holds none.
+    - its machine keys (MACHINE_KEYS), always, and none when it holds none;
+    - its backfill marks by the brain each names (restoredBackfill).
     `aside` names what the backup held that this device kept its own of. */
 export function restoredSettings(
   backup: Settings,
@@ -136,6 +160,9 @@ export function restoredSettings(
     if (own[key] === undefined) delete settings[key]
     else (settings as Record<MachineKey, unknown>)[key] = own[key]
   }
+  const backfill = restoredBackfill(own.brainBackfillAt, backup.brainBackfillAt)
+  if (backfill) settings.brainBackfillAt = backfill
+  else delete settings.brainBackfillAt
   return { settings, aside }
 }
 
