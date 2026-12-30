@@ -501,3 +501,51 @@ fn a_process_known_by_its_id_goes_in_the_job_too() {
         std::thread::sleep(Duration::from_millis(50));
     }
 }
+
+/// The plan child's command (task 195): Claude Code ranks ANTHROPIC_AUTH_TOKEN, then
+/// ANTHROPIC_API_KEY, above the plan sign-in, so the child runs without both when MEW has them.
+/// Every other variable still reaches it (ANTHROPIC_BASE_URL here), and `agent_command`, which
+/// the probes use, passes all three as before.
+#[test]
+fn the_plan_child_runs_without_the_two_credentials_its_parent_has() {
+    use std::process::Stdio;
+    #[cfg(windows)]
+    let (directory, fixture) = {
+        let directory = spaced_directory("env");
+        let fixture = directory.join("claude.cmd");
+        std::fs::write(
+            &fixture,
+            "@echo off\r\nif defined ANTHROPIC_API_KEY (echo key=set) else (echo key=unset)\r\nif defined ANTHROPIC_AUTH_TOKEN (echo token=set) else (echo token=unset)\r\nif defined ANTHROPIC_BASE_URL (echo base=set) else (echo base=unset)\r\n",
+        )
+        .unwrap();
+        (directory, fixture)
+    };
+    let seen = |mut command: Command| -> Vec<String> {
+        #[cfg(unix)]
+        command.args([
+            "-c",
+            "for v in ANTHROPIC_API_KEY:key ANTHROPIC_AUTH_TOKEN:token ANTHROPIC_BASE_URL:base; do \
+             eval \"x=\\${${v%%:*}+set}\"; echo \"${v#*:}=${x:-unset}\"; done",
+        ]);
+        let output = command.stdin(Stdio::null()).output().unwrap();
+        assert!(output.status.success(), "{output:?}");
+        String::from_utf8_lossy(&output.stdout)
+            .lines()
+            .map(|line| line.trim().to_string())
+            .collect()
+    };
+    #[cfg(unix)]
+    let fixture = PathBuf::from("/bin/sh");
+    std::env::set_var("ANTHROPIC_API_KEY", "test-value-one");
+    std::env::set_var("ANTHROPIC_AUTH_TOKEN", "test-value-two");
+    std::env::set_var("ANTHROPIC_BASE_URL", "http://127.0.0.1:9");
+    let inherited = seen(agent_command(&fixture));
+    let plan = seen(plan_command(&fixture));
+    for name in PLAN_ROUTE_UNSET.into_iter().chain(["ANTHROPIC_BASE_URL"]) {
+        std::env::remove_var(name);
+    }
+    assert_eq!(inherited, ["key=set", "token=set", "base=set"]);
+    assert_eq!(plan, ["key=unset", "token=unset", "base=set"]);
+    #[cfg(windows)]
+    std::fs::remove_dir_all(directory.parent().unwrap()).unwrap();
+}

@@ -1,6 +1,7 @@
 use mew_agent::{
     agent_command, check_model, claude_args, end_process_tree, is_child_file, mcp_json,
-    user_turn_line, version_is_supported, AgentProbe, AuthStatus, KillOnClose, PrivateFile,
+    plan_command, user_turn_line, version_is_supported, AgentProbe, AuthStatus, KillOnClose,
+    PrivateFile,
 };
 use mew_bridge::{Caller, McpBridge};
 use serde::Serialize;
@@ -270,7 +271,9 @@ fn spawn_child(
     )
     .map_err(|error| error.to_string())?;
     let args = claude_args(&plan.model, voice.path(), config.path(), plan.web_search)?;
-    let mut process = agent_command(&plan.binary)
+    // The plan child runs without ANTHROPIC_AUTH_TOKEN and ANTHROPIC_API_KEY, which Claude Code
+    // would use ahead of the plan sign-in (task 195); everything else it inherits as before.
+    let mut process = plan_command(&plan.binary)
         .args(args)
         .current_dir(&plan.directory)
         .stdin(Stdio::piped())

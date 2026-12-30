@@ -232,6 +232,22 @@ pub fn agent_command(path: &Path) -> Command {
     command
 }
 
+/// The two credentials Claude Code ranks above the owner's plan sign-in, in its documented
+/// authentication order: `ANTHROPIC_AUTH_TOKEN`, then `ANTHROPIC_API_KEY`, which `-p` uses
+/// whenever it is present. The plan child runs without them, so a turn on the plan counts
+/// toward the plan, as Settings says (task 195). MEW reads neither value: it only names them.
+pub const PLAN_ROUTE_UNSET: [&str; 2] = ["ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_API_KEY"];
+
+/// `agent_command` for the plan child: the same command, with every variable MEW has except
+/// the two in `PLAN_ROUTE_UNSET`. Claude Code itself runs as installed (task 195).
+pub fn plan_command(path: &Path) -> Command {
+    let mut command = agent_command(path);
+    for name in PLAN_ROUTE_UNSET {
+        command.env_remove(name);
+    }
+    command
+}
+
 /// Ends `child` and everything it started, then reaps it and returns its exit code.
 ///
 /// On Windows a batch install runs cmd.exe, which starts node: killing cmd.exe alone leaves
