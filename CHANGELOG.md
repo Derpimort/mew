@@ -211,6 +211,16 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
 
 ### Fixed
 
+- After you sign in to Google from the desktop app, the browser's address bar and back button hold
+  no sign-in token: the page the browser lands on clears its own address before it hands the
+  sign-in to MEW.
+- An OpenAI key works on the web build. Settings offered OpenAI there, but the page's security
+  policy did not let MEW reach OpenAI, so the key never tested as working and every turn got the
+  answer MEW gives without a model. The desktop app already reached it.
+- A restore keeps this device's own switches: how it reaches its models (a key or a plan, and the
+  plan's model) and whether its tool server runs stay as they are here, and a backup from a MEW made
+  before web research leaves this device's choice. A backup that carries web research brings its
+  choice. The restore's line names the settings that stayed.
 - A second restore made while the first one's "put it back" is still offered keeps the way back to
   what you had before the first. MEW keeps that copy under its own name (on the desktop in
   Documents/MEW/mew-backup-before-earlier-restore.json; in the browser while the tab stays open),

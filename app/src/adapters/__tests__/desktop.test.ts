@@ -894,8 +894,15 @@ describe('oauth landing page', () => {
   })
 
   /* drive the page's inline script with hand fakes (no jsdom in this suite);
-     the forward fetch settles only when the test says so */
-  function runPage(loc: { hash?: string; search?: string }) {
+     the forward fetch settles only when the test says so. The address is the
+     object passed in: history.replaceState writes it as a browser does, and
+     each forward records what it held at that moment (SEC, task 193) */
+  type Address = { hash?: string; search?: string; pathname?: string }
+  function runPage(loc: Address, opts: { postThrows?: boolean } = {}) {
+    loc.hash ??= ''
+    loc.search ??= ''
+    loc.pathname ??= '/'
+    const atPost: string[] = []
     const els: Record<string, { textContent: string; style: Record<string, string> }> = {
       m: { textContent: /id="m">([^<]*)</.exec(html)![1], style: {} },
       p: { textContent: '', style: { display: 'none' } },
@@ -905,17 +912,32 @@ describe('oauth landing page', () => {
     const timers: { fn: () => void; ms: number }[] = []
     let closes = 0
     const script = /<script>([\s\S]*)<\/script>/.exec(html)![1]
-    new Function('location', 'document', 'fetch', 'setTimeout', 'window', script)(
-      { hash: loc.hash ?? '', search: loc.search ?? '' },
+    new Function('location', 'history', 'document', 'fetch', 'setTimeout', 'window', script)(
+      loc,
+      {
+        replaceState: (_state: unknown, _title: string, url: string) => {
+          const next = new URL(url, 'http://127.0.0.1')
+          Object.assign(loc, { hash: next.hash, search: next.search, pathname: next.pathname })
+        },
+      },
       { getElementById: (id: string) => els[id] },
       (url: string) => {
+        atPost.push(`${loc.pathname}${loc.search}${loc.hash}`)
+        if (opts.postThrows) throw new Error('the forward failed')
         fetched.push(url)
         return { finally: (cb: () => void) => (settleForward = cb) }
       },
       (fn: () => void, ms: number) => timers.push({ fn, ms }),
       { close: () => closes++ }
     )
-    return { els, fetched, timers, forward: () => settleForward!(), closes: () => closes }
+    return {
+      els,
+      fetched,
+      atPost,
+      timers,
+      forward: () => settleForward!(),
+      closes: () => closes,
+    }
   }
 
   it('is MEW-voiced, fully inline: prompt grammar, both outcome lines, zero external URLs', () => {
@@ -925,7 +947,9 @@ describe('oauth landing page', () => {
     expect(html).toContain('JetBrains Mono')
     expect(html).toContain('finishing sign-in…')
     expect(html).toContain('✓ connected — you can close this tab')
-    expect(html).toContain('the key went straight to MEW on this device — this tab holds nothing')
+    expect(html).toContain(
+      'the key went straight to MEW on this device — it is gone from this tab’s address'
+    )
     expect(html).toContain("that didn't go through — head back to MEW and try again")
     expect(html).toContain('window.close()')
   })
@@ -958,6 +982,32 @@ describe('oauth landing page', () => {
     expect(page.fetched).toHaveLength(0)
     expect(page.els.m.textContent).toBe("that didn't go through — head back to MEW and try again")
     expect(page.timers).toHaveLength(0)
+  })
+
+  /* SEC (task 193): the tab keeps the address the page landed on (its address bar
+     and back button), so the page clears it as its first act, before anything can
+     fail */
+  it('the address holds no token when the token leaves the page', () => {
+    const loc: Address = { hash: '#access_token=tok123&state=st' }
+    const page = runPage(loc)
+    expect(page.atPost).toEqual(['/'])
+    expect(page.fetched).toEqual(['/?access_token=tok123&state=st'])
+    page.forward()
+    expect(page.els.m.textContent).toBe('✓ connected — you can close this tab')
+    expect(loc).toEqual({ hash: '', search: '', pathname: '/' })
+  })
+
+  it('a throw after the address is cleared leaves it clear', () => {
+    const loc: Address = { hash: '#access_token=tok123&state=st' }
+    expect(() => runPage(loc, { postThrows: true })).toThrow('the forward failed')
+    expect(loc).toEqual({ hash: '', search: '', pathname: '/' })
+  })
+
+  it('an error in the query is cleared from the address too', () => {
+    const loc: Address = { search: '?error=access_denied' }
+    const page = runPage(loc)
+    expect(page.els.m.textContent).toBe("that didn't go through — head back to MEW and try again")
+    expect(loc).toEqual({ hash: '', search: '', pathname: '/' })
   })
 
   it('a bare hit claims nothing: no response arrived, so no success line', () => {
