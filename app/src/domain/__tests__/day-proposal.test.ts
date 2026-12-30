@@ -10,7 +10,7 @@ import { DEFAULT_SUSTENANCE_MEALS } from '../types'
 import { otherShapes, piecesLine, proposeDay, type DayCtx } from '../dayProposal'
 import { scaffoldDay } from '../sustenance'
 import { priorityPref } from '../planPrefs'
-import { roll } from '../week'
+import { move, roll } from '../week'
 
 const TUE = '2026-06-09' // a Tuesday
 const SAT = '2026-06-13'
@@ -343,6 +343,39 @@ describe('otherShapes — a set day', () => {
     expect(o, 'the day still has other shapes').not.toBeNull()
     expect(ids(o!.set)).toEqual(ids(laid))
     expect(o!.shapes.filter((s) => overlaps(s, carried)).map((s) => s.id)).toEqual([])
+  })
+
+  it('a piece a shape laid on another day, moved here, stays out of the set and stands in every shape’s draw', () => {
+    /* Monday's shape laid a lunch; the owner moves it to Tuesday 11:00 */
+    const MON = '2026-06-08'
+    const monday = lay(first.recommended.pieces).map((b) => ({
+      ...b,
+      id: `mon-${b.id}`,
+      dayKey: MON,
+    }))
+    const monLunch = monday.find((b) => b.title === 'Lunch')
+    expect(monLunch?.setBy, "Monday's lunch is a laid piece").toBe('shape')
+    const movedWeek = move(monday, monLunch!.id, TUE, 11 * 60)
+    const moved = movedWeek.find((b) => b.id === monLunch!.id)!
+    expect(moved.dayKey, 'moved to Tuesday').toBe(TUE)
+    /* Tuesday's own shape was set around it */
+    const around = proposeDay([...day, moved], TUE, rules, ctx())!
+    expect(overlaps(around.recommended, moved), 'the set drew around it').toBe(false)
+    const laid = lay(around.recommended.pieces)
+    const o = otherShapes([...day, ...movedWeek, ...laid], TUE, rules, ctx())
+    expect(o, 'the day still has other shapes').not.toBeNull()
+    expect(ids(o!.set)).toEqual(ids(laid))
+    expect(o!.shapes.filter((s) => overlaps(s, moved)).map((s) => s.id)).toEqual([])
+  })
+
+  it('a piece moved within its own day is still one of the set', () => {
+    const personal = set.find((b) => b.title.toLowerCase() === 'personal time')!
+    expect(personal, 'the set day has its personal time').toBeDefined()
+    const later = move(set, personal.id, TUE, personal.startMin + 15)
+    expect(later.find((b) => b.id === personal.id)?.setBy, 'still marked').toBe('shape')
+    const o = otherShapes([...day, ...later], TUE, rules, ctx())
+    expect(o, 'the day still has other shapes').not.toBeNull()
+    expect(ids(o!.set)).toContain(personal.id)
   })
 
   it('a laid piece the owner renamed, still marked, stays out of the set and stands in every shape’s draw', () => {
