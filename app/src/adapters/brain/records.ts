@@ -139,6 +139,16 @@ export function eventsOf(r: MemRecord): MemoryEvent[] {
   return []
 }
 
+/** The merged day is the union by event id, independent of page order. */
+export function mergedEvents(records: readonly (MemRecord | null)[]): MemoryEvent[] {
+  const byId = new Map<string, MemoryEvent>()
+  for (const record of records) {
+    if (record?.rec !== 'events' && record?.rec !== 'weekly_summary') continue
+    for (const event of record.events) if (!byId.has(event.id)) byId.set(event.id, event)
+  }
+  return [...byId.values()].sort((a, b) => a.ts - b.ts || a.id.localeCompare(b.id))
+}
+
 /* ── the fence ─────────────────────────────────────────────────────── */
 
 export type FenceRead =

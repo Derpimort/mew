@@ -288,6 +288,15 @@ export function runIntent(
         ? `Your priorities, in order: ${current.map((m, i) => `${i + 1} ${m}`).join(' · ')}.`
         : `Your priorities are open. Say "priorities: fitness, paperwork, work" and I'll keep that order.`
     }
+    case 'fit':
+      /* PLANNER slice 3: "does today fit?" — the same fit check the model reads */
+      return exec.planningContext({ dayOffset: intent.fit?.dayOffset ?? 0, reply: 'fit' })
+    case 'budgets':
+      /* PLANNER slice 3: "how is personal time this week?" — the ledger line */
+      return exec.planningContext({
+        reply: 'budgets',
+        ...(intent.budgets?.about ? { about: intent.budgets.about } : {}),
+      })
     case 'remove':
       /* the executor may have asked "which one?" as clickable chips (#254), or
          surfaced a done-block removal confirm (#334), or (with no scope on a
