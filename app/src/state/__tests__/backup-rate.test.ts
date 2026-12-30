@@ -339,6 +339,52 @@ describe('PERF 22 — a chat line alone waits for its own window; the dated copy
     expect(st().settings).toMatchObject({ backupHold: 'offer', backupOffer: 'mew-backup.json' })
   })
 
+  /* #341's round 4 (e), with the shell's close and exit (task 188 lands second, so it
+     carries the check): the window's close and the shell's exit ask each run the flush
+     it says it owes, as desktopShell's close hook and answerExit do */
+  const closeAndExit = async () => {
+    for (let ask = 0; ask < 2; ask++)
+      for (const hook of disk.close) if (hook.dirty()) await hook.flush()
+  }
+
+  it("the shell's close and exit with the backup on disk held write nothing through the shell: the start after it keeps it", async () => {
+    disk.held = JSON.stringify({ blocks: [], chat: [] })
+    disk.shellOut = true
+    fakeDb.blocks.set('b1', block('b1', '2026-06-10', 600, 660))
+    fakeDb.settings = {
+      brainRecords: false,
+      hasSeenOnboarding: true,
+      backupHold: 'keep',
+      backupOffer: 'mew-backup.json',
+    } as Settings
+    await st().hydrate()
+    await vi.advanceTimersByTimeAsync(2 * WINDOW)
+    expect(st().settings.backupHold).toBe('keep')
+    disk.shellOut = false
+    disk.writes = []
+    await st().speak('thanks')
+    await vi.advanceTimersByTimeAsync(WINDOW + 1_000)
+    await closeAndExit()
+    expect(disk.kept).toEqual([])
+    expect(disk.writes).toEqual([])
+    expect(st().settings).toMatchObject({ backupHold: 'keep', backupOffer: 'mew-backup.json' })
+  })
+
+  it("the shell's close and exit with the seeded offer open, on a sample week the owner touched, keep no copy and write nothing", async () => {
+    disk.held = JSON.stringify({ blocks: [], chat: [] })
+    await st().hydrate()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(st().settings).toMatchObject({ backupHold: 'offer', backupOffer: 'mew-backup.json' })
+    disk.writes = []
+    const sample = st().blocks.find((b) => b.status === 'open' && !b.placedBy)!
+    st().toggleComplete(sample.id)
+    await vi.advanceTimersByTimeAsync(1_000)
+    await closeAndExit()
+    expect(disk.kept).toEqual([])
+    expect(disk.writes).toEqual([])
+    expect(st().settings).toMatchObject({ backupHold: 'offer', backupOffer: 'mew-backup.json' })
+  })
+
   it("an update's restart writes the chat that waited before the installer runs", async () => {
     await boot()
     disk.updateReady!('0.2.0')
