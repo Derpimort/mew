@@ -243,6 +243,7 @@ import {
   type MergeArgs,
   type BatchArgs,
   type CompleteArgs,
+  type UncompleteArgs,
   type DuplicateArgs,
   type EditArgs,
   type FindSlotArgs,
@@ -7533,7 +7534,7 @@ export const useMew = create<MewState>((set, get) => {
 
   /* task 88: "not done with the deck", "reopen the deck": the named done block
      opens again (the same args as complete) */
-  function execUncomplete(args: CompleteArgs): string {
+  function execUncomplete(args: UncompleteArgs): string {
     const { query, at } = args
     const s = get()
     const todayKey = dayKey(new Date(s.nowMs))
