@@ -1,0 +1,270 @@
+/* PERF 4: no MEW source hands the AI SDK a bare model id string.
+
+   `ai` sends a model id string to its default provider, the Vercel AI
+   Gateway, which MEW's build replaces with a stub that refuses
+   (gatewayStub.ts, aliased in vite.config.ts). So every model the SDK gets
+   is one MEW built with a provider's own factory. This guard reads every
+   source that imports from 'ai':
+     · each value it imports is named below, as taking a model or not, so a
+       new SDK call joins this list before it ships;
+     · every call that takes a model passes one `buildModel` made, either
+       directly or through a `const` set from it;
+     · `buildModel` is typed to return a provider's model and never a string
+       (`ProviderModel`, `Exclude<LanguageModel, string>`), so the compiler
+       holds each of its branches to that.
+   The last tests hand the reader such slips and check it names each one. */
+
+import { readdirSync, readFileSync, statSync } from 'node:fs'
+import path from 'node:path'
+import ts from 'typescript'
+import { describe, expect, it } from 'vitest'
+
+const SRC = path.resolve(__dirname, '../../..')
+
+/** The SDK's calls that take a model (ai 7). */
+const TAKES_A_MODEL = new Set([
+  'generateText',
+  'streamText',
+  'generateObject',
+  'streamObject',
+  'embed',
+  'embedMany',
+  'generateImage',
+  'experimental_generateImage',
+  'generateSpeech',
+  'experimental_generateSpeech',
+  'transcribe',
+  'experimental_transcribe',
+  'rerank',
+  'wrapLanguageModel',
+  'Agent',
+  'ToolLoopAgent',
+])
+
+/** The SDK's values MEW imports that take no model. */
+const TAKES_NO_MODEL = new Set([
+  'smoothStream',
+  'tool',
+  'jsonSchema',
+  'isStepCount',
+  'APICallError',
+])
+
+function sourceFiles(dir: string): string[] {
+  return readdirSync(dir).flatMap((name) => {
+    const full = path.join(dir, name)
+    if (statSync(full).isDirectory()) return name === '__tests__' ? [] : sourceFiles(full)
+    return /\.(ts|tsx)$/.test(name) && !/\.(test|spec)\.tsx?$/.test(name) && !name.endsWith('.d.ts')
+      ? [full]
+      : []
+  })
+}
+
+const isBuildModelCall = (e: ts.Expression | undefined): boolean => {
+  const inner = e && ts.isAwaitExpression(e) ? e.expression : e
+  return (
+    !!inner &&
+    ts.isCallExpression(inner) &&
+    ts.isIdentifier(inner.expression) &&
+    inner.expression.text === 'buildModel'
+  )
+}
+
+/** What one source gets wrong, one line each; [] when it holds. */
+function bareModelIds(rel: string, text: string): string[] {
+  const sf = ts.createSourceFile(rel, text, ts.ScriptTarget.Latest, true)
+  const problems: string[] = []
+  const takers = new Map<string, string>() // local name → the SDK's name
+  const builtConsts = new Set<string>()
+  let buildModelType: string | null = null
+  let providerModelType: string | null = null
+
+  for (const st of sf.statements) {
+    if (
+      ts.isImportDeclaration(st) &&
+      ts.isStringLiteral(st.moduleSpecifier) &&
+      /^ai(\/|$)/.test(st.moduleSpecifier.text) &&
+      !st.importClause?.isTypeOnly
+    ) {
+      const named = st.importClause?.namedBindings
+      if (st.importClause?.name || (named && ts.isNamespaceImport(named)))
+        problems.push(`${rel} imports the whole SDK: import each value by name`)
+      if (named && ts.isNamedImports(named))
+        for (const el of named.elements) {
+          if (el.isTypeOnly) continue
+          const sdkName = (el.propertyName ?? el.name).text
+          if (TAKES_A_MODEL.has(sdkName)) takers.set(el.name.text, sdkName)
+          else if (!TAKES_NO_MODEL.has(sdkName))
+            problems.push(
+              `${rel} imports ${sdkName} from 'ai': name it in this guard, as taking a model or not`
+            )
+        }
+    }
+  }
+  if (!takers.size) return problems
+
+  const visit = (node: ts.Node) => {
+    if (ts.isFunctionDeclaration(node) && node.name?.text === 'buildModel')
+      buildModelType = node.type?.getText(sf) ?? '(none)'
+    if (ts.isTypeAliasDeclaration(node) && node.name.text === 'ProviderModel')
+      providerModelType = node.type.getText(sf)
+    if (
+      ts.isVariableDeclaration(node) &&
+      ts.isIdentifier(node.name) &&
+      ts.isVariableDeclarationList(node.parent) &&
+      node.parent.flags & ts.NodeFlags.Const &&
+      isBuildModelCall(node.initializer)
+    )
+      builtConsts.add(node.name.text)
+    ts.forEachChild(node, visit)
+  }
+  visit(sf)
+
+  const check = (node: ts.Node) => {
+    if (
+      (ts.isCallExpression(node) || ts.isNewExpression(node)) &&
+      ts.isIdentifier(node.expression) &&
+      takers.has(node.expression.text)
+    ) {
+      const call = `${rel}:${sf.getLineAndCharacterOfPosition(node.getStart(sf)).line + 1} ${takers.get(node.expression.text)}`
+      const opts = node.arguments?.[0]
+      const prop =
+        opts && ts.isObjectLiteralExpression(opts)
+          ? opts.properties.find(
+              (p) => p.name && ts.isIdentifier(p.name) && p.name.text === 'model'
+            )
+          : undefined
+      if (!opts || !ts.isObjectLiteralExpression(opts))
+        problems.push(`${call}: pass its options as an object literal, so its model can be read`)
+      else if (!prop) problems.push(`${call}: no model`)
+      else {
+        const value = ts.isShorthandPropertyAssignment(prop)
+          ? prop.name
+          : ts.isPropertyAssignment(prop)
+            ? prop.initializer
+            : undefined
+        const ok =
+          !!value &&
+          (isBuildModelCall(value) || (ts.isIdentifier(value) && builtConsts.has(value.text)))
+        if (!ok)
+          problems.push(
+            `${call}: its model is ${value ? value.getText(sf) : prop.getText(sf)}, where it takes one buildModel made`
+          )
+      }
+    }
+    ts.forEachChild(node, check)
+  }
+  check(sf)
+
+  if (buildModelType !== 'Promise<ProviderModel>')
+    problems.push(
+      `${rel}: buildModel returns ${buildModelType ?? '(no buildModel here)'}, where it returns Promise<ProviderModel>`
+    )
+  if (providerModelType !== 'Exclude<LanguageModel, string>')
+    problems.push(
+      `${rel}: ProviderModel is ${providerModelType ?? '(missing)'}, where it is Exclude<LanguageModel, string>`
+    )
+  return problems
+}
+
+describe('no MEW source hands the AI SDK a bare model id string (PERF 4)', () => {
+  it('every source that imports from the SDK passes it a model buildModel made', () => {
+    const files = sourceFiles(SRC)
+    const problems = files.flatMap((f) =>
+      bareModelIds(path.relative(SRC, f).split(path.sep).join('/'), readFileSync(f, 'utf8'))
+    )
+    expect(problems).toEqual([])
+    /* the reader saw the adapter's call: a guard that reads nothing passes too */
+    const adapter = readFileSync(path.join(SRC, 'adapters/model/aiAdapter.ts'), 'utf8')
+    expect(bareModelIds('adapters/model/aiAdapter.ts', adapter)).toEqual([])
+    expect(adapter).toMatch(/\bstreamText\(\{\s*model,/)
+  })
+
+  describe('the reader names each slip', () => {
+    const HEAD = `import { streamText } from 'ai'
+import type { LanguageModel } from 'ai'
+type ProviderModel = Exclude<LanguageModel, string>
+async function buildModel(spec: Spec): Promise<ProviderModel> {
+  return createAnthropic({ apiKey: spec.apiKey })(spec.model)
+}
+`
+    it('holds a call whose model buildModel made', () => {
+      expect(
+        bareModelIds(
+          'a.ts',
+          `${HEAD}async function go(spec: Spec) {
+  const model = await buildModel(spec)
+  streamText({ model, prompt: 'hi' })
+  streamText({ model: await buildModel(spec), prompt: 'hi' })
+}`
+        )
+      ).toEqual([])
+    })
+
+    it('a string, a spec field and a model built elsewhere each fail, by line', () => {
+      expect(
+        bareModelIds(
+          'a.ts',
+          `${HEAD}function go(spec: Spec, other: ProviderModel) {
+  streamText({ model: 'claude-sonnet-5', prompt: 'hi' })
+  streamText({ model: spec.model, prompt: 'hi' })
+  streamText({ model: other, prompt: 'hi' })
+  streamText({ model: \`\${spec.model}\`, prompt: 'hi' })
+}`
+        )
+      ).toEqual([
+        "a.ts:8 streamText: its model is 'claude-sonnet-5', where it takes one buildModel made",
+        'a.ts:9 streamText: its model is spec.model, where it takes one buildModel made',
+        'a.ts:10 streamText: its model is other, where it takes one buildModel made',
+        'a.ts:11 streamText: its model is `${spec.model}`, where it takes one buildModel made',
+      ])
+    })
+
+    it('a let a string can be put in fails, as does a model-taking call by another name', () => {
+      expect(
+        bareModelIds(
+          'a.ts',
+          `import { generateText as gen } from 'ai'
+import type { LanguageModel } from 'ai'
+type ProviderModel = Exclude<LanguageModel, string>
+async function buildModel(spec: Spec): Promise<ProviderModel> {
+  return createAnthropic({ apiKey: spec.apiKey })(spec.model)
+}
+async function go(spec: Spec) {
+  let model = await buildModel(spec)
+  gen({ model, prompt: 'hi' })
+}`
+        )
+      ).toEqual(['a.ts:9 generateText: its model is model, where it takes one buildModel made'])
+    })
+
+    it('buildModel typed to allow a string, or left untyped, fails', () => {
+      const loose = `import { streamText } from 'ai'
+import type { LanguageModel } from 'ai'
+type ProviderModel = LanguageModel
+function buildModel(spec: Spec) {
+  return spec.model
+}
+function go(spec: Spec) {
+  streamText({ model: buildModel(spec), prompt: 'hi' })
+}`
+      expect(bareModelIds('a.ts', loose)).toEqual([
+        'a.ts: buildModel returns (none), where it returns Promise<ProviderModel>',
+        'a.ts: ProviderModel is LanguageModel, where it is Exclude<LanguageModel, string>',
+      ])
+    })
+
+    it('a new SDK value MEW imports must be named here first', () => {
+      expect(
+        bareModelIds(
+          'a.ts',
+          `import { simulateReadableStream, tool } from 'ai'
+export const t = tool
+export const s = simulateReadableStream`
+        )
+      ).toEqual([
+        "a.ts imports simulateReadableStream from 'ai': name it in this guard, as taking a model or not",
+      ])
+    })
+  })
+})
