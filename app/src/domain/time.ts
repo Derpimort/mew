@@ -163,9 +163,10 @@ export function fmtDayWords(key: string): string {
 /** A day as receipts and tool rows name it (round of #287): "today", the
     weekday inside this Monday-to-Sunday week, and outside it the date in
     words ("Tuesday 15 June"), with the year when it is another year's. */
-export function dayInWords(key: string, todayKey: string): string {
-  if (key === todayKey) return 'today'
-  if (dayKey(mondayOf(fromDayKey(key))) === dayKey(mondayOf(fromDayKey(todayKey))))
+export function dayInWords(key: string, todayKey: string, dated?: boolean): string {
+  /* a date the owner said reads as a date (task 144) */
+  if (!dated && key === todayKey) return 'today'
+  if (!dated && dayKey(mondayOf(fromDayKey(key))) === dayKey(mondayOf(fromDayKey(todayKey))))
     return fmtDowLong(key)
   return `${fmtDayWords(key)}${key.slice(0, 4) === todayKey.slice(0, 4) ? '' : ` ${key.slice(0, 4)}`}`
 }

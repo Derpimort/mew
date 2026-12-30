@@ -5,7 +5,7 @@
 import type { Settings } from '../../domain/types'
 import type { AiAdapterSpec } from './aiAdapter'
 import { PROVIDER_CONTRACT } from './contract'
-import { createRulesAdapter } from './rules'
+import { keyless } from './keylessChunk'
 import type { ChatTurn, ModelPort, ToolExecutor, WeekContext } from './types'
 
 export type {
@@ -113,6 +113,29 @@ function createLazyClaude(options: {
   }
 }
 
+/* PERF 8 (task 119): the rules floor rides the keyless floor's chunk, which
+   hydrate starts. A turn that reaches the floor awaits that one loader; while
+   the chunk stays out, the floor says the reload line with its chip through
+   the executor, and the week stays as it is (lazy-load rule 7). */
+function createLazyRules(now: () => Date, planMode: Settings['planMode']): ModelPort {
+  return {
+    id: 'rules',
+    async *converse(
+      thread: ChatTurn[],
+      ctx: WeekContext,
+      exec: ToolExecutor,
+      signal?: AbortSignal
+    ) {
+      const floor = await keyless.load()
+      if (!floor) {
+        exec.keylessOut?.()
+        return
+      }
+      yield* floor.createRulesAdapter(now, planMode).converse(thread, ctx, exec, signal)
+    },
+  }
+}
+
 export function selectAdapters(settings: Settings, now: () => Date): ModelPort[] {
   const chain: ModelPort[] = []
   /* pre-tool reasoning capture is opt-in (#166); the adapter further no-ops it
@@ -179,6 +202,6 @@ export function selectAdapters(settings: Settings, now: () => Date): ModelPort[]
       })
     )
   }
-  chain.push(createRulesAdapter(now, planMode))
+  chain.push(createLazyRules(now, planMode))
   return chain
 }
