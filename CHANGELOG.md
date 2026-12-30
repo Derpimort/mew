@@ -246,6 +246,12 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
 
 ### Fixed
 
+- A list you type in chat lands on the day it names, also before you add a model key.
+  "tomorrow: paperwork 1h, fitness 40 min", "tonight: partner time", a list of tasks with their
+  lengths, and "I need to do paperwork, fitness and team sync today" each go in the way "plan my
+  day: …" does, every task at the length you gave or your usual one, and "undo that" takes all of
+  it back in one step. A block MEW places inside the window you gave a meal says so, and where the
+  meal still fits that day.
 - The events MEW puts on your calendar stay there once their week has passed, as a record of
   your weeks. A block you remove takes its event with it, and a block you move further out than the
   three weeks MEW syncs gets its event on its new day once that day is within them. A block you

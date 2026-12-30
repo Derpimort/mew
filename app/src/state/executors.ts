@@ -1346,6 +1346,18 @@ export function createExecutors(ctx: ExecCtx) {
             ? dayPlanner.bendsFor(bent, tag, planHours, prefs, landNotes)
             : bendNotes(bent, planHours, tag === 'work' ? plainWorkStop(prefs) : null, landNotes)
       if (bends.length) landNotes = [...landNotes, ...bends]
+      /* task 90: inside a meal window the owner taught, the line says so and
+         where the meal still fits (the planner chunk says it) */
+      const mealRoom =
+        bg || p.continues
+          ? []
+          : (dayPlanner?.mealRoomNotes(
+              placed,
+              blocks,
+              prefs,
+              landKey === todayKey ? minOfDay(now) : 0
+            ) ?? [])
+      if (mealRoom.length) landNotes = [...landNotes, ...mealRoom]
       /* a stated time's turns and their one tap: gone by today, "next friday"
          on a Friday, a bare "at 7" read as 19:00 (the planner chunk says them) */
       const turns = dayPlanner?.statedTimeTurns(placed, {
