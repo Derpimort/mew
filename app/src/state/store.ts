@@ -281,7 +281,7 @@ import { orderGivesWay, orderKeptText } from '../domain/plannerTerms'
 import { linkKeys, wholeEvents } from '../domain/calendarLinks'
 import type { ReplyPreviewCtx } from '../domain/replyPreview'
 import { createNotifier, type NotifyActionId } from '../adapters/notify'
-import { keyIn, logger, signInToken } from '../adapters/logger'
+import { keyIn, logger, SIGN_IN_PREFIX } from '../adapters/logger'
 import {
   adoptOrphanedExternals,
   healAllDayBlocks,
@@ -2332,11 +2332,8 @@ export function choicesMsg(body: string, choices: ChatChoice[]): ChatMessage {
    "send it as typed" marks the line to go once as any line does. */
 const KEY_USE = 'use it as my key'
 const KEY_SEND = 'send it as typed'
-const KEY_HELD = 'That looks like a key, so I kept it out of chat and your backups.'
-/* a Claude sign-in token (claude setup-token) is held the same way, and it
-   belongs to Claude Code, so its line offers "send it as typed" alone */
-const KEY_SIGN_IN =
-  'That looks like a Claude sign-in token, which belongs to Claude Code, so I kept it out of chat and your backups.'
+const keyKept = (what: string) =>
+  `That looks like ${what}, so I kept it out of chat and your backups.`
 const KEY_GONE = 'That key left with the reload; paste it again whenever you like.'
 const heldKeys = new Map<string, string>()
 let asTyped: string | null = null
@@ -9583,13 +9580,16 @@ export const useMew = create<MewState>((set, get) => {
       if (!trimmed) return
       /* SEC (task 194): a line that carries a key is held here, before any
          write, unless the owner tapped "send it as typed" for it */
-      if (trimmed === asTyped) asTyped = null
-      else if (keyIn(trimmed)) {
+      const key = trimmed === asTyped ? (asTyped = null) : keyIn(trimmed)
+      if (key) {
         const preview = previewOf(dayKey(new Date(get().nowMs)), [])
-        const signIn = signInToken(keyIn(trimmed)!)
+        /* a Claude sign-in token (claude setup-token) is held the same way;
+           it belongs to Claude Code, so its line offers "send it as typed"
+           alone */
+        const signIn = key.startsWith(SIGN_IN_PREFIX)
         const msg = choicesMsg(
-          signIn ? KEY_SIGN_IN : KEY_HELD,
-          (signIn ? [KEY_SEND] : [KEY_USE, KEY_SEND]).map((label) => ({
+          keyKept(signIn ? 'a Claude sign-in token, which belongs to Claude Code' : 'a key'),
+          [KEY_USE, KEY_SEND].slice(signIn ? 1 : 0).map((label) => ({
             id: label,
             label,
             reply: label,
@@ -10256,7 +10256,7 @@ export const useMew = create<MewState>((set, get) => {
       const updated = get().chat.find((m) => m.id === msgId)
       if (updated) persistChat([updated]) // delta putChat, same as resolveNudge
       /* SEC (task 194): a held line's chips. Its line waits in memory only */
-      if (msg.body === KEY_HELD || msg.body === KEY_SIGN_IN) {
+      if (choice.id === KEY_SEND || choice.id === KEY_USE) {
         const line = heldKeys.get(msgId)
         heldKeys.delete(msgId)
         if (!line) return post([mewMsg(KEY_GONE)])

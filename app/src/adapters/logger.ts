@@ -61,7 +61,6 @@ export type KeyProvider = keyof typeof KEY_PREFIXES
     chat holds it like any key; it belongs to Claude Code, so MEW offers it
     as no key of its own (task 194, the manager's ruling). */
 export const SIGN_IN_PREFIX = 'sk-ant-oat'
-export const signInToken = (key: string) => key.startsWith(SIGN_IN_PREFIX)
 const ANY_PREFIX = `\\b(?:${Object.values(KEY_PREFIXES).flat().join('|')})`
 /* the chat's shape: twenty or more characters after the prefix, a digit
    among them, so prose that names a prefix ("the sk-ant- prefix") goes
