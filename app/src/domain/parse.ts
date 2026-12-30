@@ -3,7 +3,15 @@
    produces the same ScheduleIntent through strict tool use. */
 
 import type { PrefPayload, ScheduleIntent, Tag } from './types'
-import { dayKey, fmtTime, fromDayKey, weekdayOffset } from './time'
+import {
+  addDaysKey,
+  dayKey,
+  dayWord,
+  fmtShortDate,
+  fmtTime,
+  fromDayKey,
+  weekdayOffset,
+} from './time'
 import { normTitle } from './insights'
 import { parseClockRange } from './split'
 import { parseBudget, parseFlex, parsePlannerPref, parsePriorityList } from './planPrefs'
@@ -1766,9 +1774,13 @@ function parseCommandInner(text: string, now: Date): ScheduleIntent {
   /* task 73: what a line says past its blocks, and the ask of the block before */
   const left: NonNullable<ScheduleIntent['left']> = []
   let ask = ''
+  /* the day the block before was placed on, in words the parser reads back
+     ("tomorrow", "friday", "jun 19"), so its ask lands there too */
+  let askOn = ''
   /* a clause after a block that places nothing is named in the receipt
      (ruling 5116); a time, a day or a length alone ("block focus 9-11, 1-3")
-     is one tap away as the same ask */
+     is one tap away as the same ask, on the block's day unless it names its
+     own (ruling 5222) */
   const leave = (clause: string) => {
     if (!places.length) return
     const sp = specOf(clause, now)
@@ -1776,7 +1788,7 @@ function parseCommandInner(text: string, now: Date): ScheduleIntent {
     left.push({
       said,
       ...(!sp.words && (sp.day != null || sp.clock != null || sp.part != null || sp.len != null)
-        ? { again: `${ask} ${said}` }
+        ? { again: `${ask}${sp.day == null ? askOn : ''} ${said}` }
         : {}),
     })
   }
@@ -1887,6 +1899,9 @@ function parseCommandInner(text: string, now: Date): ScheduleIntent {
       })
       /* the second span is a block of its own: "add" always makes one */
       ask = `add ${title}`
+      const today = dayKey(now)
+      const key = addDaysKey(today, dayOffset ?? 0)
+      askOn = dayOffset == null ? '' : ` ${dayWord(key, today) ?? fmtShortDate(key).toLowerCase()}`
       /* past midnight: the rest of the range on the next day */
       if (st.next)
         places.push({
