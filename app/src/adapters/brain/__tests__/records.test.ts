@@ -12,6 +12,8 @@ import { describe, expect, it } from 'vitest'
 import type { MemoryEvent, MemoryKind, PrefKind, PrefPayload } from '../../../domain/types'
 import {
   META_SLUG,
+  MORE_FIELDS,
+  RECORD_V,
   eventsOf,
   mergedEvents,
   parseRecord,
@@ -436,6 +438,17 @@ describe('records: round trips', () => {
     expect(m.back).toStrictEqual(meta)
     expect(m.page.slug).toBe(META_SLUG)
     expect(m.page.body).toContain('MEW reads only that block')
+  })
+
+  it('the fields a rule row carries beside its payload are fixed per RECORD_V', () => {
+    /* A version's list never changes once it ships: an older build sets a
+       field it does not list aside, and its reconcile re-sends the page
+       without it. A new rule-row field goes in MORE_FIELDS with RECORD_V + 1
+       and a new line here; "every rule row MEW writes reads back whole from
+       its page" (brain-reconcile.test.ts) fails on a field written without
+       one. */
+    const FIELDS_OF: Record<number, string[]> = { 1: ['by', 'letGo'] }
+    expect(Object.keys(MORE_FIELDS).sort(), `v${RECORD_V}`).toEqual(FIELDS_OF[RECORD_V])
   })
 
   it('env.more keys outside the whitelist are dropped from pref and rule events', () => {

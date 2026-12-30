@@ -267,8 +267,17 @@ const DAY_KEY = /^\d{4}-\d{2}-\d{2}$/
 /** The fields a rulebook row carries in `_mew.more`, and the only ones read
     back: the device that made the row, and, on a learned rule, the mark of a
     rule a delete in the brain let go. A page cannot add anything else to a
-    rule row. */
-const MORE_FIELDS: Record<'by' | 'letGo', (v: unknown, rec: StateRec) => boolean> = {
+    rule row.
+    A new rule-row field needs RECORD_V + 1. Every top-level field of a rule
+    row past id, ts, kind, dayKey, pref and rule travels in `_mew.more`, and a
+    build reads back only the fields listed here: an older build at the same
+    RECORD_V sets a newer field aside, its reconcile re-sends the page without
+    it, and the field is gone on every device. One version up, an older
+    build leaves the page as it is and plans with its own copy
+    (record/newer-version). The pin is
+    "the fields a rule row carries beside its payload are fixed per RECORD_V"
+    in records.test.ts. */
+export const MORE_FIELDS: Record<'by' | 'letGo', (v: unknown, rec: StateRec) => boolean> = {
   by: isStr,
   letGo: (v, rec) => rec === 'learned_rule' && v === true,
 }
