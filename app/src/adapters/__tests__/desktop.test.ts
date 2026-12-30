@@ -20,11 +20,14 @@ import {
   onTrayAction,
   onUpdateReady,
   readBackup,
+  readRestoreSnapshot,
   registerCloseFlush,
+  restoreSnapshotPath,
   safetyBackupPath,
   setCaptureHotkey,
   updateTray,
   writeBackup,
+  writeRestoreSnapshot,
   writeSafetyBackup,
 } from '../desktop'
 
@@ -190,6 +193,70 @@ describe('desktop adapter', () => {
     expect(await writeSafetyBackup(async () => '{}')).toBe(false)
     vi.stubGlobal('window', {})
     expect(await writeSafetyBackup(async () => '{}')).toBeNull()
+  })
+
+  it('the copy from before a restore: one undated file, replaced by the next restore, outside the rotation (MEMORY S6b)', async () => {
+    const shell = fakeShell()
+    vi.stubGlobal('window', shell.win)
+    expect(await readRestoreSnapshot()).toBeNull()
+    expect(await writeRestoreSnapshot('{"memory":["first"]}')).toBe(true)
+    expect(await readRestoreSnapshot()).toBe('{"memory":["first"]}')
+    expect(restoreSnapshotPath()).toBe('Documents/MEW/mew-backup-before-restore.json')
+
+    /* the next restore replaces it: still one file */
+    expect(await writeRestoreSnapshot('{"memory":["second"]}')).toBe(true)
+    expect(await readRestoreSnapshot()).toBe('{"memory":["second"]}')
+    expect([...shell.files.keys()].filter((p) => p.includes('before-restore'))).toEqual([
+      'MEW/mew-backup-before-restore.json',
+    ])
+
+    /* twenty days of backups rotate past it */
+    vi.useFakeTimers()
+    try {
+      for (let d = 1; d <= 20; d++) {
+        vi.setSystemTime(new Date(2026, 6, d, 12))
+        await writeBackup(`{"day":${d}}`)
+      }
+    } finally {
+      vi.useRealTimers()
+    }
+    expect(shell.removed.length).toBeGreaterThan(0)
+    expect(shell.removed).not.toContain('MEW/mew-backup-before-restore.json')
+    expect(await readRestoreSnapshot()).toBe('{"memory":["second"]}')
+  })
+
+  it('the copy from before a put-back: its own undated file beside the restore one, outside the rotation (MEMORY S6b)', async () => {
+    const shell = fakeShell()
+    vi.stubGlobal('window', shell.win)
+    expect(await writeRestoreSnapshot('{"memory":["restore"]}')).toBe(true)
+    expect(await readRestoreSnapshot('put-back')).toBeNull()
+    expect(await writeRestoreSnapshot('{"memory":["set aside"]}', 'put-back')).toBe(true)
+    expect(await readRestoreSnapshot('put-back')).toBe('{"memory":["set aside"]}')
+    expect(await readRestoreSnapshot()).toBe('{"memory":["restore"]}')
+    expect(restoreSnapshotPath('put-back')).toBe('Documents/MEW/mew-backup-before-put-back.json')
+    vi.useFakeTimers()
+    try {
+      for (let d = 1; d <= 20; d++) {
+        vi.setSystemTime(new Date(2026, 6, d, 12))
+        await writeBackup(`{"day":${d}}`)
+      }
+    } finally {
+      vi.useRealTimers()
+    }
+    expect(shell.removed).not.toContain('MEW/mew-backup-before-put-back.json')
+    expect(await readRestoreSnapshot('put-back')).toBe('{"memory":["set aside"]}')
+  })
+
+  it('the copy from before a restore: false when it cannot be written, null in a plain browser', async () => {
+    const shell = fakeShell()
+    shell.win.__TAURI__.fs.writeTextFile = async () => {
+      throw new Error('EACCES')
+    }
+    vi.stubGlobal('window', shell.win)
+    expect(await writeRestoreSnapshot('{}')).toBe(false)
+    vi.stubGlobal('window', {})
+    expect(await writeRestoreSnapshot('{}')).toBeNull()
+    expect(await readRestoreSnapshot()).toBeNull()
   })
 
   it("keeps a declined offer's backup under a dated name that rotation never prunes (DS-1)", async () => {
