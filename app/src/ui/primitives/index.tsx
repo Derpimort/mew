@@ -64,25 +64,35 @@ export function Tgl({
   )
 }
 
-/* A choice of one among a few. As buttons it is a named group of toggle buttons: the
-   group takes the Settings row's title as its name, and the chosen button says it is
-   pressed, so a screen reader hears "Model access, group; My plan, toggle button,
-   pressed" and not only the gold fill. */
+/* A choice of one among a few: the app's one segmented control. As buttons it is a
+   named group of toggle buttons: the group takes the Settings row's title as its name
+   (or `label` where no row gives one), and the chosen button says it is pressed, so a
+   screen reader hears "Model access, group; My plan, toggle button, pressed" and not
+   only the gold fill. The pressed look (the fill and a solid ring all round) is one
+   rule in primitives.css on the `on` this sets beside aria-pressed, so a control built
+   here shows and says its state the same way. `look="nav"` is the larger pill of the
+   top bar (Focus / Week). */
 export function Segc({
   options,
   value,
   onChange,
+  label,
+  look = 'row',
 }: {
   options: { id: string; label: string }[]
   value: string
   onChange?: (id: string) => void
+  /** the group's name where no Settings row names it */
+  label?: string
+  look?: 'row' | 'nav'
 }) {
   const labelledBy = useContext(SwitchLabelContext)
   return (
     <span
-      className="segc"
+      className={look === 'nav' ? 'seg2' : 'segc'}
       role={onChange ? 'group' : undefined}
-      aria-labelledby={onChange ? labelledBy : undefined}
+      aria-label={onChange ? label : undefined}
+      aria-labelledby={onChange && !label ? labelledBy : undefined}
     >
       {options.map((o) =>
         onChange ? (
