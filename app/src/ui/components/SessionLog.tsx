@@ -850,6 +850,7 @@ function ChoiceChips({
           const picked = pickChoice(msg.id, c.id)
           if (c.appliesTool || c.id.startsWith('offer-')) void picked.then(focusAfterOffer)
           else if (c.lasting) void picked.then(focusAfterWayBack)
+          else focusIfLost()
         }}
       >
         {result ?? (
@@ -903,15 +904,32 @@ function focusAfterOffer() {
     never falls to the page itself. */
 function focusAfterWayBack() {
   if (typeof document === 'undefined') return
+  requestAnimationFrame(focusNext)
+}
+
+/** Task 105 round 1: a tapped chip goes inert with its whole row, which
+    drops focus to the page (the way-back chip, "just today", "put it
+    back", by mouse or by Enter). Once the tap has landed, focus that fell
+    goes where a way back sends it; focus the owner has moved on is left
+    where it is. */
+function focusIfLost() {
+  if (typeof document === 'undefined') return
   requestAnimationFrame(() => {
-    const last = useMew.getState().chat.at(-1)
-    const chip = last?.choices?.length
-      ? document.querySelector<HTMLButtonElement>(
-          `[data-msg="${CSS.escape(last.id)}"] .chip-choices button:not([disabled])`
-        )
-      : null
-    ;(chip ?? document.querySelector<HTMLTextAreaElement>('.prompt-card textarea'))?.focus()
+    const at = document.activeElement
+    const lost = !at || at === document.body || (at instanceof HTMLButtonElement && at.disabled)
+    if (lost) focusNext()
   })
+}
+
+/** The newest line's chip, or the composer when that line offers none. */
+function focusNext() {
+  const last = useMew.getState().chat.at(-1)
+  const chip = last?.choices?.length
+    ? document.querySelector<HTMLButtonElement>(
+        `[data-msg="${CSS.escape(last.id)}"] .chip-choices button:not([disabled])`
+      )
+    : null
+  ;(chip ?? document.querySelector<HTMLTextAreaElement>('.prompt-card textarea'))?.focus()
 }
 
 /** A source's site name, for a link the provider sent without a title. */

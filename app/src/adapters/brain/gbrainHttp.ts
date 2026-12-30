@@ -221,9 +221,14 @@ export function createGbrainHttp(cfg: GbrainConfig): BrainPort {
 
   return {
     async ingest(page: BrainPage) {
-      if (!cfg.enabled()) return
+      if (!cfg.enabled()) return false
       /* a graph write that needs a page the brain hasn't met yet stubs it
-         once and retries; and no single failure takes down its siblings */
+         once and retries; and no single failure takes down its siblings.
+         Whether all of them landed is the answer (task 147) */
+      let landed = true
+      const missed = () => {
+        landed = false
+      }
       const stubAnd = async (slug: string, retry: () => Promise<unknown>) => {
         const type = slug.split('/')[0]
         await call('put_page', {
@@ -242,19 +247,21 @@ export function createGbrainHttp(cfg: GbrainConfig): BrainPort {
           } catch {
             await stubAnd(t.slug, () =>
               call('add_timeline_entry', { slug: t.slug, date: t.date, summary: t.summary })
-            ).catch(() => {})
+            ).catch(missed)
           }
         }
         for (const to of page.links ?? []) {
           try {
             await call('add_link', { from: page.slug, to })
           } catch {
-            await stubAnd(to, () => call('add_link', { from: page.slug, to })).catch(() => {})
+            await stubAnd(to, () => call('add_link', { from: page.slug, to })).catch(missed)
           }
         }
       } catch (err) {
         warnOnce(err)
+        return false
       }
+      return landed
     },
 
     async putRecord(page: BrainRecordPage): Promise<void> {
