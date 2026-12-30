@@ -147,7 +147,7 @@ describe('the card’s Claude Code lines', () => {
     for (const raw of ['subscription', 'a_later_method', 'toString', '', null, undefined])
       expect(claudeSignedIn(raw)).toBe('signed in')
     /* the route's own words come first (task 195) */
-    expect(claudeSignedIn('api_key', 'environmentKey')).toBe(
+    expect(claudeSignedIn('api_key', 'signed in with the key in your environment')).toBe(
       'signed in with the key in your environment'
     )
   })

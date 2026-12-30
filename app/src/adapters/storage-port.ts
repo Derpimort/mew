@@ -17,13 +17,20 @@ import type { ChatDigest } from './brain/syncStore'
    constant so the list can't drift out from under the redaction. */
 export const SECRET_SETTING_KEYS = ['anthropicKey', 'openaiKey', 'brainToken'] as const
 
-/** Return a copy of `settings` with every secret field blanked to ''. Null
-    passes through. Pure + Dexie-free so both storage vehicles share it and a
-    backup can never carry a key. */
+/** Task 195: what this device alone decides, which no backup carries: whether its
+    Claude Code runs on the plan with the key or token in MEW's environment set aside. A
+    backup restored on another machine never makes that choice there. */
+export const DEVICE_ONLY_KEYS = ['claudeKeysAside'] as const
+
+/** Return a copy of `settings` with every secret field blanked to '', and with
+    what this device alone decides (DEVICE_ONLY_KEYS) left out. Null passes
+    through. Pure + Dexie-free so both storage vehicles share it and a backup
+    can never carry a key. */
 export function stripSecrets(settings: Settings | null): Settings | null {
   if (!settings) return settings
   const out = { ...settings }
   for (const k of SECRET_SETTING_KEYS) out[k] = ''
+  for (const k of DEVICE_ONLY_KEYS) delete out[k]
   return out
 }
 
@@ -39,7 +46,18 @@ export interface RestoreAside {
   ollama?: string
   /** the backup's capture shortcut, which has no Ctrl, Alt or Cmd key */
   hotkey?: string
+  /** task 184: the names of this device's own switches that a restore left
+      as they were, where the backup would have set them otherwise */
+  device?: string[]
 }
+
+/** Task 184: this device's own switches, each with the name the restore's
+    line gives it */
+const DEVICE_OWN = [
+  ['model access', 'modelAccess', 'claudePlanModel', 'chatgptPlanModel', 'claudeKeysAside'],
+  ['web research setting', 'webResearch'],
+  ['tool server', 'mcpServer'],
+] as const
 
 /* A system-wide shortcut holds one of these, so it never takes a key other
    apps type with (Shift alone is a capital letter). The names are the ones
@@ -216,6 +234,23 @@ export function restoredSettings(
     if (mine[key] === undefined) delete settings[key]
     else (settings as Record<MachineKey, unknown>)[key] = mine[key]
   }
+  /* task 184: how this device reaches its models and its tool server are
+     its own, whatever a backup says; web research is the profile's choice
+     when the backup carries it. A switch a backup's MEW did not have yet
+     stays as this device has it. A put-back's copy is this device's own,
+     so it brings them back as they were. Keys that describe the backup's
+     own tables (its series marks) ride with the tables. */
+  const device: string[] = []
+  for (const [name, ...keys] of DEVICE_OWN) {
+    let stayed = false
+    for (const k of keys) {
+      if (backup[k] === undefined || (!opts.putBack && k !== 'webResearch'))
+        (settings as unknown as Record<string, unknown>)[k] = own[k]
+      stayed ||= (backup[k] ?? DEFAULT_SETTINGS[k]) !== settings[k]
+    }
+    if (stayed) device.push(name)
+  }
+  if (device.length) aside.device = device
   const backfill = restoredBackfill(own.brainBackfillAt, backup.brainBackfillAt)
   if (backfill) settings.brainBackfillAt = backfill
   else delete settings.brainBackfillAt

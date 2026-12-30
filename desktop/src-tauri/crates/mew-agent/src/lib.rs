@@ -72,6 +72,12 @@ pub struct AgentProbe {
     pub auth_method: Option<String>,
     /// How MEW starts Claude Code for the plan route; Settings says it (task 195).
     pub route: PlanRoute,
+    /// `ANTHROPIC_AUTH_TOKEN` or `ANTHROPIC_API_KEY` is set in MEW's environment.
+    pub environment_key: bool,
+    /// `ANTHROPIC_BASE_URL` is set in MEW's environment.
+    pub environment_gateway: bool,
+    /// The sign-in Claude Code reports with those two set aside, when it reports one.
+    pub aside_method: Option<String>,
 }
 
 pub fn parse_version(value: &str) -> Option<(u64, u64, u64)> {
@@ -250,24 +256,19 @@ pub const PLAN_ROUTE_UNSET: [&str; 2] = ["ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_API_
 /// The address Claude Code sends its turns to when the owner runs it through a gateway.
 pub const PLAN_ROUTE_GATEWAY: &str = "ANTHROPIC_BASE_URL";
 
-/// How MEW starts Claude Code for the plan route (task 195), by one rule: the child runs
-/// without the two credentials in `PLAN_ROUTE_UNSET` only when that gives the plan and sends
-/// nothing anywhere new. Otherwise it runs with MEW's environment exactly as it is, and
-/// Settings says which credential it runs on.
+/// How MEW starts Claude Code for the plan route (task 195; the manager's ruling on review
+/// round 2): with MEW's environment exactly as it is, unless the owner chose, by a tap in
+/// Settings, to run on the plan here with the two credentials in `PLAN_ROUTE_UNSET` set
+/// aside. MEW cannot see every place Claude Code reads a gateway address from (its own
+/// settings, managed settings), so that choice is the owner's, and nothing is set aside
+/// without it.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub enum PlanRoute {
-    /// Nothing in MEW's environment ranks above the sign-in Claude Code reports.
+    /// The child gets MEW's environment as it is.
     AsIs,
-    /// The plan is signed in, and a key or token in MEW's environment would rank above it:
-    /// the child runs without the two, on the plan.
+    /// The owner's choice: the child gets MEW's environment with the two set aside.
     WithoutKeys,
-    /// Claude Code has no plan sign-in to run on without the key or token in MEW's
-    /// environment: the child runs with the environment as it is, on that credential.
-    EnvironmentKey,
-    /// `ANTHROPIC_BASE_URL` is set: the child runs with the environment as it is, through
-    /// that gateway, so a sign-in never goes to a host it did not go to before.
-    Gateway,
 }
 
 fn set_in_environment(name: &str) -> bool {
@@ -309,47 +310,50 @@ pub fn read_status(mut command: Command) -> Option<AuthStatus> {
     serde_json::from_slice(&output.stdout).ok()
 }
 
-/// The route the plan child takes, and the sign-in Claude Code reports for it.
+/// The route the plan child takes, the sign-in Claude Code reports for it, and what the card
+/// needs to say the rest: what is set in MEW's environment, and the sign-in Claude Code
+/// reports with the two set aside (the card offers the plan here only when that is a plan).
 pub struct PlanProbe {
     pub route: PlanRoute,
     pub status: Option<AuthStatus>,
+    pub environment_key: bool,
+    pub environment_gateway: bool,
+    pub aside_method: Option<String>,
 }
 
-/// Asks Claude Code at `path` which route the plan child takes (task 195). `status` runs a
-/// status probe: `read_status`, or a test's stand-in. MEW asks only whether each variable is
-/// set, and reads only `loggedIn` and `authMethod` of Claude Code's answers.
+/// Asks Claude Code at `path` for the sign-in the plan child runs on (task 195). `keys_aside`
+/// is the owner's choice in Settings; `status` runs a status probe: `read_status`, or a
+/// test's stand-in. MEW asks only whether each variable is set, and reads only `loggedIn` and
+/// `authMethod` of Claude Code's answers.
 pub fn probe_plan_route(
     path: &Path,
+    keys_aside: bool,
     status: impl Fn(Command) -> Option<AuthStatus>,
 ) -> PlanProbe {
-    let on = |route| PlanProbe {
+    let environment_key = PLAN_ROUTE_UNSET.into_iter().any(set_in_environment);
+    let environment_gateway = set_in_environment(PLAN_ROUTE_GATEWAY);
+    let ask = |route| status(status_command(path, route));
+    let probe = |route, status, aside_method| PlanProbe {
         route,
-        status: status(status_command(path, route)),
+        status,
+        environment_key,
+        environment_gateway,
+        aside_method,
     };
-    // A gateway: setting the two aside could send the plan sign-in to the gateway's host.
-    if set_in_environment(PLAN_ROUTE_GATEWAY) {
-        return on(PlanRoute::Gateway);
+    // Nothing to set aside, or a gateway in MEW's environment: the environment as it is, and
+    // no offer (setting the gateway's credential aside would send a sign-in to its host).
+    if !environment_key || environment_gateway {
+        return probe(PlanRoute::AsIs, ask(PlanRoute::AsIs), None);
     }
-    if !PLAN_ROUTE_UNSET.into_iter().any(set_in_environment) {
-        return on(PlanRoute::AsIs);
+    let aside = ask(PlanRoute::WithoutKeys);
+    let aside_method = aside
+        .as_ref()
+        .filter(|found| found.logged_in)
+        .and_then(|found| found.auth_method.clone());
+    if keys_aside {
+        return probe(PlanRoute::WithoutKeys, aside, aside_method);
     }
-    let set_aside = on(PlanRoute::WithoutKeys);
-    if set_aside.status.as_ref().is_some_and(AuthStatus::is_plan) {
-        return set_aside;
-    }
-    // No plan without the two: the child runs on what the environment holds. A cloud provider
-    // ranks above both, and then Claude Code's own answer names it.
-    let as_it_is = on(PlanRoute::EnvironmentKey);
-    let cloud = as_it_is.status.as_ref().and_then(|found| found.auth_method.as_deref())
-        == Some("third_party");
-    if cloud {
-        PlanProbe {
-            route: PlanRoute::AsIs,
-            ..as_it_is
-        }
-    } else {
-        as_it_is
-    }
+    probe(PlanRoute::AsIs, ask(PlanRoute::AsIs), aside_method)
 }
 
 /// What the probe tells the webview, from Claude Code's own answers.
@@ -362,6 +366,9 @@ pub fn agent_probe(path: &Path, version: Option<String>, plan: PlanProbe) -> Age
         logged_in: plan.status.as_ref().is_some_and(|status| status.logged_in),
         auth_method: plan.status.and_then(|status| status.auth_method),
         route: plan.route,
+        environment_key: plan.environment_key,
+        environment_gateway: plan.environment_gateway,
+        aside_method: plan.aside_method,
     }
 }
 

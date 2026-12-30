@@ -194,6 +194,12 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   ring outside that one, so a focused choice shows both. The Focus/Week switch tells a screen
   reader which view is chosen, and the time under each label on a hovered dial reads at 6.4:1 or
   better in Carbon.
+- A turn that reads the web now offers its changes for your tap. From its first search result on,
+  each change MEW would make to your week, inbox, rules or settings arrives as one line with a
+  "do it" chip, and a rule is named word for word; your tap makes exactly that change, with its
+  receipt and one undo. A link in that reply opens when it points to a page the search returned,
+  and any other shows its address as plain text. Every other turn works as it did, on your key and
+  on your Claude plan alike.
 - On the desktop, chatting keeps MEW quick. A chat line alone reaches the backup in
   Documents/MEW within ten minutes, or when you close the window, reload MEW or restart it for an
   update; a change to your week, memory or settings still goes within 30 seconds and takes the chat
@@ -211,6 +217,16 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
 
 ### Fixed
 
+- After you sign in to Google from the desktop app, the browser's address bar and back button hold
+  no sign-in token: the page the browser lands on clears its own address before it hands the
+  sign-in to MEW.
+- An OpenAI key works on the web build. Settings offered OpenAI there, but the page's security
+  policy did not let MEW reach OpenAI, so the key never tested as working and every turn got the
+  answer MEW gives without a model. The desktop app already reached it.
+- A restore keeps this device's own switches: how it reaches its models (a key or a plan, and the
+  plan's model) and whether its tool server runs stay as they are here, and a backup from a MEW made
+  before web research leaves this device's choice. A backup that carries web research brings its
+  choice. The restore's line names the settings that stayed.
 - On the desktop, MEW runs once. Opening it again while it sits in the tray (the Start menu, a
   shortcut, the Dock, or the installer's "run now") brings the running window forward, and your
   brain keeps one MEW reading and writing it.
@@ -219,10 +235,11 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   the same before the installer starts. A Windows shutdown or a Quit from the macOS Dock stops them
   too, and there the backup is the copy MEW last wrote. On Windows, ending MEW from Task Manager ends
   its brain and Claude Code with it.
-- With your Claude plan chosen in Settings and Claude Code signed in to it, every turn through
-  Claude Code counts toward the plan, also on a computer whose environment holds an Anthropic API
-  key or auth token. Settings names what Claude Code runs on: your plan, a key in your environment,
-  or the gateway you set, with where those turns are billed and the step that puts them on your plan.
+- With your Claude plan chosen in Settings, Settings says what Claude Code runs on and where those
+  turns are billed: your plan, an Anthropic API key or auth token in your environment, or the
+  gateway you set. When a key in your environment sits above your plan's sign-in, one tap runs
+  Claude Code here on your plan, with that key set aside for it alone, and one tap takes it back.
+  The choice is this computer's own: a restore keeps it, and a backup carries none.
 - Settings also names a Claude Console API key, a key from apiKeyHelper and a cloud provider when
   Claude Code reports one, with where those turns are billed and the step in Claude Code that puts
   them on your plan.

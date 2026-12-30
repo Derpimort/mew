@@ -18,7 +18,7 @@ import {
   claudeStartNote,
   isClaudePlanModel,
 } from './claudeProbe'
-import { readClaudeStream } from './claudeStream'
+import { isSearchLine, readClaudeStream } from './claudeStream'
 import { evidenceCited, evidenceNote, RESEARCH_GUIDANCE } from './research'
 import { claudePlanSearchRefusal, recordClaudePlanSearchRefusal } from './searchRefusals'
 import {
@@ -37,6 +37,9 @@ export interface ClaudeAdapterOptions {
   planMode?: PlanMode
   /** The owner's Web research switch (Settings.webResearch). */
   webResearch?: boolean
+  /** Task 195: the owner chose to run on the plan here, with any key or token in MEW's
+      environment set aside (Settings.claudeKeysAside). */
+  keysAside?: boolean
 }
 
 interface LiveSession {
@@ -50,6 +53,10 @@ let live: LiveSession | null = null
 let starting: Promise<{ session: LiveSession; fresh: boolean }> | null = null
 let listening = false
 const queues = new Map<string, QueueEvent[]>()
+/* SEC 3 (task 115): each running turn's executor, by child. A WebSearch call marks its
+   turn searched as its line arrives, ahead of the MEW tool calls that follow it, so the
+   bridge offers each change the turn would make after that */
+const turnExecs = new Map<string, ToolExecutor>()
 const waiters = new Map<string, ((event: QueueEvent) => void)[]>()
 
 function enqueue(id: string, event: QueueEvent) {
@@ -66,7 +73,10 @@ function enqueue(id: string, event: QueueEvent) {
 function listen(): void {
   if (listening) return
   listening = true
-  onClaudeLine(({ id, line }) => enqueue(id, { line }))
+  onClaudeLine(({ id, line }) => {
+    if (isSearchLine(line)) turnExecs.get(id)?.markSearched?.()
+    enqueue(id, { line })
+  })
   onClaudeExit((event) => {
     if (live?.caller.id === event.id) live = null
     enqueue(event.id, { exit: event })
@@ -98,13 +108,14 @@ const searchFor = (options: ClaudeAdapterOptions) =>
 async function ensureSession(options: ClaudeAdapterOptions) {
   const { model, planMode } = options
   const search = searchFor(options)
-  const key = `${model}:${planMode ?? 'auto'}:${search ? 'search' : 'tools'}`
+  const keysAside = options.keysAside === true
+  const key = `${model}:${planMode ?? 'auto'}:${search ? 'search' : 'tools'}:${keysAside ? 'aside' : 'as-is'}`
   if (live?.key === key) return { session: live, fresh: false }
   if (starting) await starting.catch(() => {})
   if (live?.key === key) return { session: live, fresh: false }
   /* Probe only when a child has to start: the probe runs Claude Code twice, and a warm
      child already passed it. claude_start probes again before it spawns. */
-  const fix = claudeProbeFix(isTauri(), await claudeProbe())
+  const fix = claudeProbeFix(isTauri(), await claudeProbe(keysAside))
   if (fix) throw claudeNote(fix)
   /* The card's list is the one source: a value a restored backup holds outside it never
      reaches claude_start (Rust checks the same list again). The card shows its model
@@ -116,7 +127,7 @@ async function ensureSession(options: ClaudeAdapterOptions) {
     if (live) await stopSession(live.caller.id)
     try {
       const voice = search ? `${MEW_VOICE}\n\n${RESEARCH_GUIDANCE}` : MEW_VOICE
-      const { caller } = await claudeStart(model, voice, search)
+      const { caller } = await claudeStart(model, voice, search, keysAside)
       const session = { caller, key }
       live = session
       return { session, fresh: true }
@@ -179,6 +190,7 @@ export function createClaudeCodeAdapter(options: ClaudeAdapterOptions): ModelPor
       const { session, fresh } = await ensureSession(options)
       const id = session.caller.id
       const unregister = registerMcpExecutor(session.caller, exec)
+      turnExecs.set(id, exec)
       const stop = () => void stopSession(id)
       signal?.addEventListener('abort', stop, { once: true })
       try {
@@ -197,7 +209,13 @@ export function createClaudeCodeAdapter(options: ClaudeAdapterOptions): ModelPor
         throw error
       } finally {
         signal?.removeEventListener('abort', stop)
+        if (turnExecs.get(id) === exec) turnExecs.delete(id)
         unregister()
+        /* SEC 3: a child that read the web keeps the pages' text for the rest of its
+           life, so it retires with its turn; the next turn starts a fresh child, which
+           knows the conversation from turnText's recent-conversation (that turn's reply
+           arrives there quoted) */
+        if (exec.searched?.() && live?.caller.id === id) await stopSession(id)
       }
     },
   }

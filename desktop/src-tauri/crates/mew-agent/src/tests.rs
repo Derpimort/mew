@@ -502,24 +502,25 @@ fn a_process_known_by_its_id_goes_in_the_job_too() {
     }
 }
 
-/// Task 195: the plan route's one rule, case by case. The child runs without the two
-/// credentials in PLAN_ROUTE_UNSET only when that gives the plan and sends nothing anywhere
-/// new; otherwise it runs with MEW's environment exactly as it is, and the probe says which
-/// route it took, for Settings to say. A stand-in claude in a folder with a space answers
-/// `auth status --json` in Claude Code's documented order for the variables it sees (a cloud
-/// provider, then a token or key, then the plan sign-in, which MEW_TEST_PLAN_SIGN_IN stands
-/// for here), and a turn prints which of the three variables it sees. On Linux and macOS the
+/// Task 195: the plan route, case by case. The child runs with MEW's environment exactly as
+/// it is, unless the owner chose in Settings to run on the plan here with the two credentials
+/// in PLAN_ROUTE_UNSET set aside; the probe says what Settings needs to say it. A stand-in
+/// claude in a folder with a space answers `auth status --json` in Claude Code's documented
+/// order for the variables it sees (a cloud provider, then a token or key, then a key helper,
+/// then the plan sign-in; MEW_TEST_KEY_HELPER and MEW_TEST_PLAN_SIGN_IN stand for the last
+/// two here), and a turn prints which of the three variables it sees. On Linux and macOS the
 /// stand-in is /bin/sh started in that folder, reading its plain `auth` and `turn` scripts, so
 /// nothing is written and then run.
 /// The rows that set variables in this process take it in turn: tests run on parallel
 /// threads, and the environment is the whole process's.
 static ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
-const ROUTE_VARIABLES: [&str; 5] = [
+const ROUTE_VARIABLES: [&str; 6] = [
     "ANTHROPIC_AUTH_TOKEN",
     "ANTHROPIC_API_KEY",
     "ANTHROPIC_BASE_URL",
     "CLAUDE_CODE_USE_BEDROCK",
+    "MEW_TEST_KEY_HELPER",
     "MEW_TEST_PLAN_SIGN_IN",
 ];
 
@@ -536,6 +537,7 @@ const STAND_IN_CMD: &str = concat!(
     "if defined CLAUDE_CODE_USE_BEDROCK goto cloud\r\n",
     "if defined ANTHROPIC_AUTH_TOKEN goto key\r\n",
     "if defined ANTHROPIC_API_KEY goto key\r\n",
+    "if defined MEW_TEST_KEY_HELPER goto helper\r\n",
     "if defined MEW_TEST_PLAN_SIGN_IN goto plan\r\n",
     "echo {\"loggedIn\":false,\"authMethod\":\"none\"}\r\n",
     "exit /b 1\r\n",
@@ -544,6 +546,9 @@ const STAND_IN_CMD: &str = concat!(
     "exit /b 0\r\n",
     ":key\r\n",
     "echo {\"loggedIn\":true,\"authMethod\":\"api_key\"}\r\n",
+    "exit /b 0\r\n",
+    ":helper\r\n",
+    "echo {\"loggedIn\":true,\"authMethod\":\"api_key_helper\"}\r\n",
     "exit /b 0\r\n",
     ":plan\r\n",
     "echo {\"loggedIn\":true,\"authMethod\":\"claude.ai\"}\r\n",
@@ -554,6 +559,7 @@ const STAND_IN_CMD: &str = concat!(
 const STAND_IN_AUTH: &str = r#"[ "$1 $2" = "status --json" ] || exit 2
 if [ -n "$CLAUDE_CODE_USE_BEDROCK" ]; then echo '{"loggedIn":true,"authMethod":"third_party"}'
 elif [ -n "$ANTHROPIC_AUTH_TOKEN$ANTHROPIC_API_KEY" ]; then echo '{"loggedIn":true,"authMethod":"api_key"}'
+elif [ -n "$MEW_TEST_KEY_HELPER" ]; then echo '{"loggedIn":true,"authMethod":"api_key_helper"}'
 elif [ -n "$MEW_TEST_PLAN_SIGN_IN" ]; then echo '{"loggedIn":true,"authMethod":"claude.ai"}'
 else echo '{"loggedIn":false,"authMethod":"none"}'; exit 1
 fi
@@ -592,9 +598,9 @@ impl StandIn {
         Self { directory, path }
     }
 
-    /// The probe, as MEW runs it before each start.
-    fn probe(&self) -> AgentProbe {
-        let plan = probe_plan_route(&self.path, |mut command| {
+    /// The probe, as MEW runs it before each start, with the owner's switch at `keys_aside`.
+    fn probe(&self, keys_aside: bool) -> AgentProbe {
+        let plan = probe_plan_route(&self.path, keys_aside, |mut command| {
             command.current_dir(&self.directory);
             read_status(command)
         });
@@ -623,9 +629,13 @@ impl Drop for StandIn {
     }
 }
 
-/// Probes with exactly `variables` set, of ROUTE_VARIABLES, and starts a turn on the route the
-/// probe chose.
-fn route_with(stand_in: &StandIn, variables: &[&str]) -> (AgentProbe, Vec<String>) {
+/// Probes with exactly `variables` set, of ROUTE_VARIABLES, and the owner's switch at
+/// `keys_aside`, and starts a turn on the route the probe chose.
+fn route_with(
+    stand_in: &StandIn,
+    variables: &[&str],
+    keys_aside: bool,
+) -> (AgentProbe, Vec<String>) {
     let _env = ENV_LOCK.lock().unwrap_or_else(|held| held.into_inner());
     for name in ROUTE_VARIABLES {
         std::env::remove_var(name);
@@ -637,7 +647,7 @@ fn route_with(stand_in: &StandIn, variables: &[&str]) -> (AgentProbe, Vec<String
         };
         std::env::set_var(name, value);
     }
-    let probe = stand_in.probe();
+    let probe = stand_in.probe(keys_aside);
     let turn = stand_in.turn_sees(probe.route);
     for name in ROUTE_VARIABLES {
         std::env::remove_var(name);
@@ -645,99 +655,163 @@ fn route_with(stand_in: &StandIn, variables: &[&str]) -> (AgentProbe, Vec<String
     (probe, turn)
 }
 
+const PLAN_AND_BOTH: [&str; 3] = [
+    "ANTHROPIC_API_KEY",
+    "ANTHROPIC_AUTH_TOKEN",
+    "MEW_TEST_PLAN_SIGN_IN",
+];
+
+/// The manager's ruling on review round 2 (R1): nothing is set aside without the owner's tap.
+/// By default the child keeps MEW's environment exactly as it is, in every case, and the probe
+/// reports what each answer says: the sign-in as it is, what is set, and the sign-in Claude
+/// Code reports with the two set aside, which the card offers only when it is a plan.
 #[test]
-fn a_plan_sign_in_with_a_stray_key_runs_on_the_plan_without_the_two() {
-    let stand_in = StandIn::new("plan");
-    let (probe, turn) = route_with(
-        &stand_in,
-        &[
-            "ANTHROPIC_API_KEY",
-            "ANTHROPIC_AUTH_TOKEN",
-            "MEW_TEST_PLAN_SIGN_IN",
-        ],
-    );
-    assert_eq!(probe.route, PlanRoute::WithoutKeys);
-    assert_eq!(probe.auth_method.as_deref(), Some("claude.ai"));
-    assert_eq!(turn, ["key=unset", "token=unset", "base=unset"]);
-    assert_eq!(start_binary(&probe), Ok(stand_in.path.clone()));
+fn by_default_the_child_keeps_the_environment_whole_in_every_case() {
+    let stand_in = StandIn::new("default");
+    let cases: [(&[&str], [&str; 3], &str, Option<&str>); 4] = [
+        (
+            &PLAN_AND_BOTH,
+            ["key=set", "token=set", "base=unset"],
+            "api_key",
+            Some("claude.ai"),
+        ),
+        (
+            &[
+                "ANTHROPIC_BASE_URL",
+                "ANTHROPIC_API_KEY",
+                "ANTHROPIC_AUTH_TOKEN",
+                "MEW_TEST_PLAN_SIGN_IN",
+            ],
+            ["key=set", "token=set", "base=set"],
+            "api_key",
+            None,
+        ),
+        (
+            &["ANTHROPIC_API_KEY"],
+            ["key=set", "token=unset", "base=unset"],
+            "api_key",
+            None,
+        ),
+        (
+            &[
+                "CLAUDE_CODE_USE_BEDROCK",
+                "ANTHROPIC_API_KEY",
+                "MEW_TEST_PLAN_SIGN_IN",
+            ],
+            ["key=set", "token=unset", "base=unset"],
+            "third_party",
+            Some("third_party"),
+        ),
+    ];
+    for (variables, sees, method, aside) in cases {
+        let (probe, turn) = route_with(&stand_in, variables, false);
+        assert_eq!(probe.route, PlanRoute::AsIs, "{variables:?}");
+        assert_eq!(turn, sees, "{variables:?}");
+        assert_eq!(probe.auth_method.as_deref(), Some(method), "{variables:?}");
+        assert_eq!(probe.aside_method.as_deref(), aside, "{variables:?}");
+        assert!(probe.environment_key, "{variables:?}");
+        assert_eq!(
+            probe.environment_gateway,
+            variables.contains(&"ANTHROPIC_BASE_URL"),
+            "{variables:?}"
+        );
+        assert_eq!(start_binary(&probe), Ok(stand_in.path.clone()));
+    }
 }
 
+/// The owner's tap in Settings ("run on your plan here") sets the two aside for this child,
+/// and the tap back gives it the environment as it is again.
 #[test]
-fn a_gateway_keeps_the_environment_as_it_is() {
+fn the_owners_tap_sets_the_two_aside_and_the_tap_back_restores_them() {
+    let stand_in = StandIn::new("tap");
+    let (probe, turn) = route_with(&stand_in, &PLAN_AND_BOTH, true);
+    assert_eq!(probe.route, PlanRoute::WithoutKeys);
+    assert_eq!(probe.auth_method.as_deref(), Some("claude.ai"));
+    assert_eq!(probe.aside_method.as_deref(), Some("claude.ai"));
+    assert_eq!(turn, ["key=unset", "token=unset", "base=unset"]);
+    assert_eq!(start_binary(&probe), Ok(stand_in.path.clone()));
+    let (probe, turn) = route_with(&stand_in, &PLAN_AND_BOTH, false);
+    assert_eq!(probe.route, PlanRoute::AsIs);
+    assert_eq!(probe.auth_method.as_deref(), Some("api_key"));
+    assert_eq!(turn, ["key=set", "token=set", "base=unset"]);
+}
+
+/// A gateway address in MEW's environment keeps the environment whole, the owner's switch
+/// on or off: no offer, and the card names the gateway with the sign-in Claude Code reports.
+#[test]
+fn a_gateway_in_mews_environment_keeps_it_whole_with_the_switch_on() {
     let stand_in = StandIn::new("gateway");
     let (probe, turn) = route_with(
         &stand_in,
         &[
             "ANTHROPIC_BASE_URL",
-            "ANTHROPIC_API_KEY",
             "ANTHROPIC_AUTH_TOKEN",
             "MEW_TEST_PLAN_SIGN_IN",
         ],
+        true,
     );
-    assert_eq!(probe.route, PlanRoute::Gateway);
-    assert_eq!(turn, ["key=set", "token=set", "base=set"]);
+    assert_eq!(probe.route, PlanRoute::AsIs);
+    assert_eq!(turn, ["key=unset", "token=set", "base=set"]);
+    assert!(probe.environment_gateway);
+    assert_eq!(probe.aside_method, None);
     assert_eq!(probe.auth_method.as_deref(), Some("api_key"));
-    assert_eq!(start_binary(&probe), Ok(stand_in.path.clone()));
 }
 
+/// Review round 2's Y2: a key helper in Claude Code's settings ranks above the plan sign-in.
+/// The probe names it as the sign-in with the two set aside, so the card says so and offers no
+/// plan; with the switch on, the child runs on that helper, and the probe says that too.
 #[test]
-fn a_key_alone_runs_as_it_is_and_the_probe_says_so() {
-    let stand_in = StandIn::new("key");
-    let (probe, turn) = route_with(&stand_in, &["ANTHROPIC_API_KEY"]);
-    assert_eq!(probe.route, PlanRoute::EnvironmentKey);
-    assert_eq!(turn, ["key=set", "token=unset", "base=unset"]);
-    assert!(probe.logged_in);
+fn a_key_helper_above_the_plan_is_named_as_the_sign_in_set_aside() {
+    let stand_in = StandIn::new("helper");
+    let variables = [
+        "ANTHROPIC_API_KEY",
+        "MEW_TEST_KEY_HELPER",
+        "MEW_TEST_PLAN_SIGN_IN",
+    ];
+    let (probe, turn) = route_with(&stand_in, &variables, false);
+    assert_eq!(probe.route, PlanRoute::AsIs);
     assert_eq!(probe.auth_method.as_deref(), Some("api_key"));
-    assert_eq!(start_binary(&probe), Ok(stand_in.path.clone()));
+    assert_eq!(probe.aside_method.as_deref(), Some("api_key_helper"));
+    assert_eq!(turn, ["key=set", "token=unset", "base=unset"]);
+    let (probe, turn) = route_with(&stand_in, &variables, true);
+    assert_eq!(probe.route, PlanRoute::WithoutKeys);
+    assert_eq!(probe.auth_method.as_deref(), Some("api_key_helper"));
+    assert_eq!(turn, ["key=unset", "token=unset", "base=unset"]);
 }
 
 #[test]
 fn with_no_sign_in_the_start_gives_the_sign_in_line() {
     let stand_in = StandIn::new("signed out");
-    let (probe, turn) = route_with(&stand_in, &[]);
+    let (probe, turn) = route_with(&stand_in, &[], false);
     assert_eq!(probe.route, PlanRoute::AsIs);
     assert_eq!(turn, ["key=unset", "token=unset", "base=unset"]);
     assert!(!probe.logged_in);
+    assert!(!probe.environment_key);
     assert_eq!(start_binary(&probe), Err(SIGN_IN_FIX));
 }
 
-/// A cloud provider ranks above both credentials: setting them aside would give no plan, so
-/// the child runs as it is, and Settings names the sign-in Claude Code reports.
+/// The webview reads the probe by these names (desktopShell.ts AgentProbe, ClaudePlanRoute).
 #[test]
-fn a_cloud_provider_keeps_the_environment_and_its_own_name() {
-    let stand_in = StandIn::new("cloud");
-    let (probe, turn) = route_with(
-        &stand_in,
-        &[
-            "CLAUDE_CODE_USE_BEDROCK",
-            "ANTHROPIC_API_KEY",
-            "MEW_TEST_PLAN_SIGN_IN",
-        ],
-    );
-    assert_eq!(probe.route, PlanRoute::AsIs);
-    assert_eq!(turn, ["key=set", "token=unset", "base=unset"]);
-    assert_eq!(probe.auth_method.as_deref(), Some("third_party"));
-}
-
-/// The webview reads the route by these names (desktopShell.ts ClaudePlanRoute).
-#[test]
-fn the_route_reaches_the_webview_by_its_camel_case_name() {
-    let names: Vec<String> = [
-        PlanRoute::AsIs,
-        PlanRoute::WithoutKeys,
-        PlanRoute::EnvironmentKey,
-        PlanRoute::Gateway,
-    ]
-    .iter()
-    .map(|route| serde_json::to_string(route).unwrap())
-    .collect();
-    assert_eq!(
-        names,
-        [
-            "\"asIs\"",
-            "\"withoutKeys\"",
-            "\"environmentKey\"",
-            "\"gateway\""
-        ]
-    );
+fn the_probe_reaches_the_webview_by_its_camel_case_names() {
+    let names: Vec<String> = [PlanRoute::AsIs, PlanRoute::WithoutKeys]
+        .iter()
+        .map(|route| serde_json::to_string(route).unwrap())
+        .collect();
+    assert_eq!(names, ["\"asIs\"", "\"withoutKeys\""]);
+    let probe = serde_json::to_value(agent_probe(
+        Path::new("claude"),
+        None,
+        PlanProbe {
+            route: PlanRoute::AsIs,
+            status: None,
+            environment_key: true,
+            environment_gateway: false,
+            aside_method: Some("claude.ai".into()),
+        },
+    ))
+    .unwrap();
+    assert_eq!(probe["environmentKey"], true);
+    assert_eq!(probe["environmentGateway"], false);
+    assert_eq!(probe["asideMethod"], "claude.ai");
+    assert_eq!(probe["route"], "asIs");
 }

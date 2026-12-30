@@ -623,10 +623,11 @@ beforeEach(() => {
   vi.useFakeTimers()
 })
 afterEach(async () => {
-  /* the desktop shell flushes the pending backup on close (registerCloseFlush)
-     — model that lifecycle, so a backup timer armed in one scenario (e.g. the
-     boot brief's settings write, #285) can't leak a stale handle into the
-     next: useFakeTimers() discards pending timers but not the store's token */
+  /* the desktop shell flushes the pending backup on close (registerCloseFlush),
+     and waits for a write under way. A backup timer armed in one scenario
+     (e.g. the boot brief's settings write, #285) that useFakeTimers() discards
+     holds nothing back in the next: the store arms its timer afresh at each
+     ask (task 188), also while DS-1 holds the disk and the close writes none */
   for (const hook of closeFlushRef.all) if (hook.dirty()) await hook.flush().catch(() => {})
   vi.useRealTimers()
   brainFake.reset()
@@ -3883,10 +3884,15 @@ describe("DS-1: a seeded boot keeps the owner's backup", () => {
     const theirs = ownWeek()
     await seededBoot(theirs)
     const first = nudges('restore')[0]
-    /* the owner plans in the demo week without tapping, and closes MEW */
+    /* the owner plans in the demo week without tapping, and closes MEW: a
+       way out keeps a held disk as it is (task 188, one hold rule) */
     await say('block 1h for spec review today at 15')
     await closeWindow()
-    /* act: the offered backup is kept first, then this week is backed up */
+    expect(desktopFake.ops).toEqual([])
+    expect(useMew.getState().settings.backupHold).toBe('offer')
+    /* act, at the backup's 30 s timer: the offered backup is kept first, then
+       this week is backed up */
+    await vi.advanceTimersByTimeAsync(31_000)
     expect(desktopFake.kept).toEqual([theirs])
     expect(desktopFake.ops).toEqual(['keep', 'write'])
     expect(
