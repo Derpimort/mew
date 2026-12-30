@@ -397,8 +397,19 @@ const sampleOwed = (memory: readonly MemoryEvent[], settings: Settings) =>
     (e) =>
       !onNoPage(e) && /^(rest_|weekly_s)/.test(e.kind) && e.ts === fromDayKey(e.dayKey).setHours(21)
   )
-/** the tap on the move's line (its words and chip: domain/sampleHistory) */
+/** the move's line: the sample history stays here, one tap sends it. In
+    main with its chip, so the move says it whether or not the sample chunk
+    is in (lazy-load rule 7); the tap loads the chunk before it is spent. */
 const SAMPLE_SEND = 'sample-send'
+const sampleKeptLine = (n: number) =>
+  `${n} sample entr${n === 1 ? 'y' : 'ies'} an earlier MEW started you with stay${n === 1 ? 's' : ''} on this device, so your brain holds your own history.`
+const SAMPLE_CHOICE: ChatChoice = {
+  id: SAMPLE_SEND,
+  label: 'send them too',
+  reply: 'send them too',
+  /* a way to send them, live whatever is said after it, until it is picked */
+  lasting: true,
+}
 
 /** The settings an owner moved off their defaults: a late seed fills only the
     rest, so a choice made on a start without the seed is kept. */
@@ -4283,9 +4294,14 @@ export const useMew = create<MewState>((set, get) => {
        the brain's part, as after a crash (M1), and the week it reads says
        the rest */
     if (!seated()) return 'restored'
+    /* task 185: a pass that did not end (its chunk or the audit log did
+       not come) keeps the hold: the passes are let go, and the outbox
+       finishes the restore at the start whose pass marks the rows, as
+       after a crash (the import's restore mark) */
+    if (kept && samplePass) await records.resume().catch(() => {})
     /* MEMORY S3: the brain gets the restored copy as new; nothing is
        retired. With the switch off, it happens when the switch is on. */
-    if (kept)
+    else if (kept)
       await records.restored().catch(async (err: unknown) => {
         if (!seatMovedError(err)) return
         await records.resume().catch(() => {})
@@ -7752,11 +7768,20 @@ export const useMew = create<MewState>((set, get) => {
       memory on screen then. */
   async function markSample(pass: number): Promise<void> {
     const chunk = await sampleChunk.load()
-    const audit = await Promise.resolve()
-      .then(() => storage.getAuditLog())
-      .catch(() => [])
+    const audit =
+      chunk &&
+      (await Promise.resolve()
+        .then(() => storage.getAuditLog())
+        .catch(() => null))
     if (pass !== samplePass) return
-    if (!chunk) return log.warn('sample/pass', { note: 'brain records wait for the next start' })
+    /* the chunk or the audit log did not come: the hold stays (what goes to
+       the brain cannot be taken back), and with a brain the reload line says
+       so; the next start tries again */
+    if (!chunk || !audit) {
+      log.warn('sample/pass', { note: 'brain records wait for the next start' })
+      if (brainOn()) get().noteNotLoaded(NOT_LOADED.brainRow)
+      return
+    }
     samplePass = 0
     const rows = chunk.markedRows(get().memory, audit)
     swapRows(rows) // the hold lifts with the marks on screen, in one change
@@ -12710,6 +12735,14 @@ export const useMew = create<MewState>((set, get) => {
         if (!keyless.ready()) return get().noteNotLoaded(NOT_LOADED.keylessTap)
         return get().pickChoice(msgId, choiceId)
       }
+      /* task 185: "send them too" runs in the sample chunk, so it loads
+         before the chip is spent, as above; while it stays out, the reload
+         line, and the chip stays live for the same tap (rule 7) */
+      if (choice.id === SAMPLE_SEND && !sampleChunk.ready()) {
+        await sampleChunk.load()
+        if (!sampleChunk.ready()) return get().noteNotLoaded(NOT_LOADED.keylessTap)
+        return get().pickChoice(msgId, choiceId)
+      }
       set((st) => ({
         chat: st.chat.map((m) =>
           m.id === msgId
@@ -12729,16 +12762,14 @@ export const useMew = create<MewState>((set, get) => {
       if (choice.id === REMOVE_NAMED) return removeNamed(choice)
       /* task 185: the sample history goes to the brain too, as the owner's */
       if (choice.id === SAMPLE_SEND) {
-        void sampleChunk.load().then((chunk) => {
-          if (!chunk) return
-          const rows = chunk.unmarked(get().memory)
-          const settings = { ...get().settings, sampleSent: true as const }
-          swapRows(rows)
-          set({ settings })
-          persistMemory(rows)
-          persistSettings(settings)
-          post([mewMsg(chunk.sentLine(rows.length))])
-        })
+        const chunk = sampleChunk.ready()!
+        const rows = chunk.unmarked(get().memory)
+        const settings = { ...get().settings, sampleSent: true as const }
+        swapRows(rows)
+        set({ settings })
+        persistMemory(rows)
+        persistSettings(settings)
+        post([mewMsg(chunk.sentLine(rows.length))])
         return
       }
       /* task 103 R3: the life pass's way back */
@@ -14322,10 +14353,7 @@ export const useMew = create<MewState>((set, get) => {
     },
     sayKeptSample() {
       const n = get().memory.filter((e) => e.sample).length
-      if (n)
-        void sampleChunk
-          .load()
-          .then((chunk) => chunk && post([choicesMsg(chunk.keptLine(n), [chunk.sendChoice])]))
+      if (n) post([choicesMsg(sampleKeptLine(n), [SAMPLE_CHOICE])])
     },
 
     /* ── weekly review (#346) ──────────────────────────────────────────

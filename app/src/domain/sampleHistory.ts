@@ -18,7 +18,7 @@
 
 import { addDaysKey, dayKey, fromDayKey, isoWeek, weekKeys } from './time'
 import { isSeedRow } from './seedRow'
-import type { ChatChoice, MemoryEvent, Tag } from './types'
+import type { MemoryEvent, Tag } from './types'
 
 interface DayPlan {
   tag: Tag
@@ -233,15 +233,7 @@ export function markedRows(
 export const unmarked = (memory: readonly MemoryEvent[]): MemoryEvent[] =>
   memory.filter((e) => e.sample).map(({ sample: _sample, ...e }) => e)
 
-/** the move's line: the sample history stays here, one tap sends it */
-export const keptLine = (n: number) =>
-  `${n} sample entr${n === 1 ? 'y' : 'ies'} an earlier MEW started you with stay${n === 1 ? 's' : ''} on this device, so your brain holds your own history.`
-export const sendChoice: ChatChoice = {
-  id: 'sample-send', // the tap's id, store.ts SAMPLE_SEND
-  label: 'send them too',
-  reply: 'send them too',
-  /* a way to send them, live whatever is said after it, until it is picked */
-  lasting: true,
-}
+/* the move's line and its chip live in main (store.ts sampleKeptLine), so
+   the move says it whether or not this chunk is in (lazy-load rule 7) */
 export const sentLine = (n: number) =>
   `Done: the ${n} sample entr${n === 1 ? 'y goes' : 'ies go'} to your brain too.`
