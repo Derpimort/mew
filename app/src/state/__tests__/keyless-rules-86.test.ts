@@ -30,7 +30,7 @@ vi.mock('../../adapters/notify', () => notifyMock())
 vi.mock('../../adapters/brain/gbrainHttp', () => brainMock())
 vi.mock('../../adapters/model/aiAdapter', () => aiAdapterMock())
 
-import { activePrefsFrom, useMew } from '../store'
+import { activePrefsFrom, prefLinesFrom, useMew } from '../store'
 
 const pristine = useMew.getState()
 const TUE = (h: number, m = 0) => new Date(2026, 5, 9, h, m) // Tuesday, June 9
@@ -304,6 +304,38 @@ describe('task 86 (f): an order said bare', () => {
   })
 })
 
+describe('task 86 (f): the to-do tap takes back exactly what its line wrote (round 2, m2)', () => {
+  const EARLIER = 'paperwork comes after partner time'
+  const MISREAD = 'paperwork after taxes'
+  const orders = () =>
+    rulebook()
+      .filter((p) => p.kind === 'ordering')
+      .map((p) => [p.match, p.value, p.stated])
+
+  it('an order kept before under the same name stands again, and the words go to the inbox', async () => {
+    await boot()
+    await say(`remember that ${EARLIER}`)
+    expect(orders()).toEqual([['paperwork', 'after partner time', EARLIER]])
+    await say(MISREAD)
+    /* the newer line decides while it stands */
+    expect(orders()).toEqual([['paperwork', 'after taxes', MISREAD]])
+    const line = mewSaid().at(-1)!
+    expect(line.choices?.map((c) => c.label)).toEqual(['make it a to-do'])
+    await useMew.getState().pickChoice(line.id, line.choices![0].id)
+    await flush()
+    expect(captures()).toEqual([MISREAD])
+    expect(orders(), 'the earlier order stands again').toEqual([
+      ['paperwork', 'after partner time', EARLIER],
+    ])
+    expect(consoleLines()).toContain('• you told me: paperwork → after partner time')
+    /* one "undo that" takes the tap back: the line's order decides again,
+       and the inbox is as it was */
+    await say('undo that')
+    expect(orders()).toEqual([['paperwork', 'after taxes', MISREAD]])
+    expect(captures()).toEqual([])
+  })
+})
+
 describe('task 86 (g): a standing rule that fits no kind is kept in the owner’s words', () => {
   for (const S of [
     'I always review the week on friday afternoons',
@@ -325,7 +357,8 @@ describe('task 86 (g): a standing rule that fits no kind is kept in the owner’
         `Kept in your words as a standing note: "${S}". "undo that" takes it back.`
       )
       expect(line.choices?.map((c) => c.label)).toEqual(['make it a to-do'])
-      expect(consoleLines()).toContain(toldMe(kept[0].pref!))
+      /* round 2 m1: the console says the words once */
+      expect(consoleLines()).toContain(`• you told me: ${S}`)
       /* the one tap makes the to-do, and the note goes */
       await useMew.getState().pickChoice(line.id, line.choices![0].id)
       await flush()
@@ -338,6 +371,15 @@ describe('task 86 (g): a standing rule that fits no kind is kept in the owner’
     rulebook()
       .filter((p) => p.kind === 'fact')
       .map((p) => p.stated)
+
+  /* round 2 m1: the rule line the model reads says a note's words once too */
+  it('the model reads a note as its words, once', async () => {
+    await boot()
+    await say(NOTE)
+    const lines = prefLinesFrom(useMew.getState().memory, null)
+    expect(lines).toContain(NOTE)
+    expect(lines.filter((l) => l.includes(NOTE))).toEqual([NOTE])
+  })
 
   /* review m1: "undo that" removes exactly what the line kept */
   it('"undo that" after a note takes the note back, and the inbox stays as it was', async () => {
@@ -382,7 +424,7 @@ describe('task 86 (g): a standing rule that fits no kind is kept in the owner’
     expect(keptNotes().sort()).toEqual([NOTE, LONGER])
     const lines = consoleLines()
     for (const S of [NOTE, LONGER])
-      expect(lines.filter((l) => l.endsWith(`→ ${S}`)).length, S).toBe(1)
+      expect(lines.filter((l) => l === `• you told me: ${S}`).length, S).toBe(1)
     await useMew.getState().pickChoice(second.id, second.choices![0].id)
     await flush()
     expect(captures()).toEqual([LONGER])
