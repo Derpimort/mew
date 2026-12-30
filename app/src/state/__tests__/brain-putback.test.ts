@@ -40,8 +40,9 @@ const h = vi.hoisted(() => ({
   /* every call that changed the brain, and the snapshot and imports, in order */
   calls: [] as string[],
   tauri: true,
-  /* the snapshot file on the desktop */
+  /* the snapshot file on the desktop, and the one a put-back keeps */
   file: null as string | null,
+  asideFile: null as string | null,
   /* the step a put-back is cut off at, once */
   failAt: null as Step | null,
   /* imports of a put-back's snapshot (the restore's own import is the first) */
@@ -111,15 +112,21 @@ vi.mock('../../adapters/desktop', () => ({
   ...desktopMock(),
   isTauri: () => h.tauri,
   setCaptureHotkey: async () => true,
-  restoreSnapshotPath: () => 'Documents/MEW/mew-backup-before-restore.json',
-  /* one file, replaced by the next restore; no disk on the web */
-  writeRestoreSnapshot: async (json: string) => {
+  restoreSnapshotPath: (which = 'restore') => `Documents/MEW/mew-backup-before-${which}.json`,
+  /* one file of each kind, replaced by the next; no disk on the web */
+  writeRestoreSnapshot: async (json: string, which = 'restore') => {
     if (!h.tauri) return null
-    h.calls.push('snapshot')
-    h.file = json
+    if (which === 'restore') {
+      h.calls.push('snapshot')
+      h.file = json
+    } else {
+      h.calls.push('aside')
+      h.asideFile = json
+    }
     return true
   },
-  readRestoreSnapshot: async () => (h.tauri ? h.file : null),
+  readRestoreSnapshot: async (which = 'restore') =>
+    h.tauri ? (which === 'restore' ? h.file : h.asideFile) : null,
 }))
 vi.mock('../../adapters/notify', () => notifyMock())
 vi.mock('../../adapters/brain/gbrainHttp', () => {
@@ -314,6 +321,7 @@ beforeEach(() => {
   h.stamp = 0
   h.tauri = true
   h.file = null
+  h.asideFile = null
   h.failAt = null
   h.imports = 0
   setBrainRecords(true)
@@ -428,9 +436,12 @@ describe('MEMORY S6b — a restore keeps a way back', () => {
   it('the snapshot: written before the import, one file the next restore replaces; on the web it lasts until a reload', async () => {
     await boot()
     await restore()
+    /* the second write adds what the restore left, so a put-back can say
+       what changed since */
     expect(h.calls.filter((c) => c === 'snapshot' || c === 'import')).toEqual([
       'snapshot',
       'import',
+      'snapshot',
     ])
     const first = JSON.parse(h.file!) as { memory: MemoryEvent[]; restoreSnapshot: { id: string } }
     expect(first.memory.map((e) => e.id).sort()).toEqual(MINE.map((e) => e.id).sort())
@@ -517,10 +528,89 @@ describe('MEMORY S6b — a restore keeps a way back', () => {
     expect(h.kv.get('brainPutBack')).toBeUndefined()
   })
 
+  it('a tap after changes names what it sets aside, and the confirming tap keeps a copy first that one tap brings back', async () => {
+    const before = await restored()
+    /* since the restore: the brain is away, a capture, and a block done (with
+       MEW's line for it) */
+    useMew.getState().updateSettings({ brainEnabled: false })
+    await run(5_000)
+    useMew.getState().capture('Call the dentist')
+    useMew.getState().toggleComplete('b-old')
+    await run(5_000)
+    const imports = h.imports
+
+    /* the tap names what it would set aside and waits for one more */
+    await putBack()
+    expect(h.imports).toBe(imports)
+    expect(memory().some((e) => e.id === 'p-piano')).toBe(true)
+    const ask = chat().at(-1)!
+    expect(ask.body).toBe(
+      'Putting it back sets aside what changed here since the restore: 1 block, 1 capture, 1 chat message and 1 memory change not yet in your brain. I keep a copy of that first in Documents/MEW/mew-backup-before-put-back.json, and one tap brings it back.'
+    )
+    expect(ask.choices!.map((c) => [c.id.startsWith('set-aside-'), c.label])).toEqual([
+      [true, 'put it back'],
+    ])
+
+    /* the confirming tap keeps that copy before anything is put back */
+    h.calls.length = 0
+    await useMew.getState().pickChoice(ask.id, ask.choices![0].id)
+    await settle((ms) => vi.advanceTimersByTime(ms))
+    await run(5_000)
+    expect(h.calls.filter((c) => c === 'aside' || c === 'import')).toEqual(['aside', 'import'])
+    const aside = JSON.parse(h.asideFile!) as { captures: { title: string }[] }
+    expect(aside.captures.map((c) => c.title)).toEqual(['Call the dentist'])
+    expect((await exported()).memory).toEqual(before.local.memory)
+    expect(useMew.getState().captures).toEqual([])
+    const line = chat().findLast((m) => /^Put back:/.test(m.body))!
+    expect(line.body).toBe(
+      "Put back: your data is as it was before the restore, and your brain's pages follow as soon as it answers. What changed since is kept, and one tap brings it back."
+    )
+
+    /* one tap brings it back, as a restore of that copy, with its own way back */
+    const bring = line.choices!.find((c) => c.id.startsWith('bring-back-'))!
+    expect(bring.label).toBe('bring it back')
+    await useMew.getState().pickChoice(line.id, bring.id)
+    await settle((ms) => vi.advanceTimersByTime(ms))
+    await run(5_000)
+    expect(useMew.getState().captures.map((c) => c.title)).toEqual(['Call the dentist'])
+    expect(memory().some((e) => e.id === 'p-piano')).toBe(true)
+    expect(chip()).not.toBeNull()
+  })
+
+  it('with nothing changed since the restore the tap acts at once; on the web the copy a put-back keeps lasts until a reload', async () => {
+    h.tauri = false
+    await restored()
+    await putBack()
+    expect(chat().some((m) => /^Putting it back/.test(m.body))).toBe(false)
+    expect(mewSaid(/^Put back:/).map((m) => m.body)).toEqual([PUT_BACK_LINE])
+
+    /* a change, then a put-back: the copy it keeps is in memory here */
+    for (const k of [...h.kv.keys()]) if (k !== 'deviceId') h.kv.delete(k)
+    for (const k of [...h.pages.keys()]) if (k !== META_SLUG) h.pages.delete(k)
+    h.dirty.clear()
+    h.base.clear()
+    await restored()
+    useMew.getState().capture('Call the dentist')
+    await putBack()
+    const ask = chat().at(-1)!
+    expect(ask.body).toBe(
+      'Putting it back sets aside what changed here since the restore: 1 capture. I keep a copy of that first, and one tap brings it back.'
+    )
+    await useMew.getState().pickChoice(ask.id, ask.choices![0].id)
+    await settle((ms) => vi.advanceTimersByTime(ms))
+    await run(5_000)
+    expect(h.calls).not.toContain('aside')
+    const bringing = () =>
+      chat().some((m) => m.choices?.some((c) => c.id.startsWith('bring-back-')))
+    expect(bringing()).toBe(true)
+    await relaunch()
+    expect(bringing()).toBe(false)
+  })
+
   it('with brain records off, restore and put-back work on local data alone', async () => {
     await boot(false)
     const before = await exported()
-    const writes = h.calls.filter((c) => !['snapshot', 'import'].includes(c)).length
+    const writes = h.calls.filter((c) => !['snapshot', 'import', 'aside'].includes(c)).length
     await restore()
     expect(chip()!.msg.body).toBe(
       'Restored — the week, captures, chat, and memory are back. Keys stay per-device; check Settings if the brain needs one.'
@@ -530,7 +620,7 @@ describe('MEMORY S6b — a restore keeps a way back', () => {
     expect(mewSaid(/^Put back:/).map((m) => m.body)).toEqual([
       'Put back: your data is as it was before the restore.',
     ])
-    expect(h.calls.filter((c) => !['snapshot', 'import'].includes(c))).toHaveLength(writes)
+    expect(h.calls.filter((c) => !['snapshot', 'import', 'aside'].includes(c))).toHaveLength(writes)
     expect(h.kv.get('brainPutBack')).toBeUndefined()
   })
 

@@ -94,8 +94,10 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
 - A restore now keeps a way back. MEW saves your data as it is just before it imports a backup (on
   the desktop to Documents/MEW/mew-backup-before-restore.json, replaced by the next restore; in the
   browser until a reload), and one tap on "put it back" returns your data and your brain's pages to
-  how they stood, and the next sync keeps them that way. A put-back cut off partway finishes on the
-  next tap or the next start.
+  how they stood, and the next sync keeps them that way. Another device's history in that backup
+  stays whole. When anything changed since the restore, the tap says what it would set aside and
+  takes one more tap; it keeps a copy of that first (Documents/MEW/mew-backup-before-put-back.json),
+  and one tap brings it back. A put-back cut off partway finishes on the next tap or the next start.
 
 ### Use your ChatGPT plan
 

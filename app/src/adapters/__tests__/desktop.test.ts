@@ -223,6 +223,28 @@ describe('desktop adapter', () => {
     expect(await readRestoreSnapshot()).toBe('{"memory":["second"]}')
   })
 
+  it('the copy from before a put-back: its own undated file beside the restore one, outside the rotation (MEMORY S6b)', async () => {
+    const shell = fakeShell()
+    vi.stubGlobal('window', shell.win)
+    expect(await writeRestoreSnapshot('{"memory":["restore"]}')).toBe(true)
+    expect(await readRestoreSnapshot('put-back')).toBeNull()
+    expect(await writeRestoreSnapshot('{"memory":["set aside"]}', 'put-back')).toBe(true)
+    expect(await readRestoreSnapshot('put-back')).toBe('{"memory":["set aside"]}')
+    expect(await readRestoreSnapshot()).toBe('{"memory":["restore"]}')
+    expect(restoreSnapshotPath('put-back')).toBe('Documents/MEW/mew-backup-before-put-back.json')
+    vi.useFakeTimers()
+    try {
+      for (let d = 1; d <= 20; d++) {
+        vi.setSystemTime(new Date(2026, 6, d, 12))
+        await writeBackup(`{"day":${d}}`)
+      }
+    } finally {
+      vi.useRealTimers()
+    }
+    expect(shell.removed).not.toContain('MEW/mew-backup-before-put-back.json')
+    expect(await readRestoreSnapshot('put-back')).toBe('{"memory":["set aside"]}')
+  })
+
   it('the copy from before a restore: false when it cannot be written, null in a plain browser', async () => {
     const shell = fakeShell()
     shell.win.__TAURI__.fs.writeTextFile = async () => {

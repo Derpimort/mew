@@ -1651,6 +1651,9 @@ export function createBrainOutbox(deps: BrainSyncDeps): BrainSync {
       const p = await s.putBack()
       if (p?.stage === 'planned') await s.setPutBack({ ...p, stage: 'imported' })
     },
+    async waitingSince(at) {
+      return (await st().dirty(deps.brainKey())).filter((row) => row.markedAt > at).length
+    },
     async putBackLanded() {
       const s = st()
       const p = await s.putBack()
