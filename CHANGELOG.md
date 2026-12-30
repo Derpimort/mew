@@ -222,13 +222,15 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   second span one tap away, and "move standup and lunch to tomorrow" moves both. "Add gym at 6
   or 7" offers both times as taps and places nothing until you pick one, and "add gym at 6 if
   I'm free" holds it when the time is free, or says what holds it and offers the nearest free
-  time. "On the 3rd" is the next 3rd, named as a date in the receipt, and "1h30", "1h30m" and
-  "1:30h" are lengths. A plan's activity row shows the span the block really got. A time your
-  rules set that has already passed today goes to the next free time, with tomorrow at that time
-  one tap away. A question MEW leaves with you names the block it read in it, one tap away. The
-  rest of a line sits under its receipt, and its tap places beside the line's own block. "Bring
-  it back" is the tap on a way back on screen; with none, the week stays as it is, and "undo that"
-  is offered when there is a change to take back.
+  time. "On the 3rd" is the next 3rd, named as a date in the receipt, "1h30", "1h30m" and "1:30h"
+  are lengths, and "at 11h30" is 11:30. A plan's activity row shows the span the block really
+  got. A time your rules set that has already passed today goes to the next free time, with
+  tomorrow at that time one tap away. A question MEW leaves with you names the block it read in
+  it, one tap away. The rest of a line sits under its receipt, and its tap places beside the
+  line's own block. "Bring it back" is the tap on a way back on screen; with none, the week stays
+  as it is, and "undo that" is offered when there is a change to take back. The part of MEW that
+  reads these lines loads as it starts; if it has yet to arrive, such a line gets a "reload MEW"
+  tap that brings it, and your week stays as it is.
 - "Put it back" keeps its copy of what you changed since the restore. A put-back cut off partway
   is finished by your next tap or the next start. Once it has brought back your earlier data, the
   copy it kept first stays as it was; until then, your next tap keeps a fresh copy, with anything
