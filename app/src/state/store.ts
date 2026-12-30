@@ -10580,6 +10580,7 @@ export const useMew = create<MewState>((set, get) => {
       createdAt: nowFn(),
       status: 'open',
       ...(opts.durationMin != null ? { durationMin: opts.durationMin } : {}),
+      titleFrom: markOf(clean, get().blocks), // SEC 5c (task 218): an invite's words
     }
     set((st) => ({ captures: [...st.captures, capture] }))
     persistCaptures([capture])
@@ -16204,6 +16205,7 @@ export const useMew = create<MewState>((set, get) => {
               createdAt: nowFn(),
               status: 'placed',
               placedBlockId: placed.id,
+              ...keptMarks(placed), // SEC 5c (task 218)
             }
             setBlocks([...s.blocks, placed])
             set((st) => ({ captures: [...st.captures, cap] }))
@@ -16219,7 +16221,13 @@ export const useMew = create<MewState>((set, get) => {
         /* no free slot today — keep it, don't drop it: an open capture, with
            copy that says exactly what happened (acceptance: "No free slot
            today—captured as open"). */
-        const cap: Capture = { id: uid(), title: clean, createdAt: nowFn(), status: 'open' }
+        const cap: Capture = {
+          id: uid(),
+          title: clean,
+          createdAt: nowFn(),
+          status: 'open',
+          titleFrom: markOf(clean, s.blocks), // SEC 5c (task 218): an invite's words
+        }
         set((st) => ({ captures: [...st.captures, cap] }))
         persistCaptures([cap])
         return {
@@ -16232,7 +16240,13 @@ export const useMew = create<MewState>((set, get) => {
          turn — it waits quietly in the rail/search until you place it. This is
          the one capture path that deliberately skips fireEventNudges, because a
          quick-capture is "jot it and move on", not "let's find a slot now". */
-      const cap: Capture = { id: uid(), title: clean, createdAt: nowFn(), status: 'open' }
+      const cap: Capture = {
+        id: uid(),
+        title: clean,
+        createdAt: nowFn(),
+        status: 'open',
+        titleFrom: markOf(clean, get().blocks), // SEC 5c (task 218): an invite's words
+      }
       set((st) => ({ captures: [...st.captures, cap] }))
       persistCaptures([cap])
       return { kind: 'open' as const, message: `Captured: ${clean}` }
@@ -16250,6 +16264,7 @@ export const useMew = create<MewState>((set, get) => {
         ...(opts?.tag ? { tag: opts.tag } : {}),
         ...(opts?.durationMin != null ? { durationMin: opts.durationMin } : {}),
         ...(opts?.energy ? { energy: opts.energy } : {}),
+        titleFrom: markOf(clean, get().blocks), // SEC 5c (task 218): an invite's words
       }
       set((st) => ({ captures: [...st.captures, item] }))
       persistCaptures([item])
