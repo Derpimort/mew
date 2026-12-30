@@ -407,9 +407,12 @@ describe('PERF 25 — taps that run an executor, cold (H3)', () => {
     const { st, show, chunk: loader, flush, week, titled } = await boot(chunk.answer)
     show(PICKER)
     const was = week()
-    st().pickScenario(PICKER.id, 'early')
+    /* the tap hands back its own wait (lazy-load rule 3) */
+    const pick = st().pickScenario(PICKER.id, 'early')
+    expect(pick).toBeInstanceOf(Promise)
     await loader.load()
     await flush()
+    await pick
     expect(week()).toEqual(was)
     const said = st().chat.at(-1)!
     expect(said).toMatchObject({
@@ -488,6 +491,79 @@ describe("PERF 25 — the executors' other doors, cold", () => {
     const chunk = outUntilBack()
     const { st } = await boot(chunk.answer)
     await expect(st().queryBrain('how did the review go?')).resolves.toBe(NOT_LOADED.executors)
+  })
+
+  /* the memory console's two doors, in Settings: their reload line is said
+     on the console, where the tap was, and the chat stays as it is */
+  const READING = priorityPref('reading', 2, 'priorities: reading')
+  const kept = (st: Booted['st']) =>
+    st().memory.filter((e) => e.kind === 'preference' && e.pref?.match === 'reading')
+
+  it.each([
+    ['a rule saved', (st: Booted['st']) => st().saveStandingPref(READING)],
+    ['a rule brought back', (st: Booted['st']) => st().bringBackRule({ pref: READING })],
+  ])(
+    '%s from the memory console while the chunk stays out: the console says the reload line, the chat and memory stay as they are; once it is in, the same tap keeps the rule once',
+    async (_what, tap) => {
+      const chunk = outUntilBack()
+      const { st, flush } = await boot(chunk.answer)
+      const chat = st().chat.map((m) => m.id)
+      const first = tap(st)
+      expect(first).toBeInstanceOf(Promise)
+      await flush()
+      await first
+      expect(st().consoleReload).toBe(NOT_LOADED.executorsTap)
+      expect(NOT_LOADED.executorsTap).not.toMatch(NEGATION)
+      expect(st().chat.map((m) => m.id)).toEqual(chat)
+      expect(kept(st)).toEqual([])
+      chunk.back()
+      const again = tap(st)
+      await flush()
+      await again
+      expect(kept(st)).toHaveLength(1)
+      expect(st().consoleReload).toBeNull()
+    }
+  )
+
+  it('"update" on a rule that drifted, while the chunk stays out: the reload line in the chat, the nudge stays open and memory as it is; once it is in, the same tap updates the rule once', async () => {
+    const DRIFT: ChatMessage = {
+      id: 'drift',
+      role: 'nudge',
+      nudgeType: 'pref-drift',
+      body: 'your rule says reading starts 07:00, but it has lived near 08:30 three times running. Update the rule, or keep 07:00?',
+      ts: AT.getTime(),
+      actions: [
+        { id: 'update', label: 'Update to 08:30', kind: 'primary' },
+        { id: 'keep', label: 'Keep 07:00', kind: 'secondary' },
+      ],
+      payload: {
+        kind: 'time-default',
+        match: 'reading',
+        observed: 'starts 08:30',
+        stated: 'reading at 7',
+      },
+    }
+    const chunk = outUntilBack()
+    const { st, show, flush } = await boot(chunk.answer)
+    show(DRIFT)
+    const updated = () =>
+      st().memory.filter((e) => e.kind === 'preference' && e.pref?.value === 'starts 08:30')
+    const first = st().nudgeAction(DRIFT.id, 'update')
+    await flush()
+    await first
+    expect(st().chat.at(-1)).toMatchObject({
+      role: 'nudge',
+      nudgeType: 'reload',
+      body: NOT_LOADED.executorsTap,
+    })
+    expect(st().chat.find((m) => m.id === DRIFT.id)!.resolved).toBeFalsy()
+    expect(updated()).toEqual([])
+    chunk.back()
+    const again = st().nudgeAction(DRIFT.id, 'update')
+    await flush()
+    await again
+    expect(updated()).toHaveLength(1)
+    expect(st().chat.find((m) => m.id === DRIFT.id)!.resolved).toBeTruthy()
   })
 })
 
@@ -624,6 +700,103 @@ describe('PERF 25 — what the executors share with the store is read live (H1)'
     /* the module-level ones the chunk reads, each a live import */
     expect([...imported].filter((n) => moduleLets.has(n)).sort()).toEqual(
       expect.arrayContaining(['brainPrefs', 'dayPlanner', 'replyReader'])
+    )
+  })
+})
+
+/* Y2: every door to the executors waits for them. ex() throws while their
+   chunk is out, and the test runner loads it at once, so a door that skips
+   the wait would pass every suite here and fail only cold. Read from the
+   AST: each ex() call sits in a door named below, each door waits (exReady,
+   loadExecutors or the chunk's own load) before its first ex() or
+   executorFor(), and executorFor, the one factory, is called only from the
+   doors named for it. A new door fails here until it is named, with its
+   wait. */
+const WAITS = new Set(['exReady', 'loadExecutors', 'executorsChunk.load'])
+const EX_DOORS: Record<string, string> = {
+  executorFactory:
+    'the one ToolExecutor, built only by executorFor (whose callers are below); its tools run in a turn past its wait',
+  queryBrain: 'waits on loadExecutors, or answers with the reload line',
+  speak: 'the turn waits (exReady, else loadExecutors) before a tool runs',
+  pickScenario: 'exReady, else tapOnceIn',
+  nudgeAction: 'exReady, else tapOnceIn',
+  bringBackRule: 'exReady, else tapOnceIn (the console line)',
+  saveStandingPref: 'exReady, else tapOnceIn (the console line)',
+}
+const FACTORY_DOORS: Record<string, string> = {
+  speak: 'builds the turn executor; its tools run past the turn wait',
+  makeExecutor: 'waits on the chunk load first, and rejects with the reload line',
+}
+
+/** the door a node sits in: a top-level function, a member of create(), or
+    a method of the store's api */
+function doorOf(n: ts.Node): { name: string; node: ts.Node } | null {
+  const chain: { name: string; node: ts.Node }[] = []
+  for (let p = n.parent; p; p = p.parent) {
+    const name =
+      (ts.isFunctionDeclaration(p) || ts.isMethodDeclaration(p)) && p.name
+        ? p.name.getText()
+        : ts.isPropertyAssignment(p) || ts.isVariableDeclaration(p)
+          ? p.name.getText()
+          : ts.isBinaryExpression(p) &&
+              p.operatorToken.kind === ts.SyntaxKind.EqualsToken &&
+              ts.isIdentifier(p.left)
+            ? p.left.text
+            : null
+    if (name) chain.unshift({ name, node: p })
+  }
+  const at = chain[0]?.name === 'useMew' ? (chain[1]?.name === 'api' ? 2 : 1) : 0
+  return chain[at] ?? null
+}
+
+describe('PERF 25 — every door to the executors waits for them (Y2)', () => {
+  it('each ex() and executorFor() sits in a named door, past its wait', () => {
+    const store = parse(STORE)
+    const uses = new Map<string, { node: ts.Node; first: number; calls: number }>()
+    const factory = new Map<string, { node: ts.Node; first: number }>()
+    const waits: ts.CallExpression[] = []
+    const walk = (n: ts.Node): void => {
+      if (ts.isCallExpression(n)) {
+        const callee = n.expression.getText(store)
+        const door = callee === 'ex' || callee === 'executorFor' ? doorOf(n) : null
+        if (door && callee === 'ex') {
+          const u = uses.get(door.name) ?? { node: door.node, first: n.getStart(store), calls: 0 }
+          u.first = Math.min(u.first, n.getStart(store))
+          u.calls++
+          uses.set(door.name, u)
+        }
+        if (door && callee === 'executorFor') {
+          const f = factory.get(door.name) ?? { node: door.node, first: n.getStart(store) }
+          f.first = Math.min(f.first, n.getStart(store))
+          factory.set(door.name, f)
+        }
+        if (WAITS.has(callee)) waits.push(n)
+      }
+      n.forEachChild(walk)
+    }
+    walk(store)
+
+    /* anti-vacuous: the reader found the doors there are */
+    const calls = [...uses.values()].reduce((sum, u) => sum + u.calls, 0)
+    expect(calls).toBeGreaterThan(30)
+    expect(waits.length).toBeGreaterThan(5)
+
+    /* every door is named, and every named door still exists */
+    expect([...uses.keys()].sort()).toEqual(Object.keys(EX_DOORS).sort())
+    expect([...factory.keys()].sort()).toEqual(Object.keys(FACTORY_DOORS).sort())
+
+    /* each door waits before its first use (the factory's tools wait in the
+       doors that build it) */
+    const waitsIn = (node: ts.Node) =>
+      waits
+        .filter((w) => w.getStart(store) >= node.getStart(store) && w.getEnd() <= node.getEnd())
+        .map((w) => w.getStart(store))
+    for (const [name, u] of uses) {
+      if (name === 'executorFactory') continue
+      expect(Math.min(...waitsIn(u.node)), name).toBeLessThan(u.first)
+    }
+    expect(Math.min(...waitsIn(factory.get('makeExecutor')!.node))).toBeLessThan(
+      factory.get('makeExecutor')!.first
     )
   })
 })
