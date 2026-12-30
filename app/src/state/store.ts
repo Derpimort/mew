@@ -1794,6 +1794,8 @@ export function holdsTodayProposal(chat: readonly ChatMessage[], todayKey: strin
   )
 }
 const DAY_SHAPE_CHIPS = new Set(['day-use', 'day-min', 'day-meals'])
+/** an anchor's nearest room on a proposal (round of #298, check 8) */
+const DAY_ROOM = 'day-room-'
 
 /** What a chip's preview reads besides the week: the owner's hours, meeting
     buffer and plan-mode gear, and execPlan's length resolver. */
@@ -4288,6 +4290,16 @@ export const useMew = create<MewState>((set, get) => {
   /** The proposal as one message with its chips. `applied` is the day just
       set (propose_day with apply): the chips then offer the other shapes, each
       taking that day's pieces back first. */
+  /** Why each standing time in a proposal is held (ruling 4386), said the
+      first time: a reason already in the chat is left to it. */
+  function standingWhy(pr: DayProposal): string {
+    const chat = get().chat
+    const fresh = (pr.standing ?? []).filter(
+      (l) => !chat.some((m) => m.role === 'mew' && m.body.toLowerCase().includes(l.toLowerCase()))
+    )
+    return fresh.length ? ` ${fresh.map(Cap).join('. ')}.` : ''
+  }
+
   function dayProposalMsg(
     pr: DayProposal,
     todayKey: string,
@@ -4309,12 +4321,38 @@ export const useMew = create<MewState>((set, get) => {
       : ''
     /* set at once: the receipt above already lists the other shapes, so the
        chips follow with a short lead */
-    if (applied) return otherShapesMsg(word, todayKey, pr.alternates.map(chip), applied)
+    /* task 100: an anchor before the owner's day begins: one tap moves the start */
+    const start: ChatChoice[] =
+      pr.dayStart != null
+        ? [
+            {
+              id: 'day-start',
+              label: `start my day at ${fmtTime(pr.dayStart)}`,
+              reply: `start my day at ${fmtTime(pr.dayStart)}`,
+              preview: noChangePreview(todayKey),
+              side: true,
+            },
+          ]
+        : []
+    /* round of #298 (check 8): an anchor the day holds something else on, at
+       the nearest room, one tap away */
+    const rooms: ChatChoice[] = (pr.rooms ?? []).map(({ piece: x, preview }, i) => ({
+      id: `${DAY_ROOM}${i}`,
+      label: `${x.title.toLowerCase()} at ${fmtTime(x.startMin)}`,
+      reply: `block ${x.title.toLowerCase()} ${fmtTime(x.startMin)} to ${fmtTime(x.endMin)} ${word}`,
+      preview,
+      appliesPreview: true,
+      side: true,
+    }))
+    if (applied)
+      return otherShapesMsg(word, todayKey, pr.alternates.map(chip), applied, [...start, ...rooms])
     return choicesMsg(
-      `${Word} ${pr.fit.line}. A shape for ${word}: ${piecesLine(pr.recommended.pieces)}.${notes ? ` ${notes.charAt(0).toUpperCase()}${notes.slice(1)}.` : ''}${waits} Pick one and it lands; the day stays as it is until then.`,
+      `${Word} ${pr.fit.line}. A shape for ${word}: ${piecesLine(pr.recommended.pieces)}.${standingWhy(pr)}${notes ? ` ${notes.charAt(0).toUpperCase()}${notes.slice(1)}.` : ''}${waits} Pick one and it lands; the day stays as it is until then.`,
       [
         chip(pr.recommended),
         ...pr.alternates.map(chip),
+        ...start,
+        ...rooms,
         {
           id: 'day-keep',
           label: 'keep the day as it is',
@@ -4332,7 +4370,8 @@ export const useMew = create<MewState>((set, get) => {
     word: string,
     todayKey: string,
     chips: ChatChoice[],
-    applied: Block[]
+    applied: Block[],
+    extra: ChatChoice[] = []
   ): ChatMessage {
     const back = applied.map((b) => ghostOf('remove', b))
     return choicesMsg(`Or shape ${word} another way:`, [
@@ -4340,6 +4379,7 @@ export const useMew = create<MewState>((set, get) => {
         ...c,
         preview: { ...c.preview!, ghosts: [...back, ...c.preview!.ghosts] },
       })),
+      ...extra,
       {
         id: 'day-keep',
         label: 'keep the day as it is',
@@ -4419,13 +4459,14 @@ export const useMew = create<MewState>((set, get) => {
       return tasks ? withTasks(moved) : moved
     }
     const applied = get().blocks.filter((b) => !before.has(b.id))
-    if (pr.alternates.length) {
+    if (pr.alternates.length || pr.rooms?.length || pr.dayStart != null) {
       const msg = dayProposalMsg(pr, todayKey, applied)
       if (turnInFlight) pendingAltMsgs.push(msg)
       else queueMicrotask(() => post([msg]))
     }
     const notes = notesText(pr.recommended.preview.notes)
-    const line = `${Cap(word)} is set: ${piecesLine(pr.recommended.pieces)}.${notes ? ` ${notes}.` : ''}${pr.alternates.length ? ` The other options, one tap away on screen: ${pr.alternates.map((a) => `${a.label} (${piecesLine(a.pieces)})`).join('; ')}.` : ''}`
+    const waits = pr.waits.map((w) => ` ${Cap(w)}.`).join('')
+    const line = `${Cap(word)} is set: ${piecesLine(pr.recommended.pieces)}.${standingWhy(pr)}${notes ? ` ${Cap(notes)}.` : ''}${waits}${pr.alternates.length ? ` The other options, one tap away on screen: ${pr.alternates.map((a) => `${a.label} (${piecesLine(a.pieces)})`).join('; ')}.` : ''}`
     return tasks ? withTasks(line) : `${line} "undo that" takes it back in one step.`
   }
 
@@ -5857,6 +5898,8 @@ export const useMew = create<MewState>((set, get) => {
     memory: MewState['memory']
     /** the brain's list as the step found it (switch off; M11) */
     brainPrefs: PrefPayload[] | null
+    /** the day's start before a "start my day at" tap (task 100) */
+    startMin?: number
   } | null = null
   /* the owner's very next message reaches MEW's last change (#120): a change
      made in a turn (typed, keyed or a picked chip) or by a tap outside any turn
@@ -7827,17 +7870,32 @@ export const useMew = create<MewState>((set, get) => {
     return `Updated — ${next.title.split('—')[0].trim()} is now ${fmtTime(startMin)}–${fmtTime(endMin)} (${endMin - startMin} min)${patch.tag ? `, tagged ${patch.tag}` : ''}${patch.attention ? `, ${patch.attention === 'background' ? 'running in the background' : 'holding your focus'}` : ''}${patch.due != null ? `, due ${fmtTime(patch.due)}` : ''}.${clashNote(clash, prefs)}`
   }
 
+  /** The standing times the rulebook makes (task 100), read through the
+      loaded planner; before it is in, a receipt says nothing of them. */
+  function standingNow() {
+    return dayPlanner?.standingTimes(rulebookNow()) ?? null
+  }
+  /** What a rule change did to the standing times, for its receipt. */
+  function standingSaid(before: ReturnType<typeof standingNow>): string {
+    const after = standingNow()
+    return before && after && dayPlanner ? dayPlanner.standingChange(before, after) : ''
+  }
+
   function execRemember(pref: PrefPayload): string {
+    /* the standing times before the change, for its receipt (task 100) */
+    const before = standingNow()
     /* a priority at a rank is a move: the others shift around it in the same
        call, so the whole reorder is one undo step (review #255) */
     const rank = pref.kind === 'priority' ? rankOf(pref) : null
     if (rank != null) {
       const tag = pref.spec?.t === 'priority' ? pref.spec.tag : undefined
-      return reorderCore(
-        movedOrder(priorityOrder(rulebookNow()), pref.match, rank),
-        pref.stated,
-        tag ? { [pref.match.trim().toLowerCase()]: tag } : {},
-        [pref.match]
+      return (
+        reorderCore(
+          movedOrder(priorityOrder(rulebookNow()), pref.match, rank),
+          pref.stated,
+          tag ? { [pref.match.trim().toLowerCase()]: tag } : {},
+          [pref.match]
+        ) + standingSaid(before)
       )
     }
     /* the local memory is the always-on home (single-device floor); the
@@ -7847,7 +7905,7 @@ export const useMew = create<MewState>((set, get) => {
     if (brainOn() && !brainRecordsOn()) {
       void mirrorOff([prefRef(pref)], () => [prefPage(pref)]).then(() => refreshBrainPrefs())
     }
-    return `Remembered — ${pref.match} ${pref.value}.`
+    return `Remembered — ${pref.match} ${pref.value}.${standingSaid(before)}`
   }
 
   /* ── PLANNER slice 2: forget and rank, through the same memory ──────── */
@@ -8107,7 +8165,8 @@ export const useMew = create<MewState>((set, get) => {
   }
 
   function execReorderPriorities(args: ReorderPrioritiesArgs): string {
-    return reorderCore(args.order, args.stated)
+    const before = standingNow()
+    return reorderCore(args.order, args.stated) + standingSaid(before)
   }
 
   /** The ranking becomes `order`, and the reply says how it stands. `also`
@@ -8138,6 +8197,7 @@ export const useMew = create<MewState>((set, get) => {
   }
 
   function execForget(args: ForgetArgs): string {
+    const before = standingNow()
     const k = args.match.trim().toLowerCase()
     const live = rulebookNow()
     const hits = live.filter(
@@ -8155,7 +8215,7 @@ export const useMew = create<MewState>((set, get) => {
       const line = priorityLine(rulebookNow())
       moved = line ? ` Your priorities now: ${line}.` : ''
     }
-    return `Let go of ${hits.map((p) => `${p.match} (${prefValueText(p)})`).join('; ')}.${moved} "Undo that" brings it back.`
+    return `Let go of ${hits.map((p) => `${p.match} (${prefValueText(p)})`).join('; ')}.${moved} "Undo that" brings it back.${standingSaid(before)}`
   }
 
   /* Words a single-token subject capture must never be — pronouns,
@@ -8763,6 +8823,8 @@ export const useMew = create<MewState>((set, get) => {
       hours: plannableOf(s.settings),
       /* today's fit measures the rest of the day, from now */
       nowMin: minOfDay(new Date(s.nowMs)),
+      /* a taught time with a length counts on its days (task 100) */
+      read: dayPlanner?.asPlannerPrefs,
     }
     const dayOffset = Math.min(13, Math.max(0, Math.round(args.dayOffset ?? 0)))
     if (args.reply === 'fit') return fitReply(inp, dayOffset)
@@ -9021,8 +9083,15 @@ export const useMew = create<MewState>((set, get) => {
        must be re-put, not just restored in state — else undo brings the mew back
        on screen but a reload loses it again. */
     const restoredMem = snap.memory.filter((e) => !liveMemIds.has(e.id))
+    /* a "start my day at" tap: the start it moved comes back (task 100) */
+    const hours = plannableOf(s.settings)
+    const startBack =
+      snap.startMin != null && snap.startMin !== hours.startMin ? snap.startMin : null
+    if (startBack != null)
+      get().updateSettings({ plannableHours: { ...hours, startMin: startBack } })
 
     if (
+      startBack == null &&
       !added.length &&
       !removed.length &&
       !changed.length &&
@@ -9130,6 +9199,7 @@ export const useMew = create<MewState>((set, get) => {
       )
     )
     if (addedCaptureIds.length) parts.push(`cleared the note I'd jotted`)
+    if (startBack != null) parts.push(`your day begins at ${fmtTime(startBack)} again`)
     /* #176: a standing rule has NO BLOCK, so every clause above passed it by and
        the sentence came out `Undone — .` — the #149 class on the one kind #149
        did not cover. Only `preference` earns a clause: an ordinary undo also
@@ -10411,6 +10481,7 @@ export const useMew = create<MewState>((set, get) => {
       const choice = msg?.choices?.find((c) => c.id === choiceId)
       if (!msg || !choice) return
       if (!choicesActive(s.chat, msg)) return // picked or superseded — inert by law
+      if (choice.picked) return // a side chip taken once (task 100)
       /* MEMORY S6b: put back the copy from before the restore. The chip
          stays until the put-back's own import replaces chat, so a put-back
          cut off before then is finished by the next tap */
@@ -10476,6 +10547,26 @@ export const useMew = create<MewState>((set, get) => {
       }
       /* PLANNER slice 6: keeping the proposed day is MEW's to confirm, in words
          that say the day stays as it is */
+      /* task 100: the owner's day begins at the anchor's time */
+      if (choice.id === 'day-start') {
+        const m = choice.label.match(/(\d{1,2}):(\d\d)/)
+        const hours = plannableOf(s.settings)
+        const startMin = m ? +m[1] * 60 + +m[2] : hours.startMin
+        /* the proposal's shapes stay live (the chip alone leaves the message),
+           and "undo that" puts the start back (round of #298, check 2) */
+        if (startMin < hours.startMin) {
+          snapshotForUndo()
+          preMutationSnapshot!.startMin = hours.startMin
+          get().updateSettings({ plannableHours: { ...hours, startMin } })
+          markUndoLeft()
+        }
+        post([
+          mewMsg(
+            `Your day now begins at ${fmtTime(Math.min(startMin, hours.startMin))}. Settings, under Plannable day, holds your hours${startMin < hours.startMin ? `, and "undo that" puts ${fmtTime(hours.startMin)} back` : ''}.`
+          ),
+        ])
+        return
+      }
       if (choice.id === 'day-keep') {
         const todayKey = dayKey(new Date(s.nowMs))
         const word = dayName(dayOfChoices(msg.choices ?? [], todayKey), todayKey)
@@ -10505,7 +10596,15 @@ export const useMew = create<MewState>((set, get) => {
         if (proposal && DAY_SHAPE_CHIPS.has(choice.id) && others.length && applied.length) {
           const todayKey = dayKey(new Date(s.nowMs))
           const word = dayName(dayOfChoices(others, todayKey), todayKey)
-          post([otherShapesMsg(word, todayKey, others, applied)])
+          post([
+            otherShapesMsg(
+              word,
+              todayKey,
+              others,
+              applied,
+              (msg.choices ?? []).filter((c) => c.id === 'day-start')
+            ),
+          ])
         }
         return
       }
