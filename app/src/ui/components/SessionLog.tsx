@@ -21,7 +21,7 @@ import {
   useState,
 } from 'react'
 import { motion, useReducedMotion } from 'motion/react'
-import { useMew, useLive, clockNow, wayBackHere } from '../../state/store'
+import { useMew, useLive, clockNow, wayBackHere, wayBackWords } from '../../state/store'
 import { isTauri } from '../../adapters/desktop'
 import { Button } from '../primitives/Button'
 import { Markdown } from './Markdown'
@@ -602,10 +602,19 @@ const ROLE_WORD: Record<ChatMessage['role'], string> = {
 function useWayBackHere(msg: ChatMessage): ChatMessage {
   const restore = useMew((s) => s.restoreSnapshot?.id ?? null)
   const putBack = useMew((s) => s.putBackSnapshot?.id ?? null)
-  return useMemo(
+  /* the words for a way back held elsewhere ride the backup chunk: a row
+     that needs them asks, and reads them once they are in */
+  const [wordsIn, setWordsIn] = useState(false)
+  const shown = useMemo(
     () => wayBackHere(msg, { web: !isTauri(), restore, putBack }),
-    [msg, restore, putBack]
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- wordsIn: the chunk landed
+    [msg, restore, putBack, wordsIn]
   )
+  const asks = shown !== msg && !wordsIn
+  useEffect(() => {
+    if (asks) void wayBackWords().then(setWordsIn)
+  }, [asks])
+  return shown
 }
 
 /* Memoized (see SessionRow's note): messages are append-only and replaced

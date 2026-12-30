@@ -638,6 +638,14 @@ type BackupLines = (typeof import('./backupCare'))['backupLines']
 
 /** The backup chunk once it is in; null when it did not arrive. */
 const withBackupCare = () => backupCare.load()
+/** Task 77 (H8): a way-back row another tab shows asks for its words (they
+    ride the backup chunk); true once they are in. When the chunk did not
+    arrive the row keeps its own words, and the reload line says so. */
+export const wayBackWords = () =>
+  withBackupCare().then((care) => {
+    if (!care) useMew.getState().noteNotLoaded(NOT_LOADED.backupLines)
+    return !!care
+  })
 
 /** Post the line `make` writes from the backup lines (sayBackup's
     `settled` as there). When their chunk did not arrive, the reload line goes
@@ -1033,18 +1041,7 @@ export interface WayBackHeld {
 }
 const TAB_KEPT =
   ' What changed since is kept while this tab stays open, and one tap brings it back.'
-const TAB_KEPT_THERE =
-  ' What changed since is kept in the tab where you put it back, while it stays open.'
 const ASK_KEPT = ', for as long as this tab stays open, and one tap brings it back.'
-const ASK_KEPT_THERE =
-  ', for as long as the tab where you restored it stays open, and one tap there brings it back.'
-const RESTORE_KEPT_THERE =
-  ' Its way back is kept in the tab where you restored it, while that tab stays open.'
-/** what a way back typed in a tab that holds no copy of it hears (H8) */
-const BRING_BACK_THERE =
-  'What the put-back set aside is kept in the tab where you put it back, while that tab stays open: one tap there brings it back.'
-const PUT_BACK_THERE =
-  'The way back from that restore is kept in the tab where you restored it, while that tab stays open: one tap there puts it back.'
 /** Task 77 (H8): a row with a way back, as this tab shows it. On the web a
     restore's copy, and what a put-back set aside, live in the memory of the
     tab that made them, so a chip shows only in the tab that holds its copy
@@ -1052,7 +1049,13 @@ const PUT_BACK_THERE =
     any other tab, the line says where the copy is, with no chip. The stored
     row stays as it is: a tab never strips a chip it cannot serve. On the
     desktop the copies are on disk, and every row shows as it is. */
-export function wayBackHere(msg: ChatMessage, held: WayBackHeld): ChatMessage {
+export function wayBackHere(
+  msg: ChatMessage,
+  held: WayBackHeld,
+  /* the words ride the backup chunk (backupCare.wayBackBody, beside its
+     lines); until it is in, the row keeps its own words (wayBackWords) */
+  words = backupCare.ready()?.wayBackBody
+): ChatMessage {
   if (!held.web || !msg.choices?.length) return msg
   const servedHere = (id: string) =>
     id.startsWith(BRING_BACK)
@@ -1064,16 +1067,14 @@ export function wayBackHere(msg: ChatMessage, held: WayBackHeld): ChatMessage {
           : true
   const gone = msg.choices.filter((c) => !servedHere(c.id))
   if (!gone.length) return msg
-  let body = msg.body
-  if (gone.some((c) => c.id.startsWith(BRING_BACK))) body = body.replace(TAB_KEPT, TAB_KEPT_THERE)
-  if (gone.some((c) => c.id.startsWith(SET_ASIDE))) body = body.replace(ASK_KEPT, ASK_KEPT_THERE)
-  if (gone.some((c) => c.id.startsWith(PUT_BACK)))
-    body = body.includes('One tap puts it back')
-      ? body.replace(
-          'One tap puts it back',
-          'One tap in the tab where you restored it puts it back'
-        )
-      : `${body}${RESTORE_KEPT_THERE}`
+  const has = (p: string) => gone.some((c) => c.id.startsWith(p))
+  const body = words
+    ? words(
+        msg.body,
+        { bring: has(BRING_BACK), ask: has(SET_ASIDE), restore: has(PUT_BACK) },
+        { tab: TAB_KEPT, ask: ASK_KEPT }
+      )
+    : msg.body
   const left = msg.choices.filter((c) => servedHere(c.id))
   const { choices: _all, ...rest } = msg
   return { ...rest, body, ...(left.length ? { choices: left } : {}) }
@@ -3861,6 +3862,8 @@ export const useMew = create<MewState>((set, get) => {
   }
 
   /** the way-back copies this tab holds, for the chips it shows (H8) */
+  /** which line says where a way back's copy is (backupLines) */
+  type There = 'bringBackThere' | 'putBackThere'
   const wayBackHeld = (): WayBackHeld => ({
     web: !isTauri(),
     restore: get().restoreSnapshot?.id ?? null,
@@ -3873,30 +3876,33 @@ export const useMew = create<MewState>((set, get) => {
   const restoreWayBack = (id: string) => id.startsWith(PUT_BACK) || id.startsWith(SET_ASIDE)
   function typedWayBack(
     text: string
-  ): { msgId: string; choiceId: string } | { there: string } | null {
+  ): { msgId: string; choiceId: string } | { there: There } | null {
     if (!TYPED_WAY_BACK.test(text.replace(/\s+/g, ' '))) return null
     const chat = get().chat
-    let there: string | null = null
+    let there: There | null = null
     for (let i = chat.length - 1; i >= 0; i--) {
       if (!choicesActive(chat, chat[i])) continue
       /* H8: the chips this tab shows (on the web, those whose copy it
          holds). "bring it back" is its chip's label, typed (#139) */
       const chip = wayBackHere(chat[i], wayBackHeld()).choices?.find((c) => restoreWayBack(c.id))
       if (chip) return { msgId: chat[i].id, choiceId: chip.id }
-      if (!there && chat[i].choices?.some((c) => restoreWayBack(c.id))) there = PUT_BACK_THERE
+      if (!there && chat[i].choices?.some((c) => restoreWayBack(c.id))) there = 'putBackThere'
     }
     return there ? { there } : null
   }
   /** H8: a way-back chip typed in a tab that does not show it (its copy is
       in another tab's memory): where the copy is, said as an answer */
-  function wayBackThere(msgId: string, choiceId: string): string | null {
+  function wayBackThere(msgId: string, choiceId: string): There | null {
     if (!restoreWayBack(choiceId) && !choiceId.startsWith(BRING_BACK)) return null
     const msg = get().chat.find((m) => m.id === msgId)
     if (!msg || wayBackHere(msg, wayBackHeld()).choices?.some((c) => c.id === choiceId)) return null
-    return choiceId.startsWith(BRING_BACK) ? BRING_BACK_THERE : PUT_BACK_THERE
+    return choiceId.startsWith(BRING_BACK) ? 'bringBackThere' : 'putBackThere'
   }
-  function saidThere(text: string, there: string) {
-    post([{ id: uid(), role: 'user', body: text, ts: nowFn() }, mewMsg(there)])
+  /** the answer, in the backup chunk's words (its reload line while it is
+      out) */
+  function saidThere(text: string, there: There) {
+    post([{ id: uid(), role: 'user', body: text, ts: nowFn() }])
+    return sayBackupLine((l) => mewMsg(l[there]))
   }
 
   /** Restore a file the owner picked: one that holds no MEW backup changes

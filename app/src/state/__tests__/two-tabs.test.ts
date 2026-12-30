@@ -510,9 +510,12 @@ async function seatRow(): Promise<unknown> {
 /* ── the way back on the web lives in one tab's memory (task 77, H8) ── */
 
 /** a row as `tab` shows it (SessionLog's LogLine: wayBackHere, a pure
-    function, read from the store module the newest tab loaded) */
+    function, read from the store module the newest tab loaded). Its words
+    ride the backup chunk, which a row that needs them asks for first
+    (wayBackWords), as LogLine's hook does */
 async function shownIn(tab: Store, msg: ChatMessage): Promise<ChatMessage> {
-  const { wayBackHere } = await import('../store')
+  const { wayBackHere, wayBackWords } = await import('../store')
+  expect(await wayBackWords(), 'the backup chunk is in').toBe(true)
   return wayBackHere(msg, {
     web: true,
     restore: tab.getState().restoreSnapshot?.id ?? null,

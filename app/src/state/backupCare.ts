@@ -197,3 +197,22 @@ async function retry(door: OfferDoor): Promise<void> {
     door.queueBackup()
   }
 }
+
+/** Task 77 (H8): a way-back line's words in a tab that holds no copy of its
+    way back (on the web the copy is in the memory of the tab that made it).
+    store.ts's wayBackHere keeps the chips this tab serves; `gone` names the
+    kinds it does not, and `kept` is main's own wording of each sentence. */
+export function wayBackBody(
+  body: string,
+  gone: { bring: boolean; ask: boolean; restore: boolean },
+  kept: { tab: string; ask: string }
+): string {
+  const l = backupLines
+  if (gone.bring) body = body.replace(kept.tab, l.tabKeptThere)
+  if (gone.ask) body = body.replace(kept.ask, l.askKeptThere)
+  if (gone.restore)
+    body = body.includes('One tap puts it back')
+      ? body.replace('One tap puts it back', l.restoreTapThere)
+      : `${body}${l.restoreKeptThere}`
+  return body
+}
