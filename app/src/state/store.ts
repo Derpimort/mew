@@ -10042,7 +10042,8 @@ export const useMew = create<MewState>((set, get) => {
     const prefs = activePrefsFrom(s.memory, brainOn() ? brainPrefs : null)
     const q: SlotQuery = {
       title: clean,
-      tag,
+      /* the tag the block will get, as the add path reads it (task 158) */
+      tag: placeTag(clean, tag, prefs),
       durationMin,
       ...(dueMin != null ? { due: dueMin } : {}),
       ...(window ? { window } : {}),
