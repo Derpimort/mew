@@ -7831,7 +7831,9 @@ describe('task 221: quiet hours hold the offers a tick makes', () => {
     expect(nudges('learn-offer')).toHaveLength(1)
   })
 
-  it("the weekly review, due on a Friday evening inside quiet hours, waits for Saturday's morning and is offered once", async () => {
+  /** Friday 10:00, before the wrap: a week with a done block and an open
+      one, in the store and on disk */
+  const reviewWeek = async () => {
     await fresh(FRI(10))
     const day = (over: Partial<Block>): Block => ({
       id: uid(),
@@ -7846,12 +7848,25 @@ describe('task 221: quiet hours hold the offers a tick makes', () => {
       estimateSource: 'user',
       ...over,
     })
-    useMew.setState({
-      blocks: [
-        day({ title: 'Q3 deck', status: 'done' }),
-        day({ title: 'Roadmap draft', dayKey: '2026-06-10' }),
-      ],
-    })
+    const blocks = [
+      day({ title: 'Q3 deck', status: 'done' }),
+      day({ title: 'Roadmap draft', dayKey: '2026-06-10' }),
+    ]
+    for (const b of blocks) fakeDb.blocks.set(b.id, b)
+    useMew.setState({ blocks: [...useMew.getState().blocks, ...blocks] })
+  }
+  /** the same storage, a fresh window */
+  const restartAt = async (d: Date) => {
+    vi.setSystemTime(d)
+    useMew.setState(
+      { ...pristine, lastTickDay: dayKey(d), nowMs: d.getTime(), lastActivityMs: d.getTime() },
+      true
+    )
+    await useMew.getState().hydrate()
+  }
+
+  it("the weekly review, due on a Friday evening inside quiet hours, waits for Saturday's morning and is offered once", async () => {
+    await reviewWeek()
     at(FRI(19, 0))
     at(FRI(22, 0))
     expect(nudges('weekly-review')).toEqual([])
@@ -7859,6 +7874,26 @@ describe('task 221: quiet hours hold the offers a tick makes', () => {
     expect(nudges('weekly-review')).toHaveLength(1)
     at(SAT(9, 0))
     expect(nudges('weekly-review')).toHaveLength(1)
+  })
+
+  it('a weekly review held from a Friday evening outlives a restart before the morning: it is offered once on Saturday', async () => {
+    await reviewWeek()
+    at(FRI(19, 0))
+    await restartAt(FRI(23, 0))
+    at(FRI(23, 1))
+    expect(nudges('weekly-review')).toEqual([])
+    at(SAT(8, 31))
+    expect(nudges('weekly-review')).toHaveLength(1)
+    at(SAT(9, 0))
+    expect(nudges('weekly-review')).toHaveLength(1)
+  })
+
+  it('a hold that runs into the next week makes none: that week has its own review', async () => {
+    await reviewWeek()
+    at(FRI(19, 0))
+    at(new Date(2026, 5, 15, 8, 31)) // Monday: MEW was asleep all weekend
+    at(new Date(2026, 5, 15, 9, 0))
+    expect(nudges('weekly-review')).toEqual([])
   })
 
   it('the week-scaffold offer found inside quiet hours waits for the morning', async () => {
