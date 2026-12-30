@@ -206,9 +206,14 @@ describe('describeRrule', () => {
     expect(describeRrule({ freq: 'WEEKLY', interval: 1 }, MON)).toBe('Mon')
   })
 
-  it('spells out a weekly interval', () => {
+  /* task 161 (round 5): every two weeks reads as "every other", the words
+     the owner uses */
+  it('spells out a weekly interval: two weeks as every other', () => {
     expect(describeRrule({ freq: 'WEEKLY', interval: 2, byday: ['FR'] }, MON)).toBe(
-      'Fri every 2 weeks'
+      'every other Fri'
+    )
+    expect(describeRrule({ freq: 'WEEKLY', interval: 3, byday: ['FR'] }, MON)).toBe(
+      'Fri every 3 weeks'
     )
   })
 

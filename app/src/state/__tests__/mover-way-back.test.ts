@@ -602,7 +602,7 @@ describe('task 170 — the way back puts back the slot; what the owner changed s
     return chipMsg('drift-back')!
   }
   const edit = async (args: Record<string, unknown>) => {
-    await runTool('edit_block', { query: 'Lunch', at: '13:00', ...args }, makeExecutor())
+    await runTool('edit_block', { query: 'Lunch', at: '13:00', ...args }, await makeExecutor())
     await flush()
   }
   /* the receipt says the block is back in its slot and names what stays */
@@ -667,7 +667,7 @@ describe('task 170 — the way back puts back the slot; what the owner changed s
     /* the rule comes from the settings panel, so no message supersedes the
        chip; the life pass runs when the next change completes (here a
        rename of report) and counts gaming apart from work */
-    await runTool('edit_block', { query: 'report', title: 'Report draft' }, makeExecutor())
+    await runTool('edit_block', { query: 'report', title: 'Report draft' }, await makeExecutor())
     await flush()
     const live = byId('gaming')
     expect(live.tag).not.toBe('work')
@@ -711,7 +711,7 @@ describe('task 170 — the way back puts back the slot; what the owner changed s
     await runTool(
       'edit_block',
       { query: 'Lunch', at: '13:00', title: 'Team lunch', scope: 'following' },
-      makeExecutor()
+      await makeExecutor()
     )
     await flush()
     const live = byId('lunch-1')

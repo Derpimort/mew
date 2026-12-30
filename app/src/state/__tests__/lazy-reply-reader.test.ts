@@ -37,7 +37,7 @@ describe('PLANNER slice 0 — the chip reply reader loads after first paint', ()
     vi.setSystemTime(WED)
     /* no hydrate: nothing has asked for the reader yet */
     useMew.setState({ blocks: [PAPER], nowMs: WED.getTime() })
-    makeExecutor().offerChoices({
+    ;(await makeExecutor()).offerChoices({
       prompt: 'where should the paperwork go?',
       options: [
         { label: '17:00', reply: 'move the paperwork to 17:00' },
