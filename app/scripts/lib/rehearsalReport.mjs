@@ -37,6 +37,7 @@ export const CHECKS = [
 
 export const RECEIPTS = [
   'moved-in',
+  'sample-kept',
   'taken-from-brain',
   'page-left-as-is',
   'read-only',
@@ -98,6 +99,7 @@ const FIELDS = [
   'added',
   'stamped',
   'stampDevices',
+  'sampleMarked',
   'daysDiffering',
   'otherTablesChanged',
   /* the move */
@@ -130,6 +132,7 @@ const FIELDS = [
   'narrativePages',
   'digestsLocal',
   'digestsBrain',
+  'onDevice',
   'local',
   'brain',
   'differ',

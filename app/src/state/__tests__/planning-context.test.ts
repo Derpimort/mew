@@ -73,7 +73,7 @@ describe('PLANNER slice 3 — does the day fit, keyless', () => {
     await boot(true, EARLY)
     await say('does today fit?')
     expect(lastMew()).toBe(
-      'Today fits at your minimums with zero slack; at your maximums it runs 2h over (measured against your hours, 5:30–22:00).'
+      'Today has room at your minimums, filling your hours exactly; at your maximums it runs 2 hours over (measured against your hours, 5:30–22:00).'
     )
   })
 
@@ -81,7 +81,7 @@ describe('PLANNER slice 3 — does the day fit, keyless', () => {
     await boot()
     await say('does today fit?')
     expect(lastMew()).toBe(
-      'Today fits at your minimums with zero slack; at your maximums it runs 1h over (measured from now, 9:00, to the end of your hours at 22:00). Already past today: wake, workout, morning personal time and breakfast.'
+      'Today has room at your minimums, filling your hours exactly; at your maximums it runs 1 hour over (measured from now, 9:00, to the end of your hours at 22:00). Already past today: wake, workout, morning personal time and breakfast.'
     )
   })
 
@@ -92,12 +92,12 @@ describe('PLANNER slice 3 — does the day fit, keyless', () => {
     expect(lastMew()).toBe(
       'Today\'s hours ended at 22:00. Ask "will tomorrow fit?" to plan the next day.'
     )
-    const out = await runTool('get_planning_context', { span: 1 }, makeExecutor())
+    const out = await runTool('get_planning_context', { span: 1 }, await makeExecutor())
     expect(out).toContain('\n- Today (2026-06-09): its hours ended at 22:00.\n')
     /* tomorrow reads whole, as before */
     await say('will tomorrow fit?')
     expect(lastMew()).toMatch(
-      /^Tomorrow fits at your maximums with \d+h( \d+m)? to spare \(measured against your hours, 5:30–22:00\)/
+      /^Tomorrow has room for your maximums: .* free around your blocks \(measured against your hours, 5:30–22:00\)/
     )
   })
 
@@ -105,12 +105,40 @@ describe('PLANNER slice 3 — does the day fit, keyless', () => {
     await boot()
     await say('will tomorrow fit?')
     /* tomorrow holds no blocks: only the rules ask anything of it */
-    expect(lastMew()).toMatch(/^Tomorrow fits at your maximums with \d+h( \d+m)? to spare \(/)
+    expect(lastMew()).toMatch(/^Tomorrow has room for your maximums: .* free around your blocks \(/)
     await boot(false)
     await say('does today fit?')
     expect(lastMew()).toBe(
-      'Today fits with 4h to spare (measured from now, 9:00, to the end of your hours at 22:00). Tell me the shape of your day, like "lunch between 11:00 and 13:30 for 45-60 min", and I\'ll weigh it in.'
+      'Today has room: 4 hours free around your blocks (measured from now, 9:00, to the end of your hours at 22:00). Tell me the shape of your day, like "lunch between 11:00 and 13:30 for 45-60 min", and I\'ll weigh it in.'
     )
+  })
+})
+
+/* task 101 item 5: "does my week fit?" answered for the week (the walk got
+   the "I can place that for you" fallback): each day's line from today to
+   Sunday, then the budgets still short of their floor */
+describe('task 101 — does the week fit, keyless', () => {
+  it('"does my week fit?" reads each day ahead, then the budgets still short', async () => {
+    await boot()
+    await say('does my week fit?')
+    const lines = lastMew().split('\n')
+    expect(lines[0]).toBe('This week, from today to Sunday:')
+    expect(lines[1]).toBe(
+      '• Today, from 9:00, has room at your minimums, filling your hours exactly; at your maximums it runs 1 hour over.'
+    )
+    expect(lines.slice(2, 7).map((l) => l.split(' ')[1])).toEqual([
+      'Tomorrow',
+      'Thursday',
+      'Friday',
+      'Saturday',
+      'Sunday',
+    ])
+    const short = lines.indexOf('Still short of their floor this week:')
+    expect(short).toBe(7)
+    expect(lines.slice(short + 1).every((l) => l.startsWith('• '))).toBe(true)
+    expect(lines.slice(short + 1).join('\n')).toMatch(/partner time/)
+    /* a read: nothing in the week moved */
+    expect(useMew.getState().blocks).toEqual(DAY)
   })
 })
 
@@ -150,7 +178,7 @@ describe('PLANNER slice 3 — get_planning_context is a pure read', () => {
   it('the tool reads priorities, the ledger and each day, and the week stays as it is', async () => {
     await boot()
     const before = useMew.getState().blocks
-    const out = await runTool('get_planning_context', { span: 2 }, makeExecutor())
+    const out = await runTool('get_planning_context', { span: 2 }, await makeExecutor())
     const lines = out.split('\n')
     expect(lines[0]).toBe('Priorities, in order: 1 fitness · 2 paperwork')
     expect(lines).toContain('Budgets this week:')
@@ -158,9 +186,9 @@ describe('PLANNER slice 3 — get_planning_context is a pure read', () => {
     /* today reads from now (09:00): the parts in day order, a skippable
        piece as "up to", and what has passed named */
     expect(out).toContain(
-      '- Today (2026-06-09), from 9:00: 9h held of 13h; it fits at your minimums with zero slack; at your maximums it runs 1h over. Rules still to place: lunch 45 min–1h, gaming up to 45 min, dinner 45 min, evening float 45 min, screens off 45 min, partner time 1h. Already past today: wake, workout, morning personal time and breakfast.'
+      '- Today (2026-06-09), from 9:00: 9h held of 13h; it has room at your minimums, filling your hours exactly; at your maximums it runs 1 hour over. Rules still to place: lunch 45 min–1h, gaming up to 45 min, dinner 45 min, evening float 45 min, screens off 45 min, partner time 1h. Already past today: wake, workout, morning personal time and breakfast.'
     )
-    expect(out).toMatch(/\n- Tomorrow \(2026-06-10\): 0 min held of 16h 30m; it fits/)
+    expect(out).toMatch(/\n- Tomorrow \(2026-06-10\): 0 min held of 16h 30m; it has room/)
     expect(lines.at(-1)).toMatch(/^Use it to plan: .*This read leaves the week as it is\.$/)
     expect(useMew.getState().blocks).toBe(before)
   })
@@ -169,7 +197,7 @@ describe('PLANNER slice 3 — get_planning_context is a pure read', () => {
     await boot()
     await say('block 1h for paperwork today at 19:30')
     expect(useMew.getState().blocks).toHaveLength(DAY.length + 1)
-    const exec = makeExecutor()
+    const exec = await makeExecutor()
     await runTool('get_planning_context', { span: 7 }, exec)
     await runTool('get_planning_context', { dayOffset: 1 }, exec)
     /* had the read snapshotted, undo would restore the week as the read saw

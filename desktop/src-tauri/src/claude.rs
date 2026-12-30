@@ -1,6 +1,6 @@
 use mew_agent::{
     agent_command, check_model, claude_args, end_process_tree, is_child_file, mcp_json,
-    user_turn_line, version_is_supported, AgentProbe, AuthStatus, PrivateFile,
+    user_turn_line, version_is_supported, AgentProbe, AuthStatus, KillOnClose, PrivateFile,
 };
 use mew_bridge::{Caller, McpBridge};
 use serde::Serialize;
@@ -256,7 +256,12 @@ struct Spawned {
     stderr: ChildStderr,
 }
 
-fn spawn_child(plan: StartPlan, id: &str, token: &str) -> Result<Spawned, String> {
+fn spawn_child(
+    plan: StartPlan,
+    id: &str,
+    token: &str,
+    job: Option<&KillOnClose>,
+) -> Result<Spawned, String> {
     let voice = PrivateFile::create(plan.directory.join(format!("voice-{id}.txt")), &plan.voice)
         .map_err(|error| error.to_string())?;
     let config = PrivateFile::create(
@@ -273,6 +278,11 @@ fn spawn_child(plan: StartPlan, id: &str, token: &str) -> Result<Spawned, String
         .stderr(Stdio::piped())
         .spawn()
         .map_err(|error| error.to_string())?;
+    // On Windows, into MEW's job right after the spawn, so what it starts from then on is in
+    // the job too: End task on MEW ends Claude Code and what it started (task 188).
+    if let Some(job) = job {
+        job.adopt(&process);
+    }
     let (Some(stdin), Some(stdout), Some(stderr)) = (
         process.stdin.take(),
         process.stdout.take(),
@@ -322,7 +332,13 @@ fn start_child(app: &AppHandle, plan: StartPlan) -> Result<ClaudeSession, String
         child,
         stdout,
         stderr,
-    } = spawn_child(plan, &id, &token).inspect_err(|_| bridge.revoke_token(&token))?;
+    } = spawn_child(
+        plan,
+        &id,
+        &token,
+        app.state::<crate::ProcessJob>().0.as_ref(),
+    )
+    .inspect_err(|_| bridge.revoke_token(&token))?;
     // Starts are serialized and the previous child was taken above, so this is always None.
     let stray = state
         .child

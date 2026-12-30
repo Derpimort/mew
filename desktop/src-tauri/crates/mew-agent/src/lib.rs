@@ -5,6 +5,10 @@ use std::{
     str::FromStr,
 };
 
+mod shutdown;
+
+pub use shutdown::{exit_in_order, KillOnClose};
+
 pub const MIN_CLAUDE_VERSION: (u64, u64, u64) = (2, 1, 221);
 
 /// The fix line when the saved plan model is outside the card's list (PLAN_MODELS).
