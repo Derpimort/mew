@@ -68,3 +68,24 @@ describe('task 101 — an offered slot is real', () => {
     ).toBe(true)
   })
 })
+
+describe('task 101 — work keeps to the stop at each step', () => {
+  /* the owner's hours run to 22:00 and work stops at 16:45 */
+  const STOP = [rule('anchor', 'work stop', { t: 'anchor', atMin: at(16, 45), toleranceMin: 0 })]
+  const workCtx = (): PlanCtx => ({ todayKey: TUE, nowMin: at(9), hours: HOURS, prefs: STOP })
+  const report = { title: 'Report draft', tag: 'work' as const, durationMin: 60 }
+  const today = block('Workshop', at(9), at(16, 45), { dayKey: TUE })
+
+  it('today free only past the stop: the act is the nearest day, before its stop', () => {
+    const o = orderAsk([today], report, { dayKey: TUE }, workCtx())
+    expect(o.best).toMatchObject({ dayKey: WED, tier: 'other-day' })
+    expect(o.best!.endMin).toBeLessThanOrEqual(at(16, 45))
+  })
+
+  it('the nearest other day free only past the stop is passed over for one with room before it', () => {
+    const wed = block('Workshop', at(5, 30), at(16, 45), { dayKey: WED })
+    const o = orderAsk([today, wed], report, { dayKey: TUE }, workCtx())
+    expect(o.best).toMatchObject({ dayKey: THU, tier: 'other-day' })
+    expect(o.best!.endMin).toBeLessThanOrEqual(at(16, 45))
+  })
+})
