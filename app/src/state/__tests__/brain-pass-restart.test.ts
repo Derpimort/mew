@@ -131,9 +131,12 @@ function install(initial: MemoryEvent[]) {
   }
   /* the new generation's first ledger step, after the restart */
   const restored = ledger.restored.bind(ledger)
+  let failRestored = false
   ledger.restored = async (...args) => {
     await at.pass('restored', '')
-    return restored(...args)
+    if (!failRestored) return restored(...args)
+    failRestored = false
+    throw new Error('the ledger did not answer')
   }
   /* the put-back's first ledger read can fail, once */
   let fail = false
@@ -182,6 +185,10 @@ function install(initial: MemoryEvent[]) {
     at,
     failNext() {
       fail = true
+    },
+    /** the restore's ledger step fails, once */
+    failRestored() {
+      failRestored = true
     },
     get memory() {
       return memory
@@ -439,6 +446,36 @@ describe('task 151: while an import is under way, no pass starts', () => {
     await a.outbox.drain(true)
     expect(reads(a, from)).toContain(`read ${dayLogSlug(DAY2, OTHER)}`)
     expect(ids(a.memory)).toEqual(['mine', 'their-monday'])
+  })
+
+  it("restored() holds passes until the ledger has dated the backup's pages", async () => {
+    const a = await withTheirs()
+    await a.outbox.quiesce()
+    const from = a.at.log.length
+    const metaReads = a.remote.meta.reads
+    const ledger = a.at.hold('restored')
+    const done = a.outbox.restored()
+    await ledger.entered
+    /* the tick or a window focus, while the ledger write is out */
+    await a.outbox.reconcile()
+    await a.outbox.drain(true)
+    expect(reads(a, from)).toEqual([])
+    expect(a.remote.meta.reads).toBe(metaReads)
+    ledger.open()
+    await done
+    expect(reads(a, from)).toContain(`read ${dayLogSlug(DAY2, OTHER)}`)
+    expect(ids(a.memory)).toEqual(['mine', 'their-monday'])
+  })
+
+  it('a restore whose ledger step fails keeps passes held', async () => {
+    const a = await withTheirs()
+    await a.outbox.quiesce()
+    a.failRestored()
+    await expect(a.outbox.restored()).rejects.toThrow('the ledger did not answer')
+    const from = a.at.log.length
+    await a.outbox.reconcile()
+    await a.outbox.drain(true)
+    expect(reads(a, from)).toEqual([])
   })
 
   it('an import that does not land: resume() lets the next pass read', async () => {
