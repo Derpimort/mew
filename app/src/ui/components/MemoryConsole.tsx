@@ -12,6 +12,7 @@
 import { useEffect, useRef, useState, type CSSProperties } from 'react'
 import type { MemoryConsoleData, StandingRuleView, TaskRuleView } from '../../domain/console'
 import { ruleSource } from '../../domain/console'
+import { saysOnce } from '../../domain/planPrefs'
 import type { LearnedRule } from '../../domain/prefs'
 import type { PrefPayload, TimeWindow } from '../../domain/types'
 import { Tgl } from '../primitives'
@@ -404,6 +405,12 @@ function StandingRuleRow({
 }) {
   const [editing, setEditing] = useState(false)
   const [value, setValue] = useState(r.value)
+  /* task 86: a note kept in your words says them once, in its title */
+  const once = saysOnce(r.pref)
+  const said =
+    r.stated && !(once && r.stated.trim().toLowerCase() === r.match.trim().toLowerCase())
+      ? `: "${r.stated}"`
+      : ''
 
   const save = () => {
     const v = value.trim()
@@ -450,10 +457,10 @@ function StandingRuleRow({
           </div>
         ) : (
           <>
-            <div className="rs">{r.value}</div>
+            {!once && <div className="rs">{r.value}</div>}
             <div style={SRC}>
               {ruleSource(r)}
-              {r.stated ? `: "${r.stated}"` : ''}
+              {said}
             </div>
           </>
         )}

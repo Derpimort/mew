@@ -1721,18 +1721,25 @@ function parseCommandInner(text: string, now: Date): ScheduleIntent {
      move and "undo the laundry" stays whatever it was. */
   if (UNDO_ASK.test(lower)) return { kind: 'undo' }
 
-  /* task 86 (g): a note's one tap, "make it a to-do: <its words>": the words
-     go to the inbox, and the note they were kept as goes */
+  /* task 86: "make it a to-do: <words>", the one tap on a note or an order
+     said bare: the words go to the inbox, and the record their line wrote
+     goes. The words are read as that line was, by this same grammar, so the
+     record named is exactly the one it wrote (round 2, n1); words that read
+     as no such rule go to the inbox alone */
   const todoM = trimmed.match(/^make\s+(?:it|that|this)\s+a\s+to-?do:\s*(.+)$/i)
   if (todoM) {
-    /* the rule those words were kept as: an order said bare (read as the
-       line was), or a note */
-    const read = plainRule(todoM[1])?.pref ?? parsePref(todoM[1])
-    const kept = read.kind === 'ordering' ? read : noteOf(todoM[1])
+    const line = parseCommand(todoM[1], now)
+    const kept =
+      line.kind === 'remember' &&
+      line.pref &&
+      !line.more?.length &&
+      (line.note || (line.plain && line.pref.kind === 'ordering'))
+        ? line.pref
+        : null
     return {
       kind: 'capture',
-      title: cleanTitle(kept.stated),
-      forget: { kind: kept.kind, match: kept.match },
+      title: cleanTitle(kept?.stated ?? todoM[1]),
+      ...(kept ? { letGo: kept } : {}),
     }
   }
 

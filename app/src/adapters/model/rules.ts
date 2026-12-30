@@ -194,8 +194,7 @@ export function runIntent(
     case 'capture':
       /* task 86: "make it a to-do": the rule those words were kept as (a
          note, an order said bare) goes as they go to the inbox, one step */
-      if (intent.forget)
-        return exec.ruleToTodo({ title: intent.title ?? '', forget: intent.forget })
+      if (intent.letGo) return exec.ruleToTodo({ title: intent.title ?? '', rule: intent.letGo })
       return exec.capture(intent.title ?? '')
     case 'undo':
       /* #118: the same undo the keyed model calls — never a capture */

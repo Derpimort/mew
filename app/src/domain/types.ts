@@ -896,6 +896,10 @@ export interface ScheduleIntent {
   /** forget (PLANNER slice 2): the standing rule to let go of, by its match
       (every kind with that match when `kind` is absent) */
   forget?: { kind?: PrefKind; match: string }
+  /** task 86: a capture in place of the rule its words were kept as ("make
+      it a to-do"): that record, as its line wrote it, goes, and what stood
+      under its name before that line stands again */
+  letGo?: PrefPayload
   /** priorities (PLANNER slice 2): set the whole ranked list, show it, or move
       one entry to a rank (1 = first; 'last' = the end). `named: false` marks
       a move whose words name a rank alone ("put dinner last"): it moves an

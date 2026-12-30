@@ -241,6 +241,7 @@ export interface ExecCtx {
   dayProposalMsg: (pr: DayProposal, todayKey: string, applied?: Block[] | null) => ChatMessage
   dismissExternal: (blocks: Block[]) => void
   dropBlocks: (named: Block[], wholeSeries: boolean, todayKey: string) => string
+  dropPrefRows: (ids: readonly string[]) => void
   endSeries: (blocks: Block[], removed: Block[]) => Block[]
   fireEventNudges: (event: {
     justCompleted?: Block
@@ -370,6 +371,7 @@ export function createExecutors(ctx: ExecCtx) {
     dayProposalMsg,
     dismissExternal,
     dropBlocks,
+    dropPrefRows,
     endSeries,
     fireEventNudges,
     forgetPrefCore,
@@ -3083,14 +3085,36 @@ export function createExecutors(ctx: ExecCtx) {
     return `Captured "${clean}".${CAPTURE_NUDGE_NOTE}`
   }
 
-  /** Task 86: "make it a to-do": the rule the words were kept as goes (each
-      record of that kind and name, as a forget lets it go) and the words go
-      to the inbox, in the one step the wrapper's snapshot holds */
+  /** Task 86: "make it a to-do": the record the words were kept as goes,
+      exactly the row their line wrote, so what stood under that name before
+      the line decides again, as after "undo that" (round 2, m2), and the
+      words go to the inbox, in the one step the wrapper's snapshot holds */
   function execRuleToTodo(args: RuleToTodoArgs): string {
-    const k = args.forget.match.trim().toLowerCase()
-    for (const p of rulebookNow())
-      if (p.match.trim().toLowerCase() === k && (!args.forget.kind || p.kind === args.forget.kind))
-        forgetPrefCore(p)
+    const r = args.rule
+    const key = prefKey(r)
+    const row = get().memory.findLast(
+      (e) =>
+        e.kind === 'preference' &&
+        e.pref != null &&
+        prefKey(e.pref) === key &&
+        e.pref.value === r.value &&
+        e.pref.stated === r.stated
+    )
+    if (row) {
+      dropPrefRows([row.id])
+      /* with the switch off, the brain's mirror holds the line's copy: it is
+         put back as the undo puts it back (with records on, the outbox
+         carries the delete) */
+      if (brainOn() && !brainRecordsOn())
+        undoOffMirror(
+          {
+            memory: get().memory,
+            brainPrefs: (brainPrefs ?? []).filter((p) => prefKey(p) !== key),
+          },
+          new Map([[key, r]])
+        )
+      else refreshBrainPrefs()
+    }
     return execCapture(args.title)
   }
 

@@ -79,9 +79,15 @@ export function prefValueText(p: PrefPayload): string {
 export type RuleRead = { name: (p: PrefPayload) => string; value: (p: PrefPayload) => string }
 export const AS_SAID: RuleRead = { name: (p) => p.match, value: (p) => prefValueText(p) }
 
-/** One rule as the model reads it: "match → value". */
+/** Task 86: a rule whose name is its own words (a note kept as said) says
+    them once, where "match → value" would say them twice */
+export const saysOnce = (p: Pick<PrefPayload, 'match' | 'value'>): boolean =>
+  p.match.trim().toLowerCase() === p.value.trim().toLowerCase()
+
+/** One rule as the model reads it: "match → value", or a note's words once
+    (its name, which carries where they came from). */
 export const prefLine = (p: PrefPayload, read: RuleRead = AS_SAID): string =>
-  `${read.name(p)} → ${read.value(p)}`
+  saysOnce(p) ? read.name(p) : `${read.name(p)} → ${read.value(p)}`
 
 /** A priority rule's rank: its spec, else the first number in its words. */
 export function rankOf(p: PrefPayload): number | null {

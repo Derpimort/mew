@@ -440,8 +440,9 @@ export interface ForgetArgs {
 export interface RuleToTodoArgs {
   /** the words, as the owner said them */
   title: string
-  /** the rule those words were kept as */
-  forget: ForgetArgs
+  /** the record those words were kept as, as their line wrote it: that one
+      record goes, and what stood under its name before it stands again */
+  rule: PrefPayload
 }
 
 /** PLANNER slice 2: the ranked priority list as it should stand, first first.
