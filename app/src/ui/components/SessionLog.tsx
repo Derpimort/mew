@@ -30,6 +30,7 @@ import { dayKey, fmtDowLong, fmtTime, minOfDay } from '../../domain/time'
 import { TOOL_ERROR_NOTE, TOOL_INTERRUPTED_NOTE } from '../../domain/toolCard'
 import { blocksForDay } from '../../domain/week'
 import { streamAnnouncement } from './sessionAnnounce'
+import { cardCase } from './cardCase'
 import {
   PAGE,
   historyCount,
@@ -730,10 +731,8 @@ export const LogLine = memo(function LogLine({
       <div className="h">
         ▸ nudge/{msg.nudgeType} — {time}
       </div>
-      <Markdown source={msg.body.toLowerCase()} />
-      {showScience && msg.footnote && (
-        <div className="research"># {msg.footnote.toLowerCase()}</div>
-      )}
+      <Markdown source={cardCase(msg.body)} />
+      {showScience && msg.footnote && <div className="research"># {cardCase(msg.footnote)}</div>}
       {(msg.actions?.length ?? 0) > 0 && !msg.resolved && (
         <div className="tui-acts">
           {msg.actions!.map((a) => (
@@ -743,12 +742,12 @@ export const LogLine = memo(function LogLine({
               className={'tui-btn' + (a.kind === 'primary' ? ' pri' : '')}
               onClick={() => nudgeAction(msg.id, a.id)}
             >
-              {a.label.toLowerCase()}
+              {cardCase(a.label)}
             </button>
           ))}
         </div>
       )}
-      {msg.resolved && <div className="ok">✓ {msg.resolved.toLowerCase()}</div>}
+      {msg.resolved && <div className="ok">✓ {cardCase(msg.resolved)}</div>}
     </div>
   )
 })

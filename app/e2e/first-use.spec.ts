@@ -23,7 +23,7 @@ const reloadOffer = (page: Page) => page.locator('.tui-nudge', { hasText: 'nudge
     helper's checks, less onboarding, which the first boot already put away. */
 async function tapReload(page: Page) {
   const loaded = page.waitForEvent('load')
-  await reloadOffer(page).getByRole('button', { name: 'reload mew' }).click()
+  await reloadOffer(page).getByRole('button', { name: 'reload MEW' }).click()
   await loaded
   await expect(page.locator('.nx-count')).toBeVisible({ timeout: 15_000 })
   await expect(page.locator('[aria-label="MEW loading"]')).toHaveCount(0, { timeout: 15_000 })
@@ -190,7 +190,7 @@ test.describe('PERF 1 — first use with the chunk cold', () => {
     await tapReload(page)
     await expect(reloadOffer(page)).toHaveCount(1) // the line stays, answered
     await expect(reloadOffer(page).getByRole('button')).toHaveCount(0)
-    await expect(reloadOffer(page)).toContainText('✓ reload mew')
+    await expect(reloadOffer(page)).toContainText('✓ reload MEW')
     await page.keyboard.press('ControlOrMeta+k')
     await expect(palette(page)).toBeVisible()
     expect(fetched).toBe(2)
