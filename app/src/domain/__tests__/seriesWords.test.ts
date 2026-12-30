@@ -53,7 +53,11 @@ describe('removedNames', () => {
     const series = weeklyGym('2026-06-15', 53)
     const oneOff = block({ id: 'o', title: 'Gym — legs', dayKey: '2026-06-12', startMin: 17 * 60 })
     expect(removedNames([...series, oneOff], TODAY)).toBe(
-      'Gym, the whole series: 53 blocks through Jun 14, Gym (Friday 17:00)'
+      'Gym, the whole series: 53 blocks through Jun 14, 2027, Gym (Friday 17:00)'
+    )
+    // the year only when the last one is in another year (task 138)
+    expect(removedNames(weeklyGym('2026-06-15', 4), TODAY)).toBe(
+      'Gym, the whole series: 4 blocks through Jul 6'
     )
     expect(removedNames([block({ id: 't' })], TODAY)).toBe('Stretch (today 18:00)')
     // one occurrence of a series is one block, by its day

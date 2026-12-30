@@ -266,8 +266,13 @@ describe('a clash with a protected rest is named as rest, never "flexible"', () 
     await say('block 30 min for the report at 18:00')
     await settle()
     expect(lastDone()).toMatch(
-      / — note: it overlaps Evening walk 18:00–18:45 \(fixed[^)]*\); the other option is today 17:30–18:00, one tap away on screen\.$/
+      / — note: it overlaps Evening walk 18:00–18:45 \(fixed[^)]*\); the other option is one tap away on screen\.$/
     )
+    expect(
+      chat()
+        .filter((m) => m.choices?.some((c) => c.id === 'alt'))
+        .at(-1)!.body
+    ).toMatch(/, and today 17:30–18:00 is the other option/)
     expect(lastDone()).not.toContain('runs over your')
   })
 

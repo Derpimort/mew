@@ -61,6 +61,10 @@ export interface WeekContext {
       standing "top priority" answers. Optional and never rendered into the
       model context — the capture rail already shows them to the user. */
   openCaptures?: string[]
+  /** The titles the owner has finished, by task kind (normTitle), for the
+      keyless floor: "paperwork and partner time" is two blocks when both
+      sides are titles the owner has used (task 73). Never rendered. */
+  knownTitles?: string[]
 }
 
 export interface ChatTurn {
@@ -110,6 +114,15 @@ export interface PlaceSpec {
   window?: 'evening'
   /** #117: "after dinner" — the evening, and after that day's dinner too */
   afterDinner?: boolean
+  /** "next friday" said on a Friday (task 73): the day a week on, with
+      today's same time as the one-tap alternative */
+  aWeekOn?: boolean
+  /** "add" (task 73): always a new block; beside one of the same name that
+      day, the receipt says so and moving the existing one is one tap away */
+  fresh?: boolean
+  /** a bare "at 1" to "at 7" (ruling 3988): read as the afternoon, with the
+      morning's same time as the one-tap alternative */
+  halfDay?: boolean
 }
 export interface FreeSpec {
   dayOffset: number
@@ -353,6 +366,8 @@ export interface PlanArgs {
   places: PlaceSpec[]
   /** the stretches to leave free */
   frees: FreeSpec[]
+  /** the keyless floor's: what the line said past its blocks (task 73) */
+  left?: { said: string; again?: string }[]
 }
 
 /** Everything `duplicate` needs, by name (#165). The opts bag is flattened in,
