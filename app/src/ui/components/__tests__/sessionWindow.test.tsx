@@ -11,9 +11,10 @@
      the window source snapshot IDENTICAL (the list never re-renders) while
      `liveTail` hands the fresh object to exactly the newest row. */
 
-import { describe, expect, it } from 'vitest'
+import { beforeAll, describe, expect, it } from 'vitest'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { LogLine, SessionWindow } from '../SessionLog'
+import { loadMotionFeatures } from '../../motion/lazyFeatures'
 import {
   PAGE,
   chatEqualExceptLiveTail,
@@ -156,6 +157,12 @@ describe('#250 — the window renders only the newest page of history', () => {
 })
 
 describe('#250 — history is static and silent; only post-mount rows animate', () => {
+  /* PERF 5: a row animates once Motion's animation features have landed; one
+     that mounts before renders plain (ui/motion/__tests__/cold-first-paint) */
+  beforeAll(async () => {
+    await loadMotionFeatures()
+  })
+
   it('fresh rows always render (outside the window) and carry the entrance initial; history rows are plain', () => {
     const chat = [...historyOf(200), msg(900, MOUNT + 5_000), msg(901, MOUNT + 6_000)]
     const html = renderToStaticMarkup(
