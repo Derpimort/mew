@@ -123,8 +123,9 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   event joins the parts and the meeting stays where it is; a calendar event you split or batch-move
   becomes your own copy while your calendar stays as it was; and a batch move onto a meeting lands
   there. Each time MEW names what the block shares time with and puts "put it back" one tap away:
-  its preview shows the week as it stood, the tap restores it exactly, calendar links included, and
-  one undo takes back the whole change. MEW's own picks still go around all of these.
+  its preview shows the week as it stood, the tap takes back what the change did (a calendar event
+  comes back linked to your calendar) while what you changed since stays, and one undo takes back
+  the whole change. MEW's own picks still go around all of these.
 - Condensed chat days now stay on this device, travel in backups, and restore without a brain.
   Digests the brain already holds come home the next time MEW connects to it, and restoring a
   backup from an earlier version keeps the ones on this device.
@@ -194,6 +195,14 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
 
 ### Fixed
 
+- "Put it back" after MEW moved a block to make room, or after a merge, split or batch you asked
+  for, takes back what that change did and keeps what you changed since: a new name, a tag,
+  protection, a deadline or a series edit stays, and the receipt names it. What a merge set on the
+  block it kept (protection, a deadline, a focus setting, a tentative mark) goes back with its slot.
+  A calendar copy you renamed since stays your own copy, so the next sync keeps your name, and the
+  receipt says your calendar keeps the original. When you have edited a piece the change added, the
+  way back says the week has moved on and leaves it as it is. "Undo that" after the tap returns to
+  just before it.
 - Disconnecting a Google calendar removes each event MEW put there in one request: a sync that runs
   at the same moment leaves that calendar to the disconnect, which cleans it up and then forgets it.
 - A budget named for a kind of time counts every block of that kind. "At most 20h of work a week"
@@ -207,7 +216,8 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
 - When MEW moves a block to make room for a new one, the block lands where its own rules hold:
   lunch stays in its lunch window, deep work ends by your work stop, and a block with a usual time
   keeps that time, with the shared time named. The line that moved a block carries "put Lunch
-  back": one tap puts it back while the new block keeps its time, and one undo takes that back. An
+  back": one tap puts it back in its slot, keeping what you changed since, while the new block
+  keeps its time, and one undo takes that back. An
   "instead" option names what its tap would move before you tap it, and dragging a block away from
   its usual time asks once: "keep it at 12:05 today?" with "just today" and "put it back", in the
   same one message as the move. A move that takes a block off its usual time says the time it

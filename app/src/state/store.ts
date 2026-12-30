@@ -5493,8 +5493,9 @@ export const useMew = create<MewState>((set, get) => {
   /* PLANNER 1c: a merge, split or batch the owner asked for lands over held
      time, or takes a calendar event as MEW's own copy. The reply names what
      it shares, and this chips message carries the way back: "put it back"
-     restores every block the change touched exactly as it stood (restoreGhosts:
-     ids, fields and calendar links, one undo step); "keep it here" leaves the
+     puts every block the change touched back in its slot (restoreGhosts: ids,
+     slots and calendar links, one undo step; task 170: the owner's edits
+     since stay); "keep it here" leaves the
      week as it is, its preview carrying the notes as data. */
   function offerRestore(
     lead: string,
@@ -5605,8 +5606,9 @@ export const useMew = create<MewState>((set, get) => {
   }
 
   /** "put it back" after a merge, split or batch (PLANNER 1c): every block the
-      preview carries returns exactly as it stood, under one undo snapshot. A
-      block the change added goes; a calendar event comes back linked, and its
+      preview carries returns to its slot, under one undo snapshot, and keeps
+      what the owner changed since (task 170: the receipt names it). A block
+      the change added goes; a calendar event comes back linked, and its
       tombstone lifts so the next sync follows it again. `sharesNamed` (task
       105, the drift's way back): the line also says what each block then
       shares its time with. */
@@ -5619,11 +5621,9 @@ export const useMew = create<MewState>((set, get) => {
         const gone = new Set(
           p.ghosts.filter((g) => g.kind === 'remove' && g.blockId).map((g) => g.blockId!)
         )
-        const back = new Map(
-          p.ghosts
-            .filter((g) => g.kind !== 'add' && g.restores)
-            .map((g) => [g.blockId!, g.restores!])
-        )
+        /* task 170: the slot goes back on the LIVE block, and what the owner
+           changed since stays (the planner chunk: the pick loads it first) */
+        const { back, since } = dayPlanner!.wayBack(get().blocks, p.ghosts)
         const adds = p.ghosts.filter((g) => g.kind === 'add' && g.restores).map((g) => g.restores!)
         const restored = [...back.values(), ...adds]
         setBlocks([
@@ -5641,7 +5641,7 @@ export const useMew = create<MewState>((set, get) => {
           .sort((a, b) => a.dayKey.localeCompare(b.dayKey) || a.startMin - b.startMin)
           .map((b) => `${b.title.split('—')[0].trim()} ${fmtTime(b.startMin)}–${fmtTime(b.endMin)}`)
         const shares = sharesNamed ? restored.map(sharesLine).filter(Boolean) : []
-        return `Back as it was — ${andList(spans)}${links.length ? ', your calendar events linked to your calendar again' : ''}.${shares.length ? ` ${shares.join(' ')}` : ''}`
+        return `Back ${since ? 'where' : 'as'} it was — ${andList(spans)}${links.length ? ', your calendar events linked to your calendar again' : ''}.${since}${shares.length ? ` ${shares.join(' ')}` : ''}`
       })
       post([mewMsg(line)])
     } catch (err) {
@@ -12544,7 +12544,13 @@ export const useMew = create<MewState>((set, get) => {
       /* a series clash's chip moves blocks through the same chunk: the same
          guard, so a chip kept across a restart and tapped before the chunk
          lands is still live once it does */
-      if ((choice.id === REMOVE_NAMED || choice.id.startsWith(SERIES_CLASH)) && !dayPlanner) {
+      /* task 170: a way back puts blocks back through the same chunk */
+      if (
+        (choice.id === REMOVE_NAMED ||
+          choice.id.startsWith(SERIES_CLASH) ||
+          choice.preview?.ghosts.some((g) => g.restores)) &&
+        !dayPlanner
+      ) {
         await loadDayPlanner()
         if (!dayPlanner) return post([mewMsg(plannerReload('the week'))])
         return get().pickChoice(msgId, choiceId)
