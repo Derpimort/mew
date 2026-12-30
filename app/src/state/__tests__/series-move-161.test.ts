@@ -336,6 +336,17 @@ describe('task 161: "every <day>" reads as the series, in parse', () => {
     expect(place(ask)).toHaveProperty('offer')
   })
 
+  it('a bound reads as its count or its last day: "for 3 times" is three, "for 10 days" ends nine days on', () => {
+    expect(place('add gym every wed at 7am for 3 times')).toMatchObject({
+      title: 'gym',
+      rrule: { freq: 'WEEKLY', byday: ['WE'], count: 3 },
+    })
+    expect(place('add standup every day at 9:30 for 10 days')).toMatchObject({
+      title: 'standup',
+      rrule: { freq: 'DAILY', until: '2026-06-25' },
+    })
+  })
+
   it('"every month" leaves the title; "repeat" acts; "every" leading a title stays the title', () => {
     expect(place('add rent every month')).toMatchObject({ title: 'rent', repeatOnce: true })
     expect(place('repeat gym every wednesday at 7am')).not.toHaveProperty('offer')
