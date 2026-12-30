@@ -164,7 +164,10 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   "add" always makes a new block, with moving the one already there one tap away. A list typed into
   the first-run "plan my day" box ("paperwork 1h, fitness 40 min, …") now lands on today, as the
   same words after "plan my day:" do in chat. "Block gym at 7" holds 19:00 and says so, with 7:00
-  one tap away, and "2.30pm" reads as 14:30.
+  one tap away; "at 7 tomorrow morning" and "at 7 a.m." stay in the morning; "2.30pm" reads as
+  14:30. "May I block …", "could you schedule …" and "let's plan …" read as the ask itself. A block
+  more than this week away says its date ("Tuesday 15 June", with the year when it is another
+  year's), and tool rows write weekdays as receipts do.
 
 ### Use your ChatGPT plan
 

@@ -35,8 +35,8 @@ import { parseCommand } from '../domain/parse'
 import {
   addDaysKey,
   dayKey,
+  dayInWords,
   dayWord,
-  fmtDayWords,
   fmtDowLong,
   fmtLongDate,
   fmtShortDate,
@@ -1675,10 +1675,7 @@ function driftReply(
     next = week.move(next, d.block.id, d.toDayKey, d.toStartMin)
     driftedIds.push(d.block.id)
     const name = d.block.title.split('—')[0].trim()
-    const where =
-      d.toDayKey === placed.dayKey
-        ? ''
-        : `${d.toDayKey === todayKey ? 'today' : fmtDowLong(d.toDayKey)} `
+    const where = d.toDayKey === placed.dayKey ? '' : `${dayInWords(d.toDayKey, todayKey)} `
     moved.push(`${name} to ${where}${fmtTime(d.toStartMin)}`)
   }
   const driftPart = moved.length ? ` — moved ${moved.join(', ')} to clear ${placedBase}` : ''
@@ -4409,7 +4406,7 @@ export const useMew = create<MewState>((set, get) => {
           })
         const back = putBacks.at(-1)?.id === moved.id && dayWord(existing.dayKey, todayKey)
         lines.push(
-          `moved ${p.title.split('—')[0].trim()} to ${key === todayKey ? 'today' : fmtDowLong(key)} ${fmtTime(moved.startMin)}–${fmtTime(moved.endMin)}${pickAfter && !named ? ` — ${orderKeptText(pickAfter)}` : ''}${orderAlt ? ` — ${orderAlt.note.text}` : ''}${clashPart}${mealAlt ? `; the other option is ${placementLabel(mealAlt.alternative, todayKey)}, one tap away on screen` : ''}${orderAlt?.alternative ? `; the other option is ${placementLabel(orderAlt.alternative, todayKey)}, one tap away on screen` : ''}${back ? `; putting it back at ${fmtTime(existing.startMin)} is one tap away on screen` : ''}`
+          `moved ${p.title.split('—')[0].trim()} to ${dayInWords(key, todayKey)} ${fmtTime(moved.startMin)}–${fmtTime(moved.endMin)}${pickAfter && !named ? ` — ${orderKeptText(pickAfter)}` : ''}${orderAlt ? ` — ${orderAlt.note.text}` : ''}${clashPart}${mealAlt ? `; the other option is ${dayWord(mealAlt.alternative.dayKey, todayKey) ? 'one tap away on screen' : placementLabel(mealAlt.alternative, todayKey)}` : ''}${orderAlt?.alternative ? `; the other option is ${dayWord(orderAlt.alternative.dayKey, todayKey) ? 'one tap away on screen' : placementLabel(orderAlt.alternative, todayKey)}` : ''}${back ? `; putting it back at ${fmtTime(existing.startMin)} is one tap away on screen` : ''}`
         )
         continue
       }
@@ -4572,7 +4569,7 @@ export const useMew = create<MewState>((set, get) => {
           ...landNotes,
           {
             kind: 'half-day',
-            text: `"at ${placed.startMin / 60 - 12}" reads as ${fmtTime(placed.startMin)}`,
+            text: `"at ${placed.startMin % 60 ? fmtTime(placed.startMin - 720) : placed.startMin / 60 - 12}" reads as ${fmtTime(placed.startMin)}`,
           },
         ]
         if (!alternative && (landKey !== todayKey || placed.startMin - 720 >= minOfDay(now))) {
@@ -4583,7 +4580,7 @@ export const useMew = create<MewState>((set, get) => {
       if (alternative) alternatives.push({ placedId: placed.id, alternative, notes: keepNotes })
       if (twin) twins.push([placed.id, twin.id])
       lines.push(
-        `${landKey === todayKey ? 'today' : dayWord(landKey, todayKey) ? fmtDowLong(landKey) : fmtDayWords(landKey)} ${fmtTime(placed.startMin)}–${fmtTime(placed.endMin)} is held for ${p.title}${week.isBackground(placed) ? ' (running in the background)' : ''}${credit ? ` — ${credit}` : applied.length ? ' (your standing rule)' : atHabit || (usual && habit == null) ? ' (your usual)' : usual ? ' (your usual length)' : ''}${placed.due != null ? ` · due ${fmtTime(placed.due)}` : ''}${pickAfter && !named ? ` — ${orderKeptText(pickAfter)}` : ''}${landNotes.length ? ` — ${notesText(landNotes)}` : ''}${twin ? ` — ${p.title} already sits ${placementLabel(twin, todayKey)}` : ''}${clashPart}${alternative ? `; the other option is ${placementLabel(alternative, todayKey)}${dayWord(alternative.dayKey, todayKey) ? ', one tap away on screen' : ''}` : ''}`
+        `${dayInWords(landKey, todayKey)} ${fmtTime(placed.startMin)}–${fmtTime(placed.endMin)} is held for ${p.title}${week.isBackground(placed) ? ' (running in the background)' : ''}${credit ? ` — ${credit}` : applied.length ? ' (your standing rule)' : atHabit || (usual && habit == null) ? ' (your usual)' : usual ? ' (your usual length)' : ''}${placed.due != null ? ` · due ${fmtTime(placed.due)}` : ''}${pickAfter && !named ? ` — ${orderKeptText(pickAfter)}` : ''}${landNotes.length ? ` — ${notesText(landNotes)}` : ''}${twin ? ` — ${p.title} already sits ${placementLabel(twin, todayKey)}` : ''}${clashPart}${alternative ? `; the other option is ${dayWord(alternative.dayKey, todayKey) ? 'one tap away on screen' : placementLabel(alternative, todayKey)}` : ''}`
       )
     }
     for (const f of frees) {
@@ -4643,6 +4640,7 @@ export const useMew = create<MewState>((set, get) => {
     if (placedDeep) {
       const agg = aggregates(get().memory, now)
       const weekStart = addDaysKey(todayKey, -((now.getDay() + 6) % 7))
+      const inWeek = placedDeep.dayKey >= weekStart && placedDeep.dayKey <= addDaysKey(weekStart, 6)
       const deepCount = get().blocks.filter(
         (b) =>
           b.dayKey >= weekStart &&
@@ -4653,7 +4651,9 @@ export const useMew = create<MewState>((set, get) => {
       /* #90: the count names the class in the room offer's own words — the same
          turn's offer says "hour-plus work", so an inbox sweep isn't a "deep-work
          block" one message earlier */
-      observation = ` That's your ${ordinal(deepCount)} ${FOCUS_CLASS_LABEL.deep} block this week.`
+      /* the week's count is said for a block inside this week (round of #287) */
+      if (inWeek)
+        observation = ` That's your ${ordinal(deepCount)} ${FOCUS_CLASS_LABEL.deep} block this week.`
       /* the meter speaking for this day makes the right-size aside a second
          voice in the same turn — the chips carry the offer, the count stands */
       if (agg.realisticBestH != null && !guarded.has(placedDeep.dayKey)) {
@@ -5408,7 +5408,7 @@ export const useMew = create<MewState>((set, get) => {
     const ownWords = windowNote ? [...sharedWords, windowNote] : sharedWords
     /* one sentence: where it lives, then what it costs; the period closes it */
     const notePart = `${moveAfter ? ` — ${orderKeptText(moveAfter)}` : ''}${landNotes.length ? ` — ${notesText(landNotes)}` : ''}${clashPart}${ownWords.length ? ` — it ${notesText(ownWords)}` : ''}`
-    return `Moved — ${target.title.split('—')[0].trim()} now lives ${landKey === todayKey ? 'today' : fmtDowLong(landKey)} at ${fmtTime(start)}${notePart}.${landAlt ? ` The other option is ${placementLabel(landAlt, todayKey)}${altOffered ? ', one tap away on screen' : ''}.` : ''}${moveAsk ? ' The options for that overlap are on screen.' : ''}${target.external ? ' It is your own copy now; your calendar keeps the original.' : ''}${backOffered ? ` Putting it back at ${fmtTime(target.startMin)} is one tap away on screen.` : ''}`
+    return `Moved — ${target.title.split('—')[0].trim()} now lives ${dayInWords(landKey, todayKey)} at ${fmtTime(start)}${notePart}.${landAlt ? ` The other option is ${altOffered ? 'one tap away on screen' : placementLabel(landAlt, todayKey)}.` : ''}${moveAsk ? ' The options for that overlap are on screen.' : ''}${target.external ? ' It is your own copy now; your calendar keeps the original.' : ''}${backOffered ? ` Putting it back at ${fmtTime(target.startMin)} is one tap away on screen.` : ''}`
   }
 
   /* ── granular calendar ops (#335) ────────────────────────────────────────
@@ -5613,7 +5613,7 @@ export const useMew = create<MewState>((set, get) => {
         : false
     const altOffered = copyAlt ? offerAlternative(made.id, copyAlt, todayKey, copyNotes) : false
     const when = copyKey === todayKey ? 'today' : fmtDowLong(copyKey)
-    return `Copied — ${base} now also lives ${when} at ${fmtTime(startMin)}–${fmtTime(startMin + dur)}${copyNotes.length ? ` — ${notesText(copyNotes)}` : ''}.${copyAlt ? ` The other option is ${placementLabel(copyAlt, todayKey)}${altOffered ? ', one tap away on screen' : ''}.` : ''}${note}${copyAsk ? ' The options for that overlap are on screen.' : ''}`
+    return `Copied — ${base} now also lives ${when} at ${fmtTime(startMin)}–${fmtTime(startMin + dur)}${copyNotes.length ? ` — ${notesText(copyNotes)}` : ''}.${copyAlt ? ` The other option is ${altOffered ? 'one tap away on screen' : placementLabel(copyAlt, todayKey)}.` : ''}${note}${copyAsk ? ' The options for that overlap are on screen.' : ''}`
   }
 
   /** Merge (#74): join the matched same-tag blocks on one day into ONE block.
@@ -7458,7 +7458,7 @@ export const useMew = create<MewState>((set, get) => {
         const notes = landing?.notes ?? []
         const alt = landing?.alternative ?? null
         const altOffered = alt ? offerAlternative(placed.id, alt, todayKey, notes) : false
-        const line = `Placed — "${cap.title}" lives ${toDayKey === todayKey ? 'today' : fmtDowLong(toDayKey)} at ${fmtTime(startMin)}${notes.length ? ` — ${notesText(notes)}` : ''}.${alt ? ` The other option is ${placementLabel(alt, todayKey)}${altOffered ? ', one tap away on screen' : ''}.` : ''}`
+        const line = `Placed — "${cap.title}" lives ${dayInWords(toDayKey, todayKey)} at ${fmtTime(startMin)}${notes.length ? ` — ${notesText(notes)}` : ''}.${alt ? ` The other option is ${altOffered ? 'one tap away on screen' : placementLabel(alt, todayKey)}.` : ''}`
         post([mewMsg(line)])
         return line
       }

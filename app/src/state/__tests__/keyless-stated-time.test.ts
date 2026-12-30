@@ -72,7 +72,7 @@ describe('keyless: a stated time lands where it says', () => {
     expect(added(ids)).toEqual([`paperwork ${TODAY} 840 900`])
     const reply = mewSaid().find((m) => m.body.startsWith('Done — '))!
     expect(reply.body).toMatch(
-      /^Done — today 14:00–15:00 is held for paperwork — 14:00 has already passed today; the other option is tomorrow 14:00–15:00, one tap away on screen/
+      /^Done — today 14:00–15:00 is held for paperwork — 14:00 has already passed today; the other option is one tap away on screen/
     )
     /* the tap on tomorrow moves the block there */
     const offer = chat()

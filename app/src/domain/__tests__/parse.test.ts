@@ -1100,9 +1100,8 @@ describe('ruling 3988: a dotted time, a bare hour, and the root tags', () => {
   it.each([
     ['block paperwork at 9', [[null, 540, null, 'paperwork', false]]],
     ['block lunch at 12', [[null, 720, null, 'lunch', false]]],
-    ['block paperwork at 4:30', [[null, 270, null, 'paperwork', false]]],
     ['block paperwork at 7am', [[null, 420, null, 'paperwork', false]]],
-  ] as const)('an hour from 8, a time with minutes, or am/pm reads as said: "%s"', (text, want) => {
+  ] as const)('an hour from 8, or am/pm, reads as said: "%s"', (text, want) => {
     expect(read(text)).toEqual(want)
   })
 
@@ -1112,4 +1111,115 @@ describe('ruling 3988: a dotted time, a bare hour, and the root tags', () => {
       expect(inferTag(title)).not.toBe('work')
     }
   )
+})
+
+/* Round of #287 (round-287.md, item 1): a polite lead-in before the block
+   verb reads as the verb form. From NOW, Tuesday, June 9. */
+describe('round of #287: a polite ask is the ask', () => {
+  const read = (text: string) => {
+    const out = parseCommand(text, NOW)
+    return out.kind === 'plan'
+      ? out.places!.map((p) => [
+          p.dayOffset ?? null,
+          p.startMin ?? null,
+          p.durationMin ?? null,
+          p.title,
+        ])
+      : out.kind
+  }
+
+  it.each([
+    ['may I block 14:00 to 15:00 for paperwork', [[null, 840, 60, 'paperwork']]],
+    ['can I block 14:00 to 15:00 for paperwork', [[null, 840, 60, 'paperwork']]],
+    ['please block 14:00 to 15:00 for paperwork', [[null, 840, 60, 'paperwork']]],
+    ['can you block 2pm today for paperwork', [[0, 840, null, 'paperwork']]],
+    ['could you schedule paperwork tomorrow at 10', [[1, 600, null, 'paperwork']]],
+    ['I want to block 1h for paperwork tomorrow', [[1, null, 60, 'paperwork']]],
+    ["I'd like to add paperwork 1h tomorrow", [[1, null, 60, 'paperwork']]],
+    ["let's plan paperwork tomorrow at 10", [[1, 600, null, 'paperwork']]],
+  ] as const)('"%s" reads as the verb form', (text, want) => {
+    expect(read(text)).toEqual(want)
+  })
+
+  it('"may I block 14:00 to 15:00" reads exactly as "block 14:00 to 15:00" does', () => {
+    expect(parseCommand('may I block 14:00 to 15:00', NOW)).toEqual(
+      parseCommand('block 14:00 to 15:00', NOW)
+    )
+  })
+
+  it.each([
+    ["may I ask what's on at 14:00", 'capture'],
+    ['can you believe it is 15:00', 'chat'],
+  ] as const)('guard: "%s" keeps its reading', (text, kind) => {
+    expect(read(text)).toBe(kind)
+  })
+})
+
+/* Review of #292 (comment 8211830465): a stated morning, a question, the
+   personal phrases, and "at 2.30". Each row was red on 0a291dd. */
+describe('review of #292: a stated morning, a question, and the phrases', () => {
+  const read = (text: string) =>
+    parseCommand(text, NOW).places!.map((p) => [
+      p.dayOffset ?? null,
+      p.startMin ?? null,
+      p.durationMin ?? null,
+      p.title,
+      p.halfDay ?? false,
+    ])
+
+  it.each([
+    ['block gym at 7 tomorrow morning', [[1, 420, null, 'gym', false]]],
+    ['block gym at 6 in the morning', [[null, 360, null, 'gym', false]]],
+    ['block gym at 6 this morning', [[null, 360, null, 'gym', false]]],
+    ['block gym at 7 a.m.', [[null, 420, null, 'gym', false]]],
+  ] as const)('a stated morning is the morning: "%s"', (text, want) => {
+    expect(read(text)).toEqual(want)
+  })
+
+  it.each([
+    ['block paperwork at 2.30', [[null, 870, null, 'paperwork', true]]],
+    ['block paperwork at 4:30', [[null, 990, null, 'paperwork', true]]],
+    ['block paperwork tomorrow at 1.15', [[1, 795, null, 'paperwork', true]]],
+    ['block paperwork at 9.30', [[null, 570, null, 'paperwork', false]]],
+  ] as const)('a time with minutes from 1 to 7 reads as a bare hour does: "%s"', (text, want) => {
+    expect(read(text)).toEqual(want)
+  })
+
+  it.each([
+    ['block paperwork at 4:30am', [[null, 270, null, 'paperwork', false]]],
+    ['block gym at 7 in the evening', [[null, 1140, null, 'gym', true]]],
+  ] as const)('guard: "%s" keeps its reading', (text, want) => {
+    expect(read(text)).toEqual(want)
+  })
+
+  it.each([
+    'what matters most',
+    'what comes first',
+    'who comes first',
+    'nothing matters most',
+    'does work come first',
+    'what is my top priority',
+    'it comes first',
+  ])('a question or a pronoun moves no priority: "%s"', (text) => {
+    const out = parseCommand(text, NOW)
+    expect(out.kind === 'priorities' ? out.priorities!.op : out.kind).not.toBe('move')
+  })
+
+  it('guard: "family comes first" still puts family first', () => {
+    expect(parseCommand('family comes first', NOW)).toEqual({
+      kind: 'priorities',
+      priorities: { op: 'move', match: 'family', to: 1 },
+    })
+  })
+
+  it.each(['partner meeting', 'personal development plan', 'partner review'])(
+    '"%s" is work',
+    (title) => {
+      expect(inferTag(title)).toBe('work')
+    }
+  )
+
+  it.each(['partner time', 'personal time', 'me time'])('"%s" is personal', (title) => {
+    expect(inferTag(title)).toBe('private')
+  })
 })

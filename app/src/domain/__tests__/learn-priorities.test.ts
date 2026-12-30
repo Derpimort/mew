@@ -642,11 +642,11 @@ describe('PLANNER 8 round 3 — the kept order when MEW plans, keyless (real sto
     await say('plan paperwork on monday at 10am')
     expect(on(MON, 'paperwork')).toMatchObject({ startMin: 10 * 60 })
     expect(mewBodies().at(-2)).toBe(
-      'Done — Monday 10:00–10:30 is held for paperwork (your usual length) — before partner time, and you like paperwork after it; the other option is Monday 19:00–19:30, one tap away on screen.'
+      'Done — Monday 15 June 10:00–10:30 is held for paperwork (your usual length) — before partner time, and you like paperwork after it; the other option is one tap away on screen.'
     )
     const offer = useMew.getState().chat.at(-1)!
     expect(offer.body).toBe(
-      'paperwork is held Monday 10:00–10:30 (before partner time, and you like paperwork after it), and Monday 19:00–19:30 is the other option.'
+      'paperwork is held Monday 15 June 10:00–10:30 (before partner time, and you like paperwork after it), and Monday 15 June 19:00–19:30 is the other option.'
     )
     /* the one tap puts it after partner time */
     await useMew.getState().pickChoice(offer.id, offer.choices!.find((c) => c.id === 'alt')!.id)
@@ -662,7 +662,10 @@ describe('PLANNER 8 round 3 — the kept order when MEW plans, keyless (real sto
     await say('move paperwork on sunday to 10:00')
     expect(on(SUN, 'paperwork')).toMatchObject({ startMin: 10 * 60 })
     expect(mewBodies().at(-2)).toBe(
-      'Moved — paperwork now lives Sunday at 10:00 — before partner time, and you like paperwork after it. The other option is Sunday 19:00–19:30, one tap away on screen.'
+      'Moved — paperwork now lives Sunday at 10:00 — before partner time, and you like paperwork after it. The other option is one tap away on screen.'
+    )
+    expect(useMew.getState().chat.at(-1)!.body).toMatch(
+      /, and Sunday 19:00–19:30 is the other option\.$/
     )
   })
 

@@ -219,10 +219,11 @@ describe('task 73 (5): "next <weekday>" said on that weekday is a week on (rulin
     expect(own()).toEqual(['review 2027-01-08 840 900'])
     const receipt = mewSaid().find((m) => m.body.startsWith('Done — '))!.body
     expect(receipt).toMatch(/^Done — Friday 8 January 14:00–15:00 is held for review/)
-    expect(receipt).toMatch(/the other option is today 14:00–15:00, one tap away on screen/)
+    expect(receipt).toMatch(/the other option is one tap away on screen/)
     const offer = chat()
       .filter((m) => m.choices?.length)
       .at(-1)!
+    expect(offer.body).toMatch(/and today 14:00–15:00 is the other option\.$/)
     const today = offer.choices!.find((c) => c.id === 'alt')!
     expect(today.label).toBe('today 14:00 instead')
     await useMew.getState().pickChoice(offer.id, today.id)
@@ -298,11 +299,12 @@ describe('ruling 3988: a bare hour is a guess, and the other half of the day is 
     expect(own()).toEqual([`gym ${TOMORROW} 1140 1200`])
     const receipt = mewSaid().find((m) => m.body.startsWith('Done — '))!.body
     expect(receipt).toMatch(
-      /^Done — Wednesday 19:00–20:00 is held for gym — "at 7" reads as 19:00; the other option is tomorrow 7:00–8:00, one tap away on screen/
+      /^Done — Wednesday 19:00–20:00 is held for gym — "at 7" reads as 19:00; the other option is one tap away on screen/
     )
     const offer = chat()
       .filter((m) => m.choices?.length)
       .at(-1)!
+    expect(offer.body).toMatch(/and tomorrow 7:00–8:00 is the other option\.$/)
     const morning = offer.choices!.find((c) => c.id === 'alt')!
     expect(morning.label).toBe('tomorrow 7:00 instead')
     await useMew.getState().pickChoice(offer.id, morning.id)
@@ -317,5 +319,75 @@ describe('ruling 3988: a bare hour is a guess, and the other half of the day is 
     const receipt = mewSaid().find((m) => m.body.startsWith('Done — '))!.body
     expect(receipt).toMatch(/^Done — today 19:00–20:00 is held for gym — "at 7" reads as 19:00/)
     expect(receipt).not.toMatch(/the other option/)
+  })
+
+  /* review of #292 (comment 8211830465) */
+  it('a stated morning is the morning, and the receipt holds no guess', async () => {
+    await boot(TUE(9))
+    await say('block gym at 7 tomorrow morning')
+    expect(own()).toEqual([`gym ${TOMORROW} 420 480`])
+    const receipt = mewSaid().find((m) => m.body.startsWith('Done — '))!.body
+    expect(receipt).toMatch(/^Done — Wednesday 7:00–8:00 is held for gym/)
+    expect(receipt).not.toMatch(/reads as/)
+  })
+
+  it('"at 2.30" is 14:30, said as a guess, with 2:30 one tap away', async () => {
+    await boot(TUE(9))
+    await say('block paperwork tomorrow at 2.30')
+    expect(own()).toEqual([`paperwork ${TOMORROW} 870 930`])
+    const receipt = mewSaid().find((m) => m.body.startsWith('Done — '))!.body
+    expect(receipt).toMatch(
+      /^Done — Wednesday 14:30–15:30 is held for paperwork — "at 2:30" reads as 14:30/
+    )
+    expect(receipt).toMatch(/the other option is one tap away on screen/)
+    const alt = chat()
+      .flatMap((m) => m.choices ?? [])
+      .find((c) => c.id === 'alt')!
+    expect(alt.label).toBe('tomorrow 2:30 instead')
+  })
+})
+
+describe('round of #287 (round-287.md, items 2 and 3)', () => {
+  const receipt = () => mewSaid().find((m) => m.body.startsWith('Done — '))!.body
+
+  it('a block in a later week says its date, and the count line stays for this week', async () => {
+    await boot(TUE(9))
+    await say('block 14:00 to 15:00 on june 15 for paperwork')
+    expect(receipt()).toMatch(/^Done — Monday 15 June 14:00–15:00 is held for paperwork/)
+    expect(receipt()).not.toMatch(/this week/)
+  })
+
+  it('a date in another year says the year', async () => {
+    await boot(TUE(9))
+    await say('block 14:00 to 15:00 on june 2 for paperwork')
+    expect(receipt()).toMatch(/^Done — Wednesday 2 June 2027 14:00–15:00 is held for paperwork/)
+  })
+
+  it('a block this week keeps its weekday and its count line', async () => {
+    await boot(TUE(9))
+    await say('block 14:00 to 15:00 friday for paperwork')
+    expect(receipt()).toMatch(/^Done — Friday 14:00–15:00 is held for paperwork/)
+    expect(receipt()).toMatch(/hour-plus work block this week\./)
+  })
+
+  it('said on a Saturday, next Tuesday is outside the week on screen and says its date', async () => {
+    await boot(new Date(2026, 5, 13, 9)) // Saturday, June 13
+    await say('block paperwork tuesday at 10am')
+    expect(receipt()).toMatch(/^Done — Tuesday 16 June 10:00–11:00 is held for paperwork/)
+  })
+
+  it('the other option is named once: on the line with its chips, and the receipt points to it', async () => {
+    await boot(TUE(16))
+    await say('block 14:00 to 15:00 today for paperwork')
+    expect(receipt()).toMatch(
+      /^Done — today 14:00–15:00 is held for paperwork — 14:00 has already passed today; the other option is one tap away on screen/
+    )
+    expect(receipt()).not.toMatch(/tomorrow 14:00–15:00/)
+    const offer = chat()
+      .filter((m) => m.choices?.length)
+      .at(-1)!
+    expect(offer.body).toBe(
+      'paperwork is held today 14:00–15:00, and tomorrow 14:00–15:00 is the other option.'
+    )
   })
 })

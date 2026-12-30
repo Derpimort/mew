@@ -756,7 +756,7 @@ describe('a seeded Tuesday morning', () => {
     await say('block 1h for interview with pooran today at 1:30pm')
     await say('block 15m for pooran prep today at 1:30pm')
     expect(lastDone().body).toMatch(
-      /note: it overlaps .*interview with pooran 13:30–14:30 \(fixed — it holds its time\); the other option is today \d+:\d\d–\d+:\d\d, one tap away on screen\.$/i
+      /note: it overlaps .*interview with pooran 13:30–14:30 \(fixed — it holds its time\); the other option is one tap away on screen\.$/i
     )
     /* the chip after it: the nearest clean slot, applied with one tap */
     expect(lastMsg().choices!.map((c) => c.appliesPreview ?? false)).toEqual([true, false])
@@ -1754,7 +1754,7 @@ describe('#323 — meals stay sane under packing/reshape', () => {
     // dinner at 18:15 sits two hours past the lunch as asked: sane, so no note and no chip
     expect(result).not.toMatch(/dinner (sits|lands)/i)
     expect(chat().some((m) => m.choices?.length && m.body.startsWith('Dinner is held'))).toBe(false)
-    expect(result).toMatch(/the other option is today \d+:\d\d–\d+:\d\d, one tap away on screen/)
+    expect(result).toMatch(/the other option is one tap away on screen/)
 
     // the lunch chip: its pick moves the same block into the noon window
     const offer = chat().find(
@@ -5079,7 +5079,7 @@ describe('tool-call activity cards (#282)', () => {
     const cards = toolCards()
     expect(cards).toHaveLength(1)
     expect(cards[0].tool).toMatchObject({ name: 'plan', verb: 'placing blocks', state: 'done' })
-    expect(cards[0].tool!.target).toContain('thursday')
+    expect(cards[0].tool!.target).toContain('Thursday')
     /* the receipt precedes the confirmation — strictly chronological */
     const c = chat()
     const replyIdx = c.findIndex((m) => m.role === 'mew' && /^Done — /.test(m.body))

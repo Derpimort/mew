@@ -14,7 +14,7 @@ const PARTS: Record<string, { start: number; end: number }> = {
 }
 
 const PRIVATE_WORDS =
-  /\b(walk|run|gym|yoga|swim|fitness|workout|exercise|lunch|dinner|family|partner|personal|kids?|friends?|groceries|errand|date|movie|read(ing)?)\b/i
+  /\b(walk|run|gym|yoga|swim|fitness|workout|exercise|lunch|dinner|family|(?:partner|personal|me)\s+time|kids?|friends?|groceries|errand|date|movie|read(ing)?)\b/i
 const HEALTH_WORDS = /\b(doctor|dentist|therapy|checkup|meditat|health)\b/i
 const REST_WORDS = /\b(rest|break|recover|nap|unwind|off)\b/i
 
@@ -206,6 +206,8 @@ interface Stated {
   next?: number
   flip?: [number, number]
   verbless?: boolean
+  /** "at 4:30" with no am/pm and an hour from 1 to 7: a guess, as "at 4" is */
+  halfDay?: boolean
 }
 function readStated(text: string, now: Date): Stated {
   const out: Stated = { rest: text }
@@ -266,6 +268,7 @@ function readStated(text: string, now: Date): Stated {
     if (+h <= (ap ? 12 : 23) && +m < 60) {
       out.start = (ap ? (+h % 12) + (ap === 'pm' ? 12 : 0) : +h) * 60 + +m
       out.rest = out.rest.replace(one[0], ' ')
+      if (!ap && +h >= 1 && +h <= 7 && /^at\b/i.test(one[0])) out.halfDay = true
     }
   }
   const f = out.rest.match(/\bfor\s+(\d+(?:\.\d+)?\s*(?:h|hours?|m|min|minutes?))\b/i)
@@ -324,7 +327,7 @@ function stripTimeWords(s: string): string {
       /\b(today|tomorrow|tonight|monday|tuesday|wednesday|thursday|friday|saturday|sunday|mon|tue|tues|wed|thu|thur|thurs|fri|sat|sun|morning|afternoon|evening)\b/gi,
       ' '
     )
-    .replace(/\bat\s+\d{1,2}(?::\d{2})?\s*(am|pm)?\b/gi, ' ')
+    .replace(/\bat\s+\d{1,2}(?::\d{2})?(?!\d)(?:\s*[ap]\.?m\b\.?)?/gi, ' ')
     .replace(/\b\d+(?:\.\d+)?\s*h(?:ours?)?\b/gi, ' ')
     .replace(/\b\d+\s*m(?:in(?:utes?)?)?\b/gi, ' ')
     .replace(/\bon\s*$/i, ' ')
@@ -566,9 +569,12 @@ function parsePlannerAsk(text: string, now: Date): ScheduleIntent | null {
   const topM = t.match(/^move\s+(.+?)\s+to\s+the\s+(top|bottom)\s+of\s+my\s+priorities$/i)
   /* a priority said as a fact: "work is my top priority", "work matters
      most", "work comes first" (task 73) */
-  const saidM =
-    t.match(/^(.+?)\s+(?:is|are)\s+my\s+(?:top|first|number\s+one)\s+priority$/i) ??
-    t.match(/^(.+?)\s+(?:matters?\s+most|comes?\s+first)$/i)
+  const said =
+    /^(?!(?:wh\w*|how|(?:every|some|no|any)(?:one|body|thing)|it|this|that|s?he|they|we|i|you|do|does|did|is|are|should|must|can|could|will|would)\b)/i
+  const saidM = said.test(t)
+    ? (t.match(/^(.+?)\s+(?:is|are)\s+my\s+(?:top|first|number\s+one)\s+priority$/i) ??
+      t.match(/^(.+?)\s+(?:matters?\s+most|comes?\s+first)$/i))
+    : null
   const move = saidM
     ? { match: saidM[1], rank: 'first', named: true }
     : wordM
@@ -1243,8 +1249,17 @@ export function parseCommand(text: string, now: Date): ScheduleIntent {
      grammar below, then attach it to an edit/remove result — the ONLY kinds a
      scope reaches (a scope word on anything else is ignored, harmlessly). */
   /* "2.30pm" is 2:30pm (ruling 3988) */
+  /* and a polite lead-in before the block verb ("may I block …", "could
+     you schedule …", "let's plan …") reads as the verb form (round of #287) */
   const { scope, text: scoped } = extractSeriesScope(
-    text.replace(/\b(\d{1,2})\.(\d\d)(\s*[ap]m)\b/gi, '$1:$2$3')
+    text
+      .replace(/\b(\d{1,2})\.(\d\d)(\s*[ap]m)\b/gi, '$1:$2$3')
+      /* "at 2.30" too: after "at", a dot is the minute mark (review of #292) */
+      .replace(/\bat\s+(\d{1,2})\.([0-5]\d)\b(?!\.\d)/gi, 'at $1:$2')
+      .replace(
+        /^\s*(?:(?:may|can|could)\s+(?:i|you)|please|i\s+want\s+to|i['’]d\s+like\s+to|let['’]?s)\s+(?:please\s+)?(?=(?:block|schedule|add|hold|plan)\b)/i,
+        ''
+      )
   )
   const cmd = parseCommandInner(scoped, now)
   return scope &&
@@ -1657,6 +1672,7 @@ function parseCommandInner(text: string, now: Date): ScheduleIntent {
         s
           .replace(new RegExp(EVENING_CUE.source, 'gi'), ' ')
           .replace(/\b(?:next|this)\s+(?=(?:mon|tue|wed|thu|fri|sat|sun)[a-z]*\b)/gi, ' ')
+          .replace(/\b(?:in\s+the|this)\s+(?=(?:morning|afternoon|evening)\b)/gi, ' ')
       if (forM && blockM) {
         title = stripTimeWords(stripAttentionWords(unEvening(forM[2]))) // "spec review tomorrow at 9" → "spec review"
         rest = forM[1]
@@ -1668,9 +1684,20 @@ function parseCommandInner(text: string, now: Date): ScheduleIntent {
       const dayOffset = st.offset ?? dayP?.offset
       /* a bare "at 1" to "at 7" is the afternoon, as a range reads, and a
          guess, so the other half of the day is the one tap (ruling 3988) */
+      /* … and a stated morning ("at 7 tomorrow morning", "at 7 a.m.") is the
+         morning; "at 4:30" is a guess as "at 4" is (review of #292) */
+      const morning = /\bmorning\b/i.test(clause)
       const bareAt =
-        st.start == null ? clause.match(/\bat\s+([1-7])\b(?![:.]\d|\s*[ap]m\b)/i) : null
-      const time = st.start ?? (bareAt ? +bareAt[1] * 60 + 720 : parseTime(clause))
+        st.start == null && !morning
+          ? clause.match(/\bat\s+([1-7])\b(?![:.]\d|\s*[ap]\.?m\b)/i)
+          : null
+      const halfDay = bareAt != null || (st.halfDay === true && !morning)
+      const time =
+        st.start != null
+          ? st.start + (halfDay ? 720 : 0)
+          : bareAt
+            ? +bareAt[1] * 60 + 720
+            : parseTime(clause)
       /* an evening cue with no clock time is the evening window (#117) */
       const evening = eveningM != null && time == null
       const part = evening ? null : parsePart(clause)
@@ -1704,7 +1731,7 @@ function parseCommandInner(text: string, now: Date): ScheduleIntent {
         ...(evening ? { window: 'evening' as const } : {}),
         ...(evening && /after\s+dinner/i.test(eveningM![0]) ? { afterDinner: true } : {}),
         ...(dayP?.aWeekOn ? { aWeekOn: true } : {}),
-        ...(bareAt ? { halfDay: true } : {}),
+        ...(halfDay ? { halfDay: true } : {}),
         /* "add" always makes a new block (task 73) */
         ...(blockM?.[1] === 'add' ? { fresh: true } : {}),
       })
