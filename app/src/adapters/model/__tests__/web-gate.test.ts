@@ -76,7 +76,7 @@ describe('which calls a turn that searched offers', () => {
   it('the lines say the change itself', () => {
     expect(offerLine('clear_blocks', { scope: 'week' })).toBe("clear the week's open blocks")
     expect(offerLine('clear_blocks', { scope: 'today' })).toBe("clear today's open blocks")
-    expect(offerLine('clear_blocks', {})).toBe('clear all upcoming open blocks')
+    expect(offerLine('clear_blocks', { scope: 'upcoming' })).toBe('clear all upcoming open blocks')
     const weekly = (count: number) =>
       offerLine('plan_blocks', {
         places: [

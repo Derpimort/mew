@@ -401,6 +401,13 @@ export function gate(
   exec: ToolExecutor
 ): { offered: string } | { input: unknown } | null {
   if (!exec.searched?.()) return null
+  /* task 78 (m7): a clear with no scope it reads clears nothing and asks
+     which, so it runs: an offer's line would name a clear the tap never makes */
+  if (
+    name === 'clear_blocks' &&
+    !['today', 'tomorrow', 'week', 'upcoming'].includes((input as { scope?: string })?.scope ?? '')
+  )
+    return null
   if (changesSomething(name, input)) {
     const line = offerLine(name, input, exec.today?.())
     exec.offer?.({ name, input, line, body: offerBody(line) })
