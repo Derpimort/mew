@@ -185,8 +185,19 @@ export interface OutboxLedger {
       of its marks). */
   brought(): Promise<Brought>
   /** Finish a put-back in one transaction: its marks in, the marks it drops
-      out, the retire and change times it sets, and the put-back done. */
+      out, the retire and change times it sets, what it dropped without a
+      mark, and the put-back done. */
   applyPutBack(p: PutBack): Promise<void>
+  /** The events the last put-back dropped without a mark, or null. */
+  dropped(): Promise<Dropped | null>
+}
+
+/** MEMORY S6b: the day events of another origin the last put-back dropped
+    here, for which brain and under which device's pages. */
+export interface Dropped {
+  brainKey: string
+  by: string
+  ids: string[]
 }
 
 /** MEMORY S6b: what the last restore brought, and for which brain. */
@@ -224,9 +235,14 @@ export interface PutBack {
       what the put-back itself retires and changes */
   retired: Record<string, number>
   changed: Record<string, number>
-  /** removal marks for the day events the backup brought that the snapshot
-      lacks, so no merged read brings them back (MERGED DAY RULES c) */
+  /** removal marks for the day events this device made that the backup
+      brought and the snapshot lacks, so no merged read brings them back
+      (MERGED DAY RULES c) */
   removed?: EventMark[]
+  /** the day events of another origin the backup brought and the snapshot
+      lacks: dropped here without a mark, so only a page of another device
+      brings them back, never this device's own as the restore left it */
+  dropped?: Dropped
   /** the snapshot's memory ids, printed: after a reload on the web (the
       snapshot is gone), local memory that matches says its import landed */
   memory?: string
@@ -266,6 +282,8 @@ const SYNC_STATE_KEY = 'brainSyncState'
 const KEPT_KEY = 'brainKept'
 /** kv key of the put-back under way (MEMORY S6b) */
 const PUT_BACK_KEY = 'brainPutBack'
+/** kv key of what the last put-back dropped without a mark (MEMORY S6b) */
+const DROPPED_KEY = 'brainPutBackDropped'
 /** kv key of the pages the last restore brought, by refId (MEMORY S6b) */
 const BROUGHT_KEY = 'brainRestoreBrought'
 
@@ -478,11 +496,15 @@ export function createMemoryOutboxLedger(t: OutboxTables): OutboxLedger & {
     async brought() {
       return (tables.kv.get(BROUGHT_KEY) as Brought | undefined) ?? { brainKey: null, refs: [] }
     },
+    async dropped() {
+      return (tables.kv.get(DROPPED_KEY) as Dropped | null | undefined) ?? null
+    },
     async applyPutBack(p) {
       for (const u of p.unmark) tables.dirty.delete(rowKey(u.brainKey, u.slug))
       for (const u of p.unbase) tables.base.delete(rowKey(u.brainKey, u.slug))
       putMarks(p.marks)
       writeEventMarks(p.removed ?? [])
+      tables.kv.set(DROPPED_KEY, p.dropped ?? null)
       tables.kv.set(RETIRED_KEY, { ...p.retired })
       tables.kv.set(CHANGED_KEY, { ...p.changed })
       tables.kv.delete(PUT_BACK_KEY)
@@ -683,12 +705,16 @@ export function createDexieOutboxLedger(): OutboxLedger {
         }
       )
     },
+    async dropped() {
+      return ((await db.kv.get(DROPPED_KEY))?.value as Dropped | null | undefined) ?? null
+    },
     async applyPutBack(p) {
       await db.transaction('rw', [db.brainDirty, db.brainBase, db.kv], async () => {
         await db.brainDirty.bulkDelete(p.unmark.map((u): [string, string] => [u.brainKey, u.slug]))
         await db.brainBase.bulkDelete(p.unbase.map((u): [string, string] => [u.brainKey, u.slug]))
         await putMarks(p.marks)
         await writeEventMarks(p.removed ?? [])
+        await db.kv.put({ key: DROPPED_KEY, value: p.dropped ?? null })
         await db.kv.put({ key: RETIRED_KEY, value: { ...p.retired } })
         await db.kv.put({ key: CHANGED_KEY, value: { ...p.changed } })
         await db.kv.delete(PUT_BACK_KEY)

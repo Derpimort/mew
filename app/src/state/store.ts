@@ -427,13 +427,30 @@ interface RestoreSnapshot {
   times: LedgerTimes | null
   /** null until the restore it belongs to is done */
   since: SinceRestore | null
+  /** for the copy a put-back keeps: what it set aside, in counts, said when
+      "bring it back" brings it ('' when not known) */
+  what: string
+}
+
+/** A row as text with its keys sorted, so the same row prints the same
+    however it was built (a row read back from a brain page has its keys in
+    another order). */
+function sortedJson(v: unknown): string {
+  if (v === null || typeof v !== 'object') return JSON.stringify(v) ?? 'null'
+  if (Array.isArray(v)) return `[${v.map((x) => sortedJson(x ?? null)).join(',')}]`
+  const o = v as Record<string, unknown>
+  return `{${Object.keys(o)
+    .filter((k) => o[k] !== undefined)
+    .sort()
+    .map((k) => `${JSON.stringify(k)}:${sortedJson(o[k])}`)
+    .join(',')}}`
 }
 
 /** Each row's print (FNV-1a over its JSON), by id. */
 function printRows(rows: readonly { id: string }[]): Record<string, string> {
   const out: Record<string, string> = {}
   for (const row of rows) {
-    const text = JSON.stringify(row)
+    const text = sortedJson(row)
     let h = 0x811c9dc5
     for (let i = 0; i < text.length; i++) h = Math.imul(h ^ text.charCodeAt(i), 0x01000193)
     out[row.id] = (h >>> 0).toString(36)
@@ -443,9 +460,19 @@ function printRows(rows: readonly { id: string }[]): Record<string, string> {
 
 /** The chat messages after the restore line (by time, when that line is no
     longer loaded). */
+/** The chat messages since the restore line, yours and MEW's, by time: a
+    reload orders chat by time, and lines of the same moment may change places.
+    A nudge is left out: a restore and a put-back replace chat, so hydrate
+    posts today's nudges again where their card is gone, with nothing anyone
+    did. So is the line a tap on "put it back" asks with. */
 function chatAfter(chat: readonly ChatMessage[], since: SinceRestore): number {
-  const at = chat.findIndex((m) => m.id === since.msg)
-  return at >= 0 ? chat.length - at - 1 : chat.filter((m) => m.ts > since.at).length
+  return chat.filter(
+    (m) =>
+      m.ts > since.at &&
+      m.id !== since.msg &&
+      m.role !== 'nudge' &&
+      !m.choices?.some((c) => c.id.startsWith(SET_ASIDE))
+  ).length
 }
 
 /** How many rows were added, changed or removed between two prints. */
@@ -470,7 +497,12 @@ async function snapshotFor(
   try {
     const got = JSON.parse(json) as {
       memory?: MemoryEvent[]
-      restoreSnapshot?: { id?: string; times?: LedgerTimes | null; since?: SinceRestore }
+      restoreSnapshot?: {
+        id?: string
+        times?: LedgerTimes | null
+        since?: SinceRestore
+        what?: string
+      }
     }
     if (got.restoreSnapshot?.id !== id) return null
     return {
@@ -478,6 +510,7 @@ async function snapshotFor(
       memory: got.memory ?? [],
       times: got.restoreSnapshot.times ?? null,
       since: got.restoreSnapshot.since ?? null,
+      what: got.restoreSnapshot.what ?? '',
     }
   } catch {
     return null
@@ -2165,8 +2198,17 @@ export const useMew = create<MewState>((set, get) => {
      imported, then the ledger's part and the send. */
   let puttingBack: Promise<void> | null = null
 
-  function putBackLine(kept: boolean, aside = false): string {
-    const keptLine = aside ? ' What changed since is kept, and one tap brings it back.' : ''
+  /** `aside`: where the copy of what changed since is kept (a path on the
+      desktop, `memory` until MEW closes, `tab` while this tab stays open),
+      or false when nothing was set aside. */
+  function putBackLine(kept: boolean, aside: false | 'tab' | 'memory' | string = false): string {
+    const keptLine = !aside
+      ? ''
+      : aside === 'tab'
+        ? ' What changed since is kept while this tab stays open, and one tap brings it back.'
+        : aside === 'memory'
+          ? ' What changed since is kept until MEW closes, and one tap brings it back.'
+          : ` What changed since is kept in ${aside}, and one tap brings it back.`
     if (!kept) return `Put back: your data is as it was before the restore.${keptLine}`
     const status = brainRecordsStatus()
     if (status?.phase === 'read-only')
@@ -2178,54 +2220,61 @@ export const useMew = create<MewState>((set, get) => {
 
   /** The local data now, printed, for what a put-back would set aside. Memory
       counts only this device's rows: what syncs in from another device is
-      the brain's, and a put-back keeps it. */
+      the brain's, and a put-back keeps it. A row prints without its `by`:
+      the outbox stamping this device on a restored row changes nothing the
+      owner made. */
   function printsNow(): Omit<SinceRestore, 'at' | 'msg'> {
     const s = get()
     const me = records.origin().by
     return {
       blocks: printRows(s.blocks),
       captures: printRows(s.captures),
-      memory: printRows(s.memory.filter((e) => !me || !e.by || e.by === me)),
+      memory: printRows(
+        s.memory.filter((e) => !me || !e.by || e.by === me).map(({ by: _by, ...row }) => row)
+      ),
     }
   }
 
   /** What a put-back of `snap` sets aside: what changed here since its
-      restore, counted (null when the restore never finished saying so). With
-      brain records on, memory counts the changes not yet in the brain:
-      the ones that reached it come back with the next sync. */
-  async function setAsideSince(snap: RestoreSnapshot) {
+      restore finished, counted (null when the restore never finished saying
+      so). Memory counts this device's own rows changed since, with brain
+      records on too: a change that reached the brain can still be one the
+      put-back dates over, and the copy keeps it either way. What the restore
+      itself queued for the brain is no change since. */
+  function setAsideSince(snap: RestoreSnapshot) {
     const since = snap.since
     if (!since) return null
     const now = printsNow()
-    const kept = brainRecordsOn() && snap.times !== null
     return {
       blocks: printsChanged(since.blocks, now.blocks),
       captures: printsChanged(since.captures, now.captures),
       chat: chatAfter(get().chat, since),
-      memory: kept ? await records.waitingSince(since.at) : printsChanged(since.memory, now.memory),
-      kept,
+      memory: printsChanged(since.memory, now.memory),
     }
   }
 
+  /** What a put-back sets aside, in counts: "1 block and 2 chat messages". */
+  function asideWhat(aside: ReturnType<typeof setAsideSince>): string {
+    if (!aside) return ''
+    const n = (count: number, one: string) =>
+      count ? [`${count} ${one}${count === 1 ? '' : 's'}`] : []
+    const parts = [
+      ...n(aside.blocks, 'block'),
+      ...n(aside.captures, 'capture'),
+      ...n(aside.chat, 'chat message'),
+      ...n(aside.memory, 'memory change'),
+    ]
+    return parts.length > 1
+      ? `${parts.slice(0, -1).join(', ')} and ${parts.at(-1)}`
+      : (parts[0] ?? '')
+  }
+
   /** The line a tap gets when a put-back would set something aside. */
-  function setAsideLine(aside: Awaited<ReturnType<typeof setAsideSince>>): string {
-    const where = isTauri() ? ` in ${restoreSnapshotPath('put-back')}` : ''
-    const n = (count: number, one: string, many = `${one}s`) =>
-      count ? [`${count} ${count === 1 ? one : many}`] : []
-    const all = (parts: string[]) =>
-      parts.length > 1 ? `${parts.slice(0, -1).join(', ')} and ${parts.at(-1)}` : (parts[0] ?? '')
-    const what = aside
-      ? all([
-          ...n(aside.blocks, 'block'),
-          ...n(aside.captures, 'capture'),
-          ...n(aside.chat, 'chat message'),
-          ...n(
-            aside.memory,
-            aside.kept ? 'memory change not yet in your brain' : 'memory change',
-            aside.kept ? 'memory changes not yet in your brain' : 'memory changes'
-          ),
-        ])
-      : ''
+  function setAsideLine(aside: ReturnType<typeof setAsideSince>): string {
+    const where = isTauri()
+      ? ` in ${restoreSnapshotPath('put-back')}`
+      : ', for as long as this tab stays open'
+    const what = asideWhat(aside)
     return `Putting it back sets aside what changed here since the restore${what ? `: ${what}` : ''}. I keep a copy of that first${where}, and one tap brings it back.`
   }
 
@@ -2248,12 +2297,17 @@ export const useMew = create<MewState>((set, get) => {
       try {
         const snap = await snapshotFor(id, get().restoreSnapshot)
         if (!snap) return dropPutBackChip(msgId)
-        const aside = await setAsideSince(snap)
+        const aside = setAsideSince(snap)
         const changed = !aside || aside.blocks + aside.captures + aside.chat + aside.memory > 0
         if (changed && !confirmed) {
           post([
             choicesMsg(setAsideLine(aside), [
-              { id: `${SET_ASIDE}${id}`, label: 'put it back', reply: 'put it back' },
+              {
+                id: `${SET_ASIDE}${id}`,
+                label: 'put it back',
+                reply: 'put it back',
+                lasting: true,
+              },
             ]),
           ])
           return
@@ -2261,10 +2315,11 @@ export const useMew = create<MewState>((set, get) => {
         const asideId = uid()
         const asideJson = JSON.stringify({
           ...(JSON.parse(await storage.exportJson()) as Record<string, unknown>),
-          restoreSnapshot: { id: asideId, times: null },
+          restoreSnapshot: { id: asideId, times: null, what: asideWhat(aside) },
         })
         set({ putBackSnapshot: { id: asideId, json: asideJson } })
-        await writeRestoreSnapshot(asideJson, 'put-back')
+        const wrote = await writeRestoreSnapshot(asideJson, 'put-back')
+        const keptAt = wrote === null ? 'tab' : wrote ? restoreSnapshotPath('put-back') : 'memory'
         const kept = brainRecordsOn() && snap.times !== null
         if (kept) await records.planPutBack(id, snap.memory, snap.times!)
         await storage.importJson(snap.json)
@@ -2274,8 +2329,13 @@ export const useMew = create<MewState>((set, get) => {
         get().tick()
         post([
           changed
-            ? choicesMsg(putBackLine(kept, true), [
-                { id: `${BRING_BACK}${asideId}`, label: 'bring it back', reply: 'bring it back' },
+            ? choicesMsg(putBackLine(kept, keptAt), [
+                {
+                  id: `${BRING_BACK}${asideId}`,
+                  label: 'bring it back',
+                  reply: 'bring it back',
+                  lasting: true,
+                },
               ])
             : mewMsg(putBackLine(kept)),
         ])
@@ -2287,11 +2347,67 @@ export const useMew = create<MewState>((set, get) => {
   }
 
   /** A tap on "bring it back": what a put-back set aside comes back as a
-      restore of that copy, with its own way back. */
+      restore of that copy, with its own line and its own way back. */
   async function bringBack(msgId: string, id: string) {
     const snap = await snapshotFor(id, get().putBackSnapshot, 'put-back')
     if (!snap) return dropPutBackChip(msgId)
-    await get().importData(snap.json)
+    await restoreFrom(
+      snap.json,
+      (brain) =>
+        `Brought back what the put-back set aside${snap.what ? `: ${snap.what}` : ''}.${brain ? ` ${brain}` : ''}`
+    )
+  }
+
+  /** While a way back from a restore is open, the typed words for it: its
+      tap, also after other messages. "undo that" stays the last change's. */
+  const TYPED_WAY_BACK = /^(?:put it back|undo the restore)[.!]?$/i
+  function typedWayBack(text: string): { msgId: string; choiceId: string } | null {
+    if (!TYPED_WAY_BACK.test(text.replace(/\s+/g, ' '))) return null
+    const chat = get().chat
+    for (let i = chat.length - 1; i >= 0; i--) {
+      const msg = chat[i]
+      const chip = msg.choices?.find((c) => c.id.startsWith(PUT_BACK) || c.id.startsWith(SET_ASIDE))
+      if (chip && choicesActive(chat, msg)) return { msgId: msg.id, choiceId: chip.id }
+    }
+    return null
+  }
+
+  /** Restore `json` with a way back: a snapshot of the local data first,
+      then the import, the brain's part, and one line with "put it back".
+      `say` gives that line's words, handed the brain's part of it. */
+  async function restoreFrom(json: string, say: (brain: string | null) => string) {
+    /* MEMORY S6b: the way back, kept before the import: the local copy as
+       it is now, with the brain ledger's times */
+    const kept = brainRecordsOn()
+    const id = uid()
+    const times = kept ? await records.times().catch(() => null) : null
+    const before = JSON.parse(await storage.exportJson()) as Record<string, unknown>
+    const snapshot = JSON.stringify({ ...before, restoreSnapshot: { id, times } })
+    set({ restoreSnapshot: { id, json: snapshot } })
+    await writeRestoreSnapshot(snapshot)
+    await storage.importJson(json)
+    await get().hydrate()
+    /* MEMORY S3: the brain gets the restored copy as new; nothing is retired */
+    if (kept) await records.restored().catch(() => {})
+    get().tick()
+    /* MEMORY S6: where the brain keeps memory, say where its pages stand */
+    const status = kept ? brainRecordsStatus() : null
+    const brain = !status
+      ? null
+      : status.phase === 'read-only'
+        ? `Your brain holds memory from a newer MEW, so I keep this restore here until this app updates.`
+        : status.phase === 'kept' && status.waiting === 0
+          ? `Your brain's pages for these records now match this backup.`
+          : `Your brain's pages for these records follow as soon as it answers.`
+    const line = choicesMsg(say(brain), [
+      { id: `${PUT_BACK}${id}`, label: 'put it back', reply: 'put it back', lasting: true },
+    ])
+    post([line])
+    /* what changes from here on is what a put-back would set aside */
+    const since: SinceRestore = { at: line.ts, msg: line.id, ...printsNow() }
+    const done = JSON.stringify({ ...before, restoreSnapshot: { id, times, since } })
+    set({ restoreSnapshot: { id, json: done } })
+    await writeRestoreSnapshot(done)
   }
 
   /** At start: a put-back cut off partway is finished; one whose snapshot
@@ -8308,6 +8424,10 @@ export const useMew = create<MewState>((set, get) => {
          same path as the tap, #94's pick-time re-check included — never a new
          ask or a thought for the inbox */
       syncTurnClock() // #96: one today for the parse, the executors and the model
+      /* MEMORY S6b: "put it back" or "undo the restore" while a restore's way
+         back is open is its tap, whatever was said since */
+      const wayBack = typedWayBack(trimmed)
+      if (wayBack) return get().pickChoice(wayBack.msgId, wayBack.choiceId)
       const typed = typedRemoveAnswer(get().chat, trimmed, get().nowMs)
       if (typed && 'choiceId' in typed) return get().pickChoice(typed.msgId, typed.choiceId)
       /* #139: any live chip, typed exactly as it reads on screen, is that chip's
@@ -10307,40 +10427,17 @@ export const useMew = create<MewState>((set, get) => {
     },
 
     async importData(json: string) {
-      /* MEMORY S6b: the way back, kept before the import: the local copy as
-         it is now, with the brain ledger's times */
-      const kept = brainRecordsOn()
-      const id = uid()
-      const times = kept ? await records.times().catch(() => null) : null
-      const before = JSON.parse(await storage.exportJson()) as Record<string, unknown>
-      const snapshot = JSON.stringify({ ...before, restoreSnapshot: { id, times } })
-      set({ restoreSnapshot: { id, json: snapshot } })
-      await writeRestoreSnapshot(snapshot)
-      await storage.importJson(json)
-      await get().hydrate()
-      /* MEMORY S3: the brain gets the restored copy as new; nothing is retired */
-      if (kept) await records.restored().catch(() => {})
-      get().tick()
-      /* MEMORY S6: where the brain keeps memory, say where its pages stand */
-      const status = kept ? brainRecordsStatus() : null
-      const body = !status
-        ? `Restored — the week, captures, chat, and memory are back. Keys stay per-device; check Settings if the brain needs one.`
-        : `Restored. ${
-            status.phase === 'read-only'
-              ? `Your brain holds memory from a newer MEW, so I keep this restore here until this app updates.`
-              : status.phase === 'kept' && status.waiting === 0
-                ? `Your brain's pages for these records now match this backup.`
-                : `Your brain's pages for these records follow as soon as it answers.`
-          } The week, captures, chat, and memory are back; keys stay per-device, so check Settings if the brain needs one.`
-      const line = choicesMsg(body, [
-        { id: `${PUT_BACK}${id}`, label: 'put it back', reply: 'put it back' },
-      ])
-      post([line])
-      /* what changes from here on is what a put-back would set aside */
-      const since: SinceRestore = { at: line.ts, msg: line.id, ...printsNow() }
-      const done = JSON.stringify({ ...before, restoreSnapshot: { id, times, since } })
-      set({ restoreSnapshot: { id, json: done } })
-      await writeRestoreSnapshot(done)
+      /* a file that reads as no backup changes nothing, before any snapshot
+         is kept, so an earlier restore's way back stays as it was */
+      if (!readsAsBackup(json)) {
+        post([mewMsg(NOT_A_BACKUP)])
+        return
+      }
+      await restoreFrom(json, (brain) =>
+        !brain
+          ? `Restored — the week, captures, chat, and memory are back. Keys stay per-device; check Settings if the brain needs one.`
+          : `Restored. ${brain} The week, captures, chat, and memory are back; keys stay per-device, so check Settings if the brain needs one.`
+      )
     },
 
     importIcs(fileName: string, text: string) {
@@ -10862,6 +10959,20 @@ function listShort(parts: string[]): string {
   return parts.length > 3
     ? `${parts.slice(0, 2).join(', ')} and ${parts.length - 2} more`
     : parts.join(', ')
+}
+
+/** The one line a restore of a file that holds no MEW backup gets. */
+const NOT_A_BACKUP =
+  'Your week stays just as it was. To restore, pick a MEW backup: the .json that "download" under Backup & restore saves, with your blocks and memory in it.'
+
+/** Whether `json` reads as a backup at all: JSON text holding one object. */
+function readsAsBackup(json: string): boolean {
+  try {
+    const got: unknown = JSON.parse(json)
+    return typeof got === 'object' && got !== null && !Array.isArray(got)
+  } catch {
+    return false
+  }
 }
 
 /** #90: "a", "a and b", "a, b and c", "a, b and 2 more" — a short, human list */

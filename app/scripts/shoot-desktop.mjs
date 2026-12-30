@@ -6,7 +6,7 @@
    instead of sitting out the 30s coalescer).
    Owns canon: shots/desktop-1-restore-offer.png · shots/desktop-2-settings-row.png ·
                shots/desktop-3-restored.png, and the way back (MEMORY S6b): the ask,
-               the put-back and its "bring it back", each also in the white theme
+               the put-back, and what "bring it back" says, each also in the white theme
    Usage: node scripts/shoot-desktop.mjs [baseUrl]  (default http://localhost:5199) */
 
 import {
@@ -129,40 +129,88 @@ const bothThemes = async (name) => {
 }
 await bothThemes('desktop-3-restored')
 
-/* 3b · something changed since the restore (a line from MEW): the tap says
-   what it would set aside and waits for one more tap */
-await page.evaluate(() => window.__mewSay?.('Your 13:00 block is next: deep work.', 'mew'))
-await page.locator('.chip-choices button', { hasText: 'put it back' }).first().click()
+/* where focus is after a way-back tap (MEMORY S6b): the newest line's chip,
+   or the composer when that line offers none; never the page itself */
+const focusedOn = () =>
+  page.evaluate(() => {
+    const el = document.activeElement
+    if (!el || el === document.body) return 'body'
+    if (el.matches('.prompt-card textarea')) return 'composer'
+    const rows = [...document.querySelectorAll('.log [data-msg]')]
+    const row = el.closest('[data-msg]')
+    return `${row && row === rows.at(-1) ? 'newest' : 'older'}: ${el.getAttribute('aria-label')}`
+  })
+const focusLands = async (where, what) =>
+  check(!!(await until(async () => (await focusedOn()) === where, 3000)), what)
+const wayBack = (label) => page.locator('.chip-choices button', { hasText: label })
+
+/* 3a · the owner says something: the way back stays open through it */
+const rows = await page.locator('.log [data-msg]').count()
+await say(page, 'hello there')
+await until(async () => (await page.locator('.log [data-msg]').count()) >= rows + 2, 8000)
+check(
+  await wayBack('put it back').first().isEnabled(),
+  'after a message of yours, "put it back" stays live'
+)
+
+/* 3b · the tap says what it would set aside, your message counted, and
+   waits for one more tap, which takes focus */
+await wayBack('put it back').first().click()
 const asked = await until(
   async () =>
-    (await page.textContent('.session-scroll'))?.includes(
-      'Putting it back sets aside what changed here since the restore: 1 chat message.'
+    /Putting it back sets aside what changed here since the restore: \d+ chat messages\. I keep a copy of that first in Documents\/MEW\/mew-backup-before-put-back\.json/.test(
+      (await page.textContent('.session-scroll')) ?? ''
     ),
   8000
 )
 check(!!asked, 'a tap after a change names what it sets aside, in counts')
-check(
-  (await page.locator('.chip-choices button', { hasText: 'put it back' }).count()) === 2,
-  'the line offers one confirming "put it back"'
-)
+check((await wayBack('put it back').count()) === 2, 'the line offers one confirming "put it back"')
+await focusLands('newest: choose put it back', 'after the ask, focus is on its confirming chip')
 await bothThemes('desktop-3b-ask')
 
 /* 3c · the confirming tap keeps a copy of that first, then puts it back */
-await page.locator('.chip-choices button', { hasText: 'put it back' }).last().click()
+await wayBack('put it back').last().click()
 const putBack = await until(
-  async () => (await page.textContent('.session-scroll'))?.includes('Put back: your data'),
+  async () =>
+    (await page.textContent('.session-scroll'))?.includes(
+      'What changed since is kept in Documents/MEW/mew-backup-before-put-back.json, and one tap brings it back.'
+    ),
   8000
 )
-check(!!putBack, 'put it back → "Put back:" in chat')
+check(!!putBack, 'put it back → "Put back:" in chat, saying where the copy is kept')
 const aside = await page.evaluate(
   () => window.__tauri.files.get('MEW/mew-backup-before-put-back.json') ?? ''
 )
 check(aside.includes('the restored block'), 'what it set aside is on disk')
-check(
-  (await page.locator('.chip-choices button', { hasText: 'bring it back' }).count()) === 1,
-  'the put-back offers one "bring it back"'
-)
+check((await wayBack('bring it back').count()) === 1, 'the put-back offers one "bring it back"')
+await focusLands('newest: choose bring it back', 'after the put-back, focus is on "bring it back"')
 await bothThemes('desktop-3b-put-back')
+
+/* 3d · "bring it back" answers with its own line and its own way back */
+await wayBack('bring it back').click()
+const brought = await until(
+  async () =>
+    /Brought back what the put-back set aside: \d+ chat messages\./.test(
+      (await page.textContent('.session-scroll')) ?? ''
+    ),
+  8000
+)
+check(!!brought, '"bring it back" says what came back')
+await focusLands(
+  'newest: choose put it back',
+  'after "bring it back", focus is on its "put it back"'
+)
+await bothThemes('desktop-3d-brought-back')
+
+/* 3e · with nothing changed since, the tap puts back at once: no chip on
+   that line, so focus goes to the composer */
+await wayBack('put it back').last().click()
+await until(
+  async () =>
+    ((await page.textContent('.session-scroll')) ?? '').split('Put back: your data').length > 2,
+  8000
+)
+await focusLands('composer', 'after a put-back with nothing set aside, focus is on the composer')
 
 /* 4 · a change marks the snapshot dirty; the close request flushes it to disk */
 const before = await page.evaluate(() => window.__tauri.writes)

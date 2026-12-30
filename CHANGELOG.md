@@ -121,10 +121,14 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
 - A restore now keeps a way back. MEW saves your data as it is just before it imports a backup (on
   the desktop to Documents/MEW/mew-backup-before-restore.json, replaced by the next restore; in the
   browser until a reload), and one tap on "put it back" returns your data and your brain's pages to
-  how they stood, and the next sync keeps them that way. Another device's history in that backup
-  stays whole. When anything changed since the restore, the tap says what it would set aside and
-  takes one more tap; it keeps a copy of that first (Documents/MEW/mew-backup-before-put-back.json),
-  and one tap brings it back. A put-back cut off partway finishes on the next tap or the next start.
+  how they stood, and the next sync keeps them that way. The chip stays ready while you keep
+  chatting, and typing "put it back" or "undo the restore" does the same. Another device's history
+  in that backup stays whole: each device decides about its own events. When anything changed
+  since the restore, the tap says what it would set aside and takes one more tap; it keeps a copy
+  of that first (on the desktop in Documents/MEW/mew-backup-before-put-back.json; in the browser
+  while the tab stays open), and one tap brings it back and says what came back. A file that is not
+  a backup leaves everything as it was, the way back included, and MEW says so in one line. A
+  put-back cut off partway finishes on the next tap or the next start.
 - Your brain's pages now give MEW only what belongs on them: a day's page that day's events, a
   week's page that week's summaries. A rule comes in only from its own page, with the line that
   names it and "undo that", so a rule you let go stays let go. An event that another device's page
