@@ -11,7 +11,7 @@
    Every term is zero when no planner rule applies, so with no planner prefs
    the scorer's ranking is byte-identical to before this slice. */
 
-import { dowOf, ledgerLine, minutesOn, spanText, type BudgetSpec } from './ledger'
+import { countsFor, dowOf, ledgerLine, minutesOn, spanText, type BudgetSpec } from './ledger'
 import { matchesPref } from './prefs'
 import { rankOf } from './planPrefs'
 import { fmtTime, fromDayKey, weekKeys } from './time'
@@ -83,7 +83,10 @@ export function plannerTermsFor(
   if (!prefs.some((p) => p.spec || p.kind === 'ordering')) return null
   const anchor = specOf(prefs, 'anchor', q.title)
   const flex = specOf(prefs, 'flex', q.title)
-  const budget = specOf(prefs, 'budget', q.title)
+  /* task 158: a budget speaks for the item it would count, so a budget named
+     for a tag weighs every item that carries the tag, and no other */
+  const counted = prefs.find((p) => p.spec?.t === 'budget' && countsFor(p.match)(q))
+  const budget = counted && { match: counted.match, spec: counted.spec as BudgetSpec }
   const stop = q.tag === 'work' ? workStopMin(prefs) : null
   const order = orderFor(q.title, prefs)
   const terms: PlannerTerms = {
