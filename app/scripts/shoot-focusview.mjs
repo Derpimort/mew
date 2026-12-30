@@ -1425,7 +1425,22 @@ const ghostCount = (selector) => ghostPage.locator(selector).count()
    moved under the still pointer: the learn offer posts on whichever 5 s tick
    first finds one, quiet hours do not hold it, and the chip slid out from
    under the pointer, which took the picture away as a real pointer's leave
-   does ('a ghost carries text'; 1.01:1). */
+   does ('a ghost carries text'; 1.01:1). The ghosts must be whole after the
+   read as well as before it, or a re-render during the shot is kept. And a
+   picture gone while the chip held still under the pointer and the chat did
+   not move is the app's: that fails at once, with no read again. */
+const isWhole = ([drawn, said]) => {
+  const shown = [...document.querySelectorAll(drawn)]
+  const text = said ? [...document.querySelectorAll(said)] : shown
+  return (
+    shown.length > 0 &&
+    text.length > 0 &&
+    (!said || text.every((element) => element.textContent.trim() !== '')) &&
+    shown.every((ghost) =>
+      ghost.getAnimations({ subtree: true }).every((a) => a.playState !== 'running')
+    )
+  )
+}
 const OFF = 'not under the pointer'
 const chipAt = (chip) =>
   chip.evaluate(
@@ -1439,39 +1454,27 @@ const chipAt = (chip) =>
 const readWhole = async (chip, ghosts, words, read) => {
   for (let tries = 1; ; tries += 1) {
     await chip.hover()
-    const whole = await ghostPage
-      .waitForFunction(
-        ([drawn, said]) => {
-          const shown = [...document.querySelectorAll(drawn)]
-          const text = said ? [...document.querySelectorAll(said)] : shown
-          return (
-            shown.length > 0 &&
-            text.length > 0 &&
-            (!said || text.every((element) => element.textContent.trim() !== '')) &&
-            shown.every((ghost) =>
-              ghost.getAnimations({ subtree: true }).every((a) => a.playState !== 'running')
-            )
-          )
-        },
-        [ghosts, words],
-        { timeout: 3000 }
-      )
-      .then(
-        () => true,
-        () => false
-      )
+    const whole = await ghostPage.waitForFunction(isWhole, [ghosts, words], { timeout: 3000 }).then(
+      () => true,
+      () => false
+    )
     const before = await chipAt(chip)
     /* a chip still under the pointer whose ghosts never come whole is the app's */
     assert(whole || before === OFF, `the hovered chip's ghosts are whole within 3 s (${ghosts})`)
     let after = before
+    let wholeAfter = false
     if (whole) {
       const result = await read()
       after = await chipAt(chip)
-      if (before === after && after !== OFF && (await ghostCount(ghosts)) > 0) return result
+      wholeAfter = await ghostPage.evaluate(isWhole, [ghosts, words])
+      const held = before === after && after !== OFF
+      if (whole && wholeAfter && held) return result
+      assert(!held || (await ghostCount(ghosts)) > 0, `a held hover lost its picture (${ghosts})`)
     }
     assert(tries < 3, `the chat moved under the pointer on ${tries} reads (${before}; ${after})`)
     console.log(
-      `ghost read ${tries} did not hold, read again: ${before}; then ${after} (${ghosts})`
+      `ghost read ${tries} did not hold, read again: ${before}; then ${after}` +
+        `${wholeAfter ? '' : ', not whole'} (${ghosts})`
     )
     await away()
   }
