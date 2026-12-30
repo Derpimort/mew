@@ -457,6 +457,11 @@ export interface MemoryEvent {
       (MEMORY S4), not the owner's own "not a rule". It travels with the row,
       so a restore onto another machine still reads it as the brain's */
   letGo?: true
+  /** task 185: a row of the sample history 2026.9.0's first-run seed wrote
+      (domain/sampleHistory). It stays on this device: on no brain page, kept
+      raw by the fold, and in every backup, until the owner sends it too. It
+      travels with the row, as `letGo` does. */
+  sample?: true
   /* weekly_summary payload */
   summary?: {
     completed: number
@@ -641,6 +646,10 @@ export interface Settings {
   brainRecords?: boolean
   /** MEMORY S6: MEW has asked once whether your own gbrain keeps its memory */
   brainRecordsAsked?: boolean
+  /** task 185: the owner tapped "send them too", so the sample history an
+      earlier MEW started this profile with goes to the brain as theirs, and
+      no later start marks it again. A profile key: it follows the memory. */
+  sampleSent?: true
   /** Backfill ledger (#249), machine state like dismissedEvents — not a
       preference. Per-brain watermark: the newest event ts that brain has
       already been OFFERED (live dispatch or replay), keyed by

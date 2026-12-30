@@ -266,9 +266,24 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   plan's model) and whether its tool server runs stay as they are here, and a backup from a MEW made
   before web research leaves this device's choice. A backup that carries web research brings its
   choice. The restore's line names the settings that stayed.
+- A restore lands whole while MEW keeps working. A Settings change, a calendar you disconnect, a
+  nudge or a new day's series fill that comes while it lands is laid on the restored settings and
+  week, once, and a calendar sync waits for it and then runs on the restored calendars. A desktop
+  start offers a backup on the untouched sample week only, and finds an offer still open however
+  long the chat has grown since.
 - On the desktop, MEW runs once. Opening it again while it sits in the tray (the Start menu, a
   shortcut, the Dock, or the installer's "run now") brings the running window forward, and your
   brain keeps one MEW reading and writing it.
+- Quitting MEW from the tray or the macOS app menu writes the backup that waits first, then stops
+  MEW's brain and Claude Code, so nothing of MEW's keeps running after it. Installing an update does
+  the same before the installer starts. A Windows shutdown or a Quit from the macOS Dock stops them
+  too, and there the backup is the copy MEW last wrote. On Windows, ending MEW from Task Manager ends
+  its brain and Claude Code with it.
+- The sample history MEW 2026.9 and 2026.12 started each new profile with stays on this device when
+  your memory moves into your brain. The move, a second device joining the same brain and the
+  catch-up at connect leave those entries out; the overnight summary keeps them as they are; every
+  backup keeps them. One line at the move says how many entries stay, and "send them too" sends
+  them. MEW knows them by the exact entries that version wrote, so your own history goes as before.
 - Dates hold at the day's edges. A copy downloaded from Settings carries your own day in its name.
   An overnight event from your calendar holds the next morning until it ends, the way a range you
   type past midnight does, and one delete takes all of it, with one undo to bring it back. An hour
