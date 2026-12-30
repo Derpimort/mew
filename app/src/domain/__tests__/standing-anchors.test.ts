@@ -182,11 +182,89 @@ describe("task 100 (3): a meal time said once is the meal's time", () => {
       [DINNER],
       ctx()
     )!
-    const [[start]] = at(p.recommended.pieces, 'dinner')
-    expect(start).not.toBe(1125)
+    /* the nearest room on either side, inside the dinner window first: 19:30
+       after the call, not 17:00 (round of #298, check 5); the line and the
+       piece say the same */
+    expect(at(p.recommended.pieces, 'dinner')).toEqual([[19 * 60 + 30, 20 * 60 + 30]])
     expect(p.recommended.preview.notes.map((n) => n.text)).toContain(
-      `dinner sits at ${Math.floor(start / 60)}:${String(start % 60).padStart(2, '0')}, the nearest room to your 18:45; Client call holds 18:45`
+      'dinner sits at 19:30, the nearest room to your 18:45; Client call holds 18:45'
     )
+  })
+
+  it('with the whole dinner window held, dinner takes the nearest room outside it', () => {
+    const p = proposeDay(
+      [block({ id: 'sync', startMin: 18 * 60, endMin: 21 * 60 })],
+      MON,
+      [DINNER],
+      ctx()
+    )!
+    expect(at(p.recommended.pieces, 'dinner')).toEqual([[17 * 60, 18 * 60]])
+    expect(p.recommended.preview.notes.map((n) => n.text)).toContain(
+      'dinner sits at 17:00, the nearest room to your 18:45; Team sync holds 18:45'
+    )
+  })
+})
+
+/* The round of #298 (round-298.md; ui-tester-view's checks 7 and 8): the time
+   to spare is the shape's, and an anchor whose time is held says so with the
+   nearest room. */
+describe("round of #298: the spare time is the shape's; a held anchor has its nearest room", () => {
+  const RANKED = [FITNESS[0], FITNESS[1], FIRST]
+  /** minutes free inside [from, to) once `spans` land */
+  const freeIn = (spans: { startMin: number; endMin: number }[], from: number, to: number) => {
+    let taken = 0
+    let atMin = from
+    for (const x of [...spans].sort((a, b) => a.startMin - b.startMin)) {
+      const s = Math.max(x.startMin, atMin)
+      const e = Math.min(x.endMin, to)
+      if (e > s) taken += e - s
+      atMin = Math.max(atMin, e)
+    }
+    return to - from - taken
+  }
+  const hm = (n: number) => `${Math.floor(n / 60)}h${n % 60 ? ` ${n % 60}m` : ''}`
+
+  it('on the 08:00 day the figure counts the meals and breathers the shape places, and the 5:45 before the day is outside it', () => {
+    const p = proposeDay([], MON, RANKED, ctx())!
+    const spare = freeIn(p.recommended.pieces, 8 * 60, 22 * 60 + 30)
+    expect(p.fit.line).toBe(`fits at your maximums with ${hm(spare)} to spare`)
+    expect(spare).toBeLessThan(14 * 60 + 30 - 60) // the meals are counted
+  })
+
+  it('an anchor the shape could not place is left out of the figure', () => {
+    const hours = { startMin: 5 * 60 + 30, endMin: 22 * 60 }
+    const paper = block({
+      id: 'paper',
+      title: 'Paperwork',
+      startMin: 330,
+      endMin: 390,
+      external: undefined,
+    })
+    const p = proposeDay([paper], MON, RANKED, ctx({ hours }))!
+    expect(at(p.recommended.pieces, 'fitness')).toEqual([])
+    const spare = freeIn([paper, ...p.recommended.pieces], hours.startMin, hours.endMin)
+    expect(p.fit.line).toBe(`fits at your maximums with ${hm(spare)} to spare`)
+  })
+
+  it('an anchor whose time the day holds is said with the holder and the nearest room, as one tap', () => {
+    const hours = { startMin: 5 * 60 + 30, endMin: 22 * 60 }
+    const paper = block({
+      id: 'paper',
+      title: 'Paperwork',
+      startMin: 330,
+      endMin: 390,
+      external: undefined,
+    })
+    const p = proposeDay([paper], MON, RANKED, ctx({ hours }))!
+    expect(p.waits).toEqual([
+      'fitness needs 1h near 5:45, and Paperwork holds 5:30–6:30; 6:30–7:30 is the nearest room, one tap away',
+    ])
+    expect(p.rooms!.map((r) => [r.piece.title, r.piece.startMin, r.piece.endMin])).toEqual([
+      ['Fitness', 390, 450],
+    ])
+    expect(p.rooms![0].preview.ghosts.map((g) => [g.kind, g.startMin, g.endMin])).toEqual([
+      ['add', 390, 450],
+    ])
   })
 })
 

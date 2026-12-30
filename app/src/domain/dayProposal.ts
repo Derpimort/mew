@@ -25,7 +25,7 @@
    With no planner preferences the proposal is the meal scaffold alone: the
    meals and breathers MEW used to place each morning, now offered. */
 
-import { fitCheck, type FitReport } from './fit'
+import { fitCheck, unionMin, type FitReport } from './fit'
 import { dowOf, spanText } from './ledger'
 import { inferTag } from './parse'
 import { rankFor, workStopMin } from './plannerTerms'
@@ -103,6 +103,9 @@ export interface DayProposal {
       your priorities, so I hold 5:45 for it each day"); the store says each
       the first time (ruling 4386) */
   standing?: string[]
+  /** an anchor the day holds something else on, at the nearest room for it:
+      one tap places it there (round of #298, check 8) */
+  rooms?: { piece: DayPiece; preview: OptionPreview }[]
 }
 
 type Rule = { p: PrefPayload; spec: PrefSpec; rank: number | null }
@@ -226,7 +229,7 @@ function resolve(
   ctx: DayCtx,
   prefs: readonly PrefPayload[],
   withMeals: boolean
-): { pieces: DayPiece[]; notes: PlacementNote[]; waits: string[] } {
+): { pieces: DayPiece[]; notes: PlacementNote[]; waits: string[]; rooms: DayPiece[] } {
   const today = dayKey === ctx.todayKey
   const floor = today ? Math.ceil(ctx.nowMin / 5) * 5 : 0
   const weekend = ['sat', 'sun'].includes(dowOf(dayKey))
@@ -234,6 +237,10 @@ function resolve(
   const pieces: DayPiece[] = []
   const notes: PlacementNote[] = []
   const waits: string[] = []
+  const rooms: DayPiece[] = []
+  /* anchors the day has no room for near their time: said, with the nearest
+     room over the whole shape, once the rest is placed */
+  const held: { match: string; title: string; tag: Tag; atMin: number; len: number }[] = []
   const free = () => freeWindows(working, dayKey, floor, 24 * 60, ctx.bufferMin ?? 0)
   const add = (x: DayPiece) => {
     pieces.push(x)
@@ -247,9 +254,7 @@ function resolve(
         weekend && spec.weekendToleranceMin != null ? spec.weekendToleranceMin : spec.toleranceMin
       const s = nearest(free(), spec.durationMin, spec.atMin - tol, spec.atMin + tol, spec.atMin)
       if (s == null) {
-        waits.push(
-          `${p.match} needs ${spanText(spec.durationMin)} near ${fmtTime(spec.atMin)}, and the day is full there`
-        )
+        held.push({ match: p.match, title, tag, atMin: spec.atMin, len: spec.durationMin })
         continue
       }
       add({ title, tag, startMin: s, endMin: s + spec.durationMin, from: 'anchor' })
@@ -353,7 +358,26 @@ function resolve(
     }
   }
   pieces.sort((a, b) => a.startMin - b.startMin)
-  return { pieces, notes, waits }
+  for (const h of held) {
+    const by = working.find(
+      (b) => b.dayKey === dayKey && b.startMin < h.atMin + h.len && b.endMin > h.atMin
+    )
+    const lo = Math.max(floor, Math.min(ctx.hours.startMin, h.atMin))
+    const s = nearest(free(), h.len, lo, ctx.hours.endMin - h.len, h.atMin)
+    const room = s == null ? null : { start: s, end: s + h.len }
+    waits.push(
+      `${h.match} needs ${spanText(h.len)} near ${fmtTime(h.atMin)}, and ${by ? `${by.title} holds ${fmtTime(by.startMin)}–${fmtTime(by.endMin)}` : 'the day is full there'}${room ? `; ${fmtTime(room.start)}–${fmtTime(room.end)} is the nearest room, one tap away` : ''}`
+    )
+    if (room)
+      rooms.push({
+        title: h.title,
+        tag: h.tag,
+        startMin: room.start,
+        endMin: room.end,
+        from: 'anchor',
+      })
+  }
+  return { pieces, notes, waits, rooms }
 }
 
 const ghostsOf = (dayKey: string, pieces: DayPiece[]): GhostBlock[] =>
@@ -441,6 +465,23 @@ export function proposeDay(
   const withMeals = ctx.meals != null
   const rec = resolve(blocks, dayKey, rules, longest, ctx, prefs, true)
   if (!rec.pieces.length) return null
+  /* the time to spare is the shape's own: what it places is counted (meals
+     and breathers too), what waits is left out (round of #298, check 7) */
+  const shapeLine = (r: ReturnType<typeof resolve>, recommended: boolean) => {
+    const taken = unionMin(
+      [...day, ...r.pieces].map((x) => ({ s: x.startMin, e: x.endMin })),
+      fit.fromMin,
+      ctx.hours.endMin
+    )
+    const spare = fit.availableMin - taken
+    if (fit.ended || spare < 0) return fit.line
+    const left = spare > 0 ? `${spanText(spare)} to spare` : 'zero slack'
+    return fit.overAtMaxMin > 0
+      ? `fits as shaped with ${left}; at your maximums it runs ${spanText(fit.overAtMaxMin)} over`
+      : recommended && fit.parts.length + fit.passed.length > 0
+        ? `fits at your maximums with ${left}`
+        : `fits with ${left}`
+  }
   const option = (
     id: DayOption['id'],
     label: string,
@@ -458,7 +499,7 @@ export function proposeDay(
         maxDemandMin: fit.maxDemandMin,
         slackAtMinMin: fit.slackAtMinMin,
         overAtMaxMin: fit.overAtMaxMin,
-        line: fit.line,
+        line: shapeLine(r, id === 'day-use'),
       },
     },
   })
@@ -526,12 +567,20 @@ export function proposeDay(
   }
   return {
     dayKey,
-    fit,
+    fit: { ...fit, line: recommended.preview.fit?.line ?? fit.line },
     recommended,
     alternates: alternates.slice(0, 2),
     waits: rec.waits,
     ...(early.length ? { dayStart: early[0].startMin } : {}),
     ...(standing.length ? { standing } : {}),
+    ...(rec.rooms.length
+      ? {
+          rooms: rec.rooms.map((x) => ({
+            piece: x,
+            preview: previewOf(ctx.todayKey, ghostsOf(dayKey, [x]), []),
+          })),
+        }
+      : {}),
   }
 }
 

@@ -191,14 +191,20 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   device while everything else loads, and one line says how many. Picking a file other than a MEW
   backup leaves your week, keys and calendars just as they were, and MEW says which file to pick.
 - A standing time you taught is on every day it applies. Fitness taught as "always at 5:45", "takes
-  60 min" and "stays put" is now in "plan my day", "propose tomorrow" and "plan <weekday>" at
-  5:45–6:45; with a day that begins at 8:00 the proposal says so, and "start my day at 5:45" is one
-  tap away. A taught time with a length stands like this once the thing matters to you: it is in
-  your priorities, you said it stays put, or it has a budget. A work thing stands Monday to Friday,
-  a budget keeps to its days and its count, and the first proposal says why ("fitness is in your
-  priorities, so I hold 5:45 for it each day"). Dinner taught at 18:45 is proposed at 18:45, and
-  when the evening holds something then, the line says where dinner went and why. A meeting that
-  runs past your work stop is named in the day's proposal, with what waits for it.
+  60 min" and ranked first is now in "plan my day", "propose tomorrow" and "plan <weekday>" at
+  5:45–6:45, and the reply that completes it says so ("So I hold 5:45 for fitness each day"). A
+  taught time with a length stands like this once the thing matters to you: it is in your
+  priorities, you said it stays put, or it has a budget. A work thing stands Monday to Friday, a
+  budget keeps to its days and its count, and letting go of one of its parts says the daily hold has
+  ended, with the blocks already placed left where they are. With a day that begins at 8:00 the
+  proposal says so, and "start my day at 5:45" is one tap away: the tap keeps the proposal's shapes
+  ready to pick, and "undo that" puts the old start back. When something already holds 5:45, the
+  reply says what holds it and offers the nearest free hour in one tap. Dinner taught at 18:45 is
+  proposed at 18:45, and when the evening holds something then, dinner takes the nearest free hour
+  on either side, inside your dinner window first, and the line says where it went and why. The time
+  a proposal says is left to spare counts everything that shape places, meals and breathers
+  included. A meeting that runs past your work stop is named in the day's proposal, with what waits
+  for it.
 - After a reinstall, "bring it back" brings back your own week. When the desktop app starts on an
   empty profile and offers the backup it found in Documents/MEW, it holds that backup and restores
   the very copy it offered. While the demo week is untouched, it writes no backup over yours and

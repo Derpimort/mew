@@ -23,6 +23,7 @@ vi.mock('../../adapters/brain/gbrainHttp', () => brainMock())
 vi.mock('../../adapters/model/aiAdapter', () => aiAdapterMock())
 import { useMew } from '../store'
 import { addDaysKey } from '../../domain/time'
+import { choicesActive } from '../../domain/choices'
 
 const pristine = useMew.getState()
 const MON = '2027-01-04' // the walk's week: Mon 4 – Sun 10 January 2027
@@ -52,15 +53,19 @@ const TEACH = [
   'remember that fitness stays put',
   'my priorities are fitness, paperwork, work, personal time',
 ]
-const boot = async (when: Date) => {
+const boot = async (
+  when: Date,
+  extra: { blocks?: Block[]; hours?: { startMin: number; endMin: number } } = {}
+) => {
   vi.setSystemTime(when)
   await freshStore(useMew, {
     at: when,
     memory: [],
-    blocks: CALENDAR,
+    blocks: [...CALENDAR, ...(extra.blocks ?? [])],
     /* the work calendar is connected, so its events stay calendar events */
     settings: {
       calendars: [{ id: 'cal', name: 'Work', who: 'me', provider: 'ics', kind: 'import' }],
+      ...(extra.hours ? { plannableHours: extra.hours } : {}),
     },
     pristine,
   })
@@ -98,7 +103,7 @@ describe('task 100: the taught fitness is on every day it applies (keyless)', ()
     expect(fitnessOn(MON)).toEqual([[345, 405]])
     const set = mew().find((m) => m.body.startsWith('Today is set:'))!
     expect(set.body).toMatch(/fitness 5:45–6:45/)
-    expect(set.body).toMatch(/fitness 5:45–6:45 starts before your day begins at 8:00/)
+    expect(set.body).toMatch(/\. Fitness 5:45–6:45 starts before your day begins at 8:00/)
     /* the first time, the line says why (ruling 4386) */
     const WHY = 'Fitness is in your priorities, so I hold 5:45 for it each day.'
     expect(set.body).toContain(WHY)
@@ -108,7 +113,7 @@ describe('task 100: the taught fitness is on every day it applies (keyless)', ()
     await pick(others, 'day-start')
     expect(useMew.getState().settings.plannableHours.startMin).toBe(345)
     expect(mew().at(-1)!.body).toBe(
-      'Your day now begins at 5:45. Settings, under Plannable day, holds your hours.'
+      'Your day now begins at 5:45. Settings, under Plannable day, holds your hours, and "undo that" puts 8:00 back.'
     )
 
     /* the day now holds it: "propose tomorrow" offers fitness and no second tap */
@@ -151,5 +156,87 @@ describe('task 100: the taught fitness is on every day it applies (keyless)', ()
       .at(-1)!
     expect(offer.body).toMatch(/Team sync runs to 17:30, 45 min past your 16:45 stop/)
     expect(offer.body.match(/past your 16:45 stop/g)).toHaveLength(1)
+  })
+})
+
+/* The round of #298 (manager's round-298.md; ui-tester-view's checks 2, 4 and
+   8 on 05c69f6), through the real store, keyless. */
+describe('round of #298: what a real morning trips on', () => {
+  const offerOf = () =>
+    chat()
+      .filter((m) => m.choices?.some((c) => c.id === 'day-use'))
+      .at(-1)!
+
+  it('the "start my day" tap leaves the proposal live: "use this day" still lands tomorrow', async () => {
+    await boot(at(0, 5, 30))
+    for (const t of TEACH) await say(t)
+    await say('propose tomorrow')
+    const offer = offerOf()
+    await pick(offer, 'day-start')
+    expect(useMew.getState().settings.plannableHours.startMin).toBe(345)
+    const live = chat().find((m) => m.id === offer.id)!
+    expect(live.choices!.find((c) => c.id === 'day-start')!.picked).toBe(true)
+    expect(choicesActive(chat(), live)).toBe(true)
+    await pick(live, 'day-use')
+    expect(fitnessOn(addDaysKey(MON, 1))).toEqual([[345, 405]])
+  })
+
+  it('"undo that" after the tap puts the old start back', async () => {
+    await boot(at(0, 5, 30))
+    for (const t of TEACH) await say(t)
+    await say('propose tomorrow')
+    await pick(offerOf(), 'day-start')
+    expect(mew().at(-1)!.body).toContain('"undo that" puts 8:00 back')
+    await say('undo that')
+    expect(useMew.getState().settings.plannableHours.startMin).toBe(480)
+    expect(mew().at(-1)!.body).toContain('your day begins at 8:00 again')
+  })
+
+  it('the record that makes a standing time says so; a forget that ends it says so too', async () => {
+    await boot(at(0, 5, 30))
+    for (const t of TEACH) await say(t)
+    const held = mew().filter((m) => m.body.includes('So I hold 5:45 for fitness each day.'))
+    expect(held).toHaveLength(1)
+    await say('plan my day')
+    expect(fitnessOn(MON)).toEqual([[345, 405]])
+    await say('forget that fitness takes 60 min')
+    expect(mew().at(-1)!.body).toContain(
+      'Fitness is off its 5:45 each day now; the blocks already placed stay where they are.'
+    )
+    expect(fitnessOn(MON)).toEqual([[345, 405]])
+    /* a time and a length with no weight say nothing of a daily hold */
+    await say('remember that dentist is always at 9')
+    await say('remember that dentist takes 30 min')
+    expect(mew().at(-1)!.body).not.toContain('So I hold')
+  })
+
+  it('a day already holding something on the anchor says so on both paths, with one tap to the nearest room', async () => {
+    const paperwork = (d: number): Block => ({
+      ...sync(`paper-${d}`, addDaysKey(MON, d), 330, 390),
+      title: 'Paperwork',
+      tag: 'work',
+      external: undefined,
+    })
+    await boot(at(0, 5, 20), {
+      blocks: [paperwork(0), paperwork(1)],
+      hours: { startMin: 330, endMin: 22 * 60 },
+    })
+    for (const t of TEACH) await say(t)
+    const LINE =
+      'Fitness needs 1h near 5:45, and Paperwork holds 5:30–6:30; 6:30–7:30 is the nearest room, one tap away.'
+    await say('plan my day')
+    const set = mew().find((m) => m.body.startsWith('Today is set:'))!
+    expect(set.body).toContain(LINE)
+    const room = chat()
+      .flatMap((m) => (m.choices ?? []).map((c) => ({ m, c })))
+      .find(({ c }) => c.id.startsWith('day-room-'))!
+    expect(room.c.label).toBe('fitness at 6:30')
+    await pick(room.m, room.c.id)
+    expect(fitnessOn(MON)).toEqual([[390, 450]])
+
+    await say('propose tomorrow')
+    const offer = offerOf()
+    expect(offer.body).toContain(LINE)
+    expect(offer.choices!.find((c) => c.id.startsWith('day-room-'))!.label).toBe('fitness at 6:30')
   })
 })

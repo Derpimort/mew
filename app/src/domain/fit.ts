@@ -66,7 +66,7 @@ export interface FitReport {
 const WEEKDAYS: readonly Dow[] = ['mon', 'tue', 'wed', 'thu', 'fri']
 
 /** minutes inside [start, end) covered by at least one of the spans */
-function unionMin(spans: { s: number; e: number }[], start: number, end: number): number {
+export function unionMin(spans: { s: number; e: number }[], start: number, end: number): number {
   const clipped = spans
     .map(({ s, e }) => ({ s: Math.max(s, start), e: Math.min(e, end) }))
     .filter(({ s, e }) => e > s)

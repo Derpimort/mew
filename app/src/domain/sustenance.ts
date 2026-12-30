@@ -367,27 +367,42 @@ export function scaffoldDay(
        exactly that time; the Settings window holds the rest */
     const rule = prefs.find((p) => p.kind === 'time-default' && mealClassOf(p.match) === meal)
     const at = rule ? parseTimeValue(rule.value) : null
-    const exact =
-      at != null &&
-      at >= opts.nowMin &&
-      !blocksForDay(working, todayKey).some(
-        (b) =>
-          b.status !== 'rolled' && !isAllDay(b) && b.startMin < at + durationMin && b.endMin > at
-      )
-    const best = exact
-      ? { startMin: at }
-      : scoreSlots(
-          working,
-          q,
-          todayKey,
-          opts.nowMin,
-          prefs,
-          undefined,
-          0,
-          [{ startMin: plan.startMin, endMin: plan.endMin }],
-          undefined,
-          CLASSIC_DAY
-        )[0]
+    const held = blocksForDay(working, todayKey).filter(
+      (b) => b.status !== 'rolled' && !isAllDay(b)
+    )
+    const free = (s: number) =>
+      s >= opts.nowMin && !held.some((b) => b.startMin < s + durationMin && b.endMin > s)
+    /* when something holds the said time, the nearest room on either side of
+       it, inside the meal's window first, then inside the classic day (round
+       of #298, check 5) */
+    const nearest = (lo: number, hi: number) => {
+      let pick: number | null = null
+      for (let s = Math.ceil(lo / 5) * 5; s + durationMin <= hi; s += 5)
+        if (free(s) && (pick == null || Math.abs(s - at!) < Math.abs(pick - at!))) pick = s
+      return pick
+    }
+    const near =
+      at == null
+        ? null
+        : free(at)
+          ? at
+          : (nearest(plan.startMin, plan.endMin) ??
+            nearest(CLASSIC_DAY.startMin, CLASSIC_DAY.endMin))
+    const best =
+      near != null
+        ? { startMin: near }
+        : scoreSlots(
+            working,
+            q,
+            todayKey,
+            opts.nowMin,
+            prefs,
+            undefined,
+            0,
+            [{ startMin: plan.startMin, endMin: plan.endMin }],
+            undefined,
+            CLASSIC_DAY
+          )[0]
     if (!best) continue // no air for this one — the day stays as it is
     const placed: ScaffoldPlacement = {
       title: SCAFFOLD_TITLE[meal],
