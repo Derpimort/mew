@@ -9188,7 +9188,7 @@ export const useMew = create<MewState>((set, get) => {
 
   function execRemember(said: PrefPayload): string {
     /* SEC 5b: a match that repeats a calendar's title keeps where its words came from */
-    const from = said.match ? undefined : markOf(said.match, get().blocks)
+    const from = markOf(said.match, get().blocks)
     const pref = from == null ? said : { ...said, takenFrom: from }
     /* the standing times before the change, for its receipt (task 100) */
     const before = standingNow()
@@ -11641,7 +11641,7 @@ export const useMew = create<MewState>((set, get) => {
            rulebook is the model's alone; the floor never shows these lines) */
         const outside = outsideNow()
         const { calendars } = get().settings
-        const ctx = weekContext(get(), recallLines, recallDegraded, ruleRead(calendars, outside))
+        const ctx = weekContext(get(), recallLines, recallDegraded, calendars && outside ? AS_SAID : ruleRead(calendars, outside))
         const thread = buildThread(get().chat)
         /* #96: the rules floor counts day words ("on thursday") from the SAME clock
            every executor resolves them against — never the wall clock beside it */
