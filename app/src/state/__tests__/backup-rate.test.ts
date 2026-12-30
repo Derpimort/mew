@@ -2,20 +2,40 @@
    writes. A backup goes after a write that changed what a backup holds, one
    per quiet 30 s window; the dated copy goes with the first backup of each
    local day, and the rest of that day's backups keep mew-backup.json
-   current. An idle hour writes none. Each test drives the store's clock and
+   current. An idle hour writes none. PERF 22 (task 167): a chat line alone
+   waits for a 10-minute window or the window's close, and the day of the
+   dated copy outlives a restart. Each test drives the store's clock and
    its tick by hand and awaits what it drives. Fixtures are neutral. */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { aiAdapterMock, brainMock, fakeDb, notifyMock, storageMock } from './storeHarness'
 import type { Block, Settings } from '../../domain/types'
 
-/* what the store hands the desktop's writer: each backup, and whether it
-   asked for the dated copy too */
-const disk = vi.hoisted(() => ({ writes: [] as { dated: boolean }[] }))
+/* what the store hands the desktop's writer: each backup, whether it
+   asked for the dated copy too, and the chat lines it holds; every export
+   the store asked for; and the hooks it registered for the window's close */
+const disk = vi.hoisted(() => ({
+  writes: [] as { dated: boolean; chat: string[] }[],
+  exports: 0,
+  close: [] as { dirty: () => boolean; flush: () => Promise<void> }[],
+}))
 /* the brain outbox's hooks into the store, as the store hands them in */
 const outbox = vi.hoisted(() => ({ deps: null as { reconciled?: () => Promise<void> } | null }))
 
-vi.mock('../../adapters/storage', () => storageMock())
+vi.mock('../../adapters/storage', () => {
+  const real = storageMock()
+  return {
+    ...real,
+    createDexieStorage: () => ({
+      ...real.createDexieStorage(),
+      /* what these tests read of a backup: the chat lines it holds */
+      exportJson: async () => {
+        disk.exports++
+        return JSON.stringify({ chat: fakeDb.chatAsc().map((m) => m.id) })
+      },
+    }),
+  }
+})
 vi.mock('../../adapters/notify', () => notifyMock())
 vi.mock('../../adapters/brain/gbrainHttp', () => brainMock())
 vi.mock('../../adapters/model/aiAdapter', () => aiAdapterMock())
@@ -36,9 +56,12 @@ vi.mock('../../adapters/desktop', async () => {
     isTauri: () => true,
     setCaptureHotkey: async () => true,
     hasBackup: async () => true,
-    writeBackup: async (_json: string, opts: { dated?: boolean } = {}) => {
-      disk.writes.push({ dated: opts.dated !== false })
+    writeBackup: async (json: string, opts: { dated?: boolean } = {}) => {
+      disk.writes.push({ dated: opts.dated !== false, chat: JSON.parse(json).chat })
       return true
+    },
+    registerCloseFlush: (dirty: () => boolean, flush: () => Promise<void>) => {
+      disk.close.push({ dirty, flush })
     },
   }
 })
@@ -98,6 +121,8 @@ beforeEach(async () => {
   vi.resetModules()
   fakeDb.reset()
   disk.writes = []
+  disk.exports = 0
+  disk.close = []
   ;({ useMew } = await import('../store'))
 })
 afterEach(() => {
@@ -156,13 +181,83 @@ describe('PERF 11 — the desktop backup writes when something changed, and the 
     expect(disk.writes).toHaveLength(1)
   })
 
-  it('a chat-only session reaches the disk copy', async () => {
+  it('a chat-only session reaches the disk copy, within its 10-minute window', async () => {
     await boot()
     const rows = fakeDb.chat.size
     await st().speak('thanks')
     expect(fakeDb.chat.size).toBeGreaterThan(rows)
     expect(fakeDb.blocks.size).toBe(2)
+    await vi.advanceTimersByTimeAsync(CHAT_WINDOW + 1_000)
+    expect(disk.writes).toHaveLength(1)
+    expect(disk.writes[0].chat).toEqual(fakeDb.chatAsc().map((m) => m.id))
+  })
+})
+
+const CHAT_WINDOW = 10 * 60_000
+
+describe('PERF 22 — a chat line alone waits for its own window; the dated copy once a day', () => {
+  /* five minutes of talk: a line every 20 s, each with MEW's answer */
+  async function talk() {
+    for (let t = 0; t < 5 * 60_000; t += 20_000) {
+      await st().speak('thanks')
+      await vi.advanceTimersByTimeAsync(20_000)
+    }
+  }
+
+  it('five minutes of chat export nothing; the next backup holds every line', async () => {
+    await boot()
+    const exportsAtStart = disk.exports
+    await talk()
+    expect(disk.exports - exportsAtStart).toBe(0)
+    expect(disk.writes).toEqual([])
+    await vi.advanceTimersByTimeAsync(CHAT_WINDOW)
+    expect(disk.exports - exportsAtStart).toBe(1)
+    expect(disk.writes).toHaveLength(1)
+    expect(disk.writes[0].chat).toEqual(fakeDb.chatAsc().map((m) => m.id))
+  })
+
+  it('a change to the week inside the chat window writes at 30 s and takes the chat with it', async () => {
+    await boot()
+    await st().speak('thanks')
+    await vi.advanceTimersByTimeAsync(5_000)
+    st().capture('Call the dentist')
     await vi.advanceTimersByTimeAsync(WINDOW + 1_000)
     expect(disk.writes).toHaveLength(1)
+    expect(disk.writes[0].chat).toEqual(fakeDb.chatAsc().map((m) => m.id))
+    /* the chat it carried owes no backup of its own */
+    await vi.advanceTimersByTimeAsync(CHAT_WINDOW)
+    expect(disk.writes).toHaveLength(1)
+  })
+
+  it('closing the window writes the chat that waited', async () => {
+    await boot()
+    await st().speak('thanks')
+    await vi.advanceTimersByTimeAsync(WINDOW + 1_000)
+    expect(disk.writes).toEqual([])
+    const owed = disk.close.filter((hook) => hook.dirty())
+    expect(owed).toHaveLength(1)
+    for (const hook of owed) await hook.flush()
+    expect(disk.writes).toHaveLength(1)
+    expect(disk.writes[0].chat).toEqual(fakeDb.chatAsc().map((m) => m.id))
+    expect(disk.close.filter((hook) => hook.dirty())).toEqual([])
+  })
+
+  it('a second start on the same day writes no dated copy; the next day writes its own', async () => {
+    expect((await boot()).map((w) => w.dated)).toEqual([true])
+    /* MEW closes and starts again on the same disk, later that day */
+    vi.setSystemTime(new Date(2026, 5, 9, 16, 0))
+    vi.resetModules()
+    ;({ useMew } = await import('../store'))
+    await st().hydrate()
+    await vi.advanceTimersByTimeAsync(2 * WINDOW)
+    st().capture('Book the train')
+    await vi.advanceTimersByTimeAsync(WINDOW + 1_000)
+    expect(disk.writes.map((w) => w.dated)).not.toContain(true)
+    expect(disk.writes.length).toBeGreaterThan(0)
+
+    vi.setSystemTime(new Date(2026, 5, 10, 9, 0))
+    st().capture('Water the plants')
+    await vi.advanceTimersByTimeAsync(WINDOW + 1_000)
+    expect(disk.writes.at(-1)!.dated).toBe(true)
   })
 })

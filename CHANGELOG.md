@@ -191,6 +191,10 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   ring outside that one, so a focused choice shows both. The Focus/Week switch tells a screen
   reader which view is chosen, and the time under each label on a hovered dial reads at 6.4:1 or
   better in Carbon.
+- On the desktop, chatting keeps MEW quick. A chat line alone reaches the backup in
+  Documents/MEW within ten minutes, or when you close the window; a change to your week, memory or
+  settings still goes within 30 seconds and takes the chat with it. Each day keeps one dated copy:
+  a start later the same day updates mew-backup.json alone.
 
 ### Fixed
 
