@@ -120,6 +120,8 @@ jobs:
         run: node scripts/shoot.mjs http://localhost:5198
       - name: Focus panel + responsive day list
         run: node scripts/shoot-focusview.mjs http://localhost:5198
+      - name: Focus hover performance
+        run: node scripts/perf-focus.mjs http://localhost:5198
       - name: all-day lane geometry
         run: node scripts/shoot-allday.mjs http://localhost:5198
       - name: past/future day view
