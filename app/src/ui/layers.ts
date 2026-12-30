@@ -10,7 +10,9 @@
    - Escape closes the top layer only: ONE handler, on the window, ahead of every
      other key handler. A dialog always answers it; a layer that pins over part
      of the page answers when focus is inside it or on what it belongs to (the
-     block a dock card shows), or when focus is nowhere;
+     block a dock card shows), or when focus is nowhere. Above them all, a live
+     gesture (a block drag, from its press to its release: holdEscape): Escape
+     cancels it, and nothing else closes on that press;
    - on close, focus returns to the control that opened it while it is still
      there, else to `returnTo()` (that control remounted, or the neighbour of a
      block that went), else `fallback()`, else the chat input — and only when
@@ -192,9 +194,30 @@ function inertAround(root: Element): Element[] {
   return set
 }
 
+/* the live gesture's cancel, while one is held (holdEscape) */
+let gesture: (() => void) | null = null
+
+/** A gesture (a block drag) is the top layer for Escape from its press to its
+    release (task 91, review B1): Escape cancels it, and no layer closes on
+    that press. The returned function lets go. */
+export function holdEscape(cancel: () => void): () => void {
+  gesture = cancel
+  return () => {
+    if (gesture === cancel) gesture = null
+  }
+}
+
 function onKeyDown(e: KeyboardEvent) {
   if (e.isComposing) return
   if (e.key === 'Escape') {
+    if (gesture) {
+      const cancel = gesture
+      gesture = null
+      e.preventDefault()
+      e.stopImmediatePropagation()
+      cancel()
+      return
+    }
     const top = escapeTarget(stack, nowhere() ? null : document.activeElement)
     if (!top) return
     e.preventDefault()
