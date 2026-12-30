@@ -22,6 +22,13 @@
    or when a link there reaches past them. The printed line counts those
    links.
 
+   It prints which tree it measures (a CI run on a pull request builds the
+   head merged into its base as the base is then, so two runs of one head
+   differ when the base moved) and the src modules main holds, with their
+   hash, from the module map the build wrote (scripts/lib/mainModules.mjs,
+   PERF 28). It fails when main holds a module on MAIN_DENY; in CI, also when
+   the build wrote no map.
+
    In CI (CI=true), or with --app-group, it also runs the app group's
    standing check (PERF 17, scripts/lib/appGroup.mjs): the app built with
    vite.config.ts's `app` group and without it must load the same src modules
@@ -31,11 +38,13 @@
    exported so scripts/__tests__/check-bundle-size.test.ts can exercise the
    policy without a real build. */
 
+import { execFileSync } from 'node:child_process'
 import { readFileSync, statSync, existsSync, appendFileSync, mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { appGroupMoves, buildTwice, formatMoves, readBuild } from './lib/appGroup.mjs'
+import { deniedIn, mainModules, moduleHash, readModuleMap, ridesIn } from './lib/mainModules.mjs'
 
 const KB = 1024
 
@@ -360,6 +369,52 @@ function checkAppGroup() {
   }
 }
 
+/** The tree this run measures: on a pull request CI checks out the head merged
+    into its base, so the line names both. */
+function builtFrom(appDir) {
+  try {
+    const [self, ...parents] = execFileSync('git', ['log', '-1', '--format=%H %P'], {
+      cwd: appDir,
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'ignore'],
+    })
+      .trim()
+      .split(' ')
+    const short = (sha) => sha.slice(0, 8)
+    return parents.length === 2
+      ? `built: ${short(self)}, the head ${short(parents[1])} merged into the base ${short(parents[0])} (two runs of one head match only on one base)`
+      : `built: ${short(self)}`
+  } catch {
+    return 'built: (no git here)'
+  }
+}
+
+/** PERF 28: main's src modules from the build's module map, their hash, where
+    each module on MAIN_DENY rides, and the ones main holds. */
+function mainModuleReport(appDir, distDir, manifest) {
+  const map = readModuleMap(appDir, distDir)
+  if (!map.fresh)
+    return {
+      ok: process.env.CI !== 'true',
+      lines: [
+        `main's src modules: no module map for this build at ${path.relative(appDir, map.at)} (vite build writes it; the app group's check builds do not)`,
+      ],
+      modules: [],
+      denied: [],
+    }
+  const modules = mainModules(map.chunks, eagerFiles(manifest))
+  const denied = deniedIn(modules)
+  const rides = Object.entries(ridesIn(map.chunks)).map(
+    ([m, files]) => `  ${m} rides in ${files.join(', ') || '(no chunk)'}`
+  )
+  return {
+    ok: !denied.length,
+    lines: [`main's src modules: ${modules.length} (${moduleHash(modules)})`, ...rides],
+    modules,
+    denied,
+  }
+}
+
 if (invokedDirectly) {
   const args = process.argv.slice(2)
   const distDir = path.resolve(args.find((a) => !a.startsWith('--')) ?? 'dist')
@@ -378,6 +433,21 @@ if (invokedDirectly) {
   // Surface the breakdown in the GitHub Actions job summary when running in CI.
   if (process.env.GITHUB_STEP_SUMMARY) {
     appendFileSync(process.env.GITHUB_STEP_SUMMARY, report + '\n')
+  }
+
+  const appDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
+  console.log(`\n${builtFrom(appDir)}`)
+  const mains = mainModuleReport(appDir, distDir, manifest)
+  for (const line of mains.lines) console.log(line)
+  if (mains.modules.length) {
+    /* the list itself, folded in the job's log */
+    const ci = process.env.CI === 'true'
+    if (ci) console.log(`::group::main's ${mains.modules.length} src modules`)
+    for (const m of mains.modules) console.log(`  ${m}`)
+    if (ci) console.log('::endgroup::')
+  }
+  if (process.env.GITHUB_STEP_SUMMARY) {
+    appendFileSync(process.env.GITHUB_STEP_SUMMARY, `\n${mains.lines[0]}\n`)
   }
 
   /* the scripts index.html asks for before MEW runs */
@@ -409,9 +479,15 @@ if (invokedDirectly) {
     console.log('\napp group: checked in CI; --app-group checks it here (two builds)')
   }
 
-  if (!result.ok || (group && !group.ok) || (preloads && !preloads.ok)) {
+  if (!result.ok || (group && !group.ok) || (preloads && !preloads.ok) || !mains.ok) {
     console.error('\ncheck-bundle-size: FAIL')
     for (const line of result.failures) console.error(`  - ${line}`)
+    if (!mains.ok && !mains.denied.length)
+      console.error(`  - ${mains.lines[0]}: CI reads main's modules from it`)
+    for (const m of mains.denied)
+      console.error(
+        `  - main holds ${m}, which is on MAIN_DENY (scripts/lib/mainModules.mjs): a static import on the entry's chain reaches it; import it with import() where a lazy screen uses it`
+      )
     if (preloads && !preloads.ok) {
       console.error(`  - ${preloads.line} (ENTRY_PRELOADS_MAX):`)
       for (const line of preloads.problems) console.error(`    ${line}`)
