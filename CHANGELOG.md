@@ -211,6 +211,9 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
 
 ### Fixed
 
+- After you sign in to Google from the desktop app, the browser's address bar and back button hold
+  no sign-in token: the page the browser lands on clears its own address before it hands the
+  sign-in to MEW.
 - An OpenAI key works on the web build. Settings offered OpenAI there, but the page's security
   policy did not let MEW reach OpenAI, so the key never tested as working and every turn got the
   answer MEW gives without a model. The desktop app already reached it.
