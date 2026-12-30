@@ -4205,6 +4205,8 @@ export const useMew = create<MewState>((set, get) => {
     blocks: Block[]
     captures: Capture[]
     memory: MewState['memory']
+    /** the brain's list as the step found it (switch off; M11) */
+    brainPrefs: PrefPayload[] | null
   } | null = null
   /* the owner's very next message reaches MEW's last change (#120): a change
      made in a turn (typed, keyed or a picked chip) or by a tap outside any turn
@@ -4215,7 +4217,12 @@ export const useMew = create<MewState>((set, get) => {
   let snapshotHolds = false
   function snapshotForUndo() {
     const s = get()
-    preMutationSnapshot = { blocks: s.blocks, captures: s.captures, memory: s.memory }
+    preMutationSnapshot = {
+      blocks: s.blocks,
+      captures: s.captures,
+      memory: s.memory,
+      brainPrefs,
+    }
     snapshotHolds = true
     undoLeft = null
   }
@@ -6207,6 +6214,61 @@ export const useMew = create<MewState>((set, get) => {
       void mirrorOff(prefs.map(prefRef), () => prefs.map(prefPage)).then(() => refreshBrainPrefs())
   }
 
+  /** M11 (task 72): an undo with the switch off and the brain on. The step's
+      mirror left its copy of each rule it touched on the brain, and a rule
+      the brain lists that nothing here decides stays in force. So each rule
+      the undo touched goes back on the brain as it stood before the step:
+      as this device holds it; let go where it is let go here; the brain's
+      own earlier copy where only the brain held it (as an older page, which
+      a switch-on reads as the rule's older copy); and let go where nothing
+      held it. That last kind also leaves a tombstone here, as a forget does,
+      so the rule stays out while the brain does not answer and the next
+      replay lets the brain's copy go. The rulebook reads the same at once,
+      and the brain is read again once the pages are sent. */
+  function undoOffMirror(
+    snap: { memory: MemoryEvent[]; brainPrefs: PrefPayload[] | null },
+    touched: Map<string, Pick<PrefPayload, 'kind' | 'match'>>
+  ): void {
+    const { live, tombstoned } = localPrefState(snap.memory)
+    const here = new Map(live.map((p) => [prefKey(p), p]))
+    const before = new Map((snap.brainPrefs ?? []).map((p) => [prefKey(p), p]))
+    const refs: StateRef[] = []
+    const pages: BrainPage[] = []
+    const olderCopies: BrainPage[] = []
+    let cache = brainPrefs
+    for (const [key, ref] of touched) {
+      const mine = here.get(key)
+      const theirs = tombstoned.has(key) ? undefined : before.get(key)
+      if (cache) cache = [...cache.filter((p) => prefKey(p) !== key), ...(theirs ? [theirs] : [])]
+      if (mine) {
+        refs.push(prefRef(mine))
+        pages.push(prefPage(mine))
+      } else if (theirs) olderCopies.push(prefPage(theirs))
+      else {
+        if (!tombstoned.has(key))
+          logMemory({
+            kind: 'forgotten_pref',
+            dayKey: dayKey(new Date(get().nowMs)),
+            pref: { kind: ref.kind, match: ref.match, value: '', stated: '' },
+          })
+        refs.push(prefRef(ref))
+        pages.push(forgottenPrefPage(ref))
+      }
+    }
+    setBrainPrefs(cache)
+    void records
+      .offWrite(refs)
+      .then(async (sent) => {
+        await Promise.all(
+          [...(sent === null ? pages : []), ...olderCopies].map((p) => brain.ingest(p))
+        )
+      })
+      .catch((err: unknown) => {
+        log.warn('brain/off-write', { note: 'the undo is kept on this device' }, err)
+      })
+      .then(() => refreshBrainPrefs())
+  }
+
   const rulebookNow = () => activePrefsFrom(get().memory, brainOn() ? brainPrefs : null)
 
   /** The ranking becomes `order`: one set per rank that changes, a forget per
@@ -7129,9 +7191,15 @@ export const useMew = create<MewState>((set, get) => {
     persistDeleteMemory(droppedMemIds)
     if (restoredMem.length) persistMemory(restoredMem) // bring back a deleted completion event (#334)
     /* a reversed `remember` must leave the standing rulebook as it was — the
-       local memory event is already gone above; refresh the brain-backed cache
-       too (the brain's own copy is append-only and not ours to retract here). */
-    if (droppedMemIds.length) refreshBrainPrefs()
+       local memory event is already gone above. With brain records on, the
+       outbox carries that to the brain; with the switch off, the brain holds
+       the mirror's copy, so the undo puts it back too (undoOffMirror). */
+    const touched = new Map<string, Pick<PrefPayload, 'kind' | 'match'>>()
+    for (const e of [...s.memory.filter((x) => !snapMemIds.has(x.id)), ...restoredMem])
+      if ((e.kind === 'preference' || e.kind === 'forgotten_pref') && e.pref)
+        touched.set(prefKey(e.pref), e.pref)
+    if (touched.size && brainOn() && !brainRecordsOn()) undoOffMirror(snap, touched)
+    else if (droppedMemIds.length) refreshBrainPrefs()
 
     preMutationSnapshot = null // one step back; a second undo finds nothing new
 

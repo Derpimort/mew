@@ -116,6 +116,11 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   back on left those pages as they were and kept later changes to their rules on the device. A page
   an older MEW writes over a rule now reads as an older copy of it: the newer change wins and the
   page is brought up to date, including pages an earlier build left as they were.
+- With the switch off and a brain connected, "undo that" after telling MEW a rule now takes the rule
+  back on the brain too. Before, the brain kept the copy MEW had just sent, so the rule went on
+  placing blocks after MEW said it took it back. A rule that only the brain held before gets its
+  earlier value back, and if the brain does not answer at the time, the rule stays out and the
+  brain's copy is let go at the next launch.
 
 ### Use your ChatGPT plan
 

@@ -56,6 +56,8 @@ const h = vi.hoisted(() => ({
   stamp: 0,
   /* every write the brain was asked for, an identical one too */
   writes: [] as string[],
+  /* the brain is not answering: writes are lost, reads come back empty */
+  down: false,
 }))
 
 vi.mock('../../adapters/storage', () => storageMock())
@@ -92,17 +94,18 @@ vi.mock('../../adapters/brain/gbrainHttp', async () => {
   return {
     createGbrainHttp: (cfg: { enabled: () => boolean }) => ({
       async ingest(page: BrainPage) {
-        if (!cfg.enabled() || !page.body) return
+        /* the port's own: a failed write is logged, never thrown */
+        if (!cfg.enabled() || !page.body || h.down) return
         h.writes.push(`ingest ${page.slug}`)
         write(page.slug, page.body, page.tags ?? [])
       },
       async putRecord(page: BrainRecordPage) {
-        if (!cfg.enabled()) throw new Error('brain is not enabled')
+        if (!cfg.enabled() || h.down) throw new Error('brain is not answering')
         h.writes.push(`put ${page.slug}`)
         write(page.slug, page.body, page.tags)
       },
       async getPage(slug: string): Promise<BrainPage | null> {
-        if (!cfg.enabled()) throw new Error('brain is not enabled')
+        if (!cfg.enabled() || h.down) throw new Error('brain is not answering')
         const p = h.pages.get(slug)
         if (!p || p.deletedAt !== null) return null
         return { slug, body: p.body, updatedAt: iso(p.updatedAt) }
@@ -136,12 +139,12 @@ vi.mock('../../adapters/brain/gbrainHttp', async () => {
         return cfg.enabled() ? [] : null
       },
       async health() {
-        return cfg.enabled()
+        return cfg.enabled() && !h.down
       },
       /* the older rulebook read: the newest 30 pages tagged preference, let-go
          pages among them, each parsed as the port parses it */
       async listPrefs(): Promise<PrefPayload[]> {
-        if (!cfg.enabled()) return []
+        if (!cfg.enabled() || h.down) return []
         return [...h.pages.entries()]
           .filter(([slug, p]) => slug.startsWith('pref/') && p.tags.includes('preference'))
           .filter(([, p]) => p.deletedAt === null)
@@ -265,6 +268,10 @@ const mewSaid = (re: RegExp) =>
 const held = () => [...h.base.values()].filter((b) => b.held !== undefined).map((b) => b.slug)
 const rulebookWrites = () => h.writes.filter((w) => / (pref|rule)\//.test(w))
 const tags = (kind: string) => ['mew', 'preference', kind, 'mew-record']
+/* the rulebook the planners read with the switch off: this device's rules,
+   then the brain's list */
+const rulebook = () =>
+  activePrefsFrom(memory(), useMew.getState().brainPrefs).map((p) => `${p.match} ${p.value}`)
 
 /* a standing rule told in chat, landed on the brain as its record */
 async function gymAtSeven() {
@@ -293,6 +300,7 @@ beforeEach(() => {
   h.pages.clear()
   h.writes.length = 0
   h.stamp = 0
+  h.down = false
   setBrainRecords(true)
   /* a brain MEW has moved into */
   brainSide.meta('brain-one')
@@ -367,6 +375,62 @@ describe('MEMORY S6 fix (task 72): the switch off and on again', () => {
     await nextSync()
     expect(held()).toEqual([])
     expect(mewSaid(/leaving your brain's page/)).toEqual([])
+  })
+
+  it('M11: undo of a remember while off leaves the rule out of the rulebook, and its page let go', async () => {
+    await gymAtSeven()
+    await switchTo(false)
+    await say('remember that rowing is always at 6am')
+    const pref = newest('preference')
+    expect(pref.pref).toMatchObject({ match: 'rowing', value: 'starts 06:00' })
+    const slug = slugOf(pref)
+    expect(onBrain(slug)).toMatchObject({ rec: 'preference', status: 'active' })
+    expect(rulebook()).toContain('rowing starts 06:00')
+
+    await say('undo that')
+    expect(mewSaid(/took back the rule about rowing/)).toHaveLength(1)
+    await run(2_000)
+    expect(rulebook().filter((r) => r.startsWith('rowing'))).toEqual([])
+    expect(onBrain(slug)).toMatchObject({ rec: 'preference', status: 'retired' })
+
+    await switchTo(true)
+    await nextSync()
+    expect(held()).toEqual([])
+    expect(activePrefsFrom(memory(), null).map((p) => p.match)).toEqual(['gym'])
+    expect(onBrain(slug)).toMatchObject({ rec: 'preference', status: 'retired' })
+  })
+
+  it('a launch replay that reads the switch off (a restore, then a reload: #263 check E) sends a rule let go here as its let-go record, never an older page', async () => {
+    await boot()
+    await say('remember that piano is always at 7am')
+    const pref = newest('preference')
+    await run(2_000)
+    const slug = slugOf(pref)
+    expect(onBrain(slug)).toMatchObject({ rec: 'preference', status: 'active' })
+    await switchTo(false)
+
+    /* what the reload finds: piano let go here, and the brain not yet told */
+    fakeDb.memory.delete(pref.id)
+    const letGo: MemoryEvent = {
+      id: 'piano-let-go',
+      ts: Date.now(),
+      kind: 'forgotten_pref',
+      dayKey: DAY,
+      pref: { ...pref.pref!, value: '', stated: '' },
+    }
+    fakeDb.memory.set(letGo.id, letGo)
+    h.writes.length = 0
+    await relaunch()
+    await run(2_000)
+    expect(rulebookWrites()).toEqual([`put ${slug}`])
+    expect(onBrain(slug)).toMatchObject({ rec: 'preference', status: 'retired' })
+    expect(h.pages.get(slug)!.tags).not.toContain('forgotten-preference')
+
+    await switchTo(true)
+    await nextSync()
+    expect(held()).toEqual([])
+    expect(activePrefsFrom(memory(), null)).toEqual([])
+    expect(onBrain(slug)).toMatchObject({ rec: 'preference', status: 'retired' })
   })
 
   it('31 preference pages and more (let-go pages among them), switch off, three launches, switch on: nothing is rewritten and nothing held', async () => {
@@ -549,6 +613,83 @@ describe('MEMORY S6 fix (task 72): a brain MEW has not moved into, switch off', 
     const pref = newest('preference')
     expect(h.pages.get('pref/time-default-gym')?.body).toBe(prefPage(pref.pref!).body)
     expect(h.writes).toContain('ingest pref/time-default-gym')
+  })
+
+  it('M11: undo of a remember with the legacy mirror leaves the rule out of the rulebook', async () => {
+    await bootOff()
+    await say('remember that squash is always at 6am')
+    await run(2_000)
+    const pref = newest('preference')
+    expect(pref.pref).toMatchObject({ match: 'squash', value: 'starts 06:00' })
+    expect(h.pages.get('pref/time-default-squash')?.body).toBe(prefPage(pref.pref!).body)
+    expect(rulebook()).toContain('squash starts 06:00')
+
+    await say('undo that')
+    expect(mewSaid(/took back the rule about squash/)).toHaveLength(1)
+    await run(2_000)
+    expect(rulebook().filter((r) => r.startsWith('squash'))).toEqual([])
+    expect(h.pages.get('pref/time-default-squash')?.body).toBe(forgottenPrefPage(pref.pref!).body)
+    await relaunch()
+    await run(2_000)
+    expect(rulebook().filter((r) => r.startsWith('squash'))).toEqual([])
+  })
+
+  it("M11: an undo the brain does not take stays, and the next launch lets the brain's copy go", async () => {
+    await bootOff()
+    await say('remember that rugby is always at 6am')
+    await run(2_000)
+    const pref = newest('preference')
+    expect(h.pages.get('pref/time-default-rugby')?.body).toBe(prefPage(pref.pref!).body)
+
+    h.down = true
+    await say('undo that')
+    await run(2_000)
+    expect(rulebook().filter((r) => r.startsWith('rugby'))).toEqual([])
+    expect(h.pages.get('pref/time-default-rugby')?.body).toBe(prefPage(pref.pref!).body)
+
+    h.down = false
+    await relaunch()
+    await run(2_000)
+    expect(rulebook().filter((r) => r.startsWith('rugby'))).toEqual([])
+    expect(h.pages.get('pref/time-default-rugby')?.body).toBe(forgottenPrefPage(pref.pref!).body)
+  })
+
+  it("M11: undo of a remember that changed a rule only the brain held puts the brain's copy back", async () => {
+    const earlier: PrefPayload = {
+      kind: 'time-default',
+      match: 'cycling',
+      value: 'starts 07:00',
+      stated: '',
+    }
+    /* another device told the brain */
+    brainSide.put('pref/time-default-cycling', prefPage(earlier).body!, [
+      'mew',
+      'preference',
+      'time-default',
+    ])
+    await bootOff()
+    await run(2_000)
+    expect(rulebook()).toContain('cycling starts 07:00')
+    await say('remember that cycling is always at 6am')
+    await run(2_000)
+    expect(rulebook()).toContain('cycling starts 06:00')
+
+    await say('undo that')
+    await run(2_000)
+    expect(rulebook().filter((r) => r.startsWith('cycling'))).toEqual(['cycling starts 07:00'])
+    expect(h.pages.get('pref/time-default-cycling')?.body).toBe(prefPage(earlier).body)
+  })
+
+  it('M11: undo of a remember that changed a rule held here puts the brain back to it', async () => {
+    await bootOff()
+    await say('remember that climbing is always at 7am')
+    const was = newest('preference').pref!
+    await say('remember that climbing is always at 6am')
+    await run(2_000)
+    await say('undo that')
+    await run(2_000)
+    expect(rulebook().filter((r) => r.startsWith('climbing'))).toEqual(['climbing starts 07:00'])
+    expect(h.pages.get('pref/time-default-climbing')?.body).toBe(prefPage(was).body)
   })
 
   it('with more than 30 preference pages, a launch with nothing changed writes nothing', async () => {
