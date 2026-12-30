@@ -17,7 +17,9 @@ loopback; phase 4 the release CI + updater; phase 5 the built-in brain.
 
 The installer ships a bun-compiled `gbrain` binary as a Tauri sidecar — a
 user who has never heard of bun gets the full brain from one installer, no
-keys, no setup. The shell owns the whole lifecycle:
+keys, no setup. It is where MEW keeps its memory on desktop; the app plans
+from a complete copy on the device, so it works while the brain is starting or
+stopped (ARCHITECTURE.md §2.5). The shell owns the whole lifecycle:
 
 - **First run**: `gbrain init --pglite --non-interactive --no-embedding`
   against an app-managed brain at `app_data_dir()/brain` (PGLite, keyless —
@@ -29,7 +31,8 @@ keys, no setup. The shell owns the whole lifecycle:
   `brain_endpoint` command). Explicit Settings config outranks the sidecar —
   point MEW at your own `gbrain serve --http` and the shell's stays untouched.
 - **Lifecycle**: unexpected exit → respawn with fresh port+token (max 3,
-  then give up quietly — the keyless floor carries the week); app exit →
+  then give up quietly — MEW keeps working from its copy on the device, and
+  its changes wait for the next launch); app exit →
   the child is killed (gbrain's parent-watchdog backstops hard kills).
 - **Self-upgrade is inert by construction**: the sidecar's stdin is a pipe,
   never a TTY, and the upgrade prompt only triggers on remote-brain banners —
