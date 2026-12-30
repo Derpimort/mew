@@ -64,6 +64,7 @@ describe("task 113 — this device's machine keys stay its own through a restore
     backupOffer: 'mew-backup-kept-2026-06-10.json',
     backupKept: 'mew-backup-kept-2026-06-11.json',
     backupDated: 'mew-backup-2026-06-11.json',
+    backupDatedDay: '2026-06-11',
     brainDebriefOwed: [{ key: 'sidecar', day: '2026-06-10', body: 'the debrief this device owes' }],
   }
   const THEIRS: Pick<Settings, MachineKey> = {
@@ -72,12 +73,14 @@ describe("task 113 — this device's machine keys stay its own through a restore
     backupOffer: 'mew-backup.json',
     backupKept: 'mew-backup-kept-2026-05-01.json',
     backupDated: 'mew-backup-2026-05-01-2.json',
+    backupDatedDay: '2026-05-01',
     brainDebriefOwed: [{ key: 'sidecar', day: '2026-05-01', body: 'a debrief the backup owed' }],
   }
 
   it("the one list names each key that describes this device's disk and what it owes its brains", () => {
     expect([...MACHINE_KEYS].sort()).toEqual([
       'backupDated',
+      'backupDatedDay',
       'backupHold',
       'backupKept',
       'backupOffer',

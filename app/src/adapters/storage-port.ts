@@ -75,8 +75,9 @@ function hostOf(url: string): string {
 
 /** Task 113: the settings that describe THIS device, not the owner's data:
     DS-1's print of the seed this profile started as, the hold and offer on
-    its own Documents/MEW backup, the copy it kept of one and the dated copy
-    it writes while one is owed (backupDated, #291), and the debrief pages
+    its own Documents/MEW backup, the copy it kept of one, the dated copy
+    it writes while one is owed (backupDated, #291) and the day of its last
+    dated copy (backupDatedDay, PERF 22), and the debrief pages
     it still owes its brains (task 108). A restore, a bring-back and
     the start-up offer's accept never take them from a backup: a backup's
     hold would let a backup be written over one still owed a copy. A
@@ -89,6 +90,7 @@ export const MACHINE_KEYS = [
   'backupOffer',
   'backupKept',
   'backupDated',
+  'backupDatedDay',
   'brainDebriefOwed',
 ] as const
 export type MachineKey = (typeof MACHINE_KEYS)[number]
