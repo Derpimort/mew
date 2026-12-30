@@ -42,6 +42,8 @@ export type PlacementNoteKind =
   | 'rest'
   /** PLANNER 6: a flexible piece runs shorter than its longest (additive) */
   | 'length'
+  /** PLANNER 8: the place sits before the block the owner's "X after Y" puts first */
+  | 'order'
 
 export interface PlacementNote {
   kind: PlacementNoteKind

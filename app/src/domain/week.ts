@@ -124,11 +124,17 @@ const PREP_WORDS =
   /\b(prep|prepare|preparation|practice|practise|debrief|notes|research|draft|write[- ]?up)\b/i
 export function isFixedTime(b: Block, prefs: PrefPayload[] = []): boolean {
   if (b.external) return true
+  return isFixedTitle(b.title, prefs)
+}
+
+/** isFixedTime by the title alone: what a finished block's history can say
+    (a memory row keeps the title, not where the block came from). */
+export function isFixedTitle(title: string, prefs: PrefPayload[] = []): boolean {
   /* the user's own rule outranks the word heuristic ("my syncs are movable") */
-  const override = flexOverride(b.title, prefs)
+  const override = flexOverride(title, prefs)
   if (override) return override === 'fixed'
-  if (PREP_WORDS.test(b.title)) return false
-  return FIXED_WORDS.test(b.title)
+  if (PREP_WORDS.test(title)) return false
+  return FIXED_WORDS.test(title)
 }
 
 /** Open, time-holding blocks overlapping [startMin,endMin) that day. Optional

@@ -11,6 +11,7 @@
 
 import { useEffect, useRef, useState, type CSSProperties } from 'react'
 import type { MemoryConsoleData, StandingRuleView, TaskRuleView } from '../../domain/console'
+import { ruleSource } from '../../domain/console'
 import type { LearnedRule } from '../../domain/prefs'
 import type { PrefPayload, TimeWindow } from '../../domain/types'
 import { Tgl } from '../primitives'
@@ -24,8 +25,10 @@ const LABEL: CSSProperties = {
   marginTop: 14,
   marginBottom: 2,
 }
-const SRC: CSSProperties = { fontSize: 10.5, color: 'var(--faint)', marginTop: 2 }
-const BTN: CSSProperties = { fontSize: 10.5, color: 'var(--faint)' }
+/* PLANNER 8 round 3: the small source lines and the row buttons read 4.5:1 or
+   better in every theme (--muted; --faint measured 2.6-3.1:1 at this size) */
+const SRC: CSSProperties = { fontSize: 10.5, color: 'var(--muted)', marginTop: 2 }
+const BTN: CSSProperties = { fontSize: 10.5, color: 'var(--muted)' }
 const PRIMARY: CSSProperties = { fontSize: 10.5, color: 'var(--gold)' }
 
 const WINDOWS: (TimeWindow | 'any')[] = ['morning', 'afternoon', 'evening', 'any']
@@ -159,7 +162,7 @@ export function MemoryConsole({
           {data.standingRules.length > 0 && (
             <>
               <div className="mono" style={LABEL}>
-                rules you've told me
+                your standing rules
               </div>
               {data.standingRules.map((r) => (
                 <StandingRuleRow
@@ -449,7 +452,7 @@ function StandingRuleRow({
           <>
             <div className="rs">{r.value}</div>
             <div style={SRC}>
-              {r.fromBrain ? 'from your brain' : 'you told me'}
+              {ruleSource(r)}
               {r.stated ? `: "${r.stated}"` : ''}
             </div>
           </>
