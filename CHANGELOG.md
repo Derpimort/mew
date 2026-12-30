@@ -188,6 +188,8 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
 
 ### Fixed
 
+- Disconnecting a Google calendar removes each event MEW put there in one request: a sync that runs
+  at the same moment leaves that calendar to the disconnect, which cleans it up and then forgets it.
 - "The whole series" and "this & the ones after" act on that series alone: a one-off block with the
   same name stays where it is. Each answer to "which do you mean?" names the day you asked about, so
   "just this one" takes that day's block. A series' receipt is one or two lines whatever its length

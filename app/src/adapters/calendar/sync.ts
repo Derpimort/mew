@@ -209,8 +209,13 @@ export async function runSync(deps: SyncDeps): Promise<SyncReport> {
      · claim remote events that carry our own mewBlockId but are missing from
        the ledger (fresh device / restored backup) — never duplicate a push;
      · drop entries whose remote copy the user deleted on the calendar itself,
-       so the plan re-CREATES those blocks instead of trusting a ghost. */
-  const rawMap = await deps.loadSyncMap()
+       so the plan re-CREATES those blocks instead of trusting a ghost.
+     The run reads the ledger rows of the calendars it syncs alone. A calendar
+     disconnected meanwhile is its disconnect's to clean up: that deletes
+     MEW's events there, then forgets the rows. A run that planned those rows
+     too sent each event a second DELETE. */
+  const synced = new Set(deps.calendars.map((c) => c.id))
+  const rawMap = (await deps.loadSyncMap()).filter((s) => synced.has(s.calId))
   const claimed = adoptRemoteLedger(rawMap, allRemote, deps.getBlocks())
   /* a claim takes its slot's place: one row per id, the claim's event */
   const claimedIds = new Set(claimed.map((c) => c.id))
