@@ -10,7 +10,7 @@
 
 import { readFile } from 'node:fs/promises'
 import { test, expect, type BrowserContext, type Locator, type Page } from '@playwright/test'
-import { AT, boot } from './helpers'
+import { boot } from './helpers'
 
 /* the words, exact (store.ts, backupLines.ts, firstUse.ts at 6a6c4b7) */
 const SEAT_HERE =
@@ -43,6 +43,9 @@ interface Row {
 interface Block {
   id: string
   title: string
+  dayKey?: string
+  startMin?: number
+  endMin?: number
   status?: string
 }
 
@@ -74,11 +77,13 @@ const said = async (p: Page, body: string | RegExp) =>
   (await chat(p)).filter((m) =>
     typeof body === 'string' ? m.body === body : body.test(m.body ?? '')
   )
-/** the bodies stored after the owner's newest line `text` */
+/** the bodies stored after the owner's newest line `text`. A reply said in the same turn can
+    carry the same ts to the millisecond, and a tie sorts by id (random), so "after" is by ts,
+    ties included */
 async function after(p: Page, text: string) {
   const rows = await chat(p)
-  const i = rows.findLastIndex((m) => m.role === 'user' && m.body === text)
-  return i < 0 ? [] : rows.slice(i + 1).map((m) => m.body ?? '')
+  const own = rows.filter((m) => m.role === 'user' && m.body === text).at(-1)
+  return own ? rows.filter((m) => m.id !== own.id && m.ts >= own.ts).map((m) => m.body ?? '') : []
 }
 const live = (blocks: Block[]) => blocks.filter((b) => b.status !== 'removed')
 const paperwork = async (p: Page) =>
@@ -93,6 +98,30 @@ function watch(p: Page) {
   })
   return w
 }
+/** One clock for every tab of the profile: 09:40 today (the page's own time zone) when the test
+    starts, and running. The helpers' `?t=09:40` sets a tab's clock at that tab's own load
+    (store.ts clockOffsetMs), so a tab opened or reloaded later runs behind the first; storage
+    orders chat by ts, and a take-over reads it so (lead -> hydrate), which put a later tab's
+    rows above an earlier tab's in run 52792672931. Pages then load at '/', no `?t=`. */
+const oneClock = (context: BrowserContext) =>
+  context.addInitScript({
+    content: `(() => {
+  const Real = Date
+  const t0 = ${Date.now()}
+  const at = new Real(t0)
+  at.setHours(9, 40, 0, 0)
+  const now = () => Real.now() + (at.getTime() - t0)
+  function OneClock(...a) {
+    if (!new.target) return new Real(now()).toString()
+    return a.length ? new Real(...a) : new Real(now())
+  }
+  OneClock.prototype = Real.prototype
+  OneClock.now = now
+  OneClock.parse = Real.parse
+  OneClock.UTC = Real.UTC
+  globalThis.Date = OneClock
+})()`,
+  })
 const hideLocks = (context: BrowserContext) =>
   context.addInitScript(() =>
     Object.defineProperty(Navigator.prototype, 'locks', {
@@ -112,7 +141,7 @@ async function tab(page: Page, cut?: { on: boolean; aborted: number }) {
       return route.abort('internetdisconnected')
     })
   await b.setViewportSize({ width: 1280, height: 800 })
-  await b.goto(`/${AT}`)
+  await b.goto('/')
   await expect(b.locator('.follower-line')).toBeVisible({ timeout: 15_000 })
   await expect(b.locator('[aria-label="MEW loading"]')).toHaveCount(0, { timeout: 15_000 })
   return { b, errs }
@@ -175,6 +204,7 @@ for (const locks of [true, false]) {
   test.describe(`two tabs, #289's delta rows (${mode})`, () => {
     test.describe.configure({ timeout: 120_000 })
     test.beforeEach(async ({ context }) => {
+      await oneClock(context)
       if (!locks) await hideLocks(context)
     })
 
@@ -182,7 +212,7 @@ for (const locks of [true, false]) {
       page,
     }) => {
       const errsA = watch(page)
-      await boot(page)
+      await boot(page, { at: '' })
       expect(await page.evaluate(() => !!navigator.locks), 'the mode took').toBe(locks)
       const restoredId = await restoreThenChange(page)
       const { lineId } = await putBack(page, restoredId)
@@ -204,14 +234,19 @@ for (const locks of [true, false]) {
       expect(await said(b, /^Brought back/)).toHaveLength(0)
       expect(await paperwork(b), 'nothing came back').toBe(0)
 
-      /* typed in A while it follows: its composer takes nothing, and nothing is said */
+      /* typed in A while it follows: its composer takes nothing, and nothing is said, in storage
+         (which a follower never writes) or on A's own screen */
       const box = page.getByLabel('compose message to MEW')
+      const onScreenA = page.locator('.session-scroll [data-msg]')
+      const shownBefore = await onScreenA.count()
       await box.click()
       await box.focus()
       await page.keyboard.type('bring it back')
       await page.keyboard.press('Enter')
       await expect(box).toHaveValue('')
       await expect(page.locator('.follower-line')).toBeVisible()
+      await page.waitForTimeout(1_000)
+      await expect(onScreenA, "A's screen says nothing").toHaveCount(shownBefore)
       const owners = await said(page, 'bring it back')
       expect(
         owners.filter((m) => m.role === 'user'),
@@ -251,17 +286,20 @@ for (const locks of [true, false]) {
       page,
     }) => {
       const errs = watch(page)
-      await boot(page)
+      await boot(page, { at: '' })
       expect(await page.evaluate(() => !!navigator.locks), 'the mode took').toBe(locks)
-      const before = live(await table<Block>(page, 'blocks')).length
+      const where = async () =>
+        (await table<Block>(page, 'blocks'))
+          .map((b) => `${b.id}|${b.dayKey}|${b.startMin}|${b.endMin}|${b.status}`)
+          .sort()
+      const before = await where()
       for (const t of ['bring it back', 'get it back']) {
         await say(page, t)
         await expect
           .poll(async () => (await after(page, t)).some((x) => NO_WAY_BACK.test(x)), { message: t })
           .toBe(true)
       }
-      const now = live(await table<Block>(page, 'blocks')).length
-      expect(now, 'no block moved or went').toBe(before)
+      expect(await where(), 'no block moved or went').toEqual(before)
       expect(errs.pageErrors).toEqual([])
       expect(errs.consoleErrors).toEqual([])
     })
@@ -270,7 +308,7 @@ for (const locks of [true, false]) {
       page,
     }) => {
       const errsA = watch(page)
-      await boot(page)
+      await boot(page, { at: '' })
       expect(await page.evaluate(() => !!navigator.locks), 'the mode took').toBe(locks)
       const restoredId = await restoreThenChange(page)
       /* B: the backup chunk does not arrive in this tab; C: as it ships */
@@ -314,14 +352,21 @@ for (const locks of [true, false]) {
          and the week stays as it is */
       await takeSeat(b, page, c)
       await say(b, 'bring it back')
-      /* (said once while the chunk stays out: it may already stand from the take-over) */
-      await expect.poll(async () => (await said(b, BACKUP_NOT_LOADED)).length).toBeGreaterThan(0)
+      /* this line's own answer is the reload line (saidThere -> sayBackupLine -> noteNotLoaded,
+         after the owner's line), and nothing after it speaks of a copy, a tab or a tap */
+      await expect
+        .poll(() => after(b, 'bring it back'), { message: 'the answer with the chunk out' })
+        .toContain(BACKUP_NOT_LOADED)
       const reloadLine = b.locator('.session-scroll [data-msg]', {
         hasText: /notes on your backups are one reload away/i,
       })
       await expect(reloadLine).not.toHaveCount(0)
       await b.waitForTimeout(1_000)
-      expect(await after(b, 'bring it back')).not.toContain(BRING_BACK_THERE)
+      const answers = await after(b, 'bring it back')
+      expect(
+        answers.filter((x) => /this tab|one tap|the tab where you|brought back/i.test(x)),
+        'nothing of a copy'
+      ).toEqual([])
       expect(await paperwork(b)).toBe(0)
       expect(await said(b, /^Brought back/)).toHaveLength(0)
 
@@ -333,17 +378,13 @@ for (const locks of [true, false]) {
         .toContain(BRING_BACK_THERE)
       expect(await paperwork(b)).toBe(0)
 
-      /* B reloaded, the chunk in: its rows say where the copy is, with no chip */
+      /* B reloaded, the chunk in: the put-back line says where the copy is, with no chip. (The
+         Restored line and the ask are not in the chat any more: the put-back's import put back
+         the chat from before the restore, storage.ts importJson, then its own line) */
       await b.reload()
       await expect(b.locator('[aria-label="MEW loading"]')).toHaveCount(0, { timeout: 15_000 })
-      for (const [id, label, there] of [
-        [restoredId, 'put it back', RESTORE_KEPT_THERE],
-        [askId, 'put it back', ASK_KEPT_THERE],
-        [lineId, 'bring it back', TAB_KEPT_THERE],
-      ] as const) {
-        await expect(row(b, id)).toContainText(there)
-        await expect(chipIn(row(b, id), label)).toHaveCount(0)
-      }
+      await expect(row(b, lineId)).toContainText(TAB_KEPT_THERE)
+      await expect(chipIn(row(b, lineId), 'bring it back')).toHaveCount(0)
 
       expect(cut.aborted, 'B asked for the chunk while it was out').toBeGreaterThan(0)
       for (const e of [errsA, errsB, errsC]) expect(e.pageErrors).toEqual([])
@@ -359,7 +400,7 @@ for (const locks of [true, false]) {
       page,
     }) => {
       const errsA = watch(page)
-      await boot(page)
+      await boot(page, { at: '' })
       expect(await page.evaluate(() => !!navigator.locks), 'the mode took').toBe(locks)
       const { b, errs: errsB } = await tab(page)
       const lines = () => said(page, SEAT_HERE)
@@ -390,7 +431,7 @@ for (const locks of [true, false]) {
       page,
     }) => {
       const errsA = watch(page)
-      await boot(page)
+      await boot(page, { at: '' })
       expect(await page.evaluate(() => !!navigator.locks), 'the mode took').toBe(locks)
       const { b, errs: errsB } = await tab(page)
       const week = (p: Page) =>
@@ -417,9 +458,13 @@ for (const locks of [true, false]) {
         p
           .locator(`.wk-grid .nxb-col[data-daykey="${x.day}"]`)
           .locator(`.nxb-blk[aria-label="${x.l.replace(/"/g, '\\"')}"]`)
+      const storedBefore = live(await table<Block>(page, 'blocks')).length
+      /* the newest receipt before the final swap: the one line left must be said after it */
+      let lastReceipt = -Infinity
       const pages = [b, page]
       for (let k = 0; k < 10; k++) {
         const p = pages[k % 2]
+        if (k === 9) lastReceipt = Math.max(...(await said(page, /^Removed/)).map((m) => m.ts))
         await takeSeat(p, pages[(k + 1) % 2])
         const x = picks[k]
         if (!x) continue
@@ -438,11 +483,21 @@ for (const locks of [true, false]) {
         await expect.poll(removed, { message: `removal ${k + 1}` }).toBe(k + 1)
       }
       await page.waitForTimeout(1_500)
-      expect(await said(page, SEAT_HERE), 'one line, not ten').toHaveLength(1)
+      const lines = await said(page, SEAT_HERE)
+      expect(lines, 'one line, not ten').toHaveLength(1)
+      expect(
+        lines[0].ts,
+        "the final take-over's line, after the receipts before it"
+      ).toBeGreaterThan(lastReceipt)
       for (const p of [page, b]) {
         await week(p).click()
         for (const x of picks) await expect(blk(p, x), x.l).toHaveCount(0)
       }
+      /* where a revert would land: a removal deletes its stored block */
+      expect(
+        live(await table<Block>(page, 'blocks')).length,
+        'every removal stands in storage'
+      ).toBe(storedBefore - picks.length)
       for (const e of [errsA, errsB]) {
         expect(e.pageErrors).toEqual([])
         expect(e.consoleErrors).toEqual([])
@@ -453,7 +508,7 @@ for (const locks of [true, false]) {
       page,
     }) => {
       const errsA = watch(page)
-      await boot(page)
+      await boot(page, { at: '' })
       expect(await page.evaluate(() => !!navigator.locks), 'the mode took').toBe(locks)
       const { b, errs: errsB } = await tab(page)
       const pages = [b, page]
