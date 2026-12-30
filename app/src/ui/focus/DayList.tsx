@@ -36,7 +36,7 @@ export function DayList({
   const positioned = useRef(false)
   const previousCapacity = useRef<number | null>(null)
   const [activeId, setActiveId] = useState<string | null>(null)
-  const rowRefs = useRef(new Map<string, HTMLDivElement | null>())
+  const rowRefs = useRef(new Map<string, HTMLButtonElement | null>())
   const anchor = windowDayRows(rows, capacity ?? 0)
   const fullAnchor = windowDayRows(rows, rows.length)
   const anchorId = fullAnchor.rows[fullAnchor.anchorIndex]?.id ?? null

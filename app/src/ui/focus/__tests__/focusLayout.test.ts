@@ -79,7 +79,6 @@ describe('Focus view layout', () => {
       mode: 'panel',
       minimised: true,
     })
-    expect(resolveFocusLayout(380, 900, 'auto').chat).toBe('toggle')
   })
 
   it('reads safe URL tuning overrides', () => {

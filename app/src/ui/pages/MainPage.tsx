@@ -10,6 +10,7 @@ import { SessionLog } from '../components/SessionLog'
 import { ErrorBoundary } from '../components/ErrorBoundary'
 import { CommandPalette } from '../components/CommandPalette'
 import { WeeklyReviewFromStore } from '../components/WeeklyReview'
+import { chatToggleLabel, latestTs, ownerLastSpoke, unseenMewTurns } from './chatFold'
 
 /* First-run onboarding is lazy (#340): the tour + guided steps (and their
    key-probe field) are first-run-only, gated below by hasSeenOnboarding, so the
@@ -35,6 +36,15 @@ export function MainPage() {
      boundary so a tour render fault never blocks the week behind it. */
   const showOnboarding = useMew((s) => !s.settings.hasSeenOnboarding)
   const [chatOpen, setChatOpen] = useState(false)
+  /* the folded chat's count: MEW turns since the chat was last open, or since
+     the owner's own last turn before it was ever opened (chatFold.ts) */
+  const [seenAt, setSeenAt] = useState<number | null>(null)
+  const unseen = useMew((s) => unseenMewTurns(s.chat, seenAt ?? ownerLastSpoke(s.chat)))
+  const toggle = chatToggleLabel(chatOpen, unseen)
+  const toggleChat = () => {
+    setSeenAt(latestTs(useMew.getState().chat))
+    setChatOpen((open) => !open)
+  }
 
   return (
     <div className={`main-page${chatOpen ? ' chat-open' : ''}`}>
@@ -45,15 +55,6 @@ export function MainPage() {
           </Suspense>
         </ErrorBoundary>
       )}
-      <button
-        type="button"
-        className="main-chat-toggle"
-        aria-expanded={chatOpen}
-        aria-controls="main-chat"
-        onClick={() => setChatOpen((open) => !open)}
-      >
-        {chatOpen ? 'close chat' : 'chat'}
-      </button>
       <div className="left-stage">
         <div style={{ position: 'absolute', top: 20, left: 28, zIndex: 10 }}>
           {/* crisp wordmark — the GlitchText canvas mangled "MEW" at bold weight
@@ -98,6 +99,17 @@ export function MainPage() {
             </button>
             <button type="button" className="navlink" onClick={() => setPage('settings')}>
               settings
+            </button>
+            {/* under 860 px only: the folded chat column */}
+            <button
+              type="button"
+              className="navlink main-chat-toggle"
+              aria-expanded={chatOpen}
+              aria-controls="main-chat"
+              aria-label={toggle.label}
+              onClick={toggleChat}
+            >
+              {toggle.text}
             </button>
           </span>
         </div>

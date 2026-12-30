@@ -7,7 +7,6 @@ export interface FocusLayout {
   arrangement: 'stack' | 'side'
   dialScale: number
   density: 'comfortable' | 'compact'
-  chat: 'column' | 'toggle'
   minimised: boolean
 }
 
@@ -33,9 +32,8 @@ export function resolveFocusLayout(
     mode !== 'dial' || arrangement === 'side'
       ? widthScale
       : Math.round(Math.max(0.4, Math.min(widthScale, heightScale)) * 100) / 100
-  const chat = stageW < 408 ? 'toggle' : 'column'
   const minimised = mode === 'panel' && (stageH <= 420 || stageW <= 520)
-  return { mode, arrangement, dialScale, density, chat, minimised }
+  return { mode, arrangement, dialScale, density, minimised }
 }
 
 export function focusModeOverride(

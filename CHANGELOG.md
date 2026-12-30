@@ -66,7 +66,8 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   clear of the hour numerals and the clock, and a keyboard-focused item keeps its readout while the mouse
   passes over another.
 - Focus offers auto, dial, list and panel modes on the device, down to a minimised panel strip. Rows open the
-  same block actions by mouse or keyboard, and the chat column folds behind a toggle at narrow widths.
+  same block actions by mouse or keyboard, the loose threads stay at hand in every mode, and at narrow widths
+  the chat column folds behind a toggle that counts MEW's new messages.
 
 ### Changed
 
