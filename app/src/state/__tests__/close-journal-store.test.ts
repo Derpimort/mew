@@ -9,6 +9,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { DEFAULT_SETTINGS, type Block, type Settings } from '../../domain/types'
 import { addDaysKey, dayKey } from '../../domain/time'
 import { SCHEMA_VERSION } from '../../adapters/storage-port'
+import { leavesWeekAsIs, type OptionPreview } from '../../domain/preview'
+import { previewItems } from '../../ui/focus/ghostModel'
 import {
   aiAdapterMock,
   brainMock,
@@ -93,6 +95,17 @@ function journalFromAnotherTab(rows: object) {
 }
 const said = (useMew: Awaited<ReturnType<typeof start>>) =>
   useMew.getState().chat.map((m) => m.body)
+/** a chip that changes nothing shows the week as it is on hover: its own
+    no-change picture (no ghost, no touch, nothing worked out at the pick),
+    so the option's line says nothing, as a stay reply's does (review m1) */
+function showsWeekAsIs(useMew: Awaited<ReturnType<typeof start>>, preview?: OptionPreview) {
+  expect(preview, 'the chip carries a picture').toBeDefined()
+  expect(preview).toMatchObject({ ghosts: [], notes: [] })
+  expect(preview!.unresolved, 'nothing is worked out at the pick').toBeUndefined()
+  expect(leavesWeekAsIs(preview!)).toBe(true)
+  const { blocks } = useMew.getState()
+  expect(previewItems(blocks, preview!, TODAY, TODAY), 'the hover line').toEqual([])
+}
 
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ['Date'] })
@@ -278,6 +291,13 @@ describe('a journal kept aside: two chips, and 7 days at most (review m1)', () =
     expect(choicesActive(b.getState().chat, asideLine(b))).toBe(true)
   })
 
+  it('[let them go] shows the week as it is on hover, as its tap leaves it (task 228)', async () => {
+    ls.setItem(JOURNAL, other)
+    const b = await start()
+    const chip = asideLine(b).choices!.find((c) => c.label === 'let them go')
+    showsWeekAsIs(b, chip?.preview)
+  })
+
   it('[let them go]: the copy goes, the week stays as stored, and nothing more is said', async () => {
     ls.setItem(JOURNAL, other)
     const b = await start()
@@ -446,6 +466,78 @@ describe('keys and tokens never go into the journal', () => {
   })
 })
 
+/* Task 195 x task 139: the journal is this device's own storage, laid back over
+   this device, so it keeps what this device alone decides (DEVICE_ONLY_KEYS):
+   the owner's tap that runs Claude Code here on the plan, with the key or
+   token in MEW's environment set aside. Only a chip takes that back. The keys
+   and tokens still stay out. The probe in Settings and each turn's start read
+   the choice from these settings (ClaudePlanAccess, adapters/model/index.ts) */
+describe("the journal keeps this device's choice to run on the plan here", () => {
+  const ASIDE = 'mew-close-journal-aside'
+  let reloads = 0
+  beforeEach(() => {
+    reloads = 0
+    vi.stubGlobal('location', { reload: () => reloads++ })
+  })
+  const onHere = (s: Awaited<ReturnType<typeof start>>) => {
+    expect(s.getState().settings.claudeKeysAside, 'the start has it on').toBe(true)
+    expect(fakeDb.settings?.claudeKeysAside, 'the copy has it on').toBe(true)
+  }
+
+  it('a settings write still open at the close, with the choice on: the next start still has it on, and the journal holds no key or token', async () => {
+    fakeDb.settings = {
+      ...fakeDb.settings!,
+      claudeKeysAside: true,
+      anthropicKey: 'sk-test-anthropic-0000',
+      brainToken: 'brain-test-token-0000',
+    }
+    const a = await start()
+    io.hold = true
+    a.getState().updateSettings({ mewName: 'Juniper' })
+    close()
+    expect(ls.dump()).not.toMatch(/sk-test|brain-test-token/)
+    io.hold = false
+    const b = await start()
+    expect(b.getState().settings.mewName).toBe('Juniper')
+    onHere(b)
+    expect(b.getState().settings.anthropicKey).toBe('sk-test-anthropic-0000')
+  })
+
+  it('"run on your plan here" tapped just before the close, its write still open: the next start has it on', async () => {
+    const a = await start()
+    io.hold = true
+    a.getState().updateSettings({ claudeKeysAside: true }) // the tap's own write
+    close()
+    io.hold = false
+    onHere(await start())
+  })
+
+  it('a journal kept aside and brought in: the choice stays on', async () => {
+    fakeDb.settings = { ...fakeDb.settings!, claudeKeysAside: true }
+    ls.setItem(
+      JOURNAL,
+      JSON.stringify({
+        v: SCHEMA_VERSION + 1,
+        rows: {
+          settings: {
+            settings: { ...DEFAULT_SETTINGS, mewName: 'Pixie', briefMin: 7 * 60 + 30 },
+          },
+        },
+      })
+    )
+    const b = await start()
+    const line = b.getState().chat.find((m) => /another version of MEW/.test(m.body))!
+    await b
+      .getState()
+      .pickChoice(line.id, line.choices!.find((c) => c.label === 'bring them in')!.id)
+    expect(reloads).toBe(1)
+    expect(ls.getItem(ASIDE)).toBeNull()
+    const c = await start()
+    expect(c.getState().settings.briefMin).toBe(7 * 60 + 30)
+    onHere(c)
+  })
+})
+
 describe('a localStorage that refuses', () => {
   it('the close goes on, and the next start starts', async () => {
     const a = await start()
@@ -496,6 +588,13 @@ describe('a command asked of a model that had no reply when the page went', () =
        rules floor, and this ask reads to the floor as a plan for the afternoon */
     expect(offer.choices![0].preview).toMatchObject({ ghosts: [], unresolved: true })
     expect(offer.choices![0].preview?.touches).toBeUndefined()
+  })
+
+  it('[let it go] shows the week as it is on hover, as its tap leaves it (task 228)', async () => {
+    await askedThenClosed()
+    const b = await start(model)
+    const offer = b.getState().chat.find((m) => m.body === line)!
+    showsWeekAsIs(b, offer.choices!.find((c) => c.label === 'let it go')?.preview)
   })
 
   it('"ask it again" runs it once; a second tap does nothing', async () => {
