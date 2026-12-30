@@ -420,8 +420,8 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   both: it fails when a part that loads on first use moves into the first load, and when the first
   screen asks for more scripts than these four.
 - The build check counts the scripts MEW loads before its first screen from the build's own map of
-  what loads what, and asks for a preload link for each one, so a build that drops those links
-  shows up as the slower start it is.
+  what loads what, and asks for one preload link for each of them and for them alone, so a build
+  that drops those links, or preloads a screen MEW opens later, shows up as the slower start it is.
 
 ## [2026.12.0] — 2026-12-29
 

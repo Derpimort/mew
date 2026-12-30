@@ -220,7 +220,7 @@ describe('main is the eager app: the entry plus its static non-vendor chunks (#8
   })
 })
 
-describe("the entry's preloads stay at what the app group leaves (manager 5183)", () => {
+describe("the entry's preloads stay at what the app group leaves", () => {
   const runtime = 'assets/rolldown-runtime-b2.js'
   const vendor = 'assets/vendor-c3.js'
   const apps = (n: number) => Array.from({ length: n }, (_, i) => `assets/app${i}-d4.js`)
@@ -272,6 +272,7 @@ describe("the entry's preloads stay at what the app group leaves (manager 5183)"
       count: 3,
       eager: scripts(1),
       unlinked: [],
+      stray: [],
       line: 'entry preloads: 3 of 3',
       problems: [],
     })
@@ -289,7 +290,7 @@ describe("the entry's preloads stay at what the app group leaves (manager 5183)"
     expect(res.problems[0]).toContain('assets/app18-d4.js')
   })
 
-  /* reviewer-gate 5239: the links are the proxy; the scripts are what costs */
+  /* the links are the proxy; the scripts are what costs */
   it('fails a build that writes no modulepreload links, though it reads 0 of 3', () => {
     const res = checkPreloads(html([]), manifest(1))
     expect(res.line).toBe('entry preloads: 0 of 3')
@@ -305,5 +306,43 @@ describe("the entry's preloads stay at what the app group leaves (manager 5183)"
     expect(res).toMatchObject({ ok: false, count: 2, unlinked: ['assets/app0-d4.js'] })
     const relative = html(scripts(1)).replaceAll('="/assets/', '="./assets/')
     expect(checkPreloads(relative, manifest(1)).ok).toBe(true)
+  })
+
+  /* what the gate it replaced caught, kept: more links than the app group
+     leaves fail, whatever they link */
+  it('fails a link to a lazy chunk beside the three, and names it: 4 of 3, as the link count failed it', () => {
+    const res = checkPreloads(html([...scripts(1), 'assets/Screen-f6.js']), manifest(1))
+    expect(res).toMatchObject({
+      ok: false,
+      count: 4,
+      unlinked: [],
+      stray: ['assets/Screen-f6.js'],
+      line: 'entry preloads: 4 of 3',
+    })
+    expect(res.problems).toEqual([
+      '1 of the 4 modulepreload links reaches past the scripts MEW loads before it runs, so the first load fetches it too: assets/Screen-f6.js',
+    ])
+  })
+
+  it('fails a lazy link in place of a static one, though it reads 3 of 3: the script left unlinked and the link added', () => {
+    const res = checkPreloads(html([runtime, vendor, 'assets/Screen-f6.js']), manifest(1))
+    expect(res).toMatchObject({
+      ok: false,
+      count: 3,
+      unlinked: ['assets/app0-d4.js'],
+      stray: ['assets/Screen-f6.js'],
+      line: 'entry preloads: 3 of 3',
+    })
+    expect(res.problems).toHaveLength(2)
+  })
+
+  it('fails a script linked twice, and names the second link', () => {
+    const res = checkPreloads(html([...scripts(1), vendor]), manifest(1))
+    expect(res).toMatchObject({
+      ok: false,
+      count: 4,
+      stray: ['assets/vendor-c3.js (again)'],
+    })
+    expect(res.problems[0]).toMatch(/^1 of the 4 modulepreload links reaches past /)
   })
 })

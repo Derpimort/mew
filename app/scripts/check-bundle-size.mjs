@@ -18,8 +18,9 @@
 
    It also holds the scripts MEW loads before it runs, the entry and its
    static imports from the manifest: it fails past ENTRY_PRELOADS_MAX beside
-   the entry, or when one of them has no modulepreload link in
-   dist/index.html. The printed line counts those links.
+   the entry, when one of them has no modulepreload link in dist/index.html,
+   or when a link there reaches past them. The printed line counts those
+   links.
 
    In CI (CI=true), or with --app-group, it also runs the app group's
    standing check (PERF 17, scripts/lib/appGroup.mjs): the app built with
@@ -265,19 +266,22 @@ export function eagerFiles(manifest) {
   return files
 }
 
-/* The entry's static scripts (manager 5183, on #312's first paint): what MEW
-   loads before it runs, the entry and every chunk it imports statically. On a
+/* The entry's static scripts (from #312's first paint): what MEW loads
+   before it runs, the entry and every chunk it imports statically. On a
    slow link each batch of about six requests pays a round trip before the
    first paint: #312 alone took that to 22 scripts and first paint +1.0 s at
    4x CPU on Fast 3G. The `app` group (PERF 17) leaves three beside the entry
    (the rolldown runtime, vendor and app); the gate fails past that, whatever
    the bytes.
 
-   It counts the scripts from the manifest, not the hints (reviewer-gate
-   5239): a build that stops writing modulepreload links still loads them, one
-   import level at a time, so each one past the entry needs its link too. The
-   printed line keeps the link count, the number a reader checks in
-   index.html. */
+   It counts the scripts from the manifest, not the hints: a build that stops
+   writing modulepreload links still loads them, one import level at a time,
+   so each one past the entry needs its link too. And each link is one of
+   them: a link to a lazy chunk (or a second link to one script) has the
+   first load fetch more than MEW runs on, so it fails, named. That keeps
+   what the link count caught: more links than the app group leaves fail,
+   whatever they link. The printed line keeps the link count, the number a
+   reader checks in index.html. */
 export const ENTRY_PRELOADS_MAX = 3
 
 /** The modulepreload links in a built index.html, by href, in order. */
@@ -289,8 +293,9 @@ export function entryPreloads(html) {
 }
 
 /** The preload gate: ok while the entry's static scripts past the entry
- *  (eagerFiles over the manifest) number at most `max` and each has its
- *  modulepreload link. `problems` says what failed, by file. */
+ *  (eagerFiles over the manifest) number at most `max`, each has its
+ *  modulepreload link, and each link is one of them, once (`stray` names
+ *  the rest). `problems` says what failed, by file. */
 export function checkPreloads(html, manifest, max = ENTRY_PRELOADS_MAX) {
   const files = entryPreloads(html)
   const linked = new Set(files.map((href) => href.replace(/^\.?\//, '')))
@@ -301,6 +306,15 @@ export function checkPreloads(html, manifest, max = ENTRY_PRELOADS_MAX) {
   )
   const eager = [...eagerFiles(manifest)].filter((file) => !entries.has(file))
   const unlinked = eager.filter((file) => !linked.has(file))
+  const eagerSet = new Set(eager)
+  const seen = new Set()
+  const stray = []
+  for (const href of files) {
+    const file = href.replace(/^\.?\//, '')
+    if (!eagerSet.has(file)) stray.push(file)
+    else if (seen.has(file)) stray.push(`${file} (again)`)
+    seen.add(file)
+  }
   const problems = []
   if (eager.length > max)
     problems.push(
@@ -310,8 +324,12 @@ export function checkPreloads(html, manifest, max = ENTRY_PRELOADS_MAX) {
     problems.push(
       `${unlinked.length} of the ${eager.length} scripts MEW loads before it runs lack a modulepreload link, so each waits for the chunk that imports it: ${unlinked.join(', ')}`
     )
+  if (stray.length)
+    problems.push(
+      `${stray.length} of the ${files.length} modulepreload links ${stray.length === 1 ? 'reaches' : 'reach'} past the scripts MEW loads before it runs, so the first load fetches ${stray.length === 1 ? 'it' : 'them'} too: ${stray.join(', ')}`
+    )
   const line = `entry preloads: ${files.length} of ${max}`
-  return { ok: !problems.length, count: files.length, eager, unlinked, line, problems }
+  return { ok: !problems.length, count: files.length, eager, unlinked, stray, line, problems }
 }
 
 // ---- CLI ----------------------------------------------------------------
