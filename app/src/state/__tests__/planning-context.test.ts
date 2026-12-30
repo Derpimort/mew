@@ -129,8 +129,8 @@ describe('PLANNER slice 3 — how a budget stands, keyless', () => {
     expect(lastMew().split('\n')).toEqual([
       'Your budgets this week:',
       /* the rulebook's order: the newest rule first */
-      '• gaming: nothing planned yet this week — 3 sessions more reaches your 3 sessions floor across the six days left; within your cap of 4 sessions',
-      '• partner time: nothing planned yet this week — 7h more reaches your 7h floor, about 1h 10m a day over the six days left; today wants 1h more for your daily 1h, and three days after it',
+      '• gaming: ready to plan this week — 3 sessions more reaches your 3 sessions floor across the six days left; within your cap of 4 sessions',
+      '• partner time: ready to plan this week — 7h more reaches your 7h floor, about 1h 10m a day over the six days left; today wants 1h more for your daily 1h, and three days after it',
       '• personal time: 2h planned this week — 19h more reaches your 21h floor, about 3h 10m a day over the six days left; three days ahead still want their daily 1h',
     ])
     await say('how am I doing on work this week?')

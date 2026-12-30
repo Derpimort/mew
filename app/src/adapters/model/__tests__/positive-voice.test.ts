@@ -1,11 +1,16 @@
-/* PLANNER slice 0: the positive-voice ratchet.
+/* PLANNER slice 0: the positive-voice ratchet, at zero since slice 7.
 
    The owner's rule for every string the model reads: say what to do and why.
    A prompt full of "never" and "don't" teaches by fence posts; the model does
-   better with the path itself. Slice 7 brings these counts to zero. Until then
-   each PLANNER slice rewrites the lines it touches, and this test makes the
-   counts a ratchet: they can fall, and a change that raises one fails here,
-   naming which and by how much.
+   better with the path itself. Slice 7 brought every count to zero, so a new
+   negation in what the model reads fails here, naming the group, the count
+   and the words.
+
+   THE ONE ALLOWANCE: quoted user speech. MEW_VOICE and the tool descriptions
+   quote what a user says ("no, put it back") so the model recognises it; the
+   user's words stay the user's. Each allowed phrase is listed below, quotes
+   included, and must still appear where it is quoted, so the list cannot
+   outlive its text.
 
    WHAT IS COUNTED, and only what the model reads:
    - MEW_VOICE, the system prompt, as the string it is at runtime.
@@ -32,8 +37,14 @@ import { mewTools } from '../tools'
 const NEGATION = /\b(never|not|no|without|nothing|neither|nor|cannot)\b|\w+n't/gi
 const negations = (text: string) => (text.match(NEGATION) ?? []).length
 
-/** Today's counts. They only come down. */
-const CEILING = { voice: 70, tools: 43, contextNotes: 6 } as const
+/** Every count is zero (PLANNER slice 7). */
+const CEILING = { voice: 0, tools: 0, contextNotes: 0 } as const
+
+/** Quoted user speech, the only allowed source of negation: each phrase is
+    the user's own words, quotes included. */
+const USER_SPEECH = ['"no, put it back"', '"order lunch is an errand, not the meal"'] as const
+const withoutUserSpeech = (text: string) =>
+  USER_SPEECH.reduce((t, phrase) => t.split(phrase).join('"…"'), text)
 
 /** every `description` string in a tool registry, at any depth */
 function descriptions(o: unknown, out: string[] = []): string[] {
@@ -69,15 +80,18 @@ function contextNoteTexts(): string[] {
 }
 
 describe('PLANNER slice 0 — the positive-voice ratchet', () => {
-  const tools = Math.max(
-    ...(['auto', 'always', 'off'] as const).map((mode) =>
-      negations(descriptions(mewTools(mode)).join('\n'))
-    )
+  const toolText = (['auto', 'always', 'off'] as const).map((mode) =>
+    withoutUserSpeech(descriptions(mewTools(mode)).join('\n'))
   )
+  const texts = {
+    voice: withoutUserSpeech(MEW_VOICE),
+    tools: toolText.reduce((a, b) => (negations(b) > negations(a) ? b : a)),
+    contextNotes: withoutUserSpeech(contextNoteTexts().join('\n')),
+  }
   const counts = {
-    voice: negations(MEW_VOICE),
-    tools,
-    contextNotes: negations(contextNoteTexts().join('\n')),
+    voice: negations(texts.voice),
+    tools: negations(texts.tools),
+    contextNotes: negations(texts.contextNotes),
   }
 
   it('reads what the model reads (the readers found their text)', () => {
@@ -95,8 +109,19 @@ describe('PLANNER slice 0 — the positive-voice ratchet', () => {
     const over = (Object.keys(CEILING) as (keyof typeof CEILING)[])
       .filter((k) => counts[k] > CEILING[k])
       .map(
-        (k) => `${k}: ${counts[k]} negations, ceiling ${CEILING[k]} (+${counts[k] - CEILING[k]})`
+        (k) =>
+          `${k}: ${counts[k]} negations, ceiling ${CEILING[k]} (+${counts[k] - CEILING[k]}): ${(texts[k].match(NEGATION) ?? []).join(', ')}`
       )
     expect(over).toEqual([])
+  })
+
+  it('each allowed phrase is quoted user speech that still appears', () => {
+    const everything = [MEW_VOICE, ...descriptions(mewTools('auto'))].join('\n')
+    for (const phrase of USER_SPEECH) {
+      expect(phrase.startsWith('"') && phrase.endsWith('"')).toBe(true)
+      expect(everything.includes(phrase), phrase).toBe(true)
+    }
+    /* and the allowance is what keeps them: the raw text still counts them */
+    expect(negations(MEW_VOICE)).toBeGreaterThan(0)
   })
 })

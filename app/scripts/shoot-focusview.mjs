@@ -2,7 +2,9 @@ import { chromium } from 'playwright-core'
 import { mkdirSync } from 'node:fs'
 import path from 'node:path'
 import { findChromium } from './lib/chromium.mjs'
-import { clockUrl } from './lib/shootClock.mjs'
+import { clockUrl, SHOOT_DATE } from './lib/shootClock.mjs'
+import { watchCsp } from './lib/cspWatch.mjs'
+import { useTheDay } from './lib/dayProposal.mjs'
 
 const base = process.argv[2] ?? 'http://localhost:5199'
 const outDir = path.resolve('shots/latest')
@@ -14,10 +16,13 @@ const assert = (condition, message) => {
 const browser = await chromium.launch({ executablePath: findChromium(), args: ['--disable-gpu'] })
 const page = await browser.newPage({ viewport: { width: 1440, height: 900 } })
 page.on('pageerror', (error) => console.log('PAGE ERROR:', error.message))
+const csp = await watchCsp(page, base)
 await page.goto(clockUrl(base, '9:40'))
 await page.waitForSelector('.nx-stage')
 await page.evaluate(() => window.__mewConfigure?.({ hasSeenOnboarding: true }))
 await page.waitForSelector('.ob-scrim', { state: 'detached', timeout: 5000 }).catch(() => {})
+/* the day's meals and breather land on the morning proposal's tap (PLANNER 6) */
+await useTheDay(page)
 await page.waitForSelector('.focus-now-title')
 await page.waitForTimeout(1400)
 
@@ -27,9 +32,27 @@ assert((await page.locator('.focus-now-left').textContent())?.includes('left'), 
 assert(await page.locator('.focus-row.current').isVisible(), 'NOW row rendered')
 assert((await page.locator('.focus-row.current').textContent())?.includes('NOW'), 'NOW pill')
 
-const arcs = page.locator('.nx-stage path[role="button"]')
+const arcs = page.locator('.nx-stage > svg path[role="button"]')
 const arcCount = await arcs.count()
 assert(arcCount === 8, `expected the original 8 arc buttons, found ${arcCount}`)
+const arcPoint = (arc) =>
+  arc.evaluate((element) => {
+    const midpoint = element.getPointAtLength(element.getTotalLength() / 2)
+    const screen = new DOMPoint(midpoint.x, midpoint.y).matrixTransform(element.getScreenCTM())
+    return { x: screen.x, y: screen.y }
+  })
+const waitForCanvasArc = (point, drawn = true) =>
+  page.waitForFunction(
+    ({ point: screen, drawn: expected }) => {
+      const canvas = document.querySelector('.focus-dial-overlay')
+      const rect = canvas.getBoundingClientRect()
+      const x = Math.round(((screen.x - rect.left) * canvas.width) / rect.width)
+      const y = Math.round(((screen.y - rect.top) * canvas.height) / rect.height)
+      const alpha = canvas.getContext('2d').getImageData(x, y, 1, 1).data[3]
+      return expected ? alpha > 0 : alpha === 0
+    },
+    { point, drawn }
+  )
 for (let index = 0; index < arcCount; index++) {
   console.log('arc click:', index + 1, await arcs.nth(index).getAttribute('aria-label'))
   const point = await arcs.nth(index).evaluate((arc) => {
@@ -42,6 +65,7 @@ for (let index = 0; index < arcCount; index++) {
   await page.locator('.nx-card.center .cx').click()
   await page.waitForSelector('.nx-card.center', { state: 'detached' })
 }
+await csp.assertNone('the arc clicks')
 
 const labelBounds = await page.locator('.pri-lbl').evaluateAll((labels) =>
   labels.map((label) => {
@@ -78,21 +102,22 @@ const revealFor = async (name, time) => {
   await page.locator(`.nx-stage path[role="button"][aria-label^="${name}"]`).focus()
   await page.waitForTimeout(80)
   return page
-    .locator('.pri-lbl')
+    .locator('.focus-dial-reveal-label')
     .filter({ hasText: time })
     .evaluate((label) => {
       const box = (element) => {
-        const rect = element.getBBox()
+        const rect = element.getBoundingClientRect()
         return {
           text: element.textContent,
-          left: rect.x,
-          right: rect.x + rect.width,
-          top: rect.y,
-          bottom: rect.y + rect.height,
+          fontSize: parseFloat(getComputedStyle(element).fontSize),
+          left: rect.left,
+          right: rect.right,
+          top: rect.top,
+          bottom: rect.bottom,
         }
       }
       return {
-        lines: [...label.querySelectorAll('tspan')].map(box),
+        lines: [...label.querySelectorAll('.focus-reveal-line')].map(box),
         twelve: box([...document.querySelectorAll('.nx-num')].find((n) => n.textContent === '12')),
       }
     })
@@ -116,6 +141,17 @@ assert(
   `reveal keeps whole words: ${JSON.stringify(lunchReveal.lines)}`
 )
 assertRevealLines(lunchReveal)
+const readoutSizes = await page
+  .locator('.pri-readout')
+  .evaluate((readout) =>
+    ['.pri-range', '.pri-sub'].map((selector) =>
+      parseFloat(getComputedStyle(readout.querySelector(selector)).fontSize)
+    )
+  )
+assert(
+  readoutSizes.every((size) => size >= 10),
+  `HTML readout stays readable: ${readoutSizes}`
+)
 await page.screenshot({ path: path.join(outDir, 'focusview-reveal.png') })
 const breatherReveal = await revealFor('Breather', '@ 12:00')
 assertRevealLines(breatherReveal)
@@ -133,6 +169,10 @@ const standupGap = Math.max(
   standupTime.left - standupReveal.twelve.right
 )
 assert(standupGap >= 2, `standup time leaves 2px clear of 12: ${JSON.stringify(standupReveal)}`)
+assert(
+  standupReveal.lines[0].fontSize === 11 && standupTime.fontSize === 10,
+  `HTML reveal uses 11/10px screen text: ${JSON.stringify(standupReveal.lines)}`
+)
 
 const hiddenReply = page.locator('.pri-lbl').filter({ hasText: 'Reply to Sam' })
 assert((await hiddenReply.count()) === 0, 'the readable fit rule hides the Reply label at rest')
@@ -141,15 +181,186 @@ await page.waitForFunction(
   () => getComputedStyle(document.querySelector('.pri-readout')).opacity === '1'
 )
 assert((await hiddenReply.count()) === 0, 'a fit-hidden label stays hidden on keyboard focus')
-const keyboardReadout = await page.locator('.pri-readout').textContent()
+const keyboardReveal = page.locator('.focus-dial-reveal-label').filter({ hasText: 'Reply to Sam' })
+assert(
+  await keyboardReveal
+    .evaluate((label) => {
+      /* the chip fades in over 0.14 s; the readout was already up from the last arc */
+      const shown = () => getComputedStyle(label).opacity === '1'
+      return new Promise((resolve) => {
+        const started = performance.now()
+        const poll = () =>
+          shown() || performance.now() - started > 2000
+            ? resolve(shown())
+            : requestAnimationFrame(poll)
+        poll()
+      })
+    })
+    .catch(() => false),
+  'keyboard focus reveals a fit-hidden label in the overlay'
+)
+const keyboardReadout = await page.locator('.focus-readout-item[aria-hidden="false"]').textContent()
 assert(
   keyboardReadout?.includes('14:30') &&
     keyboardReadout.includes('15:00') &&
     keyboardReadout.includes('Reply to Sam'),
   'keyboard focus drives the same range and title readout as hover'
 )
+/* Every reveal, by keyboard and by hover: exactly one opaque chip, its own
+   resting callout hidden, and its box clear of every hour numeral, the top bar
+   and the readout. Fit-hidden callouts (Reply to Sam beside the 3) included. */
+const revealClearance = async (where) => {
+  const total = await page.locator('.focus-dial-reveal-label').count()
+  const checked = new Set()
+  let minGap = Infinity
+  for (let index = 0; index < (await arcs.count()); index++) {
+    const arc = arcs.nth(index)
+    const name = await arc.getAttribute('aria-label')
+    for (const how of ['keyboard', 'hover']) {
+      await page.mouse.move(2, 2)
+      await page.evaluate(() => document.activeElement?.blur())
+      await page.waitForFunction(() => !document.querySelector('.focus-row.lit'))
+      if (how === 'keyboard') await arc.focus()
+      else await page.mouse.move(...Object.values(await arcPoint(arc)))
+      await page.waitForSelector('.focus-row.lit')
+      await page.waitForTimeout(240) // past the 0.14 s chip and 0.18 s callout fades
+      const state = await page.evaluate(() => {
+        const box = (element) => {
+          const rect = element.getBoundingClientRect()
+          return { left: rect.left, right: rect.right, top: rect.top, bottom: rect.bottom }
+        }
+        const gap = (a, b) =>
+          Math.max(b.left - a.right, a.left - b.right, b.top - a.bottom, a.top - b.bottom)
+        const shown = [...document.querySelectorAll('.focus-dial-reveal-label')].filter(
+          (label) => getComputedStyle(label).opacity !== '0'
+        )
+        if (shown.length === 0) return { shown: 0 }
+        const reveal = shown[0]
+        const chip = box(reveal)
+        const id = reveal.dataset.blockId
+        const resting = document.querySelector(`.pri-lbl[data-block-id="${id}"]`)
+        const named = (element) => element.textContent?.trim() || element.className
+        const blockers = [
+          ...[...document.querySelectorAll('.nx-num')].map((n) => ['numeral ' + n.textContent, n]),
+          ...[...document.querySelectorAll('.nx-topbar *')]
+            .filter(
+              (element) =>
+                element.getBoundingClientRect().width > 1 &&
+                getComputedStyle(element).opacity !== '0'
+            )
+            .map((element) => ['top bar ' + named(element), element]),
+          ...[...document.querySelectorAll('.focus-readout-item[aria-hidden="false"]')].map(
+            (element) => ['readout', element]
+          ),
+        ].map(([what, element]) => ({ what, gap: gap(chip, box(element)) }))
+        const background = getComputedStyle(reveal)
+          .backgroundColor.match(/[\d.]+/g)
+          .map(Number)
+        return {
+          shown: shown.length,
+          id,
+          text: reveal.textContent,
+          opacity: getComputedStyle(reveal).opacity,
+          opaque: background.length === 3 || background[3] === 1,
+          restingOpacity: resting ? getComputedStyle(resting).opacity : null,
+          /* the other callouts a pointer brings up step back (focus.css, data-reveal-lit) */
+          brightestNeighbour: Math.max(
+            0,
+            ...[...document.querySelectorAll('.pri-lbl')]
+              .filter((label) => label.dataset.blockId !== id)
+              .map((label) => Number(getComputedStyle(label).opacity))
+          ),
+          /* callouts hidden at rest (opacity 0 on the element) must stay hidden */
+          surfaced: [...document.querySelectorAll('.pri-lbl')]
+            .filter(
+              (label) =>
+                label.getAttribute('opacity') === '0' && getComputedStyle(label).opacity !== '0'
+            )
+            .map((label) => label.textContent),
+          tightest: blockers.sort((a, b) => a.gap - b.gap)[0],
+        }
+      })
+      if (state.shown === 0) continue // a done block keeps no callout, so no reveal
+      const label = `${where} ${how} ${name}`
+      assert(state.shown === 1 && state.opacity === '1', `${label}: one reveal shows`)
+      assert(state.opaque, `${label}: the reveal chip is opaque`)
+      assert(
+        state.restingOpacity === null || state.restingOpacity === '0',
+        `${label}: its resting callout hides under the reveal (${state.restingOpacity})`
+      )
+      if (how === 'hover')
+        assert(
+          state.brightestNeighbour <= 0.25,
+          `${label}: the other callouts step back (brightest ${state.brightestNeighbour})`
+        )
+      if (how === 'keyboard')
+        assert(
+          state.surfaced.length === 0,
+          `${label}: a keyboard reveal surfaces no hidden callout: ${state.surfaced}`
+        )
+      assert(
+        state.tightest.gap >= 1.5,
+        `${label}: reveal "${state.text}" clears ${state.tightest.what} (gap ${state.tightest.gap.toFixed(1)} px)`
+      )
+      minGap = Math.min(minGap, state.tightest.gap)
+      checked.add(state.id)
+    }
+  }
+  assert(checked.size === total, `${where}: checked ${checked.size} of ${total} reveals`)
+  await page.mouse.move(2, 2)
+  await page.evaluate(() => document.activeElement?.blur())
+  console.log(
+    `reveal clearance ${where}: ${total} reveals x 2 ways, tightest gap ${minGap.toFixed(1)} px`
+  )
+}
+await revealClearance('1440x900 9:40')
+await csp.assertNone('every reveal at 1440x900')
+
+/* A hover over another arc and away hands the readout back to the keyboard. */
+await page.locator('.nx-stage path[role="button"][aria-label^="Reply to Sam"]').focus()
+await page.mouse.move(
+  ...Object.values(
+    await arcPoint(page.locator('.nx-stage path[role="button"][aria-label^="Walk"]'))
+  )
+)
+await page.waitForFunction(() =>
+  document.querySelector('.focus-readout-item[aria-hidden="false"]')?.textContent?.includes('Walk')
+)
 await page.mouse.move(1000, 100)
-await page.keyboard.press('Tab')
+await page
+  .waitForFunction(
+    () =>
+      document
+        .querySelector('.focus-readout-item[aria-hidden="false"]')
+        ?.textContent?.includes('Reply to Sam'),
+    undefined,
+    { timeout: 3000 }
+  )
+  .catch(() =>
+    assert(false, 'leaving a hovered arc hands the readout back to the keyboard-focused arc')
+  )
+await page
+  .waitForFunction(
+    () =>
+      [...document.querySelectorAll('.focus-dial-reveal-label')].some(
+        (label) =>
+          label.textContent.includes('Reply to Sam') && getComputedStyle(label).opacity === '1'
+      ),
+    undefined,
+    { timeout: 3000 }
+  )
+  .catch(() => assert(false, 'leaving a hovered arc restores the keyboard-focused reveal'))
+
+await page.mouse.move(1000, 100)
+for (let index = 0; index < 4; index++) {
+  await page.keyboard.press('Tab')
+  if (
+    await page.evaluate(
+      () => !document.querySelector('.nx-stage')?.contains(document.activeElement)
+    )
+  )
+    break
+}
 await page.waitForFunction(
   () => getComputedStyle(document.querySelector('.pri-readout')).opacity === '0'
 )
@@ -174,6 +385,70 @@ assert(
   await page.locator('.focus-row[tabindex="0"]').evaluate((row) => row === document.activeElement),
   'arrow keys move the row tab stop'
 )
+await page.evaluate(() => document.activeElement?.blur())
+
+let lastArcPoint
+for (let index = 0; index < arcCount; index++) {
+  await page.mouse.move(1000, 100)
+  await page.waitForFunction(() => !document.querySelector('.focus-row.lit'))
+  const row = page.locator('.focus-row').nth(index)
+  const id = await row.getAttribute('data-block-id')
+  const point = await arcPoint(arcs.nth(index))
+  lastArcPoint = point
+  await row.evaluate((element, rowIndex) => {
+    const list = element.closest('.focus-day-list')
+    const rowH = parseFloat(
+      getComputedStyle(list.querySelector('.focus-day-track')).getPropertyValue('--row-h')
+    )
+    list.scrollTo({ top: rowIndex * rowH, behavior: 'auto' })
+  }, index)
+  await row.hover()
+  await page.waitForSelector(`.focus-row.lit[data-block-id="${id}"]`)
+  await waitForCanvasArc(point)
+  assert(
+    (await page.locator('.focus-row.lit').count()) === 1,
+    `row ${index + 1} lights exactly one row`
+  )
+
+  await page.mouse.move(point.x, point.y)
+  await page.waitForSelector(`.focus-row.lit[data-block-id="${id}"]`)
+  await waitForCanvasArc(point)
+  const visible = await row.evaluate((element) => {
+    const list = element.closest('.focus-day-list').getBoundingClientRect()
+    const rect = element.getBoundingClientRect()
+    return rect.top >= list.top - 1 && rect.bottom <= list.bottom + 1
+  })
+  assert(visible, `arc ${index + 1} scrolls its row into view`)
+  if (index === 3) {
+    const reveal = await page
+      .locator('.focus-dial-reveal-label')
+      .filter({ hasText: 'Lunch' })
+      .textContent()
+    assert(
+      reveal?.includes('Lunch') && reveal.includes('from screen'),
+      'mouse arc reveals full title'
+    )
+  }
+}
+/* the sweep scrolled the list itself, as an owner would: leaving keeps that place */
+const ownerTop = await page.locator('.focus-day-list').evaluate((list) => list.scrollTop)
+await page.mouse.move(0, 0)
+await page.waitForFunction(() => !document.querySelector('.focus-row.lit'))
+await waitForCanvasArc(lastArcPoint, false)
+await page.waitForTimeout(150)
+assert(
+  (await page.locator('.focus-day-list').evaluate((list) => list.scrollTop)) === ownerTop,
+  'leaving keeps the list where the owner scrolled it'
+)
+await arcs.first().focus()
+await page.waitForSelector('.focus-row.lit')
+await waitForCanvasArc(await arcPoint(arcs.first()))
+await page.evaluate(() => document.activeElement?.blur())
+await page.waitForFunction(() => !document.querySelector('.focus-row.lit'))
+await page.goto(clockUrl(base, '9:40'))
+await page.waitForSelector('.focus-row.current')
+await page.evaluate(() => window.__mewConfigure?.({ hasSeenOnboarding: true }))
+await page.waitForTimeout(500)
 
 const nowInView = await page.locator('.focus-row.current').evaluate((row) => {
   const list = row.closest('.focus-day-list').getBoundingClientRect()
@@ -181,6 +456,103 @@ const nowInView = await page.locator('.focus-row.current').evaluate((row) => {
   return rect.top >= list.top - 1 && rect.bottom <= list.bottom + 1
 })
 assert(nowInView, 'NOW row is visible inside the faded list window')
+
+/* The list follows now until the owner scrolls it, by any means; then it stays.
+   A dial item that scrolls its row into view hands the list back on leave. */
+const list = page.locator('.focus-day-list')
+const listTop = () => list.evaluate((element) => element.scrollTop)
+const settle = () => page.waitForTimeout(200)
+const rowSweep = async (where) => {
+  const before = await listTop()
+  const targets = await page.locator('.focus-row').evaluateAll((rows) => {
+    const box = rows[0].closest('.focus-day-list').getBoundingClientRect()
+    return rows
+      .map((row) => ({ id: row.dataset.blockId, rect: row.getBoundingClientRect() }))
+      .filter(({ rect }) => rect.top >= box.top && rect.bottom <= box.bottom)
+      .map(({ id, rect }) => ({ id, x: rect.left + 24, y: rect.top + rect.height / 2 }))
+  })
+  assert(targets.length >= 2, `${where}: at least two whole rows to sweep`)
+  for (const target of targets) {
+    await page.mouse.move(target.x, target.y, { steps: 4 })
+    await page.waitForSelector(`.focus-row.lit[data-block-id="${target.id}"]`)
+    assert(
+      (await page.locator('.focus-row.lit').getAttribute('data-block-id')) === target.id &&
+        (await listTop()) === before,
+      `${where}: the pointer lights the row under it and the list stays put`
+    )
+  }
+  await page.mouse.move(2, 2)
+  await settle()
+  assert((await listTop()) === before, `${where}: leaving the rows keeps the list put`)
+  return before
+}
+const offscreenArc = async () => {
+  const rows = await page.locator('.focus-row').evaluateAll((all) => {
+    const box = all[0].closest('.focus-day-list').getBoundingClientRect()
+    return all.map((row) => {
+      const rect = row.getBoundingClientRect()
+      return rect.bottom <= box.top || rect.top >= box.bottom
+    })
+  })
+  const index = rows.findIndex(Boolean)
+  assert(index >= 0, 'some row sits off screen')
+  return index
+}
+
+// following now: an arc whose row is off screen scrolls it in, and leaving returns to now
+const nowTop = await listTop()
+let hidden = await offscreenArc()
+await page.mouse.move(...Object.values(await arcPoint(arcs.nth(hidden))))
+await page.waitForFunction(
+  (top) => document.querySelector('.focus-day-list').scrollTop !== top,
+  nowTop
+)
+await page.mouse.move(2, 2)
+await page.waitForFunction(
+  (top) => document.querySelector('.focus-day-list').scrollTop === top,
+  nowTop
+)
+
+// PageDown from a focused row: the list stays where the keys put it
+await page.locator('.focus-row[tabindex="0"]').focus()
+await page.keyboard.press('PageDown')
+await page.waitForFunction(
+  (top) => document.querySelector('.focus-day-list').scrollTop !== top,
+  nowTop
+)
+await settle()
+const pagedTop = await rowSweep('after PageDown')
+// an arc over a row now off screen scrolls it in; leaving hands back the owner's place
+hidden = await offscreenArc()
+await page.mouse.move(...Object.values(await arcPoint(arcs.nth(hidden))))
+await page.waitForFunction(
+  (top) => document.querySelector('.focus-day-list').scrollTop !== top,
+  pagedTop
+)
+await page.mouse.move(2, 2)
+await page
+  .waitForFunction((top) => document.querySelector('.focus-day-list').scrollTop === top, pagedTop, {
+    timeout: 3000,
+  })
+  .catch(() => assert(false, 'leaving an arc returns the list to the owner’s own position'))
+await page.evaluate(() => document.activeElement?.blur())
+
+// a plain scroll (what a scrollbar drag sends, no wheel or key) counts the same
+await page.goto(clockUrl(base, '9:40'))
+await page.waitForSelector('.focus-row.current')
+await page.evaluate(() => window.__mewConfigure?.({ hasSeenOnboarding: true }))
+await page.waitForTimeout(500)
+const plainTop = await list.evaluate((element) => {
+  element.scrollTop = element.scrollHeight - element.clientHeight
+  return element.scrollTop
+})
+await settle()
+assert((await rowSweep('after a plain scroll')) === plainTop, 'a plain scroll keeps its place')
+console.log(`list follows the owner: now ${nowTop}, PageDown ${pagedTop}, plain scroll ${plainTop}`)
+await page.goto(clockUrl(base, '9:40'))
+await page.waitForSelector('.focus-row.current')
+await page.evaluate(() => window.__mewConfigure?.({ hasSeenOnboarding: true }))
+await page.waitForTimeout(500)
 await page.screenshot({ path: path.join(outDir, 'focusview-1440.png') })
 
 await page.setViewportSize({ width: 960, height: 1080 })
@@ -264,6 +636,8 @@ const navOverlaps = await page.locator('.navlink').evaluateAll((links) => {
   }).length
 })
 assert(navOverlaps === 0, 'side layout keeps nav links off the now panel')
+await revealClearance('1920x1080 side 12:12')
+await csp.assertNone('every reveal at 1920x1080')
 await page.screenshot({ path: path.join(outDir, 'focusview-side.png') })
 
 await page.setViewportSize({ width: 1440, height: 900 })
@@ -400,8 +774,109 @@ assert(
   'demote selects the next foreground block with the panel rule'
 )
 
+/* Escape on the dial lets go: the readout, the reveal and the lit row clear. */
+await openAt('12:12')
+await page.mouse.move(2, 2)
+await page.locator('.nx-stage path[role="button"][aria-label^="Dinner"]').focus()
+await page.waitForSelector('.focus-row.lit')
+await page.waitForFunction(
+  () => getComputedStyle(document.querySelector('.pri-readout')).opacity === '1'
+)
+await page.keyboard.press('Escape')
+await page
+  .waitForFunction(
+    () =>
+      !document.querySelector('.focus-row.lit') &&
+      getComputedStyle(document.querySelector('.pri-readout')).opacity === '0' &&
+      [...document.querySelectorAll('.focus-dial-reveal-label')].every(
+        (label) => getComputedStyle(label).opacity === '0'
+      ),
+    undefined,
+    { timeout: 3000 }
+  )
+  .catch(() => assert(false, 'Escape clears the readout, the reveal and the lit row'))
+await page.evaluate(() => document.activeElement?.blur())
+
+/* Keyboard focus on an all-day badge drives its readout, as a hover does. */
+await openAt('9:40')
+await page.evaluate(
+  (dayKey) =>
+    window.__mewSimulatePull?.([
+      { eventId: 'fv-offsite', title: 'Offsite', startMin: 0, endMin: 0, allDay: true, dayKey },
+    ]),
+  SHOOT_DATE
+)
+const badge = page.locator('.dial-badges .dial-badge:not(.more)').first()
+await badge.waitFor({ timeout: 5000 })
+await page.mouse.move(1000, 100)
+await badge.focus()
+await page.waitForFunction(
+  () => getComputedStyle(document.querySelector('.pri-readout')).opacity === '1'
+)
+const badgeReadout = await page.evaluate(() => ({
+  item: document.querySelector('.focus-readout-item[aria-hidden="false"]')?.textContent ?? '',
+  idle: document.querySelector('.pri-idle')?.getAttribute('aria-hidden'),
+}))
+assert(
+  badgeReadout.item.includes('all day') && badgeReadout.item.includes('Offsite'),
+  `keyboard focus on a badge shows its whole-day readout: ${JSON.stringify(badgeReadout)}`
+)
+assert(badgeReadout.idle === 'true', 'the idle hint steps aside for the badge readout')
+await page.evaluate(() => document.activeElement?.blur())
+await page.waitForFunction(
+  () => document.querySelector('.pri-idle')?.getAttribute('aria-hidden') === 'false'
+)
+
+await csp.assertNone('the whole focus proof')
+
+/* A webview without constructed sheets (older macOS and Linux) gets the own-
+   callout rule through one CSSOM insertRule: hover the current block's arc and
+   its resting callout hides; leave and it comes back. */
+const legacy = await browser.newPage({ viewport: { width: 1440, height: 900 } })
+const legacyCsp = await watchCsp(legacy, base)
+await legacy.addInitScript(() => {
+  delete Document.prototype.adoptedStyleSheets
+})
+await legacy.goto(clockUrl(base, '9:40'))
+await legacy.waitForSelector('.nx-stage')
+await legacy.evaluate(() => window.__mewConfigure?.({ hasSeenOnboarding: true }))
+await legacy.waitForSelector('.ob-scrim', { state: 'detached', timeout: 5000 }).catch(() => {})
+await legacy.waitForTimeout(1400)
+assert(
+  !(await legacy.evaluate(() => 'adoptedStyleSheets' in document)),
+  'the legacy page has no constructed sheets'
+)
+const deckLabel = legacy.locator('.pri-lbl', { hasText: 'Q3 deck' }).first()
+const deckOpacity = () => deckLabel.evaluate((label) => getComputedStyle(label).opacity)
+assert((await deckOpacity()) !== '0', 'the current block’s callout shows at rest')
+const deckPoint = await arcPoint(
+  legacy.locator('.nx-stage > svg path[role="button"][aria-label^="Q3 deck"]')
+)
+await legacy.mouse.move(deckPoint.x, deckPoint.y)
+await legacy
+  .waitForFunction(
+    () =>
+      getComputedStyle(
+        [...document.querySelectorAll('.pri-lbl')].find((label) =>
+          label.textContent.includes('Q3 deck')
+        )
+      ).opacity === '0'
+  )
+  .catch(() => assert(false, 'without constructed sheets the own callout still hides'))
+await legacy.mouse.move(2, 2)
+await legacy.waitForFunction(
+  () =>
+    getComputedStyle(
+      [...document.querySelectorAll('.pri-lbl')].find((label) =>
+        label.textContent.includes('Q3 deck')
+      )
+    ).opacity !== '0'
+)
+await legacyCsp.assertNone('the insertRule fallback')
+await legacy.close()
 console.log(
   `focus view: ${arcCount} arcs clickable · panel name/range/time left · NOW visible · ` +
-    `${keyboard.length} keyboard rows · short windows + side nav + initial scroll + text size → ${outDir}`
+    `${keyboard.length} keyboard rows · short windows + side nav + initial scroll + text size · ` +
+    `CSP ${csp.policy ? 'served, 0 violations' : 'not served (dev server)'} → ${outDir}`
 )
 await browser.close()
