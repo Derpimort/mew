@@ -54,6 +54,8 @@ const h = vi.hoisted(() => ({
   imports: 0,
   /* the desktop write of the copy a put-back keeps fails */
   asideWriteFails: false,
+  /* the next read of this device's copy (a hydrate's load) fails, once */
+  loadFails: false,
   /* DS-1's disk: mew-backup.json (it can be there and not open), the
      copies kept under a dated name, and what the shell did, in order */
   backup: null as string | null,
@@ -84,6 +86,13 @@ vi.mock('../../adapters/storage', () => {
     ...real,
     createDexieStorage: () => ({
       ...real.createDexieStorage(),
+      load: async () => {
+        if (h.loadFails) {
+          h.loadFails = false
+          throw new Error('the copy did not open')
+        }
+        return real.createDexieStorage().load()
+      },
       exportJson: async () =>
         JSON.stringify({
           blocks: [...fakeDb.blocks.values()],
@@ -387,6 +396,7 @@ beforeEach(() => {
   h.failAt = null
   h.imports = 0
   h.asideWriteFails = false
+  h.loadFails = false
   h.backup = null
   h.readFails = false
   h.kept = []
@@ -1411,6 +1421,41 @@ describe('a put-back cut off partway keeps the copy its first tap wrote', () => 
     expectBrainAsBefore(before.brain)
     const line = mewSaid(/^Put back:/)
     expect(line).toHaveLength(1)
+    await tap(line[0], line[0].choices!.find((c) => c.id.startsWith('bring-back-'))!.id)
+    expect(useMew.getState().captures.map((c) => c.title)).toEqual(['Call the dentist'])
+  })
+
+  /* J6 (reviewer-mem 4549): a load that fails after a put-back's import is
+     never success */
+  it("the load after a put-back's import fails: no Put back line, the out-of-reach screen shows, and a tap is not silently dropped", async () => {
+    const before = await restored()
+    useMew.getState().capture('Call the dentist')
+    await run(5_000)
+    await putBack()
+    const ask = chat().at(-1)!
+    h.loadFails = true
+    await tap(ask, ask.choices![0].id)
+    expect(h.loadFails).toBe(false)
+    expect(mewSaid(/^Put back:/)).toEqual([])
+    /* the week from before the put-back is off the screen: the line and
+       "try again now" show in its place */
+    expect(useMew.getState().openFailed).toBe(true)
+    expect(useMew.getState().hydrated).toBe(false)
+    /* "try again now": the put-back's week, its line, and the way back */
+    await useMew.getState().hydrate()
+    await run(5_000)
+    expect(useMew.getState().openFailed).toBe(false)
+    expect(useMew.getState().hydrated).toBe(true)
+    expect(await exported()).toEqual(before.local)
+    expectBrainAsBefore(before.brain)
+    const line = mewSaid(/^Put back:/)
+    expect(line).toHaveLength(1)
+    /* a tap after it reaches the disk */
+    useMew.getState().capture('Water the plants')
+    await run(5_000)
+    expect([...fakeDb.captures.values()].map((c) => (c as { title: string }).title)).toContain(
+      'Water the plants'
+    )
     await tap(line[0], line[0].choices!.find((c) => c.id.startsWith('bring-back-'))!.id)
     expect(useMew.getState().captures.map((c) => c.title)).toEqual(['Call the dentist'])
   })
