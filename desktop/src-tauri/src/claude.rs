@@ -372,7 +372,9 @@ pub async fn claude_start(
     let (port, bridge) = {
         let server = mcp.0.lock().await;
         let Some(server) = server.as_ref() else {
-            return Err("Turn on Local tool server in Settings, then try again.".into());
+            return Err(
+                "Turn on Local tool server in Settings, and your next message uses it.".into(),
+            );
         };
         (server.port(), server.bridge())
     };

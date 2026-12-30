@@ -1,5 +1,10 @@
 import { describe, expect, it, vi } from 'vitest'
-import { CLAUDE_STOPPED, readClaudeStream, type ClaudeStreamOptions } from '../claudeStream'
+import {
+  CLAUDE_STOPPED,
+  CLAUDE_TURN_FAILED,
+  readClaudeStream,
+  type ClaudeStreamOptions,
+} from '../claudeStream'
 import type { ConverseChunk } from '../types'
 
 const INIT = JSON.stringify({
@@ -76,7 +81,8 @@ describe('Claude Code NDJSON stream', () => {
     await expect(
       collect([INIT, JSON.stringify({ type: 'result', subtype: 'success', is_error: true })])
     ).rejects.toMatchObject({
-      mewNote: 'Claude Code could not finish this turn. Restart MEW and try again.',
+      mewNote:
+        'Claude Code ended this turn with an error. Restart MEW, and your next message starts it fresh.',
     })
   })
 
@@ -276,7 +282,7 @@ describe('Claude Code WebSearch in the stream', () => {
         })()
       ))
         seen.push(chunk)
-    }).rejects.toMatchObject({ mewNote: expect.stringContaining('could not finish') })
+    }).rejects.toMatchObject({ mewNote: CLAUDE_TURN_FAILED })
     expect(seen).toEqual(['Partway.', { sources: [A] }])
   })
 

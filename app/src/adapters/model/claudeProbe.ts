@@ -56,11 +56,16 @@ export function claudeSignedIn(authMethod?: string | null): string {
 
 /* Fix lines Rust's claude_start answers with, passed to the user as written. Tauri rejects
    a command's Err(String) with the bare string, not an Error. */
+/** Rust's answer when Local tool server is off, the same rule as CLAUDE_MODEL_FIX:
+    the step, then what is true (task 95). */
+export const CLAUDE_TOOLS_OFF =
+  'Turn on Local tool server in Settings, and your next message uses it.'
+
 export const CLAUDE_START_FIXES = [
   CLAUDE_PROBE_FIXES.missing,
   CLAUDE_PROBE_FIXES.update,
   CLAUDE_PROBE_FIXES['signed-out'],
-  'Turn on Local tool server in Settings, then try again.',
+  CLAUDE_TOOLS_OFF,
   CLAUDE_MODEL_FIX,
 ]
 
@@ -74,4 +79,4 @@ export function claudeStartNote(error: unknown): Error {
 }
 
 export const CLAUDE_MCP_FIX =
-  'Claude Code could not connect to MEW’s tool server. Turn Local tool server off and on in Settings, then try again.'
+  'Claude Code could not connect to MEW’s tool server. Turn Local tool server off and on in Settings, and your next message uses it.'

@@ -3,7 +3,10 @@
    then must not ask the owner to send the message again: a resend applies a relative
    change a second time (the deck moves +60 twice, a capture doubles). Through the REAL
    store, with a stand-in Claude Code child: one that exits before its result, one
-   whose saved model is off the card's list, one that fails to start. */
+   whose saved model is off the card's list, one that fails to start, and (reviewer-
+   mem's M1) one that ends its turn with an error, one that sends a line MEW cannot
+   read, one that starts without MEW's tool server, and one started while Local tool
+   server is off. */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
@@ -20,12 +23,22 @@ import {
    does with a message is up to each case */
 const shell = vi.hoisted(() => {
   const exits = new Set<(event: { id: string; code: number | null; reason: string }) => void>()
+  const lines = new Set<(event: { id: string; line: string }) => void>()
+  let started = 0
   return {
+    /* one count for the whole file, as each child Rust spawns has its own id: the
+       adapter's queues outlive a case, and a stopped child's exit stays queued */
+    nextId: () => `c${++started}`,
     start: vi.fn<(...args: unknown[]) => Promise<unknown>>(),
     send: vi.fn<(id: string, line?: string) => Promise<unknown>>(),
     exits,
+    lines,
     exit(id: string) {
       for (const listener of exits) listener({ id, code: 1, reason: 'exited' })
+    },
+    /** the child writes one line of its stream-json output */
+    say(id: string, line: string) {
+      for (const listener of lines) listener({ id, line })
     },
   }
 })
@@ -49,7 +62,10 @@ vi.mock('../../adapters/desktop', () => {
     claudeStart: (...args: unknown[]) => shell.start(...args),
     claudeSend: (id: string, line?: string) => shell.send(id, line),
     claudeStop: async (id: string) => shell.exit(id),
-    onClaudeLine: () => () => {},
+    onClaudeLine: (listener: (event: { id: string; line: string }) => void) => {
+      shell.lines.add(listener)
+      return () => shell.lines.delete(listener)
+    },
     onClaudeExit: (
       listener: (event: { id: string; code: number | null; reason: string }) => void
     ) => {
@@ -114,7 +130,12 @@ const asides = () =>
 const paper = () => useMew.getState().blocks.filter((b) => b.title === 'Paperwork')
 const inbox = (title: RegExp) => useMew.getState().captures.filter((c) => title.test(c.title))
 
-/* the three ways a Claude plan turn ends before Claude Code acts */
+/* the child answers the message with one line */
+const answers = (line: string) => () => {
+  shell.send.mockImplementation(async (id: string) => queueMicrotask(() => shell.say(id, line)))
+}
+
+/* the ways a Claude plan turn ends before Claude Code acts */
 const STOPS = {
   'Claude Code exits before its result': () => {
     shell.send.mockImplementation(async (id: string) => queueMicrotask(() => shell.exit(id)))
@@ -123,16 +144,28 @@ const STOPS = {
   'Claude Code fails to start': () => {
     shell.start.mockRejectedValue('The system cannot find the file specified. (os error 2)')
   },
+  'Claude Code ends its turn with an error': answers(
+    JSON.stringify({ type: 'result', subtype: 'error_during_execution', is_error: true })
+  ),
+  'Claude Code sends a line MEW cannot read': answers('{"type": "assistant", "mess'),
+  'Claude Code starts without MEW’s tool server': answers(
+    JSON.stringify({ type: 'system', subtype: 'init', mcp_servers: [] })
+  ),
+  'Local tool server is off': () => {
+    /* Rust's own answer, passed through as written */
+    shell.start.mockRejectedValue(
+      'Turn on Local tool server in Settings, and your next message uses it.'
+    )
+  },
 } as const
 const modelFor = (stop: keyof typeof STOPS) =>
   stop === 'the saved model is off the card’s list' ? 'gpt-4o' : 'sonnet'
 
 beforeEach(() => {
   vi.useFakeTimers()
-  let n = 0
   shell.start
     .mockReset()
-    .mockImplementation(async () => ({ caller: { kind: 'child', id: `c${++n}` } }))
+    .mockImplementation(async () => ({ caller: { kind: 'child', id: shell.nextId() } }))
   shell.send.mockReset().mockResolvedValue(undefined)
 })
 afterEach(() => {
