@@ -829,7 +829,8 @@
   font-weight: 700;
   letter-spacing: 0.14em;
   text-transform: uppercase;
-  color: var(--faint);
+  /* a head names its group: --muted, as .frail .vlabel */
+  color: var(--muted);
   margin: 11px 0 6px;
   display: flex;
   align-items: center;
@@ -1665,7 +1666,8 @@
   font-size: 10px;
   letter-spacing: 0.08em;
   text-transform: uppercase;
-  color: var(--faint);
+  /* a head names its group: --muted, as .frail .vlabel */
+  color: var(--muted);
   padding: 6px 10px 3px;
 }
 

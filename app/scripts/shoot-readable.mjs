@@ -1,11 +1,12 @@
 /* Readable text (task 89, A and B), measured from pixels in both themes.
 
-   A · Each line the owner's-eye walk measured under 4.5:1 (rlx team show 3840, finding
-       10) is shot twice at 2x: as drawn, and with its own text made transparent. The
-       pixels that change are the text. Each one's contrast is read against the same
-       pixel without the text, and the line's figure is the 98th percentile: a glyph's
-       core, past its anti-aliased edge. Under 4.5:1 fails. A known line calibrates the
-       method first: a title in --ink must read close to its tokens' own ratio.
+   A · Each line the owner's-eye walk of the RC measured under 4.5:1, and the group
+       heads of the thread box and the search palette, is shot twice at 2x: as drawn,
+       and with its own text made transparent. The pixels that change are the text.
+       Each one's contrast is read against the same pixel without the text, and the
+       line's figure is the 98th percentile: a glyph's core, past its anti-aliased
+       edge. Under 4.5:1 fails. A known line calibrates the method first: a title in
+       --ink must read close to its tokens' own ratio.
    B · In every state shot, every visible text run is 10 px or more as drawn: its font
        size times the scale it is drawn at (an SVG label's screen matrix, a transformed
        box's ratio). Under 10 px fails, and the line names the run.
@@ -279,6 +280,7 @@ for (const mode of ['carbon', 'white']) {
   await page.click('.frail')
   await page.waitForSelector('.tbox')
   await settle()
+  await measure(`${mode} a thread group's head`, '.tgrp')
   await sizes(`${mode} threads open`)
   await page.screenshot({ path: `${outDir}/threads-${mode}.png` })
   await page.keyboard.press('Escape')
@@ -293,6 +295,18 @@ for (const mode of ['carbon', 'white']) {
   await measure(`${mode} the Week dock's hint`, '.wk-dock-hint')
   await sizes(`${mode} week`)
   await page.screenshot({ path: `${outDir}/week-${mode}.png` })
+
+  /* the search palette: its group heads ("blocks", "captures", "chat") */
+  await page.keyboard.press('Control+Shift+F')
+  await page.waitForSelector('.cmdk-input')
+  await page.keyboard.type('e')
+  await page.waitForSelector('.cmdk-group-h')
+  await settle()
+  await measure(`${mode} a search group's head`, '.cmdk-group-h')
+  await sizes(`${mode} search`)
+  await page.screenshot({ path: `${outDir}/search-${mode}.png` })
+  await page.keyboard.press('Escape')
+  await page.waitForSelector('.cmdk', { state: 'detached', timeout: 5000 }).catch(() => {})
 
   /* Settings, top to bottom: "BY DESIGN" and every card's small print */
   await page.click('text=settings')
