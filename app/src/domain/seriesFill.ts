@@ -78,8 +78,13 @@ export function fillSeries(
     /* the newest occurrence carries the series as it is now: its rule (a
        split's head ends the day before, an end date) and its time and title
        (a whole-series edit). A rolled original kept its old rule, so it never
-       speaks for the series. */
-    const latest = members.filter((b) => b.status !== 'rolled').pop() ?? members[members.length - 1]
+       speaks for the series; one left with rolled originals alone (its
+       copies removed) stays as it is. */
+    const latest = members.filter((b) => b.status !== 'rolled').pop()
+    if (!latest) {
+      next[sid] = { from, through }
+      continue
+    }
     const start = addDaysKey(through, 1) > todayKey ? addDaysKey(through, 1) : todayKey
     const taken = new Set(members.map((b) => b.dayKey))
     for (const occ of expandRrule(

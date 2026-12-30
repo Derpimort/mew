@@ -106,6 +106,14 @@ describe('fillSeries', () => {
           : { ...b, rrule: { ...WEEKLY, until: keyIn(4) } }
       )
     expect(fillSeries(head, mark(20), MON).added).toEqual([])
+    /* "this and following" from the next one, with every earlier one rolled:
+       the rolled originals are all that is left, and the series stays so */
+    const rolled = made(20)
+      .filter((b) => b.dayKey < MON)
+      .map((b) => ({ ...b, status: 'rolled' as const }))
+    const out = fillSeries(rolled, mark(20), addDaysKey(MON, 7))
+    expect(out.added).toEqual([])
+    expect(out.fill.s).toEqual(mark(20).s)
   })
 
   it('a series with no mark is filled from its last block while it has a day ahead', () => {
