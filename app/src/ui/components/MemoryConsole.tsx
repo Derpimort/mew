@@ -377,7 +377,12 @@ function TaskRuleRow({
                 value={dur}
                 onChange={(e) => setDur(e.target.value)}
                 onKeyDown={(e) => {
-                  if (e.key === 'Enter') save()
+                  /* the save hands focus to "edit" inside this keydown; without
+                     preventDefault the same Enter would press it and reopen */
+                  if (e.key === 'Enter') {
+                    e.preventDefault()
+                    save()
+                  }
                 }}
                 style={{
                   width: 56,
@@ -487,7 +492,11 @@ function StandingRuleRow({
               value={value}
               onChange={(e) => setValue(e.target.value)}
               onKeyDown={(e) => {
-                if (e.key === 'Enter') save()
+                /* as the task rule's field: the same Enter must not press "edit" */
+                if (e.key === 'Enter') {
+                  e.preventDefault()
+                  save()
+                }
               }}
               style={{
                 font: 'inherit',

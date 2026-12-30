@@ -142,10 +142,15 @@ const nowhere = () => {
 }
 
 /** Move focus into a dialog: its `initial`, else its first stop, else itself.
-    true when focus is inside it afterwards. */
+    true when focus is inside it afterwards. A named place that is there but
+    cannot take focus yet (behind the boot curtain, mid-mount) is waited for:
+    focus stays where it is and this returns false, so a caller that retries
+    (focusIntoSoon) lands it there, never on another stop first. */
 export function focusInto(root: Element | null, initial?: () => Element | null): boolean {
   if (!root) return false
-  if (focusEl(initial?.())) return true
+  const named = initial?.()
+  if (focusEl(named)) return true
+  if (named && root.contains(named)) return false
   const [first] = tabStops(root)
   if (focusEl(first)) return true
   if (root instanceof HTMLElement) {
@@ -158,13 +163,16 @@ export function focusInto(root: Element | null, initial?: () => Element | null):
 /* A dialog that opens while the app is still behind the boot curtain (the
    first-run tour) cannot take focus yet: an element that is not shown refuses
    it. So the move in is tried every frame until it lands, for a few seconds,
-   and stops at once if focus is already inside. */
-function focusIntoSoon(root: Element, initial?: () => Element | null, ms = 4000) {
+   and stops at once if focus is already inside. It waits for the named first
+   place (the tour's "Next", never "Skip all"); only when the window ends
+   without it does focus take the dialog's first stop. */
+export function focusIntoSoon(root: Element, initial?: () => Element | null, ms = 4000) {
   const until = performance.now() + ms
   const tryNow = () => {
     if (!root.isConnected || root.contains(document.activeElement)) return
     if (focusInto(root, initial)) return
     if (performance.now() < until) requestAnimationFrame(tryNow)
+    else focusInto(root)
   }
   tryNow()
 }
@@ -212,7 +220,7 @@ function onFocusIn(e: FocusEvent) {
   if (!top?.modal) return
   const root = top.spec().root()
   if (root && e.target instanceof Node && !root.contains(e.target))
-    focusInto(root, top.spec().initial)
+    focusIntoSoon(root, top.spec().initial)
 }
 
 let listening = false

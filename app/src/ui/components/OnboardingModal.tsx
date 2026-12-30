@@ -17,7 +17,7 @@ import type { ReactElement } from 'react'
 import { useMew } from '../../state/store'
 import { Button } from '../primitives'
 import { OnboardingKeysStep, OnboardingCalendarStep, OnboardingPlanStep } from './OnboardingSteps'
-import { focusInto, tabStops, useLayer } from '../layers'
+import { focusIntoSoon, tabStops, useLayer } from '../layers'
 
 interface Step {
   key: string
@@ -327,7 +327,8 @@ export function OnboardingModal() {
      moves to the next card's first action, never to the page behind */
   useEffect(() => {
     const root = rootRef.current
-    if (root && !root.contains(document.activeElement)) focusInto(root, () => firstActionIn(root))
+    if (root && !root.contains(document.activeElement))
+      focusIntoSoon(root, () => firstActionIn(root))
   }, [step])
 
   return (
