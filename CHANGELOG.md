@@ -224,6 +224,12 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   backup comes back from your brain. A saved row missing a field MEW reads is kept aside on this
   device while everything else loads, and one line says how many. Picking a file other than a MEW
   backup leaves your week, keys and calendars just as they were, and MEW says which file to pick.
+- With your brain connected, a new device's sample week stays on that device. Its demo history,
+  MEW's lines about it and its evening story never reach your brain, whether the backup offer is
+  open, declined, accepted or never made. Once the week is yours, what you do reaches your brain as
+  before, and the sample rows stay out. The evening's story waits here until your brain answers,
+  then goes once, to the brain it was written for, and your rules reach your brain once even when
+  it answers MEW's page check in a form MEW does not read.
 - A standing time you taught is on every day it applies. Fitness taught as "always at 5:45", "takes
   60 min" and ranked first is now in "plan my day", "propose tomorrow" and "plan <weekday>" at
   5:45–6:45, and the reply that completes it says so ("So I hold 5:45 for fitness each day"). A
@@ -354,6 +360,11 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   for them again after a short pause. Once they arrive, the history and rules the brain missed,
   blocks finished meanwhile included, reach it once, and the reload line in the chat reads as
   answered.
+- MEW's first load is about 15 KB lighter again: the Week's columns load in the moment after
+  MEW first paints, while it starts in Focus, so the switch to the Week stays instant. A tap
+  on Week while they are on their way keeps Focus on screen and shows the Week once they
+  arrive. A Week cut off on its way says so at the foot of the stage, over Focus, with a
+  "reload MEW" chip that finishes saving before it reloads.
 - The web's first load is about 6 KB lighter: the desktop app's own calls (backups, the tray,
   updates, sign-in, Claude Code) now load only inside the desktop app, at its start. If they
   are cut off there, MEW says a reload brings them, with the "reload MEW" chip, and keeps an
@@ -441,6 +452,11 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   job now keeps its reports, and its command-line tool is pinned to an exact release, with
   everything it installs held to releases at least a week old. The desktop check on a release pull
   request now refuses a Rust lockfile that does not already match what builds.
+- MEW's first load is about 7 KB lighter, and MEW asks for four scripts before its first screen
+  where it asked for twenty-two: the code MEW needs from the first screen ships as one file. Each
+  part that loads on first use keeps its own file, exactly as before, and the build check holds
+  both: it fails when a part that loads on first use moves into the first load, and when the first
+  screen asks for more scripts than these four.
 
 ## [2026.12.0] — 2026-12-29
 

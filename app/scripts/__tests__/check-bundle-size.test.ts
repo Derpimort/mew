@@ -1,5 +1,14 @@
 import { describe, expect, it } from 'vitest'
-import { BUDGETS, categorize, evaluate, eagerFiles, formatReport } from '../check-bundle-size.mjs'
+import {
+  BUDGETS,
+  ENTRY_PRELOADS_MAX,
+  categorize,
+  checkPreloads,
+  entryPreloads,
+  evaluate,
+  eagerFiles,
+  formatReport,
+} from '../check-bundle-size.mjs'
 
 const KB = 1024
 
@@ -208,5 +217,48 @@ describe('main is the eager app: the entry plus its static non-vendor chunks (#8
       '| ✅ | **main** (entry + its static non-vendor chunks) | | **470.0 KB** | **520.0 KB** |'
     )
     expect(report).toContain('| ✅ | `assets/Button.js` | main | 190.0 KB | in main |')
+  })
+})
+
+describe("the entry's preloads stay at what the app group leaves (manager 5183)", () => {
+  /* a built index.html as vite writes it, with `n` app chunks beside the
+     runtime and vendor */
+  const html = (n: number) =>
+    [
+      '<!doctype html><html><head>',
+      '<script type="module" crossorigin src="/assets/index-a1.js"></script>',
+      '<link rel="modulepreload" crossorigin href="/assets/rolldown-runtime-b2.js">',
+      '<link rel="modulepreload" crossorigin href="/assets/vendor-c3.js">',
+      ...Array.from(
+        { length: n },
+        (_, i) => `<link rel="modulepreload" crossorigin href="/assets/app${i}-d4.js">`
+      ),
+      '<link rel="stylesheet" crossorigin href="/assets/app-e5.css">',
+      '</head><body><div id="root"></div></body></html>',
+    ].join('\n')
+
+  it('reads the modulepreload links by href, in order, and nothing else', () => {
+    expect(entryPreloads(html(1))).toEqual([
+      '/assets/rolldown-runtime-b2.js',
+      '/assets/vendor-c3.js',
+      '/assets/app0-d4.js',
+    ])
+  })
+
+  it('passes the three the app group leaves: runtime, vendor and app', () => {
+    expect(ENTRY_PRELOADS_MAX).toBe(3)
+    expect(checkPreloads(html(1))).toMatchObject({
+      ok: true,
+      count: 3,
+      line: 'entry preloads: 3 of 3',
+    })
+  })
+
+  it("fails when the entry's static chain splits again, naming every preload (#312 alone: 21)", () => {
+    const res = checkPreloads(html(19))
+    expect(res.ok).toBe(false)
+    expect(res.count).toBe(21)
+    expect(res.line).toMatch(/^entry preloads: 21 of 3 \(\/assets\/rolldown-runtime-b2\.js, /)
+    expect(res.line).toContain('/assets/app18-d4.js')
   })
 })
