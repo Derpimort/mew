@@ -436,6 +436,16 @@ export function uncomplete(blocks: Block[], id: string): Block[] {
   })
 }
 
+/** The block as it stands on `toDayKey`. A shape's mark means a shape laid
+    the piece on that day (task 245), so a block that changes day leaves the
+    mark behind: on its new day it is the owner's. A move inside the day
+    keeps it. */
+export function onDay(b: Block, toDayKey: string): Block {
+  if (!b.setBy || b.dayKey === toDayKey) return b
+  const { setBy: _laid, ...kept } = b
+  return kept
+}
+
 /** Graceful roll: original is kept (status 'rolled', linked), a fresh open block lands tomorrow. */
 export function roll(
   blocks: Block[],
@@ -446,7 +456,7 @@ export function roll(
   const src = blocks.find((b) => b.id === id)
   if (!src) return { blocks, rolled: null }
   const next: Block = {
-    ...src,
+    ...onDay(src, toDayKey),
     id: uid(),
     dayKey: toDayKey,
     startMin: toStartMin,
@@ -472,7 +482,7 @@ export function move(
   return blocks.map((b) =>
     b.id === id
       ? {
-          ...b,
+          ...onDay(b, toDayKey),
           dayKey: toDayKey,
           startMin: toStartMin,
           endMin: toStartMin + (durationMin ?? duration(b)),

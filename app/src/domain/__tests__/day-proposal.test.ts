@@ -378,6 +378,16 @@ describe('otherShapes — a set day', () => {
     expect(ids(o!.set)).toContain(personal.id)
   })
 
+  it('a piece rolled later the same day is still one of the set', () => {
+    /* an interrupted piece's rest, or the close-loop carry into the evening */
+    const personal = set.find((b) => b.title.toLowerCase() === 'personal time')!
+    const { blocks: later, rolled } = roll(set, personal.id, TUE, personal.startMin + 30)
+    expect(rolled?.setBy, 'still marked').toBe('shape')
+    const o = otherShapes([...day, ...later], TUE, rules, ctx())
+    expect(o, 'the day still has other shapes').not.toBeNull()
+    expect(ids(o!.set)).toContain(rolled!.id)
+  })
+
   it('a laid piece the owner renamed, still marked, stays out of the set and stands in every shape’s draw', () => {
     /* Personal time, renamed "Reading" where it was laid */
     const personal = set.find((b) => b.title.toLowerCase() === 'personal time')
