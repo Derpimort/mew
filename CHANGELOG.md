@@ -188,6 +188,14 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
 
 ### Fixed
 
+- When MEW moves a block to make room for a new one, the block lands where its own rules hold:
+  lunch stays in its lunch window, deep work ends by your work stop, and a block with a usual time
+  keeps that time, with the shared time named. The line that moved a block carries "put Lunch
+  back": one tap puts it back while the new block keeps its time, and one undo takes that back. An
+  "instead" option names what its tap would move before you tap it, and dragging a block away from
+  its usual time asks once: "keep it at 12:05 today?" with "just today" and "put it back", in the
+  same one message as the move. A move that takes a block off its usual time says the time it
+  leaves, and undoing a put-back names the blocks it returns.
 - "The whole series" and "this & the ones after" act on that series alone: a one-off block with the
   same name stays where it is. Each answer to "which do you mean?" names the day you asked about, so
   "just this one" takes that day's block. A series' receipt is one or two lines whatever its length

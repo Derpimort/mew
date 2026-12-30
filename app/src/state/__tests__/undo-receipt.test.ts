@@ -316,7 +316,7 @@ describe('#149: undo says what actually changed, not always "back where it was"'
     ])
     await say('undo that')
     await settle()
-    expect(lastMew()).toBe('Undone — put two blocks back where they were.')
+    expect(lastMew()).toBe('Undone — put Deck and Deck notes back where they were.')
     expect(blocks().map((b) => [b.dayKey, b.startMin])).toEqual([
       [TODAY, 540],
       [TODAY, 660],

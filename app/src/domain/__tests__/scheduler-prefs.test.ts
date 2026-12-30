@@ -7,7 +7,8 @@
 
 import { describe, expect, it } from 'vitest'
 import type { Block, PrefPayload, PrefSpec } from '../types'
-import { driftCollisions, scoreSlots, type SlotCandidate, type SlotQuery } from '../scheduler'
+import { driftCollisions } from '../mover'
+import { scoreSlots, type SlotCandidate, type SlotQuery } from '../scheduler'
 import { placementTiers, type PlanCtx } from '../placement'
 import { planAcross } from '../planAcross'
 import { priorityPref } from '../planPrefs'
