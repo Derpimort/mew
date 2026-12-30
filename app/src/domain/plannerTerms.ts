@@ -26,7 +26,7 @@ import { fmtTime, fromDayKey, weekKeys } from './time'
 import type { Block, Dow, PrefPayload, PrefSpec, Tag } from './types'
 import type { PlacementNote } from './preview'
 import type { SlotCandidate } from './scheduler'
-import { isAllDay, isBackground } from './week'
+import { holdsTime, isAllDay, isBackground } from './week'
 
 /** The day as a day proposal reads it (task 96): every block on it but a
     rolled one, an optional one, an all-day one or a background one. A done
@@ -331,13 +331,13 @@ function beforeGivesWay(
     return said(`${before} is at ${fmtTime(y.startMin)}, before your hours start`)
   if (dayKey === today.dayKey && today.nowMin > start && y.startMin - today.nowMin < len)
     return said(`${before} is at ${fmtTime(y.startMin)} today`)
+  /* "full" is the scheduler's word for no room: a block counts as it counts
+     when MEW looks for room (holdsTime, freeWindows' own predicate) */
   const held = blocks.some(
     (b) =>
       b.dayKey === dayKey &&
       b.id !== y.id &&
-      b.status !== 'rolled' &&
-      !isAllDay(b) &&
-      !isBackground(b) &&
+      holdsTime(b) &&
       b.startMin < y.startMin &&
       b.endMin > start
   )

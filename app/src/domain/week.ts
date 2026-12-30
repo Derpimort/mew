@@ -286,6 +286,14 @@ export function overlappingFocus(blocks: Block[], target: Block): Block[] {
   )
 }
 
+/** Whether a block holds its time when MEW looks for room (freeWindows):
+    an open block, unless it is optional and not fixed in time, a background
+    block or an all-day one. A line that says the hours are full reads the
+    same (task 83, plannerTerms' beforeGivesWay). */
+export function holdsTime(b: Block): boolean {
+  return b.status === 'open' && (!b.optional || isFixedTime(b)) && !isBackground(b) && !isAllDay(b)
+}
+
 /** Every clear window within [fromMin, toMin) on the day — air that holds
     nothing busy. Busy = open blocks that hold time (optional ones only when
     fixed: a tentative interview is still an interview).
@@ -307,10 +315,7 @@ export function freeWindows(
   bufferMin = 0
 ): { startMin: number; endMin: number }[] {
   const busy = blocksForDay(blocks, dayKey)
-    .filter(
-      (b) =>
-        b.status === 'open' && (!b.optional || isFixedTime(b)) && !isBackground(b) && !isAllDay(b)
-    )
+    .filter(holdsTime)
     .map((b) => busySpan(b, bufferMin))
     .sort((a, b) => a.startMin - b.startMin)
   const out: { startMin: number; endMin: number }[] = []
