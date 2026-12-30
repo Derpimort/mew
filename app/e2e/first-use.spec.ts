@@ -1,0 +1,230 @@
+/* PERF 1 E2E: parts of MEW that load on first use, against the built app, so
+   each chunk really is cold on its first open. The command palette's chunk is
+   held back while keys are typed, then let through; the weekly review opens
+   from its offer chip on a Friday evening. A chunk cut off on its way (the
+   palette's, the review's) gives one chat line that a reload brings it, with a
+   'reload MEW' chip; with the route let through, the chip reloads the page and
+   the surface opens (lazy-load rule 7). Keyless, fixed clock, fresh seed (the
+   construction every spec here shares). */
+
+import { test, expect, type Page } from '@playwright/test'
+import { boot } from './helpers'
+
+const PALETTE_CHUNK = /\/assets\/CommandPalette-[\w-]+\.js$/
+const REVIEW_CHUNK = /\/assets\/WeeklyReview-[\w-]+\.js$/
+/* lazy-load rule 7: the line says what stays and that a reload brings it */
+const NEGATION = /\b(never|not|no|without|nothing|neither|nor|cannot)\b|\w+n't/i
+
+const palette = (page: Page) => page.getByRole('dialog', { name: 'Command palette' })
+const composer = (page: Page) => page.locator('.prompt-row textarea')
+const reloadOffer = (page: Page) => page.locator('.tui-nudge', { hasText: 'nudge/reload' })
+
+/** Tap the offer's chip and wait for the page it reloads into: the boot
+    helper's checks, less onboarding, which the first boot already put away. */
+async function tapReload(page: Page) {
+  const loaded = page.waitForEvent('load')
+  await reloadOffer(page).getByRole('button', { name: 'reload mew' }).click()
+  await loaded
+  await expect(page.locator('.nx-count')).toBeVisible({ timeout: 15_000 })
+  await expect(page.locator('[aria-label="MEW loading"]')).toHaveCount(0, { timeout: 15_000 })
+  await expect(page.locator('.ob-scrim')).toHaveCount(0)
+}
+
+test.describe('PERF 1 — first use with the chunk cold', () => {
+  test('the palette opens on the first hotkey press and takes the keys typed meanwhile', async ({
+    page,
+  }) => {
+    /* hold the palette's chunk until the keys below are typed */
+    let release!: () => void
+    const held = new Promise<void>((resolve) => (release = resolve))
+    let fetched = 0
+    await page.route(PALETTE_CHUNK, async (route) => {
+      fetched++
+      await held
+      await route.continue()
+    })
+    await boot(page)
+    /* focus sits in the composer: the typed keys must reach the palette, not it */
+    await composer(page).focus()
+
+    await page.keyboard.press('ControlOrMeta+k')
+    await page.keyboard.type('dek')
+    await page.keyboard.press('Backspace')
+    await page.keyboard.type('ck')
+    await expect.poll(() => fetched).toBe(1)
+    await expect(palette(page)).toHaveCount(0) // still on its way
+
+    release()
+    const input = palette(page).locator('.cmdk-input')
+    await expect(input).toHaveValue('deck')
+    await expect(input).toBeFocused()
+    await page.keyboard.type('s') // typing goes on where it left off
+    await expect(input).toHaveValue('decks')
+    await expect(composer(page)).toHaveValue('')
+
+    /* Esc closes it; the next open is instant and starts empty */
+    await page.keyboard.press('Escape')
+    await expect(palette(page)).toHaveCount(0)
+    await page.keyboard.press('ControlOrMeta+k')
+    await expect(palette(page).locator('.cmdk-input')).toHaveValue('')
+    expect(fetched).toBe(1)
+  })
+
+  /* the fast path: no key is lost however soon the chunk lands. Each case
+     types straight on after the hotkey, with no wait for the palette. */
+  test('keys typed as the chunk lands all reach the palette', async ({ page }) => {
+    let release!: () => void
+    const held = new Promise<void>((resolve) => (release = resolve))
+    await page.route(PALETTE_CHUNK, async (route) => {
+      await held
+      await route.continue()
+    })
+    await boot(page)
+    await composer(page).focus()
+    await page.keyboard.press('ControlOrMeta+k')
+    await page.keyboard.type('w')
+    release()
+    await page.keyboard.type('eekly review')
+    await expect(palette(page).locator('.cmdk-input')).toHaveValue('weekly review')
+    await expect(composer(page)).toHaveValue('')
+  })
+
+  test('a key that lands between the palette mounting and taking focus is kept', async ({
+    page,
+  }) => {
+    let release!: () => void
+    const held = new Promise<void>((resolve) => (release = resolve))
+    await page.route(PALETTE_CHUNK, async (route) => {
+      await held
+      await route.continue()
+    })
+    await boot(page)
+    await composer(page).focus()
+    await page.keyboard.press('ControlOrMeta+k')
+    await page.keyboard.type('week')
+    /* the moment the palette's input is in the page, before its effects run:
+       one more key, the way a fast typist's lands there */
+    await page.evaluate(() => {
+      const watch = new MutationObserver(() => {
+        if (!document.querySelector('.cmdk-input')) return
+        watch.disconnect()
+        window.dispatchEvent(new KeyboardEvent('keydown', { key: 'l', bubbles: true }))
+      })
+      watch.observe(document.body, { childList: true, subtree: true })
+    })
+    release()
+    const input = palette(page).locator('.cmdk-input')
+    await expect(input).toBeFocused()
+    await expect(input).toHaveValue('weekl')
+    await page.keyboard.type('y review')
+    await expect(input).toHaveValue('weekly review')
+  })
+
+  test('with the chunk already in, keys typed right after the hotkey reach the palette', async ({
+    page,
+  }) => {
+    await boot(page)
+    await page.keyboard.press('ControlOrMeta+k')
+    await expect(palette(page)).toBeVisible()
+    await page.keyboard.press('Escape')
+    await expect(palette(page)).toHaveCount(0)
+    await composer(page).focus()
+    await page.keyboard.press('ControlOrMeta+k')
+    await page.keyboard.type('weekly review')
+    await expect(palette(page).locator('.cmdk-input')).toHaveValue('weekly review')
+    await expect(composer(page)).toHaveValue('')
+  })
+
+  test('after a reload, the chunk comes from the cache and every key typed meanwhile is kept', async ({
+    page,
+  }) => {
+    await boot(page)
+    await page.keyboard.press('ControlOrMeta+k')
+    await expect(palette(page)).toBeVisible()
+    await page.keyboard.press('Escape')
+    await page.reload()
+    await expect(page.locator('.nx-count')).toBeVisible({ timeout: 15_000 })
+    await expect(page.locator('[aria-label="MEW loading"]')).toHaveCount(0, { timeout: 15_000 })
+    await composer(page).focus()
+    await page.keyboard.press('ControlOrMeta+k')
+    await page.keyboard.type('weekly review')
+    await expect(palette(page).locator('.cmdk-input')).toHaveValue('weekly review')
+    await expect(composer(page)).toHaveValue('')
+  })
+
+  test('the weekly review opens from its chip', async ({ page }) => {
+    /* Friday 2026-06-12 at 18:15: after the 17:30 wrap, so the boot tick offers
+       the review; the seed's "Rest — earned" block is running */
+    await boot(page, { at: '?d=2026-06-12&t=18:15' })
+    const offer = page.locator('.tui-nudge', { hasText: 'nudge/weekly-review' })
+    await expect(offer).toHaveCount(1)
+    await offer.getByRole('button', { name: 'show me' }).click()
+    const review = page.getByRole('dialog', { name: 'your week in review' })
+    await expect(review).toBeVisible()
+    await expect(review.getByText('celebrate what you finished')).toBeVisible()
+  })
+
+  test('a palette cut off on its way: one line says a reload brings it, and its chip reloads MEW', async ({
+    page,
+  }) => {
+    let offline = true
+    let fetched = 0
+    await page.route(PALETTE_CHUNK, (route) => {
+      fetched++
+      return offline ? route.abort('internetdisconnected') : route.continue()
+    })
+    await boot(page)
+
+    await page.keyboard.press('ControlOrMeta+k')
+    await expect(reloadOffer(page)).toHaveCount(1)
+    const line = reloadOffer(page).locator('p')
+    await expect(line).toHaveText(
+      'the command palette is one reload away: reloading mew brings it, and your week and chats stay as they are.'
+    )
+    expect(await line.textContent()).not.toMatch(NEGATION)
+    await expect(palette(page)).toHaveCount(0)
+    expect(fetched).toBe(1)
+
+    /* the way back: the route let through, the chip saves and reloads */
+    offline = false
+    await tapReload(page)
+    await expect(reloadOffer(page)).toHaveCount(1) // the line stays, answered
+    await expect(reloadOffer(page).getByRole('button')).toHaveCount(0)
+    await expect(reloadOffer(page)).toContainText('✓ reload mew')
+    await page.keyboard.press('ControlOrMeta+k')
+    await expect(palette(page)).toBeVisible()
+    expect(fetched).toBe(2)
+  })
+
+  test('a weekly review cut off on its way says a reload brings it, and opens after the chip', async ({
+    page,
+  }) => {
+    let offline = true
+    await page.route(REVIEW_CHUNK, (route) =>
+      offline ? route.abort('internetdisconnected') : route.continue()
+    )
+    await boot(page, { at: '?d=2026-06-12&t=18:15' })
+    const offer = page.locator('.tui-nudge', { hasText: 'nudge/weekly-review' })
+    const review = page.getByRole('dialog', { name: 'your week in review' })
+
+    await offer.getByRole('button', { name: 'show me' }).click()
+    await expect(reloadOffer(page)).toHaveCount(1)
+    const line = reloadOffer(page).locator('p')
+    await expect(line).toHaveText(
+      'your week in review is one reload away: reloading mew brings it, and your week and chats stay as they are.'
+    )
+    expect(await line.textContent()).not.toMatch(NEGATION)
+    await expect(review).toHaveCount(0)
+
+    offline = false
+    await tapReload(page)
+    /* the review's own way in after the reload: the command palette's entry */
+    await page.keyboard.press('ControlOrMeta+k')
+    await page.keyboard.type('weekly review')
+    /* the palette's chunk is cold again after the reload: Enter once it is in */
+    await expect(palette(page).locator('.cmdk-input')).toHaveValue('weekly review')
+    await page.keyboard.press('Enter')
+    await expect(review).toBeVisible()
+    await expect(review.getByText('celebrate what you finished')).toBeVisible()
+  })
+})

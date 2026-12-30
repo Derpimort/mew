@@ -145,3 +145,46 @@ jobs:
             port=$((port + 1))
           done
           exit "$failed"
+
+  # The rehearsal command (app/scripts/rehearse-brain-move.mjs) end to end, by
+  # dispatch only: it starts its own throwaway gbrain at the pin in Docker
+  # (the runner has Docker), runs the move on the synthetic backup, and must
+  # pass; then the stand-in fault must fail by name. Both cases also prove no
+  # record text in what it prints and writes, the backup's hash unchanged and
+  # nothing left behind. This is the only run of the command's shipping port
+  # and its cleanup, and the owner's run on a copy of real data waits on it.
+  rehearsal:
+    if: github.event_name == 'workflow_dispatch' && (inputs.control || 'none') == 'none'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+        with: { version: 9 }
+      - uses: actions/setup-node@v7
+        with: { node-version: 22, cache: pnpm, cache-dependency-path: app/pnpm-lock.yaml }
+      - run: pnpm --dir app install --frozen-lockfile
+      - name: The rehearsal, live (a sound move, then the stand-in fault)
+        working-directory: app
+        env:
+          MEW_REHEARSAL_LIVE: '1'
+        run: |
+          set +e -uo pipefail
+          npx vitest run scripts/__tests__/rehearse-brain-move-live.test.ts \
+            --reporter=verbose --reporter=json --outputFile.json="$RUNNER_TEMP/rehearsal.json"
+          code=$?
+          # both cases run and pass: no skips, no failures
+          node -e '
+            const [file, code] = process.argv.slice(1)
+            let r = null
+            try { r = JSON.parse(require("fs").readFileSync(file, "utf8")) } catch {}
+            const passed = r?.numPassedTests ?? 0
+            const failed = r?.numFailedTests ?? 0
+            const skipped = (r?.numPendingTests ?? 0) + (r?.numTodoTests ?? 0)
+            const ok = code === "0" && passed === 2 && failed === 0 && skipped === 0
+            console.log(`| rehearse-brain-move-live | ${passed} | ${failed} | ${skipped} | ${ok ? "ok" : "FAIL"} |`)
+            if (!ok) {
+              console.error(`::error::rehearsal: ${passed} passed, ${failed} failed, ${skipped} skipped (vitest exit ${code}); both live cases must run and pass`)
+              process.exit(1)
+            }
+          ' "$RUNNER_TEMP/rehearsal.json" "$code" | tee -a "$GITHUB_STEP_SUMMARY"

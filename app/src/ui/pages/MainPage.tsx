@@ -8,8 +8,9 @@ import { WeekColumns } from '../components/WeekColumns'
 import { CompanionStage } from '../components/CompanionStage'
 import { SessionLog } from '../components/SessionLog'
 import { ErrorBoundary } from '../components/ErrorBoundary'
-import { CommandPalette } from '../components/CommandPalette'
-import { WeeklyReviewFromStore } from '../components/WeeklyReview'
+import { CommandPaletteHost } from '../components/CommandPaletteHost'
+import { firstUse, NOT_LOADED } from '../../state/firstUse'
+import { useFirstUse } from '../useFirstUse'
 
 /* First-run onboarding is lazy (#340): the tour + guided steps (and their
    key-probe field) are first-run-only, gated below by hasSeenOnboarding, so the
@@ -20,6 +21,25 @@ import { WeeklyReviewFromStore } from '../components/WeeklyReview'
 const OnboardingModal = lazy(() =>
   import('../components/OnboardingModal').then((m) => ({ default: m.OnboardingModal }))
 )
+
+/* The weekly review (#346) loads on first open (PERF 1): it renders nothing
+   until openWeeklyReview flips it on. One that can't load closes, and MEW says
+   in one line that a reload brings it, with a chip that saves first and
+   reloads (lazy-load rule 7). */
+const review = firstUse(() => import('../components/WeeklyReview'), 'WeeklyReviewFromStore')
+
+function reviewMissing() {
+  const s = useMew.getState()
+  s.closeWeeklyReview()
+  s.noteNotLoaded(NOT_LOADED.review)
+}
+
+function WeeklyReviewHost() {
+  const open = useMew((s) => s.weeklyReviewOpen)
+  const mod = useFirstUse(review, open, reviewMissing)
+  if (!open || !mod) return null
+  return <mod.WeeklyReviewFromStore />
+}
 
 export function MainPage() {
   const view = useMew((s) => s.view)
@@ -46,7 +66,7 @@ export function MainPage() {
           </Suspense>
         </ErrorBoundary>
       )}
-      <div className="left-stage">
+      <div className={'left-stage' + (view === 'week' ? ' week-stage' : '')}>
         <div style={{ position: 'absolute', top: 20, left: 28, zIndex: 10 }}>
           {/* crisp wordmark — the GlitchText canvas mangled "MEW" at bold weight
               (autoFit + scatter in an 88px box); brand text renders clean */}
@@ -54,16 +74,28 @@ export function MainPage() {
             MEW
           </span>
         </div>
+        {/* the Focus/Week switch and the two page links share one row where it
+            fits, so the overlay is one control tall and ends above the week's
+            day headers (as a second row, the links sat over 'Sun sep 20' at
+            1280x800). The row keeps clear of the week's centred ‹ this week ›
+            control: half the stage, less that control's half-width (118px) and
+            the overlay's 24px inset, with a small gap. A narrower window wraps
+            the links under the switch, as before. Left to right, top to bottom
+            is also the Tab order: switch, inbox, settings. */}
         <div
+          className="stage-nav"
           style={{
             position: 'absolute',
             top: 20,
             right: 24,
             zIndex: 10,
             display: 'flex',
-            flexDirection: 'column',
-            alignItems: 'flex-end',
-            gap: 7,
+            flexWrap: 'wrap',
+            justifyContent: 'flex-end',
+            alignItems: 'center',
+            columnGap: 14,
+            rowGap: 7,
+            maxWidth: 'calc(50% - 150px)',
           }}
         >
           <span className="seg2">
@@ -82,8 +114,6 @@ export function MainPage() {
               Week
             </button>
           </span>
-          {/* the two page links share one row so the overlay stays the same
-              height it was before the inbox link (never crowds the week grid) */}
           <span style={{ display: 'flex', gap: 14, alignItems: 'baseline' }}>
             <button type="button" className="navlink" onClick={() => setPage('inbox')}>
               inbox{inboxCount > 0 ? ` · ${inboxCount}` : ''}
@@ -108,15 +138,15 @@ export function MainPage() {
         </ErrorBoundary>
       </div>
       {/* power-user surface (#169/#170/#171): one Cmd/Ctrl-K overlay hosting
-          search + quick-capture. Mounted once, renders nothing until opened —
-          it owns its own hotkeys and never touches the resting layout. */}
-      <CommandPalette />
+          search + quick-capture. The host owns the hotkeys and renders nothing
+          until opened; the palette itself loads on first open. */}
+      <CommandPaletteHost />
       {/* weekly review (#346): a calm end-of-week overlay. Mounted once, renders
           nothing until openWeeklyReview flips it on (the offer chip, the command
           palette, or a dev seam). Its own boundary so a render fault never takes
           the week down. */}
       <ErrorBoundary label="the weekly review">
-        <WeeklyReviewFromStore />
+        <WeeklyReviewHost />
       </ErrorBoundary>
     </div>
   )

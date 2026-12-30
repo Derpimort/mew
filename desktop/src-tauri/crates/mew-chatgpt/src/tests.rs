@@ -413,3 +413,36 @@ fn file_store_writes_owner_only_and_clears() {
     assert!(!path.exists());
     std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
 }
+
+#[cfg(unix)]
+#[test]
+fn an_existing_temp_file_with_mode_0644_ends_0600_after_write_private() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = std::env::temp_dir().join(format!("mew-chatgpt-tmp-mode-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("credentials.json");
+    /* an earlier run left its temp file behind, readable by everyone */
+    let leftover = path.with_extension("tmp");
+    std::fs::write(&leftover, "{}").unwrap();
+    std::fs::set_permissions(&leftover, std::fs::Permissions::from_mode(0o644)).unwrap();
+    assert_eq!(
+        std::fs::metadata(&leftover).unwrap().permissions().mode() & 0o777,
+        0o644
+    );
+
+    let store = FileCredentialStore::new(path.clone());
+    let credentials = Credentials {
+        client_id: "oaiapp_test".into(),
+        subject: "test-subject".into(),
+        email: None,
+        refresh_token: "test-refresh".into(),
+        scopes: vec!["openid".into()],
+    };
+    store.save(&credentials).unwrap();
+    assert_eq!(
+        std::fs::metadata(&path).unwrap().permissions().mode() & 0o777,
+        0o600
+    );
+    assert!(!leftover.exists());
+    std::fs::remove_dir_all(&dir).unwrap();
+}

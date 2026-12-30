@@ -61,6 +61,11 @@ const DIR = 'MEW'
 const LATEST = `${DIR}/mew-backup.json`
 const KEEP = 14
 const DATED = /^mew-backup-(\d{4}-\d{2}-\d{2})\.json$/
+/* DS-1: the files a restore offer may read: mew-backup.json, or a copy kept
+   from it. A name from settings is checked here, so it never reaches outside
+   the folder */
+const OFFERABLE = /^mew-backup(-kept-\d{4}-\d{2}-\d{2}(-\d+)?)?\.json$/
+const LATEST_NAME = 'mew-backup.json'
 
 /* local calendar date — backups rotate on the user's day, not UTC's */
 const localDay = (): string => {
@@ -68,9 +73,10 @@ const localDay = (): string => {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
 }
 
-/** Where backups live, for display — real writes resolve via the shell. */
-export function backupPath(): string {
-  return 'Documents/MEW/mew-backup.json'
+/** Where backups live, for display — real writes resolve via the shell.
+    With a file name, where that file in the folder is. */
+export function backupPath(file: string = LATEST_NAME): string {
+  return `Documents/${DIR}/${file}`
 }
 
 /** Latest snapshot + a dated rotation, pruned to the newest KEEP days. */
@@ -177,11 +183,49 @@ export async function readRestoreSnapshot(which: Snapshot = 'restore'): Promise<
   }
 }
 
-export async function readBackup(): Promise<string | null> {
+/** DS-1: the backup a declined restore offer named, kept as
+    mew-backup-kept-<day>.json (a second one that day takes -2, -3, …). The
+    rotation above only prunes mew-backup-<day>.json, so it never reaches
+    these. The display path once the copy is on disk, null when it could not
+    be written (in a plain browser too). */
+export async function keepBackup(json: string): Promise<string | null> {
   const t = api()
   if (!t) return null
+  const baseDir = t.path.BaseDirectory.Document
   try {
-    return await t.fs.readTextFile(LATEST, { baseDir: t.path.BaseDirectory.Document })
+    await t.fs.mkdir(DIR, { baseDir, recursive: true })
+    const names = new Set((await t.fs.readDir(DIR, { baseDir })).map((e) => e.name))
+    const day = localDay()
+    let name = `mew-backup-kept-${day}.json`
+    for (let n = 2; names.has(name); n++) name = `mew-backup-kept-${day}-${n}.json`
+    await t.fs.writeTextFile(`${DIR}/${name}`, json, { baseDir, ...PRIVATE })
+    return `Documents/${DIR}/${name}`
+  } catch (err) {
+    log.warn('backup/keep', { note: 'the earlier backup stays as it is until a copy is kept' }, err)
+    return null
+  }
+}
+
+/** DS-1: whether mew-backup.json (or the kept copy named) is on disk. When
+    the folder cannot be read the answer is yes, so a caller that keeps an
+    existing backup keeps it. */
+export async function hasBackup(file: string = LATEST_NAME): Promise<boolean> {
+  const t = api()
+  if (!t || !OFFERABLE.test(file)) return false
+  try {
+    const entries = await t.fs.readDir(DIR, { baseDir: t.path.BaseDirectory.Document })
+    return entries.some((e) => e.name === file)
+  } catch {
+    return true
+  }
+}
+
+/** mew-backup.json, or the kept copy named; null when it does not read. */
+export async function readBackup(file: string = LATEST_NAME): Promise<string | null> {
+  const t = api()
+  if (!t || !OFFERABLE.test(file)) return null
+  try {
+    return await t.fs.readTextFile(`${DIR}/${file}`, { baseDir: t.path.BaseDirectory.Document })
   } catch {
     return null
   }
@@ -584,13 +628,97 @@ export async function openChatGptUsage(): Promise<void> {
   await t.opener.openUrl('https://chatgpt.com/settings/usage')
 }
 
-/** Claude Code's own install page (an exact opener scope in capabilities/default.json). */
+/** Claude Code's own install page, the setup link on its Settings card. */
 export const CLAUDE_SETUP_URL = 'https://code.claude.com/docs/en/setup'
 
 export async function openClaudeSetup(): Promise<void> {
   const t = api()
   if (!t) return
   await t.opener.openUrl(CLAUDE_SETUP_URL)
+}
+
+/* Links clicked in chat (a reply's markdown links, its sources row) open in
+   the system browser, and this hook alone decides which: the opener plugin's
+   own click script is switched off in lib.rs. A link that asks for a new
+   window (target=_blank, or Ctrl/Shift held) and leaves the app's origin is
+   held back from the webview; an http or https one opens in the default
+   browser, and every other scheme (file:, a custom scheme, javascript:,
+   data:, mailto:, tel:) opens nothing. The capability matches it:
+   opener:allow-open-url allows http://* and https://*, default browser only. */
+const BROWSER_SCHEMES = new Set(['http:', 'https:'])
+
+/** The address a link click hands to the system browser: an absolute http or
+    https URL, normalised; null for any other scheme or an unparsable href. */
+export function browserUrl(href: string): string | null {
+  try {
+    const url = new URL(href)
+    return BROWSER_SCHEMES.has(url.protocol) ? url.href : null
+  } catch {
+    return null
+  }
+}
+
+/** The parts of a click the hook reads — a DOM MouseEvent fits as is. */
+export interface LinkClick {
+  defaultPrevented: boolean
+  button: number
+  metaKey: boolean
+  altKey: boolean
+  ctrlKey: boolean
+  shiftKey: boolean
+  composedPath(): unknown[]
+  preventDefault(): void
+}
+
+type LinkLike = { nodeName: string; href?: unknown; target?: unknown }
+const isLink = (node: unknown): node is LinkLike =>
+  typeof node === 'object' &&
+  node !== null &&
+  String((node as { nodeName?: unknown }).nodeName ?? '').toUpperCase() === 'A'
+
+/* scheme://host, which equals location.origin for the app's own pages on
+   every platform (URL.origin reads "null" for tauri://, a custom scheme) */
+const siteOf = (href: string): string | null => {
+  try {
+    const url = new URL(href)
+    return `${url.protocol}//${url.host}`
+  } catch {
+    return null
+  }
+}
+
+/** The click hook: a left click on a link that asks for a new window
+    (target=_blank, or Ctrl/Shift held) opens it in the system browser when
+    `browserUrl` accepts it, and otherwise stays put. A link to the app's own
+    origin and a plain in-page click are left to the webview. */
+export function linkClickHook(
+  open: (url: string) => unknown,
+  appOrigin: string
+): (event: LinkClick) => void {
+  return (event) => {
+    if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.altKey) return
+    const link = event.composedPath().find(isLink)
+    if (!link || typeof link.href !== 'string' || !link.href) return
+    if (link.target !== '_blank' && !event.ctrlKey && !event.shiftKey) return
+    if (siteOf(link.href) === appOrigin) return
+    event.preventDefault()
+    const url = browserUrl(link.href)
+    if (!url) return
+    void Promise.resolve()
+      .then(() => open(url))
+      .catch((err) => log.warn('link/open', {}, err))
+  }
+}
+
+/** Install the click hook in the desktop shell; a no-op in a browser tab,
+    where a link opens in a new tab as usual. Returns its removal. */
+export function installLinkHook(): () => void {
+  const t = api()
+  if (!t) return () => {}
+  const hook = linkClickHook((url) => t.opener.openUrl(url), window.location.origin)
+  const onClick = (event: MouseEvent) => hook(event)
+  window.addEventListener('click', onClick)
+  return () => window.removeEventListener('click', onClick)
 }
 
 export interface AgentProbe {
