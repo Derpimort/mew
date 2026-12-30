@@ -51,6 +51,13 @@ function stubShell(backup: string) {
           .filter((p) => p.startsWith(`${dir}/`))
           .map((p) => ({ name: p.slice(dir.length + 1) })),
       remove: async (p: string) => void files.delete(p),
+      /* #291 (m2): each copy is written to a temp file, then renamed into place */
+      rename: async (from: string, to: string) => {
+        const text = files.get(from)
+        if (text === undefined) throw new Error(`ENOENT: ${from}`)
+        files.delete(from)
+        files.set(to, text)
+      },
     },
     path: {
       BaseDirectory: { Document: 6 },
@@ -79,8 +86,10 @@ test.describe('PERF 6 — the desktop shell calls, cut off at boot', () => {
 
     await expect(reloadOffer(page)).toHaveCount(1)
     const line = reloadOffer(page).locator('p')
+    /* a card reads in lower case, with each path and the product's name as
+       written (#291, ui/components/cardCase.ts) */
     await expect(line).toHaveText(
-      "mew's desktop side (backups, the tray, updates, sign-in) is one reload away: reloading mew brings it, and your week and chats stay as they are."
+      "MEW's desktop side (backups, the tray, updates, sign-in) is one reload away: reloading MEW brings it, and your week and chats stay as they are."
     )
     expect(await line.textContent()).not.toMatch(NEGATION)
     expect(fetched).toBeGreaterThan(0)
@@ -99,12 +108,12 @@ test.describe('PERF 6 — the desktop shell calls, cut off at boot', () => {
     await loaded
     await expect(page.locator('.nx-count')).toBeVisible({ timeout: 15_000 })
     await expect(page.locator('[aria-label="MEW loading"]')).toHaveCount(0, { timeout: 15_000 })
-    await expect(reloadOffer(page)).toContainText('✓ reload mew')
+    await expect(reloadOffer(page)).toContainText('✓ reload MEW')
     await expect(reloadOffer(page).getByRole('button')).toHaveCount(0)
     /* the start with them in keeps the held backup under a dated name and
        offers it (DS-1's way for a backup that did not open) */
     await expect(restoreOffer(page)).toContainText(
-      'your earlier backup is kept as documents/mew/mew-backup-kept-'
+      'your earlier backup is kept as Documents/MEW/mew-backup-kept-'
     )
     expect(fetched).toBe(before + 1)
   })

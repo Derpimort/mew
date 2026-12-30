@@ -188,6 +188,14 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
 
 ### Fixed
 
+- When MEW moves a block to make room for a new one, the block lands where its own rules hold:
+  lunch stays in its lunch window, deep work ends by your work stop, and a block with a usual time
+  keeps that time, with the shared time named. The line that moved a block carries "put Lunch
+  back": one tap puts it back while the new block keeps its time, and one undo takes that back. An
+  "instead" option names what its tap would move before you tap it, and dragging a block away from
+  its usual time asks once: "keep it at 12:05 today?" with "just today" and "put it back", in the
+  same one message as the move. A move that takes a block off its usual time says the time it
+  leaves, and undoing a put-back names the blocks it returns.
 - The sample week's history stays the sample's. Past the eight-week mark it is let go, so the weekly
   summaries MEW keeps (and sends to your brain) count your own days alone. A day's story stays owed
   until the brain takes its timeline entry: a brain that answers yet refuses that write gets the
@@ -220,6 +228,13 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   carries the day you named, so "just this one" takes that day's block and "this and following"
   starts there. A removal receipt that runs into next year says the year ("through Jun 14, 2027"),
   and "✓ taking it off" or "✓ moving it" shows only when a block went or moved.
+- When a repeating block lands on another one, the offer to move it names the time each day
+  really gets. A day you dragged keeps its own place, so the receipt lists each time with its days
+  ("Moved — gym to 20:00–21:00 on Monday Jan 4 and Monday Jan 18, and to 20:30–21:30 on Monday
+  Jan 11"), and the rest of the series keeps its own time. A tap moves only what is still ahead: a
+  block under way stays, and today's lands at or after the time you tap; when today's free time has
+  passed, the receipt says so and today keeps its time. A repeat you make or copy says the year it
+  runs through when that is next year ("through Jan 3, 2028").
 - "Put it back" keeps its copy of what you changed since the restore. A put-back cut off partway
   is finished by your next tap or the next start. Once it has brought back your earlier data, the
   copy it kept first stays as it was; until then, your next tap keeps a fresh copy, with anything
@@ -374,6 +389,18 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   changes anything, and what the window holds then keeps saving. What MEW says about backups is
   worded positively throughout, the lines from a reinstall's backup offer included, and a path or
   the name MEW keeps its capitals in a card.
+- What you keep apart from work now stays apart from work. Gaming, partner and personal time,
+  paperwork, housework, chores and an evening float count as life, and fitness, the gym, yoga, a
+  run and a swim count as health ("Run payroll" and "Release dry run" stay work); a priority that
+  names an area gives it. A rule you teach keeps every tag as it is: "team review at 14:00" leaves
+  Team review as work. A day of a 3-hour team sync, an hour of paperwork, 45 minutes of gaming, an
+  hour with your partner and an evening float counts 3 hours of work in every place that counts:
+  the plan's reply, the morning brief, "against your usual", the deep-work hours and the
+  right-size offer, which now names work blocks only. Blocks saved before as work move once your
+  rule names them, and MEW says so in one line with "put them back" one tap away; "undo that"
+  after the rule takes those moves back with it, and your usual and your best stop counting past
+  sessions of them as work. A block you tagged yourself keeps its tag, also when you tag a block
+  that already had it.
 
 ### Use your ChatGPT plan
 
