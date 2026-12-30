@@ -154,6 +154,16 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
 - MEW's count of how much work rolls over keeps working across the new year. From Monday 4 January
   it would have read the four weeks before as empty for a month, and with more than a year of
   history it mixed each week with the same week a year earlier. Weeks are now told apart by date.
+- With no model key, MEW understands the first things you type. A bare "forget that" asks which
+  rule to let go, with the newest one tap away, and adds nothing to your inbox. "Work is my top
+  priority", "work matters most" and "put work first" put work first, say so, and "undo that"
+  puts the order back. "Your usual" now means your own finished history: partner time you have
+  finished at 18:00 three times lands at 18:00, and personal, partner and family time stay out of
+  the work-block count. "Plan paperwork and partner time" makes two blocks when you have used both
+  names. "Next friday" said on a Friday is the Friday a week on, with today one tap away, and
+  "add" always makes a new block, with moving the one already there one tap away. A list typed into
+  the first-run "plan my day" box ("paperwork 1h, fitness 40 min, …") now lands on today, as the
+  same words after "plan my day:" do in chat.
 
 ### Use your ChatGPT plan
 

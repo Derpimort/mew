@@ -14,7 +14,7 @@ const PARTS: Record<string, { start: number; end: number }> = {
 }
 
 const PRIVATE_WORDS =
-  /\b(walk|run|gym|yoga|swim|lunch|dinner|family|kids?|friends?|groceries|errand|date|movie|read(ing)?)\b/i
+  /\b(walk|run|gym|yoga|swim|lunch|dinner|family|partner|personal|kids?|friends?|groceries|errand|date|movie|read(ing)?)\b/i
 const HEALTH_WORDS = /\b(doctor|dentist|therapy|checkup|meditat|health)\b/i
 const REST_WORDS = /\b(rest|break|recover|nap|unwind|off)\b/i
 
@@ -25,18 +25,21 @@ export function inferTag(title: string): Tag {
   return 'work'
 }
 
-function parseDayOffset(text: string, now: Date): { offset: number; matched: string } | null {
+function parseDayOffset(
+  text: string,
+  now: Date
+): { offset: number; matched: string; aWeekOn?: boolean } | null {
   const lower = text.toLowerCase()
   if (/\btoday\b/.test(lower)) return { offset: 0, matched: 'today' }
   if (/\btomorrow\b/.test(lower)) return { offset: 1, matched: 'tomorrow' }
   const m = lower.match(
-    /\b(monday|tuesday|wednesday|thursday|friday|saturday|sunday|mon|tue|tues|wed|thu|thur|thurs|fri|sat|sun)\b/
+    /\b(next\s+)?(monday|tuesday|wednesday|thursday|friday|saturday|sunday|mon|tue|tues|wed|thu|thur|thurs|fri|sat|sun)\b/
   )
-  if (m) {
-    const off = weekdayOffset(m[1], now)
-    if (off != null) return { offset: off, matched: m[1] }
-  }
-  return null
+  const off = m ? weekdayOffset(m[2], now) : null
+  /* "next friday" said on a Friday is the one a week on, never today (the
+     manager's ruling for task 73); on any other day it is the coming one */
+  if (off === 0 && m![1]) return { offset: 7, matched: m![2], aWeekOn: true }
+  return off == null ? null : { offset: off, matched: m![2] }
 }
 
 /** #62: the day a remove is pinned to, read ONLY from a day PHRASE — a bare
@@ -304,6 +307,16 @@ export function captureLeadIn(text: string): string | null {
   return listAddM ? listAddM[1] : null
 }
 
+/** The onboarding box's words as the ask that lands them (walk D): a list the
+    owner typed is the day's braindump, the way "plan my day: …" reads in
+    chat; an ask that starts with its own verb ("block …", "plan …") goes as
+    said. */
+export function asDayDump(text: string): string {
+  return /^(?:block|schedule|add|hold|plan|shape|set\s+up|lay\s+out|propose)\b/i.test(text)
+    ? text
+    : `plan my day: ${text}`
+}
+
 /** Strip scheduling words so they never leak into block titles. */
 function stripTimeWords(s: string): string {
   return s
@@ -551,19 +564,26 @@ function parsePlannerAsk(text: string, now: Date): ScheduleIntent | null {
     )
   )
   const topM = t.match(/^move\s+(.+?)\s+to\s+the\s+(top|bottom)\s+of\s+my\s+priorities$/i)
-  const move = wordM
-    ? {
-        match: wordM[2],
-        rank: wordM[3],
-        named: wordM[1].toLowerCase() === 'rank' || wordM[4] !== '',
-      }
-    : numM
-      ? { match: numM[2], rank: numM[3], named: true }
-      : makeM
-        ? { match: makeM[1], rank: makeM[2] ?? makeM[3], named: true }
-        : topM
-          ? { match: topM[1], rank: topM[2], named: true }
-          : null
+  /* a priority said as a fact: "work is my top priority", "work matters
+     most", "work comes first" (task 73) */
+  const saidM =
+    t.match(/^(.+?)\s+(?:is|are)\s+my\s+(?:top|first|number\s+one)\s+priority$/i) ??
+    t.match(/^(.+?)\s+(?:matters?\s+most|comes?\s+first)$/i)
+  const move = saidM
+    ? { match: saidM[1], rank: 'first', named: true }
+    : wordM
+      ? {
+          match: wordM[2],
+          rank: wordM[3],
+          named: wordM[1].toLowerCase() === 'rank' || wordM[4] !== '',
+        }
+      : numM
+        ? { match: numM[2], rank: numM[3], named: true }
+        : makeM
+          ? { match: makeM[1], rank: makeM[2] ?? makeM[3], named: true }
+          : topM
+            ? { match: topM[1], rank: topM[2], named: true }
+            : null
   if (move) {
     const to = rankWord(move.rank ?? '')
     const match = ruleSubject(move.match)
@@ -581,9 +601,10 @@ function parsePlannerAsk(text: string, now: Date): ScheduleIntent | null {
   const forgetM = t.match(/^forget\s+(?:about\s+)?(.+)$/i)
   if (forgetM) {
     const rest = forgetM[1].trim()
-    /* "forget it" / "forget that" is a shrug, and stays what it was */
+    /* "forget it" / "forget that" with nothing to name: the floor asks which
+       rule to let go, and keeps it out of the inbox (task 73) */
     if (/^(?:it|that|this|everything|all\s+(?:of\s+)?(?:it|that)|about\s+it)$/i.test(rest))
-      return null
+      return { kind: 'forget' }
     const asPriority = rest.match(
       /^(.+?)\s+(?:as\s+a\s+priority|priority|from\s+my\s+priorities)$/i
     )
@@ -1614,7 +1635,7 @@ function parseCommandInner(text: string, now: Date): ScheduleIntent {
     const blockM = st.rest
       .trim()
       .toLowerCase()
-      .match(/^(?:block|schedule|add|hold|plan)(?:\s+(.+))?$/)
+      .match(/^(block|schedule|add|hold|plan)(?:\s+(.+))?$/)
     /* a stated range, or a time with its length ("1h at 2pm paperwork"), is
        a block too, said without the verb */
     const cueM =
@@ -1623,11 +1644,16 @@ function parseCommandInner(text: string, now: Date): ScheduleIntent {
         ((st.dur ?? parseDuration(cl)) != null &&
           (parseTime(cl) != null || BG_CUE.test(cl) || DUE_CUE.test(cl))))
     if (blockM || cueM) {
-      let rest = blockM ? (blockM[1] ?? '') : st.rest
+      let rest = blockM ? (blockM[2] ?? '') : st.rest
       let title: string
       const forM = rest.match(/^(.*?)\s+for\s+(.+)$/)
       const eveningM = clause.match(EVENING_CUE)
-      const unEvening = (s: string) => s.replace(new RegExp(EVENING_CUE.source, 'gi'), ' ')
+      /* the evening cue, and the "next" or "this" before a weekday, are day
+         words in a block's title ("block review next friday") */
+      const unEvening = (s: string) =>
+        s
+          .replace(new RegExp(EVENING_CUE.source, 'gi'), ' ')
+          .replace(/\b(?:next|this)\s+(?=(?:mon|tue|wed|thu|fri|sat|sun)[a-z]*\b)/gi, ' ')
       if (forM && blockM) {
         title = stripTimeWords(stripAttentionWords(unEvening(forM[2]))) // "spec review tomorrow at 9" → "spec review"
         rest = forM[1]
@@ -1635,7 +1661,8 @@ function parseCommandInner(text: string, now: Date): ScheduleIntent {
         /* "schedule the deck thursday morning" — title is what's left after day/part/time words */
         title = stripTimeWords(stripAttentionWords(unEvening(rest)))
       }
-      const dayOffset = st.offset ?? parseDayOffset(clause, now)?.offset
+      const dayP = st.offset == null ? parseDayOffset(clause, now) : null
+      const dayOffset = st.offset ?? dayP?.offset
       const time = st.start ?? parseTime(clause)
       /* an evening cue with no clock time is the evening window (#117) */
       const evening = eveningM != null && time == null
@@ -1669,6 +1696,9 @@ function parseCommandInner(text: string, now: Date): ScheduleIntent {
         ...(due != null ? { due } : {}),
         ...(evening ? { window: 'evening' as const } : {}),
         ...(evening && /after\s+dinner/i.test(eveningM![0]) ? { afterDinner: true } : {}),
+        ...(dayP?.aWeekOn ? { aWeekOn: true } : {}),
+        /* "add" always makes a new block (task 73) */
+        ...(blockM?.[1] === 'add' ? { fresh: true } : {}),
       })
       /* past midnight: the rest of the range on the next day */
       if (st.next)

@@ -691,6 +691,10 @@ export interface ScheduleIntent {
     window?: 'evening'
     /** #117: "after dinner" — the evening, and after that day's dinner too */
     afterDinner?: boolean
+    /** "next friday" said on a Friday: a week on, with today one tap away */
+    aWeekOn?: boolean
+    /** "add": a new block, even beside one of the same name that day */
+    fresh?: boolean
   }[]
   frees?: { dayKey: string; startMin: number; endMin: number; label: string }[]
   /* complete / move / remove */

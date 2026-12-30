@@ -126,6 +126,12 @@ export function fmtShortDate(key: string): string {
   const d = fromDayKey(key)
   return `${MON[d.getMonth()]} ${d.getDate()}`
 }
+/** "Friday 8 January": a day the weekday words do not reach (a week or more
+    away, or gone by) */
+export function fmtDayWords(key: string): string {
+  const d = fromDayKey(key)
+  return `${DOW_LONG[d.getDay()]} ${d.getDate()} ${MON_LONG[d.getMonth()]}`
+}
 /** "Tuesday, June 9" */
 export function fmtLongDate(d: Date): string {
   return `${DOW_LONG[d.getDay()]}, ${MON_LONG[d.getMonth()]} ${d.getDate()}`

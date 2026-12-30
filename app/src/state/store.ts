@@ -36,6 +36,7 @@ import {
   addDaysKey,
   dayKey,
   dayWord,
+  fmtDayWords,
   fmtDowLong,
   fmtLongDate,
   fmtShortDate,
@@ -84,6 +85,7 @@ import {
   estimateFactorByTag,
   ESTIMATE_FIRED_KEY,
   ESTIMATE_PAD_FLOOR,
+  normTitle,
   padDuration,
   proposeKinderPlan,
   taskDurations,
@@ -1781,6 +1783,11 @@ function weekContext(s: MewState, recallLines: string[] = [], recallDegraded = f
        the keyless ritual route derives its default tasks from them */
     prefs: activePrefsFrom(s.memory, brainOn() ? brainPrefs : null),
     openCaptures: s.captures.filter((c) => c.status === 'open').map((c) => c.title),
+    knownTitles: [
+      ...new Set(
+        s.memory.flatMap((e) => (e.kind === 'completed' && e.title ? [normTitle(e.title)] : []))
+      ),
+    ],
   }
 }
 
@@ -2716,6 +2723,56 @@ export const useMew = create<MewState>((set, get) => {
     }
   }
 
+  /** "add" made a block beside one of the same name that day (task 73): the
+      one tap takes the new one back and moves the existing one to its time */
+  function offerTwin(madeId: string, keptId: string, todayKey: string) {
+    const made = get().blocks.find((b) => b.id === madeId)
+    const kept = get().blocks.find((b) => b.id === keptId)
+    const to = made && dayWord(made.dayKey, todayKey)
+    if (!made || !kept || !to) return
+    const base = made.title.split('—')[0].trim()
+    post([
+      choicesMsg(
+        `The new ${base} is held ${placementLabel(made, todayKey)}, and the one already there sits ${placementLabel(kept, todayKey)}.`,
+        [
+          {
+            id: 'alt',
+            label: 'move the existing one instead',
+            reply: `move the ${base} at ${fmtTime(kept.startMin)} to ${to} at ${fmtTime(made.startMin)}`,
+            preview: previewOf(todayKey, [
+              ghostOf('remove', made),
+              ghostOf('move', kept, {
+                dayKey: made.dayKey,
+                startMin: made.startMin,
+                endMin: made.startMin + week.duration(kept),
+              }),
+            ]),
+            appliesPreview: true,
+          },
+          {
+            id: 'keep',
+            label: 'keep both',
+            reply: 'ok, keep both',
+            preview: previewOf(todayKey, []),
+          },
+        ]
+      ),
+    ])
+  }
+
+  /** the same span on another day, as a placement's one-tap alternative */
+  function sameSpanOn(b: Block, dayKey: string): Placement {
+    return {
+      dayKey,
+      startMin: b.startMin,
+      endMin: b.endMin,
+      score: 0,
+      why: '',
+      tier: 'other-day',
+      notes: [],
+    }
+  }
+
   function offerAlternative(
     placedId: string,
     alt: Placement,
@@ -3208,15 +3265,21 @@ export const useMew = create<MewState>((set, get) => {
        applied day takes that day's pieces back first) */
     if (p.ghosts.length && p.ghosts.every((g) => g.kind === 'add' || g.kind === 'remove'))
       return applyDayGhosts(p)
-    if (
-      !p.ghosts.length ||
-      p.ghosts.some((g) => (g.kind !== 'move' && g.kind !== 'resize') || !g.blockId)
-    )
-      return false
+    /* task 73: "move the existing one instead" takes the new block back,
+       then moves the one already there, as one undo step */
+    const gone = p.ghosts.filter((g) => g.kind === 'remove').map((g) => g.blockId)
+    const moves = p.ghosts.filter((g) => g.kind !== 'remove')
+    if (!moves.length || p.ghosts.some((g) => g.kind === 'add' || !g.blockId)) return false
     snapshotForUndo()
     try {
-      const line = runChange('move', { query: p.ghosts.map((g) => g.title).join(', ') }, () =>
-        p.ghosts
+      if (gone.length) {
+        const kept = get().blocks.filter((b) => !gone.includes(b.id))
+        set({ blocks: kept })
+        persistBlocks(kept)
+        storage.deleteBlocks(gone as string[]).catch(() => {})
+      }
+      const line = runChange('move', { query: moves.map((g) => g.title).join(', ') }, () =>
+        moves
           .map((g) => {
             const b = get().blocks.find((x) => x.id === g.blockId)
             if (!b) return ''
@@ -3955,6 +4018,7 @@ export const useMew = create<MewState>((set, get) => {
     /* PLANNER slice 1: a place whose asked span is held lands at the best
        place the tiers find; the runner-up is offered beside it as one tap */
     const alternatives: { placedId: string; alternative: Placement; notes: PlacementNote[] }[] = []
+    const twins: [string, string][] = []
     /* slice 1b (owner answers Q1-Q3): a named time re-planned over held time
        stands, with the way back on screen */
     const putBacks: {
@@ -4161,9 +4225,13 @@ export const useMew = create<MewState>((set, get) => {
       /* PLANNER 5: a place with no day is a new session (MEW picked its day
          among the days without one), so it never re-plans a block; a re-plan
          names its day */
-      const existing = dayless.has(i)
+      const sameName = dayless.has(i)
         ? undefined
         : week.replanTarget(blocks, { title: p.title, tag: p.tag, background: bg }, key)
+      /* task 73: "add" always makes a new block; one of the same name that day
+         is named in the receipt, and moving it instead is the one tap */
+      const existing = p.fresh ? undefined : sameName
+      const twin = p.fresh ? sameName : undefined
       /* #135: a re-plan has ONE length for choosing its slot and for the block
          that lands there: the length the owner stated this turn, else the block's
          own. Scoring with one and moving with the other landed it over the next
@@ -4200,6 +4268,9 @@ export const useMew = create<MewState>((set, get) => {
       let pickAfter: string | undefined
       /* a time the owner named (in this message, or by a standing time rule) */
       const named = prefd.startMin != null && !bg
+      /* task 73: the hour the owner's finished history keeps for this title */
+      const habit = hist.get(normTitle(p.title))?.start
+      let atHabit = false
       if (start == null && !bg) {
         const occupied = existing ? blocks.filter((b) => b.id !== existing.id) : blocks
         q = {
@@ -4228,9 +4299,28 @@ export const useMew = create<MewState>((set, get) => {
           bufferMin, // #302: keep MEW's placements shy of external meetings
           plannableOf(s.settings) // #22: the owner's plannable day
         )
-        const best = slots.find(
+        const pick = slots.find(
           (c) => c.dayKey === key && (p.window == null || c.startMin >= eveningFrom(key))
         )
+        /* with no time asked for, and no planner rule shaping the pick or
+           saying when this title goes, that hour, when its span is free that
+           day (and still ahead, today) */
+        atHabit =
+          habit != null &&
+          !existing &&
+          p.window == null &&
+          !pick?.after &&
+          !pick?.notes?.length &&
+          !prefs.some(
+            (r) =>
+              !/^(priority|ordering|duration-default|budget|fact)$/.test(r.kind) &&
+              matchesPref(p.title, r.match)
+          ) &&
+          (key !== todayKey || habit >= minOfDay(now)) &&
+          !week.conflictsWith(occupied, key, habit, habit + q.durationMin, undefined, prefs).length
+        const best = atHabit
+          ? { dayKey: key, startMin: habit!, after: undefined, notes: undefined }
+          : pick
         if (best) start = best.startMin
         pickAfter = best?.after
         if (best?.notes?.length) {
@@ -4466,20 +4556,19 @@ export const useMew = create<MewState>((set, get) => {
           ...landNotes,
           { kind: 'passed', text: `${fmtTime(placed.startMin)} has already passed today` },
         ]
-        alternative = {
-          dayKey: addDaysKey(todayKey, 1),
-          startMin: placed.startMin,
-          endMin: placed.endMin,
-          score: 0,
-          why: '',
-          tier: 'other-day',
-          notes: [],
-        }
+        alternative = sameSpanOn(placed, addDaysKey(todayKey, 1))
+        keepNotes = []
+      }
+      /* "next friday" said on a Friday lands a week on, and today's same time,
+         while it is still ahead, waits as the one-tap alternative (task 73) */
+      if (!alternative && p.aWeekOn && placed.startMin >= minOfDay(now)) {
+        alternative = sameSpanOn(placed, todayKey)
         keepNotes = []
       }
       if (alternative) alternatives.push({ placedId: placed.id, alternative, notes: keepNotes })
+      if (twin) twins.push([placed.id, twin.id])
       lines.push(
-        `${landKey === todayKey ? 'today' : fmtDowLong(landKey)} ${fmtTime(placed.startMin)}–${fmtTime(placed.endMin)} is held for ${p.title}${week.isBackground(placed) ? ' (running in the background)' : ''}${credit ? ` — ${credit}` : applied.length ? ' (your standing rule)' : usual ? ' (your usual)' : ''}${placed.due != null ? ` · due ${fmtTime(placed.due)}` : ''}${pickAfter && !named ? ` — ${orderKeptText(pickAfter)}` : ''}${landNotes.length ? ` — ${notesText(landNotes)}` : ''}${clashPart}${alternative ? `; the other option is ${placementLabel(alternative, todayKey)}${dayWord(alternative.dayKey, todayKey) ? ', one tap away on screen' : ''}` : ''}`
+        `${landKey === todayKey ? 'today' : dayWord(landKey, todayKey) ? fmtDowLong(landKey) : fmtDayWords(landKey)} ${fmtTime(placed.startMin)}–${fmtTime(placed.endMin)} is held for ${p.title}${week.isBackground(placed) ? ' (running in the background)' : ''}${credit ? ` — ${credit}` : applied.length ? ' (your standing rule)' : atHabit || (usual && habit == null) ? ' (your usual)' : usual ? ' (your usual length)' : ''}${placed.due != null ? ` · due ${fmtTime(placed.due)}` : ''}${pickAfter && !named ? ` — ${orderKeptText(pickAfter)}` : ''}${landNotes.length ? ` — ${notesText(landNotes)}` : ''}${twin ? ` — ${p.title} already sits ${placementLabel(twin, todayKey)}` : ''}${clashPart}${alternative ? `; the other option is ${placementLabel(alternative, todayKey)}${dayWord(alternative.dayKey, todayKey) ? ', one tap away on screen' : ''}` : ''}`
       )
     }
     for (const f of frees) {
@@ -4512,6 +4601,7 @@ export const useMew = create<MewState>((set, get) => {
     const restNotes = paced.notes
     setBlocks(blocks)
     for (const a of alternatives) offerAlternative(a.placedId, a.alternative, todayKey, a.notes)
+    for (const [made, kept] of twins) offerTwin(made, kept, todayKey)
     for (const b of putBacks) offerPutBack(b.id, b.from, todayKey, b.notes)
     /* #12: any own flexible block left overlapping gets a real choice (chips) */
     const driftAsk = stuckDrifts.length ? offerDriftChoices(stuckDrifts, todayKey) : false

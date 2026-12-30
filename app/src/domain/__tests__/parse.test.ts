@@ -1004,3 +1004,66 @@ describe('the keyless floor reads the near misses as meant', () => {
     }
   )
 })
+
+/* Task 73: the first sentences owners type, read keyless (board 3420; rulings
+   3509 and 3687). The store tests in keyless-floor-73.test.ts follow each one
+   through to the week. */
+describe('task 73: what owners type first', () => {
+  it('a bare "forget that" or "forget it" asks which rule to let go', () => {
+    expect(parseCommand('forget that', NOW)).toEqual({ kind: 'forget' })
+    expect(parseCommand('forget it', NOW)).toEqual({ kind: 'forget' })
+    expect(parseCommand('forget lunch', NOW)).toEqual({
+      kind: 'forget',
+      forget: { match: 'lunch' },
+    })
+  })
+
+  it.each(['work is my top priority', 'work matters most', 'work comes first'])(
+    '"%s" puts work first, as said',
+    (text) => {
+      expect(parseCommand(text, NOW)).toEqual({
+        kind: 'priorities',
+        priorities: { op: 'move', match: 'work', to: 1 },
+      })
+    }
+  )
+
+  it('"put work first" is the same move, read from a rank said alone', () => {
+    expect(parseCommand('put work first', NOW)).toEqual({
+      kind: 'priorities',
+      priorities: { op: 'move', match: 'work', to: 1, named: false },
+    })
+  })
+
+  it.each(['partner time', 'personal time', 'family time'])('"%s" is personal time', (title) => {
+    expect(parseCommand(`plan ${title} 2h tomorrow`, NOW).places![0]).toMatchObject({
+      title,
+      tag: 'private',
+    })
+  })
+
+  it('"next friday" said on a Friday is a week on, with "next" out of the title (ruling 3509)', () => {
+    const at = (y: number, m: number, d: number) => new Date(y, m - 1, d, 10)
+    const read = (text: string, now: Date) => parseCommand(text, now).places![0]
+    /* said on Friday 1 January 2027: Friday 8 January */
+    expect(read('block review next friday at 14:00', at(2027, 1, 1))).toEqual(
+      expect.objectContaining({ title: 'review', dayOffset: 7, startMin: 840, aWeekOn: true })
+    )
+    /* on any other day it is the coming Friday, as the parser read it before:
+       Thursday 31 December -> tomorrow, Monday 28 December -> Friday 1 January */
+    for (const [now, offset] of [
+      [at(2026, 12, 31), 1],
+      [at(2026, 12, 28), 4],
+    ] as const) {
+      const p = read('block review next friday at 14:00', now)
+      expect([p.title, p.dayOffset, p.aWeekOn]).toEqual(['review', offset, undefined])
+    }
+    /* a plain "friday" said on a Friday is today */
+    expect(read('block review friday at 14:00', at(2027, 1, 1)).dayOffset).toBe(0)
+  })
+
+  it('"add" asks for a new block, "block" may reuse one by the name (ruling 3687)', () => {
+    expect(parseCommand('add paperwork 1h tomorrow', NOW).places![0].fresh).toBe(true)
+    expect(parseCommand('block paperwork 1h tomorrow', NOW).places![0].fresh).toBeUndefined()
+  })
+})

@@ -631,7 +631,7 @@ describe('PLANNER 8 round 3 — the kept order when MEW plans, keyless (real sto
     await say('plan paperwork on sunday')
     expect(on(SUN, 'paperwork')).toMatchObject({ startMin: 19 * 60, endMin: 19 * 60 + 30 })
     expect(lastMew()).toBe(
-      'Done — Sunday 19:00–19:30 is held for paperwork (your usual) — after partner time, as you prefer.'
+      'Done — Sunday 19:00–19:30 is held for paperwork (your usual length) — after partner time, as you prefer.'
     )
     /* partner time keeps the time the owner gave it */
     expect(on(SUN, 'partner time')).toMatchObject({ startMin: 18 * 60, endMin: 19 * 60 })
@@ -642,7 +642,7 @@ describe('PLANNER 8 round 3 — the kept order when MEW plans, keyless (real sto
     await say('plan paperwork on monday at 10am')
     expect(on(MON, 'paperwork')).toMatchObject({ startMin: 10 * 60 })
     expect(mewBodies().at(-2)).toBe(
-      'Done — Monday 10:00–10:30 is held for paperwork (your usual) — before partner time, and you like paperwork after it; the other option is Monday 19:00–19:30, one tap away on screen.'
+      'Done — Monday 10:00–10:30 is held for paperwork (your usual length) — before partner time, and you like paperwork after it; the other option is Monday 19:00–19:30, one tap away on screen.'
     )
     const offer = useMew.getState().chat.at(-1)!
     expect(offer.body).toBe(

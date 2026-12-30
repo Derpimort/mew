@@ -562,6 +562,9 @@ export interface TaskDuration {
   /** median ACTUAL minutes — completion-stamp-derived where sane, else planned */
   median: number
   n: number
+  /** the hour it usually starts (task 73): the median start, when three or
+      more finished sessions began within an hour of one another */
+  start?: number
 }
 
 /** Per-task-kind medians from history: what "interview prep" REALLY takes.
@@ -572,6 +575,7 @@ export interface TaskDuration {
 export function taskDurations(events: MemoryEvent[], nowMs: number): Map<string, TaskDuration> {
   const floor = nowMs - 56 * 24 * 60 * 60 * 1000
   const spans = new Map<string, number[]>()
+  const starts = new Map<string, number[]>()
   for (const e of events) {
     if (e.kind !== 'completed' || e.ts < floor || e.ts > nowMs || !e.title || !e.plannedMin)
       continue
@@ -584,19 +588,28 @@ export function taskDurations(events: MemoryEvent[], nowMs: number): Map<string,
       }
     }
     const k = normTitle(e.title)
-    const arr = spans.get(k) ?? []
-    arr.push(span)
-    spans.set(k, arr)
+    spans.set(k, [...(spans.get(k) ?? []), span])
+    if (e.startMin != null) starts.set(k, [...(starts.get(k) ?? []), e.startMin])
   }
   const out = new Map<string, TaskDuration>()
   for (const [k, arr] of spans) {
     if (arr.length < 3) continue
-    const sorted = [...arr].sort((a, b) => a - b)
-    const mid = sorted.length >> 1
-    const median = sorted.length % 2 ? sorted[mid] : Math.round((sorted[mid - 1] + sorted[mid]) / 2)
-    out.set(k, { median, n: arr.length })
+    const at = (starts.get(k) ?? []).sort((a, b) => a - b)
+    out.set(k, {
+      median: medianOf(arr),
+      n: arr.length,
+      ...(at.length >= 3 && at[at.length - 1] - at[0] <= 60
+        ? { start: Math.round(medianOf(at) / 5) * 5 }
+        : {}),
+    })
   }
   return out
+}
+
+function medianOf(arr: number[]): number {
+  const sorted = [...arr].sort((a, b) => a - b)
+  const mid = sorted.length >> 1
+  return sorted.length % 2 ? sorted[mid] : Math.round((sorted[mid - 1] + sorted[mid]) / 2)
 }
 
 export interface KinderMove {

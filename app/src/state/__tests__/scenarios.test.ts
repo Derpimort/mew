@@ -2788,9 +2788,11 @@ describe('entity-aware durations', () => {
     expect(placed).toBeDefined()
     expect(placed!.endMin - placed!.startMin).toBe(40)
     /* the credit rides the plan reply; the day-load meter (#301) follows it
-       on the seeded-heavy tomorrow — find the reply, don't pin "last" */
+       on the seeded-heavy tomorrow — find the reply, don't pin "last". The
+       9:00 those preps began at is taken tomorrow, so the credit is the
+       length (task 73) */
     const reply = chat().find((m) => m.role === 'mew' && /^Done — /.test(m.body))
-    expect(reply?.body).toContain('(your usual)')
+    expect(reply?.body).toContain('(your usual length)')
   })
 
   it('an explicit duration always wins over the usual', async () => {
