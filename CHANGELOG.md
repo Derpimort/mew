@@ -227,6 +227,13 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   offer that came back with your earlier data reads as answered, also at the start that finishes
   the put-back, and when a step has to wait, MEW says so in one line and tries that step again a
   minute later.
+- A way back stays yours while its copy is out of reach. When the copy from before a restore (or
+  the one a put-back kept) is in Documents/MEW and out of reach for now, because another program
+  holds it, its permissions changed or it is a cloud file while you are offline, "put it back" and
+  "bring it back" stay offered, a tap says the copy is out of reach just now, and the next tap or
+  start reads it again. And while a put-back's last step waits, the week on screen stays as you
+  left it: what you move or remove meanwhile stays that way, and is saved along with your next
+  change.
 - MEW's count of how much work rolls over keeps working across the new year. From Monday 4 January
   it would have read the four weeks before as empty for a month, and with more than a year of
   history it mixed each week with the same week a year earlier. Weeks are now told apart by date.
@@ -405,6 +412,11 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   a year of it. The check now reads each day's own entries instead of the whole year for every day,
   and lets the window take a turn every few weeks of days. On a synthetic year it went from about
   2 s in one go to about 50 ms in all, in steps of about 12 ms.
+- On the desktop, each backup is about a third smaller and the disk sees half the writes. A backup
+  is now one compact line of data. Documents/MEW gets the day's dated copy with the first backup of
+  the day, and mew-backup.json keeps up with every change after it. A backup goes only after a
+  change to what it holds, so an hour with MEW open and nothing changing writes none. A backup
+  written by an earlier MEW, in the roomier layout, restores as before.
 - Every option MEW offers in chat now carries a picture of what picking it would do to the week:
   the blocks it adds, moves, resizes or removes, the blocks it renames, retags or marks done, or a
   plain flag when MEW works the change out only once the option is picked, ready for the dial and
