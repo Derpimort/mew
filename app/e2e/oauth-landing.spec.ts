@@ -1,8 +1,9 @@
-/* SEC (task 193): the desktop's Google sign-in leaves no token in the browser's
-   history. The system browser lands on MEW's loopback page with the access token
-   in the URL's fragment; the page posts it to MEW on this device. The browser
-   keeps the address it landed on in its history, so the page clears that address
-   as its first act, before anything can fail. Here the page is served as the
+/* SEC (task 193): the desktop's Google sign-in leaves no token in the address bar
+   or the back button. The system browser lands on MEW's loopback page with the
+   access token in the URL's fragment; the page posts it to MEW on this device. The
+   tab shows and keeps the address it landed on, so the page clears that address as
+   its first act, before anything can fail. (The browser's visited-page list keeps
+   the address as it landed; this page cannot reach that.) Here the page is served as the
    loopback serves it (src/adapters/oauthLandingPage.ts) on a loopback address the
    route answers, in a real browser. */
 
@@ -47,8 +48,10 @@ test.describe('SEC 193 — the sign-in page clears its address first', () => {
     await loopback(page, forwards)
     await page.goto(LANDING)
     await expect(page.locator('#m')).toHaveText('✓ connected — you can close this tab')
-    /* the page's words are true: this tab holds nothing */
-    await expect(page.locator('#p')).toBeVisible()
+    /* the page's words say what is true: the token is gone from this tab's address */
+    await expect(page.locator('#p')).toHaveText(
+      'the key went straight to MEW on this device — it is gone from this tab’s address'
+    )
     const at = await page.evaluate(() => {
       const w = window as unknown as { atForward: string[]; closeAsked: boolean }
       return { atForward: w.atForward, href: location.href, closeAsked: w.closeAsked }

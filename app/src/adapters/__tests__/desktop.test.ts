@@ -921,7 +921,9 @@ describe('oauth landing page', () => {
     expect(html).toContain('JetBrains Mono')
     expect(html).toContain('finishing sign-in…')
     expect(html).toContain('✓ connected — you can close this tab')
-    expect(html).toContain('the key went straight to MEW on this device — this tab holds nothing')
+    expect(html).toContain(
+      'the key went straight to MEW on this device — it is gone from this tab’s address'
+    )
     expect(html).toContain("that didn't go through — head back to MEW and try again")
     expect(html).toContain('window.close()')
   })
@@ -956,8 +958,9 @@ describe('oauth landing page', () => {
     expect(page.timers).toHaveLength(0)
   })
 
-  /* SEC (task 193): the browser keeps the address the page landed on in its
-     history, so the page clears it as its first act, before anything can fail */
+  /* SEC (task 193): the tab keeps the address the page landed on (its address bar
+     and back button), so the page clears it as its first act, before anything can
+     fail */
   it('the address holds no token when the token leaves the page', () => {
     const loc: Address = { hash: '#access_token=tok123&state=st' }
     const page = runPage(loc)
