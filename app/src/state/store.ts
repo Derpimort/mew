@@ -827,6 +827,63 @@ const putBackLineId = (which: 'said' | 'wait' | 'again', id: string) =>
 /** task 132: the tap that moves a series off what it shares time with */
 const SERIES_CLASH = 'series-clash-'
 
+/** The way-back copies a tab holds, for the chips it shows (wayBackHere). */
+export interface WayBackHeld {
+  /** the copies live in this tab's memory (the web), not on disk */
+  web: boolean
+  /** the restore whose copy this tab holds ([put it back], its ask) */
+  restore: string | null
+  /** the put-back whose set-aside copy this tab holds ([bring it back]) */
+  putBack: string | null
+}
+const TAB_KEPT =
+  ' What changed since is kept while this tab stays open, and one tap brings it back.'
+const TAB_KEPT_THERE =
+  ' What changed since is kept in the tab where you put it back, while it stays open.'
+const ASK_KEPT = ', for as long as this tab stays open, and one tap brings it back.'
+const ASK_KEPT_THERE =
+  ', for as long as the tab where you restored it stays open, and one tap there brings it back.'
+const RESTORE_KEPT_THERE =
+  ' Its way back is kept in the tab where you restored it, while that tab stays open.'
+/** what a way back typed in a tab that holds no copy of it hears (H8) */
+const BRING_BACK_THERE =
+  'What the put-back set aside is kept in the tab where you put it back, while that tab stays open: one tap there brings it back.'
+const PUT_BACK_THERE =
+  'The way back from that restore is kept in the tab where you restored it, while that tab stays open: one tap there puts it back.'
+/** Task 77 (H8): a row with a way back, as this tab shows it. On the web a
+    restore's copy, and what a put-back set aside, live in the memory of the
+    tab that made them, so a chip shows only in the tab that holds its copy
+    (its tap works there, and takes the seat first when the tab follows); in
+    any other tab, the line says where the copy is, with no chip. The stored
+    row stays as it is: a tab never strips a chip it cannot serve. On the
+    desktop the copies are on disk, and every row shows as it is. */
+export function wayBackHere(msg: ChatMessage, held: WayBackHeld): ChatMessage {
+  if (!held.web || !msg.choices?.length) return msg
+  const servedHere = (id: string) =>
+    id.startsWith(BRING_BACK)
+      ? held.putBack === id.slice(BRING_BACK.length)
+      : id.startsWith(SET_ASIDE)
+        ? held.restore === id.slice(SET_ASIDE.length)
+        : id.startsWith(PUT_BACK)
+          ? held.restore === id.slice(PUT_BACK.length)
+          : true
+  const gone = msg.choices.filter((c) => !servedHere(c.id))
+  if (!gone.length) return msg
+  let body = msg.body
+  if (gone.some((c) => c.id.startsWith(BRING_BACK))) body = body.replace(TAB_KEPT, TAB_KEPT_THERE)
+  if (gone.some((c) => c.id.startsWith(SET_ASIDE))) body = body.replace(ASK_KEPT, ASK_KEPT_THERE)
+  if (gone.some((c) => c.id.startsWith(PUT_BACK)))
+    body = body.includes('One tap puts it back')
+      ? body.replace(
+          'One tap puts it back',
+          'One tap in the tab where you restored it puts it back'
+        )
+      : `${body}${RESTORE_KEPT_THERE}`
+  const left = msg.choices.filter((c) => servedHere(c.id))
+  const { choices: _all, ...rest } = msg
+  return { ...rest, body, ...(left.length ? { choices: left } : {}) }
+}
+
 /** The local data just after a restore, so a put-back can say what changed
     here since: each row printed, and the restore line (chat after it is new). */
 interface SinceRestore {
@@ -3000,7 +3057,7 @@ export const useMew = create<MewState>((set, get) => {
     const keptLine = !aside
       ? ''
       : aside === 'tab'
-        ? ' What changed since is kept while this tab stays open, and one tap brings it back.'
+        ? TAB_KEPT
         : aside === 'memory'
           ? ' What changed since is kept until MEW closes, and one tap brings it back.'
           : ` What changed since is kept in ${aside}, and one tap brings it back.`
@@ -3066,11 +3123,11 @@ export const useMew = create<MewState>((set, get) => {
 
   /** The line a tap gets when a put-back would set something aside. */
   function setAsideLine(aside: ReturnType<typeof setAsideSince>): string {
-    const where = isTauri()
-      ? ` in ${restoreSnapshotPath('put-back')}`
-      : ', for as long as this tab stays open'
     const what = asideWhat(aside)
-    return `Putting it back sets aside what changed here since the restore${what ? `: ${what}` : ''}. I keep a copy of that first${where}, and one tap brings it back.`
+    const lead = `Putting it back sets aside what changed here since the restore${what ? `: ${what}` : ''}. I keep a copy of that first`
+    return isTauri()
+      ? `${lead} in ${restoreSnapshotPath('put-back')}, and one tap brings it back.`
+      : `${lead}${ASK_KEPT}`
   }
 
   /** PERF 6: a way back MEW could not read stays as it is: the chip, a
@@ -3119,7 +3176,7 @@ export const useMew = create<MewState>((set, get) => {
           const snap = await snapshotFor(id, get().restoreSnapshot).catch(keptUnread)
           if (snap === UNREAD) return
           if (cutBySeat()) return
-          if (!snap) return dropPutBackChip(msgId)
+          if (!snap) return isTauri() ? dropPutBackChip(msgId) : undefined
           const kept = brainRecordsOn() && snap.times !== null
           /* DS-1: a copy still owed to a declined offer stays owed */
           const keepOwed = get().settings.backupHold === 'keep'
@@ -3251,7 +3308,7 @@ export const useMew = create<MewState>((set, get) => {
   async function bringBack(msgId: string, id: string) {
     const snap = await snapshotFor(id, get().putBackSnapshot, 'put-back').catch(keptUnread)
     if (snap === UNREAD) return
-    if (!snap) return dropPutBackChip(msgId)
+    if (!snap) return isTauri() ? dropPutBackChip(msgId) : undefined
     const outcome = await restoreFrom(
       snap.json,
       (brain) =>
@@ -3262,18 +3319,43 @@ export const useMew = create<MewState>((set, get) => {
     else if (outcome === 'copy-waits') post([mewMsg(RESTORE_WAITS)])
   }
 
+  /** the way-back copies this tab holds, for the chips it shows (H8) */
+  const wayBackHeld = (): WayBackHeld => ({
+    web: !isTauri(),
+    restore: get().restoreSnapshot?.id ?? null,
+    putBack: get().putBackSnapshot?.id ?? null,
+  })
+
   /** While a way back from a restore is open, the typed words for it: its
       tap, also after other messages. "undo that" stays the last change's. */
   const TYPED_WAY_BACK = /^(?:put it back|undo the restore)[.!]?$/i
-  function typedWayBack(text: string): { msgId: string; choiceId: string } | null {
+  const restoreWayBack = (id: string) => id.startsWith(PUT_BACK) || id.startsWith(SET_ASIDE)
+  function typedWayBack(
+    text: string
+  ): { msgId: string; choiceId: string } | { there: string } | null {
     if (!TYPED_WAY_BACK.test(text.replace(/\s+/g, ' '))) return null
     const chat = get().chat
+    let there: string | null = null
     for (let i = chat.length - 1; i >= 0; i--) {
-      const msg = chat[i]
-      const chip = msg.choices?.find((c) => c.id.startsWith(PUT_BACK) || c.id.startsWith(SET_ASIDE))
-      if (chip && choicesActive(chat, msg)) return { msgId: msg.id, choiceId: chip.id }
+      if (!choicesActive(chat, chat[i])) continue
+      /* H8: the chips this tab shows (on the web, those whose copy it
+         holds). "bring it back" is its chip's label, typed (#139) */
+      const chip = wayBackHere(chat[i], wayBackHeld()).choices?.find((c) => restoreWayBack(c.id))
+      if (chip) return { msgId: chat[i].id, choiceId: chip.id }
+      if (!there && chat[i].choices?.some((c) => restoreWayBack(c.id))) there = PUT_BACK_THERE
     }
-    return null
+    return there ? { there } : null
+  }
+  /** H8: a way-back chip typed in a tab that does not show it (its copy is
+      in another tab's memory): where the copy is, said as an answer */
+  function wayBackThere(msgId: string, choiceId: string): string | null {
+    if (!restoreWayBack(choiceId) && !choiceId.startsWith(BRING_BACK)) return null
+    const msg = get().chat.find((m) => m.id === msgId)
+    if (!msg || wayBackHere(msg, wayBackHeld()).choices?.some((c) => c.id === choiceId)) return null
+    return choiceId.startsWith(BRING_BACK) ? BRING_BACK_THERE : PUT_BACK_THERE
+  }
+  function saidThere(text: string, there: string) {
+    post([{ id: uid(), role: 'user', body: text, ts: nowFn() }, mewMsg(there)])
   }
 
   /** Restore a file the owner picked: one that holds no MEW backup changes
@@ -3477,6 +3559,9 @@ export const useMew = create<MewState>((set, get) => {
     /* PERF 6: a snapshot that did not read keeps the chips as they are */
     const snap = await snapshotFor(id, get().restoreSnapshot).catch(unreadWhileShellOut)
     if (snap === UNREAD || !seated()) return
+    /* H8: on the web, a copy this tab does not hold leaves the rows as they
+       are, for the tab that holds it */
+    if (!snap && !isTauri()) return
     for (const m of get().chat)
       if (m.choices?.some((c) => c.id === `${PUT_BACK}${id}` || c.id === `${SET_ASIDE}${id}`))
         dropPutBackChip(m.id)
@@ -3550,7 +3635,9 @@ export const useMew = create<MewState>((set, get) => {
         const snap = await snapshotFor(chip.id.slice(prefix.length), held, which).catch(
           (err: unknown) => keptUnread(err, false)
         )
-        if (!snap && seated()) dropPutBackChip(m.id)
+        /* H8: on the web a copy this tab does not hold may be in another
+           tab's memory; its row stays as it is (wayBackHere shows it) */
+        if (!snap && seated() && isTauri()) dropPutBackChip(m.id)
       }
     }
     if (puttingBack || !seated()) return
@@ -10619,6 +10706,7 @@ export const useMew = create<MewState>((set, get) => {
       /* MEMORY S6b: "put it back" or "undo the restore" while a restore's way
          back is open is its tap, whatever was said since */
       const wayBack = typedWayBack(trimmed)
+      if (wayBack && 'there' in wayBack) return saidThere(trimmed, wayBack.there)
       if (wayBack) return get().pickChoice(wayBack.msgId, wayBack.choiceId)
       const typed = typedRemoveAnswer(get().chat, trimmed, get().nowMs)
       if (typed && 'choiceId' in typed) return get().pickChoice(typed.msgId, typed.choiceId)
@@ -10628,6 +10716,8 @@ export const useMew = create<MewState>((set, get) => {
          "both" for three blocks still gets its plain answer rather than a pick. */
       if (!typed) {
         const label = typedChipLabel(get().chat, trimmed)
+        const there = label && wayBackThere(label.msgId, label.choiceId)
+        if (there) return saidThere(trimmed, there)
         if (label) return get().pickChoice(label.msgId, label.choiceId)
       }
       /* PLANNER slice 8: "forget that" as the very next message after MEW kept
@@ -11042,6 +11132,18 @@ export const useMew = create<MewState>((set, get) => {
       if (!msg || !choice) return
       if (!choicesActive(s.chat, msg)) return // picked or superseded — inert by law
       if (choice.picked) return // a side chip taken once (task 100)
+      const wayBack = [PUT_BACK, SET_ASIDE, BRING_BACK].some((p) => choice.id.startsWith(p))
+      if (wayBack) {
+        /* task 77 (H8): on the web a way back's tap works in the tab that
+           holds its copy, and only there is the chip shown. There the tap
+           is the owner's act, as "use MEW here" is: a tab that follows
+           takes the seat first, then acts on the chip as it stands */
+        if (!wayBackHere(msg, wayBackHeld()).choices?.some((c) => c.id === choiceId)) return
+        if (following) {
+          await get().takeOverHere()
+          if (!seated()) return
+        }
+      }
       /* MEMORY S6b: put back the copy from before the restore. The chip
          stays until the put-back's own import replaces chat, so a put-back
          cut off before then is finished by the next tap */

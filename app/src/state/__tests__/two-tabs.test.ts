@@ -481,6 +481,96 @@ async function seatRow(): Promise<unknown> {
   db.close()
   return row?.value ?? null
 }
+/* ── the way back on the web lives in one tab's memory (task 77, H8) ── */
+
+/** a row as `tab` shows it (SessionLog's LogLine: wayBackHere, a pure
+    function, read from the store module the newest tab loaded) */
+async function shownIn(tab: Store, msg: ChatMessage): Promise<ChatMessage> {
+  const { wayBackHere } = await import('../store')
+  return wayBackHere(msg, {
+    web: true,
+    restore: tab.getState().restoreSnapshot?.id ?? null,
+    putBack: tab.getState().putBackSnapshot?.id ?? null,
+  })
+}
+const chipOf = (msg: ChatMessage | undefined, prefix: string) =>
+  msg?.choices?.find((c) => c.id.startsWith(prefix))
+const lineWith = (chat: ChatMessage[], prefix: string) =>
+  chat.findLast((m) => m.choices?.some((c) => c.id.startsWith(prefix)))
+/** A restores a backup, makes a change, and puts the backup back: what it
+    set aside is in A's memory, behind the put-back line's [bring it back] */
+async function putBackInA(open: () => Promise<Store>) {
+  await profile()
+  const a = await open()
+  expect(await a.getState().importData(BACKUP)).toBe('restored')
+  await landed()
+  /* the chat said after the restore is what the put-back sets aside with the block */
+  vi.setSystemTime(at(7, 5))
+  await a.getState().speak('block paperwork at 15:00 today')
+  expect(a.getState().blocks.some((x) => /paperwork/i.test(x.title))).toBe(true)
+  await landed()
+  await tapPutBack(a)
+  const ask = lineWith(a.getState().chat, 'set-aside-')!
+  await a.getState().pickChoice(ask.id, chipOf(ask, 'set-aside-')!.id)
+  await until(() => !!lineWith(a.getState().chat, 'bring-back-'), 'the put-back line is said')
+  await landed()
+  expect(
+    a.getState().blocks.some((x) => /paperwork/i.test(x.title)),
+    'set aside'
+  ).toBe(false)
+  return a
+}
+/** A -> B -> A: B takes the seat, then the owner taps [bring it back] in A */
+async function wayBackRoundTrip(open: () => Promise<Store>) {
+  const a = await putBackInA(open)
+  const b = await open()
+  await b.getState().takeOverHere()
+  await until(() => a.getState().writerSeat === 'follower', 'A follows')
+  await landed()
+
+  /* (1) B, which holds no copy, leaves the stored row as it was */
+  const kept = await stored()
+  const row = lineWith(kept.chat, 'bring-back-')
+  expect(chipOf(row, 'bring-back-'), 'the stored row keeps its chip').toBeDefined()
+  /* (2) B shows true words and no chip; A, which holds the copy, the chip */
+  const inB = await shownIn(b, lineWith(b.getState().chat, 'bring-back-')!)
+  expect(inB.choices ?? [], 'B shows no chip').toEqual([])
+  expect(inB.body).toContain('kept in the tab where you put it back, while it stays open')
+  expect(inB.body).not.toContain('kept while this tab stays open')
+  const inA = await shownIn(a, lineWith(a.getState().chat, 'bring-back-')!)
+  expect(chipOf(inA, 'bring-back-'), 'A shows its chip').toBeDefined()
+  expect(inA.body).toContain('kept while this tab stays open, and one tap brings it back')
+
+  /* (3) the owner taps it in A, which follows: the tap takes the seat, then
+     brings back what was set aside */
+  await a.getState().pickChoice(inA.id, chipOf(inA, 'bring-back-')!.id)
+  await until(() => a.getState().writerSeat === 'writer', 'A writes again')
+  await until(() => mewSaid(a.getState().chat, /^Brought back/).length === 1, 'A brought it back')
+  await landed()
+  const after = await stored()
+  expect(
+    after.blocks.some((x) => /paperwork/i.test(x.title)),
+    'the block is back'
+  ).toBe(true)
+  expect(mewSaid(after.chat, /^Brought back/), 'said once').toHaveLength(1)
+  expect(mewSaid(after.chat, /^Brought back/)[0]).toBe(
+    'Brought back what the put-back set aside: 1 block and 3 chat messages.'
+  )
+  expect(
+    after.chat.filter((m) => m.role === 'user' && m.body === 'block paperwork at 15:00 today'),
+    'the chat that was set aside is back'
+  ).toHaveLength(1)
+  await until(() => b.getState().writerSeat === 'follower', 'B follows')
+  /* the line that brought it back has its own way back, in A only */
+  await until(() => !!lineWith(b.getState().chat, 'put-back-'), 'B reads the new line')
+  const backInB = await shownIn(b, lineWith(b.getState().chat, 'put-back-')!)
+  expect(chipOf(backInB, 'put-back-'), 'B shows no [put it back]').toBeUndefined()
+  expect(backInB.body).toContain('Its way back is kept in the tab where you restored it')
+  expect(
+    chipOf(await shownIn(a, lineWith(a.getState().chat, 'put-back-')!), 'put-back-')
+  ).toBeDefined()
+}
+
 /* tabs are numbered across the file, so a tab left from an earlier test
    never counts as one of this test's */
 let opened = 0
@@ -1075,6 +1165,10 @@ describe('two-tabs: where Web Locks are missing, the seat row decides', () => {
     windows.clear()
   })
 
+  it('H8 without Web Locks: A -> B -> A, the tab that holds the copy brings it back; B shows true words and no chip', async () => {
+    await wayBackRoundTrip(openFallbackTab)
+  }, 15_000)
+
   it("a writer that missed the hand-over writes nothing: the other tab's settings stand (F3)", async () => {
     await profile({ briefMin: 8 * 60 + 30 })
     const a = await openFallbackTab()
@@ -1605,8 +1699,11 @@ describe('two-tabs: a restore and its way back are the writer’s', () => {
     expect(a.getState().seatLostWrite).toBe(false)
     expect(mewSaid(b.getState().chat, /^Restored/)).toHaveLength(1)
     /* on the web the way back is a copy in A's memory (S6b): B, which holds
-       none, does not offer it */
-    expect(putBackChip(b.getState().chat)).toEqual([])
+       none, shows no chip, and leaves the stored row as it is (H8) */
+    const rows = putBackChip(b.getState().chat)
+    expect(rows, 'the stored row keeps its chip').toHaveLength(1)
+    expect(chipOf(await shownIn(b, rows[0]), 'put-back-'), 'B shows none').toBeUndefined()
+    expect(chipOf(await shownIn(a, rows[0]), 'put-back-'), 'A shows it').toBeDefined()
   })
 
   it('a put-back the seat cuts before its import is set aside whole: the restore stands, on the brain too', async () => {
@@ -1865,4 +1962,44 @@ describe('two-tabs: what the brain is sent is claimed under the seat, and goes o
     expect(kept.brainDebriefOwed ?? [], 'nothing is owed').toEqual([])
     expect(kept.brainBackfillAt?.[key], 'the mark is at the last event sent').toBe(evTs)
   })
+})
+
+describe('two-tabs: on the web, a way back is offered in the tab that holds its copy (H8)', () => {
+  it('A -> B -> A: the stored row keeps its chip, B shows true words and no chip, and A’s tap brings back the block and the chat', async () => {
+    await wayBackRoundTrip(openTab)
+  }, 15_000)
+
+  it('typed "bring it back" in the tab that holds the copy acts as its chip, and takes the seat first', async () => {
+    const a = await putBackInA(openTab)
+    const b = await openTab()
+    await b.getState().takeOverHere()
+    await until(() => a.getState().writerSeat === 'follower', 'A follows')
+    await landed()
+    /* typed in B, which holds no copy, it is no pick of A's chip: B says
+       where the copy is */
+    await b.getState().speak('bring it back')
+    await landed()
+    expect(mewSaid((await stored()).chat, /^Brought back/)).toEqual([])
+    expect(b.getState().chat.at(-2)?.body).toBe('bring it back')
+    expect(b.getState().chat.at(-1)?.body).toBe(
+      'What the put-back set aside is kept in the tab where you put it back, while that tab stays open: one tap there brings it back.'
+    )
+    /* typed in A */
+    await a.getState().speak('bring it back')
+    await until(() => a.getState().writerSeat === 'writer', 'A writes again')
+    await until(() => mewSaid(a.getState().chat, /^Brought back/).length === 1, 'A brought it back')
+    await landed()
+    expect((await stored()).blocks.some((x) => /paperwork/i.test(x.title))).toBe(true)
+    /* the line that brought it back has its own way back, in A's memory:
+       typed in B, it is said where that is */
+    await until(() => !!lineWith(b.getState().chat, 'put-back-'), 'B reads the new line')
+    await b.getState().takeOverHere()
+    await until(() => a.getState().writerSeat === 'follower', 'A follows again')
+    await b.getState().speak('undo the restore')
+    await landed()
+    expect(b.getState().chat.at(-1)?.body).toBe(
+      'The way back from that restore is kept in the tab where you restored it, while that tab stays open: one tap there puts it back.'
+    )
+    expect(a.getState().restoreSnapshot, 'A still holds it').not.toBeNull()
+  }, 15_000)
 })

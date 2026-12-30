@@ -21,7 +21,8 @@ import {
   useState,
 } from 'react'
 import { motion, useReducedMotion } from 'motion/react'
-import { useMew, useLive, clockNow } from '../../state/store'
+import { useMew, useLive, clockNow, wayBackHere } from '../../state/store'
+import { isTauri } from '../../adapters/desktop'
 import { Button } from '../primitives/Button'
 import { Markdown } from './Markdown'
 import type { ChatMessage } from '../../domain/types'
@@ -593,12 +594,24 @@ const ROLE_WORD: Record<ChatMessage['role'], string> = {
   tool: 'mew',
 }
 
+/* Task 77 (H8): a row with a way back, as this tab shows it (wayBackHere):
+   on the web, a chip shows only in the tab that holds its copy, and other
+   tabs read where the copy is. The row in storage stays as it is. */
+function useWayBackHere(msg: ChatMessage): ChatMessage {
+  const restore = useMew((s) => s.restoreSnapshot?.id ?? null)
+  const putBack = useMew((s) => s.putBackSnapshot?.id ?? null)
+  return useMemo(
+    () => wayBackHere(msg, { web: !isTauri(), restore, putBack }),
+    [msg, restore, putBack]
+  )
+}
+
 /* Memoized (see SessionRow's note): messages are append-only and replaced
    immutably, never mutated — so `msg` reference equality is a sound bail-out
    and a list re-render touches O(changed) rows, not O(history). The #254 flag
    below rides the same default shallow comparison, so it stays significant. */
 export const LogLine = memo(function LogLine({
-  msg,
+  msg: stored,
   superseded = false,
   thinking = false,
 }: {
@@ -613,6 +626,7 @@ export const LogLine = memo(function LogLine({
       `superseded`. */
   thinking?: boolean
 }) {
+  const msg = useWayBackHere(stored)
   const showScience = useMew((s) => s.settings.showScience)
   const showReasoning = useMew((s) => s.settings.showReasoning)
   const nudgeAction = useMew((s) => s.nudgeAction)

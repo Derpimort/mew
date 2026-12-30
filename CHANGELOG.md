@@ -322,8 +322,10 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   scroll, read and switch between Focus and Week, with a line that says so and one tap, "use MEW
   here", to write from that tab instead; a restore or a put-back under way finishes first. Close
   the writing tab and the next one takes over, and a tab that slept while another took over writes
-  nothing over it, here, in your calendar or in your brain. After updating MEW in a browser, reload
-  any other MEW tab that was left open.
+  nothing over it, here, in your calendar or in your brain. In a browser, the way back from a
+  restore or a put-back is kept in the tab where you made it: one tap there brings it back, also
+  after another tab has written, and the other tabs say where it is. After updating MEW in a
+  browser, reload any other MEW tab that was left open.
 
 ### Use your ChatGPT plan
 
