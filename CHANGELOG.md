@@ -640,6 +640,9 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   had cleared. Every later start keeps it as you restored it, and a calendar it syncs with gets your
   own blocks only. A first start still brings the sample week, with an inbox kept from before it in
   view.
+- Your last edits before MEW closed come back whole with the reload MEW offers to lay them in. A
+  setting or a block you change in the meantime keeps your newer change, and every edit you left as
+  it was comes back beside it.
 
 ### Under the hood
 
