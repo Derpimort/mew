@@ -10,6 +10,11 @@
    2. "X before Y" when MEW plans: X ends as Y starts and the receipt says why;
       a time the owner names holds, with the slot before Y one tap away; a day
       without Y places X as usual; with no room before Y, the line says so.
+      On a day whose Y started earlier, the line says when Y is, and the next
+      day's slot before Y is one tap away (review M1).
+   3. A work stop alone speaks for every work capture: its offer ends by the
+      stop, and when the free time today runs past it, the line says so
+      (review m1).
 
    Neutral fixtures: Tuesday 2026-06-09 at 09:40. */
 
@@ -35,6 +40,7 @@ vi.mock('../../adapters/model/aiAdapter', () => aiAdapterMock())
 
 const AT = new Date(2026, 5, 9, 9, 40) // a Tuesday
 const TODAY = dayKey(AT)
+const WED = addDaysKey(TODAY, 1)
 const SAT = addDaysKey(TODAY, 4)
 const SUN = addDaysKey(TODAY, 5)
 
@@ -58,6 +64,9 @@ const PAPERWORK_AFTER = stated('ordering', 'paperwork', 'after partner time')
 const STRETCH_BEFORE = stated('ordering', 'stretch', 'before run')
 const CALL_AT_FIVE = stated('anchor', 'call mum', 'starts 17:00', {
   spec: { t: 'anchor', atMin: 17 * 60, toleranceMin: 30 },
+})
+const WORK_STOP = stated('anchor', 'work stop', 'starts 17:00', {
+  spec: { t: 'anchor', atMin: 17 * 60, toleranceMin: 0 },
 })
 const READING_EVENINGS = stated('flex', 'reading', 'starts 19:00 to 21:00', {
   spec: { t: 'flex', minMin: 30, maxMin: 60, earliestStartMin: 19 * 60, latestStartMin: 21 * 60 },
@@ -134,6 +143,26 @@ describe('task 83: the inbox offer keeps the planner rules', () => {
       startMin: 17 * 60 + 30,
       reason: 'before run, as you prefer',
     })
+  })
+
+  it('"X before Y" on a day whose Y started earlier: the offer is made, and its line says when Y is', async () => {
+    /* asked at 9:40; today's run started at 9:00 */
+    await boot([block(TODAY, 'run', 'health', 9 * 60, 60)], [STRETCH_BEFORE])
+    const offer = offerFor(capture('stretch', 'health').id)!
+    expect(offer.dayKey).toBe(TODAY)
+    expect(offer.startMin).toBeGreaterThanOrEqual(10 * 60)
+    expect(offer.reason).toBe('after run, since run is at 9:00 today')
+  })
+
+  it('a work stop alone: a work capture’s offer ends by the stop, and its line says why', async () => {
+    /* a workshop holds today to 16:00; an hour and a half after it runs
+       past the 17:00 stop */
+    await boot([block(TODAY, 'workshop', 'work', 10 * 60, 6 * 60)], [WORK_STOP])
+    const item = st().capture('draft the report', { tag: 'work', durationMin: 90 }).item!
+    const offer = offerFor(item.id)!
+    expect(offer.dayKey > TODAY).toBe(true)
+    expect(offer.startMin + offer.durationMin).toBeLessThanOrEqual(17 * 60)
+    expect(offer.reason).toContain('the free time today runs past your 17:00 stop')
   })
 
   it('honours an anchor: the offer lands inside its tolerance', async () => {
@@ -281,6 +310,23 @@ describe('task 83: "X before Y" when MEW plans, keyless', () => {
     }
     const usual = await plan([])
     expect(await plan([STRETCH_BEFORE])).toEqual(usual)
+  })
+
+  it('on a day whose Y started earlier, the line says when Y is, and the next day’s slot before Y is one tap away', async () => {
+    /* asked at 9:40; today's run started at 9:00, and tomorrow's is at 9:00 too */
+    await boot(
+      [block(TODAY, 'run', 'health', 9 * 60, 60), block(WED, 'run', 'health', 9 * 60, 60)],
+      [STRETCH_BEFORE]
+    )
+    await say('plan stretch today')
+    expect(on(TODAY, 'stretch')!.startMin).toBeGreaterThanOrEqual(10 * 60)
+    expect(mewBodies().some((m) => m.includes('after run, since run is at 9:00 today'))).toBe(true)
+    expect(mewBodies().some((m) => m.includes('are full'))).toBe(false)
+    /* act, then offer the other: tomorrow's slot before the run */
+    const offer = st().chat.at(-1)!
+    await st().pickChoice(offer.id, offer.choices!.find((c) => c.id === 'alt')!.id)
+    await flush()
+    expect(on(WED, 'stretch')).toMatchObject({ startMin: 8 * 60, endMin: 9 * 60 })
   })
 
   it('with no room before Y inside the owner’s hours, X goes where it fits and the line says so', async () => {

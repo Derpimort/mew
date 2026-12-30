@@ -6,7 +6,9 @@
    runs into Y holds, and the line says so. A day without Y places X as usual.
    With no room before Y inside the owner's hours, X goes where it fits, and
    the line says the order gives way. Blocks already on the week keep their
-   times. Neutral fixtures: a Tuesday, a run on Sunday evening. */
+   times. Today, when the clock leaves too little time before Y, the line
+   says when Y is, since those hours have passed rather than filled (review
+   M1). Neutral fixtures: a Tuesday, a run on Sunday evening. */
 
 import { describe, expect, it } from 'vitest'
 import type { Block, PrefPayload, Tag } from '../types'
@@ -14,6 +16,7 @@ import { orderFor, orderGivesWay } from '../plannerTerms'
 import { scoreSlots } from '../scheduler'
 
 const TODAY = '2026-06-09' // a Tuesday
+const WED = '2026-06-10'
 const SAT = '2026-06-13'
 const SUN = '2026-06-14'
 
@@ -104,6 +107,50 @@ describe('task 83: a kept "X before Y" in placement (pure)', () => {
     })
   })
 
+  it('a Y that started earlier today: each of today’s slots says when Y is, and the next day with Y keeps the order', () => {
+    /* asked at 9:40: today's run started at 9:00 and runs to 10:00 */
+    const blocks = [
+      block(TODAY, 'run', 'health', 9 * 60, 60),
+      block(WED, 'run', 'health', 9 * 60, 60),
+    ]
+    const today = slotsWith(blocks, [BEFORE_RUN]).filter((c) => c.dayKey === TODAY)
+    expect(today.length).toBeGreaterThan(0)
+    for (const c of today) {
+      expect(c.startMin).toBeGreaterThanOrEqual(10 * 60)
+      expect('before' in c).toBe(false)
+      expect(c.notes).toContainEqual({
+        kind: 'order',
+        text: 'after run, since run is at 9:00 today',
+      })
+      expect(c.notes!.some((x) => x.text.includes('are full'))).toBe(false)
+    }
+    /* the next day that holds Y, with room before it, keeps the order */
+    expect(pickOn(WED, blocks, [BEFORE_RUN])).toMatchObject({
+      startMin: 8 * 60 + 30,
+      endMin: 9 * 60,
+      before: 'run',
+    })
+  })
+
+  it('today, the clock decides the line: Y too soon for X says when Y is; hours filled by blocks say they are full', () => {
+    /* asked at 9:40: twenty minutes before a 10:00 run, too few for a 30-minute stretch */
+    const soon = pickOn(TODAY, [block(TODAY, 'run', 'health', 10 * 60, 60)], [BEFORE_RUN])!
+    expect('before' in soon).toBe(false)
+    expect(soon.notes).toContainEqual({
+      kind: 'order',
+      text: 'after run, since run is at 10:00 today',
+    })
+    /* a call holds 9:40 to 11:00, so the time before an 11:00 run is full */
+    const held = [
+      block(TODAY, 'call', 'work', 9 * 60 + 40, 80),
+      block(TODAY, 'run', 'health', 11 * 60, 60),
+    ]
+    expect(pickOn(TODAY, held, [BEFORE_RUN])!.notes).toContainEqual({
+      kind: 'order',
+      text: 'after run, since your hours before it are full',
+    })
+  })
+
   it('the last fitting slot before Y steps around a block already there, which keeps its time', () => {
     const call = block(SUN, 'team call', 'work', 17 * 60, 60)
     const blocks = [block(SUN, 'run', 'health', 18 * 60, 60), call]
@@ -136,6 +183,9 @@ describe('task 83: a kept "X before Y" in placement (pure)', () => {
     const lines = [
       pickOn(SUN, [block(SUN, 'run', 'health', 18 * 60, 60)], [BEFORE_RUN])!.why,
       ...pickOn(SUN, [block(SUN, 'run', 'health', 8 * 60, 60)], [BEFORE_RUN])!.notes!.map(
+        (x) => x.text
+      ),
+      ...pickOn(TODAY, [block(TODAY, 'run', 'health', 9 * 60, 60)], [BEFORE_RUN])!.notes!.map(
         (x) => x.text
       ),
       orderGivesWay(
