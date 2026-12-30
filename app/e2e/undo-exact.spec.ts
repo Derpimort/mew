@@ -186,9 +186,14 @@ async function answer(page: Page, text: string, reply: string | RegExp) {
     )
     .toBe(true)
 }
+/** the app is back once Focus's now panel paints (App renders it only after hydration; it
+ *  paints NOW or NEXT alike) and the loader is gone. Not .nx-count: that countdown paints only
+ *  while an open block holds the now, and a case can reload with today's 9:00 block done */
 async function reload(page: Page) {
   await page.reload()
-  await expect(page.locator('.nx-count')).toBeVisible({ timeout: 15_000 })
+  await expect(page.getByRole('region', { name: 'Current time slot' })).toBeVisible({
+    timeout: 15_000,
+  })
   await expect(page.locator('[aria-label="MEW loading"]')).toHaveCount(0, { timeout: 15_000 })
 }
 /** today's Focus card for `title` (the row's label starts "<title>,"), and a tap on `label` */
