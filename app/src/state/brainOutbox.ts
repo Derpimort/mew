@@ -375,9 +375,15 @@ export function createBrainOutbox(deps: BrainSyncDeps): BrainSync {
     let readFailed = false
     const landed = new Map((await s.base(key)).map((b) => [b.slug, b]))
     const waiting = new Set((await s.dirty(key)).map((row) => row.slug))
-    /* MERGED DAY RULES f: this install's own page changed since it last
-       landed there, with nothing of its own on the way: another install
-       writes under the same id */
+    /* MERGED DAY RULES f: another install writes under the same id when this
+       install's own page changed since it last landed there, or when a
+       listing it follows shows a page under its id that it never put, with
+       nothing of its own on the way. The second tells a copied profile used
+       on separate days apart weeks before either copy folds a week, so each
+       folds only its own blocks. A first listing (a fresh install, a restore,
+       a reset brain) only learns what is there, and a page already read is
+       no news. */
+    const following = previous.cursor !== null
     let shared = false
 
     for (const change of listed.pages) {
@@ -399,16 +405,19 @@ export function createBrainOutbox(deps: BrainSyncDeps): BrainSync {
           record.period === match[1] &&
           recordSlug(record) === change.slug
         ) {
+          const news = following && !cached.has(change.slug)
           cached.set(change.slug, record)
           present.add(change.slug)
           const was = landed.get(change.slug)
           if (
             match[2] === device &&
             !waiting.has(change.slug) &&
-            was?.hash &&
-            !was.deleted &&
-            was.held === undefined &&
-            renderRecord(record).hash !== was.hash
+            (was
+              ? !!was.hash &&
+                !was.deleted &&
+                was.held === undefined &&
+                renderRecord(record).hash !== was.hash
+              : news)
           )
             shared = true
         } else {
