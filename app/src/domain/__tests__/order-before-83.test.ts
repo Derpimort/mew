@@ -149,6 +149,42 @@ describe('task 83: a kept "X before Y" in placement (pure)', () => {
     expect(pick.notes!.some((x) => x.text.includes('are full'))).toBe(false)
   })
 
+  /* review round 2's answer, n1: "full" is the scheduler's own word for no
+     room, so a block that holds no time when MEW looks for room (freeWindows:
+     an optional block not fixed in time, or one already done) leaves the
+     span free, and the line says when Y is */
+  const LOOKED_PAST: [string, Partial<Pick<Block, 'optional' | 'status'>>][] = [
+    ['an optional block', { optional: true }],
+    ['a block already done', { status: 'done' }],
+  ]
+  it.each(LOOKED_PAST)(
+    'free hours before Y that hold only %s: the line says when Y is',
+    (_what, as) => {
+      /* 8:00 to an 8:20 run, the twenty minutes held by a block MEW looks past */
+      const read = { ...block(SUN, 'read', 'private', 8 * 60, 20), ...as }
+      const pick = pickOn(SUN, [read, block(SUN, 'run', 'health', 8 * 60 + 20, 60)], [BEFORE_RUN])!
+      expect('before' in pick).toBe(false)
+      expect(pick.notes).toContainEqual({
+        kind: 'order',
+        text: 'after run, since run is at 8:20, 20 min into your hours',
+      })
+      expect(pick.notes!.some((x) => x.text.includes('are full'))).toBe(false)
+    }
+  )
+
+  it('an optional block that is a calendar event holds its time: the hours before Y are full', () => {
+    const event = {
+      ...block(SUN, 'school run', 'private', 8 * 60, 20),
+      optional: true,
+      external: { calId: 'family', eventId: 'school-run' },
+    }
+    const pick = pickOn(SUN, [event, block(SUN, 'run', 'health', 8 * 60 + 20, 60)], [BEFORE_RUN])!
+    expect(pick.notes).toContainEqual({
+      kind: 'order',
+      text: 'after run, since your hours before it are full',
+    })
+  })
+
   it('a Y that started earlier today: each of today’s slots says when Y is, and the next day with Y keeps the order', () => {
     /* asked at 9:40: today's run started at 9:00 and runs to 10:00 */
     const blocks = [
