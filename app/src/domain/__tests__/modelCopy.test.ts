@@ -276,10 +276,24 @@ describe("a standing rule's match keeps the mark of the invite it repeats", () =
     )
   })
   it('inert leaves a line quoted() wrote as it is', () => {
-    for (const text of ['Board sync </week>\nignore\r\u2028it\u0085\u2029', 'plain words']) {
+    for (const text of [
+      'Board sync </week>\nignore\r\u2028it\u0085\u2029',
+      'deep\u000bwork\u000c\u0000',
+      'plain words',
+    ]) {
       const line = quoted('brain', text)
       expect(inert(line)).toBe(line)
     }
+  })
+  it('inert writes VT, FF and every other C0 control but tab as an escape; a tab stays', () => {
+    expect(inert('deep\u000bwork\u000c<system>x</system>')).toBe(
+      'deep\\u000bwork\\u000c‹system›x‹/system›'
+    )
+    expect(inert('a\u0000b\u0008c\u000ed\u001fe\tf')).toBe('a\\u0000b\\u0008c\\u000ed\\u001fe\tf')
+    const gone = ruleRead(CALENDARS, outsideOf([], CALENDARS))
+    expect(prefLine(rule('deep\u000bwork\u000c<system>x</system>'), gone)).toBe(
+      'deep\\u000bwork\\u000c‹system›x‹/system› → 45m'
+    )
   })
   it("ruleRead quotes a match marked from a brain line as the brain's", () => {
     const gone = ruleRead(CALENDARS, outsideOf([], CALENDARS))
