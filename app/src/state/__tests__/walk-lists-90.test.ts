@@ -219,6 +219,9 @@ describe('task 90 item 1: a question or a sign-off is never a list', () => {
     ['I need to do paperwork, thanks!'],
     /* a bare list that asks */
     ['paperwork 1h, fitness 40 min, does that fit?'],
+    /* a sentence led by a day: news or a reply, not a task */
+    ['tomorrow — I’m out all day'],
+    ['today: I think so'],
   ])('"%s" adds no block and sets no day', async (line) => {
     await boot(TUE(9), HISTORY)
     await say(line)
