@@ -194,6 +194,10 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
 
 ### Fixed
 
+- A restore keeps this device's own switches: how it reaches its models (a key or a plan, and the
+  plan's model) and whether its tool server runs stay as they are here, and a backup from a MEW made
+  before web research leaves this device's choice. A backup that carries web research brings its
+  choice. The restore's line names the settings that stayed.
 - Disconnecting a Google calendar removes each event MEW put there in one request: a sync that runs
   at the same moment leaves that calendar to the disconnect, which cleans it up and then forgets it.
 - A budget named for a kind of time counts every block of that kind. "At most 20h of work a week"

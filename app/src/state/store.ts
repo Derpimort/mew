@@ -13959,8 +13959,10 @@ function restoreAsideLine(aside: RestoreAside): string {
     kept.push('capture shortcut')
     theirs.push(`capture shortcut was ${aside.hotkey} (a shortcut here holds Ctrl, Alt or Cmd)`)
   }
+  /* task 184: the switches that describe this device */
+  kept.push(...(aside.device ?? []))
   const own = kept.length
-    ? ` This device keeps its own ${every([...kept, 'keys'])}; the backup's ${every(theirs)}.`
+    ? ` This device keeps its own ${every([...kept, 'keys'])}${theirs.length ? `; the backup's ${every(theirs)}` : ''}.`
     : ''
   const ready = aside.brainReady
     ? ` Settings holds the backup's brain address, ${aside.brainReady}, ready to switch on with its token.`

@@ -614,3 +614,78 @@ describe('task 110 — which put-back these tables are commits with them', () =>
     expect(await blocks()).toEqual(['b-1'])
   })
 })
+
+describe("task 184 — a restore keeps this device's own switches", () => {
+  /* this device: on its plan, a plan model of its own, web research and
+     the tool server off */
+  const HERE = {
+    modelAccess: 'plan',
+    claudePlanModel: 'opus',
+    chatgptPlanModel: 'gpt-5.4-mini',
+    webResearch: 'off',
+    mcpServer: false,
+  } as const
+  const switches = (s: Settings) => ({
+    modelAccess: s.modelAccess,
+    claudePlanModel: s.claudePlanModel,
+    chatgptPlanModel: s.chatgptPlanModel,
+    webResearch: s.webResearch,
+    mcpServer: s.mcpServer,
+  })
+  /* a backup made by a MEW from before these settings existed */
+  const old = () => {
+    const s: Partial<Settings> = { ...DEFAULT_SETTINGS, themeMode: 'white' }
+    for (const k of Object.keys(HERE)) delete s[k as keyof Settings]
+    return JSON.stringify({ blocks: [], captures: [], chat: [], memory: [], settings: s })
+  }
+
+  it("an old backup leaves this device's access, plan model, web research and tool server as they were", async () => {
+    await store.putSettings(device(HERE))
+    await store.importJson(old())
+    const s = (await store.load()).settings!
+    expect(switches(s)).toEqual(HERE)
+    expect(s.themeMode, "the backup's choices come in").toBe('white')
+  })
+
+  it('a backup from a plan device keeps this device on its key', async () => {
+    await store.putSettings(device())
+    const s = await restore({ modelAccess: 'plan', claudePlanModel: 'opus', mcpServer: false })
+    expect(s).toMatchObject({
+      modelAccess: 'key',
+      claudePlanModel: DEFAULT_SETTINGS.claudePlanModel,
+      mcpServer: DEFAULT_SETTINGS.mcpServer,
+    })
+  })
+
+  it("a backup that carries webResearch off turns it off here: the profile's choice travels", async () => {
+    await store.putSettings(device({ webResearch: 'on' }))
+    expect((await restore({ webResearch: 'off' })).webResearch).toBe('off')
+    await store.putSettings(device({ webResearch: 'off' }))
+    expect((await restore({ webResearch: 'on' })).webResearch).toBe('on')
+  })
+
+  it('the put-back restores exactly what was there', async () => {
+    const before = device({ ...HERE, themeMode: 'carbon', mewName: 'Pixie' })
+    await store.putSettings(before)
+    const snapshot = await store.exportJson()
+    await store.importJson(backupOf({ modelAccess: 'key', webResearch: 'on', mcpServer: true }))
+    /* changed here after the restore: the put-back brings the copy's back */
+    const now = (await store.load()).settings!
+    await store.putSettings({ ...now, modelAccess: 'key', webResearch: 'on', mcpServer: true })
+    await store.importJson(snapshot, { putBack: 'r-1' })
+    expect((await store.load()).settings).toEqual(before)
+  })
+
+  it('the restore names the switches that stayed, and only those', () => {
+    const here = device(HERE)
+    expect(restoredSettings(JSON.parse(old()).settings, here).aside.device).toEqual([
+      'model access',
+      'web research setting',
+      'tool server',
+    ])
+    expect(restoredSettings({ ...DEFAULT_SETTINGS, ...HERE }, here).aside.device).toBeUndefined()
+    expect(
+      restoredSettings({ ...DEFAULT_SETTINGS, modelAccess: 'plan' }, device()).aside.device
+    ).toEqual(['model access'])
+  })
+})

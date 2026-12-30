@@ -39,7 +39,18 @@ export interface RestoreAside {
   ollama?: string
   /** the backup's capture shortcut, which has no Ctrl, Alt or Cmd key */
   hotkey?: string
+  /** task 184: the names of this device's own switches that a restore left
+      as they were, where the backup would have set them otherwise */
+  device?: string[]
 }
+
+/** Task 184: this device's own switches, each with the name the restore's
+    line gives it */
+const DEVICE_OWN = [
+  ['model access', 'modelAccess', 'claudePlanModel', 'chatgptPlanModel'],
+  ['web research setting', 'webResearch'],
+  ['tool server', 'mcpServer'],
+] as const
 
 /* A system-wide shortcut holds one of these, so it never takes a key other
    apps type with (Shift alone is a capital letter). The names are the ones
@@ -214,6 +225,20 @@ export function restoredSettings(
     if (mine[key] === undefined) delete settings[key]
     else (settings as Record<MachineKey, unknown>)[key] = mine[key]
   }
+  /* task 184: how this device reaches its models and its tool server are
+     its own, whatever a backup says; web research is the profile's choice
+     when the backup carries it. A switch a backup's MEW did not have yet
+     stays as this device has it. A put-back's copy is this device's own,
+     so it brings them back as they were. Keys that describe the backup's
+     own tables (its series marks) ride with the tables. */
+  for (const [, ...keys] of DEVICE_OWN)
+    for (const k of keys)
+      if (backup[k] === undefined || (!opts.putBack && k !== 'webResearch'))
+        (settings as unknown as Record<string, unknown>)[k] = own[k]
+  const device = DEVICE_OWN.filter(([, ...keys]) =>
+    keys.some((k) => (backup[k] ?? DEFAULT_SETTINGS[k]) !== settings[k])
+  ).map(([name]) => name)
+  if (device.length) aside.device = device
   const backfill = restoredBackfill(own.brainBackfillAt, backup.brainBackfillAt)
   if (backfill) settings.brainBackfillAt = backfill
   else delete settings.brainBackfillAt
