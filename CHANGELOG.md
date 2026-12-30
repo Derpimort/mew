@@ -30,6 +30,12 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   same way, MEW keeps up to 40 standing rules (up from 15), and a rule that said "never moves" now
   reads "stays where it is". A rank said alone ("put dinner last") moves what is already on the
   list and offers to add anything else, and "put paperwork at 22:00" moves the block by that name.
+- Ask "does today fit?" and MEW measures the day against your hours, with every flexible piece at
+  its shortest and at its longest: "fits at your minimums with zero slack; at your maximums it runs
+  2h over". Ask "how is personal time this week?" or "how are my budgets?" and it reads each budget
+  against the week: what is planned and done, what still reaches your floor and target, and what
+  each day left is asked for. Both work without a model key, and the model reads the same numbers
+  before it plans. Asking changes nothing on your week.
 - Focus pairs a smaller, fully interactive dial with a current-slot panel and a responsive, keyboard-readable day
   list that fits the available space. Readable is the default dial text mode, with labels that cannot fit hidden;
   the dial folds into the list below 680px of stage height. Dial size and list/panel/text modes can be tried with
@@ -54,6 +60,9 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
 - Condensed chat days now stay on this device, travel in backups, and restore without a brain.
   Digests the brain already holds come home the next time MEW connects to it, and restoring a
   backup from an earlier version keeps the ones on this device.
+
+### Use your ChatGPT plan
+- Desktop Settings can connect an eligible ChatGPT plan with OpenAI's signed-in OAuth flow, keep renewal credentials in protected on-device storage, and run MEW's existing tools through the plan.
 
 ### Under the hood
 - The main-bundle CI budget rises from 440 KB to 520 KB for v2026.12-rc2, making room for
@@ -88,6 +97,8 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   undo is the newest change, so it reaches the brain over an older edit made there. Every rule then
   applies when MEW places a block, while the model's prompt carries a set number of them. It stays
   off until the brain becomes MEW's memory of record.
+- Event history syncs as exact per-device day pages. Weekly summaries keep one deterministic identity and fold
+  each night's new events into the week's totals, so retries and restores preserve the whole week.
 - The app's animation runtime is now Motion 15.0.3, and its layout and drag code loads only when needed,
   making the first download smaller.
 - The desktop app now hosts a guarded local tool-server foundation with a Settings off switch, ready for upcoming plan sign-in and external connections.

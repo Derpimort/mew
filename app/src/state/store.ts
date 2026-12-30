@@ -210,6 +210,7 @@ import {
   type ForgetArgs,
   type ListBlocksArgs,
   type MoveArgs,
+  type PlanningContextArgs,
   type OfferChoicesArgs,
   type ProposeScenariosArgs,
   type RelativeMoveArgs,
@@ -241,6 +242,7 @@ import {
   priorityOrder,
   rankOf,
 } from '../domain/planPrefs'
+import { budgetsReply, fitReply, planningContextText } from '../domain/planningContext'
 import {
   choicesActive,
   scenariosActive,
@@ -6398,6 +6400,27 @@ export const useMew = create<MewState>((set, get) => {
     return `Day shape (${label}, from ${fmtTime(fromMin)}): ${shape.lines.join(' · ')}${load}`
   }
 
+  /* get_planning_context (PLANNER slice 3): priorities, the week's budget
+     ledger, and each day's calendar load and fit — read-only like
+     execAnalyze, no snapshot. The keyless "does today fit?" and "how is
+     personal time this week?" read the same pure functions (`reply`). */
+  function execPlanningContext(args: PlanningContextArgs): string {
+    const s = get()
+    const inp = {
+      blocks: s.blocks,
+      prefs: activePrefsFrom(s.memory, brainIsOn(s.settings) ? s.brainPrefs : null),
+      todayKey: dayKey(new Date(s.nowMs)),
+      hours: plannableOf(s.settings),
+      /* today's fit measures the rest of the day, from now */
+      nowMin: minOfDay(new Date(s.nowMs)),
+    }
+    const dayOffset = Math.min(13, Math.max(0, Math.round(args.dayOffset ?? 0)))
+    if (args.reply === 'fit') return fitReply(inp, dayOffset)
+    if (args.reply === 'budgets') return budgetsReply(inp, args.about)
+    const span = Math.min(7, Math.max(1, Math.round(args.span ?? 1)))
+    return planningContextText(inp, dayOffset, span)
+  }
+
   /* list_blocks (#333): MEW's eyes on the calendar — the itemized, addressable
      readout analyze lacks. Read-only like execAnalyze: reads the live week and
      hands it to the pure formatter, mutating nothing and taking no snapshot. */
@@ -6913,6 +6936,16 @@ export const useMew = create<MewState>((set, get) => {
         closeStreamRow()
         return runToolWithCard('analyze', { dayOffset: d }, () => execAnalyze(d)) // read-only: not an action
       },
+      planningContext: (args) => {
+        working('reading your plan…')
+        closeStreamRow()
+        // read-only: not an action — no acted flag, no undo snapshot
+        return runToolWithCard(
+          'planningContext',
+          { dayOffset: args.dayOffset, span: args.span },
+          () => execPlanningContext(args)
+        )
+      },
       listBlocks: (args) => {
         working('listing your blocks…')
         closeStreamRow()
@@ -7329,11 +7362,33 @@ export const useMew = create<MewState>((set, get) => {
         }
         /* overnight consolidation (PRD §8): compact old raw events per ISO week */
         if (s.settings.overnightConsolidation) {
-          const result = consolidate(get().memory, new Date(nowMs), uid)
+          const result = consolidate(get().memory, new Date(nowMs), uid, records.origin().by)
           if (result.removedIds.length) {
             set({ memory: result.kept })
-            storage.deleteMemory(result.removedIds).catch(() => {})
-            persistMemory(result.summaries)
+            queueBackup()
+            const foldFailed = (err: unknown) =>
+              log.warn(
+                'memory/consolidate',
+                { note: 'the fold will retry on the next launch' },
+                err
+              )
+            if (brainRecordsOn()) {
+              void records.fold(result.summaries, result.removedIds).catch(foldFailed)
+            } else {
+              void (async () => {
+                if (storage.foldMemory)
+                  await storage.foldMemory(result.summaries, result.removedIds)
+                else {
+                  /* saves first, so it must keep what it saves: from a week's
+                     second night removedIds also names the summary's own
+                     deterministic id. A crash in between double-counts until
+                     the next fold and never loses the week. */
+                  const saving = new Set(result.summaries.map((e) => e.id))
+                  await storage.putMemory(result.summaries)
+                  await storage.deleteMemory(result.removedIds.filter((id) => !saving.has(id)))
+                }
+              })().catch(foldFailed)
+            }
           }
         }
         set({ lastTickDay: todayKey, guardUntilMin: null, guardDayKey: null })
@@ -7716,7 +7771,10 @@ export const useMew = create<MewState>((set, get) => {
               e.plannedMin === week.duration(target)
           )
         setBlocks(week.uncomplete(s.blocks, blockId))
-        if (evIdx) set((st) => ({ memory: st.memory.filter((e) => e.id !== evIdx.id) }))
+        if (evIdx) {
+          set((st) => ({ memory: st.memory.filter((e) => e.id !== evIdx.id) }))
+          if (brainRecordsOn()) void records.remove([evIdx.id]).catch(() => {})
+        }
         return
       }
       if (target.status !== 'open') return
