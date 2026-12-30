@@ -12,6 +12,8 @@ import { boot } from './helpers'
 
 const PALETTE_CHUNK = /\/assets\/CommandPalette-[\w-]+\.js$/
 const REVIEW_CHUNK = /\/assets\/WeeklyReview-[\w-]+\.js$/
+/* the Week's columns, under any retry address the loader asks with */
+const WEEK_CHUNK = /\/assets\/WeekColumns-[\w-]+\.js(\?[^/]*)?$/
 /* lazy-load rule 7: the line says what stays and that a reload brings it */
 const NEGATION = /\b(never|not|no|without|nothing|neither|nor|cannot)\b|\w+n't/i
 
@@ -226,5 +228,82 @@ test.describe('PERF 1 — first use with the chunk cold', () => {
     await page.keyboard.press('Enter')
     await expect(review).toBeVisible()
     await expect(review.getByText('celebrate what you finished')).toBeVisible()
+  })
+
+  /* PERF 15: the Week's columns ride their own chunk, asked for once the
+     first paint is up and the page is idle, so they are in before the first
+     tap on Week */
+  test('the Week arrives after the first paint, ahead of the tap, and stays out of the preloads', async ({
+    page,
+  }) => {
+    let fetched = 0
+    page.on('request', (r) => {
+      if (WEEK_CHUNK.test(r.url())) fetched++
+    })
+    await boot(page)
+    await expect.poll(() => fetched).toBe(1)
+    const timing = await page.evaluate(() => {
+      const chunk = performance
+        .getEntriesByType('resource')
+        .find((e) => /\/assets\/WeekColumns-/.test(e.name))
+      const paint = performance.getEntriesByName('first-contentful-paint')[0]
+      const preloads = [...document.querySelectorAll('link[rel="modulepreload"]')].map(
+        (l) => (l as HTMLLinkElement).href
+      )
+      return {
+        requestAt: chunk ? Math.round(chunk.startTime) : null,
+        firstPaintAt: paint ? Math.round(paint.startTime) : null,
+        preloads,
+      }
+    })
+    test.info().annotations.push({ type: 'week-chunk', description: JSON.stringify(timing) })
+    expect(timing.requestAt).not.toBeNull()
+    expect(timing.firstPaintAt).not.toBeNull()
+    expect(timing.requestAt!).toBeGreaterThan(timing.firstPaintAt!)
+    expect(timing.preloads.filter((href) => /WeekColumns/.test(href))).toEqual([])
+
+    await page.locator('.seg2 button', { hasText: 'Week' }).click()
+    await expect(page.locator('.nxs1')).toBeVisible()
+    expect(fetched).toBe(1)
+  })
+
+  test('a Week cut off on its way: the stage says a reload brings it over Focus, and its chip brings the Week', async ({
+    page,
+  }) => {
+    let offline = true
+    let fetched = 0
+    await page.route(WEEK_CHUNK, (route) => {
+      fetched++
+      return offline ? route.abort('internetdisconnected') : route.continue()
+    })
+    await boot(page)
+    await expect.poll(() => fetched).toBe(1) // the quiet start, cut off
+
+    await page.locator('.seg2 button', { hasText: 'Week' }).click()
+    const line = page.locator('[data-week-reload]')
+    await expect(line).toBeVisible()
+    await expect(line.locator('span')).toHaveText(
+      'The Week view is one reload away: reloading MEW brings it, and your blocks and chats stay as they are.'
+    )
+    expect(await line.locator('span').textContent()).not.toMatch(NEGATION)
+    await expect(page.getByRole('status').filter({ has: line })).toHaveCount(1)
+    expect(fetched).toBe(2) // the tap asked again
+    /* Focus stays on screen and usable: its mode switch still answers */
+    await expect(page.locator('.focus-view')).toBeVisible()
+    await expect(page.locator('.nxs1')).toHaveCount(0)
+    const list = page.locator('.focus-mode-switch button', { hasText: 'list' })
+    await list.click()
+    await expect(list).toHaveAttribute('aria-pressed', 'true')
+
+    /* the way back: the route let through, the chip saves and reloads */
+    offline = false
+    const loaded = page.waitForEvent('load')
+    await line.getByRole('button', { name: 'reload MEW' }).click()
+    await loaded
+    await expect(page.locator('.nx-count')).toBeVisible({ timeout: 15_000 })
+    await expect(page.locator('[aria-label="MEW loading"]')).toHaveCount(0, { timeout: 15_000 })
+    await page.locator('.seg2 button', { hasText: 'Week' }).click()
+    await expect(page.locator('.nxs1')).toBeVisible()
+    await expect(page.locator('[data-week-reload]')).toHaveCount(0)
   })
 })
