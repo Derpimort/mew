@@ -25,6 +25,8 @@ const disk = vi.hoisted(() => ({ snapshots: new Map<string, string>(), tauri: fa
 vi.mock('../../adapters/desktop', () => ({
   ...desktopMock(),
   isTauri: () => disk.tauri,
+  /* the desktop's start registers the capture shortcut */
+  setCaptureHotkey: async () => true,
   writeRestoreSnapshot: async (json: string, which = 'restore') => {
     disk.snapshots.set(which, json)
     return true
