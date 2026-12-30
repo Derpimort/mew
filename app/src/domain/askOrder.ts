@@ -150,7 +150,7 @@ export function realOffers(
     const taken = [...placed.filter((b) => b.id !== self.id), ...offered]
     const clear = (x: Placement) =>
       !(x.dayKey === self.dayKey && x.startMin === self.startMin) &&
-      isReal(x, { title: self.title }, ctx, taken)
+      isReal(x, { title: self.title }, ctx, taken, blocks)
     if (a.alternative && !clear(a.alternative)) {
       const o = a.redo
         ? orderAsk(
@@ -177,19 +177,23 @@ const restsOn = (dayKey: string, todayKey: string) => {
   return w === 'today' || w === 'tomorrow' ? w : fmtDowLong(dayKey)
 }
 
-/** Whether a placement is still ahead and clear of the owner's anchors (the
-    ask's own and the work stop aside) and of `taken`. */
+/** Whether a placement is still ahead, clear of `taken`, and clear of the
+    owner's anchors as they stand on its day (the ask's own and the work stop
+    aside). `blocks`: the week, for a budget's count (`standsOn`). */
 export function isReal(
   p: Pick<Placement, 'dayKey' | 'startMin' | 'endMin'>,
   q: Pick<SlotQuery, 'title'>,
   ctx: PlanCtx,
-  taken: readonly TakenSpan[] = []
+  taken: readonly TakenSpan[] = [],
+  blocks: readonly Block[] = []
 ): boolean {
   if (p.dayKey < ctx.todayKey || (p.dayKey === ctx.todayKey && p.startMin < ctx.nowMin))
     return false
   const over = (s: number, e: number) => p.startMin < e && s < p.endMin
   if (taken.some((t) => t.dayKey === p.dayKey && over(t.startMin, t.endMin))) return false
-  return !asPlannerPrefs(ctx.prefs ?? []).some((r) => {
+  /* the standing times that stand on that day (`standsOn`): a work one keeps
+     to weekdays, a budget's to its days and its count in `blocks` */
+  return !asPlannerPrefs(ctx.prefs ?? [], { dayKey: p.dayKey, blocks }).some((r) => {
     if (r.spec?.t !== 'anchor' || norm(r.match) === 'work stop' || matchesPref(q.title, r.match))
       return false
     const at = r.spec.atMin
@@ -222,7 +226,10 @@ function yieldSlot(
       isFixedTime(b, [...prefs]) ||
       isBackground(b) ||
       isAllDay(b) ||
-      mealClassOf(b.title)
+      mealClassOf(b.title) ||
+      /* a piece already under way keeps its time: what was lived stays the
+         owner's, and the store takes a rested piece whole (round 2, B1) */
+      (askDay === ctx.todayKey && b.startMin < ctx.nowMin)
     )
       continue
     const rank = rankFor(b, prefs)
@@ -314,7 +321,9 @@ export function orderAsk(
           undefined,
           ctx.bufferMin ?? 0,
           hours
-        ).filter((c) => c.dayKey !== askDay && inScope(c) && !late(c) && isReal(c, q, ctx))
+        ).filter(
+          (c) => c.dayKey !== askDay && inScope(c) && !late(c) && isReal(c, q, ctx, [], blocks)
+        )
   const nearest = [...new Set(cleanAway.map((c) => c.dayKey))].sort(
     (a, b) =>
       Math.abs(daysBetween(askDay, a)) - Math.abs(daysBetween(askDay, b)) || a.localeCompare(b)
@@ -345,7 +354,7 @@ export function orderAsk(
   })
   const top = groups[at][0]
   const best = bent(top)
-  const real = (p: Placement) => isReal(p, q, ctx, taken)
+  const real = (p: Placement) => isReal(p, q, ctx, taken, blocks)
   /* a clean fit with a note (a budget, an anchor) offers the first clean
      place with none, as the scorer's pick always has */
   const alternative: Placement | null =
