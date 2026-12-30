@@ -132,7 +132,19 @@ describe('the three edit grammars read a day, as move does (#160)', () => {
       { kind: 'edit', query: 'walk', edit: { title: 'jog' }, fromDayOffset: 1 },
     ],
     ['rename walk to jog', { kind: 'edit', query: 'walk', edit: { title: 'jog' } }],
-    ['rename it on friday to jog', { kind: 'edit', query: '@referent', edit: { title: 'jog' } }],
+    /* review Y1: a pronoun keeps the day it is said with */
+    [
+      'rename it on friday to jog',
+      { kind: 'edit', query: '@referent', edit: { title: 'jog' }, fromDayOffset: 3 },
+    ],
+    [
+      'make it on friday 45 min',
+      { kind: 'edit', query: '@referent', edit: { durationMin: 45 }, fromDayOffset: 3 },
+    ],
+    [
+      'it on friday should be 8-8:30',
+      { kind: 'edit', query: '@referent', edit: { startMin: 480, endMin: 510 }, fromDayOffset: 3 },
+    ],
     [
       'rename the friday demo to retro',
       { kind: 'edit', query: 'friday demo', edit: { title: 'retro' } },
@@ -166,7 +178,10 @@ describe('the three edit grammars read a day, as move does (#160)', () => {
       'move walk today at 7:00 to 8:00',
       { kind: 'move', query: 'walk', at: '7:00', toStartMin: 480, fromDayOffset: 0 },
     ],
-    ['move it on friday to 8:00', { kind: 'move', query: '@referent', toStartMin: 480 }],
+    [
+      'move it on friday to 8:00',
+      { kind: 'move', query: '@referent', toStartMin: 480, fromDayOffset: 3 },
+    ],
     [
       "move today's walk to 8:00",
       { kind: 'move', query: 'walk', toStartMin: 480, fromDayOffset: 0 },
@@ -360,6 +375,44 @@ describe('a day on a series: that occurrence changes, and the wider scopes follo
     expect(starts()).toEqual(STRETCH.map((b) => (b.dayKey === FRI ? 8 : 7)))
     await pick('this & the ones after')
     expect(starts()).toEqual(STRETCH.map((b) => (b.dayKey >= FRI ? 8 : 7)))
+  })
+})
+
+describe('a pronoun keeps the day it is said with (review Y1)', () => {
+  const pointAt = (id: string) =>
+    useMew.setState({ lastReferent: { blockId: id, ts: NOW.getTime() } })
+  const week = () => st().blocks.map((b) => [b.id, b.title, b.dayKey, b.startMin, b.endMin])
+
+  it('"it" is on the day named: the change lands on it', async () => {
+    await boot()
+    pointAt('rev-fri')
+    await say('rename it on friday to retro')
+    expect([of('rev-thu').title, of('rev-thu-pm').title, of('rev-fri').title]).toEqual([
+      'review',
+      'review',
+      'retro',
+    ])
+  })
+
+  it('"it" is one day of a series: the change lands on that series\' occurrence on the day named', async () => {
+    await boot()
+    pointAt('wlk-0') // today's walk
+    await say('rename it on friday to jog')
+    expect(titles()).toEqual(STRETCH.map((b) => (b.dayKey === FRI ? 'jog' : 'walk')))
+    expect(receipt()).toBe('Updated — jog on Friday is now 7:00–7:30 (30 min), just this one.')
+  })
+
+  it('"it" is a one-off on another day: MEW says the day it is on, and the week stays', async () => {
+    await boot()
+    pointAt('rev-thu')
+    const before = week()
+    await say('move it on friday to 8:00')
+    expect(week()).toEqual(before)
+    const line = mews().at(-1)!.body
+    expect(line).toBe(
+      "review is on Thursday, so everything stays as it is. Name the block on Friday and I'll take it from there."
+    )
+    expect(line).not.toMatch(NEGATION)
   })
 })
 
