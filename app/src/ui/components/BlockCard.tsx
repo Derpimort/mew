@@ -9,6 +9,7 @@ import { useMew } from '../../state/store'
 import type { Block } from '../../domain/types'
 import { fmtDow, fmtTime } from '../../domain/time'
 import { duration, isAllDay } from '../../domain/week'
+import { carriedBy } from '../../domain/calendarLinks'
 
 export function BlockCard({
   block,
@@ -42,6 +43,10 @@ export function BlockCard({
   const moveToNextFree = useMew((s) => s.moveToNextFree)
   const toggleProtected = useMew((s) => s.toggleProtected)
   const removeBlock = useMew((s) => s.removeBlock)
+  /* a meeting on more than one calendar names them (#80); read only then */
+  const carried = useMew((s) =>
+    block.external?.alsoOn?.length ? carriedBy(block, s.settings.calendars) : null
+  )
 
   const done = block.status === 'done'
   const allDay = isAllDay(block)
@@ -107,6 +112,7 @@ export function BlockCard({
           {block.protected && !allDay ? ' · held' : ''}
           {done ? ' · done' : ''}
           {block.optional ? " · tentative — doesn't hold the time" : ''}
+          {carried ? ` · ${carried}` : ''}
         </div>
         <span className={'ctag' + (life ? ' life' : '')}>
           {block.external

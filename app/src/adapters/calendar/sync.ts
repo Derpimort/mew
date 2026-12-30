@@ -9,6 +9,7 @@ import type { Block, ConnectedCalendar, RoutingMatrix, Tag } from '../../domain/
 import { project } from '../../domain/project'
 import { addDaysKey, dayKey, mondayOf, uid } from '../../domain/time'
 import { isAllDay } from '../../domain/week'
+import { linkKeys, linksOf } from '../../domain/calendarLinks'
 import type { CalendarAccount, PushEventBody, RemoteEvent, SyncEntry } from './types'
 
 /* ── sync window: this week (Mon) through +14 days ───────────────────── */
@@ -42,6 +43,68 @@ function kindFields(e: RemoteEvent): Pick<Block, 'allDay' | 'endDayKey'> {
   return isFullDaySpan(e.startMin, e.endMin) ? { allDay: false } : {}
 }
 
+/* ── meetings: one block per meeting, whichever calendars carry it (#80) ──
+   A meeting invited onto two connected calendars arrives as two events. They
+   are one meeting when both copies carry the provider's iCalUID and it
+   matches, or, where either lacks one, when the span and the title match.
+   The span is part of every match (a recurring series shares one iCalUID
+   across its instances), and two events on the SAME calendar are always two
+   meetings. Members keep the calendars' Settings order: a new block follows
+   the first copy, and the rest ride along in `external.alsoOn`. */
+interface Meeting {
+  members: RemoteEvent[]
+}
+
+const spanKey = (e: RemoteEvent): string =>
+  `${e.dayKey}|${e.allDay ? 'all-day' : `${e.startMin}-${e.endMin}`}|${e.endDayKey ?? ''}`
+const titleKey = (title: string): string => title.trim().toLowerCase()
+
+function sameMeeting(a: RemoteEvent, b: RemoteEvent): boolean {
+  if (a.iCalUID && b.iCalUID) return a.iCalUID === b.iCalUID
+  return titleKey(a.title) === titleKey(b.title)
+}
+
+function groupMeetings(events: RemoteEvent[], calendars: ConnectedCalendar[]): Meeting[] {
+  const rank = new Map(calendars.map((c, i) => [c.id, i]))
+  /* stable: each calendar's own listing order survives inside its rank */
+  const ordered = [...events].sort(
+    (a, b) => (rank.get(a.calId) ?? calendars.length) - (rank.get(b.calId) ?? calendars.length)
+  )
+  const bySpan = new Map<string, Meeting[]>()
+  const out: Meeting[] = []
+  for (const e of ordered) {
+    const span = spanKey(e)
+    const same = bySpan.get(span) ?? []
+    const meeting = same.find(
+      (m) => !m.members.some((o) => o.calId === e.calId) && sameMeeting(m.members[0], e)
+    )
+    if (meeting) {
+      meeting.members.push(e)
+      continue
+    }
+    const fresh: Meeting = { members: [e] }
+    same.push(fresh)
+    bySpan.set(span, same)
+    out.push(fresh)
+  }
+  return out
+}
+
+/** The link a block keeps for a meeting, following `followed`. */
+function linkFor(followed: RemoteEvent, m: Meeting): NonNullable<Block['external']> {
+  const alsoOn = m.members
+    .filter((e) => e !== followed)
+    .map((e) => ({ calId: e.calId, eventId: e.eventId }))
+  return {
+    calId: followed.calId,
+    eventId: followed.eventId,
+    ...(alsoOn.length ? { alsoOn } : {}),
+  }
+}
+
+const sameList = (a: readonly string[], b: readonly string[]): boolean =>
+  a.length === b.length && a.every((x, i) => x === b[i])
+
 /* ── inbound: merge remote events into the week ──────────────────────── */
 export interface PullResult {
   blocks: Block[]
@@ -61,12 +124,38 @@ export function mergePull(
 ): PullResult {
   const calIds = new Set(calendars.map((c) => c.id))
   const tagFor = new Map(calendars.map((c) => [c.id, c.defaultTag ?? 'work']))
-  const remote = new Map<string, RemoteEvent>()
+  /* one entry per calId:eventId, the last listing of it winning */
+  const listed = new Map<string, RemoteEvent>()
   for (const e of events) {
     if (e.mewBlockId) continue // ours — already in the week as the source block
     const key = `${e.calId}:${e.eventId}`
     if (dismissed?.has(key)) continue // user deleted or took ownership — don't resurrect
-    remote.set(key, e)
+    listed.set(key, e)
+  }
+  const meetings = groupMeetings([...listed.values()], calendars)
+  const meetingOf = new Map<string, Meeting>()
+  for (const m of meetings) for (const e of m.members) meetingOf.set(`${e.calId}:${e.eventId}`, m)
+  /* which block holds which meeting. A block matches by any copy it knows,
+     the followed one first. A second block for a meeting another block holds
+     (an earlier pull made one per calendar) folds into it, and a block marked
+     done claims first, so the fold keeps the one the owner finished */
+  const held = new Set<Meeting>()
+  const claim = new Map<string, Meeting>()
+  const folded = new Set<string>()
+  const mine = blocks.filter((b) => b.external && calIds.has(b.external.calId))
+  const doneFirst = [
+    ...mine.filter((b) => b.status === 'done'),
+    ...mine.filter((b) => b.status !== 'done'),
+  ]
+  for (const b of doneFirst) {
+    const found = linkKeys(b.external)
+      .map((k) => meetingOf.get(k))
+      .filter((m): m is Meeting => m != null)
+    const m = found.find((x) => !held.has(x))
+    if (m) {
+      held.add(m)
+      claim.set(b.id, m)
+    } else if (found.length) folded.add(b.id)
   }
 
   let added = 0
@@ -79,9 +168,12 @@ export function mergePull(
       out.push(b)
       continue
     }
-    const key = `${b.external.calId}:${b.external.eventId}`
-    const e = remote.get(key)
-    if (!e) {
+    const m = claim.get(b.id)
+    if (!m) {
+      if (folded.has(b.id)) {
+        removed++
+        continue
+      }
       /* inside the window and absent remotely → the event was deleted. A
          multi-day span that began before the window still reaches into it */
       if ((b.endDayKey ?? b.dayKey) >= window.startKey && b.dayKey < window.endKey) {
@@ -91,7 +183,14 @@ export function mergePull(
       out.push(b)
       continue
     }
-    remote.delete(key)
+    /* the copy this block follows: its own while that is listed, else the first */
+    const own = b.external
+    const e =
+      m.members.find((x) => x.calId === own.calId && x.eventId === own.eventId) ?? m.members[0]
+    const external = linkFor(e, m)
+    const calendarRefs = m.members.map((x) => x.calId)
+    const relinked =
+      !sameList(linkKeys(b.external), linkKeys(external)) || !sameList(b.calendarRefs, calendarRefs)
     const startMin = e.allDay ? 0 : e.startMin
     const endMin = e.allDay ? 0 : e.endMin
     const kind = kindFields(e)
@@ -103,7 +202,8 @@ export function mergePull(
       b.endMin !== endMin ||
       (b.optional ?? false) !== (e.optional ?? false) ||
       kindChanged ||
-      b.endDayKey !== kind.endDayKey
+      b.endDayKey !== kind.endDayKey ||
+      relinked
     ) {
       updated++
       const { allDay: _kind, endDayKey: _last, ...rest } = b
@@ -114,6 +214,8 @@ export function mergePull(
         startMin,
         endMin,
         optional: e.optional,
+        calendarRefs,
+        external,
         /* the kind flipped: all-day turns tag-neutral, timed takes the
            calendar's default back */
         ...(kindChanged ? { tag: e.allDay ? ALL_DAY_TAG : (tagFor.get(e.calId) ?? 'work') } : {}),
@@ -126,7 +228,9 @@ export function mergePull(
     }
   }
 
-  for (const e of remote.values()) {
+  for (const m of meetings) {
+    if (held.has(m)) continue
+    const e = m.members[0]
     added++
     out.push({
       id: uid(),
@@ -137,9 +241,9 @@ export function mergePull(
       endMin: e.allDay ? 0 : e.endMin,
       protected: false,
       status: 'open',
-      calendarRefs: [e.calId],
+      calendarRefs: m.members.map((x) => x.calId),
       estimateSource: 'user',
-      external: { calId: e.calId, eventId: e.eventId },
+      external: linkFor(e, m),
       ...(e.optional ? { optional: true } : {}),
       ...kindFields(e),
     })
@@ -159,16 +263,60 @@ export function mergePull(
 export function adoptOrphanedExternals(
   blocks: Block[],
   calendars: ConnectedCalendar[]
-): { blocks: Block[]; adopted: number } {
+): { blocks: Block[]; adopted: number; relinked: number } {
   const live = new Set(calendars.map((c) => c.id))
   let adopted = 0
+  let relinked = 0
   const out = blocks.map((b) => {
     if (!b.external || live.has(b.external.calId)) return b
+    /* a meeting another connected calendar still carries follows that copy */
+    const kept = keepLinks(b, (calId) => live.has(calId))
+    if (kept) {
+      relinked++
+      return kept
+    }
     adopted++
     const { external: _dangling, ...rest } = b
     return { ...rest, calendarRefs: b.calendarRefs.filter((id) => live.has(id)) }
   })
-  return adopted ? { blocks: out, adopted } : { blocks, adopted: 0 }
+  return adopted || relinked
+    ? { blocks: out, adopted, relinked }
+    : { blocks, adopted: 0, relinked: 0 }
+}
+
+/** The block keeping only the links `keep` accepts, following the first of
+    them; null when none is left (the block then leaves the calendar). */
+function keepLinks(b: Block, keep: (calId: string) => boolean): Block | null {
+  const [first, ...rest] = linksOf(b.external).filter((l) => keep(l.calId))
+  if (!first) return null
+  return {
+    ...b,
+    external: { ...first, ...(rest.length ? { alsoOn: rest } : {}) },
+    calendarRefs: b.calendarRefs.filter(keep),
+  }
+}
+
+/** A calendar disconnected: its own events leave the week, and a meeting
+    another connected calendar also carries stays, following that copy. */
+export function dropCalendar(
+  blocks: Block[],
+  calId: string
+): { blocks: Block[]; removedIds: string[] } {
+  const removedIds: string[] = []
+  const out: Block[] = []
+  for (const b of blocks) {
+    if (!b.external || !linksOf(b.external).some((l) => l.calId === calId)) {
+      out.push(b)
+      continue
+    }
+    const kept = keepLinks(b, (id) => id !== calId)
+    if (kept) out.push(kept)
+    else removedIds.push(b.id)
+  }
+  return {
+    blocks: removedIds.length || out.some((b, i) => b !== blocks[i]) ? out : blocks,
+    removedIds,
+  }
 }
 
 /* ── repair: heal all-day entries a pre-#27 pull stored as 0:00–23:59 ──
@@ -237,7 +385,13 @@ export function adoptRemoteLedger(
   listed: RemoteEvent[],
   blocks: Block[]
 ): SyncEntry[] {
-  const have = new Set(syncMap.map((s) => s.id))
+  /* a slot holds only while its event is listed. One naming an event that is
+     gone (deleted on the calendar, and a run that re-created it was cut off
+     before its ledger write, #80 m10) yields to the listed event that names
+     the block, so the next plan updates that event instead of creating a
+     second one */
+  const seen = new Set(listed.map((e) => `${e.calId}:${e.eventId}`))
+  const have = new Set(syncMap.filter((s) => seen.has(`${s.calId}:${s.eventId}`)).map((s) => s.id))
   const native = new Map(blocks.filter((b) => !b.external).map((b) => [b.id, b]))
   const claimed: SyncEntry[] = []
   for (const e of listed) {
@@ -337,8 +491,10 @@ export interface SyncDeps {
   calendars: ConnectedCalendar[] // live ones only
   matrix: RoutingMatrix
   now: Date
-  /** `calId:eventId` of imported events the user dismissed/took over */
-  dismissed?: ReadonlySet<string>
+  /** `calId:eventId` of imported events the user dismissed/took over. Read
+      once the listing is in (#80 m11): an event the owner takes over while
+      the fetch is in flight stays taken over. */
+  dismissed?: () => ReadonlySet<string>
   getBlocks(): Block[]
   setBlocks(blocks: Block[], removedIds: string[]): void
   loadSyncMap(): Promise<SyncEntry[]>
@@ -367,7 +523,7 @@ export async function runSync(deps: SyncDeps): Promise<SyncReport> {
   )
   const allRemote = eventLists.flat()
   const before = deps.getBlocks()
-  const pulled = mergePull(before, allRemote, deps.calendars, window, deps.dismissed)
+  const pulled = mergePull(before, allRemote, deps.calendars, window, deps.dismissed?.())
   if (pulled.added || pulled.updated || pulled.removed) {
     const kept = new Set(pulled.blocks.map((b) => b.id))
     const removedIds = before.filter((b) => !kept.has(b.id)).map((b) => b.id)
@@ -381,7 +537,11 @@ export async function runSync(deps: SyncDeps): Promise<SyncReport> {
        so the plan re-CREATES those blocks instead of trusting a ghost. */
   const rawMap = await deps.loadSyncMap()
   const claimed = adoptRemoteLedger(rawMap, allRemote, deps.getBlocks())
-  const fullMap = claimed.length ? [...rawMap, ...claimed] : rawMap
+  /* a claim takes its slot's place: one row per id, the claim's event */
+  const claimedIds = new Set(claimed.map((c) => c.id))
+  const fullMap = claimed.length
+    ? [...rawMap.filter((s) => !claimedIds.has(s.id)), ...claimed]
+    : rawMap
   const stale = staleSyncEntries(fullMap, allRemote, deps.getBlocks(), window, deps.calendars)
   const staleIds = new Set(stale.map((s) => s.id))
   const syncMap = staleIds.size ? fullMap.filter((s) => !staleIds.has(s.id)) : fullMap

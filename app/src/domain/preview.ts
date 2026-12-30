@@ -87,7 +87,7 @@ export interface GhostBlock extends GhostSpan {
   /** "put it back" on a calendar event the owner moved: the pick returns the
       block as that event again, linked to its calendar and following its
       changes (PLANNER slice 1b) */
-  relinks?: { calId: string; eventId: string }
+  relinks?: NonNullable<Block['external']>
   /** "put it back" after a merge, split or batch the owner asked for (PLANNER
       1c): the pick brings this block back exactly as it stood, its id, its
       fields and its calendar link. On an add, it returns a block the change

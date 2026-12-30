@@ -18,6 +18,9 @@ export interface RemoteEvent {
   endMin: number
   /** Present when MEW pushed this event — never pull our own events back in. */
   mewBlockId?: string
+  /** The meeting's identity across calendars (RFC 5545 UID) where the provider
+      gives it: the same meeting on two calendars carries the same one. */
+  iCalUID?: string
   /** Tentative / shows-as-free: lands as a non-blocking tint, not a hard block. */
   optional?: boolean
   /** A date-only event, or an exact local midnight→midnight span: a label on

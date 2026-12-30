@@ -11,6 +11,7 @@ import type { RemoteEvent } from './types'
 /** The slice of a Google Calendar v3 event MEW reads. */
 export interface GEvent {
   id: string
+  iCalUID?: string
   status?: string
   summary?: string
   start?: { dateTime?: string; date?: string }
@@ -33,6 +34,7 @@ export function mapGoogleEvent(e: GEvent, calId: string): RemoteEvent | null {
     calId,
     title: e.summary ?? '(untitled)',
     mewBlockId: e.extendedProperties?.private?.mewBlockId,
+    ...(e.iCalUID ? { iCalUID: e.iCalUID } : {}),
   }
 
   /* date-only: start.date is a calendar DATE, never an instant — parsed as ISO

@@ -16,6 +16,12 @@ export type VisibleTag = Exclude<Tag, 'rest'>
     here so the resolver (prefs.ts) and the scorer (scheduler.ts) share it. */
 export type TimeWindow = 'morning' | 'afternoon' | 'evening'
 
+/** One event on one connected calendar. */
+export interface CalendarLink {
+  calId: string
+  eventId: string
+}
+
 export interface Block {
   id: string
   title: string
@@ -38,8 +44,12 @@ export interface Block {
       never silently re-starts. */
   startedAt?: number
   /** Set when this block came IN from a connected calendar. External blocks are
-      never pushed back out, and MEW never reschedules them (not ours to move). */
-  external?: { calId: string; eventId: string }
+      never pushed back out, and MEW never reschedules them (not ours to move).
+      One meeting on several calendars is one block: `calId`/`eventId` name the
+      copy it follows, and `alsoOn` the copies on the other calendars (the same
+      iCalUID, or the same start, end and title), so a takeover tombstones
+      every copy and a pull matches the block by any of them. */
+  external?: CalendarLink & { alsoOn?: CalendarLink[] }
   /** Optional events don't hard-block time: invisible to free-slot search,
       load math, the now-headline and close-the-loop; rendered as a thin tint. */
   optional?: boolean

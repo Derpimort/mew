@@ -129,6 +129,10 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
 - MEW's count of how much work rolls over keeps working across the new year. From Monday 4 January
   it would have read the four weeks before as empty for a month, and with more than a year of
   history it mixed each week with the same week a year earlier. Weeks are now told apart by date.
+- Calendar sync keeps one copy of everything. A meeting on two of your calendars is one block that
+  names both, and two blocks an earlier sync made for it become one. A sync cut off partway picks
+  up the event it already created instead of adding a second, and a calendar event you move while
+  a sync is fetching stays yours.
 
 ### Use your ChatGPT plan
 
