@@ -2,6 +2,7 @@
    still works through the grammar in domain/parse.ts; replies are templated.
    Ollama shares runIntent() so a weak local model gets the same composer. */
 
+import { evidenceAnswer } from '../../domain/evidence'
 import { insightsCard } from '../../domain/insights'
 import { ritualTasks } from '../../domain/nudges/weekly'
 import { parseCommand as ruleParse } from '../../domain/parse'
@@ -409,6 +410,18 @@ export function createRulesAdapter(now: () => Date, planMode: PlanMode = 'auto')
         return
       }
       const intent = ruleParse(last, now())
+      /* a research question the grammar reads as plain chat ("is a 90-minute
+         focus block better?") gets the evidence table's answer with its
+         strength, and the papers ride along as the reply's sources
+         (PLANNER 4). Anything the grammar can act on stays with the grammar. */
+      if (intent.kind === 'chat' && !intent.reply) {
+        const evidence = evidenceAnswer(last)
+        if (evidence) {
+          yield evidence.text
+          yield { sources: evidence.sources }
+          return
+        }
+      }
       /* the floor SPEAKS the tool result, so model-only notes stay out (#119) */
       yield ownerView(runIntent(intent, exec, ctx, last, planMode))
     },

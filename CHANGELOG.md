@@ -41,6 +41,17 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   list that fits the available space. Readable is the default dial text mode, with labels that cannot fit hidden;
   the dial folds into the list below 680px of stage height. Dial size and list/panel/text modes can be tried with
   URL overrides.
+- MEW can look up what research says, right inside a chat. With an Anthropic or OpenAI key it runs
+  up to three web searches a turn, lists the pages it used under the reply, and says how strong the
+  evidence is in plain words. It is on by default, and Settings → Web research switches it off; the
+  line there says your provider runs each search, billed to your key per search plus the tokens its
+  results add, and with the switch off it says what answers research questions instead. When your
+  provider has web search switched off for your key, MEW answers from what it knows, says once
+  where to switch it on, and the Settings line shows the same until you next open the app. Local
+  models and keyless chat answer from a small built-in table of findings, each with its paper, so
+  "is a 90-minute focus block better?" gets a straight answer either way, and a keyed answer that
+  quotes one of those papers links it under the reply. OpenAI replies get room for 4,096 tokens so a searched answer
+  finishes, and the morning brief's follow-through footnote now quotes what its study found.
 
 ### Changed
 
