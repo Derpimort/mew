@@ -196,12 +196,18 @@ export function CommandPalette({ held = [] }: { held?: readonly string[] }) {
      controls share one source of truth. Keying the surface by it below means
      a NEW requested pane lands fresh even if the palette is already open. */
   const requestedMode = useMew((s) => s.commandPaletteMode)
+  /* how many of the held keys a surface has applied: a pane opened after
+     (a new requestedMode remounts the surface) starts after them, so each
+     held key acts once, in the pane it was typed for */
+  const [spent, setSpent] = useState(0)
 
   return (
     <PaletteSurface
       key={requestedMode}
       initialMode={requestedMode}
       held={held}
+      heldFrom={spent}
+      onHeldApplied={setSpent}
       onClose={closePalette}
       api={{
         setPromptDraft,
@@ -219,11 +225,18 @@ export function CommandPalette({ held = [] }: { held?: readonly string[] }) {
 function PaletteSurface({
   initialMode,
   held,
+  heldFrom,
+  onHeldApplied,
   onClose,
   api,
 }: {
   initialMode: Mode
   held: readonly string[]
+  /** the first held key this surface applies: those before it ran in the
+      surface before it */
+  heldFrom: number
+  /** how far this surface has applied the held keys */
+  onHeldApplied: (at: number) => void
   onClose: () => void
   api: {
     setPromptDraft: (t: string) => void
@@ -247,9 +260,11 @@ function PaletteSurface({
      the same effect flush), so a key can land after this mounted and before
      the input has focus: it is applied the same way, and no key is lost,
      however soon the chunk lands. Once the input has focus the host holds
-     nothing new. `at` is the first held key still to apply. */
-  const [first] = useState(() => typedRun(held, 0, ''))
+     nothing new. `at` is the first held key still to apply; a surface
+     mounted for a later pane starts where the one before it stopped. */
+  const [first] = useState(() => typedRun(held, heldFrom, ''))
   const [at, setAt] = useState(first.to)
+  useEffect(() => onHeldApplied(at), [at, onHeldApplied])
   const [query, setQuery] = useState(first.query)
   const [sel, setSel] = useState(0)
   if (at < held.length && !isHeldEnter(held[at])) {
