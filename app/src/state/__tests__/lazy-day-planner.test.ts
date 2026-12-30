@@ -1,0 +1,206 @@
+/* PLANNER slice 6, the bundle budget: the day planner (domain/dayProposal.ts)
+   runs once a morning and on propose_day, so it loads in its own chunk, the
+   way the chip reply reader does. Hydrate starts the load and resolves once it
+   is in (the one wait every boot shares); the morning pass waits for it and
+   burns its once-a-day key only once it has run; an ask that arrives first is
+   answered once it loads. Each store test takes a cold store module
+   (vi.resetModules), so the planner starts unloaded whatever ran before.
+   Fixtures use the neutral scenario. */
+
+import { readdirSync, readFileSync, statSync } from 'node:fs'
+import path from 'node:path'
+import ts from 'typescript'
+import { describe, expect, it, vi } from 'vitest'
+import {
+  aiAdapterMock,
+  brainMock,
+  desktopMock,
+  fakeDb,
+  notifyMock,
+  storageMock,
+} from './storeHarness'
+
+vi.mock('../../adapters/storage', () => storageMock())
+vi.mock('../../adapters/desktop', () => desktopMock())
+vi.mock('../../adapters/notify', () => notifyMock())
+vi.mock('../../adapters/brain/gbrainHttp', () => brainMock())
+vi.mock('../../adapters/model/aiAdapter', () => aiAdapterMock())
+
+import { dayKey } from '../../domain/time'
+
+const TUE = (h: number, m = 0) => new Date(2026, 5, 9, h, m) // Tuesday, June 9; the brief is 08:30
+/** positive-voice.test.ts's regex (design section 1.9): a failed-load line
+    is a tool result, so it says what to do in positive words */
+const NEGATION = /\b(never|not|no|without|nothing|neither|nor|cannot)\b|\w+n't/i
+const TODAY = '2026-06-09'
+
+/** a fresh store module whose planner chunk has never loaded, at `at`, over
+    an empty week with the default settings (meals on) */
+async function coldStore(at: Date, hydrated: boolean) {
+  vi.resetModules()
+  const { useMew } = await import('../store')
+  const pristine = useMew.getState()
+  vi.setSystemTime(at)
+  fakeDb.reset()
+  fakeDb.settings = { ...pristine.settings }
+  useMew.setState(
+    {
+      ...pristine,
+      hydrated,
+      lastTickDay: dayKey(at),
+      nowMs: at.getTime(),
+      lastActivityMs: at.getTime(),
+    },
+    true
+  )
+  const proposals = () =>
+    useMew.getState().chat.filter((m) => m.choices?.some((c) => c.id === 'day-use'))
+  return { useMew, proposals }
+}
+
+describe('PLANNER slice 6 — the day planner loads after first paint', () => {
+  it('hydrate resolves with the planner in: a boot after the brief has its one proposal when hydrate returns', async () => {
+    const { useMew, proposals } = await coldStore(TUE(8, 40), false)
+    /* the chip reply reader warm, the planner cold: the race the suites
+       booting their own store met, where hydrate's wait for the reader alone
+       returned before the planner was in */
+    await import('../../domain/replyPreview')
+    await useMew.getState().hydrate()
+    expect(useMew.getState().chat.some((m) => m.nudgeType === 'morning-brief')).toBe(true)
+    expect(proposals()).toHaveLength(1)
+    expect(useMew.getState().engine.lastFired['day-proposal']?.key).toBe(TODAY)
+  })
+
+  it('the morning pass waits for the planner, then posts the one proposal and burns the key', async () => {
+    /* a hydrated session whose planner chunk has yet to arrive: the tick
+       below is the first to ask for it */
+    const { useMew, proposals } = await coldStore(TUE(8, 40), true)
+    useMew.getState().tick()
+    /* the brief is out; the planner is still loading, so the key waits too */
+    expect(useMew.getState().chat.some((m) => m.nudgeType === 'morning-brief')).toBe(true)
+    expect(proposals()).toHaveLength(0)
+    expect(useMew.getState().engine.lastFired['day-proposal']).toBeUndefined()
+
+    await vi.dynamicImportSettled()
+    expect(proposals()).toHaveLength(1)
+    expect(proposals()[0].body).toMatch(/^Today fits with .*\. A shape for today: lunch /)
+    expect(useMew.getState().engine.lastFired['day-proposal']?.key).toBe(TODAY)
+
+    /* and once a day still holds: the next tick adds none */
+    useMew.getState().tick()
+    await vi.dynamicImportSettled()
+    expect(proposals()).toHaveLength(1)
+  })
+
+  it('an ask that arrives before the planner has loaded is answered once it loads', async () => {
+    /* 08:00, before the brief: only the ask asks for the planner */
+    const { useMew } = await coldStore(TUE(8, 0), true)
+    const mewSaid = () =>
+      useMew
+        .getState()
+        .chat.filter((m) => m.role === 'mew')
+        .map((m) => m.body)
+    const asked = useMew.getState().speak('plan my day')
+    /* the ask is in; its answer waits for the planner */
+    expect(mewSaid().some((b) => / is set: /.test(b))).toBe(false)
+    await asked
+    const set = mewSaid().filter((b) => /^Today is set: lunch /.test(b))
+    expect(set).toHaveLength(1)
+    expect(mewSaid().some((b) => /still loading/.test(b))).toBe(false)
+    expect(useMew.getState().blocks.map((b) => b.title)).toContain('Lunch')
+  })
+
+  it('a planner chunk that fails to load leaves the day as it is, and the next ask loads it and sets the day', async () => {
+    let failures = 1
+    vi.doMock('../../domain/dayProposal', async (importOriginal) => {
+      if (failures-- > 0) throw new Error('chunk load failed')
+      return importOriginal()
+    })
+    try {
+      const { useMew } = await coldStore(TUE(8, 0), true)
+      const mewSaid = () =>
+        useMew
+          .getState()
+          .chat.filter((m) => m.role === 'mew')
+          .map((m) => m.body)
+      await useMew.getState().speak('plan my day')
+      /* lazy-load rule 7: what happened, and that a reload brings it */
+      expect(mewSaid().at(-1)).toBe(
+        'The day planner is one reload away: reloading MEW brings it, and today stays as it is.'
+      )
+      expect(mewSaid().at(-1)).not.toMatch(NEGATION)
+      expect(useMew.getState().blocks).toEqual([])
+      /* the loader: the failed load is forgotten, so this ask loads it afresh */
+      await useMew.getState().speak('plan my day')
+      expect(mewSaid().filter((b) => /^Today is set: lunch /.test(b))).toHaveLength(1)
+      expect(useMew.getState().blocks.map((b) => b.title)).toContain('Lunch')
+    } finally {
+      vi.doUnmock('../../domain/dayProposal')
+    }
+  })
+
+  it('a stale day chip tapped after a boot whose planner failed to load says so, and the week stays as it is', async () => {
+    /* this morning's proposal, posted by a session whose planner loaded */
+    const first = await coldStore(TUE(8, 40), true)
+    first.useMew.getState().tick()
+    await vi.dynamicImportSettled()
+    const [proposal] = first.proposals()
+    expect(proposal).toBeDefined()
+    vi.doMock('../../domain/dayProposal', () => {
+      throw new Error('chunk load failed')
+    })
+    try {
+      /* a reload: the chat comes back, paperwork now sits on lunch, and
+         this boot's planner chunk fails */
+      const { useMew } = await coldStore(TUE(9, 0), true)
+      const paperwork = {
+        id: 'pw',
+        title: 'Paperwork',
+        tag: 'work' as const,
+        dayKey: TODAY,
+        startMin: 12 * 60,
+        endMin: 13 * 60,
+        protected: false,
+        status: 'open' as const,
+        calendarRefs: [],
+        estimateSource: 'user' as const,
+      }
+      useMew.setState({ chat: [proposal], blocks: [paperwork] })
+      await useMew.getState().pickChoice(proposal.id, 'day-use')
+      const said = useMew.getState().chat.filter((m) => m.role === 'mew')
+      expect(said.at(-1)!.body).toBe(
+        'Today changed since this shape was drawn. The day planner is one reload away: reloading MEW brings it, and today stays as it is.'
+      )
+      expect(said.at(-1)!.body).not.toMatch(NEGATION)
+      expect(useMew.getState().blocks).toEqual([paperwork])
+    } finally {
+      vi.doUnmock('../../domain/dayProposal')
+    }
+  })
+
+  it('no source file binds a value from the planner: the store reaches it through import() alone', () => {
+    const SRC = path.resolve(__dirname, '../..')
+    const PLANNER = path.join(SRC, 'domain/dayProposal')
+    const files = (dir: string): string[] =>
+      readdirSync(dir).flatMap((name) => {
+        const full = path.join(dir, name)
+        if (statSync(full).isDirectory()) return name === '__tests__' ? [] : files(full)
+        return /\.(ts|tsx)$/.test(name) && !/\.(test|spec)\.tsx?$/.test(name) ? [full] : []
+      })
+    const eager: string[] = []
+    for (const file of files(SRC)) {
+      const sf = ts.createSourceFile(file, readFileSync(file, 'utf8'), ts.ScriptTarget.Latest, true)
+      for (const st of sf.statements) {
+        if (!ts.isImportDeclaration(st) && !ts.isExportDeclaration(st)) continue
+        const spec = st.moduleSpecifier
+        if (!spec || !ts.isStringLiteral(spec) || !spec.text.startsWith('.')) continue
+        if (path.resolve(path.dirname(file), spec.text).replace(/\.tsx?$/, '') !== PLANNER) continue
+        const typeOnly = ts.isImportDeclaration(st)
+          ? st.importClause?.isTypeOnly === true
+          : st.isTypeOnly
+        if (!typeOnly) eager.push(`${path.relative(SRC, file)}: ${st.getText(sf)}`)
+      }
+    }
+    expect(eager).toEqual([])
+  })
+})

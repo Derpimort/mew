@@ -92,6 +92,10 @@ function mockExec(): ToolExecutor & { calls: string[] } {
         ? 'Today fits at your maximums with 1h to spare.'
         : 'Priorities, in order: 1 fitness'
     }),
+    proposeDay: vi.fn(async (args: { dayOffset?: number; apply?: boolean }) => {
+      calls.push(`proposeDay:${args.dayOffset ?? 0}:${args.apply ? 'apply' : 'offer'}`)
+      return args.apply ? 'Today is set: lunch 12:00–12:45.' : 'CHOICES_POSTED: proposal'
+    }),
     queryBrain: vi.fn(async (q: string) => {
       calls.push('queryBrain')
       return `Spicanova this week: 2.5h across 2 blocks. (asked: ${q})`

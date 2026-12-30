@@ -281,7 +281,7 @@ export function buildCtx(
     : null
 
   const captureProposal = event?.newCapture
-    ? proposeCaptureSlot(t.blocks, t.todayKey, t.nowMin)
+    ? proposeCaptureSlot(t.blocks, t.todayKey, t.nowMin, event.newCapture.durationMin)
     : null
 
   /* a big fixed event that wrapped in the last 12 minutes, with the user not
