@@ -68,6 +68,25 @@ function createLazyAi(spec: AiAdapterSpec): ModelPort {
   }
 }
 
+function createLazyChatGpt(model: string): ModelPort {
+  let real: Promise<ModelPort> | null = null
+  const get = () => {
+    real ??= import('./chatgptPlan').then((m) => m.createChatGptPlanAdapter(model))
+    return real
+  }
+  return {
+    id: 'openai',
+    async *converse(
+      thread: ChatTurn[],
+      ctx: WeekContext,
+      exec: ToolExecutor,
+      signal?: AbortSignal
+    ) {
+      yield* (await get()).converse(thread, ctx, exec, signal)
+    },
+  }
+}
+
 export function selectAdapters(settings: Settings, now: () => Date): ModelPort[] {
   const chain: ModelPort[] = []
   /* pre-tool reasoning capture is opt-in (#166); the adapter further no-ops it
@@ -79,7 +98,11 @@ export function selectAdapters(settings: Settings, now: () => Date): ModelPort[]
      one setting, identical meaning keyed or keyless. */
   const planMode = settings.planMode
   if (settings.modelLocation === 'remote') {
-    if (settings.remoteProvider === 'openai' && settings.openaiKey.trim()) {
+    if (settings.remoteProvider === 'openai' && settings.modelAccess === 'plan') {
+      chain.push(
+        createLazyChatGpt(settings.chatgptPlanModel || PROVIDER_CONTRACT.openai.defaultModel)
+      )
+    } else if (settings.remoteProvider === 'openai' && settings.openaiKey.trim()) {
       chain.push(
         createLazyAi({
           provider: 'openai',
