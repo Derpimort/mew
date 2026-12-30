@@ -222,6 +222,7 @@ import {
   writeBackup,
   writeRestoreSnapshot,
   writeSafetyBackup,
+  type Snapshot,
 } from '../adapters/desktop'
 import { trayShape, type TrayShape } from '../domain/tray'
 import {
@@ -393,6 +394,13 @@ const log = logger.withContext('store')
 let heldBackup: string | null = null
 /* an import re-hydrates with the file's own settings; its start is no start */
 let importing = false
+/* task 141: an import committed that no hydrate has shown yet. Only then
+   does landing it load the tables: a start has just loaded them, and a
+   live session's minute retry would load the disk over the owner's edits
+   whose writes are still waiting. It is set once the commit is known (the
+   import answered, or the put-back's mark says landed), so an import that
+   stopped short leaves it as it was */
+let importUnshown = false
 const LATEST_FILE = 'mew-backup.json'
 const fileOf = (where: string) => where.slice(where.lastIndexOf('/') + 1)
 /* the door posts its own lines; the store hands in its poster once it exists.
@@ -679,10 +687,11 @@ const PUT_BACK = 'put-back-'
 const SET_ASIDE = 'set-aside-'
 const BRING_BACK = 'bring-back-'
 /* task 118: MEW's own lines about a put-back carry ids of their own: its
-   end, the step it has waiting, and the chip offered again. A start says
-   each once, and a tap counts none of them as a change since the restore */
+   end, the step it has waiting, the chip offered again, and (task 141) a
+   tap whose copy is out of reach. A start says each once, and a tap counts
+   none of them as a change since the restore */
 const PUT_BACK_LINE = 'putback-'
-const putBackLineId = (which: 'said' | 'wait' | 'again', id: string) =>
+const putBackLineId = (which: 'said' | 'wait' | 'again' | 'unread', id: string) =>
   `${PUT_BACK_LINE}${which}-${id}`
 /** task 132: the tap that moves a series off what it shares time with */
 const SERIES_CLASH = 'series-clash-'
@@ -2960,14 +2969,27 @@ export const useMew = create<MewState>((set, get) => {
   }
 
   /** PERF 6: a way back MEW could not read stays as it is: the chip, a
-      planned put-back, the copy on disk. A tap says what brings it (the
-      reload line, when the desktop side is not in), and the next tap or the
-      next start reads it again. */
+      planned put-back, the copy on disk. A tap (`tap`: its way back and the
+      file it reads) says what brings it: the reload line when the desktop
+      side is not in, or (task 141) that the copy is out of reach just now,
+      when it is there and does not open. The next tap or the next start
+      reads it again. */
   const UNREAD = Symbol('unread')
-  function keptUnread(err: unknown, said = true): typeof UNREAD {
-    if (said && err instanceof Error && err.message === NOT_LOADED.desktop)
+  function keptUnread(err: unknown, tap?: { id: string; which: Snapshot }): typeof UNREAD {
+    if (tap && err instanceof Error && err.message === NOT_LOADED.desktop)
       get().noteNotLoaded(NOT_LOADED.desktop)
-    else log.warn('restore/snapshot', { note: 'the way back stays; it is read again' }, err)
+    else {
+      log.warn('restore/snapshot', { note: 'the way back stays; it is read again' }, err)
+      if (tap)
+        post([
+          {
+            ...mewMsg(
+              `The copy in ${restoreSnapshotPath(tap.which)} is out of reach just now, so the way back stays as it is. The next tap reads it again.`
+            ),
+            id: `${putBackLineId('unread', tap.id)}-${uid()}`,
+          },
+        ])
+    }
     return UNREAD
   }
 
@@ -2994,7 +3016,9 @@ export const useMew = create<MewState>((set, get) => {
     puttingBack ??= (async () => {
       let landed = false
       try {
-        const snap = await snapshotFor(id, get().restoreSnapshot).catch(keptUnread)
+        const snap = await snapshotFor(id, get().restoreSnapshot).catch(
+          (err: unknown): typeof UNREAD => keptUnread(err, { id, which: 'restore' })
+        )
         if (snap === UNREAD) return
         if (!snap) return dropPutBackChip(msgId)
         if (snap === 'unread') return snapshotUnread('restore')
@@ -3024,10 +3048,12 @@ export const useMew = create<MewState>((set, get) => {
             throw err
           }
           landed = true
+          importUnshown = true
           await landImport(owed)
           throw err
         }
         landed = true
+        importUnshown = true
         await landImport(owed, kept ? () => records.putBackImported() : undefined)
         await endPutBack(id, kept)
       } catch (err) {
@@ -3108,7 +3134,9 @@ export const useMew = create<MewState>((set, get) => {
   /** A tap on "bring it back": what a put-back set aside comes back as a
       restore of that copy, with its own line and its own way back. */
   async function bringBack(msgId: string, id: string) {
-    const snap = await snapshotFor(id, get().putBackSnapshot, 'put-back').catch(keptUnread)
+    const snap = await snapshotFor(id, get().putBackSnapshot, 'put-back').catch(
+      (err: unknown): typeof UNREAD => keptUnread(err, { id, which: 'put-back' })
+    )
     if (snap === UNREAD) return
     if (!snap) return dropPutBackChip(msgId)
     if (snap === 'unread') return snapshotUnread('put-back')
@@ -3163,6 +3191,7 @@ export const useMew = create<MewState>((set, get) => {
        hydrate after it makes the restored rows the base persistBlocks
        compares with */
     const report = await storage.importJson(json, opts.restore ? { restore: true } : undefined)
+    importUnshown = true
     await landImport(owed)
     return report
   }
@@ -3182,16 +3211,20 @@ export const useMew = create<MewState>((set, get) => {
       brain's put-back mark), then the hydrate and DS-1's lines in a finally
       (task 118), so the screen shows the tables the import landed even when
       the mark fails, and no offer's hold or card comes back with them.
-      `owed` is read before the import (owedNow). */
+      `owed` is read before the import (owedNow). Task 141: the hydrate runs
+      only while the import is not on screen yet (importUnshown), so a start
+      and the minute retry run DS-1's lines alone. */
   async function landImport(owed: Owed, imported?: () => Promise<void>) {
     try {
       if (imported) await imported()
     } finally {
-      importing = true
-      try {
-        await get().hydrate()
-      } finally {
-        importing = false
+      if (importUnshown) {
+        importing = true
+        try {
+          await get().hydrate()
+        } finally {
+          importing = false
+        }
       }
       /* DS-1: a profile brought back by a tap (a restore, a put-back, a
          file) is the owner's choice, so it answers any offer, and an
@@ -3309,7 +3342,7 @@ export const useMew = create<MewState>((set, get) => {
       out waits for the next start (hydrate says the reload line once); any
       other failure is a step that waits, tried again a minute later. */
   function unreadWhileShellOut(err: unknown): typeof UNREAD {
-    if (err instanceof Error && err.message === NOT_LOADED.desktop) return keptUnread(err, false)
+    if (err instanceof Error && err.message === NOT_LOADED.desktop) return keptUnread(err)
     throw err
   }
 
@@ -3319,8 +3352,12 @@ export const useMew = create<MewState>((set, get) => {
       ask. Its older chips give way to it. */
   async function offerPutBackAgain(id: string) {
     /* PERF 6: a snapshot that did not read keeps the chips as they are,
-       and so does one on disk that does not parse (#291 J2) */
-    const snap = await snapshotFor(id, get().restoreSnapshot).catch(unreadWhileShellOut)
+       whether the desktop side is out or (task 141) the copy is there and
+       does not open, and so does one on disk that does not parse (#291 J2):
+       the next start reads it again */
+    const snap = await snapshotFor(id, get().restoreSnapshot).catch((err: unknown): typeof UNREAD =>
+      keptUnread(err)
+    )
     if (snap === UNREAD || snap === 'unread') return
     for (const m of get().chat)
       if (m.choices?.some((c) => c.id === `${PUT_BACK}${id}` || c.id === `${SET_ASIDE}${id}`))
@@ -3386,7 +3423,7 @@ export const useMew = create<MewState>((set, get) => {
               : [null, null, null]
         if (!prefix) continue
         const snap = await snapshotFor(chip.id.slice(prefix.length), held, which).catch(
-          (err: unknown) => keptUnread(err, false)
+          (err: unknown) => keptUnread(err)
         )
         if (!snap) dropPutBackChip(m.id)
       }
@@ -10413,6 +10450,7 @@ export const useMew = create<MewState>((set, get) => {
          compared with (a restore or an import replaced the tables just
          before this load, so its full write is already done) */
       blocksStored(loaded.blocks)
+      importUnshown = false // the tables on screen now are storage's
       /* a fresh profile: the seed loads in its own chunk (PERF 1) */
       const fresh = loaded.blocks.length === 0 && loaded.memory.length === 0
       /* DS-1's word at the start (the offer, or a held backup tried again):

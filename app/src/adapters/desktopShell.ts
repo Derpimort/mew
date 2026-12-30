@@ -213,7 +213,10 @@ export async function writeRestoreSnapshot(
 }
 
 /** The copy from before the last restore (or put-back), or null when there
-    is none (or no disk). */
+    is none (or no disk). Task 141: a copy that is there and does not open
+    (a mode change, a file another process holds, a cloud-only file while
+    offline) rejects, so the way back it holds stays offered and is read
+    again; null is only a copy the folder lists without. */
 export async function readRestoreSnapshot(which: Snapshot = 'restore'): Promise<string | null> {
   const t = api()
   if (!t) return null
@@ -221,8 +224,29 @@ export async function readRestoreSnapshot(which: Snapshot = 'restore'): Promise<
     return await t.fs.readTextFile(`${DIR}/${SNAPSHOT_FILE[which]}`, {
       baseDir: t.path.BaseDirectory.Document,
     })
+  } catch (err) {
+    if (await copyGone(t, SNAPSHOT_FILE[which])) return null
+    throw err
+  }
+}
+
+/** Whether `file` is gone from Documents/MEW: the folder lists without it.
+    A folder that does not list is made again (every backup write makes it
+    too) and listed once more, so one that is gone lists empty; one that is
+    there and does not list keeps the copy as there. */
+async function copyGone(t: TauriApi, file: string): Promise<boolean> {
+  const baseDir = t.path.BaseDirectory.Document
+  const without = async () =>
+    !(await t.fs.readDir(DIR, { baseDir })).some((entry) => entry.name === file)
+  try {
+    return await without()
   } catch {
-    return null
+    try {
+      await t.fs.mkdir(DIR, { baseDir, recursive: true })
+      return await without()
+    } catch {
+      return false
+    }
   }
 }
 
