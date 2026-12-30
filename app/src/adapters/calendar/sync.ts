@@ -85,6 +85,28 @@ export function adoptRemoteLedger(
   return claimed
 }
 
+/** Listed events that name a block whose slot on that calendar holds another
+    listed event: a second copy of a push (task 77: a tab whose seat moved
+    created it just before the writer did; or two runs at once). The slot
+    keeps its event, and these go, so one block is one event there. Only
+    MEW's own pushes (a mewBlockId naming a block of the week) are ever one. */
+export function twinEvents(
+  syncMap: SyncEntry[],
+  listed: RemoteEvent[],
+  blocks: Block[]
+): { calId: string; eventId: string }[] {
+  const slots = new Map(syncMap.map((s) => [s.id, s.eventId]))
+  const listedIds = new Set(listed.map((e) => `${e.calId}:${e.eventId}`))
+  const native = new Set(blocks.filter((b) => !b.external).map((b) => b.id))
+  return listed
+    .filter((e) => {
+      if (!e.mewBlockId || !native.has(e.mewBlockId)) return false
+      const kept = slots.get(`${e.mewBlockId}:${e.calId}`)
+      return kept !== undefined && kept !== e.eventId && listedIds.has(`${e.calId}:${kept}`)
+    })
+    .map((e) => ({ calId: e.calId, eventId: e.eventId }))
+}
+
 /* ── outbound: diff what each calendar should see vs what we pushed ──── */
 export type PushOp =
   | { kind: 'create'; calId: string; blockId: string; body: PushEventBody }
@@ -220,6 +242,7 @@ export async function runSync(deps: SyncDeps): Promise<SyncReport> {
   const stale = staleSyncEntries(fullMap, allRemote, deps.getBlocks(), window, deps.calendars)
   const staleIds = new Set(stale.map((s) => s.id))
   const syncMap = staleIds.size ? fullMap.filter((s) => !staleIds.has(s.id)) : fullMap
+  const twins = twinEvents(syncMap, allRemote, deps.getBlocks())
   const { ops, nextMap } = planPush(deps.getBlocks(), deps.matrix, deps.calendars, window, syncMap)
   const put: SyncEntry[] = [...claimed] // claims persist even when they plan no op
   const removeIds: string[] = [...staleIds]
@@ -252,6 +275,15 @@ export async function runSync(deps: SyncDeps): Promise<SyncReport> {
       if (claimIdx >= 0) put.splice(claimIdx, 1)
       removeIds.push(id)
       pushed.deleted++
+    }
+  }
+  /* a second copy of a push goes; one already gone changes nothing */
+  for (const t of twins) {
+    try {
+      await deps.account.deleteEvent(t.calId, t.eventId)
+      pushed.deleted++
+    } catch (e) {
+      if (!gone(e)) throw e
     }
   }
   /* a re-created block reuses its ledger id — storage puts THEN deletes, so a

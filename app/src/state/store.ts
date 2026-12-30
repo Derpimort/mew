@@ -331,7 +331,7 @@ import {
   mergePull,
   syncWindow,
 } from '../adapters/calendar/merge'
-import type { RemoteCalendar } from '../adapters/calendar/types'
+import type { CalendarAccount, RemoteCalendar } from '../adapters/calendar/types'
 import { ReauthRequiredError } from '../adapters/calendar/types'
 import { firstUse, NOT_LOADED, SEED_LANDED } from './firstUse'
 import { trackWrites, writesSettled } from './pendingWrites'
@@ -375,16 +375,33 @@ let doorsOpen = true
 /** what the tab that takes the seat says once (receipts from the other tab
     offer "undo that", which reaches only what was done in this one) */
 const SEAT_HERE_LINE =
-  'This tab writes your week now. "undo that" reaches the changes made in this tab.'
+  'This tab writes your week now. "undo that" reaches the changes made in this tab since it took over.'
 /** storage refused a write: another tab holds the seat (adapters/storage) */
 const seatMovedError = (err: unknown) => err instanceof Error && err.name === 'SeatMoved'
-/** A write found the seat moved, before this tab heard: it follows and reads
-    storage again, and its page says once that what it just saved did not
-    reach the week. The write itself resolves: a moved seat is an outcome. */
-function seatMovedUnder(): void {
-  if (following) return
-  seat?.moved()
-  useMew.setState({ seatLostWrite: true })
+/** What a pass writes (the tick and its nudges, a launch read's heals, a
+    sync's pull, what the brain hands over) is no change of the owner's
+    (task 77, M2): a refused one never says the owner's change is lost. The
+    synchronous part of each pass runs inside `asPass`; a launch read is a
+    pass from start to end (nothing of the owner's runs while it reads). */
+let passDepth = 0
+function asPass<T>(run: () => T): T {
+  passDepth++
+  try {
+    return run()
+  } finally {
+    passDepth--
+  }
+}
+/** whether a write made now is the owner's: read when it is made */
+const ownersWrite = () => passDepth === 0
+/** A write came back refused: the seat moved. The tab follows and reads
+    storage again, if it has not heard yet. When the write was the owner's,
+    its page says that it is not in the week, whichever came first, the
+    refusal or the news (H11); a pass's write says nothing (M2). The write
+    itself resolves: a moved seat is an outcome. */
+function seatMovedUnder(owners: boolean): void {
+  if (owners) useMew.setState({ seatLostWrite: true })
+  if (!following) seat?.moved()
 }
 /** The seat moved before this tab heard, and nothing of the owner's was
     lost (a background step, or what already landed): it follows. */
@@ -443,6 +460,27 @@ function seatedBrain(port: BrainPort): BrainPort {
     },
   }
 }
+/** The calendar's writes, each made only once storage says this tab holds
+    the seat (task 77, H5): an event is created, moved or deleted by the tab
+    that writes the week, never by one that woke still thinking it does. One
+    that finds the seat moved is not made: the tab follows, and the sync
+    stops there with nothing to say. */
+function seatedCalendar(account: CalendarAccount): CalendarAccount {
+  const notHere = () =>
+    Object.assign(new Error('the writer seat is held by another tab'), { name: 'SeatMoved' })
+  const seated =
+    <A extends unknown[], R>(call: (...a: A) => Promise<R>) =>
+    async (...a: A): Promise<R> => {
+      if (!(await seatHeld())) throw notHere()
+      return call(...a)
+    }
+  return {
+    ...account,
+    createEvent: seated(account.createEvent.bind(account)),
+    updateEvent: seated(account.updateEvent.bind(account)),
+    deleteEvent: seated(account.deleteEvent.bind(account)),
+  }
+}
 /** cutBySeat, asking storage first: before a file every window reads */
 const cutBySeatAsked = async () => !(await stillSeated()) && cutBySeat()
 /** The owner's operations of several steps in flight here (a restore, a
@@ -491,12 +529,13 @@ function writerOnly<T extends object>(port: T): T {
     if (typeof write !== 'function') continue
     out[key] = async (...args: unknown[]) => {
       if (following || !doorsOpen) return
+      const owners = ownersWrite()
       let wrote: unknown
       try {
         wrote = await (write as (...a: unknown[]) => Promise<unknown>).apply(port, args)
       } catch (err) {
         if (!seatMovedError(err)) throw err
-        seatMovedUnder()
+        seatMovedUnder(owners)
         return
       }
       seat?.changed()
@@ -668,10 +707,15 @@ const records = createBrainSync({
     )
       return false
     useMew.setState({ memory: [...current.filter((event) => !inDay(event)), ...events] })
-    await storage.putMemory(events)
     const kept = new Set(events.map((event) => event.id))
     const removed = before.filter((event) => !kept.has(event.id)).map((event) => event.id)
-    if (removed.length) await storage.deleteMemory(removed)
+    /* both writes go now, as a pass's (task 77, M2) */
+    const [put, gone] = asPass(() => [
+      storage.putMemory(events),
+      removed.length ? storage.deleteMemory(removed) : null,
+    ])
+    await put
+    await gone
     return true
   },
   mergeSummaries: async (week, merged) => {
@@ -687,10 +731,14 @@ const records = createBrainSync({
     )
       return false
     useMew.setState({ memory: [...current.filter((event) => !inWeek(event)), ...events] })
-    await storage.putMemory(events)
     const kept = new Set(events.map((event) => event.id))
     const removed = before.filter((event) => !kept.has(event.id)).map((event) => event.id)
-    if (removed.length) await storage.deleteMemory(removed)
+    const [put, gone] = asPass(() => [
+      storage.putMemory(events),
+      removed.length ? storage.deleteMemory(removed) : null,
+    ])
+    await put
+    await gone
     return true
   },
   reconciled: () => backupToDisk(),
@@ -720,7 +768,7 @@ const records = createBrainSync({
     if (!demo.length) return
     const gone = new Set(demo.map((event) => event.id))
     useMew.setState((s) => ({ memory: s.memory.filter((event) => !gone.has(event.id)) }))
-    await storage.deleteMemory([...gone])
+    await asPass(() => storage.deleteMemory([...gone]))
   },
   movedIn: (move) => useMew.getState().brainMovedIn(move),
 })
@@ -1158,9 +1206,12 @@ export interface MewState {
   hydrated: boolean
   /** Task 77: whether this tab writes the profile or follows another */
   writerSeat: 'writer' | 'follower'
-  /** Task 77: this tab lost the seat with a write of its own refused, so what
-      it just saved is not in the week (until it writes again) */
+  /** Task 77: a change the owner made in this tab was refused because the
+      seat had moved, so it is not in the week (until this tab writes again) */
   seatLostWrite: boolean
+  /** Task 77 (M1): this tab took the seat and its launch read failed: it
+      writes nothing until a read lands ("use MEW here" reads again) */
+  seatReadFailed: boolean
   blocks: Block[]
   captures: Capture[]
   /** The hydrated chat window (#250 phase 2): boot loads only the newest
@@ -2449,7 +2500,7 @@ export const useMew = create<MewState>((set, get) => {
     if (backupTimer) clearTimeout(backupTimer)
     backupTimer = null
     preMutationSnapshot = null
-    set({ writerSeat: 'follower' })
+    set({ writerSeat: 'follower', seatReadFailed: false })
     return readStored()
   }
   /** This tab writes the profile now: it reads storage as a launch does. */
@@ -2467,15 +2518,39 @@ export const useMew = create<MewState>((set, get) => {
     const turn = seatTurn
     return (leading = get()
       .hydrate()
-      .finally(() => {
-        if (turn !== seatTurn) return // the seat moved on while it read
-        relaunching = false
-        set({ writerSeat: 'writer', seatLostWrite: false })
-        records.observe()
-        /* receipts written in the other tab offer "undo that", which reaches
-           only what was done here: say so once */
-        if (get().chat.at(-1)?.body !== SEAT_HERE_LINE) post([mewMsg(SEAT_HERE_LINE)])
-      }))
+      .then(
+        () => {
+          if (turn !== seatTurn) return // the seat moved on while it read
+          relaunching = false
+          set({ writerSeat: 'writer', seatLostWrite: false, seatReadFailed: false })
+          records.observe()
+          asPass(sayHere)
+        },
+        (err: unknown) => {
+          if (turn !== seatTurn) return
+          /* M1: the read failed. The tab holds the seat but is not shown as
+             the writer: its doors stay shut, and its line says the week did
+             not read here, with the tap that reads it again */
+          log.warn('writer/launch-read', { note: '"use MEW here" reads it again' }, err)
+          set({ seatReadFailed: true })
+        }
+      ))
+  }
+  /** Receipts written in the other tab offer "undo that", which reaches only
+      what is done here from now on: said once per take-over. One said at an
+      earlier take-over that the owner has not written past goes, so swaps
+      back and forth leave one line (nit a). */
+  function sayHere() {
+    const chat = get().chat
+    const last = chat.findLastIndex((m) => m.body === SEAT_HERE_LINE)
+    if (last >= 0 && last === chat.length - 1) return
+    const earlier =
+      last >= 0 && !chat.slice(last + 1).some((m) => m.role === 'user') ? chat[last] : null
+    if (earlier) {
+      set((s) => ({ chat: s.chat.filter((m) => m.id !== earlier.id) }))
+      storage.deleteChat([earlier.id]).catch(() => {})
+    }
+    post([mewMsg(SEAT_HERE_LINE)])
   }
 
   /* persistence helpers (fire-and-forget; IndexedDB failures must never block the week) */
@@ -2523,9 +2598,10 @@ export const useMew = create<MewState>((set, get) => {
      had already landed */
   const persistMemory = (evs: MewState['memory']) => {
     if (following || !doorsOpen) return // the ledger is outside writerOnly
+    const owners = ownersWrite()
     if (brainRecordsOn())
       records.save(evs).catch((err) => {
-        if (seatMovedError(err)) return seatMovedUnder()
+        if (seatMovedError(err)) return seatMovedUnder(owners)
         log.warn('brain-outbox/save', { note: 'saved on the device without a mark' }, err)
         storage.putMemory(evs).catch(() => {})
       })
@@ -2537,9 +2613,10 @@ export const useMew = create<MewState>((set, get) => {
      event (memory is otherwise append-only). */
   const persistDeleteMemory = (ids: string[]) => {
     if (!ids.length || following || !doorsOpen) return
+    const owners = ownersWrite()
     if (brainRecordsOn())
       records.remove(ids).catch((err) => {
-        if (seatMovedError(err)) return seatMovedUnder()
+        if (seatMovedError(err)) return seatMovedUnder(owners)
         log.warn('brain-outbox/remove', { note: 'removed on the device without a mark' }, err)
         storage.deleteMemory(ids).catch(() => {})
       })
@@ -2947,7 +3024,7 @@ export const useMew = create<MewState>((set, get) => {
           if (!seatMovedError(err)) throw err
           if (landedHere) return seatMovedAway()
           set({ putBackSnapshot: wasAside })
-          seatMovedUnder()
+          seatMovedUnder(true)
         } finally {
           puttingBack = null
         }
@@ -9380,10 +9457,11 @@ export const useMew = create<MewState>((set, get) => {
     return exec
   }
 
-  return {
+  const api: MewState = {
     hydrated: false,
     writerSeat: 'writer',
     seatLostWrite: false,
+    seatReadFailed: false,
     blocks: [],
     captures: [],
     chat: [],
@@ -9465,6 +9543,8 @@ export const useMew = create<MewState>((set, get) => {
     },
 
     async takeOverHere() {
+      /* the seat is this tab's and its launch read failed (M1): read again */
+      if (seat?.seat === 'writer' && get().seatReadFailed) return lead()
       await seat?.takeOver()
       await leading
     },
@@ -9763,7 +9843,7 @@ export const useMew = create<MewState>((set, get) => {
           }
           /* A fold starts from the production merged read, including a weekly
              summary another adopter landed since this install's last sync. */
-          if (brainRecordsOn()) void records.drain(true).then(fold)
+          if (brainRecordsOn()) void records.drain(true).then(() => asPass(fold))
           else fold()
         }
         /* task 81: each new day, every live series reaches a day further. While
@@ -12177,7 +12257,7 @@ export const useMew = create<MewState>((set, get) => {
           const map = (await storage.loadSyncMap()).filter((e) => e.calId === calId)
           const live = calendarLive.ready() ?? (await calendarLive.load())
           if (!live) return // offline: the events stay on the remote calendar, like a signed-out cleanup
-          const acct = live.googleAccount(get().settings.googleClientId.trim())
+          const acct = seatedCalendar(live.googleAccount(get().settings.googleClientId.trim()))
           await acct.authorize(false)
           for (const e of map) await acct.deleteEvent(e.calId, e.eventId).catch(() => {})
         } catch {
@@ -12208,33 +12288,38 @@ export const useMew = create<MewState>((set, get) => {
           return
         }
         const report = await chunk.runSync({
-          account: chunk.googleAccount(s.settings.googleClientId.trim()),
+          account: seatedCalendar(chunk.googleAccount(s.settings.googleClientId.trim())),
           calendars: live,
           matrix: get().settings.matrix,
           now: new Date(nowFn()),
           /* read once the listing is in (#80): a takeover mid-fetch stays one */
           dismissed: dismissedSet,
           getBlocks: () => get().blocks,
-          setBlocks: (blocks) => {
-            prePull ??= get().blocks
-            set({ blocks })
-            /* the rows a pull removed leave storage with this write */
-            persistBlocks(blocks)
-          },
+          setBlocks: (blocks) =>
+            asPass(() => {
+              prePull ??= get().blocks
+              set({ blocks })
+              /* the rows a pull removed leave storage with this write */
+              persistBlocks(blocks)
+            }),
           loadSyncMap: () => storage.loadSyncMap(),
-          saveSyncMap: (put, removeIds) => storage.saveSyncMap(put, removeIds),
+          saveSyncMap: (put, removeIds) => asPass(() => storage.saveSyncMap(put, removeIds)),
         })
         set({ lastSyncAt: nowFn(), syncError: null })
         const inbound = report.pulled.added + report.pulled.updated
         if (report.pulled.added > 0) {
-          post([
-            mewMsg(
-              `${report.pulled.added} event${report.pulled.added === 1 ? '' : 's'} arrived from your calendar${inbound > 1 ? 's' : ''} — they're in the week now.`,
-              prePull ? meetingBufferObservation(prePull) : undefined
-            ),
-          ])
+          asPass(() =>
+            post([
+              mewMsg(
+                `${report.pulled.added} event${report.pulled.added === 1 ? '' : 's'} arrived from your calendar${inbound > 1 ? 's' : ''} — they're in the week now.`,
+                prePull ? meetingBufferObservation(prePull) : undefined
+              ),
+            ])
+          )
         }
       } catch (e) {
+        /* the seat moved before a calendar write (task 77): the writer syncs */
+        if (seatMovedError(e)) return
         if (e instanceof ReauthRequiredError) {
           /* honest pause (#25): no browser opened, none will until the owner
              clicks reconnect. Ticks keep landing here every backoff window —
@@ -12242,11 +12327,13 @@ export const useMew = create<MewState>((set, get) => {
           const firstOfEpisode = !get().needsReconnect
           set({ lastSyncAt: nowFn(), needsReconnect: true, syncError: null })
           if (firstOfEpisode) {
-            post([
-              mewMsg(
-                `your google sign-in expired, so calendar sync is paused — hit reconnect in settings when you're ready and I'll catch the week up.`
-              ),
-            ])
+            asPass(() =>
+              post([
+                mewMsg(
+                  `your google sign-in expired, so calendar sync is paused — hit reconnect in settings when you're ready and I'll catch the week up.`
+                ),
+              ])
+            )
           }
         } else {
           /* swallowed to state (syncError drives honest Settings copy), but logged
@@ -12474,6 +12561,21 @@ export const useMew = create<MewState>((set, get) => {
       set({ page: 'week', scrollToMsgId: msgId })
     },
   }
+  /* the passes (task 77, M2): what they write is no change of the owner's */
+  for (const key of ['tick', 'interruption', 'adoptBrainRecords', 'brainMovedIn'] as const) {
+    const run = api[key] as (...a: unknown[]) => unknown
+    ;(api as unknown as Record<string, unknown>)[key] = (...a: unknown[]) => asPass(() => run(...a))
+  }
+  const read = api.hydrate
+  api.hydrate = async () => {
+    passDepth++
+    try {
+      await read()
+    } finally {
+      passDepth--
+    }
+  }
+  return api
 })
 /* the outbox boots once memory has loaded, and sends what waited whenever
    the brain comes back or changes */

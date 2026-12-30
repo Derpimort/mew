@@ -239,9 +239,11 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
 - MEW open in two tabs no longer undoes itself. Before, a tab left open put back what you deleted
   or moved in the other, its reminders rewrote settings you changed there, both placed meals, and
   both synced your calendar. Now one tab writes and any other shows your week as it stands, to
-  scroll and read, with a line that says so and one tap, "use MEW here", to write from that tab
-  instead. Close the writing tab and the next one takes over, and a tab that slept while another
-  took over writes nothing over it.
+  scroll, read and switch between Focus and Week, with a line that says so and one tap, "use MEW
+  here", to write from that tab instead; a restore or a put-back under way finishes first. Close
+  the writing tab and the next one takes over, and a tab that slept while another took over writes
+  nothing over it, here, in your calendar or in your brain. After updating MEW in a browser, reload
+  any other MEW tab that was left open.
 
 ### Use your ChatGPT plan
 

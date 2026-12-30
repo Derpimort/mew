@@ -1,9 +1,27 @@
-import { lazy, Suspense, useEffect, useRef } from 'react'
+import { lazy, Suspense, useEffect, useRef, useState } from 'react'
 import { useMew } from './state/store'
 import { MainPage } from './ui/pages/MainPage'
 import { ErrorBoundary } from './ui/components/ErrorBoundary'
-import { FollowerLine, FollowerPages } from './ui/components/FollowerLine'
+import { Button } from './ui/primitives'
 import Preloader from './ui/react-bits/preloader'
+
+/* A following tab's line and the handlers that keep its pages read-only
+   (task 77) load when a tab first follows: most tabs never do. Until they
+   are in, the pages are inert; if they cannot load, the pages stay inert
+   and a plain line keeps the one tap that matters. */
+type FollowerUi = typeof import('./ui/components/followerUi')
+const loadFollowerUi = () => import('./ui/components/followerUi')
+function FollowerFallback() {
+  const takeOverHere = useMew((s) => s.takeOverHere)
+  return (
+    <div className="follower-line" role="status">
+      <span>MEW is open in another tab, so this one shows your week as it is.</span>
+      <Button variant="chip" size="sm" onClick={() => void takeOverHere()}>
+        use MEW here
+      </Button>
+    </div>
+  )
+}
 
 /* Settings is a first-paint-optional route (#340): the app always lands on the
    week, and Settings — the heaviest single surface, and the eager home of the
@@ -33,6 +51,12 @@ export default function App() {
   const uiFont = useMew((s) => s.settings.uiFont)
   const startProfile = useMew((s) => s.startProfile)
   const following = useMew((s) => s.writerSeat === 'follower')
+  const [followerUi, setFollowerUi] = useState<FollowerUi | 'failed' | null>(null)
+  useEffect(() => {
+    if (following && followerUi === null)
+      loadFollowerUi().then(setFollowerUi, () => setFollowerUi('failed'))
+  }, [following, followerUi])
+  const followerReady = followerUi !== null && followerUi !== 'failed' ? followerUi : null
   const tick = useMew((s) => s.tick)
   const activity = useMew((s) => s.activity)
   const interruption = useMew((s) => s.interruption)
@@ -93,7 +117,13 @@ export default function App() {
     >
       {/* a following tab's line takes its own band above the pages, so it
           covers nothing they show (task 77) */}
-      {hydrated && following && <FollowerLine />}
+      {hydrated &&
+        following &&
+        (followerReady ? (
+          <followerReady.FollowerLine />
+        ) : followerUi === 'failed' ? (
+          <FollowerFallback />
+        ) : null)}
       <Preloader
         className="min-h-0 flex-1"
         loading={!hydrated}
@@ -114,8 +144,14 @@ export default function App() {
                 still lands on a calm fallback, never a white screen */}
             <ErrorBoundary variant="full" label="mew">
               {/* a following tab shows the week and leaves it to the tab
-                  that writes it: its pages scroll, and take no tap or key */}
-              <FollowerPages following={following}>
+                  that writes it: its pages scroll, and take no tap or key.
+                  One element either way, so taking or losing the seat keeps
+                  the pages mounted (and scrolled) */}
+              <div
+                style={{ display: 'contents' }}
+                data-following={following || undefined}
+                {...(following ? (followerReady?.readOnly ?? { inert: true }) : {})}
+              >
                 {page === 'week' ? (
                   <MainPage />
                 ) : page === 'inbox' ? (
@@ -131,7 +167,7 @@ export default function App() {
                     </Suspense>
                   </ErrorBoundary>
                 )}
-              </FollowerPages>
+              </div>
             </ErrorBoundary>
           </>
         )}

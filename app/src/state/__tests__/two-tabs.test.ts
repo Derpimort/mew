@@ -33,6 +33,10 @@ const slow = vi.hoisted(() => ({
   next: null as Promise<void> | null,
   tab: null as number | null,
   importing: null as { until: Promise<void>; reached: boolean } | null,
+  /** hold every write of tab `tab` before it reaches storage until `until` */
+  writes: null as { tab: number; until: Promise<void>; reached: boolean } | null,
+  /** the next launch read of tab `tab` fails */
+  failRead: null as number | null,
 }))
 /* the brain both tabs reach, and what each tab asked of it and wrote to its
    outbox ledger. A tab's ports are made as its store module loads, so they
@@ -70,7 +74,34 @@ function ownStorage() {
         const port = mod.createDexieStorage()
         return {
           ...port,
+          ...Object.fromEntries(
+            (
+              [
+                'putBlocks',
+                'deleteBlocks',
+                'putChat',
+                'deleteChat',
+                'putSettings',
+                'putMemory',
+                'deleteMemory',
+              ] as const
+            ).map((key) => [
+              key,
+              async (...a: unknown[]) => {
+                const held = slow.writes?.tab === tab ? slow.writes : null
+                if (held) {
+                  held.reached = true
+                  await held.until
+                }
+                return (port[key] as (...x: unknown[]) => Promise<unknown>)(...a)
+              },
+            ])
+          ),
           load: async () => {
+            if (slow.failRead === tab) {
+              slow.failRead = null
+              throw new Error('the disk did not answer')
+            }
             const held = slow.tab === null || slow.tab === tab ? slow.next : null
             if (held) slow.next = slow.tab = null
             const loaded = await port.load()
@@ -373,6 +404,8 @@ beforeEach(async () => {
   br.stamp = 0
   slow.next = slow.tab = null
   slow.importing = null
+  slow.writes = null
+  slow.failRead = null
   toasts.length = 0
   await new Promise<void>((done) => {
     const req = indexedDB.deleteDatabase('mew')
@@ -504,6 +537,29 @@ describe('two-tabs: one writer per profile', () => {
     expect(cal.created).toBe(pushed)
   })
 
+  it('a tab whose seat moved before it heard makes no calendar write, and says nothing of it', async () => {
+    await profile({
+      googleClientId: 'client-test',
+      calendars: [
+        { id: CAL, name: 'Work', who: 'me', provider: 'google', kind: 'live', defaultTag: 'work' },
+      ],
+      matrix: { [CAL]: { work: 'details', private: 'hidden', health: 'hidden' } },
+    })
+    const a = await openTab()
+    const b = await openTab()
+    /* another page takes the seat in storage, and A has not heard */
+    await (await elsewhere()).claim('any', 'elsewhere')
+    await a.getState().syncNow()
+    await landed()
+    expect(cal.listed, 'A read the calendar').toBeGreaterThan(0)
+    expect(cal.created, 'A created no event').toBe(0)
+    /* A follows and gives its lock back: B, queued for it, writes now */
+    await until(() => a.getState().writerSeat === 'follower', 'A follows')
+    await until(() => b.getState().writerSeat === 'writer', 'B writes')
+    expect(a.getState().syncError).toBeNull()
+    expect(a.getState().seatLostWrite, 'a sync is no change of the owner’s').toBe(false)
+  })
+
   it('take over: the follower becomes the writer and the old writer re-reads storage', async () => {
     await profile()
     const a = await openTab()
@@ -518,7 +574,7 @@ describe('two-tabs: one writer per profile', () => {
     /* the receipts A wrote offer "undo that", which B cannot keep: B says
        once what its undo reaches, in the chat both tabs show */
     const line =
-      /This tab writes your week now\. "undo that" reaches the changes made in this tab\./
+      /This tab writes your week now\. "undo that" reaches the changes made in this tab since it took over\./
     expect(b.getState().chat.at(-1)?.body).toMatch(line)
     /* (the clock here stands still, so A's read orders it among A's own
        receipts of the same instant: in A it is somewhere, not last) */
@@ -695,6 +751,99 @@ describe('two-tabs: one writer per profile', () => {
     await a.getState().takeOverHere()
     expect(a.getState().writerSeat).toBe('writer')
     expect(a.getState().seatLostWrite).toBe(false)
+  })
+})
+
+describe('two-tabs: the line follows the write that was refused (M2, H11)', () => {
+  /* the owner's tap, or a pass (the brief at its time), in A; its writes
+     come back refused before A hears of the move, or after */
+  const owner = (a: Store) => a.getState().toggleComplete('review')
+  const pass = (a: Store) => {
+    vi.setSystemTime(at(9))
+    a.getState().tick()
+  }
+  it.each([
+    ['the owner’s tap', 'before A hears', true, owner],
+    ['the owner’s tap', 'after A heard', true, owner],
+    ['a pass (the brief)', 'before A hears', false, pass],
+    ['a pass (the brief)', 'after A heard', false, pass],
+  ] as const)('%s refused %s: the lost-change line shows: %s', async (_w, when, line, write) => {
+    await profile({ briefMin: 8 * 60 + 30 })
+    const a = await openTab()
+    const b = await openTab()
+    if (when === 'before A hears') {
+      await (await elsewhere()).claim('any', 'elsewhere')
+      write(a)
+    } else {
+      /* A's writes wait on the disk; meanwhile B takes the seat and A hears */
+      let answer = () => {}
+      slow.writes = {
+        tab: tabNo.get(a)!,
+        until: new Promise<void>((r) => (answer = r)),
+        reached: false,
+      }
+      write(a)
+      await until(() => slow.writes?.reached === true, "A's write waits on the disk")
+      await b.getState().takeOverHere()
+      await until(() => a.getState().writerSeat === 'follower', 'A follows')
+      answer()
+    }
+    await landed()
+    await until(() => a.getState().writerSeat === 'follower', 'A follows')
+    const kept = await stored()
+    expect(kept.blocks.find((x) => x.id === 'review')?.status, 'nothing of A landed').toBe('open')
+    /* (B, the writer now, may say the brief itself) */
+    expect(kept.chat.filter((m) => m.nudgeType === 'morning-brief').length).toBeLessThanOrEqual(1)
+    expect(a.getState().seatLostWrite).toBe(line)
+  })
+})
+
+describe('two-tabs: a take-over whose launch read fails (M1), and the line it leaves', () => {
+  it('the launch read fails during "use MEW here": the tab is not shown as the writer, writes nothing, and a tap reads again', async () => {
+    await profile()
+    const a = await openTab()
+    const b = await openTab()
+    slow.failRead = tabNo.get(b)!
+    await b.getState().takeOverHere()
+    await until(() => a.getState().writerSeat === 'follower', 'A follows')
+    expect(b.getState().writerSeat, 'B is not shown as the writer').toBe('follower')
+    expect(b.getState().seatReadFailed, "B's line says its week did not read").toBe(true)
+    b.getState().toggleComplete('review')
+    await landed()
+    expect((await stored()).blocks.find((x) => x.id === 'review')?.status).toBe('open')
+    /* the tap reads again, and B writes */
+    await b.getState().takeOverHere()
+    expect(b.getState().writerSeat).toBe('writer')
+    expect(b.getState().seatReadFailed).toBe(false)
+    b.getState().toggleComplete('review')
+    await landed()
+    expect((await stored()).blocks.find((x) => x.id === 'review')?.status).toBe('done')
+  })
+
+  it('swaps back and forth leave one take-over line until the owner writes past it', async () => {
+    await profile()
+    const a = await openTab()
+    const b = await openTab()
+    const line = (chat: ChatMessage[]) =>
+      chat.filter((m) => /^This tab writes your week now/.test(m.body))
+    for (const [to, from] of [
+      [b, a],
+      [a, b],
+      [b, a],
+    ] as const) {
+      await to.getState().takeOverHere()
+      await until(() => from.getState().writerSeat === 'follower', 'the other follows')
+      await landed()
+    }
+    expect(line((await stored()).chat)).toHaveLength(1)
+    expect((await stored()).chat.at(-1)?.body).toMatch(/^This tab writes your week now/)
+    /* the owner writes past it: the next take-over says it again, below */
+    await b.getState().speak('hello')
+    await landed()
+    await a.getState().takeOverHere()
+    await until(() => b.getState().writerSeat === 'follower', 'B follows')
+    await landed()
+    expect(line((await stored()).chat)).toHaveLength(2)
   })
 })
 
