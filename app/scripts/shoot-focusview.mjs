@@ -1260,12 +1260,29 @@ const onScreen = (locator) =>
   })
 const sideways = () =>
   page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)
+/* two frames after a resize or a tap, past the switch's 0.18 s transition, so a
+   shot shows the painted state (the first run's tour shot was a black frame) */
+const painted = async () => {
+  await page.evaluate(
+    () => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)))
+  )
+  await page.waitForTimeout(250)
+}
 await page.setViewportSize({ width: 520, height: 360 })
+await painted()
 const tourCard = page.locator('.ob-card')
 assert(await onScreen(tourCard), 'the tour card fits the window at 520x360')
 const tourNext = page.locator('.ob-nav button').last()
 await tourNext.scrollIntoViewIfNeeded()
 assert(await onScreen(tourNext), "the tour's next tap is in reach at 520x360")
+assert(
+  await tourCard.evaluate((card) => {
+    const box = card.getBoundingClientRect()
+    return card.contains(document.elementFromPoint(box.left + box.width / 2, box.top + 40))
+  }),
+  'the tour card is what the window shows at 520x360'
+)
+await painted()
 await page.screenshot({ path: path.join(outDir, 'minimum-onboarding.png') })
 await configure(page, { hasSeenOnboarding: true })
 await page.waitForSelector('.ob-scrim', { state: 'detached' })
@@ -1284,6 +1301,7 @@ await page.setViewportSize({ width: 1000, height: 740 })
 await weekRoom
   .waitFor({ state: 'visible' })
   .catch(() => assert(false, 'the Week at 1000x740 (548 px of stage) says Focus fits'))
+await painted()
 await page.screenshot({ path: path.join(outDir, 'minimum-week-1000.png') })
 await page.setViewportSize({ width: 520, height: 360 })
 await weekRoom
@@ -1294,12 +1312,19 @@ assert(
   'the line, word for word'
 )
 assert(await onScreen(weekRoom), 'the line is on screen at 520x360')
+await painted()
 await page.screenshot({ path: path.join(outDir, 'minimum-week.png') })
 await weekRoom.getByRole('button', { name: 'Focus view', exact: true }).click()
 await page
   .waitForSelector('.focus-view[data-mode="panel"][data-minimised="true"]')
   .catch(() => assert(false, "the line's tap opens Focus, the minimised strip"))
 assert((await weekRoom.count()) === 0, 'Focus shows no line')
+assert(
+  (await page.getByRole('button', { name: 'Focus', exact: true }).getAttribute('aria-pressed')) ===
+    'true',
+  'the switch reads Focus'
+)
+await painted()
 await page.screenshot({ path: path.join(outDir, 'minimum-focus.png') })
 await page.getByRole('button', { name: 'settings', exact: true }).click()
 await page.waitForSelector('.set-card', { state: 'visible' })
@@ -1311,6 +1336,7 @@ assert(
 )
 const settingsSideways = await sideways()
 assert(settingsSideways <= 0, `Settings at 520x360 scrolls ${settingsSideways} px sideways`)
+await painted()
 await page.screenshot({ path: path.join(outDir, 'minimum-settings.png') })
 
 await csp.assertNone('the whole focus proof')
