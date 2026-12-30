@@ -52,6 +52,13 @@ const forms: Record<keyof typeof backupLines | keyof typeof heldLines, () => str
   putBackCopyOutOfReach: () => [
     backupLines.putBackCopyOutOfReach('Documents/MEW/mew-backup-before-put-back.json'),
   ],
+  /* task 77 (H8): the words another tab shows for a way back it holds no copy of */
+  tabKeptThere: () => [backupLines.tabKeptThere],
+  askKeptThere: () => [backupLines.askKeptThere],
+  restoreTapThere: () => [backupLines.restoreTapThere],
+  restoreKeptThere: () => [backupLines.restoreKeptThere],
+  bringBackThere: () => [backupLines.bringBackThere],
+  putBackThere: () => [backupLines.putBackThere],
 }
 
 describe('what MEW says about this device and its backups is positive', () => {
