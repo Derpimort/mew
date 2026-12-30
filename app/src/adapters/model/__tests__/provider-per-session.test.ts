@@ -31,13 +31,20 @@ const exec = { listBlocks: () => 'today: 9:00 paperwork' } as unknown as ToolExe
 
 /* the provider packages this test's module graph imported, in order */
 let requested: string[] = []
+/* the provider packages a row's turn finds missing (their chunk did not arrive) */
+let refused = new Set<string>()
 
 beforeEach(() => {
   /* a fresh graph per row, so each package's first import is this row's */
   vi.resetModules()
   requested = []
+  refused = new Set()
+  /* One mock per package, which a row steers through `refused`. Vitest resolves
+     a row's queued mocks side by side and registers each as its path resolves,
+     so a row's own doMock of a package could land before this one and lose. */
   for (const name of PROVIDERS)
     vi.doMock(name, async (importOriginal) => {
+      if (refused.has(name)) throw new Error('the provider chunk did not load')
       requested.push(name)
       return importOriginal()
     })
@@ -179,9 +186,7 @@ describe('a keyed session downloads its own provider and no other (PERF 4)', () 
      no request to the provider. The store's chain then hands the turn to the
      next adapter, as it does when the adapter's own chunk fails. */
   it("a provider package that fails to load fails the turn's first step, with nothing said or sent", async () => {
-    vi.doMock('@ai-sdk/anthropic', () => {
-      throw new Error('the provider chunk did not load')
-    })
+    refused.add('@ai-sdk/anthropic')
     const fetchSpy = vi.fn(async () => anthropicReply('Paperwork is at 9:00.'))
     vi.stubGlobal('fetch', fetchSpy)
     const { createAiAdapter } = await import('../aiAdapter')
