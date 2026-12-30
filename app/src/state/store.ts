@@ -124,9 +124,11 @@ import {
   brainRecordsStatus,
   brainRecordsWanted,
   createBrainSync,
+  mergedSlice,
   setBrainRecords,
   type BrainAdoption,
   type BrainMove,
+  type DaySlice,
   type LedgerTimes,
 } from './brainSync'
 import type { BrainPage, BrainPort } from '../adapters/brain/types'
@@ -490,6 +492,24 @@ const brainChunk = lazyBrain(
 const brain: BrainPort = brainChunk.port
 /** brain-on truth for the store's own gates — same ranking the port reads */
 const brainOn = () => effectiveBrain(useMew.getState().settings).on
+/** A merged read of one slice of memory (a day, a week) applied to the
+    store and to storage: the rows it now holds are written, the rows it
+    dropped are deleted. False when it is as it was. */
+async function mergeInto(
+  inSlice: (event: MemoryEvent) => boolean,
+  merged: MemoryEvent[],
+  slice?: DaySlice
+): Promise<boolean> {
+  const current = useMew.getState().memory
+  const next = mergedSlice(current, inSlice, merged, slice)
+  if (!next) return false
+  useMew.setState({ memory: [...current.filter((event) => !inSlice(event)), ...next.events] })
+  await storage.putMemory(next.events)
+  const kept = new Set(next.events.map((event) => event.id))
+  const removed = next.before.filter((event) => !kept.has(event.id)).map((event) => event.id)
+  if (removed.length) await storage.deleteMemory(removed)
+  return true
+}
 /* the brain outbox (MEMORY S3): with brainRecords on, every memory write
    lands with its dirty mark in one local transaction and the drain sends the
    page. Off (today), memory writes go exactly where they always went. */
@@ -503,46 +523,15 @@ const records = createBrainSync({
     return `${b.url}|${b.token}|${s.brainSidecar}`
   },
   memory: () => useMew.getState().memory,
-  mergeEvents: async (day, merged) => {
-    /* The day keeps only its own events. A row of another kind or day, or
-       one reusing the id of a row kept elsewhere (a rule, a forget, another
-       day's event), is not its to write: storage keeps one row per id. */
-    const inDay = (event: MemoryEvent) => isDayEvent(event) && event.dayKey === day
-    const current = useMew.getState().memory
-    const elsewhere = new Set(current.filter((event) => !inDay(event)).map((event) => event.id))
-    const events = merged.filter((event) => inDay(event) && !elsewhere.has(event.id))
-    const before = current.filter(inDay)
-    if (
-      before.length === events.length &&
-      before.every((event, i) => JSON.stringify(event) === JSON.stringify(events[i]))
-    )
-      return false
-    useMew.setState({ memory: [...current.filter((event) => !inDay(event)), ...events] })
-    await storage.putMemory(events)
-    const kept = new Set(events.map((event) => event.id))
-    const removed = before.filter((event) => !kept.has(event.id)).map((event) => event.id)
-    if (removed.length) await storage.deleteMemory(removed)
-    return true
-  },
-  mergeSummaries: async (week, merged) => {
-    const current = useMew.getState().memory
-    const inWeek = (event: MemoryEvent) =>
-      event.kind === 'weekly_summary' && isoWeekKey(event.dayKey) === week
-    const elsewhere = new Set(current.filter((event) => !inWeek(event)).map((event) => event.id))
-    const events = merged.filter((event) => inWeek(event) && !elsewhere.has(event.id))
-    const before = current.filter(inWeek)
-    if (
-      before.length === events.length &&
-      before.every((event, i) => JSON.stringify(event) === JSON.stringify(events[i]))
-    )
-      return false
-    useMew.setState({ memory: [...current.filter((event) => !inWeek(event)), ...events] })
-    await storage.putMemory(events)
-    const kept = new Set(events.map((event) => event.id))
-    const removed = before.filter((event) => !kept.has(event.id)).map((event) => event.id)
-    if (removed.length) await storage.deleteMemory(removed)
-    return true
-  },
+  /* the day keeps only its own events, the week its own summaries
+     (mergedSlice) */
+  mergeEvents: (day, merged, slice) =>
+    mergeInto((event) => isDayEvent(event) && event.dayKey === day, merged, slice),
+  mergeSummaries: (week, merged) =>
+    mergeInto(
+      (event) => event.kind === 'weekly_summary' && isoWeekKey(event.dayKey) === week,
+      merged
+    ),
   reconciled: () => backupToDisk(),
   /* DS-1: while a seeded boot's restore offer is open on the untouched seed,
      the brain waits: no page is read into or sent from the demo week */
