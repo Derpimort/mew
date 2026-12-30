@@ -358,13 +358,17 @@ describe('task 161: "every <day>" reads as the series, in parse', () => {
   })
 
   /* round 3 (B1): "repeat" is the series chip's verb: a line that names no
-     series reads as before it (each of these waited in the inbox) */
-  it.each(['repeat that', 'repeat last week', 'repeat yesterday', 'repeat the quiz at 3pm'])(
-    '"%s" names no series, so it waits in the inbox, as before',
-    (ask) => {
-      expect(parseCommand(ask, now)).toMatchObject({ kind: 'capture' })
-    }
-  )
+     series MEW makes reads as before it (each of these waited in the inbox) */
+  it.each([
+    'repeat that',
+    'repeat last week',
+    'repeat yesterday',
+    'repeat the quiz at 3pm',
+    /* a repeat MEW does not make is no series either */
+    'repeat rent every month',
+  ])('"%s" names no series, so it waits in the inbox, as before', (ask) => {
+    expect(parseCommand(ask, now)).toMatchObject({ kind: 'capture' })
+  })
 
   /* round 3 (Y1): a number word, an ordinal, or "each" reads as the series too */
   it.each([

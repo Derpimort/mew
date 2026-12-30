@@ -87,8 +87,8 @@ export function workThing(match: string, prefs: readonly PrefPayload[] = []): bo
 }
 
 /* task 161: "every wednesday", "every mon and thu", "every day", "every
-   weekday", "every other week", "every 2 weeks": the place repeats, and the
-   words are never part of its title. Round 2: the series is offered before it
+   weekday", "every other week", "every 2 weeks", "every second week", "each
+   wednesday": the place repeats, and the words are never part of its title. Round 2: the series is offered before it
    is made ("repeat …" makes it), "for 4 weeks", "for 10 days" and "this week"
    bound it, "every" leading a title is the title's, and "every month" or
    "every year" leaves the title and the block is held once. */
@@ -96,10 +96,6 @@ const EVERY_WD =
   '(monday|tuesday|wednesday|thursday|friday|saturday|sunday|mon|tues?|wed|thu(?:rs?)?|fri|sat|sun)s?\\b'
 const EVERY_UNIT =
   '(day|morning|evening|night|afternoon|weekday|weekend|week|fortnight|month|year)s?\\b'
-const EVERY = new RegExp(
-  `\\bevery\\s+(?:(other|\\d+)\\s+)?(?:${EVERY_UNIT}|${EVERY_WD}(?:\\s*(?:,|and|&)\\s*${EVERY_WD})*)`,
-  'i'
-)
 const COUNT_WORDS = [
   'a',
   'one',
@@ -115,6 +111,12 @@ const COUNT_WORDS = [
   'eleven',
   'twelve',
 ]
+/* round 3: "every second week" is every two weeks */
+const ORDINALS = ['second', 'third', 'fourth', 'fifth', 'sixth']
+const EVERY = new RegExp(
+  `\\b(?:every|each)\\s+(?:(other|\\d+|${[...COUNT_WORDS.slice(2), ...ORDINALS].join('|')})\\s+)?(?:${EVERY_UNIT}|${EVERY_WD}(?:\\s*(?:,|and|&)\\s*${EVERY_WD})*)`,
+  'i'
+)
 const BOUND =
   /\s+(?:for\s+(\d+|an?|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)\s+(weeks?|days?|times?)|this\s+week)\b/i
 const WD_NAMES: Record<string, string> = {
@@ -148,13 +150,22 @@ function everyRepeat(rest: string, now: Date): Every | null {
     .replace(/\s*&\s*/g, ' and ')
     .replace(/\s+/g, ' ')
     .toLowerCase()
+    .replace(/^each/, 'every')
     .replace(
       /(monday|tuesday|wednesday|thursday|friday|saturday|sunday)/g,
       (d) => d[0].toUpperCase() + d.slice(1)
     )
   const unit = m[2]?.toLowerCase()
   if (unit === 'month' || unit === 'year') return { words, say }
-  const n = m[1] == null ? 1 : /other/i.test(m[1]) ? 2 : Math.max(1, Math.min(52, +m[1]))
+  const w = m[1]?.toLowerCase()
+  const n =
+    w == null
+      ? 1
+      : w === 'other'
+        ? 2
+        : ORDINALS.includes(w)
+          ? ORDINALS.indexOf(w) + 2
+          : Math.max(1, Math.min(52, COUNT_WORDS.includes(w) ? COUNT_WORDS.indexOf(w) : +w))
   const b = rest.match(BOUND)
   const k = b?.[1]
     ? /^\d+$/.test(b[1])
@@ -2014,10 +2025,14 @@ function parseCommandInner(text: string, now: Date): ScheduleIntent {
        — and verb-less asks whose cues make the intent unmistakable:
        "swap iphone 3h in the background due 1pm" (duration + background/due) */
     const st = readStated(clause, now)
-    const blockM = st.rest
+    const verbM = st.rest
       .trim()
       .toLowerCase()
       .match(/^(block|schedule|add|hold|plan|repeat)(?:\s+(.+))?$/)
+    /* round 3: "repeat" is the series chip's verb, so a line that names no
+       series ("repeat that") reads as it did before the verb */
+    const blockM =
+      verbM?.[1] === 'repeat' && !everyRepeat(verbM[2] ?? '', now)?.rrule ? null : verbM
     /* a stated range, or a time with its length ("1h at 2pm paperwork"), is
        a block too, said without the verb */
     const cueM =
