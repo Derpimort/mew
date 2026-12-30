@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, type CSSProperties } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, type CSSProperties } from 'react'
 import type { Block } from '../../domain/types'
 import { fmtDow, fmtTime } from '../../domain/time'
 import { isAllDay, isBackground } from '../../domain/week'
@@ -12,10 +12,7 @@ import {
   type FocusLit,
 } from './focusLink'
 import { numeralBoxes, placeReveal, REVEAL_PAD_X } from './revealPlacement'
-
-/** A block id as a CSS string literal's content. */
-const cssString = (value: string) =>
-  value.replace(/["\\\n]/g, (char) => `\\${char.charCodeAt(0).toString(16)} `)
+import { ownCalloutRule, setRevealRule } from './revealSheet'
 
 type DialLabels = ReadonlyMap<string, { x: number; y: number; right: boolean }>
 
@@ -73,6 +70,23 @@ function DialTextOverlay({
     })
   }, [dialScale, labels, textMode, timeNoteFor, vis])
   const litReveal = lit && reveals.some(({ block }) => block.id === lit.id) ? lit.id : null
+  const revealRef = useRef<HTMLDivElement>(null)
+  /* while a reveal shows, the lit block's resting callout hides and the callouts
+     a pointer over the dial brings up step back, so no fragment of a neighbour
+     peeks out beside the chip (at rest they stay hidden). An attribute on the
+     stage for focus.css's step-back and one CSSOM rule for the own callout: the
+     shipped CSP refuses a <style> element, and a hover writes nothing into the
+     dial's svg. A layout effect, so both land in the frame the chip shows. */
+  useLayoutEffect(() => {
+    if (!litReveal) return
+    const stage = revealRef.current?.closest<HTMLElement>('.nx-stage') ?? null
+    if (stage) stage.dataset.revealLit = 'true'
+    setRevealRule(ownCalloutRule(litReveal))
+    return () => {
+      if (stage) stage.dataset.revealLit = 'false'
+      setRevealRule(null)
+    }
+  }, [litReveal])
 
   return (
     <>
@@ -109,17 +123,7 @@ function DialTextOverlay({
           its details, Escape to let the centre task run in the background.
         </span>
       </div>
-      <div className="focus-dial-reveal" aria-hidden="true">
-        {/* while a reveal shows, the lit block's resting callout hides, and the
-            callouts a pointer over the dial brings up step back, so no fragment of
-            a neighbour peeks out beside the chip (at rest they stay hidden). A rule
-            outside the dial's svg: a hover writes nothing into it. */}
-        <style>
-          {litReveal
-            ? `.nx-stage[data-dial-hover='true'] .pri-lbl{opacity:0.22!important}` +
-              `.nx-stage .pri-lbl[data-block-id="${cssString(litReveal)}"]{opacity:0!important}`
-            : ''}
-        </style>
+      <div ref={revealRef} className="focus-dial-reveal" aria-hidden="true">
         {reveals.map(({ block, time, right, place }) => (
           <span
             key={block.id}

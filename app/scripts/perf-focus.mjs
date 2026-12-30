@@ -1,6 +1,7 @@
 import { chromium } from 'playwright-core'
 import { findChromium } from './lib/chromium.mjs'
 import { clockUrl } from './lib/shootClock.mjs'
+import { watchCsp } from './lib/cspWatch.mjs'
 
 const base = process.argv[2] ?? 'http://localhost:5199'
 const browser = await chromium.launch({ executablePath: findChromium(), args: ['--disable-gpu'] })
@@ -78,6 +79,7 @@ await page.addInitScript(() => {
   requestAnimationFrame(frame)
 })
 
+const csp = await watchCsp(page, base)
 await page.goto(clockUrl(base, '9:40'))
 await page.waitForSelector('.nx-stage > svg', { state: 'attached' })
 await page.evaluate(() => {
@@ -285,6 +287,7 @@ result.resize = {
   ).toFixed(1),
 }
 console.log(JSON.stringify(result, null, 2))
+await csp.assertNone('the hover sweep')
 if (controlDialCommits === 0) throw new Error('dial-commit positive control did not register')
 if (controlSvgMutations === 0) throw new Error('SVG-mutation positive control did not register')
 if (result.dialCommits !== 0) throw new Error(`FocusOrbit committed ${result.dialCommits} times`)

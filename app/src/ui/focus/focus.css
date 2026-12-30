@@ -425,6 +425,12 @@
   opacity: var(--dial-rest-opacity, 0.6);
   pointer-events: auto;
 }
+/* while a reveal chip shows, the callouts a pointer over the dial brings up step
+   back, so no fragment peeks out beside the chip. DialOverlay sets the stage's
+   data-reveal-lit; the lit block's own callout hides through revealSheet.ts */
+.nx-stage[data-dial-hover='true'][data-reveal-lit='true'] .pri-lbl {
+  opacity: 0.22 !important;
+}
 .nx-stage[data-dial-hover='true'] .pri-demote {
   opacity: 1 !important;
 }

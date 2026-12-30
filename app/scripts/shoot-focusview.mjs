@@ -3,6 +3,7 @@ import { mkdirSync } from 'node:fs'
 import path from 'node:path'
 import { findChromium } from './lib/chromium.mjs'
 import { clockUrl, SHOOT_DATE } from './lib/shootClock.mjs'
+import { watchCsp } from './lib/cspWatch.mjs'
 
 const base = process.argv[2] ?? 'http://localhost:5199'
 const outDir = path.resolve('shots/latest')
@@ -14,6 +15,7 @@ const assert = (condition, message) => {
 const browser = await chromium.launch({ executablePath: findChromium(), args: ['--disable-gpu'] })
 const page = await browser.newPage({ viewport: { width: 1440, height: 900 } })
 page.on('pageerror', (error) => console.log('PAGE ERROR:', error.message))
+const csp = await watchCsp(page, base)
 await page.goto(clockUrl(base, '9:40'))
 await page.waitForSelector('.nx-stage')
 await page.evaluate(() => window.__mewConfigure?.({ hasSeenOnboarding: true }))
@@ -60,6 +62,7 @@ for (let index = 0; index < arcCount; index++) {
   await page.locator('.nx-card.center .cx').click()
   await page.waitForSelector('.nx-card.center', { state: 'detached' })
 }
+await csp.assertNone('the arc clicks')
 
 const labelBounds = await page.locator('.pri-lbl').evaluateAll((labels) =>
   labels.map((label) => {
@@ -257,6 +260,13 @@ const revealClearance = async (where) => {
           opacity: getComputedStyle(reveal).opacity,
           opaque: background.length === 3 || background[3] === 1,
           restingOpacity: resting ? getComputedStyle(resting).opacity : null,
+          /* the other callouts a pointer brings up step back (focus.css, data-reveal-lit) */
+          brightestNeighbour: Math.max(
+            0,
+            ...[...document.querySelectorAll('.pri-lbl')]
+              .filter((label) => label.dataset.blockId !== id)
+              .map((label) => Number(getComputedStyle(label).opacity))
+          ),
           /* callouts hidden at rest (opacity 0 on the element) must stay hidden */
           surfaced: [...document.querySelectorAll('.pri-lbl')]
             .filter(
@@ -275,6 +285,11 @@ const revealClearance = async (where) => {
         state.restingOpacity === null || state.restingOpacity === '0',
         `${label}: its resting callout hides under the reveal (${state.restingOpacity})`
       )
+      if (how === 'hover')
+        assert(
+          state.brightestNeighbour <= 0.25,
+          `${label}: the other callouts step back (brightest ${state.brightestNeighbour})`
+        )
       if (how === 'keyboard')
         assert(
           state.surfaced.length === 0,
@@ -296,6 +311,7 @@ const revealClearance = async (where) => {
   )
 }
 await revealClearance('1440x900 9:40')
+await csp.assertNone('every reveal at 1440x900')
 
 /* A hover over another arc and away hands the readout back to the keyboard. */
 await page.locator('.nx-stage path[role="button"][aria-label^="Reply to Sam"]').focus()
@@ -618,6 +634,7 @@ const navOverlaps = await page.locator('.navlink').evaluateAll((links) => {
 })
 assert(navOverlaps === 0, 'side layout keeps nav links off the now panel')
 await revealClearance('1920x1080 side 12:12')
+await csp.assertNone('every reveal at 1920x1080')
 await page.screenshot({ path: path.join(outDir, 'focusview-side.png') })
 
 await page.setViewportSize({ width: 1440, height: 900 })
@@ -973,8 +990,56 @@ await page.evaluate(() => window.__mewConfigure?.({ hasSeenOnboarding: false }))
 await page.waitForSelector('.ob-scrim', { state: 'visible' })
 await page.screenshot({ path: path.join(outDir, 'focusmode-onboarding-narrow.png') })
 
+await csp.assertNone('the whole focus proof')
+
+/* A webview without constructed sheets (older macOS and Linux) gets the own-
+   callout rule through one CSSOM insertRule: hover the current block's arc and
+   its resting callout hides; leave and it comes back. */
+const legacy = await browser.newPage({ viewport: { width: 1440, height: 900 } })
+const legacyCsp = await watchCsp(legacy, base)
+await legacy.addInitScript(() => {
+  delete Document.prototype.adoptedStyleSheets
+})
+await legacy.goto(clockUrl(base, '9:40'))
+await legacy.waitForSelector('.nx-stage')
+await legacy.evaluate(() => window.__mewConfigure?.({ hasSeenOnboarding: true }))
+await legacy.waitForSelector('.ob-scrim', { state: 'detached', timeout: 5000 }).catch(() => {})
+await legacy.waitForTimeout(1400)
+assert(
+  !(await legacy.evaluate(() => 'adoptedStyleSheets' in document)),
+  'the legacy page has no constructed sheets'
+)
+const deckLabel = legacy.locator('.pri-lbl', { hasText: 'Q3 deck' }).first()
+const deckOpacity = () => deckLabel.evaluate((label) => getComputedStyle(label).opacity)
+assert((await deckOpacity()) !== '0', 'the current block’s callout shows at rest')
+const deckPoint = await arcPoint(
+  legacy.locator('.nx-stage > svg path[role="button"][aria-label^="Q3 deck"]')
+)
+await legacy.mouse.move(deckPoint.x, deckPoint.y)
+await legacy
+  .waitForFunction(
+    () =>
+      getComputedStyle(
+        [...document.querySelectorAll('.pri-lbl')].find((label) =>
+          label.textContent.includes('Q3 deck')
+        )
+      ).opacity === '0'
+  )
+  .catch(() => assert(false, 'without constructed sheets the own callout still hides'))
+await legacy.mouse.move(2, 2)
+await legacy.waitForFunction(
+  () =>
+    getComputedStyle(
+      [...document.querySelectorAll('.pri-lbl')].find((label) =>
+        label.textContent.includes('Q3 deck')
+      )
+    ).opacity !== '0'
+)
+await legacyCsp.assertNone('the insertRule fallback')
+await legacy.close()
 console.log(
   `focus view: ${arcCount} arcs clickable · panel name/range/time left · NOW visible · ` +
-    `${keyboard.length} keyboard rows · short windows + side nav + initial scroll + text size → ${outDir}`
+    `${keyboard.length} keyboard rows · short windows + side nav + initial scroll + text size · ` +
+    `CSP ${csp.policy ? 'served, 0 violations' : 'not served (dev server)'} → ${outDir}`
 )
 await browser.close()
