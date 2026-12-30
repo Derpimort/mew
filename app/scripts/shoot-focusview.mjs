@@ -1388,6 +1388,12 @@ await configure(ghostPage, { hasSeenOnboarding: true })
 await ghostPage.waitForSelector('.ob-scrim', { state: 'detached', timeout: 5000 }).catch(() => {})
 const useDay = ghostPage.locator(`${PROPOSAL_CHIPS} button`, { hasText: 'use this day' }).last()
 await useDay.waitFor({ timeout: 5000 })
+/* the chat holds still from here: the engine's later nudges (a learn offer, a
+   right-size) posted mid-hover once, the chat scrolled to them, and the chip
+   moved out from under the still pointer, which took the picture away as a
+   real pointer's leave does. Quiet hours over the proof's clock queue them
+   (only the store reads quiet hours: what MEW posts, and when) */
+await configure(ghostPage, { quietHours: { startMin: 9 * 60, endMin: 23 * 60 } })
 const noGhosts = () =>
   ghostPage.waitForFunction(() => !document.querySelector('[data-ghost]'), null, { timeout: 3000 })
 const away = async () => {
