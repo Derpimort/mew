@@ -3883,10 +3883,15 @@ describe("DS-1: a seeded boot keeps the owner's backup", () => {
     const theirs = ownWeek()
     await seededBoot(theirs)
     const first = nudges('restore')[0]
-    /* the owner plans in the demo week without tapping, and closes MEW */
+    /* the owner plans in the demo week without tapping, and closes MEW: a
+       way out keeps a held disk as it is (task 188, one hold rule) */
     await say('block 1h for spec review today at 15')
     await closeWindow()
-    /* act: the offered backup is kept first, then this week is backed up */
+    expect(desktopFake.ops).toEqual([])
+    expect(useMew.getState().settings.backupHold).toBe('offer')
+    /* act, at the backup's 30 s timer: the offered backup is kept first, then
+       this week is backed up */
+    await vi.advanceTimersByTimeAsync(31_000)
     expect(desktopFake.kept).toEqual([theirs])
     expect(desktopFake.ops).toEqual(['keep', 'write'])
     expect(

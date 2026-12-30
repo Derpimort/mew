@@ -1548,7 +1548,7 @@ describe('DS-1 through the one door: a put-back imports as a restore does', () =
        it, then writes */
     h.readFails = false
     useMew.getState().capture('Water the plants')
-    await closeWindow()
+    await run(31_000) // the backup's 30 s timer
     expect(h.ops.filter((op) => op !== 'dated')).toEqual(['keep', 'write'])
     expectOwedCopyOffered()
   })
@@ -2478,6 +2478,14 @@ describe("task 113 — this device's machine keys, through every door", () => {
       for (const c of h.closers) if (c.dirty()) void c.flush()
     }
   }
+  /* the backup's 30 s timer comes while it lands. A way out under a hold
+     writes nothing new (task 188), so a backup asked in the window while a
+     hold stands comes from the timer */
+  const timerInWindow = () => {
+    h.inWindow = async () => {
+      vi.advanceTimersByTime(31_000)
+    }
+  }
   /* what the disk did from here on: what it kept, and in what order */
   const fromHere = () => {
     const [kept, ops] = [h.kept.length, h.ops.length]
@@ -2492,7 +2500,7 @@ describe("task 113 — this device's machine keys, through every door", () => {
     h.readFails = false
     const disk = fromHere()
     useMew.getState().capture('Call the dentist')
-    flushInWindow()
+    timerInWindow()
     await useMew.getState().importData(withSettings(BACKUP))
     await run(5_000)
     expect(h.inWindow).toBeNull()
@@ -2546,7 +2554,7 @@ describe("task 113 — this device's machine keys, through every door", () => {
     h.keepRefused = false
     const disk = fromHere()
     useMew.getState().capture('Call the dentist')
-    flushInWindow()
+    timerInWindow()
     useMew.getState().nudgeAction(offer.id, 'accept')
     await run(5_000)
     expect(useMew.getState().blocks.map((b) => b.title)).toContain('Planning from the disk')
@@ -2563,7 +2571,7 @@ describe("task 113 — this device's machine keys, through every door", () => {
     await seededBoot()
     expect(machine()).toEqual({ hold: 'offer', offer: 'mew-backup.json' })
     useMew.getState().capture('Call the dentist')
-    flushInWindow()
+    timerInWindow()
     useMew.getState().nudgeAction(offers()[0].id, 'accept')
     await run(5_000)
     expect(useMew.getState().blocks.map((b) => b.title)).toContain('Planning from the disk')
@@ -2779,7 +2787,7 @@ describe("task 113 — this device's machine keys, through every door", () => {
       h.readFails = false
       const disk = fromHere()
       useMew.getState().capture('Call the dentist')
-      await flush()
+      await run(31_000) // the backup's 30 s timer
       expect(disk.ops()).toEqual(['keep', 'write'])
       expect(disk.kept()).toEqual([OWNERS])
       /* R2: the restore answered the offer, so the line says where, with no card */
@@ -2810,7 +2818,7 @@ describe("task 113 — this device's machine keys, through every door", () => {
       h.readFails = false
       const disk = fromHere()
       useMew.getState().capture('Call the dentist')
-      flushInWindow()
+      timerInWindow()
       await useMew.getState().importData(withSettings(BACKUP))
       await run(5_000)
       expect(h.inWindow).toBeNull()
