@@ -44,14 +44,16 @@ export interface MemoryAggregates {
 export function aggregates(events: MemoryEvent[], today: Date): MemoryAggregates {
   const todayKey = dayKey(today)
 
-  /* realistic best: per-day sum of completed deep minutes, trailing 14 days (excl. today) */
+  /* realistic best: per-day sum of completed deep minutes, trailing 14 days
+     (excl. today). PERF 10: a day outside the window is passed over by its
+     dayKey before anything else is read of it */
+  const floor14 = addDaysKey(todayKey, -14)
   const deepByDay = new Map<string, number>()
   for (const e of events) {
+    if (e.dayKey < floor14 || e.dayKey >= todayKey) continue
     if (e.kind !== 'completed' || !e.deep || !e.plannedMin) continue
-    if (e.dayKey >= todayKey) continue
     deepByDay.set(e.dayKey, (deepByDay.get(e.dayKey) ?? 0) + e.plannedMin)
   }
-  const floor14 = addDaysKey(todayKey, -14)
   const recent = [...deepByDay.entries()].filter(([k]) => k >= floor14).map(([, v]) => v / 60)
   recent.sort((a, b) => a - b)
   const realisticBestH =
@@ -67,8 +69,14 @@ export function aggregates(events: MemoryEvent[], today: Date): MemoryAggregates
      number alone restarts at 1 every January, which emptied the window for the
      first four weeks of a year, and repeats every year, which merged a week
      with the same-numbered week a year earlier. */
+  /* the four weeks before this one, by date */
+  const thisWeek = weekKey(today)
+  const firstWeek = addDaysKey(thisWeek, -28)
   const byWeek = new Map<string, { rolled: number; completed: number }>()
   for (const e of events) {
+    /* PERF 10: both bounds are Mondays, so a day is in those weeks exactly
+       when its own dayKey is: no Date is made for the rest of history */
+    if (e.dayKey < firstWeek || e.dayKey >= thisWeek) continue
     if (e.kind !== 'rolled' && e.kind !== 'completed') continue
     const wk = weekKey(fromDayKey(e.dayKey))
     const slot = byWeek.get(wk) ?? { rolled: 0, completed: 0 }
@@ -76,9 +84,6 @@ export function aggregates(events: MemoryEvent[], today: Date): MemoryAggregates
     else slot.completed++
     byWeek.set(wk, slot)
   }
-  /* the four weeks before this one, by date */
-  const thisWeek = weekKey(today)
-  const firstWeek = addDaysKey(thisWeek, -28)
   const weeks = [...byWeek.entries()]
     .filter(([wk]) => wk < thisWeek && wk >= firstWeek)
     .sort(([a], [b]) => (a < b ? -1 : 1))

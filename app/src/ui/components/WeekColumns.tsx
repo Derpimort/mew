@@ -117,7 +117,9 @@ export function WeekColumns() {
         ? todayKey
         : keys[0]
 
-  const agg = useMemo(() => aggregates(memory, now), [memory, nowMs]) // eslint-disable-line react-hooks/exhaustive-deps
+  /* PERF 10: the aggregates read the day, not the minute: made once a day,
+     or when memory changes */
+  const agg = useMemo(() => aggregates(memory, fromDayKey(todayKey)), [memory, todayKey])
   const heavy = useMemo(
     () => findHeavyDay(blocks, todayKey, agg.realisticBestH),
     [blocks, todayKey, agg.realisticBestH]

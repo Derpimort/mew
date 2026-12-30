@@ -12,6 +12,8 @@ import {
   prefContradictions,
   prefKey,
   weekReview,
+  type Insights,
+  type PrefContradiction,
 } from '../insights'
 import {
   blocksForDay,
@@ -57,6 +59,11 @@ export interface TickInputs {
   guardUntilMin: number | null
   /** the standing rulebook, for drift validation (optional: floor-safe) */
   prefs?: PrefPayload[]
+  /** PERF 10: what the store already read for this day: computeInsights of
+      events and agg, and prefContradictions of prefs and events. Both read
+      the day of nowMs, no finer. Absent, they are computed here, the same. */
+  insights?: Insights
+  drifts?: PrefContradiction[]
   /** Quiet hours, so close-the-loop can land in the wind-down before them. */
   quietStartMin?: number
   /** Ritual times from Settings (#285), minutes from midnight. Absent ⇒ the
@@ -209,14 +216,14 @@ export function buildCtx(
   const live: LiveNow = liveNow(t.blocks, t.todayKey, t.nowMin)
   const tomorrow = addDaysKey(t.todayKey, 1)
   const events = t.events ?? []
-  const insights = computeInsights(events, t.agg, new Date(t.nowMs))
+  const insights = t.insights ?? computeInsights(events, t.agg, new Date(t.nowMs))
   const dowMon0 = (fromDayKey(t.todayKey).getDay() + 6) % 7
 
   /* drift candidates: a kept-but-still-contradicting rule sits in its
      stretched cooldown — it must not starve the drifted rules behind it.
      Surface the first candidate that isn't the cooling key; fire() then
      applies the per-key cooldown exactly as it does for start-by. */
-  const drifts = prefContradictions(t.prefs ?? [], events, new Date(t.nowMs))
+  const drifts = t.drifts ?? prefContradictions(t.prefs ?? [], events, new Date(t.nowMs))
   const coolingPrefKey = engine.lastFired['pref-drift']?.key
   const restAsked = (rest: Block) => engine.lastFired[restFiredKey(rest)] != null
   const restTonight =

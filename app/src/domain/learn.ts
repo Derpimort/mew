@@ -55,7 +55,10 @@ export function detectTaskRules(
     if (e.kind !== 'completed' || !e.title) continue
     const k = normTitle(e.title)
     if (!k) continue
-    groups.set(k, [...(groups.get(k) ?? []), e])
+    /* PERF 10: added in place (a copy of the group per event was quadratic) */
+    const group = groups.get(k)
+    if (group) group.push(e)
+    else groups.set(k, [e])
   }
 
   const out: RuleCandidate[] = []
