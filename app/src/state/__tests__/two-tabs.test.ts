@@ -130,6 +130,9 @@ function ownStorage() {
             ).map((key) => [
               key,
               async (...a: unknown[]) => {
+                /* a tab from an earlier test writes here no more (its
+                   ledger's fence, below) */
+                if (test !== br.test) await new Promise(() => {})
                 const held = slow.writes?.tab === tab ? slow.writes : null
                 if (held) {
                   held.reached = true
@@ -258,6 +261,16 @@ function ownStorage() {
             return write.apply(ledger, a)
           }
         }
+        /* a tab left from an earlier test, closed in all but name, reaches
+           this test's database no more: Dexie opens a connection the delete
+           closed again at its next step, and a ledger row put then would
+           tell this test's outbox a page already landed. Its steps wait */
+        for (const [key, step] of Object.entries(out))
+          if (typeof step === 'function')
+            out[key] = (...a: unknown[]) =>
+              test === br.test
+                ? (step as (...x: unknown[]) => unknown).apply(ledger, a)
+                : new Promise(() => {})
         return out as unknown as OutboxLedger
       },
     }
