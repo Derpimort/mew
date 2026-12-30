@@ -461,6 +461,10 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
 
 ### Under the hood
 
+- A connected model's first reply downloads less. MEW now loads the package for the provider you
+  use as its first turn starts, so a session on Anthropic downloads Anthropic's alone, and the
+  same holds for OpenAI, the ChatGPT plan and a local model. The app also sheds the AI SDK's own
+  gateway, since MEW talks to each provider directly.
 - MEW's first load is about 46 KB lighter again: the part that reads your lines on MEW's own
   rules (the command grammar, its replies and the check on a choice tapped a day later) now
   loads as MEW opens, right after the first screen. A line sent or a choice tapped while it

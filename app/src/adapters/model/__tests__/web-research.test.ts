@@ -188,9 +188,9 @@ describe('three searches a turn, across every step of the tool loop', () => {
     ],
   })
 
-  it('Anthropic: each step may spend what is left; a spent budget drops the tool', () => {
+  it('Anthropic: each step may spend what is left; a spent budget drops the tool', async () => {
     const spec = ANTHROPIC('claude-sonnet-5', { webResearch: true })
-    const tool = searchToolFor(spec)!
+    const tool = (await searchToolFor(spec))!
     const plan = searchStepPlanner(spec, tool, ['plan_blocks', SEARCH_TOOL])
     const maxUses = () => (tool as unknown as { args: { maxUses: number } }).args.maxUses
     expect(plan({ steps: [] })).toBeUndefined()
@@ -200,9 +200,9 @@ describe('three searches a turn, across every step of the tool loop', () => {
     expect(plan({ steps: [step(2, 1), step(1, 1)] })).toEqual({ activeTools: ['plan_blocks'] })
   })
 
-  it('OpenAI: the step carries max_tool_calls for what is left', () => {
+  it('OpenAI: the step carries max_tool_calls for what is left', async () => {
     const spec = OPENAI({ webResearch: true })
-    const plan = searchStepPlanner(spec, searchToolFor(spec)!, ['plan_blocks', SEARCH_TOOL])
+    const plan = searchStepPlanner(spec, (await searchToolFor(spec))!, ['plan_blocks', SEARCH_TOOL])
     expect(plan({ steps: [step(1)] })).toEqual({ providerOptions: { openai: { maxToolCalls: 2 } } })
     expect(plan({ steps: [step(3)] })).toEqual({ activeTools: ['plan_blocks'] })
   })

@@ -13,10 +13,15 @@
    model, token ceiling, reasoning) read from the shared PROVIDER_CONTRACT
    (#149, #166). */
 
-import { streamText, smoothStream, tool, jsonSchema, isStepCount, type Tool } from 'ai'
-import { createAnthropic } from '@ai-sdk/anthropic'
-import { createOpenAI } from '@ai-sdk/openai'
-import { createOpenAICompatible } from '@ai-sdk/openai-compatible'
+import {
+  streamText,
+  smoothStream,
+  tool,
+  jsonSchema,
+  isStepCount,
+  type LanguageModel,
+  type Tool,
+} from 'ai'
 import type { PlanMode } from '../../domain/types'
 import type { ChatTurn, ConverseChunk, ModelPort, ToolExecutor, WeekContext } from './types'
 import { contextBlock, MEW_VOICE } from './types'
@@ -83,30 +88,48 @@ export const SMOOTHING = { delayInMs: 10, chunking: 'word' } as const
    while reasoning parts are actually streaming (no fake shimmer — the law). */
 const THINKING_ACTIVITY: ConverseChunk = { activity: 'thinking it through…' }
 
-function buildModel(spec: AiAdapterSpec) {
+/** A provider's own model. The SDK also takes a bare model id string and
+    sends it to its default provider, the Vercel AI Gateway, which MEW's
+    build replaces with a stub that refuses (gatewayStub.ts); so every model
+    is built here, by its provider's factory, and the type holds each branch
+    to that (bare-model-id-guard.test.ts). */
+type ProviderModel = Exclude<LanguageModel, string>
+
+/* PERF 4: each provider's package loads when it is the one chosen, from its
+   own chunk (vite.config.ts), so a session on Anthropic never downloads
+   OpenAI's package and the reverse. A package that fails to load fails the
+   turn, and the store's chain carries it on to the next adapter, as it does
+   when this file's own chunk fails. */
+async function buildModel(spec: AiAdapterSpec): Promise<ProviderModel> {
   switch (spec.provider) {
-    case 'openai':
+    case 'openai': {
+      const { createOpenAI } = await import('@ai-sdk/openai')
       return createOpenAI({ apiKey: spec.apiKey, ...(spec.fetch ? { fetch: spec.fetch } : {}) })(
         spec.model
       )
-    case 'ollama':
+    }
+    case 'ollama': {
       /* Ollama's OpenAI-compatible surface (`/v1`) through the official
          @ai-sdk/openai-compatible provider — maintained in the vercel/ai
          monorepo, versioned in lockstep with the SDK, no third-party maintainer
          risk (#152). Tools + streaming ride the same unified loop as the remote
          providers; a model that can't run them fails the turn and the store's
          chain lands on the rules floor, never a blocking error. */
+      const { createOpenAICompatible } = await import('@ai-sdk/openai-compatible')
       return createOpenAICompatible({
         name: 'ollama',
         baseURL: `${spec.baseUrl.replace(/\/$/, '')}/v1`,
       })(spec.model)
-    default:
+    }
+    default: {
       // browser-direct: Anthropic requires this header (from the contract) to
       // allow a web-origin call
+      const { createAnthropic } = await import('@ai-sdk/anthropic')
       return createAnthropic({
         apiKey: spec.apiKey,
         headers: { ...PROVIDER_CONTRACT.anthropic.requiredHeaders },
       })(spec.model)
+    }
   }
 }
 
@@ -138,6 +161,10 @@ export function createAiAdapter(spec: AiAdapterSpec): ModelPort {
       exec: ToolExecutor,
       signal?: AbortSignal
     ): AsyncIterable<ConverseChunk> {
+      /* the chosen provider's model and, with research on, its search
+         tool: the turn's first await loads that provider's package (PERF 4) */
+      const model = await buildModel(spec)
+      const search = await searchToolFor(spec)
       /* Whether a MEW tool ran this turn: a rerun after that could repeat a
          change, so the search refusal below reruns only a turn that has
          neither acted nor streamed. The adapter sees every tool the same way,
@@ -215,7 +242,7 @@ export function createAiAdapter(spec: AiAdapterSpec): ModelPort {
           })
         }
         const result = streamText({
-          model: buildModel(spec),
+          model,
           /* Anthropic prompt caching (#153): the frozen MEW_VOICE gets the cache
            breakpoint — on Anthropic's wire the prefix INCLUDING the tool
            definitions up to that block is cached, and the per-turn context
@@ -449,7 +476,6 @@ export function createAiAdapter(spec: AiAdapterSpec): ModelPort {
          the line says everything above went through: a rerun could repeat a
          change. Any other failure keeps its usual path through the store's
          chain. */
-      const search = searchToolFor(spec)
       let streamed = false
       try {
         for await (const chunk of run(search)) {
