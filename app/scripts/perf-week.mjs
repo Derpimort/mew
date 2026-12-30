@@ -231,9 +231,27 @@ await restore.setInputFiles({
   mimeType: 'application/json',
   buffer: Buffer.from(json),
 })
-await page.waitForFunction(() => document.body.innerText.includes('Restored'), null, {
-  timeout: 120000,
-})
+/* the receipt is in the chat, on the week's page: back there, and wait for
+   it (or a line that the file was refused, or the Settings row's wait) */
+await page.click('text=← back to your week')
+const outcome = await page
+  .waitForFunction(
+    () => {
+      const chat = [...document.querySelectorAll('[data-msg]')].map((m) => m.textContent ?? '')
+      if (chat.some((t) => /Restored(\.| —) /.test(t))) return 'restored'
+      if (chat.some((t) => /To restore, pick a MEW backup/.test(t))) return 'not-a-backup'
+      return null
+    },
+    null,
+    { timeout: 180000, polling: 500 }
+  )
+  .then((h) => h.jsonValue())
+  .catch(async (err) => {
+    await page.screenshot({ path: '/tmp/perf-week-restore.png' }).catch(() => {})
+    const tail = await page.evaluate(() => document.body.innerText.slice(-800))
+    return `timeout (${err.message.split('\n')[0]}): ${JSON.stringify(tail)}`
+  })
+if (outcome !== 'restored') throw new Error(`the year's restore: ${outcome}`)
 await boot()
 await page.click('.seg2 button:has-text("Week")')
 await page.waitForSelector('.wk-grid .nxb-blk', { timeout: 30000 })

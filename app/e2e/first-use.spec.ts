@@ -215,7 +215,8 @@ test.describe('PERF 1 — first use with the chunk cold', () => {
     release()
     const input = palette(page).locator('.cmdk-input')
     await expect(input).toHaveValue('call the bank')
-    await expect(palette(page).getByText('buy stamps')).toBeVisible() // the first one's chip
+    /* the first one filed: the palette's toast says so */
+    await expect(palette(page).locator('.cmdk-toast')).toContainText('Captured: buy stamps')
   })
 
   test('the weekly review opens from its chip', async ({ page }) => {
