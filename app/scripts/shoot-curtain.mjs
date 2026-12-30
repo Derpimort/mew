@@ -18,6 +18,9 @@
    frames the same way, and the proof takes a shot at each before playing it
    on.
 
+   The letters are the first content painted: the first contentful paint
+   comes before the curtain leaves, not when the app shows beneath it.
+
    While the curtain is held, nothing may ask for Motion's animation features.
    Once it has gone, they load. With the features' chunk held (never
    answered), the curtain enters, leaves and goes the same way, and the app
@@ -104,13 +107,15 @@ function watchCurtain() {
     const kind = panel?.className.match(/\bis-(leaving|fading)\b/)?.[1]
     if (kind && !state.leave) {
       const anims = panel.getAnimations()
-      if (!anims.length) state.leave = { kind, error: 'the curtain left with no animation' }
+      if (!anims.length)
+        state.leave = { kind, at: performance.now(), error: 'the curtain left with no animation' }
       else {
         if (hold) for (const a of anims) a.pause()
         const duration = Number(anims[0].effect.getTiming().duration)
         state.wipe = anims
         state.leave = {
           kind,
+          at: performance.now(),
           duration,
           frames: [0, duration / 2, duration].map((t) => ({ t, panel: at(anims, [panel], t)[0] })),
           /* the letters' fade-out, which started 300 ms before the curtain left */
@@ -235,6 +240,16 @@ async function curtain(name, opts = {}) {
 
   const gone = await until(async () => (await page.locator(GONE).count()) === 0, 5000)
   check(gone === true, `${name}: the curtain is gone from the DOM once it has left`)
+  /* the letters are the first content painted, as they were under Motion: the
+     first contentful paint comes while the curtain is up, not when the app
+     shows beneath it as the curtain leaves */
+  const fcp = await page.evaluate(
+    () => performance.getEntriesByName('first-contentful-paint')[0]?.startTime ?? null
+  )
+  check(
+    fcp !== null && Number.isFinite(leave.at) && fcp < leave.at,
+    `${name}: the first contentful paint is at ${f2(fcp)} ms, while the curtain is up (it left at ${f2(leave.at)} ms)`
+  )
   const after = await until(async () => asked.length > 0, 5000)
   check(
     after === true,
