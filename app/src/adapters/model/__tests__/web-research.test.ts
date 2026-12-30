@@ -533,11 +533,11 @@ describe('the guidance and the Settings line', () => {
       "Research questions get answers from MEW's built-in evidence table. Add your Anthropic key and switch this on for live, cited web search."
     )
     expect(webResearchNote({ ...keyed, modelLocation: 'local' })).toContain(
-      'An Anthropic or OpenAI key, with this switch on, adds live, cited web search.'
+      'Switch to an Anthropic or OpenAI key and turn this on for live, cited web search.'
     )
     expect(
       webResearchNote({ ...keyed, remoteProvider: 'openai', modelAccess: 'plan' as const })
-    ).toContain('Your OpenAI key, with this switch on, adds live, cited web search.')
+    ).toContain('Switch to your OpenAI key and turn this on for live, cited web search.')
     /* every off line differs from its on line, and says it in positive terms */
     for (const s of [
       keyed,

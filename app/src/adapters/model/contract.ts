@@ -185,12 +185,12 @@ export function webResearchNote(
   if (s.modelLocation === 'local')
     return on
       ? `Your local model answers research questions from ${table}. Use an Anthropic or OpenAI key for live, cited web search.`
-      : `Your local model answers research questions from ${table}. An Anthropic or OpenAI key, with this switch on, adds live, cited web search.`
+      : `Your local model answers research questions from ${table}. Switch to an Anthropic or OpenAI key and turn this on for live, cited web search.`
   /* the ChatGPT plan's transport (#241) runs MEW's tools only */
   if (s.remoteProvider === 'openai' && s.modelAccess === 'plan')
     return on
       ? `With your ChatGPT plan, research questions get answers from ${table}. Switch to your OpenAI key for live, cited web search.`
-      : `With your ChatGPT plan, research questions get answers from ${table}. Your OpenAI key, with this switch on, adds live, cited web search.`
+      : `With your ChatGPT plan, research questions get answers from ${table}. Switch to your OpenAI key and turn this on for live, cited web search.`
   const openai = s.remoteProvider === 'openai'
   const provider = openai ? ('openai' as const) : ('anthropic' as const)
   const name = openai ? 'OpenAI' : 'Anthropic'
