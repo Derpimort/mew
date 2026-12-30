@@ -211,6 +211,9 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
 
 ### Fixed
 
+- An OpenAI key works on the web build. Settings offered OpenAI there, but the page's security
+  policy did not let MEW reach OpenAI, so the key never tested as working and every turn got the
+  answer MEW gives without a model. The desktop app already reached it.
 - A restore keeps this device's own switches: how it reaches its models (a key or a plan, and the
   plan's model) and whether its tool server runs stay as they are here, and a backup from a MEW made
   before web research leaves this device's choice. A backup that carries web research brings its
