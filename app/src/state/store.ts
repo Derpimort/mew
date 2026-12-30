@@ -6576,7 +6576,9 @@ export const useMew = create<MewState>((set, get) => {
         estimateSource: 'mew',
         placedBy: pieceOwner(g),
       })
-      if (made) blocks = [...blocks, made]
+      /* task 84: the day's pieces carry what laid them, so a later "propose
+         today again" takes back these and nothing the owner placed */
+      if (made) blocks = [...blocks, { ...made, setBy: 'shape' }]
     }
     setBlocks(blocks)
     /* setBlocks only writes what is there; the pieces taken back leave storage

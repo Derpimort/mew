@@ -367,12 +367,13 @@ describe('PLANNER slice 6 — the day planner loads after first paint', () => {
         .map((m) => m.body)
       /* task 84: the planner's line carries the "reload MEW" chip; the
          tasks' own line follows it */
-      const reload = useMew.getState().chat.findLast((m) => m.nudgeType === 'reload')!
-      expect(reload.body).toBe(
+      const reload = useMew.getState().chat.findLast((m) => m.nudgeType === 'reload')
+      expect(reload, 'the planner line carries the reload chip').toBeDefined()
+      expect(reload!.body).toBe(
         'The day planner is one reload away: reloading MEW brings it; meanwhile each task you named goes in on its own.'
       )
-      expect(reload.actions?.map((a) => a.label)).toEqual(['reload MEW'])
-      expect(reload.body).not.toMatch(NEGATION)
+      expect(reload!.actions?.map((a) => a.label)).toEqual(['reload MEW'])
+      expect(reload!.body).not.toMatch(NEGATION)
       expect(said.at(-1)).toMatch(/"undo that" takes all of it back in one step\.$/)
       expect(said.at(-1)).not.toMatch(NEGATION)
       const titles = [
