@@ -12,7 +12,7 @@
 
 import type { LanguageModelMiddleware } from 'ai'
 import type { ToolExecutor } from './types'
-import { PREF_KINDS, type PrefKind, type PrefSpec } from '../../domain/types'
+import { CLEAR_SCOPES, PREF_KINDS, type PrefKind, type PrefSpec } from '../../domain/types'
 import { normalizeSpec, specValueText } from '../../domain/planPrefs'
 import { normalizeRrule } from '../../domain/recurrence'
 import { addDaysKey, fmtDowLong, fmtShortDate, fmtTime } from '../../domain/time'
@@ -405,7 +405,7 @@ export function gate(
      which, so it runs: an offer's line would name a clear the tap never makes */
   if (
     name === 'clear_blocks' &&
-    !['today', 'tomorrow', 'week', 'upcoming'].includes((input as { scope?: string })?.scope ?? '')
+    !CLEAR_SCOPES.includes((input as { scope?: unknown })?.scope as never)
   )
     return null
   if (changesSomething(name, input)) {

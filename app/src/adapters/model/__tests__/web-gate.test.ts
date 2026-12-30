@@ -376,6 +376,18 @@ describe('runTool through the gate', () => {
     expect(offers).toEqual([])
   })
 
+  it("after a search, every scope the clear's schema lists is offered, and none runs (task 78, m8)", async () => {
+    const { properties } = mewTools().find((t) => t.name === 'clear_blocks')!.parameters as {
+      properties: { scope: { enum: string[] } }
+    }
+    const scopes = properties.scope.enum
+    expect(scopes.length).toBeGreaterThan(0)
+    const { exec, offers, ran } = stand(true)
+    for (const scope of scopes) await runTool('clear_blocks', { scope }, exec)
+    expect(ran).toEqual([])
+    expect(offers.map((o) => o.input)).toEqual(scopes.map((scope) => ({ scope })))
+  })
+
   it('after a search, a read runs', async () => {
     const { exec, offers, ran } = stand(true)
     expect(await runTool('list_blocks', { day: 0 }, exec)).toBe('9:00 Q3 deck')
