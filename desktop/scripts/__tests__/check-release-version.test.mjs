@@ -188,6 +188,18 @@ test('the placeholder pubkey with no signing key passes and says this build cann
   }
 })
 
+test('an empty pubkey is named as empty, with a signing key and without', () => {
+  const f = conf('2026.9.0', '26.9.0', '')
+  for (const args of [['--promotion'], ['--tag', 'v2026.9.0']]) {
+    const r = runWith(SIGNING, f, ...args)
+    fails(r, /plugins\.updater\.pubkey is empty while a signing key is configured/, /\.key\.pub/)
+    assert.doesNotMatch(r.out, /placeholder/)
+  }
+  const quiet = runWith({}, f, '--promotion')
+  passes(quiet, /plugins\.updater\.pubkey is empty and no signing key is configured/, /cannot self-update/)
+  assert.doesNotMatch(quiet.out, /placeholder/)
+})
+
 test('a real pubkey passes with a signing key configured, and says nothing about self-update', () => {
   const f = conf('2026.9.0', '26.9.0', 'dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk=')
   for (const args of [['--promotion'], ['--tag', 'v2026.9.0']]) {
