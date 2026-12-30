@@ -652,6 +652,11 @@ describe('task 84 — "propose today again" on a set day', () => {
     await setDay()
     await say('propose today again')
     await pick(chat().at(-1)!, 'day-min')
+    expect(shape(mine())).toEqual([
+      `Dinner ${TODAY} 1110 1170 private`,
+      `Lunch ${TODAY} 660 705 private`,
+      `Personal time ${TODAY} 1200 1230 private`,
+    ])
     const now = shape(useMew.getState().blocks)
     await restartAt(TUE(9))
     expect(shape(useMew.getState().blocks)).toEqual(now)
