@@ -195,14 +195,33 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
 
 ### Fixed
 
+- A finished block opens again in one tap. Its card, in the Week dock too, offers "Open again", and
+  typing "reopen spec review" or "undo done on spec review" does the same, also before you add a
+  model key. MEW says what opened, and "undo that" marks it done again. "undo that" right after a
+  Done takes it back, also when MEW has posted a line since. A nudge offers Done for a block of
+  today's that has started, and +15 for one still to come. Checking off a block of another day
+  counts for that day ("That's a mew for Monday"), and each day's count holds what stays done. A
+  Done on a nudge for a block still to come says when the block starts and leaves it open. Your
+  brain's page for the block's day records a reopen under that day, and a reopen made while the
+  brain is away reaches it once it is back. A typed reopen reaches a block done earlier this week
+  too, and when two match, MEW asks which day. What a Done offers next (pulling in the next block, a
+  short break) settles once that block is open again.
 - "Undo that" takes back exactly what the last change did. A rule you saved in Settings, a day
-  synced from another device or the overnight summary made since stays; a check-off on a card, and
-  the evening's "move it to tomorrow" tap, are each a change of their own that undo takes back;
-  un-checking a block takes back its own completion, also on disk; a rule your brain changed has
-  its own "keep what I had" tap and leaves your undo in place; and a clear asks which part of the
-  week to clear when the scope it got is unclear.
+  synced from another device or the overnight summary made since stays; the evening's "move it to
+  tomorrow" tap is a change of its own that undo takes back; un-checking a block takes back its own
+  completion, also on disk; a rule your brain changed has its own "keep what I had" tap and leaves
+  your undo in place; and a clear asks which part of the week to clear when the scope it got is
+  unclear.
 - Disconnecting a Google calendar removes each event MEW put there in one request: a sync that runs
   at the same moment leaves that calendar to the disconnect, which cleans it up and then forgets it.
+- A budget named for a kind of time counts every block of that kind. "At most 20h of work a week"
+  counts each block in your work area, whatever its name, so "how are my budgets?" reads the week
+  you planned ("work: 31h planned this week"), and the plan's "hour-plus work block" count reads
+  the same blocks. A new work block that takes the week past your cap says so, with a slot next
+  week one tap away. A block you tagged yourself counts where you put it, the time MEW keeps apart
+  from work stays apart, and health, life and rest budgets read their kind the same way. A budget
+  named for a thing ("paperwork", "gym") counts the blocks by that name, as before, and it is the
+  one the planner weighs for them: a gym session meets your gym limit.
 - When MEW moves a block to make room for a new one, the block lands where its own rules hold:
   lunch stays in its lunch window, deep work ends by your work stop, and a block with a usual time
   keeps that time, with the shared time named. The line that moved a block carries "put Lunch

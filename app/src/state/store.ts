@@ -243,6 +243,7 @@ import {
   type MergeArgs,
   type BatchArgs,
   type CompleteArgs,
+  type UncompleteArgs,
   type DuplicateArgs,
   type EditArgs,
   type FindSlotArgs,
@@ -1454,6 +1455,10 @@ export interface MewState {
       caller that turns the brain on and then reads what it did. */
   brainReady(): Promise<void>
   toggleComplete(blockId: string): void
+  /** task 88: a done block opens again from its card's "Open again" (the
+      dock's too): its mew leaves the count, a receipt says so, and "undo
+      that" marks it done again */
+  reopenBlock(blockId: string): void
   /** Record the conversational referent (#320) — the block the user just
       tapped (the detail card already knows its id). Keeps "it/that/this"
       resolving to what they're looking at, the same slot the executors set
@@ -3131,13 +3136,83 @@ export const useMew = create<MewState>((set, get) => {
       Task 108: the same while the brain may not hear (brainHears): the
       event stays under the mark, and the replay offers it once the gate
       opens (the owner's change that opens it may land in this very turn). */
-  function ingestBlockEvent(b: Block, kind: BlockEventKind, atMin: number, ts: number) {
+  function ingestBlockEvent(
+    b: Block,
+    kind: BlockEventKind,
+    atMin: number,
+    ts: number,
+    /* task 88 review Y1: an event memory keeps no row of (a reopen, and an
+       undo's own line), which the replay therefore cannot offer: while the
+       brain may not hear, it waits in the owed list for the brain that missed it */
+    owed = false
+  ) {
     /* the port sends nothing while no brain is on, so the page waits for one */
     if (!brainOn()) return
-    if (!brainChunk.loaded() || !brainHears()) return queueMicrotask(maybeBackfillBrain)
+    if (!brainChunk.loaded() || !brainHears()) {
+      if (owed) oweBlockEvent(b, kind, ts)
+      return queueMicrotask(maybeBackfillBrain)
+    }
     claimBrainOffer(effectiveBrainKey(get().settings), ts)
     const known = [...knownProjectsFrom(get().blocks.map((x) => x.title)).keys()]
-    void brainChunk.ingestPage((k) => k.blockEventPage(b, kind, b.dayKey, atMin, known))
+    /* review Y3: the day it happened, named when it is another day's page */
+    void brainChunk.ingestPage((k) =>
+      k.blockEventPage(b, kind, b.dayKey, atMin, known, dayKey(new Date(ts)))
+    )
+  }
+
+  /** Task 88 review Y1: whether the brain was offered this completion (the
+      backfill's mark is at or past it), so taking it back owes it a line */
+  function brainOffered(ev: MemoryEvent | undefined): boolean {
+    const s = get()
+    return !!ev && ev.ts <= (s.settings.brainBackfillAt?.[effectiveBrainKey(s.settings)] ?? -1)
+  }
+
+  /** The owed list (machine state, like the debriefs): one entry per event,
+      for the brain it is owed to */
+  function setOwed(owed: NonNullable<Settings['brainEventsOwed']>) {
+    const settings = { ...get().settings, brainEventsOwed: owed }
+    set({ settings })
+    persistSettings(settings)
+  }
+  function oweBlockEvent(b: Block, kind: BlockEventKind, ts: number) {
+    const { title, tag, dayKey: day, startMin, endMin } = b
+    const key = effectiveBrainKey(get().settings)
+    setOwed([
+      ...(get().settings.brainEventsOwed ?? []),
+      { key, kind, ts, title, tag, dayKey: day, startMin, endMin },
+    ])
+  }
+  /* each owed event goes once its page has landed, in order; one that did
+     not land stays first in line for the next time the brain hears */
+  let owedSending = false
+  async function sendOwedEvents() {
+    const key = effectiveBrainKey(get().settings)
+    const next = () => (get().settings.brainEventsOwed ?? []).find((o) => o.key === key)
+    if (owedSending || !next() || !brainHears()) return
+    owedSending = true
+    try {
+      if (!(await brainChunk.load())) return
+      const known = [...knownProjectsFrom(get().blocks.map((x) => x.title)).keys()]
+      for (let o = next(); o; o = next()) {
+        if (!brainHears() || effectiveBrainKey(get().settings) !== key) return
+        const b: Block = {
+          ...o,
+          id: o.title,
+          protected: false,
+          status: 'open',
+          calendarRefs: [],
+          estimateSource: 'user',
+        }
+        const at = new Date(o.ts)
+        const sent = await brainChunk.ingestPage((k) =>
+          k.blockEventPage(b, o.kind, o.dayKey, minOfDay(at), known, dayKey(at))
+        )
+        if (!sent) return
+        setOwed((get().settings.brainEventsOwed ?? []).filter((x) => x !== o))
+      }
+    } finally {
+      owedSending = false
+    }
   }
 
   /* MEMORY S6b: put back the copy from before a restore: the local data,
@@ -3842,6 +3917,7 @@ export const useMew = create<MewState>((set, get) => {
     /* task 108: a shut gate claims nothing; its opening runs this again */
     if (!brainHears() || !effectiveBrain(s.settings).on) return
     void sendDebriefs()
+    void sendOwedEvents()
     const key = effectiveBrainKey(s.settings)
     const mark = s.settings.brainBackfillAt?.[key]
     const since = Math.max(mark ?? 0, nowFn() - BACKFILL_WINDOW_MS)
@@ -3900,7 +3976,14 @@ export const useMew = create<MewState>((set, get) => {
         }
         const kind: BlockEventKind = ev.kind === 'completed' ? 'completed' : 'rolled'
         await brainChunk.ingestPage((k) =>
-          k.blockEventPage(b, kind, ev.dayKey, minOfDay(new Date(ev.ts)), known)
+          k.blockEventPage(
+            b,
+            kind,
+            ev.dayKey,
+            minOfDay(new Date(ev.ts)),
+            known,
+            dayKey(new Date(ev.ts))
+          )
         )
       }
     })()
@@ -4083,15 +4166,17 @@ export const useMew = create<MewState>((set, get) => {
     const b = s.blocks.find((x) => x.id === id)
     if (!b || b.status !== 'open' || b.external) return null
     const now = new Date(s.nowMs)
+    /* task 88 (ruling A): Done is for a block of today's that has started and
+       is still open (the live one, or one that ended earlier today); +15 is
+       for a block still to come. The toast and the card show the same set */
+    if (blockStarted(b, now)) return [{ id: 'done', label: 'Done', kind: 'secondary' }]
     const todayKey = dayKey(now)
-    const nowMin = minOfDay(now)
-    const ended = b.dayKey < todayKey || (b.dayKey === todayKey && b.endMin <= nowMin)
-    if (ended) return null
-    if (liveNow(s.blocks, todayKey, nowMin).current?.id === b.id) return null
-    return [
-      { id: 'done', label: 'Done', kind: 'secondary' },
-      { id: 'snooze15', label: '+15 min', kind: 'secondary' },
-    ]
+    const toCome = b.dayKey > todayKey || (b.dayKey === todayKey && b.startMin > minOfDay(now))
+    return toCome ? [{ id: 'snooze15', label: '+15 min', kind: 'secondary' }] : null
+  }
+  /** a block of today's that has started: the moment its Done belongs to */
+  function blockStarted(b: Block, now: Date): boolean {
+    return b.dayKey === dayKey(now) && b.startMin <= minOfDay(now)
   }
 
   function post(msgs: ChatMessage[], opts?: { mirror?: boolean }) {
@@ -4157,6 +4242,22 @@ export const useMew = create<MewState>((set, get) => {
     }))
     const msg = get().chat.find((m) => m.id === msgId)
     if (msg) persistChat([msg])
+  }
+
+  /* task 88 browser walk, finding A, as ruled: the offers a Done makes (the next block to pull in, a
+     micro-break) answer that Done; once the block is open again they settle
+     with these words, and a tap on one changes the week in no way */
+  const DONE_OFFERS: ReadonlySet<string> = new Set(['next-up', 'micro-break'])
+  const DONE_OFFER_SETTLED = 'for when '
+  function retireDoneOffers(b: Block) {
+    for (const m of get().chat)
+      if (
+        m.nudgeType &&
+        DONE_OFFERS.has(m.nudgeType) &&
+        !m.resolved &&
+        String(m.payload?.doneId) === b.id
+      )
+        resolveNudge(m.id, `${DONE_OFFER_SETTLED}${baseOf(b.title)} was done`)
   }
 
   function markFired(n: NudgeInstance, nowMs: number) {
@@ -6788,12 +6889,15 @@ export const useMew = create<MewState>((set, get) => {
       const agg = aggregates(livedMemory(get()), now)
       const weekStart = addDaysKey(todayKey, -((now.getDay() + 6) % 7))
       const inWeek = placedDeep.dayKey >= weekStart && placedDeep.dayKey <= addDaysKey(weekStart, 6)
+      /* task 158: the blocks the work budget counts (the tag, not rolled,
+         holding time), an hour or more */
       const deepCount = get().blocks.filter(
         (b) =>
           b.dayKey >= weekStart &&
           b.dayKey <= addDaysKey(weekStart, 6) &&
           week.isDeep(b) &&
-          b.status !== 'rolled'
+          b.status !== 'rolled' &&
+          !b.optional
       ).length
       /* #90: the count names the class in the room offer's own words — the same
          turn's offer says "hour-plus work", so an inbox sweep isn't a "deep-work
@@ -6827,21 +6931,100 @@ export const useMew = create<MewState>((set, get) => {
   /* completions through CHAT celebrate in the reply itself — the celebrate
      nudge stays quiet so one mew speaks once (UI clicks still get the nudge) */
   let chatCompletion = false
-  /** task 78 (M12): a done block's own completion: the row that names its
-      block, or, for a row written before rows named one, the row of its
-      check-off moment, then the day and length the older matcher used.
-      `taken` keeps several same-shaped mews apart. */
+  /** task 88: the completion event a done block logged. Task 78 (M12): a
+      row that names its block (`blockId`) is that block's own, and only that
+      block's. A row from before rows named their block keeps the older keys,
+      and only such a row: the block's `completedAt` is the event's own `ts`
+      (toggleComplete reads the clock once for both), so a block renamed,
+      retimed or dragged since still finds its own (review B1); where two
+      share that instant, its title and start decide. Then its title and
+      start on its day (its title alone where it kept no start), and a row
+      with no title, its day and planned length.
+      `skip`: the rows another block of the same removal already took. */
   function completionOf(
-    b: Block,
     memory: readonly MemoryEvent[],
-    taken: ReadonlySet<string> = new Set()
+    b: Block,
+    skip: ReadonlySet<string> = new Set()
   ): MemoryEvent | undefined {
-    const done = [...memory].reverse().filter((e) => e.kind === 'completed' && !taken.has(e.id))
+    const rev = [...memory].reverse().filter((e) => e.kind === 'completed' && !skip.has(e.id))
+    const named = rev.find((e) => e.blockId === b.id)
+    if (named) return named
+    const older = rev.filter((e) => !e.blockId)
+    const own = (e: MemoryEvent) =>
+      e.dayKey === b.dayKey &&
+      e.title === b.title &&
+      (e.startMin == null || e.startMin === b.startMin)
+    const at = older.filter((e) => b.completedAt != null && e.ts === b.completedAt)
     return (
-      done.find((e) => e.blockId === b.id) ??
-      done.find((e) => !e.blockId && e.ts === b.completedAt && e.dayKey === b.dayKey) ??
-      done.find((e) => !e.blockId && e.dayKey === b.dayKey && e.plannedMin === week.duration(b))
+      (at.length === 1 ? at[0] : at.find(own)) ??
+      older.find(own) ??
+      older.find(
+        (e) => e.title == null && e.dayKey === b.dayKey && e.plannedMin === week.duration(b)
+      )
     )
+  }
+
+  /** task 88: a done block opens again, one door for the checkbox, the dock
+      and the floor: its completion leaves memory, on the device and in the
+      brain's records alike, and the brain's day page gets "reopened" after its
+      "completed", so the timeline reads as the day went */
+  function reopenDone(target: Block): void {
+    const s = get()
+    const ev = completionOf(s.memory, target)
+    const nowMs = nowFn()
+    setBlocks(week.uncomplete(s.blocks, target.id))
+    retireDoneOffers(target)
+    if (ev) {
+      set((st) => ({ memory: st.memory.filter((e) => e.id !== ev.id) }))
+      persistDeleteMemory([ev.id])
+    }
+    ingestBlockEvent(target, 'reopened', minOfDay(new Date(nowMs)), nowMs, brainOffered(ev))
+  }
+
+  /** task 88, finding B: several done blocks answer a reopen; the chips name
+      each one's day when they sit on more than one, the most recent first,
+      and each chip's line pins its day and time */
+  function askWhichReopen(query: string, cands: Block[], todayKey: string): string {
+    const base = baseOf(query)
+    const oneDay = cands.every((b) => b.dayKey === cands[0].dayKey)
+    const shown = oneDay ? [...cands].sort((a, b) => a.startMin - b.startMin) : cands
+    const dayOf = (b: Block) =>
+      b.dayKey === todayKey
+        ? 'today'
+        : dayWord(b.dayKey, todayKey) === 'tomorrow'
+          ? 'tomorrow'
+          : fmtDowLong(b.dayKey)
+    const name = (b: Block) => (oneDay ? fmtTime(b.startMin) : `${dayOf(b)} ${fmtTime(b.startMin)}`)
+    const names = shown.map(name)
+    const tail =
+      names.length === 2
+        ? `${names[0]} or ${names[1]}`
+        : `${names.slice(0, -1).join(', ')}, or ${names[names.length - 1]}`
+    const pin = (b: Block) => {
+      const d = dayOf(b)
+      return d === 'today' ? (oneDay ? '' : ' today') : d === 'tomorrow' ? ' tomorrow' : ` on ${d}`
+    }
+    return postChoices(
+      `${spell(cands.length)} "${base}" blocks${oneDay ? '' : ' are done this week'} — ${tail}? Which one?`,
+      shown.slice(0, 5).map((b) => ({
+        label: oneDay
+          ? `the ${fmtTime(b.startMin)}${b.dayKey === todayKey ? '' : ` (${fmtDowLong(b.dayKey)})`}`
+          : name(b),
+        reply: `reopen ${base}${pin(b)} at ${fmtTime(b.startMin)}`,
+      }))
+    )
+  }
+
+  /** task 88: the receipt for a block opened again, counting its own day */
+  function reopenedLine(b: Block): string {
+    const s = get()
+    const now = new Date(s.nowMs)
+    const todayKey = dayKey(now)
+    const base = baseOf(b.title)
+    if (b.dayKey !== todayKey)
+      return `${base} (${fmtDowLong(b.dayKey)} ${fmtTime(b.startMin)}) is open again, and its mew is off ${fmtDowLong(b.dayKey)}'s count; say "undo that" and it's done again.`
+    const n = liveNow(s.blocks, todayKey, minOfDay(now)).mewsToday
+    return `${base} (today ${fmtTime(b.startMin)}) is open again: ${spell(n)} mew${n === 1 ? '' : 's'} today; say "undo that" and it's done again.`
   }
 
   /* a nudge is reflection, not an interrupt (#115): while a turn is in flight
@@ -7336,12 +7519,12 @@ export const useMew = create<MewState>((set, get) => {
     if (!targets.length) return
     snapshotForUndo()
     const todayKey = dayKey(new Date(s.nowMs))
-    /* drop each removed DONE block's completion event — its own, matched the
-       way toggleComplete's un-complete does (completionOf), each used once so
-       several same-shaped mews don't collapse to one drop */
+    /* drop each removed DONE block's completion event: one per block, found
+       the way a reopen finds it (completionOf, task 88 review B1), each used
+       once so several same-shaped mews don't collapse to one drop */
     const dropEv = new Set<string>()
     for (const b of targets.filter((x) => x.status === 'done')) {
-      const ev = completionOf(b, s.memory, dropEv)
+      const ev = completionOf(s.memory, b, dropEv)
       if (ev) dropEv.add(ev.id)
     }
     const keep = new Set(ids)
@@ -7403,7 +7586,60 @@ export const useMew = create<MewState>((set, get) => {
         : live.openToday === 1
           ? ' One to go.'
           : ''
+    /* task 88: a line that counts today counts today's blocks only */
+    if (target.dayKey !== todayKey)
+      return `Marked ${base} done — that's a mew for ${fmtDowLong(target.dayKey)}.`
     return `Marked ${base} done — that's a mew, ${spell(live.mewsToday)} today.${tail}`
+  }
+
+  /* task 88: "not done with the deck", "reopen the deck": the named done block
+     opens again (the same args as complete) */
+  function execUncomplete(args: UncompleteArgs): string {
+    const { query, at } = args
+    const s = get()
+    const todayKey = dayKey(new Date(s.nowMs))
+    const res = resolveTarget(query, 'complete')
+    if ('reply' in res) return res.reply
+    let target: Block | undefined
+    if ('block' in res) target = res.block
+    else {
+      /* a done block by that name first: the one the owner means to reopen.
+         Finding B, as ruled: this week's done blocks, past days included,
+         the most recent first; two that match ask which */
+      const days = weekKeys(new Date(s.nowMs))
+      const onDay = args.fromDayOffset != null ? addDaysKey(todayKey, args.fromDayOffset) : null
+      const atMin = at ? parseTimeValue(at) : null
+      const named = week
+        .titleMatches(s.blocks, query)
+        .filter(
+          (b) =>
+            b.status === 'done' && days.includes(b.dayKey) && (onDay == null || b.dayKey === onDay)
+        )
+        .sort((a, b) => b.dayKey.localeCompare(a.dayKey) || a.startMin - b.startMin)
+      const pinned = atMin == null ? named : named.filter((b) => b.startMin === atMin)
+      if (pinned.length === 1) target = pinned[0]
+      else if (pinned.length) return askWhichReopen(query, pinned, todayKey)
+      else {
+        /* no done block answers: an open one by that name says so */
+        const r = resolvePrecise(
+          query,
+          'complete',
+          at,
+          true,
+          (b) => `reopen ${baseOf(query)} at ${fmtTime(b.startMin)}`,
+          onDay ?? undefined,
+          onDay ?? undefined
+        )
+        if ('reply' in r) return r.reply
+        target = r.block
+      }
+    }
+    if (!target) return `I'm looking for "${query}" in the week — say it the way it reads there?`
+    noteReferentId(target.id)
+    if (target.status !== 'done')
+      return `${baseOf(target.title)} is open already, so everything stays as it is.`
+    reopenDone(target)
+    return reopenedLine(target)
   }
 
   /* One named object rather than seven positions (#165). Every field is
@@ -10166,7 +10402,8 @@ export const useMew = create<MewState>((set, get) => {
     const prefs = activePrefsFrom(s.memory, brainOn() ? brainPrefs : null)
     const q: SlotQuery = {
       title: clean,
-      tag,
+      /* the tag the block will get, as the add path reads it (task 158) */
+      tag: placeTag(clean, tag, prefs),
       durationMin,
       ...(dueMin != null ? { due: dueMin } : {}),
       ...(window ? { window } : {}),
@@ -10294,6 +10531,34 @@ export const useMew = create<MewState>((set, get) => {
      cleared. Chat is untouched — the reply about the undone action stays as
      context. The snapshot is consumed: a second "undo that" with nothing new
      finds none and says so (one step back, not a history rewind). */
+  /** Task 88 review Y2: an undo that checks a block off again, or opens it
+      again, says so on the brain's day page, as the day went: "completed"
+      after a "reopened" the brain heard, "reopened" after a "completed" it
+      heard. A reopen still owed to the brain leaves the owed list instead,
+      since the brain never heard it. */
+  function undoOnDayPage(back: Block[], live: Map<string, Block>, memoryBefore: MemoryEvent[]) {
+    const nowMs = nowFn()
+    const atMin = minOfDay(new Date(nowMs))
+    for (const b of back) {
+      const was = live.get(b.id)!
+      if (b.status === was.status) continue
+      if (b.status === 'done') {
+        const owed = get().settings.brainEventsOwed ?? []
+        const mine = owed.find(
+          (o) =>
+            o.kind === 'reopened' &&
+            o.title === b.title &&
+            o.dayKey === b.dayKey &&
+            o.startMin === b.startMin
+        )
+        if (mine) setOwed(owed.filter((o) => o !== mine))
+        else if (brainOffered(completionOf(get().memory, b)))
+          ingestBlockEvent(b, 'completed', atMin, nowMs, true)
+      } else if (was.status === 'done' && brainOffered(completionOf(memoryBefore, was)))
+        ingestBlockEvent(b, 'reopened', atMin, nowMs, true)
+    }
+  }
+
   function execUndo(): string {
     const snap = preMutationSnapshot
     /* M10: with no change of the owner's own pending, the brain's adoption
@@ -10389,8 +10654,12 @@ export const useMew = create<MewState>((set, get) => {
         addedCaptureIds.includes(String(m.payload?.captureId))
       )
         resolveNudge(m.id, 'taken back with the undo')
+    /* task 88 browser walk, finding A, as ruled: a Done the undo took back settles that Done's offers */
+    for (const b of changed)
+      if (b.status === 'open' && liveBlockById.get(b.id)?.status === 'done') retireDoneOffers(b)
     persistDeleteMemory(droppedMemIds)
     if (restoredMem.length) persistMemory(restoredMem) // bring back a deleted completion event (#334)
+    undoOnDayPage(changed, liveBlockById, s.memory)
     /* a reversed `remember` must leave the standing rulebook as it was — the
        local memory event is already gone above. With brain records on, the
        outbox carries that to the brain; with the switch off, the brain holds
@@ -10439,12 +10708,14 @@ export const useMew = create<MewState>((set, get) => {
        sentence describing a move that never happened. A block that changed in
        several ways takes the largest fact — where it sits — and anything else
        that differs falls back to "as it was", which is true of every field. */
-    const kindOf = (b: Block): 'moved' | 'length' | 'name' | 'tag' | 'other' => {
+    const kindOf = (b: Block): 'moved' | 'length' | 'name' | 'tag' | 'open' | 'done' | 'other' => {
       const live = liveBlockById.get(b.id)!
       if (b.dayKey !== live.dayKey || b.startMin !== live.startMin) return 'moved'
       if (b.endMin !== live.endMin) return 'length'
       if (b.title !== live.title) return 'name'
       if (b.tag !== live.tag) return 'tag'
+      /* task 88 review Y5: a checkbox or "Open again" taken back */
+      if (b.status !== live.status && (b.status === 'open' || b.status === 'done')) return b.status
       return 'other'
     }
     const back = <T>(xs: T[], one: (x: T) => string, many: (n: number) => string) =>
@@ -10479,6 +10750,18 @@ export const useMew = create<MewState>((set, get) => {
         by('tag'),
         (b) => `put ${base(b)} back to ${b.tag}`,
         (n) => `put ${spell(n)} tags back`
+      ),
+      /* ruling 6207 Y5: say what was taken back (the checkbox) and what
+         stays (the block's time, which a status-only change leaves alone) */
+      ...back(
+        by('open'),
+        (b) => `${base(b)} is open again, still at ${fmtTime(b.startMin)}`,
+        (n) => `${spell(n)} blocks are open again, each still at its time`
+      ),
+      ...back(
+        by('done'),
+        (b) => `${base(b)} is done again, still at ${fmtTime(b.startMin)}`,
+        (n) => `${spell(n)} blocks are done again, each still at its time`
       ),
       ...back(
         by('other'),
@@ -10637,6 +10920,12 @@ export const useMew = create<MewState>((set, get) => {
         closeStreamRow()
         /* forwarded whole — never rebuilt (#165) */
         return runChange('complete', { query: args.query }, () => execComplete(args))
+      },
+      uncomplete: (args) => {
+        onAct()
+        snapshotForUndo()
+        closeStreamRow()
+        return runChange('uncomplete', { query: args.query }, () => execUncomplete(args))
       },
       /* THE OBJECT IS FORWARDED WHOLE, and that is the fix rather than the
          naming (#165): a wrapper that rebuilt it field by field could still
@@ -11724,22 +12013,20 @@ export const useMew = create<MewState>((set, get) => {
     toggleComplete(blockId: string) {
       const s = get()
       const target = s.blocks.find((b) => b.id === blockId)
-      if (!target || (target.status !== 'done' && target.status !== 'open')) return
-      /* the tip walk (task 78): a check-off is a change of its own, so "undo
-         that" next takes it back (in a chat turn the executor's snapshot
-         just before is the same week) */
-      snapshotForUndo()
+      if (!target) return
+      /* task 88: a tap's completion (the dock, a nudge's Done, the checkbox)
+         is a change "undo that" takes back, as a typed one is; the chat's own
+         path takes its snapshot in the executor's wrapper */
+      const tap = !chatCompletion
       if (target.status === 'done') {
-        /* a misclick undo — its own completion event goes too, on disk (M12) */
-        const ev = completionOf(target, s.memory)
-        setBlocks(week.uncomplete(s.blocks, blockId))
-        if (ev) {
-          set((st) => ({ memory: st.memory.filter((e) => e.id !== ev.id) }))
-          persistDeleteMemory([ev.id])
-        }
-        markUndoLeft()
+        /* a misclick undo: the completion event leaves too, on disk as well */
+        if (tap) snapshotForUndo()
+        reopenDone(target)
+        if (tap) markUndoLeft()
         return
       }
+      if (target.status !== 'open') return
+      if (tap) snapshotForUndo()
       const nowMs = nowFn()
       setBlocks(week.complete(s.blocks, blockId, nowMs))
       ingestBlockEvent(target, 'completed', minOfDay(new Date(nowMs)), nowMs)
@@ -11757,9 +12044,19 @@ export const useMew = create<MewState>((set, get) => {
         ts: nowMs,
       })
       set({ celebratePulse: nowMs })
-      markUndoLeft()
       const done = { ...target, status: 'done' as const, completedAt: nowMs }
       fireEventNudges({ justCompleted: done })
+      if (tap) markUndoLeft()
+    },
+
+    reopenBlock(blockId: string) {
+      const target = get().blocks.find((b) => b.id === blockId)
+      if (!target || target.status !== 'done') return
+      snapshotForUndo()
+      reopenDone(target)
+      markUndoLeft()
+      noteReferentId(target.id)
+      post([mewMsg(reopenedLine(target))])
     },
 
     removeBlock(blockId: string) {
@@ -12162,6 +12459,26 @@ export const useMew = create<MewState>((set, get) => {
     nudgeAction(msgId: string, actionId: string) {
       const s = get()
       const msg = s.chat.find((m) => m.id === msgId)
+      /* task 88 browser walk, finding A, as ruled: an offer a Done made, tapped once its block is open
+         again (on the toast too, after the chat settled it), says whose it
+         was and leaves the week as it is */
+      const doneId = msg?.nudgeType && DONE_OFFERS.has(msg.nudgeType) ? msg.payload?.doneId : null
+      const reopened = doneId == null ? undefined : s.blocks.find((b) => b.id === String(doneId))
+      if (
+        msg &&
+        reopened &&
+        reopened.status !== 'done' &&
+        (!msg.resolved || msg.resolved.startsWith(DONE_OFFER_SETTLED))
+      ) {
+        const base = baseOf(reopened.title)
+        if (!msg.resolved) retireDoneOffers(reopened)
+        post([
+          mewMsg(
+            `That offer was for when ${base} was done; ${base} is open again, so everything stays as it is.`
+          ),
+        ])
+        return
+      }
       if (!msg || msg.resolved || !msg.nudgeType) return
       const label = msg.actions?.find((a) => a.id === actionId)?.label ?? actionId
       const now = new Date(s.nowMs)
@@ -12203,6 +12520,31 @@ export const useMew = create<MewState>((set, get) => {
       if (actionId === 'done' || actionId === 'snooze15') {
         const id = typeof payload.blockId === 'string' ? payload.blockId : ''
         const target = s.blocks.find((b) => b.id === id)
+        /* task 88: a Done kept from before its block started completes
+           nothing: the chip settles, and the block waits for its moment */
+        const early = actionId === 'done' && target && !blockStarted(target, new Date(s.nowMs))
+        if (early && target.status === 'open' && !target.external) {
+          /* task 88 review Y4: the chip settles with words that say so, and
+             MEW says it in the chat, in place of a tick on Done */
+          const todayKey = dayKey(new Date(s.nowMs))
+          const word = dayWord(target.dayKey, todayKey)
+          const day =
+            target.dayKey === todayKey
+              ? ''
+              : word === 'tomorrow'
+                ? ' tomorrow'
+                : word
+                  ? ` ${fmtDowLong(target.dayKey)}`
+                  : ` on ${fmtShortDate(target.dayKey)}`
+          const starts = `${baseOf(target.title)} starts${day} at ${fmtTime(target.startMin)}`
+          resolveNudge(msgId, starts)
+          post([
+            mewMsg(
+              `${starts}, so it stays open; its checkbox marks it done whenever you finish it.`
+            ),
+          ])
+          return
+        }
         if (target && target.status === 'open' && !target.external) {
           if (actionId === 'done') {
             get().toggleComplete(target.id) // the checkbox's path: a mew, event logged, celebrated

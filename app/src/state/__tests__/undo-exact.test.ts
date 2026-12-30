@@ -270,7 +270,9 @@ describe('task 78 M12 — un-completing a block takes back its own completion, o
     expect(doneTitles()).toEqual({ live: ['Memo'], disk: ['Memo'] })
   })
 
-  it('a completion written before rows named their block still comes off by its check-off moment', async () => {
+  /* renamed since, so only the check-off moment finds its row: #345's title
+     and start key (joined in) finds a row whose block kept its name */
+  it('a completion written before rows named their block still comes off by its check-off moment, renamed since', async () => {
     const memo = block({ id: 'memo', title: 'Memo', startMin: h(13), endMin: h(14) })
     const row = (id: string, title: string, at: Date) =>
       ({
@@ -284,7 +286,12 @@ describe('task 78 M12 — un-completing a block takes back its own completion, o
       }) as MemoryEvent
     await boot(
       [
-        { ...PAPER, status: 'done', completedAt: TUE(8).getTime() } as Block,
+        {
+          ...PAPER,
+          title: 'Paperwork, signed',
+          status: 'done',
+          completedAt: TUE(8).getTime(),
+        } as Block,
         { ...memo, status: 'done', completedAt: TUE(8, 30).getTime() } as Block,
       ],
       [row('old-paper', 'Paperwork', TUE(8)), row('old-memo', 'Memo', TUE(8, 30))]

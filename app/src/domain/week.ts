@@ -653,7 +653,7 @@ export type TargetResolution =
     title → prefix → substring, NO fuzzy. Precise addressing must never widen to
     a fuzzy guess (that is how the transcript's rename hit the wrong block); the
     tiers mirror findByQuery so the two agree on what "matches". */
-function titleMatches(blocks: Block[], query: string): Block[] {
+export function titleMatches(blocks: Block[], query: string): Block[] {
   const q = query.toLowerCase().trim()
   if (!q) return []
   const hits = blocks

@@ -313,10 +313,15 @@ describe('rolling forward moves the work (#19)', () => {
 
     /* the roll landed outside any turn — its snapshot must survive the next
        turn's fresh-exchange reset (#293), so a keyed "undo that" reaches it */
+    let undone = ''
     scriptedModel.chunks = ['on it — ', 'putting that back.']
-    scriptedModel.midTurn = (exec) => void exec.undoLast()
+    scriptedModel.midTurn = (exec) => void (undone = exec.undoLast())
     await say('undo that')
 
+    /* ruling 6207 Y5: what was taken back, and what stays (each original's time) */
+    expect(undone).toBe(
+      "Undone — took back the two blocks I'd just placed, two blocks are open again, each still at its time."
+    )
     expect(byId('rd')).toMatchObject({ status: 'open', dayKey: WED })
     expect(byId('rd')!.rolledToId).toBeUndefined()
     expect(byId('spec')).toMatchObject({ status: 'open', dayKey: THU })
