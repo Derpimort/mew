@@ -12,6 +12,7 @@ import {
   CLAUDE_PROBE_FIXES,
   CLAUDE_ROUTE_CHIPS,
   checkClaude,
+  claudeNamedMethod,
   claudeProbeState,
   claudeRouteView,
   claudeSignInNote,
@@ -102,8 +103,9 @@ export function ClaudePlanAccessCard({
 }: ClaudePlanAccessCardProps) {
   const state = checked ? claudeProbeState(desktop, probe) : null
   const view = claudeRouteView(probe, keysAside)
-  /* task 208: the route's line first, else the one for the sign-in Claude Code reports */
-  const note = claudeSignInNote(probe?.authMethod, view.note)
+  /* task 208: the route's words first, else those for the sign-in Claude Code reports */
+  const method = claudeNamedMethod(probe)
+  const note = claudeSignInNote(method, view.note)
   /* task 195: the owner's one chip, the offer of the plan here or the tap back */
   const routeChip = view.chip && (
     <Button
@@ -146,7 +148,7 @@ export function ClaudePlanAccessCard({
       ) : (
         <>
           <p className="rs">
-            Claude Code {version} · {claudeSignedIn(probe?.authMethod, view.said)}.
+            Claude Code {version} · {claudeSignedIn(method, view.said)}.
           </p>
           {note && <p className="rs plan-fix">{codeNote(note)}</p>}
           {routeChip}

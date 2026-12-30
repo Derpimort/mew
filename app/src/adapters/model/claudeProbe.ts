@@ -169,9 +169,9 @@ export const CLAUDE_NOTE_CODES = [
   'claude auth login',
   'claude auth logout',
   'apiKeyHelper',
-  'CLAUDE_CODE_USE_BEDROCK',
-  'CLAUDE_CODE_USE_VERTEX',
-  'CLAUDE_CODE_USE_FOUNDRY',
+  /* the family of Claude Code's provider switches (BEDROCK, VERTEX, FOUNDRY, ANTHROPIC_AWS,
+     ANTHROPIC_GOOGLE_CLOUD, MANTLE), so the line holds for each */
+  'CLAUDE_CODE_USE_…',
 ]
 
 /** How the card words the sign-in Claude Code reports for the plan route, where the route
@@ -192,12 +192,22 @@ export const CLAUDE_SIGN_INS: Record<string, { said: string; note?: string }> = 
   },
   api_key_helper: {
     said: 'signed in with the key from apiKeyHelper',
-    note: 'Claude Code here takes its key from apiKeyHelper in its settings, and turns through it are billed to that key. For your Claude plan, remove apiKeyHelper from your Claude Code settings, then come back to MEW.',
+    note: 'Claude Code here takes its key from apiKeyHelper in its settings, and turns through it are billed to that key. For your Claude plan, remove apiKeyHelper from your Claude Code settings, or ask whoever manages them, then come back to MEW.',
   },
   third_party: {
     said: 'signed in through a cloud provider',
-    note: "Claude Code here runs through Amazon Bedrock, Google Cloud's Agent Platform or Microsoft Foundry, and turns through it are billed there. For your Claude plan, take CLAUDE_CODE_USE_BEDROCK, CLAUDE_CODE_USE_VERTEX or CLAUDE_CODE_USE_FOUNDRY out of your environment and your Claude Code settings, then restart MEW.",
+    note: 'Claude Code here runs through the cloud provider a CLAUDE_CODE_USE_… variable sets, and turns through it are billed there. For your Claude plan, take that variable out of your environment and your Claude Code settings, then restart MEW.',
   },
+}
+
+/** The method whose words the card may say. With the environment as it is, a key or token
+    in it reaches Claude Code and ranks above every sign-in but a cloud provider's, so a method
+    Claude Code reports there beyond the plan login is the key's own report: it reads plainly,
+    and the route has the words for that key. */
+export function claudeNamedMethod(probe?: AgentProbe | null): string | null {
+  const method = probe?.authMethod ?? null
+  const keyReaches = probe?.environmentKey === true && probe.route !== 'withoutKeys'
+  return keyReaches && method !== 'claude.ai' && method !== 'third_party' ? null : method
 }
 
 const signIn = (authMethod?: string | null) =>
