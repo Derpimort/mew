@@ -118,9 +118,15 @@ export default defineConfig({
     //            import/export bytes: about 4.6 KB there. `$initial` is
     //            rolldown's own mark for a module on an entry's static chain,
     //            so a module reached only through import() is never captured
-    //            and stays in its lazy chunk. The entry module itself keeps the
-    //            entry chunk. check-bundle-size.mjs counts `app` in main, as
-    //            it counts every chunk the entry statically imports.
+    //            and stays in its lazy chunk (the lazy guard,
+    //            lazy-first-use-guard.test.ts, holds each one to that). The tag
+    //            reads the import graph before tree-shaking: a re-export the
+    //            entry never uses still puts its module on the chain, so a
+    //            lazy screen's helper is imported from its own file, never
+    //            through a barrel the entry loads (the key probe, validate.ts).
+    //            The entry module itself keeps the entry chunk.
+    //            check-bundle-size.mjs counts `app` in main, as it counts every
+    //            chunk the entry statically imports.
     rolldownOptions: {
       output: {
         codeSplitting: {
