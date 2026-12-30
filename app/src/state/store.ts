@@ -7939,7 +7939,7 @@ export const useMew = create<MewState>((set, get) => {
     const prefs = activePrefsFrom(s.memory, brainOn() ? brainPrefs : null)
     let start = toStartMin
     /* PLANNER 8: the block a slot MEW picked follows by the owner's order */
-    let moveKept: string | undefined // the kept order's words, either side (task 83)
+    let moveOrderWords: string | undefined // the kept order's words, either side (task 83)
     /* relative shift against the block's current start, clamped to the day so
        "an hour earlier" can't push it below midnight or past its end (#320) */
     if (start == null && relStartMin != null) {
@@ -7973,7 +7973,7 @@ export const useMew = create<MewState>((set, get) => {
       ).find((c) => c.dayKey === toKey)
       if (best) {
         start = best.startMin
-        moveKept = keptOrderText(best)
+        moveOrderWords = keptOrderText(best)
       } else {
         const slot = week.findFreeSlot(
           blocks.filter((b) => b.id !== target.id),
@@ -8000,7 +8000,7 @@ export const useMew = create<MewState>((set, get) => {
           landKey = found.best.dayKey
           landNotes = found.best.notes
           landAlt = found.alternative
-          moveKept = keptOrderText(found.best)
+          moveOrderWords = keptOrderText(found.best)
         }
       }
     }
@@ -8118,7 +8118,7 @@ export const useMew = create<MewState>((set, get) => {
         : []
     const ownWords = windowNote ? [...sharedWords, windowNote] : sharedWords
     /* one sentence: where it lives, then what it costs; the period closes it */
-    const notePart = `${moveKept ? ` — ${moveKept}` : ''}${landNotes.length ? ` — ${notesText(landNotes)}` : ''}${clashPart}${ownWords.length ? ` — it ${notesText(ownWords)}` : ''}`
+    const notePart = `${moveOrderWords ? ` — ${moveOrderWords}` : ''}${landNotes.length ? ` — ${notesText(landNotes)}` : ''}${clashPart}${ownWords.length ? ` — it ${notesText(ownWords)}` : ''}`
     /* task 161: a typed move of one day of a series says where the rest stays */
     const rest =
       target.recurringBlockId && !gesture
