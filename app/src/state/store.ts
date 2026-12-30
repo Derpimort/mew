@@ -337,7 +337,7 @@ import { reloadMew, reloadOffer } from './reloadMew'
 import { isSeedRow } from '../domain/seedRow'
 import { printWeek, untouchedSeed } from './seedPrint'
 import { keepWrites, type WriteHooks, type WriteKeeper } from './writeKeeper'
-import { backupLines } from './backupLines'
+import { heldLines } from './heldLines'
 import { downloadJson } from '../adapters/download'
 
 /* PERF 1: the calendar's network side (Google, the two-way sync run, the .ics
@@ -396,6 +396,44 @@ const fileOf = (where: string) => where.slice(where.lastIndexOf('/') + 1)
    `settled` marks an earlier open offer as answered by this one */
 let sayBackup: (message: ChatMessage, settled?: string) => void = () => {}
 
+/* #291 J7: what MEW says about this device's copy and its backups
+   (backupLines: the restore offer, the picker's lines, a copy out of reach
+   or cleared) is a chunk of its own, off main. hydrate starts it once the
+   week is on screen (its one Promise.all), and each line waits for it here.
+   The keeper's lines and the open-failed line stay in main (heldLines). */
+type BackupLines = typeof import('./backupLines').backupLines
+let backupLines: BackupLines | null = null
+let backupLinesLoad: Promise<void> | null = null
+
+/** Load the backup lines once; a failed chunk load tries again on the next
+    call. Resolves when the attempt ends (`backupLines` says whether they are in). */
+function loadBackupLines(): Promise<void> {
+  backupLinesLoad ??= import('./backupLines').then(
+    (m) => {
+      backupLines = m.backupLines
+    },
+    () => {
+      backupLinesLoad = null
+    }
+  )
+  return backupLinesLoad
+}
+
+/** The backup lines once they are in; null when their chunk did not arrive. */
+async function withBackupLines(): Promise<BackupLines | null> {
+  await loadBackupLines()
+  return backupLines
+}
+
+/** Post the line `make` writes from the backup lines (sayBackup's
+    `settled` as there). When their chunk did not arrive, the reload line goes
+    in its place, with its "reload MEW" chip (lazy-load rule 7). */
+async function sayBackupLine(make: (lines: BackupLines) => ChatMessage, settled?: string) {
+  const lines = await withBackupLines()
+  if (lines) sayBackup(make(lines), settled)
+  else useMew.getState().noteNotLoaded(NOT_LOADED.backupLines)
+}
+
 /** DS-1: the restore offer, or with `retry` the one tap that tries a backup
     that did not open again. */
 function restoreNudge(body: string, retry = false): ChatMessage {
@@ -415,11 +453,6 @@ function restoreNudge(body: string, retry = false): ChatMessage {
   }
 }
 
-/** DATA-SAFETY m2: what Settings' restore picker says when a file does not
-    come back. A restore is one transaction, so the week stays whole. */
-export const RESTORE_UNREAD = backupLines.restoreUnread
-export const RESTORE_FAILED = backupLines.restoreFailed
-
 /** DATA-SAFETY M5: the one line MEW posts when this device keeps refusing
     its writes: what is safe (the backup just written, named), and the one
     tap that keeps a copy. */
@@ -427,7 +460,7 @@ function storageNudge(written: string | null): ChatMessage {
   return {
     id: uid(),
     role: 'nudge',
-    body: backupLines.held(written),
+    body: heldLines.held(written),
     ts: nowFn(),
     nudgeType: 'storage',
     nudgeLabel: 'saving',
@@ -470,7 +503,7 @@ async function settleKeep(): Promise<'kept' | 'gone' | 'unread' | 'refused'> {
       backupDated: undefined,
       backupOffer: fileOf(where),
     })
-    sayBackup(restoreNudge(backupLines.keptAndOffered(where)), 'kept as a dated copy')
+    await sayBackupLine((l) => restoreNudge(l.keptAndOffered(where)), 'kept as a dated copy')
   } else
     await saveMachineSettings({
       backupHold: undefined,
@@ -2322,7 +2355,7 @@ export const useMew = create<MewState>((set, get) => {
       post([storageNudge(written)])
     })()
   }
-  writeHooks.recovered = () => post([mewMsg(backupLines.saved)])
+  writeHooks.recovered = () => post([mewMsg(heldLines.saved)])
   /* DATA-SAFETY M6: this device's copy was cleared while MEW ran (deleted,
      evicted). Everything the screen holds goes back into it, and one line
      says so; the chat older than the screen's window lives on in the backups
@@ -2358,7 +2391,9 @@ export const useMew = create<MewState>((set, get) => {
     void back(storage.putCaptures(s.captures))
     void back(storage.putMemory(s.memory))
     void back(storage.putChat(s.chat))
-    post([mewMsg(backupLines.cleared(isTauri() ? backupPath().replace(/\/[^/]+$/, '') : null))])
+    void sayBackupLine((l) =>
+      mewMsg(l.cleared(isTauri() ? backupPath().replace(/\/[^/]+$/, '') : null))
+    )
   })
 
   /* persistence helpers (fire-and-forget; IndexedDB failures must never block the week) */
@@ -2740,7 +2775,7 @@ export const useMew = create<MewState>((set, get) => {
   /** A tap on a way back whose copy is on disk and out of reach: the week
       and the copy stay as they are, the chip stays, one line says so. */
   function snapshotUnread(which: 'restore' | 'put-back') {
-    post([mewMsg(backupLines.snapshotOutOfReach(restoreSnapshotPath(which)))])
+    return sayBackupLine((l) => mewMsg(l.snapshotOutOfReach(restoreSnapshotPath(which))))
   }
 
   /** A put-back chip whose snapshot is gone is no longer offered. */
@@ -3029,15 +3064,19 @@ export const useMew = create<MewState>((set, get) => {
         get().tick()
         /* what the put-back set aside is offered back, as its tap offers it */
         const aside = await putBackCopy(p.id)
+        /* a copy out of reach is named from the backup lines' chunk; the
+           put-back's own line is said either way */
+        const lines = aside === 'unread' ? await withBackupLines() : null
         post([
           aside === 'unread'
             ? mewMsg(
-                `${putBackLine(true)} ${backupLines.putBackCopyOutOfReach(restoreSnapshotPath('put-back'))}`
+                `${putBackLine(true)}${lines ? ` ${lines.putBackCopyOutOfReach(restoreSnapshotPath('put-back'))}` : ''}`
               )
             : aside?.changed
               ? choicesMsg(putBackLine(true, aside.at), [bringBackChoice(aside.id)])
               : mewMsg(putBackLine(true)),
         ])
+        if (aside === 'unread' && !lines) get().noteNotLoaded(NOT_LOADED.backupLines)
       } finally {
         puttingBack = null
       }
@@ -9357,13 +9396,13 @@ export const useMew = create<MewState>((set, get) => {
                    offline, a locked file): it stays as it is, nothing is
                    written over it, and it is offered once it opens */
                 await saveMachineSettings({ backupHold: 'keep' })
-                post([restoreNudge(backupLines.outOfReachAtStart(backupPath()), true)])
+                await sayBackupLine((l) => restoreNudge(l.outOfReachAtStart(backupPath()), true))
               } else await saveMachineSettings({ backupHold: undefined, backupOffer: undefined })
               return
             }
             heldBackup = json
             const when = (await latestBackupDate()) ?? 'earlier'
-            post([restoreNudge(backupLines.offer(when))])
+            await sayBackupLine((l) => restoreNudge(l.offer(when)))
           })()
         }
       } else {
@@ -9455,9 +9494,12 @@ export const useMew = create<MewState>((set, get) => {
          after a restore re-hydrates (#284); null keeps the OS untouched
          beyond releasing whatever this session held */
       if (isTauri()) void syncCaptureHotkey(get().settings.globalCaptureHotkey)
-      /* the week is set: the chip reply reader loads in its own chunk now */
+      /* the week is set: the chip reply reader loads in its own chunk now,
+         and so do the backup lines (#291 J7); a line said meanwhile (the
+         restore offer above, a put-back's) waits on this same load */
       const reader = loadReplyReader()
       const planner = loadDayPlanner()
+      const lines = loadBackupLines()
       runTickEngine({ skipLearn: true })
       /* an update announced during boot waits for chat to exist */
       if (stagedUpdateVersion) {
@@ -9471,11 +9513,11 @@ export const useMew = create<MewState>((set, get) => {
       maybeAskBrainRecords()
       void resumePutBack().catch(() => {})
       /* nobody waits on hydrate to paint (App fires and forgets it); a caller
-         that does (a test, a restore) gets both lazy chunks in, and with the
+         that does (a test, a restore) gets the lazy chunks in, and with the
          planner the morning pass that waited for it has run: its re-run is
          queued on the same load, ahead of this await. This is the one wait
          every boot shares. */
-      await Promise.all([reader, planner])
+      await Promise.all([reader, planner, lines])
     },
 
     loadChatDigests() {
@@ -10893,13 +10935,13 @@ export const useMew = create<MewState>((set, get) => {
               if (!(await hasBackup(file))) {
                 await saveMachineSettings({ backupHold: undefined, backupOffer: undefined })
                 queueBackup()
-                post([mewMsg(backupLines.gone(backupPath(file)))])
+                await sayBackupLine((l) => mewMsg(l.gone(backupPath(file))))
                 return
               }
               /* the file is there and did not open just now: it stays as it
                  is, and the offer stays owed until it opens */
               if (latest) await saveMachineSettings({ backupHold: 'keep' })
-              post([restoreNudge(backupLines.outOfReach(backupPath(file), latest), true)])
+              await sayBackupLine((l) => restoreNudge(l.outOfReach(backupPath(file), latest), true))
               return
             }
             try {
@@ -10918,7 +10960,7 @@ export const useMew = create<MewState>((set, get) => {
                 ...(latest ? { backupHold: 'keep' as const } : {}),
                 backupOffer: undefined,
               })
-              post([mewMsg(backupLines.otherThanBackup(backupPath(file), latest))])
+              await sayBackupLine((l) => mewMsg(l.otherThanBackup(backupPath(file), latest)))
             }
           })()
           break
@@ -10930,7 +10972,7 @@ export const useMew = create<MewState>((set, get) => {
               /* the offer's backup is a kept copy already, and stays one */
               heldBackup = null
               await saveMachineSettings({ backupOffer: undefined })
-              post([mewMsg(backupLines.freshStaysKept(backupPath(file)))])
+              await sayBackupLine((l) => mewMsg(l.freshStaysKept(backupPath(file))))
               return
             }
             const json = heldBackup ?? (await readBackup())
@@ -10945,8 +10987,8 @@ export const useMew = create<MewState>((set, get) => {
               heldBackup = null
               await saveMachineSettings({ backupHold: undefined })
               queueBackup()
-              post([mewMsg(backupLines.freshKeptAs(where))])
-            } else post([mewMsg(backupLines.freshCopyNext(backupPath()))])
+              await sayBackupLine((l) => mewMsg(l.freshKeptAs(where)))
+            } else await sayBackupLine((l) => mewMsg(l.freshCopyNext(backupPath())))
           })()
           break
         }
@@ -10958,23 +11000,25 @@ export const useMew = create<MewState>((set, get) => {
               const json = await readBackup(file)
               if (json !== null) {
                 heldBackup = json
-                post([restoreNudge(backupLines.opened(backupPath(file)))])
+                await sayBackupLine((l) => restoreNudge(l.opened(backupPath(file))))
               } else if (await hasBackup(file))
-                post([restoreNudge(backupLines.stillOutOfReach(backupPath(file), false), true)])
+                await sayBackupLine((l) =>
+                  restoreNudge(l.stillOutOfReach(backupPath(file), false), true)
+                )
               else {
                 await saveMachineSettings({ backupOffer: undefined })
-                post([mewMsg(backupLines.gone(backupPath(file)))])
+                await sayBackupLine((l) => mewMsg(l.gone(backupPath(file))))
               }
               return
             }
             const kept = await settleKeep()
             if (kept === 'unread')
-              post([restoreNudge(backupLines.stillOutOfReach(backupPath(), true), true)])
+              await sayBackupLine((l) => restoreNudge(l.stillOutOfReach(backupPath(), true), true))
             else if (kept === 'refused')
               /* it opens; the copy waits for the disk, and the offer does not */
-              post([restoreNudge(backupLines.openedCopyWaits(backupPath()))])
+              await sayBackupLine((l) => restoreNudge(l.openedCopyWaits(backupPath())))
             else {
-              if (kept === 'gone') post([mewMsg(backupLines.gone(backupPath()))])
+              if (kept === 'gone') await sayBackupLine((l) => mewMsg(l.gone(backupPath())))
               queueBackup()
             }
           })()
@@ -11799,18 +11843,24 @@ export const useMew = create<MewState>((set, get) => {
           return false
         }
       }
-      if (text === null) return backupLines.restoreUnopened
-      if (!parses(text)) return RESTORE_UNREAD
+      /* DATA-SAFETY m2: what the picker says when a file does not come
+         back (a restore is one transaction, so the week stays whole), from
+         the backup lines' chunk; the reload line when it did not arrive */
+      const say = async (line: 'restoreUnopened' | 'restoreUnread' | 'restoreFailed') =>
+        (await withBackupLines())?.[line] ?? NOT_LOADED.backupLines
+      if (text === null) return say('restoreUnopened')
+      if (!parses(text)) return say('restoreUnread')
       try {
         /* JSON that holds no MEW backup changes nothing (restore safety M4),
            and the picker says so where the tap was */
-        return (await restoreBackup(text)) === 'not-a-backup' ? RESTORE_UNREAD : null
+        if ((await restoreBackup(text)) === 'not-a-backup') return say('restoreUnread')
+        return null
       } catch (err) {
         /* the restore landed and its read-back failed: the screen's line says
            the copy is out of reach (hydrate) */
         if (get().openFailed) return null
         log.warn('restore/file', { note: 'the week stays as it is' }, err)
-        return RESTORE_FAILED
+        return say('restoreFailed')
       }
     },
 

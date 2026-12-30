@@ -2,14 +2,14 @@
    MEW writes nothing over it until it opens, says so in one line, and offers
    the one tap that tries again. */
 
-import { backupLines } from '../../state/backupLines'
+import { heldLines } from '../../state/heldLines'
 import { Button } from '../primitives'
 import { focusAfterTap } from './focusAfterTap'
 
 export function OpenFailed({ onRetry }: { onRetry: () => void | Promise<void> }) {
   return (
     <div className="open-failed" role="alert">
-      <p className="open-failed-line">{backupLines.openFailed}</p>
+      <p className="open-failed-line">{heldLines.openFailed}</p>
       <Button
         variant="ghost"
         size="sm"

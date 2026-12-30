@@ -3,7 +3,12 @@
    M6, m2). Each line says what happened and where the owner's week is, in
    positive words; the ratchet in __tests__/backupLines.test.ts reads every
    line here, so a new one stays positive too. `path` is where a file sits,
-   as backupPath() shows it (Documents/MEW/<file>). */
+   as backupPath() shows it (Documents/MEW/<file>).
+
+   These ride a chunk of their own (#291 J7): hydrate starts it once the week
+   is on screen, and every line waits for it (store.ts, loadBackupLines). The
+   lines the write keeper and a failed open say live in main (heldLines.ts),
+   so a copy in trouble is never waiting on a chunk to say so. */
 
 export const backupLines = {
   /* ── DS-1: the backup a reinstall finds, and the answers to its offer ── */
@@ -40,19 +45,7 @@ export const backupLines = {
   freshCopyNext: (path: string) =>
     `Starting fresh. Your earlier backup stays in ${path}, and I keep a copy of it before I write the next backup.`,
 
-  /* ── DATA-SAFETY: this device's copy has trouble ── */
-  /** M5: the retries keep failing; on the desktop the backup holds the window */
-  held: (backup: string | null) =>
-    `Your latest changes are held in this window, and I keep writing them to this device every half minute. ${
-      backup
-        ? `Everything from this window is safe in ${backup}, written just now.`
-        : 'Keep MEW open, or download a copy now.'
-    }`,
-  /** M5: everything held has landed */
-  saved: 'Saved: everything from this window is on this device now.',
-  /** M5: the copy is out of reach at the start; nothing is written to it */
-  openFailed:
-    'Your week on this device is out of reach just now, so I keep it exactly as it is and write to it once it opens.',
+  /* ── DATA-SAFETY: this device's copy had trouble ── */
   /** M6: the copy was cleared under the running app and everything on screen
       went back into it; `folder` is the dated backups' folder on the desktop */
   cleared: (folder: string | null) =>

@@ -82,6 +82,7 @@ export function firstUse<T extends object>(
    chat lines carry the "reload MEW" chip (state/reloadMew.ts); Settings' sync
    line is a status line. */
 export const NOT_LOADED = {
+  backupLines: `MEW's notes on your backups are one reload away: reloading MEW brings them, and your week and chats stay as they are.`,
   calendarFile: `The calendar file reader is one reload away: reloading MEW brings it, and your week and chats stay as they are.`,
   calendarSync: `Calendar sync is one reload away: reloading MEW brings it, and your week stays as it is.`,
   palette: `The command palette is one reload away: reloading MEW brings it, and your week and chats stay as they are.`,
