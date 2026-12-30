@@ -502,13 +502,13 @@ fn a_process_known_by_its_id_goes_in_the_job_too() {
     }
 }
 
-/// Task 195: the plan route's one rule, case by case. The child runs without the two
-/// credentials in PLAN_ROUTE_UNSET only when that gives the plan and sends nothing anywhere
-/// new; otherwise it runs with MEW's environment exactly as it is, and the probe says which
-/// route it took, for Settings to say. A stand-in claude in a folder with a space answers
-/// `auth status --json` in Claude Code's documented order for the variables it sees (a cloud
-/// provider, then a token or key, then the plan sign-in, which MEW_TEST_PLAN_SIGN_IN stands
-/// for here), and a turn prints which of the three variables it sees. On Linux and macOS the
+/// Task 195: the plan route, case by case. The child runs with MEW's environment exactly as
+/// it is, unless the owner chose in Settings to run on the plan here with the two credentials
+/// in PLAN_ROUTE_UNSET set aside; the probe says what Settings needs to say it. A stand-in
+/// claude in a folder with a space answers `auth status --json` in Claude Code's documented
+/// order for the variables it sees (a cloud provider, then a token or key, then a key helper,
+/// then the plan sign-in; MEW_TEST_KEY_HELPER and MEW_TEST_PLAN_SIGN_IN stand for the last
+/// two here), and a turn prints which of the three variables it sees. On Linux and macOS the
 /// stand-in is /bin/sh started in that folder, reading its plain `auth` and `turn` scripts, so
 /// nothing is written and then run.
 /// The rows that set variables in this process take it in turn: tests run on parallel

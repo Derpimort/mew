@@ -10,9 +10,10 @@ import {
   CLAUDE_NOTE_CODES,
   CLAUDE_PLAN_MODELS,
   CLAUDE_PROBE_FIXES,
+  CLAUDE_ROUTE_CHIPS,
   checkClaude,
   claudeProbeState,
-  claudeRouteNote,
+  claudeRouteView,
   claudeSignedIn,
   isClaudePlanModel,
 } from '../../adapters/model/claudeProbe'
@@ -95,9 +96,23 @@ export function ClaudePlanAccessCard({
   onCheck,
   checking = false,
   error = '',
+  keysAside = false,
+  onKeysAside,
 }: ClaudePlanAccessCardProps) {
   const state = checked ? claudeProbeState(desktop, probe) : null
-  const note = claudeRouteNote(probe?.route)
+  const view = claudeRouteView(probe, keysAside)
+  const note = view.note
+  /* task 195: the owner's one chip, the offer of the plan here or the tap back */
+  const routeChip = view.chip && (
+    <Button
+      variant="chip"
+      size="sm"
+      onClick={() => onKeysAside?.(view.chip === 'aside')}
+      disabled={checking}
+    >
+      {CLAUDE_ROUTE_CHIPS[view.chip]}
+    </Button>
+  )
   /* A restored backup can hold a model this list does not offer: show it as unchosen, so
      picking any model is a change that saves. */
   const listed = isClaudePlanModel(selectedModel)
@@ -123,13 +138,16 @@ export function ClaudePlanAccessCard({
               {checking ? 'Checking…' : 'Check again'}
             </Button>
           )}
+          {/* after the owner's tap, the chip back stays while the plan's sign-in is out */}
+          {view.chip === 'back' && routeChip}
         </>
       ) : (
         <>
           <p className="rs">
-            Claude Code {version} · {claudeSignedIn(probe?.authMethod, probe?.route)}.
+            Claude Code {version} · {claudeSignedIn(probe?.authMethod, view.said)}.
           </p>
           {note && <p className="rs plan-fix">{codeNote(note)}</p>}
+          {routeChip}
           {/* the model choice shows once the route can run, so every pick here is one a
               turn can use */}
           <label className="rs plan-model">
@@ -161,6 +179,7 @@ export function ClaudePlanAccessCard({
 export function ClaudePlanAccess() {
   const updateSettings = useMew((state) => state.updateSettings)
   const selectedModel = useMew((state) => state.settings.claudePlanModel)
+  const keysAside = useMew((state) => state.settings.claudeKeysAside === true)
   const [checked, setChecked] = useState(() => !isTauri())
   const [checking, setChecking] = useState(false)
   const [probe, setProbe] = useState<AgentProbe | null>(null)
@@ -172,7 +191,7 @@ export function ClaudePlanAccess() {
     if (!isTauri() || inFlight.current) return
     inFlight.current = true
     setChecking(true)
-    void checkClaude(claudeProbe)
+    void checkClaude(() => claudeProbe(keysAside))
       .then((result) => {
         if (!alive.current) return
         if ('probe' in result) setProbe(result.probe)
@@ -185,7 +204,7 @@ export function ClaudePlanAccess() {
           setChecking(false)
         }
       })
-  }, [])
+  }, [keysAside])
 
   /* Check on open, and again each time the window gets focus back: the owner installs,
      updates or signs in to Claude Code outside MEW, then returns here. */
@@ -209,6 +228,8 @@ export function ClaudePlanAccess() {
       onCheck={check}
       checking={checking}
       error={error}
+      keysAside={keysAside}
+      onKeysAside={(on) => updateSettings({ claudeKeysAside: on ? true : undefined })}
     />
   )
 }

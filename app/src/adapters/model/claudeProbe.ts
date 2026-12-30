@@ -1,4 +1,4 @@
-import type { AgentProbe, ClaudePlanRoute } from '../desktop'
+import type { AgentProbe } from '../desktop'
 
 export function claudeNote(message: string): Error {
   return Object.assign(new Error(message), { mewNote: message })
@@ -64,22 +64,101 @@ export function claudeProbeFix(desktop: boolean, probe?: AgentProbe | null): str
   return state === 'ready' ? null : CLAUDE_PROBE_FIXES[state]
 }
 
-/** How the card says the route MEW starts Claude Code on (task 195): what its turns run on,
-    where they are billed, and the step that puts them on the plan. A route with no words
-    here leaves the sign-in Claude Code reports as the line. */
-export const CLAUDE_ROUTES: Record<ClaudePlanRoute, { said?: string; note?: string }> = {
-  asIs: {},
-  withoutKeys: {
-    note: 'MEW sets the ANTHROPIC_API_KEY and ANTHROPIC_AUTH_TOKEN in its environment aside for Claude Code here, so these turns count toward your plan.',
-  },
-  environmentKey: {
+/* Task 195, the manager's ruling on review round 2: what the card says of the environment
+   MEW starts Claude Code in, from the probe. Nothing is set aside without the owner's tap:
+   a key or token in MEW's environment that sits above a plan sign-in is said, with one chip
+   that offers the plan here, and after the tap one chip takes it back. */
+
+/** The sign-ins Claude Code reports for the plan: `claude auth login`, or a token from
+    `claude setup-token`, which authenticates with the subscription. */
+const PLAN_METHODS = ['claude.ai', 'oauth_token']
+const isPlanMethod = (method?: string | null) => !!method && PLAN_METHODS.includes(method)
+
+/** A sign-in Claude Code reports with the two set aside that ranks above a plan sign-in. */
+function asideWords(method: string): string {
+  if (method === 'api_key_helper') return 'the key helper (apiKeyHelper) in its settings'
+  if (method === 'api_key') return 'a Claude Console API key it keeps'
+  if (method === 'third_party') return 'your cloud provider'
+  return 'another sign-in of its own'
+}
+
+const KEY_LINE =
+  'Claude Code here runs on the ANTHROPIC_API_KEY or ANTHROPIC_AUTH_TOKEN in the environment MEW starts from, and turns through it are billed to that key.'
+const SET_ASIDE_LINE =
+  'As you chose, MEW sets any ANTHROPIC_API_KEY or ANTHROPIC_AUTH_TOKEN in its environment aside for the Claude Code it starts'
+
+/** The card's two chips: the offer, and the tap back. */
+export const CLAUDE_ROUTE_CHIPS = {
+  aside: 'Run on your plan here',
+  back: 'Use the environment as it is',
+} as const
+
+export interface ClaudeRouteView {
+  /** the sign-in in words, after the version; null leaves it to the sign-in Claude Code
+      reports */
+  said: string | null
+  /** the line under it, or null */
+  note: string | null
+  /** the one chip it offers, or null */
+  chip: keyof typeof CLAUDE_ROUTE_CHIPS | null
+}
+
+/** What the card says of the route, from the probe and the owner's switch. */
+export function claudeRouteView(
+  probe: AgentProbe | null | undefined,
+  keysAside = false
+): ClaudeRouteView {
+  const none: ClaudeRouteView = { said: null, note: null, chip: null }
+  if (!probe) return none
+  const method = probe.authMethod
+  /* the owner's tap: the two set aside, said as the owner chose, with the chip back */
+  if (probe.route === 'withoutKeys') {
+    if (isPlanMethod(method))
+      return {
+        said: null,
+        note: `${SET_ASIDE_LINE}, so these turns count toward your plan. Your shell and your Claude Code settings stay as they are.`,
+        chip: 'back',
+      }
+    return {
+      said: null,
+      note: `${SET_ASIDE_LINE}.${
+        probe.loggedIn && method
+          ? ` Claude Code then signs in with ${asideWords(method)}, which ranks above your plan sign-in.`
+          : ''
+      }`,
+      chip: 'back',
+    }
+  }
+  /* a cloud provider ranks above every other sign-in, and is named as itself */
+  if (method === 'third_party') return none
+  if (probe.environmentGateway) {
+    if (isPlanMethod(method))
+      return {
+        said: 'signed in with your Claude plan, through your gateway',
+        note: 'Claude Code here sends its turns through the gateway in ANTHROPIC_BASE_URL, signed in with your Claude plan, so they count toward your plan.',
+        chip: null,
+      }
+    return {
+      said: 'running through your gateway',
+      note: 'Claude Code here sends its turns through the gateway in ANTHROPIC_BASE_URL, with the environment MEW starts from as it is, and they are billed where that gateway sends them.',
+      chip: null,
+    }
+  }
+  if (!probe.environmentKey || method !== 'api_key') return none
+  const aside = probe.asideMethod
+  if (isPlanMethod(aside))
+    return {
+      said: 'signed in with the key in your environment',
+      note: `${KEY_LINE} Your Claude plan is signed in too: on your plan here, MEW sets those two aside for the Claude Code it starts, and your shell and your Claude Code settings stay as they are. Claude Code then signs in with your plan wherever its own settings send it.`,
+      chip: keysAside ? null : 'aside',
+    }
+  return {
     said: 'signed in with the key in your environment',
-    note: 'Claude Code here runs on the ANTHROPIC_API_KEY or ANTHROPIC_AUTH_TOKEN in the environment MEW starts from, and turns through it are billed to that key. For your Claude plan, run claude auth login in a terminal, sign in with your Claude account, and come back to MEW: MEW then sets that key aside for Claude Code here.',
-  },
-  gateway: {
-    said: 'running through your gateway',
-    note: 'Claude Code here sends its turns through the gateway in ANTHROPIC_BASE_URL, with the environment MEW starts from as it is, and they are billed where that gateway sends them. For your Claude plan, unset ANTHROPIC_BASE_URL in the environment MEW starts from, then restart MEW.',
-  },
+    note: aside
+      ? `${KEY_LINE} With those two set aside, Claude Code here signs in with ${asideWords(aside)}, which ranks above a plan sign-in.`
+      : `${KEY_LINE} For your Claude plan, run claude auth login in a terminal and come back to MEW: MEW then offers to run Claude Code here on your plan.`,
+    chip: null,
+  }
 }
 
 /** The commands and variable names in the card's notes, which it sets as code. */
@@ -90,21 +169,11 @@ export const CLAUDE_NOTE_CODES = [
   'claude auth login',
 ]
 
-const routeLine = (route?: ClaudePlanRoute) =>
-  route && Object.hasOwn(CLAUDE_ROUTES, route) ? CLAUDE_ROUTES[route] : null
-
-/** How the card words Claude Code's sign-in: the route's own words where it has them, else
-    its plan sign-in by name and any other kind (a Console key, a token) plainly. */
-export function claudeSignedIn(authMethod?: string | null, route?: ClaudePlanRoute): string {
-  return (
-    routeLine(route)?.said ??
-    (authMethod === 'claude.ai' ? 'signed in with your Claude plan' : 'signed in')
-  )
-}
-
-/** The line under the sign-in for the route MEW starts Claude Code on, or null. */
-export function claudeRouteNote(route?: ClaudePlanRoute): string | null {
-  return routeLine(route)?.note ?? null
+/** How the card words Claude Code's sign-in: the route's own words where it has them
+    (claudeRouteView's `said`), else its plan sign-in by name and any other kind (a Console
+    key, a token) plainly. */
+export function claudeSignedIn(authMethod?: string | null, said?: string | null): string {
+  return said ?? (authMethod === 'claude.ai' ? 'signed in with your Claude plan' : 'signed in')
 }
 
 /* Fix lines Rust's claude_start answers with, passed to the user as written. Tauri rejects

@@ -307,7 +307,12 @@ describe('Claude Code plan selection', () => {
     }
     expect(chunks).toEqual(['done.'])
     /* Web research is on by default: the child gets WebSearch and the research rules */
-    expect(shell.start).toHaveBeenCalledWith('opus', expect.stringContaining('You are MEW'), true)
+    expect(shell.start).toHaveBeenCalledWith(
+      'opus',
+      expect.stringContaining('You are MEW'),
+      true,
+      false
+    )
     /* the webview hands Rust the turn's text; Rust builds the user line (SEC 4) */
     const sent: string = shell.send.mock.calls[0][1]
     expect(sent).toContain('hi')
@@ -365,7 +370,7 @@ describe('Claude Code plan selection', () => {
     answerEveryTurn()
     const chain = selectAdapters(planSettings({ claudePlanModel: '' }), NOW)
     await drain(chain[0].converse([{ role: 'user', text: 'hi' }], ctx, exec))
-    expect(shell.start).toHaveBeenCalledWith('sonnet', expect.any(String), true)
+    expect(shell.start).toHaveBeenCalledWith('sonnet', expect.any(String), true, false)
   })
 
   it('keeps the card’s model list the same as Rust’s allow-list', async () => {
