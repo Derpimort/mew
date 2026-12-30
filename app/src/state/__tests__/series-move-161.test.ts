@@ -370,6 +370,64 @@ describe('task 161: "every <day>" reads as the series, in parse', () => {
     expect(parseCommand(ask, now)).toMatchObject({ kind: 'capture' })
   })
 
+  /* round 4 (B1; the manager's ruling): a pointer is no name, so the line asks
+     which block repeats, and naming it is the step past */
+  it.each([
+    ['repeat that every day', 'every day'],
+    ['repeat that every day at 9', 'every day at 9:00'],
+    ['repeat this every week', 'every week'],
+    ['repeat it every monday', 'every Monday'],
+    ['repeat the same every wednesday', 'every Wednesday'],
+    ['add that every day', 'every day'],
+  ])('"%s" makes no series named for a pointer: it asks which block repeats %s', (ask, when) => {
+    expect(parseCommand(ask, now)).toEqual({
+      kind: 'chat',
+      reply: `Which block repeats ${when}? Name it, as in "repeat gym ${when}", and the series is one tap away.`,
+    })
+  })
+
+  it('the step past the ask: naming the block offers its series', () => {
+    expect(place('add gym every day at 9')).toMatchObject({
+      title: 'gym',
+      rrule: { freq: 'DAILY', interval: 1 },
+    })
+    expect(place('add gym every day at 9')).toHaveProperty('offer')
+    expect(place('repeat gym every monday')).toMatchObject({
+      title: 'gym',
+      rrule: { freq: 'WEEKLY', byday: ['MO'] },
+    })
+  })
+
+  /* round 4 (Y1): a possessive is the title's: "each week's notes" */
+  it.each(["add review each week's notes at 3pm", 'add review each week\u2019s notes at 3pm'])(
+    '"%s" places its block as before, titled with its words',
+    (ask) => {
+      const p = place(ask)
+      expect(p).not.toHaveProperty('rrule')
+      expect(p).not.toHaveProperty('offer')
+      expect(String(p?.title)).toMatch(/^review each week['\u2019]s notes$/)
+    }
+  )
+
+  /* round 4 (Y2): a typed ordinal reads as its interval; (Y4) a count keeps
+     the plural day */
+  it.each([
+    ['add gym every 2nd week at 7am', { freq: 'WEEKLY', interval: 2 }],
+    ['add gym every 3rd day at 7am', { freq: 'DAILY', interval: 3 }],
+    ['add gym every 2nd wednesday at 7am', { freq: 'WEEKLY', interval: 2, byday: ['WE'] }],
+  ])('%s: titled gym, offered as %j', (ask, rrule) => {
+    expect(place(ask)).toMatchObject({ title: 'gym', rrule })
+    expect(place(ask)).toHaveProperty('offer')
+  })
+
+  it('a count keeps the plural day: "every two wednesdays"', () => {
+    expect(place('add gym every two wednesdays at 7am')).toMatchObject({
+      offer: {
+        prompt: 'One tap makes gym repeat every two Wednesdays at 7:00, or holds just Wednesday.',
+      },
+    })
+  })
+
   /* round 3 (Y1): a number word, an ordinal, or "each" reads as the series too */
   it.each([
     ['add gym every two weeks at 7am', { freq: 'WEEKLY', interval: 2 }],
