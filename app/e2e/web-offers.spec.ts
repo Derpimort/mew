@@ -28,14 +28,43 @@ const RELOAD_LINE = /this change is one reload away/i
 const sse = (events: Ev[]) =>
   events.map((e) => `event: ${String(e.type)}\ndata: ${JSON.stringify(e)}\n\n`).join('')
 
-/* the model searches, then calls two changes; then it replies */
-async function standInAnthropic(page: Page) {
+/* five changes of four kinds (a model that read the page and plans the afternoon) */
+const FIVE: [string, unknown][] = [
+  ['capture_intention', { title: 'call the plumber' }],
+  [
+    'plan_blocks',
+    { places: [{ title: 'reading', dayOffset: 0, startMin: 17 * 60, durationMin: 30 }] },
+  ],
+  ['remember', RULE],
+  ['move_task', { query: 'Q3 deck', toStartMin: 15 * 60 }],
+  ['complete_task', { query: 'Paperwork' }],
+]
+/* the answer to the message queued during the searched turn, a few lines long */
+const QUEUED_REPLY =
+  'The evening stays free: nothing is placed after 18:00, and the reading block ends at 17:30. If something comes up after six, I will ask before it goes on the week. The plumber call waits in your inbox until you give it a time.'
+const TWO: [string, unknown][] = [
+  ['clear_blocks', { scope: 'week' }],
+  ['remember', RULE],
+]
+
+/* the model searches, then calls the changes (two unless named); then it replies.
+   `held` keeps the first answer back until it settles, `asked` hears that request
+   arrive, and `then` answers the turns after this one. */
+async function standInAnthropic(
+  page: Page,
+  opts: {
+    calls?: [string, unknown][]
+    held?: Promise<void>
+    asked?: () => void
+    then?: string[]
+  } = {}
+) {
+  const { calls = TWO, held, asked, then = [] } = opts
   const replies: Ev[][] = [
     [
       start(),
       ...searchBlocks(0, 'srvtoolu_1', [PAGE]),
-      ...toolUse(2, 'toolu_clear', 'clear_blocks', { scope: 'week' }),
-      ...toolUse(3, 'toolu_rule', 'remember', RULE),
+      ...calls.flatMap(([name, input], i) => toolUse(i + 2, `toolu_${i}`, name, input)),
       ...finish('tool_use'),
     ],
     [
@@ -43,7 +72,9 @@ async function standInAnthropic(page: Page) {
       ...citedText(0, 'One trial found that scheduled leisure felt more like work.', []),
       ...finish('end_turn'),
     ],
+    ...then.map((text) => [start(), ...citedText(0, text, []), ...finish('end_turn')]),
   ]
+  let first = true
   const cors = {
     'access-control-allow-origin': '*',
     'access-control-allow-headers': '*',
@@ -60,16 +91,20 @@ async function standInAnthropic(page: Page) {
       })
     const next = replies.shift()
     if (!next) return route.fulfill({ status: 500, headers: cors, body: '{}' })
-    return route.fulfill({
-      status: 200,
-      headers: { ...cors, 'content-type': 'text/event-stream' },
-      body: sse(next),
-    })
+    const wait = first && held ? held : null
+    first = false
+    if (wait) asked?.()
+    return (wait ?? Promise.resolve()).then(() =>
+      route.fulfill({
+        status: 200,
+        headers: { ...cors, 'content-type': 'text/event-stream' },
+        body: sse(next),
+      })
+    )
   })
 }
 
-async function searchedTurn(page: Page): Promise<{ offer: Locator; box: Locator }> {
-  await standInAnthropic(page)
+async function bootWithStandIn(page: Page) {
   await boot(page)
   await page.evaluate(() =>
     window.__mewConfigure?.({
@@ -81,6 +116,11 @@ async function searchedTurn(page: Page): Promise<{ offer: Locator; box: Locator 
       webResearch: 'on',
     })
   )
+}
+
+async function searchedTurn(page: Page): Promise<{ offer: Locator; box: Locator }> {
+  await standInAnthropic(page)
+  await bootWithStandIn(page)
   const box = page.getByLabel('compose message to MEW')
   await box.click()
   await box.fill('does scheduling leisure make it less fun?')
@@ -174,4 +214,72 @@ test.describe('SEC 3: a searched turn’s offers in use (B2, B5, B7)', () => {
       offer.getByRole('button', { name: `do it: ${CLEAR_LINE} — picked`, exact: true })
     ).toBeDisabled()
   })
+
+  /* B2 with what else lands in that tick (review 8221816008): the offer posts at the
+     turn's end, and with it a nudge the turn held, then a message queued meanwhile
+     sends as the next turn and its reply streams in. All of it lands below the offer,
+     and the offer's top stays in view; at 1280x720 a five-line offer is taller than
+     the chat, so its top shows and the rest scrolls. */
+  for (const [width, height] of [
+    [1440, 900],
+    [1280, 720],
+  ] as const)
+    test(`B2 at ${width}x${height}: a nudge due in the turn and a queued message land below the offer, whose top stays in view`, async ({
+      page,
+    }) => {
+      await page.setViewportSize({ width, height })
+      let release!: () => void
+      const held = new Promise<void>((resolve) => (release = resolve))
+      let asked!: () => void
+      const inTurn = new Promise<void>((resolve) => (asked = resolve))
+      await standInAnthropic(page, { calls: FIVE, held, asked, then: [QUEUED_REPLY] })
+      await bootWithStandIn(page)
+      const box = page.getByLabel('compose message to MEW')
+      await box.click()
+      await box.fill('what should my afternoon hold?')
+      await box.press('Enter')
+      await inTurn
+
+      /* while the reply runs: the owner checks the running block off (its nudge waits
+         for the turn), and queues a second thought */
+      await page.locator('.seg2 button', { hasText: 'Week' }).click()
+      await page.locator('.nxb-blk.now').first().click()
+      await page
+        .locator('.wk-dock .nx-card')
+        .getByRole('button', { name: /done — a mew/i })
+        .click()
+      await page.locator('.seg2 button', { hasText: 'Focus' }).click()
+      await box.fill('and keep the evening free')
+      await box.press('Enter')
+      release()
+
+      const offer = page.locator('.session-scroll [data-msg]', {
+        has: page.locator('.offer-lines'),
+      })
+      await expect(offer).toHaveCount(1, { timeout: 15_000 })
+      await expect(offer.locator('.offer-lines li')).toHaveCount(FIVE.length)
+      const rows = page.locator('.session-scroll [data-msg]')
+      const nudge = rows.filter({ hasText: /that's a mew/i })
+      const answer = rows.filter({ hasText: QUEUED_REPLY.slice(0, 40) })
+      await expect(nudge).toHaveCount(1)
+      await expect(answer).toHaveCount(1, { timeout: 15_000 })
+      const order = await rows.evaluateAll((els) =>
+        els.map((el) =>
+          el.querySelector('.offer-lines')
+            ? 'offer'
+            : /that's a mew/i.test(el.textContent ?? '')
+              ? 'nudge'
+              : (el.textContent ?? '').includes('keep the evening free')
+                ? 'queued'
+                : null
+        )
+      )
+      expect(order.filter(Boolean)).toEqual(['offer', 'nudge', 'queued'])
+
+      /* a smooth jump has had its time; the offer's top is in view, and the pill
+         says there is more below */
+      await page.waitForTimeout(1500)
+      expect(await firstLineInView(page, offer)).toBe(true)
+      await expect(page.getByRole('status', { name: 'new messages available' })).toBeVisible()
+    })
 })

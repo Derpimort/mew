@@ -670,10 +670,102 @@ describe.each(['key', 'plan'] as const)('SEC 3 offers in use on the %s route', (
     expect(said.map((m) => m.body)).toEqual([
       'That change was for the week as it stood then, and since then Paperwork was removed, so everything stays as it is.',
     ])
+    /* T1: the line says it stays as it is, with no ✓ */
+    const line = offerOf('move_task').choice
+    expect(line.result).toBe('unchanged')
+    const html = renderToStaticMarkup(<LogLine msg={offerOf('move_task').msg} />)
+    expect(html).toContain('— stays as it is"')
+    expect(html).not.toContain('✓')
     /* the tap left the way back as it found it: "undo that" still takes back the
        owner's own removal */
     await undoOnce()
     expect(week().some(([id]) => id === 'paper')).toBe(true)
+  })
+
+  it('T3: past three changes since the offer, the stale line says "and N more"', async () => {
+    await boot(route)
+    searchedWith(route, [['move_task', { query: 'Paperwork', toStartMin: 16 * 60 }]])
+    await turn('when should the paperwork go?')
+    useMew.getState().removeBlock('paper')
+    useMew.setState((st) => ({
+      blocks: [
+        ...st.blocks,
+        block('walk', 'Walk', '2026-06-10', 12 * 60),
+        block('call', 'Call Sam', '2026-06-10', 15 * 60),
+        block('gym', 'Gym', '2026-06-10', 18 * 60),
+      ],
+    }))
+    await tap(offerOf('move_task'))
+    expect(lastLine()).toMatch(
+      /^That change was for the week as it stood then, and since then [^,]+, [^,]+, [^,]+ and 1 more, so everything stays as it is\.$/
+    )
+  })
+
+  it('T1: a line keeps its ✓ only when its change was made; one that asked first says so', async () => {
+    await boot(route)
+    /* two Paperwork blocks on one day: removing "Paperwork" asks which */
+    useMew.setState((st) => ({
+      blocks: [...st.blocks, block('paper2', 'Paperwork', '2026-06-10', 16 * 60)],
+    }))
+    searchedWith(route, [
+      ['remember', RULE],
+      ['remove_blocks', { query: 'Paperwork' }],
+    ])
+    await turn('should I drop the paperwork?')
+    const [m] = offerMsgs()
+    const before = week()
+    await tap({ msg: m, choice: chipOf(m, 'offer-all-') })
+    /* the rule was kept; both Paperwork blocks stay while the question waits */
+    expect(memoryRows()).toBe(1)
+    expect(week()).toEqual(before)
+    const now = useMew.getState().chat.find((x) => x.id === m.id)!
+    const [rule, remove] = now.choices!.filter((c) => c.appliesTool)
+    expect([rule.picked, rule.result]).toEqual([true, undefined])
+    expect([remove.picked, remove.result]).toEqual([true, 'asked'])
+    const html = renderToStaticMarkup(<LogLine msg={now} />)
+    const names = [...html.matchAll(/aria-label="([^"]*)"/g)].map((x) => x[1])
+    expect(names).toContain(`do it: ${RULE_LINE.replaceAll('"', '&quot;')} — picked`)
+    expect(names).toContain(
+      `do it: ${remove.appliesTool!.line.replaceAll('"', '&quot;')} — asked below`
+    )
+    /* one ✓ for the rule's line, one for the tapped "do all"; none for the ask */
+    expect(html.match(/✓/g)).toHaveLength(2)
+    expect(html).toContain('asked below')
+    /* the question is on screen below the offer */
+    const after = useMew.getState().chat.slice(indexOf(now) + 1)
+    expect(after.some((x) => x.choices?.length && !x.choices.some((c) => c.appliesTool))).toBe(true)
+  })
+
+  it('T2: "do all" counts the lines not yet taken', async () => {
+    await boot(route)
+    searchedWith(route, FIVE)
+    await turn('what should my afternoon hold?')
+    const label = () => {
+      const m = offerMsgs()[0]
+      return chipOf(
+        useMew.getState().chat.find((x) => x.id === m.id)!,
+        'offer-all-'
+      ).label
+    }
+    expect(label()).toBe('do all 5')
+    await tap(offerOf('remember'))
+    expect(label()).toBe('do all 4')
+    for (const name of ['capture_intention', 'plan_blocks', 'move_task']) await tap(offerOf(name))
+    expect(label()).toBe('do the last one')
+    const [m] = offerMsgs()
+    const html = renderToStaticMarkup(<LogLine msg={m} />)
+    expect(html).toContain('aria-label="choose do the last one"')
+    /* it does the one that is left, and nothing twice */
+    await tap({ msg: m, choice: chipOf(m, 'offer-all-') })
+    expect(fiveState()).toEqual({
+      plumber: true,
+      reading: true,
+      rule: true,
+      deck: 15 * 60,
+      paper: 'done',
+    })
+    expect(useMew.getState().captures.filter((c) => c.title === 'call the plumber')).toHaveLength(1)
+    expect(lastLine()).toMatch(/^Done: Paperwork was checked off\./)
   })
 
   it('Y: a tap while a reply runs says so, and is made once that reply is done (review 7)', async () => {
