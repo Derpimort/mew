@@ -19,6 +19,7 @@ import {
   storageMock,
 } from './storeHarness'
 import { memStorage } from './memStorage'
+import type { ToolExecutor } from '../../adapters/model/types'
 
 /* storage's writes, held open while `io.hold` is set: a close cuts them off */
 const io = vi.hoisted(() => ({ hold: false }))
@@ -309,12 +310,75 @@ describe('a journal kept aside: two chips, and 7 days at most (review m1)', () =
     const b = await start()
     b.getState().toggleProtected('deck')
     await tap(b, 'bring them in')
+    /* review m3: the line names no one; MEW writes rows of its own too */
     expect(said(b).at(-1)).toBe(
-      'Bringing them in: MEW reloads, and your week has them. The ones you changed since stay as you changed them.'
+      'Bringing them in: MEW reloads, and your week has them. The ones changed since stay as they are now.'
     )
     const c = await start()
     expect(deckOf(c)).toMatchObject({ protected: true, status: 'open' })
     expect(c.getState().blocks.find((x) => x.id === 'late')?.title).toBe('Call the dentist')
+  })
+
+  /* review m3: when every row of the copy changed since, nothing comes in,
+     and the line says so on its own */
+  it('[bring them in] when every row changed since: nothing comes in, the line says so, and the copy goes', async () => {
+    ls.setItem(
+      JOURNAL,
+      JSON.stringify({
+        v: SCHEMA_VERSION + 1,
+        rows: { blocks: { deck: { ...WEEK[1], status: 'done' } } },
+      })
+    )
+    const b = await start()
+    b.getState().toggleProtected('deck')
+    await tap(b, 'bring them in')
+    expect(said(b).at(-1)).toBe(
+      'Each of those edits has changed since, so your week stays as it is now and the copy is let go.'
+    )
+    expect(reloads).toBe(0)
+    expect(ls.getItem(ASIDE)).toBeNull()
+    expect(deckOf(b)).toMatchObject({ protected: true, status: 'open' })
+  })
+
+  /* review m3: a copy's settings are one row, and MEW writes settings of its
+     own (a default filled in, a heal, a nudge's mark). The copy's settings
+     come in by key: a key it changed comes in while this device still holds
+     it as it was at the line, and stays as it is now otherwise */
+  const settingsAside = (rows: object = {}) =>
+    JSON.stringify({
+      v: SCHEMA_VERSION + 1,
+      rows: {
+        ...rows,
+        settings: {
+          settings: { ...DEFAULT_SETTINGS, mewName: 'Pixie', briefMin: 7 * 60 + 30 },
+        },
+      },
+    })
+
+  it('[bring them in] brings a settings edit in by its key; a settings write MEW made since, on another key, stays, and the words hold', async () => {
+    ls.setItem(JOURNAL, settingsAside())
+    const b = await start()
+    b.getState().updateSettings({ brainRecordsAsked: true })
+    await tap(b, 'bring them in')
+    expect(said(b).at(-1)).toBe('Bringing them in: MEW reloads, and your week has them.')
+    expect(reloads).toBe(1)
+    const c = await start()
+    expect(c.getState().settings.briefMin).toBe(7 * 60 + 30)
+    expect(c.getState().settings.brainRecordsAsked).toBe(true)
+    expect(c.getState().settings.mewName).toBe('Pixie')
+  })
+
+  it('[bring them in] leaves a settings key changed since as it is now, and says so', async () => {
+    ls.setItem(JOURNAL, settingsAside({ blocks: { deck: { ...WEEK[1], status: 'done' } } }))
+    const b = await start()
+    b.getState().updateSettings({ briefMin: 9 * 60 })
+    await tap(b, 'bring them in')
+    expect(said(b).at(-1)).toBe(
+      'Bringing them in: MEW reloads, and your week has them. The ones changed since stay as they are now.'
+    )
+    const c = await start()
+    expect(deckOf(c)?.status).toBe('done')
+    expect(c.getState().settings.briefMin).toBe(9 * 60)
   })
 
   it('[bring them in] on a copy that does not read says so, and the week stays', async () => {
@@ -492,6 +556,50 @@ describe('a command asked of a model that had no reply when the page went', () =
   it('a turn whose text came first offers nothing, whatever ran after', async () => {
     const b = await toolsRanThenClosed(['On it: '])
     expect(said(b).some((x) => /just before MEW closed/.test(x))).toBe(false)
+  })
+
+  /* review M2: a turn is one whose tools ran once a tool changed something
+     (the executor's onAct, the mark that stops a fallback's replay too).
+     Thinking and reading change nothing, so the ask is offered again */
+  async function cutAfter(first: unknown[], mid: (exec: ToolExecutor) => void) {
+    const a = await start(model)
+    let reached = () => {}
+    const atTheModel = new Promise<void>((r) => (reached = r))
+    scriptedModel.chunks = first as string[]
+    scriptedModel.midTurn = (exec) => {
+      mid(exec)
+      reached()
+      return new Promise(() => {}) // the page goes before the reply
+    }
+    void a.getState().speak(ASKED)
+    await atTheModel
+    io.hold = true
+    close()
+    io.hold = false
+    scriptedModel.reset()
+    return start(model)
+  }
+  const THINKING = { activity: 'thinking it through…' }
+
+  it('a close while the model thinks, before any tool, offers [ask it again]', async () => {
+    const b = await cutAfter([THINKING], () => {})
+    const offer = b.getState().chat.find((m) => m.body === line)
+    expect(offer?.choices?.map((c) => c.label)).toEqual(['ask it again', 'let it go'])
+  })
+
+  it('a close after a read alone (analyze) offers [ask it again]', async () => {
+    const b = await cutAfter([], (exec) => void exec.analyze(0))
+    const offer = b.getState().chat.find((m) => m.body === line)
+    expect(offer?.choices?.map((c) => c.label)).toEqual(['ask it again', 'let it go'])
+  })
+
+  it('thinking, then a tool that changed the week: the line names the tool alone', async () => {
+    const b = await cutAfter([THINKING], (exec) => void exec.capture('Call the dentist'))
+    const told = b.getState().chat.find((m) => m.body.startsWith(`You asked "${ASKED}"`))
+    expect(told?.body).toBe(
+      `You asked "${ASKED}" just before MEW closed, while I was jotting it down. What went through is in your week.`
+    )
+    expect(told?.choices ?? []).toEqual([])
   })
 
   /* browser row 3 (6318): a reload or a navigation away cuts the call

@@ -25,6 +25,7 @@ import { DEFAULT_SETTINGS } from '../../domain/types'
 import { mealClassOf } from '../../domain/sustenance'
 import { effectiveBrainKey } from '../../adapters/brain/sidecar'
 import { aiAdapterMock, brainMock, desktopMock } from './storeHarness'
+import { memStorage } from './memStorage'
 
 const cal = vi.hoisted(() => ({ created: 0, deleted: [] as string[], listed: 0 }))
 /** hold the next storage read's answer until this settles (a slow disk);
@@ -2334,4 +2335,146 @@ describe('two-tabs: a write the disk turned away (#291 M5) meets the seat', () =
     expect(a.getState().blocks.map((x) => x.id)).toContain('gym')
     warn.mockRestore()
   }, 15_000)
+})
+
+/* ── task 139 x task 77: a close's journal is the writer's ─────────────
+
+   A close writes what is still on its way to localStorage, which every tab
+   of the browser shares, and the next start lays it before the week is read
+   (closeReplay.ts). With one writer per profile, the tab that lays it is
+   the one that takes the seat, through its own launch read; a tab that
+   follows lays and drops nothing of it; and a journal written by a tab
+   whose seat had moved holds writes the seat refused, so it is let go. Each
+   tab has its own window events (pagehide, storage), as a page has. */
+describe("two-tabs: a close's journal is laid by the writer (task 139)", () => {
+  const JOURNAL = 'mew-close-journal'
+  let ls: ReturnType<typeof memStorage>
+  const pages = new Map<Store, EventTarget>()
+  /** a tab opens with its own window events */
+  async function openPage(): Promise<Store> {
+    const page = new EventTarget()
+    vi.stubGlobal('addEventListener', page.addEventListener.bind(page))
+    vi.stubGlobal('removeEventListener', page.removeEventListener.bind(page))
+    const tab = await openTab()
+    pages.set(tab, page)
+    return tab
+  }
+  /** the page goes with its edit still on its way: pagehide writes the
+      journal; the browser frees the page's lock */
+  function closePage(tab: Store) {
+    pages.get(tab)!.dispatchEvent(new Event('pagehide'))
+    locks.crash()
+  }
+  /** `tab` marks the review done, and the write never lands */
+  async function editOnItsWay(tab: Store) {
+    slow.writes = { tab: tabNo.get(tab)!, until: new Promise(() => {}), reached: false }
+    tab.getState().toggleComplete('review')
+    await until(() => !!slow.writes?.reached, 'the write is on its way')
+  }
+  const reviewIn = (blocks: Block[]) => blocks.find((x) => x.id === 'review')?.status
+  /** the review's row in the journal waiting, if one waits with it */
+  const journaled = () =>
+    (
+      JSON.parse(ls.getItem(JOURNAL) ?? 'null') as {
+        rows?: { blocks?: Record<string, Block | null> }
+      } | null
+    )?.rows?.blocks?.review
+  const seatNo = async () => ((await seatRow()) as { n?: number } | null)?.n
+  beforeEach(() => {
+    ls = memStorage()
+    vi.stubGlobal('localStorage', ls)
+    pages.clear()
+  })
+
+  it('the tab that takes the seat lays the journal through its launch read: the edit is in storage', async () => {
+    await profile()
+    const a = await openPage()
+    const b = await openPage()
+    expect(b.getState().writerSeat).toBe('follower')
+    await editOnItsWay(a)
+    closePage(a)
+    expect(journaled(), 'the close wrote its journal').toMatchObject({ status: 'done' })
+    await until(() => b.getState().writerSeat === 'writer', 'B writes')
+    await landed()
+    expect(reviewIn((await stored()).blocks), 'in storage').toBe('done')
+    expect(reviewIn(b.getState().blocks), "on B's screen").toBe('done')
+    expect(ls.getItem(JOURNAL), 'laid, it goes').toBeNull()
+  })
+
+  it("a follower's own write, refused, leaves the journal whole for the writer", async () => {
+    await profile()
+    const b = await openPage() // B writes first, and hears closes from then on
+    const a = await openPage()
+    await a.getState().takeOverHere()
+    await until(() => b.getState().writerSeat === 'follower', 'B follows')
+    await editOnItsWay(a)
+    pages.get(a)!.dispatchEvent(new Event('pagehide'))
+    /* B hears the journal, as another tab hears a localStorage write */
+    pages
+      .get(b)!
+      .dispatchEvent(
+        Object.assign(new Event('storage'), { key: JOURNAL, newValue: ls.getItem(JOURNAL) })
+      )
+    /* the owner taps the same row in B, which follows: refused */
+    b.getState().toggleComplete('review')
+    await landed()
+    expect(journaled(), "B's refused write leaves the row in the journal").toMatchObject({
+      status: 'done',
+    })
+    locks.crash() // A's page is gone
+    await until(() => b.getState().writerSeat === 'writer', 'B writes')
+    await landed()
+    expect(reviewIn((await stored()).blocks)).toBe('done')
+    expect(ls.getItem(JOURNAL)).toBeNull()
+  })
+
+  it('the seat moves while the journal is laid: the journal stays whole, and the next writer lays it', async () => {
+    await profile()
+    const a = await openPage()
+    const b = await openPage()
+    const c = await openPage()
+    await editOnItsWay(a)
+    /* B's first write of the journal waits until C has taken the seat; C's
+       launch read waits until the test lets it go */
+    let readC = () => {}
+    slow.beforeWrite = {
+      tab: tabNo.get(b)!,
+      key: 'putBlocks',
+      when: () => true,
+      run: async () => {
+        slow.tab = tabNo.get(c)!
+        slow.next = new Promise<void>((r) => (readC = r))
+        void c.getState().takeOverHere()
+        for (let i = 0; i < 600 && (await seatNo()) !== 3; i++)
+          await new Promise((r) => setTimeout(r, 10))
+      },
+    }
+    closePage(a)
+    for (let i = 0; i < 600 && (await seatNo()) !== 3; i++)
+      await new Promise((r) => setTimeout(r, 10))
+    /* B's write meets C's seat, and its lay ends */
+    await new Promise((r) => setTimeout(r, 200))
+    expect(b.getState().writerSeat, 'B follows').toBe('follower')
+    expect(reviewIn((await stored()).blocks), 'B wrote nothing of it').toBe('open')
+    expect(journaled(), 'the journal stays for the writer').toMatchObject({ status: 'done' })
+    readC()
+    await until(() => c.getState().writerSeat === 'writer', 'C writes')
+    await landed()
+    expect(reviewIn((await stored()).blocks)).toBe('done')
+    expect(ls.getItem(JOURNAL)).toBeNull()
+  }, 20_000)
+
+  it('a journal its tab wrote after the seat moved is let go: what the seat refused stays out of the week', async () => {
+    await profile()
+    const a = await openPage()
+    const b = await openPage()
+    await editOnItsWay(a)
+    await seatTakenElsewhere() // A has not heard
+    closePage(a)
+    await until(() => b.getState().writerSeat === 'writer', 'B writes')
+    await landed()
+    expect(reviewIn((await stored()).blocks)).toBe('open')
+    expect(reviewIn(b.getState().blocks)).toBe('open')
+    expect(ls.getItem(JOURNAL)).toBeNull()
+  })
 })
