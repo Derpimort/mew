@@ -58,10 +58,18 @@ export async function claimSeat(
 ): Promise<WriterSeat> {
   const id = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`
   const bc = env.channel?.(name) ?? null
-  const send = (t: Msg['t']) => bc?.postMessage({ t, id } satisfies Msg)
+  let closed = false
+  const send = (t: Msg['t']) => {
+    if (!closed) bc?.postMessage({ t, id } satisfies Msg)
+  }
+  const close = () => {
+    closed = true
+    bc?.close()
+  }
   let heard = 0
+  /* undecided until the claim settles: it decides without telling */
   const handle: WriterSeat = {
-    seat: 'writer',
+    seat: 'follower',
     takeOver: async () => {},
     changed: () => send('changed'),
     release: () => {},
@@ -123,10 +131,8 @@ export async function claimSeat(
         })
         .catch(lost)
     })
-    if (!got) {
-      handle.seat = 'follower'
-      wait()
-    }
+    handle.seat = got ? 'writer' : 'follower'
+    if (!got) wait()
     handle.takeOver = async () => {
       if (handle.seat === 'writer') return
       waiting?.abort()
@@ -145,6 +151,7 @@ export async function claimSeat(
       waiting?.abort()
       free?.()
       free = null
+      close()
     }
     return handle
   }
@@ -154,7 +161,7 @@ export async function claimSeat(
     const silentMs = env.silentMs ?? 3500
     send('who')
     await new Promise((r) => setTimeout(r, beatMs / 2))
-    if (heard) handle.seat = 'follower'
+    handle.seat = heard ? 'follower' : 'writer'
     const beat = setInterval(() => {
       if (handle.seat === 'writer') send('here')
       else if (Date.now() - heard > silentMs) become('writer')
@@ -166,8 +173,10 @@ export async function claimSeat(
     handle.release = () => {
       clearInterval(beat)
       if (handle.seat === 'writer') send('bye')
-      bc.close()
+      close()
     }
+    return handle
   }
+  handle.seat = 'writer'
   return handle
 }
