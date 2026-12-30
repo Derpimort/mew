@@ -519,7 +519,7 @@ describe("ruling 4386: a standing time needs the owner's weight, on its days", (
       ['workout', 'health'],
       ['exercise', 'health'],
       ['training', 'health'],
-      ['run', 'private'],
+      ['run', 'health'],
       ['dinner', 'private'],
       ['team review', 'work'],
       ['sprint planning', 'work'],

@@ -196,8 +196,11 @@ const NO_CLAUDE = Object.freeze({
    a caller that keeps an existing backup keeps it. A read whose empty answer
    means "there is none" rejects with the reload line instead, so no caller
    lets go of what it holds (readRestoreSnapshot's null is "the way back is
-   gone"; readBackup's null is "did not open" beside hasBackup's yes) */
-export const writeBackup = call('writeBackup', undefined, undefined)
+   gone", and a copy that is there and does not open rejects too, task 141;
+   readBackup's null is "did not open" beside hasBackup's yes) */
+/* #291: a backup that did not write answers false, so the next change tries
+   again (a dated write answers with the name it wrote) */
+export const writeBackup = call('writeBackup', null, false)
 export const writeSafetyBackup = call('writeSafetyBackup', null, false)
 export const writeRestoreSnapshot = call('writeRestoreSnapshot', null, false)
 export const readRestoreSnapshot = call('readRestoreSnapshot', null, RELOAD)
