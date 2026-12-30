@@ -12081,11 +12081,11 @@ export const useMew = create<MewState>((set, get) => {
         !!p &&
         (p.ghosts.length > 0 || !!p.touches?.length) &&
         previewFresh(get().blocks, p, dayKey(new Date(get().nowMs)))
-      /* PERF 8 (B2): with no model on the chain, the keyless floor reads the
-         chip's reply. While its chunk stays out, the tap is handed back: the
-         chip stays ready for the same tap once the floor is in, and the reload
-         line says so (rule 7) */
-      if (!keyless.ready() && keylessChain()) {
+      /* PERF 8 (B2): the keyless floor reads the chip's reply with no model on
+         the chain, and for a drawn chip with one (above). While its chunk
+         stays out, the tap is handed back: the chip stays ready for the same
+         tap once the floor is in, and the reload line says so (rule 7) */
+      if (!keyless.ready() && (keylessChain() || drawn)) {
         await keyless.load()
         if (!keyless.ready()) {
           set((st) => ({
