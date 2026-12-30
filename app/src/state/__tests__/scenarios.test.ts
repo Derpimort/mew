@@ -2678,6 +2678,35 @@ describe('day debrief', () => {
     expect(queued.some((m) => m.nudgeType === 'debrief')).toBe(true)
     expect(nudges('debrief')).toHaveLength(0) // chat stays quiet
   })
+
+  /* task 104: a close-loop fired into the quiet-hours queue died with the queue
+     on a restart, its key burned. Chat is the source of truth, as for the
+     rituals: today's key with no close-loop card in today's chat fires it
+     again, once */
+  it('task 104: a close-loop queued in quiet hours and lost to a restart is delivered once after it, never twice', async () => {
+    const WED = (h: number, m = 0) => new Date(2026, 5, 10, h, m)
+    const queuedLoops = () =>
+      useMew.getState().queuedNudges.filter((m) => m.nudgeType === 'close-loop')
+    await fresh(TUE(9, 40))
+    awake(TUE(18, 45)) // quiet hours began 18:30: the close-loop queues
+    expect(queuedLoops()).toHaveLength(1)
+    expect(nudges('close-loop')).toHaveLength(0)
+
+    await nextStart(TUE(19, 0)) // the queue dies with the app
+    awake(TUE(19, 1)) // still quiet: fired again, into the queue
+    expect(queuedLoops()).toHaveLength(1)
+    expect(nudges('close-loop')).toHaveLength(0)
+
+    awake(WED(8, 30)) // quiet ends: the flush delivers it once
+    expect(nudges('close-loop')).toHaveLength(1)
+    awake(WED(8, 31))
+    expect(nudges('close-loop')).toHaveLength(1)
+
+    /* a delivered close-loop keeps its key across another restart */
+    await nextStart(WED(9, 0))
+    awake(WED(9, 1))
+    expect(nudges('close-loop')).toHaveLength(1)
+  })
 })
 
 /* ── week-in-review: Monday opens with last week's truth ─────────────── */
