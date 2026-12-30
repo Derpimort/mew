@@ -172,6 +172,108 @@ describe('round-299 R1, both doors: a taught rule of the same word leaves the ne
   })
 })
 
+describe("task 145: the root's activity words follow R1's activity rule", () => {
+  /* since #298 the root read "training", "exercise", "workout", "fitness",
+     "gaming" and "games" wherever they stood. Each is the activity when the
+     title is the activity itself, and a work thing keeps its root tag when
+     the word is its object or a modifier. Paperwork, housework and chores
+     name the owner's own errands wherever they stand (#298), so "paperwork
+     review" stays private. */
+  const NEAR = [
+    'Training plan for new hires',
+    'Exercise the release checklist',
+    'training budget review',
+    'Security training',
+    'Fitness tracker data review',
+    'Games analytics review',
+  ]
+  const HEALTH = [
+    'training at 6',
+    'morning exercise',
+    'exercise 30 min',
+    'leg training',
+    'Fitness',
+    'Workout',
+    'strength workout 45 min',
+    'Workout — legs',
+  ]
+  const PRIVATE = ['Gaming', 'Gaming after work', 'board games', 'games night with Sam']
+
+  it.each(NEAR)('%s is work at the root', (title) => {
+    expect(inferTag(title)).toBe('work')
+  })
+  it.each(HEALTH)('%s is health at the root', (title) => {
+    expect(inferTag(title)).toBe('health')
+  })
+  it.each(PRIVATE)('%s is private at the root', (title) => {
+    expect(inferTag(title)).toBe('private')
+  })
+  it.each(['paperwork review', 'Housework list', 'chores after work'])(
+    '%s stays private, as #298 ruled',
+    (title) => {
+      expect(inferTag(title)).toBe('private')
+    }
+  )
+
+  /* the second door: a rule of the same word, taught */
+  const TAUGHT: PrefPayload[] = [
+    rule('budget', 'training', { t: 'budget', unit: 'min', floor: 120 }),
+    rule('anchor', 'exercise', { t: 'anchor', atMin: 7 * 60, durationMin: 30, toleranceMin: 30 }),
+    rule('budget', 'fitness', { t: 'budget', unit: 'min', floor: 90 }),
+    rule('budget', 'games', { t: 'budget', unit: 'count', floor: 2 }),
+  ]
+  const ACTIVE: [string, Tag][] = [
+    ['training at 6', 'health'],
+    ['morning exercise', 'health'],
+    ['exercise 30 min', 'health'],
+    ['leg training', 'health'],
+    ['Fitness', 'health'],
+    ['board games', 'private'],
+  ]
+
+  it.each(NEAR)('%s stays work with a rule of the same word taught (placeTag)', (title) => {
+    expect(lifeTag(title, TAUGHT)).toBeNull()
+    expect(placeTag(title, 'work', TAUGHT)).toBe('work')
+  })
+
+  it.each(ACTIVE)('%s is %s through the rule as through the root (placeTag)', (title, tag) => {
+    expect(placeTag(title, 'work', TAUGHT)).toBe(tag)
+  })
+
+  it('stored: the near misses stay work and the activities move (relabelLife)', () => {
+    const blocks = [...NEAR, ...ACTIVE.map(([t]) => t)].map((title) => block({ id: title, title }))
+    const out = relabelLife(blocks, TAUGHT)
+    expect(out.changed.map((b) => [b.title, b.tag])).toEqual(ACTIVE)
+    expect(out.names.sort()).toEqual(['exercise', 'fitness', 'games', 'training'])
+  })
+
+  it('history: the near misses count as work, the activities with their tag (livedEvents)', () => {
+    const lived = (title: string, i: number): MemoryEvent => ({
+      id: `e${i}`,
+      ts: i,
+      kind: 'completed',
+      dayKey: TUE,
+      title,
+      tag: 'work',
+      deep: true,
+      plannedMin: 60,
+      startMin: 9 * 60,
+      endMin: 10 * 60,
+    })
+    const near = NEAR.map(lived)
+    expect(livedEvents(near, TAUGHT, [])).toBe(near)
+    const active = ACTIVE.map(([t], i) => lived(t, i))
+    expect(livedEvents(active, TAUGHT, []).map((e) => [e.title, e.tag, e.deep])).toEqual(
+      ACTIVE.map(([t, tag]) => [t, tag, false])
+    )
+  })
+
+  it("the owner's word applies as given: a priority that gives training the health area takes the plan too", () => {
+    const own = [...TAUGHT, rule('priority', 'training', { t: 'priority', rank: 1, tag: 'health' })]
+    expect(placeTag('Training plan for new hires', 'work', own)).toBe('health')
+  })
+})
+
 describe('round-299 R1: teaching a rule never changes a tag by itself', () => {
   const anchor = (match: string, atMin: number) =>
     rule('anchor', match, { t: 'anchor', atMin, durationMin: 60, toleranceMin: 30 })
