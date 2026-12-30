@@ -412,6 +412,54 @@ describe('runSync — end to end against a fake account', () => {
     expect(report.pushed.created).toBe(1) // recovered, not aborted
     expect(map[0].eventId).toBe('g-recreated')
   })
+
+  /* a calendar disconnected while the run was owed: its disconnect deletes
+     MEW's events there and forgets its rows, so the run leaves them be (a
+     plan of its own sent each event a second DELETE) */
+  it("leaves the ledger rows of a calendar it does not sync to that calendar's disconnect", async () => {
+    const b = mk({ id: 'w1', dayKey: '2026-06-09' })
+    const deleted: string[] = []
+    const account: CalendarAccount = {
+      async authorize() {},
+      async listCalendars() {
+        return []
+      },
+      async listEvents() {
+        return []
+      },
+      async createEvent() {
+        return 'g-new'
+      },
+      async updateEvent() {},
+      async deleteEvent(cal, id) {
+        deleted.push(`${cal}/${id}`)
+      },
+    }
+    const elsewhere: SyncEntry = {
+      id: 'w1:old@acme',
+      blockId: 'w1',
+      calId: 'old@acme',
+      eventId: 'ev-old',
+      hash: 'x',
+    }
+    let map: SyncEntry[] = [elsewhere]
+    const report = await runSync({
+      account,
+      calendars: [CAL],
+      matrix: { 'work@acme': { work: 'hidden', private: 'hidden', health: 'hidden' } },
+      now: new Date(2026, 5, 9, 12, 0),
+      getBlocks: () => [b],
+      setBlocks: () => {},
+      loadSyncMap: async () => map,
+      saveSyncMap: async (put, removeIds) => {
+        const putIds = new Set(put.map((x) => x.id))
+        map = map.filter((e) => !putIds.has(e.id) && !removeIds.includes(e.id)).concat(put)
+      },
+    })
+    expect(deleted).toEqual([])
+    expect(report.pushed).toEqual({ created: 0, updated: 0, deleted: 0 })
+    expect(map).toEqual([elsewhere])
+  })
 })
 
 describe('staleSyncEntries — the ledger vs the listing', () => {

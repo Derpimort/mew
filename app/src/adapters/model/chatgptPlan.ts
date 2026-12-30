@@ -38,10 +38,28 @@ function systemText(item: unknown): string {
     .join('\n')
 }
 
+/* SEC 6: the plan's session lives in the desktop shell, and each request reads its
+   access token there. A sign-out, an expiry or a revoked session between two steps
+   of a turn ends the turn at the next step, before that request goes out, with
+   this line. It reads true whether the turn had already acted or the keyless floor
+   then takes the message. */
+const SIGNED_OUT =
+  'Your ChatGPT plan is signed out. Choose Continue with ChatGPT in Settings to sign in again'
+
+/* the adapter's apiKey slot: each request's own header carries the token */
+const READ_PER_REQUEST = 'read-per-request'
+
 export const chatGptPlanFetch: typeof fetch = async (input, init) => {
   if (String(input) !== RESPONSES_URL || (init?.method ?? 'POST') !== 'POST') {
     throw new Error('ChatGPT plan requests must use the Responses API endpoint.')
   }
+  const access = await chatGptAccessToken()
+  if (!access) {
+    setChatGptPlanIssue('signed-out')
+    throw Object.assign(new Error(SIGNED_OUT), { mewNote: SIGNED_OUT })
+  }
+  const headers = new Headers(init?.headers)
+  headers.set('authorization', `Bearer ${access.token}`)
   const body = JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>
   for (const field of UNSUPPORTED_FIELDS) delete body[field]
   body.store = false
@@ -70,6 +88,7 @@ export const chatGptPlanFetch: typeof fetch = async (input, init) => {
   }
   const response = await fetch(input, {
     ...init,
+    headers,
     body: JSON.stringify(body),
   })
   if (!response.ok) {
@@ -81,14 +100,13 @@ export const chatGptPlanFetch: typeof fetch = async (input, init) => {
 }
 
 export async function createChatGptPlanAdapter(model: string): Promise<ModelPort> {
-  const access = await chatGptAccessToken()
-  if (!access) {
+  if (!(await chatGptAccessToken())) {
     throw new Error('Choose Continue with ChatGPT in Settings to connect your plan.')
   }
   setChatGptPlanIssue(null)
   return createAiAdapter({
     provider: 'openai',
-    apiKey: access.token,
+    apiKey: READ_PER_REQUEST,
     model,
     planAccess: true,
     fetch: chatGptPlanFetch,

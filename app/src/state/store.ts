@@ -102,6 +102,8 @@ import { composeReviewOffer, shouldOfferReview } from '../domain/nudges/review'
 import { pixieInputs } from '../domain/pixie'
 import { dayShape } from '../domain/dayShape'
 import { listReadout } from '../domain/listing'
+import { modelTitle } from '../domain/outsideText'
+import { quoted } from '../domain/quoted'
 import {
   moveBlockedBy,
   restInsertion,
@@ -2495,7 +2497,7 @@ function weekContext(s: MewState, recallLines: string[] = [], recallDegraded = f
     const items = day
       .map(
         (b) =>
-          `${fmtTime(b.startMin)}\u2013${fmtTime(b.endMin)} ${b.title} [${week.contextMarkers(b)}]`
+          `${fmtTime(b.startMin)}\u2013${fmtTime(b.endMin)} ${modelTitle(b, s.settings.calendars)} [${week.contextMarkers(b)}]`
       )
       .join(' · ')
     summary.push(`${i === 0 ? 'today' : fmtDowLong(key)} (${key}): ${items}`)
@@ -2509,7 +2511,7 @@ function weekContext(s: MewState, recallLines: string[] = [], recallDegraded = f
     ? s.blocks.find((b) => b.id === s.lastReferent!.blockId)
     : undefined
   const referent = refBlock
-    ? `${refBlock.title.split('—')[0].trim()} — ${refBlock.dayKey === todayKey ? 'today' : fmtDowLong(refBlock.dayKey)} ${fmtTime(refBlock.startMin)}`
+    ? `${modelTitle(refBlock, s.settings.calendars, refBlock.title.split('—')[0].trim())} — ${refBlock.dayKey === todayKey ? 'today' : fmtDowLong(refBlock.dayKey)} ${fmtTime(refBlock.startMin)}`
     : undefined
   return {
     todayKey,
@@ -2735,7 +2737,24 @@ export const useMew = create<MewState>((set, get) => {
   const writeAllNext = () => {
     rewriteAll = true
   }
+  /* Task 147: the seed's print goes the moment the profile is the owner's,
+     on every platform (DS-1 let it go only in the desktop's backup), so no
+     later change prints the week to ask. Asked once a turn after a block,
+     capture or message of the owner's is saved, from the state that saved
+     it; with no print left it costs nothing. */
+  let seedAsked = false
+  const seedMayGo = () => {
+    if (seedAsked || !get().settings.seedPrint) return
+    seedAsked = true
+    queueMicrotask(() => {
+      seedAsked = false
+      const s = get()
+      if (s.hydrated && s.settings.seedPrint && !untouchedSeed(s.settings.seedPrint, s))
+        void saveMachineSettings({ seedPrint: undefined })
+    })
+  }
   const persistBlocks = (blocks: Block[]) => {
+    seedMayGo()
     const next = new Map(blocks.map((b) => [b.id, frozenBlock(b)]))
     const put = rewriteAll ? blocks : blocks.filter((b) => storedBlocks.get(b.id) !== b)
     const gone = [...storedBlocks.keys(), ...deleteAgain].filter((id) => !next.has(id))
@@ -2748,7 +2767,10 @@ export const useMew = create<MewState>((set, get) => {
         for (const id of gone) deleteAgain.add(id)
       })
   }
-  const persistChat = (msgs: ChatMessage[]) => storage.putChat(msgs).catch(() => {})
+  const persistChat = (msgs: ChatMessage[]) => {
+    if (msgs.some((m) => m.role === 'user')) seedMayGo()
+    return storage.putChat(msgs).catch(() => {})
+  }
   /* with brainRecords on, the outbox writes the rows with their marks; if it
      cannot (its chunk failed to load, its ledger failed), the rows are saved
      the plain way, and the next boot's safety net marks again any page that
@@ -2782,6 +2804,7 @@ export const useMew = create<MewState>((set, get) => {
     storage.putSettings(st).catch(() => {})
   }
   const persistCaptures = (cs: Capture[]) => {
+    seedMayGo()
     if (cs.length) storage.putCaptures(cs).catch(() => {})
   }
   /* undo (#162) may take back a capture a tool jotted this turn — the only path
@@ -3863,9 +3886,10 @@ export const useMew = create<MewState>((set, get) => {
   /* task 108: the evening debrief's page is kept owed until a brain takes
      it: a stack that missed or a brain that is down leaves it owed, and it
      goes when the brain comes back (brainBack), at the next connect and at
-     the next start (the backfill's moments). Claimed before its send, as the
-     backfill claims, so it goes once. A debrief of the untouched sample
-     week is nobody's story: it is never owed. */
+     the next start (the backfill's moments). It leaves the owed list once
+     its write has landed (task 147: a timeline write the brain refused,
+     with its health answering, kept it nowhere). A debrief of the untouched
+     sample week is nobody's story: it is never owed. */
   const DEBRIEFS_KEPT = 14
   let debriefsSending = false
   function oweDebrief(day: string, body: string) {
@@ -3890,14 +3914,20 @@ export const useMew = create<MewState>((set, get) => {
       if (!(await brainChunk.load()) || !(await brain.health())) return
       for (let d = mine()[0]; d; d = mine()[0]) {
         if (!brainHears() || effectiveBrainKey(get().settings) !== key) return
+        const { day, body } = d
+        /* task 147: a story leaves the owed list once its timeline write has
+           landed; one that did not stays owed, first in line, for the next
+           connect. A cut between the write and this leaves it owed, so it
+           can go twice, never zero times */
+        if (!(await brainChunk.ingestPage((k) => k.debriefPage(body, day)))) return
         const settings = {
           ...get().settings,
-          brainDebriefOwed: (get().settings.brainDebriefOwed ?? []).filter((x) => x !== d),
+          brainDebriefOwed: (get().settings.brainDebriefOwed ?? []).filter(
+            (x) => x.key !== d.key || x.day !== day || x.body !== body
+          ),
         }
         set({ settings })
         persistSettings(settings)
-        const { day, body } = d
-        await brainChunk.ingestPage((k) => k.debriefPage(body, day))
       }
     } finally {
       debriefsSending = false
@@ -5181,8 +5211,9 @@ export const useMew = create<MewState>((set, get) => {
   }
 
   /** The live inputs of a proposal for `key` (the planner is in: the pass and
-      propose_day both wait for it). */
-  function proposalFor(key: string): DayProposal | null {
+      propose_day both wait for it). `forModel`: its lines quote a calendar's
+      titles (SEC 5). */
+  function proposalFor(key: string, forModel = false): DayProposal | null {
     const s = get()
     const now = new Date(s.nowMs)
     if (!dayPlanner) return null
@@ -5197,6 +5228,7 @@ export const useMew = create<MewState>((set, get) => {
         meals: s.settings.sustenance === 'off' ? null : s.settings.sustenanceMeals,
         learned: learnedRules(s),
         bufferMin: s.settings.meetingBufferMin ?? 0,
+        ...(forModel ? { title: (b: Block) => modelTitle(b, s.settings.calendars) } : {}),
       }
     )
   }
@@ -5247,6 +5279,9 @@ export const useMew = create<MewState>((set, get) => {
       post([dayProposalMsg(pr, todayKey)])
       return `${CHOICES_POSTED}: the proposal for ${word} is on screen (${piecesLine(pr.recommended.pieces)}). END your turn here; the owner's tap sets the day.`
     }
+    /* SEC 5: the same proposal, its waits and notes as the model reads them;
+       the chips and every screen keep the titles as written */
+    const told = proposalFor(key, true) ?? pr
     const before = new Set(get().blocks.map((b) => b.id))
     if (setDay(pr.recommended.preview) == null) {
       const moved = `${Cap(word)} moved while MEW was shaping it; ${ask} shapes it from the day as it stands.`
@@ -5258,8 +5293,8 @@ export const useMew = create<MewState>((set, get) => {
       if (turnInFlight) pendingAltMsgs.push(msg)
       else queueMicrotask(() => post([msg]))
     }
-    const notes = notesText(pr.recommended.preview.notes)
-    const waits = pr.waits.map((w) => ` ${Cap(w)}.`).join('')
+    const notes = notesText(told.recommended.preview.notes)
+    const waits = told.waits.map((w) => ` ${Cap(w)}.`).join('')
     const line = `${Cap(word)} is set: ${piecesLine(pr.recommended.pieces)}.${standingWhy(pr)}${notes ? ` ${Cap(notes)}.` : ''}${waits}${pr.alternates.length ? ` The other options, one tap away on screen: ${pr.alternates.map((a) => `${a.label} (${piecesLine(a.pieces)})`).join('; ')}.` : ''}`
     return tasks ? withTasks(line) : `${line} "undo that" takes it back in one step.`
   }
@@ -9319,7 +9354,9 @@ export const useMew = create<MewState>((set, get) => {
       title fragment, so projects, tasks, and people all answer — and a name
       only ever spoken to the keyless floor (which lowercases titles) still
       resolves. */
-  async function execQueryBrain(question: string): Promise<string> {
+  /* `forModel`: the model's call, whose brain lines arrive quoted as the brain's
+     (SEC 5); the owner's own question reads them as written */
+  async function execQueryBrain(question: string, forModel = false): Promise<string> {
     const s = get()
     const todayKey = dayKey(new Date(s.nowMs))
     const known = knownProjectsFrom(s.blocks.map((b) => b.title))
@@ -9394,7 +9431,7 @@ export const useMew = create<MewState>((set, get) => {
         new Promise<null>((resolve) => setTimeout(() => resolve(null), QUERY_BRAIN_RACE_MS)),
       ]).catch(() => null)
       if (got == null) brainAnswered = false
-      else recall = got
+      else recall = forModel ? got.map((l) => quoted('brain', l)) : got
     }
 
     if (slug && name && !range.future) {
@@ -9460,6 +9497,12 @@ export const useMew = create<MewState>((set, get) => {
     }
     const blocksOf = span === 'those days' ? "those days'" : `${span}'s`
     return `${lead}I looked through ${blocksOf} blocks${brainChecked}, and they hold other things${now ? ' so far' : ''}.${brainSilent}`
+  }
+
+  /* SEC 5: the model's own query_brain, whose brain lines arrive quoted. A function
+     of its own, so the executor hands the question over whole (#165). */
+  function execQueryBrainForModel(question: string): Promise<string> {
+    return execQueryBrain(question, true)
   }
 
   /** The ask-a-question / suggestions engine (#254): post one mew message
@@ -9924,7 +9967,8 @@ export const useMew = create<MewState>((set, get) => {
     const todayKey = dayKey(new Date(s.nowMs))
     const key = addDaysKey(todayKey, dayOffset)
     const fromMin = key === todayKey ? minOfDay(new Date(s.nowMs)) : 0
-    const shape = dayShape(s.blocks, key, fromMin)
+    /* SEC 5: a calendar's event reads quoted, with its calendar (the model's read) */
+    const shape = dayShape(s.blocks, key, fromMin, (b, t) => modelTitle(b, s.settings.calendars, t))
     const agg = aggregates(livedMemory(s), new Date(s.nowMs))
     const deepH = Math.round((week.plannedDeepMin(s.blocks, key) / 60) * 2) / 2
     const load =
@@ -9963,14 +10007,21 @@ export const useMew = create<MewState>((set, get) => {
      hands it to the pure formatter, mutating nothing and taking no snapshot. */
   /* one named object (#165) — see ListBlocksArgs */
   function execListBlocks(args: ListBlocksArgs): string {
-    const { day, tag } = args
+    const { day, tag, forModel } = args
     const s = get()
     const todayKey = dayKey(new Date(s.nowMs))
     const dayKeys =
       day === 'week'
         ? Array.from({ length: 7 }, (_, i) => addDaysKey(todayKey, i))
         : [addDaysKey(todayKey, day)]
-    return listReadout(s.blocks, { dayKeys, todayKey, tag })
+    return listReadout(s.blocks, {
+      dayKeys,
+      todayKey,
+      tag,
+      /* SEC 5: the model reads a calendar's event quoted, with its calendar; the
+         keyless list shows titles as written */
+      ...(forModel ? { title: (b: Block) => modelTitle(b, s.settings.calendars) } : {}),
+    })
   }
 
   /* one named object (#165) — see FindSlotArgs */
@@ -10616,7 +10667,7 @@ export const useMew = create<MewState>((set, get) => {
       queryBrain: (q) => {
         working('checking what I know…')
         closeStreamRow()
-        return runToolWithCard('queryBrain', { question: q }, () => execQueryBrain(q)) // read-only
+        return runToolWithCard('queryBrain', { question: q }, () => execQueryBrainForModel(q)) // read-only
       },
       remember: (pref) => {
         onAct()
@@ -11462,9 +11513,16 @@ export const useMew = create<MewState>((set, get) => {
             }
             if (acted || spoke || live.buffer.trim()) {
               /* the week already changed (or MEW already spoke — including a
-                 row a tool card closed, #282) — finish honestly, don't replay */
+                 row a tool card closed, #282) — finish honestly, don't replay.
+                 A transport that knows why the turn ended says so in its own
+                 line (SEC 6: the plan signed out between two steps). */
+              const own = mewNoteOf(err)
               post([
-                mewMsg(`(The connection hiccuped mid-thought — everything above did go through.)`),
+                mewMsg(
+                  own
+                    ? `(${own}. Everything above did go through.)`
+                    : `(The connection hiccuped mid-thought — everything above did go through.)`
+                ),
               ])
               return
             }
@@ -13743,6 +13801,12 @@ useMew.subscribe(() => {
      it goes now, as when the brain stack comes back. A microtask later, so
      the change that opened it has logged its own event first. */
   if (!useMew.getState().hydrated) return
+  /* task 147: with no brain on, nothing hears, so the gate is not asked
+     (it prints the week while the seed's print is there) */
+  if (!brainOn()) {
+    brainShut = false
+    return
+  }
   const hears = brainHears()
   if (hears && brainShut) queueMicrotask(() => brainBack())
   brainShut = !hears
@@ -13958,6 +14022,8 @@ declare global {
     __mewReset?: () => Promise<void>
     /** Dev/scenario helper: patch settings programmatically (e.g. inject a test key). */
     __mewConfigure?: (patch: Partial<Settings>) => void
+    /** Dev/scenario helper: true once hydrate has landed (the proofs configure after it). */
+    __mewHydrated?: () => boolean
     /** Dev/scenario helper: force the #25 sync pause so the paused/reconnect
         Settings state is shootable keylessly (the real trigger is a dead
         desktop token, which no keyless CI lane can produce). */
@@ -14044,6 +14110,7 @@ if (typeof window !== 'undefined') {
   window.__mewConfigure = (patch) => {
     useMew.getState().updateSettings(patch)
   }
+  window.__mewHydrated = () => useMew.getState().hydrated
   window.__mewPauseSync = () => {
     useMew.setState({ needsReconnect: true })
   }
