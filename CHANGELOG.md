@@ -266,6 +266,11 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   plan's model) and whether its tool server runs stay as they are here, and a backup from a MEW made
   before web research leaves this device's choice. A backup that carries web research brings its
   choice. The restore's line names the settings that stayed.
+- A restore lands whole while MEW keeps working. A Settings change, a calendar you disconnect, a
+  nudge or a new day's series fill that comes while it lands is laid on the restored settings and
+  week, once, and a calendar sync waits for it and then runs on the restored calendars. A desktop
+  start offers a backup on the untouched sample week only, and finds an offer still open however
+  long the chat has grown since.
 - On the desktop, MEW runs once. Opening it again while it sits in the tray (the Start menu, a
   shortcut, the Dock, or the installer's "run now") brings the running window forward, and your
   brain keeps one MEW reading and writing it.
