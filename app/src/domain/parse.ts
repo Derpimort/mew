@@ -194,9 +194,10 @@ function parseDuration(text: string): number | null {
   if (h) return Math.round(Number(h[1]) * 60)
   const m = text.match(/\b(\d+)\s*m(?:ins?|inutes?)?\b/i)
   if (m) return Number(m[1])
-  /* a length in words: "half an hour", "an hour" (review of #292 at b0a4772) */
+  /* a length in words: "half an hour", "an hour" (review of #292 at b0a4772);
+     "the one hour challenge" is a name (at 0acf6fe) */
   if (/\bhalf\s+an\s+hour\b/i.test(text)) return 30
-  if (/\b(?:an|one)\s+hour\b/i.test(text)) return 60
+  if (/(?<!\bthe\s+)\b(?:an|one)\s+hour\b/i.test(text)) return 60
   return null
 }
 
@@ -346,15 +347,16 @@ export function asDayDump(text: string): string {
 
 /** Strip scheduling words so they never leak into block titles. */
 function stripTimeWords(s: string): string {
+  /* a length takes its "of" with it: "an hour of piano" is piano */
   return s
     .replace(
       /\b(today|tomorrow|tonight|monday|tuesday|wednesday|thursday|friday|saturday|sunday|mon|tue|tues|wed|thu|thur|thurs|fri|sat|sun|morning|afternoon|evening)\b/gi,
       ' '
     )
     .replace(/\bat\s+\d{1,2}(?::\d{2})?(?!\d)(?:\s*[ap]\.?m\b\.?)?/gi, ' ')
-    .replace(/\b\d+(?:\.\d+)?\s*h(?:ours?|rs?)?\b/gi, ' ')
-    .replace(/\b\d+\s*m(?:ins?|inutes?)?\b/gi, ' ')
-    .replace(/\b(?:for\s+)?(?:half\s+an|an|one)\s+hour\b/gi, ' ')
+    .replace(/\b\d+(?:\.\d+)?\s*h(?:ours?|rs?)?\b(?:\s+of\b)?/gi, ' ')
+    .replace(/\b\d+\s*m(?:ins?|inutes?)?\b(?:\s+of\b)?/gi, ' ')
+    .replace(/\b(?:for\s+)?(?:half\s+an|an|(?<!\bthe\s+)one)\s+hour\b(?:\s+of\b)?/gi, ' ')
     .replace(/\bon\s*$/i, ' ')
 }
 

@@ -253,7 +253,8 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   "can I add something?", or one that offers a choice ("… at 6pm or 7pm?"), gets the reply it always
   did, and "please" or "to my calendar" stays out of the block's name. A day, a time or a length
   after a comma belongs to the ask ("add gym at 6pm, tomorrow", "…, for 45 mins"), and "an hour",
-  "half an hour" and "2 hrs" read as lengths. A block more than this week away says its date
+  "half an hour" and "2 hrs" read as lengths ("an hour of piano" is piano, for an hour; "the one
+  hour challenge" keeps its name). A block more than this week away says its date
   ("Tuesday 15 June", with the year when it is another year's), and tool rows write weekdays as
   receipts do.
 - The day proposal and "plan my day: …" leave each task once. A shape tapped after you put your own
@@ -306,6 +307,9 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
 - The test suite gives the same result at any hour in any time zone: a test that starts MEW again
   keeps the test's own clock, where it had taken the real one, which made eight tests fail on CI
   every morning from 08:30 UTC.
+- The brain-replay test that failed about one CI run in eight now passes every run: two earlier
+  scenarios' memory saves finished late and landed in its data, and now each scenario's save
+  finishes within that scenario.
 - The main-bundle CI budget rises from 440 KB to 520 KB for v2026.12-rc2, making room for
   the planner, memory flip, plan access and Focus view. The next RC splits the planner into
   a chunk loaded after first paint and lowers the gate again.

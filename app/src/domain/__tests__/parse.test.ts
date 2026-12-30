@@ -1419,6 +1419,23 @@ describe('review of #292, round 3: the spelling table and the lead-in table', ()
     expect(withLen(text)).toEqual(want)
   })
 
+  /* review of #292 at 0acf6fe: a length takes its "of" with it, and "the one
+     hour …" is a name */
+  it.each([
+    ['add an hour of piano at 7pm', [[null, 1140, 60, 'piano']]],
+    ['block 45 mins of stretching tomorrow', [[1, null, 45, 'stretching']]],
+    ['add 30 min of yoga at 6pm', [[null, 1080, 30, 'yoga']]],
+    ['add one hour of reading', [[null, null, 60, 'reading']]],
+    ['add half an hour of email at 3', [[null, 900, 30, 'email']]],
+    ['add the one hour challenge at 5pm', [[null, 1020, null, 'one hour challenge']]],
+    ['add the one hour challenge', [[null, null, null, 'one hour challenge']]],
+    /* the nearby rows keep their reading */
+    ['gym for one hour at 6pm', [[null, 1080, 60, 'gym']]],
+    ['add an hour long call at 4pm', [[null, 960, 60, 'long call']]],
+  ] as const)('a length leaves the title whole: "%s"', (text, want) => {
+    expect(withLen(text)).toEqual(want)
+  })
+
   it.each([
     ['can you add gym at 6pm please?', [[null, 1080, 'gym']]],
     ['add gym at 6pm please', [[null, 1080, 'gym']]],
