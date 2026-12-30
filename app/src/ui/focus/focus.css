@@ -29,7 +29,7 @@
 .focus-view {
   container: focus-view / inline-size;
 }
-@container focus-view (max-width: 480px) {
+@container focus-view (max-width: 440px) {
   .focus-mode-switch {
     top: 96px;
   }
@@ -115,6 +115,20 @@
   color: var(--gold);
 }
 /* .focus-view outranks the global `.stl button` reset (tokens.css) */
+.focus-view .focus-now-resume {
+  display: block;
+  margin-top: 6px;
+  padding: 2px 9px;
+  border-radius: 999px;
+  background: var(--ice-soft);
+  color: var(--ink);
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 10px;
+}
+.focus-view .focus-now-resume:hover {
+  background: var(--panel2);
+  box-shadow: inset 0 0 0 1px var(--ice-bd);
+}
 .focus-view .focus-now-demote {
   margin-left: 4px;
   padding: 2px 9px;
@@ -175,6 +189,7 @@
 }
 .focus-view .focus-allday-chip:focus-visible,
 .focus-view .focus-now-open:focus-visible,
+.focus-view .focus-now-resume:focus-visible,
 .focus-view .focus-now-demote:focus-visible {
   outline: var(--focus-ring);
   outline-offset: 2px;
@@ -201,6 +216,19 @@
 .focus-list-day button:focus-visible {
   outline: var(--focus-ring);
   outline-offset: 2px;
+}
+/* the date opens the dial's day picker, anchored under it */
+.focus-list-date {
+  position: relative;
+}
+.focus-view .focus-list-day .focus-list-pick {
+  color: var(--gold);
+}
+.focus-list-dp {
+  position: absolute;
+  top: 100%;
+  left: 50%;
+  z-index: 14;
 }
 .focus-list-day .focus-list-today {
   margin-left: 6px;

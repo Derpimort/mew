@@ -1,10 +1,12 @@
-import { useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { clockNow, useLive, useMew } from '../../state/store'
 import { dayKey, minOfDay } from '../../domain/time'
 import type { Tag } from '../../domain/types'
+import { blocksForDay, isAllDay, isBackground } from '../../domain/week'
 import { FocusOrbit } from '../components/FocusOrbit'
 import { ThreadRail } from '../components/ThreadRail'
 import { BlockCard } from '../components/BlockCard'
+import { DayPicker } from '../components/DayPicker'
 import { dayLine, spokenDay, stepDay } from '../components/dialDay'
 import { badgeAriaLabel, dialBadges } from '../components/orbitGeometry'
 import { DayList } from './DayList'
@@ -13,6 +15,7 @@ import { NowPanel } from './NowPanel'
 import { nowPanelModel, offDayPanelModel } from './nowPanelModel'
 import { readFocusMode, writeFocusMode } from './focusPrefs'
 import { requestFocusOpen } from './focusOpen'
+import { useReturnFocus } from './useReturnFocus'
 import {
   focusModeOverride,
   focusScaleOverride,
@@ -22,6 +25,8 @@ import {
   type FocusModeChoice,
 } from './focusLayout'
 import './focus.css'
+
+const DIAL_WAITS = 'dial comes back when the window has room'
 
 /* the all-day chips take their block's tint, the way the rows do */
 const chipTint = (tag: Tag) =>
@@ -63,7 +68,8 @@ export function FocusView() {
         previous.mode === next.mode &&
         previous.arrangement === next.arrangement &&
         previous.density === next.density &&
-        previous.minimised === next.minimised
+        previous.minimised === next.minimised &&
+        previous.dialDeferred === next.dialDeferred
           ? previous
           : next
       )
@@ -103,6 +109,45 @@ export function FocusView() {
     setOpenId(null)
     focusDay(key)
   }
+  /* it closes as the dial's does: Escape, or a press anywhere outside it; and
+     focus goes back to what opened it */
+  useReturnFocus(openBlock ? openBlock.id : null)
+  useEffect(() => {
+    if (!openBlock) return
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape' && !event.defaultPrevented) setOpenId(null)
+    }
+    const onDown = (event: PointerEvent) => {
+      if (!(event.target instanceof Element && event.target.closest('.nx-card'))) setOpenId(null)
+    }
+    document.addEventListener('keydown', onKey)
+    document.addEventListener('pointerdown', onDown)
+    return () => {
+      document.removeEventListener('keydown', onKey)
+      document.removeEventListener('pointerdown', onDown)
+    }
+  }, [openBlock])
+  /* the date between the day arrows opens the dial's day picker; a pick or
+     Escape hands focus back to the date, a press elsewhere leaves it there */
+  const [picking, setPicking] = useState(false)
+  const pickRef = useRef<HTMLButtonElement>(null)
+  const closePicker = useCallback(() => {
+    setPicking(false)
+    pickRef.current?.focus()
+  }, [])
+  const dismissPicker = useCallback(() => setPicking(false), [])
+  /* a block let run in the background while it runs: the panel offers it back */
+  const resting =
+    dialHidden && isToday
+      ? blocksForDay(blocks, viewDayKey).find(
+          (block) =>
+            block.status === 'open' &&
+            isBackground(block) &&
+            !isAllDay(block) &&
+            block.startMin <= nowMin &&
+            nowMin < block.endMin
+        )
+      : undefined
 
   return (
     <div
@@ -122,6 +167,11 @@ export function FocusView() {
             key={option}
             type="button"
             aria-pressed={choice === option}
+            /* an explicit dial the window has no room for says it waits */
+            title={option === 'dial' && layout?.dialDeferred ? DIAL_WAITS : undefined}
+            aria-describedby={
+              option === 'dial' && layout?.dialDeferred ? 'focus-dial-waits' : undefined
+            }
             onClick={() => {
               setOpenId(null)
               setChoice(option)
@@ -131,6 +181,11 @@ export function FocusView() {
             {option}
           </button>
         ))}
+        {layout?.dialDeferred && (
+          <span id="focus-dial-waits" className="sr-only">
+            {DIAL_WAITS}
+          </span>
+        )}
       </div>
       {mode === 'dial' && (
         <div className="focus-dial">
@@ -149,7 +204,35 @@ export function FocusView() {
                 >
                   ‹
                 </button>
-                <span>{dayLine(viewDayKey)}</span>
+                <span className="focus-list-date">
+                  <button
+                    ref={pickRef}
+                    type="button"
+                    className="focus-list-pick"
+                    aria-haspopup="dialog"
+                    aria-expanded={picking}
+                    onClick={() => (picking ? closePicker() : setPicking(true))}
+                  >
+                    {dayLine(viewDayKey)}
+                    <span className="sr-only"> — change day</span>
+                  </button>
+                  {picking && (
+                    /* the dial's picker, in the dial clock's dress */
+                    <span className="nx-clock focus-list-dp">
+                      <DayPicker
+                        viewDayKey={viewDayKey}
+                        todayKey={todayKey}
+                        triggerRef={pickRef}
+                        onClose={closePicker}
+                        onDismiss={dismissPicker}
+                        onPick={(key) => {
+                          stepTo(key === todayKey ? null : key)
+                          closePicker()
+                        }}
+                      />
+                    </span>
+                  )}
+                </span>
                 <button
                   type="button"
                   aria-label={`next day — ${spokenDay(stepDay(viewDayKey, 1))}`}
@@ -202,6 +285,14 @@ export function FocusView() {
             onDemote={
               dialHidden && isToday && live.current
                 ? () => setAttention(live.current!.id, 'background')
+                : undefined
+            }
+            resume={
+              resting
+                ? {
+                    title: resting.title.split('—')[0].trim(),
+                    onPromote: () => setAttention(resting.id, 'focus'),
+                  }
                 : undefined
             }
           />

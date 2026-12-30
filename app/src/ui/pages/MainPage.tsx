@@ -1,7 +1,7 @@
 /* The main page — left stage (Focus ⇄ Week) + the persistent right column
    (companion stage above the session). SurfaceMain in the handoff. */
 
-import { lazy, Suspense, useState } from 'react'
+import { lazy, Suspense, useRef, useState } from 'react'
 import { useMew } from '../../state/store'
 import { FocusView } from '../focus/FocusView'
 import { WeekColumns } from '../components/WeekColumns'
@@ -44,6 +44,16 @@ export function MainPage() {
   const toggleChat = () => {
     setSeenAt(latestTs(useMew.getState().chat))
     setChatOpen((open) => !open)
+  }
+  const toggleRef = useRef<HTMLButtonElement>(null)
+  /* Escape in the opened (folded) chat closes it and hands focus back to the
+     toggle; an Escape the composer used (stopping a turn) is its own */
+  const onChatKeyDown = (event: React.KeyboardEvent) => {
+    if (event.key !== 'Escape' || event.defaultPrevented || !chatOpen) return
+    if (!toggleRef.current?.offsetParent) return // wide: the column is not folded
+    event.preventDefault()
+    toggleChat()
+    toggleRef.current.focus()
   }
 
   return (
@@ -103,6 +113,7 @@ export function MainPage() {
             {/* under 860 px only: the folded chat column */}
             <button
               type="button"
+              ref={toggleRef}
               className="navlink main-chat-toggle"
               aria-expanded={chatOpen}
               aria-controls="main-chat"
@@ -119,7 +130,7 @@ export function MainPage() {
           {view === 'focus' ? <FocusView /> : <WeekColumns />}
         </ErrorBoundary>
       </div>
-      <div id="main-chat" className="right-col">
+      <div id="main-chat" className="right-col" onKeyDown={onChatKeyDown}>
         <CompanionStage />
         {/* the chat is the other independent panel — its own boundary so a bad
             message render never takes the stage down with it */}

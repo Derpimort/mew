@@ -35,10 +35,19 @@ describe('Focus view layout', () => {
     [1468, 1080, 'list', 'panel + list', 'stack'],
     [1468, 1080, 'panel', 'panel', 'stack'],
     [1468, 400, 'panel', 'panel strip', 'stack'],
-    [508, 1080, 'dial', 'dial + panel + list', 'stack'],
-    [520, 360, 'dial', 'dial + panel + list', 'stack'],
     [520, 360, 'list', 'panel + list', 'stack'],
     [1468, 1080, 'dial', 'dial + panel + list', 'side'],
+    // an explicit dial holds while it fits: 600 px of stage, and a scale of 0.5
+    // (labels at 10 px, the panel and three rows on screen)
+    [600, 900, 'dial', 'dial + panel + list', 'stack'],
+    [988, 648, 'dial', 'dial + panel + list', 'stack'], // auto shows the list here
+    [1468, 600, 'dial', 'dial + panel + list', 'side'], // the side dial shrinks to fit
+    [1468, 450, 'dial', 'panel + list', 'stack'],
+    // where it cannot, MEW draws what auto would (the choice stays stored)
+    [599, 900, 'dial', 'panel + list', 'stack'],
+    [988, 647, 'dial', 'panel + list', 'stack'],
+    [508, 1080, 'dial', 'panel + list', 'stack'], // half screen 960x1080
+    [520, 360, 'dial', 'panel strip', 'stack'], // minimised
   ] as const)('%dx%d on %s shows %s (%s)', (width, height, choice, expected, arrangement) => {
     const layout = resolveFocusLayout(width, height, choice)
     expect(shows(layout)).toBe(expected)
@@ -65,8 +74,32 @@ describe('Focus view layout', () => {
     })
   })
 
+  it('says when an explicit dial waits for room, and only then', () => {
+    expect(resolveFocusLayout(508, 1080, 'dial')).toMatchObject({
+      mode: 'list',
+      dialDeferred: true,
+    })
+    expect(resolveFocusLayout(520, 360, 'dial')).toMatchObject({
+      mode: 'panel',
+      dialDeferred: true,
+    })
+    expect(resolveFocusLayout(988, 900, 'dial')).toMatchObject({
+      mode: 'dial',
+      dialDeferred: false,
+    })
+    expect(resolveFocusLayout(1468, 600, 'dial')).toMatchObject({
+      dialScale: 0.71,
+      dialDeferred: false,
+    })
+    expect(resolveFocusLayout(1468, 680, 'auto')).toMatchObject({
+      arrangement: 'side',
+      dialScale: 0.8,
+    })
+    expect(resolveFocusLayout(508, 1080, 'auto').dialDeferred).toBe(false)
+    expect(resolveFocusLayout(508, 1080, 'list').dialDeferred).toBe(false)
+  })
+
   it('honours explicit modes and dial/list responsive choices', () => {
-    expect(resolveFocusLayout(508, 1080, 'dial').mode).toBe('dial')
     expect(resolveFocusLayout(1468, 1080, 'list')).toMatchObject({
       mode: 'list',
       arrangement: 'stack',

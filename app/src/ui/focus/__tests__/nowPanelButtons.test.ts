@@ -1,6 +1,7 @@
-/* VIEW 4: with the dial hidden the panel carries the dial centre's two
-   actions: its title opens the block it names, and a running block can be let
-   run in the background. Without them, the panel shows neither. */
+/* VIEW 4: with the dial hidden the panel carries the dial centre's actions:
+   its title opens the block it names, a running block can be let run in the
+   background, and one running in the background can be brought back to focus.
+   Without them, the panel shows none. */
 
 import { describe, expect, it, vi } from 'vitest'
 import { isValidElement, type ReactElement, type ReactNode } from 'react'
@@ -17,7 +18,12 @@ const model: NowPanelModel = {
   nextLine: 'Next: Personal time at 16:45',
 }
 
-type Props = { className?: string; onClick?: () => void; children?: ReactNode }
+type Props = {
+  className?: string
+  onClick?: () => void
+  'aria-label'?: string
+  children?: ReactNode
+}
 
 /** Every button in a rendered tree (NowPanel is hook-free, so its element
     tree is its output). */
@@ -39,6 +45,15 @@ describe('the now panel', () => {
     expect(onDemote).not.toHaveBeenCalled()
     found[1].props.onClick!()
     expect(onDemote).toHaveBeenCalledTimes(1)
+  })
+
+  it('a block let run in the background is offered back to focus by name', () => {
+    const onPromote = vi.fn()
+    const found = buttons(NowPanel({ model, resume: { title: 'Q3 deck', onPromote } }))
+    expect(found.map((b) => b.props.className)).toEqual(['focus-now-resume'])
+    expect(found[0].props['aria-label']).toBe('bring Q3 deck back to focus')
+    found[0].props.onClick!()
+    expect(onPromote).toHaveBeenCalledTimes(1)
   })
 
   it('without the actions, the panel shows neither button', () => {

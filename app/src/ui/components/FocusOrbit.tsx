@@ -47,6 +47,7 @@ import type { DialTextMode } from '../focus/focusLayout'
 import { DialOverlay } from '../focus/DialOverlay'
 import { clearFocusLit, letGoFocusLit, setFocusLit } from '../focus/focusLink'
 import { onFocusOpen } from '../focus/focusOpen'
+import { useReturnFocus } from '../focus/useReturnFocus'
 import { calloutId } from '../focus/revealSheet'
 import {
   dayLine,
@@ -353,6 +354,7 @@ export function FocusOrbit({
 
   const [hover, setHover] = useState<string | null>(null)
   const [cardId, setCardId] = useState<string | null>(null)
+  useReturnFocus(cardId) // a closed card hands focus back to what opened it
   /* declutter: at rest the face shows only arcs + now-hand + the centre. Hovering
      the dial reveals the labels, leader pointers, and the chip — details on
      demand, not always-on. */

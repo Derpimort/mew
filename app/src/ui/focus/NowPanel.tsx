@@ -1,16 +1,19 @@
 import type { NowPanelModel } from './nowPanelModel'
 
 /** The panel names one block. With the dial hidden it carries the dial centre's
-    two actions: its title opens that block's card, and a running block can be
-    let run in the background. */
+    actions: its title opens that block's card, a running block can be let run in
+    the background, and a block running in the background can be brought back
+    to focus (`resume` names it). */
 export function NowPanel({
   model,
   onOpen,
   onDemote,
+  resume,
 }: {
   model: NowPanelModel
   onOpen?: () => void
   onDemote?: () => void
+  resume?: { title: string; onPromote: () => void }
 }) {
   return (
     <section className="focus-now" data-kind={model.kind} aria-label="Current time slot">
@@ -50,6 +53,16 @@ export function NowPanel({
             </button>
           )}
         </div>
+      )}
+      {resume && (
+        <button
+          type="button"
+          className="focus-now-resume"
+          aria-label={`bring ${resume.title} back to focus`}
+          onClick={resume.onPromote}
+        >
+          ↑ bring {resume.title} back to focus
+        </button>
       )}
       {model.nextLine && <div className="focus-now-next">{model.nextLine}</div>}
     </section>
