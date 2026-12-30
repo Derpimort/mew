@@ -60,6 +60,8 @@ vi.mock('ai', () => ({
   tool: (def: unknown) => def,
   jsonSchema: (s: unknown) => s,
   isStepCount: (n: number) => n,
+  // SEC 3's search watch wraps the model; the fake streamText reads no model
+  wrapLanguageModel: ({ model }: { model: unknown }) => model,
 }))
 vi.mock('@ai-sdk/anthropic', () => ({
   createAnthropic: () => () => ({ id: 'mock-anthropic-model' }),

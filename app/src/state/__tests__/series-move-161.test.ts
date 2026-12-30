@@ -8,6 +8,7 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { parseCommand } from '../../domain/parse'
+import { fillSeries } from '../../domain/seriesFill'
 import { addDaysKey } from '../../domain/time'
 import type { Block } from '../../domain/types'
 import {
@@ -266,6 +267,30 @@ describe('task 161: "add gym every wednesday at 7am" makes the weekly series, wi
         `^Gym is held [^;]+ on its own; the rest of the series \\(${made.length - 3} blocks\\) is taken back, and the 2 already done stay as they are\\.$`
       )
     )
+  })
+
+  /* reviewer-gate r6 (Y2), ruled required: the done ones the chip keeps keep their
+     series id and lose its rule, so nothing reads them as the series' head, and a
+     fill once the series' mark falls behind brings nothing back */
+  it('the done ones the chip keeps carry no rule: a fill a day past the mark adds nothing', async () => {
+    await boot()
+    await say('add gym every wednesday at 7am')
+    const byDay = (bs: readonly Block[]) => [...bs].sort((a, b) => a.dayKey.localeCompare(b.dayKey))
+    const made = byDay(gyms())
+    const sid = made[0].recurringBlockId!
+    for (const b of [made[1], made[2]]) useMew.getState().toggleComplete(b.id)
+    await pickOneDay()
+    expect(
+      byDay(gyms()).map((b) => [b.status, b.recurringBlockId ?? null, b.rrule ?? null])
+    ).toEqual([
+      ['open', null, null],
+      ['done', sid, null],
+      ['done', sid, null],
+    ])
+    const { seriesFill } = useMew.getState().settings
+    expect(seriesFill?.[sid]).toBeDefined()
+    const past = addDaysKey(seriesFill![sid].through, 1)
+    expect(fillSeries(useMew.getState().blocks, seriesFill, past).added).toEqual([])
   })
 
   it('a bound it reads ends the series at once: "for 4 weeks" is four Wednesdays, and "this week" ends on Sunday', async () => {
