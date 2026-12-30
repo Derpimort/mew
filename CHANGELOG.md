@@ -86,6 +86,9 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   sets the day at once and keeps the other shapes one tap away, with or without a model key. The
   meals and breather MEW used to place on its own each morning now come as this proposal and land
   on your tap.
+- Focus offers auto, dial, list and panel modes on the device, down to a minimised panel strip. Rows open the
+  same block actions by mouse or keyboard, the loose threads stay at hand in every mode, and at narrow widths
+  the chat column folds behind a toggle that counts MEW's new messages.
 
 ### Changed
 
@@ -131,6 +134,17 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   general searches, up to three a turn, and lists the pages under the reply. The card offers its
   models once Claude Code is ready, says where to install it and which command updates it or signs
   it in, and checks again when you come back to MEW.
+- A restore now keeps a way back. MEW saves your data as it is just before it imports a backup (on
+  the desktop to Documents/MEW/mew-backup-before-restore.json, replaced by the next restore; in the
+  browser until a reload), and one tap on "put it back" returns your data and your brain's pages to
+  how they stood, and the next sync keeps them that way. The chip stays ready while you keep
+  chatting, and typing "put it back" or "undo the restore" does the same. Another device's history
+  in that backup stays whole: each device decides about its own events. When anything changed
+  since the restore, the tap says what it would set aside and takes one more tap; it keeps a copy
+  of that first (on the desktop in Documents/MEW/mew-backup-before-put-back.json; in the browser
+  while the tab stays open), and one tap brings it back and says what came back. A file that is not
+  a backup leaves everything as it was, the way back included, and MEW says so in one line. A
+  put-back cut off partway finishes on the next tap or the next start.
 - MEW's instructions to the model, the description of every action it can take, and the answers
   actions hand back now say what to do rather than what to avoid: "I'm looking for "deck" to move —
   say it the way it reads on the week?" where it used to report a miss, and "Read-only" on every

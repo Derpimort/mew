@@ -811,7 +811,7 @@ describe('DS-1: a seeded boot and the built-in brain, moved into already or not 
     expect(writes()).toEqual([])
 
     useMew.getState().nudgeAction(offer()[0].id, 'accept')
-    await vi.waitFor(() => expect(mewSaid(/^Restored —/)).toHaveLength(1))
+    await vi.waitFor(() => expect(mewSaid(/^Restored\b/)).toHaveLength(1))
     await run(120_000)
     /* the device holds the owner's week; the brain the owner's memory, and
        none of the demo's (a row another device wrote stays that device's) */
@@ -870,7 +870,7 @@ describe('DS-1: a seeded boot and the built-in brain, moved into already or not 
 
     expect(offer()).toHaveLength(1)
     useMew.getState().nudgeAction(offer()[0].id, 'accept')
-    await vi.waitFor(() => expect(mewSaid(/^Restored —/)).toHaveLength(1))
+    await vi.waitFor(() => expect(mewSaid(/^Restored\b/)).toHaveLength(1))
     await run(120_000)
     expect(brainRows().some(isSeedRow)).toBe(false)
     expect(memory().some(isSeedRow)).toBe(false)
