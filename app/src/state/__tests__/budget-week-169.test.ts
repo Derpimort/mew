@@ -192,7 +192,7 @@ describe('task 169: "plan <a budget> this week" is the budget\'s own ask', () =>
     expect(now[0]).toMatchObject({ dayKey: TODAY, startMin: add.startMin, endMin: add.endMin })
     const line = mew().at(-1)!.body
     expect(line).toBe(
-      `Paperwork is one block now, today ${fmtTime(add.startMin)}–${fmtTime(add.endMin)}; the two blocks placed for the week are taken back, and "undo that" returns them. Paperwork: 2h planned this week, 1h done — 1h more reaches your 3h floor, about 15 min a day over the 6 days left.`
+      `Paperwork is one block now, today ${fmtTime(add.startMin)}–${fmtTime(add.endMin)}; the two blocks placed for the week are taken back, and "undo that" returns them. Paperwork: 2h planned this week, 1h done — 1h more reaches your 3h floor, about 10 min a day over the six days left.`
     )
     expect(line).not.toMatch(NEGATION)
     await say('undo that')
@@ -259,7 +259,7 @@ describe('task 169: "plan <a budget> this week" is the budget\'s own ask', () =>
     await boot(NOW, WEEK(), [rule('work', { t: 'budget', unit: 'min', cap: 4 * 60 })])
     await say('plan work this week')
     expect(mew().find((m) => m.body.startsWith('Work: '))?.body).toBe(
-      'Work: 12h planned this week — 8h past your cap of 4h.'
+      'Work: 12h planned this week — 8h past your cap of 4h; moving some to next week brings it back within.'
     )
     const offer = oneNow()!
     const add = offer.choices![0].preview!.ghosts.find((g) => g.kind === 'add')!
@@ -351,6 +351,8 @@ describe('task 169: "plan <a budget> this week" is the budget\'s own ask', () =>
     expect(mew().find((m) => m.body.startsWith('Done — '))?.body).toMatch(
       /paperwork reaches your 5h floor this week\. "undo that" takes all of it back\.$/
     )
+    /* two sessions on one day are siblings of one reply: neither is a twin */
+    expect(mew().some((m) => /already sits|The new paperwork/.test(m.body))).toBe(false)
   })
 
   it('Sunday 16:00 with 2h free places 2h and says 1h is still to go', async () => {
@@ -360,6 +362,20 @@ describe('task 169: "plan <a budget> this week" is the budget\'s own ask', () =>
     expect(open('paperwork').reduce((sum, b) => sum + b.endMin - b.startMin, 0)).toBe(120)
     expect(mew().find((m) => m.body.startsWith('Done — '))?.body).toMatch(
       /paperwork is 1h from your 3h floor this week, and the rest of the week is full\./
+    )
+  })
+
+  it('a free span the week has left is filled whole: Sunday with 16:10–18:00 free takes 1h 50m', async () => {
+    const SUNDAY = new Date(2026, 5, 14, 8, 0)
+    await boot(
+      SUNDAY,
+      [block('Garden day', SUN, 9, 7, { endMin: 16 * 60 + 10 })],
+      [rule('paperwork', { t: 'budget', unit: 'min', floor: 180 })]
+    )
+    await say('plan paperwork this week')
+    expect(open('paperwork').map((b) => [b.startMin, b.endMin])).toEqual([[16 * 60 + 10, 18 * 60]])
+    expect(mew().find((m) => m.body.startsWith('Done — '))?.body).toMatch(
+      /paperwork is 1h 10m from your 3h floor this week, and the rest of the week is full\./
     )
   })
 

@@ -32,6 +32,7 @@ export type {
   RemoveArgs,
   ReorderPrioritiesArgs,
   PlanningContextArgs,
+  PlanBudgetArgs,
   ProposeDayArgs,
   SplitArgs,
   FreeSpec,

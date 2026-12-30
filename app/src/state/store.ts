@@ -33,7 +33,7 @@ import {
   withinDayWords,
 } from '../domain/rescue'
 import { inferTag, parseCommand } from '../domain/parse'
-import { budgetFor, type BudgetSpec } from '../domain/ledger'
+import { budgetFor } from '../domain/ledger'
 import {
   addDaysKey,
   dayKey,
@@ -251,6 +251,7 @@ import {
   type ListBlocksArgs,
   type MoveArgs,
   type PlanningContextArgs,
+  type PlanBudgetArgs,
   type ProposeDayArgs,
   type OfferChoicesArgs,
   type ProposeScenariosArgs,
@@ -4679,7 +4680,9 @@ export const useMew = create<MewState>((set, get) => {
       wants and words it; the sessions go in through plan, one undo step, and
       one block now waits beside them as the other option. A cap, or a floor
       met, says its ledger line and the week stays as it is. */
-  function execPlanBudget(title: string, budget: PrefPayload & { spec: BudgetSpec }): string {
+  function execPlanBudget(args: PlanBudgetArgs): string {
+    const title = args.title.trim()
+    const budget = budgetFor(rulebookNow(), title)!
     const s = get()
     const now = new Date(s.nowMs)
     const todayKey = dayKey(now)
@@ -4694,14 +4697,23 @@ export const useMew = create<MewState>((set, get) => {
     }
     const own = resolveTaskSpec(title, { tag }, prefs, histDurations(s), learnedRules(s)).spec
     const w = dayPlanner!.budgetWeek(s.blocks, budget, title, tag, own, ctx)
-    if (!w) return execPlanningContext({ reply: 'budgets', about: budget.match })
+    /* one block now, one tap away beside what the reply says (round 2: a cap
+       or a met floor carries it too) */
+    const offer = () => {
+      const o = dayPlanner!.budgetOneOffer(s.blocks, get().blocks, w.item, ctx)
+      if (o)
+        postOffer('alt', [choicesMsg(o.body, [{ ...o.choice, id: BUDGET_ONE }])], pendingAltMsgs)
+    }
+    if (w.tail == null) {
+      offer()
+      return execPlanningContext({ reply: 'budgets', about: budget.match })
+    }
     if (!w.places.length) return w.tail
     snapshotForUndo()
     const out = runChange('plan', { places: w.places, todayKey }, () =>
       execPlan({ places: w.places, frees: [] })
     )
-    const o = dayPlanner!.budgetOneOffer(s.blocks, get().blocks, w.item, ctx)
-    if (o) postOffer('alt', [choicesMsg(o.body, [{ ...o.choice, id: BUDGET_ONE }])], pendingAltMsgs)
+    offer()
     return `${out} ${w.tail}`
   }
 
@@ -4710,14 +4722,20 @@ export const useMew = create<MewState>((set, get) => {
   function oneBlockNow(choice: ChatChoice): string {
     const s = get()
     const at = new Date(s.nowMs)
-    const r = dayPlanner!.budgetOne(s.blocks, choice.preview, dayKey(at), minOfDay(at))
-    const { blocks, gone } = r
-    if (!blocks || !gone) return r.line
+    const r = dayPlanner!.budgetOne(
+      s.blocks,
+      choice.preview,
+      dayKey(at),
+      minOfDay(at),
+      rulebookNow()
+    )
+    const { blocks } = r
+    if (!blocks) return r.line
     const one = blocks.filter((b) => !s.blocks.some((x) => x.id === b.id))
     snapshotForUndo()
+    /* the blocks it takes back leave storage with the week (persistBlocks) */
     return runChange('plan', { places: one, todayKey: dayKey(at) }, () => {
       setBlocks(blocks)
-      storage.deleteBlocks(gone).catch(() => {})
       return r.line
     })
   }
@@ -6418,7 +6436,9 @@ export const useMew = create<MewState>((set, get) => {
       /* task 73: "add" always makes a new block; one of the same name that day
          is named in the receipt, and moving it instead is the one tap */
       const existing = p.fresh ? undefined : sameName
-      const twin = p.fresh ? sameName : undefined
+      /* task 169 (round 2): a session this same reply placed is a sibling the
+         owner asked for, so it is no twin */
+      const twin = p.fresh && sameName && !targetedIds.includes(sameName.id) ? sameName : undefined
       /* #135: a re-plan has ONE length for choosing its slot and for the block
          that lands there: the length the owner stated this turn, else the block's
          own. Scoring with one and moving with the other landed it over the next
@@ -10680,13 +10700,12 @@ export const useMew = create<MewState>((set, get) => {
         working('placing blocks…')
         closeStreamRow()
         const title = args.title.trim()
-        const budget = budgetFor(rulebookNow(), title)
         /* a name no budget has keeps today's path: one block today */
-        if (!budget)
+        if (!budgetFor(rulebookNow(), title))
           return exec.plan({ places: [{ title, tag: inferTag(title), dayOffset: 0 }], frees: [] })
         await loadDayPlanner()
         if (!dayPlanner) return plannerReload('the week')
-        return execPlanBudget(title, budget)
+        return execPlanBudget(args)
       },
       planningContext: (args) => {
         working('reading your plan…')
