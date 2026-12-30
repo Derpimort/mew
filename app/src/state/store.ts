@@ -1792,7 +1792,9 @@ export interface MewState {
   tick(): void
   activity(): void
   interruption(): void
-  speak(text: string): Promise<void>
+  /** One turn for what the owner said. `floor` keeps the turn on the rules
+      floor: a chip's tap whose picture is the floor's reading (VIEW 5). */
+  speak(text: string, opts?: { floor?: boolean }): Promise<void>
   /** The composer's one submit path (#280): consumes the draft and decides by
       turn phase — idle, this is speak(); mid-turn, the message queues (a
       second Enter merges: queued + newline + new, one combined turn). The
@@ -12880,7 +12882,7 @@ export const useMew = create<MewState>((set, get) => {
       }
     },
 
-    async speak(text: string) {
+    async speak(text: string, opts?: { floor?: boolean }) {
       const trimmed = text.trim()
       if (!trimmed) return
       /* #131: a typed answer to a live remove ask is that chip's pick — the
@@ -13061,7 +13063,9 @@ export const useMew = create<MewState>((set, get) => {
         const thread = buildThread(get().chat)
         /* #96: the rules floor counts day words ("on thursday") from the SAME clock
            every executor resolves them against — never the wall clock beside it */
-        const adapters = selectAdapters(get().settings, () => new Date(get().nowMs))
+        const chain = selectAdapters(get().settings, () => new Date(get().nowMs))
+        /* the rules floor is the chain's last adapter */
+        const adapters = opts?.floor ? chain.slice(-1) : chain
         const failed: string[] = []
         let lastModelErr: unknown = null // why a model adapter threw, for honest fallback copy
 
@@ -13669,11 +13673,21 @@ export const useMew = create<MewState>((set, get) => {
         ])
         return
       }
-      /* PERF 8 (B2): with no model on the chain, the keyless floor reads the
-         chip's reply. While its chunk stays out, the tap is handed back: the
-         chip stays ready for the same tap once the floor is in, and the reload
-         line says so (rule 7) */
-      if (!keyless.ready() && keylessChain()) {
+      /* VIEW 5: what a chip draws is what its tap does, with a key and
+         without. A chip whose picture shows ghosts or touches, while it still
+         describes the live week, speaks its reply on the rules floor: the
+         reading the picture was drawn from (domain/replyPreview.ts), the one
+         a keyless MEW acts on. The model reads every other reply. */
+      const p = choice.preview
+      const drawn =
+        !!p &&
+        (p.ghosts.length > 0 || !!p.touches?.length) &&
+        previewFresh(get().blocks, p, dayKey(new Date(get().nowMs)))
+      /* PERF 8 (B2): the keyless floor reads the chip's reply with no model on
+         the chain, and for a drawn chip with one (above). While its chunk
+         stays out, the tap is handed back: the chip stays ready for the same
+         tap once the floor is in, and the reload line says so (rule 7) */
+      if (!keyless.ready() && (keylessChain() || drawn)) {
         await keyless.load()
         if (!keyless.ready()) {
           set((st) => ({
@@ -13696,7 +13710,7 @@ export const useMew = create<MewState>((set, get) => {
       /* the pick IS the user's next message — the normal turn does the rest */
       restTap = choice.id.startsWith(LINE_REST)
       try {
-        await get().speak(choice.reply)
+        await get().speak(choice.reply, drawn ? { floor: true } : undefined)
       } finally {
         restTap = false
       }
