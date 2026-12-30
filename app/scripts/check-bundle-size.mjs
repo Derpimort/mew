@@ -358,12 +358,16 @@ function checkAppGroup() {
   try {
     const dirs = buildTwice(appDir, out)
     const grouped = readBuild(dirs.grouped, eagerFiles)
+    /* the grouped build's first-load files (readBuild's `eager` is their modules) */
+    const groupedFiles = eagerFiles(
+      JSON.parse(readFileSync(path.join(dirs.grouped, '.vite', 'manifest.json'), 'utf8'))
+    )
     const plain = readBuild(dirs.plain, eagerFiles)
     const moves = appGroupMoves(grouped, plain)
     const summary = moves.length
       ? `app group: it moved ${moves.length} module(s) between the first load and a lazy chunk`
       : `app group: the first load carries the same ${grouped.eager.size} src modules with the group and without it`
-    return { ok: !moves.length, summary, lines: formatMoves(moves), grouped }
+    return { ok: !moves.length, summary, lines: formatMoves(moves), grouped, groupedFiles }
   } finally {
     rmSync(out, { recursive: true, force: true })
   }
@@ -372,14 +376,19 @@ function checkAppGroup() {
 /** The tree this run measures: on a pull request CI checks out the head
     merged into its base, so the line names both (PERF 28). */
 function builtFrom(appDir) {
-  try {
-    const [self, ...parents] = execFileSync('git', ['log', '-1', '--format=%H %P'], {
+  const git = (...args) =>
+    execFileSync('git', args, {
       cwd: appDir,
       encoding: 'utf8',
       stdio: ['ignore', 'pipe', 'ignore'],
     })
-      .trim()
-      .split(' ')
+  try {
+    const self = git('rev-parse', 'HEAD').trim()
+    /* the commit's own parent lines: CI's checkout is shallow, and git log
+       shows a shallow commit with no parents */
+    const parents = [...git('cat-file', '-p', self).matchAll(/^parent ([0-9a-f]+)$/gm)].map(
+      (m) => m[1]
+    )
     const short = (sha) => sha.slice(0, 8)
     return parents.length === 2
       ? `built: ${short(self)}, the head ${short(parents[1])} merged into the base ${short(parents[0])}; compare sizes only between runs on one base`
@@ -392,8 +401,8 @@ function builtFrom(appDir) {
 /** PERF 28: main's src modules, from the app group's check build (built as
     dist is), with their hash and where each module on MAIN_DENY rides. Fails
     when main holds one, or when that build's first load is not dist's. */
-function mainModuleReport(grouped, distEager) {
-  const differs = firstLoadDiff(distEager, grouped.eager)
+function mainModuleReport(grouped, groupedFiles, distFiles) {
+  const differs = firstLoadDiff(distFiles, groupedFiles)
   if (differs.length)
     return {
       ok: false,
@@ -404,11 +413,11 @@ function mainModuleReport(grouped, distEager) {
       modules: [],
       denied: [],
     }
-  const modules = mainModules(grouped.chunks, grouped.eager)
+  const modules = mainModules(grouped.chunks, groupedFiles)
   const denied = deniedIn(modules)
   const rides = Object.entries(ridesIn(grouped.chunks)).map(
     ([m, files]) =>
-      `  ${m} rides in ${files.map((f) => `${f}${grouped.eager.has(f) ? ' (MAIN)' : ''}`).join(', ') || '(no chunk)'}`
+      `  ${m} rides in ${files.map((f) => `${f}${groupedFiles.has(f) ? ' (MAIN)' : ''}`).join(', ') || '(no chunk)'}`
   )
   return {
     ok: !denied.length,
@@ -470,7 +479,7 @@ if (invokedDirectly) {
     if (process.env.GITHUB_STEP_SUMMARY) {
       appendFileSync(process.env.GITHUB_STEP_SUMMARY, `\n${group.summary}\n`)
     }
-    mains = mainModuleReport(group.grouped, eagerFiles(manifest))
+    mains = mainModuleReport(group.grouped, group.groupedFiles, eagerFiles(manifest))
     console.log('')
     for (const line of mains.lines) console.log(line)
     if (mains.modules.length) {
