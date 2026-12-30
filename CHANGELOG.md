@@ -92,6 +92,10 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
 
 ### Changed
 
+- If you close MEW at night, the overnight pass runs once at idle after your next start: yesterday's
+  rest check, then history older than eight weeks folds into weekly summaries, as it does at a
+  midnight MEW is open for. A fold cut off partway runs again at the next start, and a restore or a
+  put-back goes first.
 - With no model key, a time you state lands where you said it. "Block 14:00 to 15:00 today for
   paperwork" holds 14:00–15:00, and so do "14:00-15:00", "from 2 to 3pm", "2pm to 3:30pm", "at
   14:00 for 1h", "1h at 2pm", "14-15" and "block 2pm today", for today, tomorrow, a weekday or a
