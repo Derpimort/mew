@@ -1540,7 +1540,22 @@ const ghostCount = (selector) => ghostPage.locator(selector).count()
    moved under the still pointer: the learn offer posts on whichever 5 s tick
    first finds one, quiet hours do not hold it, and the chip slid out from
    under the pointer, which took the picture away as a real pointer's leave
-   does ('a ghost carries text'; 1.01:1). */
+   does ('a ghost carries text'; 1.01:1). The ghosts must be whole after the
+   read as well as before it, or a re-render during the shot is kept. And a
+   picture gone while the chip held still under the pointer and the chat did
+   not move is the app's: that fails at once, with no read again. */
+const isWhole = ([drawn, said]) => {
+  const shown = [...document.querySelectorAll(drawn)]
+  const text = said ? [...document.querySelectorAll(said)] : shown
+  return (
+    shown.length > 0 &&
+    text.length > 0 &&
+    (!said || text.every((element) => element.textContent.trim() !== '')) &&
+    shown.every((ghost) =>
+      ghost.getAnimations({ subtree: true }).every((a) => a.playState !== 'running')
+    )
+  )
+}
 const OFF = 'not under the pointer'
 const chipAt = (chip) =>
   chip.evaluate(
@@ -1554,39 +1569,27 @@ const chipAt = (chip) =>
 const readWhole = async (chip, ghosts, words, read) => {
   for (let tries = 1; ; tries += 1) {
     await chip.hover()
-    const whole = await ghostPage
-      .waitForFunction(
-        ([drawn, said]) => {
-          const shown = [...document.querySelectorAll(drawn)]
-          const text = said ? [...document.querySelectorAll(said)] : shown
-          return (
-            shown.length > 0 &&
-            text.length > 0 &&
-            (!said || text.every((element) => element.textContent.trim() !== '')) &&
-            shown.every((ghost) =>
-              ghost.getAnimations({ subtree: true }).every((a) => a.playState !== 'running')
-            )
-          )
-        },
-        [ghosts, words],
-        { timeout: 3000 }
-      )
-      .then(
-        () => true,
-        () => false
-      )
+    const whole = await ghostPage.waitForFunction(isWhole, [ghosts, words], { timeout: 3000 }).then(
+      () => true,
+      () => false
+    )
     const before = await chipAt(chip)
     /* a chip still under the pointer whose ghosts never come whole is the app's */
     assert(whole || before === OFF, `the hovered chip's ghosts are whole within 3 s (${ghosts})`)
     let after = before
+    let wholeAfter = false
     if (whole) {
       const result = await read()
       after = await chipAt(chip)
-      if (before === after && after !== OFF && (await ghostCount(ghosts)) > 0) return result
+      wholeAfter = await ghostPage.evaluate(isWhole, [ghosts, words])
+      const held = before === after && after !== OFF
+      if (wholeAfter && held) return result
+      assert(!held || (await ghostCount(ghosts)) > 0, `a held hover lost its picture (${ghosts})`)
     }
     assert(tries < 3, `the chat moved under the pointer on ${tries} reads (${before}; ${after})`)
     console.log(
-      `ghost read ${tries} did not hold, read again: ${before}; then ${after} (${ghosts})`
+      `ghost read ${tries} did not hold, read again: ${before}; then ${after}` +
+        `${wholeAfter ? '' : ', not whole'} (${ghosts})`
     )
     await away()
   }
@@ -1614,6 +1617,57 @@ assert(
 )
 await useDay.evaluate((chip) => chip.blur())
 await noGhosts()
+
+/* The read's own control. A picture that goes while the chip holds still
+   under the pointer and the chat gains no line is the app's, and the read
+   fails on it at once, with no read again. Here a leave sent to the chip
+   alone takes the picture (React's onPointerLeave rides pointerout) while
+   the real pointer stays on the chip, as an app fault would. The read must
+   stop with that failure; a read that passes, or fails on anything else,
+   fails the proof. */
+const lostAt = await readWhole(useDay, '.focus-dial-ghosts [data-ghost="add"]', null, async () => {
+  await useDay.evaluate((chip) =>
+    chip.dispatchEvent(
+      new PointerEvent('pointerout', {
+        bubbles: true,
+        pointerType: 'mouse',
+        relatedTarget: document.body,
+      })
+    )
+  )
+  await noGhosts()
+}).then(
+  () => 'the read passed',
+  (error) => error.message
+)
+assert(
+  lostAt.includes('a held hover lost its picture'),
+  `the read's control: a picture lost under a held hover fails the read at once (${lostAt})`
+)
+console.log(`the read's control failed the read as it should: ${lostAt}`)
+await away()
+
+/* Its second control, for the other half of "whole": a held read that is not
+   whole after its shot, with its ghosts still drawn, is read again. A 2 s
+   animation started on the ghosts inside the first read stands for a
+   re-render during the shot (it changes nothing drawn: opacity 1 to 1). The
+   read must go again once and then pass: two reads. */
+const dialGhosts = '.focus-dial-ghosts [data-ghost="add"]'
+let controlReads = 0
+await readWhole(useDay, dialGhosts, null, async () => {
+  controlReads += 1
+  if (controlReads === 1)
+    await ghostPage.evaluate((selector) => {
+      for (const ghost of document.querySelectorAll(selector))
+        ghost.animate([{ opacity: 1 }, { opacity: 1 }], { duration: 2000 })
+    }, dialGhosts)
+})
+assert(
+  controlReads === 2,
+  `the read's second control: a read not whole after its shot is read again once, then passes (${controlReads} reads)`
+)
+console.log(`the read's second control read again once, then passed: ${controlReads} reads`)
+await away()
 
 /* carbon and white, with the text a ghost carries read from pixels */
 const contrast = {}
