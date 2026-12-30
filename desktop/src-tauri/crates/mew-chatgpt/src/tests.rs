@@ -556,9 +556,7 @@ async fn a_sign_out_during_a_renewals_save_leaves_no_credential() {
     let (go_tx, go_rx) = std::sync::mpsc::channel();
     *store.saving.lock().unwrap() = Some(saving_tx);
     *store.go.lock().unwrap() = Some(go_rx);
-    store
-        .armed
-        .store(true, std::sync::atomic::Ordering::SeqCst);
+    store.armed.store(true, std::sync::atomic::Ordering::SeqCst);
     let renewing = tokio::spawn({
         let service = service.clone();
         async move { service.access_token().await }
@@ -644,6 +642,7 @@ async fn a_sign_out_with_no_http_client_leaves_no_credential() {
         endpoints: Endpoints::default(),
         http: None,
         session: Mutex::new(Session::default()),
+        sign_outs: AtomicU64::new(0),
         keys: RwLock::new(HashMap::new()),
     };
     let result = service.sign_out().await.unwrap();

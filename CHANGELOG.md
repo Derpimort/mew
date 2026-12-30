@@ -197,6 +197,10 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   is named as keeping its time, and a span into the next year carries its years. "Across the whole
   series" with a day named that holds a one-off leaves that one-off where it is and says how to
   take each.
+- Signing out of ChatGPT clears the saved sign-in at once, even while a renewal waits on a network
+  that stops answering, so quitting MEW right after leaves this device signed out. A renewal that
+  ends after a sign-out saves nothing, in this window or in a second MEW window, and a renewal
+  leaves alone a sign-in that another window saved meanwhile.
 - Signing out of ChatGPT always signs this device out. MEW clears the saved sign-in first and then
   tells OpenAI. A renewal still under way at that moment, or a sign-in that finishes after it,
   leaves the device signed out, and on a stalled network the sign-out waits 30 seconds at most. The
