@@ -5,7 +5,8 @@
    The rows from the two browser reports come first. */
 
 import { describe, expect, it } from 'vitest'
-import { driftCollisions, ownStarts, ruleBentBy, usualStartOf } from '../mover'
+import { driftCollisions, ownStarts, ruleBentBy, usualStartOf, wayBack } from '../mover'
+import { restoreGhosts } from '../preview'
 import type { Block, PlannableHours, PrefPayload, PrefSpec } from '../types'
 
 const D = '2026-06-09' // Tuesday
@@ -361,5 +362,48 @@ describe('task 105 — the mover keeps each block to its own rules', () => {
     const r = driftCollisions([journal, reading, wall, late, next, admin], admin, D, NOW, [usual])
     expect(r.drifts.map((d) => [d.block.id, d.toStartMin])).toEqual([[reading.id, h(21, 30)]])
     expect(r.stuck.map((b) => b.id)).toEqual([journal.id])
+  })
+})
+
+describe('task 170 — wayBack reads each field three ways', () => {
+  /* a calendar event the change took as MEW's own copy and cut to 14:00–15:00 */
+  const was = mk({
+    id: 'plan',
+    title: 'Planning session',
+    startMin: h(14),
+    endMin: h(16),
+    external: { calId: 'work', eventId: 'plan-ev' },
+  })
+  const { external: _link, ...copy } = was
+  const left: Block = { ...copy, endMin: h(15) }
+  const ghosts = restoreGhosts([was], [left])
+
+  it('a copy untouched since is linked again, with nothing named', () => {
+    const { back, since } = wayBack([left], ghosts)
+    expect(back.get('plan')).toEqual(was)
+    expect(since).toBe('')
+  })
+
+  it("a copy made tentative since stays MEW's own: the next sync writes the event's tentative mark over a linked block", () => {
+    const { back, since } = wayBack([{ ...left, optional: true }], ghosts)
+    expect(back.get('plan')).toEqual({ ...copy, optional: true })
+    expect(since).toBe(
+      " Your changes since stay: its tentative mark. Planning session stays MEW's own copy with your edits, and your calendar keeps the original."
+    )
+  })
+
+  it('a copy linked again since keeps its link: the pick holds back only a link it would make', () => {
+    const live = { ...left, title: 'Roadmap session', external: was.external }
+    const { back, since } = wayBack([live], ghosts)
+    expect(back.get('plan')).toEqual({ ...was, title: 'Roadmap session' })
+    expect(since).toBe(' Your changes since stay: its new name.')
+  })
+
+  it('a ghost with no `left` (a drift, or an offer an older session left) puts back the slot and link and keeps every other field', () => {
+    const drift = ghosts.map(({ left: _l, ...g }) => g)
+    const live = { ...left, protected: true }
+    const { back, since } = wayBack([live], drift)
+    expect(back.get('plan')).toEqual({ ...was, protected: true })
+    expect(since).toBe(' Your changes since stay: its protection.')
   })
 })

@@ -7001,13 +7001,17 @@ describe('#304 — the weekly planning ritual', () => {
     expect(nudges('weekly-ritual')).toHaveLength(0)
     expect(queuedRituals()).toHaveLength(1)
 
-    /* Monday morning: quiet ends, the flush delivers exactly one card — and
-       Monday itself can never re-fire a Sunday ritual */
-    useMew.setState({ lastActivityMs: new Date(2026, 5, 15, 8, 30).getTime() })
-    at(new Date(2026, 5, 15, 8, 30))
-    expect(nudges('weekly-ritual')).toHaveLength(1)
-    at(new Date(2026, 5, 15, 8, 31))
-    expect(nudges('weekly-ritual')).toHaveLength(1)
+    /* Monday morning: quiet ends. The parked invite was Sunday's ("shape the
+       coming week"), and the week has begun: it stays with Sunday, and
+       Monday's own fresh start is the one invite to shape it (the morning
+       after: a queued line about a day that has ended stays with that day).
+       Monday itself can never re-fire a Sunday ritual. */
+    for (const m of [30, 31, 32]) {
+      useMew.setState({ lastActivityMs: new Date(2026, 5, 15, 8, m).getTime() })
+      at(new Date(2026, 5, 15, 8, m))
+    }
+    expect(nudges('weekly-ritual')).toHaveLength(0)
+    expect(nudges('fresh-start')).toHaveLength(1)
     expect(queuedRituals()).toHaveLength(0)
   })
 
