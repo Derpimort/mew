@@ -52,6 +52,7 @@ import {
 } from '../domain/time'
 import { rangeDayKeys, rangeStartLabel, readRange, stripRangePhrase } from '../domain/timeRange'
 import * as week from '../domain/week'
+import { lifeNames, livedEvents, placeTag, relabelLife } from '../domain/lifeTag'
 import { nextPartTitle, splitGeometry, SPLIT_MIN_PIECE } from '../domain/split'
 import {
   batchActsNow,
@@ -868,6 +869,37 @@ export function standingRulebook(s: Pick<MewState, 'memory' | 'settings' | 'brai
     prefs: activePrefsFrom(s.memory, fromBrain),
     brainOnly: brainOnlyPrefKeys(s.memory, fromBrain),
   }
+}
+
+/** Task 103: the history the readers count from (the usual, the realistic
+    best, the energy bands, the insights): the events as recorded, read
+    through the rulebook's names (domain/lifeTag.ts livedEvents), so a past
+    session of something the owner keeps apart from work is not counted as
+    work. One selector for the store and the views; it reads again only when
+    memory, the week or the brain's rules change. */
+let livedCache: {
+  memory: MemoryEvent[]
+  blocks: Block[]
+  fromBrain: PrefPayload[] | null
+  records: boolean
+  out: MemoryEvent[]
+} | null = null
+export function livedMemory(
+  s: Pick<MewState, 'memory' | 'blocks' | 'settings' | 'brainPrefs'>
+): MemoryEvent[] {
+  const fromBrain = brainIsOn(s.settings) ? s.brainPrefs : null
+  const records = brainRecordsOn()
+  const c = livedCache
+  if (
+    c?.memory === s.memory &&
+    c.blocks === s.blocks &&
+    c.fromBrain === fromBrain &&
+    c.records === records
+  )
+    return c.out
+  const out = livedEvents(s.memory, activePrefsFrom(s.memory, fromBrain), s.blocks)
+  livedCache = { memory: s.memory, blocks: s.blocks, fromBrain, records, out }
+  return out
 }
 
 /** The rulebook a drag reads (PLANNER 1b): the drop's reply (dragMove) and
@@ -2017,7 +2049,8 @@ function weekContext(s: MewState, recallLines: string[] = [], recallDegraded = f
   const now = new Date(s.nowMs)
   const todayKey = dayKey(now)
   const live = liveNow(s.blocks, todayKey, minOfDay(now))
-  const agg = aggregates(s.memory, now)
+  const lived = livedMemory(s) // task 103: history read through the rules
+  const agg = aggregates(lived, now)
   const summary: string[] = []
   for (let i = 0; i < 7; i++) {
     const key = addDaysKey(todayKey, i)
@@ -2031,7 +2064,7 @@ function weekContext(s: MewState, recallLines: string[] = [], recallDegraded = f
       .join(' · ')
     summary.push(`${i === 0 ? 'today' : fmtDowLong(key)} (${key}): ${items}`)
   }
-  const insights = computeInsights(s.memory, agg, now)
+  const insights = computeInsights(lived, agg, now)
   /* the conversational referent (#320), named for the keyed model so it
      resolves "it/that/the one after lunch" the SAME way the keyless floor does
      — one slot drives both paths, no drift. Only a live block qualifies (a
@@ -2065,7 +2098,7 @@ function weekContext(s: MewState, recallLines: string[] = [], recallDegraded = f
         events: s.memory,
         ...standingRulebook(s), // #71: the card's rulebook, brain rows only once it answered
         insights,
-        energy: energyProfile(s.memory, agg, now), // #15: rhythm rows, parity with the card
+        energy: energyProfile(lived, agg, now), // #15: rhythm rows, parity with the card
       })
     ),
     recallLines,
@@ -3131,7 +3164,8 @@ export const useMew = create<MewState>((set, get) => {
     if (!days.size) return spoke
     const s = get()
     const now = new Date(s.nowMs)
-    const throughput = dayThroughputMin(s.memory, aggregates(s.memory, now), todayKey)
+    const lived = livedMemory(s)
+    const throughput = dayThroughputMin(lived, aggregates(lived, now), todayKey)
     if (throughput == null) return spoke // data floor: no meter, no claims
     const lastFired = { ...s.engine.lastFired }
     const msgs: ChatMessage[] = []
@@ -4279,7 +4313,7 @@ export const useMew = create<MewState>((set, get) => {
   function computeInboxOffers(s: MewState): InboxOffer[] {
     const open = s.captures.filter((c) => c.status === 'open')
     if (!open.length) return []
-    return fitOffers(open, s.blocks, s.memory, new Date(s.nowMs), {
+    return fitOffers(open, s.blocks, livedMemory(s), new Date(s.nowMs), {
       energyFit: s.settings.energyFit !== 'off',
       hours: plannableOf(s.settings), // #22
     })
@@ -4430,12 +4464,15 @@ export const useMew = create<MewState>((set, get) => {
     /* no learned shape yet ⇒ an honest silence, and the key stays UNBURNED so a
        rhythm learned later this same week can still earn the one offer (the
        learn-offer pattern: the key burns only when an offer actually posts). */
-    if (!weekScaffold(s.memory, s.blocks, target, now, plannableOf(s.settings)).length) return
+    if (!weekScaffold(livedMemory(s), s.blocks, target, now, plannableOf(s.settings)).length) return
     post([scaffoldOfferMsg(target)])
     burnScaffoldKey(target, s.nowMs)
   }
 
   function runTickEngine(opts?: { skipLearn?: boolean }) {
+    /* task 103: the life pass, first, so the brief and every count below read
+       the tags right; it waits while "undo that" could still act */
+    if (!(preMutationSnapshot && (snapshotHolds || turnInFlight))) relabelLifeNow()
     /* the learn offer waits for a regular tick — the boot tick belongs to the
        morning brief (#285); a gentle offer never front-loads the launch. */
     if (!opts?.skipLearn) runLearnPass()
@@ -4451,7 +4488,8 @@ export const useMew = create<MewState>((set, get) => {
     const now = new Date(s.nowMs)
     const todayKey = dayKey(now)
     const nowMin = minOfDay(now)
-    const agg = aggregates(s.memory, now)
+    const lived = livedMemory(s)
+    const agg = aggregates(lived, now)
     const guardActive = s.guardDayKey === todayKey ? s.guardUntilMin : null
     primeBrainLinks(s, todayKey, nowMin, now)
     primeWeekColor(todayKey, now)
@@ -4463,7 +4501,7 @@ export const useMew = create<MewState>((set, get) => {
         todayKey,
         blocks: s.blocks,
         agg,
-        events: s.memory,
+        events: lived,
         captures: s.captures,
         idleMin: (s.nowMs - s.lastActivityMs) / 60000,
         interruptionsLastHour: interruptionsLastHour(s.memory, s.nowMs),
@@ -4514,8 +4552,8 @@ export const useMew = create<MewState>((set, get) => {
         nowMin: minOfDay(now),
         todayKey: dayKey(now),
         blocks: s.blocks,
-        agg: aggregates(s.memory, now),
-        events: s.memory,
+        agg: aggregates(livedMemory(s), now),
+        events: livedMemory(s),
         captures: s.captures,
         idleMin: 0,
         interruptionsLastHour: 0,
@@ -4709,7 +4747,8 @@ export const useMew = create<MewState>((set, get) => {
           learned
         )
         if (spec.startMin != null || spec.rrule || spec.attention === 'background') return
-        const tag = spec.tag ?? p.tag
+        /* task 103: a title the owner keeps apart from work is not work */
+        const tag = placeTag(p.title, spec.tag ?? p.tag, prefs)
         dayless.add(i)
         const id = `${p.title.toLowerCase()}|${tag}`
         const g = groups.get(id)
@@ -4771,7 +4810,7 @@ export const useMew = create<MewState>((set, get) => {
         hist,
         learned
       )
-      const tag = prefd.tag ?? p.tag
+      const tag = placeTag(p.title, prefd.tag ?? p.tag, prefs)
       /* recurring block (#159): a rule expands into one block per occurrence,
          all linked by a shared recurringBlockId, before any one-off logic. The
          expansion reuses the same bounded DAILY/WEEKLY walk (and 800-cap) the
@@ -5265,7 +5304,7 @@ export const useMew = create<MewState>((set, get) => {
     /* one contextual observation, from the user's own numbers */
     let observation = ''
     if (placedDeep) {
-      const agg = aggregates(get().memory, now)
+      const agg = aggregates(livedMemory(get()), now)
       const weekStart = addDaysKey(todayKey, -((now.getDay() + 6) % 7))
       const inWeek = placedDeep.dayKey >= weekStart && placedDeep.dayKey <= addDaysKey(weekStart, 6)
       const deepCount = get().blocks.filter(
@@ -5399,8 +5438,25 @@ export const useMew = create<MewState>((set, get) => {
       mews: new Set(s.memory.filter((e) => e.kind === 'completed').map((e) => e.id)),
     }
   }
+  /* Task 103: stored blocks a rule names apart from work leave work once that
+     rule exists (domain/lifeTag.ts relabelLife), through setBlocks. It runs
+     where a change completes, before the change's mark, so its undo step
+     holds the retags too ("undo that" takes a rule and its retags back
+     together), and at the tick while no undo is pending. A week and rulebook
+     it has read already are not read again. A tag set by hand stays. */
+  let lifeSeen: { blocks: Block[]; print: string } | null = null
+  function relabelLifeNow(): void {
+    const prefs = rulebookNow()
+    const print = JSON.stringify(lifeNames(prefs))
+    const { blocks } = get()
+    if (lifeSeen?.blocks === blocks && lifeSeen.print === print) return
+    const r = relabelLife(blocks, prefs)
+    if (r.changed.length) setBlocks(r.blocks)
+    lifeSeen = { blocks: get().blocks, print }
+  }
   /** a change is complete: remember the week it left */
   function markUndoLeft() {
+    relabelLifeNow()
     if (preMutationSnapshot) undoLeft = weekMark()
   }
   /** "undo that" in the owner's next message would take a change back: a
@@ -6530,7 +6586,7 @@ export const useMew = create<MewState>((set, get) => {
       const m = byId.get(b.id)
       if (!m) return b
       return m.tag
-        ? { ...b, tag: m.tag }
+        ? { ...b, tag: m.tag, tagBy: 'owner' as const }
         : {
             ...b,
             dayKey: m.dayKey,
@@ -7114,7 +7170,7 @@ export const useMew = create<MewState>((set, get) => {
       endMin,
       ...(b.external ? { external: undefined } : {}),
       ...(patch.title ? { title: patch.title } : {}),
-      ...(patch.tag ? { tag: patch.tag } : {}),
+      ...(patch.tag ? { tag: patch.tag, tagBy: 'owner' as const } : {}),
       ...(patch.attention ? { attention: patch.attention } : {}),
       ...(patch.due != null ? { due: patch.due } : {}),
     }
@@ -7288,7 +7344,7 @@ export const useMew = create<MewState>((set, get) => {
       endMin,
       ...(target.external ? { external: undefined } : {}), // taken over — no longer the calendar's
       ...(patch.title ? { title: patch.title } : {}),
-      ...(patch.tag ? { tag: patch.tag } : {}),
+      ...(patch.tag ? { tag: patch.tag, tagBy: 'owner' as const } : {}),
       ...(patch.attention ? { attention: patch.attention } : {}),
       ...(patch.due != null ? { due: patch.due } : {}),
     }
@@ -7767,15 +7823,16 @@ export const useMew = create<MewState>((set, get) => {
         }
       })
     if (!tasks.length) return 'name the tasks and I will lay out the week.'
-    const agg = aggregates(s.memory, now)
-    const insights = computeInsights(s.memory, agg, now)
+    const lived = livedMemory(s)
+    const agg = aggregates(lived, now)
+    const insights = computeInsights(lived, agg, now)
     /* #321: energy-fit joins the set only when the toggle allows AND either a
        learned rhythm exists (energyProfile past the data floor) or a stated
        rule forces it. Off, or a fresh profile with no rule, ⇒ these are all
        absent and the scenario set stays byte-identical to today. Stated word
        wins: a "deep work anytime" rule overrides a peak-leaning profile. */
     const energyOn = s.settings.energyFit !== 'off'
-    const profile = energyOn ? energyProfile(s.memory, agg, now) : null
+    const profile = energyOn ? energyProfile(lived, agg, now) : null
     const batchAdmin = energyOn && batchAdminRule(prefs)
     const deepFlexible = energyOn && deepWorkAnytime(prefs)
     /* #322 "always": pre-size the whole picker to demonstrated durations, so the
@@ -8095,7 +8152,7 @@ export const useMew = create<MewState>((set, get) => {
     const key = addDaysKey(todayKey, dayOffset)
     const fromMin = key === todayKey ? minOfDay(new Date(s.nowMs)) : 0
     const shape = dayShape(s.blocks, key, fromMin)
-    const agg = aggregates(s.memory, new Date(s.nowMs))
+    const agg = aggregates(livedMemory(s), new Date(s.nowMs))
     const deepH = Math.round((week.plannedDeepMin(s.blocks, key) / 60) * 2) / 2
     const load =
       agg.realisticBestH != null && deepH > agg.realisticBestH * 1.2
@@ -9045,6 +9102,9 @@ export const useMew = create<MewState>((set, get) => {
           nowMs: nowFn(),
         })
         if (swept.adopted || healed.healed) persistBlocks(swept.blocks)
+        /* task 103: the week as stored meets the rulebook (no undo reaches
+           across a start) */
+        relabelLifeNow()
         if (cards.flipped.length) persistChat(cards.flipped)
         /* a fresh profile whose seed did not arrive (offline on the web, or
            gone after an update) starts as an empty returning one: MEW says
@@ -9863,7 +9923,7 @@ export const useMew = create<MewState>((set, get) => {
       /* the whole draft is one pure, keyless call — confirmed rules + their
          recurrences + learned bands, laid around what already sits in the week
          (external events included). Nothing here mutates the week. */
-      const specs = weekScaffold(s.memory, s.blocks, target, now, plannableOf(s.settings))
+      const specs = weekScaffold(livedMemory(s), s.blocks, target, now, plannableOf(s.settings))
       /* dayOffsets count from todayKey (the scenario contract); drop any place
          already behind us (a mid-week look at the current week), so a preview is
          always appliable and never lands in the past. */
@@ -10286,7 +10346,7 @@ export const useMew = create<MewState>((set, get) => {
         }
         case 'kinder-plan:kinder': {
           accept()
-          const agg = aggregates(s.memory, now)
+          const agg = aggregates(livedMemory(s), now)
           const { moves, summary } = proposeKinderPlan(s.blocks, agg, todayKey, week.findFreeSlot)
           if (!moves.length) {
             post([
@@ -10353,7 +10413,7 @@ export const useMew = create<MewState>((set, get) => {
           break
         case 'fresh-start:shape': {
           accept()
-          const agg = aggregates(s.memory, now)
+          const agg = aggregates(livedMemory(s), now)
           post([
             mewMsg(
               `Good. Give me the one thing that matters most — "block tomorrow morning for the deck" works — and I'll place the rest around it${agg.realisticBestH != null ? `, keeping every day inside ~${agg.realisticBestH}h of deep work` : ''}.`
@@ -11909,7 +11969,7 @@ export function useLive() {
 
 export function usePixie() {
   const blocks = useMew((s) => s.blocks)
-  const memory = useMew((s) => s.memory)
+  const memory = useMew(livedMemory) // task 103: the realistic best, through the rules
   const nowMs = useMew((s) => s.nowMs)
   const nudgeWaiting = useMew((s) =>
     s.chat.some((m) => m.role === 'nudge' && !m.resolved && (m.actions?.length ?? 0) > 0)

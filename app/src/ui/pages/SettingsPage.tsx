@@ -13,6 +13,7 @@ import {
 } from 'react'
 import {
   brainIsOn,
+  livedMemory,
   mewBrain,
   standingRulebook,
   useMew,
@@ -206,7 +207,7 @@ export function SettingsPage() {
    MEW's own insight lines underneath. Appears only once the memory has
    something honest to show. */
 function PatternsCard() {
-  const memory = useMew((s) => s.memory)
+  const memory = useMew(livedMemory) // task 103: the history read through the rules
   const nowMs = useMew((s) => s.nowMs)
   const pal = usePetPalette()
   const insights = useMemo(() => {
@@ -250,7 +251,7 @@ function PatternsCard() {
    (#287), placed by the memory/brain section. The skin itself (NoticedCard)
    is pure and headless-testable; this only feeds it the presenter output. */
 function NoticedFromStore() {
-  const memory = useMew((s) => s.memory)
+  const memory = useMew(livedMemory) // task 103: the history read through the rules
   const nowMs = useMew((s) => s.nowMs)
   const card = useMemo(() => {
     const now = new Date(nowMs)
@@ -266,6 +267,7 @@ function NoticedFromStore() {
    presenter, and passes the tools-only edit/forget actions down. The console skin (MemoryConsole) stays headless-testable. */
 function MemoryConsoleFromStore() {
   const memory = useMew((s) => s.memory)
+  const lived = useMew(livedMemory) // task 103: insights and energy read through the rules
   const nowMs = useMew((s) => s.nowMs)
   /* #71: the applied rulebook — brain-only rules join (marked) once a brain answers */
   const settings = useMew((s) => s.settings)
@@ -289,15 +291,15 @@ function MemoryConsoleFromStore() {
       : undefined
   const data = useMemo(() => {
     const now = new Date(nowMs)
-    const agg = aggregates(memory, now)
-    const insights = computeInsights(memory, agg, now)
+    const agg = aggregates(lived, now)
+    const insights = computeInsights(lived, agg, now)
     return memoryConsole({
       events: memory,
       ...standingRulebook({ memory, settings, brainPrefs }),
       insights,
-      energy: energyProfile(memory, agg, now), // #15: the band × task-type rows
+      energy: energyProfile(lived, agg, now), // #15: the band × task-type rows
     })
-  }, [memory, nowMs, settings, brainPrefs])
+  }, [memory, lived, nowMs, settings, brainPrefs])
   /* MEMORY S6: rules a delete in the brain let go in the last 30 days,
      offered back; read again whenever memory changes (a sync can add one) */
   const loadKept = useMew((s) => s.keptRules)

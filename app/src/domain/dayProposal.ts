@@ -28,6 +28,7 @@
 import { fitCheck, type FitReport } from './fit'
 import { dowOf, spanText } from './ledger'
 import { inferTag } from './parse'
+import { lifeTag } from './lifeTag'
 import { rankFor } from './plannerTerms'
 import { matchesPref, type LearnedRule } from './prefs'
 import {
@@ -94,17 +95,15 @@ type Rule = { p: PrefPayload; spec: PrefSpec; rank: number | null }
 
 const titleOf = (match: string) => match.charAt(0).toUpperCase() + match.slice(1)
 
-/** A rule's block tag: the area a priority gives it, else its words. */
+/** A rule's block tag: the area a priority gives it, else what the owner
+    keeps apart from work takes (task 103: domain/lifeTag.ts), else its words. */
 function tagOf(match: string, prefs: readonly PrefPayload[]): Tag {
   const named = prefs.find(
     (p) => p.spec?.t === 'priority' && p.spec.tag && matchesPref(match, p.match)
   )
   if (named?.spec?.t === 'priority' && named.spec.tag) return named.spec.tag
   if (mealClassOf(match)) return 'private'
-  const tag = inferTag(match)
-  return tag === 'work' && /\b(personal|partner|me\s+time|family|friends?)\b/i.test(match)
-    ? 'private'
-    : tag
+  return lifeTag(match, prefs) ?? inferTag(match)
 }
 
 /** Whether the day already holds a block of the rule's own match. */

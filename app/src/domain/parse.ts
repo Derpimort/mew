@@ -14,8 +14,11 @@ const PARTS: Record<string, { start: number; end: number }> = {
 }
 
 const PRIVATE_WORDS =
-  /\b(walk|run|gym|yoga|swim|fitness|workout|exercise|lunch|dinner|family|(?:partner|personal|me)\s+time|kids?|friends?|groceries|errand|date|movie|read(ing)?)\b/i
-const HEALTH_WORDS = /\b(doctor|dentist|therapy|checkup|meditat|health)\b/i
+  /\b(walk|lunch|dinner|family|(?:partner|personal|me)\s+time|kids?|friends?|groceries|errand|date|movie|read(ing)?)\b/i
+/* fitness is health, whether or not a rule names it (task 103, ruling 4309):
+   a tag that flipped when a rule was taught would recolour the owner's blocks */
+const HEALTH_WORDS =
+  /\b(doctor|dentist|therapy|checkup|meditat|health|fitness|workout|exercise|gym|run|swim|yoga)\b/i
 const REST_WORDS = /\b(rest|break|recover|nap|unwind|off)\b/i
 
 export function inferTag(title: string): Tag {

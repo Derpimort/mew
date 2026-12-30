@@ -350,14 +350,16 @@ describe('ruling 3988: a bare hour is a guess, and the other half of the day is 
 describe('round of #287 (round-287.md, items 2, 3 and 5)', () => {
   const receipt = () => mewSaid().find((m) => m.body.startsWith('Done — '))!.body
 
+  /* fitness is health at the root (task 103, ruling 4309): one tag whether or
+     not a rule names it */
   it.each([
-    ['block fitness 2pm to 3:30pm friday', 'fitness'],
-    ['block partner time on june 15 at 18:00 for 1h', 'partner time'],
-    ['11-1 personal time tomorrow', 'personal time'],
-  ])('the tester\'s row "%s" is personal, and its receipt counts no work', async (text, title) => {
+    ['block fitness 2pm to 3:30pm friday', 'fitness', 'health'],
+    ['block partner time on june 15 at 18:00 for 1h', 'partner time', 'private'],
+    ['11-1 personal time tomorrow', 'personal time', 'private'],
+  ])('the tester\'s row "%s" is life, and its receipt counts no work', async (text, title, tag) => {
     await boot(TUE(9))
     await say(text)
-    expect(useMew.getState().blocks.find((b) => b.title === title)?.tag).toBe('private')
+    expect(useMew.getState().blocks.find((b) => b.title === title)?.tag).toBe(tag)
     expect(receipt()).toMatch(new RegExp(`^Done — .* is held for ${title}`))
     expect(receipt()).not.toMatch(/work block/)
   })

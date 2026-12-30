@@ -20,6 +20,9 @@ export interface Block {
   id: string
   title: string
   tag: Tag
+  /** the owner set this tag by hand (an edit or a retag): the pass that moves
+      life blocks out of work (task 103) leaves it as they set it */
+  tagBy?: 'owner'
   dayKey: string // YYYY-MM-DD (local)
   startMin: number // minutes from local midnight
   endMin: number

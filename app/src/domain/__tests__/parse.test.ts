@@ -751,7 +751,7 @@ describe('the day proposal (PLANNER slice 6)', () => {
       places: [
         { title: 'paperwork', tag: 'work', durationMin: 60, protected: true },
         { title: 'call the bank', tag: 'work', protected: true },
-        { title: 'gym', tag: 'private', protected: true },
+        { title: 'gym', tag: 'health', protected: true }, // fitness is health (task 103)
       ],
     })
     /* each task takes the tag the classifier gives it anywhere; a time,
@@ -771,7 +771,7 @@ describe('the day proposal (PLANNER slice 6)', () => {
     const titles = (t: string) => (ask(t) as { places: { title: string }[] }).places
     /* two timed tasks: two */
     expect(titles('plan my day: gym 1h and paperwork 30m')).toEqual([
-      { title: 'gym', tag: 'private', durationMin: 60, protected: true },
+      { title: 'gym', tag: 'health', durationMin: 60, protected: true },
       { title: 'paperwork', tag: 'work', durationMin: 30, protected: true },
     ])
     /* one task whose name holds "and": one */

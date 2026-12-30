@@ -203,6 +203,15 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   14:30. "May I block …", "could you schedule …" and "let's plan …" read as the ask itself. A block
   more than this week away says its date ("Tuesday 15 June", with the year when it is another
   year's), and tool rows write weekdays as receipts do.
+- What you keep apart from work now stays apart from work. Anything you rank, budget, or give a
+  fixed time, a flexible window or a float (gaming, partner time, paperwork, an evening float) is
+  tagged as life, with the area a priority gives it, and fitness, gym, runs, swims and yoga are
+  health. A day of a 3-hour team sync, an hour of paperwork, 45 minutes of gaming, an hour with
+  your partner and an evening float counts 3 hours of work in every place that counts: the plan's
+  reply, the morning brief, "against your usual", the deep-work hours and the right-size offer,
+  which now names work blocks only. Blocks saved before as work are moved once your rule names
+  them, inside the same "undo that" as the rule, and your usual and your best stop counting past
+  sessions of them as work. A block you tagged yourself keeps its tag.
 
 ### Use your ChatGPT plan
 
