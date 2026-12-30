@@ -686,6 +686,57 @@ describe('desktop adapter', () => {
     expect(flush).toHaveBeenCalledOnce()
     expect(shell.isDestroyed()).toBe(false)
   })
+
+  /* task 188: a real exit asks for the backup that waits before the shell
+     stops the brain, and goes on when the webview answers */
+  it('exit flush: a dirty backup writes once, then the answer goes back; a clean one answers at once', async () => {
+    const shell = fakeShell()
+    vi.stubGlobal('window', shell.win)
+    let dirty = true
+    let release = () => {}
+    const flush = vi.fn(
+      () =>
+        new Promise<void>((resolve) => {
+          release = () => {
+            dirty = false
+            resolve()
+          }
+        })
+    )
+    registerCloseFlush(() => dirty, flush)
+    await Promise.resolve() // listen registration is async
+    const ask = shell.listeners.get('mew://flush-backup')
+    expect(ask).toBeDefined()
+    const answers = () => shell.invokes.filter((i) => i.cmd === 'backup_flushed').length
+
+    ask!({ payload: null })
+    expect(flush).toHaveBeenCalledOnce()
+    await Promise.resolve()
+    expect(answers()).toBe(0) // the copy is still being written
+    release()
+    await vi.waitFor(() => expect(answers()).toBe(1))
+    expect(flush).toHaveBeenCalledOnce()
+
+    /* clean: nothing to write, the answer goes back in the same turn */
+    ask!({ payload: null })
+    expect(flush).toHaveBeenCalledOnce()
+    expect(answers()).toBe(2)
+  })
+
+  it('exit flush: a write that fails still answers, so the exit waits no longer than it must', async () => {
+    const shell = fakeShell()
+    vi.stubGlobal('window', shell.win)
+    const flush = vi.fn(async () => {
+      throw new Error('disk full')
+    })
+    registerCloseFlush(() => true, flush)
+    await Promise.resolve()
+    shell.listeners.get('mew://flush-backup')!({ payload: null })
+    await vi.waitFor(() =>
+      expect(shell.invokes.filter((i) => i.cmd === 'backup_flushed')).toHaveLength(1)
+    )
+    expect(flush).toHaveBeenCalledOnce()
+  })
 })
 
 describe('oauthLoopback', () => {

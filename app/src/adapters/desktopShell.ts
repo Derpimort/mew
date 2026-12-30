@@ -330,7 +330,12 @@ export async function openBackupFolder(): Promise<void> {
     destroys the window whenever a handler returns unclaimed, which would tear
     down what the shell just hid. Then a dirty backup flushes in the
     background — the snapshot lands at the "I closed it" moment instead of
-    waiting out the 30s coalescer under a hidden window's throttled timers. */
+    waiting out the 30s coalescer under a hidden window's throttled timers.
+    A real exit (the tray's quit, the macOS app menu's Quit, an update's
+    install) asks the same flush through mew://flush-backup before the shell
+    stops the brain (task 188): the answer, `backup_flushed`, goes back once
+    the copy is written, at once when the backup is clean, and lets the exit
+    go on. The shell waits for it 3 seconds at most. */
 export function registerCloseFlush(isDirty: () => boolean, flush: () => Promise<void>): void {
   const t = api()
   if (!t) return
@@ -344,6 +349,18 @@ export function registerCloseFlush(isDirty: () => boolean, flush: () => Promise<
   } catch (err) {
     log.warn('close-hook/unavailable', {}, err)
   }
+  void t.event.listen('mew://flush-backup', () => {
+    const answer = () => {
+      t.core.invoke('backup_flushed').catch((err) => log.warn('backup/exit-answer', {}, err))
+    }
+    if (!isDirty()) {
+      answer()
+      return
+    }
+    void flush()
+      .catch((err) => log.warn('backup/exit-time', {}, err))
+      .finally(answer)
+  })
 }
 
 /** Raise the MEW window — show if hidden, unminimize, focus — for a
