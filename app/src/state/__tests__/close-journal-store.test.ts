@@ -545,7 +545,7 @@ describe('a command asked of a model that had no reply when the page went', () =
     const b = await toolsRanThenClosed([])
     const told = b.getState().chat.find((m) => m.body.startsWith(`You asked "${ASKED}"`))
     expect(told?.body).toBe(
-      `You asked "${ASKED}" just before MEW closed, while I was jotting it down, then marking it done. What went through is in your week.`
+      `You asked "${ASKED}" just before MEW closed, while I was jotting it down, then marking it done. What went through stays as it is.`
     )
     expect(told?.choices ?? []).toEqual([])
     expect(b.getState().blocks.find((x) => x.id === 'deck')?.status).toBe('done')
@@ -593,11 +593,32 @@ describe('a command asked of a model that had no reply when the page went', () =
     expect(offer?.choices?.map((c) => c.label)).toEqual(['ask it again', 'let it go'])
   })
 
+  /* review F1 (#302's offers): a turn that read the web holds each change it
+     would make as an offer, posted once the turn ends. An offer changes
+     nothing, and a close before the turn ends takes it with the page, so the
+     ask is one to ask again, and the week is as it was */
+  it('a close with an offer held offers [ask it again], and the week is as it was', async () => {
+    const b = await cutAfter([], (exec) =>
+      exec.offer?.({
+        name: 'capture',
+        input: { title: 'Call the dentist' },
+        line: 'jot down "Call the dentist"',
+        body: 'This turn read the web, so this change waits for your tap: jot down "Call the dentist".',
+      })
+    )
+    const offer = b.getState().chat.find((m) => m.body === line)
+    expect(offer?.choices?.map((c) => c.label)).toEqual(['ask it again', 'let it go'])
+    expect(b.getState().chat.some((m) => /^You asked .* What went through/.test(m.body))).toBe(
+      false
+    )
+    expect(b.getState().captures.map((c) => c.title)).not.toContain('Call the dentist')
+  })
+
   it('thinking, then a tool that changed the week: the line names the tool alone', async () => {
     const b = await cutAfter([THINKING], (exec) => void exec.capture('Call the dentist'))
     const told = b.getState().chat.find((m) => m.body.startsWith(`You asked "${ASKED}"`))
     expect(told?.body).toBe(
-      `You asked "${ASKED}" just before MEW closed, while I was jotting it down. What went through is in your week.`
+      `You asked "${ASKED}" just before MEW closed, while I was jotting it down. What went through stays as it is.`
     )
     expect(told?.choices ?? []).toEqual([])
   })

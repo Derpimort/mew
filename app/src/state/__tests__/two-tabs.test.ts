@@ -22,6 +22,7 @@ import type { OutboxLedger } from '../../adapters/brain/syncStore'
 import { RECONCILE_EVERY_MS, STATE_DEBOUNCE_MS } from '../../domain/memorySync'
 import type { Block, ChatMessage, MemoryEvent, Settings } from '../../domain/types'
 import { DEFAULT_SETTINGS } from '../../domain/types'
+import { SCHEMA_VERSION } from '../../adapters/storage-port'
 import { mealClassOf } from '../../domain/sustenance'
 import { effectiveBrainKey } from '../../adapters/brain/sidecar'
 import { aiAdapterMock, brainMock, desktopMock } from './storeHarness'
@@ -2468,6 +2469,32 @@ describe("two-tabs: a close's journal is laid by the writer (task 139)", () => {
     expect(reviewIn((await stored()).blocks)).toBe('done')
     expect(ls.getItem(JOURNAL)).toBeNull()
   }, 20_000)
+
+  /* review r3-m1: the writer at a newer seat closed with an edit on its way,
+     and then a tab that has not heard of that seat closes with its own. The
+     newer seat's journal stays as it is (the stale tab writes nothing), and
+     the next writer lays it */
+  it("a stale tab's close leaves a newer seat's journal: the next writer lays the newer seat's edit", async () => {
+    await profile()
+    const a = await openPage()
+    const b = await openPage()
+    await editOnItsWay(a)
+    await seatTakenElsewhere() // seat 2; A has not heard
+    /* the writer at seat 2 closed with the gym on its way, done */
+    const gymDone = { ...WEEK.find((x) => x.id === 'gym')!, status: 'done' }
+    ls.setItem(
+      JOURNAL,
+      JSON.stringify({ v: SCHEMA_VERSION, rows: { blocks: { gym: gymDone } }, seat: 2 })
+    )
+    closePage(a)
+    expect(journaled(), "the stale tab's row is not in the journal").toBeUndefined()
+    await until(() => b.getState().writerSeat === 'writer', 'B writes')
+    await landed()
+    const kept = (await stored()).blocks
+    expect(kept.find((x) => x.id === 'gym')?.status, "seat 2's edit is laid").toBe('done')
+    expect(reviewIn(kept), "the stale tab's refused edit stays out").toBe('open')
+    expect(ls.getItem(JOURNAL), 'laid, it goes').toBeNull()
+  })
 
   it('a journal its tab wrote after the seat moved is let go: what the seat refused stays out of the week', async () => {
     await profile()

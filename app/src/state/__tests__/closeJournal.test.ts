@@ -72,6 +72,21 @@ describe('the journal a close writes', () => {
     expect(stored()).toEqual({ v: SCHEMA_VERSION, rows: { blocks: { b1: { id: 'b1' } } } })
   })
 
+  it("a close from a tab of an older seat leaves a newer seat's journal as it is (review r3-m1)", async () => {
+    const { writeJournal } = await mod()
+    writeJournal({ blocks: { b1: { id: 'b1', status: 'done' } as never } }, null, 3)
+    writeJournal(
+      { blocks: { b2: { id: 'b2' } as never } },
+      { id: 'q1', text: 'plan my afternoon', ts: 1 },
+      2
+    )
+    expect(stored()).toEqual({
+      v: SCHEMA_VERSION,
+      rows: { blocks: { b1: { id: 'b1', status: 'done' } } },
+      seat: 3,
+    })
+  })
+
   it('a command asked of a model with no reply yet goes in as text', async () => {
     const { writeJournal } = await mod()
     const ask = { id: 'm-ask', text: 'plan my afternoon', ts: 1000 }
