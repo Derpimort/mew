@@ -1890,6 +1890,11 @@ describe('a put-back cut off partway keeps the copy its first tap wrote', () => 
     expect(await exported()).toEqual(before.local)
     expectBrainAsBefore(before.brain)
     expect(mewSaid(/^Put back:/)).toHaveLength(1)
+    /* the try the second failure set comes due and finds the step done:
+       still the one line */
+    await run(60_000)
+    expect(mewSaid(/^Put back:/)).toHaveLength(1)
+    expect(await exported()).toEqual(before.local)
   })
 
   /* #291 J2 joined with task 118: a put-back whose import never landed is
