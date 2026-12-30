@@ -166,6 +166,35 @@ describe("PERF 5: Motion's animation features load after the first paint", () =>
   })
 })
 
+/* PERF 26: the boot curtain moves in CSS, so nothing on the first screen
+   needs AnimatePresence, Motion's exit machinery. It rides the lazy chunks of
+   the surfaces that animate an exit. */
+const ANIMATE_PRESENCE =
+  /[\\/]framer-motion[\\/]dist[\\/]es[\\/]components[\\/]AnimatePresence[\\/]/
+
+describe('PERF 26: AnimatePresence is not in the first load', () => {
+  it('no first-load chunk holds a module of AnimatePresence', () => {
+    const eager = firstLoad()
+    const inFirstLoad = chunks
+      .filter((chunk) => eager.has(chunk.fileName))
+      .flatMap((chunk) =>
+        Object.keys(chunk.modules)
+          .filter((id) => ANIMATE_PRESENCE.test(id))
+          .map((id) => `${chunk.fileName}: ${id.replace(/^.*[\\/]node_modules[\\/]/, '')}`)
+      )
+    expect(inFirstLoad).toEqual([])
+    const lazy = chunks.filter(
+      (chunk) =>
+        !eager.has(chunk.fileName) &&
+        Object.keys(chunk.modules).some((id) => ANIMATE_PRESENCE.test(id))
+    )
+    expect(
+      lazy.length,
+      'no lazy chunk holds it either, so the check reads nothing'
+    ).toBeGreaterThan(0)
+  })
+})
+
 describe('main chunk budget (acceptance #1)', () => {
   it('the entry chunk is under 500 kB minified', () => {
     const bytes = Buffer.byteLength(entry.code)

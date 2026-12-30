@@ -72,3 +72,33 @@ describe('PERF 5: what mounts before the features land renders its final state',
     expect(cold()).toBe('false')
   })
 })
+
+/* PERF 26: the app's LazyMotion asks for its features at its mount, during
+   the boot. The boot curtain moves in CSS, so the request waits for it to
+   lift (App.tsx), and it starts after the first screen has painted. */
+type CurtainGate = {
+  loadMotionFeaturesAfterCurtain: () => Promise<unknown>
+  curtainLifted: () => void
+}
+
+describe('PERF 26: the app’s features load once the boot curtain has lifted', () => {
+  it('nothing is asked for while the curtain is up; once it lifts, the features load once', async () => {
+    let asked = 0
+    vi.doMock('../motionFeatures', async (importOriginal) => {
+      asked += 1
+      return importOriginal()
+    })
+    const lazy = (await import('../lazyFeatures')) as unknown as CurtainGate
+    const features = lazy.loadMotionFeaturesAfterCurtain()
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    expect(asked).toBe(0)
+
+    lazy.curtainLifted()
+    await expect(features).resolves.toHaveProperty('renderer')
+    expect(asked).toBe(1)
+
+    lazy.curtainLifted()
+    await expect(lazy.loadMotionFeaturesAfterCurtain()).resolves.toHaveProperty('renderer')
+    expect(asked).toBe(1)
+  })
+})

@@ -166,6 +166,44 @@ function lazyMotionElements(rel: string, text: string): string[] {
   return out
 }
 
+/** What each <tag> in a file passes as `prop`, as written. */
+function jsxProps(rel: string, text: string, tag: string, prop: string): string[] {
+  const sf = ts.createSourceFile(rel, text, ts.ScriptTarget.Latest, true)
+  const out: string[] = []
+  const visit = (node: ts.Node) => {
+    if (
+      (ts.isJsxOpeningElement(node) || ts.isJsxSelfClosingElement(node)) &&
+      node.tagName.getText(sf) === tag
+    ) {
+      const attr = node.attributes.properties.find(
+        (p): p is ts.JsxAttribute => ts.isJsxAttribute(p) && p.name.getText(sf) === prop
+      )
+      const value = attr?.initializer
+      out.push(
+        value && ts.isJsxExpression(value) && value.expression
+          ? value.expression.getText(sf)
+          : '(none)'
+      )
+    }
+    ts.forEachChild(node, visit)
+  }
+  visit(sf)
+  return out
+}
+
+/** Each call of `name` in a file, by its line. */
+function calls(rel: string, text: string, name: string): string[] {
+  const sf = ts.createSourceFile(rel, text, ts.ScriptTarget.Latest, true)
+  const out: string[] = []
+  const visit = (node: ts.Node) => {
+    if (ts.isCallExpression(node) && node.expression.getText(sf) === name)
+      out.push(`${rel}:${sf.getLineAndCharacterOfPosition(node.getStart(sf)).line + 1}`)
+    ts.forEachChild(node, visit)
+  }
+  visit(sf)
+  return out
+}
+
 describe('PERF 5: the animation features stay out of the first load', () => {
   it('no source file takes the full motion component, a feature bundle or the features modules', () => {
     expect(findingsInSource()).toEqual([])
@@ -195,12 +233,21 @@ describe('PERF 5: the animation features stay out of the first load', () => {
     }
   })
 
-  it('App.tsx renders the app inside <LazyMotion features={loadMotionFeatures}>', () => {
+  it('App.tsx renders the app inside <LazyMotion features={loadMotionFeaturesAfterCurtain}>', () => {
     const text = read('App.tsx')
-    expect(lazyMotionElements('App.tsx', text)).toEqual(['loadMotionFeatures'])
+    expect(lazyMotionElements('App.tsx', text)).toEqual(['loadMotionFeaturesAfterCurtain'])
     expect(text).toMatch(
-      /import \{[^}]*\bloadMotionFeatures\b[^}]*\} from '\.\/ui\/motion\/lazyFeatures'/
+      /import \{[^}]*\bloadMotionFeaturesAfterCurtain\b[^}]*\} from '\.\/ui\/motion\/lazyFeatures'/
     )
+  })
+
+  /* PERF 26: the boot curtain moves in CSS, so the features wait for it to
+     lift: their request starts after the first screen's largest paint, and
+     nothing on that screen waits for it. */
+  it('the boot curtain lifts the gate, and App.tsx starts no load of its own', () => {
+    const text = read('App.tsx')
+    expect(jsxProps('App.tsx', text, 'Preloader', 'onLoadingComplete')).toEqual(['curtainLifted'])
+    expect(calls('App.tsx', text, 'loadMotionFeatures')).toEqual([])
   })
 })
 
