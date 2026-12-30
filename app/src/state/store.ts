@@ -3586,9 +3586,15 @@ export const useMew = create<MewState>((set, get) => {
     /* SEC 2: what of the backup's this device keeps its own of, for the line */
     const theirs = (JSON.parse(json) as { settings?: Settings | null }).settings
     const aside = theirs ? restoredSettings(theirs, get().settings).aside : {}
+    /* task 151: the brain's pass running stops before the import, and none
+       starts until the restore is told to the outbox (or let go) */
+    if (kept) await records.quiesce().catch(() => {})
     /* the import forgets what landed on the brain in its own transaction,
        and leaves the rest of the restore to the outbox (M1) */
-    const report = await importTables(json, { restore: true })
+    const report = await importTables(json, { restore: true }).catch(async (err: unknown) => {
+      if (kept) await records.resume().catch(() => {})
+      throw err
+    })
     /* MEMORY S3: the brain gets the restored copy as new; nothing is
        retired. With the switch off, it happens when the switch is on. */
     if (kept) await records.restored().catch(() => {})
@@ -7027,12 +7033,15 @@ export const useMew = create<MewState>((set, get) => {
       const agg = aggregates(livedMemory(get()), now)
       const weekStart = addDaysKey(todayKey, -((now.getDay() + 6) % 7))
       const inWeek = placedDeep.dayKey >= weekStart && placedDeep.dayKey <= addDaysKey(weekStart, 6)
+      /* task 158: the blocks the work budget counts (the tag, not rolled,
+         holding time), an hour or more */
       const deepCount = get().blocks.filter(
         (b) =>
           b.dayKey >= weekStart &&
           b.dayKey <= addDaysKey(weekStart, 6) &&
           week.isDeep(b) &&
-          b.status !== 'rolled'
+          b.status !== 'rolled' &&
+          !b.optional
       ).length
       /* #90: the count names the class in the room offer's own words — the same
          turn's offer says "hour-plus work", so an inbox sweep isn't a "deep-work
@@ -10352,7 +10361,8 @@ export const useMew = create<MewState>((set, get) => {
     const prefs = activePrefsFrom(s.memory, brainOn() ? brainPrefs : null)
     const q: SlotQuery = {
       title: clean,
-      tag,
+      /* the tag the block will get, as the add path reads it (task 158) */
+      tag: placeTag(clean, tag, prefs),
       durationMin,
       ...(dueMin != null ? { due: dueMin } : {}),
       ...(window ? { window } : {}),
