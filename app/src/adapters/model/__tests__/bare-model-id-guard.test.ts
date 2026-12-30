@@ -8,7 +8,10 @@
      · each value it imports is named below, as taking a model or not, so a
        new SDK call joins this list before it ships;
      · every call that takes a model passes one `buildModel` made, either
-       directly or through a `const` set from it;
+       directly or through a `const` set from it, whose name nothing else in
+       the file declares (no second const, let, parameter or destructured
+       binding), so the name at the call can only mean such a const;
+     · nothing takes the SDK through import('ai'), past the import scan;
      · `buildModel` is typed to return a provider's model and never a string
        (`ProviderModel`, `Exclude<LanguageModel, string>`), so the compiler
        holds each of its branches to that.
@@ -70,14 +73,65 @@ const isBuildModelCall = (e: ts.Expression | undefined): boolean => {
   )
 }
 
+/** `const <name> = [await] buildModel(…)` */
+const isBuiltConst = (node: ts.Node): node is ts.VariableDeclaration =>
+  ts.isVariableDeclaration(node) &&
+  ts.isIdentifier(node.name) &&
+  ts.isVariableDeclarationList(node.parent) &&
+  !!(node.parent.flags & ts.NodeFlags.Const) &&
+  isBuildModelCall(node.initializer)
+
+/** The name a value declaration binds (a variable, a parameter, a
+    destructured binding, a function, a class, an import, an enum); null for
+    anything else. A pattern's names are its binding elements'. */
+function declaredName(node: ts.Node): ts.Identifier | null {
+  const binds =
+    ts.isVariableDeclaration(node) ||
+    ts.isParameter(node) ||
+    ts.isBindingElement(node) ||
+    ts.isFunctionDeclaration(node) ||
+    ts.isFunctionExpression(node) ||
+    ts.isClassDeclaration(node) ||
+    ts.isClassExpression(node) ||
+    ts.isImportClause(node) ||
+    ts.isImportSpecifier(node) ||
+    ts.isNamespaceImport(node) ||
+    ts.isImportEqualsDeclaration(node) ||
+    ts.isEnumDeclaration(node)
+  if (!binds) return null
+  const name = (node as ts.NamedDeclaration).name
+  return name && ts.isIdentifier(name) ? name : null
+}
+
 /** What one source gets wrong, one line each; [] when it holds. */
 function bareModelIds(rel: string, text: string): string[] {
   const sf = ts.createSourceFile(rel, text, ts.ScriptTarget.Latest, true)
+  const lineOf = (node: ts.Node) => sf.getLineAndCharacterOfPosition(node.getStart(sf)).line + 1
   const problems: string[] = []
   const takers = new Map<string, string>() // local name → the SDK's name
+  /* Names a buildModel const declares, and every value declaration in the
+     file by name. A name is trusted at a call only when each of its
+     declarations is such a const: then whichever one the call's scope binds
+     holds a model buildModel made. One parse, no checker: a second
+     declaration of the name anywhere in the file is named as the slip. */
+  const builtNames = new Set<string>()
+  const declarations = new Map<string, ts.Node[]>()
   const builtConsts = new Set<string>()
   let buildModelType: string | null = null
   let providerModelType: string | null = null
+
+  /* import('ai') takes the SDK whole, past the import scan below */
+  const dynamicImports = (node: ts.Node) => {
+    if (ts.isCallExpression(node) && node.expression.kind === ts.SyntaxKind.ImportKeyword) {
+      const specifier = node.arguments[0]
+      if (specifier && ts.isStringLiteralLike(specifier) && /^ai(\/|$)/.test(specifier.text))
+        problems.push(
+          `${rel}:${lineOf(node)} imports the SDK through import(): import each value by name, so this guard reads it`
+        )
+    }
+    ts.forEachChild(node, dynamicImports)
+  }
+  dynamicImports(sf)
 
   for (const st of sf.statements) {
     if (
@@ -108,17 +162,21 @@ function bareModelIds(rel: string, text: string): string[] {
       buildModelType = node.type?.getText(sf) ?? '(none)'
     if (ts.isTypeAliasDeclaration(node) && node.name.text === 'ProviderModel')
       providerModelType = node.type.getText(sf)
-    if (
-      ts.isVariableDeclaration(node) &&
-      ts.isIdentifier(node.name) &&
-      ts.isVariableDeclarationList(node.parent) &&
-      node.parent.flags & ts.NodeFlags.Const &&
-      isBuildModelCall(node.initializer)
-    )
-      builtConsts.add(node.name.text)
+    if (isBuiltConst(node) && ts.isIdentifier(node.name)) builtNames.add(node.name.text)
+    const name = declaredName(node)
+    if (name) declarations.set(name.text, [...(declarations.get(name.text) ?? []), node])
     ts.forEachChild(node, visit)
   }
   visit(sf)
+
+  for (const name of builtNames) {
+    const others = (declarations.get(name) ?? []).filter((d) => !isBuiltConst(d))
+    if (!others.length) builtConsts.add(name)
+    for (const d of others)
+      problems.push(
+        `${rel}:${lineOf(d)} ${name} is declared again here, where a const holds what buildModel made: give one of them another name`
+      )
+  }
 
   const check = (node: ts.Node) => {
     if (
