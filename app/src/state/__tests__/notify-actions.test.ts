@@ -248,6 +248,9 @@ const nudgeOf = (type: string) => chat().find((m) => m.nudgeType === type)
 async function firedStartBy(): Promise<ChatMessage> {
   await boot([restore()])
   useMew.getState().tick()
+  /* the toast goes once the nudge's line is written (task 77): the write's
+     promise settles here */
+  await vi.advanceTimersByTimeAsync(0)
   const msg = nudgeOf('start-by')
   expect(msg, 'start-by should fire in the warning window').toBeDefined()
   return msg!

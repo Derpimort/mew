@@ -237,6 +237,28 @@ describe('what wins, page by page (MEMORY S4)', () => {
       })
     })
 
+    it("brain → here: this device's own late page of a row it still holds is no edit; the newer row goes again (task 77)", () => {
+      /* landed here: 08:00 (p1). A tab whose seat moved sent 07:00 (p0, a
+         row this device still holds as it is) before it heard, and it
+         landed after p1 */
+      const P1 = pref('p1', 200, 'starts 08:00')
+      const now = side('h-now', P1)
+      const landed = { hash: 'h-now', ts: 200 }
+      const stale = { ...page(side('h-here', P0)), late: true }
+      expect(planReconcile(landed, now, stale)).toEqual({ do: 'push' })
+      /* the same page edited by hand, or another device's (its undo): weighed
+         as before, dated by when the brain stored it */
+      const at = T('2026-06-10T12:00:00.000Z')
+      expect(planReconcile(landed, now, page(side('h-here', P0)))).toEqual({
+        do: 'adopt',
+        event: { ...P0, id: `p0~${at.toString(36)}`, ts: at },
+        at,
+      })
+      /* a late page newer than what this device holds is the newer edit */
+      const later = { ...page(side('h-later', pref('p2', 300, 'starts 09:00'))), late: true }
+      expect(planReconcile(landed, now, later)).toMatchObject({ do: 'adopt', at: 300 })
+    })
+
     it('here → brain: a change made here since the last sync goes', () => {
       const mine = side('h-mine', pref('p2', 300, 'starts 06:30'))
       expect(planReconcile(base, mine, page(side('h-here', P0)))).toEqual({ do: 'push' })
