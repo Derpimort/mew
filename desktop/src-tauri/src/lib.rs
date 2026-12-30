@@ -36,7 +36,9 @@ async fn apply_update(state: tauri::State<'_, PendingUpdate>) -> Result<(), Stri
    the shell — the webview's notification click route (#216) invokes it
    without any extra core:window capability grants. Best-effort on purpose:
    a window op the platform refuses must never surface as an error. The tray
-   routes (#283) share this exact logic, so it lives in a plain fn. */
+   routes (#283), a second launch (task 187, the single-instance plugin in
+   run) and a Dock reopen on macOS (run's RunEvent::Reopen) share this exact
+   logic, so it lives in a plain fn. */
 fn focus_main(app: &AppHandle) {
     if let Some(win) = app.get_webview_window("main") {
         let _ = win.show();
@@ -438,6 +440,17 @@ fn manage_brain(app: AppHandle) {
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let app = tauri::Builder::default()
+        /* one MEW at a time (task 187). FIRST, before every other plugin and
+           before setup starts the brain: a second launch (the Start menu while
+           MEW sits in the tray, a shortcut, the installer's "run now") hands
+           its arguments to this process and exits there, and this window comes
+           forward, shown from the tray, unminimised and focused. A second
+           process would revoke this one's brain token (spawn_brain's `auth
+           revoke`), open the brain store this one holds, and add a second
+           tray icon, hotkey and backup writer. */
+        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+            focus_main(app);
+        }))
         .plugin(tauri_plugin_fs::init())
         /* the plugin's own link script stays off: MEW's click hook (desktop.ts
            installLinkHook) opens http and https links and nothing else */
@@ -545,6 +558,21 @@ pub fn run() {
         .expect("error while launching MEW");
 
     app.run(|handle, event| {
+        /* macOS: opening MEW from the Dock or Finder while it runs starts no
+           second process; the system asks this one to reopen. With the window
+           hidden to the tray there is no visible window, and the system shows
+           none by itself, so MEW brings it forward here, as a second launch
+           does on Windows and Linux (task 187) */
+        #[cfg(target_os = "macos")]
+        {
+            if let tauri::RunEvent::Reopen {
+                has_visible_windows: false,
+                ..
+            } = event
+            {
+                focus_main(handle);
+            }
+        }
         if let tauri::RunEvent::Exit = event {
             claude::kill_on_exit(handle);
             if let Ok(mut server) = handle.state::<mcp::McpServerState>().0.try_lock() {

@@ -215,6 +215,9 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   or a navigation away during a model's reply says nothing of it and offers the command again at
   the next start, and a busy local model is said to have been retried only when a retry went out.
   Keys and tokens stay out of what is kept.
+- On the desktop, MEW runs once. Opening it again while it sits in the tray (the Start menu, a
+  shortcut, the Dock, or the installer's "run now") brings the running window forward, and your
+  brain keeps one MEW reading and writing it.
 - Dates hold at the day's edges. A copy downloaded from Settings carries your own day in its name.
   An overnight event from your calendar holds the next morning until it ends, the way a range you
   type past midnight does, and one delete takes all of it, with one undo to bring it back. An hour
