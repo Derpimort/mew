@@ -345,6 +345,7 @@ import {
 } from '../domain/preview'
 import {
   andList,
+  bendNotes,
   dayLabel,
   heldOverlapNotes,
   noteOverlaps,
@@ -354,7 +355,8 @@ import {
   placementTiers,
   type Placement,
 } from '../domain/placement'
-import { orderGivesWay, orderKeptText } from '../domain/plannerTerms'
+import type { AskOrder, TakenSpan } from '../domain/askOrder'
+import { orderGivesWay, orderKeptText, plainWorkStop } from '../domain/plannerTerms'
 import { linkKeys, wholeEvents } from '../domain/calendarLinks'
 import { planAcross, type PlanItem } from '../domain/planAcross'
 import type { ReplyPreviewCtx } from '../domain/replyPreview'
@@ -1079,6 +1081,10 @@ const LIFE_BACK = 'life-back'
 /* task 105: the chip on a receipt that moved blocks to make room: it puts
    them back where they were, and the new block stays */
 const DRIFT_BACK = 'drift-back'
+/* task 101 (round 3): the reply's own lasting way back for the pieces that
+   gave their time; a one-off waits in the inbox under RESTED + its block id */
+const YIELD_BACK = 'yield-back'
+const RESTED = 'rested-'
 /* task 105 (round 1): keeping a drop on a drag's one question ("just
    today", "keep it here"); the id names the dropped block, so that tap
    offers the drop's overlap choices */
@@ -5619,7 +5625,9 @@ export const useMew = create<MewState>((set, get) => {
     placedId: string,
     alt: Placement,
     todayKey: string,
-    keepNotes: PlacementNote[]
+    keepNotes: PlacementNote[],
+    /** task 101: the pieces that rested for it; the tap gives them back */
+    rested: Block[] = []
   ): boolean {
     const placed = get().blocks.find((b) => b.id === placedId)
     /* the reply names the day in words the rules floor reads (the rescue rule) */
@@ -5664,7 +5672,19 @@ export const useMew = create<MewState>((set, get) => {
           reply,
           preview: previewOf(
             todayKey,
-            [ghostOf('move', placed, landing), ...clearing.ghosts],
+            [
+              ghostOf('move', placed, landing),
+              ...clearing.ghosts,
+              ...rested.map((b): GhostBlock => ({
+                kind: 'add',
+                title: b.title,
+                tag: b.tag,
+                dayKey: b.dayKey,
+                startMin: b.startMin,
+                endMin: b.endMin,
+                restores: b,
+              })),
+            ],
             altNotes
           ),
           appliesPreview: true,
@@ -5952,27 +5972,76 @@ export const useMew = create<MewState>((set, get) => {
     }
   }
 
+  /** task 101 (round 3): a piece that gave its time comes back, so what
+      waited for it in the inbox goes (placed since or not) */
+  function outOfInbox(back: readonly Block[]) {
+    const ids = new Set(back.map((b) => `${RESTED}${b.id}`))
+    const gone = get().captures.filter((c) => ids.has(c.id))
+    if (!gone.length) return
+    set((st) => ({ captures: st.captures.filter((c) => !gone.includes(c)) }))
+    persistDeleteCaptures(gone.map((c) => c.id))
+  }
+
+  /** task 101 (round 4): where a piece that gave its time stands now. Its
+      inbox copy, placed since and left as placed, moves back as the piece
+      (`lift`: one block); a copy the owner changed, finished or took off
+      stays, and so does a piece checked off in the inbox: `line` says which. */
+  function restedFate(b: Block): { back: boolean; lift?: string; line?: string } {
+    const s = get()
+    const cap = s.captures.find((c) => c.id === `${RESTED}${b.id}`)
+    if (!cap || cap.status === 'open') return { back: true }
+    const todayKey = dayKey(new Date(s.nowMs))
+    const at = (x: Block) => `${dayInWords(x.dayKey, todayKey)} ${fmtTime(x.startMin)}`
+    const name = b.title.split('—')[0].trim()
+    const stays = (how: string) => ({ back: false, line: `${name} ${how}.` })
+    const copy = s.blocks.find((x) => x.id === cap.placedBlockId)
+    if (cap.status === 'done') return stays('is checked off in your inbox, so it stays there')
+    if (!copy) return stays('came off the week since, so it stays off')
+    const now = `${at(copy)}–${fmtTime(copy.endMin)}`
+    if (copy.status === 'done') return stays(`is done at ${now}, so it stays there`)
+    if (copy.status !== 'open' || copy.title !== cap.title || copy.tagBy || copy.startedAt)
+      return stays(`is on the week at ${now}, as you changed it, so it stays there`)
+    return {
+      back: true,
+      lift: copy.id,
+      line: `${name} moves back from ${at(copy)} to ${at(b)}–${fmtTime(b.endMin)}.`,
+    }
+  }
+
   /** "put it back" after a merge, split or batch (PLANNER 1c): every block the
       preview carries returns to its slot, under one undo snapshot, and keeps
       what the owner changed since (task 170: the receipt names it). A block
       the change added goes; a calendar event comes back linked, and its
       tombstone lifts so the next sync follows it again. `sharesNamed` (task
       105, the drift's way back): the line also says what each block then
-      shares its time with. */
+      shares its time with. A piece that gave its time (task 101) comes back
+      as restedFate reads it; with nothing to change, the line alone. */
   function applyRestore(p: OptionPreview, sharesNamed = false): void {
     /* "Lunch shares 12:00–12:45 with STG push." (the planner chunk's words) */
     const sharesLine = (b: Block): string => dayPlanner?.sharesLine(get().blocks, b) ?? ''
+    const todayKey = dayKey(new Date(get().nowMs))
+    const fates = p.ghosts.flatMap((g) =>
+      g.kind === 'add' && g.restores ? [{ b: g.restores, ...restedFate(g.restores) }] : []
+    )
+    const told = fates.flatMap((f) => (f.line ? [f.line] : []))
+    const lifts = fates.flatMap((f) => (f.lift ? [f.lift] : []))
+    /* task 170: the slot goes back on the LIVE block, and what the owner
+       changed since stays (the planner chunk: the pick loads it first) */
+    const { back, since } = dayPlanner!.wayBack(get().blocks, p.ghosts)
+    const adds = fates.filter((f) => f.back).map((f) => f.b)
+    const gone = new Set([
+      ...p.ghosts.filter((g) => g.kind === 'remove' && g.blockId).map((g) => g.blockId!),
+      ...lifts,
+    ])
+    if (!back.size && !adds.length && !gone.size) {
+      post([mewMsg(told.join(' '))])
+      return
+    }
     snapshotForUndo()
     try {
       const line = runChange('move', { query: 'put it back' }, () => {
-        const gone = new Set(
-          p.ghosts.filter((g) => g.kind === 'remove' && g.blockId).map((g) => g.blockId!)
-        )
-        /* task 170: the slot goes back on the LIVE block, and what the owner
-           changed since stays (the planner chunk: the pick loads it first) */
-        const { back, since } = dayPlanner!.wayBack(get().blocks, p.ghosts)
-        const adds = p.ghosts.filter((g) => g.kind === 'add' && g.restores).map((g) => g.restores!)
         const restored = [...back.values(), ...adds]
+        outOfInbox(adds)
         setBlocks([
           ...get()
             .blocks.filter((b) => !gone.has(b.id))
@@ -5983,12 +6052,24 @@ export const useMew = create<MewState>((set, get) => {
         if (links.length) liftTombstones(links)
         const first = restored[0]
         if (first) noteReferentId(first.id)
+        const moved = new Set(fates.filter((f) => f.lift).map((f) => f.b.id))
         const spans = restored
-          .slice()
+          .filter((b) => !moved.has(b.id))
           .sort((a, b) => a.dayKey.localeCompare(b.dayKey) || a.startMin - b.startMin)
-          .map((b) => `${b.title.split('—')[0].trim()} ${fmtTime(b.startMin)}–${fmtTime(b.endMin)}`)
+          .map(
+            (b) =>
+              `${b.title.split('—')[0].trim()} ${b.dayKey === todayKey ? '' : `${dayInWords(b.dayKey, todayKey)} `}${fmtTime(b.startMin)}–${fmtTime(b.endMin)}`
+          )
         const shares = sharesNamed ? restored.map(sharesLine).filter(Boolean) : []
-        return `Back ${since ? 'where' : 'as'} it was — ${andList(spans)}${links.length ? ', your calendar events linked to your calendar again' : ''}.${since}${shares.length ? ` ${shares.join(' ')}` : ''}`
+        return [
+          spans.length
+            ? `Back ${since ? 'where' : 'as'} it was — ${andList(spans)}${links.length ? ', your calendar events linked to your calendar again' : ''}.${since}`
+            : '',
+          ...told,
+          ...shares,
+        ]
+          .filter(Boolean)
+          .join(' ')
       })
       post([mewMsg(line)])
     } catch (err) {
@@ -6377,12 +6458,69 @@ export const useMew = create<MewState>((set, get) => {
     return tasks ? withTasks(line) : `${line} "undo that" takes it back in one step.`
   }
 
+  /** task 101 (round 4): a lone mover's receipt says the bends its offer
+      said (the preview's past-hours notes) */
+  const bendsOf = (p: OptionPreview, movers: readonly GhostBlock[]) =>
+    movers.length === 1
+      ? { notes: p.notes.filter((n) => n.kind === 'past-hours'), alternative: null }
+      : undefined
+
   /** Apply a picked alternative's preview through the executor (design 1.5):
       each moved block takes the move tail every move takes (ownership, drift,
       the clash note), under one undo snapshot and one receipt card. Returns
       false when the preview holds a kind this pick does not apply, so the
       caller speaks the reply instead. */
   function applyPreview(p: OptionPreview, side?: SidePiece): boolean {
+    /* task 101: an ask's other option that gives back the pieces that rested
+       for it: the ask moves, then those pieces come back exactly as they were */
+    const giveBack = p.ghosts.filter((g) => g.kind === 'add' && g.restores).map((g) => g.restores!)
+    const asks = p.ghosts.filter((g) => g.kind === 'move' && g.blockId && !g.restores && !g.clears)
+    /* what the ask's landing clears goes with its mover (task 105), as below */
+    const clears = p.ghosts.filter((g) => g.kind === 'move' && g.clears).length
+    if (
+      giveBack.length &&
+      asks.length &&
+      asks.length + giveBack.length + clears === p.ghosts.length
+    ) {
+      snapshotForUndo()
+      try {
+        const line = runChange('move', { query: asks.map((g) => g.title).join(', ') }, () => {
+          const moved = asks
+            .map((g) => {
+              const b = get().blocks.find((x) => x.id === g.blockId)
+              return b
+                ? moveResolved(b, g.dayKey, g.startMin, undefined, false, 'none', bendsOf(p, asks))
+                : ''
+            })
+            .filter(Boolean)
+            .join(' ')
+          /* round 4: each piece as restedFate reads it (a copy placed since moves back) */
+          const fates = giveBack.map((b) => ({ b, ...restedFate(b) }))
+          const lifts = new Set(fates.flatMap((f) => (f.lift ? [f.lift] : [])))
+          const back = fates.filter((f) => f.back).map((f) => f.b)
+          const plain = fates.filter((f) => f.back && !f.lift).map((f) => f.b)
+          setBlocks([...get().blocks.filter((b) => !lifts.has(b.id)), ...back])
+          outOfInbox(back)
+          const spans = plain.map(
+            (b) =>
+              `${b.title.split('—')[0].trim()} ${dayLabel(b.dayKey, dayKey(new Date(get().nowMs)))} ${fmtTime(b.startMin)}–${fmtTime(b.endMin)}`
+          )
+          return [
+            moved,
+            spans.length
+              ? `${Cap(andList(spans))} ${spans.length > 1 ? 'are' : 'is'} back as ${spans.length > 1 ? 'they were' : 'it was'}.`
+              : '',
+            ...fates.flatMap((f) => (f.line ? [f.line] : [])),
+          ]
+            .filter(Boolean)
+            .join(' ')
+        })
+        post([mewMsg(line)])
+      } catch (err) {
+        log.error('pickChoice/applyPreview', {}, err)
+      }
+      return true
+    }
     /* PLANNER 1c: a way back that restores blocks exactly */
     if (p.ghosts.some((g) => g.restores)) {
       applyRestore(p)
@@ -6422,7 +6560,7 @@ export const useMew = create<MewState>((set, get) => {
               return `Back as it was — ${b.title.split('—')[0].trim()} runs ${fmtTime(g.startMin)}–${fmtTime(g.endMin)} again.`
             }
             /* the way back is the owner's own earlier time: it offers no way back of its own */
-            return moveResolved(b, g.dayKey, g.startMin, undefined, false, 'none')
+            return moveResolved(b, g.dayKey, g.startMin, undefined, false, 'none', bendsOf(p, lead))
           })
           .filter(Boolean)
           .join(' ')
@@ -7198,7 +7336,20 @@ export const useMew = create<MewState>((set, get) => {
     const mealNotes: string[] = [] // #323: one aside per meal the guardrail moved or named
     /* PLANNER slice 1: a place whose asked span is held lands at the best
        place the tiers find; the runner-up is offered beside it as one tap */
-    const alternatives: { placedId: string; alternative: Placement; notes: PlacementNote[] }[] = []
+    const alternatives: {
+      placedId: string
+      alternative: Placement | null
+      notes: PlacementNote[]
+      /* task 101: the pieces that rested for it (the tap gives them back),
+         and the ask to place again when its offer is taken by the reply */
+      yields?: Block[]
+      redo?: SlotQuery
+    }[] = []
+    /* task 101: each new placement's line, whose "other option" clause is
+       said once every offer of the reply is known to be real */
+    const altLines: { at: number; placedId: string }[] = []
+    /* task 101 (round 3): the pieces each placement's time came from */
+    const restedFor: Block[][] = []
     const twins: [string, string][] = []
     /* slice 1b (owner answers Q1-Q3): a named time re-planned over held time
        stands, with the way back on screen */
@@ -7226,6 +7377,17 @@ export const useMew = create<MewState>((set, get) => {
     const hist = histDurations(s)
     const learned = learnedRules(s) // #328: confirmed rules, once #327 lands
     const bufferMin = s.settings.meetingBufferMin ?? 0 // #302
+    /* task 101: what the order of choices reads (the planner chunk), the
+       offers this reply has made so far */
+    const planCtx = () => ({
+      todayKey,
+      nowMin: minOfDay(now),
+      hours: plannableOf(s.settings),
+      prefs,
+      bufferMin,
+    })
+    const offeredSpans = (): TakenSpan[] =>
+      alternatives.flatMap((a) => (a.alternative ? [a.alternative] : []))
 
     /* #324: a WORK block landing on the user's own flexible blocks drifts them
        clear in this same pass and names what moved (external/fixed stay put, an
@@ -7482,6 +7644,7 @@ export const useMew = create<MewState>((set, get) => {
       let pickAfter: string | undefined
       /* a time the owner named (in this message, or by a standing time rule) */
       const named = start != null && !bg
+      let ordered: AskOrder | null = null
       /* task 73: the hour the owner's finished history keeps for this title
          (the day planner's chunk reads it) */
       const habit = dayPlanner?.usualStart(s.memory, p.title, s.nowMs)
@@ -7546,6 +7709,12 @@ export const useMew = create<MewState>((set, get) => {
           if (clean)
             pickAlt = { ...clean, tier: clean.dayKey === key ? 'fits' : 'other-day', notes: [] }
         }
+        /* task 101: with the planner in, a new ask takes the order of choices
+           (a clean slot, a lower piece's time, the nearest day with room), and
+           a late slot is the offer; an evening ask keeps its own order (#248),
+           and the owner's usual hour, free that day, stands (task 73) */
+        if (!atHabit && !existing && p.window == null && key >= todayKey && dayPlanner)
+          ordered = dayPlanner.orderAsk(occupied, q, { dayKey: key }, planCtx(), offeredSpans())
       }
       /* #323 the meal guardrail: the circadian window + inter-meal gap engage
          through the SCORER above, so an EXPLICIT meal time (a plan_blocks
@@ -7634,9 +7803,24 @@ export const useMew = create<MewState>((set, get) => {
       /* #116: an auto-placed block never starts in the past — today's first-fit
          looks from now, and a day already lived has no slot to find */
       const planHours = plannableOf(s.settings) // #22: a first-fit fallback stays inside the plannable day
-      const auto = start == null && !bg
-      let placed =
-        auto && key < todayKey
+      const auto = (start == null || ordered?.best != null) && !bg
+      const pick = ordered?.best
+      /* task 101 (b): the pieces that give their time leave that day: a
+         one-off for the inbox, a series day skipped (below, at the commit) */
+      const rested = pick ? (ordered?.yields ?? []) : []
+      if (rested.length) blocks = blocks.filter((b) => !rested.some((y) => y.id === b.id))
+      let placed = pick
+        ? week.place(blocks, {
+            title: p.title,
+            tag,
+            dayKey: pick.dayKey,
+            startMin: pick.startMin,
+            endMin: pick.endMin,
+            protected: prefd.protected ?? !microRest,
+            attention: prefd.attention,
+            due: p.due,
+          })
+        : auto && key < todayKey
           ? null
           : week.place(
               blocks,
@@ -7665,8 +7849,9 @@ export const useMew = create<MewState>((set, get) => {
          best place the tiers find (past the usual hours that day, the nearest
          other day, or sharing time with own flexible work), named with what it
          costs, and the runner-up waits as a one-tap alternative */
-      let landNotes: PlacementNote[] = pickNotes
-      let alternative: Placement | null = pickAlt
+      let landNotes: PlacementNote[] = pick ? pick.notes : pickNotes
+      let alternative: Placement | null = ordered ? ordered.alternative : pickAlt
+      if (pick) pickAfter = pick.after
       if (!placed && auto && q) {
         const evening = p.window != null // #117: an evening ask is bound to its own day
         const found = placementsFor(
@@ -7768,6 +7953,18 @@ export const useMew = create<MewState>((set, get) => {
           keepNotes = [...keepNotes.filter((n) => n.kind !== 'order'), orderAlt.note]
         }
       }
+      /* task 101: every bend is said (past the work stop, past the day's
+         end, before its start), wherever the time came from */
+      /* round 4 (b): a range past midnight bends by its whole stretch, once */
+      const rest = places[i + 1]?.continues && placed.endMin >= 1440 ? places[i + 1] : null
+      const bent = rest ? { ...placed, endMin: placed.endMin + (rest.durationMin ?? 0) } : placed
+      const bends =
+        bg || p.continues
+          ? []
+          : dayPlanner
+            ? dayPlanner.bendsFor(bent, tag, planHours, prefs, landNotes)
+            : bendNotes(bent, planHours, tag === 'work' ? plainWorkStop(prefs) : null, landNotes)
+      if (bends.length) landNotes = [...landNotes, ...bends]
       /* a stated time's turns and their one tap: gone by today, "next friday"
          on a Friday, a bare "at 7" read as 19:00 (the planner chunk says them) */
       const turns = dayPlanner?.statedTimeTurns(placed, {
@@ -7785,11 +7982,20 @@ export const useMew = create<MewState>((set, get) => {
         alternative = turns.alternative
         keepNotes = []
       }
-      if (alternative) alternatives.push({ placedId: placed.id, alternative, notes: keepNotes })
+      if (rested.length) restedFor.push(rested)
+      if (alternative)
+        alternatives.push({
+          placedId: placed.id,
+          alternative,
+          notes: rested.length ? landNotes : keepNotes,
+          ...(rested.length ? { yields: rested } : {}),
+          ...(q && auto ? { redo: q } : {}),
+        })
       if (twin) twins.push([placed.id, twin.id])
       lines.push(
-        `${dayInWords(landKey, todayKey, p.dated)} ${fmtTime(placed.startMin)}–${fmtTime(placed.endMin)} is held for ${p.title}${week.isBackground(placed) ? ' (running in the background)' : ''}${credit ? ` — ${credit}` : applied.length ? ' (your standing rule)' : atHabit || (usual && habit == null) ? ' (your usual)' : usual ? ' (your usual length)' : ''}${placed.due != null ? ` · due ${fmtTime(placed.due)}` : ''}${pickAfter && !named ? ` — ${orderKeptText(pickAfter)}` : ''}${landNotes.length ? ` — ${notesText(landNotes)}` : ''}${twin ? ` — ${p.title} already sits ${placementLabel(twin, todayKey)}` : ''}${clashPart}${alternative ? `; the other option is ${dayWord(alternative.dayKey, todayKey) ? 'one tap away on screen' : placementLabel(alternative, todayKey)}` : ''}`
+        `${dayInWords(landKey, todayKey, p.dated)} ${fmtTime(placed.startMin)}–${fmtTime(placed.endMin)} is held for ${p.title}${week.isBackground(placed) ? ' (running in the background)' : ''}${credit ? ` — ${credit}` : applied.length ? ' (your standing rule)' : atHabit || (usual && habit == null) ? ' (your usual)' : usual ? ' (your usual length)' : ''}${placed.due != null ? ` · due ${fmtTime(placed.due)}` : ''}${pickAfter && !named ? ` — ${orderKeptText(pickAfter)}` : ''}${landNotes.length ? ` — ${notesText(landNotes)}` : ''}${twin ? ` — ${p.title} already sits ${placementLabel(twin, todayKey)}` : ''}${clashPart}`
       )
+      altLines.push({ at: lines.length - 1, placedId: placed.id })
     }
     for (const f of frees) {
       const key = addDaysKey(todayKey, f.dayOffset)
@@ -7821,9 +8027,52 @@ export const useMew = create<MewState>((set, get) => {
     const restNotes =
       (madeSeries.length && dayPlanner?.breatherNotes(paced.tucked, paced.offered, todayKey)) ||
       paced.notes
+    /* task 101: an offer is real: still ahead, clear of the anchors, and of
+       what this reply placed or offered (the planner chunk checks each) */
+    dayPlanner?.realOffers(alternatives, blocks, targetedIds, planCtx())
+    for (const l of altLines) {
+      const alt = alternatives.find((a) => a.placedId === l.placedId)?.alternative
+      if (alt)
+        lines[l.at] +=
+          `; the other option is ${dayWord(alt.dayKey, todayKey) ? 'one tap away on screen' : placementLabel(alt, todayKey)}`
+    }
     setBlocks(blocks)
+    /* task 101 (round 3): a piece that gave its time is never deleted: a
+       one-off waits in the inbox (a series day is skipped), and the reply
+       carries its own lasting way back */
+    const waits = restedFor.flat().filter((b) => !b.recurringBlockId)
+    if (waits.length) {
+      const caps = waits.map((b): Capture => ({
+        id: `${RESTED}${b.id}`,
+        title: b.title.split('—')[0].trim(),
+        createdAt: nowFn(),
+        status: 'open',
+        tag: b.tag,
+        durationMin: week.duration(b),
+      }))
+      set((st) => ({ captures: [...st.captures, ...caps] }))
+      persistCaptures(caps)
+    }
     for (const id of madeSeries) offerSeriesClash(id, todayKey)
-    for (const a of alternatives) offerAlternative(a.placedId, a.alternative, todayKey, a.notes)
+    for (const a of alternatives)
+      if (a.alternative) offerAlternative(a.placedId, a.alternative, todayKey, a.notes, a.yields)
+    /* round 4 (d): after the line that says the piece gave its time */
+    for (const rested of restedFor) {
+      const back = dayPlanner?.yieldBackOffer(rested, blocks, todayKey)
+      if (!back) continue
+      const msg = choicesMsg(back.body, [
+        {
+          id: YIELD_BACK,
+          label: back.label,
+          reply: back.reply,
+          preview: previewOf(todayKey, back.ghosts),
+          appliesPreview: true,
+          lasting: true,
+        },
+      ])
+      if (turnInFlight) pendingAltMsgs.push(msg)
+      else queueMicrotask(() => post([msg]))
+    }
     for (const [made, kept] of twins) offerTwin(made, kept, todayKey)
     /* task 73 (ruling 5116): what the line said past its blocks is named in
        the receipt, and a time, a day or a length alone is one tap away */
@@ -11429,6 +11678,9 @@ export const useMew = create<MewState>((set, get) => {
     }
     const dayOffset = Math.min(13, Math.max(0, Math.round(args.dayOffset ?? 0)))
     if (args.reply === 'fit') return fitReply(inp, dayOffset)
+    /* task 101: the week's answer rides the planner chunk */
+    if (args.reply === 'week')
+      return dayPlanner ? dayPlanner.weekFitReply(inp) : plannerReload('your week')
     if (args.reply === 'budgets') return budgetsReply(inp, args.about)
     const span = Math.min(7, Math.max(1, Math.round(args.span ?? 1)))
     return planningContextText(inp, dayOffset, span)
@@ -13583,7 +13835,7 @@ export const useMew = create<MewState>((set, get) => {
          what they then share time with (a stale one falls to PLANNER 1c's
          line below) */
       if (
-        choice.id === DRIFT_BACK &&
+        (choice.id === DRIFT_BACK || choice.id === YIELD_BACK) &&
         choice.preview &&
         previewFresh(s.blocks, choice.preview, dayKey(new Date(s.nowMs)))
       ) {

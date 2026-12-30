@@ -238,7 +238,7 @@ describe('#22 AC3 — the no-slot reason is true, and names a placement', () => 
     await fresh([homeCall()], TUE(22, 10))
     const out = await viaTool((exec) => exec.findSlot({ durationMin: 60, dayOffset: 0 }))
     expect(out).toBe(
-      'The longest gap today from 22:15 inside your hours (8:00–22:30) is shorter than 60 min. Best place: today 22:15–23:15 (runs 45 min past your usual 22:30). Other option: tomorrow 8:00–9:00 (the nearest day with room).'
+      'The longest gap today from 22:15 inside your hours (8:00–22:30) is shorter than 60 min. Best place: tomorrow 8:00–9:00 (the nearest day with room). Other option: today 22:15–23:15 (runs 45 min past your usual 22:30).'
     )
   })
 

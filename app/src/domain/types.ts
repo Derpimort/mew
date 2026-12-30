@@ -808,6 +808,8 @@ export interface ScheduleIntent {
     fresh?: boolean
     /** a bare "at 7", read as 19:00, with 7:00 one tap away */
     halfDay?: boolean
+    /** the rest of a range past midnight: its bends are said on the first piece */
+    continues?: boolean
     /** the day came from a date the owner said ("on the 3rd"): the receipt
         names the date (task 144) */
     dated?: boolean
@@ -870,7 +872,8 @@ export interface ScheduleIntent {
     | { op: 'move'; match: string; to: number | 'last'; named?: boolean }
   /** fit (PLANNER slice 3): does this day (0–13 days out) hold what the
       owner's rules ask of it — read-only */
-  fit?: { dayOffset: number }
+  /** `week`: the week from today asked about as a week (task 101) */
+  fit?: { dayOffset: number; week?: boolean }
   /** budgets (PLANNER slice 3): how the week stands against one budget (by
       its match) or all of them — read-only */
   budgets?: { about?: string }

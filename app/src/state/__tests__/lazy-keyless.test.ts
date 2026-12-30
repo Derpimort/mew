@@ -401,7 +401,12 @@ describe("PERF 8 — the keyless floor's chunk, cold", () => {
       .getState()
       .chat.flatMap((m) => m.choices ?? [])
       .map((c) => c.reply)
-    expect(replies).toContain('move the paperwork at 21:30 to tomorrow at 8:00')
+    /* task 101 (#337): past the day's usual end, the ask lands on the
+       nearest day with room (tomorrow 8:00), and tonight's 21:30 is the
+       other option; its reply still names the block's time */
+    expect(replies.filter((r) => r.startsWith('move the paperwork'))).toEqual([
+      'move the paperwork at 8:00 to today at 21:30',
+    ])
   })
 
   /* VIEW 5 with PERF 8: keyed, a chip whose fresh picture draws a change

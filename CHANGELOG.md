@@ -41,8 +41,8 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   reads "stays where it is". A rank said alone ("put dinner last") moves what is already on the
   list and offers to add anything else, and "put paperwork at 22:00" moves the block by that name.
 - Ask "does today fit?" and MEW measures the day against your hours, with every flexible piece at
-  its shortest and at its longest: "fits at your minimums with zero slack; at your maximums it runs
-  2h over". Ask "how is personal time this week?" or "how are my budgets?" and it reads each budget
+  its shortest and at its longest: "has room at your minimums, filling your hours exactly; at your
+  maximums it runs 2 hours over". Ask "how is personal time this week?" or "how are my budgets?" and it reads each budget
   against the week: what is planned and done, what still reaches your floor and target, and what
   each day left is asked for. Both work without a model key, and the model reads the same numbers
   before it plans. Asking changes nothing on your week.
@@ -124,12 +124,24 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   recalled line reads it quoted too, after the event or the line is gone. What you read on screen
   is unchanged.
 - An ask now lands even when the day you named is full. "Block 1h for taxes today" at 22:00 holds
-  22:00–23:00, says it runs 30 minutes past your usual end, and puts tomorrow morning beside it as
-  one tap; that tap moves the same block, and one undo brings it back. Moves, copies, the inbox,
+  tomorrow morning and puts 22:00–23:00 beside it as one tap, saying it runs 30 minutes past your
+  usual end; that tap moves the same block, and one undo brings it back. Moves, copies, the inbox,
   the next free slot and the slot finders work the same way. An ask for "tonight" with tonight
   full lands tomorrow evening and says why, with the earliest free time one tap away. "Tonight"
   and MEW's own routines, breathers and plan picks follow your plannable hours when your day ends
   before 18:30.
+- A full day is planned by your priorities. When the day you name has room for work only past your
+  work stop, the ask takes the time of a skippable or lower-priority piece on that day. That piece
+  waits in your inbox (a repeating one skips just that day), the reply names it, and "put it back"
+  stays on screen to bring it back as it was; otherwise the ask goes to the nearest day
+  with room, and the late slot waits beside it as the one tap. Every placement past your work stop
+  or the end of your day says so; a time you name says it even before MEW's planner has loaded, and
+  the other options of a plan with several tasks say it once the planner is in. Every slot MEW
+  offers is still ahead, clear of your anchors and of what the same reply placed or offered. "Does Friday fit?" counts the time blocks hold past
+  your hours and the time two blocks share, and says it first ("runs 1h 30m past 22:00, and
+  paperwork and budget review share 2 hours"); "does my week fit?" answers for each day ahead and
+  the budgets still short of their floor; and the fit reads as a plan, to the quarter hour ("Today
+  has room: about 8 hours free around your blocks").
 - A time you name now lands where you said, even over a meeting, a calendar event or your protected
   rest, typed or dragged. MEW names what it shares time with and puts "put it back" (or the nearest
   clear time) one tap away. A calendar event you drag becomes your own copy, your calendar stays as it
