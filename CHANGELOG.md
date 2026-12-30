@@ -116,8 +116,9 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   waits in your inbox (a repeating one skips just that day), the reply names it, and "put it back"
   stays on screen to bring it back as it was; otherwise the ask goes to the nearest day
   with room, and the late slot waits beside it as the one tap. Every placement past your work stop
-  or the end of your day says so, and every slot MEW offers is still ahead, clear of your anchors
-  and of what the same reply placed or offered. "Does Friday fit?" counts the time blocks hold past
+  or the end of your day says so; a time you name says it even before MEW's planner has loaded, and
+  the other options of a plan with several tasks say it once the planner is in. Every slot MEW
+  offers is still ahead, clear of your anchors and of what the same reply placed or offered. "Does Friday fit?" counts the time blocks hold past
   your hours and the time two blocks share, and says it first ("runs 1h 30m past 22:00, and
   paperwork and budget review share 2 hours"); "does my week fit?" answers for each day ahead and
   the budgets still short of their floor; and the fit reads as a plan, to the quarter hour ("Today
