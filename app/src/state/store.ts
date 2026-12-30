@@ -7723,6 +7723,9 @@ export const useMew = create<MewState>((set, get) => {
      snapshotted: the reply about the undone action stays as context (the spec's
      "undo does not touch chat history"). */
   let preMutationSnapshot: UndoSnapshot | null = null
+  /* the to-do tap's read of the line snapshot, carried through ExecCtx so its
+     public member keeps one whole options object */
+  let ruleToTodoLine: UndoSnapshot | null = null
   /* the owner's very next message reaches MEW's last change (#120): a change
      made in a turn (typed, keyed or a picked chip) or by a tap outside any turn
      (#293: a scenario pick, a drag, a confirmed remove) keeps its snapshot across
@@ -8906,6 +8909,9 @@ export const useMew = create<MewState>((set, get) => {
       set preMutationSnapshot(v) {
         preMutationSnapshot = v
       },
+      get ruleToTodoLine() {
+        return ruleToTodoLine
+      },
       get restTap() {
         return restTap
       },
@@ -9062,11 +9068,11 @@ export const useMew = create<MewState>((set, get) => {
          brain's copy from before that line */
       ruleToTodo: (args) => {
         onAct()
-        const line = preMutationSnapshot
+        ruleToTodoLine = preMutationSnapshot
         snapshotForUndo()
         working('jotting it down…')
         closeStreamRow()
-        return runChange('capture', { title: args.title }, () => ex().execRuleToTodo(args, line))
+        return runChange('capture', { title: args.title }, () => ex().execRuleToTodo(args))
       },
       clear: (scope) => {
         onAct()

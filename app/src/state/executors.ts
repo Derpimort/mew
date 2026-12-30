@@ -355,6 +355,7 @@ export interface ExecCtx {
   pendingAltMsgs: ChatMessage[]
   pendingEstimateMsgs: ChatMessage[]
   preMutationSnapshot: UndoSnapshot | null
+  readonly ruleToTodoLine: UndoSnapshot | null
   restTap: boolean
   snapFromOffer: boolean
   snapshotHolds: boolean
@@ -3138,7 +3139,8 @@ export function createExecutors(ctx: ExecCtx) {
       exactly the row their line wrote, so what stood under that name before
       the line decides again, as after "undo that" (round 2, m2), and the
       words go to the inbox, in the one step the wrapper's snapshot holds */
-  function execRuleToTodo(args: RuleToTodoArgs, lineSnap: UndoSnapshot | null): string {
+  function execRuleToTodo(args: RuleToTodoArgs): string {
+    const lineSnap = ctx.ruleToTodoLine
     const r = args.rule
     const key = prefKey(r)
     const row = get().memory.findLast(
