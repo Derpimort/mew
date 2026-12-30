@@ -83,9 +83,13 @@ async function writeWhole(t: TauriApi, path: string, json: string): Promise<void
   await t.fs.rename(temp, path, { oldPathBaseDir: baseDir, newPathBaseDir: baseDir })
 }
 
-/* DS-1 ruling 7: the day whose dated copy this run wrote while
-   mew-backup.json was held */
-let heldDay: string | null = null
+/* DS-1 ruling 7, and round 2 (R2): the dated copy this run writes while
+   mew-backup.json is held, by day. Today's dated name when it is free; when
+   a copy of that name is there already (a same-day reinstall), the next
+   free one (-2, -3, …). That one is rewritten whole for the rest of the day,
+   so MEW never writes over a dated copy it did not write, and the week
+   always reaches the disk. */
+let held: { day: string; file: string } | null = null
 const LATEST_NAME = 'mew-backup.json'
 
 /* local calendar date — backups rotate on the user's day, not UTC's */
@@ -101,9 +105,10 @@ export function backupPath(file: string = LATEST_NAME): string {
 }
 
 /** Today's dated copy, for display: where the week is while mew-backup.json
-    is held as it is (DS-1 ruling 7). */
+    is held as it is (DS-1 ruling 7), by the name this run writes it under. */
 export function datedBackupPath(): string {
-  return backupPath(`mew-backup-${localDay()}.json`)
+  const day = localDay()
+  return backupPath(held?.day === day ? held.file : `mew-backup-${day}.json`)
 }
 
 /** Latest snapshot + a dated rotation, pruned to the newest KEEP days. true
@@ -112,9 +117,10 @@ export function datedBackupPath(): string {
 
     `datedOnly` (DS-1 ruling 7): while mew-backup.json is held as it is,
     today's dated copy alone, so backups keep going. It never replaces a
-    dated copy this run did not write (the owner's own from earlier today
-    stays), and nothing is pruned: the dated copies from before the hold are
-    the owner's way back. */
+    dated copy this run did not write: when the owner's own from earlier
+    today is there, the week goes to the next free dated name (-2, -3, …),
+    rewritten whole for the rest of the day (round 2, R2). Nothing is
+    pruned: the dated copies from before the hold are the owner's way back. */
 export async function writeBackup(
   json: string,
   opts: { datedOnly?: boolean } = {}
@@ -127,10 +133,13 @@ export async function writeBackup(
     const day = localDay()
     const dated = `mew-backup-${day}.json`
     if (opts.datedOnly) {
-      const there = (await t.fs.readDir(DIR, { baseDir })).some((e) => e.name === dated)
-      if (there && heldDay !== day) return false
-      await writeWhole(t, `${DIR}/${dated}`, json)
-      heldDay = day
+      if (held?.day !== day) {
+        const names = new Set((await t.fs.readDir(DIR, { baseDir })).map((e) => e.name))
+        let file = dated
+        for (let n = 2; names.has(file); n++) file = `mew-backup-${day}-${n}.json`
+        held = { day, file }
+      }
+      await writeWhole(t, `${DIR}/${held.file}`, json)
       return true
     }
     await writeWhole(t, LATEST, json)

@@ -9,6 +9,7 @@ import {
   backupPath,
   brainEndpoint,
   brainStatus,
+  datedBackupPath,
   focusMainWindow,
   hasBackup,
   isTauri,
@@ -216,18 +217,49 @@ describe('desktop adapter', () => {
       shell.files.set('MEW/mew-backup.json', '{"unread')
       for (let i = 1; i <= 16; i++)
         shell.files.set(`MEW/mew-backup-2026-06-${String(i).padStart(2, '0')}.json`, 'theirs')
-      shell.files.set('MEW/mew-backup-2026-07-20.json', '{"today":"theirs"}')
       vi.stubGlobal('window', shell.win)
-      /* the owner's own copy from earlier today stays */
-      expect(await writeBackup('{"week":"held"}', { datedOnly: true })).toBe(false)
-      expect(shell.files.get('MEW/mew-backup-2026-07-20.json')).toBe('{"today":"theirs"}')
-      /* the next day's goes, and goes again that day */
-      vi.setSystemTime(new Date(2026, 6, 21, 12))
       expect(await writeBackup('{"week":"held-1"}', { datedOnly: true })).toBe(true)
       expect(await writeBackup('{"week":"held-2"}', { datedOnly: true })).toBe(true)
-      expect(shell.files.get('MEW/mew-backup-2026-07-21.json')).toBe('{"week":"held-2"}')
+      expect(shell.files.get('MEW/mew-backup-2026-07-20.json')).toBe('{"week":"held-2"}')
+      expect(datedBackupPath()).toBe('Documents/MEW/mew-backup-2026-07-20.json')
       expect(shell.files.get('MEW/mew-backup.json')).toBe('{"unread')
       expect(shell.removed).toEqual([])
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it("a same-day reinstall: today's dated copy is the owner's, so the week goes to the next free dated name, rewritten whole all day (round 2, R2)", async () => {
+    vi.useFakeTimers()
+    try {
+      vi.setSystemTime(new Date(2026, 6, 22, 12))
+      const shell = fakeShell()
+      shell.files.set('MEW/mew-backup.json', '{"unread')
+      /* the earlier install's copies from today: the dated one and a -2 */
+      shell.files.set('MEW/mew-backup-2026-07-22.json', '{"today":"theirs"}')
+      shell.files.set('MEW/mew-backup-2026-07-22-2.json', '{"today":"theirs too"}')
+      vi.stubGlobal('window', shell.win)
+      /* the week reaches the disk, under the next free name */
+      expect(await writeBackup('{"week":"held-1"}', { datedOnly: true })).toBe(true)
+      expect(shell.files.get('MEW/mew-backup-2026-07-22-3.json')).toBe('{"week":"held-1"}')
+      expect(datedBackupPath()).toBe('Documents/MEW/mew-backup-2026-07-22-3.json')
+      /* that one is rewritten whole for the rest of the day, through a temp file */
+      expect(await writeBackup('{"week":"held-2"}', { datedOnly: true })).toBe(true)
+      expect(shell.files.get('MEW/mew-backup-2026-07-22-3.json')).toBe('{"week":"held-2"}')
+      expect(shell.modes.get('MEW/mew-backup-2026-07-22-3.json')).toBe(0o600)
+      expect(
+        [...shell.files.keys()].filter((n) => n.startsWith('MEW/mew-backup-2026-07-22'))
+      ).toHaveLength(3)
+      /* the owner's own copies from today stay as they are */
+      expect(shell.files.get('MEW/mew-backup-2026-07-22.json')).toBe('{"today":"theirs"}')
+      expect(shell.files.get('MEW/mew-backup-2026-07-22-2.json')).toBe('{"today":"theirs too"}')
+      expect(shell.files.get('MEW/mew-backup.json')).toBe('{"unread')
+      expect(shell.removed).toEqual([])
+      /* the next day's own name is free again */
+      vi.setSystemTime(new Date(2026, 6, 23, 12))
+      expect(await writeBackup('{"week":"held-3"}', { datedOnly: true })).toBe(true)
+      expect(shell.files.get('MEW/mew-backup-2026-07-23.json')).toBe('{"week":"held-3"}')
+      expect(datedBackupPath()).toBe('Documents/MEW/mew-backup-2026-07-23.json')
     } finally {
       vi.useRealTimers()
     }
