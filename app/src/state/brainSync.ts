@@ -106,6 +106,34 @@ export function setBrainRecords(on: boolean): void {
   recordsOn = on
 }
 
+/** What one slice of the store's memory (a day's events, a week's summaries)
+    becomes after a merged read: only the slice's own rows, and none that
+    reuses the id of a row kept elsewhere (a rule, a forget, another day's
+    event), since storage keeps one row per id. Undefined when the slice is
+    as it was. PERF 9: a day's slice the outbox grouped from this very memory
+    gives the rows before and the rows elsewhere without reading it all. */
+export function mergedSlice(
+  current: readonly MemoryEvent[],
+  inSlice: (event: MemoryEvent) => boolean,
+  merged: readonly MemoryEvent[],
+  slice?: DaySlice
+): { events: MemoryEvent[]; before: readonly MemoryEvent[] } | undefined {
+  const read = slice?.of === current ? slice : undefined
+  let elsewhere = read?.elsewhere
+  if (!elsewhere) {
+    const ids = new Set(current.filter((event) => !inSlice(event)).map((event) => event.id))
+    elsewhere = (id) => ids.has(id)
+  }
+  const events = merged.filter((event) => inSlice(event) && !elsewhere(event.id))
+  const before = read?.rows ?? current.filter(inSlice)
+  if (
+    before.length === events.length &&
+    before.every((event, i) => JSON.stringify(event) === JSON.stringify(events[i]))
+  )
+    return undefined
+  return { events, before }
+}
+
 /** Whether the brain keeps MEW's memory: the setting, or when it is unset,
     on with the desktop's built-in brain (your own gbrain is asked once, and
     stays off until you say yes; the web build keeps memory on the device). */
@@ -130,8 +158,9 @@ export interface BrainSyncDeps {
   link: () => string
   /** the local copy every page renders from: the store's memory */
   memory: () => readonly MemoryEvent[]
-  /** Apply the production merged read for one day to the store's local copy. */
-  mergeEvents?: (day: string, events: MemoryEvent[]) => Promise<boolean>
+  /** Apply the production merged read for one day to the store's local copy.
+      PERF 9: the outbox hands in the day's slice of the memory it read. */
+  mergeEvents?: (day: string, events: MemoryEvent[], slice?: DaySlice) => Promise<boolean>
   /** Apply the production merged read for one week's summaries. */
   mergeSummaries?: (week: string, events: MemoryEvent[]) => Promise<boolean>
   /** Persist one backup after a reconcile that changed the local copy. */
@@ -158,6 +187,18 @@ export interface BrainSyncDeps {
   joining?: () => Promise<void>
   /** MEMORY S6: what Settings shows, after every change to it */
   status?: (status: BrainRecordsStatus) => void
+}
+
+/** PERF 9: one day of the store's memory, as the outbox's pass grouped it
+    (once per pass, not once per day): read only while the store still holds
+    the very array it was grouped from */
+export interface DaySlice {
+  of: readonly MemoryEvent[]
+  /** the day's own events, in memory's order */
+  rows: readonly MemoryEvent[]
+  /** whether a row with this id is held anywhere but this day: another
+      day, or a row of another kind */
+  elsewhere: (id: string) => boolean
 }
 
 /** What the move sent, for its one receipt line. */
