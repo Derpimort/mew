@@ -61,6 +61,31 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   keeps its time, MEW says why ("personal time comes before paperwork in your priorities"), and
   offers to move the new block, drop the other, or keep both. A day MEW picks is always a new
   session; name the day to re-plan a block that is already on the week.
+- MEW offers what it sees you do, and keeps it once you tap yes. When one area keeps taking a large
+  share of the hours you finished these four weeks, it asks "16h of the 22h you finished these four
+  weeks went to work, on 8 days — want me to keep work among your priorities?", and a yes adds it
+  below every rank you set yourself. When one thing keeps following another, it offers to plan
+  paperwork after partner time from now on; a call or meeting keeps its own time, so only what you
+  chose to do next is offered. A yes on an offer you have since answered in your own words
+  keeps yours. "Leave it off" or "keep it loose" keeps that offer quiet and says how to bring it
+  back; "let me learn it" in Settings lets MEW offer it again. "Forget that" right after a yes lets
+  the rule go, and one undo brings it back. An order you keep, told or tapped, holds when MEW plans:
+  on a day with partner time, paperwork goes into the first free time after it ("after partner
+  time, as you prefer"); a time you name stays where you put it, and if that is before partner time
+  MEW says so and offers the slot after it as one tap. All of it works without a model key.
+- Day-list rows and dial arcs light each other in both directions, including keyboard focus and off-screen rows,
+  while the dial avoids extra renders and layout work. A lit arc shows its full title in a tinted chip that stays
+  clear of the hour numerals and the clock, and a keyboard-focused item keeps its readout while the mouse
+  passes over another. Moving from one arc to the next keeps the item lit across the gap between them, so
+  the dial goes straight from one readout to the next, and the list waits a moment before it scrolls back.
+- Each morning, after the brief, MEW proposes the day around its meetings: your standing shapes
+  first (lunch somewhere between 11:00 and 13:30, an evening of personal time), then the meals and a
+  breather, with how the day fits and which shape it shortens when the day runs over. The day
+  changes when you tap "use this day" or one of up to two other shapes, "at your minimums" and
+  "meals only", each with a preview, and one undo takes it back. "Plan my day" or "shape tomorrow"
+  sets the day at once and keeps the other shapes one tap away, with or without a model key. The
+  meals and breather MEW used to place on its own each morning now come as this proposal and land
+  on your tap.
 
 ### Changed
 
@@ -106,6 +131,17 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   general searches, up to three a turn, and lists the pages under the reply. The card offers its
   models once Claude Code is ready, says where to install it and which command updates it or signs
   it in, and checks again when you come back to MEW.
+- Your brain's pages now give MEW only what belongs on them: a day's page that day's events, a
+  week's page that week's summaries. A rule comes in only from its own page, with the line that
+  names it and "undo that", so a rule you let go stays let go. An event that another device's page
+  lists under this device's name stays that page's, and lines recalled from the brain reach the
+  model as plain text, at most 120 characters each.
+
+### Fixed
+
+- MEW's count of how much work rolls over keeps working across the new year. From Monday 4 January
+  it would have read the four weeks before as empty for a month, and with more than a year of
+  history it mixed each week with the same week a year earlier. Weeks are now told apart by date.
 
 ### Use your ChatGPT plan
 

@@ -279,7 +279,12 @@ describe('sync after the heal — no rescue, nothing pushed', () => {
     ]
     await useMew.getState().syncNow()
     expect(byId('civic')).toMatchObject({ allDay: true, endMin: 0 })
-    expect(chat().filter((m) => (m.choices?.length ?? 0) > 0)).toEqual([])
+    /* read past the morning day proposal (PLANNER slice 6), the tick's own message */
+    expect(
+      chat().filter(
+        (m) => (m.choices?.length ?? 0) > 0 && !m.choices!.some((c) => c.id === 'day-use')
+      )
+    ).toEqual([])
     expect(pushedTitles()).toContain('RC work') // the week does flow out…
     expect(pushedTitles()).not.toContain('Civic Holiday') // …the label never does
   })

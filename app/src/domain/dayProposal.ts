@@ -1,0 +1,431 @@
+/* The day proposal (PLANNER slice 6, design 1.6). Pure.
+
+   After the morning brief MEW proposes the day against that day's calendar:
+   the owner's standing shapes (an anchor with a length, a flex piece, a float)
+   resolved around the day's meetings, then the meals and breathers the
+   sustenance scaffold adds, each as a ghost the view draws. Nothing here
+   changes the week: the store posts the proposal as chips, and the week
+   changes only when the owner taps one (or asks for it, propose_day with
+   apply).
+
+   How a piece finds its place:
+   - an anchor with a length starts as near its time as its tolerance (the
+     weekend's on a weekend) allows;
+   - a flex piece takes the earliest start inside its window that holds it at
+     its length, else the start that holds the most of it, down to its
+     shortest;
+   - a float keeps its span, or takes the nearest span of the same length
+     inside the owner's hours;
+   - the meals come from the scaffold over the day as it would be, so a flex
+     lunch the owner set stands in for the scaffold's lunch.
+   A day that runs over at the owner's maximums shortens its flex pieces,
+   the lowest priority first, and names each one. A piece the day has no room
+   for is named in `waits`.
+
+   With no planner preferences the proposal is the meal scaffold alone: the
+   meals and breathers MEW used to place each morning, now offered. */
+
+import { fitCheck, type FitReport } from './fit'
+import { dowOf, spanText } from './ledger'
+import { inferTag } from './parse'
+import { rankFor } from './plannerTerms'
+import { matchesPref, type LearnedRule } from './prefs'
+import {
+  addGhost,
+  previewOf,
+  type GhostBlock,
+  type OptionPreview,
+  type PlacementNote,
+} from './preview'
+import { mealClassOf, scaffoldDay } from './sustenance'
+import { fmtTime } from './time'
+import type {
+  Block,
+  PlannableHours,
+  PrefPayload,
+  PrefSpec,
+  ScaffoldMealId,
+  ScaffoldMealPlan,
+  Tag,
+} from './types'
+import { freeWindows, isAllDay, isBackground } from './week'
+
+export interface DayCtx {
+  todayKey: string
+  nowMin: number
+  hours: PlannableHours
+  /** the meal scaffold's plans; null when the owner switched meals off */
+  meals: Record<ScaffoldMealId, ScaffoldMealPlan> | null
+  learned?: LearnedRule[]
+  bufferMin?: number
+}
+
+/** One piece of the proposed day. */
+export interface DayPiece {
+  title: string
+  tag: Tag
+  startMin: number
+  endMin: number
+  /** where it comes from: a planner rule, or the meal scaffold */
+  from: 'anchor' | 'flex' | 'float' | 'meal' | 'breather'
+  range?: GhostBlock['range']
+  float?: GhostBlock['float']
+}
+
+export interface DayOption {
+  id: 'day-use' | 'day-min' | 'day-meals'
+  label: string
+  pieces: DayPiece[]
+  preview: OptionPreview
+}
+
+export interface DayProposal {
+  dayKey: string
+  fit: FitReport
+  /** the recommended day ("use this day") */
+  recommended: DayOption
+  /** up to two other days, each different from the recommended one */
+  alternates: DayOption[]
+  /** the rules the day has no room for, in owner words */
+  waits: string[]
+}
+
+type Rule = { p: PrefPayload; spec: PrefSpec; rank: number | null }
+
+const titleOf = (match: string) => match.charAt(0).toUpperCase() + match.slice(1)
+
+/** A rule's block tag: the area a priority gives it, else its words. */
+function tagOf(match: string, prefs: readonly PrefPayload[]): Tag {
+  const named = prefs.find(
+    (p) => p.spec?.t === 'priority' && p.spec.tag && matchesPref(match, p.match)
+  )
+  if (named?.spec?.t === 'priority' && named.spec.tag) return named.spec.tag
+  if (mealClassOf(match)) return 'private'
+  const tag = inferTag(match)
+  return tag === 'work' && /\b(personal|partner|me\s+time|family|friends?)\b/i.test(match)
+    ? 'private'
+    : tag
+}
+
+/** Whether the day already holds a block of the rule's own match. */
+const onDay = (day: readonly Block[], match: string) => day.some((b) => matchesPref(b.title, match))
+
+/** The span a block of `len` takes in the free air, starting between `lo` and
+    `hi`, as near `want` as the air allows; null when none fits. */
+function nearest(
+  free: { startMin: number; endMin: number }[],
+  len: number,
+  lo: number,
+  hi: number,
+  want: number
+): number | null {
+  let best: number | null = null
+  for (const w of free) {
+    const a = Math.max(w.startMin, lo)
+    const z = Math.min(w.endMin - len, hi)
+    if (a > z) continue
+    const s = Math.min(Math.max(want, a), z)
+    if (best == null || Math.abs(s - want) < Math.abs(best - want)) best = s
+  }
+  return best
+}
+
+/** A flex piece's place: the earliest start in its window that holds it at
+    `len`, else the start holding the most of it (at least `minMin`). */
+function flexPlace(
+  free: { startMin: number; endMin: number }[],
+  spec: Extract<PrefSpec, { t: 'flex' }>,
+  len: number,
+  floor: number
+): { startMin: number; len: number } | null {
+  let most: { startMin: number; len: number } | null = null
+  for (const w of free) {
+    const s = Math.max(w.startMin, spec.earliestStartMin, floor)
+    if (s > spec.latestStartMin || s >= w.endMin) continue
+    const room = w.endMin - s
+    if (room >= len) return { startMin: s, len }
+    if (room >= spec.minMin && (!most || room > most.len)) most = { startMin: s, len: room }
+  }
+  return most
+}
+
+const asBlock = (dayKey: string, x: DayPiece, n: number): Block => ({
+  id: `proposal-${n}`,
+  title: x.title,
+  tag: x.tag,
+  dayKey,
+  startMin: x.startMin,
+  endMin: x.endMin,
+  protected: false,
+  status: 'open',
+  calendarRefs: [],
+  estimateSource: 'mew',
+})
+
+/** Rules first in order: anchors (fixed points), floats, then flex pieces;
+    inside each, the owner's first priority first, then the earlier window. */
+const KIND_ORDER: Record<string, number> = { anchor: 0, float: 1, flex: 2 }
+const startOf = (s: PrefSpec) =>
+  s.t === 'anchor'
+    ? s.atMin
+    : s.t === 'float'
+      ? s.startMin
+      : s.t === 'flex'
+        ? s.earliestStartMin
+        : 0
+const byRank = (a: number | null, b: number | null) =>
+  a == null ? (b == null ? 0 : 1) : b == null ? -1 : a - b
+
+/** The pieces of one option: the rules (each flex at `lengths`) then the
+    meals over the day as it would be. */
+function resolve(
+  blocks: readonly Block[],
+  dayKey: string,
+  rules: Rule[],
+  lengths: Map<PrefPayload, number>,
+  ctx: DayCtx,
+  prefs: readonly PrefPayload[],
+  withMeals: boolean
+): { pieces: DayPiece[]; notes: PlacementNote[]; waits: string[] } {
+  const today = dayKey === ctx.todayKey
+  const floor = today ? Math.ceil(ctx.nowMin / 5) * 5 : 0
+  const weekend = ['sat', 'sun'].includes(dowOf(dayKey))
+  const working: Block[] = [...blocks]
+  const pieces: DayPiece[] = []
+  const notes: PlacementNote[] = []
+  const waits: string[] = []
+  const free = () => freeWindows(working, dayKey, floor, 24 * 60, ctx.bufferMin ?? 0)
+  const add = (x: DayPiece) => {
+    pieces.push(x)
+    working.push(asBlock(dayKey, x, working.length))
+  }
+  for (const { p, spec } of rules) {
+    const title = titleOf(p.match)
+    const tag = tagOf(p.match, prefs)
+    if (spec.t === 'anchor' && spec.durationMin) {
+      const tol =
+        weekend && spec.weekendToleranceMin != null ? spec.weekendToleranceMin : spec.toleranceMin
+      const s = nearest(free(), spec.durationMin, spec.atMin - tol, spec.atMin + tol, spec.atMin)
+      if (s == null) {
+        waits.push(
+          `${p.match} needs ${spanText(spec.durationMin)} near ${fmtTime(spec.atMin)}, and the day is full there`
+        )
+        continue
+      }
+      add({ title, tag, startMin: s, endMin: s + spec.durationMin, from: 'anchor' })
+    } else if (spec.t === 'float') {
+      const len = spec.endMin - spec.startMin
+      const use = spec.useByDay?.[dowOf(dayKey)]
+      const s = nearest(
+        free(),
+        len,
+        Math.max(ctx.hours.startMin, floor),
+        ctx.hours.endMin - len,
+        spec.startMin
+      )
+      if (s == null) {
+        waits.push(`${p.match} needs ${spanText(len)} inside your hours, and the day is full`)
+        continue
+      }
+      const piece: DayPiece = use
+        ? {
+            title: titleOf(use),
+            tag: tagOf(use, prefs),
+            startMin: s,
+            endMin: s + len,
+            from: 'float',
+          }
+        : {
+            title: spec.uses.length ? titleOf(spec.uses.join(' or ')) : title,
+            tag,
+            startMin: s,
+            endMin: s + len,
+            from: 'float',
+            float: { uses: spec.uses },
+          }
+      if (s !== spec.startMin)
+        notes.push({
+          kind: 'window',
+          text: `${piece.title} holds ${fmtTime(s)}–${fmtTime(s + len)}, the nearest room to your ${fmtTime(spec.startMin)}`,
+        })
+      add(piece)
+    } else if (spec.t === 'flex') {
+      const want = lengths.get(p) ?? spec.maxMin
+      if (want <= 0) continue // skippable, and the day is shorter without it
+      const at = flexPlace(free(), spec, want, floor)
+      if (!at) {
+        waits.push(
+          `${p.match} needs ${spanText(spec.minMin)} starting ${fmtTime(spec.earliestStartMin)}–${fmtTime(spec.latestStartMin)}, and the day is full there`
+        )
+        continue
+      }
+      if (at.len < want)
+        notes.push({
+          kind: 'length',
+          text: `${p.match} runs ${spanText(at.len)}, the room it has`,
+          minutes: want - at.len,
+        })
+      add({
+        title,
+        tag,
+        startMin: at.startMin,
+        endMin: at.startMin + at.len,
+        from: 'flex',
+        range: {
+          earliestStartMin: spec.earliestStartMin,
+          latestStartMin: spec.latestStartMin,
+          minMin: spec.minMin,
+          maxMin: spec.maxMin,
+        },
+      })
+    }
+  }
+  if (withMeals && ctx.meals) {
+    const meals = scaffoldDay(working, dayKey, {
+      prefs: [...prefs],
+      learned: ctx.learned,
+      meals: ctx.meals,
+      nowMin: today ? ctx.nowMin : 0,
+    })
+    for (const m of meals)
+      add({
+        title: m.title,
+        tag: m.tag,
+        startMin: m.startMin,
+        endMin: m.startMin + m.durationMin,
+        from: m.tag === 'rest' ? 'breather' : 'meal',
+      })
+  }
+  pieces.sort((a, b) => a.startMin - b.startMin)
+  return { pieces, notes, waits }
+}
+
+const ghostsOf = (dayKey: string, pieces: DayPiece[]): GhostBlock[] =>
+  pieces.map((x) => ({
+    ...addGhost(x.title, x.tag, { dayKey, startMin: x.startMin, endMin: x.endMin }),
+    ...(x.range ? { range: x.range } : {}),
+    ...(x.float ? { float: x.float } : {}),
+  }))
+
+const sameDay = (a: DayPiece[], b: DayPiece[]) =>
+  a.length === b.length &&
+  a.every(
+    (x, i) => x.title === b[i].title && x.startMin === b[i].startMin && x.endMin === b[i].endMin
+  )
+
+/** The proposal for a day, or null when there is nothing to add: the day
+    already holds what the owner's rules and meals ask of it. */
+export function proposeDay(
+  blocks: readonly Block[],
+  dayKey: string,
+  prefs: readonly PrefPayload[],
+  ctx: DayCtx
+): DayProposal | null {
+  const today = dayKey === ctx.todayKey
+  const fit = fitCheck(blocks, dayKey, prefs, ctx.hours, today ? ctx.nowMin : undefined)
+  const day = blocks.filter(
+    (b) =>
+      b.dayKey === dayKey &&
+      b.status !== 'rolled' &&
+      !b.optional &&
+      !isAllDay(b) &&
+      !isBackground(b)
+  )
+  /* the rules the fit check counts as still to come on this day */
+  const open = new Set(fit.parts.map((x) => x.match))
+  const rules: Rule[] = prefs
+    .flatMap((p) =>
+      p.spec &&
+      (p.spec.t === 'anchor' || p.spec.t === 'flex' || p.spec.t === 'float') &&
+      open.has(p.match) &&
+      !onDay(day, p.match)
+        ? [
+            {
+              p,
+              spec: p.spec,
+              rank: rankFor({ title: p.match, tag: tagOf(p.match, prefs) }, prefs),
+            },
+          ]
+        : []
+    )
+    .sort(
+      (a, b) =>
+        KIND_ORDER[a.spec.t] - KIND_ORDER[b.spec.t] ||
+        byRank(a.rank, b.rank) ||
+        startOf(a.spec) - startOf(b.spec)
+    )
+  const flex = rules.filter((r) => r.spec.t === 'flex') as (Rule & {
+    spec: Extract<PrefSpec, { t: 'flex' }>
+  })[]
+
+  /* the recommended day: each flex piece at its longest, shortened lowest
+     priority first when the day runs over at the maximums */
+  const longest = new Map(flex.map((r) => [r.p, r.spec.maxMin]))
+  const shortened: PlacementNote[] = []
+  let over = fit.overAtMaxMin
+  for (const r of [...flex].reverse()) {
+    if (over <= 0) break
+    const floorLen = r.spec.skippable ? 0 : r.spec.minMin
+    const cut = Math.min(over, r.spec.maxMin - floorLen)
+    if (cut <= 0) continue
+    longest.set(r.p, r.spec.maxMin - cut)
+    over -= cut
+    shortened.push({
+      kind: 'length',
+      text:
+        r.spec.maxMin - cut === 0
+          ? `${r.p.match} rests today so the day fits`
+          : `${r.p.match} runs ${spanText(r.spec.maxMin - cut)} instead of ${spanText(r.spec.maxMin)} so the day fits`,
+      minutes: cut,
+    })
+  }
+  const withMeals = ctx.meals != null
+  const rec = resolve(blocks, dayKey, rules, longest, ctx, prefs, true)
+  if (!rec.pieces.length) return null
+  const option = (
+    id: DayOption['id'],
+    label: string,
+    r: ReturnType<typeof resolve>,
+    extra: PlacementNote[] = []
+  ): DayOption => ({
+    id,
+    label,
+    pieces: r.pieces,
+    preview: {
+      ...previewOf(ctx.todayKey, ghostsOf(dayKey, r.pieces), [...extra, ...r.notes]),
+      fit: {
+        availableMin: fit.availableMin,
+        minDemandMin: fit.minDemandMin,
+        maxDemandMin: fit.maxDemandMin,
+        slackAtMinMin: fit.slackAtMinMin,
+        overAtMaxMin: fit.overAtMaxMin,
+        line: fit.line,
+      },
+    },
+  })
+  const recommended = option('day-use', 'use this day', rec, shortened)
+
+  const alternates: DayOption[] = []
+  /* every flex piece at its shortest (a skippable one rests) */
+  const shortest = new Map(flex.map((r) => [r.p, r.spec.skippable ? 0 : r.spec.minMin]))
+  const min = resolve(blocks, dayKey, rules, shortest, ctx, prefs, true)
+  if (min.pieces.length && !sameDay(min.pieces, rec.pieces))
+    alternates.push(option('day-min', 'at your minimums', min))
+  /* the meals and breathers alone; a meal the owner gave a shape ("lunch
+     between 11:00 and 13:30") keeps that shape here too, at its shortest */
+  if (withMeals && rules.length) {
+    const mealRules = rules.filter((r) => mealClassOf(r.p.match) != null)
+    const meals = resolve(blocks, dayKey, mealRules, shortest, ctx, prefs, true)
+    if (
+      meals.pieces.length &&
+      !sameDay(meals.pieces, rec.pieces) &&
+      !sameDay(meals.pieces, min.pieces)
+    )
+      alternates.push(option('day-meals', 'meals only', meals))
+  }
+  return { dayKey, fit, recommended, alternates: alternates.slice(0, 2), waits: rec.waits }
+}
+
+/* the pieces' one line lives in plannerTerms, which the store reads without
+   loading this module (it loads lazily: the morning pass and propose_day) */
+export { piecesLine } from './plannerTerms'

@@ -87,6 +87,16 @@ describe('patterns framing — on-device history, never "the brain"', () => {
     expect(MEW_VOICE).not.toMatch(/brain's pattern lines/)
   })
 
+  it('MEW_VOICE sends "plan my day" to propose_day, and a braindump in it still to the braindump tools (PLANNER slice 6)', () => {
+    const line = MEW_VOICE.split('\n').find((l) => l.includes('call propose_day with apply true'))
+    expect(line).toBeDefined()
+    expect(line).toMatch(/\("plan my day", "shape tomorrow"\)/)
+    /* the classic braindump keeps its path: its tasks go in with plan_blocks,
+       or propose_scenarios when that tool's threshold is met */
+    expect(line).toMatch(/also lists tasks \("plan my day: paperwork 1h, call the bank, gym"\)/)
+    expect(line).toMatch(/with plan_blocks, or propose_scenarios when its description calls for it/)
+  })
+
   it('MEW_VOICE tells the model what the off marker means', () => {
     expect(MEW_VOICE).toContain('<brain-recall off/>')
     expect(MEW_VOICE).toMatch(/never imply recall ran/)
