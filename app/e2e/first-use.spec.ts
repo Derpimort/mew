@@ -152,6 +152,72 @@ test.describe('PERF 1 — first use with the chunk cold', () => {
     await expect(composer(page)).toHaveValue('')
   })
 
+  /* F8 (lazy-load rule 5b): Enter is one of the keys typed while the chunk
+     loads, so it lands in order too: it runs the row the text before it
+     selects, as it would with the palette in */
+  test('an Enter typed while the chunk loads runs the row the text before it selects', async ({
+    page,
+  }) => {
+    let release!: () => void
+    const held = new Promise<void>((resolve) => (release = resolve))
+    let fetched = 0
+    await page.route(PALETTE_CHUNK, async (route) => {
+      fetched++
+      await held
+      await route.continue()
+    })
+    await boot(page)
+    await composer(page).focus()
+    await expect(page.locator('.wk-grid')).toHaveCount(0) // MEW starts in Focus
+    await page.keyboard.press('ControlOrMeta+k')
+    await page.keyboard.type('go to week')
+    await page.keyboard.press('Enter')
+    await expect.poll(() => fetched).toBe(1)
+    await expect(palette(page)).toHaveCount(0) // still on its way
+
+    release()
+    await expect(page.locator('.wk-grid')).toBeVisible()
+    await expect(palette(page)).toHaveCount(0) // the command ran and closed it
+    await expect(composer(page)).toHaveValue('')
+  })
+
+  test('after a reload, an Enter typed right after the hotkey runs its row', async ({ page }) => {
+    await boot(page)
+    await page.keyboard.press('ControlOrMeta+k')
+    await expect(palette(page)).toBeVisible()
+    await page.keyboard.press('Escape')
+    await page.reload()
+    await expect(page.locator('.nx-count')).toBeVisible({ timeout: 15_000 })
+    await expect(page.locator('[aria-label="MEW loading"]')).toHaveCount(0, { timeout: 15_000 })
+    await composer(page).focus()
+    await page.keyboard.press('ControlOrMeta+k')
+    await page.keyboard.type('go to week')
+    await page.keyboard.press('Enter')
+    await expect(page.locator('.wk-grid')).toBeVisible()
+    await expect(palette(page)).toHaveCount(0)
+  })
+
+  test('keys typed after a held Enter land after it: a capture files, and the next one starts', async ({
+    page,
+  }) => {
+    let release!: () => void
+    const held = new Promise<void>((resolve) => (release = resolve))
+    await page.route(PALETTE_CHUNK, async (route) => {
+      await held
+      await route.continue()
+    })
+    await boot(page)
+    await composer(page).focus()
+    await page.keyboard.press('ControlOrMeta+Shift+c')
+    await page.keyboard.type('buy stamps')
+    await page.keyboard.press('Enter')
+    await page.keyboard.type('call the bank')
+    release()
+    const input = palette(page).locator('.cmdk-input')
+    await expect(input).toHaveValue('call the bank')
+    await expect(palette(page).getByText('buy stamps')).toBeVisible() // the first one's chip
+  })
+
   test('the weekly review opens from its chip', async ({ page }) => {
     /* Friday 2026-06-12 at 18:15: after the 17:30 wrap, so the boot tick offers
        the review; the seed's "Rest — earned" block is running */
