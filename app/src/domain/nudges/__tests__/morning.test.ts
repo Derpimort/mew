@@ -338,23 +338,3 @@ describe('an offer or a brief made earlier the same morning is true at 8:30', ()
     expect(out[0].ts).toBe(at(8, 30))
   })
 })
-
-/* task 221: the weekly review's invite comes due on a Friday evening; one due
-   inside quiet hours waits in the queue, and is made while its week lasts */
-describe('the weekly review held overnight is true for its week', () => {
-  const DAY = 86_400_000
-  const review = (weekKey: string, madeAt: number): ChatMessage => ({
-    ...queued('weekly-review', [19, 0], { weekKey }, 'want your week in review?'),
-    ts: madeAt,
-  })
-
-  it('held from the evening before, its week still running: it posts at 8:30, said now', () => {
-    const out = settleQueued([review('2026-06-08', at(19, 0) - DAY)], ctxAt([]))
-    expect(kinds(out)).toEqual(['weekly-review'])
-    expect(out[0].ts).toBe(at(8, 30))
-  })
-
-  it('held from a week that has ended since: it is let go', () => {
-    expect(settleQueued([review('2026-06-01', at(19, 0) - 6 * DAY)], ctxAt([]))).toEqual([])
-  })
-})

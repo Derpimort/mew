@@ -7197,7 +7197,7 @@ export const useMew = create<MewState>((set, get) => {
      restart, the weekly-ritual law. The invite OPENS the review; it never rolls
      anything (the owner selects inside). An empty week burns the key and stays
      silent — checked once, no theater (the sustenance pattern). */
-  function reviewOfferMsg(review: WeeklyReview, wk: string): ChatMessage {
+  function reviewOfferMsg(review: WeeklyReview): ChatMessage {
     return {
       id: uid(),
       role: 'nudge',
@@ -7208,14 +7208,18 @@ export const useMew = create<MewState>((set, get) => {
         { id: 'open', label: 'show me', kind: 'primary' },
         { id: 'later', label: 'not now', kind: 'secondary' },
       ],
-      /* its week: the morning's settle lets it go once that week has ended */
-      payload: { weekKey: wk },
     }
   }
 
-  function burnReviewKey(wk: string, nowMs: number) {
+  /** The review's two persisted marks (task 221): `made`, the week it was
+      offered in (once per ISO week); `held`, a week whose review came due
+      inside quiet hours and waits for them to end, or null to let the mark go */
+  function markReview(nowMs: number, made: string | null, held: string | null) {
     set((s) => {
-      const lastFired = { ...s.engine.lastFired, 'weekly-review': { ts: nowMs, key: wk } }
+      const lastFired = { ...s.engine.lastFired }
+      if (made) lastFired['weekly-review'] = { ts: nowMs, key: made }
+      if (held) lastFired['review-held'] = { ts: nowMs, key: held }
+      else delete lastFired['review-held']
       return {
         engine: { ...s.engine, lastFired },
         settings: { ...s.settings, nudgeLastFired: lastFired },
@@ -7225,23 +7229,32 @@ export const useMew = create<MewState>((set, get) => {
   }
 
   /** `quiet`: inside quiet hours. The review comes due on a Friday evening
-      only, so one due inside them goes to the queue with the tick's nudges,
-      and the morning's settle offers it while its week lasts (task 221). */
+      only, so one due inside them is held under its week's key ('review-held',
+      persisted with the other keys, so it outlives a restart), and the first
+      tick after them that same week makes it from the week as it is then. A
+      hold that runs into the next week makes none, and its mark goes. */
   function runReviewOfferPass(quiet: boolean) {
     const s = get()
     if (!s.hydrated) return
     const now = new Date(s.nowMs)
     const wk = weekKey(now)
+    const mark = s.engine.lastFired['review-held']?.key
+    if (mark && mark !== wk) markReview(s.nowMs, null, null) // its week has ended
     if (s.engine.lastFired['weekly-review']?.key === wk) return // one offer per ISO week
     const dowMon0 = (fromDayKey(dayKey(now)).getDay() + 6) % 7
-    if (!shouldOfferReview(dowMon0, minOfDay(now), s.settings.wrapMin)) return
+    const held = mark === wk
+    if (!held && !shouldOfferReview(dowMon0, minOfDay(now), s.settings.wrapMin)) return
+    if (quiet) {
+      if (!held) markReview(s.nowMs, null, wk)
+      return
+    }
     const prefs = activePrefsFrom(s.memory, brainOn() ? brainPrefs : null)
     const review = weeklyReview(s.blocks, s.memory, wk, prefs)
-    burnReviewKey(wk, s.nowMs) // burn whether or not the week had anything — once per week either way
+    /* burn whether or not the week had anything — once per week either way;
+       the held mark, if any, goes with it */
+    markReview(s.nowMs, wk, null)
     if (review.empty) return // nothing to celebrate or carry: stay silent
-    const msg = reviewOfferMsg(review, wk)
-    if (quiet) set((st) => ({ queuedNudges: [...st.queuedNudges, msg] }))
-    else post([msg])
+    post([reviewOfferMsg(review)])
   }
 
   /* ── the week-scaffold offer (#349, the gbrain marquee at week scale) ─
@@ -7344,7 +7357,7 @@ export const useMew = create<MewState>((set, get) => {
        nudges ("Queued nudges wait for morning", Settings). The learn, scaffold
        and inbox offers wait for them to end and are then found from the week
        as it is, so one gone stale overnight is never made; the weekly review,
-       due on a Friday evening only, goes to the queue */
+       due on a Friday evening only, is held under its week's key */
     const quiet = inQuietHours(minOfDay(new Date(get().nowMs)), get().settings.quietHours)
     /* the learn offer waits for a regular tick — the boot tick belongs to the
        morning brief (#285); a gentle offer never front-loads the launch. */
