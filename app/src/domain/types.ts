@@ -774,6 +774,9 @@ export interface ScheduleIntent {
     fresh?: boolean
     /** a bare "at 7", read as 19:00, with 7:00 one tap away */
     halfDay?: boolean
+    /** the day came from a date the owner said ("on the 3rd"): the receipt
+        names the date (task 144) */
+    dated?: boolean
   }[]
   frees?: { dayKey: string; startMin: number; endMin: number; label: string }[]
   /** the keyless floor's plan: what the line said past the blocks it placed

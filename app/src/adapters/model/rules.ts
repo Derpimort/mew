@@ -3,9 +3,9 @@
    Ollama shares runIntent() so a weak local model gets the same composer. */
 
 import { evidenceAnswer } from '../../domain/evidence'
-import { insightsCard, normTitle } from '../../domain/insights'
+import { insightsCard } from '../../domain/insights'
 import { ritualTasks } from '../../domain/nudges/weekly'
-import { inferTag, parseCommand as ruleParse } from '../../domain/parse'
+import { parseCommand as ruleParse } from '../../domain/parse'
 import { normalizeRrule } from '../../domain/recurrence'
 import { parseSplitAsk, type SplitAsk } from '../../domain/rescue'
 import { planGoesToPicker } from '../../domain/scenarios'
@@ -20,7 +20,9 @@ import {
 } from '../../domain/types'
 import { movedOrder, priorityOrder } from '../../domain/planPrefs'
 import { CHOICES_POSTED } from './choicesPosted'
+import { after as readAfter, readLine } from './lineReads'
 import { ownerView } from './modelNotes'
+import { clampInt, optInt, parseListDay } from './ruleArgs'
 import type { ChatTurn, ModelPort, ToolExecutor, WeekContext } from './types'
 
 const CHAT_REPLIES: [RegExp, (ctx: WeekContext) => string][] = [
@@ -71,23 +73,9 @@ export function runIntent(
 ): string | Promise<string> {
   switch (intent.kind) {
     case 'plan': {
-      /* task 73: "paperwork and partner time" is two blocks when both sides
-         are titles the owner has used (finished, or named in a rule); a
-         phrase like "research and development" stays one */
-      const known = (t: string) =>
-        ctx.knownTitles?.includes(normTitle(t)) ||
-        ctx.prefs?.some((r) => normTitle(r.match) === normTitle(t))
-      const places = (intent.places ?? []).flatMap((p) => {
-        const two = p.title.match(/^(.+?)\s+and\s+(.+)$/i)
-        return two && known(two[1]) && known(two[2])
-          ? [two[1], two[2]].map((title, i) => ({
-              ...p,
-              title,
-              tag: inferTag(title),
-              ...(i ? { startMin: undefined } : {}),
-            }))
-          : [p]
-      })
+      /* task 73's split of two known titles is read before this, with the
+         floor's other line reads (lineReads.ts, task 144) */
+      const places = intent.places ?? []
       const frees = intent.frees ?? []
       /* plan mode's keyless gear (#293): a braindump of separate, un-pinned
          items goes through the scenario picker instead of the one-pass place
@@ -133,6 +121,7 @@ export function runIntent(
             aWeekOn: p.aWeekOn,
             fresh: p.fresh,
             halfDay: p.halfDay,
+            dated: p.dated,
           })),
           frees: frees.map((f) => ({
             dayOffset: /^\d+$/.test(f.dayKey) ? Number(f.dayKey) : 0,
@@ -483,7 +472,16 @@ export function createRulesAdapter(now: () => Date, planMode: PlanMode = 'auto')
         yield ownerView(runRitual(ctx, exec))
         return
       }
-      const intent = ruleParse(last, now())
+      /* task 144: the floor's own reads of a line. A choice between two
+         times or a condition on a plain ask goes to the owner, and a line
+         that says two things reads in its comma form. They ride this chunk
+         with the grammar (PERF 8). */
+      const read = readLine(last, now(), exec, ctx, (i, t) => runIntent(i, exec, ctx, t, planMode))
+      if (read.reply != null) {
+        yield ownerView(await read.reply)
+        return
+      }
+      const intent = read.intent ?? ruleParse(last, now())
       /* a research question the grammar reads as plain chat ("is a 90-minute
          focus block better?") gets the evidence table's answer with its
          strength, and the papers ride along as the reply's sources
@@ -497,7 +495,12 @@ export function createRulesAdapter(now: () => Date, planMode: PlanMode = 'auto')
         }
       }
       /* the floor SPEAKS the tool result, so model-only notes stay out (#119) */
-      yield ownerView(await runIntent(intent, exec, ctx, last, planMode))
+      /* task 144: a question left with the owner names the block it read,
+         and a move of two titles moves each */
+      yield ownerView(
+        readAfter(intent, last, now(), exec, ctx) ??
+          (await runIntent(intent, exec, ctx, last, planMode))
+      )
     },
   }
 }
@@ -705,31 +708,4 @@ export function sanitizeIntent(raw: unknown): ScheduleIntent | null {
     return { kind, list: { day: parseListDay(l.day), ...(tag ? { tag } : {}) } }
   }
   return null
-}
-
-export function clampInt(v: unknown, min: number, max: number, dflt: number): number {
-  const n = typeof v === 'number' ? Math.round(v) : Number.NaN
-  return Number.isFinite(n) ? Math.max(min, Math.min(max, n)) : dflt
-}
-
-/** A list_blocks `day` arg (from a tool call or a model intent) → the scope
-    execListBlocks reads: a 0–13 day offset, or the whole week ahead. 'week' →
-    the week; 'today'/'' → 0; 'tomorrow' → 1; a number (or numeric string) is a
-    day offset; anything unrecognized falls to today (#333). */
-export function parseListDay(v: unknown): number | 'week' {
-  if (v === 'week') return 'week'
-  if (typeof v === 'number') return clampInt(v, 0, 13, 0)
-  if (typeof v === 'string') {
-    const s = v.trim().toLowerCase()
-    if (s === 'week' || s === 'this week') return 'week'
-    if (s === '' || s === 'today') return 0
-    if (s === 'tomorrow') return 1
-    const n = Number(s)
-    if (Number.isFinite(n)) return clampInt(n, 0, 13, 0)
-  }
-  return 0
-}
-export function optInt(v: unknown, min: number, max: number): number | undefined {
-  const n = typeof v === 'number' ? Math.round(v) : Number.NaN
-  return Number.isFinite(n) ? Math.max(min, Math.min(max, n)) : undefined
 }

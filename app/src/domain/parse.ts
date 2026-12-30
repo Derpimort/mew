@@ -2,7 +2,7 @@
    adapters (PRD §9: everything degrades gracefully). The Claude adapter
    produces the same ScheduleIntent through strict tool use. */
 
-import type { PrefPayload, ScheduleIntent, Tag } from './types'
+import type { ScheduleIntent, Tag } from './types'
 import {
   addDaysKey,
   dayKey,
@@ -12,77 +12,19 @@ import {
   fromDayKey,
   weekdayOffset,
 } from './time'
-import { normTitle } from './insights'
 import { parseClockRange } from './split'
 import { parseBudget, parseFlex, parsePlannerPref, parsePriorityList } from './planPrefs'
+import { inferTag } from './parseWords'
+
+/* PERF 8 (task 119): the root tag and the onboarding box's ask stay in the
+   first load (parseWords.ts); the parser itself rides the keyless floor's
+   chunk. Re-exported here, so a reader of the parser finds them where they were. */
+export { asDayDump, inferTag, ownTag, workThing } from './parseWords'
 
 const PARTS: Record<string, { start: number; end: number }> = {
   morning: { start: 9 * 60, end: 12 * 60 },
   afternoon: { start: 13 * 60, end: 17 * 60 },
   evening: { start: 18 * 60, end: 21 * 60 },
-}
-
-/* the root knows the owner's life (round-299 R1, carried by #298): partner
-   and personal time, the chores and a float (the owner's free slot: it takes
-   its use's tag, else private) are private wherever they stand; paperwork,
-   housework and chores name the owner's own errands, so "paperwork review"
-   stays private (#298) */
-const PRIVATE_WORDS =
-  /\b(walk|lunch|dinner|family|(?:partner|personal|me)[\s-]time|time\s+with\s+(?:my\s+)?partner|kids?|friends?|groceries|errand|date|movie|read(ing)?|paperwork|housework|chores?|floats?)\b/i
-/* fitness is health, whether or not a rule names it (ruling 4309): a tag that
-   flipped when a rule was taught would recolour the owner's blocks */
-const HEALTH_WORDS = /\b(doctor|dentist|therapy|checkup|meditat|health|gym|yoga)\b/i
-/* a run or a swim is health when the title is the activity itself ("run",
-   "morning run", "run 5k", "evening swim"); "Release dry run", "Run payroll"
-   and "Test run" keep their root tag (round-299 R1) */
-const ACTIVITY =
-  /^(?:(?:early|morning|lunch(?:time)?|afternoon|evening|night|long|easy|quick|short|slow|tempo|go\s+for\s+a|\d+(?:\.\d+)?\s*(?:k|km|mi|miles?))\s+)*(?:run|running|jog|jogging|swim|swimming)(?:\s+(?:\d+(?:\.\d+)?\s*(?:k|km|mi|miles?|m|laps?|min|mins|minutes?|h|hrs?|hours?)|laps?))*(?:\s+with\s+[\w'-]+)?$/i
-/* fitness, a workout, exercise and training are health, and gaming and games
-   private, wherever they stand, unless the title reads as work (task 145): a
-   work object right after the word ("training budget review", "Fitness
-   tracker data review", "Games analytics review"), a work audience ("Training
-   plan for new hires"), the word as a verb on a work object or audience
-   ("Exercise the release checklist", "Training a new hire": an article alone
-   is the owner's own, as in "Exercise the dog" or "Training a 10k") or a
-   work area right before it ("Security training"). "Workout plan" and
-   "Fitness tracker" stay the owner's */
-const ACTS = '(fitness|workouts?|exercis\\w*|training)|gaming|games'
-const AREAS =
-  'security|compliance|onboarding|sales|product|staff|employees?|customers?|clients?|safety|leadership|management|vendor|privacy|new[\\s-]hires?'
-const OBJECTS =
-  '(?:budget|review|checklist|report|doc|deck|material|module|model)s?|data|analytics|polic(?:y|ies)'
-const LIFE_ACTS = new RegExp(`\\b(?:${ACTS})\\b`, 'i')
-const WORK_READING = new RegExp(
-  `\\b(?:${ACTS})\\s+(?:(?:plan|tracker)s?\\s+)?(?:${OBJECTS})\\b|\\b(?:exercis\\w*|training)\\s+(?:the|an?|our)\\s+(?:\\w+\\s+){0,2}(?:${OBJECTS}|${AREAS})\\b|\\b(?:for\\s+(?:${AREAS})|(?:${AREAS})\\s+(?:${ACTS}))\\b`,
-  'i'
-)
-const REST_WORDS = /\b(rest|break|recover|nap|unwind|off)\b/i
-
-export function inferTag(title: string): Tag {
-  if (REST_WORDS.test(title)) return 'rest'
-  if (HEALTH_WORDS.test(title) || ACTIVITY.test(title.trim())) return 'health'
-  const act = LIFE_ACTS.exec(title)
-  if (act && !WORK_READING.test(title)) return act[1] ? 'health' : 'private'
-  if (PRIVATE_WORDS.test(title)) return 'private'
-  return 'work'
-}
-
-/** The owner's word on a thing's area: the tag a rule of theirs gives that
-    match (any spec with a 'tag'; today a priority's area). */
-export function ownTag(match: string, prefs: readonly PrefPayload[] = []): Tag | undefined {
-  return prefs
-    .map((p) =>
-      normTitle(p.match) === normTitle(match) && p.spec && 'tag' in p.spec ? p.spec.tag : undefined
-    )
-    .find(Boolean)
-}
-
-/** Whether a thing is work, from one source (ruling 4441; round 2 of #298,
-    item 10): the owner's word first, a rule of theirs that names the thing's
-    area (a priority's tag), else the root tag above. The standing days and
-    the life tags (lifeTag.ts) both read it. */
-export function workThing(match: string, prefs: readonly PrefPayload[] = []): boolean {
-  return (ownTag(match, prefs) ?? inferTag(match)) === 'work'
 }
 
 function parseDayOffset(
@@ -393,16 +335,6 @@ export function captureLeadIn(text: string): string | null {
     /^(?:add|put|jot(?:\s+down)?|save)\s+(.+?)\s+(?:on|to|in|into)\s+(?:my\s+|the\s+)?(?:list|inbox|to-?dos?|tasks?|backlog)\b/i
   )
   return listAddM ? listAddM[1] : null
-}
-
-/** The onboarding box's words as the ask that lands them (walk D): a list the
-    owner typed is the day's braindump, the way "plan my day: …" reads in
-    chat; an ask that starts with its own verb ("block …", "plan …") goes as
-    said. */
-export function asDayDump(text: string): string {
-  return /^(?:block|schedule|add|hold|plan|shape|set\s+up|lay\s+out|propose)\b/i.test(text)
-    ? text
-    : `plan my day: ${text}`
 }
 
 /** Strip scheduling words so they never leak into block titles. */
@@ -1977,6 +1909,7 @@ function parseCommandInner(text: string, now: Date): ScheduleIntent {
         ...(evening && /after\s+dinner/i.test(eveningM![0]) ? { afterDinner: true } : {}),
         ...(dayP?.aWeekOn ? { aWeekOn: true } : {}),
         ...(halfDay ? { halfDay: true } : {}),
+        ...(st.offset != null ? { dated: true } : {}),
         /* "add" always makes a new block (task 73) */
         ...(blockM?.[1] === 'add' ? { fresh: true } : {}),
       })
