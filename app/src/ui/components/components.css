@@ -3016,3 +3016,17 @@
   outline: var(--focus-ring);
   outline-offset: 2px;
 }
+
+.plan-model {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-top: 10px;
+}
+
+.plan-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 10px;
+}

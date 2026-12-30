@@ -21,7 +21,13 @@
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { BrainRejected, type BrainPage } from '../../adapters/brain/types'
 import { parseRecord, type MemRecord } from '../../adapters/brain/records'
-import { dayLogSlug, slugOfRef, stateKey } from '../../adapters/brain/recordRender'
+import {
+  dayLogSlug,
+  isoWeekKey,
+  slugOfRef,
+  stateKey,
+  weekLogSlug,
+} from '../../adapters/brain/recordRender'
 import type { DirtyRow } from '../../adapters/brain/syncStore'
 import { setSidecarBrain } from '../../adapters/brain/sidecar'
 import type { LearnedRule } from '../../domain/prefs'
@@ -563,5 +569,56 @@ describe('MEMORY S3 — the brain outbox', () => {
     expect(marks()).toEqual([])
     /* the device id is per install: a restore keeps it (events keep their own `by`) */
     expect(device()).toBe(id)
+  })
+
+  it('undo of a completion leaves the day page', async () => {
+    await boot()
+    await connect(SIDECAR)
+    useMew.getState().toggleComplete('b1')
+    const done = newest('completed')
+    const slug = dayLogSlug(done.dayKey, device())
+    await run(60_000)
+    expect(landed(SIDECAR.url, slug)).toMatchObject({ rec: 'events', events: [done] })
+
+    useMew.getState().toggleComplete('b1')
+    await run(60_000)
+
+    expect(landed(SIDECAR.url, slug)).toMatchObject({ rec: 'events', events: [] })
+    expect(marks()).toEqual([])
+  })
+
+  it('summary lands before day pages empty', async () => {
+    await boot()
+    await connect(SIDECAR)
+    const oldDay = '2026-03-25'
+    const oldBlock = {
+      ...DECK,
+      id: 'old-block',
+      title: 'Quarterly review',
+      dayKey: oldDay,
+    }
+    fakeDb.blocks.set(oldBlock.id, oldBlock)
+    useMew.setState({ blocks: [...useMew.getState().blocks, oldBlock] as never })
+    useMew.getState().toggleComplete(oldBlock.id)
+    const done = newest('completed')
+    const daySlug = dayLogSlug(oldDay, device())
+    await run(60_000)
+    expect(landed(SIDECAR.url, daySlug)).toMatchObject({ events: [done] })
+
+    h.sends.length = 0
+    vi.setSystemTime(new Date(2026, 5, 11, 0, 1))
+    useMew.getState().tick()
+    const summary = newest('weekly_summary')
+    const week = isoWeekKey(oldDay)
+    const summarySlug = weekLogSlug(week, device())
+    expect(summary.id).toBe(`ws:${week}:${device()}`)
+    expect(summary.summary).toMatchObject({ completed: 1 })
+    expect(memory().some((event) => event.id === done.id)).toBe(false)
+
+    await run(60_000)
+
+    expect(h.sends.map((send) => send.slug)).toEqual([summarySlug, daySlug])
+    expect(landed(SIDECAR.url, summarySlug)).toMatchObject({ events: [summary] })
+    expect(landed(SIDECAR.url, daySlug)).toMatchObject({ events: [] })
   })
 })

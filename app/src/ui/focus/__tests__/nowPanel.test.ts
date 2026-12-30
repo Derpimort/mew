@@ -59,6 +59,12 @@ describe('Now panel fields', () => {
     })
   })
 
+  it('names one mew in the singular', () => {
+    const done = { ...work, status: 'done' as const }
+    const model = nowPanelModel(liveNow([done], DAY, 23 * 60), 23 * 60)
+    expect(model.nextLine).toBe('1 mew today')
+  })
+
   it('describes past and future days by date with no live NOW or countdown', () => {
     for (const day of ['2026-09-14', '2026-09-18']) {
       const model = offDayPanelModel(
