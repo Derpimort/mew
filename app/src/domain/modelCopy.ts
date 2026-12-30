@@ -189,11 +189,12 @@ const repeats = (source: string, text: string) => repeatsIn(compared(source), co
     that is not plain words, whole; the invite's words written back are still the
     invite's). Otherwise (SEC 5d) words that repeat an invite in `blocks` take that
     invite's mark, as a new block's title does (markOf), and words of its own hold
-    none. */
+    none. `blocks` is the week the words are read against, always given: a missing
+    week would read every title as the owner's own. */
 export function titled(
   b: Block,
   title: string,
-  blocks: readonly Block[] = []
+  blocks: readonly Block[]
 ): Pick<Block, 'title' | 'takenFrom' | 'titleFrom'> {
   if ((b.takenFrom ?? b.titleFrom) != null && repeats(b.title, title))
     return { title, takenFrom: b.takenFrom, titleFrom: b.titleFrom }

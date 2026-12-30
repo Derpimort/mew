@@ -186,12 +186,16 @@ describe('threadCopy fails closed', () => {
 describe("titled: a new title keeps the mark of the invite's words while it repeats them", () => {
   const taken = { ...block('own', 'Quarterly planning review'), takenFrom: 'cal-work' }
   it('words written back keep it; words of its own drop it; an own block has none', () => {
-    expect(titled(taken, 'Quarterly planning review — prep')).toEqual({
+    expect(titled(taken, 'Quarterly planning review — prep', [taken])).toEqual({
       title: 'Quarterly planning review — prep',
       takenFrom: 'cal-work',
     })
-    expect(titled(taken, 'Prep for QPR')).toEqual({ title: 'Prep for QPR', takenFrom: undefined })
-    expect(titled(block('mine', 'Deep work'), 'Deep work, longer').takenFrom).toBeUndefined()
+    expect(titled(taken, 'Prep for QPR', [taken])).toEqual({
+      title: 'Prep for QPR',
+      takenFrom: undefined,
+    })
+    const mine = block('mine', 'Deep work')
+    expect(titled(mine, 'Deep work, longer', [mine]).takenFrom).toBeUndefined()
   })
 })
 
