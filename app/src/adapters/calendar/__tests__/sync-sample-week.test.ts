@@ -6,10 +6,14 @@
 
    The rule: a block is the sample's while it still reads as it was seeded.
    One the owner moved, resized, renamed or marked done is theirs and goes to
-   the calendar, and so does any block they add. A sample block an older
+   the calendar, and so does any block they add. A sample block an earlier
    build already pushed keeps its event: nothing comes off a calendar by
-   itself. The mark is the block's `sample` field (this change); a block
-   without it, as every build before this one wrote it, is the owner's.
+   itself.
+
+   A week an earlier MEW seeded carries no mark: 2026.9.0 and 2026.12.0 wrote
+   plain ids and no print. Their seed's blocks are the same code as this
+   one's, so the rows run 2026.9.0's own seed (domain/__tests__/seed2026_9.ts)
+   at its first run: what those releases wrote, not a copy of a shape.
 
    The calendar is a fake that keeps what it is sent, as in
    sync-past-weeks.test.ts: a listing gives the events inside the asked
@@ -23,6 +27,7 @@ import { NEW_CALENDAR_DEFAULTS, project } from '../../../domain/project'
 import { addDaysKey, dayKey } from '../../../domain/time'
 import type { Block, ConnectedCalendar, RoutingMatrix } from '../../../domain/types'
 import { seed } from '../../../state/seed'
+import { seed as seed2026_9 } from '../../../domain/__tests__/seed2026_9'
 
 /* the calendar as addGoogleCalendar adds it: two-way, every column busy */
 const CAL: ConnectedCalendar = {
@@ -120,12 +125,25 @@ function mew(cal: ReturnType<typeof fakeCalendar>, blocks: Block[]) {
   return { state, syncAt, edit }
 }
 
-/** the week as a build before this change wrote it: no block carries the mark */
-function unmarked(blocks: Block[]): Block[] {
-  return blocks.map((b) => {
-    const { sample: _mark, ...rest } = b as Block & { sample?: unknown }
-    return rest as Block
-  })
+/** the push an earlier build made of `blocks`: each event as its
+    createEvent made it, each ledger row as its plan wrote it (the hash is
+    title|day|start|end, sync.ts hashOf) */
+async function olderPush(cal: ReturnType<typeof fakeCalendar>, blocks: Block[], now: Date) {
+  const w = syncWindow(now)
+  const ledger: SyncEntry[] = []
+  for (const e of project(blocks, MATRIX, CAL.id)) {
+    if (e.dayKey < w.startKey || e.dayKey >= w.endKey) continue
+    const body = { ...e, mewBlockId: e.blockId }
+    const eventId = await cal.account.createEvent(CAL.id, body)
+    ledger.push({
+      id: `${e.blockId}:${CAL.id}`,
+      blockId: e.blockId,
+      calId: CAL.id,
+      eventId,
+      hash: `${e.title}|${e.dayKey}|${e.startMin}|${e.endMin}`,
+    })
+  }
+  return ledger
 }
 
 /** how many of the week's blocks the calendar would be shown at all: a row
@@ -194,17 +212,85 @@ describe('task 233: the sample week stays on this device', () => {
     })
   })
 
-  describe('a sample block an older build already pushed keeps its event (row 5)', () => {
-    /* the older build seeded the week without the mark and pushed it; this
-       build's start marks the same blocks (row 4, state/__tests__) */
-    async function olderBuildPushed() {
-      const { blocks } = seed(NOW)
+  describe('a week an earlier MEW seeded, with no mark (row 4)', () => {
+    /* first runs across the week and the day: which of the first day's
+       blocks the seed wrote as done depends on the hour */
+    it.each([
+      ['a Monday at 08:00', new Date(2026, 5, 8, 8, 0)],
+      ['a Wednesday at 09:40', new Date(2026, 5, 10, 9, 40)],
+      ['a Wednesday at 14:50', new Date(2026, 5, 10, 14, 50)],
+      ['a Sunday at 22:00', new Date(2026, 5, 14, 22, 0)],
+    ])('first run on %s: a sync later that day sends none of it', async (_, first) => {
+      const { blocks } = seed2026_9(first)
+      expect(
+        shown(blocks, first),
+        'the sample week holds blocks the calendar is shown'
+      ).toBeGreaterThan(2)
       const cal = fakeCalendar()
-      const m = mew(cal, unmarked(blocks))
-      await m.syncAt(NOW)
+      await mew(cal, blocks).syncAt(new Date(first.getTime() + 30 * 60_000))
+      expect(cal.holds(), 'blocks on the calendar').toEqual([])
+    })
+
+    it('the owner touched it: what they moved, renamed or marked done goes, the rest stays', async () => {
+      const { blocks } = seed2026_9(NOW)
+      const [moved, renamed, done] = blocks.filter((b) => b.status === 'open')
+      const cal = fakeCalendar()
+      const m = mew(cal, blocks)
+      m.edit(moved.id, { startMin: moved.startMin + 60, endMin: moved.endMin + 60 })
+      m.edit(renamed.id, { title: 'Contract review' })
+      m.edit(done.id, { status: 'done', completedAt: LATER.getTime() })
+      await m.syncAt(LATER)
+      expect(cal.holds(), 'exactly the three the owner changed').toEqual(
+        [moved.id, renamed.id, done.id].sort()
+      )
+    })
+
+    it('an owner’s own week that shares a block or two with the sample by chance goes whole', async () => {
+      /* the Monday seed's Wednesday gym and Thursday inbox sweep, to the minute */
+      const mine = (id: string, over: Partial<Block>): Block => ({
+        id,
+        title: '',
+        tag: 'private',
+        dayKey: dayKey(NOW),
+        startMin: 0,
+        endMin: 0,
+        protected: false,
+        status: 'open',
+        calendarRefs: [],
+        estimateSource: 'user',
+        ...over,
+      })
+      const week = [
+        mine('own-gym', { title: 'Gym', startMin: 17 * 60, endMin: 18 * 60 + 30, protected: true }),
+        mine('own-inbox', {
+          title: 'Inbox sweep',
+          tag: 'work',
+          dayKey: addDaysKey(dayKey(NOW), 1),
+          startMin: 9 * 60,
+          endMin: 10 * 60,
+        }),
+        mine('own-dentist', { title: 'Dentist', startMin: 15 * 60, endMin: 16 * 60 }),
+      ]
+      const cal = fakeCalendar()
+      await mew(cal, week).syncAt(NOW)
+      expect(cal.holds(), 'every block of the owner’s').toEqual([
+        'own-dentist',
+        'own-gym',
+        'own-inbox',
+      ])
+    })
+  })
+
+  describe('a sample block an earlier build already pushed keeps its event (row 5)', () => {
+    /* 2026.9.0 seeded the week and pushed it to the calendar the owner
+       connected; this build syncs next */
+    async function olderBuildPushed() {
+      const { blocks } = seed2026_9(NOW)
+      const cal = fakeCalendar()
+      const m = mew(cal, blocks)
+      m.state.ledger = await olderPush(cal, blocks, NOW)
       const pushed = cal.holds()
-      expect(pushed.length, 'the older build pushed the sample').toBe(shown(blocks, NOW))
-      m.state.blocks = blocks
+      expect(pushed.length, 'the earlier build pushed the sample').toBe(shown(blocks, NOW))
       return { cal, m, pushed, sent: cal.sent.created.length }
     }
 
@@ -238,6 +324,22 @@ describe('task 233: the sample week stays on this device', () => {
       expect(cal.holds(), 'the rest stay, that one stays off').toEqual(
         pushed.filter((id) => id !== taken.mewBlockId)
       )
+    })
+
+    it('a sample block the owner changed and then changed back: its event follows it back', async () => {
+      const { blocks } = seed(NOW)
+      const [b] = blocks.filter((x) => x.status === 'open')
+      const cal = fakeCalendar()
+      const m = mew(cal, blocks)
+      m.edit(b.id, { startMin: b.startMin + 60, endMin: b.endMin + 60 })
+      await m.syncAt(NOW)
+      expect(cal.holds(), 'the changed block went').toEqual([b.id])
+      m.edit(b.id, { startMin: b.startMin, endMin: b.endMin })
+      await m.syncAt(LATER)
+      expect(cal.sent.deleted, 'events deleted').toEqual([])
+      expect([...cal.events.values()], 'its event, where the block is again').toMatchObject([
+        { mewBlockId: b.id, dayKey: b.dayKey, startMin: b.startMin, endMin: b.endMin },
+      ])
     })
   })
 })

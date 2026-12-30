@@ -1,8 +1,9 @@
 /* Task 233 (DATA SAFETY), through the REAL store: the sample week stays on
-   this device. The start that seeds a first run marks the sample; a profile
-   seeded by a build before this change, its week still the untouched sample,
-   is marked at its next start; and connecting a calendar while the sample
-   stands says, in one line, what stays here and what goes there.
+   this device. The week a first run's start seeds sends nothing; a week an
+   earlier MEW seeded, which carries no mark, sends nothing after this
+   build's start either, except what the owner changed; and connecting a
+   calendar while the sample stands says, in one line, what stays here and
+   what goes there.
 
    Each week is read through the push plan a sync runs (planPush), for a
    Google calendar just connected (NEW_CALENDAR_DEFAULTS, every column busy),
@@ -18,6 +19,7 @@ import { NEW_CALENDAR_DEFAULTS } from '../../domain/project'
 import { dayKey } from '../../domain/time'
 import type { Block, ConnectedCalendar, RoutingMatrix } from '../../domain/types'
 import { seed } from '../seed'
+import { seed as seed2026_9 } from '../../domain/__tests__/seed2026_9'
 import { printWeek, untouchedSeed } from '../seedPrint'
 import {
   aiAdapterMock,
@@ -93,7 +95,7 @@ describe('task 233: the sample week stays on this device', () => {
     expect(sentFrom([...fakeDb.blocks.values()]), 'sent from the week on disk').toEqual([])
   })
 
-  it('a profile seeded before this change, its week still the untouched sample: its next start marks it, and it sends nothing (row 4)', async () => {
+  it('a profile this RC seeded before the mark, its week still the untouched sample: after its next start it sends nothing (row 4)', async () => {
     const s = seed(WED)
     const older = unmarked(s.blocks)
     const print = printWeek(older)
@@ -116,10 +118,30 @@ describe('task 233: the sample week stays on this device', () => {
     expect(live(st.blocks), 'the sample week holds blocks').toBeGreaterThan(5)
     expect(sentFrom(st.blocks), 'sent from the week').toEqual([])
     expect(sentFrom([...fakeDb.blocks.values()]), 'sent from the week on disk').toEqual([])
-    /* the mark is MEW's, not the owner's: the week still reads as the
-       untouched sample, so the backup hold and the brain's gate stand */
+    /* the week still reads as the untouched sample, so the backup hold and
+       the brain's gate stand */
     expect(st.settings.seedPrint, 'the seed’s print').toBe(print)
     expect(untouchedSeed(st.settings.seedPrint, st), 'still the untouched sample').toBe(true)
+  })
+
+  it('a profile 2026.9.0 seeded, the owner having moved one of its blocks: after this build’s start only that block goes (row 4)', async () => {
+    const s = seed2026_9(WED)
+    const [moved] = s.blocks.filter((b) => b.status === 'open')
+    const blocks = s.blocks.map((b) =>
+      b.id === moved.id ? { ...b, startMin: b.startMin + 60, endMin: b.endMin + 60 } : b
+    )
+    await freshStore(useMew, {
+      at: WED,
+      blocks,
+      memory: s.memory,
+      settings: { sustenance: 'off' } as never,
+      pristine,
+    })
+    await run()
+    const st = useMew.getState()
+    expect(live(st.blocks), 'the sample week holds blocks').toBeGreaterThan(5)
+    expect(sentFrom(st.blocks), 'sent from the week').toEqual([moved.id])
+    expect(sentFrom([...fakeDb.blocks.values()]), 'sent from the week on disk').toEqual([moved.id])
   })
 
   describe('connecting a calendar (row 6)', () => {
