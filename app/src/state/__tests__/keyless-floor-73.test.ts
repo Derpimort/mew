@@ -364,7 +364,8 @@ describe('ruling 3988: a bare hour is a guess, and the other half of the day is 
 describe('round of #287 (round-287.md, items 2, 3 and 5)', () => {
   const receipt = () => mewSaid().find((m) => m.body.startsWith('Done — '))!.body
 
-  /* fitness is health since #298 (ruling 4309, round-299 R1); the other two are life */
+  /* fitness is health at the root (ruling 4309, round-299 R1): one tag whether
+     or not a rule names it; the other two are life */
   it.each([
     ['block fitness 2pm to 3:30pm friday', 'fitness', 'health'],
     ['block partner time on june 15 at 18:00 for 1h', 'partner time', 'private'],
