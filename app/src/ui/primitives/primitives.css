@@ -233,6 +233,12 @@
   background: var(--teal);
   color: var(--on-acc);
 }
+/* a calendar tap waiting for its chunk (PERF 7): the card's chunk controls
+   read as held until it acts */
+.vis-chip[aria-busy='true'] {
+  cursor: progress;
+  opacity: 0.6;
+}
 
 .keyfield {
   font-family: 'JetBrains Mono', monospace;
@@ -981,4 +987,14 @@
   display: flex;
   align-items: center;
   max-width: 100%;
+}
+/* DATA-SAFETY m2: what the restore picker said, in a tinted chip under its row */
+.restore-note {
+  margin: 0 0 8px;
+  padding: 7px 10px;
+  border-radius: 8px;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--ink);
+  background: color-mix(in srgb, var(--gold) 10%, transparent);
 }

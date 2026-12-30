@@ -13,6 +13,7 @@ import {
 } from 'react'
 import {
   brainIsOn,
+  livedMemory,
   mewBrain,
   mewBrainMissed,
   RESTORE_WAITS,
@@ -20,9 +21,6 @@ import {
   useMew,
   type SidecarStatus,
 } from '../../state/store'
-import { NOT_LOADED } from '../../state/firstUse'
-import { reloadMew } from '../../state/reloadMew'
-import { writesSettled } from '../../state/pendingWrites'
 import {
   DEFAULT_SETTINGS,
   type PetId,
@@ -49,6 +47,9 @@ import {
   type KeptRuleRows,
 } from '../components/memoryRecords'
 import { brainRecordsStatus, brainRecordsWanted, onBrainRecordsStatus } from '../../state/brainSync'
+import { NOT_LOADED } from '../../state/firstUse'
+import { reloadMew } from '../../state/reloadMew'
+import { writesSettled } from '../../state/pendingWrites'
 import { memoryConsole } from '../../domain/console'
 import { ApiKeySetupFlow } from '../components/ApiKeySetupFlow'
 import { keySetupView } from '../components/apiKeySetup'
@@ -224,7 +225,7 @@ export function SettingsPage() {
    MEW's own insight lines underneath. Appears only once the memory has
    something honest to show. */
 function PatternsCard() {
-  const memory = useMew((s) => s.memory)
+  const memory = useMew(livedMemory) // task 103: the history read through the rules
   const nowMs = useMew((s) => s.nowMs)
   const pal = usePetPalette()
   const insights = useMemo(() => {
@@ -268,7 +269,7 @@ function PatternsCard() {
    (#287), placed by the memory/brain section. The skin itself (NoticedCard)
    is pure and headless-testable; this only feeds it the presenter output. */
 function NoticedFromStore() {
-  const memory = useMew((s) => s.memory)
+  const memory = useMew(livedMemory) // task 103: the history read through the rules
   const nowMs = useMew((s) => s.nowMs)
   const card = useMemo(() => {
     const now = new Date(nowMs)
@@ -284,6 +285,7 @@ function NoticedFromStore() {
    presenter, and passes the tools-only edit/forget actions down. The console skin (MemoryConsole) stays headless-testable. */
 function MemoryConsoleFromStore() {
   const memory = useMew((s) => s.memory)
+  const lived = useMew(livedMemory) // task 103: insights and energy read through the rules
   const nowMs = useMew((s) => s.nowMs)
   /* #71: the applied rulebook — brain-only rules join (marked) once a brain answers */
   const settings = useMew((s) => s.settings)
@@ -307,15 +309,15 @@ function MemoryConsoleFromStore() {
       : undefined
   const data = useMemo(() => {
     const now = new Date(nowMs)
-    const agg = aggregates(memory, now)
-    const insights = computeInsights(memory, agg, now)
+    const agg = aggregates(lived, now)
+    const insights = computeInsights(lived, agg, now)
     return memoryConsole({
       events: memory,
       ...standingRulebook({ memory, settings, brainPrefs }),
       insights,
-      energy: energyProfile(memory, agg, now), // #15: the band × task-type rows
+      energy: energyProfile(lived, agg, now), // #15: the band × task-type rows
     })
-  }, [memory, nowMs, settings, brainPrefs])
+  }, [memory, lived, nowMs, settings, brainPrefs])
   /* MEMORY S6: rules a delete in the brain let go in the last 30 days,
      offered back; read again whenever memory changes (a sync can add one) */
   const loadKept = useMew((s) => s.keptRules)
@@ -522,8 +524,25 @@ function CalendarsCard() {
   const syncing = useMew((s) => s.syncing)
   const lastSyncAt = useMew((s) => s.lastSyncAt)
   const syncError = useMew((s) => s.syncError)
+  const calendarReload = useMew((s) => s.calendarReload)
+  /* a tap waiting for the calendar chunk: the chunk's controls wait with
+     it, so a second tap starts nothing (PERF 7 round 3). aria-disabled and a
+     click that does nothing, where `disabled` would send keyboard focus from
+     the pressed control to the page (review round 3, Y1) */
+  const landing = useMew((s) => s.calendarLanding)
+  const warmCalendar = useMew((s) => s.warmCalendar)
   const [editing, setEditing] = useState<string | null>(null)
   const [askClientId, setAskClientId] = useState(false)
+
+  /* PERF 7: the card's taps run in the calendar chunk; opening the card is
+     their first use, so it asks for the chunk now */
+  useEffect(() => {
+    void warmCalendar()
+  }, [warmCalendar])
+  /* a tap, a connect or a sync that found the chunk cut off says so here,
+     whole, with the chip; a sync's own hiccup stays on the status line */
+  const reloadLine = calendarReload ?? (syncError === NOT_LOADED.calendarSync ? syncError : null)
+  const hiccup = syncError === NOT_LOADED.calendarSync ? null : syncError
 
   const todayKey = dayKey(new Date(nowMs))
   const hasLive = settings.calendars.some((c) => c.kind === 'live')
@@ -608,7 +627,9 @@ function CalendarsCard() {
                     key={t}
                     type="button"
                     className={'vis-chip ' + VIS_CLASS[v]}
-                    onClick={() => cycleVisibility(c.id, t)}
+                    onClick={() => !landing && cycleVisibility(c.id, t)}
+                    aria-disabled={landing || undefined}
+                    aria-busy={landing || undefined}
                     title="click to cycle details → busy → hidden"
                   >
                     {VIS_LABEL[v]}
@@ -704,7 +725,9 @@ function CalendarsCard() {
               <button
                 type="button"
                 className="vis-chip det"
-                onClick={() => cycleDefaultTag(editing)}
+                onClick={() => !landing && cycleDefaultTag(editing)}
+                aria-disabled={landing || undefined}
+                aria-busy={landing || undefined}
               >
                 {editingCal.defaultTag ?? 'work'}
               </button>
@@ -727,9 +750,12 @@ function CalendarsCard() {
                 type="button"
                 className="vis-chip hid"
                 onClick={() => {
+                  if (landing) return
                   disconnectCalendar(editing)
                   setEditing(null)
                 }}
+                aria-disabled={landing || undefined}
+                aria-busy={landing || undefined}
               >
                 {editingCal.kind === 'import' ? 'remove import' : 'disconnect'}
               </button>
@@ -800,7 +826,9 @@ function CalendarsCard() {
               key={c.id}
               type="button"
               className="vis-chip det"
-              onClick={() => addGoogleCalendar(c)}
+              onClick={() => !landing && addGoogleCalendar(c)}
+              aria-disabled={landing || undefined}
+              aria-busy={landing || undefined}
             >
               + {c.summary}
               {c.readOnly ? ' (ro)' : ''}
@@ -857,15 +885,15 @@ function CalendarsCard() {
           <span
             style={{
               marginLeft: 'auto',
-              color: needsReconnect || syncError ? 'var(--ice)' : 'var(--faint)',
+              color: needsReconnect || hiccup ? 'var(--ice)' : 'var(--faint)',
             }}
           >
             {syncing
               ? 'syncing…'
               : needsReconnect
                 ? 'sync paused — google needs a fresh sign-in'
-                : syncError
-                  ? `sync hiccup: ${syncError.slice(0, 40)}`
+                : hiccup
+                  ? `sync hiccup: ${hiccup.slice(0, 40)}`
                   : lastSyncAt
                     ? `synced ${fmtTime(minOfDay(new Date(lastSyncAt)))}`
                     : 'sync pending…'}
@@ -880,6 +908,28 @@ function CalendarsCard() {
           >
             {connecting ? 'opening google sign-in…' : 'reconnect'}
           </Button>
+        )}
+      </div>
+      {/* the live region stays mounted, so a line that arrives in it is read */}
+      <div role="status">
+        {reloadLine && (
+          <div
+            data-calendar-reload
+            style={{
+              marginTop: 12,
+              display: 'flex',
+              gap: 10,
+              alignItems: 'center',
+              flexWrap: 'wrap',
+              fontSize: 12.5,
+              color: 'var(--ice)',
+            }}
+          >
+            <span style={{ flex: '1 1 260px' }}>{reloadLine}</span>
+            <Button variant="ghost" size="md" onClick={() => void reloadMew(writesSettled)}>
+              reload MEW
+            </Button>
+          </div>
         )}
       </div>
     </div>
@@ -1362,7 +1412,9 @@ export function PrivacyModelCard() {
   const settings = useMew((s) => s.settings)
   const updateSettings = useMew((s) => s.updateSettings)
   const exportData = useMew((s) => s.exportData)
-  const importData = useMew((s) => s.importData)
+  const restoreFile = useMew((s) => s.restoreFile)
+  /* DATA-SAFETY m2: what the restore picker said, shown where the tap was */
+  const [restoreNote, setRestoreNote] = useState<string | null>(null)
   /* PERF 6 G1: a restore that waits for its way back says so on its row */
   const restoreWait = useMew((s) => s.restoreWait)
   const brainSidecar = useMew((s) => s.brainSidecar)
@@ -1794,11 +1846,18 @@ export function PrivacyModelCard() {
             onChange={async (e) => {
               const f = e.target.files?.[0]
               e.target.value = ''
-              if (f) await importData(await f.text())
+              if (!f) return
+              setRestoreNote(null)
+              setRestoreNote(await restoreFile(await f.text().catch(() => null)))
             }}
           />
         </span>
       </SetRow>
+      {restoreNote && (
+        <p className="restore-note" role="status">
+          {restoreNote}
+        </p>
+      )}
       {restoreWait && (
         <div className="set-row fit" role="status" data-restore-wait={restoreWait}>
           <div className="rx">
