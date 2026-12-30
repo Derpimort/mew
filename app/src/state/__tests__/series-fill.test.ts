@@ -339,13 +339,20 @@ describe("task 186: the first start's fill says what it added", () => {
     'A series from before this update now runs through Monday 7 June 2027, with ten more blocks.'
   const fillLines = () =>
     useMew.getState().chat.filter((m) => m.choices?.some((c) => c.id === 'end-fill'))
-  const boot = (blocks: Block[], seriesFill?: Record<string, { from: string; through: string }>) =>
-    freshStore(useMew, {
+  /* the line's words ride the planner chunk, which hydrate loads */
+  const boot = async (
+    blocks: Block[],
+    seriesFill?: Record<string, { from: string; through: string }>
+  ) => {
+    await freshStore(useMew, {
       at: MON,
       blocks: [desk, ...blocks],
       settings: { sustenance: 'off', ...(seriesFill ? { seriesFill } : {}) },
       pristine,
     })
+    await vi.dynamicImportSettled()
+    await settle((ms) => vi.advanceTimersByTime(ms))
+  }
   const say = async (text: string) => {
     await useMew.getState().speak(text)
     await settle((ms) => vi.advanceTimersByTime(ms))
@@ -410,11 +417,16 @@ describe("task 186: the first start's fill says what it added", () => {
     expect(said).toBe('Ended where it was: ten blocks came off, and "undo that" brings them back.')
     await startAt(WEEKS(3))
     expect(gymDays().at(-1)).toBe(keyIn(42))
-    /* a second tap finds nothing left to take off */
-    await useMew.getState().pickChoice(line.id, 'end-fill')
+  })
+
+  it('a tap after the added blocks came off another way says the week stays as it is', async () => {
+    await boot(madeAgo(10))
+    useMew.setState({ blocks: useMew.getState().blocks.filter((b) => b.dayKey <= keyIn(42)) })
+    await useMew.getState().pickChoice(fillLines()[0].id, 'end-fill')
     expect(useMew.getState().chat.at(-1)!.body).toBe(
       'Those blocks are off your week already, so it stays as it is.'
     )
+    expect(gymDays().at(-1)).toBe(keyIn(42))
   })
 
   it('"undo that" right after the tap brings the ten back', async () => {

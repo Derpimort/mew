@@ -3,8 +3,16 @@
    it), so the words cost the first paint nothing; while the chunk is out the
    store says a count. Pure. */
 
-import { ghostOf, previewOf, type GhostBlock } from './preview'
-import { dayWord, fmtDowLong, fmtShortDate, fmtShortDateFrom, fmtTime } from './time'
+import { ghostOf, noChangePreview, previewOf, type GhostBlock } from './preview'
+import {
+  dayInWords,
+  dayWord,
+  fmtDowLong,
+  fmtShortDate,
+  fmtShortDateFrom,
+  fmtTime,
+  spell,
+} from './time'
 import { isAllDay, isBackground, isFixedTime, overlaps, resolveRemoval } from './week'
 import type { Block, ChatChoice, PlannableHours, PrefPayload } from './types'
 
@@ -421,3 +429,38 @@ export function seriesMove(
     line: clashMoved(c),
   }
 }
+
+/** Task 186: the line the first start that fills a series an older MEW made
+    says once: how many series and blocks, through which day, and its one tap
+    (`id`), whose preview names the blocks that come off. */
+export function fillLine(
+  fresh: Block[],
+  todayKey: string,
+  id: string
+): { body: string; choices: ChatChoice[] } {
+  const k = new Set(fresh.map((b) => b.recurringBlockId)).size
+  const n = fresh.length
+  const last = fresh.reduce((d, b) => (b.dayKey > d ? b.dayKey : d), todayKey)
+  const end = k === 1 ? 'end it where it was' : 'end them where they were'
+  return {
+    body: `${k === 1 ? 'A series' : `${spell(k)} series`} from before this update now ${k === 1 ? 'runs' : 'run'} through ${dayInWords(last, todayKey, true)}, with ${spell(n)} more block${n === 1 ? '' : 's'}.`,
+    choices: [
+      {
+        id,
+        label: end,
+        reply: end,
+        lasting: true,
+        preview: {
+          ...noChangePreview(todayKey),
+          touches: fresh.map((b) => ({ blockId: b.id, label: 'comes off' })),
+        },
+      },
+    ],
+  }
+}
+
+/** Task 186: what that tap says when `n` blocks came off. */
+export const endFillLine = (n: number) =>
+  n
+    ? `Ended where it was: ${spell(n)} block${n === 1 ? '' : 's'} came off, and "undo that" brings ${n === 1 ? 'it' : 'them'} back.`
+    : 'Those blocks are off your week already, so it stays as it is.'
