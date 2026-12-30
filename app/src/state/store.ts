@@ -653,22 +653,23 @@ type BackupLines = (typeof import('./backupCare'))['backupLines']
 
 /** The backup chunk once it is in; null when it did not arrive. */
 const withBackupCare = () => backupCare.load()
+/** The same, and when it did not arrive the reload line says so. */
+const backupCareOrSay = () =>
+  withBackupCare().then((care) => {
+    if (!care) useMew.getState().noteNotLoaded(NOT_LOADED.backupLines)
+    return care
+  })
 /** Task 77 (H8): a way-back row another tab shows asks for its words (they
     ride the backup chunk); true once they are in. When the chunk did not
     arrive the row keeps its own words, and the reload line says so. */
-export const wayBackWords = () =>
-  withBackupCare().then((care) => {
-    if (!care) useMew.getState().noteNotLoaded(NOT_LOADED.backupLines)
-    return !!care
-  })
+export const wayBackWords = () => backupCareOrSay().then((care) => !!care)
 
 /** Post the line `make` writes from the backup lines (sayBackup's
     `settled` as there). When their chunk did not arrive, the reload line goes
     in its place, with its "reload MEW" chip (lazy-load rule 7). */
 async function sayBackupLine(make: (lines: BackupLines) => ChatMessage, settled?: string) {
-  const care = await withBackupCare()
+  const care = await backupCareOrSay()
   if (care) sayBackup(make(care.backupLines), settled)
-  else useMew.getState().noteNotLoaded(NOT_LOADED.backupLines)
 }
 
 /** DS-1: the restore offer, or with `retry` the one tap that tries a backup
@@ -1090,13 +1091,16 @@ export function wayBackHere(
   words = backupCare.ready()?.wayBackBody
 ): ChatMessage {
   if (!held.web || !msg.choices?.length) return msg
+  /* a restore's copy: the last one, or the one kept before it (task 197) */
+  const copyHere = (id: string, prefix: string) =>
+    [held.restore, held.earlier].includes(id.slice(prefix.length))
   const servedHere = (id: string) =>
     id.startsWith(BRING_BACK)
       ? held.putBack === id.slice(BRING_BACK.length)
       : id.startsWith(SET_ASIDE)
-        ? [held.restore, held.earlier].includes(id.slice(SET_ASIDE.length))
+        ? copyHere(id, SET_ASIDE)
         : id.startsWith(PUT_BACK)
-          ? [held.restore, held.earlier].includes(id.slice(PUT_BACK.length))
+          ? copyHere(id, PUT_BACK)
           : true
   const gone = msg.choices.filter((c) => !servedHere(c.id))
   if (!gone.length) return msg
@@ -1208,9 +1212,9 @@ async function snapshotFor(
   which: 'restore' | 'put-back' = 'restore'
 ): Promise<RestoreSnapshot | 'unread' | null> {
   const snap = await readSnapshot(id, held, which)
-  if (which !== 'restore' || (snap && snap !== 'unread')) return snap
-  const kept = await readSnapshot(id, useMew.getState().restoreEarlier, 'earlier')
-  return kept && kept !== 'unread' ? kept : (snap ?? kept)
+  return which === 'restore' && (!snap || snap === 'unread')
+    ? ((await readSnapshot(id, useMew.getState().restoreEarlier, 'earlier')) ?? snap)
+    : snap
 }
 async function readSnapshot(
   id: string,
@@ -3864,11 +3868,9 @@ export const useMew = create<MewState>((set, get) => {
     /* the message keeps its words and gives up those options: nothing is
        offered here, so the two builders stay the only way options are given.
        Task 197: a restore's line can offer an earlier restore's way back
-       too, and that one stays */
-    const left = msg.choices.filter(
-      (c) => ![PUT_BACK, SET_ASIDE, BRING_BACK].some((p) => c.id === `${p}${id}`)
-    )
-    if (left.length === msg.choices.length) return
+       too, and that one stays. A way back's chip ends with its copy's id,
+       after the prefix's dash (a uid carries none). */
+    const left = msg.choices.filter((c) => !c.id.endsWith(`-${id}`))
     const { choices: _gone, ...rest } = msg
     const updated: ChatMessage = left.length ? { ...rest, choices: left } : rest
     set((s) => ({ chat: s.chat.map((m) => (m.id === msgId ? updated : m)) }))
@@ -4282,22 +4284,12 @@ export const useMew = create<MewState>((set, get) => {
        Task 197: so does an earlier restore's still offered, kept first by
        the backup chunk (backupCare.keepEarlier, with its words and chip);
        with that chunk out the restore waits, and the reload line says so */
-    const chat = (before.chat ?? []) as ChatMessage[]
-    const offers = chat.some((m) => m.choices?.some((c) => c.id.startsWith(PUT_BACK)))
-    const care = offers ? await withBackupCare() : null
-    if (offers && !care) {
-      get().noteNotLoaded(NOT_LOADED.backupLines)
-      return 'not-here'
-    }
-    const earlier = await care
-      ?.keepEarlier(chat, {
-        restore: was,
-        earlier: get().restoreEarlier,
-        hold: (copy) => set({ restoreEarlier: copy }),
-        brought: kept ? records.keepBrought : null,
-      })
-      .catch(() => false as const)
-    const wrote = earlier === false ? false : await writeRestoreSnapshot(snapshot)
+    const chat = before.chat as ChatMessage[] | undefined
+    const offers = chat?.some((m) => m.choices?.some((c) => c.id.startsWith(PUT_BACK)))
+    const care = offers ? await backupCareOrSay() : null
+    if (offers && !care) return 'not-here'
+    const earlier = await care?.keepEarlier(chat, get, set, kept && records.keepBrought)
+    const wrote = earlier !== false && (await writeRestoreSnapshot(snapshot))
     if (wrote === false) return desktopShellLoaded() ? 'copy-waits' : 'needs-reload'
     set({ restoreSnapshot: { id, json: snapshot } })
     /* SEC 2: what of the backup's this device keeps its own of, for the line */

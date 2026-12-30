@@ -39,16 +39,9 @@ const log = logger.withContext('store')
 
 /** A way back's copy as a tab holds it: its id, and the copy itself. */
 type Copy = { id: string; json: string }
-/** Task 197: what keepEarlier reads and keeps through (store.ts restoreNow) */
-export interface EarlierDoor {
-  /** the last restore's copy this tab holds, and the one kept before it */
-  restore: Copy | null
-  earlier: Copy | null
-  /** keep `copy` in this tab's memory as the earlier one (restoreEarlier) */
-  hold(copy: Copy): void
-  /** with brain records on: what the last restore brought, kept for `id` */
-  brought: ((id: string) => Promise<void>) | null
-}
+/** Task 197: the two copies this tab holds (store.ts MewState): the last
+    restore's, and the one kept before it */
+type HeldCopies = { restoreSnapshot: Copy | null; restoreEarlier: Copy | null }
 /* store.ts's chip for a restore's way back, by the copy's id (PUT_BACK) */
 const PUT_BACK = 'put-back-'
 const EARLIER = 'put back the earlier copy'
@@ -61,16 +54,20 @@ const EARLIER = 'put back the earlier copy'
     with the chat), or its chips leave the chat; on the web, also with the
     tab, as every way back there. Of three in a row, the middle copy goes
     with the third, as an unanswered way back went before. With brain
-    records on, what the last restore brought is kept for it too, so its
-    put-back lets go of every restore's pages since. Gives the words and the
-    chip for the later restore's line; null when none is offered; false when
-    the copy could not be kept, and the restore then waits, as for its own. */
+    records on (`brought`), what the last restore brought is kept for it
+    too, so its put-back lets go of every restore's pages since. `get` and
+    `set` are the store's own, for the copies this tab holds. Gives the
+    words and the chip for the later restore's line; null when none is
+    offered; false when the copy could not be kept (the disk took none, or
+    MEW's desktop side is out), and the restore then waits, as for its own. */
 export async function keepEarlier(
-  chat: readonly ChatMessage[],
-  door: EarlierDoor
+  chat: readonly ChatMessage[] | undefined,
+  get: () => HeldCopies,
+  set: (held: { restoreEarlier: Copy }) => void,
+  brought: ((id: string) => Promise<void>) | false
 ): Promise<{ words: string; choice: ChatChoice } | null | false> {
   const offered = new Set(
-    chat.flatMap((m) =>
+    (chat ?? []).flatMap((m) =>
       (m.choices ?? []).flatMap((c) =>
         c.id.startsWith(PUT_BACK) ? [c.id.slice(PUT_BACK.length)] : []
       )
@@ -79,7 +76,9 @@ export async function keepEarlier(
   /* a copy and its id, held here or read from its file; one that does not
      parse is no way back (its tap says so), and it is replaced as before */
   const copyOf = async (which: 'restore' | 'earlier'): Promise<Copy | null> => {
-    const json = door[which]?.json ?? (await readRestoreSnapshot(which))
+    const json =
+      get()[which === 'restore' ? 'restoreSnapshot' : 'restoreEarlier']?.json ??
+      (await readRestoreSnapshot(which))
     try {
       const id =
         json && (JSON.parse(json) as { restoreSnapshot?: { id?: string } }).restoreSnapshot?.id
@@ -88,24 +87,29 @@ export async function keepEarlier(
       return null
     }
   }
-  const last = offered.size ? await copyOf('restore') : null
-  /* the kept copy is read only when a chip offers a copy the last one is
-     not, so a file the chat no longer offers never holds a restore up */
-  const kept = [...offered].some((o) => o !== last?.id) ? await copyOf('earlier') : null
-  const keep = kept && offered.has(kept.id) ? kept : last && offered.has(last.id) ? last : null
-  if (!keep) return null
-  if (keep === last) {
-    if ((await writeRestoreSnapshot(keep.json, 'earlier')) === false) return false
-    door.hold(keep)
-  }
-  /* one the ledger does not take leaves the brain's part as a restore made
-     while the brain is out leaves it */
-  await door
-    .brought?.(keep.id)
-    .catch((err: unknown) => log.warn('restore/earlier', { note: 'its brain pages may stay' }, err))
-  return {
-    words: backupLines.earlierKept(isTauri() ? restoreSnapshotPath('earlier') : null),
-    choice: { id: `${PUT_BACK}${keep.id}`, label: EARLIER, reply: EARLIER, lasting: true },
+  try {
+    const last = offered.size ? await copyOf('restore') : null
+    /* the kept copy is read only when a chip offers a copy the last one is
+       not, so a file the chat no longer offers never holds a restore up */
+    const kept = [...offered].some((o) => o !== last?.id) ? await copyOf('earlier') : null
+    const keep = kept && offered.has(kept.id) ? kept : last && offered.has(last.id) ? last : null
+    if (!keep) return null
+    if (keep === last) {
+      if ((await writeRestoreSnapshot(keep.json, 'earlier')) === false) return false
+      set({ restoreEarlier: keep })
+    }
+    /* one the ledger does not take leaves the brain's part as a restore
+       made while the brain is out leaves it */
+    if (brought)
+      await brought(keep.id).catch((err: unknown) =>
+        log.warn('restore/earlier', { note: 'its brain pages may stay' }, err)
+      )
+    return {
+      words: backupLines.earlierKept(isTauri() ? restoreSnapshotPath('earlier') : null),
+      choice: { id: `${PUT_BACK}${keep.id}`, label: EARLIER, reply: EARLIER, lasting: true },
+    }
+  } catch {
+    return false
   }
 }
 

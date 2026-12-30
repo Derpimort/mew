@@ -10,10 +10,42 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { aiAdapterMock, brainMock, fakeDb, notifyMock, storageMock } from './storeHarness'
 
-/* a desktop whose Documents/MEW holds a backup from an earlier install */
-const disk = vi.hoisted(() => ({ backup: null as string | null }))
+/* a desktop whose Documents/MEW holds a backup from an earlier install;
+   `tables`: an export and an import that read and write the tables (task
+   197's row: a restore reads the chat for the way back it still offers) */
+const disk = vi.hoisted(() => ({ backup: null as string | null, tables: false }))
 
-vi.mock('../../adapters/storage', () => storageMock())
+vi.mock('../../adapters/storage', () => {
+  const real = storageMock()
+  const tables = ['blocks', 'captures', 'chat', 'memory'] as const
+  return {
+    ...real,
+    createDexieStorage: () => {
+      const base = real.createDexieStorage()
+      return {
+        ...base,
+        exportJson: async () =>
+          disk.tables
+            ? JSON.stringify({
+                blocks: [...fakeDb.blocks.values()],
+                captures: [...fakeDb.captures.values()],
+                chat: fakeDb.chatAsc(),
+                memory: [...fakeDb.memory.values()],
+                settings: fakeDb.settings,
+              })
+            : base.exportJson(),
+        importJson: async (json: string) => {
+          if (!disk.tables) return base.importJson()
+          const state = JSON.parse(json) as Record<(typeof tables)[number], { id: string }[]>
+          for (const t of tables) {
+            fakeDb[t].clear()
+            for (const row of state[t] ?? []) fakeDb[t].set(row.id, row)
+          }
+        },
+      }
+    },
+  }
+})
 vi.mock('../../adapters/notify', () => notifyMock())
 vi.mock('../../adapters/brain/gbrainHttp', () => brainMock())
 vi.mock('../../adapters/model/aiAdapter', () => aiAdapterMock())
@@ -63,6 +95,7 @@ beforeEach(async () => {
   chunk.failAll = false
   fakeDb.reset()
   disk.backup = JSON.stringify({ blocks: [], captures: [], chat: [], memory: [] })
+  disk.tables = false
   ;({ useMew } = await import('../store'))
 })
 afterEach(() => {
@@ -167,6 +200,7 @@ describe('#291 J7 — the backup chunk, cold', () => {
      it out, a later restore waits, so the first way back stays whole */
   it("a second restore while the first one's way back is offered, with the chunk out: nothing imports, the reload line says so, and the next try keeps the first way back", async () => {
     disk.backup = null
+    disk.tables = true
     const backup = (title: string) =>
       JSON.stringify({
         blocks: [
