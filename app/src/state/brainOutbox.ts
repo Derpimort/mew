@@ -398,7 +398,12 @@ export function createBrainOutbox(deps: BrainSyncDeps): BrainSync {
           present.delete(change.slug)
           continue
         }
-        const record = parseRecord(page.body ?? '')
+        const record = parseRecord(page.body ?? '', (code) => {
+          if (code === 'record/set-aside')
+            log.warn('brain-outbox/read', {
+              note: 'one log page read as the rows that belong to it; the rest stayed aside',
+            })
+        })
         const expected = day ? 'events' : 'weekly_summary'
         if (
           record?.rec === expected &&
@@ -462,6 +467,31 @@ export function createBrainOutbox(deps: BrainSyncDeps): BrainSync {
       await takeNewId(key, device, remote)
       return undefined
     }
+    /* EVENT ORIGIN 3': a row is this device's own because it was made
+       here, never because another device's page names this device in its
+       `by`. Such a row joins only when this device holds it already; an own
+       event that this device dropped comes back through a restored mark,
+       which carries it (MERGED DAY RULES d). A week's summary also joins
+       while this device has no weekly page of its own for that week: an
+       adopter folded that week for it (FOLD RULES i). */
+    const held = new Set(
+      deps
+        .memory()
+        .filter((event) => isDayEvent(event) || event.kind === 'weekly_summary')
+        .map((event) => event.id)
+    )
+    const ownWeeks = new Set(
+      remote.flatMap((record) =>
+        record.rec === 'weekly_summary' && record.by === device ? [record.period] : []
+      )
+    )
+    const readable = remote.map((record): MemRecord => {
+      if (record.rec !== 'events' && record.rec !== 'weekly_summary') return record
+      if (record.by === device) return record
+      if (record.rec === 'weekly_summary' && !ownWeeks.has(record.period)) return record
+      const events = record.events.filter((event) => event.by !== device || held.has(event.id))
+      return events.length === record.events.length ? record : { ...record, events }
+    })
     const marks = await s.eventMarks()
     const queued = new Set((await s.dirty(key)).map((row) => row.slug))
     let changed = false
@@ -482,7 +512,7 @@ export function createBrainOutbox(deps: BrainSyncDeps): BrainSync {
         marks: marks.filter((mark) => mark.day === day),
       }
       const events = mergedEvents([
-        ...remote.filter((record) => record.rec === 'events' && record.period === day),
+        ...readable.filter((record) => record.rec === 'events' && record.period === day),
         local,
       ])
       changed = (await deps.mergeEvents?.(day, events)) === true || changed
@@ -518,7 +548,7 @@ export function createBrainOutbox(deps: BrainSyncDeps): BrainSync {
           .filter((event) => event.kind === 'weekly_summary' && isoWeekKey(event.dayKey) === week),
       }
       const summaries = mergedEvents([
-        ...remote.filter((record) => record.rec === 'weekly_summary' && record.period === week),
+        ...readable.filter((record) => record.rec === 'weekly_summary' && record.period === week),
         local,
       ])
       changed = (await deps.mergeSummaries?.(week, summaries)) === true || changed

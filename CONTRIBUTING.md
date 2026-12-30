@@ -224,9 +224,19 @@ These are enforced in review and encoded in the types where possible. From
 4. **Keys never leave the device.** Keys and tokens stay on-device (and
    `exportJson` strips them from backups); they are sent only to the model
    endpoint you chose. This one has teeth — see §7.
-5. **Graceful keyless / brainless degradation.** Everything works with no API key
-   and no brain — `brainEnabled` off means zero network. Only free-form parsing
-   quality changes; nudges are fully templated and never need a model.
+5. **Works keyless, and works while the brain is away.** MEW keeps a complete copy
+   of its memory on this device and plans from it, so planning and placement are
+   the same, and its nudges keep coming, with no API key, on the web build, and
+   while the desktop brain is starting, stopped or unreachable. When the brain
+   answers, recall adds colour to chat answers and to some nudge lines, and two
+   nudges come from it alone: a heads-up before a meeting with someone, and the
+   idea of handing them a task you often do together. On desktop the brain is where
+   memory is kept: every change is saved on the device first and reaches the brain
+   as soon as it answers. The web build keeps its memory on the device; with your
+   own brain endpoint it also writes there once you say yes, and with no brain
+   endpoint configured it makes no brain call. With no API key, only free-form
+   parsing quality changes; nudges are fully templated and never need a model.
+   Where memory lives, with the data flow: [ARCHITECTURE.md §2.5](ARCHITECTURE.md#25-where-memory-lives).
 
 When in doubt, the review compass is
 **[code_review_framework.md](code_review_framework.md) — Dimension 2

@@ -25,6 +25,8 @@ const TIMEOUT_MS = 3000
 const SYNC_TIMEOUT_MS = 10_000
 const PAGE_LIMIT = 100
 const CURSOR_LOOKBACK_MS = 60_000
+/** the longest snippet or plain line a recall hands the prompt */
+const RECALL_SNIPPET = 120
 /* A refusal that a resend would only repeat. At the pin (eefe8b5) gbrain sends
    two: the error code invalid_params, and the content gate, which arrives as
    internal_error with this message prefix (ContentSanityBlockError is a plain
@@ -412,13 +414,19 @@ export function createGbrainHttp(cfg: GbrainConfig): BrainPort {
          citable lines for the context block. MEW pages keep "slug — snippet";
          a foreign page (whole-brain scope only) is attributed "snippet · via
          slug" so the model can cite where it came from. */
+      /* Every line lands inside the prompt's <brain-recall> block, so its
+         angle brackets become ‹ › (a page cannot close the block or open a
+         tag of its own), and each snippet or plain line is one line of at
+         most RECALL_SNIPPET characters. */
+      const inert = (line: string) => line.replace(/</g, '‹').replace(/>/g, '›')
+      const short = (text: string) => text.replace(/\s+/g, ' ').slice(0, RECALL_SNIPPET)
       const toLines = (text: string): string[] => {
         try {
           const arr = JSON.parse(text) as unknown
           if (Array.isArray(arr)) {
             return arr
               .map((hit) => {
-                if (typeof hit === 'string') return hit
+                if (typeof hit === 'string') return short(hit)
                 const h = hit as {
                   slug?: string
                   title?: string
@@ -426,15 +434,14 @@ export function createGbrainHttp(cfg: GbrainConfig): BrainPort {
                   content?: string
                   summary?: string
                 }
-                const snippet = (h.snippet ?? h.summary ?? h.title ?? h.content ?? '')
-                  .replace(/\s+/g, ' ')
-                  .slice(0, 120)
+                const snippet = short(h.snippet ?? h.summary ?? h.title ?? h.content ?? '')
                 if (!h.slug) return snippet
                 if (MEW_PAGES.test(h.slug)) return `${h.slug} — ${snippet}`
                 if (scope !== 'all') return '' // foreign page in MEW scope: never surfaces
                 return `${snippet} · via ${h.slug}`
               })
               .filter(Boolean)
+              .map(inert)
           }
         } catch {
           /* not JSON — fall through to line splitting */
@@ -443,6 +450,7 @@ export function createGbrainHttp(cfg: GbrainConfig): BrainPort {
           .split('\n')
           .map((l) => l.trim())
           .filter((l) => l && !l.startsWith('#'))
+          .map((l) => inert(short(l)))
       }
       try {
         let lines = toLines(textOf(await call('query', { query: question, limit: fetchLimit })))

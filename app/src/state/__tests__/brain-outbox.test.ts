@@ -32,7 +32,8 @@ import {
 import type { DirtyRow } from '../../adapters/brain/syncStore'
 import { setSidecarBrain } from '../../adapters/brain/sidecar'
 import type { LearnedRule } from '../../domain/prefs'
-import type { MemoryEvent } from '../../domain/types'
+import type { MemoryEvent, Tag } from '../../domain/types'
+import { addDaysKey } from '../../domain/time'
 import {
   aiAdapterMock,
   brainMock,
@@ -709,5 +710,58 @@ describe('MEMORY S3 — the brain outbox', () => {
     expect(h.backups).toBe(1)
     await connect({ ...SIDECAR, token: 'read-unchanged' })
     expect(h.backups).toBe(1)
+  })
+})
+
+describe('PLANNER 8 with the records on (the desktop default since S6)', () => {
+  it('an observed priority reaches the brain with its source and spec; forget and undo follow it', async () => {
+    /* four weeks where work holds most of the finished time */
+    const done = (d: number, title: string, tag: Tag, startMin: number, min: number) =>
+      ({
+        id: `w${d}-${title}`,
+        ts: WED.getTime() - d * 86_400_000,
+        kind: 'completed',
+        dayKey: addDaysKey('2026-06-10', -d),
+        title,
+        tag,
+        plannedMin: min,
+        startMin,
+        endMin: startMin + min,
+      }) as MemoryEvent
+    await boot([
+      ...[1, 2, 3, 4, 5, 6, 7, 8].map((d) => done(d, `report draft ${d}`, 'work', 9 * 60, 120)),
+      ...[1, 2, 3, 4].map((d) => done(d, `walk with a friend ${d}`, 'private', 17 * 60, 60)),
+    ])
+    await connect(SIDECAR)
+    /* the learn pass rides a regular tick */
+    vi.setSystemTime(new Date(2026, 5, 10, 9, 41))
+    useMew.getState().tick()
+    await run(0)
+    const offer = useMew
+      .getState()
+      .chat.find((m) => m.role === 'nudge' && m.nudgeType === 'learn-offer')!
+    useMew.getState().nudgeAction(offer.id, 'confirm')
+    await run(2_000)
+
+    const kept = newest('preference')
+    expect(kept.pref).toMatchObject({
+      match: 'work',
+      source: 'observed',
+      spec: { t: 'priority', rank: 1, tag: 'work' },
+    })
+    /* read back from the brain's page: the row as kept, source and spec too */
+    const slug = pageOf(kept)
+    expect(landed(SIDECAR.url, slug)).toMatchObject({ rec: 'preference', status: 'active' })
+    expect(landed(SIDECAR.url, slug)).toHaveProperty('event.pref', kept.pref)
+
+    await say('forget that')
+    await run(2_000)
+    expect(landed(SIDECAR.url, slug)).toMatchObject({ status: 'retired' })
+
+    await say('undo that')
+    await run(2_000)
+    expect(landed(SIDECAR.url, slug)).toMatchObject({ status: 'active' })
+    expect(landed(SIDECAR.url, slug)).toHaveProperty('event.pref', kept.pref)
+    expect(marks()).toEqual([])
   })
 })
