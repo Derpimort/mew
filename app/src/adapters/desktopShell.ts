@@ -99,6 +99,11 @@ const localDay = (): string => {
     once it is on disk, false when a write failed (logged; the next change
     tries again), null in a plain browser.
 
+    `dated: false` (PERF 11): the latest snapshot alone. The store writes the
+    dated copy with its first backup of each local day, and the rest of that
+    day's backups keep mew-backup.json current, so the folder is read and
+    pruned once a day too.
+
     `datedOnly` (DS-1 ruling 7): while mew-backup.json is held as it is,
     today's dated copy alone, so backups keep going; it answers with the file
     name it wrote. It never replaces a dated copy this run did not write:
@@ -110,7 +115,7 @@ const localDay = (): string => {
     owner's way back. */
 export async function writeBackup(
   json: string,
-  opts: { datedOnly?: boolean; own?: string } = {}
+  opts: { datedOnly?: boolean; own?: string; dated?: boolean } = {}
 ): Promise<boolean | string | null> {
   const t = api()
   if (!t) return null
@@ -134,6 +139,7 @@ export async function writeBackup(
       return held.file
     }
     await writeWhole(t, LATEST, json)
+    if (opts.dated === false) return true
     await writeWhole(t, `${DIR}/${dated}`, json)
     const entries = await t.fs.readDir(DIR, { baseDir })
     const rotation = entries

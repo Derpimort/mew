@@ -390,6 +390,12 @@ const fileOf = (where: string) => where.slice(where.lastIndexOf('/') + 1)
 /* the door posts its own lines; the store hands in its poster once it exists.
    `settled` marks an earlier open offer as answered by this one */
 let sayBackup: (message: ChatMessage, settled?: string) => void = () => {}
+/* PERF 11: the backup queue, handed in by the store once it exists, for the
+   writes made outside it (the brain's reconcile, a digest import) */
+let queueBackupSoon: () => void = () => {}
+/* PERF 11: the local day this run wrote its dated copy on: the first backup
+   of each day writes it, the rest keep mew-backup.json current */
+let datedOn: string | null = null
 
 /* #291 J7: the backup side MEW needs only now and then is a chunk of its
    own, off main (the backupCare loader above). The keeper's lines and the
@@ -536,7 +542,11 @@ async function backupToDisk(): Promise<string | null> {
       if (await hasBackup()) return null
     } else await saveMachineSettings({ seedPrint: undefined })
   }
-  return (await writeBackup(await storage.exportJson())) === true ? backupPath() : null
+  const today = dayKey(new Date(nowFn()))
+  const dated = datedOn !== today
+  if ((await writeBackup(await storage.exportJson(), { dated })) !== true) return null
+  if (dated) datedOn = today
+  return backupPath()
 }
 
 /* the optional knowledge brain — config read per call so Settings edits
@@ -600,9 +610,9 @@ const records = createBrainSync({
       (event) => event.kind === 'weekly_summary' && isoWeekKey(event.dayKey) === week,
       merged
     ),
-  reconciled: async () => {
-    await backupToDisk()
-  },
+  /* the merge wrote through storage, which queued a backup; this keeps the
+     one queue (PERF 11) */
+  reconciled: async () => queueBackupSoon(),
   /* DS-1: while a seeded boot's restore offer is open on the untouched seed,
      the brain waits: no page is read into or sent from the demo week */
   ready: () => {
@@ -884,7 +894,7 @@ function pullLegacyChatDigests(): void {
       }
     }
     if (effectiveBrainKey(useMew.getState().settings) !== key) return
-    if (imported) await backupToDisk()
+    if (imported) queueBackupSoon()
     if (failed) {
       log.warn('chat-digest/import', {
         note: `${failed} legacy digest page(s) stayed unchanged for a later retry`,
@@ -2342,6 +2352,8 @@ export const useMew = create<MewState>((set, get) => {
      never block the week. No-ops outside the desktop shell. */
   let backupTimer: ReturnType<typeof setTimeout> | null = null
   let backupDirty = false
+  /* the settings a backup carries (keys stripped), as last written */
+  let backedSettings = ''
   const flushBackup = async () => {
     if (!backupDirty) return
     backupDirty = false
@@ -2365,6 +2377,7 @@ export const useMew = create<MewState>((set, get) => {
     }, 30_000)
   }
   registerCloseFlush(() => backupDirty, flushBackup)
+  queueBackupSoon = queueBackup
   /* DS-1: the backup door's own lines; a new offer answers any earlier one */
   sayBackup = (message, settled) => {
     if (settled)
@@ -2374,8 +2387,17 @@ export const useMew = create<MewState>((set, get) => {
     post([message])
   }
   /* DATA-SAFETY M5: the write keeper's lines and the backup queue. Every
-     write of the owner's data queues a backup, a chat line's too (m5). */
-  writeHooks.wrote = () => queueBackup()
+     write of the owner's data queues a backup, a chat line's too (m5).
+     PERF 11: only a write that changed what a backup holds: a settings write
+     equal to the last one, keys aside (a backup carries none), queues none */
+  writeHooks.wrote = (_table, settings) => {
+    if (settings) {
+      const held = JSON.stringify(stripSecrets(settings))
+      if (held === backedSettings) return
+      backedSettings = held
+    }
+    queueBackup()
+  }
   writeHooks.trouble = (err) => {
     log.warn('storage/write', { note: 'kept on screen, tried again every 30 s' }, err)
     void (async () => {
@@ -2481,7 +2503,6 @@ export const useMew = create<MewState>((set, get) => {
       storage.deleteBlocks([...new Set(gone)]).catch(() => {
         for (const id of gone) deleteAgain.add(id)
       })
-    queueBackup()
   }
   const persistChat = (msgs: ChatMessage[]) => storage.putChat(msgs).catch(() => {})
   /* with brainRecords on, the outbox writes the rows with their marks; if it
@@ -2489,41 +2510,41 @@ export const useMew = create<MewState>((set, get) => {
      the plain way, and the next boot's safety net marks again any page that
      had already landed */
   const persistMemory = (evs: MewState['memory']) => {
-    if (brainRecordsOn())
+    if (!evs.length) return
+    if (brainRecordsOn()) {
       records.save(evs).catch((err) => {
         log.warn('brain-outbox/save', { note: 'saved on the device without a mark' }, err)
         storage.putMemory(evs).catch(() => {})
       })
-    else storage.putMemory(evs).catch(() => {})
-    queueBackup()
+      queueBackup() // the outbox writes the rows itself, past the keeper's hook
+    } else storage.putMemory(evs).catch(() => {})
   }
   /* undo (#162) clears the memory events its reversed tool logged (a completion,
      a drift mark, a stated preference) — the only path that retracts a logged
      event (memory is otherwise append-only). */
   const persistDeleteMemory = (ids: string[]) => {
     if (!ids.length) return
-    if (brainRecordsOn())
+    if (brainRecordsOn()) {
       records.remove(ids).catch((err) => {
         log.warn('brain-outbox/remove', { note: 'removed on the device without a mark' }, err)
         storage.deleteMemory(ids).catch(() => {})
       })
-    else storage.deleteMemory(ids).catch(() => {})
-    queueBackup()
+      queueBackup() // the outbox writes the rows itself, past the keeper's hook
+    } else storage.deleteMemory(ids).catch(() => {})
   }
+  /* PERF 11: each write below queues its backup through the keeper's hook
+     (writeHooks.wrote), so a change that writes nothing queues none */
   const persistSettings = (st: Settings) => {
     storage.putSettings(st).catch(() => {})
-    queueBackup()
   }
   const persistCaptures = (cs: Capture[]) => {
-    storage.putCaptures(cs).catch(() => {})
-    queueBackup()
+    if (cs.length) storage.putCaptures(cs).catch(() => {})
   }
   /* undo (#162) may take back a capture a tool jotted this turn — the only path
      that deletes one (a placed capture is updated in place, never removed). */
   const persistDeleteCaptures = (ids: string[]) => {
     if (!ids.length) return
     storage.deleteCaptures(ids).catch(() => {})
-    queueBackup()
   }
   const dismissedSet = () => new Set(get().settings.dismissedEvents ?? [])
   /* tombstone imported events the user deleted or took ownership of (moved/
