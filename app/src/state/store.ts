@@ -3365,7 +3365,7 @@ export const useMew = create<MewState>((set, get) => {
   const marksFor = (match: string): Pick<PrefPayload, 'takenFrom' | 'fromBrain'> => {
     const from = markOf(match, get().blocks)
     if (from != null) return { takenFrom: from }
-    return brainMarkOf(match, [...brainShown, ...heldBrain()]) ? { fromBrain: true } : {}
+    return brainMarkOf(match, []) ? { fromBrain: true } : {}
   }
   /* the calendar event a nudge is about, when its block is one; a heads-up carries
      the brain's lines besides */
