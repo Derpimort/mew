@@ -2770,8 +2770,9 @@ describe("task 113 — this device's machine keys, through every door", () => {
 
 describe('task 141 — a way back that does not open stays, and the minute retry runs only the step that waits', () => {
   const WAITING = /the week on screen is whole/
+  /* the backup lines' words for a way back out of reach (reviewer-mem m1) */
   const OUT_OF_REACH = (which: 'restore' | 'put-back') =>
-    `The copy in Documents/MEW/mew-backup-before-${which}.json is out of reach just now, so the way back stays as it is. The next tap reads it again.`
+    `Documents/MEW/mew-backup-before-${which}.json is out of reach just now, so your week stays as it is, and so does that copy, ready for another try.`
   const storedChips = (id: string) =>
     (fakeDb.chat.get(id) as ChatMessage | undefined)?.choices?.map((c) => c.id) ?? []
   const onScreen = () => useMew.getState().blocks.map((b) => `${b.id}@${b.startMin}`)

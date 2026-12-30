@@ -534,6 +534,31 @@ async function settleKeepAtStart(): Promise<void> {
   if (!landed) await settleKeep()
 }
 
+/** DS-1's offer at a start: the backup in Documents/MEW is read and offered,
+    and a tap restores the copy read here. Said at the seeded first start,
+    and (task 153) at a later start that still owes it: one whose backup
+    lines did not arrive said the reload line in its place, and that line's
+    promise is that a reload brings them. Without the shell's calls the disk
+    is held as it is and the next start reads it (PERF 6); a file that is
+    there and does not open is held and tried again at each start. */
+async function offerBackupAtStart(): Promise<void> {
+  if (!(await desktopShellReady())) {
+    await saveMachineSettings({ backupHold: 'keep' })
+    return
+  }
+  const json = await readBackup()
+  if (json === null) {
+    if (await hasBackup()) {
+      await saveMachineSettings({ backupHold: 'keep' })
+      await sayBackupLine((l) => restoreNudge(l.outOfReachAtStart(backupPath()), true))
+    } else await saveMachineSettings({ backupHold: undefined, backupOffer: undefined })
+    return
+  }
+  heldBackup = json
+  const when = (await latestBackupDate()) ?? 'earlier'
+  await sayBackupLine((l) => restoreNudge(l.offer(when)))
+}
+
 /* Task 113: an import is landing, from its write to DS-1's lines. A backup
    asked for meanwhile (the 30 s timer, the close flush, the outbox's
    reconcile) is written once it has landed: in between, the store shows an
@@ -2948,31 +2973,38 @@ export const useMew = create<MewState>((set, get) => {
 
   /** A tap on a way back whose copy is on disk and out of reach: the week
       and the copy stay as they are, the chip stays, one line says so. */
-  function snapshotUnread(which: 'restore' | 'put-back') {
-    return sayBackupLine((l) => mewMsg(l.snapshotOutOfReach(restoreSnapshotPath(which))))
+  function snapshotUnread(which: 'restore' | 'put-back', tapId?: string) {
+    /* task 141's tap carries a put-back line's id (task 118), so a later tap
+       counts it as no change since the restore; a copy that does not parse
+       (#291 J2) says it as a chat line, as its own test pins */
+    return sayBackupLine((l) => ({
+      ...mewMsg(l.snapshotOutOfReach(restoreSnapshotPath(which))),
+      ...(tapId ? { id: `${putBackLineId('unread', tapId)}-${uid()}` } : {}),
+    }))
   }
 
   /** PERF 6: a way back MEW could not read stays as it is: the chip, a
       planned put-back, the copy on disk. A tap (`tap`: its way back and the
       file it reads) says what brings it: the reload line when the desktop
       side is not in, or (task 141) that the copy is out of reach just now,
-      when it is there and does not open. The next tap or the next start
-      reads it again. */
+      when it is there and does not open, in the backup lines' words
+      (snapshotUnread, as for a copy that does not parse; reviewer-mem m1).
+      The next tap or the next start reads it again. */
   const UNREAD = Symbol('unread')
-  function keptUnread(err: unknown, tap?: { id: string; which: Snapshot }): typeof UNREAD {
+  function keptUnread(err: unknown): typeof UNREAD
+  function keptUnread(
+    err: unknown,
+    tap: { id: string; which: Snapshot }
+  ): typeof UNREAD | Promise<typeof UNREAD>
+  function keptUnread(
+    err: unknown,
+    tap?: { id: string; which: Snapshot }
+  ): typeof UNREAD | Promise<typeof UNREAD> {
     if (tap && err instanceof Error && err.message === NOT_LOADED.desktop)
       get().noteNotLoaded(NOT_LOADED.desktop)
     else {
       log.warn('restore/snapshot', { note: 'the way back stays; it is read again' }, err)
-      if (tap)
-        post([
-          {
-            ...mewMsg(
-              `The copy in ${restoreSnapshotPath(tap.which)} is out of reach just now, so the way back stays as it is. The next tap reads it again.`
-            ),
-            id: `${putBackLineId('unread', tap.id)}-${uid()}`,
-          },
-        ])
+      if (tap) return snapshotUnread(tap.which, tap.id).then(() => UNREAD)
     }
     return UNREAD
   }
@@ -3000,8 +3032,8 @@ export const useMew = create<MewState>((set, get) => {
     puttingBack ??= (async () => {
       let landed = false
       try {
-        const snap = await snapshotFor(id, get().restoreSnapshot).catch(
-          (err: unknown): typeof UNREAD => keptUnread(err, { id, which: 'restore' })
+        const snap = await snapshotFor(id, get().restoreSnapshot).catch((err: unknown) =>
+          keptUnread(err, { id, which: 'restore' })
         )
         if (snap === UNREAD) return
         if (!snap) return dropPutBackChip(msgId)
@@ -3118,8 +3150,8 @@ export const useMew = create<MewState>((set, get) => {
   /** A tap on "bring it back": what a put-back set aside comes back as a
       restore of that copy, with its own line and its own way back. */
   async function bringBack(msgId: string, id: string) {
-    const snap = await snapshotFor(id, get().putBackSnapshot, 'put-back').catch(
-      (err: unknown): typeof UNREAD => keptUnread(err, { id, which: 'put-back' })
+    const snap = await snapshotFor(id, get().putBackSnapshot, 'put-back').catch((err: unknown) =>
+      keptUnread(err, { id, which: 'put-back' })
     )
     if (snap === UNREAD) return
     if (!snap) return dropPutBackChip(msgId)
@@ -10261,33 +10293,10 @@ export const useMew = create<MewState>((set, get) => {
         /* desktop first boot on an empty DB: a disk backup may hold the real
            week — offer it in chat. Suggest, don't seize: restore only on
            accept, and restore the backup this offer read (DS-1). */
-        if (isTauri()) {
-          backupSaid = (async () => {
-            /* PERF 6: without the shell's calls the disk is held as it is,
-               nothing written over it, and the next start reads it (the
-               reload line hydrate posts says why) */
-            if (!(await desktopShellReady())) {
-              await saveMachineSettings({ backupHold: 'keep' })
-              return
-            }
-            const json = await readBackup()
-            if (json === null) {
-              if (await hasBackup()) {
-                /* DS-1: the file is there and did not open (a cloud file
-                   offline, a locked file): it stays as it is, nothing is
-                   written over it, and it is offered once it opens */
-                await saveMachineSettings({ backupHold: 'keep' })
-                await sayBackupLine((l) => restoreNudge(l.outOfReachAtStart(backupPath()), true))
-              } else await saveMachineSettings({ backupHold: undefined, backupOffer: undefined })
-              return
-            }
-            heldBackup = json
-            const when = (await latestBackupDate()) ?? 'earlier'
-            await sayBackupLine((l) => restoreNudge(l.offer(when)))
-          })().catch((err) =>
+        if (isTauri())
+          backupSaid = offerBackupAtStart().catch((err) =>
             log.warn('backup/offer', { note: 'the backup stays on disk as it is' }, err)
           )
-        }
       } else {
         /* loaded.chat is the newest window (#250 phase 2); counting after the
            load keeps the flag exact even if load's recovery cleared the table */
@@ -10374,6 +10383,17 @@ export const useMew = create<MewState>((set, get) => {
         )
           backupSaid = settleKeepAtStart().catch((err) =>
             log.warn('backup/keep', { note: 'tried again at the next backup' }, err)
+          )
+        /* task 153: the offer is still owed and its card is in no chat (the
+           backup lines did not arrive when it was due): it is said again */
+        else if (
+          isTauri() &&
+          !importing &&
+          settings.backupHold === 'offer' &&
+          !get().chat.some((m) => m.nudgeType === 'restore' && !m.resolved && !!m.actions?.length)
+        )
+          backupSaid = offerBackupAtStart().catch((err) =>
+            log.warn('backup/offer', { note: 'the backup stays on disk as it is' }, err)
           )
       }
       /* the persisted binding registers on every desktop boot — and again
