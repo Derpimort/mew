@@ -14,6 +14,8 @@
    · the brief made earlier this morning is built when it posts, from the
      week as it is then (one made on an earlier day stays with that day);
      with its time moved past the flush since, it waits for that time;
+   · the weekly review's invite, held from a Friday evening, is made while
+     its week lasts and let go once that week has ended;
    · one offer of a kind per subject: the later one stands;
    · a moment's line (a heads-up, a start-by, a just-wrapped, a drift or guard
      check-in, a rest asked about) is true for its moment alone: made earlier
@@ -24,7 +26,7 @@
 
 import type { Block, ChatMessage, NudgeId } from '../types'
 import { findFreeSlot } from '../week'
-import { addDaysKey, dayKey } from '../time'
+import { addDaysKey, dayKey, fromDayKey, weekKey } from '../time'
 import { closeLoopOffer, NUDGES, type NudgeCtx, type NudgeInstance } from './library'
 
 /* true for the moment they were made in */
@@ -188,6 +190,10 @@ function remade(m: ChatMessage, ctx: NudgeCtx): ChatMessage | null | undefined {
       Number(p.toStartMin)
     )
     return slot ? again(m, ctx, closeLoopOffer(b, slot, ctx.todayKey, ctx.pastDayEnd)) : null
+  }
+  if (m.nudgeType === 'weekly-review') {
+    /* its week still running: the invite stands, said now (task 221) */
+    return p.weekKey === weekKey(fromDayKey(ctx.todayKey)) ? { ...m, ts: ctx.nowMs } : null
   }
   if (m.nudgeType === 'right-size') {
     const def = NUDGES.find((d) => d.id === 'right-size')!

@@ -245,6 +245,10 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
 
 ### Fixed
 
+- Quiet hours now hold MEW's offers as they hold its nudges. A rule MEW noticed in what you do,
+  a rough draft of the coming week and a time for an inbox item, found overnight, wait for your
+  morning and are offered once when quiet hours end, true for the week as it is then. The weekly
+  review that comes due on a Friday evening inside quiet hours arrives on Saturday morning.
 - The events MEW puts on your calendar stay there once their week has passed, as a record of
   your weeks. A block you remove takes its event with it, and a block you move further out than the
   three weeks MEW syncs gets its event on its new day once that day is within them. A block you
