@@ -42,7 +42,7 @@ const summary = (id: string, dayKey: string): MemoryEvent => ({
 const BRAIN_ID = 'one-brain'
 const META = renderRecord({ rec: 'meta', format: RECORD_V, brainId: BRAIN_ID, migratedAt: 0 })
 
-type Step = 'read' | 'merge' | 'week' | 'mark' | 'restored' | 'put back'
+type Step = 'read' | 'merge' | 'week' | 'mark' | 'restored' | 'put back' | 'plan'
 
 function deferred() {
   let open!: () => void
@@ -82,16 +82,21 @@ function steps() {
 function brain(at: ReturnType<typeof steps>) {
   const pages = new Map<string, BrainRecordPage & { updatedAt: string }>()
   let tick = 0
+  /* the meta page is read first by every reconcile */
+  const meta = { reads: 0 }
   return {
     pages,
+    meta,
     async putRecord(page: BrainRecordPage) {
       const updatedAt = new Date(Date.UTC(2026, 0, 1, 0, 0, ++tick)).toISOString()
       pages.set(page.slug, { ...page, updatedAt })
     },
     async restorePage() {},
     async getPage(slug: string) {
-      if (slug === META_SLUG)
+      if (slug === META_SLUG) {
+        meta.reads++
         return { slug, body: META.body, updatedAt: '2026-01-01T00:00:00.000Z' }
+      }
       await at.pass('read', slug)
       const page = pages.get(slug)
       return page ? { ...page } : null
@@ -130,6 +135,15 @@ function install(initial: MemoryEvent[]) {
     await at.pass('restored', '')
     return restored(...args)
   }
+  /* the put-back's first ledger read can fail, once */
+  let fail = false
+  const brought = ledger.brought.bind(ledger)
+  ledger.brought = async () => {
+    await at.pass('plan', '')
+    if (!fail) return brought()
+    fail = false
+    throw new Error('the ledger did not answer')
+  }
   const applyPutBack = ledger.applyPutBack.bind(ledger)
   ledger.applyPutBack = async (p) => {
     await at.pass('put back', '')
@@ -166,6 +180,9 @@ function install(initial: MemoryEvent[]) {
     outbox,
     remote,
     at,
+    failNext() {
+      fail = true
+    },
     get memory() {
       return memory
     },
@@ -194,7 +211,7 @@ beforeEach(() => setBrainRecords(true))
 afterEach(() => setBrainRecords(false))
 
 describe('task 151: a restart stops the pass that is running', () => {
-  it('a put-back mid-pass: the old pass merges and marks nothing after it, and what it set aside stays aside', async () => {
+  it("a put-back mid-pass, in the store's order: the plan waits for the old pass, which merges and marks nothing more; what the put-back set aside stays aside", async () => {
     const mine = event('mine', ME, DAY1)
     const a = install([mine])
     await a.outbox.save([mine])
@@ -214,35 +231,76 @@ describe('task 151: a restart stops the pass that is running', () => {
     await disk.entered
     expect(a.at.log.at(-1)).toMatch(new RegExp(`^merge ${DAY1}`))
 
-    /* the put-back taps through meanwhile: the plan, the snapshot's import,
-       then the ledger's part, which waits for the old pass to leave */
-    await a.outbox.planPutBack('pb-151', before, was)
-    a.memory = before
-    await a.outbox.putBackImported()
+    /* the put-back taps through, as the store runs it: the plan, then the
+       snapshot's import once the plan is in, then the ledger's part */
     const from = a.at.log.length
-    const ledger = a.at.hold('put back')
-    const finish = a.outbox.finishPutBack()
+    let planned = false
+    const plan = a.outbox.planPutBack('pb-151', before, was).then(() => (planned = true))
+    const imported = plan.then(async () => {
+      a.memory = before
+      await a.outbox.putBackImported()
+    })
     await settle()
+    /* the plan waits for the old pass to leave */
+    expect(planned).toBe(false)
     expect(a.at.log.slice(from)).toEqual([])
 
-    /* the slow write finishes: the old pass stops, then the put-back goes on */
+    /* IndexedDB lets the slow write go before any later transaction: the
+       old pass stops at its next step, and nothing it read lands */
     disk.open()
     await pass
-    await ledger.entered
-    expect(a.at.log.slice(from)).toEqual(['put back'])
+    await imported
+    await settle()
+    /* the plan reads the ledger only once the old pass has left */
+    expect(a.at.log.slice(from)).toEqual(['plan'])
     expect(ids(a.memory)).toEqual(['mine'])
 
-    /* the new generation reads, merges and sends: the put-back's events
-       stay set aside, on this device and on its own page */
-    ledger.open()
-    await finish
+    /* the ledger's part, then the new generation reads, merges and sends:
+       the put-back's events stay set aside, on this device and on its page */
+    await a.outbox.finishPutBack()
+    expect(a.at.log.slice(from)).toContain('put back')
     expect(ids(a.memory)).toEqual(['mine'])
     await a.outbox.drain(true)
     expect(ids(a.memory)).toEqual(['mine'])
     expect(await pageIds(a.remote, DAY2)).toEqual([])
   })
 
-  it('a restore mid-pass: the old pass merges and marks nothing after it', async () => {
+  it("a restore mid-pass, in the store's order: quiesce waits for the old pass, which merges and marks nothing more", async () => {
+    const mine = event('mine', ME, DAY1)
+    const later = event('later', ME, DAY2)
+    const a = install([mine, later])
+    await a.outbox.save([mine, later])
+    await a.outbox.drain(true)
+    expect(await pageIds(a.remote, DAY2)).toEqual(['later'])
+
+    const disk = a.at.hold('merge')
+    const pass = a.outbox.drain(true)
+    await disk.entered
+
+    /* a backup without Monday's event is restored, as the store runs it:
+       quiesce, the import, then restored() */
+    const from = a.at.log.length
+    let quiet = false
+    const quiesced = a.outbox.quiesce().then(() => (quiet = true))
+    const imported = quiesced.then(() => {
+      a.memory = [mine]
+    })
+    await settle()
+    expect(quiet).toBe(false)
+    expect(a.at.log.slice(from)).toEqual([])
+
+    disk.open()
+    await pass
+    await imported
+    await settle()
+    expect(a.at.log.slice(from)).toEqual([])
+    expect(ids(a.memory)).toEqual(['mine'])
+    /* the restore's own pass is the first step after the import */
+    await a.outbox.restored()
+    expect(a.at.log.slice(from)[0]).toBe('restored')
+  })
+
+  it('a restore mid-pass with no quiesce first: the old pass merges and marks nothing after the restart', async () => {
     const mine = event('mine', ME, DAY1)
     const later = event('later', ME, DAY2)
     const a = install([mine, later])
@@ -343,5 +401,82 @@ describe('task 151: a restart stops the pass that is running', () => {
     expect(a.at.log.slice(from)).toEqual(['restored'])
     ledger.open()
     await restore
+  })
+})
+
+describe('task 151: while an import is under way, no pass starts', () => {
+  /** an install with another device's Monday page on the brain, which any
+      pass reads */
+  async function withTheirs() {
+    const mine = event('mine', ME, DAY1)
+    const a = install([mine])
+    await a.outbox.save([mine])
+    await a.outbox.drain(true)
+    await a.remote.putRecord(
+      renderRecord({
+        rec: 'events',
+        period: DAY2,
+        by: OTHER,
+        events: [event('their-monday', OTHER, DAY2)],
+        marks: [],
+      })
+    )
+    return a
+  }
+  const reads = (a: ReturnType<typeof install>, from: number) =>
+    a.at.log.slice(from).filter((l) => l.startsWith('read'))
+
+  it('after quiesce, a drain and a reconcile read nothing; restored() lets the next pass read', async () => {
+    const a = await withTheirs()
+    await a.outbox.quiesce()
+    const from = a.at.log.length
+    const metaReads = a.remote.meta.reads
+    await a.outbox.drain(true)
+    await a.outbox.reconcile()
+    expect(reads(a, from)).toEqual([])
+    expect(a.remote.meta.reads).toBe(metaReads)
+    await a.outbox.restored()
+    await a.outbox.drain(true)
+    expect(reads(a, from)).toContain(`read ${dayLogSlug(DAY2, OTHER)}`)
+    expect(ids(a.memory)).toEqual(['mine', 'their-monday'])
+  })
+
+  it('an import that does not land: resume() lets the next pass read', async () => {
+    const a = await withTheirs()
+    await a.outbox.quiesce()
+    const from = a.at.log.length
+    await a.outbox.resume()
+    expect(reads(a, from)).toContain(`read ${dayLogSlug(DAY2, OTHER)}`)
+    expect(ids(a.memory)).toEqual(['mine', 'their-monday'])
+  })
+
+  it('a planned put-back holds passes until it is let go; a plan that fails lets them go at once', async () => {
+    const a = await withTheirs()
+    const before = [...a.memory]
+    const was = await a.outbox.times()
+    /* a drain that comes while the plan reads the ledger reads nothing */
+    const reading = a.at.hold('plan')
+    const plan = a.outbox.planPutBack('pb-drop', before, was)
+    await reading.entered
+    const from = a.at.log.length
+    await a.outbox.drain(true)
+    expect(reads(a, from)).toEqual([])
+    reading.open()
+    await plan
+    await a.outbox.drain(true)
+    expect(reads(a, from)).toEqual([])
+    await a.outbox.dropPutBack()
+    expect(reads(a, from)).toContain(`read ${dayLogSlug(DAY2, OTHER)}`)
+    expect(ids(a.memory)).toEqual(['mine', 'their-monday'])
+
+    const b = await withTheirs()
+    b.failNext()
+    await expect(
+      b.outbox.planPutBack('pb-fail', [...b.memory], await b.outbox.times())
+    ).rejects.toThrow('the ledger did not answer')
+    const at = b.at.log.length
+    await b.outbox.drain(true)
+    expect(reads(b, at)).toContain(`read ${dayLogSlug(DAY2, OTHER)}`)
+    expect(ids(b.memory)).toEqual(['mine', 'their-monday'])
   })
 })
