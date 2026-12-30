@@ -19,6 +19,17 @@ const here = dirname(fileURLToPath(import.meta.url)) // app/src/adapters/__tests
 const REPO = resolve(here, '../../../..')
 const TAURI_CONF = resolve(REPO, 'desktop/src-tauri/tauri.conf.json')
 
+const FOCUS_CSS = resolve(here, '../../ui/focus/focus.css')
+
+/* the heights at or under which the minimised strip drops a part (focus.css's
+   max-height queries), each with the part it drops */
+const stripDrops = (): { atOrUnder: number; part: string }[] =>
+  [
+    ...readFileSync(FOCUS_CSS, 'utf8').matchAll(
+      /@media \(max-height: (\d+)px\) \{\s*\.focus-view\[data-minimised='true'\] (\.[\w-]+)/g
+    ),
+  ].map((m) => ({ atOrUnder: Number(m[1]), part: m[2] }))
+
 type Window = { width: number; height: number; minWidth: number; minHeight: number }
 const windows = (): Window[] =>
   (JSON.parse(readFileSync(TAURI_CONF, 'utf8')) as { app: { windows: Window[] } }).app.windows
@@ -40,9 +51,13 @@ describe('task 69: the desktop window', () => {
     /* under 860 px the chat column folds, so the stage is the whole window */
     const layout = resolveFocusLayout(main.minWidth, main.minHeight, 'auto')
     expect(layout).toMatchObject({ mode: 'panel', minimised: true })
-    /* the strip keeps its all-day chips from 300 px of height and its next
-       line from 240 px (focus.css): both show at the minimum */
-    expect(main.minHeight).toBeGreaterThanOrEqual(300)
+    /* the strip drops its all-day chips, then its next line, as the window
+       gets shorter (focus.css, read here so a moved breakpoint is seen):
+       both show at the minimum */
+    const drops = stripDrops()
+    expect(drops.map((d) => d.part).toSorted()).toEqual(['.focus-allday', '.focus-now-next'])
+    for (const { atOrUnder, part } of drops)
+      expect(main.minHeight, `${part} shows at the minimum`).toBeGreaterThan(atOrUnder)
   })
 
   it('an explicit dial waits at the minimum, and auto stays the strip', () => {
