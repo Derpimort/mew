@@ -251,9 +251,11 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   morning; "2.30pm" and "7:30p.m." read as 14:30 and 19:30. "May I block …", "could you schedule …"
   and "let's plan …" read as the ask itself when they name a block and a time; a question such as
   "can I add something?", or one that offers a choice ("… at 6pm or 7pm?"), gets the reply it always
-  did, and "please" or "to my calendar" stays out of the block's name. A block more than this week
-  away says its date ("Tuesday 15 June", with the year when it is another year's), and tool rows
-  write weekdays as receipts do.
+  did, and "please" or "to my calendar" stays out of the block's name. A day, a time or a length
+  after a comma belongs to the ask ("add gym at 6pm, tomorrow", "…, for 45 mins"), and "an hour",
+  "half an hour" and "2 hrs" read as lengths. A block more than this week away says its date
+  ("Tuesday 15 June", with the year when it is another year's), and tool rows write weekdays as
+  receipts do.
 - The day proposal and "plan my day: …" leave each task once. A shape tapped after you put your own
   gym on that day lands no second gym, and the line names the one already there; the tap reads the
   day exactly as the proposal did, so a gym you already finished counts, an all-day "Fun run" event
