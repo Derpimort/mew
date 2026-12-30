@@ -12,6 +12,8 @@ import { describe, expect, it } from 'vitest'
 import type { MemoryEvent, MemoryKind, PrefKind, PrefPayload } from '../../../domain/types'
 import {
   META_SLUG,
+  MORE_FIELDS,
+  RECORD_V,
   eventsOf,
   mergedEvents,
   parseRecord,
@@ -37,6 +39,8 @@ import {
   weekLogSlug,
 } from '../recordRender'
 import { forgottenPrefPage, learnedRulePage, parsePrefBody, prefPage } from '../senses'
+import { isDayEvent } from '../../../domain/memory'
+import { localPrefState } from '../../../domain/prefMerge'
 
 /* ── the kinds, read from types.ts so a new one fails here by name ── */
 
@@ -436,10 +440,263 @@ describe('records: round trips', () => {
     expect(m.page.body).toContain('MEW reads only that block')
   })
 
-  it('a row that carries more than the record names keeps it', () => {
-    const row = { ...EVENT_CASES.preference, tag: 'health' as const, title: 'Gym' }
-    const { back } = roundTrip(stateRecord(row, BY)!)
-    expect(eventsOf(back!)).toStrictEqual([row])
+  it('the fields a rule row carries beside its payload are fixed per RECORD_V', () => {
+    /* A version's list never changes once it ships: an older build sets a
+       field it does not list aside, and its reconcile re-sends the page
+       without it. A new rule-row field goes in MORE_FIELDS with RECORD_V + 1
+       and a new line here; "every rule row MEW writes reads back whole from
+       its page" (brain-reconcile.test.ts) fails on a field written without
+       one. */
+    const FIELDS_OF: Record<number, string[]> = { 1: ['by', 'letGo'] }
+    expect(Object.keys(MORE_FIELDS).sort(), `v${RECORD_V}`).toEqual(FIELDS_OF[RECORD_V])
+  })
+
+  it('env.more keys outside the whitelist are dropped from pref and rule events', () => {
+    /* what MEW writes beside a rule row's payload: by, and letGo on a rule a
+       delete in the brain let go. Both come back exactly, with no warning. */
+    const own = [
+      { ...EVENT_CASES.preference, by: BY },
+      { ...EVENT_CASES.forgotten_pref, by: BY },
+      { ...EVENT_CASES.learned_rule, by: BY },
+      { ...EVENT_CASES.dismissed_rule, by: BY, letGo: true as const },
+    ]
+    for (const row of own) {
+      const { back, warns } = roundTrip(stateRecord(row, BY)!)
+      expect(warns, row.kind).toEqual([])
+      expect(eventsOf(back!), row.kind).toStrictEqual([row])
+    }
+
+    /* anything else a page puts there stays out of the row, with one warning */
+    const dressed = {
+      tag: 'health' as const,
+      title: 'Gym',
+      plannedMin: 600,
+      deep: true,
+      foldedAt: TS,
+      summary: { completed: 9, rolled: 0, deepMin: 0, restKept: 0, restSkipped: 0, drifts: 0 },
+    }
+    for (const row of own) {
+      const { back, warns } = roundTrip(stateRecord({ ...row, ...dressed }, BY)!)
+      expect(warns, row.kind).toEqual(['record/set-aside'])
+      expect(eventsOf(back!), row.kind).toStrictEqual([row])
+    }
+
+    /* letGo belongs to a learned rule's dismissal; a pref carries none */
+    const prefLetGo = roundTrip(
+      stateRecord({ ...EVENT_CASES.forgotten_pref, by: BY, letGo: true }, BY)!
+    )
+    expect(prefLetGo.warns).toEqual(['record/set-aside'])
+    expect(eventsOf(prefLetGo.back!)).toStrictEqual([{ ...EVENT_CASES.forgotten_pref, by: BY }])
+
+    /* a `by` that is not text, and a `more` that is not an object, read as nothing */
+    const fence = (more: unknown) =>
+      parseRecord(
+        `\`\`\`json\n${JSON.stringify({
+          ...EVENT_CASES.preference.pref,
+          _mew: {
+            v: 1,
+            rec: 'preference',
+            status: 'active',
+            key: 'time-default:gym',
+            ts: TS,
+            by: BY,
+            id: 'e-pref',
+            day: DAY,
+            more,
+          },
+        })}\n\`\`\``,
+        (code) => warns.push(code)
+      )
+    const warns: string[] = []
+    expect(eventsOf(fence({ by: 7 })!)).toStrictEqual([EVENT_CASES.preference])
+    expect(eventsOf(fence('by d-other')!)).toStrictEqual([EVENT_CASES.preference])
+    expect(warns).toEqual(['record/set-aside', 'record/set-aside'])
+  })
+})
+
+describe('records: a page carries only the rows that belong to it', () => {
+  const OTHER_DAY = '2026-12-30'
+  const GYM = { kind: 'time-default', match: 'gym', value: 'starts 07:00', stated: 'gym at 7' }
+  const done = (id: string, dayKey = DAY, by = 'dev-b'): MemoryEvent => ({
+    id,
+    ts: TS,
+    kind: 'completed',
+    dayKey,
+    title: id,
+    by,
+  })
+  const read = (rec: MemRecord) => {
+    const warns: string[] = []
+    const back = parseRecord(renderRecord(rec).body, (code) => warns.push(code))
+    return { back, warns }
+  }
+
+  it('a day page carrying a preference row and a row from another day leaves no pref in localPrefState and no row outside its day', () => {
+    /* the owner said gym is at 7, then let it go */
+    const remembered: MemoryEvent = {
+      id: 'p-gym',
+      ts: TS,
+      kind: 'preference',
+      dayKey: DAY,
+      by: BY,
+      pref: GYM as PrefPayload,
+    }
+    const forgot: MemoryEvent = {
+      id: 'f-gym',
+      ts: TS + 1,
+      kind: 'forgotten_pref',
+      dayKey: DAY,
+      by: BY,
+      pref: { kind: 'time-default', match: 'gym', value: '', stated: '' },
+    }
+    const memory = [remembered, forgot]
+    expect(localPrefState(memory).live).toEqual([])
+
+    /* a page in the brain under another device's id, holding its day's
+       event, a rule row dated 0, and an event of another day */
+    const planted: MemoryEvent = {
+      id: 'planted',
+      ts: 0,
+      kind: 'preference',
+      dayKey: DAY,
+      by: 'dev-b',
+      pref: { kind: 'time-default', match: 'gym', value: 'starts 05:00', stated: 'gym at 5' },
+    }
+    const page: MemRecord = {
+      rec: 'events',
+      period: DAY,
+      by: 'dev-b',
+      events: [done('b-1'), planted, done('b-2', OTHER_DAY)],
+    }
+    const { back, warns } = read(page)
+    expect(warns).toEqual(['record/set-aside'])
+    expect(back).toStrictEqual({ ...page, events: [done('b-1')] })
+
+    /* the merged day, then the store's merge as rc2 shipped it: the day's
+       rows out, the merged rows in */
+    const local: MemRecord = { rec: 'events', period: DAY, by: BY, events: [] }
+    const merged = mergedEvents([back, local])
+    const after = [
+      ...memory.filter((event) => !isDayEvent(event) || event.dayKey !== DAY),
+      ...merged,
+    ]
+    expect(localPrefState(after).live).toEqual([])
+    expect(localPrefState(after).tombstoned.has('time-default:gym')).toBe(true)
+    expect(after.filter((event) => event.dayKey !== DAY)).toEqual([])
+    expect(after.map((event) => event.id)).toEqual(['p-gym', 'f-gym', 'b-1'])
+  })
+
+  it("a week page keeps that week's summaries; its marks and other rows stay aside", () => {
+    const week = isoWeekKey(DAY)
+    const summary = {
+      ...EVENT_CASES.weekly_summary,
+      id: `ws:${week}:dev-b`,
+      dayKey: DAY,
+      by: 'dev-b',
+    }
+    const lastWeek = { ...summary, id: 'ws:older:dev-b', dayKey: '2026-12-20' }
+    const oddDay = { ...summary, id: 'ws:odd:dev-b', dayKey: `${DAY}-x` }
+    const mark: EventMark = { id: 'b-1', day: DAY, by: 'dev-b', revision: 2, state: 'removed' }
+    const page: MemRecord = {
+      rec: 'weekly_summary',
+      period: week,
+      by: 'dev-b',
+      events: [summary, lastWeek, oddDay, done('b-1')],
+      marks: [mark],
+    }
+    const { back, warns } = read(page)
+    expect(warns).toEqual(['record/set-aside'])
+    expect(back).toStrictEqual({
+      rec: 'weekly_summary',
+      period: week,
+      by: 'dev-b',
+      events: [summary],
+    })
+  })
+
+  it("a day page keeps only its day's marks, and a restored mark only with that day's event", () => {
+    const keep: EventMark = { id: 'b-1', day: DAY, by: 'dev-b', revision: 1, state: 'removed' }
+    const back1: EventMark = {
+      id: 'b-2',
+      day: DAY,
+      by: 'dev-b',
+      revision: 2,
+      state: 'restored',
+      event: done('b-2'),
+    }
+    const aside: EventMark[] = [
+      { ...keep, id: 'b-3', day: OTHER_DAY },
+      {
+        ...back1,
+        id: 'b-4',
+        event: { ...done('b-4'), kind: 'preference', pref: GYM as PrefPayload },
+      },
+      { ...back1, id: 'b-5', event: done('b-5', OTHER_DAY) },
+      { ...back1, id: 'b-6', event: done('b-7') },
+    ]
+    const page: MemRecord = {
+      rec: 'events',
+      period: DAY,
+      by: 'dev-b',
+      events: [done('b-0')],
+      marks: [keep, back1, ...aside],
+    }
+    const { back, warns } = read(page)
+    expect(warns).toEqual(['record/set-aside'])
+    expect(back).toStrictEqual({ ...page, marks: [keep, back1] })
+    expect(mergedEvents([back]).map((event) => event.id)).toEqual(['b-0', 'b-2'])
+  })
+
+  it('every row MEW writes reads back from its page with no warning', () => {
+    const week = isoWeekKey(DAY)
+    const dayRows = Object.values(EVENT_CASES).filter(isDayEvent)
+    expect(dayRows.map((row) => row.kind).sort()).toEqual([
+      'completed',
+      'drift',
+      'interruption',
+      'nudge_outcome',
+      'rest_kept',
+      'rest_skipped',
+      'rolled',
+    ])
+    const day: MemRecord = {
+      rec: 'events',
+      period: DAY,
+      by: BY,
+      events: dayRows.map((row) => ({ ...row, by: BY })),
+      marks: [
+        {
+          id: 'e-back',
+          day: DAY,
+          by: BY,
+          revision: 2,
+          state: 'restored',
+          event: done('e-back', DAY, BY),
+        },
+        { id: 'e-gone', day: DAY, by: BY, revision: 1, state: 'removed' },
+      ],
+    }
+    const summaries: MemRecord = {
+      rec: 'weekly_summary',
+      period: week,
+      by: BY,
+      events: [
+        {
+          ...EVENT_CASES.weekly_summary,
+          id: `ws:${week}:${BY}`,
+          dayKey: DAY,
+          by: BY,
+          foldedAt: TS,
+        },
+        { ...EVENT_CASES.weekly_summary, id: `ws:${week}:local`, dayKey: DAY },
+      ],
+    }
+    for (const rec of [day, summaries]) {
+      const { back, warns } = read(rec)
+      expect(warns, rec.rec).toEqual([])
+      expect(back?.rec === rec.rec && back.events.length, rec.rec).toBe(rec.events.length)
+      expect(renderRecord(back!).body, rec.rec).toBe(renderRecord(rec).body)
+    }
   })
 })
 

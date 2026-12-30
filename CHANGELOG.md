@@ -61,6 +61,18 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   keeps its time, MEW says why ("personal time comes before paperwork in your priorities"), and
   offers to move the new block, drop the other, or keep both. A day MEW picks is always a new
   session; name the day to re-plan a block that is already on the week.
+- MEW offers what it sees you do, and keeps it once you tap yes. When one area keeps taking a large
+  share of the hours you finished these four weeks, it asks "16h of the 22h you finished these four
+  weeks went to work, on 8 days — want me to keep work among your priorities?", and a yes adds it
+  below every rank you set yourself. When one thing keeps following another, it offers to plan
+  paperwork after partner time from now on; a call or meeting keeps its own time, so only what you
+  chose to do next is offered. A yes on an offer you have since answered in your own words
+  keeps yours. "Leave it off" or "keep it loose" keeps that offer quiet and says how to bring it
+  back; "let me learn it" in Settings lets MEW offer it again. "Forget that" right after a yes lets
+  the rule go, and one undo brings it back. An order you keep, told or tapped, holds when MEW plans:
+  on a day with partner time, paperwork goes into the first free time after it ("after partner
+  time, as you prefer"); a time you name stays where you put it, and if that is before partner time
+  MEW says so and offers the slot after it as one tap. All of it works without a model key.
 - Day-list rows and dial arcs light each other in both directions, including keyboard focus and off-screen rows,
   while the dial avoids extra renders and layout work. A lit arc shows its full title in a tinted chip that stays
   clear of the hour numerals and the clock, and a keyboard-focused item keeps its readout while the mouse
@@ -114,6 +126,17 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   general searches, up to three a turn, and lists the pages under the reply. The card offers its
   models once Claude Code is ready, says where to install it and which command updates it or signs
   it in, and checks again when you come back to MEW.
+- Your brain's pages now give MEW only what belongs on them: a day's page that day's events, a
+  week's page that week's summaries. A rule comes in only from its own page, with the line that
+  names it and "undo that", so a rule you let go stays let go. An event that another device's page
+  lists under this device's name stays that page's, and lines recalled from the brain reach the
+  model as plain text, at most 120 characters each.
+
+### Fixed
+
+- MEW's count of how much work rolls over keeps working across the new year. From Monday 4 January
+  it would have read the four weeks before as empty for a month, and with more than a year of
+  history it mixed each week with the same week a year earlier. Weeks are now told apart by date.
 
 ### Use your ChatGPT plan
 
@@ -160,6 +183,10 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
 - A copied profile used on separate days takes its own device id the first time it reads a page the
   other copy wrote under their shared id, weeks before either copy folds that week. Each machine then
   folds only its own blocks, so the week's totals hold on both, also when one folds while its brain is away.
+- The docs now state the brain law as MEW works: it works keyless and while the brain is away,
+  keeps a complete copy of its memory on the device and plans from it, and on desktop the brain is
+  where memory is kept. ARCHITECTURE.md gains a short *Where memory lives* section with the data
+  flow, and the README shows how to read and edit MEW's pages in gbrain.
 - The app's animation runtime is now Motion 15.0.3, and its layout and drag code loads only when needed,
   making the first download smaller.
 - The desktop app now hosts a guarded local tool-server foundation with a Settings off switch, ready for upcoming plan sign-in and external connections.
@@ -174,6 +201,13 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   for each live test file, so the move, the outbox, the reconcile, the records and the round trip
   are proven on every pull request that changes the brain code, and by hand on any branch. The job
   fails if a test skips, so a missing brain cannot pass for a green one.
+- Three security advisories that came out on 29 December are cleared, so the scan in front of a
+  release passes again. The desktop app's Linux D-Bus libraries, zbus and zvariant, move to their
+  patched releases, together with the two companion crates those releases require. The lint
+  tooling's pattern matcher, minimatch, moves to 11.0.25 with the two small helpers it needs; one of
+  them was held a step back by the age pin from the last advisory sweep, and that pin moves up to the
+  version the fix asks for. These releases are less than a week old, which the security fix
+  justifies; nothing else in either lockfile changed version.
 
 ## [2026.12.0] — 2026-12-29
 

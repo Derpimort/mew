@@ -22,7 +22,7 @@ Feature intent → a specced `[dev]` issue → an isolated build → review → 
 
 ## Product laws (never bend)
 
-Positive-only voice (a *mew* = a completion; no streaks/shame) · the store executor is the **only** mutation path · MEW's own choices plan around fixed-time blocks, calendar events and protected time; a time the owner names, typed or dragged, and a merge, split or batch the owner asks for land as asked, with a note naming the overlap and a one-tap way back · a calendar event the owner moves, edits, merges, splits or batches becomes MEW's own copy, and the source calendar stays as it was · keys never leave the device · graceful keyless/brainless degradation · **every feature is user-intent-driven and human-in-the-loop — MEW offers, the owner decides; never an autonomous move.** Full text: HANDOFF.md (*Product laws*, under Key facts / gotchas) + CONTRIBUTING.md §6.
+Positive-only voice (a *mew* = a completion; no streaks/shame) · the store executor is the **only** mutation path · MEW's own choices plan around fixed-time blocks, calendar events and protected time; a time the owner names, typed or dragged, and a merge, split or batch the owner asks for land as asked, with a note naming the overlap and a one-tap way back · a calendar event the owner moves, edits, merges, splits or batches becomes MEW's own copy, and the source calendar stays as it was · keys never leave the device · works keyless, and works while the brain is away (MEW plans from a complete copy on the device; recall from the brain adds colour, and two nudges, a heads-up before a meeting and a delegation idea, come from it alone; on desktop the brain is where memory is kept, and every change is saved on the device first) · **every feature is user-intent-driven and human-in-the-loop — MEW offers, the owner decides; never an autonomous move.** Full text: HANDOFF.md (*Product laws*, under Key facts / gotchas) + CONTRIBUTING.md §6.
 
 ## Orchestrating a build (multi-lane)
 
@@ -41,7 +41,7 @@ Feature PRs → `v*-rc*` (the RC branch is `vYYYY.MM-rcN`, e.g. `v2026.09-rc1`; 
 
 ## gbrain — the vision
 
-gbrain must be **operative**, not advisory: learn from what the owner *does* (repetition), apply deterministically at placement (keyless too), stay local-first + always-on, and be visible/correctable. Autonomy model: **offer once, then remember** — ask a single chip the first time a pattern appears, then just do it (undo one tap away). Shipped as the v0.6 marquee; passive/advisory memory is considered a vision failure.
+gbrain must be **operative**, not advisory: on desktop it is where MEW keeps its memory. MEW learns from what the owner *does* (repetition), applies it deterministically at placement (keyless too), keeps a complete copy on the device so it works while the brain is away, and stays visible/correctable. Autonomy model: **offer once, then remember** — ask a single chip the first time a pattern appears, then just do it (undo one tap away). Shipped as the v0.6 marquee; passive/advisory memory is considered a vision failure.
 
 ## Architecture in one line
 
