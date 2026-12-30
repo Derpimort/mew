@@ -5,7 +5,7 @@
 
 import { ghostOf, previewOf } from './preview'
 import { dayWord, fmtDowLong, fmtShortDate, fmtTime } from './time'
-import { isAllDay, isBackground, isFixedTime, overlaps } from './week'
+import { isAllDay, isBackground, isFixedTime, overlaps, resolveRemoval } from './week'
 import type { Block, ChatChoice, PlannableHours, PrefPayload } from './types'
 
 const nameOf = (b: Block) => b.title.split('—')[0].trim()
@@ -52,8 +52,18 @@ export function removedNames(removed: Block[], todayKey: string): string {
 
 /** "across the whole series" with a day or a time named that holds a one-off
     and no series member: the one-off stays, and the line says how to take
-    it, and the series when one by that name exists (task 132, round 1) */
-export function oneOffLine(base: string, b: Block, todayKey: string, series: boolean): string {
+    it, and the series when one by that name exists, as the typed ask would
+    read it (task 132, rounds 1 and 2) */
+export function oneOffLine(
+  base: string,
+  b: Block,
+  blocks: Block[],
+  query: string,
+  todayKey: string
+): string {
+  const series = resolveRemoval(blocks, query, { all: true }, todayKey).remove.some(
+    (x) => x.recurringBlockId
+  )
   const day = fmtDowLong(b.dayKey)
   const when = ` on ${dayWord(b.dayKey, todayKey) ? day.toLowerCase() : day} at ${fmtTime(b.startMin)}`
   const one = `"remove ${base}${when}" takes that one`

@@ -1567,9 +1567,8 @@ function loadDayPlanner(): Promise<void> {
   dayPlannerLoad ??= import('../domain/dayProposal').then(
     (m) => {
       dayPlanner = m
-      const waiting = [...afterPlanner.values()]
+      afterPlanner.forEach((run) => run())
       afterPlanner.clear()
-      waiting.forEach((run) => run())
     },
     () => {
       dayPlannerLoad = null
@@ -3638,7 +3637,7 @@ export const useMew = create<MewState>((set, get) => {
     const o = dayPlanner.seriesOffer(
       s.blocks,
       seriesId,
-      activePrefsFrom(s.memory, brainOn() ? brainPrefs : null),
+      rulebookNow(),
       plannableOf(s.settings),
       todayKey,
       SERIES_CLASH + seriesId
@@ -3653,12 +3652,7 @@ export const useMew = create<MewState>((set, get) => {
   function moveSeriesClash(seriesId: string): string {
     if (!dayPlanner) return plannerReload('the week')
     const s = get()
-    const m = dayPlanner.seriesMove(
-      s.blocks,
-      seriesId,
-      activePrefsFrom(s.memory, brainOn() ? brainPrefs : null),
-      plannableOf(s.settings)
-    )
+    const m = dayPlanner.seriesMove(s.blocks, seriesId, rulebookNow(), plannableOf(s.settings))
     if (!m.blocks) return m.line
     const next = m.blocks
     snapshotForUndo()
@@ -8249,15 +8243,8 @@ export const useMew = create<MewState>((set, get) => {
       if (scope === 'series' && pool0.length && !pool0.some((b) => b.recurringBlockId)) {
         if (day != null || opts.at)
           return (
-            dayPlanner?.oneOffLine(
-              baseOf(query),
-              pool0[0],
-              todayKey,
-              /* the series is named only when one by that name exists */
-              week
-                .resolveRemoval(s.blocks, query, { all: true }, todayKey)
-                .remove.some((b) => b.recurringBlockId)
-            ) ?? 'That one is a one-off, so everything stays as it is.'
+            dayPlanner?.oneOffLine(baseOf(query), pool0[0], s.blocks, query, todayKey) ??
+            'That one is a one-off, so everything stays as it is.'
           )
         wholeSeries = true
         resolve(true)
