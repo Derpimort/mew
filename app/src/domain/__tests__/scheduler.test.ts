@@ -3,12 +3,12 @@ import type { Block } from '../types'
 import { overlaps } from '../week'
 import {
   candidateSlots,
-  driftCollisions,
   moveBlockedBy,
   PACING_REST_MIN,
   restInsertion,
   scoreSlots,
 } from '../scheduler'
+import { driftCollisions } from '../mover'
 
 const D = '2026-06-09' // Tuesday
 const NOW = 8 * 60 // 08:00 — the working-day start
