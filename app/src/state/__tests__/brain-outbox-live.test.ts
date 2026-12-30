@@ -35,6 +35,9 @@ describe.skipIf(!LIVE)('the brain outbox, live on the pinned gbrain', () => {
       sent.push(page.slug)
       await port.putRecord(page)
     },
+    getPage: (slug: string) => port.getPage(slug),
+    listChanged: () => Promise.resolve({ pages: [], cursor: null }),
+    restorePage: (slug: string) => port.restorePage(slug),
   }
   let memory: MemoryEvent[] = []
   const disk = new Map<string, MemoryEvent>()

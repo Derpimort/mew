@@ -1,9 +1,10 @@
 /* #49 — a user-granted overlap. When the owner says in this turn that sharing
    time is fine ("it's fine to overlap gaming"), a placement or move carries
    allowOverlap: their FLEXIBLE block stays put and the receipt names the shared
-   time (no drift, no offer). The grant never covers a fixed-time or [calendar]
-   block — those still refuse, with the reason named — and with no grant every
-   path is exactly as before. Through the REAL store with the granular-ops
+   time (no drift, no offer). Since PLANNER slice 1b (owner answers Q1-Q2) the
+   grant covers fixed-time and [calendar] blocks too: the time lands as said,
+   each block is named, and a one-tap way back waits on screen. With no grant
+   every path is exactly as before. Through the REAL store with the granular-ops
    harness (a scripted local model firing the executor), plus the tool dispatch. */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -250,20 +251,32 @@ describe('#49 — a granted overlap onto a flexible block', () => {
   })
 })
 
-describe('#49 — the grant never covers a fixed or calendar block', () => {
-  it('a fixed block (a call) refuses: nothing placed, the reason named', async () => {
+/* PLANNER slice 1b (owner answers Q1-Q2): the owner's grant covers fixed and
+   calendar blocks too. The time lands as said, the reply names every block it
+   shares time with, and the clean place nearest it waits as a one-tap chip. */
+describe('#49 — the grant covers fixed and calendar blocks too, named, with a way back', () => {
+  it('a fixed block (a call): placed as said, named, the nearest clean time one tap away', async () => {
     const result = await planKeyed(
       [block({ id: 'call', title: 'Client call', startMin: 14 * 60, endMin: 15 * 60 })],
       { ...EMAIL_AT_2, allowOverlap: true }
     )
-    expect(email()).toBeUndefined()
-    expect(result).toContain(
-      '"email sweep" stays unplaced at 14:00: it would sit over Client call 14:00–15:00 (fixed)'
-    )
-    expect(result).toContain('never over')
+    expect(email()).toMatchObject({ startMin: 14 * 60, endMin: 15 * 60 })
+    expect(byId('call')).toMatchObject({ startMin: 14 * 60, endMin: 15 * 60 })
+    expect(result).toContain('it shares time with Client call 14:00–15:00, as you said')
+    expect(result).toMatch(/; the other option is today \d+:\d\d–\d+:\d\d, one tap away on screen/)
+    const [alt, keep] = chipMsgs().at(-1)!.choices!
+    expect(alt.appliesPreview).toBe(true)
+    expect(keep.preview!.notes).toEqual([
+      {
+        kind: 'overlaps',
+        text: 'shares 14:00–15:00 with Client call, a fixed time',
+        blockId: 'call',
+        minutes: 60,
+      },
+    ])
   })
 
-  it('a calendar event refuses the same way, named as from your calendar', async () => {
+  it('a calendar event: placed as said and named; the event itself stays as it is', async () => {
     const result = await planKeyed(
       [
         block({
@@ -276,12 +289,15 @@ describe('#49 — the grant never covers a fixed or calendar block', () => {
       ],
       { ...EMAIL_AT_2, allowOverlap: true }
     )
-    expect(email()).toBeUndefined()
-    expect(result).toContain('Quarterly planning 14:00–15:00 (from your calendar)')
-    expect(byId('mtg')).toMatchObject({ startMin: 14 * 60 }) // the event is untouched
+    expect(email()).toMatchObject({ startMin: 14 * 60 })
+    expect(result).toContain('it shares time with Quarterly planning 14:00–15:00, as you said')
+    expect(byId('mtg')).toMatchObject({
+      startMin: 14 * 60,
+      external: { calId: 'c', eventId: 'e' },
+    })
   })
 
-  it('flexible AND fixed under the same span: refused — the grant is all or nothing for a landing', async () => {
+  it('flexible AND fixed under the same span: both named, neither moved', async () => {
     const result = await planKeyed(
       [
         GAMING(),
@@ -289,9 +305,12 @@ describe('#49 — the grant never covers a fixed or calendar block', () => {
       ],
       { ...EMAIL_AT_2, allowOverlap: true }
     )
-    expect(email()).toBeUndefined()
-    expect(result).toContain('Client call 14:30–15:00 (fixed)')
+    expect(email()).toMatchObject({ startMin: 14 * 60 })
+    expect(result).toContain(
+      'it shares time with Gaming 14:00–16:00 and Client call 14:30–15:00, as you said'
+    )
     expect(byId('gaming')).toMatchObject({ startMin: 14 * 60 })
+    expect(byId('call')).toMatchObject({ startMin: 14 * 60 + 30 })
   })
 })
 
@@ -312,7 +331,7 @@ describe('#49 — plan_blocks re-placing an EXISTING block carries the grant', (
     expect(result).toContain('it shares time with Gaming 14:00–16:00, as you said')
   })
 
-  it('onto a fixed block: refused, and the existing block stays where it was', async () => {
+  it('onto a fixed block: re-placed as said, and "put it back" returns it to 10:00', async () => {
     const result = await planKeyed(
       [
         EMAIL_AT_10(),
@@ -320,8 +339,13 @@ describe('#49 — plan_blocks re-placing an EXISTING block carries the grant', (
       ],
       { ...EMAIL_AT_2, allowOverlap: true }
     )
-    expect(byId('email')).toMatchObject({ startMin: 10 * 60 })
-    expect(result).toContain('stays unplaced at 14:00')
+    expect(byId('email')).toMatchObject({ startMin: 14 * 60 })
+    expect(result).toContain('putting it back at 10:00 is one tap away on screen')
+    const offer = chipMsgs().at(-1)!
+    expect(offer.choices!.map((c) => c.label)).toEqual(['put it back', 'keep it here'])
+    await useMew.getState().pickChoice(offer.id, 'back')
+    await settle()
+    expect(byId('email')).toMatchObject({ startMin: 10 * 60, endMin: 11 * 60 })
   })
 })
 
@@ -353,7 +377,7 @@ describe('#49 — move_task carries the grant too', () => {
     expect(result).toContain('it shares time with Gaming 14:00–16:00, as you said')
   })
 
-  it('a granted move onto a fixed block refuses and changes nothing', async () => {
+  it('a granted move onto a fixed block lands, names the call, and offers the way back', async () => {
     await fresh(
       [
         EMAIL_AT_10(),
@@ -373,8 +397,10 @@ describe('#49 — move_task carries the grant too', () => {
     }
     await say('move the email sweep to 2')
     await settle()
-    expect(byId('email')).toMatchObject({ startMin: 10 * 60 }) // never moved
-    expect(result).toContain('stays unplaced at 14:00')
+    expect(byId('email')).toMatchObject({ startMin: 14 * 60 })
+    expect(byId('call')).toMatchObject({ startMin: 14 * 60 })
+    expect(result).toContain('it shares time with Client call 14:00–15:00, as you said')
+    expect(result).toContain('Putting it back at 10:00 is one tap away on screen.')
   })
 })
 

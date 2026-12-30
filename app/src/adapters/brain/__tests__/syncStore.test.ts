@@ -142,6 +142,27 @@ describe('the outbox ledger on IndexedDB', () => {
     expect(await outbox.retiredAt()).toEqual({})
   })
 
+  it('each rule keeps when it last changed here, whichever brain is on, and a restore dates its rules by itself', async () => {
+    const outbox = createDexieOutboxLedger()
+    await outbox.putMemory([ev('e1', 'gym'), ev('e2', 'swim')], marksFor({ markedAt: 1_000 }))
+    await outbox.deleteMemory(['e2'], marksFor({ markedAt: 5_000 }))
+    /* an undo while another brain is on: the rule's rows come back, older */
+    await outbox.putMemory(
+      [ev('e2', 'swim')],
+      marksFor({ markedAt: 7_000, brainKey: 'endpoint:http://b.test' })
+    )
+    expect(await outbox.changedAt()).toEqual({
+      'learned_rule:gym': 1_000,
+      'learned_rule:swim': 7_000,
+    })
+    /* a page sent again changes nothing here */
+    await outbox.mark([mark('rule/gym', { markedAt: 9_000 })])
+    expect(await createDexieOutboxLedger().changedAt()).toMatchObject({ 'learned_rule:gym': 1_000 })
+
+    await outbox.restored([mark('rule/gym', { markedAt: 12_000, seq: 'again' })])
+    expect(await outbox.changedAt()).toEqual({ 'learned_rule:gym': 12_000 })
+  })
+
   it('the device id is minted once and outlives the connection', async () => {
     const id = await createDexieOutboxLedger().deviceId()
     expect(id).toMatch(/^d-[0-9a-f]{8}$/)
@@ -180,6 +201,106 @@ describe('the outbox ledger on IndexedDB', () => {
     expect(await outbox.dirty('sidecar')).toEqual([])
     await outbox.putMemory([ev('e1', 'gym')], marksFor())
     expect((await storage.load()).memory.map((e) => e.id)).toEqual(['e1'])
+  })
+})
+
+describe('the reconcile on IndexedDB (MEMORY S4)', () => {
+  const pref = (id: string, ts: number): MemoryEvent => ({
+    id,
+    ts,
+    kind: 'preference',
+    dayKey: '2026-06-10',
+    pref: { kind: 'time-default', match: 'gym', value: 'starts 08:00', stated: '' },
+  })
+  const kept = (at: number) => ({
+    ref: 'learned_rule:swim',
+    slug: 'rule/swim',
+    at,
+    rows: [ev('e2', 'swim')],
+  })
+
+  it('an adoption lands its rows, retire times, what landed and its marks in one transaction', async () => {
+    const outbox = createDexieOutboxLedger()
+    await outbox.putMemory([ev('e1', 'gym'), ev('e2', 'swim')], marksFor())
+    await outbox.deleteMemory(['e2'], marksFor({ markedAt: 5_000 }))
+    for (const r of await outbox.dirty('sidecar')) await outbox.settle(r, `h-${r.slug}`)
+
+    const adoption = {
+      put: [pref('p1', 9_000)],
+      del: ['e1'],
+      retired: { 'learned_rule:swim': null, 'learned_rule:gym': 9_000 },
+      base: [{ brainKey: 'sidecar', slug: 'pref/time-default-gym', hash: 'h-p1', ts: 9_000 }],
+      marks: [mark('pref/time-default-gym', { seq: 'back' })],
+      kept: [kept(8_000)],
+    }
+    /* a mark that cannot be written takes the whole adoption down with it */
+    await expect(
+      outbox.adopt({ ...adoption, marks: [mark('x', { slug: undefined as never })] })
+    ).rejects.toThrow()
+    expect((await storage.load()).memory.map((e) => e.id)).toEqual(['e1'])
+    expect(await outbox.retiredAt()).toEqual({ 'learned_rule:swim': 5_000 })
+    expect(await outbox.kept()).toEqual([])
+
+    await outbox.adopt(adoption)
+    expect((await storage.load()).memory.map((e) => e.id)).toEqual(['p1'])
+    expect(await outbox.retiredAt()).toEqual({ 'learned_rule:gym': 9_000 })
+    expect(await outbox.base('sidecar')).toContainEqual(adoption.base[0])
+    expect(await outbox.dirty('sidecar')).toMatchObject([{ slug: 'pref/time-default-gym' }])
+    expect(await outbox.kept()).toEqual([kept(8_000)])
+  })
+
+  it('a rule a delete retired is kept once, its newest copy', async () => {
+    const outbox = createDexieOutboxLedger()
+    const empty = { put: [], del: [], retired: {}, base: [], marks: [] }
+    await outbox.adopt({ ...empty, kept: [kept(8_000)] })
+    await outbox.adopt({ ...empty, kept: [kept(9_000)] })
+    expect(await outbox.kept()).toEqual([kept(9_000)])
+    expect(await createDexieOutboxLedger().kept()).toEqual([kept(9_000)])
+  })
+
+  it('a landing records its time and a delete in the brain', async () => {
+    const outbox = createDexieOutboxLedger()
+    await outbox.settle(mark('rule/gym'), 'h1', { ts: 7_000, deleted: '2026-06-10T09:40:00.000Z' })
+    expect(await outbox.base('sidecar')).toEqual([
+      {
+        brainKey: 'sidecar',
+        slug: 'rule/gym',
+        hash: 'h1',
+        ts: 7_000,
+        deleted: '2026-06-10T09:40:00.000Z',
+      },
+    ])
+  })
+
+  it('a reset brain forgets what landed on it alone, and marks every page again', async () => {
+    const outbox = createDexieOutboxLedger()
+    const other = mark('rule/gym', { brainKey: 'endpoint:http://b.test' })
+    await outbox.settle(mark('rule/gym'), 'h-gym')
+    await outbox.settle(other, 'h-other')
+
+    await outbox.reseed('sidecar', [mark('rule/gym', { seq: 'again' })])
+    expect(await outbox.base('sidecar')).toEqual([])
+    expect(await outbox.base('endpoint:http://b.test')).toMatchObject([{ hash: 'h-other' }])
+    expect(await outbox.dirty('sidecar')).toMatchObject([{ slug: 'rule/gym', seq: 'again' }])
+  })
+
+  it('each brain keeps its own sync state, and a restore starts every feed over', async () => {
+    const outbox = createDexieOutboxLedger()
+    expect(await outbox.syncState('sidecar')).toEqual({
+      cursor: null,
+      brainId: null,
+      readOnly: false,
+    })
+    const a = { cursor: '2026-06-10T09:40:00.000Z', brainId: 'brain-a', readOnly: false }
+    const b = { cursor: '2026-06-10T09:41:00.000Z', brainId: 'brain-b', readOnly: true }
+    await outbox.setSyncState('sidecar', a)
+    await outbox.setSyncState('endpoint:http://b.test', b)
+    expect(await createDexieOutboxLedger().syncState('sidecar')).toEqual(a)
+
+    await outbox.restored([])
+    /* which brain it is, and whether it is newer, stay; the feed starts over */
+    expect(await outbox.syncState('sidecar')).toEqual({ ...a, cursor: null })
+    expect(await outbox.syncState('endpoint:http://b.test')).toEqual({ ...b, cursor: null })
   })
 })
 
