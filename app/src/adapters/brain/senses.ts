@@ -66,7 +66,9 @@ export function projectsFrom(title: string, known: Iterable<string> = []): strin
   return [...out]
 }
 
-export type BlockEventKind = 'completed' | 'rolled' | 'interrupted'
+/* task 88: 'reopened' follows a 'completed' the owner took back: the day's
+   timeline keeps both, in order, so the page reads as the day went */
+export type BlockEventKind = 'completed' | 'rolled' | 'interrupted' | 'reopened'
 
 /** A block event becomes: the day's timeline entry + an upserted task page
     linked to the day and any people the title names. */
@@ -75,7 +77,11 @@ export function blockEventPage(
   kind: BlockEventKind,
   dayKey: string,
   atMin: number,
-  knownProjects: Iterable<string> = []
+  knownProjects: Iterable<string> = [],
+  /* the day it happened on (task 88 review Y3): named before the time when
+     it is another day than the page's, so Monday's page reads the Wednesday
+     it was checked off */
+  onDay: string = dayKey
 ): BrainPage {
   const title = b.title.split('—')[0].trim()
   const dur = b.endMin - b.startMin
@@ -83,9 +89,10 @@ export function blockEventPage(
   /* outcome words give recall substance: "ran over" is the fact a pre-meeting
      heads-up most wants back. ≥10m past the planned end counts; under that is
      calendar noise, not an outcome. */
-  const overMin = kind === 'completed' ? atMin - b.endMin : 0
+  const overMin = kind === 'completed' && onDay === dayKey ? atMin - b.endMin : 0
   const ranOver = overMin >= 10 ? ` · ran over +${overMin}m` : ''
-  const summary = `${fmtTime(atMin)} ${kind} — ${title} (${dur}m${deep ? ', deep' : ''})${ranOver}`
+  const when = `${onDay === dayKey ? '' : `${onDay} `}${fmtTime(atMin)}`
+  const summary = `${when} ${kind} — ${title} (${dur}m${deep ? ', deep' : ''})${ranOver}`
   const people = peopleFrom(b.title)
   const projects = projectsFrom(b.title, knownProjects)
   return {

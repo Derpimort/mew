@@ -384,6 +384,8 @@ export interface PlaceSpec {
   rrule?: Block['rrule']
   /** MEW's own scaffolding (#123) */
   placedBy?: Block['placedBy']
+  /** SEC 5b: a piece or a copy of a calendar's event keeps where its words came from */
+  takenFrom?: string
 }
 
 /** Place a block; when no explicit time, the first free slot wins. Returns null if the day is full. */
@@ -418,6 +420,7 @@ export function place(
     ...(spec.recurringBlockId != null ? { recurringBlockId: spec.recurringBlockId } : {}),
     ...(spec.rrule != null ? { rrule: spec.rrule } : {}),
     ...(spec.placedBy ? { placedBy: spec.placedBy } : {}),
+    ...(spec.takenFrom != null ? { takenFrom: spec.takenFrom } : {}),
   }
 }
 
@@ -653,7 +656,7 @@ export type TargetResolution =
     title → prefix → substring, NO fuzzy. Precise addressing must never widen to
     a fuzzy guess (that is how the transcript's rename hit the wrong block); the
     tiers mirror findByQuery so the two agree on what "matches". */
-function titleMatches(blocks: Block[], query: string): Block[] {
+export function titleMatches(blocks: Block[], query: string): Block[] {
   const q = query.toLowerCase().trim()
   if (!q) return []
   const hits = blocks
@@ -1006,6 +1009,8 @@ export function mergeRun(blocks: Block[], ids: string[]): MergeRun {
     ...(dues.length ? { due: Math.min(...dues) } : {}),
     /* tentative only if every part was: one firm part holds the whole span */
     ...(parts.every((b) => b.optional) ? { optional: true } : {}),
+    /* SEC 5b: a calendar's event merged as the owner's copy keeps where its words came from */
+    ...(keep.external ? { takenFrom: keep.external.calId } : {}),
   }
   return {
     ok: true,
