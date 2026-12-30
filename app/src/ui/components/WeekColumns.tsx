@@ -4,7 +4,7 @@
    pending-nudge teaser. */
 
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { useMew, useLive } from '../../state/store'
+import { aggregatesFor, useMew, useLive } from '../../state/store'
 import type { Block } from '../../domain/types'
 import {
   dayKey,
@@ -17,7 +17,6 @@ import {
   addDaysKey,
 } from '../../domain/time'
 import { blocksForDay, duration, isAllDay } from '../../domain/week'
-import { aggregates } from '../../domain/memory'
 import {
   dayLoadAria,
   dayLoadAssessment,
@@ -84,7 +83,8 @@ export function WeekColumns() {
         ? todayKey
         : keys[0]
 
-  const agg = useMemo(() => aggregates(memory, now), [memory, nowMs]) // eslint-disable-line react-hooks/exhaustive-deps
+  /* PERF 3: folded once per memory change and day, shared with the tick */
+  const agg = aggregatesFor(memory, now)
   const heavy = useMemo(
     () => findHeavyDay(blocks, todayKey, agg.realisticBestH),
     [blocks, todayKey, agg.realisticBestH]

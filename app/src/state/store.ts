@@ -9869,6 +9869,9 @@ export const useMew = create<MewState>((set, get) => {
     },
 
     async importData(json: string) {
+      /* PERF 3: a restore replaces every table whole, a full write; the
+         hydrate after it makes the restored rows the base persistBlocks
+         compares with */
       await storage.importJson(json)
       await get().hydrate()
       /* MEMORY S3: the brain gets the restored copy as new; nothing is retired */

@@ -4,6 +4,7 @@
 
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
 import {
+  aggregatesFor,
   brainIsOn,
   mewBrain,
   standingRulebook,
@@ -19,7 +20,6 @@ import {
 } from '../../domain/types'
 import { project } from '../../domain/project'
 import { dayKey, fmtTime, minOfDay } from '../../domain/time'
-import { aggregates } from '../../domain/memory'
 import { computeInsights, insightsCard } from '../../domain/insights'
 import { energyProfile } from '../../domain/energy'
 import { Button, Segc, Tgl } from '../primitives'
@@ -196,7 +196,7 @@ function PatternsCard() {
   const pal = usePetPalette()
   const insights = useMemo(() => {
     const now = new Date(nowMs)
-    return computeInsights(memory, aggregates(memory, now), now)
+    return computeInsights(memory, aggregatesFor(memory, now), now)
   }, [memory, nowMs])
 
   const load = insights.weekdayLoad.filter((w) => w.avgPlannedH > 0)
@@ -239,7 +239,7 @@ function NoticedFromStore() {
   const nowMs = useMew((s) => s.nowMs)
   const card = useMemo(() => {
     const now = new Date(nowMs)
-    return insightsCard(computeInsights(memory, aggregates(memory, now), now))
+    return insightsCard(computeInsights(memory, aggregatesFor(memory, now), now))
   }, [memory, nowMs])
   return <NoticedCard card={card} />
 }
@@ -274,7 +274,7 @@ function MemoryConsoleFromStore() {
       : undefined
   const data = useMemo(() => {
     const now = new Date(nowMs)
-    const agg = aggregates(memory, now)
+    const agg = aggregatesFor(memory, now)
     const insights = computeInsights(memory, agg, now)
     return memoryConsole({
       events: memory,
