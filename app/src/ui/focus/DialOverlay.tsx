@@ -12,7 +12,7 @@ import {
   type FocusLit,
 } from './focusLink'
 import { numeralBoxes, placeReveal, REVEAL_PAD_X } from './revealPlacement'
-import { ownCalloutRule, setRevealRule } from './revealSheet'
+import { revealOwnClass, setRevealRules } from './revealSheet'
 
 /** About the callouts' own fade: long enough to cross the gap between two arcs. */
 const REVEAL_LET_GO_MS = 160
@@ -79,9 +79,10 @@ function DialTextOverlay({
   /* while a reveal shows, the lit block's resting callout hides and the callouts
      a pointer over the dial brings up step back, so no fragment of a neighbour
      peeks out beside the chip (at rest they stay hidden). An attribute on the
-     stage for focus.css's step-back and one CSSOM rule for the own callout: the
-     shipped CSP refuses a <style> element, and a hover writes nothing into the
-     dial's svg. Layout effects, so both land in the frame the chip shows. */
+     stage for focus.css's step-back, and a class on the stage that one of
+     revealSheet.ts's rules keys on for the own callout: the shipped CSP refuses
+     a <style> element, and a hover writes nothing into the dial's svg. Layout
+     effects, so both land in the frame the chip shows. */
   useLayoutEffect(() => {
     const stage = revealRef.current?.closest<HTMLElement>('.nx-stage')
     if (!stage) return
@@ -99,12 +100,21 @@ function DialTextOverlay({
     }, REVEAL_LET_GO_MS)
   }, [revealing])
   useLayoutEffect(() => {
-    setRevealRule(litReveal ? ownCalloutRule(litReveal) : null)
+    const stage = revealRef.current?.closest<HTMLElement>('.nx-stage')
+    if (!stage || !litReveal) return
+    const own = revealOwnClass(litReveal)
+    stage.classList.add(own)
+    return () => stage.classList.remove(own)
   }, [litReveal])
+  /* the rules change with the day's blocks, never on a hover */
+  const revealIds = reveals.map(({ block }) => block.id).join('\n')
+  useLayoutEffect(() => {
+    setRevealRules(revealIds ? revealIds.split('\n') : [])
+  }, [revealIds])
   useEffect(
     () => () => {
       window.clearTimeout(letGo.current)
-      setRevealRule(null)
+      setRevealRules([])
     },
     []
   )
