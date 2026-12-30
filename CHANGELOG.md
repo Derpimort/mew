@@ -164,6 +164,11 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   copy. "Start fresh" keeps it the same way, and your brain gets none of the demo's history. A
   backup that does not open at first (a cloud file still offline) stays as it is, with "try again
   now" one tap away, and MEW offers it as soon as it opens.
+- With your Claude plan, a change you ask for lands once. When Claude Code stops before finishing
+  a turn, or its model or start needs a fix, MEW handles the message itself and its note now says
+  the change is done and names it ("it's done: Paperwork changed"), with the fixing step and "your
+  next message starts it fresh". Before, the note asked you to send the message again, and sending
+  it moved a block a second time or put a second copy in your inbox.
 
 ### Use your ChatGPT plan
 

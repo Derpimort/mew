@@ -19,7 +19,10 @@ use uuid::Uuid;
 use crate::mcp::McpServerState;
 
 const IDLE_TIMEOUT: Duration = Duration::from_secs(15 * 60);
-const START_FIX: &str = "Claude Code could not start. Restart MEW, then send your message again.";
+/// The app's CLAUDE_START_FIX, word for word (model-select.test.ts reads this file);
+/// no resend, for MODEL_FIX's reason (task 95).
+const START_FIX: &str =
+    "Claude Code failed to start. Restart MEW, and your next message starts it fresh.";
 
 #[derive(Default)]
 pub struct ClaudeState {

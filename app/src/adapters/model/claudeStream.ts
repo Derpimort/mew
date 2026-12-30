@@ -103,9 +103,11 @@ function resultFailure(event: JsonObject): Error {
 }
 
 /** A turn that ends before Claude Code's result: the child is stopped, and the next
-    message starts a fresh one. */
+    message starts a fresh one. The line says that and no more (task 95): the rules
+    floor may already have acted on this message, and sending it again would act on
+    it twice (a relative move lands twice, a capture doubles). */
 export const CLAUDE_STOPPED =
-  'Claude Code stopped before finishing this turn. Send your message again to start it fresh.'
+  'Claude Code stopped before finishing this turn. Your next message starts it fresh.'
 
 export async function* readClaudeStream(
   lines: AsyncIterable<string>,

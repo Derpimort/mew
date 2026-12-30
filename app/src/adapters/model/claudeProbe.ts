@@ -15,9 +15,11 @@ export const CLAUDE_PLAN_MODELS = [
 export const isClaudePlanModel = (model: string): boolean =>
   CLAUDE_PLAN_MODELS.some((offered) => offered.id === model)
 
-/** Rust's MODEL_FIX: the saved model is outside the card's list. */
+/** Rust's MODEL_FIX: the saved model is outside the card's list. The fixing step and
+    what follows from it, never a resend (task 95): the rules floor may already have
+    acted on this message, and sending it again would act on it twice. */
 export const CLAUDE_MODEL_FIX =
-  'Choose a model under Use your Claude plan in Settings, then send your message again.'
+  'Choose a model under Use your Claude plan in Settings, and your next message uses it.'
 
 export type ClaudeProbeState = 'web' | 'missing' | 'update' | 'signed-out' | 'ready'
 
@@ -62,8 +64,9 @@ export const CLAUDE_START_FIXES = [
   CLAUDE_MODEL_FIX,
 ]
 
+/** Rust's START_FIX, the same rule as CLAUDE_MODEL_FIX: the step, then what is true. */
 export const CLAUDE_START_FIX =
-  'Claude Code could not start. Restart MEW, then send your message again.'
+  'Claude Code failed to start. Restart MEW, and your next message starts it fresh.'
 
 export function claudeStartNote(error: unknown): Error {
   const message = typeof error === 'string' ? error : error instanceof Error ? error.message : ''

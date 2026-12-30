@@ -94,9 +94,10 @@ describe('Claude Code NDJSON stream', () => {
     await expect(async () => {
       for await (const _ of readClaudeStream(lines)) void _
     }).rejects.toMatchObject({ mewNote: CLAUDE_STOPPED })
-    /* My plan is already chosen when this shows: the line names the step that works */
+    /* My plan is already chosen when this shows: the line says what is true, and no
+       resend, since the rules floor may already have acted on the message (task 95) */
     expect(CLAUDE_STOPPED).toBe(
-      'Claude Code stopped before finishing this turn. Send your message again to start it fresh.'
+      'Claude Code stopped before finishing this turn. Your next message starts it fresh.'
     )
   })
 
