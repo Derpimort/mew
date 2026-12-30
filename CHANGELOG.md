@@ -245,6 +245,11 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
 
 ### Fixed
 
+- The events MEW puts on your calendar stay there once their week has passed, as a record of
+  your weeks. A block you remove takes its event with it, and a block you move further out than the
+  three weeks MEW syncs gets its event on its new day once that day is within them. A block you
+  bring forward from a past week gets its event at its new time, and that past week keeps its old
+  event as its record.
 - A finished block opens again in one tap. Its card, in the Week dock too, offers "Open again", and
   typing "reopen spec review" or "undo done on spec review" does the same, also before you add a
   model key. MEW says what opened, and "undo that" marks it done again. "undo that" right after a
@@ -317,8 +322,9 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   are offered first: one tap makes the series, the other holds just that day. "Every 1st monday"
   or "every last friday" holds that day once, as "every month" does, and the title keeps its own
   name.
-- Disconnecting a Google calendar removes each event MEW put there in one request: a sync that runs
-  at the same moment leaves that calendar to the disconnect, which cleans it up and then forgets it.
+- Disconnecting a Google calendar removes MEW's events there from this week and the two after it in
+  one request, and earlier ones stay as the calendar's own history: a sync that runs at the same
+  moment leaves that calendar to the disconnect, which cleans it up and then forgets it.
 - A budget named for a kind of time counts every block of that kind. "At most 20h of work a week"
   counts each block in your work area, whatever its name, so "how are my budgets?" reads the week
   you planned ("work: 31h planned this week"), and the plan's "hour-plus work block" count reads
