@@ -194,6 +194,7 @@ import {
 } from '../domain/learn'
 import {
   applyUpdate,
+  backupPath,
   brainEndpoint,
   brainStatus,
   isTauri,
@@ -204,6 +205,8 @@ import {
   onTrayAction,
   onUpdateReady,
   readBackup,
+  hasBackup,
+  keepBackup,
   registerCloseFlush,
   safetyBackupPath,
   setCaptureHotkey,
@@ -303,10 +306,55 @@ import { icsToRemoteEvents } from '../adapters/calendar/ics'
 import type { RemoteCalendar } from '../adapters/calendar/types'
 import { ReauthRequiredError } from '../adapters/calendar/types'
 import { seed } from './seed'
+import { printWeek, untouchedSeed } from './seedPrint'
 
 const storage: StoragePort & BrainSyncStore = createDexieStorage()
 const notifier = createNotifier() // native on the desktop shell, browser API on web (#168)
 const log = logger.withContext('store')
+
+/* DS-1: the one door every disk backup goes through (the 30 s timer, the
+   window's close, a reconcile, a digest import), so a seeded profile never
+   writes over the owner's real backup:
+   - a seeded boot's restore offer reads the backup once and holds it
+     (heldBackup); the tap restores exactly that;
+   - while the offer is unanswered (settings.backupHold 'offer') nothing is
+     written at all;
+   - once it is declined ('keep'), the backup it named is kept under a dated
+     name first, and only then is the next backup written;
+   - an untouched seed (seedPrint.ts) leaves a backup already on disk as it is. */
+let heldBackup: string | null = null
+
+/** Machine state in settings (seedPrint, backupHold): set in the store and on
+    disk before the caller goes on, so the export that follows carries it. */
+async function saveMachineSettings(patch: Pick<Settings, 'seedPrint' | 'backupHold'>) {
+  const settings: Settings = { ...useMew.getState().settings, ...patch }
+  if ('seedPrint' in patch && patch.seedPrint === undefined) delete settings.seedPrint
+  if ('backupHold' in patch && patch.backupHold === undefined) delete settings.backupHold
+  useMew.setState({ settings })
+  await storage.putSettings(settings)
+  return settings
+}
+
+async function backupToDisk(): Promise<void> {
+  if (!isTauri()) return
+  let settings = useMew.getState().settings
+  if (settings.backupHold === 'offer') return
+  if (settings.backupHold === 'keep') {
+    const json = heldBackup ?? (await readBackup())
+    if (json === null ? await hasBackup() : (await keepBackup(json)) === null) {
+      log.warn('backup/write', { note: 'waits until the earlier backup is kept' })
+      return
+    }
+    heldBackup = null
+    settings = await saveMachineSettings({ backupHold: undefined })
+  }
+  if (settings.seedPrint) {
+    if (untouchedSeed(settings.seedPrint, useMew.getState())) {
+      if (await hasBackup()) return
+    } else await saveMachineSettings({ seedPrint: undefined })
+  }
+  await writeBackup(await storage.exportJson())
+}
 
 /* the optional knowledge brain — config read per call so Settings edits
    (and the desktop sidecar's handshake) apply live; every method is a no-op
@@ -365,15 +413,18 @@ const records = createBrainSync({
     if (removed.length) await storage.deleteMemory(removed)
     return true
   },
-  reconciled: async () => {
-    if (isTauri()) await writeBackup(await storage.exportJson())
-  },
+  reconciled: () => backupToDisk(),
   ready: () => useMew.getState().hydrated,
   now: () => Date.now(),
   onClose: registerCloseFlush,
   adopt: (batch) => useMew.getState().adoptBrainRecords(batch),
-  /* MEMORY S6: the way back, kept before the move sends anything */
-  safetyBackup: () => writeSafetyBackup(() => storage.exportJson()),
+  /* MEMORY S6: the way back, kept before the move sends anything. DS-1: while
+     a seeded boot's restore offer is unanswered the move waits, so the copy
+     and the brain get the owner's week once it is back, not the demo one */
+  safetyBackup: async () =>
+    useMew.getState().settings.backupHold === 'offer'
+      ? false
+      : writeSafetyBackup(() => storage.exportJson()),
   movedIn: (move) => useMew.getState().brainMovedIn(move),
 })
 
@@ -491,7 +542,7 @@ function pullLegacyChatDigests(): void {
       }
     }
     if (effectiveBrainKey(useMew.getState().settings) !== key) return
-    if (imported) await writeBackup(await storage.exportJson())
+    if (imported) await backupToDisk()
     if (failed) {
       log.warn('chat-digest/import', {
         note: `${failed} legacy digest page(s) stayed unchanged for a later retry`,
@@ -1735,8 +1786,9 @@ let planningReads: {
 export const useMew = create<MewState>((set, get) => {
   /* desktop auto-backup: every persisted change marks the snapshot dirty; a
      30s coalescing timer writes ONE on-disk copy (keys already stripped by
-     exportJson). Failures warn and wait for the next change — the backup
-     must never block the week. No-ops outside the desktop shell. */
+     exportJson), through backupToDisk (DS-1: a seeded boot's offer holds the
+     disk). Failures warn and wait for the next change — the backup must
+     never block the week. No-ops outside the desktop shell. */
   let backupTimer: ReturnType<typeof setTimeout> | null = null
   let backupDirty = false
   const flushBackup = async () => {
@@ -1747,7 +1799,7 @@ export const useMew = create<MewState>((set, get) => {
       backupTimer = null
     }
     try {
-      await writeBackup(await storage.exportJson())
+      await backupToDisk()
     } catch (err) {
       log.warn('backup/write', { note: 'will retry on the next change' }, err)
     }
@@ -7551,12 +7603,21 @@ export const useMew = create<MewState>((set, get) => {
       const loaded = await storage.load()
       if (loaded.blocks.length === 0 && loaded.memory.length === 0) {
         const s = seed(new Date(nowFn()))
+        heldBackup = null // a new seed makes its own offer
+        /* DS-1: the seed's print, so a later backup can tell an untouched
+           seed; on the desktop the disk is held from the seed's first write
+           until the offer below is answered, or finds no backup to offer */
+        const settings: Settings = {
+          ...s.settings,
+          seedPrint: printWeek(s.blocks),
+          ...(isTauri() ? { backupHold: 'offer' as const } : {}),
+        }
         set({
           blocks: s.blocks,
           memory: s.memory,
           chat: s.chat,
           chatHasEarlier: false, // a fresh seed IS the whole history
-          settings: s.settings,
+          settings,
           hydrated: true,
           nowMs: nowFn(),
         })
@@ -7564,14 +7625,19 @@ export const useMew = create<MewState>((set, get) => {
           storage.putBlocks(s.blocks),
           storage.putMemory(s.memory),
           storage.putChat(s.chat),
-          storage.putSettings(s.settings),
+          storage.putSettings(settings),
         ]).catch(() => {})
         /* desktop first boot on an empty DB: a disk backup may hold the real
-           week — offer it in chat. Suggest, don't seize: restore only on accept. */
+           week — offer it in chat. Suggest, don't seize: restore only on
+           accept, and restore the backup this offer read (DS-1). */
         if (isTauri()) {
           void (async () => {
             const json = await readBackup()
-            if (!json) return
+            if (!json) {
+              await saveMachineSettings({ backupHold: undefined })
+              return
+            }
+            heldBackup = json
             const when = (await latestBackupDate()) ?? 'earlier'
             post([
               {
@@ -8975,21 +9041,58 @@ export const useMew = create<MewState>((set, get) => {
              outcome stats (update is a system offer, not an engine nudge) */
           break
         /* restore is a system offer, not an engine nudge — no outcome stats */
+        /* DS-1: the backup the offer read and held; after a restart, the file,
+           which nothing has written since the offer */
         case 'restore:accept': {
           void (async () => {
-            const json = await readBackup()
-            if (json) await get().importData(json)
-            else
+            const json = heldBackup ?? (await readBackup())
+            if (json === null && !(await hasBackup())) {
+              await saveMachineSettings({ backupHold: undefined })
+              queueBackup()
+              post([mewMsg(`${backupPath()} holds no backup now, so this week stays as it is.`)])
+              return
+            }
+            try {
+              if (json === null) throw new Error('the backup file did not read')
+              await get().importData(json)
+              heldBackup = null
+            } catch (err) {
+              log.warn('backup/restore', { note: 'the backup stays on disk as it is' }, err)
+              /* the file stays: it is kept under a dated name before any next backup */
+              await saveMachineSettings({ backupHold: 'keep' })
               post([
                 mewMsg(
-                  `The backup file isn't readable anymore — check Documents/MEW/mew-backup.json.`
+                  `That file opened as something other than a MEW backup, so this week stays as it is. The backup stays in ${backupPath()}, and I keep a copy of it before I write the next backup.`
+                ),
+              ])
+            }
+          })()
+          break
+        }
+        case 'restore:decline': {
+          void (async () => {
+            const json = heldBackup ?? (await readBackup())
+            if (json === null && !(await hasBackup())) {
+              await saveMachineSettings({ backupHold: undefined })
+              queueBackup()
+              return
+            }
+            await saveMachineSettings({ backupHold: 'keep' })
+            const where = json === null ? null : await keepBackup(json)
+            if (where) {
+              heldBackup = null
+              await saveMachineSettings({ backupHold: undefined })
+              queueBackup()
+              post([mewMsg(`Starting fresh. Your earlier backup is kept as ${where}.`)])
+            } else
+              post([
+                mewMsg(
+                  `Starting fresh. Your earlier backup stays in ${backupPath()}, and I keep a copy of it before I write the next backup.`
                 ),
               ])
           })()
           break
         }
-        case 'restore:decline':
-          break
         /* start-by proposes the latest start; only an accept starts anything */
         case 'start-by:start': {
           get().startNow(String(payload.blockId))

@@ -10,7 +10,9 @@ import {
   brainEndpoint,
   brainStatus,
   focusMainWindow,
+  hasBackup,
   isTauri,
+  keepBackup,
   latestBackupDate,
   oauthLoopback,
   onBrainEndpoint,
@@ -188,6 +190,62 @@ describe('desktop adapter', () => {
     expect(await writeSafetyBackup(async () => '{}')).toBe(false)
     vi.stubGlobal('window', {})
     expect(await writeSafetyBackup(async () => '{}')).toBeNull()
+  })
+
+  it("keeps a declined offer's backup under a dated name that rotation never prunes (DS-1)", async () => {
+    const shell = fakeShell()
+    vi.stubGlobal('window', shell.win)
+    const first = `MEW/mew-backup-kept-${day()}.json`
+    const second = `MEW/mew-backup-kept-${day()}-2.json`
+    expect(await keepBackup('{"week":"theirs"}')).toBe(`Documents/${first}`)
+    expect(shell.files.get(first)).toBe('{"week":"theirs"}')
+    /* a second copy the same day takes the next name; the first stays */
+    expect(await keepBackup('{"week":"second"}')).toBe(`Documents/${second}`)
+    expect(shell.files.get(first)).toBe('{"week":"theirs"}')
+    expect(shell.files.get(second)).toBe('{"week":"second"}')
+
+    /* twenty days of backups rotate past both */
+    vi.useFakeTimers()
+    try {
+      for (let d = 1; d <= 20; d++) {
+        vi.setSystemTime(new Date(2026, 6, d, 12))
+        await writeBackup(`{"day":${d}}`)
+      }
+    } finally {
+      vi.useRealTimers()
+    }
+    expect(shell.removed).not.toContain(first)
+    expect(shell.removed).not.toContain(second)
+    expect(shell.files.get(first)).toBe('{"week":"theirs"}')
+    /* and "found a backup from <date>" still names the rotation's newest day */
+    expect(await latestBackupDate()).toBe('2026-07-20')
+  })
+
+  it('keepBackup: null when the copy cannot be written, and in a plain browser', async () => {
+    const shell = fakeShell()
+    shell.win.__TAURI__.fs.writeTextFile = async () => {
+      throw new Error('EACCES')
+    }
+    vi.stubGlobal('window', shell.win)
+    expect(await keepBackup('{}')).toBeNull()
+    vi.stubGlobal('window', {})
+    expect(await keepBackup('{}')).toBeNull()
+  })
+
+  it('hasBackup: whether the latest snapshot is on disk; yes when the folder cannot be read', async () => {
+    const shell = fakeShell()
+    vi.stubGlobal('window', shell.win)
+    expect(await hasBackup()).toBe(false)
+    shell.files.set(`MEW/mew-backup-${day()}.json`, '{}')
+    expect(await hasBackup()).toBe(false) // a dated copy alone is not the latest
+    shell.files.set('MEW/mew-backup.json', '{}')
+    expect(await hasBackup()).toBe(true)
+    shell.win.__TAURI__.fs.readDir = async () => {
+      throw new Error('EBUSY')
+    }
+    expect(await hasBackup()).toBe(true)
+    vi.stubGlobal('window', {})
+    expect(await hasBackup()).toBe(false)
   })
 
   it('readBackup returns the snapshot, or null when the file is gone', async () => {

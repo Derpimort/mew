@@ -498,6 +498,16 @@ export interface Settings {
       restart (the brief/wrap once-per-day law); hydrate seeds the engine from
       it. Absent ⇒ nothing has fired yet. */
   nudgeLastFired?: NudgeFiredMap
+  /** DS-1: the print of the demo week this profile was seeded with
+      (state/seedPrint.ts), kept until the owner makes the profile theirs.
+      While the profile is still that untouched seed, a backup already on disk
+      stays as it is. Absent ⇒ not seeded here, or the owner's now. */
+  seedPrint?: string
+  /** DS-1: a seeded boot's restore offer holds the disk. 'offer': the offer
+      is unanswered, so no backup is written at all; 'keep': it was declined,
+      and the backup it named is kept under a dated name before the next
+      backup is written. Absent ⇒ backups are written as usual. */
+  backupHold?: 'offer' | 'keep'
   /** The standing day-scaffold (#299, v0.5 16b): each morning at the brief's
       tick the day gains its missing meals + paced breathers, once, through
       the executor. 'off' restores the un-scaffolded behavior byte-for-byte. */

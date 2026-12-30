@@ -119,6 +119,42 @@ export async function writeSafetyBackup(json: () => Promise<string>): Promise<bo
   }
 }
 
+/** DS-1: the backup a declined restore offer named, kept as
+    mew-backup-kept-<day>.json (a second one that day takes -2, -3, …). The
+    rotation above only prunes mew-backup-<day>.json, so it never reaches
+    these. The display path once the copy is on disk, null when it could not
+    be written (in a plain browser too). */
+export async function keepBackup(json: string): Promise<string | null> {
+  const t = api()
+  if (!t) return null
+  const baseDir = t.path.BaseDirectory.Document
+  try {
+    await t.fs.mkdir(DIR, { baseDir, recursive: true })
+    const names = new Set((await t.fs.readDir(DIR, { baseDir })).map((e) => e.name))
+    const day = localDay()
+    let name = `mew-backup-kept-${day}.json`
+    for (let n = 2; names.has(name); n++) name = `mew-backup-kept-${day}-${n}.json`
+    await t.fs.writeTextFile(`${DIR}/${name}`, json, { baseDir })
+    return `Documents/${DIR}/${name}`
+  } catch (err) {
+    log.warn('backup/keep', { note: 'the earlier backup stays as it is until a copy is kept' }, err)
+    return null
+  }
+}
+
+/** DS-1: whether mew-backup.json is on disk. When the folder cannot be read
+    the answer is yes, so a caller that keeps an existing backup keeps it. */
+export async function hasBackup(): Promise<boolean> {
+  const t = api()
+  if (!t) return false
+  try {
+    const entries = await t.fs.readDir(DIR, { baseDir: t.path.BaseDirectory.Document })
+    return entries.some((e) => `${DIR}/${e.name}` === LATEST)
+  } catch {
+    return true
+  }
+}
+
 export async function readBackup(): Promise<string | null> {
   const t = api()
   if (!t) return null
