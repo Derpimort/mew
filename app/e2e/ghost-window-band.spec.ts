@@ -9,9 +9,12 @@
    alone. At each width, with keyboard focus on the chip (focus is the hover's twin, and it keeps
    the picture while the page scrolls), then with the pointer on it:
    - Week: one band on today's column, from 12:00 to 18:00 by the grid's own scale (top + 1.5,
-     bottom - 2.5, as WeekGhosts places it, ±2 px), its words "between 12:00 and 18:00" and its
-     title "Paperwork" whole (not cut by the ellipsis) and inside the band, the column and the
-     window;
+     bottom - 2.5, as WeekGhosts places it, ±2 px), and one line naming its window, whole (not
+     cut by the ellipsis) and inside the band, the column and the window. As ruled on the cut
+     label (9b0a3ec): a column 172 px wide or more shows the words "between 12:00 and 18:00" and
+     the title "Paperwork" whole; a narrower one shows the two times "12:00–18:00" (wrapping
+     after the dash before they would be cut), and its title may end in an ellipsis, as a tile's
+     does (recorded, not judged);
    - Focus, in the mode auto picks at that size: the panel's line "Paperwork between 12:00 and
      18:00" whole and in the window; in dial mode the band's arc from the 12 to the 6 (the dial's
      right half) and its label "Paperwork: between 12:00 and 18:00" inside the Focus pane and the
@@ -32,6 +35,10 @@ const WED_0940 = new Date(2027, 0, 13, 9, 40).getTime() // a Wednesday
 
 const LABEL = 'paperwork this afternoon'
 const WINDOW = 'between 12:00 and 18:00'
+/** the same window as its two times, in a column too narrow for the words (ghostWeek.css) */
+const WINDOW_SHORT = '12:00–18:00'
+/** the column width the words need (ghostWeek.css's container query) */
+const WORDS_FIT = 172
 const LINE = `Paperwork ${WINDOW}`
 const DIAL_LABEL = `Paperwork: ${WINDOW}`
 const LIST_RANGE = '12:00 – 18:00'
@@ -208,12 +215,18 @@ function readBand(band: Locator) {
     }
     const layer = (el.parentElement as HTMLElement).getBoundingClientRect()
     const box = el.getBoundingClientRect()
-    const words = el.querySelector<HTMLElement>('.wk-preview-time')
+    /* the window's lines as shown: the words, or in a narrow column the two times */
+    const shown = [...el.querySelectorAll<HTMLElement>('.wk-preview-time')].filter(
+      (e) => getComputedStyle(e).display !== 'none'
+    )
+    const words = shown[0] ?? null
     const title = el.querySelector<HTMLElement>('.wk-preview-title')
     return {
       top: box.top - layer.top,
       bottom: box.bottom - layer.top,
       H: layer.height,
+      W: layer.width,
+      lines: shown.length,
       band: r(el) as Box,
       column: r(el.closest('[data-daykey]')) as Box,
       words: words?.textContent ?? null,
@@ -283,13 +296,31 @@ test.describe('VIEW 5: a ranged option is drawn as its window at each width (#34
             `${at}: the band ends at 18:00 (bottom ${b.bottom} of ${b.H})`
           )
           .toBeLessThanOrEqual(2)
-        expect.soft(b.words, `${at}: the band names its window`).toBe(WINDOW)
+        /* which line the column shows, by its own width (a 1 px margin either side of the
+           container query's edge accepts both) */
+        const roomy = b.W >= WORDS_FIT + 1
+        const narrow = b.W < WORDS_FIT - 1
+        test.info().annotations.push({
+          type: 'band',
+          description: `${at}: today's column ${b.W.toFixed(1)} px shows "${b.words}"; title ${b.titleCut ? 'ends in an ellipsis' : 'whole'}`,
+        })
+        expect.soft(b.lines, `${at}: the band shows one line naming its window`).toBe(1)
+        if (roomy)
+          expect.soft(b.words, `${at}: a column of ${b.W} px shows the window's words`).toBe(WINDOW)
+        else if (narrow)
+          expect
+            .soft(b.words, `${at}: a column of ${b.W} px shows the window's two times`)
+            .toBe(WINDOW_SHORT)
+        else
+          expect.soft([WINDOW, WINDOW_SHORT], `${at}: the band names its window`).toContain(b.words)
         expect
-          .soft(b.wordsCut, `${at}: the window's words are whole, not cut by the ellipsis`)
+          .soft(b.wordsCut, `${at}: the window's line is whole, not cut by the ellipsis`)
           .toBe(false)
         expect.soft(b.title, `${at}: the band carries its title`).toBe('Paperwork')
-        expect.soft(b.titleCut, `${at}: the title is whole`).toBe(false)
+        /* as ruled: the title may end in an ellipsis in a narrow column, as a tile's does */
+        if (roomy) expect.soft(b.titleCut, `${at}: the title is whole`).toBe(false)
         if (b.wordsBox) {
+          /* a wrapped line is clipped by the band's overflow if it runs past its foot */
           expect.soft(inside(b.wordsBox, b.band), `${at}: the words sit inside the band`).toBe(true)
           expect
             .soft(inside(b.wordsBox, b.column), `${at}: the words sit inside today's column`)
