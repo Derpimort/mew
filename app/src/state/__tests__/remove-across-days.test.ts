@@ -201,7 +201,7 @@ describe('#62 — keyless: a time alone never reaches across days', () => {
       { label: 'today 12:00', reply: 'remove lunch today at 12:00' },
       { label: 'tomorrow 12:00', reply: 'remove lunch tomorrow at 12:00' },
       { label: 'thursday 12:00', reply: 'remove lunch on thursday at 12:00' },
-      { label: 'all of them', reply: 'remove all lunch' },
+      { label: 'all of them', reply: 'remove lunch: all of them' },
     ])
   })
 
@@ -316,7 +316,7 @@ describe('#62 review — a weekday-named title is still the title', () => {
     expect(idsOf('Friday demo')).toEqual(['wed']) // Thursday's went — not a Friday nobody has
   })
 
-  it('keyed: the "both" chip sweeps every match — the title never pins it to Friday', async () => {
+  it('keyed: the "both" chip takes both matches — the title never pins it to Friday', async () => {
     await fresh([named('wed', 'Friday demo', WED), named('thu', 'Friday demo', THU)], 'local')
     scriptedModel.midTurn = (exec) => {
       exec.remove({ query: 'Friday demo', at: '15:00' })
@@ -327,10 +327,10 @@ describe('#62 review — a weekday-named title is still the title', () => {
     expect(ask.choices!.map((c) => c.reply)).toEqual([
       'remove Friday demo tomorrow at 15:00',
       'remove Friday demo on thursday at 15:00',
-      'remove all Friday demo',
+      'remove Friday demo: both',
     ])
-    /* a chip reply is a complete remove the parser acts on — pick it on the
-       keyless floor so the PARSE of "remove all Friday demo" is what's proven */
+    /* task 138: the "both" chip takes the two blocks the ask named, by id, on
+       the keyless floor too */
     scriptedModel.reset()
     useMew.getState().updateSettings({ modelLocation: 'remote' })
     await useMew.getState().pickChoice(ask.id, ask.choices!.find((c) => c.label === 'both')!.id)

@@ -237,7 +237,7 @@ describe('#122 — a new placement over a kept rest still names the overlap', ()
     await settle()
     /* PLANNER slice 1b: the named time stands; the nearest clean half hour waits one tap away */
     expect(lastDone()).toBe(
-      'Done — today 18:00–18:30 is held for report — it runs over your evening walk 18:00–18:45; the other option is today 17:30–18:00, one tap away on screen.'
+      'Done — today 18:00–18:30 is held for report — it runs over your evening walk 18:00–18:45; the other option is one tap away on screen.'
     )
     /* the walk stays exactly where the owner kept it */
     expect(blocks().find((b) => b.id === 'walk')).toMatchObject({
@@ -257,7 +257,7 @@ describe('#122 — a new placement over a kept rest still names the overlap', ()
     await say('block 30 min for the report at 18:15')
     await settle()
     expect(lastDone()).toBe(
-      'Done — today 18:15–18:45 is held for report — it runs over your evening walk 18:00–18:45; the other option is today 18:45–19:15, one tap away on screen.'
+      'Done — today 18:15–18:45 is held for report — it runs over your evening walk 18:00–18:45; the other option is one tap away on screen.'
     )
   })
 

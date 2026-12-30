@@ -534,7 +534,7 @@ describe('RC journey 3: same-titled lunches across midnight', () => {
       ['today 12:00', 'remove lunch today at 12:00'],
       ['tomorrow 12:00', 'remove lunch tomorrow at 12:00'],
       ['thursday 12:00', 'remove lunch on thursday at 12:00'],
-      ['all of them', 'remove all lunch'],
+      ['all of them', 'remove lunch: all of them'],
     ])
 
     /* past midnight "tomorrow" means Thursday, so Tuesday's chip is refused */
@@ -560,7 +560,7 @@ describe('RC journey 3: same-titled lunches across midnight', () => {
     expect(chips()).toEqual([
       ['today 12:00', 'remove lunch today at 12:00'],
       ['tomorrow 12:00', 'remove lunch tomorrow at 12:00'],
-      ['both', 'remove all lunch'],
+      ['both', 'remove lunch: both'],
     ])
     from = chat().length
     await pick('tomorrow 12:00')
