@@ -106,6 +106,17 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   general searches, up to three a turn, and lists the pages under the reply. The card offers its
   models once Claude Code is ready, says where to install it and which command updates it or signs
   it in, and checks again when you come back to MEW.
+- Your brain's pages now give MEW only what belongs on them: a day's page that day's events, a
+  week's page that week's summaries. A rule comes in only from its own page, with the line that
+  names it and "undo that", so a rule you let go stays let go. An event that another device's page
+  lists under this device's name stays that page's, and lines recalled from the brain reach the
+  model as plain text, at most 120 characters each.
+
+### Fixed
+
+- MEW's count of how much work rolls over keeps working across the new year. From Monday 4 January
+  it would have read the four weeks before as empty for a month, and with more than a year of
+  history it mixed each week with the same week a year earlier. Weeks are now told apart by date.
 
 ### Use your ChatGPT plan
 
@@ -152,6 +163,10 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
 - A copied profile used on separate days takes its own device id the first time it reads a page the
   other copy wrote under their shared id, weeks before either copy folds that week. Each machine then
   folds only its own blocks, so the week's totals hold on both, also when one folds while its brain is away.
+- The docs now state the brain law as MEW works: it works keyless and while the brain is away,
+  keeps a complete copy of its memory on the device and plans from it, and on desktop the brain is
+  where memory is kept. ARCHITECTURE.md gains a short *Where memory lives* section with the data
+  flow, and the README shows how to read and edit MEW's pages in gbrain.
 - The app's animation runtime is now Motion 15.0.3, and its layout and drag code loads only when needed,
   making the first download smaller.
 - The desktop app now hosts a guarded local tool-server foundation with a Settings off switch, ready for upcoming plan sign-in and external connections.
