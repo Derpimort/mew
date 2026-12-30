@@ -372,6 +372,9 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   job now keeps its reports, and its command-line tool is pinned to an exact release, with
   everything it installs held to releases at least a week old. The desktop check on a release pull
   request now refuses a Rust lockfile that does not already match what builds.
+- MEW's first load is about 3.5 KB lighter, and its own code now arrives in three files where it
+  took eleven: the code MEW needs from the first screen ships as one file. Each part that loads on
+  first use keeps its own file, exactly as before.
 
 ## [2026.12.0] — 2026-12-29
 
