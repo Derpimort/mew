@@ -38,8 +38,11 @@ const TODAY = '2027-01-13'
 const EXECUTORS_CHUNK = /\/assets\/executors-[\w-]+\.js/
 /* lazy-load rule 7: the line says what stays and that a reload brings it */
 const NEGATION = /\b(never|not|no|without|nothing|neither|nor|cannot)\b|\w+n't/i
+/* NOT_LOADED.executorsTap as the card shows it: a nudge card reads in card case (lower case,
+   with paths and MEW as written: ui/components/cardCase.ts), so the line is matched without
+   case, as executors-chunk.spec.ts matches its own */
 const TAP_LINE =
-  'That step is one reload away: reloading MEW brings it, and the choice stays here for the same tap.'
+  /^that step is one reload away: reloading mew brings it, and the choice stays here for the same tap\.$/i
 /* two lines the keyless floor places (executors-chunk.spec.ts, core-flows.spec.ts) */
 const TWO = 'add fitness at 7am and paperwork at 3pm'
 const ONE = 'block 1h for the investor memo today'
