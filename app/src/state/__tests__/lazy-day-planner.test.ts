@@ -416,6 +416,81 @@ describe('PLANNER slice 6 — the day planner loads after first paint', () => {
     }
   })
 
+  it('while the planner chunk is out, a series clash chip kept across a restart stays live until the chunk lands (task 142)', async () => {
+    let fail = true
+    vi.doMock('../../domain/dayProposal', async (importOriginal) => {
+      if (fail) throw new Error('chunk load failed')
+      return importOriginal()
+    })
+    try {
+      const { useMew } = await coldStore(TUE(9, 0), true)
+      const mondays = ['2026-06-15', '2026-06-22', '2026-06-29']
+      const series = (id: string, title: string) =>
+        mondays.map((dayKey, i) => ({
+          id: `${id}-${i}`,
+          title,
+          tag: 'health' as const,
+          dayKey,
+          startMin: 18 * 60,
+          endMin: 19 * 60,
+          protected: false,
+          status: 'open' as const,
+          calendarRefs: [],
+          estimateSource: 'user' as const,
+          recurringBlockId: id,
+        }))
+      const gym = series('gym', 'Gym')
+      const call = series('call', 'Team call')
+      /* the offer as the last session left it in chat */
+      const offer = {
+        id: 'clash-offer',
+        role: 'mew' as const,
+        body: 'Gym shares 18:00–19:00 with Team call on 3 days. Mondays at 19:00 is free on all of them.',
+        ts: TUE(8, 50).getTime(),
+        choices: [
+          {
+            id: 'series-clash-gym',
+            label: 'Mondays at 19:00',
+            reply: 'move gym to 19:00 on those days',
+          },
+          { id: 'keep', label: 'keep them', reply: 'ok, keep them as they are' },
+        ],
+      }
+      useMew.setState({ blocks: [...gym, ...call], chat: [offer] })
+      const said = () =>
+        useMew
+          .getState()
+          .chat.filter((m) => m.role === 'mew')
+          .at(-1)!.body
+      const gymAt = () =>
+        useMew
+          .getState()
+          .blocks.filter((b) => b.recurringBlockId === 'gym')
+          .map((b) => b.startMin)
+      const chip = () =>
+        useMew
+          .getState()
+          .chat.find((m) => m.id === offer.id)!
+          .choices!.find((c) => c.id === 'series-clash-gym')!
+      /* the tap tries the load; while it fails, the reload line, the week as
+         it is, and the chip live */
+      await useMew.getState().pickChoice(offer.id, 'series-clash-gym')
+      expect(said()).toBe(
+        'The day planner is one reload away: reloading MEW brings it, and the week stays as it is.'
+      )
+      expect(gymAt()).toEqual([18 * 60, 18 * 60, 18 * 60])
+      expect(chip().picked).toBeFalsy()
+      /* once the chunk can land, the same tap loads it and moves the series */
+      fail = false
+      await useMew.getState().pickChoice(offer.id, 'series-clash-gym')
+      expect(said()).toMatch(/^Moved — Gym to 19:00–20:00/)
+      expect(gymAt()).toEqual([19 * 60, 19 * 60, 19 * 60])
+      expect(chip().picked).toBe(true)
+    } finally {
+      vi.doUnmock('../../domain/dayProposal')
+    }
+  })
+
   it('a series made while the planner chunk fails says its clash once a later load lands (task 132)', async () => {
     let fail = true
     vi.doMock('../../domain/dayProposal', async (importOriginal) => {

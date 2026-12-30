@@ -41,6 +41,7 @@ import {
   fmtDowLong,
   fmtLongDate,
   fmtShortDate,
+  fmtShortDateFrom,
   fmtTime,
   fromDayKey,
   inQuietHours,
@@ -4556,7 +4557,8 @@ export const useMew = create<MewState>((set, get) => {
       rulebookNow(),
       plannableOf(s.settings),
       todayKey,
-      SERIES_CLASH + seriesId
+      SERIES_CLASH + seriesId,
+      minOfDay(new Date(s.nowMs))
     )
     if (!o) return
     const msg = o.choices.length ? choicesMsg(o.body, o.choices) : mewMsg(o.body)
@@ -4568,7 +4570,11 @@ export const useMew = create<MewState>((set, get) => {
   function moveSeriesClash(seriesId: string): string {
     if (!dayPlanner) return plannerReload('the week')
     const s = get()
-    const m = dayPlanner.seriesMove(s.blocks, seriesId, rulebookNow(), plannableOf(s.settings))
+    const at = new Date(s.nowMs)
+    const m = dayPlanner.seriesMove(s.blocks, seriesId, rulebookNow(), plannableOf(s.settings), {
+      todayKey: dayKey(at),
+      nowMin: minOfDay(at),
+    })
     if (!m.blocks) return m.line
     const next = m.blocks
     snapshotForUndo()
@@ -6237,7 +6243,7 @@ export const useMew = create<MewState>((set, get) => {
         const cadence = describeRrule(prefd.rrule, key)
         const through = occs[occs.length - 1].dayKey
         lines.push(
-          `${p.title} repeats ${cadence} ${fmtTime(anchorStart)}–${fmtTime(anchorStart + durationMin)} — ${placedCount} block${placedCount === 1 ? '' : 's'} through ${fmtShortDate(through)}${credit ? ` — ${credit}` : applied.length ? ' (your standing rule)' : ''}`
+          `${p.title} repeats ${cadence} ${fmtTime(anchorStart)}–${fmtTime(anchorStart + durationMin)} — ${placedCount} block${placedCount === 1 ? '' : 's'} through ${fmtShortDateFrom(through, todayKey)}${credit ? ` — ${credit}` : applied.length ? ' (your standing rule)' : ''}`
         )
         continue
       }
@@ -7701,7 +7707,7 @@ export const useMew = create<MewState>((set, get) => {
       offerSeriesClash(seriesId, todayKey)
       const cadence = describeRrule(opts.rrule, toKey)
       const through = occs[occs.length - 1].dayKey
-      return `Copied — ${base} now repeats ${cadence} ${fmtTime(anchorStart)}–${fmtTime(anchorStart + dur)}, ${placed} block${placed === 1 ? '' : 's'} through ${fmtShortDate(through)}.`
+      return `Copied — ${base} now repeats ${cadence} ${fmtTime(anchorStart)}–${fmtTime(anchorStart + dur)}, ${placed} block${placed === 1 ? '' : 's'} through ${fmtShortDateFrom(through, todayKey)}.`
     }
 
     /* single copy: the source's clock on another day, or the next free slot when
@@ -11589,7 +11595,10 @@ export const useMew = create<MewState>((set, get) => {
       /* task 138: the named chip reads its blocks through the planner chunk.
          Its tap loads it first; while it stays out, the reload line, and the
          chip stays live, so the same tap works once it is in (rule 7) */
-      if (choice.id === REMOVE_NAMED && !dayPlanner) {
+      /* a series clash's chip moves blocks through the same chunk: the same
+         guard, so a chip kept across a restart and tapped before the chunk
+         lands is still live once it does */
+      if ((choice.id === REMOVE_NAMED || choice.id.startsWith(SERIES_CLASH)) && !dayPlanner) {
         await loadDayPlanner()
         if (!dayPlanner) return post([mewMsg(plannerReload('the week'))])
         return get().pickChoice(msgId, choiceId)
