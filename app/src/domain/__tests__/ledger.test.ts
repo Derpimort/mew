@@ -180,3 +180,48 @@ describe('PLANNER slice 3 — the budget ledger', () => {
     expect(spanText(255)).toBe('4h 15m')
   })
 })
+
+describe('task 158 — a budget named for a tag counts the blocks that carry it', () => {
+  const week = [
+    block('Feature build', MON, 9, 240, { tag: 'work' }),
+    block('Code review', TUE, 14, 120, { tag: 'work' }),
+    block('Gaming after work', MON, 18, 120),
+    block('Walk after work', TUE, 18, 60),
+    block('Workout', WED, 7, 60, { tag: 'health' }),
+    block('Nap', WED, 13, 30, { tag: 'rest' }),
+    block('Work trip packing', THU, 19, 60, { tag: 'private', tagBy: 'owner' }),
+  ]
+  const cap = { t: 'budget', unit: 'min', cap: 20 * 60 } as const
+
+  it.each([
+    ['work', 360],
+    ['Work', 360],
+    ['health', 60],
+    ['rest', 30],
+    /* life is the private tag (#299) */
+    ['life', 240],
+    ['private', 240],
+  ])('a %s budget counts %i minutes, by the tag', (match, planned) => {
+    expect(ledgerLine(week, match, cap, WEEK, MON).planned).toBe(planned)
+  })
+
+  it('a budget named for a title still counts the titles it names', () => {
+    expect(ledgerLine(week, 'gaming', cap, WEEK, MON).planned).toBe(120)
+    expect(ledgerLine(week, 'feature build', cap, WEEK, MON).planned).toBe(240)
+  })
+
+  it('a daily floor for a tag reads the tag on each day', () => {
+    const daily = { t: 'budget', unit: 'min', dailyFloorMin: 300 } as const
+    const l = ledgerLine(week, 'work', daily, WEEK, MON)
+    expect(l.shortDays.slice(0, 2)).toEqual([
+      { dayKey: MON, needMin: 60 },
+      { dayKey: TUE, needMin: 180 },
+    ])
+  })
+
+  it('with no budget, the week for a tag reads the tag', () => {
+    expect(standingText(week, 'work', WEEK)).toBe(
+      'work: 6h planned this week. Say "at least 5h of work a week" and I\'ll keep the week to it.'
+    )
+  })
+})
