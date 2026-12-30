@@ -110,6 +110,7 @@ const BASE_VERB: Record<string, string> = {
   forget: 'letting it go', // PLANNER slice 2
   reorderPriorities: 'ranking your priorities', // PLANNER slice 2
   planningContext: 'reading your plan', // PLANNER slice 3
+  proposeDay: 'shaping the day', // PLANNER slice 6
   undoLast: 'putting it back',
   resize: 'resizing it',
   duplicate: 'duplicating it',
@@ -184,6 +185,10 @@ const FORMATTERS: Record<string, (a: Record<string, unknown>) => ToolCardLabel> 
       target: span > 1 ? `${span} days` : dayWord(a.dayOffset ?? 0, a.todayKey),
     }
   },
+  proposeDay: (a) => ({
+    verb: BASE_VERB.proposeDay,
+    target: dayWord(a.dayOffset ?? 0, a.todayKey),
+  }),
   undoLast: () => ({ verb: BASE_VERB.undoLast }),
   resize: (a) => ({ verb: BASE_VERB.resize, target: namedTarget(a.query) }),
   duplicate: (a) => {

@@ -223,7 +223,7 @@ describe('#12 — no clean drift: a real choice, not prose', () => {
     expect(offers).toHaveLength(1)
     const offer = offers[0]
     expect(offer.body).toBe(
-      'Groceries and release review share 14:00–15:00, with no clean slot to drift to. How should it go?'
+      'Groceries and release review share 14:00–15:00 for now, since the nearby slots are all held. How should it go?'
     )
     expect(offer.choices!.map((c) => ({ id: c.id, label: c.label, reply: c.reply }))).toEqual([
       {
