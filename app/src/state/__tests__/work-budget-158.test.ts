@@ -164,6 +164,17 @@ describe('task 158: a budget named for a tag counts the blocks that carry it', (
     expect(budgetLine('work')).toMatch(/^• work: 32h planned this week — 12h past your cap of 20h/)
   })
 
+  it('a new work block weighs the work cap; a walk after work does not', async () => {
+    await boot()
+    await say('add design review tomorrow')
+    expect(mewSaid().at(-1)).toBe(
+      'design review is held tomorrow 17:30–18:30 (takes work past your 20h a week), and Monday 15 June 8:00–9:00 is the other option.'
+    )
+    await boot()
+    await say('add walk after work tomorrow')
+    expect(mewSaid().at(-1)).toBe('Done — Wednesday 17:30–18:30 is held for walk after work.')
+  })
+
   it('with no work budget, "how am I doing on work this week?" reads the work-tagged week', async () => {
     vi.setSystemTime(NOW)
     await freshStore(useMew, { at: NOW, blocks: WEEK(), memory: [], pristine })
