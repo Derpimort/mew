@@ -8,7 +8,7 @@
    then the REAL SDK against a stubbed fetch — the shape is what the SDK
    produces, and the no-retry call in retry.ts's header is proven, not assumed. */
 
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import { createAiAdapter } from '../aiAdapter'
 import { classifyFailure, isTransient, type FailureKind } from '../retry'
 import type { ToolExecutor, WeekContext } from '../types'
@@ -214,6 +214,13 @@ afterEach(() => {
 })
 
 describe('a dropped Ollama stream through the real SDK', () => {
+  /* The turn's first await loads the provider's package (PERF 4), which takes
+     real time; the fake clock in `turn` only moves what is already waiting.
+     Loaded here first, the turn's stream is under that clock from the start. */
+  beforeAll(async () => {
+    await import('@ai-sdk/openai-compatible')
+  })
+
   it('arrives as the 2xx wrap with the network error as its cause — and classifies as dropped', async () => {
     vi.useFakeTimers()
     const { err } = await turn(() => typeError('network error'))

@@ -74,7 +74,8 @@ export const BUDGETS = {
   // are gone). No build emits a three chunk today; this ceiling stays so a stray
   // re-introduction is caught with a budget rather than going unnoticed.
   three: 950 * KB,
-  // lazy, only when a model call runs: ai + @ai-sdk/* (off the first-load path).
+  // lazy, only when a model call runs: ai and the SDK's shared packages (off the
+  // first-load path); each provider's package is its own lazy chunk (PERF 4).
   // 560→580 for v0.5: the streaming + tool-loop paths grew it ~1 KB past the
   // old line; headroom restored, still lazy so first-load is unaffected.
   // 580→620 for v2026.09 (#54): the ai-sdk security group (ai 7.0.92, @ai-sdk/openai
@@ -87,7 +88,11 @@ export const BUDGETS = {
   // 599.7→621.9 KB. That is zod's own code, bundled here because the AI SDK is its
   // only importer. Still lazy: main, vendor and first load are unchanged (399 / 403 /
   // 802 KB). 640 leaves ~18 KB of headroom, about what the last raise left.
-  ai: 640 * KB,
+  // 640→305 for PERF 4 (2026-12-30): the SDK's gateway is a stub (gatewayStub.ts)
+  // and each provider's package rides its own lazy chunk (ai-anthropic 104.6,
+  // ai-openai 147.4, ai-ollama 23.8 KB, each under the `lazy` line), so the
+  // shared chunk went 621.9→286.8 KB. 305 keeps the ~18 KB of headroom.
+  ai: 305 * KB,
   // any other lazy chunk (dynamic import())
   lazy: 300 * KB,
   // what a first visit actually downloads: the entry chunk + everything it
