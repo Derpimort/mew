@@ -127,6 +127,10 @@ So: open feature work against `develop` and iterate fast; open a `develop → ma
 PR when you're ready to ship and let the full suite vouch for it; tag from `main`
 to release. Same green-everywhere bar — just measured at the right moment.
 
+**Live brain tests (`brain-live.yml`).** It builds the pinned gbrain (`desktop/gbrain.version`), starts a fresh brain for each of the five `*-live.test.ts` files, and fails unless every live case runs and passes.
+It runs on PRs into `main` or a `v*-rc*` branch that touch the brain adapters, state's brain/sync modules, `state/store.ts`, `adapters/storage*.ts`, `domain/memory*.ts` or the pin.
+Run it by hand with `gh workflow run brain-live.yml --ref <branch>` (until the file is on `main` that name answers 404: use the id, `gh workflow run 473806159 --ref <branch>`); `-f control=no-brain` or `-f control=skipped` runs a negative control that must fail.
+
 ---
 
 ## 4. Bundle size budget
@@ -220,9 +224,19 @@ These are enforced in review and encoded in the types where possible. From
 4. **Keys never leave the device.** Keys and tokens stay on-device (and
    `exportJson` strips them from backups); they are sent only to the model
    endpoint you chose. This one has teeth — see §7.
-5. **Graceful keyless / brainless degradation.** Everything works with no API key
-   and no brain — `brainEnabled` off means zero network. Only free-form parsing
-   quality changes; nudges are fully templated and never need a model.
+5. **Works keyless, and works while the brain is away.** MEW keeps a complete copy
+   of its memory on this device and plans from it, so planning and placement are
+   the same, and its nudges keep coming, with no API key, on the web build, and
+   while the desktop brain is starting, stopped or unreachable. When the brain
+   answers, recall adds colour to chat answers and to some nudge lines, and two
+   nudges come from it alone: a heads-up before a meeting with someone, and the
+   idea of handing them a task you often do together. On desktop the brain is where
+   memory is kept: every change is saved on the device first and reaches the brain
+   as soon as it answers. The web build keeps its memory on the device; with your
+   own brain endpoint it also writes there once you say yes, and with no brain
+   endpoint configured it makes no brain call. With no API key, only free-form
+   parsing quality changes; nudges are fully templated and never need a model.
+   Where memory lives, with the data flow: [ARCHITECTURE.md §2.5](ARCHITECTURE.md#25-where-memory-lives).
 
 When in doubt, the review compass is
 **[code_review_framework.md](code_review_framework.md) — Dimension 2

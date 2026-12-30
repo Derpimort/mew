@@ -40,8 +40,9 @@ waits for your yes. Ships as **desktop apps** (macOS · Windows · Linux) alongs
   from repetition and applies the full spec at placement (keyless too) — offer once, then it
   just does it, undo one tap away. It still feeds the pattern analyses (realistic best — trailing
   median, not hope; follow-through by time of day; chronic rollers; lateness bias; drift clusters)
-  and now a *"what I know about you"* console you can see, correct, and forget. Local-first: the
-  graph enriches, it never gates.
+  and now a *"what I know about you"* console you can see, correct, and forget. On desktop the
+  brain keeps that memory, and MEW plans from its complete copy on the device, so it works
+  keyless and while the brain is away.
 - **Research-backed nudges, not nagging.** Thirteen cited entries — right-sizing (planning
   fallacy, Buehler 1994), drift check-ins (attention residue, Leroy 2009), micro-breaks
   (Albulescu 2022), post-meeting buffers (Microsoft HFL 2021), protected rest (WHO ICD-11),
@@ -95,9 +96,51 @@ keyless — degradation is graceful by construction.
 **Docker:** multi-stage build (tests + typecheck run inside it), static bundle on
 unprivileged nginx with a strict CSP, `/healthz`, config-free image — keys never touch it.
 
+## Where MEW keeps its memory
+
+On desktop, MEW keeps its memory in the brain that ships with it, a gbrain running on your
+device. It also keeps a complete copy on the device, and that copy is what it plans from. Every
+change is saved there first and reaches the brain as soon as it answers, so MEW plans the same
+while the brain is starting, stopped or busy, and with no API key. When the brain answers, recall
+adds colour to chat answers and to some nudge lines, and two nudges come from it alone: a heads-up
+before a meeting with someone, and the idea of handing them a task you often do together.
+
+**Settings → *Where memory is kept*** shows where memory is and how many changes are waiting, with
+one switch. Off, the copy on the device is the record and nothing in the brain is removed. If you
+connect your own gbrain (next section), MEW asks once before keeping its memory there. The web
+build keeps its memory on the device.
+
+### Reading and editing MEW's pages in gbrain
+
+MEW's pages carry the tag `mew-record`:
+
+- `pref/…` are the standing rules you gave MEW, one page each.
+- `rule/…` are the rules MEW learned with you.
+- `mew/log/…` hold what happened each day and each week, one page per device.
+- `mew/meta` names the brain and carries a short version of this guide.
+
+Each page ends with a JSON block. MEW reads only that block, and the lines above it are for you,
+so reword them as you like.
+
+- **To change a rule**, edit its JSON and keep its `match` and its `_mew` part as they are. MEW
+  applies the change on its next sync and tells you in chat, with "undo that" beside it.
+- **To rename a rule**, tell MEW in chat. A page whose `match` was edited stays as it is, and MEW
+  lets you know.
+- **To let a rule go**, delete its page. MEW keeps its own copy for 30 days, and the memory console
+  offers "bring it back".
+- **The day and week logs** are MEW's record of what happened in the app. Read them freely;
+  change a day in the app, where undo is one tap away.
+- **A page MEW cannot read**, such as one with broken JSON, is left exactly as it is, and MEW names
+  it once.
+
+The built-in brain lives in the `brain` folder in MEW's app data folder. While MEW is closed, a
+gbrain pointed at that folder (`GBRAIN_HOME`) reads it: `gbrain list --tag mew-record` lists MEW's
+pages and `gbrain get <slug>` shows one. While MEW runs, its brain holds the folder's lock. A brain
+you run yourself is open to any gbrain client, and to any agent that shares it.
+
 ## One brain across devices (Supabase, opt-in)
 
-MEW's optional brain speaks one wire contract — BrainPort → a `gbrain serve` —
+MEW's brain speaks one wire contract — BrainPort → a `gbrain serve` —
 no matter which engine keeps the memory. The hosted recipe: put the brain's engine on
 **your** Supabase project, run the serve in front of it, and point every MEW (web, desktop,
 and any agent that fills the same brain) at the same URL.
@@ -134,9 +177,10 @@ start it with a bootstrap token you set, put HTTPS in front, and give MEW its ow
 Supabase URL and anon/service keys never enter MEW — the browser talks only to your serve,
 your serve talks to your Supabase.
 
-**Your brain, your Supabase — opt-in.** The brain is off by default, and off means no
-network. The serve key stays on the device that entered it and never rides in backups —
-`exportJson` strips it, like every other key.
+**Your brain, your Supabase — your call.** MEW uses an endpoint of your own only once you add it,
+and asks once before keeping its memory there. Until you do, the desktop keeps its memory in its
+built-in brain on the device, and the web build makes no brain call. The serve key stays on the
+device that entered it and never rides in backups — `exportJson` strips it, like every other key.
 
 ## Dependency security
 

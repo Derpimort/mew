@@ -20,8 +20,9 @@ Derived from the vision, PRD, and how this project will actually be run:
 | Force | Consequence for architecture |
 |---|---|
 | **Design iterates continuously.** New design drops will keep arriving. | Visual layer must be a thin, replaceable skin: all values live in design tokens, all visuals in a 1:1 component kit mirroring `DESIGN_LANGUAGE.md`. A design change must never touch domain logic. |
-| **Live week decides; brain informs.** (PRD §8) | Live state must be computed, never stored. `liveNow`, the now-headline, drift, and mew counts are *pure functions of (blocks, clock)* — impossible to go stale. Memory is a separate, append-only layer that only feeds *parameters* (e.g. "realistic best") into those functions. |
+| **Live week decides; memory shapes the plan.** (PRD §8) | Live state must be computed, never stored. `liveNow`, the now-headline, drift, and mew counts are *pure functions of (blocks, clock)* — impossible to go stale. Memory is a separate, append-only layer that only feeds *parameters* (e.g. "realistic best") into those functions. |
 | **Private by design, BYO key, local or remote model.** (PRD §0.6, §9) | No MEW server. Data sits on the user's device. The model is reached directly from the client with the user's key, or via a localhost Ollama endpoint. Everything must degrade gracefully with *no* model at all. |
+| **Works keyless, and works while the brain is away.** | MEW keeps a complete copy of its memory on the device and plans from it, so no plan, placement or nudge waits on a network call. When the brain answers, recall adds colour to chat answers and to some nudge lines, and two nudges come from it alone (a heads-up before a meeting, a delegation idea). On desktop the brain is where memory is kept: it is written through a durable outbox and read back into the local copy (§2.5). |
 | **Positive-only, care-not-blame are product law.** | These are encoded in the domain layer (no failure states exist in the type system — a block is `open | done | rolled`, never "failed"), not enforced by UI discipline. |
 | **Nudge library is a living research asset.** (PRD §5) | Nudges are *data*, not code: `{id, trigger(ctx), phrasing(ctx), tone, footnote, cooldown}`. Adding a research finding = adding an object to one file. |
 | **Rive companion arrives later.** (PRD §6) | The companion is a *slot* with a typed input contract (`mood, resting, celebrate, drift, attention, pace`). Placeholder SVG and future `pixie.riv` are two implementations of the same contract. |
@@ -67,6 +68,7 @@ A hexagonal ("ports & adapters") TypeScript core. The platform alternatives belo
 ├────────────────────────────────────────────────────────────────────┤
 │  ports (interfaces)        adapters (implementations)              │
 │   StoragePort          ←   Dexie/IndexedDB   (Tauri: SQLite)       │
+│   BrainPort            ←   gbrain serve (sidecar · your own)       │
 │   ModelPort            ←   Anthropic · Ollama · RuleBased(no key)  │
 │   NotifierPort         ←   Notification API  (Tauri: native)       │
 │   CalendarPort         ←   Simulated → Google/Outlook/CalDAV later │
@@ -79,7 +81,7 @@ A hexagonal ("ports & adapters") TypeScript core. The platform alternatives belo
 ### 2.1 The truth model, structurally
 
 - **Live state is derived.** There is no `currentBlock` field anywhere in storage. `liveNow(blocks, clock.now())` recomputes on every minute tick and every mutation. Acceptance criterion #2 ("now card transitions at block boundaries without reload") falls out for free.
-- **Memory is append-only events** (`block_completed {planned, actual}`, `block_rolled`, `drift_detected`, `nudge_outcome`, `rest_kept`). Aggregates ("realistic best" = trailing median of actually-completed deep-work hours) are recomputed from events, never hand-edited. The brain (GBrain-style consolidation) can later be swapped in behind the same read API — `memory.ts` *is* the MVP brain.
+- **Memory is append-only events** (`block_completed {planned, actual}`, `block_rolled`, `drift_detected`, `nudge_outcome`, `rest_kept`). Aggregates ("realistic best" = trailing median of actually-completed deep-work hours) are recomputed from events, never hand-edited. Every aggregate and every plan reads that one local table; recall searches the brain's pages when it answers. On desktop gbrain is where this memory is kept: the table is a complete copy that the brain is written from and read back into, so the read API stays the same (§2.5).
 - **Nudge engine reads both**, in that order: triggers evaluate against `liveNow` first, then enrich phrasing with memory numbers. A nudge can never assert something about *now* from history.
 
 ### 2.2 The AI layer
@@ -128,6 +130,52 @@ interface PixieTriggers { celebrate(): void; drift(): void }
 `<CompanionSlot inputs={…} ref={triggers}>` has two renderers: `PixiePlaceholder` (low-poly SVG, breathing keyframes, mood→CSS-filter mapping per design language §5) and `PixieRive` (lazy-loads `@rive-app/canvas` when `public/pixie.riv` exists). Swapping in the finished Rive file is a drop-in, as the handoff promises.
 
 `pixie.ts` computes inputs **only from sustainability**: planned-vs-realistic ratio, carry-over trend, rest kept, quiet hours respected — demonstrably not from raw task count (acceptance #7 gets a unit test).
+
+### 2.5 Where memory lives
+
+> **Works keyless, and works while the brain is away.** MEW keeps a complete copy of its memory on this device and plans from it, so planning and placement are the same, and its nudges keep coming, with no API key, on the web build, and while the desktop brain is starting, stopped or unreachable. When the brain answers, recall adds colour to chat answers and to some nudge lines, and two nudges come from it alone: a heads-up before a meeting with someone, and the idea of handing them a task you often do together. On desktop the brain is where memory is kept: every change is saved on the device first and reaches the brain as soon as it answers. The web build keeps its memory on the device; with your own brain endpoint it also writes there once you say yes, and with no brain endpoint configured it makes no brain call.
+
+MEW's memory has two homes, each with one job. That memory is the standing rules you gave it, the rules it learned with you, and the event log behind realistic best and the insights.
+
+- **The copy on this device is what MEW plans from.** The Dexie `memory` table holds every memory row, and placement, nudges, insights and the memory in the model's context all read it. The store hydrates from it at launch, so the week plans before any brain answers. When the brain answers, MEW also asks it for colour: a chat turn gives recall up to 1.5 s to join the model's context, and Monday's look back at last week takes its story from recall. Two nudges come from the brain alone: a heads-up before a meeting with someone (recall about that person) and the idea of handing them a task you often do together (the brain's links). With the brain away the colour comes back empty, those two nudges wait for it, and everything else is unchanged.
+- **On desktop, the brain keeps it.** The bundled gbrain sidecar runs on the same device and holds MEW's memory as readable pages; see [Reading and editing MEW's pages in gbrain](README.md#reading-and-editing-mews-pages-in-gbrain). Your own `gbrain serve` takes the same role once you say yes to MEW's one-time ask. The web build keeps its memory on the device.
+
+```
+          a change (the store's executor: a tool, a tap, the nightly fold)
+                                   │
+                                   ▼
+      persistMemory / persistDeleteMemory: one local transaction writes both
+                  │                                           │
+                  ▼                                           ▼
+     memory table (the complete copy)              brainDirty (pages to send)
+        │                    ▲                                │  outbox drain, once the brain answers
+        ▼                    │ adopt                          ▼
+   its readers: placement,   │                     render the page ──► put_page ──┐
+   nudges, insights,         │                                                    ▼
+   the model's context       └── reconcile ◄── list_pages(updated_after) ◄──── gbrain
+                                 (three-way)    + get_page for each changed page
+```
+
+- **A change** is saved locally first. The memory row and a note that its page needs sending (`brainDirty`) land in one local transaction. The outbox renders the page from the local rows and sends it once the brain answers, and ten quick edits send one page. While the brain is starting or stopped the notes wait, and Settings says "Saved here, N changes waiting for your brain."
+- **A change made in the brain**, by hand or by another agent sharing it, comes back through the reconcile:
+  - It reads `mew/meta` and walks the change feed from a durable cursor. It reads only the pages that changed.
+  - It weighs each page three ways: what this device last landed, what it holds now and what the brain holds.
+  - An edit applies with one chat line and "undo that".
+  - A deleted page lets the rule go here too. MEW keeps the rule for 30 days with "bring it back".
+  - A page MEW cannot read is left exactly as it is and named once.
+- **Several devices** each write their own day and week pages. The day MEW reads is the union across devices. A removal travels as a revisioned mark, so no clock decides it. An install that finds its own pages written by another (a copied profile or a cloned disk) takes a new device id of its own and carries on under it.
+- **The move.** The first sync with a brain that has no `mew/meta` moves memory in:
+  1. It writes a safety backup (`Documents/MEW/mew-backup-before-brain.json`).
+  2. It reads what the brain already holds and merges it.
+  3. It sends every page and reads each one back.
+  4. It writes `mew/meta` last.
+
+  Until then the local copy is the authority. A move that stops anywhere picks up on the next sync.
+- **A brain that holds `mew/meta` already** is joined. A device that meets one, moved in from another device, adds what it holds to what the brain holds: each page is weighed by date, and the newer side wins.
+  - A brain whose `mew/meta` names a newer format stays as it is. MEW keeps changes on the device and says so once, until it is updated.
+  - A brain that was reset (its `mew/meta` gone or new) receives every page again.
+- **The switch.** Settings → *Where memory is kept* shows the state, with one toggle. Off, the copy on this device is the record and nothing in the brain is deleted.
+- **First paint carries none of it.** `state/brainSync.ts` is the switch and a door. The outbox (`state/brainOutbox.ts`), the ledger (`adapters/brain/syncStore.ts`) and the page writer (`adapters/brain/recordRender.ts`) load on first use.
 
 ---
 
