@@ -134,6 +134,11 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
 - MEW's count of how much work rolls over keeps working across the new year. From Monday 4 January
   it would have read the four weeks before as empty for a month, and with more than a year of
   history it mixed each week with the same week a year earlier. Weeks are now told apart by date.
+- MEW open in two tabs no longer undoes itself. Before, a tab left open put back what you deleted
+  or moved in the other, its reminders rewrote settings you changed there, both placed meals, and
+  both synced your calendar. Now one tab writes and any other shows your week as it stands, with
+  a line that says so and one tap, "use MEW here", to write from that tab instead. Close or lose
+  the writing tab and the next one takes over.
 
 ### Use your ChatGPT plan
 

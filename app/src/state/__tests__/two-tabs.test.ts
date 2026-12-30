@@ -243,7 +243,7 @@ describe('two-tabs: one writer per profile', () => {
       dismissedEvents: [`${CAL}:evt-9`],
       calendars: [
         ...settings.calendars,
-        { id: CAL, name: 'Work', who: 'me', provider: 'ics', kind: 'ics', defaultTag: 'work' },
+        { id: CAL, name: 'Work', who: 'me', provider: 'ics', kind: 'import', defaultTag: 'work' },
       ],
     })
     await landed()
