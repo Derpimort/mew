@@ -693,7 +693,9 @@ describe('task 84 — "propose today again" on a set day', () => {
   it('a day whose pieces the owner placed by hand keeps them: the reply says the day holds its shapes', async () => {
     await setDay()
     useMew.setState({
-      blocks: useMew.getState().blocks.map((b) => ({ ...b, estimateSource: 'user' as const })),
+      blocks: useMew
+        .getState()
+        .blocks.map(({ setBy: _laid, ...b }) => ({ ...b, estimateSource: 'user' as const })),
     })
     const before = week()
     await say('propose today again')
@@ -702,5 +704,88 @@ describe('task 84 — "propose today again" on a set day', () => {
     )
     expect(chat().at(-1)!.choices).toBeUndefined()
     expect(week()).toBe(before)
+  })
+
+  /* review M1: a roll stamps `estimateSource: 'mew'` on the owner's own
+     work, so what a shape laid is read from its own mark (`setBy`) */
+  const offerOn = async (owners: Block) => {
+    vi.setSystemTime(TUE(8))
+    await freshStore(useMew, { at: TUE(8), memory: SHAPES, blocks: [MEETING, owners], pristine })
+    await say('plan my day')
+    const laid = mine().filter((b) => b.id !== owners.id)
+    expect(laid.length, 'the day was set').toBeGreaterThan(0)
+    await say('propose today again')
+    const offer = chat().at(-1)!
+    const chips = (offer.choices ?? []).filter((c) => c.id !== 'day-keep')
+    expect(chips.length, 'the other shapes are offered').toBeGreaterThan(0)
+    return { offer, chips }
+  }
+
+  it("an owner's block MEW rolled onto the day stands in the other shapes: no preview lays a piece across it, and a tap lands", async () => {
+    /* the owner's deck, its rest parked at 20:00 by MEW before the day was set */
+    const DECK: Block = {
+      ...OWN,
+      id: 'deck',
+      title: 'Q3 deck',
+      tag: 'work',
+      startMin: 20 * 60,
+      endMin: 21 * 60,
+      estimateSource: 'mew',
+    }
+    const { offer, chips } = await offerOn(DECK)
+    const across = (g: { kind: string; startMin: number; endMin: number }) =>
+      g.kind === 'add' && g.startMin < DECK.endMin && DECK.startMin < g.endMin
+    expect(chips.filter((c) => c.preview!.ghosts.some(across)).map((c) => c.id)).toEqual([])
+    expect(chips.some((c) => c.preview!.ghosts.some((g) => g.blockId === 'deck'))).toBe(false)
+    const before = week()
+    await pick(offer, chips[0].id)
+    expect(chat().some((m) => m.body.includes('changed since this shape was drawn'))).toBe(false)
+    expect(week(), 'the tap lands').not.toBe(before)
+    expect(useMew.getState().blocks.find((b) => b.id === 'deck')).toMatchObject({
+      title: 'Q3 deck',
+      startMin: 20 * 60,
+      endMin: 21 * 60,
+      status: 'open',
+    })
+  })
+
+  it("an owner's lunch MEW rolled onto the day stays theirs: no chip takes it back", async () => {
+    const LUNCH: Block = {
+      ...OWN,
+      id: 'own-lunch',
+      title: 'Lunch',
+      startMin: 11 * 60,
+      endMin: 12 * 60,
+      estimateSource: 'mew',
+    }
+    const { chips } = await offerOn(LUNCH)
+    expect(
+      chips
+        .filter((c) =>
+          c.preview!.ghosts.some((g) => g.kind === 'remove' && g.blockId === 'own-lunch')
+        )
+        .map((c) => c.id)
+    ).toEqual([])
+  })
+
+  /* review m1: the tap guard that keeps a set day's list from a second one
+     covers the morning tap's follow-up list too, whose chips take the first
+     tap's pieces back (slice 6): a tap there posts no further list */
+  it("a tap on the morning proposal's follow-up list posts no further list", async () => {
+    await boot(SHAPES)
+    tick(TUE(8, 31))
+    await pick(proposals()[0], 'day-min')
+    const others = chat().at(-1)!
+    expect(others.body).toBe('Or shape today another way:')
+    expect(others.choices!.map((c) => c.id)).toContain('day-use')
+    const firstTap = week()
+    const said = chat().length
+    await pick(others, 'day-use')
+    expect(week(), 'the tap lands').not.toBe(firstTap)
+    expect(
+      chat()
+        .slice(said)
+        .filter((m) => m.choices?.length)
+    ).toEqual([])
   })
 })

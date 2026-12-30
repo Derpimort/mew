@@ -10583,9 +10583,7 @@ export const useMew = create<MewState>((set, get) => {
            other shapes one tap away, as "plan my day" does. A set day's
            other shapes (task 84) take its pieces back, so theirs are for
            that day alone: the next ask draws them afresh */
-        const proposal =
-          (msg.choices ?? []).some((c) => c.id === 'day-use') &&
-          !choice.preview.ghosts.some((g) => g.kind === 'remove')
+        const proposal = (msg.choices ?? []).some((c) => c.id === 'day-use')
         const others = (msg.choices ?? []).filter(
           (c) => DAY_SHAPE_CHIPS.has(c.id) && c.id !== choice.id
         )
