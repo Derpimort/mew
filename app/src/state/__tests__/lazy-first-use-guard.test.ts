@@ -27,6 +27,13 @@ const LAZY: { module: string; loader: string }[] = [
   { module: 'ui/components/GlobalSearch.tsx', loader: 'ui/components/CommandPaletteHost.tsx' },
   { module: 'ui/components/QuickCapture.tsx', loader: 'ui/components/CommandPaletteHost.tsx' },
   { module: 'ui/components/WeeklyReview.tsx', loader: 'ui/pages/MainPage.tsx' },
+  /* PERF 15: the Week's columns and what only they pull in */
+  { module: 'ui/components/WeekColumns.tsx', loader: 'ui/pages/MainPage.tsx' },
+  { module: 'ui/components/weekKeys.ts', loader: 'ui/pages/MainPage.tsx' },
+  { module: 'ui/components/useGridDrag.ts', loader: 'ui/pages/MainPage.tsx' },
+  { module: 'ui/components/allDayLane.ts', loader: 'ui/pages/MainPage.tsx' },
+  { module: 'ui/components/lanes.ts', loader: 'ui/pages/MainPage.tsx' },
+  { module: 'ui/components/hoverPreview.ts', loader: 'ui/pages/MainPage.tsx' },
 ]
 
 function sourceFiles(dir: string): string[] {

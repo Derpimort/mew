@@ -281,6 +281,11 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   MEW" chip that finishes saving before it reloads; a new profile cut off from its sample
   week starts on an empty page and gets the sample on a later start while the page is still
   empty, settings kept.
+- MEW's first load is about 20 KB lighter again: the Week's columns load in the moment after
+  MEW first paints, while it starts in Focus, so the switch to the Week stays instant. A tap
+  on Week while they are on their way keeps Focus on screen and shows the Week once they
+  arrive. A Week cut off on its way says so at the foot of the stage, over Focus, with a
+  "reload MEW" chip that finishes saving before it reloads.
 - The web's first load is about 6 KB lighter: the desktop app's own calls (backups, the tray,
   updates, sign-in, Claude Code) now load only inside the desktop app, at its start. If they
   are cut off there, MEW says a reload brings them, with the "reload MEW" chip, and keeps an

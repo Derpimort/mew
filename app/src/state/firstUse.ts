@@ -89,6 +89,7 @@ export const NOT_LOADED = {
   palette: `The command palette is one reload away: reloading MEW brings it, and your week and chats stay as they are.`,
   review: `Your week in review is one reload away: reloading MEW brings it, and your week and chats stay as they are.`,
   seed: `Your week starts as a clean page. The sample week is one reload away while the page stays empty: reloading MEW brings it, and your settings stay as they are.`,
+  week: `The Week view is one reload away: reloading MEW brings it, and your blocks and chats stay as they are.`,
 } as const
 
 /** How the seed's reload offer reads once a later start brings the sample
