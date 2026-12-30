@@ -6786,12 +6786,15 @@ export const useMew = create<MewState>((set, get) => {
       const agg = aggregates(livedMemory(get()), now)
       const weekStart = addDaysKey(todayKey, -((now.getDay() + 6) % 7))
       const inWeek = placedDeep.dayKey >= weekStart && placedDeep.dayKey <= addDaysKey(weekStart, 6)
+      /* task 158: the blocks the work budget counts (the tag, not rolled,
+         holding time), an hour or more */
       const deepCount = get().blocks.filter(
         (b) =>
           b.dayKey >= weekStart &&
           b.dayKey <= addDaysKey(weekStart, 6) &&
           week.isDeep(b) &&
-          b.status !== 'rolled'
+          b.status !== 'rolled' &&
+          !b.optional
       ).length
       /* #90: the count names the class in the room offer's own words — the same
          turn's offer says "hour-plus work", so an inbox sweep isn't a "deep-work
@@ -10108,7 +10111,8 @@ export const useMew = create<MewState>((set, get) => {
     const prefs = activePrefsFrom(s.memory, brainOn() ? brainPrefs : null)
     const q: SlotQuery = {
       title: clean,
-      tag,
+      /* the tag the block will get, as the add path reads it (task 158) */
+      tag: placeTag(clean, tag, prefs),
       durationMin,
       ...(dueMin != null ? { due: dueMin } : {}),
       ...(window ? { window } : {}),
