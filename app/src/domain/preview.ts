@@ -46,6 +46,8 @@ export type PlacementNoteKind =
   | 'order'
   /** task 101: a lower-ranked or skippable piece rests so the ask fits */
   | 'yields'
+  /** task 105: the option moves other blocks out of its way ("moves Q3 deck to 18:00") */
+  | 'moves'
   /** a stated time today that the clock has already passed (additive) */
   | 'passed'
   /** a bare "at 7" read as 19:00 (ruling 3988) */
@@ -104,6 +106,11 @@ export interface GhostBlock extends GhostSpan {
       fields and its calendar link. On an add, it returns a block the change
       removed. */
   restores?: Block
+  /** task 105: a block the option moves out of the way of the block this id
+      names. The view draws it as any move; the pick's own mover takes it
+      there (the same rule a typed time follows), so applying a preview skips
+      it */
+  clears?: string
 }
 
 /** A block the option changes in a way a ghost cannot draw: a rename, a retag,

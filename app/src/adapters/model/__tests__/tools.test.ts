@@ -214,25 +214,25 @@ describe('list_blocks tool', () => {
     const exec = { listBlocks } as unknown as ToolExecutor
 
     await runTool('list_blocks', { day: 'today' }, exec)
-    expect(listBlocks).toHaveBeenLastCalledWith({ day: 0, tag: undefined })
+    expect(listBlocks).toHaveBeenLastCalledWith({ day: 0, tag: undefined, forModel: true })
     await runTool('list_blocks', { day: 'tomorrow' }, exec)
-    expect(listBlocks).toHaveBeenLastCalledWith({ day: 1, tag: undefined })
+    expect(listBlocks).toHaveBeenLastCalledWith({ day: 1, tag: undefined, forModel: true })
     await runTool('list_blocks', { day: 'week' }, exec)
-    expect(listBlocks).toHaveBeenLastCalledWith({ day: 'week', tag: undefined })
+    expect(listBlocks).toHaveBeenLastCalledWith({ day: 'week', tag: undefined, forModel: true })
     await runTool('list_blocks', { day: '2' }, exec)
-    expect(listBlocks).toHaveBeenLastCalledWith({ day: 2, tag: undefined })
+    expect(listBlocks).toHaveBeenLastCalledWith({ day: 2, tag: undefined, forModel: true })
     // an omitted day defaults to today
     await runTool('list_blocks', {}, exec)
-    expect(listBlocks).toHaveBeenLastCalledWith({ day: 0, tag: undefined })
+    expect(listBlocks).toHaveBeenLastCalledWith({ day: 0, tag: undefined, forModel: true })
   })
 
   it('passes a valid tag and drops an invalid one', async () => {
     const listBlocks = vi.fn(() => 'ok')
     const exec = { listBlocks } as unknown as ToolExecutor
     await runTool('list_blocks', { day: 'today', tag: 'health' }, exec)
-    expect(listBlocks).toHaveBeenLastCalledWith({ day: 0, tag: 'health' })
+    expect(listBlocks).toHaveBeenLastCalledWith({ day: 0, tag: 'health', forModel: true })
     await runTool('list_blocks', { day: 'today', tag: 'bogus' }, exec)
-    expect(listBlocks).toHaveBeenLastCalledWith({ day: 0, tag: undefined })
+    expect(listBlocks).toHaveBeenLastCalledWith({ day: 0, tag: undefined, forModel: true })
   })
 })
 

@@ -126,6 +126,13 @@ export function fmtShortDate(key: string): string {
   const d = fromDayKey(key)
   return `${MON[d.getMonth()]} ${d.getDate()}`
 }
+/** "Jun 15", or "Dec 29, 2027" when the year is another year's: a receipt's
+    last date (timeRange's "Aug 1, 2025"; task 142) */
+export function fmtShortDateFrom(key: string, todayKey: string): string {
+  return key.slice(0, 4) === todayKey.slice(0, 4)
+    ? fmtShortDate(key)
+    : `${fmtShortDate(key)}, ${key.slice(0, 4)}`
+}
 /** "Friday 8 January": a day the weekday words do not reach (a week or more
     away, or gone by) */
 export function fmtDayWords(key: string): string {

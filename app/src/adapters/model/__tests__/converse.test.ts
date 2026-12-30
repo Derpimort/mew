@@ -275,7 +275,8 @@ describe('rules adapter — plan mode route (#293)', () => {
       'inbox sweep',
     ])
     // inferTag rode along from the parse — a braindump still classifies
-    expect(tasks.find((t: { title: string }) => t.title === 'gym session')!.tag).toBe('private')
+    // (fitness words are health, task 103)
+    expect(tasks.find((t: { title: string }) => t.title === 'gym session')!.tag).toBe('health')
     expect(reply).toBe('') // CHOICES_POSTED result → the floor yields nothing
   })
 
