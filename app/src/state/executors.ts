@@ -192,6 +192,7 @@ import {
   refreshBrainPrefs,
   replyReader,
   RESTED,
+  RULE_FIT,
   scenariosMsg,
   SERIES_CLASH,
   SERIES_ONE,
@@ -536,6 +537,26 @@ export function createExecutors(ctx: ExecCtx) {
        bare one, so a braindump's tasks are never sent twice */
     const ask = `"${word === 'today' ? 'plan my day' : `plan ${word}`}"`
     if (!pr) {
+      /* task 106: said only when it does; a block outside a rule is named,
+         with the tap that fits it */
+      const fit = dayPlanner.ruleFitOffer(
+        s.blocks,
+        rulebookNow(),
+        { todayKey, nowMin: minOfDay(new Date(s.nowMs)), dayKey: key },
+        `${RULE_FIT}${key}|`
+      )
+      if (fit) {
+        const rest = `The rest of ${word} holds what your rules and meals ask of it.`
+        if (tasks) {
+          /* read once the tasks are in, so the tap's picture is the day's */
+          const line = withTasks(rest)
+          offerRuleFit({ dayKey: key }, todayKey)
+          return line
+        }
+        if (!fit.choices.length) return `${fit.body} ${rest}`
+        post([choicesMsg(`${fit.body} ${rest}`, fit.choices)])
+        return `${CHOICES_POSTED}: the blocks outside a rule on ${word} are on screen, with a tap to fit them. END your turn here; the owner's tap moves them.`
+      }
       const holds = `${Cap(word)} already holds what your rules and meals ask of it`
       return tasks ? withTasks(`${holds}.`) : `${holds}, so the day stays as it is.`
     }
@@ -3265,7 +3286,32 @@ export function createExecutors(ctx: ExecCtx) {
     return before && after && dayPlanner ? dayPlanner.standingChange(before, after) : ''
   }
 
-  function execRemember(said: PrefPayload): string {
+  /** Task 106: the blocks a rule names that sit outside it, said under the
+      receipt that changed it (or for the day asked), with the tap that fits
+      them; while the planner chunk is out, it waits for the next load. */
+  function offerRuleFit(scope: { dayKey?: string; match?: string }, todayKey: string): void {
+    const id = `${RULE_FIT}${scope.dayKey ?? ''}|${scope.match ?? ''}`
+    if (!dayPlanner) {
+      afterPlanner.set(id, () => offerRuleFit(scope, dayKey(new Date(get().nowMs))))
+      void loadDayPlanner()
+      return
+    }
+    const s = get()
+    const o = dayPlanner.ruleFitOffer(
+      s.blocks,
+      rulebookNow(),
+      { todayKey, nowMin: minOfDay(new Date(s.nowMs)), ...scope },
+      id
+    )
+    if (!o) return
+    const msg = o.choices.length ? choicesMsg(o.body, o.choices) : mewMsg(o.body)
+    if (ctx.turnInFlight) ctx.pendingAltMsgs.push(msg)
+    else queueMicrotask(() => post([msg]))
+  }
+
+  /** `offer`: said in chat, so the blocks a flex or anchor rule names that
+      sit outside it are offered the fit (task 106); Settings saves quietly. */
+  function execRemember(said: PrefPayload, offer = false): string {
     /* SEC 5b: a match that repeats outside text keeps where its words came from */
     const marks = marksFor(said.match)
     const pref = marks.takenFrom == null && !marks.fromBrain ? said : { ...said, ...marks }
@@ -3292,6 +3338,8 @@ export function createExecutors(ctx: ExecCtx) {
     if (brainOn() && !brainRecordsOn()) {
       void mirrorOff([prefRef(pref)], (k) => [k.prefPage(pref)]).then(() => refreshBrainPrefs())
     }
+    if (offer && (pref.spec?.t === 'flex' || pref.spec?.t === 'anchor'))
+      offerRuleFit({ match: pref.match }, dayKey(new Date(get().nowMs)))
     return `Remembered — ${pref.match} ${pref.value}.${standingSaid(before)}`
   }
 

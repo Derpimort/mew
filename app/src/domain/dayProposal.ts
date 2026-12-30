@@ -597,3 +597,5 @@ export {
 /* task 101: where an over-full day's ask lands, and whether an offer is real */
 export { bendsFor, isReal, orderAsk, realOffers, yieldBackOffer } from './askOrder'
 export { weekFitReply } from './weekFit'
+/* task 106: the blocks a changed rule leaves outside it, and the tap that fits them */
+export { ruleFitMove, ruleFitOffer } from './ruleFit'

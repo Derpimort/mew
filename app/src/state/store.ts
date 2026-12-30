@@ -6205,6 +6205,28 @@ export const useMew = create<MewState>((set, get) => {
     })
   }
 
+  /** Task 106: the fit tap: the blocks outside the rule, read as they are
+      now, fitted on their own days; one undo step, one line. */
+  function fitToRule(key: string): string {
+    if (!dayPlanner) return plannerReload('the week')
+    const [day, match] = key.split('|')
+    const s = get()
+    const at = new Date(s.nowMs)
+    const m = dayPlanner.ruleFitMove(s.blocks, rulebookNow(), {
+      todayKey: dayKey(at),
+      nowMin: minOfDay(at),
+      ...(day ? { dayKey: day } : {}),
+      ...(match ? { match } : {}),
+    })
+    if (!m.blocks) return m.line
+    const next = m.blocks
+    snapshotForUndo()
+    return runChange('move', { query: m.name }, () => {
+      setBlocks(next)
+      return m.line
+    })
+  }
+
   /** Task 138: the which-block ask's "both" takes exactly the blocks it
       named, by id, while each is where the ask saw it (the planner chunk
       reads which, and says so when they changed); one undo step */
@@ -6674,13 +6696,27 @@ export const useMew = create<MewState>((set, get) => {
       return
     }
     const pr = proposalFor(key)
+    /* task 106: a block outside a rule is said, with the tap that fits it */
+    const fit = pr
+      ? null
+      : dayPlanner.ruleFitOffer(
+          get().blocks,
+          rulebookNow(),
+          { todayKey, nowMin: minOfDay(new Date(get().nowMs)), dayKey: key },
+          `${RULE_FIT}${key}|`
+        )
     post(
       pr
         ? [
             mewMsg(`${changed} Here is a fresh shape from the day as it stands.`),
             dayProposalMsg(pr, todayKey),
           ]
-        : [mewMsg(`${changed} It already holds what your rules and meals ask of it.`)]
+        : fit
+          ? [
+              mewMsg(changed),
+              fit.choices.length ? choicesMsg(fit.body, fit.choices) : mewMsg(fit.body),
+            ]
+          : [mewMsg(`${changed} It already holds what your rules and meals ask of it.`)]
     )
   }
 
@@ -9021,7 +9057,7 @@ export const useMew = create<MewState>((set, get) => {
         working('remembering that…')
         closeStreamRow()
         return runChange('remember', { match: pref.match, value: pref.value }, () =>
-          ex().execRemember(pref)
+          ex().execRemember(pref, true)
         )
       },
       forget: (args) => {
@@ -10402,6 +10438,7 @@ export const useMew = create<MewState>((set, get) => {
       if (
         (choice.id === REMOVE_NAMED ||
           choice.id.startsWith(SERIES_CLASH) ||
+          choice.id.startsWith(RULE_FIT) ||
           choice.preview?.ghosts.some((g) => g.restores)) &&
         !dayPlanner
       ) {
@@ -10514,6 +10551,10 @@ export const useMew = create<MewState>((set, get) => {
       }
       if (choice.id.startsWith(SERIES_ONE)) {
         post([mewMsg(keepOneOfSeries(choice.id.slice(SERIES_ONE.length)))])
+        return
+      }
+      if (choice.id.startsWith(RULE_FIT)) {
+        post([mewMsg(fitToRule(choice.id.slice(RULE_FIT.length)))])
         return
       }
       if (choice.id === REMOVE_NAMED) return removeNamed(choice)

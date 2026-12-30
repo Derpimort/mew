@@ -101,6 +101,12 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
 - On the desktop, Settings can connect an eligible ChatGPT plan: you sign in with OpenAI in your
   browser, the renewal stays in protected storage on this device, and MEW's tools run through the
   plan.
+- Change a rule about a kind of block and MEW counts the ones already placed from now to the end
+  of the week that sit outside it: "5 lunches this week sit outside that", with one tap to fit them
+  to it (drawn first, each kept on its own day, one undo step) or to leave them. "Plan thursday"
+  names a block outside a rule in the same way, and says the day already holds what your rules ask
+  only when it does. Settings' Lunch and Dinner rows show a meal rule you taught, its start and
+  length, as yours, and a tap there changes that same rule.
 
 ### Changed
 

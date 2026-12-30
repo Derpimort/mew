@@ -53,6 +53,7 @@ import { keyProvider } from '../../adapters/keyProvider'
 import { reloadMew } from '../../state/reloadMew'
 import { writesSettled } from '../../state/pendingWrites'
 import { memoryConsole } from '../../domain/console'
+import { MEAL_LENGTHS, taughtMeal, taughtMealNext, taughtMealText } from '../../domain/mealRule'
 import { ApiKeySetupFlow } from '../components/ApiKeySetupFlow'
 import { OfferedKeySetup, OfferedServeKey } from '../components/KeyOfferFields'
 import { BRAIN_KEY_WAITS } from '../components/keyOffer'
@@ -1106,10 +1107,7 @@ const MEAL_WINDOW_PRESETS: Record<ScaffoldMealId, { startMin: number; endMin: nu
     { startMin: 19 * 60, endMin: 21 * 60 },
   ],
 }
-const MEAL_DURATION_PRESETS: Record<ScaffoldMealId, number[]> = {
-  lunch: [30, 45, 60],
-  dinner: [45, 60, 90],
-}
+const MEAL_DURATION_PRESETS: Record<ScaffoldMealId, number[]> = MEAL_LENGTHS
 
 /** One meal's scaffold row: window cycles its preset pairs, duration its
     minutes. Unlisted stored values (a future migration, a hand-edited
@@ -1152,6 +1150,58 @@ function MealCycle({ meal }: { meal: ScaffoldMealId }) {
         </button>
       </span>
     </>
+  )
+}
+
+/* Task 106 (item 2, from task 90 item 5): a meal the owner taught is read
+   from that rule, the one the day planner places the meal by: when it starts
+   and how long it holds, said as the owner's, and a tap writes the same rule
+   again (its kind and name kept, so the chat and the planner read the edit).
+   Elsewhere the row's own knobs hold. */
+function MealRow({ meal, t, s }: { meal: ScaffoldMealId; t: string; s: string }) {
+  const memory = useMew((x) => x.memory)
+  const settings = useMew((x) => x.settings)
+  const brainPrefs = useMew((x) => x.brainPrefs)
+  const saveStandingPref = useMew((x) => x.saveStandingPref)
+  const taught = useMemo(
+    () => taughtMeal(standingRulebook({ memory, settings, brainPrefs }).prefs, meal),
+    [memory, settings, brainPrefs, meal]
+  )
+  if (!taught)
+    return (
+      <SetRow t={t} s={s}>
+        <MealCycle meal={meal} />
+      </SetRow>
+    )
+  const words = taughtMealText(taught)
+  const tap = (which: 'starts' | 'length') =>
+    void saveStandingPref(taughtMealNext(taught, meal, which))
+  return (
+    <SetRow
+      t={t}
+      s="When it starts and how long it holds, as you told me. A tap here changes that rule."
+    >
+      <span className="segc">
+        <button
+          type="button"
+          className="on"
+          title="click to cycle when it starts"
+          onClick={() => tap('starts')}
+        >
+          {words.starts}
+        </button>
+      </span>
+      <span className="segc">
+        <button
+          type="button"
+          className="on"
+          title="click to cycle the length"
+          onClick={() => tap('length')}
+        >
+          {words.length}
+        </button>
+      </span>
+    </SetRow>
   )
 }
 
@@ -1272,15 +1322,12 @@ function NudgesCard() {
       </SetRow>
       {settings.sustenance !== 'off' && (
         <>
-          <SetRow t="Lunch" s="The window it may land in, and how long it holds.">
-            <MealCycle meal="lunch" />
-          </SetRow>
-          <SetRow
+          <MealRow meal="lunch" t="Lunch" s="The window it may land in, and how long it holds." />
+          <MealRow
+            meal="dinner"
             t="Dinner"
             s="Same knobs — a time you say once (“dinner at 19:00”) outranks them."
-          >
-            <MealCycle meal="dinner" />
-          </SetRow>
+          />
         </>
       )}
       <SetRow
