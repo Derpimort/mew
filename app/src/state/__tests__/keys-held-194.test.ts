@@ -21,6 +21,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ToolExecutor } from '../../adapters/model/types'
 import { filterContext, KEY_PREFIXES } from '../../adapters/logger'
+import { keyProvider } from '../../adapters/keyProvider'
 import { dayKey } from '../../domain/time'
 import {
   brainMock,
@@ -269,11 +270,10 @@ describe('task 194: the two chips', () => {
       await say(`here: ${key}`)
       await pick('use it as my key')
       expect(st().page).toBe('settings')
-      expect(st().keyOffer).toEqual({ provider, key })
+      expect(st().keyOffer).toBe(key)
+      expect(keyProvider(st().keyOffer!)).toBe(provider)
       expect(keys()).toEqual(before)
       expect(JSON.stringify(fakeDb.settings)).not.toContain(key)
-      st().clearKeyOffer()
-      expect(st().keyOffer).toBeNull()
     }
   )
 
@@ -298,6 +298,13 @@ describe('task 194: one prefix list for the logger and the chat', () => {
     expect(KEY_PREFIXES.anthropic).toContain('sk-ant-')
     expect(KEY_PREFIXES.openai).toEqual(expect.arrayContaining(['sk-proj-', 'sk-']))
     expect(KEY_PREFIXES.brain).toContain('gbrain_')
+  })
+
+  it('a key reads as the provider whose prefix it carries, for every prefix in the list', () => {
+    /* a prefix that extends another (sk-ant- extends sk-) has to come first */
+    for (const [provider, prefixes] of Object.entries(KEY_PREFIXES))
+      for (const prefix of prefixes)
+        expect(keyProvider(prefix + run('k3Y9', 6)), prefix).toBe(provider)
   })
 
   it('every prefix the logger redacts is one the chat holds', async () => {

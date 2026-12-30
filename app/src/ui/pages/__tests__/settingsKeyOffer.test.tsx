@@ -49,10 +49,7 @@ const text = (html: string) =>
     .replace(/&quot;/g, '"')
     .replace(/\s+/g, ' ')
 
-function settingsWith(
-  keyOffer: { provider: 'anthropic' | 'openai' | 'brain'; key: string } | null,
-  settings: Partial<Settings> = {}
-) {
+function settingsWith(keyOffer: string | null, settings: Partial<Settings> = {}) {
   useMew.setState({ keyOffer, settings: { ...DEFAULT_SETTINGS, ...settings } })
   return renderToStaticMarkup(<SettingsPage />)
 }
@@ -67,8 +64,8 @@ describe('task 194: "use it as my key" opens Settings with the key filled in', (
     ['openai', OPENAI, 'OpenAI API key'],
   ] as const)(
     'for %s: the key setup opens at "Paste & test" with the key in its field, for the owner to test',
-    (provider, key, field) => {
-      const html = settingsWith({ provider, key })
+    (_provider, key, field) => {
+      const html = settingsWith(key)
       expect(text(html)).toContain('Paste & test')
       const input = html.match(new RegExp(`<input[^>]*aria-label="${field}"[^>]*>`))?.[0]
       expect(input).toBeDefined()
@@ -77,10 +74,7 @@ describe('task 194: "use it as my key" opens Settings with the key filled in', (
   )
 
   it('for a brain with serve mode on: the serve key row opens with the key in its field', () => {
-    const html = settingsWith(
-      { provider: 'brain', key: BRAIN },
-      { brainEnabled: true, brainMode: 'endpoint' }
-    )
+    const html = settingsWith(BRAIN, { brainEnabled: true, brainMode: 'endpoint' })
     const input = html.match(/<input[^>]*placeholder="serve API key"[^>]*>/)?.[0]
     expect(input).toBeDefined()
     expect(input).toContain(`value="${BRAIN}"`)
@@ -88,7 +82,7 @@ describe('task 194: "use it as my key" opens Settings with the key filled in', (
   })
 
   it('for a brain with serve mode off: the brain row says where the key goes, and that it waits', () => {
-    const html = settingsWith({ provider: 'brain', key: BRAIN })
+    const html = settingsWith(BRAIN)
     expect(text(html)).toContain(WAITS)
     expect(WAITS).not.toMatch(NEGATION)
     expect(html).not.toContain(BRAIN)

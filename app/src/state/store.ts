@@ -344,7 +344,7 @@ import { linkKeys, wholeEvents } from '../domain/calendarLinks'
 import { planAcross, type PlanItem } from '../domain/planAcross'
 import type { ReplyPreviewCtx } from '../domain/replyPreview'
 import { createNotifier, type NotifyActionId } from '../adapters/notify'
-import { keyIn, keyProvider, logger, type KeyProvider } from '../adapters/logger'
+import { keyIn, logger } from '../adapters/logger'
 import {
   adoptOrphanedExternals,
   healAllDayBlocks,
@@ -1723,10 +1723,10 @@ export interface MewState {
       settle when the chunk lands. */
   calendarReload: string | null
   /** SEC (task 194, the keys law): the key a held line's "use it as my key"
-      offered, for the provider its shape names. Memory only: Settings fills
-      its field with it, and the owner tests and saves it there. */
-  keyOffer: { provider: KeyProvider; key: string } | null
-  clearKeyOffer(): void
+      offered. Memory only: Settings fills the field of the provider its
+      prefix names with it, the owner tests and saves it there, and Settings
+      sets this back to null. */
+  keyOffer: string | null
   /** PERF 7 round 3: a Settings calendar tap waits for the calendar chunk.
       The card's chunk controls wait with it (pressed, aria-busy), so a
       second tap during the wait starts nothing; they free once it acts. */
@@ -2195,8 +2195,8 @@ function choicesMsg(body: string, choices: ChatChoice[]): ChatMessage {
    of speak, before any write. MEW says one line with two chips, and the line
    waits here, in memory only and under MEW's message, so a reload lets it go.
    "send it as typed" marks the line to go once as any line does. */
-const KEY_USE = 'key-use'
-const KEY_SEND = 'key-send'
+const KEY_USE = 'use it as my key'
+const KEY_SEND = 'send it as typed'
 const KEY_HELD = 'That looks like a key, so I kept it out of chat and your backups.'
 const KEY_GONE = 'That key left with the reload; paste it again whenever you like.'
 const heldKeys = new Map<string, string>()
@@ -12773,11 +12773,11 @@ export const useMew = create<MewState>((set, get) => {
          write, unless the owner tapped "send it as typed" for it */
       if (trimmed === asTyped) asTyped = null
       else if (keyIn(trimmed)) {
-        const none = previewOf(dayKey(new Date(get().nowMs)), [])
-        const msg = choicesMsg(KEY_HELD, [
-          { id: KEY_USE, label: 'use it as my key', reply: 'use it as my key', preview: none },
-          { id: KEY_SEND, label: 'send it as typed', reply: 'send it as typed', preview: none },
-        ])
+        const preview = previewOf(dayKey(new Date(get().nowMs)), [])
+        const msg = choicesMsg(
+          KEY_HELD,
+          [KEY_USE, KEY_SEND].map((label) => ({ id: label, label, reply: label, preview }))
+        )
         heldKeys.set(msg.id, trimmed)
         return post([msg])
       }
@@ -13378,7 +13378,7 @@ export const useMew = create<MewState>((set, get) => {
       const updated = get().chat.find((m) => m.id === msgId)
       if (updated) persistChat([updated]) // delta putChat, same as resolveNudge
       /* SEC (task 194): a held line's chips. Its line waits in memory only */
-      if (choice.id === KEY_USE || choice.id === KEY_SEND) {
+      if (msg.body === KEY_HELD) {
         const line = heldKeys.get(msgId)
         heldKeys.delete(msgId)
         if (!line) return post([mewMsg(KEY_GONE)])
@@ -13387,8 +13387,7 @@ export const useMew = create<MewState>((set, get) => {
           return get().speak(line)
         }
         /* Settings fills its field with the key; the owner tests and saves it */
-        const key = keyIn(line)!
-        return set({ page: 'settings', keyOffer: { provider: keyProvider(key), key } })
+        return set({ page: 'settings', keyOffer: keyIn(line)! })
       }
       /* SEC 3 (task 115): keeping things as they are changes nothing */
       if (choice.id.startsWith(OFFER_KEEP)) {
@@ -14573,9 +14572,6 @@ export const useMew = create<MewState>((set, get) => {
     },
     setPage(page) {
       set({ page })
-    },
-    clearKeyOffer() {
-      set({ keyOffer: null })
     },
     setView(view) {
       set({ view })

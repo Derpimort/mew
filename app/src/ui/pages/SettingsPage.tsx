@@ -49,6 +49,7 @@ import {
 } from '../components/memoryRecords'
 import { brainRecordsStatus, brainRecordsWanted, onBrainRecordsStatus } from '../../state/brainSync'
 import { NOT_LOADED } from '../../state/firstUse'
+import { keyProvider } from '../../adapters/keyProvider'
 import { reloadMew } from '../../state/reloadMew'
 import { writesSettled } from '../../state/pendingWrites'
 import { memoryConsole } from '../../domain/console'
@@ -1417,6 +1418,8 @@ const SIDECAR_STATE: Record<
 /* SEC (task 194): a brain key held from the chat box, while its row is hidden */
 const BRAIN_KEY_WAITS =
   "Your brain's serve key goes here once serve mode is on; the key waits here until you reload."
+/* the offer settles once the owner saves the key or closes its setup */
+const settleKeyOffer = () => useMew.setState({ keyOffer: null })
 
 export function PrivacyModelCard() {
   const settings = useMew((s) => s.settings)
@@ -1424,8 +1427,8 @@ export function PrivacyModelCard() {
   /* SEC (task 194): a key held from the chat box, offered for the provider its
      shape names. Its field opens with it, and the owner tests and saves it */
   const keyOffer = useMew((s) => s.keyOffer)
-  const clearKeyOffer = useMew((s) => s.clearKeyOffer)
-  const brainOffer = keyOffer?.provider === 'brain' ? keyOffer.key : null
+  const offeredTo = keyOffer ? keyProvider(keyOffer) : null
+  const brainOffer = offeredTo === 'brain' ? keyOffer : null
   const serveRow = settings.brainEnabled && settings.brainMode !== 'sidecar'
   const waitsRef = useRef<HTMLSpanElement>(null)
   useEffect(() => {
@@ -1799,7 +1802,7 @@ export function PrivacyModelCard() {
                 onBlur={(e) => {
                   updateSettings({ brainToken: e.target.value.trim() })
                   setEditingBrainToken(false)
-                  if (brainOffer) clearKeyOffer()
+                  if (brainOffer) settleKeyOffer()
                 }}
                 onKeyDown={(e) => {
                   if (e.key === 'Enter') (e.target as HTMLInputElement).blur()
@@ -1909,18 +1912,16 @@ export function PrivacyModelCard() {
           }}
         />
       )}
-      {keyOffer && keyOffer.provider !== 'brain' && (
+      {keyOffer && offeredTo && offeredTo !== 'brain' && (
         <ApiKeySetupFlow
-          provider={keyOffer.provider}
-          model={keyOffer.provider === 'openai' ? settings.openaiModel : settings.anthropicModel}
+          provider={offeredTo}
+          model={offeredTo === 'openai' ? settings.openaiModel : settings.anthropicModel}
           initialStep={2}
-          initialKey={keyOffer.key}
-          onClose={clearKeyOffer}
+          initialKey={keyOffer}
+          onClose={settleKeyOffer}
           onDone={(key) => {
-            updateSettings(
-              keyOffer.provider === 'openai' ? { openaiKey: key } : { anthropicKey: key }
-            )
-            clearKeyOffer()
+            updateSettings(offeredTo === 'openai' ? { openaiKey: key } : { anthropicKey: key })
+            settleKeyOffer()
           }}
         />
       )}
