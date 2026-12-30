@@ -6,22 +6,7 @@ import {
   type ClaudeStreamOptions,
 } from '../claudeStream'
 import type { ConverseChunk } from '../types'
-
-const INIT = JSON.stringify({
-  type: 'system',
-  subtype: 'init',
-  mcp_servers: [{ name: 'mew', status: 'connected' }],
-})
-
-function delta(type: string, text: string): string {
-  return JSON.stringify({
-    type: 'stream_event',
-    event: {
-      type: 'content_block_delta',
-      delta: type === 'text_delta' ? { type, text } : { type, thinking: text },
-    },
-  })
-}
+import { INIT, answered, delta, search } from './claudeLines'
 
 async function collect(
   lines: string[],
@@ -124,56 +109,6 @@ describe('Claude Code WebSearch in the stream', () => {
   const A = { title: 'Leisure scheduling trial', url: 'https://a.example/trial' }
   const B = { title: 'Time-use survey', url: 'https://b.example/survey' }
 
-  function search(id: string, query = 'does scheduling leisure reduce enjoyment'): string[] {
-    return [
-      JSON.stringify({
-        type: 'stream_event',
-        event: {
-          type: 'content_block_start',
-          index: 1,
-          content_block: { type: 'tool_use', id, name: 'WebSearch', input: {} },
-        },
-      }),
-      JSON.stringify({
-        type: 'assistant',
-        message: {
-          role: 'assistant',
-          content: [{ type: 'tool_use', id, name: 'WebSearch', input: { query } }],
-        },
-      }),
-    ]
-  }
-
-  function answered(
-    id: string,
-    pages: { title: string; url: string }[],
-    structured = true,
-    query = 'does scheduling leisure reduce enjoyment'
-  ): string {
-    return JSON.stringify({
-      type: 'user',
-      message: {
-        role: 'user',
-        content: [
-          {
-            type: 'tool_result',
-            tool_use_id: id,
-            content: `Web search results for query: "${query}"\n\nLinks: ${JSON.stringify(pages)}\n\nREMINDER: You MUST include the sources above in your response to the user using markdown hyperlinks.`,
-          },
-        ],
-      },
-      ...(structured
-        ? {
-            tool_use_result: {
-              query,
-              results: [{ tool_use_id: 'srvtoolu_1', content: pages }],
-              durationSeconds: 1.4,
-            },
-          }
-        : {}),
-    })
-  }
-
   function failed(id: string, said: string): string {
     return JSON.stringify({
       type: 'user',
@@ -203,6 +138,9 @@ describe('Claude Code WebSearch in the stream', () => {
       RESULT,
     ])
     expect(chunks).toEqual([
+      /* SEC 3: from the search on, the pages a link in the reply may open */
+      { linkable: [] },
+      { linkable: [A.url, B.url] },
       `One trial found scheduled leisure felt more like work ([trial](${A.url})).`,
       { sources: [A] },
     ])
@@ -283,7 +221,7 @@ describe('Claude Code WebSearch in the stream', () => {
       ))
         seen.push(chunk)
     }).rejects.toMatchObject({ mewNote: CLAUDE_TURN_FAILED })
-    expect(seen).toEqual(['Partway.', { sources: [A] }])
+    expect(seen).toEqual([{ linkable: [] }, { linkable: [A.url] }, 'Partway.', { sources: [A] }])
   })
 
   it('tells the adapter when Claude Code turns web search away, and whether a setting did', async () => {

@@ -630,6 +630,27 @@ export interface ToolExecutor {
       kind to how it really runs). Blocks whose duration the user stated are
       never touched. Re-plans through the resize path — tools stay the only door. */
   giveRoom(focusClass: import('../../domain/energy').FocusClass): string
+  /** SEC 3 (task 115): this turn has read a web result. From now on in the turn,
+      runTool offers each change (offer) instead of making it. */
+  markSearched?(): void
+  /** Whether this turn has read a web result. */
+  searched?(): boolean
+  /** Today's day key (YYYY-MM-DD) on the store's clock: an offer names a day
+      offset's weekday from it. */
+  today?(): string
+  /** Post one change as an offer the owner taps: its line, and a "do it" chip
+      that makes exactly this call, with its receipt and undo. */
+  offer?(offer: ToolOffer): void
+}
+
+/** One change a searched turn offers instead of making (SEC 3): the tool call
+    as the model sent it, and the line the owner reads. */
+export interface ToolOffer {
+  name: string
+  input: unknown
+  line: string
+  /** the chat line above the chips (webGate's offerBody) */
+  body: string
 }
 
 /** What `converse` yields. A plain string is a reply-text delta (the common
@@ -645,12 +666,17 @@ export interface ToolExecutor {
     chunk to the status line. Adapters that can't surface thinking simply never
     emit the object variants, so widening this is backward-compatible.
     A `{ sources }` chunk (PLANNER 4) lists the pages or papers the reply drew
-    on; the store pins it to the reply's message as `ChatMessage.sources`. */
+    on; the store pins it to the reply's message as `ChatMessage.sources`.
+    A `{ linkable }` chunk (SEC 3) comes from the turn's first web result on, each
+    time it learns of more pages: every page the turn's search returned. The
+    store pins it to every row of the turn as `ChatMessage.linkable`. */
 export type ConverseChunk =
   | string
   | { reasoning: string }
   | { activity: string }
   | { sources: import('../../domain/types').SourceRef[] }
+  /** SEC 3: this turn searched; a link in its reply opens only to these pages */
+  | { linkable: string[] }
 
 export interface ModelPort {
   readonly id: 'anthropic' | 'openai' | 'ollama' | 'rules'
