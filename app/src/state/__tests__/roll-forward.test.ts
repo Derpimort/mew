@@ -166,6 +166,15 @@ function block(over: Partial<Block>): Block {
   }
 }
 
+/* the series here are short on purpose: each is marked as filled far ahead,
+   so the fill pass at a start (task 81) leaves it as it is */
+const farAhead = (blocks: Block[]) =>
+  Object.fromEntries(
+    blocks.flatMap((b) =>
+      b.recurringBlockId ? [[b.recurringBlockId, { from: b.dayKey, through: '2099-12-31' }]] : []
+    )
+  )
+
 async function fresh(
   blocks: Block[],
   memory: MemoryEvent[] = [],
@@ -174,7 +183,11 @@ async function fresh(
   fakeDb.reset()
   blocks.forEach((b) => fakeDb.blocks.set(b.id, b))
   memory.forEach((e) => fakeDb.memory.set(e.id, e))
-  fakeDb.settings = { ...pristine.settings, modelLocation: location }
+  fakeDb.settings = {
+    ...pristine.settings,
+    modelLocation: location,
+    seriesFill: farAhead(blocks),
+  }
   vi.setSystemTime(FRI)
   useMew.setState(
     { ...pristine, lastTickDay: TODAY, nowMs: FRI.getTime(), lastActivityMs: FRI.getTime() },
