@@ -195,6 +195,8 @@ import {
   backupPath,
   brainEndpoint,
   brainStatus,
+  desktopShellLoaded,
+  desktopShellReady,
   isTauri,
   latestBackupDate,
   onBrainEndpoint,
@@ -644,7 +646,8 @@ function printsChanged(then: Record<string, string>, now: Record<string, string>
 /** The snapshot `id` names, or null when it is gone (a reload on the web,
     or a later restore replaced it). A snapshot is the backup shape, plus its
     id and the brain ledger's times then (null while brain records were
-    off); `held` is the one this session holds. */
+    off); `held` is the one this session holds. While the desktop side is not
+    in, the read rejects with the reload line: nothing is gone then (PERF 6). */
 async function snapshotFor(
   id: string,
   held: { id: string; json: string } | null,
@@ -997,7 +1000,15 @@ export const clockNow = nowFn
 
 /** What a restore made of a file: restored, or no MEW backup in it (nothing
     changed). */
-export type ImportOutcome = 'restored' | 'not-a-backup'
+/** A restore's answer. 'needs-reload' and 'copy-waits' (PERF 6 G1): the
+    restore waits for its way back, nothing imported; MEW's desktop side is
+    out (a reload brings it), or the disk took no copy. */
+export type ImportOutcome = 'restored' | 'not-a-backup' | 'needs-reload' | 'copy-waits'
+
+/** PERF 6 G1: what a restore that waits for its way back says, where the
+    owner is looking (the Settings row, the offer's card, the chat). */
+export const RESTORE_WAITS =
+  'The restore waits for its way back: I write a copy of this week to disk before any restore, and that copy is still to be written. This week stays as it is, and the next try writes the copy first.'
 
 export interface MewState {
   hydrated: boolean
@@ -1059,6 +1070,10 @@ export interface MewState {
       held for this session (on the desktop it is also on disk; on the web
       it is gone after a reload). Its id names the chip that puts it back. */
   restoreSnapshot: { id: string; json: string } | null
+  /** Non-persisted (PERF 6 G1): a Settings restore that waits for its way
+      back, for the Settings row to say (with the reload chip when MEW's
+      desktop side is out); the next pick answers it. */
+  restoreWait: 'needs-reload' | 'copy-waits' | null
   /** Non-persisted (MEMORY S6b): what the last put-back set aside, kept the
       same way (on disk too on the desktop). Its id names the chip that
       brings it back. */
@@ -2637,6 +2652,18 @@ export const useMew = create<MewState>((set, get) => {
     return `Putting it back sets aside what changed here since the restore${what ? `: ${what}` : ''}. I keep a copy of that first${where}, and one tap brings it back.`
   }
 
+  /** PERF 6: a way back MEW could not read stays as it is: the chip, a
+      planned put-back, the copy on disk. A tap says what brings it (the
+      reload line, when the desktop side is not in), and the next tap or the
+      next start reads it again. */
+  const UNREAD = Symbol('unread')
+  function keptUnread(err: unknown, said = true): typeof UNREAD {
+    if (said && err instanceof Error && err.message === NOT_LOADED.desktop)
+      get().noteNotLoaded(NOT_LOADED.desktop)
+    else log.warn('restore/snapshot', { note: 'the way back stays; it is read again' }, err)
+    return UNREAD
+  }
+
   /** A put-back chip whose snapshot is gone is no longer offered. */
   function dropPutBackChip(msgId: string) {
     const msg = get().chat.find((m) => m.id === msgId)
@@ -2654,7 +2681,8 @@ export const useMew = create<MewState>((set, get) => {
   function putBack(msgId: string, id: string, confirmed = false): Promise<void> {
     puttingBack ??= (async () => {
       try {
-        const snap = await snapshotFor(id, get().restoreSnapshot)
+        const snap = await snapshotFor(id, get().restoreSnapshot).catch(keptUnread)
+        if (snap === UNREAD) return
         if (!snap) return dropPutBackChip(msgId)
         /* task 110: the copy holds the tables as they were before the
            put-back's import. Once that import has landed (its mark commits
@@ -2751,13 +2779,17 @@ export const useMew = create<MewState>((set, get) => {
   /** A tap on "bring it back": what a put-back set aside comes back as a
       restore of that copy, with its own line and its own way back. */
   async function bringBack(msgId: string, id: string) {
-    const snap = await snapshotFor(id, get().putBackSnapshot, 'put-back')
+    const snap = await snapshotFor(id, get().putBackSnapshot, 'put-back').catch(keptUnread)
+    if (snap === UNREAD) return
     if (!snap) return dropPutBackChip(msgId)
-    await restoreFrom(
+    const outcome = await restoreFrom(
       snap.json,
       (brain) =>
         `Brought back what the put-back set aside${snap.what ? `: ${snap.what}` : ''}.${brain ? ` ${brain}` : ''}`
     )
+    /* G1: it waits for its way back; the chip stays for the next tap */
+    if (outcome === 'needs-reload') get().noteNotLoaded(NOT_LOADED.desktop)
+    else if (outcome === 'copy-waits') post([mewMsg(RESTORE_WAITS)])
   }
 
   /** While a way back from a restore is open, the typed words for it: its
@@ -2780,12 +2812,11 @@ export const useMew = create<MewState>((set, get) => {
       caller's to say: importData posts the not-a-backup line. */
   async function restoreBackup(json: string): Promise<ImportOutcome> {
     if (!backupOf(json)) return 'not-a-backup'
-    await restoreFrom(json, (brain) =>
+    return restoreFrom(json, (brain) =>
       !brain
         ? `Restored — the week, captures, chat, and memory are back. Keys stay per-device; check Settings if the brain needs one.`
         : `Restored. ${brain} The week, captures, chat, and memory are back; keys stay per-device, so check Settings if the brain needs one.`
     )
-    return 'restored'
   }
 
   /** Replace the tables with `json` and hydrate them: the one way a
@@ -2829,7 +2860,10 @@ export const useMew = create<MewState>((set, get) => {
       then the import, the brain's part, and one line with "put it back".
       `say` gives that line's words, handed the brain's part of it; what this
       device kept its own of, and the rows kept aside, follow it. */
-  async function restoreFrom(json: string, say: (brain: string | null) => string) {
+  async function restoreFrom(
+    json: string,
+    say: (brain: string | null) => string
+  ): Promise<'restored' | 'needs-reload' | 'copy-waits'> {
     /* MEMORY S6b: the way back, kept before the import: the local copy as
        it is now, with the brain ledger's times */
     const kept = brainRecordsOn()
@@ -2837,8 +2871,14 @@ export const useMew = create<MewState>((set, get) => {
     const times = kept ? await records.times().catch(() => null) : null
     const before = JSON.parse(await storage.exportJson()) as Record<string, unknown>
     const snapshot = JSON.stringify({ ...before, restoreSnapshot: { id, times } })
+    /* PERF 6 G1: on the desktop a restore starts only once its way back is
+       on disk (the web keeps it in memory: null). A write that answers false
+       imports nothing, and the caller says why. The facade answers false for
+       a disk that took no copy and for a desktop side that is out; whether
+       the shell is in tells the two apart. The earlier way back stays. */
+    const wrote = await writeRestoreSnapshot(snapshot)
+    if (wrote === false) return desktopShellLoaded() ? 'copy-waits' : 'needs-reload'
     set({ restoreSnapshot: { id, json: snapshot } })
-    await writeRestoreSnapshot(snapshot)
     /* SEC 2: what of the backup's this device keeps its own of, for the line */
     const theirs = (JSON.parse(json) as { settings?: Settings | null }).settings
     const aside = theirs ? restoredSettings(theirs, get().settings).aside : {}
@@ -2866,12 +2906,16 @@ export const useMew = create<MewState>((set, get) => {
     const since: SinceRestore = { at: line.ts, msg: line.id, ...printsNow() }
     const done = JSON.stringify({ ...before, restoreSnapshot: { id, times, since } })
     set({ restoreSnapshot: { id, json: done } })
+    /* a failed second write keeps the first copy on disk */
     await writeRestoreSnapshot(done)
+    return 'restored'
   }
 
   /** At start: a put-back cut off partway is finished; one whose snapshot
       is gone (a reload on the web before it was imported) lets the restore
-      stand. Chips whose snapshot is gone are no longer offered. */
+      stand. Chips whose snapshot is gone are no longer offered. A snapshot
+      that did not read (the desktop side not in: hydrate says the reload
+      line once) keeps its chip and its put-back for the next start. */
   async function resumePutBack() {
     for (const m of get().chat) {
       if (!m.choices || !choicesActive(get().chat, m)) continue
@@ -2883,8 +2927,11 @@ export const useMew = create<MewState>((set, get) => {
             : chip.id.startsWith(PUT_BACK)
               ? ([PUT_BACK, get().restoreSnapshot, 'restore'] as const)
               : [null, null, null]
-        if (prefix && !(await snapshotFor(chip.id.slice(prefix.length), held, which)))
-          dropPutBackChip(m.id)
+        if (!prefix) continue
+        const snap = await snapshotFor(chip.id.slice(prefix.length), held, which).catch(
+          (err: unknown) => keptUnread(err, false)
+        )
+        if (!snap) dropPutBackChip(m.id)
       }
     }
     if (puttingBack || !brainRecordsOn()) return
@@ -2904,10 +2951,12 @@ export const useMew = create<MewState>((set, get) => {
             return await records.dropPutBack()
           }
         }
+        /* what the put-back set aside is offered back, as its tap offers it;
+           read before the put-back is marked finished, so a copy that did
+           not read leaves it for the next start to finish and offer */
+        const aside = await putBackCopy(p.id)
         await records.finishPutBack()
         get().tick()
-        /* what the put-back set aside is offered back, as its tap offers it */
-        const aside = await putBackCopy(p.id)
         post([
           aside?.changed
             ? choicesMsg(putBackLine(true, aside.at), [bringBackChoice(aside.id)])
@@ -9170,6 +9219,7 @@ export const useMew = create<MewState>((set, get) => {
     lastReferent: null,
     brainSidecar: 'off',
     restoreSnapshot: null,
+    restoreWait: null,
     putBackSnapshot: null,
     brainPrefs: null,
 
@@ -9257,6 +9307,13 @@ export const useMew = create<MewState>((set, get) => {
            accept, and restore the backup this offer read (DS-1). */
         if (isTauri()) {
           void (async () => {
+            /* PERF 6: without the shell's calls the disk is held as it is,
+               nothing written over it, and the next start reads it (the
+               reload line hydrate posts says why) */
+            if (!(await desktopShellReady())) {
+              await saveMachineSettings({ backupHold: 'keep' })
+              return
+            }
             const json = await readBackup()
             if (json === null) {
               if (await hasBackup()) {
@@ -9374,6 +9431,13 @@ export const useMew = create<MewState>((set, get) => {
       /* the week is set: the chip reply reader loads in its own chunk now */
       const reader = loadReplyReader()
       const planner = loadDayPlanner()
+      /* inside the desktop shell its calls load at boot (PERF 6): the close
+         flush asked for them at store creation, so this waits on that load */
+      const shellCalls = isTauri()
+        ? desktopShellReady().then((ok) => {
+            if (!ok) get().noteNotLoaded(NOT_LOADED.desktop)
+          })
+        : null
       runTickEngine({ skipLearn: true })
       /* an update announced during boot waits for chat to exist */
       if (stagedUpdateVersion) {
@@ -9393,12 +9457,12 @@ export const useMew = create<MewState>((set, get) => {
          nothing. */
       const brainStack = brainChunk.load()
       /* nobody waits on hydrate to paint (App fires and forgets it); a caller
-         that does (a test, a restore) gets the lazy chunks in, and with the
+         that does (a test, a restore) gets the boot chunks in, and with the
          planner the morning pass that waited for it has run: its re-run is
          queued on the same load, ahead of this await. With the brain, every
          brain call made in hydrate has run. This is the one wait every boot
          shares. */
-      await Promise.all([reader, planner, brainStack])
+      await Promise.all([reader, planner, shellCalls, brainStack])
       /* a reload line an earlier start left open is answered now the stack
          is in */
       settleBrainOffers()
@@ -10281,6 +10345,19 @@ export const useMew = create<MewState>((set, get) => {
       const accept = () => logOutcome(msg.nudgeType!, 'accepted')
       const decline = () => logOutcome(msg.nudgeType!, 'declined')
 
+      /* PERF 6: the restore offer's "bring it back" and "try again now" read
+         the file through the desktop side, so the tap asks for it first and
+         then goes on. When it does not arrive, MEW has not tried the file:
+         the offer stays open as it is and the reload line says what brings
+         it. "start fresh" keeps the file whatever the disk answers, and its
+         line says so, so it goes ahead */
+      if (msg.nudgeType === 'restore' && actionId !== 'decline' && !desktopShellLoaded()) {
+        void desktopShellReady().then((ok) =>
+          ok ? get().nudgeAction(msgId, actionId) : get().noteNotLoaded(NOT_LOADED.desktop)
+        )
+        return
+      }
+
       /* the two notification quick-actions (#305), routed through the doors the
          checkbox and a move already use — never a second mutation path, so a
          toast-done logs the completed event exactly like the card. Handled for
@@ -10840,8 +10917,17 @@ export const useMew = create<MewState>((set, get) => {
               /* a file that holds no MEW backup takes the catch's path: the
                  file kept, the offer answered, one line naming the file (the
                  restore posts nothing for it) */
-              if ((await restoreBackup(json)) === 'not-a-backup')
+              const outcome = await restoreBackup(json)
+              if (outcome === 'not-a-backup')
                 throw new Error('the offered file is not a MEW backup')
+              if (outcome !== 'restored') {
+                /* G1: the restore waits for its way back; the offer stays
+                   as it was, with the backup it read, and its card says why */
+                heldBackup = json
+                if (outcome === 'needs-reload') get().noteNotLoaded(NOT_LOADED.desktop)
+                post([restoreNudge(RESTORE_WAITS)])
+                return
+              }
               heldBackup = null
             } catch (err) {
               log.warn('backup/restore', { note: 'the backup stays on disk as it is' }, err)
@@ -11732,9 +11818,12 @@ export const useMew = create<MewState>((set, get) => {
     },
 
     async importData(json: string) {
+      if (get().restoreWait) set({ restoreWait: null })
       /* a file that holds no MEW backup changes nothing and gets one line */
       const outcome = await restoreBackup(json)
       if (outcome === 'not-a-backup') post([mewMsg(NOT_A_BACKUP)])
+      /* G1: one that waits for its way back is said on the Settings row */
+      else if (outcome !== 'restored') set({ restoreWait: outcome })
       return outcome
     },
 
