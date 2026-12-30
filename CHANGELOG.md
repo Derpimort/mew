@@ -322,6 +322,10 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   existing backup on disk as it is until a start that reads it. On the desktop a restore starts
   only once its way back is on disk; until then the week stays as it is, and the place you
   restored from says what the restore waits for.
+- MEW's first load is about 1.6 KB lighter: the answers to the desktop's backup offer ("bring it
+  back", "start fresh" and "try again now") load in their own part, at the desktop app's start. A
+  tap made while they are on their way waits for them and acts once. If they are cut off, the offer
+  stays open and one chat line says a reload brings them, with the "reload MEW" chip.
 - Every option MEW offers in chat now carries a picture of what picking it would do to the week:
   the blocks it adds, moves, resizes or removes, the blocks it renames, retags or marks done, or a
   plain flag when MEW works the change out only once the option is picked, ready for the dial and
