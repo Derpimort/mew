@@ -5450,7 +5450,9 @@ export const useMew = create<MewState>((set, get) => {
   }
 
   function execPlanBudget(args: PlanBudgetArgs): string {
-    const { budget, w, offer, todayKey } = budgetWeekOf(args.title.trim())
+    const names = budgetNames(args.title.trim())
+    if (names.length > 1) return planEachBudget(names)
+    const { budget, w, offer, todayKey } = budgetWeekOf(names[0])
     if (w.tail == null) {
       offer()
       return execPlanningContext({ reply: 'budgets', about: budget.match })
@@ -5468,7 +5470,7 @@ export const useMew = create<MewState>((set, get) => {
       name as its own ask would, in one reply and one undo step. Each budget
       reads the week as the one before it left it, so the two share no time;
       a name with no budget is one block today, as its own ask is. */
-  function execPlanBudgets(names: string[]): string {
+  function planEachBudget(names: string[]): string {
     snapshotForUndo()
     const said = runChange('plan', { names }, () =>
       names
@@ -11536,7 +11538,8 @@ export const useMew = create<MewState>((set, get) => {
           return exec.plan({ places: [{ title, tag: inferTag(title), dayOffset: 0 }], frees: [] })
         await loadDayPlanner()
         if (!dayPlanner) return plannerReload('the week')
-        return names.length > 1 ? execPlanBudgets(names) : execPlanBudget(args)
+        /* the args go through whole (#165); more than one name is split there */
+        return execPlanBudget(args)
       },
       planningContext: (args) => {
         working('reading your plan…')
