@@ -8,7 +8,6 @@ import { defineConfig } from 'vitest/config'
 import react from '@vitejs/plugin-react'
 import tailwindcss from '@tailwindcss/vite'
 import { chunkModulesPlugin } from './scripts/lib/appGroup.mjs'
-import { moduleMapPlugin, PINNED_CHUNK, pinnedTest } from './scripts/lib/mainModules.mjs'
 
 /* Match an installed package by name, wherever it sits in the tree. pnpm nests
    real packages under `…/node_modules/.pnpm/<pkg>@<ver>/node_modules/<pkg>/…`,
@@ -65,9 +64,7 @@ if (!shippedCsp)
 
 // https://vite.dev/config/
 export default defineConfig({
-  /* a plain build writes its module map outside dist (moduleMapPlugin, PERF 28); the
-     app group's check builds write their own (chunkModulesPlugin) */
-  plugins: [react(), tailwindcss(), chunkModules ? chunkModulesPlugin() : moduleMapPlugin()],
+  plugins: [react(), tailwindcss(), ...(chunkModules ? [chunkModulesPlugin()] : [])],
   resolve: {
     alias: {
       '@': path.resolve(__dirname, './src'),
@@ -140,17 +137,6 @@ export default defineConfig({
     //            chunk the entry statically imports, and in CI it builds the app
     //            without the group too and fails if the group moved any module
     //            between the first load and a lazy chunk (scripts/lib/appGroup.mjs).
-    //
-    //   model-contract → (PERF 28, task 216) adapters/model/contract.ts and
-    //            searchRefusals.ts, in ONE named lazy chunk. Only lazy chunks
-    //            import them (the AI adapter, web research, the key probe,
-    //            Settings), so rolldown places a module they share by its own
-    //            rule; this group names the place. It cannot keep them lazy: a
-    //            static import from the entry's chain would load this chunk
-    //            first. That is what scripts/lib/mainModules.mjs's MAIN_DENY
-    //            catches, in the bundle job and in a unit guard
-    //            (scripts/__tests__/main-modules.test.ts). Below `app`, so the
-    //            app group still claims anything on the entry's static chain.
     rolldownOptions: {
       output: {
         codeSplitting: {
@@ -166,7 +152,6 @@ export default defineConfig({
             ...(withAppGroup
               ? [{ name: 'app', test: appSource, tags: ['$initial' as const], priority: 5 }]
               : []),
-            { name: PINNED_CHUNK, test: pinnedTest, priority: 4 },
           ],
         },
       },
