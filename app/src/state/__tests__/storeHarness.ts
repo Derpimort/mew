@@ -165,7 +165,7 @@ export const SHELL_MISSING: Record<string, { args: unknown[]; answer: unknown }>
   latestBackupDate: { args: [], answer: null },
   openBackupFolder: { args: [], answer: undefined },
   focusMainWindow: { args: [], answer: undefined },
-  oauthLoopback: { args: [() => 'https://example.org'], answer: 'reload' },
+  oauthLoopback: { args: ['st', () => 'https://example.org'], answer: 'reload' },
   brainEndpoint: { args: [], answer: null },
   brainStatus: { args: [], answer: null },
   applyUpdate: { args: [], answer: 'reload' },

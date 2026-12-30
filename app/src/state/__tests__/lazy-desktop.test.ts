@@ -155,7 +155,7 @@ describe('PERF 6 — the desktop calls, in a plain browser', () => {
     await expect(d.latestBackupDate()).resolves.toBeNull()
     await expect(d.openBackupFolder()).resolves.toBeUndefined()
     await expect(d.focusMainWindow()).resolves.toBeUndefined()
-    await expect(d.oauthLoopback(() => 'https://example.org')).rejects.toThrow(
+    await expect(d.oauthLoopback('st', () => 'https://example.org')).rejects.toThrow(
       'sign-in via the system browser needs the desktop shell'
     )
     await expect(d.brainEndpoint()).resolves.toBeNull()

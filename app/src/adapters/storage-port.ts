@@ -315,6 +315,9 @@ export interface StoragePort {
   /** The restore whose put-back these tables are (`PUT_BACK_LANDED_KEY`),
       or null. Older vehicles may omit it: then no put-back reads as landed. */
   putBackLanded?(): Promise<string | null>
+  /** The put-back of restore `id` is finished and its line said: the name
+      goes (task 118), and a name of another restore stays. */
+  putBackSaid?(id: string): Promise<void>
   /** Read the migration/validation audit trail, newest first. */
   getAuditLog(): Promise<AuditEntry[]>
   wipe(): Promise<void>

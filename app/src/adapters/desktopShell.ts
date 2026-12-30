@@ -368,33 +368,49 @@ const OAUTH_RESPONSE_HTML = [
   '</scr' + 'ipt></body></html>',
 ].join('\n')
 
+/** The state a loopback hit carries: from its query, or from a fragment (the
+    landing page re-posts a fragment as a query). Null when it carries none. */
+export function loopbackState(url: string): string | null {
+  try {
+    const u = new URL(url)
+    return u.searchParams.get('state') ?? new URLSearchParams(u.hash.slice(1)).get('state')
+  } catch {
+    return null
+  }
+}
+
 /** Run an OAuth round-trip through the system browser: start the loopback,
     open the auth URL built for the bound port, resolve with the redirect URL
-    that carries the response. Times out rather than hang the Settings flow. */
+    that carries the response. Times out rather than hang the Settings flow.
+    `state` is the value the auth URL sends: only a hit that brings it back
+    settles the sign-in (SEC 4). Any other hit on the loopback port (a local
+    process posting ?error=x, a page with another state) gets the landing page
+    and changes nothing. */
 export async function oauthLoopback(
+  state: string,
   buildAuthUrl: (port: number) => string | Promise<string>,
   timeoutMs = 120_000
 ): Promise<string> {
   const t = api()
   if (!t) throw new Error('sign-in via the system browser needs the desktop shell')
+  /* SEC 4: the state is what settles the flow, so each sign-in brings its own */
+  if (!state) throw new Error('sign-in via the system browser needs its own state')
   const port = await t.core.invoke<number>('plugin:oauth|start', {
     config: { ports: OAUTH_PORTS, response: OAUTH_RESPONSE_HTML },
   })
   const cleanups: Array<() => void> = []
   try {
-    const redirect = new Promise<string>((resolve, reject) => {
+    const redirect = new Promise<string>((resolve) => {
       void t.event
         .listen<string>('oauth://url', (e) => {
           const url = String(e.payload)
           /* first hit is the bare redirect (fragment stayed in the browser);
-             only the re-posted, response-bearing URL settles the flow */
-          if (/[?&#](access_token|code|error)=/.test(url)) resolve(url)
+             only the re-posted, response-bearing URL with this sign-in's own
+             state settles the flow (SEC 4). A hit the loopback could not read
+             is answered by the plugin and changes nothing here either. */
+          if (/[?&#](access_token|code|error)=/.test(url) && loopbackState(url) === state)
+            resolve(url)
         })
-        .then((un) => cleanups.push(un))
-      void t.event
-        .listen('oauth://invalid-url', () =>
-          reject(new Error('the sign-in redirect was not understood'))
-        )
         .then((un) => cleanups.push(un))
     })
     const timeout = new Promise<never>((_, reject) => {
@@ -800,10 +816,13 @@ export async function claudeStart(
   return await t.core.invoke('claude_start', { model, voice, webSearch })
 }
 
-export async function claudeSend(id: string, line: string): Promise<void> {
+/** One owner turn for the running child: the text only. Rust builds the user
+    line Claude Code reads (SEC 4), so nothing sent from here is written to the
+    child as a line of its own. */
+export async function claudeSend(id: string, text: string): Promise<void> {
   const t = api()
   if (!t) throw new Error('Claude Code needs the desktop app')
-  await t.core.invoke('claude_send', { id, line })
+  await t.core.invoke('claude_send', { id, text })
 }
 
 export async function claudeStop(id: string): Promise<void> {

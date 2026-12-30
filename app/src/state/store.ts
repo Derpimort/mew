@@ -485,6 +485,15 @@ async function settleKeep(): Promise<'kept' | 'gone' | 'unread' | 'refused'> {
   return where ? 'kept' : 'gone'
 }
 
+/** DS-1's try at each start, except while a put-back whose import landed
+    is still to finish (its mark is there): the start's resume lands it, and
+    that answers the offer, so this start keeps no copy and says no line
+    first. A mark that does not read waits for the next start too (task 118) */
+async function settleKeepAtStart(): Promise<void> {
+  const landed = storage.putBackLanded ? await storage.putBackLanded().catch(() => 'unread') : null
+  if (!landed) await settleKeep()
+}
+
 /** The backup just written with the week on screen (its display path), or
     null when none was written. */
 async function backupToDisk(): Promise<string | null> {
@@ -645,6 +654,14 @@ const PUT_BACK = 'put-back-'
    confirms; and the chip that brings back what a put-back set aside */
 const SET_ASIDE = 'set-aside-'
 const BRING_BACK = 'bring-back-'
+/* task 118: MEW's own lines about a put-back carry ids of their own: its
+   end, the step it has waiting, and the chip offered again. A start says
+   each once, and a tap counts none of them as a change since the restore */
+const PUT_BACK_LINE = 'putback-'
+const putBackLineId = (which: 'said' | 'wait' | 'again', id: string) =>
+  `${PUT_BACK_LINE}${which}-${id}`
+/** task 132: the tap that moves a series off what it shares time with */
+const SERIES_CLASH = 'series-clash-'
 
 /** The local data just after a restore, so a put-back can say what changed
     here since: each row printed, and the restore line (chat after it is new). */
@@ -699,13 +716,15 @@ function printRows(rows: readonly { id: string }[]): Record<string, string> {
     reload orders chat by time, and lines of the same moment may change places.
     A nudge is left out: a restore and a put-back replace chat, so hydrate
     posts today's nudges again where their card is gone, with nothing anyone
-    did. So is the line a tap on "put it back" asks with. */
+    did. So is the line a tap on "put it back" asks with, and so are MEW's
+    own lines about the put-back (task 118). */
 function chatAfter(chat: readonly ChatMessage[], since: SinceRestore): number {
   return chat.filter(
     (m) =>
       m.ts > since.at &&
       m.id !== since.msg &&
       m.role !== 'nudge' &&
+      !m.id.startsWith(PUT_BACK_LINE) &&
       !m.choices?.some((c) => c.id.startsWith(SET_ASIDE))
   ).length
 }
@@ -1663,6 +1682,9 @@ let dayPlanner: typeof import('../domain/dayProposal') | null = null
 const plannerReload = (word: string) =>
   `The day planner is one reload away: reloading MEW brings it, and ${word} stays as it is.`
 let dayPlannerLoad: Promise<void> | null = null
+/** What waits for the planner chunk: each runs once a load lands, the first
+    or a later one (task 132: a series' clash line, when its load failed) */
+const afterPlanner = new Map<string, () => void>()
 
 /** Load the day planner once; a failed chunk load tries again on the next
     call. Resolves when the attempt ends (`dayPlanner` says whether it is in). */
@@ -1670,6 +1692,8 @@ function loadDayPlanner(): Promise<void> {
   dayPlannerLoad ??= import('../domain/dayProposal').then(
     (m) => {
       dayPlanner = m
+      afterPlanner.forEach((run) => run())
+      afterPlanner.clear()
     },
     () => {
       dayPlannerLoad = null
@@ -2731,10 +2755,12 @@ export const useMew = create<MewState>((set, get) => {
   }
 
   /* MEMORY S6b: put back the copy from before a restore: the local data,
-     and with brain records on, the brain's pages as they were. The steps
-     are kept in the brain ledger, so one cut off anywhere is finished by
-     the next tap or the next start: plan, import the snapshot, mark it
-     imported, then the ledger's part and the send. */
+     and with brain records on, the brain's pages as they were. The steps:
+     plan (in the brain ledger), import the snapshot (its mark commits with
+     it, task 110), mark it imported, then the ledger's part and the send.
+     Task 118: a cut before the import lands leaves the owner's tables, and
+     the chip, for a fresh tap; one after it is finished from the mark, by
+     a try a minute later or the next start, and never imported again. */
   let puttingBack: Promise<void> | null = null
 
   /** `aside`: where the copy of what changed since is kept (a path on the
@@ -2848,37 +2874,55 @@ export const useMew = create<MewState>((set, get) => {
 
   /** A tap on "put it back": with something changed since the restore, the
       first tap names it and the confirming tap (`confirmed`) acts. What it
-      sets aside is kept first, the way a restore keeps its snapshot. */
+      sets aside is kept first, the way a restore keeps its snapshot.
+      Task 118: whether the import landed decides what a step that fails
+      leaves. Before it lands, the tables are the owner's: the plan goes, so
+      the brain's lane runs, and the chip stays for a fresh tap. Once it has
+      landed, the screen shows those tables, and the rest is tried again a
+      minute later, with one line. */
   function putBack(msgId: string, id: string, confirmed = false): Promise<void> {
     puttingBack ??= (async () => {
+      let landed = false
       try {
         const snap = await snapshotFor(id, get().restoreSnapshot).catch(keptUnread)
         if (snap === UNREAD) return
         if (!snap) return dropPutBackChip(msgId)
         if (snap === 'unread') return snapshotUnread('restore')
-        /* task 110: the copy holds the tables as they were before the
-           put-back's import. Once that import has landed (its mark commits
-           in the import's own transaction), the tables are the snapshot's,
-           so a tap after a cut finishes it with the copy taken before it.
-           Until then the tables are the owner's, so each tap takes its copy
-           afresh, with the ask when something changed. */
-        const landed = (await storage.putBackLanded?.()) === id
-        const copy = landed ? await putBackCopy(id) : await keepPutBackCopy(id, snap, confirmed)
-        if (copy === 'unread') return snapshotUnread('put-back')
-        if (!landed && !copy) return
         const kept = brainRecordsOn() && snap.times !== null
+        /* DS-1: what an offer still owes, read before the import */
+        const owed = owedNow()
+        /* task 110: its import landed before a cut (the mark commits in the
+           import's own transaction): the tables are the snapshot's, so it
+           is finished from here, with the copy its first tap kept */
+        if ((await storage.putBackLanded?.()) === id) {
+          landed = true
+          await landImport(owed)
+          return await endPutBack(id, kept)
+        }
+        const copy = await keepPutBackCopy(id, snap, confirmed)
+        if (!copy) return
         if (kept) await records.planPutBack(id, snap.memory, snap.times!)
-        await importTables(snap.json, {
-          putBack: id,
-          imported: kept ? () => records.putBackImported() : undefined,
-        })
-        if (kept) await records.finishPutBack()
-        get().tick()
-        post([
-          copy?.changed
-            ? choicesMsg(putBackLine(kept, copy.at), [bringBackChoice(copy.id)])
-            : mewMsg(putBackLine(kept)),
-        ])
+        try {
+          await storage.importJson(snap.json, { putBack: id })
+        } catch (err) {
+          /* a cut can come after the import's commit: its mark tells */
+          if ((await storage.putBackLanded?.().catch(() => null)) !== id) {
+            /* letting the plan go can fail with the import (one database):
+               then the resume's own answer, one line and a try a minute
+               later, lets it go, so the brain's lane runs again */
+            if (kept) await records.dropPutBack().catch((dropErr) => putBackWaits(id, dropErr))
+            throw err
+          }
+          landed = true
+          await landImport(owed)
+          throw err
+        }
+        landed = true
+        await landImport(owed, kept ? () => records.putBackImported() : undefined)
+        await endPutBack(id, kept)
+      } catch (err) {
+        if (!landed) throw err
+        putBackWaits(id, err)
       } finally {
         puttingBack = null
       }
@@ -2996,48 +3040,68 @@ export const useMew = create<MewState>((set, get) => {
   }
 
   /** Replace the tables with `json` and hydrate them: the one way a
-      restore, a put-back and a file come in, so each runs DS-1's lines
-      once, and gives the import's report. `restore` is a restore's import
-      (M1); `putBack` names the restore a put-back's import undoes, in the
-      import's own transaction (task 110); `imported` runs between the
-      import and the hydrate (the brain's put-back mark). */
+      restore and a file come in (a put-back runs the same two steps), so
+      each runs DS-1's lines once, and gives the import's report. `restore`
+      is a restore's import (M1). */
   async function importTables(
     json: string,
-    opts: { restore?: boolean; putBack?: string; imported?: () => Promise<void> } = {}
+    opts: { restore?: boolean } = {}
   ): Promise<ImportReport | void> {
-    /* DS-1: a copy still owed to a declined offer stays owed, and the dated
-       copy this device writes meanwhile stays its own (a backup's names
-       another device's) */
-    const keepOwed = get().settings.backupHold === 'keep'
-    const ownDated = get().settings.backupDated
+    /* DS-1: what an offer still owes, read before the import */
+    const owed = owedNow()
     /* PERF 3: a restore replaces every table whole, a full write; the
        hydrate after it makes the restored rows the base persistBlocks
        compares with */
-    const report = await storage.importJson(json, {
-      ...(opts.restore ? { restore: true } : {}),
-      ...(opts.putBack ? { putBack: opts.putBack } : {}),
-    })
-    if (opts.imported) await opts.imported()
-    importing = true
-    try {
-      await get().hydrate()
-    } finally {
-      importing = false
-    }
-    /* DS-1: a profile brought back by a tap (a restore, a put-back, a file)
-       is the owner's choice, so it answers any offer, and an offer's hold
-       never comes back with it, even in a copy taken while one was open */
-    const hold = keepOwed ? ('keep' as const) : undefined
-    const dated = keepOwed ? ownDated : undefined
-    heldBackup = null
-    const machine = get().settings
-    if (
-      machine.backupHold !== hold ||
-      machine.backupOffer !== undefined ||
-      machine.backupDated !== dated
-    )
-      await saveMachineSettings({ backupHold: hold, backupOffer: undefined, backupDated: dated })
+    const report = await storage.importJson(json, opts.restore ? { restore: true } : undefined)
+    await landImport(owed)
     return report
+  }
+
+  /** DS-1: the label an offer's card takes when an import answers it */
+  const OFFER_ANSWERED = 'answered by the data brought back'
+  /** DS-1, read before an import and handed to landImport: a copy still
+      owed to a declined offer stays owed, and the dated copy this device
+      writes meanwhile stays its own (a backup's names another device's) */
+  type Owed = { keep: boolean; dated: string | undefined }
+  const owedNow = (): Owed => ({
+    keep: get().settings.backupHold === 'keep',
+    dated: get().settings.backupDated,
+  })
+  /** What follows an import that landed, the one way it lands (a restore, a
+      put-back's tap, and a put-back's resume after a cut): `imported` (the
+      brain's put-back mark), then the hydrate and DS-1's lines in a finally
+      (task 118), so the screen shows the tables the import landed even when
+      the mark fails, and no offer's hold or card comes back with them.
+      `owed` is read before the import (owedNow). */
+  async function landImport(owed: Owed, imported?: () => Promise<void>) {
+    try {
+      if (imported) await imported()
+    } finally {
+      importing = true
+      try {
+        await get().hydrate()
+      } finally {
+        importing = false
+      }
+      /* DS-1: a profile brought back by a tap (a restore, a put-back, a
+         file) is the owner's choice, so it answers any offer, and an
+         offer's hold never comes back with it, even in a copy taken while
+         one was open */
+      const hold = owed.keep ? ('keep' as const) : undefined
+      const dated = owed.keep ? owed.dated : undefined
+      heldBackup = null
+      const machine = get().settings
+      if (
+        machine.backupHold !== hold ||
+        machine.backupOffer !== undefined ||
+        machine.backupDated !== dated
+      )
+        await saveMachineSettings({ backupHold: hold, backupOffer: undefined, backupDated: dated })
+      /* the offer's card a copy brings with it reads as answered too */
+      for (const m of get().chat)
+        if (m.nudgeType === 'restore' && !m.resolved && m.actions?.length)
+          resolveNudge(m.id, OFFER_ANSWERED)
+    }
   }
 
   /** Restore `json` with a way back: a snapshot of the local data first,
@@ -3095,11 +3159,110 @@ export const useMew = create<MewState>((set, get) => {
     return 'restored'
   }
 
-  /** At start: a put-back cut off partway is finished; one whose snapshot
-      is gone (a reload on the web before it was imported) lets the restore
-      stand. Chips whose snapshot is gone are no longer offered. A snapshot
-      that did not read (the desktop side not in: hydrate says the reload
-      line once) keeps its chip and its put-back for the next start. */
+  /** The put-back of restore `id`, its import landed, is finished (task
+      118): the ledger's part when it holds this put-back, then its line,
+      once, with "bring it back" when it set something aside, and then the
+      import's mark goes. `kept`: the brain's pages come back with it. */
+  async function endPutBack(id: string, kept: boolean) {
+    const p = brainRecordsOn() ? await records.putBackState() : null
+    if (p?.id === id) {
+      if (p.stage === 'planned') await records.putBackImported()
+      await records.finishPutBack()
+    }
+    get().tick()
+    const said = putBackLineId('said', id)
+    if (!get().chat.some((m) => m.id === said)) {
+      /* what the put-back set aside is offered back, as its tap offers it.
+         A copy that did not read while MEW's desktop side is out (PERF 6)
+         keeps the line owed: the import's mark stays, and the next start
+         says it */
+      const copy = await putBackCopy(id).catch(unreadWhileShellOut)
+      if (copy === UNREAD) return
+      /* #291 J2: a copy on disk that does not parse is out of reach, never
+         none: the line says where it stays, in words from the backup chunk */
+      const lines = copy === 'unread' ? (await withBackupCare())?.backupLines : null
+      const line =
+        copy === 'unread'
+          ? mewMsg(
+              `${putBackLine(kept)}${lines ? ` ${lines.putBackCopyOutOfReach(restoreSnapshotPath('put-back'))}` : ''}`
+            )
+          : copy?.changed
+            ? choicesMsg(putBackLine(kept, copy.at), [bringBackChoice(copy.id)])
+            : mewMsg(putBackLine(kept))
+      post([{ ...line, id: said }])
+      if (copy === 'unread' && !lines) get().noteNotLoaded(NOT_LOADED.backupLines)
+    }
+    await storage.putBackSaid?.(id)
+  }
+
+  /** PERF 6 with task 118: a read that needs MEW's desktop side while it is
+      out waits for the next start (hydrate says the reload line once); any
+      other failure is a step that waits, tried again a minute later. */
+  function unreadWhileShellOut(err: unknown): typeof UNREAD {
+    if (err instanceof Error && err.message === NOT_LOADED.desktop) return keptUnread(err, false)
+    throw err
+  }
+
+  /** A put-back of restore `id` whose import never landed is let go at a
+      start (task 118): the work done since stands, and the restore's chip
+      comes again as the newest line's, so a tap takes a fresh copy with its
+      ask. Its older chips give way to it. */
+  async function offerPutBackAgain(id: string) {
+    /* PERF 6: a snapshot that did not read keeps the chips as they are,
+       and so does one on disk that does not parse (#291 J2) */
+    const snap = await snapshotFor(id, get().restoreSnapshot).catch(unreadWhileShellOut)
+    if (snap === UNREAD || snap === 'unread') return
+    for (const m of get().chat)
+      if (m.choices?.some((c) => c.id === `${PUT_BACK}${id}` || c.id === `${SET_ASIDE}${id}`))
+        dropPutBackChip(m.id)
+    if (!snap) return
+    post([
+      {
+        ...choicesMsg(
+          'Your data is as you left it, and the put-back from before is ready again. One tap puts it back, and I keep a copy of what changed first.',
+          [{ id: `${PUT_BACK}${id}`, label: 'put it back', reply: 'put it back', lasting: true }]
+        ),
+        id: `${putBackLineId('again', id)}-${uid()}`,
+      },
+    ])
+  }
+
+  /* task 118: a put-back with a step waiting tries it again a minute later */
+  const PUT_BACK_RETRY_MS = 60_000
+  let putBackRetry: ReturnType<typeof setTimeout> | null = null
+  /** A step of the put-back of restore `id` failed: one line, once, then a
+      try again a minute later (and on, a minute apart). With `id` unknown
+      (the ledger could not be read), the next start reads it again. */
+  function putBackWaits(id: string | null, err: unknown) {
+    log.warn('restore/put-back', { note: 'the step waits for the next try' }, err)
+    if (!id) return
+    const wait = putBackLineId('wait', id)
+    /* #291 J6: a load that failed after the import took the week off the
+       screen, and the open-failed line with "try again now" shows in its
+       place, so no line here says the week is whole */
+    if (!get().openFailed && !get().chat.some((m) => m.id === wait))
+      post([
+        {
+          ...mewMsg(
+            'A put-back has a step waiting, and the week on screen is whole. I try that step again in a minute.'
+          ),
+          id: wait,
+        },
+      ])
+    if (putBackRetry) clearTimeout(putBackRetry)
+    putBackRetry = setTimeout(() => {
+      putBackRetry = null
+      void resumePutBack()
+    }, PUT_BACK_RETRY_MS)
+  }
+
+  /** At start, and a minute after a step failed: a put-back cut off partway
+      is finished when its import landed (the mark committed with it), with
+      brain records on or off, and never imported again; one whose import
+      never landed is let go, and the restore's chip comes again (task 118).
+      Chips whose snapshot is gone are no longer offered. A snapshot that did
+      not read (the desktop side not in: hydrate says the reload line once)
+      keeps its chip and its put-back for the next start (PERF 6). */
   async function resumePutBack() {
     for (const m of get().chat) {
       if (!m.choices || !choicesActive(get().chat, m)) continue
@@ -3118,51 +3281,47 @@ export const useMew = create<MewState>((set, get) => {
         if (!snap) dropPutBackChip(m.id)
       }
     }
-    if (puttingBack || !brainRecordsOn()) return
+    if (puttingBack) return
+    let waiting: string | null = null
     puttingBack = (async () => {
       try {
-        const p = await records.putBackState()
-        if (!p) return
-        if (p.stage === 'planned') {
-          const snap = await snapshotFor(p.id, get().restoreSnapshot)
-          /* a copy out of reach: the put-back waits for the next start */
-          if (snap === 'unread') return
-          if (snap) {
-            await importTables(snap.json, {
-              putBack: p.id,
-              imported: () => records.putBackImported(),
-            })
-          } else if (!(await records.putBackLanded())) {
-            /* gone before its import (a reload on the web): the restore stands */
-            return await records.dropPutBack()
-          }
+        /* a vehicle with no mark reads the ledger's own guess instead */
+        const mark = storage.putBackLanded ? await storage.putBackLanded() : undefined
+        waiting = mark ?? null
+        const p = brainRecordsOn() ? await records.putBackState() : null
+        if (p) waiting = p.id
+        if (
+          p?.stage === 'planned' &&
+          !(mark === undefined ? await records.putBackLanded() : mark === p.id)
+        ) {
+          /* its import never landed: the tables are the owner's, the brain's
+             lane runs again, and the chip comes again */
+          await records.dropPutBack()
+          return await offerPutBackAgain(p.id)
         }
-        /* what the put-back set aside is offered back, as its tap offers it;
-           read before the put-back is marked finished, so a copy that did
-           not read leaves it for the next start to finish and offer */
-        const aside = await putBackCopy(p.id)
-        await records.finishPutBack()
-        get().tick()
-        /* a copy out of reach is named from the backup chunk; the
-           put-back's own line is said either way */
-        const lines = aside === 'unread' ? (await withBackupCare())?.backupLines : null
-        post([
-          aside === 'unread'
-            ? mewMsg(
-                `${putBackLine(true)}${lines ? ` ${lines.putBackCopyOutOfReach(restoreSnapshotPath('put-back'))}` : ''}`
-              )
-            : aside?.changed
-              ? choicesMsg(putBackLine(true, aside.at), [bringBackChoice(aside.id)])
-              : mewMsg(putBackLine(true)),
-        ])
-        if (aside === 'unread' && !lines) get().noteNotLoaded(NOT_LOADED.backupLines)
+        const id = p?.id ?? mark
+        if (!id) return
+        /* its import landed: it lands on screen as the tap's does (the
+           hydrate, DS-1's lines), whether or not the tap got that far, and
+           with the desktop side out too (ui-tester-putback, B) */
+        await landImport(owedNow())
+        /* with records on and the ledger let go, the snapshot says whether
+           the brain had a part; one that does not read keeps the line for
+           the next start */
+        const snap =
+          p || !brainRecordsOn()
+            ? null
+            : await snapshotFor(id, get().restoreSnapshot).catch(unreadWhileShellOut)
+        if (snap === UNREAD) return
+        /* a copy on disk that does not parse (#291 J2) stays out of reach at
+           every start, so its line is said now, claiming no brain part */
+        const brainPart = p !== null || (snap !== 'unread' && !!snap?.times)
+        await endPutBack(id, brainRecordsOn() && brainPart)
       } finally {
         puttingBack = null
       }
     })()
-    await puttingBack.catch((err) =>
-      log.warn('restore/put-back', { note: 'the next start finishes it' }, err)
-    )
+    await puttingBack.catch((err) => putBackWaits(waiting, err))
   }
 
   /* MEMORY S6: with your own gbrain, MEW asks once whether the brain keeps
@@ -3862,6 +4021,49 @@ export const useMew = create<MewState>((set, get) => {
     if (turnInFlight) pendingAltMsgs.push(msg)
     else queueMicrotask(() => post([msg]))
     return true
+  }
+
+  /** Task 132: a series that lands on another series or on a block that stays
+      put is said once, with one tap for the nearest free time on those days;
+      nothing moves before the tap. The planner chunk reads the clash and its
+      words; when its load fails, the line waits for the next load that lands. */
+  function offerSeriesClash(seriesId: string, todayKey: string): void {
+    /* while the chunk is out, the line waits for the next load that lands
+       (this one, or the next planner ask's), read from the week as it is then */
+    if (!dayPlanner) {
+      afterPlanner.set(SERIES_CLASH + seriesId, () =>
+        offerSeriesClash(seriesId, dayKey(new Date(get().nowMs)))
+      )
+      void loadDayPlanner()
+      return
+    }
+    const s = get()
+    const o = dayPlanner.seriesOffer(
+      s.blocks,
+      seriesId,
+      rulebookNow(),
+      plannableOf(s.settings),
+      todayKey,
+      SERIES_CLASH + seriesId
+    )
+    if (!o) return
+    const msg = o.choices.length ? choicesMsg(o.body, o.choices) : mewMsg(o.body)
+    if (turnInFlight) pendingAltMsgs.push(msg)
+    else queueMicrotask(() => post([msg]))
+  }
+
+  /** The clash tap: what still shares time moves, one undo step, one line. */
+  function moveSeriesClash(seriesId: string): string {
+    if (!dayPlanner) return plannerReload('the week')
+    const s = get()
+    const m = dayPlanner.seriesMove(s.blocks, seriesId, rulebookNow(), plannableOf(s.settings))
+    if (!m.blocks) return m.line
+    const next = m.blocks
+    snapshotForUndo()
+    return runChange('move', { query: m.name }, () => {
+      setBlocks(next)
+      return m.line
+    })
   }
 
   /* PLANNER slice 1b (owner answers Q1-Q3): a time the owner named, or a
@@ -5127,6 +5329,8 @@ export const useMew = create<MewState>((set, get) => {
     }[] = []
     let placedDeep: Block | null = null
     const touchedDays = new Set<string>() // days a rest-pacing pass should re-check (#103)
+    const madeSeries: string[] = [] // task 132: the series this run made
+    const covered = new Set([todayKey, ...weekKeys(now, s.weekOffset)])
     /* #322: blocks this run newly PLACED without a stated duration, by focus
        class — the estimate offer's candidate set (moves keep their length, so
        they're never in here; a stated duration is the "stated word wins" veto) */
@@ -5268,6 +5472,7 @@ export const useMew = create<MewState>((set, get) => {
           continue
         }
         const seriesId = uid()
+        madeSeries.push(seriesId)
         const microRest = tag === 'rest' && durationMin <= 20
         for (const occ of occs) {
           const made = week.place(blocks, {
@@ -5285,7 +5490,10 @@ export const useMew = create<MewState>((set, get) => {
           if (!made) continue // that day is full — skip just this occurrence, keep the series
           blocks = [...blocks, made]
           targetedIds.push(made.id) // a series is many blocks → no single referent (#320)
-          if (made.tag === 'work' && !week.isBackground(made)) touchedDays.add(occ.dayKey)
+          /* task 132: a series is paced on the days this plan covers (today
+             and the week on screen); a later week is paced when a plan covers it */
+          if (made.tag === 'work' && !week.isBackground(made) && covered.has(occ.dayKey))
+            touchedDays.add(occ.dayKey)
           if (!week.isBackground(made)) trackForEstimate(made, p.durationStated) // #322
         }
         const placedCount = blocks.filter((b) => b.recurringBlockId === seriesId).length
@@ -5655,8 +5863,11 @@ export const useMew = create<MewState>((set, get) => {
        would need a committed block displaced is only OFFERED, never seized. */
     const paced = paceRest(blocks, touchedDays, todayKey, minOfDay(now), plannableOf(s.settings))
     blocks = paced.blocks
-    const restNotes = paced.notes
+    const restNotes =
+      (madeSeries.length && dayPlanner?.breatherNotes(paced.tucked, paced.offered, todayKey)) ||
+      paced.notes
     setBlocks(blocks)
+    for (const id of madeSeries) offerSeriesClash(id, todayKey)
     for (const a of alternatives) offerAlternative(a.placedId, a.alternative, todayKey, a.notes)
     for (const b of putBacks) offerPutBack(b.id, b.from, todayKey, b.notes)
     /* #12: any own flexible block left overlapping gets a real choice (chips) */
@@ -6572,6 +6783,7 @@ export const useMew = create<MewState>((set, get) => {
       if (!placed) return `the copy waits: every day in that cadence is full — other days?`
       setBlocks(blocks)
       markSeriesFilled(seriesId, toKey, windowEnd)
+      offerSeriesClash(seriesId, todayKey)
       const cadence = describeRrule(opts.rrule, toKey)
       const through = occs[occs.length - 1].dayKey
       return `Copied — ${base} now repeats ${cadence} ${fmtTime(anchorStart)}–${fmtTime(anchorStart + dur)}, ${placed} block${placed === 1 ? '' : 's'} through ${fmtShortDate(through)}.`
@@ -7638,7 +7850,8 @@ export const useMew = create<MewState>((set, get) => {
     persistBlocks(kept)
     const base = target.title.split('—')[0].trim()
     const when = target.dayKey === todayKey ? 'today' : fmtDowLong(target.dayKey)
-    return `Removed — ${base} from ${when} on (${tail.length} block${tail.length === 1 ? '' : 's'}); the earlier ones stay.`
+    const last = tail.reduce((k, b) => (b.dayKey > k ? b.dayKey : k), target.dayKey)
+    return `Removed — ${base} from ${when} on: ${tail.length} block${tail.length === 1 ? '' : 's'} through ${fmtShortDate(last)}; the earlier ones stay.`
   }
 
   /* one named object (#165) — see EditArgs. `at` pins which of several
@@ -8401,6 +8614,12 @@ export const useMew = create<MewState>((set, get) => {
 
   /* one named object (#165) — see RemoveArgs. The body reads its pins through
      the same `opts` name, so nothing below this line moved. */
+  /** " on friday": a series chip names its occurrence's weekday, which reads
+      the same day whenever it is tapped this week; "" past the week, where a
+      weekday reads another day (task 132, round 1) */
+  const onWeekday = (key: string, todayKey: string) =>
+    dayWord(key, todayKey) ? ` on ${fmtDowLong(key).toLowerCase()}` : ''
+
   function execRemove(args: RemoveArgs): string {
     const { query } = args
     const opts: { at?: string; all?: boolean; scope?: RecurScope; dayOffset?: number } = args
@@ -8408,10 +8627,11 @@ export const useMew = create<MewState>((set, get) => {
     const todayKey = dayKey(new Date(s.nowMs))
     /* #62: a named day pins which occurrence; a time alone never reaches across days */
     const day = opts.dayOffset != null ? addDaysKey(todayKey, opts.dayOffset) : undefined
-    /* #343: "the whole series" (scope:'series') sweeps the linked set exactly as
-       an explicit all does — both flow through seriesOf below. */
+    /* #343: an explicit all sweeps every block by that name. Task 132: a scope
+       word acts on the series' own id, so "the whole series" leaves a one-off
+       of the same name where it is (below). */
     const scope = opts.scope
-    const wholeSeries = opts.all || scope === 'series'
+    let wholeSeries = !!opts.all
     /* a referent/positional sentinel points at ONE concrete block (#320): the
        clarifier owns absent/ambiguous, and a hit drops exactly that one (no
        at/all pinning). A plain title keeps resolveRemoval's own matching —
@@ -8426,12 +8646,28 @@ export const useMew = create<MewState>((set, get) => {
       if (ref.block.status === 'done') doneProposal = [ref.block]
       else matches = [ref.block]
     } else {
-      ;({ remove: matches, candidates } = week.resolveRemoval(
-        s.blocks,
-        query,
-        { at: opts.at, all: wholeSeries, day },
-        todayKey
-      ))
+      const resolve = (all: boolean) =>
+        ({ remove: matches, candidates } = week.resolveRemoval(
+          s.blocks,
+          query,
+          { at: opts.at, all, day },
+          todayKey
+        ))
+      resolve(wholeSeries)
+      /* a scope over blocks with no series among them ("all of them" after a
+         list) keeps its old meaning: every block by that name. With a day or a
+         time named, the scope speaks of that day's series member, so a one-off
+         there stays where it is (task 132, round 1). */
+      const pool0 = [...matches, ...candidates]
+      if (scope === 'series' && pool0.length && !pool0.some((b) => b.recurringBlockId)) {
+        if (day != null || opts.at)
+          return (
+            dayPlanner?.oneOffLine(baseOf(query), pool0[0], s.blocks, query, todayKey) ??
+            'That one is a one-off, so everything stays as it is.'
+          )
+        wholeSeries = true
+        resolve(true)
+      }
       /* no OPEN target by that name — it may name DONE block(s). The cage lifts
          for explicit single-target intent (#334): propose a one-tap confirm
          rather than refusing ("mews are protected"). clear_blocks keeps the
@@ -8449,18 +8685,24 @@ export const useMew = create<MewState>((set, get) => {
        occurrence time list or a silent single drop. An explicit scope/all skips
        it: 'following' splits, 'this' drops the next occurrence alone, and
        series/all fall through to the whole-series sweep below. */
-    const seriesTarget = recurringSeriesTarget(matches.length ? matches : candidates)
+    /* task 132: with a scope word, the series members of the pool decide, so a
+       one-off of the same name is never the target */
+    const pool = matches.length ? matches : candidates
+    const seriesTarget = recurringSeriesTarget(
+      scope ? pool.filter((b) => b.recurringBlockId) : pool
+    )
     if (seriesTarget && !scope && !wholeSeries) {
       const base = baseOf(query)
       const at = fmtTime(seriesTarget.startMin)
-      return offerRecurringScope(base, (sc) =>
-        sc === 'series' ? `remove all ${base}` : `remove ${base} at ${at} ${scopeWord(sc)}`
-      )
+      /* each chip names the occurrence's day, so the pick reaches this one */
+      const on = onWeekday(seriesTarget.dayKey, todayKey)
+      return offerRecurringScope(base, (sc) => `remove ${base}${on} at ${at} ${scopeWord(sc)}`)
     }
     if (seriesTarget && scope === 'following') return removeSeriesFollowing(seriesTarget, todayKey)
-    if (seriesTarget && scope === 'this') {
-      matches = [seriesTarget] // "just this one" = the next occurrence, dropped alone
+    if (seriesTarget && scope) {
+      matches = [seriesTarget] // "just this one" = that occurrence alone; 'series' = its own series
       candidates = []
+      if (scope === 'series') wholeSeries = true
     }
     /* several share the title and nothing singled one out — name them with
        their times and ask, rather than dropping a block they didn't mean */
@@ -8578,17 +8820,11 @@ export const useMew = create<MewState>((set, get) => {
     set({ blocks: kept, nowMs: nowFn() })
     persistBlocks(kept)
     const fromCal = removed.filter((b) => b.external).length
-    /* a whole-series sweep reads as "gym × 24", not 24 listed times */
-    const seriesRemoved = removed.filter((b) => b.recurringBlockId).length
+    /* task 132: a series reads once, with how many and through when (the
+       planner chunk's words; a count while it is out) */
     const names =
-      seriesRemoved > 1 && seriesRemoved === removed.length
-        ? `${removed[0].title.split('—')[0].trim()} × ${seriesRemoved} sessions`
-        : removed
-            .map(
-              (b) =>
-                `${b.title.split('—')[0].trim()} (${b.dayKey === todayKey ? 'today' : fmtDowLong(b.dayKey)} ${fmtTime(b.startMin)})`
-            )
-            .join(', ')
+      dayPlanner?.removedNames(removed, todayKey) ??
+      `${removed.length} block${removed.length === 1 ? '' : 's'}`
     return `Removed — ${names}.${fromCal ? ` (${fromCal} from a connected calendar — it stays off the week through the next sync.)` : ''}`
   }
 
@@ -9535,7 +9771,9 @@ export const useMew = create<MewState>((set, get) => {
            error reaches the restore, which stops there as it always has */
         const again = get().hydrated
         set({ openFailed: true, hydrated: false })
-        if (again) throw err
+        /* an import's landing rejects too when the screen was already down
+           (task 118's resume, a minute later), so its line waits */
+        if (again || importing) throw err
         return
       }
       storage.keeper.close(false)
@@ -9696,14 +9934,15 @@ export const useMew = create<MewState>((set, get) => {
            the sample week is one reload away while the page stays empty */
         if (fresh) get().noteNotLoaded(NOT_LOADED.seed)
         /* DS-1: a backup that did not open at the seeded boot is tried again
-           at each start, and offered once it opens */
+           at each start, and offered once it opens; a put-back still to
+           finish goes first */
         if (
           isTauri() &&
           !importing &&
           settings.backupHold === 'keep' &&
           settings.backupOffer === LATEST_FILE
         )
-          backupSaid = settleKeep().catch((err) =>
+          backupSaid = settleKeepAtStart().catch((err) =>
             log.warn('backup/keep', { note: 'tried again at the next backup' }, err)
           )
       }
@@ -9720,10 +9959,13 @@ export const useMew = create<MewState>((set, get) => {
       const planner = loadDayPlanner()
       const care = backupCare.load()
       /* inside the desktop shell its calls load at boot (PERF 6): the close
-         flush asked for them at store creation, so this waits on that load */
+         flush asked for them at store creation, so this waits on that load.
+         The start says the reload line; the hydrate that lands an import
+         later in the same session leaves it to the start (task 118) */
+      const landing = importing
       const shellCalls = isTauri()
         ? desktopShellReady().then((ok) => {
-            if (!ok) get().noteNotLoaded(NOT_LOADED.desktop)
+            if (!ok && !landing) get().noteNotLoaded(NOT_LOADED.desktop)
           })
         : null
       runTickEngine({ skipLearn: true })
@@ -10338,7 +10580,7 @@ export const useMew = create<MewState>((set, get) => {
         const confirmed = choice.id.startsWith(SET_ASIDE)
         const id = choice.id.slice((confirmed ? SET_ASIDE : PUT_BACK).length)
         return putBack(msgId, id, confirmed).catch((err) =>
-          log.warn('restore/put-back', { note: 'the next tap or the next start finishes it' }, err)
+          log.warn('restore/put-back', { note: 'the chip stays for the next tap' }, err)
         )
       }
       if (choice.id.startsWith(BRING_BACK))
@@ -10357,6 +10599,10 @@ export const useMew = create<MewState>((set, get) => {
       }))
       const updated = get().chat.find((m) => m.id === msgId)
       if (updated) persistChat([updated]) // delta putChat, same as resolveNudge
+      if (choice.id.startsWith(SERIES_CLASH)) {
+        post([mewMsg(moveSeriesClash(choice.id.slice(SERIES_CLASH.length)))])
+        return
+      }
       /* MEMORY S6: the answer to the once-only ask about your own gbrain */
       if (choice.id === BRAIN_RECORDS_YES || choice.id === BRAIN_RECORDS_HERE) {
         const yes = choice.id === BRAIN_RECORDS_YES
@@ -12677,8 +12923,10 @@ function paceRest(
   todayKey: string,
   nowMin: number,
   hours: PlannableHours
-): { blocks: Block[]; notes: string[] } {
+): { blocks: Block[]; notes: string[]; tucked: string[]; offered: string[] } {
   const notes: string[] = []
+  const tucked: string[] = []
+  const offered: string[] = []
   for (const key of days) {
     if (key < todayKey) continue // #116: a day already lived gets no breather
     // #22: the pacing pass keeps the owner's own-pass day; #116: today's starts from now
@@ -12697,17 +12945,19 @@ function paceRest(
       })
       if (rest) {
         blocks = [...blocks, rest]
+        tucked.push(key)
         notes.push(
           `tucked a ${rest.endMin - rest.startMin}-min breather into ${when} at ${fmtTime(rest.startMin)}`
         )
       }
     } else {
+      offered.push(key)
       notes.push(
         `${when} runs ${fmtTime(r.startMin)}–${fmtTime(r.endMin)} unbroken — want me to make room for a short breather?`
       )
     }
   }
-  return { blocks, notes }
+  return { blocks, notes, tucked, offered }
 }
 
 /** Asides as sentences (#126): the statements joined into one sentence with its
