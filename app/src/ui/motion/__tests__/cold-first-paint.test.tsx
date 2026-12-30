@@ -96,4 +96,20 @@ describe('PERF 26: the app’s features load once the boot curtain has lifted', 
     await expect(lazy.loadMotionFeaturesAfterCurtain()).resolves.toHaveProperty('renderer')
     expect(asked).toBe(1)
   })
+
+  it('a load that fails leaves LazyMotion waiting, and raises nothing (it keeps no catch)', async () => {
+    vi.doMock('../motionFeatures', () => {
+      throw new Error('the features chunk did not load')
+    })
+    const lazy = await import('../lazyFeatures')
+    lazy.curtainLifted()
+    const outcome = await Promise.race([
+      lazy.loadMotionFeaturesAfterCurtain().then(
+        () => 'landed',
+        () => 'raised'
+      ),
+      new Promise((resolve) => setTimeout(() => resolve('waiting'), 50)),
+    ])
+    expect(outcome).toBe('waiting')
+  })
 })
