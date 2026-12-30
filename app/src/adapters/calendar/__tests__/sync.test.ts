@@ -534,7 +534,11 @@ describe('adoptRemoteLedger — a fresh ledger claims events that are already ou
       eventId: 'old',
       hash: 'h',
     }
-    expect(adoptRemoteLedger([existing], [mine({})], [mk({ id: 'w1' })])).toHaveLength(0)
+    /* a slot holds while its own event is listed; one naming a gone event
+       yields to the listed one (#80 m10, sync-edges.test.ts) */
+    expect(
+      adoptRemoteLedger([existing], [mine({ eventId: 'old' }), mine({})], [mk({ id: 'w1' })])
+    ).toHaveLength(0)
   })
 
   it('a claim whose plan immediately deletes (tag went hidden) does not persist', async () => {

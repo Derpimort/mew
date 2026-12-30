@@ -164,7 +164,6 @@ export function SettingsPage() {
           alignItems: 'center',
           gap: 16,
           padding: '18px 28px',
-          borderBottom: '1px solid var(--line2)',
           position: 'relative',
           flex: 'none',
         }}
@@ -422,8 +421,9 @@ function CompanionCard() {
                   font: 'inherit',
                   fontWeight: 700,
                   border: 0,
-                  borderBottom: '1px solid var(--line)',
-                  background: 'transparent',
+                  borderRadius: 6,
+                  background: 'var(--bg)',
+                  padding: '1px 6px',
                   outline: 'none',
                   width: 120,
                 }}
@@ -540,11 +540,8 @@ function CalendarsCard() {
         ))}
         <span />
 
-        {/* hairline under the header, full width */}
-        <span
-          style={{ gridColumn: '1 / -1', height: 1, background: 'var(--line2)', margin: '-4px 0' }}
-        />
-
+        {/* the rows are set apart by the grid's spacing, with no line between them
+            (task 74) */}
         <span style={{ fontSize: 13, fontWeight: 700, color: 'var(--gold)' }}>MEW</span>
         {TAGS.map((t) => (
           <span key={t} className="vis-chip all">
@@ -557,14 +554,6 @@ function CalendarsCard() {
           const row = settings.matrix[c.id]
           return (
             <FragmentRow key={c.id}>
-              <span
-                style={{
-                  gridColumn: '1 / -1',
-                  height: 1,
-                  background: 'var(--line2)',
-                  opacity: 0.5,
-                }}
-              />
               <span style={{ display: 'flex', flexDirection: 'column', gap: 2, minWidth: 0 }}>
                 <span
                   style={{
@@ -760,10 +749,10 @@ function CalendarsCard() {
                 font: 'inherit',
                 width: '100%',
                 border: 0,
-                borderBottom: '1px solid var(--line)',
-                background: 'transparent',
+                borderRadius: 6,
+                background: 'var(--bg)',
                 outline: 'none',
-                padding: '4px 0',
+                padding: '4px 8px',
               }}
               onKeyDown={(e) => {
                 if (e.key === 'Enter') {

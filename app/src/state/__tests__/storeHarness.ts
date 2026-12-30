@@ -112,6 +112,9 @@ export const desktopMock = () => ({
   safetyBackupPath: () => '',
   /* a plain browser: no disk to keep the copy from before the move on */
   writeSafetyBackup: async () => null,
+  restoreSnapshotPath: () => '',
+  writeRestoreSnapshot: async () => null,
+  readRestoreSnapshot: async () => null,
   openBackupFolder: async () => {},
   onUpdateReady: () => {},
   applyUpdate: async () => {},

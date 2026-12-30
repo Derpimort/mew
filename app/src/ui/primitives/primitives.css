@@ -8,7 +8,8 @@
   border: 1px solid var(--line);
   border-radius: 10px;
   padding: 3px;
-  gap: 2px;
+  /* room for a segment's focus ring between two pills (see :focus-visible) */
+  gap: 4px;
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.04);
 }
 .seg2 button {
@@ -21,19 +22,6 @@
   user-select: none;
   white-space: nowrap;
   transition: all 0.18s ease;
-}
-.seg2 button.on {
-  background: var(--ice-soft);
-  color: var(--ice);
-  box-shadow: inset 0 0 0 1px var(--ice-bd);
-}
-/* a pill sits inside a 3px-padded track — an outset ring would spill past the
-   track edge, so the segmented controls take the ring INSET (it hugs the pill's
-   own radius). Same --focus-ring color; only the offset differs. */
-.seg2 button:focus-visible {
-  outline: var(--focus-ring);
-  outline-offset: -2px;
-  border-radius: 7px;
 }
 
 /* agent status line */
@@ -127,7 +115,7 @@
   border: 1px solid var(--line);
   border-radius: 9px;
   padding: 3px;
-  gap: 2px;
+  gap: 4px;
 }
 .segc button,
 .segc span {
@@ -140,16 +128,27 @@
   white-space: nowrap;
   transition: all 0.18s ease;
 }
+/* the pressed choice of a segmented control (the Segc primitive, both looks): the
+   fill and a solid accent ring all round, so it reads by its outline as well as its
+   colour (a 50% ring on a 14% fill read by colour alone, 1.3:1). One rule for every
+   control, so none differs by colour alone. */
+.seg2 .on,
 .segc .on {
   background: var(--ice-soft);
   color: var(--ice);
-  box-shadow: inset 0 0 0 1px var(--ice-bd);
+  box-shadow: inset 0 0 0 1.5px var(--ice);
 }
-/* same inset ring as .seg2 — the pill lives inside a 3px-padded track */
+/* Focus on a segment is the app's ring OUTSIDE the pill: 2 px clear of it and
+   2 px wide, so it reaches the track's own edge (3 px padding, 1 px border) and
+   ends where the next pill starts (a 4 px gap). Inside the pill is the pressed
+   ring's place, so the two never share a pixel: a focused pressed segment shows
+   both, and an inset ring always means chosen. (An inset focus ring sat on the
+   pressed ring and changed 158-185 px, so a pressed segment looked the same
+   focused or not.) */
+.seg2 button:focus-visible,
 .segc button:focus-visible {
   outline: var(--focus-ring);
-  outline-offset: -2px;
-  border-radius: 6px;
+  outline-offset: 2px;
 }
 
 /* pet picker */
@@ -301,9 +300,11 @@
   font-family: 'JetBrains Mono', monospace;
   font-size: 11px;
   color: var(--muted);
-  background: linear-gradient(180deg, var(--panel2), var(--panel));
-  border-bottom: 1px solid var(--line);
-  border-top: 1px solid var(--line);
+  /* a tinted rounded bar, set in from the column's edges, in place of a rule
+     above and below: the stage, the bar and the log read as three surfaces */
+  background: var(--panel2);
+  border-radius: 10px;
+  margin: 6px 10px;
   flex: none;
 }
 .trm-bar .dots {
@@ -445,8 +446,10 @@
 }
 .md-quote {
   margin: 4px 0 0 34px;
-  padding-left: 10px;
-  border-left: 2px solid var(--line);
+  padding: 4px 10px;
+  /* a tinted rounded block, in place of a rule down its left edge */
+  background: color-mix(in srgb, var(--ink) 5%, transparent);
+  border-radius: 8px;
   color: var(--faint);
 }
 
@@ -485,27 +488,37 @@
   gap: 8px;
   margin: 8px 0 2px 34px;
 }
-.tui-btn {
-  display: inline-block;
-  border: 1px solid var(--line);
+/* a nudge's action chips. Scoped under .tui-acts so they outrank the app's
+   `.stl button` reset (0,1,1), which used to strip the bare .tui-btn of its
+   padding, edge and fill: the secondary chip read as plain text and both were
+   18.7 px tall. Every chip is a tinted, rounded target 24 px tall or more; the
+   primary is the solid accent, the secondary a quieter accent tint. */
+.tui-acts .tui-btn {
+  display: inline-flex;
+  align-items: center;
+  min-height: 24px;
+  font: inherit;
+  line-height: 18px;
+  border: 0;
   border-radius: 8px;
-  padding: 5px 13px;
-  line-height: 1.4;
+  padding: 3px 12px;
   color: var(--ink);
   cursor: pointer;
-  background: var(--panel2);
-  box-shadow:
-    0 1px 0 rgba(255, 255, 255, 0.04),
-    0 1px 2px rgba(0, 0, 0, 0.3);
-  font: inherit;
+  background: var(--gold-soft);
   transition: all 0.18s ease;
 }
-.tui-btn.pri {
+.tui-acts .tui-btn:hover {
+  /* a step stronger of the chip's own tint, in its own hue */
+  background: color-mix(in srgb, var(--gold) 26%, transparent);
+}
+.tui-acts .tui-btn.pri {
   background: var(--ice);
-  border-color: var(--ice);
   box-shadow: 0 2px 10px -2px var(--glowc);
   color: var(--on-acc);
   font-weight: 600;
+}
+.tui-acts .tui-btn.pri:hover {
+  filter: brightness(1.07);
 }
 
 .prompt-card {
@@ -611,7 +624,6 @@
   align-items: center;
   gap: 14px;
   padding: 5px 14px 9px;
-  border-top: 1px dashed color-mix(in srgb, var(--ice) 14%, var(--line));
   font-family: 'JetBrains Mono', monospace;
   font-size: 10px;
   color: var(--faint);
@@ -777,18 +789,20 @@
 .stl .btn-ghost:hover:not(:disabled) {
   border-color: var(--ice-bd);
 }
-/* chip: a compact row-action button. A faint --line border on a panel2 box is
-   invisible (panel2-on-panel2), so the chip carries an accent-tinted edge to
-   read as a button; hover fills it like the click-card primary. */
+/* chip: a compact button (the choices under a mew question, a plan option's
+   pick, stop and cancel). One family with a nudge's chips (task 74): a tinted,
+   rounded target with no outline, the secondary nudge chip's tint, and on hover
+   a step stronger of the same tint. Its edge stays, transparent, so the size is
+   what it was. */
 .stl .btn-chip {
-  background: var(--panel2);
+  background: var(--gold-soft);
   color: var(--ink);
-  border-color: var(--ice-bd);
+  border-color: transparent;
+  /* a chip is a tap target: 24 px or more (the small size drew 23.6) */
+  min-height: 24px;
 }
 .stl .btn-chip:hover:not(:disabled) {
-  color: var(--on-acc);
-  background: var(--ice);
-  border-color: var(--ice);
+  background: color-mix(in srgb, var(--gold) 26%, transparent);
 }
 .stl .btn-danger {
   background: transparent;
@@ -832,6 +846,10 @@
   position: relative;
   width: auto;
   flex: 1;
+  /* a flex item is as wide as its longest line unless told otherwise: without
+     this, a line that names two long calendar names (#80) grew the card past
+     the week and over the chat. With it, the line ends in its ellipsis. */
+  min-width: 0;
   display: flex;
   align-items: center;
   gap: 18px;
@@ -926,11 +944,9 @@
   display: flex;
   align-items: center;
   gap: 12px;
-  padding: 10px 0;
-  border-top: 1px solid var(--line2);
-}
-.set-row:first-of-type {
-  border-top: none;
+  /* rows are told apart by spacing, never a divider line (the owner's rule:
+     no single-edge borders, no lines between rows) */
+  padding: 11px 0;
 }
 .set-row .rt {
   font-size: 13.5px;

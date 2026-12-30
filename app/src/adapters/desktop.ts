@@ -26,6 +26,12 @@ interface TauriFs {
   ): Promise<void>
 }
 
+/* SEC 2: every copy MEW writes to Documents/MEW is the owner's alone to
+   read: the fs plugin opens a new file with this mode on unix (Windows
+   ignores it). A file already there keeps the mode it has, so each copy is
+   written as a new temp file and renamed into place (writeWhole, below). */
+const PRIVATE = { mode: 0o600 } as const
+
 interface TauriApi {
   fs: TauriFs
   path: {
@@ -72,8 +78,6 @@ const OFFERABLE = /^mew-backup(-kept-\d{4}-\d{2}-\d{2}(-\d+)?)?\.json$/
    the owner's alone to read on unix (Windows ignores the mode), so a copy an
    older MEW left readable by others is the owner's alone after its next
    write. */
-const PRIVATE = { mode: 0o600 } as const
-
 async function writeWhole(t: TauriApi, path: string, json: string): Promise<void> {
   const baseDir = t.path.BaseDirectory.Document
   const temp = `${path}.tmp`
@@ -191,6 +195,55 @@ export async function writeSafetyBackup(json: () => Promise<string>): Promise<bo
   } catch (err) {
     log.warn('backup/before-brain', { note: 'the move waits for this copy' }, err)
     return false
+  }
+}
+
+/** MEMORY S6b: the local copy as it was just before a restore, so one tap
+    puts it back, and the one just before a put-back, so what the put-back
+    sets aside stays within reach. Each is one undated file that the next of
+    its kind replaces, so the rotation above never prunes it. */
+export type Snapshot = 'restore' | 'put-back'
+const SNAPSHOT_FILE: Record<Snapshot, string> = {
+  restore: 'mew-backup-before-restore.json',
+  'put-back': 'mew-backup-before-put-back.json',
+}
+
+/** Where that copy lives, for display. */
+export function restoreSnapshotPath(which: Snapshot = 'restore'): string {
+  return `Documents/MEW/${SNAPSHOT_FILE[which]}`
+}
+
+/** Keep the copy from before a restore (or a put-back), in place of the
+    last one. true once it is on disk, false when it could not be written,
+    null in a plain browser (no disk: the store keeps it in memory instead). */
+export async function writeRestoreSnapshot(
+  json: string,
+  which: Snapshot = 'restore'
+): Promise<boolean | null> {
+  const t = api()
+  if (!t) return null
+  try {
+    const baseDir = t.path.BaseDirectory.Document
+    await t.fs.mkdir(DIR, { baseDir, recursive: true })
+    await t.fs.writeTextFile(`${DIR}/${SNAPSHOT_FILE[which]}`, json, { baseDir, ...PRIVATE })
+    return true
+  } catch (err) {
+    log.warn(`backup/before-${which}`, { note: 'the copy is kept in memory until a reload' }, err)
+    return false
+  }
+}
+
+/** The copy from before the last restore (or put-back), or null when there
+    is none (or no disk). */
+export async function readRestoreSnapshot(which: Snapshot = 'restore'): Promise<string | null> {
+  const t = api()
+  if (!t) return null
+  try {
+    return await t.fs.readTextFile(`${DIR}/${SNAPSHOT_FILE[which]}`, {
+      baseDir: t.path.BaseDirectory.Document,
+    })
+  } catch {
+    return null
   }
 }
 

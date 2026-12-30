@@ -5,6 +5,9 @@ import { blocksForDay, isAllDay } from '../../domain/week'
 
 export interface NowPanelModel {
   kind: 'running' | 'gap' | 'clear'
+  /** the block the panel names (its title opens that block's card); none on a
+      clear day */
+  blockId?: string
   eyebrow: string
   title: string
   range: string
@@ -27,6 +30,7 @@ export function nowPanelModel(live: LiveNow, nowMin: number): NowPanelModel {
     const current = live.current
     return {
       kind: 'running',
+      blockId: current.id,
       eyebrow: `NOW · ${fmtTime(nowMin)}`,
       title: titleOf(current.title),
       range: `${fmtTime(current.startMin)} – ${fmtTime(current.endMin)}`,
@@ -40,6 +44,7 @@ export function nowPanelModel(live: LiveNow, nowMin: number): NowPanelModel {
     const next = live.next
     return {
       kind: 'gap',
+      blockId: next.id,
       eyebrow: `NEXT · ${fmtTime(nowMin)}`,
       title: titleOf(next.title),
       range: `${fmtTime(next.startMin)} – ${fmtTime(next.endMin)}`,
@@ -77,6 +82,7 @@ export function offDayPanelModel(
   }
   return {
     kind: 'gap',
+    blockId: first.id,
     eyebrow: date,
     title: titleOf(first.title),
     range: `${fmtTime(first.startMin)} – ${fmtTime(first.endMin)}`,
