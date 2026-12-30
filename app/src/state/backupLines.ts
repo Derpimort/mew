@@ -7,7 +7,7 @@
 
    These ride the backup chunk (#291 J7, backupCare.ts): hydrate starts it
    once the week is on screen, and every line waits for it (store.ts,
-   loadBackupCare). The lines the write keeper and a failed open say live in
+   backupCare.load, its one firstUse loader). The lines the write keeper and a failed open say live in
    main (heldLines.ts), so a copy in trouble never waits on a chunk to say so. */
 
 export const backupLines = {

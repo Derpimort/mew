@@ -2963,8 +2963,8 @@ export const useMew = create<MewState>((set, get) => {
   /** The copy a put-back of restore `id` kept before its import, and where
       it is kept (putBackLine's `aside`). A tap reads it only once that
       import has landed (putBack). A copy that does not parse is 'unread',
-      never "none": the tap says it is out of reach and the chip stays
-      (#291 J2). */
+      never "none": endPutBack then finishes the put-back, and its line says
+      the copy is out of reach, with no chip (#291 J2). */
   async function putBackCopy(id: string) {
     const onDisk = await readRestoreSnapshot('put-back')
     const json = get().putBackSnapshot?.json ?? onDisk
