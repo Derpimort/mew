@@ -256,6 +256,9 @@ function yieldSlot(
       b.dayKey !== askDay ||
       b.status !== 'open' ||
       b.external ||
+      /* a calendar event's own copy keeps its time: an inbox capture holds no
+         mark of where its words came from (SEC 5b's takenFrom) */
+      b.takenFrom != null ||
       b.optional ||
       b.tag === 'rest' ||
       isFixedTime(b, [...prefs]) ||
