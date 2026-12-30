@@ -15,6 +15,7 @@ import { fillSeries } from '../../domain/seriesFill'
 import {
   DEFAULT_SETTINGS,
   type Block,
+  type Capture,
   type ConnectedCalendar,
   type Settings,
 } from '../../domain/types'
@@ -535,4 +536,92 @@ describe('task 171 (A1): a calendar sync while a restore lands', () => {
       expect(ids((await stored()).blocks)).toEqual(['kept-1'])
     }
   )
+})
+
+/* Task 199: a backup with no blocks and no memory is a profile like any
+   other. A restore or a put-back of it lands as that profile: no sample week
+   over it, and the inbox on screen is the one storage holds. Only a start
+   reads empty tables as a first run, and its inbox shows with the sample
+   week. */
+describe('task 199: an empty profile, restored or put back, lands as it is', () => {
+  const note = (id: string, title: string): Capture => ({
+    id,
+    title,
+    createdAt: Date.now(),
+    status: 'open',
+  })
+  /** inbox items on this device's disk */
+  async function inbox(...items: Capture[]) {
+    const { MewDb } = await import('../../adapters/storage')
+    const db = new MewDb()
+    await db.captures.bulkPut(items)
+    db.close()
+  }
+  /** the week's ids, the memory's size and the inbox's ids: on screen, and on disk */
+  type Seen = { blocks: string[]; memory: number; captures: string[] }
+  const shown = ({ useMew }: Awaited<ReturnType<typeof launch>>): Seen => ({
+    blocks: ids(useMew.getState().blocks),
+    memory: useMew.getState().memory.length,
+    captures: useMew
+      .getState()
+      .captures.map((c) => c.id)
+      .sort(),
+  })
+  async function held(): Promise<Seen> {
+    const { MewDb } = await import('../../adapters/storage')
+    const db = new MewDb()
+    const out = {
+      blocks: ids(await db.blocks.toArray()),
+      memory: await db.memory.count(),
+      captures: (await db.captures.toArray()).map((c) => c.id).sort(),
+    }
+    db.close()
+    return out
+  }
+  const EMPTY = JSON.stringify({
+    blocks: [],
+    captures: [note('kept-note', 'Call the plumber')],
+    chat: [],
+    memory: [],
+    settings: BACKUP_SETTINGS,
+  })
+
+  it("a restore of a backup with no blocks and no memory: no sample week, and the inbox on screen is storage's", async () => {
+    await device({})
+    await inbox(note('here-note', 'Water the plants'))
+    const app = await launch()
+    expect(shown(app).captures).toEqual(['here-note'])
+    expect(await app.useMew.getState().importData(EMPTY)).toBe('restored')
+    await app.writesSettled()
+    const want: Seen = { blocks: [], memory: 0, captures: ['kept-note'] }
+    expect(shown(app), 'on screen').toEqual(want)
+    expect(await held(), 'on disk').toEqual(want)
+  })
+
+  it("a put-back to a week left empty: no sample week, and the inbox on screen is storage's", async () => {
+    await device({})
+    await inbox(note('here-note', 'Water the plants'))
+    const app = await launch()
+    /* the owner takes their one block off: the week is empty, the inbox holds a note */
+    app.useMew.getState().removeBlock('own-1')
+    await app.writesSettled()
+    const empty: Seen = { blocks: [], memory: 0, captures: ['here-note'] }
+    expect(shown(app), 'before the restore').toEqual(empty)
+    expect(await app.useMew.getState().importData(BACKUP)).toBe('restored')
+    await app.writesSettled()
+    expect(shown(app).blocks, 'the restored week').toEqual(['kept-1'])
+    await tapPutBack(app.useMew)
+    await app.writesSettled()
+    expect(shown(app), 'on screen').toEqual(empty)
+    expect(await held(), 'on disk').toEqual(empty)
+  })
+
+  it('a start on a profile with an inbox and nothing else: the sample week comes, and the inbox shows', async () => {
+    await device({ blocks: [] })
+    await inbox(note('here-note', 'Water the plants'))
+    const app = await launch()
+    expect(app.useMew.getState().blocks.length, 'the sample week').toBeGreaterThan(0)
+    expect(shown(app).captures).toEqual(['here-note'])
+    expect((await held()).captures).toEqual(['here-note'])
+  })
 })
