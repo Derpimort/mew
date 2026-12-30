@@ -882,19 +882,40 @@ describe('SEC 5b: the property, no run of 12 characters of outside text reaches 
     }
   )
 
-  it('a rule whose match repeats an invite keeps it quoted after the calendar drops the event', async () => {
+  it('a rule, a priority or a budget that repeats an invite keeps it quoted after the calendar drops the event', async () => {
     await boot('key', oddWeek(), { brainOn: true })
-    await turnSendsQuoted('rules that repeat the invites', callsFor('remember'))
+    /* a rule, a priority and a weekly budget named by each invite's title */
+    const rules: Call[] = ODD.flatMap((t, i): Call[] => [
+      ['remember', { kind: 'duration-default', match: t, value: '45m' }],
+      [
+        'remember',
+        { kind: 'priority', match: t, value: `priority ${i + 1}`, spec: { rank: i + 1 } },
+      ],
+      [
+        'remember',
+        { kind: 'budget', match: t, value: 'at least 2h', spec: { unit: 'min', floor: 120 } },
+      ],
+    ])
+    await turnSendsQuoted('rules that repeat the invites', rules)
     const marks = useMew
       .getState()
-      .memory.flatMap((e) => (e.pref ? [[e.pref.match, e.pref.takenFrom] as const] : []))
+      .memory.flatMap((e) =>
+        e.pref?.kind === 'duration-default' ? [[e.pref.match, e.pref.takenFrom] as const] : []
+      )
     /* every title of 12 characters or more is marked; 'today' is shorter than the run */
     expect(marks).toEqual(ODD.map((t) => [t, t.length < 12 ? undefined : 'cal-work']))
     /* the invites are withdrawn: the next sync takes every event out of the week */
     useMew.setState((s) => ({ blocks: s.blocks.filter((b) => b.external == null) }))
     await turnSendsQuoted('the next turn, the events gone', [], 'thanks')
-    const rule = `${modelTitle(block('q', ODD[0], 0, 30, 'cal-work'), CALENDARS)} → 45m`
-    expect(strings(wire.bodies.at(-1)?.system).join('\n')).toContain(rule)
+    const first = modelTitle(block('q', ODD[0], 0, 30, 'cal-work'), CALENDARS)
+    const system = strings(wire.bodies.at(-1)?.system).join('\n')
+    expect(system).toContain(`${first} → 45m`)
+    /* the ranking and the budgets name them quoted as well */
+    expect(system).toContain(`">1 ${first} · 2 [calendar "Work"] "`)
+    expect(system).toContain(
+      `<budgets note="the user's weekly budgets — plan toward each one">[calendar "Work"] "`
+    )
+    expect(system).toContain(`${first} at least 2h`)
   })
 
   it("a retitle that repeats the invite's words keeps them quoted; new words read as written", async () => {

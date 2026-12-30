@@ -115,7 +115,7 @@ import {
   markOf,
   modelCopy,
   outsideOf,
-  ruleLine,
+  ruleRead,
   threadCopy,
   titled,
   type Outside,
@@ -289,6 +289,8 @@ import {
   movedOrder,
   namedIn,
   prefLine,
+  AS_SAID,
+  type RuleRead,
   prefValueText,
   priorityChanges,
   priorityLine,
@@ -1256,7 +1258,7 @@ export function dragRulebook(): PrefPayload[] {
 export function prefLinesFrom(
   memory: MemoryEvent[],
   fromBrain: PrefPayload[] | null,
-  line: (p: PrefPayload) => string = prefLine
+  read: RuleRead = AS_SAID
 ): string[] {
   /* the prompt carries at most PREF_CAP rules (the merge already caps when
      brain records are off, so this changes nothing there); priorities and
@@ -1264,7 +1266,7 @@ export function prefLinesFrom(
   return activePrefsFrom(memory, fromBrain)
     .filter((p) => p.kind !== 'priority' && p.kind !== 'budget')
     .slice(0, PREF_CAP)
-    .map(line)
+    .map((p) => prefLine(p, read))
 }
 
 /* Dev/design affordance: `?t=HH:MM` shifts the app clock so any moment of the
@@ -2509,7 +2511,7 @@ function weekContext(
   s: MewState,
   recallLines: string[] = [],
   recallDegraded = false,
-  ruleRead: (p: PrefPayload) => string = prefLine
+  rules: RuleRead = AS_SAID
 ): WeekContext {
   const now = new Date(s.nowMs)
   const todayKey = dayKey(now)
@@ -2569,9 +2571,9 @@ function weekContext(
     recallLines,
     recallDegraded,
     brainOn: brainOn(),
-    prefLines: prefLinesFrom(s.memory, brainOn() ? brainPrefs : null, ruleRead),
+    prefLines: prefLinesFrom(s.memory, brainOn() ? brainPrefs : null, rules),
     /* PLANNER slice 2: the ranking and the budgets, one line each */
-    ...plannerContextLines(activePrefsFrom(s.memory, brainOn() ? brainPrefs : null)),
+    ...plannerContextLines(activePrefsFrom(s.memory, brainOn() ? brainPrefs : null), rules),
     /* the structured rulebook + open captures ride along un-rendered (#304):
        the keyless ritual route derives its default tasks from them */
     prefs: activePrefsFrom(s.memory, brainOn() ? brainPrefs : null),
@@ -9345,7 +9347,14 @@ export const useMew = create<MewState>((set, get) => {
     tags: Record<string, Tag> = {},
     named?: readonly string[]
   ): { sets: PrefPayload[]; gone: PrefPayload[] } {
-    const { set: sets, forget: gone } = priorityChanges(rulebookNow(), order, stated, tags, named)
+    const live = rulebookNow()
+    const { set, forget: gone } = priorityChanges(live, order, stated, tags, named)
+    /* SEC 5b: a priority keeps the mark of the invite its name repeats */
+    const sets = set.map((p) => {
+      const from =
+        live.find((q) => prefKey(q) === prefKey(p))?.takenFrom ?? markOf(p.match, get().blocks)
+      return from == null ? p : { ...p, takenFrom: from }
+    })
     for (const p of gone) forgetPrefCore(p)
     keepPrefs(sets)
     return { sets, gone }
@@ -11487,9 +11496,7 @@ export const useMew = create<MewState>((set, get) => {
            rulebook is the model's alone; the floor never shows these lines) */
         const outside = outsideNow()
         const { calendars } = get().settings
-        const ctx = weekContext(get(), recallLines, recallDegraded, (p) =>
-          ruleLine(p, calendars, outside)
-        )
+        const ctx = weekContext(get(), recallLines, recallDegraded, ruleRead(calendars, outside))
         const thread = buildThread(get().chat)
         /* #96: the rules floor counts day words ("on thursday") from the SAME clock
            every executor resolves them against — never the wall clock beside it */

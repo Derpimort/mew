@@ -8,9 +8,9 @@
 
 import { NAME_FORMS } from './blockNames'
 import { modelTitle, wordsFrom } from './outsideText'
-import { prefLine, prefValueText } from './planPrefs'
+import { prefValueText, type RuleRead } from './planPrefs'
 import { quoted } from './quoted'
-import type { Block, ConnectedCalendar, PrefPayload } from './types'
+import type { Block, ConnectedCalendar } from './types'
 
 /** Outside text, by its words in lower case, each with the form the model reads. */
 export type Outside = ReadonlyMap<string, string>
@@ -176,17 +176,16 @@ export function markOf(text: string, blocks: readonly Block[]): string | undefin
   return undefined
 }
 
-/** A standing rule as the model reads it: a marked match as its calendar's quoted
-    text, never a line of the rulebook, and the rest through modelCopy. */
-export function ruleLine(
-  p: PrefPayload,
-  calendars: readonly ConnectedCalendar[],
-  outside: Outside
-): string {
-  if (p.takenFrom == null) return modelCopy(prefLine(p), outside)
-  const match = modelTitle({ title: p.match, takenFrom: p.takenFrom }, calendars)
-  return `${match} → ${modelCopy(prefValueText(p), outside)}`
-}
+/** The rulebook as the model reads it (its rules, priorities and budgets): a marked
+    match as its calendar's quoted text, never a line of the rulebook, and the rest
+    through modelCopy. */
+export const ruleRead = (calendars: readonly ConnectedCalendar[], outside: Outside): RuleRead => ({
+  name: (p) =>
+    p.takenFrom == null
+      ? modelCopy(p.match, outside)
+      : modelTitle({ title: p.match, takenFrom: p.takenFrom }, calendars),
+  value: (p) => modelCopy(prefValueText(p), outside),
+})
 
 /** What a line is about, when it is about an outside thing: the forms the model reads
     for the event it names, whether every line after its first is brain text (a
