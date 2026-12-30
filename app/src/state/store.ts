@@ -68,7 +68,13 @@ import {
   splitSeriesFrom,
 } from '../domain/recurrence'
 import { liveNow } from '../domain/liveNow'
-import { aggregates, consolidate, interruptionsLastHour } from '../domain/memory'
+import {
+  aggregates,
+  consolidate,
+  interruptionsLastHour,
+  isDayEvent,
+  isoWeekKey,
+} from '../domain/memory'
 import {
   computeInsights,
   dayLoadAssessment,
@@ -314,6 +320,43 @@ const records = createBrainSync({
     return `${b.url}|${b.token}|${s.brainSidecar}`
   },
   memory: () => useMew.getState().memory,
+  mergeEvents: async (day, events) => {
+    const current = useMew.getState().memory
+    const before = current.filter((event) => isDayEvent(event) && event.dayKey === day)
+    if (
+      before.length === events.length &&
+      before.every((event, i) => JSON.stringify(event) === JSON.stringify(events[i]))
+    )
+      return false
+    useMew.setState({
+      memory: [...current.filter((event) => !isDayEvent(event) || event.dayKey !== day), ...events],
+    })
+    await storage.putMemory(events)
+    const kept = new Set(events.map((event) => event.id))
+    const removed = before.filter((event) => !kept.has(event.id)).map((event) => event.id)
+    if (removed.length) await storage.deleteMemory(removed)
+    return true
+  },
+  mergeSummaries: async (week, events) => {
+    const current = useMew.getState().memory
+    const inWeek = (event: MemoryEvent) =>
+      event.kind === 'weekly_summary' && isoWeekKey(event.dayKey) === week
+    const before = current.filter(inWeek)
+    if (
+      before.length === events.length &&
+      before.every((event, i) => JSON.stringify(event) === JSON.stringify(events[i]))
+    )
+      return false
+    useMew.setState({ memory: [...current.filter((event) => !inWeek(event)), ...events] })
+    await storage.putMemory(events)
+    const kept = new Set(events.map((event) => event.id))
+    const removed = before.filter((event) => !kept.has(event.id)).map((event) => event.id)
+    if (removed.length) await storage.deleteMemory(removed)
+    return true
+  },
+  reconciled: async () => {
+    if (isTauri()) await writeBackup(await storage.exportJson())
+  },
   ready: () => useMew.getState().hydrated,
   now: () => Date.now(),
   onClose: registerCloseFlush,
@@ -7507,8 +7550,15 @@ export const useMew = create<MewState>((set, get) => {
         }
         /* overnight consolidation (PRD §8): compact old raw events per ISO week */
         if (s.settings.overnightConsolidation) {
-          const result = consolidate(get().memory, new Date(nowMs), uid, records.origin().by)
-          if (result.removedIds.length) {
+          const fold = () => {
+            const result = consolidate(
+              get().memory,
+              new Date(nowMs),
+              uid,
+              records.origin().by,
+              (event) => !brainRecordsOn() || records.canFold(event)
+            )
+            if (!result.removedIds.length) return
             set({ memory: result.kept })
             queueBackup()
             const foldFailed = (err: unknown) =>
@@ -7535,6 +7585,10 @@ export const useMew = create<MewState>((set, get) => {
               })().catch(foldFailed)
             }
           }
+          /* A fold starts from the production merged read, including a weekly
+             summary another adopter landed since this install's last sync. */
+          if (brainRecordsOn()) void records.drain(true).then(fold)
+          else fold()
         }
         set({ lastTickDay: todayKey, guardUntilMin: null, guardDayKey: null })
         clearReferent() // a new day: yesterday's "it" no longer means anything (#320)

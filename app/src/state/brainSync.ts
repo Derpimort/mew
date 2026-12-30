@@ -16,11 +16,16 @@
      the drain stops, and the page that was in flight stays marked; the rest
      waits for its own brain to come back.
    - Origins (the EVENT ORIGIN ruling): a new event carries the id of the
-     device it was created on (`by`, stamped in the store's logMemory). A
-     day or week page holds only this device's own rows; a row without `by`
-     predates origins and counts as this device's. A rule's page is shared:
-     its newest row decides, wherever it was made. A rule whose rows are all
-     gone renders retired at the time they went, kept in the ledger.
+     device it was created on (`by`, stamped in the store's logMemory). A day
+     or week page holds this device's own rows and rows adopted when their
+     origin has no page for that period; a row without `by` predates origins
+     and counts as this device's. A rule's page is shared: its newest row
+     decides, wherever it was made. A rule whose rows are all gone renders
+     retired at the time they went, kept in the ledger.
+   - Remote logs join a durable cache through the change-feed cursor. Only
+     changed pages are read; a failed read leaves its cursor for a retry and
+     does not hold back dirty puts. The production merged read covers days and
+     weekly summaries, and one backup follows each changed reconcile.
    - At boot, a page whose render no longer matches what last landed is
      marked again (the safety net). Pages that never landed belong to the
      migration (S6), never to this.
@@ -92,6 +97,12 @@ export interface BrainSyncDeps {
   link: () => string
   /** the local copy every page renders from: the store's memory */
   memory: () => readonly MemoryEvent[]
+  /** Apply the production merged read for one day to the store's local copy. */
+  mergeEvents?: (day: string, events: MemoryEvent[]) => Promise<boolean>
+  /** Apply the production merged read for one week's summaries. */
+  mergeSummaries?: (week: string, events: MemoryEvent[]) => Promise<boolean>
+  /** Persist one backup after a reconcile that changed the local copy. */
+  reconciled?: () => Promise<void>
   /** the local copy has loaded */
   ready: () => boolean
   now: () => number
@@ -127,6 +138,8 @@ export interface BrainSync {
   remove(ids: string[]): Promise<void>
   /** Fold summaries and remove raw/absorbed rows in one local transaction. */
   fold(events: MemoryEvent[], removeIds: string[]): Promise<void>
+  /** Whether this install writes the row's day/week page (own or adopted). */
+  canFold(event: MemoryEvent): boolean
   /** Send what is due now; `all` (a reconnect, the window closing) sends
       every waiting page, debounce or backoff. */
   drain(all?: boolean): Promise<void>
@@ -160,6 +173,7 @@ export function createBrainSync(deps: BrainSyncDeps): BrainSync {
     save: async (events) => (await load()).save(events),
     remove: async (ids) => (await load()).remove(ids),
     fold: async (events, ids) => (await load()).fold(events, ids),
+    canFold: (event) => outbox?.canFold(event) ?? false,
     drain: async (all) => (await load()).drain(all),
     restored: async () => (await load()).restored(),
     reconcile: async () => (await load()).reconcile(),
