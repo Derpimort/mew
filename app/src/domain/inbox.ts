@@ -21,7 +21,7 @@ import type { Block, InboxItem, MemoryEvent, PlannableHours, Tag, TimeWindow } f
 import { DEFAULT_PLANNABLE_HOURS } from './types'
 import { addDaysKey, dayKey, fmtDowLong, fmtTime, minOfDay } from './time'
 import { findFreeSlot, nextFreeSlot } from './week'
-import { aggregates } from './memory'
+import { aggregates, type MemoryAggregates } from './memory'
 import {
   BAND_TO_WINDOW,
   ENERGY_BANDS,
@@ -181,14 +181,18 @@ export function fitOffers(
   blocks: readonly Block[],
   memory: readonly MemoryEvent[],
   now: Date,
-  opts?: { energyFit?: boolean; hours?: PlannableHours }
+  /** `agg`: aggregates(memory, now) when the caller already holds it (the
+      store's per-memory fold, PERF 3); absent ⇒ folded here */
+  opts?: { energyFit?: boolean; hours?: PlannableHours; agg?: MemoryAggregates }
 ): InboxOffer[] {
   const hours = opts?.hours ?? DEFAULT_PLANNABLE_HOURS // #22: the owner's plannable day
   const todayKey = dayKey(now)
   const nowMin = minOfDay(now)
   const learned = confirmedRulesFrom(memory)
   const profile =
-    opts?.energyFit === false ? null : energyProfile([...memory], aggregates([...memory], now), now)
+    opts?.energyFit === false
+      ? null
+      : energyProfile([...memory], opts?.agg ?? aggregates([...memory], now), now)
 
   const offers: InboxOffer[] = []
   for (const item of inbox) {

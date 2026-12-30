@@ -14,7 +14,7 @@
    construction, never an auto-filled week. */
 
 import type { Block, MemoryEvent, PlannableHours, Tag, TimeWindow } from './types'
-import { aggregates } from './memory'
+import { aggregates, type MemoryAggregates } from './memory'
 import { confirmedRulesFrom } from './learn'
 import type { LearnedRule } from './prefs'
 import { normTitle } from './insights'
@@ -75,7 +75,10 @@ export function weekScaffold(
   now: Date,
   /** the owner's plannable hours: a routine draft keeps inside their own-pass
       day (plannable.ts ownPassDay); absent ⇒ the classic day */
-  hours: PlannableHours = CLASSIC_DAY
+  hours: PlannableHours = CLASSIC_DAY,
+  /** aggregates(memory, now) when the caller already holds it (the store's
+      per-memory fold, PERF 3); absent ⇒ folded here */
+  agg?: MemoryAggregates
 ): PlaceSpec[] {
   const events = [...memory]
   const blocks = [...week]
@@ -88,7 +91,7 @@ export function weekScaffold(
      (spread when flat, leaned when it peaks). Empty under the energy floor — a
      deep-work rule with no stated window then just takes the first free slot of a
      day, no invented band. */
-  const profile = energyProfile(events, aggregates(events, now), now)
+  const profile = energyProfile(events, agg ?? aggregates(events, now), now)
   const deepWindows = profile ? demonstratedDeepWindows(profile) : []
 
   /* titles already sitting in the target week (any source, external included):

@@ -74,6 +74,7 @@ import {
   interruptionsLastHour,
   isDayEvent,
   isoWeekKey,
+  type MemoryAggregates,
 } from '../domain/memory'
 import {
   computeInsights,
@@ -561,8 +562,48 @@ export function activePrefsFrom(
      MEMORY S4: with brain records on, the brain's rules are local rows, and
      every live rule applies at placement; PREF_CAP limits only the prompt
      (prefLinesFrom). With it off, exactly the merge above. */
-  if (brainRecordsOn()) return localPrefState(memory).live
-  return mergeActivePrefs(memory, fromBrain)
+  const records = brainRecordsOn()
+  const m = prefsMemo
+  if (m && m.mem === memory && m.brain === fromBrain && m.records === records) return m.out
+  const out = records ? localPrefState(memory).live : mergeActivePrefs(memory, fromBrain)
+  /* shared by every caller until memory changes: dev builds freeze it, so a
+     caller that sorts or pushes in place throws instead of changing the rest */
+  if (import.meta.env.DEV) Object.freeze(out)
+  prefsMemo = { mem: memory, brain: fromBrain, records, out }
+  return out
+}
+
+/* PERF 3 (S2): the folds the tick and the views run over the whole memory
+   log run once per memory change. The store replaces the memory array on
+   every write and never edits it in place (histDurations reads it the same
+   way), so its identity says when to fold again; a fold that reads "today"
+   keys on the day too. */
+let prefsMemo: {
+  mem: MemoryEvent[]
+  brain: PrefPayload[] | null
+  records: boolean
+  out: PrefPayload[]
+} | null = null
+let aggMemo: { mem: MemoryEvent[]; day: string; agg: MemoryAggregates } | null = null
+let interruptMemo: { mem: MemoryEvent[]; rows: MemoryEvent[] } | null = null
+
+/** aggregates(memory, now), folded once per memory change and day. */
+export function aggregatesFor(memory: MemoryEvent[], now: Date): MemoryAggregates {
+  const day = dayKey(now)
+  if (aggMemo?.mem !== memory || aggMemo.day !== day) {
+    const agg = aggregates(memory, now)
+    if (import.meta.env.DEV) deepFreeze(agg)
+    aggMemo = { mem: memory, day, agg }
+  }
+  return aggMemo.agg
+}
+
+/** interruptionsLastHour over the interruption rows alone, picked out once
+    per memory change: the hour moves every tick, the rows do not. */
+function interruptionsInLastHour(memory: MemoryEvent[], now: number): number {
+  if (interruptMemo?.mem !== memory)
+    interruptMemo = { mem: memory, rows: memory.filter((e) => e.kind === 'interruption') }
+  return interruptionsLastHour(interruptMemo.rows, now)
 }
 
 /** #71: the standing rulebook the owner sees — exactly what the planners read
@@ -1649,7 +1690,7 @@ function weekContext(s: MewState, recallLines: string[] = [], recallDegraded = f
   const now = new Date(s.nowMs)
   const todayKey = dayKey(now)
   const live = liveNow(s.blocks, todayKey, minOfDay(now))
-  const agg = aggregates(s.memory, now)
+  const agg = aggregatesFor(s.memory, now)
   const summary: string[] = []
   for (let i = 0; i < 7; i++) {
     const key = addDaysKey(todayKey, i)
@@ -2460,7 +2501,7 @@ export const useMew = create<MewState>((set, get) => {
     if (!days.size) return spoke
     const s = get()
     const now = new Date(s.nowMs)
-    const throughput = dayThroughputMin(s.memory, aggregates(s.memory, now), todayKey)
+    const throughput = dayThroughputMin(s.memory, aggregatesFor(s.memory, now), todayKey)
     if (throughput == null) return spoke // data floor: no meter, no claims
     const lastFired = { ...s.engine.lastFired }
     const msgs: ChatMessage[] = []
@@ -3215,9 +3256,11 @@ export const useMew = create<MewState>((set, get) => {
   function computeInboxOffers(s: MewState): InboxOffer[] {
     const open = s.captures.filter((c) => c.status === 'open')
     if (!open.length) return []
-    return fitOffers(open, s.blocks, s.memory, new Date(s.nowMs), {
+    const now = new Date(s.nowMs)
+    return fitOffers(open, s.blocks, s.memory, now, {
       energyFit: s.settings.energyFit !== 'off',
       hours: plannableOf(s.settings), // #22
+      agg: aggregatesFor(s.memory, now),
     })
   }
 
@@ -3366,7 +3409,17 @@ export const useMew = create<MewState>((set, get) => {
     /* no learned shape yet ⇒ an honest silence, and the key stays UNBURNED so a
        rhythm learned later this same week can still earn the one offer (the
        learn-offer pattern: the key burns only when an offer actually posts). */
-    if (!weekScaffold(s.memory, s.blocks, target, now, plannableOf(s.settings)).length) return
+    if (
+      !weekScaffold(
+        s.memory,
+        s.blocks,
+        target,
+        now,
+        plannableOf(s.settings),
+        aggregatesFor(s.memory, now)
+      ).length
+    )
+      return
     post([scaffoldOfferMsg(target)])
     burnScaffoldKey(target, s.nowMs)
   }
@@ -3388,7 +3441,7 @@ export const useMew = create<MewState>((set, get) => {
     const now = new Date(s.nowMs)
     const todayKey = dayKey(now)
     const nowMin = minOfDay(now)
-    const agg = aggregates(s.memory, now)
+    const agg = aggregatesFor(s.memory, now)
     const guardActive = s.guardDayKey === todayKey ? s.guardUntilMin : null
     primeBrainLinks(s, todayKey, nowMin, now)
     primeWeekColor(todayKey, now)
@@ -3403,7 +3456,7 @@ export const useMew = create<MewState>((set, get) => {
         events: s.memory,
         captures: s.captures,
         idleMin: (s.nowMs - s.lastActivityMs) / 60000,
-        interruptionsLastHour: interruptionsLastHour(s.memory, s.nowMs),
+        interruptionsLastHour: interruptionsInLastHour(s.memory, s.nowMs),
         guardUntilMin: guardActive,
         quietStartMin: s.settings.quietHours.startMin,
         briefMin: s.settings.briefMin,
@@ -3449,7 +3502,7 @@ export const useMew = create<MewState>((set, get) => {
         nowMin: minOfDay(now),
         todayKey: dayKey(now),
         blocks: s.blocks,
-        agg: aggregates(s.memory, now),
+        agg: aggregatesFor(s.memory, now),
         events: s.memory,
         captures: s.captures,
         idleMin: 0,
@@ -4112,7 +4165,7 @@ export const useMew = create<MewState>((set, get) => {
     /* one contextual observation, from the user's own numbers */
     let observation = ''
     if (placedDeep) {
-      const agg = aggregates(get().memory, now)
+      const agg = aggregatesFor(get().memory, now)
       const weekStart = addDaysKey(todayKey, -((now.getDay() + 6) % 7))
       const deepCount = get().blocks.filter(
         (b) =>
@@ -6475,7 +6528,7 @@ export const useMew = create<MewState>((set, get) => {
         }
       })
     if (!tasks.length) return 'nothing to propose — name the tasks and I will lay out the week.'
-    const agg = aggregates(s.memory, now)
+    const agg = aggregatesFor(s.memory, now)
     const insights = computeInsights(s.memory, agg, now)
     /* #321: energy-fit joins the set only when the toggle allows AND either a
        learned rhythm exists (energyProfile past the data floor) or a stated
@@ -6803,7 +6856,7 @@ export const useMew = create<MewState>((set, get) => {
     const key = addDaysKey(todayKey, dayOffset)
     const fromMin = key === todayKey ? minOfDay(new Date(s.nowMs)) : 0
     const shape = dayShape(s.blocks, key, fromMin)
-    const agg = aggregates(s.memory, new Date(s.nowMs))
+    const agg = aggregatesFor(s.memory, new Date(s.nowMs))
     const deepH = Math.round((week.plannedDeepMin(s.blocks, key) / 60) * 2) / 2
     const load =
       agg.realisticBestH != null && deepH > agg.realisticBestH * 1.2
@@ -8438,7 +8491,14 @@ export const useMew = create<MewState>((set, get) => {
       /* the whole draft is one pure, keyless call — confirmed rules + their
          recurrences + learned bands, laid around what already sits in the week
          (external events included). Nothing here mutates the week. */
-      const specs = weekScaffold(s.memory, s.blocks, target, now, plannableOf(s.settings))
+      const specs = weekScaffold(
+        s.memory,
+        s.blocks,
+        target,
+        now,
+        plannableOf(s.settings),
+        aggregatesFor(s.memory, now)
+      )
       /* dayOffsets count from todayKey (the scenario contract); drop any place
          already behind us (a mid-week look at the current week), so a preview is
          always appliable and never lands in the past. */
@@ -8848,7 +8908,7 @@ export const useMew = create<MewState>((set, get) => {
         }
         case 'kinder-plan:kinder': {
           accept()
-          const agg = aggregates(s.memory, now)
+          const agg = aggregatesFor(s.memory, now)
           const { moves, summary } = proposeKinderPlan(s.blocks, agg, todayKey, week.findFreeSlot)
           if (!moves.length) {
             post([
@@ -8915,7 +8975,7 @@ export const useMew = create<MewState>((set, get) => {
           break
         case 'fresh-start:shape': {
           accept()
-          const agg = aggregates(s.memory, now)
+          const agg = aggregatesFor(s.memory, now)
           post([
             mewMsg(
               `Good. Give me the one thing that matters most — "block tomorrow morning for the deck" works — and I'll place the rest around it${agg.realisticBestH != null ? `, keeping every day inside ~${agg.realisticBestH}h of deep work` : ''}.`
@@ -10321,7 +10381,7 @@ export function usePixie() {
     const todayKey = dayKey(now)
     return pixieInputs({
       plannedDeepTodayH: week.plannedDeepMin(blocks, todayKey) / 60,
-      agg: aggregates(memory, now),
+      agg: aggregatesFor(memory, now),
       dayClear: week.dayClear(blocks, todayKey),
       nudgeWaiting,
     })

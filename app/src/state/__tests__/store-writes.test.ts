@@ -246,20 +246,84 @@ describe('PERF 3 (S1): what storage holds is what the store holds', () => {
 describe('PERF 3 (S2): the tick folds once per memory change', () => {
   it('the tick runs each fold once per memory change', async () => {
     await boot(history(40))
-    /* one memory change, then twenty ticks over it */
-    useMew.getState().interruption()
+    /* one memory change (a finished block logs a completion), then twenty ticks */
+    const memory = () => useMew.getState().memory
+    const rows = memory().length
     h.aggregates = 0
+    useMew.getState().toggleComplete('b36')
+    expect(memory().length).toBe(rows + 1)
     for (let i = 1; i <= 20; i++) {
       vi.setSystemTime(new Date(AT.getTime() + i * 5_000))
       useMew.getState().tick()
     }
     expect(h.aggregates).toBe(1)
     /* a new memory event: one fold more, then quiet again */
-    useMew.getState().interruption()
+    useMew.getState().toggleComplete('b37')
+    expect(memory().length).toBe(rows + 2)
     for (let i = 21; i <= 40; i++) {
       vi.setSystemTime(new Date(AT.getTime() + i * 5_000))
       useMew.getState().tick()
     }
     expect(h.aggregates).toBe(2)
   })
+})
+
+describe('PERF 3: the store never changes a block in place', () => {
+  it('in dev builds every block it holds is frozen, so a change made in place throws', async () => {
+    await boot(history(40))
+    useMew.getState().toggleComplete('b36')
+    useMew.getState().dragMove('b37', addDaysKey(TODAY, 1), 13 * 60)
+    await landed()
+    const blocks = useMew.getState().blocks
+    expect(blocks.every((b) => Object.isFrozen(b) && Object.isFrozen(b.calendarRefs))).toBe(true)
+    const done = blocks.find((b) => b.id === 'b36')!
+    expect(() => {
+      ;(done as { title: string }).title = 'renamed in place'
+    }).toThrow(TypeError)
+    expect(() => done.calendarRefs.push('cal:event')).toThrow(TypeError)
+  })
+})
+
+/* The numbers for the PR, on a year of use: MEW_BENCH=1 npx vitest run
+   store-writes. Skipped otherwise, so CI never times anything. */
+/* the real clock, taken before the fake timers replace it */
+const realNow = performance.now.bind(performance)
+
+describe.skipIf(!process.env.MEW_BENCH)('PERF 3: what a tick and a checkbox cost', () => {
+  it('times 200 ticks and one checkbox at 5,000 blocks and a year of memory', async () => {
+    const memory: MemoryEvent[] = []
+    for (let d = 1; d <= 365; d++) {
+      const day = addDaysKey(TODAY, -d)
+      for (let k = 0; k < 40; k++)
+        memory.push({
+          id: `m${d}-${k}`,
+          ts: AT.getTime() - d * 86_400_000 + k * 60_000,
+          kind: k % 5 === 0 ? 'rolled' : k % 7 === 0 ? 'interruption' : 'completed',
+          dayKey: day,
+          tag: 'work',
+          plannedMin: 30,
+          deep: k % 3 === 0,
+          title: `paperwork ${k}`,
+          startMin: 7 * 60 + k * 15,
+          endMin: 7 * 60 + k * 15 + 30,
+        })
+    }
+    await boot(history(5_000), memory)
+    useMew.getState().tick()
+    const t0 = realNow()
+    for (let i = 1; i <= 200; i++) {
+      vi.setSystemTime(new Date(AT.getTime() + i * 5_000))
+      useMew.getState().tick()
+    }
+    const tick = (realNow() - t0) / 200
+    h.put = 0
+    const t1 = realNow()
+    useMew.getState().toggleComplete('b4996')
+    await landed()
+    const checkbox = realNow() - t1
+    process.stderr.write(
+      `PERF 3 bench: ${memory.length} memory rows, 5000 blocks: tick ${tick.toFixed(2)} ms, checkbox ${checkbox.toFixed(1)} ms writing ${h.put} block rows\n`
+    )
+    expect(h.put).toBeGreaterThan(0)
+  }, 120_000)
 })
