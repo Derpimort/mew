@@ -325,7 +325,7 @@ const textTurn = (text: string): Ev[] => [
   ...finish('end_turn'),
 ]
 
-type Body = { messages?: { role: string; content: unknown }[] }
+type Body = { system?: unknown; messages?: { role: string; content: unknown }[] }
 const wire = { bodies: [] as Body[], replies: [] as Ev[][] }
 /** every string a value carries */
 function strings(v: unknown): string[] {
