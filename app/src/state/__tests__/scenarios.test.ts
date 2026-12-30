@@ -1866,6 +1866,7 @@ describe('brain senses', () => {
   it('brain on: a completion ingests the task page with the day timeline', async () => {
     await fresh(TUE(9, 40))
     useMew.getState().updateSettings({ brainEnabled: true })
+    await useMew.getState().brainReady() // PERF 2: its stack loads on first brain use
     const deck = useMew
       .getState()
       .blocks.find((b) => /Q3 deck/.test(b.title) && b.dayKey === dayKey(TUE(9, 40)))!
@@ -1878,6 +1879,7 @@ describe('brain senses', () => {
   it('chat turns batch into one quiet-minute write, nudges stay out', async () => {
     await fresh(TUE(9, 40))
     useMew.getState().updateSettings({ brainEnabled: true })
+    await useMew.getState().brainReady() // PERF 2: its stack loads on first brain use
     brainFake.reset()
     await say('block 30m for inbox today at 15')
     expect(brainFake.ingests.filter((p) => p.slug.startsWith('week/'))).toHaveLength(0) // debounce open
@@ -4773,7 +4775,7 @@ describe('recurring blocks (#159)', () => {
     await say('cancel all my pilates sessions')
     expect(useMew.getState().blocks.some((b) => b.title === 'Pilates')).toBe(false)
     expect(useMew.getState().blocks.some((b) => b.recurringBlockId)).toBe(false) // link drops with the series
-    expect(removeResult).toMatch(/Pilates × 24 sessions/)
+    expect(removeResult).toMatch(/Pilates, the whole series: 24 blocks through/) // task 132: what, how many, through when
   })
 
   it('preserves the rule on every block across a save/load cycle', async () => {

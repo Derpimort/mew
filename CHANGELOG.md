@@ -182,6 +182,15 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
 
 ### Fixed
 
+- "The whole series" and "this & the ones after" act on that series alone: a one-off block with the
+  same name stays where it is. Each answer to "which do you mean?" names the day you asked about, so
+  "just this one" takes that day's block. A series' receipt is one or two lines whatever its length
+  ("gym, the whole series: 53 blocks through Jun 14"). Breathers for a new series go into today and
+  the week on screen. A series that lands on another series or on something that stays put is said
+  once, with the days, and one tap moves those days to the nearest free time; a day full around it
+  is named as keeping its time, and a span into the next year carries its years. "Across the whole
+  series" with a day named that holds a one-off leaves that one-off where it is and says how to
+  take each.
 - "Put it back" keeps its copy of what you changed since the restore. A put-back cut off partway
   is finished by your next tap or the next start. Once it has brought back your earlier data, the
   copy it kept first stays as it was; until then, your next tap keeps a fresh copy, with anything
@@ -284,6 +293,15 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   MEW" chip that finishes saving before it reloads; a new profile cut off from its sample
   week starts on an empty page and gets the sample on a later start while the page is still
   empty, settings kept.
+- MEW's first load is about 13 KB lighter again. The brain connection, the pages MEW writes to
+  the brain and their record format now load the first time a brain is used, and with a brain on
+  they load while MEW opens. A profile with the brain off keeps the lighter load. What MEW sends
+  the brain while they arrive waits its turn and goes once, in the order it was said. If they are
+  cut off on their way, the Brain row in Settings says a reload brings the brain, with its
+  "reload MEW" button under the line, and MEW plans from your on-device memory meanwhile, asking
+  for them again after a short pause. Once they arrive, the history and rules the brain missed,
+  blocks finished meanwhile included, reach it once, and the reload line in the chat reads as
+  answered.
 - MEW's first load is about 20 KB lighter again: the Week's columns load in the moment after
   MEW first paints, while it starts in Focus, so the switch to the Week stays instant. A tap
   on Week while they are on their way keeps Focus on screen and shows the Week once they
