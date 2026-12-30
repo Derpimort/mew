@@ -344,6 +344,7 @@ describe('the put-back on IndexedDB (MEMORY S6b)', () => {
       removed: [
         { id: 'e-old', day: '2026-06-03', by: 'd-here', revision: 1, state: 'removed' as const },
       ],
+      dropped: { brainKey: 'sidecar', by: 'd-here', ids: ['e-theirs'] },
     }
     await outbox.setPutBack(plan)
     /* the snapshot's import replaces the data; the put-back stays */
@@ -363,6 +364,7 @@ describe('the put-back on IndexedDB (MEMORY S6b)', () => {
     ])
     expect(await outbox.retiredAt()).toEqual({ 'learned_rule:swim': 5_000 })
     expect(await outbox.eventMarks()).toEqual([])
+    expect(await outbox.dropped()).toBeNull()
 
     await outbox.applyPutBack(plan)
     expect(await outbox.putBack()).toBeNull()
@@ -374,6 +376,11 @@ describe('the put-back on IndexedDB (MEMORY S6b)', () => {
     expect(await createDexieOutboxLedger().retiredAt()).toEqual(plan.retired)
     expect(await outbox.changedAt()).toEqual(plan.changed)
     expect(await createDexieOutboxLedger().eventMarks()).toEqual(plan.removed)
+    /* what it dropped without a mark is kept, until the next put-back says */
+    expect(await createDexieOutboxLedger().dropped()).toEqual(plan.dropped)
+    await outbox.setPutBack({ ...plan, id: 'r2', dropped: undefined })
+    await outbox.applyPutBack({ ...plan, id: 'r2', dropped: undefined })
+    expect(await outbox.dropped()).toBeNull()
   })
 })
 

@@ -16,7 +16,6 @@ import {
   mealWindowFor,
   mealWindowNote,
   scaffoldDay,
-  scaffoldLine,
   validateMealPlacement,
   type MealWindow,
   type ScaffoldPlacement,
@@ -647,39 +646,6 @@ describe('sustenance — scaffoldDay (the standing day-scaffold, #299)', () => {
       expect(p.tag === 'private' || p.tag === 'rest').toBe(true)
       expect(p.dayOffset).toBe(0)
     }
-  })
-})
-
-describe('sustenance — scaffoldLine (the one line it says)', () => {
-  const P = (title: string, tag: 'private' | 'rest', startMin: number): ScaffoldPlacement => ({
-    title,
-    tag,
-    dayOffset: 0,
-    startMin,
-    durationMin: tag === 'rest' ? 15 : 45,
-    protected: false,
-  })
-
-  it('speaks the canonical line — meals by start time, the breather at the tail', () => {
-    expect(
-      scaffoldLine([
-        P('Lunch', 'private', 12 * 60 + 30),
-        P('Dinner', 'private', 19 * 60),
-        P('Breather', 'rest', 15 * 60),
-      ])
-    ).toBe(
-      'fed and paced: lunch 12:30, dinner 19:00, a breather at 15:00 — say the word to reshape'
-    )
-  })
-
-  it('names only what landed; plural breathers join naturally; a fed day says nothing', () => {
-    expect(scaffoldLine([P('Dinner', 'private', 19 * 60)])).toBe(
-      'fed and paced: dinner 19:00 — say the word to reshape'
-    )
-    expect(
-      scaffoldLine([P('Breather', 'rest', 10 * 60 + 30), P('Breather', 'rest', 15 * 60)])
-    ).toBe('fed and paced: breathers at 10:30 and 15:00 — say the word to reshape')
-    expect(scaffoldLine([])).toBe('')
   })
 })
 

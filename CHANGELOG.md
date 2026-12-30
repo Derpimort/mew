@@ -73,6 +73,19 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   on a day with partner time, paperwork goes into the first free time after it ("after partner
   time, as you prefer"); a time you name stays where you put it, and if that is before partner time
   MEW says so and offers the slot after it as one tap. All of it works without a model key.
+- Day-list rows and dial arcs light each other in both directions, including keyboard focus and off-screen rows,
+  while the dial avoids extra renders and layout work. A lit arc shows its full title in a tinted chip that stays
+  clear of the hour numerals and the clock, and a keyboard-focused item keeps its readout while the mouse
+  passes over another. Moving from one arc to the next keeps the item lit across the gap between them, so
+  the dial goes straight from one readout to the next, and the list waits a moment before it scrolls back.
+- Each morning, after the brief, MEW proposes the day around its meetings: your standing shapes
+  first (lunch somewhere between 11:00 and 13:30, an evening of personal time), then the meals and a
+  breather, with how the day fits and which shape it shortens when the day runs over. The day
+  changes when you tap "use this day" or one of up to two other shapes, "at your minimums" and
+  "meals only", each with a preview, and one undo takes it back. "Plan my day" or "shape tomorrow"
+  sets the day at once and keeps the other shapes one tap away, with or without a model key. The
+  meals and breather MEW used to place on its own each morning now come as this proposal and land
+  on your tap.
 
 ### Changed
 
@@ -121,11 +134,20 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
 - A restore now keeps a way back. MEW saves your data as it is just before it imports a backup (on
   the desktop to Documents/MEW/mew-backup-before-restore.json, replaced by the next restore; in the
   browser until a reload), and one tap on "put it back" returns your data and your brain's pages to
-  how they stood, and the next sync keeps them that way. Another device's history in that backup
-  stays whole. When anything changed since the restore, the tap says what it would set aside and
-  takes one more tap; it keeps a copy of that first (on the desktop in
-  Documents/MEW/mew-backup-before-put-back.json; in the browser while the tab stays open), and one
-  tap brings it back. A put-back cut off partway finishes on the next tap or the next start.
+  how they stood, and the next sync keeps them that way. The chip stays ready while you keep
+  chatting, and typing "put it back" or "undo the restore" does the same. Another device's history
+  in that backup stays whole: each device decides about its own events. When anything changed
+  since the restore, the tap says what it would set aside and takes one more tap; it keeps a copy
+  of that first (on the desktop in Documents/MEW/mew-backup-before-put-back.json; in the browser
+  while the tab stays open), and one tap brings it back and says what came back. A file that is not
+  a backup leaves everything as it was, the way back included, and MEW says so in one line. A
+  put-back cut off partway finishes on the next tap or the next start.
+- MEW's instructions to the model, the description of every action it can take, and the answers
+  actions hand back now say what to do rather than what to avoid: "I'm looking for "deck" to move —
+  say it the way it reads on the week?" where it used to report a miss, and "Read-only" on every
+  lookup. Tests read the instructions, every description and the answers each action gives across
+  a sample week, and the planner behaves as before. The drift check-in's footnote now quotes what
+  its study found.
 - Your brain's pages now give MEW only what belongs on them: a day's page that day's events, a
   week's page that week's summaries. A rule comes in only from its own page, with the line that
   names it and "undo that", so a rule you let go stays let go. An event that another device's page

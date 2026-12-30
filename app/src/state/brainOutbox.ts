@@ -485,9 +485,22 @@ export function createBrainOutbox(deps: BrainSyncDeps): BrainSync {
         record.rec === 'weekly_summary' && record.by === device ? [record.period] : []
       )
     )
+    /* MEMORY S6b: an event of another origin a put-back dropped here comes
+       back through a page of another device, never from this device's own
+       page as the restore left it */
+    const putBackDropped = await s.dropped()
+    const droppedHere = new Set(
+      putBackDropped?.brainKey === key && putBackDropped.by === device ? putBackDropped.ids : []
+    )
     const readable = remote.map((record): MemRecord => {
       if (record.rec !== 'events' && record.rec !== 'weekly_summary') return record
-      if (record.by === device) return record
+      if (record.by === device) {
+        if (record.rec !== 'events' || !droppedHere.size) return record
+        const events = record.events.filter(
+          (event) => !droppedHere.has(event.id) || held.has(event.id)
+        )
+        return events.length === record.events.length ? record : { ...record, events }
+      }
       if (record.rec === 'weekly_summary' && !ownWeeks.has(record.period)) return record
       const events = record.events.filter((event) => event.by !== device || held.has(event.id))
       return events.length === record.events.length ? record : { ...record, events }
@@ -1658,8 +1671,8 @@ export function createBrainOutbox(deps: BrainSyncDeps): BrainSync {
        again. The retire and change times go back to the snapshot's, and a
        rule the restore changed is dated by the put-back, the newest change.
        A day event the backup brought that the snapshot lacks is removed with
-       a mark, as a removal here is (S5b), where only this device put it on
-       the brain; another device's history stays whole.
+       a mark, as a removal here is (S5b), where this device made it; another
+       device's history stays whole, its events decided by their origin.
        Until it is done, nothing is sent or read. */
     async planPutBack(id, before, was) {
       const s = st()
@@ -1701,9 +1714,11 @@ export function createBrainOutbox(deps: BrainSyncDeps): BrainSync {
       }
       /* a day event the backup brought that the snapshot lacks goes with a
          removal mark, so no merged read brings it back (MERGED DAY RULES c),
-         where only this device put it there: its own, or one it adopted that
-         no other device's page holds. Another device's event, and one the
-         restore's sync took from the brain, stay the brain's */
+         where this device made it and no other device's page holds it. An
+         event of another origin is dropped here without a mark, adopted or
+         not: its origin decides, also while its page has not landed yet (an
+         owner's own delete still marks, rule c, through remove). One the
+         restore's sync took from the brain stays the brain's */
       const had = new Set(before.map((e) => e.id))
       const fromBackup = new Set(restoredTo.events ?? [])
       const elsewhere = new Set(
@@ -1718,7 +1733,7 @@ export function createBrainOutbox(deps: BrainSyncDeps): BrainSync {
             isDayEvent(e) &&
             fromBackup.has(e.id) &&
             !had.has(e.id) &&
-            writesHere(e) &&
+            (e.by ?? device) === device &&
             !elsewhere.has(e.id)
         )
         .map((e): EventMark => ({
@@ -1728,6 +1743,12 @@ export function createBrainOutbox(deps: BrainSyncDeps): BrainSync {
           revision: nextRevision(known, e.id),
           state: 'removed',
         }))
+      const dropped = after
+        .filter(
+          (e) =>
+            isDayEvent(e) && fromBackup.has(e.id) && !had.has(e.id) && (e.by ?? device) !== device
+        )
+        .map((e) => e.id)
       await s.setPutBack({
         id,
         stage: 'planned',
@@ -1737,6 +1758,7 @@ export function createBrainOutbox(deps: BrainSyncDeps): BrainSync {
         retired,
         changed,
         removed,
+        ...(dropped.length ? { dropped: { brainKey: key, by: device, ids: dropped } } : {}),
         memory: idsPrint(before),
       })
     },

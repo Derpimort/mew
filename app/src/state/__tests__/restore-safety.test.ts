@@ -283,7 +283,9 @@ describe('SEC 2 — a restore leaves this device’s connections alone', () => {
   })
 
   it('a backup with this device’s own brain says nothing more', async () => {
-    await useMew.getState().importData(backup({ brainEnabled: true, brainUrl: BRAIN }))
+    await expect(
+      useMew.getState().importData(backup({ brainEnabled: true, brainUrl: BRAIN }))
+    ).resolves.toBe('restored')
     await run(5_000)
     const line = useMew
       .getState()
@@ -389,7 +391,7 @@ describe('restore safety (M3) — a row MEW cannot read costs only itself, never
 
 describe('restore safety (M4) — a file that holds no MEW backup changes nothing', () => {
   const NOT_A_BACKUP =
-    'Your week stays just as it was. To restore, pick a MEW backup: the .json that download under Backup & restore saves, with your blocks and memory in it.'
+    'Your week stays just as it was. To restore, pick a MEW backup: the .json that "download" under Backup & restore saves, with your blocks and memory in it.'
   const FOREIGN: Record<string, string> = {
     'not JSON': 'title,start\nWeekly review,14:00',
     'JSON of another shape': JSON.stringify({ events: [{ title: 'Weekly review' }] }),
@@ -410,7 +412,8 @@ describe('restore safety (M4) — a file that holds no MEW backup changes nothin
         stored: { blocks: [...fakeDb.blocks.values()], settings: fakeDb.settings },
       }
       expect(before.settings.calendars).toEqual([TEAM])
-      await useMew.getState().importData(json)
+      /* the caller is told, so a restore it started can take its own way */
+      await expect(useMew.getState().importData(json)).resolves.toBe('not-a-backup')
       await run(5_000)
       expect(useMew.getState().blocks).toEqual(before.blocks)
       expect(useMew.getState().memory).toEqual(before.memory)

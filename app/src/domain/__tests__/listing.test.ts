@@ -97,7 +97,7 @@ describe('listReadout — a single day', () => {
   })
 
   it('a clear day answers in positive voice — space, not a lack', () => {
-    expect(today([])).toBe('today is clear — nothing on the calendar yet.')
+    expect(today([])).toBe('today is clear — a blank page so far.')
   })
 
   it('labels a non-today single day by its own name', () => {
@@ -133,7 +133,7 @@ describe('listReadout — the week', () => {
 
   it('an all-clear week says so, positively', () => {
     expect(listReadout([], { dayKeys: week(), todayKey: TODAY })).toBe(
-      'your week is clear — nothing scheduled yet.'
+      'your week is clear — a blank page so far.'
     )
   })
 })
@@ -151,7 +151,7 @@ describe('listReadout — the tag filter', () => {
 
   it('an empty filtered day still answers kindly, naming the tag', () => {
     const out = listReadout(mixed, { dayKeys: [TODAY], todayKey: TODAY, tag: 'rest' as Tag })
-    expect(out).toBe('today is clear — nothing on the calendar tagged rest yet.')
+    expect(out).toBe('today is clear of blocks tagged rest so far.')
   })
 })
 
