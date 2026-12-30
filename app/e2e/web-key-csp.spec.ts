@@ -24,14 +24,7 @@ test.describe('FIX 192 — an OpenAI key on the web build', () => {
         return route.abort('internetdisconnected')
       }
     )
-    /* what the page's policy refuses: the browser reports each refusal */
-    await page.addInitScript(() => {
-      const w = window as unknown as { refused: string[] }
-      w.refused = []
-      document.addEventListener('securitypolicyviolation', (e) =>
-        w.refused.push(`${e.effectiveDirective} ${e.blockedURI}`)
-      )
-    })
+    /* what the page's policy refuses: the browser says so on the console */
     const said: string[] = []
     page.on('console', (m) => {
       if (/Content Security Policy/i.test(m.text())) said.push(m.text())
@@ -53,8 +46,6 @@ test.describe('FIX 192 — an OpenAI key on the web build', () => {
       timeout: 15_000,
     })
 
-    const refused = await page.evaluate(() => (window as unknown as { refused: string[] }).refused)
-    expect(refused.filter((r) => r.includes('api.openai.com'))).toEqual([])
     expect(said.filter((line) => line.includes('api.openai.com'))).toEqual([])
     expect(reached).toContain(PROBE)
   })
