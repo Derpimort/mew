@@ -12,6 +12,9 @@ export interface DayRowModel {
   tag: Tag
   relation: 'past' | 'current' | 'next' | 'upcoming'
   chip: { kind: 'fixed' | 'range' | 'float' }
+  /** VIEW 5: while an option is pointed at, what it does to this row: the
+      row it adds, moves, resizes or removes, or a change in place (`touch`) */
+  ghost?: { kind?: 'add' | 'move' | 'resize' | 'remove'; touch?: string }
 }
 
 export function dayRowsFor(

@@ -11,6 +11,7 @@ import {
   useFocusLinkSnapshot,
   type FocusLit,
 } from './focusLink'
+import { DialGhosts } from './DialGhosts'
 import { numeralBoxes, placeReveal, REVEAL_PAD_X } from './revealPlacement'
 import { revealOwnClass, setRevealRules } from './revealSheet'
 
@@ -256,6 +257,7 @@ export function DialOverlay({
 
   return (
     <>
+      <DialGhosts radii={radii} viewDayKey={viewDayKey} />
       <canvas
         ref={ref}
         className="focus-dial-overlay"

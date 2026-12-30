@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react'
 import type { NowPanelModel } from './nowPanelModel'
 
 /** The panel names one block. With the dial hidden it carries the dial centre's
@@ -9,11 +10,14 @@ export function NowPanel({
   onOpen,
   onDemote,
   resume,
+  children,
 }: {
   model: NowPanelModel
   onOpen?: () => void
   onDemote?: () => void
   resume?: { title: string; onPromote: () => void }
+  /** VIEW 5: the line under the panel that says what a pointed-at option does */
+  children?: ReactNode
 }) {
   return (
     <section className="focus-now" data-kind={model.kind} aria-label="Current time slot">
@@ -65,6 +69,7 @@ export function NowPanel({
         </button>
       )}
       {model.nextLine && <div className="focus-now-next">{model.nextLine}</div>}
+      {children}
     </section>
   )
 }
