@@ -10734,12 +10734,16 @@ export const useMew = create<MewState>((set, get) => {
     const restoredMem = snap.memory.filter((e) => leftMem.get(e.id) !== e)
     const restoredIds = new Set(restoredMem.map((e) => e.id))
     const droppedIds = new Set(droppedMemIds)
+    /* in ts order, where a reload puts each row: the rulebook takes the last
+       row per rule, so a row written since with an older moment (another
+       device's edit, adopted) stays behind this device's newer one, on
+       screen as after a reload (a stable sort, as undoAdoption keeps it) */
     const memoryBack = [
       ...snap.memory.flatMap((e) =>
         restoredIds.has(e.id) ? [e] : liveMem.has(e.id) ? [liveMem.get(e.id)!] : []
       ),
       ...s.memory.filter((e) => !snapMem.has(e.id) && !droppedIds.has(e.id)),
-    ]
+    ].sort((x, y) => x.ts - y.ts)
     /* a "start my day at" tap: the start it moved comes back (task 100) */
     const hours = plannableOf(s.settings)
     const startBack =
@@ -13783,9 +13787,9 @@ export const useMew = create<MewState>((set, get) => {
     adoptBrainRecords({ put, del, stamp, receipt, notes }) {
       /* MEMORY S4: the rows are already on the device (the reconcile wrote
          them in one transaction), so this shows them. A change the owner can
-         see is undoable like the forget above: snapshot before, mark after,
-         and "undo that" puts back what this device had, which then goes back
-         to the brain as the newer edit. */
+         see has its own way back (task 78, M10): the receipt's chip, "keep
+         what I had", puts back what this device had, which then goes back to
+         the brain as the newer edit. */
       const msgs = (notes ?? []).map((n) => mewMsg(n))
       /* task 78 (M10): the owner's own pending undo stays theirs; this
          adoption keeps the rows it replaces for its own way back */

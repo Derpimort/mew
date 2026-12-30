@@ -22,7 +22,7 @@ vi.mock('../../adapters/notify', () => notifyMock())
 vi.mock('../../adapters/brain/gbrainHttp', () => brainMock())
 vi.mock('../../adapters/model/aiAdapter', () => aiAdapterMock())
 
-import { makeExecutor, useMew } from '../store'
+import { makeExecutor, standingRulebook, useMew } from '../store'
 import { runTool } from '../../adapters/model/tools'
 import { choicesActive } from '../../domain/choices'
 import { isoWeekKey } from '../../domain/memory'
@@ -189,6 +189,39 @@ describe('task 78 M2 — undo restores only the memory its step touched', () => 
     expect(byId('paper').startMin).toBe(h(10))
     expect(st().memory.map((e) => e.id)).toContain(theirs.id)
     expect(onDisk().map((e) => e.id)).toContain(theirs.id)
+  })
+
+  it("a rule adopted since with an older moment stays behind the device's own after the undo, as after a reload", async () => {
+    /* this device holds the gaming budget from 8:30; another device's edit
+       of the same rule, made at 8:00, is adopted between a move and its
+       undo, so the device's newer one is the rule, before and after */
+    const pref = (ts: number, id: string, cap: number): MemoryEvent =>
+      ({
+        id,
+        ts,
+        kind: 'preference',
+        dayKey: TODAY,
+        pref: { ...GAMING, spec: { ...GAMING.spec, floor: 1, cap } },
+      }) as MemoryEvent
+    const mine = pref(TUE(8, 30).getTime(), 'pref-mine', 4)
+    const theirs = pref(TUE(8).getTime(), 'pref-theirs', 2)
+    await boot([PAPER], [mine])
+    await say('move paperwork to 15:00')
+    /* the reconcile writes the row to disk, then the store shows it */
+    fakeDb.memory.set(theirs.id, theirs)
+    st().adoptBrainRecords({ put: [theirs], del: [] })
+    await flush()
+    /* a start reads memory in ts order (storage.ts, orderBy('ts')) */
+    const afterReload = () =>
+      standingRulebook({ ...st(), memory: [...onDisk()].sort((x, y) => x.ts - y.ts) }).prefs
+    const cap = (prefs: PrefPayload[]) =>
+      prefs.find((p) => p.match === 'gaming')?.spec as { cap?: number } | undefined
+    expect(cap(standingRulebook(st()).prefs)?.cap).toBe(4)
+    await say('undo that')
+    expect(byId('paper').startMin).toBe(h(10))
+    expect(st().memory.map((e) => e.id)).toContain(theirs.id)
+    expect(cap(standingRulebook(st()).prefs)?.cap).toBe(4)
+    expect(standingRulebook(st()).prefs).toEqual(afterReload())
   })
 
   it("the step's own rule goes with its undo (the control)", async () => {
