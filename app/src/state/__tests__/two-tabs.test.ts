@@ -2681,6 +2681,8 @@ describe('two-tabs: an import’s landing window closes where the seat cuts it (
     await until(() => a.getState().writerSeat === 'writer', 'A writes again')
     a.getState().updateSettings({ wrapMin: 18 * 60 })
     await landed()
+    /* a seat moved by no tab of this row reads as itself, not as a bare 1050 */
+    expect(a.getState().writerSeat, 'A still writes when storage is read').toBe('writer')
     expect((await stored()).settings?.wrapMin, 'the change is in storage').toBe(18 * 60)
     vi.setSystemTime(at(9))
     a.getState().tick()
@@ -2916,6 +2918,7 @@ describe("two-tabs: a start that follows after its journal pass closes an import
     await until(() => a.getState().writerSeat === 'writer', 'A writes again')
     a.getState().updateSettings({ wrapMin: 18 * 60 })
     await landed()
+    expect(a.getState().writerSeat, 'A still writes when storage is read').toBe('writer')
     const settings = (await stored()).settings
     expect(settings?.wrapMin, 'the change made once A writes again').toBe(18 * 60)
     expect(settings?.briefMin, 'the change A made while it followed').toBe(8 * 60 + 30)
