@@ -29,7 +29,8 @@
    Four boots, each the second visit of a fresh profile, so the theme is set
    and the tour is done: carbon, white, carbon with reduced motion, and carbon
    with the features held.
-   Shots: curtain-{carbon,white}-{start,middle,end}.png, curtain-reduced-middle.png.
+   Shots: curtain-{carbon,white,held}-{start,middle,end}.png, curtain-reduced-middle.png
+   (the features-held boot keeps its own names, so the carbon boot's stay).
    Usage: node scripts/shoot-curtain.mjs [baseUrl] */
 
 import { chromium } from 'playwright-core'
@@ -227,7 +228,7 @@ async function curtain(name, opts = {}) {
       }, t)
       await page.waitForTimeout(100)
       await page.screenshot({
-        path: `${out}/curtain-${opts.reduced ? 'reduced' : (opts.theme ?? 'carbon')}-${label}.png`,
+        path: `${out}/curtain-${opts.reduced ? 'reduced' : opts.holdFeatures ? 'held' : (opts.theme ?? 'carbon')}-${label}.png`,
       })
     }
     await page.evaluate(() => {

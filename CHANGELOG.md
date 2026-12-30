@@ -608,6 +608,8 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
 - A restore or a "put it back" tapped while your brain is syncing holds as you chose it. The sync
   that was running stops at its next day or page, and the restore or put-back begins once it has
   stopped, so what the put-back set aside stays aside and what the restore left out stays out.
+- MEW keeps the theme you chose for its next start, so a new window or a reload paints it from the
+  very first frame, the opening curtain included: white opens in white, and carbon in carbon.
 
 ### Under the hood
 

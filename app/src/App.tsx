@@ -45,6 +45,16 @@ const SettingsPage = lazy(() =>
    the week, and the inbox mounts only when navigated to. */
 const InboxPage = lazy(() => import('./ui/pages/InboxPage').then((m) => ({ default: m.InboxPage })))
 
+/* Task 235: the theme a start paints before the stored settings are in.
+   public/boot-theme.js reads the owner's choice before the first paint, from
+   the key below, and marks <html> boot-white; the root (and the boot curtain
+   inside it) takes the theme from that mark until the store has loaded. Once
+   it has, the choice is kept under the key: 'white' or 'carbon', nothing
+   else, so a backup and the copy on disk need none of it. */
+const THEME_KEY = 'mew-theme'
+const bootTheme = (): 'carbon' | 'white' =>
+  document.documentElement.classList.contains('boot-white') ? 'white' : 'carbon'
+
 /* 5s keeps liveNow's current/next flips feeling immediate; the dial's own
    1s clock handles the countdown, and sync/nudges self-throttle by time. */
 const TICK_MS = 5_000
@@ -54,7 +64,8 @@ export default function App() {
   const openFailed = useMew((s) => s.openFailed)
   const page = useMew((s) => s.page)
   const pet = useMew((s) => s.settings.pet)
-  const themeMode = useMew((s) => s.settings.themeMode)
+  const storedTheme = useMew((s) => s.settings.themeMode)
+  const themeMode = hydrated ? storedTheme : bootTheme()
   const uiFont = useMew((s) => s.settings.uiFont)
   const startProfile = useMew((s) => s.startProfile)
   const hydrate = useMew((s) => s.hydrate)
@@ -131,6 +142,17 @@ export default function App() {
       window.removeEventListener('keydown', onActive)
     }
   }, [activity])
+
+  /* the choice, kept for the next start's first frame (task 235) */
+  useEffect(() => {
+    if (!hydrated) return
+    document.documentElement.classList.toggle('boot-white', themeMode === 'white')
+    try {
+      localStorage.setItem(THEME_KEY, themeMode)
+    } catch {
+      /* a storage that refuses: the next start paints carbon until its store loads */
+    }
+  }, [hydrated, themeMode])
 
   const rootClass = 'stl nx ns sys' + (themeMode === 'white' ? ' sys--light' : '')
 
