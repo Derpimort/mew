@@ -112,60 +112,52 @@ const MONTHS = 'jan feb mar apr may jun jul aug sep oct nov dec'.split(' ')
    "to" names a length ("shorten focus to 1:30h"), unless "from" opened a range */
 const RESIZE = /^\s*(?:make|set|change|shorten|extend|resize|update)\b/i
 
-/* a pair of times after a resize verb: "from 9h to 11h", "from 9h30 to
-   11h", "from 9:30 to 11:30", "from 2h to 1h30" */
-const PAIR = /\bfrom\s+(\d{1,2})(?:h(\d\d)?|:(\d\d))\s+to\s+(\d{1,2})(?:h(\d\d)?|:(\d\d))(?![\w:])/i
-
 /** After "at", "from", "by", "until", "till" or "to", "11h30", "14:30h" and
     "14:30 hrs" are clocks. After a resize verb (the table in #326's body):
     - "to" names a length ("shorten focus to 1h30"), unless its hour is 13 to
       23: "change focus to 14h30" and "to 14h" move Focus there.
-    - A pair "from A to B" that runs forward is the time range, in any form
-      ("from 9h to 11h", "from 9h30 to 11h30", "from 9:30 to 11:30"), and
-      gives Focus that span, whichever resize verb opens it.
-    - A pair that runs back names the new length ("set focus from 2h to 1h30").
+    - "from A to B" with a clock after "from" ("from 9h30 to 11h30", "from
+      9:30 to 11:30") gives Focus that span, whichever resize verb opens it.
+    - A pair of bare hours with an hour of 13 to 23 ("from 9h to 14h") is a
+      span too: no length runs 13 hours.
+    - A pair of bare hours of 12 or less that grows ("from 9h to 11h") reads
+      two ways, a span or two lengths, so the line stays as typed and the
+      grammar asks. One that shrinks ("from 2h to 1h30") names the new length.
     Elsewhere "1h30", "1h30m" and "1:30h" read as minutes, and "on the 3rd"
     as the next 3rd's date (this month's or the next), in words the grammar
     reads */
 function reword(line: string, now: Date): string {
   const resize = RESIZE.test(line)
-  const pair = resize ? PAIR.exec(line) : null
-  const minOf = (h: string, m?: string) => +h * 60 + Number(m ?? 0)
-  const span =
-    !!pair &&
-    +pair[1] <= 23 &&
-    +pair[4] <= 23 &&
-    minOf(pair[4], pair[5] ?? pair[6]) > minOf(pair[1], pair[2] ?? pair[3])
+  const bare = resize ? /\bfrom\s+(\d{1,2})h\s+to\s+(\d{1,2})h(\d\d)?\b/i.exec(line) : null
+  const top = bare ? Math.max(+bare[1], +bare[2]) : 0
+  const late = !!bare && top >= 13 && top <= 23
+  const grows = !!bare && !late && +bare[2] * 60 + Number(bare[3] ?? 0) > +bare[1] * 60
   const spanned =
-    span && pair
-      ? line.replace(
-          pair[0],
-          `from ${pair[1]}:${pair[2] ?? pair[3] ?? '00'} to ${pair[4]}:${pair[5] ?? pair[6] ?? '00'}`
-        )
+    late && bare
+      ? line.replace(bare[0], `from ${bare[1]}:00 to ${bare[2]}:${bare[3] ?? '00'}`)
       : line
-  /* after a resize verb, "from" and "to" stay as typed unless the pair is a
-     span or the hour is 13 to 23, so a length after them stays a length */
+  const range = /\bfrom\s+\d{1,2}(?:h\d\d|:\d\d)/i.test(spanned)
   const clock = (all: string, word: string, h: string, m: string) =>
-    !resize || span || !/^(?:from|to)$/i.test(word) || +h >= 13 ? `${word} ${h}:${m}` : all
+    !resize || range || word.toLowerCase() !== 'to' || +h >= 13 ? `${word} ${h}:${m}` : all
   const clocked = spanned
     .replace(/\b(at|from|by|until|till|to)\s+(\d{1,2})h(\d\d)\b/gi, clock)
     .replace(/\b(at|from|by|until|till|to)\s+(\d{1,2}):(\d\d)\s*h(?:ours?|rs?)?\b/gi, clock)
     .replace(/\bto\s+(1[3-9]|2[0-3])h\b/gi, (all, h: string) =>
-      resize && !span ? `to ${h}:00` : all
+      resize && !range ? `to ${h}:00` : all
     )
   /* "change focus to 14h30" names the time it goes to: a move; "change focus
-     from 9h to 11h" names its new span, as "focus goes 9:00 to 11:00" */
-  const moved = span
+     from 9h30 to 11h30" names its new span, as "focus goes 9:30 to 11:30" */
+  const moved = range
     ? clocked.replace(
         /^\s*(?:make|set|change|update|shorten|extend|resize)\s+(.+?)\s+from\s+(\d{1,2}:\d\d)\s+to\s+(\d{1,2}:\d\d)\b/i,
         '$1 goes $2 to $3'
       )
     : /\bto\s+(?:1[3-9]|2[0-3]):\d\d\b/i.test(clocked)
       ? clocked.replace(/^(\s*)(?:make|set|change|update)\b/i, '$1move')
-      : resize
+      : resize && !grows
         ? /* the length it had, then the one it gets: the new one */
           clocked.replace(
-            /\s+from\s+(?:\d+(?:\.\d+)?\s*(?:m|min|mins|minutes|h|hr|hrs|hours?)|\d+h\d\d)\s+(?=to\s+\d)/i,
+            /\s+from\s+\d+(?:\.\d+)?\s*(?:m|min|mins|minutes|h|hr|hrs|hours?)\s+(?=to\s+\d)/i,
             ' '
           )
         : clocked

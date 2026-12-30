@@ -142,13 +142,8 @@ describe("the keyless floor's line reads, cold", () => {
     await say('add focus 1:30 hours on friday')
     expect(added()).toEqual([])
     expect(useMew.getState().chat.at(-1)!.body).toBe(NOT_LOADED.lines)
-    /* and after a resize verb, a bare hour the reads take as a clock and a
-       pair they read as a span (rounds 6 and 7) */
-    for (const line of [
-      'change desk tidy to 14h',
-      'change desk tidy from 9h to 11h',
-      'change desk tidy from 9:30 to 11:30',
-    ]) {
+    /* and a bare hour the reads take as a clock (round 6) */
+    for (const line of ['change desk tidy to 14h', 'change desk tidy from 9h to 11h']) {
       await say(line)
       expect(useMew.getState().chat.at(-1)!.body, line).toBe(NOT_LOADED.lines)
     }

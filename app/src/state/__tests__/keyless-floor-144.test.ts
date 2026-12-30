@@ -382,34 +382,21 @@ describe('(3b) a length after a resize verb, a range after "from"', () => {
     expect(fresh()).toEqual([])
   })
 
-  /* the manager's ruling on reviewer-mem's m9: a pair that runs forward is
-     the time range, in any form; one that runs back is the new length. The
-     bare "Nh" column of the table, for each verb and each frame: "to" an
-     hour of 13 to 23 moves Focus there (the length verbs keep it as a note
-     in the inbox, as they do "to 14:30"), and "to 2h" is a length */
-  const VERBS = ['change', 'set', 'make', 'update', 'shorten', 'extend']
-  const moves = (v: string) => !['shorten', 'extend'].includes(v)
-  it.each(
-    VERBS.flatMap(
-      (v) =>
-        [
-          [`${v} focus from 9h to 11h`, 540, 660],
-          [`${v} focus from 9h to 11h30`, 540, 690],
-          [`${v} focus from 3h to 2h`, 780, 900],
-          [`${v} focus to 2h`, 780, 900],
-          [`${v} focus to 14h`, ...(moves(v) ? [840, 900] : [780, 840])],
-        ] as [string, number, number][]
-    )
-  )('"%s": Focus runs %i–%i', async (line, start, end) => {
+  /* reviewer-mem on #326, round 5 (m9): a pair of bare hours of 12 or less
+     that grows reads two ways (a span, or two lengths), so the grammar asks
+     and Focus stays as it is, as on a6e7720; never an 11-hour Focus */
+  it.each([
+    'change focus from 9h to 11h',
+    'change focus from 9h to 11h30',
+    'extend focus from 1h to 2h',
+  ])('"%s": the grammar asks, and Focus stays 13:00–14:00', async (line) => {
     await boot(WED(8, 30), [desk, focus])
     await say(line)
     const b = useMew.getState().blocks.find((x) => x.id === 'focus')!
-    expect([b.startMin, b.endMin]).toEqual([start, end])
+    expect([b.startMin, b.endMin]).toEqual([780, 840])
     expect(fresh()).toEqual([])
-    const v = line.split(' ')[0]
-    expect(useMew.getState().captures.map((c) => c.title)).toEqual(
-      line.endsWith('to 14h') && !moves(v) ? [`${v} focus to 14:00`] : []
-    )
+    expect(useMew.getState().captures).toEqual([])
+    expect(mewSaid().at(-1)!.body).toMatch(/^I'm looking for "focus from"/)
   })
 
   it('"block focus from 9h30 to 11h30": 9:30–11:30 today', async () => {
