@@ -341,6 +341,12 @@ export function createDexieStorage(): StoragePort & BrainSyncStore {
     async putSyncValue(key, value) {
       await db.kv.put({ key, value })
     },
+    async foldMemory(events, removeIds) {
+      await db.transaction('rw', db.memory, async () => {
+        await db.memory.bulkDelete(removeIds)
+        await db.memory.bulkPut(events)
+      })
+    },
     async putMemory(events) {
       await db.memory.bulkPut(events)
     },
