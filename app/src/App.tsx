@@ -9,6 +9,13 @@ import { OpenFailed } from './ui/components/OpenFailed'
 import Preloader from './ui/react-bits/preloader'
 import { loadMotionFeatures } from './ui/motion/lazyFeatures'
 
+/* PERF 5: Motion's animation features start loading as the app starts, while
+   React renders the first screen, not after it. The boot curtain's letters
+   wait for them to start their entrance, and a request that waited for the
+   first render sat behind it on the boot's critical path. LazyMotion's own
+   call (below) gets this same load; a failed one is tried again there. */
+void loadMotionFeatures().catch(() => {})
+
 /* A following tab's line and the handlers that keep its pages read-only
    (task 77) load when a tab first follows: most tabs never do. Until they
    are in, the pages are inert; if they cannot load, the pages stay inert
