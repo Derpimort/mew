@@ -105,7 +105,8 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
 
 ### Fixed
 
-- Every Settings switch now tells a screen reader what it switches, by the title written beside it. Settings
+- Every Settings switch now tells a screen reader what it switches, by the title written beside it, and
+  each choice such as My key / My plan says which option is chosen. Settings
   stacks into one column on a narrow window, so every card shows whole. In Pet white, the labels a hovered
   dial shows are solid, so they read at 4.6:1 or better instead of 2.4:1.
 
