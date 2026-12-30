@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 use std::{
     collections::{HashMap, HashSet},
     sync::{Arc, RwLock},
-    time::{SystemTime, UNIX_EPOCH},
+    time::{Duration, SystemTime, UNIX_EPOCH},
 };
 pub use store::{CredentialStore, Credentials, FileCredentialStore};
 use tokio::sync::Mutex;
@@ -36,6 +36,26 @@ impl Default for Endpoints {
             revoke: "https://auth.openai.com/api/accounts/oauth/revoke".into(),
             discovery: "https://auth.openai.com/.well-known/openid-configuration".into(),
             allow_insecure: false,
+        }
+    }
+}
+
+/// How long the ChatGPT client waits on OpenAI (SEC 4). A renewal holds the session lock
+/// across its call and a sign-out takes that lock, so every call is bounded: a stalled
+/// network ends a renewal within `total`, and the sign-out goes on.
+#[derive(Clone, Copy, Debug)]
+pub struct HttpLimits {
+    /// to open the connection
+    pub connect: Duration,
+    /// for the whole call, from connecting until the answer's body is read
+    pub total: Duration,
+}
+
+impl Default for HttpLimits {
+    fn default() -> Self {
+        Self {
+            connect: Duration::from_secs(10),
+            total: Duration::from_secs(30),
         }
     }
 }
@@ -96,6 +116,14 @@ impl ServiceError {
                 .into(),
         }
     }
+
+    fn signed_out_meanwhile() -> Self {
+        Self {
+            kind: ErrorKind::SignedOut,
+            message: "You signed out while this sign-in was finishing, so MEW set it aside; choose Continue with ChatGPT to sign in again."
+                .into(),
+        }
+    }
 }
 
 impl std::fmt::Display for ServiceError {
@@ -104,8 +132,12 @@ impl std::fmt::Display for ServiceError {
     }
 }
 
+#[derive(Default)]
 struct Session {
     access: Option<AccessToken>,
+    /// Sign-outs so far (SEC 4). A sign-in notes the count as its exchange starts and
+    /// saves only if it is unchanged, under this lock: sign-out is the last word.
+    sign_outs: u64,
 }
 
 pub struct ChatGptService {
@@ -164,13 +196,26 @@ impl ChatGptService {
         host_id: String,
         endpoints: Endpoints,
     ) -> Self {
+        Self::with_limits(store, host_id, endpoints, HttpLimits::default())
+    }
+
+    pub fn with_limits(
+        store: Arc<dyn CredentialStore>,
+        host_id: String,
+        endpoints: Endpoints,
+        limits: HttpLimits,
+    ) -> Self {
         let _ = rustls::crypto::ring::default_provider().install_default();
         Self {
             store,
             host_id,
             endpoints,
-            http: reqwest::Client::builder().build().ok(),
-            session: Mutex::new(Session { access: None }),
+            http: reqwest::Client::builder()
+                .connect_timeout(limits.connect)
+                .timeout(limits.total)
+                .build()
+                .ok(),
+            session: Mutex::new(Session::default()),
             keys: RwLock::new(HashMap::new()),
         }
     }
@@ -234,6 +279,7 @@ impl ChatGptService {
         verifier: &str,
         nonce: &str,
     ) -> Result<AccountStatus, ServiceError> {
+        let sign_outs = self.session.lock().await.sign_outs;
         let saved = self.load()?;
         let client_id = match (saved.as_ref(), client_id) {
             (Some(existing), Some(returned)) if existing.client_id != returned => {
@@ -277,7 +323,8 @@ impl ChatGptService {
         let identity = self
             .validate_identity(&id_token, &client_id, Some(nonce))
             .await?;
-        self.save_session(saved, tokens, identity, client_id).await
+        self.save_session(saved, tokens, identity, client_id, sign_outs)
+            .await
     }
 
     pub async fn access_token(&self) -> Result<Option<AccessToken>, ServiceError> {
@@ -364,12 +411,23 @@ impl ChatGptService {
         Ok(Some(access))
     }
 
+    /// Sign out (SEC 4). The session lock comes first: a renewal holds it across its
+    /// network call, so one in flight finishes (within `HttpLimits::total`) before the
+    /// saved session goes, and nothing writes the session back after. The count of
+    /// sign-outs goes up under the lock, so a sign-in whose exchange is still running
+    /// saves nothing when it ends. The saved session goes next, whatever else fails (a
+    /// client this device cannot build, a revoke that cannot connect); the revoke is the
+    /// remote half, best effort, once the lock is free again.
     pub async fn sign_out(&self) -> Result<SignOutResult, ServiceError> {
-        let credentials = self.load()?;
+        let mut session = self.session.lock().await;
+        session.access = None;
+        session.sign_outs += 1;
+        let credentials = self.load().ok().flatten();
+        self.store.clear().map_err(ServiceError::unavailable)?;
+        drop(session);
         let mut remote_revoked = false;
-        if let Some(credentials) = credentials {
-            remote_revoked = self
-                .client()?
+        if let (Some(credentials), Some(client)) = (credentials, self.http.as_ref()) {
+            remote_revoked = client
                 .post(&self.endpoints.revoke)
                 .form(&[
                     ("token", credentials.refresh_token.as_str()),
@@ -380,8 +438,6 @@ impl ChatGptService {
                 .await
                 .is_ok_and(|response| response.status().is_success());
         }
-        self.store.clear().map_err(ServiceError::unavailable)?;
-        self.session.lock().await.access = None;
         Ok(SignOutResult { remote_revoked })
     }
 
@@ -391,6 +447,7 @@ impl ChatGptService {
         tokens: TokenResponse,
         identity: Identity,
         client_id: String,
+        sign_outs: u64,
     ) -> Result<AccountStatus, ServiceError> {
         let subject = identity
             .sub
@@ -425,11 +482,16 @@ impl ChatGptService {
                 .map(str::to_string)
                 .collect(),
         };
+        let plan_usage = credentials.scopes.iter().any(|scope| scope == PLAN_SCOPE);
+        /* the session is written under the lock, and only while no sign-out has come
+           since this exchange began */
+        let mut session = self.session.lock().await;
+        if session.sign_outs != sign_outs {
+            return Err(ServiceError::signed_out_meanwhile());
+        }
         self.store
             .save(&credentials)
             .map_err(ServiceError::unavailable)?;
-        let plan_usage = credentials.scopes.iter().any(|scope| scope == PLAN_SCOPE);
-        let mut session = self.session.lock().await;
         session.access = plan_usage.then(|| AccessToken {
             token: tokens.access_token,
             expires_at: unix_now() + tokens.expires_in,

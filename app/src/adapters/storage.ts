@@ -513,6 +513,12 @@ export function createDexieStorage(): StoragePort & BrainSyncStore {
       const value = (await db.kv.get(PUT_BACK_LANDED_KEY))?.value
       return typeof value === 'string' ? value : null
     },
+    async putBackSaid(id) {
+      await db.transaction('rw', db.kv, async () => {
+        if ((await db.kv.get(PUT_BACK_LANDED_KEY))?.value === id)
+          await db.kv.delete(PUT_BACK_LANDED_KEY)
+      })
+    },
     async getAuditLog() {
       /* newest first — the most recent load's story reads at the top */
       return db.auditLog.orderBy('timestamp').reverse().toArray()

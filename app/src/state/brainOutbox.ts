@@ -65,9 +65,9 @@ import { dayKey } from '../domain/time'
 import type { LearnedRule } from '../domain/prefs'
 import type { MemoryEvent, PrefPayload } from '../domain/types'
 import { isSeedRow } from '../domain/seedRow'
-import { BrainRejected } from '../adapters/brain/types'
+import { BrainRejected, BrainToolError } from '../adapters/brain/types'
 import { logger } from '../adapters/logger'
-import { brainRecordsOn, type BrainSync, type BrainSyncDeps } from './brainSync'
+import { brainRecordsOn, type BrainSync, type BrainSyncDeps, type DaySlice } from './brainSync'
 
 const log = logger.withContext('brain-outbox')
 
@@ -216,6 +216,139 @@ function idsPrint(events: readonly MemoryEvent[]): string {
     h = Math.imul(h ^ 10, 0x01000193)
   }
   return `${events.length}:${(h >>> 0).toString(36)}`
+}
+
+/** PERF 9: one memory array grouped by day once, instead of read whole for
+    each day of a pass: each day's events in memory's order, and where each
+    id is held (its day, or null for a row of another kind; `many` holds the
+    ids rows share across places). Neither mark is a string, so no day key
+    can pass for one (review nit). */
+interface DayIndex {
+  of: readonly MemoryEvent[]
+  slice: (day: string) => DaySlice
+}
+export function indexDays(memory: readonly MemoryEvent[]): DayIndex {
+  const days = new Map<string, MemoryEvent[]>()
+  const place = new Map<string, string | null>()
+  const many = new Set<string>()
+  for (const event of memory) {
+    const day = isDayEvent(event) ? event.dayKey : null
+    if (day !== null) {
+      const rows = days.get(day)
+      if (rows) rows.push(event)
+      else days.set(day, [event])
+    }
+    if (!place.has(event.id)) place.set(event.id, day)
+    else if (place.get(event.id) !== day) many.add(event.id)
+  }
+  return {
+    of: memory,
+    slice: (day) => ({
+      of: memory,
+      rows: days.get(day) ?? [],
+      elsewhere: (id) => many.has(id) || (place.has(id) && place.get(id) !== day),
+    }),
+  }
+}
+
+/** PERF 9: a long pass gives the page a turn every so many days, so a year
+    of days is no one long task. The turn is a message, not a timer: a hidden
+    window's timers are slowed, its messages are not. */
+const DAYS_PER_TURN = 32
+function aTurn(): Promise<void> {
+  if (typeof MessageChannel !== 'function') return new Promise((resolve) => setTimeout(resolve, 0))
+  return new Promise((resolve) => {
+    const channel = new MessageChannel()
+    channel.port1.onmessage = () => {
+      channel.port1.close()
+      resolve()
+    }
+    channel.port2.postMessage(null)
+  })
+}
+
+/** What one pass merges for the day pages (MERGED DAY RULES). */
+export interface DayPass {
+  /** the store's memory, read again at each day: a merge changes it */
+  memory: () => readonly MemoryEvent[]
+  /** every page read from the brain, and the same as this device reads them */
+  remote: readonly MemRecord[]
+  readable: readonly MemRecord[]
+  marks: readonly EventMark[]
+  device: string
+  /** the slugs already waiting to be sent */
+  queued: ReadonlySet<string>
+  merge?: BrainSyncDeps['mergeEvents']
+  /** a day page of this device's that its page lacks a row of: send it */
+  mark: (slug: string, ref: PageRef) => Promise<void>
+}
+
+/** Each day with a page, an event or a mark: the merged read goes to the
+    store, and a day whose own page lacks a row of this device's is marked to
+    send. PERF 9: marks, pages and memory are grouped by day once per pass
+    (memory again only when the store's changed under it), so a day costs
+    its own rows, not the whole year's, and the page gets a turn every
+    DAYS_PER_TURN days (the outbox's lane holds every other pass back
+    meanwhile). Same days, same order, same merges and marks as reading
+    everything per day (brain-day-index.test.ts). */
+export async function mergeDays(pass: DayPass): Promise<boolean> {
+  const { remote, marks, device, queued } = pass
+  let changed = false
+  const days = new Set<string>([
+    ...remote.flatMap((record) => (record.rec === 'events' ? [record.period] : [])),
+    ...pass
+      .memory()
+      .filter(isDayEvent)
+      .map((event) => event.dayKey),
+    ...marks.map((mark) => mark.day),
+  ])
+  const marksOf = new Map<string, EventMark[]>()
+  for (const mark of marks) {
+    const list = marksOf.get(mark.day)
+    if (list) list.push(mark)
+    else marksOf.set(mark.day, [mark])
+  }
+  const pagesOf = new Map<string, MemRecord[]>()
+  for (const record of pass.readable) {
+    if (record.rec !== 'events') continue
+    const list = pagesOf.get(record.period)
+    if (list) list.push(record)
+    else pagesOf.set(record.period, [record])
+  }
+  const ownOf = new Map<string, MemRecord>()
+  for (const record of remote)
+    if (record.rec === 'events' && record.by === device && !ownOf.has(record.period))
+      ownOf.set(record.period, record)
+  let index: DayIndex | undefined
+  let done = 0
+  for (const day of days) {
+    if (done > 0 && done % DAYS_PER_TURN === 0) await aTurn()
+    done++
+    const memory = pass.memory()
+    if (index?.of !== memory) index = indexDays(memory)
+    const slice = index.slice(day)
+    const local: MemRecord = {
+      rec: 'events',
+      period: day,
+      by: device,
+      events: [...slice.rows],
+      marks: marksOf.get(day) ?? [],
+    }
+    const events = mergedEvents([...(pagesOf.get(day) ?? []), local])
+    changed = (await pass.merge?.(day, events, slice)) === true || changed
+    const own = ownOf.get(day)
+    const ownIds = new Set(own?.rec === 'events' ? own.events.map((event) => event.id) : [])
+    const ref: PageRef = { rec: 'events', day }
+    const slug = slugOfRef(ref, device)
+    /* a row of this device's that its page lacks; the demo week's history
+       is on no page (DS-1), so it marks none */
+    if (
+      !queued.has(slug) &&
+      events.some((event) => event.by === device && !ownIds.has(event.id) && !isSeedRow(event))
+    )
+      await pass.mark(slug, ref)
+  }
+  return changed
 }
 
 export function createBrainOutbox(deps: BrainSyncDeps): BrainSync {
@@ -518,44 +651,19 @@ export function createBrainOutbox(deps: BrainSyncDeps): BrainSync {
     })
     const marks = await s.eventMarks()
     const queued = new Set((await s.dirty(key)).map((row) => row.slug))
-    let changed = false
-    const days = new Set<string>([
-      ...remote.flatMap((record) => (record.rec === 'events' ? [record.period] : [])),
-      ...deps
-        .memory()
-        .filter(isDayEvent)
-        .map((event) => event.dayKey),
-      ...marks.map((mark) => mark.day),
-    ])
-    for (const day of days) {
-      const local: MemRecord = {
-        rec: 'events',
-        period: day,
-        by: device,
-        events: deps.memory().filter((event) => isDayEvent(event) && event.dayKey === day),
-        marks: marks.filter((mark) => mark.day === day),
-      }
-      const events = mergedEvents([
-        ...readable.filter((record) => record.rec === 'events' && record.period === day),
-        local,
-      ])
-      changed = (await deps.mergeEvents?.(day, events)) === true || changed
-      const own = remote.find(
-        (record) => record.rec === 'events' && record.period === day && record.by === device
-      )
-      const ownIds = new Set(own?.rec === 'events' ? own.events.map((event) => event.id) : [])
-      const ref: PageRef = { rec: 'events', day }
-      const slug = slugOfRef(ref, device)
-      /* a row of this device's that its page lacks; the demo week's history
-         is on no page (DS-1), so it marks none */
-      if (
-        !queued.has(slug) &&
-        events.some((event) => event.by === device && !ownIds.has(event.id) && !isSeedRow(event))
-      ) {
+    let changed = await mergeDays({
+      memory: deps.memory,
+      remote,
+      readable,
+      marks,
+      device,
+      queued,
+      merge: deps.mergeEvents,
+      mark: (slug, ref) => {
         const now = deps.now()
-        await s.mark([dirtyRow(key, slug, ref, now, now + debounceFor(ref))])
-      }
-    }
+        return s.mark([dirtyRow(key, slug, ref, now, now + debounceFor(ref))])
+      },
+    })
 
     const weeks = new Set<string>([
       ...remote.flatMap((record) => (record.rec === 'weekly_summary' ? [record.period] : [])),
@@ -1781,7 +1889,12 @@ export function createBrainOutbox(deps: BrainSyncDeps): BrainSync {
       for (const ref of refs) {
         const page = renderRecord(recordFor(ref, device, deps.now(), retired, memory))
         if (opts.ifChanged) {
-          const there = await deps.brain.getPage(page.slug)
+          /* task 108 (4548): a brain that answers, with neither a page nor
+             page_not_found, never reads as holding the page, so it goes;
+             one that does not answer keeps the rule here, as before */
+          const there = await deps.brain
+            .getPage(page.slug)
+            .catch((err: unknown) => (err instanceof BrainToolError ? null : Promise.reject(err)))
           if (there?.body && recordHash(there.body) === page.hash) continue
         }
         await deps.brain.putRecord(page)

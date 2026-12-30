@@ -17,14 +17,44 @@ use std::{
     },
     time::Duration,
 };
+use hyper_util::{
+    rt::{TokioIo, TokioTimer},
+    service::TowerToHyperService,
+};
 use subtle::ConstantTimeEq;
 
 #[cfg(test)]
 mod tests;
-use tokio::{net::TcpListener, sync::oneshot, task::JoinHandle};
+use tokio::{
+    net::TcpListener,
+    sync::{oneshot, Semaphore},
+    task::JoinHandle,
+};
 
 pub const MAX_BODY_BYTES: usize = 1024 * 1024;
 const DEFAULT_TIMEOUT: Duration = Duration::from_secs(60);
+
+/// What the loopback listener lets one client hold (SEC 4). A local process that opens
+/// sockets and sends nothing is dropped once `header_read` passes, and the listener
+/// holds at most `connections` at once, so a held socket stalls Claude Code's MEW tools
+/// for at most `header_read`. A request that has passed the guard is answered within
+/// the webview's answer time plus `request_margin`: a body still arriving then gets 408.
+#[derive(Clone, Copy, Debug)]
+pub struct ListenLimits {
+    pub header_read: Duration,
+    pub request_margin: Duration,
+    pub connections: usize,
+}
+
+impl Default for ListenLimits {
+    fn default() -> Self {
+        Self {
+            header_read: Duration::from_secs(30),
+            request_margin: Duration::from_secs(10),
+            connections: 32,
+        }
+    }
+}
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -132,6 +162,7 @@ struct AppState {
     bridge: McpBridge,
     forward: Forward,
     port: u16,
+    request_limit: Duration,
 }
 
 pub struct McpServer {
@@ -153,6 +184,17 @@ impl McpServer {
     where
         F: Fn(WebviewRequest) -> Result<(), String> + Send + Sync + 'static,
     {
+        Self::start_with_limits(timeout, ListenLimits::default(), forward).await
+    }
+
+    pub async fn start_with_limits<F>(
+        timeout: Duration,
+        limits: ListenLimits,
+        forward: F,
+    ) -> std::io::Result<Self>
+    where
+        F: Fn(WebviewRequest) -> Result<(), String> + Send + Sync + 'static,
+    {
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await?;
         let port = listener.local_addr()?.port();
         let bridge = McpBridge::new(timeout);
@@ -160,19 +202,11 @@ impl McpServer {
             bridge: bridge.clone(),
             forward: Arc::new(forward),
             port,
+            request_limit: timeout + limits.request_margin,
         };
         let app = router(state);
         let (shutdown, shutdown_rx) = oneshot::channel();
-        let join = tokio::spawn(async move {
-            if let Err(error) = axum::serve(listener, app)
-                .with_graceful_shutdown(async {
-                    let _ = shutdown_rx.await;
-                })
-                .await
-            {
-                eprintln!("mew: local tool server stopped: {error}");
-            }
-        });
+        let join = tokio::spawn(serve(listener, app, limits, shutdown_rx));
         Ok(Self {
             bridge,
             port,
@@ -206,6 +240,49 @@ impl Drop for McpServer {
             let _ = shutdown.send(());
         }
         self.bridge.close_pending();
+    }
+}
+
+/// The accept loop (SEC 4): one connection per slot of `limits.connections`, each with
+/// hyper's header-read timeout, so a socket that sends nothing gives its slot back. At
+/// the cap, a new client waits in the listen queue until a slot is free. Stop ends the
+/// loop and closes the listener.
+async fn serve(
+    listener: TcpListener,
+    app: Router,
+    limits: ListenLimits,
+    mut shutdown: oneshot::Receiver<()>,
+) {
+    let slots = Arc::new(Semaphore::new(limits.connections.max(1)));
+    loop {
+        let slot = tokio::select! {
+            _ = &mut shutdown => return,
+            slot = slots.clone().acquire_owned() => match slot {
+                Ok(slot) => slot,
+                Err(_) => return,
+            },
+        };
+        let stream = tokio::select! {
+            _ = &mut shutdown => return,
+            accepted = listener.accept() => match accepted {
+                Ok((stream, _)) => stream,
+                Err(error) => {
+                    eprintln!("mew: local tool server could not accept a connection: {error}");
+                    tokio::time::sleep(Duration::from_millis(50)).await;
+                    continue;
+                }
+            },
+        };
+        let service = TowerToHyperService::new(app.clone());
+        tokio::spawn(async move {
+            let mut http = hyper::server::conn::http1::Builder::new();
+            http.timer(TokioTimer::new())
+                .header_read_timeout(limits.header_read);
+            let _ = http
+                .serve_connection(TokioIo::new(stream), service)
+                .await;
+            drop(slot);
+        });
     }
 }
 
@@ -280,7 +357,14 @@ async fn guard(
         return transport_error(StatusCode::UNAUTHORIZED, "A valid bearer token is required");
     };
     request.extensions_mut().insert(caller);
-    next.run(request).await
+    // SEC 4: the body arrives and the webview answers within the request's time
+    match tokio::time::timeout(state.request_limit, next.run(request)).await {
+        Ok(response) => response,
+        Err(_) => transport_error(
+            StatusCode::REQUEST_TIMEOUT,
+            "The request did not arrive in time",
+        ),
+    }
 }
 
 async fn handle(
@@ -325,6 +409,10 @@ async fn handle(
         .lock()
         .expect("MCP pending lock")
         .insert(id.clone(), sender);
+    let _entry = PendingEntry {
+        bridge: &state.bridge,
+        id: &id,
+    };
     let request = WebviewRequest {
         id: id.clone(),
         caller,
@@ -332,13 +420,6 @@ async fn handle(
         body,
     };
     if (state.forward)(request).is_err() {
-        state
-            .bridge
-            .inner
-            .pending
-            .lock()
-            .expect("MCP pending lock")
-            .remove(&id);
         return transport_error(
             StatusCode::SERVICE_UNAVAILABLE,
             "The webview is unavailable",
@@ -352,18 +433,24 @@ async fn handle(
             .body(axum::body::Body::from(reply.body))
             .expect("MCP webview response"),
         Ok(Err(_)) => transport_error(StatusCode::SERVICE_UNAVAILABLE, "The webview disconnected"),
-        Err(_) => {
-            state
-                .bridge
-                .inner
-                .pending
-                .lock()
-                .expect("MCP pending lock")
-                .remove(&id);
-            transport_error(
-                StatusCode::GATEWAY_TIMEOUT,
-                "The webview did not answer in time",
-            )
+        Err(_) => transport_error(
+            StatusCode::GATEWAY_TIMEOUT,
+            "The webview did not answer in time",
+        ),
+    }
+}
+
+/// A request's place in `pending`, given up however its handler ends: answered, timed
+/// out, refused by the webview, or cut off by the guard's time limit (SEC 4).
+struct PendingEntry<'a> {
+    bridge: &'a McpBridge,
+    id: &'a str,
+}
+
+impl Drop for PendingEntry<'_> {
+    fn drop(&mut self) {
+        if let Ok(mut pending) = self.bridge.inner.pending.lock() {
+            pending.remove(self.id);
         }
     }
 }
