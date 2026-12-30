@@ -3,12 +3,12 @@
    with their one Check again chip (none on the web).
    Task 195: and each route state, so the card's look can be read from CI's artifact
    (ui-proof-shots-b, claude-plan-access.png): a key above the plan with its offer, after
-   that tap, a key above a token sign-in with its offer, after that tap, a key alone, a
-   gateway with the plan and a gateway with a token. Task 208: and the sign-ins Claude Code
-   reports by name where the route has no words: a token, a Console API key, a key helper
-   and a cloud provider. Each state's words and chips are
-   checked on the page, so the shot shows what the rows pin. It writes to shots/latest
-   (shotsRelDir), so a run leaves the tracked canon as it is. */
+   that tap, a key above a token sign-in with its offer, after that tap, a key alone (with
+   Check again), a gateway with the plan, after the tap with a gateway, and a gateway with
+   a token. Task 208: and the sign-ins Claude Code reports by name where the route has no
+   words: a token, a Console API key, a key helper and a cloud provider. Each state's words
+   and chips are checked on the page, so the shot shows what the rows pin. It writes to
+   shots/latest (shotsRelDir), so a run leaves the tracked canon as it is. */
 import { mkdirSync, readFileSync } from 'node:fs'
 import path from 'node:path'
 import React from 'react'
@@ -91,13 +91,25 @@ try {
       'a key alone',
       { probe: { ...keyAbovePlan, asideMethod: null } },
       ['For your Claude plan, run claude auth login'],
-      [],
+      ['Check again'],
     ],
     [
       'a gateway with the plan',
       { probe: gateway },
-      ['signed in with your Claude plan, through your gateway'],
+      [
+        'signed in with your Claude plan, through your gateway',
+        'billed where that gateway sends them',
+      ],
       [],
+    ],
+    [
+      'after the tap, with a gateway',
+      { probe: { ...setAside, environmentGateway: true }, keysAside: true },
+      [
+        'signed in with your Claude plan, through your gateway',
+        'billed where that gateway sends them',
+      ],
+      ['Use the environment as it is'],
     ],
     [
       'a gateway with a token',

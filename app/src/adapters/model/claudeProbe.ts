@@ -109,6 +109,9 @@ export interface ClaudeRouteView {
   note: string | null
   /** the one chip it offers, or null */
   chip: keyof typeof CLAUDE_ROUTE_CHIPS | null
+  /** the line's step sends the owner to a terminal, so the card keeps Check again beside
+      it, as the signed-out state does */
+  check?: true
 }
 
 /** What the card says of the route, from the probe and the owner's switch. */
@@ -119,8 +122,28 @@ export function claudeRouteView(
   const none: ClaudeRouteView = { said: null, note: null, chip: null }
   if (!probe) return none
   const method = probe.authMethod
+  const tapped = probe.route === 'withoutKeys'
+  /* a gateway in MEW's environment decides where its turns are billed, and MEW cannot see
+     which, so it is said first, after the owner's tap too, with the chip back there (the
+     look by eye, ruled). A cloud provider ranks above it, and is named as itself */
+  if (probe.environmentGateway && method !== 'third_party') {
+    const chip = tapped ? 'back' : null
+    if (isPlanMethod(method))
+      return {
+        said: 'signed in with your Claude plan, through your gateway',
+        note: 'Claude Code here sends its turns through the gateway in ANTHROPIC_BASE_URL, signed in with your Claude plan, and they are billed where that gateway sends them.',
+        chip,
+      }
+    return {
+      said: 'running through your gateway',
+      note: tapped
+        ? 'Claude Code here sends its turns through the gateway in ANTHROPIC_BASE_URL, and they are billed where that gateway sends them.'
+        : 'Claude Code here sends its turns through the gateway in ANTHROPIC_BASE_URL, with the environment MEW starts from as it is, and they are billed where that gateway sends them.',
+      chip,
+    }
+  }
   /* the owner's tap: the two set aside, said as the owner chose, with the chip back */
-  if (probe.route === 'withoutKeys') {
+  if (tapped) {
     if (isPlanMethod(method))
       return {
         said: null,
@@ -145,19 +168,6 @@ export function claudeRouteView(
   }
   /* a cloud provider ranks above every other sign-in, and is named as itself */
   if (method === 'third_party') return none
-  if (probe.environmentGateway) {
-    if (isPlanMethod(method))
-      return {
-        said: 'signed in with your Claude plan, through your gateway',
-        note: 'Claude Code here sends its turns through the gateway in ANTHROPIC_BASE_URL, signed in with your Claude plan, so they count toward your plan.',
-        chip: null,
-      }
-    return {
-      said: 'running through your gateway',
-      note: 'Claude Code here sends its turns through the gateway in ANTHROPIC_BASE_URL, with the environment MEW starts from as it is, and they are billed where that gateway sends them.',
-      chip: null,
-    }
-  }
   /* a key or token in MEW's environment is said whatever the method the status reports
      (review round 3), but for the plan sign-in: where the status reports that, the card
      says the plan as reported */
@@ -175,12 +185,17 @@ export function claudeRouteView(
       note: `${KEY_LINE} Claude Code also holds a token sign-in of its own: to run on it here, MEW sets those two aside for the Claude Code it starts, and your shell and your Claude Code settings stay as they are. ${TOKEN_READINGS}`,
       chip: keysAside ? null : 'own',
     }
+  if (aside)
+    return {
+      said: 'signed in with the key in your environment',
+      note: `${KEY_LINE} With those two set aside, Claude Code here signs in with ${asideWords(aside)}, which ranks above a plan sign-in.`,
+      chip: null,
+    }
   return {
     said: 'signed in with the key in your environment',
-    note: aside
-      ? `${KEY_LINE} With those two set aside, Claude Code here signs in with ${asideWords(aside)}, which ranks above a plan sign-in.`
-      : `${KEY_LINE} For your Claude plan, run claude auth login in a terminal and come back to MEW: MEW then offers to run Claude Code here on your plan.`,
+    note: `${KEY_LINE} For your Claude plan, run claude auth login in a terminal and come back to MEW: MEW then offers to run Claude Code here on your plan.`,
     chip: null,
+    check: true,
   }
 }
 

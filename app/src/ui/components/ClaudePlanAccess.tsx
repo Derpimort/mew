@@ -105,6 +105,12 @@ export function ClaudePlanAccessCard({
   /* task 208: the route's words first, else those for the sign-in Claude Code reports */
   const method = probe?.authMethod
   const note = claudeSignInNote(method, view.note)
+  /* one chip checks again (MEW also checks when its window gets focus back) */
+  const checkChip = onCheck && (
+    <Button variant="chip" size="sm" onClick={onCheck} disabled={checking}>
+      {checking ? 'Checking…' : 'Check again'}
+    </Button>
+  )
   /* task 195: the owner's one chip, the offer of the plan here or the tap back */
   const routeChip = view.chip && (
     <Button
@@ -136,11 +142,7 @@ export function ClaudePlanAccessCard({
           </p>
           {/* the web build has nothing to check; on the desktop, one chip checks again
               (MEW also checks when its window gets focus back) */}
-          {state !== 'web' && onCheck && (
-            <Button variant="chip" size="sm" onClick={onCheck} disabled={checking}>
-              {checking ? 'Checking…' : 'Check again'}
-            </Button>
-          )}
+          {state !== 'web' && checkChip}
           {/* after the owner's tap, the chip back stays while the plan's sign-in is out */}
           {view.chip === 'back' && routeChip}
         </>
@@ -151,6 +153,8 @@ export function ClaudePlanAccessCard({
           </p>
           {note && <p className="rs plan-fix">{codeNote(note)}</p>}
           {routeChip}
+          {/* the line's step sends the owner to a terminal: Check again stays beside it */}
+          {view.check && checkChip}
           {/* the model choice shows once the route can run, so every pick here is one a
               turn can use */}
           <label className="rs plan-model">
