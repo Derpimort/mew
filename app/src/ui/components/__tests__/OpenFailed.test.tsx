@@ -4,12 +4,13 @@
 
 import { describe, expect, it, vi } from 'vitest'
 import { renderToStaticMarkup } from 'react-dom/server'
-import { OPEN_FAILED_LINE, OpenFailed } from '../OpenFailed'
+import { backupLines } from '../../../state/backupLines'
+import { OpenFailed } from '../OpenFailed'
 
 describe('OpenFailed', () => {
   it('says what is safe in one line, with the one tap that tries again', () => {
     const html = renderToStaticMarkup(<OpenFailed onRetry={() => {}} />)
-    expect(html).toContain(OPEN_FAILED_LINE)
+    expect(html).toContain(backupLines.openFailed)
     expect(html).toContain('role="alert"')
     expect(html).toContain('try again now')
   })

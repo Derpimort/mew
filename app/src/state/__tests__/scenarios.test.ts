@@ -3249,7 +3249,7 @@ describe('desktop backup & restore', () => {
 describe('DATA-SAFETY: storage trouble is seen and survived (M5, M6, m2, m5)', () => {
   const drain = () => vi.advanceTimersByTimeAsync(0)
   const HELD =
-    'This device did not take your latest changes just now, so I keep them on screen and try again every half minute.'
+    'Your latest changes are held in this window, and I keep writing them to this device every half minute.'
   const completeDeck = () => {
     const deck = useMew
       .getState()
@@ -3277,7 +3277,7 @@ describe('DATA-SAFETY: storage trouble is seen and survived (M5, M6, m2, m5)', (
     await vi.advanceTimersByTimeAsync(15_000)
     const line = nudges('storage')
     expect(line).toHaveLength(1)
-    expect(line[0].body).toBe(`${HELD} A downloaded copy keeps them safe meanwhile.`)
+    expect(line[0].body).toBe(`${HELD} Keep MEW open, or download a copy now.`)
     expect(line[0].actions!.map((a) => a.label)).toEqual(['download a copy'])
     /* the week on screen is the same throughout */
     expect(useMew.getState().memory.some((e) => e.id === done.id)).toBe(true)
@@ -3291,7 +3291,7 @@ describe('DATA-SAFETY: storage trouble is seen and survived (M5, M6, m2, m5)', (
     fakeDb.refuse.clear()
     await vi.advanceTimersByTimeAsync(30_000)
     expect(fakeDb.memory.has(done.id)).toBe(true)
-    expect(lastMsg().body).toBe('Saved: everything on screen is on this device again.')
+    expect(lastMsg().body).toBe('Saved: everything from this window is on this device now.')
     await drain()
     expect(unsaved()).toEqual([])
   })
@@ -3311,7 +3311,7 @@ describe('DATA-SAFETY: storage trouble is seen and survived (M5, M6, m2, m5)', (
     const line = nudges('storage')
     expect(line).toHaveLength(1)
     expect(line[0].body).toBe(
-      `${HELD} Everything on screen is safe in Documents/MEW/mew-backup.json, written just now.`
+      `${HELD} Everything from this window is safe in Documents/MEW/mew-backup.json, written just now.`
     )
     expect(line[0].actions!.map((a) => a.label)).toEqual(['open the folder'])
     /* the backup carries the lines this device refused */
@@ -3331,7 +3331,7 @@ describe('DATA-SAFETY: storage trouble is seen and survived (M5, M6, m2, m5)', (
     await say('block 1h for spec review today at 15')
     await vi.advanceTimersByTimeAsync(1_000 + 5_000 + 15_000)
     expect(nudges('storage').map((m) => m.body)).toEqual([
-      `${HELD} A downloaded copy keeps them safe meanwhile.`,
+      `${HELD} Keep MEW open, or download a copy now.`,
     ])
   })
 
@@ -3395,7 +3395,9 @@ describe('DATA-SAFETY: storage trouble is seen and survived (M5, M6, m2, m5)', (
     await fresh(TUE(9, 40))
     const week = JSON.stringify(useMew.getState().blocks)
     const said = await useMew.getState().restoreFile('{"blocks":[{"id":"b1","title":"Spec')
-    expect(said).toBe('That file did not open as a MEW backup, so your week stays as it is.')
+    expect(said).toBe(
+      'That file reads as something other than a MEW backup, so your week stays as it is.'
+    )
     expect(await useMew.getState().restoreFile(null)).toBe(said) // a file that did not read
     expect(JSON.stringify(useMew.getState().blocks)).toBe(week)
   })
@@ -3407,7 +3409,7 @@ describe('DATA-SAFETY: storage trouble is seen and survived (M5, M6, m2, m5)', (
     const week = JSON.stringify(useMew.getState().blocks)
     fakeDb.refuse.add('import')
     expect(await useMew.getState().restoreFile(backup)).toBe(
-      'That restore did not go through just now, so your week stays as it is. The file is as it was, ready to try again.'
+      'That restore stopped before it changed anything, so your week stays as it is, and so does the file, ready for another try.'
     )
     expect(JSON.stringify(useMew.getState().blocks)).toBe(week)
     /* and once it goes through, the restore says so in chat */
@@ -3628,7 +3630,7 @@ describe("DS-1: a seeded boot keeps the owner's backup", () => {
     const wait = nudges('restore')
     expect(wait).toHaveLength(1)
     expect(wait[0].body).toBe(
-      'Your backup in Documents/MEW/mew-backup.json is there and did not open just now, so I keep it as it is and write nothing over it. I try it again at the next start.'
+      'Your backup in Documents/MEW/mew-backup.json is there and out of reach just now, so I keep it exactly as it is and try it again at the next start.'
     )
     expect(wait[0].actions!.map((x) => x.label)).toEqual(['try again now'])
 
@@ -3642,11 +3644,11 @@ describe("DS-1: a seeded boot keeps the owner's backup", () => {
     expect(desktopFake.dated.length).toBeGreaterThan(0)
     expect(desktopFake.dated.at(-1)).toContain('spec review')
 
-    /* "try again now" while it still does not open says so, once more */
+    /* "try again now" while it is still out of reach says so, once more */
     act(wait[0], 'retry')
     await vi.waitFor(() =>
       expect(lastMsg().body).toBe(
-        'Documents/MEW/mew-backup.json still did not open, so it stays as it is, and I try it again at the next start.'
+        'Documents/MEW/mew-backup.json is still out of reach, so it stays as it is, and I try it again at the next start.'
       )
     )
 
@@ -3697,7 +3699,7 @@ describe("DS-1: a seeded boot keeps the owner's backup", () => {
     act(nudges('restore')[0], 'accept')
     await vi.waitFor(() =>
       expect(lastMsg().body).toBe(
-        'Documents/MEW/mew-backup.json did not open just now, so this week stays as it is. I keep that file as it is and write nothing over it, and I try it again at the next start.'
+        'Documents/MEW/mew-backup.json is out of reach just now, so this week stays as it is. I keep that file exactly as it is and try it again at the next start.'
       )
     )
     expect(lastMsg().actions!.map((x) => x.label)).toEqual(['try again now'])

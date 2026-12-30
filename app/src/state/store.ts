@@ -320,6 +320,7 @@ import { seed } from './seed'
 import { isSeedRow } from '../domain/seedRow'
 import { printWeek, untouchedSeed } from './seedPrint'
 import { keepWrites, type WriteHooks, type WriteKeeper } from './writeKeeper'
+import { backupLines } from './backupLines'
 import { downloadJson } from '../adapters/download'
 
 /* DATA-SAFETY M5: every write of the owner's data is kept until it lands
@@ -379,21 +380,16 @@ function restoreNudge(body: string, retry = false): ChatMessage {
 
 /** DATA-SAFETY m2: what Settings' restore picker says when a file does not
     come back. A restore is one transaction, so the week stays whole. */
-export const RESTORE_UNREAD = 'That file did not open as a MEW backup, so your week stays as it is.'
-export const RESTORE_FAILED =
-  'That restore did not go through just now, so your week stays as it is. The file is as it was, ready to try again.'
+export const RESTORE_UNREAD = backupLines.restoreUnread
+export const RESTORE_FAILED = backupLines.restoreFailed
 
 /** DATA-SAFETY M5: the one line MEW posts when this device keeps refusing
     its writes: what is safe, and the one tap that keeps a copy. */
 function storageNudge(onDisk: boolean): ChatMessage {
-  const held =
-    'This device did not take your latest changes just now, so I keep them on screen and try again every half minute.'
   return {
     id: uid(),
     role: 'nudge',
-    body: onDisk
-      ? `${held} Everything on screen is safe in ${backupPath()}, written just now.`
-      : `${held} A downloaded copy keeps them safe meanwhile.`,
+    body: backupLines.held(onDisk ? backupPath() : null),
     ts: nowFn(),
     nudgeType: 'storage',
     nudgeLabel: 'saving',
@@ -431,12 +427,7 @@ async function settleKeep(): Promise<'kept' | 'gone' | 'unread' | 'refused'> {
   heldBackup = null // from here the offer reads the kept copy
   if (offered && where) {
     await saveMachineSettings({ backupHold: undefined, backupOffer: fileOf(where) })
-    sayBackup(
-      restoreNudge(
-        `Your earlier backup is kept as ${where}, and this week's backups go on from here. Want me to bring it back?`
-      ),
-      'kept as a dated copy'
-    )
+    sayBackup(restoreNudge(backupLines.keptAndOffered(where)), 'kept as a dated copy')
   } else
     await saveMachineSettings({
       backupHold: undefined,
@@ -2073,8 +2064,7 @@ export const useMew = create<MewState>((set, get) => {
       post([storageNudge(onDisk)])
     })()
   }
-  writeHooks.recovered = () =>
-    post([mewMsg('Saved: everything on screen is on this device again.')])
+  writeHooks.recovered = () => post([mewMsg(backupLines.saved)])
   /* DATA-SAFETY M6: this device's copy was cleared while MEW ran (deleted,
      evicted). Everything the screen holds goes back into it, and one line
      says so; the chat older than the screen's window lives on in the backups
@@ -2090,11 +2080,7 @@ export const useMew = create<MewState>((set, get) => {
     void back(storage.putCaptures(s.captures))
     void back(storage.putMemory(s.memory))
     void back(storage.putChat(s.chat))
-    post([
-      mewMsg(
-        `This device's copy of your week was cleared while MEW was open, so I saved everything on screen into it again: the week, captures, memory, settings and the chat on screen.${isTauri() ? ` Older chat stays in your dated backups in ${backupPath().replace(/\/[^/]+$/, '')}.` : ''}`
-      ),
-    ])
+    post([mewMsg(backupLines.cleared(isTauri() ? backupPath().replace(/\/[^/]+$/, '') : null))])
   })
 
   /* persistence helpers (fire-and-forget; IndexedDB failures must never block the week) */
@@ -8496,22 +8482,13 @@ export const useMew = create<MewState>((set, get) => {
                    offline, a locked file): it stays as it is, nothing is
                    written over it, and it is offered once it opens */
                 await saveMachineSettings({ backupHold: 'keep' })
-                post([
-                  restoreNudge(
-                    `Your backup in ${backupPath()} is there and did not open just now, so I keep it as it is and write nothing over it. I try it again at the next start.`,
-                    true
-                  ),
-                ])
+                post([restoreNudge(backupLines.outOfReachAtStart(backupPath()), true)])
               } else await saveMachineSettings({ backupHold: undefined, backupOffer: undefined })
               return
             }
             heldBackup = json
             const when = (await latestBackupDate()) ?? 'earlier'
-            post([
-              restoreNudge(
-                `found a backup from ${when} in Documents/MEW — want me to bring it back?`
-              ),
-            ])
+            post([restoreNudge(backupLines.offer(when))])
           })()
         }
       } else {
@@ -9976,22 +9953,13 @@ export const useMew = create<MewState>((set, get) => {
               if (!(await hasBackup(file))) {
                 await saveMachineSettings({ backupHold: undefined, backupOffer: undefined })
                 queueBackup()
-                post([
-                  mewMsg(`${backupPath(file)} holds no backup now, so this week stays as it is.`),
-                ])
+                post([mewMsg(backupLines.gone(backupPath(file)))])
                 return
               }
               /* the file is there and did not open just now: it stays as it
                  is, and the offer stays owed until it opens */
               if (latest) await saveMachineSettings({ backupHold: 'keep' })
-              post([
-                restoreNudge(
-                  latest
-                    ? `${backupPath(file)} did not open just now, so this week stays as it is. I keep that file as it is and write nothing over it, and I try it again at the next start.`
-                    : `${backupPath(file)} did not open just now, so this week stays as it is. That file stays as it is.`,
-                  true
-                ),
-              ])
+              post([restoreNudge(backupLines.outOfReach(backupPath(file), latest), true)])
               return
             }
             try {
@@ -10006,11 +9974,7 @@ export const useMew = create<MewState>((set, get) => {
                 ...(latest ? { backupHold: 'keep' as const } : {}),
                 backupOffer: undefined,
               })
-              post([
-                mewMsg(
-                  `That file opened as something other than a MEW backup, so this week stays as it is. The backup stays in ${backupPath(file)}${latest ? ', and I keep a copy of it before I write the next backup' : ''}.`
-                ),
-              ])
+              post([mewMsg(backupLines.otherThanBackup(backupPath(file), latest))])
             }
           })()
           break
@@ -10022,9 +9986,7 @@ export const useMew = create<MewState>((set, get) => {
               /* the offer's backup is a kept copy already, and stays one */
               heldBackup = null
               await saveMachineSettings({ backupOffer: undefined })
-              post([
-                mewMsg(`Starting fresh. Your earlier backup stays kept as ${backupPath(file)}.`),
-              ])
+              post([mewMsg(backupLines.freshStaysKept(backupPath(file)))])
               return
             }
             const json = heldBackup ?? (await readBackup())
@@ -10039,13 +10001,8 @@ export const useMew = create<MewState>((set, get) => {
               heldBackup = null
               await saveMachineSettings({ backupHold: undefined })
               queueBackup()
-              post([mewMsg(`Starting fresh. Your earlier backup is kept as ${where}.`)])
-            } else
-              post([
-                mewMsg(
-                  `Starting fresh. Your earlier backup stays in ${backupPath()}, and I keep a copy of it before I write the next backup.`
-                ),
-              ])
+              post([mewMsg(backupLines.freshKeptAs(where))])
+            } else post([mewMsg(backupLines.freshCopyNext(backupPath()))])
           })()
           break
         }
@@ -10057,40 +10014,23 @@ export const useMew = create<MewState>((set, get) => {
               const json = await readBackup(file)
               if (json !== null) {
                 heldBackup = json
-                post([restoreNudge(`${backupPath(file)} opened. Want me to bring it back?`)])
+                post([restoreNudge(backupLines.opened(backupPath(file)))])
               } else if (await hasBackup(file))
-                post([
-                  restoreNudge(
-                    `${backupPath(file)} still did not open, so it stays as it is.`,
-                    true
-                  ),
-                ])
+                post([restoreNudge(backupLines.stillOutOfReach(backupPath(file), false), true)])
               else {
                 await saveMachineSettings({ backupOffer: undefined })
-                post([
-                  mewMsg(`${backupPath(file)} holds no backup now, so this week stays as it is.`),
-                ])
+                post([mewMsg(backupLines.gone(backupPath(file)))])
               }
               return
             }
             const kept = await settleKeep()
             if (kept === 'unread')
-              post([
-                restoreNudge(
-                  `${backupPath()} still did not open, so it stays as it is, and I try it again at the next start.`,
-                  true
-                ),
-              ])
+              post([restoreNudge(backupLines.stillOutOfReach(backupPath(), true), true)])
             else if (kept === 'refused')
               /* it opens; the copy waits for the disk, and the offer does not */
-              post([
-                restoreNudge(
-                  `${backupPath()} opened. Want me to bring it back? Until then it stays as it is, and I keep a copy of it before I write the next backup.`
-                ),
-              ])
+              post([restoreNudge(backupLines.openedCopyWaits(backupPath()))])
             else {
-              if (kept === 'gone')
-                post([mewMsg(`${backupPath()} holds no backup now, so this week stays as it is.`)])
+              if (kept === 'gone') post([mewMsg(backupLines.gone(backupPath()))])
               queueBackup()
             }
           })()
