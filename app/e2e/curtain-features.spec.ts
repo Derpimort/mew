@@ -131,6 +131,9 @@ async function settledReference(browser: Browser): Promise<Look[]> {
 }
 
 test.describe("PERF 26: Motion's features load once the boot curtain has lifted", () => {
+  /* two visits each, and the refused case a third for its reference */
+  test.describe.configure({ timeout: 60_000 })
+
   test('held for 2 s: at the lift + 100 ms the first screen is in its final look and takes a tap', async ({
     page,
   }) => {

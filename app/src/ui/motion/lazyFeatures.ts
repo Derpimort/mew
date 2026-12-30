@@ -14,7 +14,9 @@
    features land, and a cold element already sits on it.
 
    A failed load clears the cache, so the next caller tries again. LazyMotion
-   ignores the failure, and the app keeps working without its animations. */
+   keeps no catch, so the app's one is handed a promise that stays pending
+   instead (loadMotionFeaturesAfterCurtain): nothing is raised, every `m`
+   component keeps rendering cold, and the app works without its animations. */
 
 import { useState } from 'react'
 import type { FeatureBundle } from 'motion/react'
@@ -54,9 +56,11 @@ export function curtainLifted(): void {
   lift()
 }
 
-/** The app's LazyMotion features: domAnimation, once the boot curtain has lifted. */
+/** The app's LazyMotion features: domAnimation, once the boot curtain has
+    lifted. LazyMotion keeps no catch, so a load that fails leaves this
+    pending instead of raising: the app keeps its final looks without them. */
 export function loadMotionFeaturesAfterCurtain(): Promise<FeatureBundle> {
-  return lifted.then(loadMotionFeatures)
+  return lifted.then(loadMotionFeatures).catch(() => new Promise<FeatureBundle>(() => {}))
 }
 
 /** domMax (drag and layout as well), for a LazyMotion around the one component that drags. */
