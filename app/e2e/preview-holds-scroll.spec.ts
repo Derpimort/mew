@@ -89,14 +89,18 @@ async function open(page: Page) {
   )
 }
 
-/** enough lines that the log scrolls, then one chip whose preview adds an hour at noon today */
+/** enough lines that the log scrolls, then one chip whose preview adds an hour at noon today.
+    All in one task, so the log grows once and the follow takes its end once. Posted one call
+    apart (a few ms each, under a frame), the follow's own scroll event lands after two more rows
+    have grown the log past its 80 px "near the end", and the view lets go of the end. */
 async function chatWithChip(page: Page) {
-  for (let i = 1; i <= 14; i += 1)
-    await say(page, `line ${i}: a few words, so the chat runs past its window and scrolls.`)
   await page.evaluate((label) => {
+    const hooks = window as unknown as Hooks
+    for (let i = 1; i <= 14; i += 1)
+      hooks.__mewSay?.(`line ${i}: a few words, so the chat runs past its window and scrolls.`)
     const d = new Date()
     const day = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
-    ;(window as unknown as Hooks).__mewSayChoices?.(
+    hooks.__mewSayChoices?.(
       [
         {
           label,
