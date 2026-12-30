@@ -56,7 +56,12 @@ import { keySetupView } from '../components/apiKeySetup'
 import SimpleGraph from '../react-bits/simple-graph'
 import { PlannableHoursField } from '../components/PlannableHoursField'
 import { plannableOf } from '../../domain/plannable'
-import { reasoningNote, webResearchNote } from '../../adapters/model/contract'
+import {
+  REMOTE_OFFERS,
+  REMOTE_ORIGIN,
+  reasoningNote,
+  webResearchNote,
+} from '../../adapters/model/contract'
 import { searchRefusalsVersion, subscribeSearchRefusals } from '../../adapters/model/searchRefusals'
 import { ChatGptPlanAccess } from '../components/PlanAccess'
 import { ClaudePlanAccess } from '../components/ClaudePlanAccess'
@@ -1507,10 +1512,7 @@ export function PrivacyModelCard() {
       {settings.modelLocation === 'remote' && (
         <SetRow t="Remote brain" s="Either way the key is yours and stays on-device.">
           <Segc
-            options={[
-              { id: 'anthropic', label: 'Anthropic' },
-              { id: 'openai', label: 'OpenAI' },
-            ]}
+            options={REMOTE_OFFERS.map(({ id, label }) => ({ id, label }))}
             value={provider}
             onChange={(id) => {
               updateSettings({ remoteProvider: id as 'anthropic' | 'openai' })
@@ -1583,10 +1585,7 @@ export function PrivacyModelCard() {
         />
       </SetRow>
       {!planSelected && (
-        <SetRow
-          t="Bring your own key"
-          s={`Sent only to ${provider === 'openai' ? 'api.openai.com' : 'api.anthropic.com'}.`}
-        >
+        <SetRow t="Bring your own key" s={`Sent only to ${new URL(REMOTE_ORIGIN[provider]).host}.`}>
           {keySetupView(activeKey, editingKey) === 'edit' ? (
             <span className="keyfield">
               <input
