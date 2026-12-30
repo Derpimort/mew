@@ -5,12 +5,21 @@
    saved by the tap. Where the serve key row is not shown (the brain off, or
    the built-in one), the brain row says where the key goes and that it waits
    until a reload. The store's side is state/__tests__/keys-held-194.test.ts.
+
+   Review Y1-Y3 (headless: the fields are plain functions of their props, so
+   a row calls one and drives its handlers, as OpenFailed.test.tsx does): the
+   waiting line names what Settings shows; an offered key is a draft until
+   its field's own save act (Enter or "save" for the serve key, a passing
+   test in the key setup); Escape, leaving the field and closing the setup
+   keep the key that is stored, and a decline writes no blank.
    Keys are built at run time from parts, so no literal key shape sits in the
    repo for a secret scanner to stop a push. */
 import { renderToStaticMarkup } from 'react-dom/server'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { DEFAULT_SETTINGS, type Settings } from '../../../domain/types'
 import { useMew } from '../../../state/store'
+import { OfferedKeySetup, OfferedServeKey } from '../../components/KeyOfferFields'
+import { BRAIN_KEY_WAITS, saveOfferedServeKey } from '../../components/keyOffer'
 import { SettingsPage } from '../SettingsPage'
 
 /* the positive-voice ratchet's negation pattern (positive-voice.test.ts) */
@@ -38,8 +47,7 @@ vi.mock('../../../state/store', async (importOriginal) => {
 const ANTHROPIC = ['sk', 'ant', 'api03', 'Q7xr2Lm9'.repeat(6)].join('-')
 const OPENAI = ['sk', 'proj', 'a1B2c3D4'.repeat(5)].join('-')
 const BRAIN = ['gbrain', '9f3c1e7a'.repeat(4)].join('_')
-const WAITS =
-  "Your brain's serve key goes here once serve mode is on; the key waits here until you reload."
+const WAITS = BRAIN_KEY_WAITS
 
 const text = (html: string) =>
   html
@@ -54,8 +62,21 @@ function settingsWith(keyOffer: string | null, settings: Partial<Settings> = {})
   return renderToStaticMarkup(<SettingsPage />)
 }
 
+const realUpdate = useMew.getState().updateSettings
 afterEach(() => {
-  useMew.setState({ keyOffer: null, settings: DEFAULT_SETTINGS })
+  useMew.setState({ keyOffer: null, settings: DEFAULT_SETTINGS, updateSettings: realUpdate })
+})
+
+/* a React element's tree, walked without rendering: the field's own elements */
+type El = { type: unknown; props: Record<string, unknown> }
+const isEl = (x: unknown): x is El => !!x && typeof x === 'object' && 'props' in x
+const walk = (x: unknown): El[] => (isEl(x) ? [x, ...[x.props.children].flat().flatMap(walk)] : [])
+const call = (el: El | undefined, handler: string, ...args: unknown[]) =>
+  (el?.props[handler] as ((...a: unknown[]) => void) | undefined)?.(...args)
+/* a submit event whose form holds the field's draft */
+const submitOf = (draft: string) => ({
+  preventDefault: () => {},
+  currentTarget: { elements: { namedItem: () => ({ value: draft }) } },
 })
 
 describe('task 194: "use it as my key" opens Settings with the key filled in', () => {
@@ -92,5 +113,100 @@ describe('task 194: "use it as my key" opens Settings with the key filled in', (
     const html = settingsWith(null)
     expect(text(html)).not.toContain('Paste & test')
     expect(text(html)).not.toContain(WAITS)
+  })
+})
+
+describe('task 194 review Y1: the waiting line names what Settings shows', () => {
+  it('names the Serve key row and the Brain row with its My gbrain and Supabase modes, each on screen', () => {
+    for (const name of ['Serve key', 'Brain', 'My gbrain', 'Supabase'])
+      expect(BRAIN_KEY_WAITS, name).toContain(name)
+    expect(BRAIN_KEY_WAITS).not.toMatch(/serve mode/i)
+    expect(BRAIN_KEY_WAITS).not.toMatch(NEGATION)
+    /* each name is one Settings shows */
+    const html = text(settingsWith(null, { brainEnabled: true, brainMode: 'endpoint' }))
+    for (const name of ['Serve key', 'Brain', 'My gbrain', 'Supabase'])
+      expect(html, name).toContain(name)
+  })
+})
+
+describe('task 194 review Y2: an offered serve key is a draft until its field saves it', () => {
+  const updateSettings = vi.fn()
+  beforeEach(() => {
+    updateSettings.mockClear()
+    useMew.setState({ keyOffer: BRAIN, updateSettings })
+  })
+  const field = () => OfferedServeKey({ offered: BRAIN }) as unknown as El
+  const input = () => walk(field()).find((e) => e.type === 'input')
+
+  it('the field opens with the offered key as its draft', () => {
+    expect(input()?.props.defaultValue).toBe(BRAIN)
+  })
+
+  it('Escape keeps the stored key, and the offer settles', () => {
+    call(input(), 'onKeyDown', { key: 'Escape', preventDefault: () => {} })
+    expect(updateSettings).not.toHaveBeenCalled()
+    expect(useMew.getState().keyOffer).toBeNull()
+  })
+
+  it('leaving the field (a blur, as closing Settings or leaving the page brings) writes nothing, and the draft waits', () => {
+    call(input(), 'onBlur', { target: { value: BRAIN }, currentTarget: { value: BRAIN } })
+    expect(updateSettings).not.toHaveBeenCalled()
+    expect(useMew.getState().keyOffer).toBe(BRAIN)
+  })
+
+  it('the field’s own save act (Enter, or its save button) saves the draft, and the offer settles', () => {
+    const form = field()
+    expect(form.type).toBe('form')
+    expect(walk(form).some((e) => e.props.type === 'submit')).toBe(true)
+    call(form, 'onSubmit', submitOf(BRAIN))
+    expect(updateSettings).toHaveBeenCalledTimes(1)
+    expect(updateSettings).toHaveBeenCalledWith({ brainToken: BRAIN })
+    expect(useMew.getState().keyOffer).toBeNull()
+  })
+
+  it('a blank draft saved is a decline: the stored key stays, and the offer settles', () => {
+    saveOfferedServeKey('   ')
+    expect(updateSettings).not.toHaveBeenCalled()
+    expect(useMew.getState().keyOffer).toBeNull()
+  })
+})
+
+describe('task 194 review Y3: the key setup offer’s onDone and onClose', () => {
+  const updateSettings = vi.fn()
+  beforeEach(() => updateSettings.mockClear())
+  const setupFor = (key: string) => {
+    useMew.setState({ keyOffer: key, updateSettings })
+    return OfferedKeySetup({ offer: key, settings: DEFAULT_SETTINGS }) as unknown as El | null
+  }
+
+  it.each([
+    ['anthropic', ANTHROPIC, { anthropicKey: ANTHROPIC }],
+    ['openai', OPENAI, { openaiKey: OPENAI }],
+  ] as const)(
+    '%s: onDone (a passing test) saves the tested key in its own field, and the offer settles',
+    (provider, key, saved) => {
+      const setup = setupFor(key)!
+      expect(setup.props).toMatchObject({ provider, initialStep: 2, initialKey: key })
+      call(setup, 'onDone', key)
+      expect(updateSettings).toHaveBeenCalledTimes(1)
+      expect(updateSettings).toHaveBeenCalledWith(saved)
+      expect(useMew.getState().keyOffer).toBeNull()
+    }
+  )
+
+  it.each([
+    ['anthropic', ANTHROPIC],
+    ['openai', OPENAI],
+  ] as const)(
+    '%s: onClose (Escape, the close button, a tap outside) keeps the stored key, and the offer settles',
+    (_provider, key) => {
+      call(setupFor(key)!, 'onClose')
+      expect(updateSettings).not.toHaveBeenCalled()
+      expect(useMew.getState().keyOffer).toBeNull()
+    }
+  )
+
+  it('a brain key opens no key setup: it goes to the serve key row', () => {
+    expect(setupFor(BRAIN)).toBeNull()
   })
 })

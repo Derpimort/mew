@@ -54,6 +54,8 @@ import { reloadMew } from '../../state/reloadMew'
 import { writesSettled } from '../../state/pendingWrites'
 import { memoryConsole } from '../../domain/console'
 import { ApiKeySetupFlow } from '../components/ApiKeySetupFlow'
+import { OfferedKeySetup, OfferedServeKey } from '../components/KeyOfferFields'
+import { BRAIN_KEY_WAITS } from '../components/keyOffer'
 import { keySetupView } from '../components/apiKeySetup'
 import SimpleGraph from '../react-bits/simple-graph'
 import { PlannableHoursField } from '../components/PlannableHoursField'
@@ -1443,12 +1445,6 @@ const SIDECAR_STATE: Record<
   },
 }
 
-/* SEC (task 194): a brain key held from the chat box, while its row is hidden */
-const BRAIN_KEY_WAITS =
-  "Your brain's serve key goes here once serve mode is on; the key waits here until you reload."
-/* the offer settles once the owner saves the key or closes its setup */
-const settleKeyOffer = () => useMew.setState({ keyOffer: null })
-
 export function PrivacyModelCard() {
   const settings = useMew((s) => s.settings)
   const updateSettings = useMew((s) => s.updateSettings)
@@ -1820,17 +1816,18 @@ export function PrivacyModelCard() {
           t="Serve key"
           s="Sent only to your gbrain serve (Authorization: Bearer). Stays on this device — backups never carry it. Blank is fine for a local, unauthed serve."
         >
-          {editingBrainToken || brainOffer ? (
+          {brainOffer ? (
+            <OfferedServeKey offered={brainOffer} />
+          ) : editingBrainToken ? (
             <span className="keyfield">
               <input
                 autoFocus
                 type="password"
                 placeholder="serve API key"
-                defaultValue={brainOffer ?? settings.brainToken}
+                defaultValue={settings.brainToken}
                 onBlur={(e) => {
                   updateSettings({ brainToken: e.target.value.trim() })
                   setEditingBrainToken(false)
-                  if (brainOffer) settleKeyOffer()
                 }}
                 onKeyDown={(e) => {
                   if (e.key === 'Enter') (e.target as HTMLInputElement).blur()
@@ -1940,19 +1937,7 @@ export function PrivacyModelCard() {
           }}
         />
       )}
-      {keyOffer && offeredTo && offeredTo !== 'brain' && (
-        <ApiKeySetupFlow
-          provider={offeredTo}
-          model={offeredTo === 'openai' ? settings.openaiModel : settings.anthropicModel}
-          initialStep={2}
-          initialKey={keyOffer}
-          onClose={settleKeyOffer}
-          onDone={(key) => {
-            updateSettings(offeredTo === 'openai' ? { openaiKey: key } : { anthropicKey: key })
-            settleKeyOffer()
-          }}
-        />
-      )}
+      {keyOffer && <OfferedKeySetup offer={keyOffer} settings={settings} />}
     </div>
   )
 }

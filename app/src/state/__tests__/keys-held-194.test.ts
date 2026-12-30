@@ -57,9 +57,14 @@ const ANTHROPIC = ['sk', 'ant', 'api03', run('Q7xr2Lm9', 6)].join('-')
 const OPENAI_PROJECT = ['sk', 'proj', run('a1B2c3D4', 5)].join('-')
 const OPENAI = ['sk', run('Zp4q8Wn2', 6)].join('-')
 const BRAIN = ['gbrain', run('9f3c1e7a', 4)].join('_')
+/* a Claude sign-in token's shape (claude setup-token): sk-ant-oat01-, and
+   since Claude Code 2.1.332 sk-ant-oat02- as well */
+const SIGN_IN_TOKEN = (n: '01' | '02') => ['sk', 'ant', `oat${n}`, run('Q7xr2Lm9', 6)].join('-')
 
 const HELD = 'That looks like a key, so I kept it out of chat and your backups.'
 const GONE = 'That key left with the reload; paste it again whenever you like.'
+const SIGN_IN =
+  'That looks like a Claude sign-in token, which belongs to Claude Code, so I kept it out of chat and your backups.'
 /* the positive-voice ratchet's negation pattern (positive-voice.test.ts) */
 const NEGATION = /\b(never|not|no|without|nothing|neither|nor|cannot)\b|\w+n't/i
 const AT = new Date(2026, 11, 30, 9, 40)
@@ -331,5 +336,39 @@ describe('task 194: one prefix list for the logger and the chat', () => {
     await say(`what is ${short}?`)
     expect(held()).toBeUndefined()
     expect(st().chat.some((m) => m.body === `what is ${short}?`)).toBe(true)
+  })
+})
+
+describe('task 194: a Claude sign-in token is held, and stays Claude Code’s (the ruling on setup-token)', () => {
+  it.each(['01', '02'] as const)(
+    'sk-ant-oat%s: held before any write, with its own line and "send it as typed" alone',
+    async (n) => {
+      const { st, say, kept } = await boot()
+      const token = SIGN_IN_TOKEN(n)
+      await say(`my token is ${token}`)
+      expect(kept()).not.toContain(token)
+      const line = st().chat.findLast((m) => m.body === SIGN_IN)
+      expect(line).toBeDefined()
+      expect(line!.choices!.map((c) => c.label)).toEqual(['send it as typed'])
+      expect(SIGN_IN).not.toMatch(NEGATION)
+      expect(st().keyOffer).toBeNull()
+      expect(st().page).not.toBe('settings')
+    }
+  )
+
+  it('"send it as typed" on its line sends the same line once', async () => {
+    const { st, say, pick } = await boot()
+    const line = `note ${SIGN_IN_TOKEN('01')} for later`
+    await say(line)
+    const held = st().chat.findLast((m) => m.body === SIGN_IN)
+    expect(held).toBeDefined()
+    await pick('send it as typed', held!.id)
+    expect(st().chat.filter((m) => m.role === 'user' && m.body === line)).toHaveLength(1)
+  })
+
+  it('an API key keeps its two chips', async () => {
+    const { say, held } = await boot()
+    await say(ANTHROPIC)
+    expect(held()!.choices!.map((c) => c.label)).toEqual(['use it as my key', 'send it as typed'])
   })
 })
