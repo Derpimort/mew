@@ -47,12 +47,6 @@ export function parseDurationValue(value: string): number | null {
   return null
 }
 
-/** A name that is work itself: the word work (deep work, work stop; never
-    paperwork or housework) or a plain work word (rulings 4340 and 4386). The
-    one list for a standing time's work days here and the life tags (task 103). */
-export const WORK_NAME =
-  /\b(work|meetings?|sync|standups?|stand-ups?|reviews?|1:1s?|one-on-ones?|emails?|inbox|clients?|code|coding)\b/i
-
 /** Every placement field the resolver can fill. Title is the match key, passed
     separately — this is only what the resolver reads and fills. `windowFirm` is
     an OUTPUT: set when the resolved window is firm (a confirmed rule chose it),

@@ -8,7 +8,14 @@
    and a packed day may still force an off-window meal — the scorer only
    makes that a named last resort, never a silent preference. */
 
-import type { Block, PrefPayload, ScaffoldMealId, ScaffoldMealPlan, Tag } from './types'
+import type {
+  Block,
+  PlannableHours,
+  PrefPayload,
+  ScaffoldMealId,
+  ScaffoldMealPlan,
+  Tag,
+} from './types'
 import type { PlacementNote } from './preview'
 import { parseTimeValue, resolveTaskSpec, type LearnedRule } from './prefs'
 import { fmtTime } from './time'
@@ -335,6 +342,9 @@ export function scaffoldDay(
     learned?: LearnedRule[]
     meals: Record<ScaffoldMealId, ScaffoldMealPlan>
     nowMin: number
+    /** the owner's own day, where a said meal time looks for room past its
+        window (round 2 of #298); the classic day when absent */
+    hours?: PlannableHours
   }
 ): ScaffoldPlacement[] {
   const prefs = opts.prefs ?? []
@@ -367,14 +377,15 @@ export function scaffoldDay(
        exactly that time; the Settings window holds the rest */
     const rule = prefs.find((p) => p.kind === 'time-default' && mealClassOf(p.match) === meal)
     const at = rule ? parseTimeValue(rule.value) : null
+    const day = opts.hours ?? CLASSIC_DAY
     const held = blocksForDay(working, todayKey).filter(
       (b) => b.status !== 'rolled' && !isAllDay(b)
     )
     const free = (s: number) =>
       s >= opts.nowMin && !held.some((b) => b.startMin < s + durationMin && b.endMin > s)
     /* when something holds the said time, the nearest room on either side of
-       it, inside the meal's window first, then inside the classic day (round
-       of #298, check 5) */
+       it, inside the meal's window first, then over the owner's own day, both
+       sides (round of #298, check 5, and its second round) */
     const nearest = (lo: number, hi: number) => {
       let pick: number | null = null
       for (let s = Math.ceil(lo / 5) * 5; s + durationMin <= hi; s += 5)
@@ -386,8 +397,7 @@ export function scaffoldDay(
         ? null
         : free(at)
           ? at
-          : (nearest(plan.startMin, plan.endMin) ??
-            nearest(CLASSIC_DAY.startMin, CLASSIC_DAY.endMin))
+          : (nearest(plan.startMin, plan.endMin) ?? nearest(day.startMin, day.endMin))
     const best =
       near != null
         ? { startMin: near }

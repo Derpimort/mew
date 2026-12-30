@@ -194,14 +194,19 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   60 min" and ranked first is now in "plan my day", "propose tomorrow" and "plan <weekday>" at
   5:45–6:45, and the reply that completes it says so ("So I hold 5:45 for fitness each day"). A
   taught time with a length stands like this once the thing matters to you: it is in your
-  priorities, you said it stays put, or it has a budget. A work thing stands Monday to Friday, a
-  budget keeps to its days and its count, and letting go of one of its parts says the daily hold has
-  ended, with the blocks already placed left where they are. With a day that begins at 8:00 the
+  priorities, you said it stays put, or it has a budget. A work thing stands on your work days and
+  the rest of your life every day, and the reply says which ("So I hold 14:00 for sprint planning on
+  your work days"). A thing is work when you put it in your work area, else by its name: gaming,
+  partner time, personal time, paperwork, housework and chores are life, and fitness,
+  workout, exercise and training are health, wherever MEW reads a block's kind. A budget keeps to its
+  days and its count, and letting go of one of its parts says the daily hold has ended, with the
+  blocks already placed left where they are. With a day that begins at 8:00 the
   proposal says so, and "start my day at 5:45" is one tap away: the tap keeps the proposal's shapes
   ready to pick, and "undo that" puts the old start back. When something already holds 5:45, the
   reply says what holds it and offers the nearest free hour in one tap. Dinner taught at 18:45 is
   proposed at 18:45, and when the evening holds something then, dinner takes the nearest free hour
-  on either side, inside your dinner window first, and the line says where it went and why. The time
+  on either side, inside your dinner window first and then anywhere in your day, and the line names
+  where it went and what holds 18:45, with its hours. The time
   a proposal says is left to spare counts everything that shape places, meals and breathers
   included. A meeting that runs past your work stop is named in the day's proposal, with what waits
   for it.

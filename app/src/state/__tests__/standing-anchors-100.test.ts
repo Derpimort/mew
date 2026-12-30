@@ -260,3 +260,31 @@ describe('round of #298: what a real morning trips on', () => {
     expect(offer.choices!.find((c) => c.id.startsWith('day-room-'))!.label).toBe('fitness at 6:30')
   })
 })
+
+/* Round 2 of #298, item 10: one source says whether a thing is work (the
+   owner's word, else the root tag), and the receipt names the days it holds. */
+describe('round 2 of #298: work days and every day, from one source', () => {
+  const on = (dayKey: string, title: RegExp) =>
+    useMew
+      .getState()
+      .blocks.filter((b) => b.dayKey === dayKey && title.test(b.title))
+      .map((b) => [b.startMin, b.endMin])
+
+  it('sprint planning (stays put) holds work days and gaming (stays put) every day, and each receipt says which', async () => {
+    await boot(at(0, 5, 30))
+    await say('remember that sprint planning is always at 14:00')
+    await say('remember that sprint planning takes 60 min')
+    await say('remember that sprint planning stays put')
+    expect(mew().at(-1)!.body).toContain('So I hold 14:00 for sprint planning on your work days.')
+    await say('remember that gaming is always at 21:00')
+    await say('remember that gaming takes 60 min')
+    await say('remember that gaming stays put')
+    expect(mew().at(-1)!.body).toContain('So I hold 21:00 for gaming each day.')
+    await say('plan friday')
+    expect(on(addDaysKey(MON, 4), /sprint planning/i)).toEqual([[840, 900]])
+    expect(on(addDaysKey(MON, 4), /gaming/i)).toEqual([[1260, 1320]])
+    await say('plan saturday')
+    expect(on(addDaysKey(MON, 5), /sprint planning/i)).toEqual([])
+    expect(on(addDaysKey(MON, 5), /gaming/i)).toEqual([[1260, 1320]])
+  })
+})

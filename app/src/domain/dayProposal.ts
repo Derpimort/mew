@@ -299,6 +299,7 @@ function resolve(
       learned: ctx.learned,
       meals: ctx.meals,
       nowMin: today ? ctx.nowMin : 0,
+      hours: ctx.hours,
     })
     for (const m of meals) {
       /* a meal time said once is the meal's time; elsewhere, the line says
@@ -308,12 +309,21 @@ function resolve(
         cls && prefs.find((x) => x.kind === 'time-default' && mealClassOf(x.match) === cls)
       const at = rule ? parseTimeValue(rule.value) : null
       if (at != null && m.startMin !== at) {
-        const by = working.find(
-          (b) => b.dayKey === dayKey && b.startMin < at + m.durationMin && b.endMin > at
-        )
+        /* each holder of the said span, by its own span (round 2 of #298) */
+        const by = working
+          .filter(
+            (b) =>
+              b.dayKey === dayKey &&
+              b.status !== 'rolled' &&
+              !isAllDay(b) &&
+              b.startMin < at + m.durationMin &&
+              b.endMin > at
+          )
+          .sort((a, b) => a.startMin - b.startMin)
+          .map((b) => `${b.title} holds ${fmtTime(b.startMin)}–${fmtTime(b.endMin)}`)
         notes.push({
           kind: 'window',
-          text: `${m.title.toLowerCase()} sits at ${fmtTime(m.startMin)}, the nearest room to your ${fmtTime(at)}${by ? `; ${by.title} holds ${fmtTime(at)}` : ''}`,
+          text: `${m.title.toLowerCase()} sits at ${fmtTime(m.startMin)}, the nearest room to your ${fmtTime(at)}${by.length ? `; ${by.join(' and ')}` : ''}`,
         })
       }
       add({

@@ -3,7 +3,8 @@
    store reads), so none of it rides in the main chunk. */
 
 import { normTitle } from './insights'
-import { matchesPref, parseDurationValue, parseTimeValue, WORK_NAME } from './prefs'
+import { workThing } from './parse'
+import { matchesPref, parseDurationValue, parseTimeValue } from './prefs'
 import { addDaysKey, dayKey as keyOf, fmtTime, fromDayKey, mondayOf } from './time'
 import type { Block, Dow, PrefPayload, PrefSpec } from './types'
 
@@ -15,7 +16,7 @@ type BudgetSpec = Extract<PrefSpec, { t: 'budget' }>
     priorities, they said it stays put, or it has a budget. A taught time with
     a length becomes a standing time only with one of these; without, it stays
     the default for the next time that thing is placed. `work` is a work
-    thing: its priority's area is work, or its name is (WORK_NAME). */
+    thing (`workThing`: the owner's area for it, else its root tag). */
 export interface Weight {
   priority: boolean
   stays: boolean
@@ -30,8 +31,7 @@ export function weightOf(match: string, prefs: readonly PrefPayload[]): Weight |
   const b = prefs.find((x) => same(x) && x.spec?.t === 'budget')?.spec
   const budget = b?.t === 'budget' ? b : null
   if (!ranked && !stays && !budget) return null
-  const area = ranked?.spec?.t === 'priority' ? ranked.spec.tag : undefined
-  return { priority: !!ranked, stays, budget, work: area ? area === 'work' : WORK_NAME.test(match) }
+  return { priority: !!ranked, stays, budget, work: workThing(match, prefs) }
 }
 
 /** The week's goal of a budget: its target, else its floor, else its cap. */
@@ -107,7 +107,7 @@ export function standingTimes(prefs: readonly PrefPayload[]): StandingTimes {
       out.set(p.match.trim().toLowerCase(), {
         match: p.match,
         at: fmtTime(p.spec.atMin),
-        days: w.budget ? 'on the days its budget asks' : w.work ? 'each work day' : 'each day',
+        days: w.budget ? 'on the days its budget asks' : w.work ? 'on your work days' : 'each day',
       })
   }
   return out
@@ -132,7 +132,7 @@ export function standingChange(before: StandingTimes, after: StandingTimes): str
     the budget when one bounds the days, else the priority, else "stays put". */
 export function standingLine(match: string, atMin: number, w: Weight): string {
   const at = fmtTime(atMin)
-  const each = w.work ? 'each work day' : 'each day'
+  const each = w.work ? 'on your work days' : 'each day'
   if (w.budget) {
     const goal = goalOf(w.budget)
     const amount =

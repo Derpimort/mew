@@ -10,7 +10,8 @@ import type { Block, PrefPayload, PrefSpec } from '../types'
 import { DEFAULT_SUSTENANCE_MEALS } from '../types'
 import { proposeDay, type DayCtx } from '../dayProposal'
 import { fitCheck } from '../fit'
-import { asPlannerPrefs } from '../standing'
+import { asPlannerPrefs, standingChange, standingTimes } from '../standing'
+import { inferTag, workThing } from '../parse'
 import { priorityPref } from '../planPrefs'
 import { addDaysKey } from '../time'
 
@@ -187,7 +188,7 @@ describe("task 100 (3): a meal time said once is the meal's time", () => {
        piece say the same */
     expect(at(p.recommended.pieces, 'dinner')).toEqual([[19 * 60 + 30, 20 * 60 + 30]])
     expect(p.recommended.preview.notes.map((n) => n.text)).toContain(
-      'dinner sits at 19:30, the nearest room to your 18:45; Client call holds 18:45'
+      'dinner sits at 19:30, the nearest room to your 18:45; Client call holds 18:30–19:30'
     )
   })
 
@@ -200,8 +201,56 @@ describe("task 100 (3): a meal time said once is the meal's time", () => {
     )!
     expect(at(p.recommended.pieces, 'dinner')).toEqual([[17 * 60, 18 * 60]])
     expect(p.recommended.preview.notes.map((n) => n.text)).toContain(
-      'dinner sits at 17:00, the nearest room to your 18:45; Team sync holds 18:45'
+      'dinner sits at 17:00, the nearest room to your 18:45; Team sync holds 18:00–21:00'
     )
+  })
+
+  /* round 2 of #298 (item 9, reviewer-gate on 05d8435): past a full window the
+     room is looked for over the owner's own day on BOTH sides of the taught
+     time, and each holder is named by its own span */
+  it('with the window full on both sides, dinner takes the later room when it is nearer', () => {
+    const p = proposeDay(
+      [
+        block({ id: 'a', title: 'Paperwork', startMin: 17 * 60 + 30, endMin: 18 * 60 + 45 }),
+        block({ id: 'b', startMin: 19 * 60 + 30, endMin: 20 * 60 + 30 }),
+      ],
+      MON,
+      [DINNER],
+      ctx()
+    )!
+    /* 16:30 is 135 minutes off 18:45, 20:30 is 105 */
+    expect(at(p.recommended.pieces, 'dinner')).toEqual([[20 * 60 + 30, 21 * 60 + 30]])
+    expect(p.recommended.preview.notes.map((n) => n.text)).toContain(
+      'dinner sits at 20:30, the nearest room to your 18:45; Team sync holds 19:30–20:30'
+    )
+  })
+
+  it('with the window full on both sides, dinner takes the earlier room when it is nearer, and names each holder', () => {
+    const p = proposeDay(
+      [
+        block({ id: 'a', title: 'Paperwork', startMin: 18 * 60 + 30, endMin: 19 * 60 + 30 }),
+        block({ id: 'b', startMin: 19 * 60 + 30, endMin: 20 * 60 + 30 }),
+      ],
+      MON,
+      [DINNER],
+      ctx()
+    )!
+    /* 17:30 is 75 minutes off 18:45, 20:30 is 105 */
+    expect(at(p.recommended.pieces, 'dinner')).toEqual([[17 * 60 + 30, 18 * 60 + 30]])
+    expect(p.recommended.preview.notes.map((n) => n.text)).toContain(
+      'dinner sits at 17:30, the nearest room to your 18:45; Paperwork holds 18:30–19:30 and Team sync holds 19:30–20:30'
+    )
+  })
+
+  it("the later room stays inside the owner's day: with the evening held to its end, dinner goes earlier", () => {
+    const p = proposeDay(
+      [block({ id: 'b', startMin: 18 * 60 + 30, endMin: 22 * 60 })],
+      MON,
+      [DINNER],
+      ctx()
+    )!
+    /* 22:00-23:00 runs past the day's 22:30 end; 17:30 is the room */
+    expect(at(p.recommended.pieces, 'dinner')).toEqual([[17 * 60 + 30, 18 * 60 + 30]])
   })
 })
 
@@ -421,11 +470,11 @@ describe("ruling 4386: a standing time needs the owner's weight, on its days", (
       'fitness is in your priorities, so I hold 5:45 for it each day',
     ])
     expect(why(REVIEW)).toEqual([
-      'team review is in your priorities, so I hold 14:00 for it each work day',
+      'team review is in your priorities, so I hold 14:00 for it on your work days',
     ])
     expect(why(FITNESS)).toEqual(['you said fitness stays put, so I hold 5:45 for it each day'])
     expect(why(piano({ t: 'budget', unit: 'count', target: 3 }))).toEqual([
-      'piano has a budget of 3 a week, so I hold 18:00 for it each day until the week holds 3',
+      'piano has a budget of 3 a week, so I hold 18:00 for it on your work days until the week holds 3',
     ])
     expect(
       why(
@@ -435,5 +484,104 @@ describe("ruling 4386: a standing time needs the owner's weight, on its days", (
     ).toEqual(['piano has a budget for tue, thu and sat, so I hold 18:00 for it on those days'])
     /* a model-written anchor is the owner's rule as written: no reason to give */
     expect(why([ANCHOR, FIRST])).toBeUndefined()
+  })
+
+  /* Round 2 of #298, item 10 (the manager's ruling on reviewer-gate's yellow;
+     4441 and round-299 R1): one source says whether a thing is work. The
+     owner's word first (a rule's own area, such as a priority's tag), else the
+     root tag (inferTag): work unless the name is rest, health or private. So
+     an unknown name is held on work days, and a life name every day. */
+  describe("one source for a work thing: the owner's word, else the root tag", () => {
+    const SUN = addDaysKey(MON, 6)
+    const staysPut = (name: string, time: string) => [
+      said('time-default', name, `starts ${time}`),
+      said('duration-default', name, '60m'),
+      said('flexibility', name, 'stays where it is'),
+    ]
+    const standsOnDay = (prefs: PrefPayload[], name: string, dayKey: string) =>
+      asPlannerPrefs(prefs, { dayKey, blocks: [] }).some(
+        (p) => p.match === name && p.spec?.t === 'anchor'
+      )
+
+    it.each([
+      ['gaming', 'private'],
+      ['games', 'private'],
+      ['partner time', 'private'],
+      ['personal time', 'private'],
+      ['paperwork', 'private'],
+      ['housework', 'private'],
+      ['chores', 'private'],
+      ['fitness', 'health'],
+      ['workout', 'health'],
+      ['exercise', 'health'],
+      ['training', 'health'],
+      ['run', 'private'],
+      ['dinner', 'private'],
+      ['team review', 'work'],
+      ['sprint planning', 'work'],
+      ['deck prep', 'work'],
+      ['roadmap', 'work'],
+      ['deep work', 'work'],
+    ] as const)('the root tag of "%s" is %s', (name, tag) => {
+      expect(inferTag(name)).toBe(tag)
+    })
+
+    it.each([
+      ['fitness', '06:00', true],
+      ['gaming', '21:00', true],
+      ['partner time', '20:00', true],
+      ['paperwork', '10:00', true],
+      ['dinner', '18:45', true],
+      ['team review', '14:00', false],
+      ['sprint planning', '09:00', false],
+      ['deck prep', '15:00', false],
+      ['roadmap', '11:00', false],
+    ] as const)('"%s" taught at %s and "stays put" stands every day: %s', (name, time, daily) => {
+      const prefs = staysPut(name, time)
+      expect(standsOnDay(prefs, name, MON)).toBe(true)
+      expect(standsOnDay(prefs, name, SAT)).toBe(daily)
+      expect(standsOnDay(prefs, name, SUN)).toBe(daily)
+    })
+
+    it('the week as taken: sprint planning (stays put) is on Monday to Friday, gaming (stays put) on all seven', () => {
+      expect(dows(daysWith(staysPut('sprint planning', '09:00'), 'sprint planning'))).toEqual([
+        0, 1, 2, 3, 4,
+      ])
+      expect(dows(daysWith(staysPut('gaming', '21:00'), 'gaming'))).toEqual([0, 1, 2, 3, 4, 5, 6])
+    })
+
+    it('deck prep with a budget of six sessions holds its work days and leaves the weekend', () => {
+      const deck = [
+        said('time-default', 'deck prep', 'starts 15:00'),
+        said('duration-default', 'deck prep', '60m'),
+        spec('budget', 'deck prep', { t: 'budget', unit: 'count', target: 6 }),
+      ]
+      expect(dows(daysWith(deck, 'deck prep'))).toEqual([0, 1, 2, 3, 4])
+    })
+
+    it("a ranked thing follows its priority's area over its name", () => {
+      expect(
+        workThing('gaming', [priorityPref('gaming', 2, 'gaming is work for me', 'work')])
+      ).toBe(true)
+      expect(
+        workThing('team review', [priorityPref('team review', 2, 'team review', 'private')])
+      ).toBe(false)
+      expect(workThing('gaming')).toBe(false)
+      expect(workThing('team review')).toBe(true)
+      const ranked = [
+        ...staysPut('gaming', '21:00'),
+        priorityPref('gaming', 2, 'gaming is work for me', 'work'),
+      ]
+      expect(standsOnDay(ranked, 'gaming', SAT)).toBe(false)
+    })
+
+    it('the receipt names the days it holds', () => {
+      const began = (prefs: PrefPayload[]) =>
+        standingChange(standingTimes([]), standingTimes(prefs))
+      expect(began(staysPut('sprint planning', '09:00'))).toBe(
+        ' So I hold 9:00 for sprint planning on your work days.'
+      )
+      expect(began(staysPut('gaming', '21:00'))).toBe(' So I hold 21:00 for gaming each day.')
+    })
   })
 })
