@@ -484,7 +484,8 @@ const chipCenter = () =>
   page.mouse.move(chipBox.x + chipBox.width / 2, chipBox.y + chipBox.height / 2)
 /* The drawing code rides its own chunk and loads on the first hover: that
    hover is timed apart (page clock, hover to the first ghost on screen) with
-   the scripts it fetched, and the eight below are warm and fetch none. */
+   the scripts it fetched (the drawing code's chunks alone), and the eight
+   below are warm and fetch none. */
 const scriptsFetched = []
 const onScript = (request) => {
   if (request.resourceType() === 'script') scriptsFetched.push(request.url().split('/').pop())
@@ -578,9 +579,15 @@ if (Number(gapAtPace.longestFrameMsInShortCrossings) > FRAME_LIMIT_MS)
   )
 if (result.chipHover.tasksOver50Ms !== 0)
   throw new Error(`${result.chipHover.tasksOver50Ms} tasks of 50 ms or more on a chip hover`)
-if (result.chipFirstHover.scriptsFetched.length !== 1)
+/* the drawing code's chunk, and the ghost model it shares with the Week
+   grid's chunk when the grid has yet to load it */
+const firstFetched = result.chipFirstHover.scriptsFetched
+if (
+  !firstFetched.some((name) => name.startsWith('ghostDrawing-')) ||
+  firstFetched.some((name) => !name.startsWith('ghost'))
+)
   throw new Error(
-    `the first chip hover fetched ${JSON.stringify(result.chipFirstHover.scriptsFetched)}; one chunk, the drawing code, was expected`
+    `the first chip hover fetched ${JSON.stringify(firstFetched)}; the drawing code's chunks were expected`
   )
 if (result.chipHover.scriptsFetched.length !== 0)
   throw new Error(`the warm chip hovers fetched ${result.chipHover.scriptsFetched.join(', ')}`)
