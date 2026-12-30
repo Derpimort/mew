@@ -54,6 +54,12 @@ export interface LazyBrainHooks {
   /** a load brought the chunk after an earlier one missed; runs once the
       calls that waited for it have gone */
   landed?: () => void
+  /** task 108: while it answers false, no call that carries content (a page
+      with its timeline and links, a link read, a recall query) reaches the
+      brain: each answers as a disabled port, and nothing is kept to send
+      later. The records' calls are the outbox's, which waits on its own
+      `ready`. */
+  hears?: () => boolean
 }
 
 const notEnabled = () => Promise.reject(new Error('brain is not enabled'))
@@ -64,6 +70,7 @@ export function lazyBrain(
   chunk: FirstUse<BrainStack>,
   hooks: LazyBrainHooks = {}
 ): LazyBrain {
+  const hears = hooks.hears ?? (() => true)
   let http: BrainPort | null = null
   let missed = false
   let missedAt = 0
@@ -124,7 +131,7 @@ export function lazyBrain(
 
   const done = () => Promise.resolve()
   const port: BrainPort = {
-    ingest: (page) => call((p) => p.ingest(page), done, done),
+    ingest: (page) => (hears() ? call((p) => p.ingest(page), done, done) : done()),
     putRecord: (page) => call((p) => p.putRecord(page), notEnabled, stayedQuiet),
     listChanged: (after, opts) => call((p) => p.listChanged(after, opts), notEnabled, stayedQuiet),
     /* a stand-in port with no page read reads no page, as the store's
@@ -137,11 +144,13 @@ export function lazyBrain(
       ),
     restorePage: (slug) => call((p) => p.restorePage(slug), notEnabled, stayedQuiet),
     recall: (question, opts) =>
-      call(
-        (p) => p.recall(question, opts),
-        async () => [],
-        async () => null
-      ),
+      hears()
+        ? call(
+            (p) => p.recall(question, opts),
+            async () => [],
+            async () => null
+          )
+        : Promise.resolve([]),
     health: () =>
       call(
         (p) => p.health(),
@@ -155,24 +164,28 @@ export function lazyBrain(
         async () => []
       ),
     links: (slug) =>
-      call(
-        (p) => p.links(slug),
-        async () => [],
-        async () => []
-      ),
+      hears()
+        ? call(
+            (p) => p.links(slug),
+            async () => [],
+            async () => []
+          )
+        : Promise.resolve([]),
   }
 
   return {
     port,
     ingestPage: (build) =>
-      call(
-        (p, stack) => {
-          const page = build(stack)
-          return page ? p.ingest(page) : done()
-        },
-        done,
-        done
-      ),
+      !hears()
+        ? done()
+        : call(
+            (p, stack) => {
+              const page = build(stack)
+              return page ? p.ingest(page) : done()
+            },
+            done,
+            done
+          ),
     load: () =>
       call(
         async (_p, stack) => stack,

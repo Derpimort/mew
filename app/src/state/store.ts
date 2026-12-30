@@ -469,8 +469,21 @@ const brainChunk = lazyBrain(
     enabled: () => effectiveBrain(useMew.getState().settings).on,
   },
   firstUse(() => import('../adapters/brain/brainStack'), 'createGbrainHttp'),
-  { landed: () => brainBack() }
+  { landed: () => brainBack(), hears: () => brainHears() }
 )
+
+/** Task 108: what the brain may hear. The sample week is nobody's history:
+    until the store has loaded, and while the profile is still the untouched
+    seed (seedPrint.ts), no page, timeline entry, link or recall query goes
+    to the brain, and nothing is kept to send later. A seeded boot's open
+    offer (DS-1's hold) is such a time. The owner's first change makes the
+    week theirs (DS-1's own rule, backupToDisk), and what they do from then
+    on goes as before. Seed rows never go: the backfill leaves them out, and
+    the outbox's pages never carry one (round 284). */
+function brainHears(): boolean {
+  const s = useMew.getState()
+  return s.hydrated && !untouchedSeed(s.settings.seedPrint, s)
+}
 const brain: BrainPort = brainChunk.port
 /** brain-on truth for the store's own gates — same ranking the port reads */
 const brainOn = () => effectiveBrain(useMew.getState().settings).on
@@ -2967,6 +2980,7 @@ export const useMew = create<MewState>((set, get) => {
     const events = s.memory
       .filter(
         (e) =>
+          !isSeedRow(e) &&
           (e.kind === 'completed' || e.kind === 'rolled') &&
           e.ts > since &&
           e.title != null &&
@@ -3046,7 +3060,10 @@ export const useMew = create<MewState>((set, get) => {
      batcher comes with the brain stack (PERF 2): a turn told while it loads
      waits in the brain's queue, in order, and joins the batch when it lands */
   let chatBatcher: ReturnType<BrainStack['makeChatBatcher']> | null = null
-  const chatToBrain = (turn: ChatMessage, day: string) =>
+  /* a turn told while the brain may not hear is no turn of the owner's
+     story: it never joins a batch, so no later flush carries it (task 108) */
+  const chatToBrain = (turn: ChatMessage, day: string) => {
+    if (!brainHears()) return
     void brainChunk.load().then((k) => {
       if (!k) return
       chatBatcher ??= k.makeChatBatcher((turns, d) => {
@@ -3054,6 +3071,7 @@ export const useMew = create<MewState>((set, get) => {
       })
       chatBatcher.add(turn, day)
     })
+  }
 
   /* ── chat condensation (#250 phase 2) ────────────────────────────────
      At the day-debrief moment, chat older than the horizon distills into one
