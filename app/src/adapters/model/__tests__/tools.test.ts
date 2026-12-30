@@ -375,7 +375,9 @@ describe('get_planning_context tool (PLANNER slice 3)', () => {
     expect(tool).toBeDefined()
     expect((tool!.parameters as { required: string[] }).required).toEqual([])
     expect(tool!.description).toMatch(/the week and the undo history stay exactly as they are/i)
-    expect(tool!.description).toMatch(/fits at your minimums with zero slack/)
+    expect(tool!.description).toMatch(
+      /has room at your minimums, with 30 min free; at your maximums it runs 2 hours over/
+    )
     /* says what to do, with no negation words (the slice 0 ratchet's regex) */
     expect(
       tool!.description.match(/\b(never|not|no|without|nothing|neither|nor|cannot)\b|\w+n't/gi)
@@ -395,5 +397,26 @@ describe('get_planning_context tool (PLANNER slice 3)', () => {
     expect(planningContext).toHaveBeenLastCalledWith({ dayOffset: 2, span: 7 })
     await runTool('get_planning_context', { dayOffset: 40, span: 0 }, exec)
     expect(planningContext).toHaveBeenLastCalledWith({ dayOffset: 13, span: 1 })
+  })
+})
+
+/* task 161 round 2 (B2): a keyed move carries the recurring scope, as #343's
+   edit, remove, resize, split and batch do */
+describe('move_task tool: the recurring scope', () => {
+  it('has the scope in its schema, and dispatches it to the executor', async () => {
+    const tool = MEW_TOOLS.find((t) => t.name === 'move_task')!
+    expect(
+      (tool.parameters as { properties: Record<string, unknown> }).properties.scope
+    ).toMatchObject({
+      enum: ['this', 'following', 'series'],
+    })
+    const move = vi.fn(() => 'ok')
+    const exec = { move } as unknown as ToolExecutor
+    await runTool('move_task', { query: 'gym', toStartMin: 1200, scope: 'following' }, exec)
+    expect(move).toHaveBeenCalledWith(
+      expect.objectContaining({ query: 'gym', toStartMin: 1200, scope: 'following' })
+    )
+    await runTool('move_task', { query: 'gym', toStartMin: 1200, scope: 'everything' }, exec)
+    expect(move).toHaveBeenLastCalledWith(expect.not.objectContaining({ scope: expect.anything() }))
   })
 })

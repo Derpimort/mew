@@ -279,7 +279,7 @@ describe('#182 — the second "forget" is undoable, and takes back nothing else'
     expect(lastMewBody()).toBe('Undone.')
   })
 
-  it('the two taps that were already right are unchanged: a checkbox declines cleanly', async () => {
+  it('a checkbox is a tap with its own snapshot (task 88): "undo that" takes back the checkbox, and the move stays', async () => {
     await boot()
     await say('move deck polish to 15:00')
     await tick()
@@ -288,11 +288,10 @@ describe('#182 — the second "forget" is undoable, and takes back nothing else'
 
     await say('undo that')
     await tick()
-    /* a completion is in the mark, so #130's guard refuses rather than sweeping
-       it back with the move — and it names what changed */
-    expect(lastMewBody()).toMatch(/something else changed since/i)
-    expect(lastMewBody()).toMatch(/Deck polish was checked off/i)
-    expect(deck().status).toBe('done')
+    /* the checkbox is the newest change, so undo reaches it and only it; it
+       was #130's decline before task 88 gave the tap its own snapshot */
+    expect(lastMewBody()).toBe('Undone — Deck polish is open again, still at 15:00.')
+    expect(deck().status).toBe('open')
     expect(deck().startMin).toBe(15 * 60)
   })
 

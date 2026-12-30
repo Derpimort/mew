@@ -86,9 +86,11 @@ describe('placementsFor — the tiers, best first', () => {
   })
 
   it('a start at or past the usual end reads "past your usual", with the minutes it runs over', () => {
-    const { best } = placementsFor([], hour(), { dayKey: TODAY }, ctx(22 * 60 + 40))
-    expect(spanOf(best)).toEqual([TODAY, 23 * 60, 24 * 60])
-    expect(best!.notes).toEqual([
+    /* task 101: the late slot is the offer; the nearest day with room is the act */
+    const { best, alternative } = placementsFor([], hour(), { dayKey: TODAY }, ctx(22 * 60 + 40))
+    expect(best).toMatchObject({ tier: 'other-day', dayKey: WED })
+    expect(spanOf(alternative)).toEqual([TODAY, 23 * 60, 24 * 60])
+    expect(alternative!.notes).toEqual([
       { kind: 'past-hours', text: 'past your usual 22:30', minutes: 90 },
     ])
   })
