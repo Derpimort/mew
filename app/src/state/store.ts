@@ -34,6 +34,7 @@ import {
 } from '../domain/rescue'
 import {
   addDaysKey,
+  comingWeekKey,
   dayKey,
   dayInWords,
   dayWord,
@@ -47,6 +48,7 @@ import {
   minOfDay,
   snapStart,
   spell,
+  spentFor,
   uid,
   weekKey,
   weekKeys,
@@ -326,7 +328,7 @@ import {
   type Placement,
 } from '../domain/placement'
 import { orderGivesWay, orderKeptText } from '../domain/plannerTerms'
-import { linkKeys } from '../domain/calendarLinks'
+import { linkKeys, wholeEvents } from '../domain/calendarLinks'
 import { planAcross, type PlanItem } from '../domain/planAcross'
 import type { ReplyPreviewCtx } from '../domain/replyPreview'
 import { createNotifier, type NotifyActionId } from '../adapters/notify'
@@ -3420,9 +3422,10 @@ export const useMew = create<MewState>((set, get) => {
   let cardWaits = 0
   /* tombstone imported events the user deleted or took ownership of (moved/
      edited) — a re-sync (mergePull reads dismissedEvents) won't resurrect them. */
-  const dismissExternal = (blocks: Block[]) => {
+  const dismissExternal = (blocks: Block[]) =>
     /* every copy of the meeting (#80): one on two calendars stays taken over whole */
-    const keys = blocks.flatMap((b) => linkKeys(b.external))
+    dismissKeys(blocks.flatMap((b) => linkKeys(b.external)))
+  const dismissKeys = (keys: string[]) => {
     if (!keys.length) return
     const cur = get().settings
     const next = {
@@ -6368,7 +6371,9 @@ export const useMew = create<MewState>((set, get) => {
     const todayKey = dayKey(now)
     const nowMin = minOfDay(now)
     if (nowMin < s.settings.briefMin) return
-    if (s.engine.lastFired['day-proposal']?.key === todayKey) return
+    /* once a day, forwards only within a bound (spentFor, task 82): a clock set
+       back a day asks nothing, and a key a ?d= preview left ahead reads as unspent */
+    if (spentFor(s.engine.lastFired['day-proposal']?.key, todayKey)) return
     /* the planner loads in its own chunk: the pass runs once it is in, and
        the key burns only then */
     if (!dayPlanner) {
@@ -6582,7 +6587,7 @@ export const useMew = create<MewState>((set, get) => {
     const s = get()
     if (!s.hydrated) return
     const now = new Date(s.nowMs)
-    const target = weekKey(new Date(s.nowMs + 7 * 24 * 60 * 60 * 1000)) // the coming week
+    const target = comingWeekKey(now) // the coming week, by calendar days
     if (s.engine.lastFired['scaffold-week']?.key === target) return // one offer per coming week
     /* an owner-planned week is already shaped — leave it, and DON'T burn: if they
        clear it later, the empty week can still be offered. Recurrences and synced
@@ -7993,7 +7998,12 @@ export const useMew = create<MewState>((set, get) => {
       so "undo that" restores the block AND its mew. Runs outside a chat turn. */
   function removeBlocksConfirmed(ids: string[]): void {
     const s = get()
-    const targets = s.blocks.filter((b) => ids.includes(b.id))
+    /* an overnight event goes whole: both its pieces (task 82) */
+    const whole = wholeEvents(
+      s.blocks,
+      s.blocks.filter((b) => ids.includes(b.id))
+    )
+    const targets = whole.blocks
     if (!targets.length) return
     snapshotForUndo()
     const todayKey = dayKey(new Date(s.nowMs))
@@ -8017,7 +8027,7 @@ export const useMew = create<MewState>((set, get) => {
         dropEv.add(ev.id)
       }
     }
-    const keep = new Set(ids)
+    const keep = new Set(targets.map((b) => b.id))
     const kept = s.blocks.filter((b) => !keep.has(b.id))
     set({
       blocks: kept,
@@ -8027,7 +8037,7 @@ export const useMew = create<MewState>((set, get) => {
     persistBlocks(kept)
     if (dropEv.size) persistDeleteMemory([...dropEv])
     markUndoLeft()
-    dismissExternal(targets) // an external we deleted stays gone across a re-sync
+    dismissKeys(whole.keys) // an external we deleted stays gone across a re-sync
     if (targets.some((b) => b.id === get().lastReferent?.blockId)) clearReferent()
     const names = targets
       .map(
@@ -10497,6 +10507,12 @@ export const useMew = create<MewState>((set, get) => {
       candidates = []
       if (scope === 'series') wholeSeries = true
     }
+    /* an overnight event's two pieces are one thing to ask about, and the
+       delete takes it whole (task 82): each event is named once */
+    candidates = candidates.filter(
+      (b, i) => !candidates.slice(0, i).some((a) => wholeEvents([a, b], [a]).blocks.includes(b))
+    )
+    if (!matches.length && candidates.length === 1) [matches, candidates] = [candidates, []]
     /* several share the title and nothing singled one out — name them with
        their times and ask, rather than dropping a block they didn't mean */
     if (!matches.length && candidates.length > 1) {
@@ -10617,14 +10633,17 @@ export const useMew = create<MewState>((set, get) => {
 
   /** Take `removed` off the week and say what went: a remove's last step, and
       the which-block ask's named chip (task 138) */
-  function dropBlocks(removed: Block[], wholeSeries: boolean, todayKey: string): string {
+  function dropBlocks(named: Block[], wholeSeries: boolean, todayKey: string): string {
     const s = get()
+    /* an overnight event goes whole: both its pieces (task 82) */
+    const whole = wholeEvents(s.blocks, named)
+    const removed = whole.blocks
     /* the touched block is gone — a dangling "it" would resolve to nothing, so
        clear it (subsequent "it" then asks, never guesses) (#320) */
     if (removed.some((b) => b.id === s.lastReferent?.blockId)) clearReferent()
     /* imported events CAN be removed now — tombstone them so a re-sync won't
        resurrect them; everything else just deletes */
-    dismissExternal(removed)
+    dismissKeys(whole.keys)
     const keep = new Set(removed.map((b) => b.id))
     const kept = endSeries(
       s.blocks.filter((b) => !keep.has(b.id)),
@@ -11037,7 +11056,11 @@ export const useMew = create<MewState>((set, get) => {
     /* slice 1b: a calendar event the owner moved became MEW's own copy and its
        source was tombstoned; undo brings the event back, so the next sync keeps
        reading it from the calendar again */
-    liftTombstones(snap.blocks.flatMap((b) => linkKeys(b.external)))
+    liftTombstones([
+      ...snap.blocks.flatMap((b) => linkKeys(b.external)),
+      /* a deleted overnight event comes back whole: both pieces (task 82) */
+      ...wholeEvents(snap.blocks, removed).keys,
+    ])
     if (snap.captures.length) persistCaptures(snap.captures)
     persistDeleteCaptures(addedCaptureIds)
     /* a when-&-where offer for a capture the undo took back is withdrawn */
@@ -11581,7 +11604,9 @@ export const useMew = create<MewState>((set, get) => {
     guardUntilMin: null,
     guardDayKey: null,
     queuedNudges: [],
-    lastTickDay: dayKey(new Date()),
+    /* the day the ticks read (?d= and ?t= included), so the forwards-only
+       rollover compares one clock with itself (task 82) */
+    lastTickDay: dayKey(new Date(nowFn())),
 
     googlePicker: null,
     connecting: false,
@@ -11954,7 +11979,10 @@ export const useMew = create<MewState>((set, get) => {
       const todayKey = dayKey(new Date(nowMs))
       set({ nowMs })
 
-      if (todayKey !== prevDay) {
+      /* the day rolls over forwards only: a clock set back (or a flight west
+         across midnight) leaves the day MEW has reached as it is, so no rest is
+         logged for a day still ahead and no fold runs early (task 82) */
+      if (todayKey > prevDay) {
         /* day rollover: log whether yesterday's rest was honored */
         const s = get()
         const yRest = week.blocksForDay(s.blocks, prevDay).find((b) => b.tag === 'rest')
@@ -12883,7 +12911,7 @@ export const useMew = create<MewState>((set, get) => {
       const todayKey = dayKey(now)
       /* default target = the coming week: "rough out NEXT week the way your weeks
          usually go." A caller may name any week. */
-      const target = targetWeekKey ?? weekKey(new Date(s.nowMs + 7 * 24 * 60 * 60 * 1000))
+      const target = targetWeekKey ?? comingWeekKey(now)
       /* the whole draft is one pure, keyless call — confirmed rules + their
          recurrences + learned bands, laid around what already sits in the week
          (external events included). Nothing here mutates the week. */

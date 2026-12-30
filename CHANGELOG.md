@@ -195,6 +195,12 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
 
 ### Fixed
 
+- Dates hold at the day's edges. A copy downloaded from Settings carries your own day in its name.
+  An overnight event from your calendar holds the next morning until it ends, the way a range you
+  type past midnight does, and one delete takes all of it, with one undo to bring it back. An hour
+  asked for at 23:30 reads 23:30–0:30 in both of MEW's lines. On a Sunday night before the clocks
+  change, "the coming week" is the one that starts the next morning. A clock set back a day leaves
+  MEW's day as it is, and the dial's date line and the day picker each read in one language.
 - "Put it back" after MEW moved a block to make room, or after a merge, split or batch you asked
   for, takes back what that change did and keeps what you changed since: a new name, a tag,
   protection, a deadline or a series edit stays, and the receipt names it. What a merge set on the
