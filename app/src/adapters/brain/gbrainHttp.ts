@@ -36,7 +36,7 @@ const PERMANENT_TOOL_ERRORS = new Set(['invalid_params'])
 const CONTENT_GATE_PREFIX = 'Content rejected by sanity gate:'
 const log = logger.withContext('brain')
 
-interface GbrainConfig {
+export interface GbrainConfig {
   /** read per call so settings changes apply without rebuilding the port */
   url(): string
   token(): string

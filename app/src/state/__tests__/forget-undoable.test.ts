@@ -132,6 +132,7 @@ describe('#158 — forgetting a standing rule is undoable', () => {
        freshStore is overwritten — the same trap turn-clock.test.ts documents for
        modelLocation. Turn it on afterwards. */
     useMew.getState().updateSettings({ brainEnabled: true })
+    await useMew.getState().brainReady() // PERF 2: its stack loads on first brain use
     /* …then settle on the CONDITION rather than on a tick count: listPrefs
        resolves through a promise chain, and `brainPrefs` on the store is the
        observable that says the brain's copy actually landed. One tick is enough
