@@ -13,7 +13,7 @@
    (relabelLife), and the history the readers count from is read through the
    same names (livedEvents). A tag the owner set by hand is theirs. Pure. */
 
-import { inferTag, ownTag } from './parse'
+import { inferTag, ownTag } from './parseWords'
 import { prefMatchKey } from './prefs'
 import type { Block, MemoryEvent, PrefPayload, Tag } from './types'
 

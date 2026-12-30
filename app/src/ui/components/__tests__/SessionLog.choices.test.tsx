@@ -7,9 +7,17 @@
    and the a11y suite already locks articles inside the aria-live="polite"
    log container. */
 
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { LogLine } from '../SessionLog'
+
+/* the desktop shows every way back as it is (its copies are on disk); on the
+   web only the ones this tab holds show, through the same chip row */
+const desk = vi.hoisted(() => ({ on: false }))
+vi.mock('../../../adapters/desktop', async (orig) => ({
+  ...(await orig<typeof import('../../../adapters/desktop')>()),
+  isTauri: () => desk.on,
+}))
 import { lastUserIndex } from '../../../domain/choices'
 import type { ChatMessage } from '../../../domain/types'
 
@@ -97,5 +105,26 @@ describe('#254 — SessionLog derives superseded from the one list-level number'
     expect(0 < last).toBe(true)
     expect(2 < last).toBe(false)
     expect(lastUserIndex([OFFER])).toBe(-1) // no user yet — nothing superseded
+  })
+})
+
+describe("task 77 (5826): a way back's chip takes the seat first, so a following tab lets its tap through", () => {
+  it('[put it back], its ask and [bring it back] carry the mark; any other chip does not', () => {
+    desk.on = true
+    const wayBacks: ChatMessage = {
+      id: 'w1',
+      role: 'mew',
+      body: 'Restored.',
+      ts: at(9, 8),
+      choices: [
+        { id: 'put-back-r1', label: 'put it back', reply: 'put it back', lasting: true },
+        { id: 'set-aside-r1', label: 'set it aside', reply: 'put it back', lasting: true },
+        { id: 'bring-back-a1', label: 'bring it back', reply: 'bring it back', lasting: true },
+      ],
+    }
+    const html = renderToStaticMarkup(<LogLine msg={wayBacks} />)
+    expect(html.match(/<button[^>]*data-takes-seat/g)).toHaveLength(3)
+    expect(renderToStaticMarkup(<LogLine msg={OFFER} />)).not.toContain('data-takes-seat')
+    desk.on = false
   })
 })

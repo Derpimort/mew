@@ -447,7 +447,17 @@ describe('PLANNER slice 0 — store.ts gives a message options only through the 
         /* the lazy reply reader's refill reads the previews of chips posted
            before it loaded: the same options, their previews filled in */
         const fillsPreviews = where === 'refillUnreadPreviews'
-        if (where !== 'choicesMsg' && where !== 'scenariosMsg' && !marksAPick && !fillsPreviews)
+        /* task 77 (H8): a stored row as a tab that does not hold its copy
+           shows it: the same options, fewer (a view; the stored row keeps
+           them all) */
+        const narrowsTheView = where === 'wayBackHere'
+        if (
+          where !== 'choicesMsg' &&
+          where !== 'scenariosMsg' &&
+          !marksAPick &&
+          !fillsPreviews &&
+          !narrowsTheView
+        )
           stray.push(text)
       }
       n.forEachChild(walk)
@@ -457,6 +467,7 @@ describe('PLANNER slice 0 — store.ts gives a message options only through the 
     expect(seen.filter((s) => s.startsWith('choicesMsg')).length).toBe(1)
     expect(seen.filter((s) => s.startsWith('scenariosMsg')).length).toBe(1)
     expect(seen.filter((s) => s.startsWith('refillUnreadPreviews')).length).toBe(1)
+    expect(seen.filter((s) => s.startsWith('wayBackHere')).length).toBe(1)
     expect(seen.length).toBeGreaterThanOrEqual(4)
     expect(stray).toEqual([])
   })

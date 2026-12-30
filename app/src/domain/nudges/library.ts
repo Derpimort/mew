@@ -7,7 +7,7 @@ import type { Block, Capture, NudgeAction, NudgeFiredMap, NudgeId, PrefPayload }
 import type { LiveNow } from '../liveNow'
 import { type MemoryAggregates, heavyCarryWeeks } from '../memory'
 import { dayLoadFiredKey, prefKey, type DelegationCandidate, type Insights } from '../insights'
-import { addDaysKey, fmtDowLong, fmtTime, spell } from '../time'
+import { addDaysKey, fmtDowLong, fmtTime, spell, spentFor } from '../time'
 
 export interface NudgeCtx {
   nowMs: number
@@ -589,8 +589,11 @@ export const NUDGES: NudgeDef[] = [
     cooldownMs: 0, // once-per-day is the persisted key's law, not a clock cooldown
     /* fires the first tick at/after briefMin that hasn't fired TODAY — the
        persisted key survives restarts, and moving briefMin later in the day
-       re-arms only while today's key is still unwritten (#285) */
-    trigger: (c) => c.morningBrief != null && c.lastFired['morning-brief']?.key !== c.todayKey,
+       re-arms only while today's key is still unwritten (#285). Forwards only,
+       as the rollover, within a bound (spentFor, task 82): a clock set back a
+       day posts nothing, and a key a ?d= preview left ahead reads as unspent */
+    trigger: (c) =>
+      c.morningBrief != null && !spentFor(c.lastFired['morning-brief']?.key, c.todayKey),
     build: (c) => ({
       body: c.morningBrief!.body,
       footnote: `A plan with a when and a where raises follow-through, a medium-to-large effect (d = .65 across 94 studies) — the brief names both before the day starts. (Gollwitzer & Sheeran, 2006)`,
@@ -604,7 +607,8 @@ export const NUDGES: NudgeDef[] = [
     label: 'evening wrap',
     tone: 'closing ritual, kind',
     cooldownMs: 0, // once-per-day is the persisted key's law, not a clock cooldown
-    trigger: (c) => c.eveningWrap != null && c.lastFired['evening-wrap']?.key !== c.todayKey,
+    trigger: (c) =>
+      c.eveningWrap != null && !spentFor(c.lastFired['evening-wrap']?.key, c.todayKey),
     build: (c) => ({
       body: c.eveningWrap!.body,
       footnote: `The day's story, told kindly — what landed, what waits, one thing worth noticing. Open work is waiting, never a verdict.`,
@@ -624,7 +628,8 @@ export const NUDGES: NudgeDef[] = [
        the turn does the work (chat-first law): read-only sweep → shaping
        questions → the plan-mode picker → one apply on the user's pick. */
     trigger: (c) =>
-      c.weeklyRitual != null && c.lastFired['weekly-ritual']?.key !== c.weeklyRitual.weekKey,
+      c.weeklyRitual != null &&
+      !spentFor(c.lastFired['weekly-ritual']?.key, c.weeklyRitual.weekKey, 7),
     build: (c) => ({
       body: c.weeklyRitual!.body,
       footnote: `An if-then plan with a when and a where raises follow-through, d = .65 across 94 studies — the ritual names both for the whole week. (Gollwitzer & Sheeran, 2006)`,
