@@ -11,9 +11,9 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { BrainPage, BrainRecordPage } from '../../adapters/brain/types'
 import { META_SLUG, parseRecord } from '../../adapters/brain/records'
-import { dayLogSlug, stateKey, stateSlug } from '../../adapters/brain/recordRender'
+import { dayLogSlug, stateKey, stateSlug, weekLogSlug } from '../../adapters/brain/recordRender'
 import { createMemoryOutboxLedger, type OutboxTables } from '../../adapters/brain/syncStore'
-import { isDayEvent } from '../../domain/memory'
+import { consolidate, isDayEvent, isoWeekKey } from '../../domain/memory'
 import type { MemoryEvent, PrefPayload } from '../../domain/types'
 import { createBrainOutbox } from '../brainOutbox'
 import { setBrainRecords, type BrainAdoption, type BrainSyncDeps } from '../brainSync'
@@ -81,6 +81,8 @@ function device(name: string, rows: MemoryEvent[], copyOf?: { tables: OutboxTabl
     noReadBack: false,
     /* this device's brain reads, and takes no page */
     noPuts: false,
+    /* this device's brain does not answer at all */
+    offline: false,
     /* runs once, as this device's brain is first listed */
     beforeList: null as null | (() => Promise<void>),
     /* the next put waits at the brain until `release` */
@@ -95,7 +97,7 @@ function device(name: string, rows: MemoryEvent[], copyOf?: { tables: OutboxTabl
   d.ledger = ledger
   const brain: BrainSyncDeps['brain'] = {
     async putRecord(page: BrainRecordPage) {
-      if (d.noPuts || (page.slug === META_SLUG && d.noMeta))
+      if (d.offline || d.noPuts || (page.slug === META_SLUG && d.noMeta))
         throw new Error('the brain is not answering')
       if (d.holdPut) {
         const reached = d.holdPut
@@ -114,12 +116,13 @@ function device(name: string, rows: MemoryEvent[], copyOf?: { tables: OutboxTabl
       })
     },
     async getPage(slug: string): Promise<BrainPage | null> {
-      if (slug === META_SLUG && d.noReadBack && pages.has(META_SLUG))
+      if (d.offline || (slug === META_SLUG && d.noReadBack && pages.has(META_SLUG)))
         throw new Error('the brain is not answering')
       const p = pages.get(slug)
       return p && p.deletedAt === null ? { slug, body: p.body, updatedAt: iso(p.updatedAt) } : null
     },
     async listChanged(after?: string, opts?: { tag?: string; includeDeleted?: boolean }) {
+      if (d.offline) throw new Error('the brain is not answering')
       if (d.beforeList) {
         const meanwhile = d.beforeList
         d.beforeList = null
@@ -169,6 +172,15 @@ function device(name: string, rows: MemoryEvent[], copyOf?: { tables: OutboxTabl
         )
         for (const [id, e] of d.tables.memory)
           if (isDayEvent(e) && e.dayKey === day) d.tables.memory.delete(id)
+        for (const e of events) d.tables.memory.set(e.id, e)
+        return true
+      },
+      /* the store's merged read of a week's summaries */
+      mergeSummaries: async (week, events) => {
+        const inWeek = (e: MemoryEvent) =>
+          e.kind === 'weekly_summary' && isoWeekKey(e.dayKey) === week
+        d.memory = [...d.memory.filter((e) => !inWeek(e)), ...events].sort((a, b) => a.ts - b.ts)
+        for (const [id, e] of d.tables.memory) if (inWeek(e)) d.tables.memory.delete(id)
         for (const e of events) d.tables.memory.set(e.id, e)
         return true
       },
@@ -238,6 +250,46 @@ const onDayPage = (by: string) => {
 }
 const noted = (d: { adopted: BrainAdoption[] }, slug: string) =>
   d.adopted.flatMap((x) => x.notes ?? []).filter((n) => n.includes(slug))
+
+/* a week of blocks done, Monday 8 to Sunday 14 June 2026: eight weeks on
+   (CONSOLIDATE_AFTER_DAYS), the nights from 10 August fold all of it */
+const WEEK = [8, 9, 10, 11, 12, 13, 14].map((d) => `2026-06-${String(d).padStart(2, '0')}`)
+const FOLD_NIGHTS = [new Date(2026, 7, 10, 3, 0), new Date(2026, 7, 11, 3, 0)]
+const doneOn = (id: string, dayKey: string): MemoryEvent => ({
+  id,
+  ts: stamp + 1,
+  kind: 'completed',
+  dayKey,
+  title: id,
+})
+/* a night's fold, as the store runs it */
+const fold = async (d: ReturnType<typeof device>, at: Date) => {
+  const result = consolidate(
+    d.memory,
+    at,
+    () => {
+      throw new Error('summary ids are deterministic')
+    },
+    d.outbox.origin().by,
+    d.outbox.canFold
+  )
+  if (!result.removedIds.length) return
+  d.memory = result.kept
+  await d.outbox.fold(result.summaries, result.removedIds)
+}
+/* the week's blocks done as a device reads them: raw rows plus summaries */
+const weekTotal = (d: { memory: MemoryEvent[] }) =>
+  d.memory.reduce(
+    (sum, e) =>
+      isoWeekKey(e.dayKey) !== isoWeekKey(WEEK[0])
+        ? sum
+        : e.kind === 'completed'
+          ? sum + 1
+          : e.kind === 'weekly_summary'
+            ? sum + (e.summary?.completed ?? 0)
+            : sum,
+    0
+  )
 
 beforeAll(() => {
   vi.useFakeTimers({ toFake: ['setTimeout', 'setInterval', 'clearTimeout', 'clearInterval'] })
@@ -521,4 +573,72 @@ describe('MEMORY S6 — two devices move into one brain at once', () => {
     expect(ruleOn(b, 'piano')).toBeNull()
     expect(pages.get(PIANO)!.deletedAt).not.toBeNull()
   })
+  it.each([
+    ['X folds first, and Y the next night while its brain is not answering', ['x', 'y offline']],
+    ['Y folds first while its brain is not answering, and X the next night', ['y offline', 'x']],
+  ])(
+    'MERGED DAY RULES f before a fold: a copied profile used on separate days takes a new id before either folds, so the week keeps every block done (%s)',
+    async (_order, folds) => {
+      const x = device('x', [])
+      await sync(x)
+      const id = await x.ledger.deviceId()
+      const y = device('y', [], x)
+      /* separate days: X on Monday, Wednesday, Friday and Sunday, Y on the
+         days between; each reads the brain before and after its day. Y's
+         last day is Saturday, so X's Sunday is news to it eight weeks on */
+      for (const [i, day] of WEEK.entries()) {
+        const d = i % 2 ? y : x
+        await sync(d)
+        await log(d, doneOn(`${d.name}${i}`, day))
+        /* on Thursday Y takes back the block it just logged */
+        if (day === WEEK[3]) {
+          y.memory = y.memory.filter((e) => e.id !== 'y3')
+          await y.outbox.remove(['y3'])
+        }
+        await sync(d)
+      }
+
+      /* eight weeks on, each folds the week on its own night */
+      for (const [n, who] of folds.entries()) {
+        const d = who.startsWith('x') ? x : y
+        d.offline = who.endsWith('offline')
+        /* the store reads the brain before it folds */
+        await d.outbox.drain(true)
+        await fold(d, FOLD_NIGHTS[n])
+        d.offline = false
+        await sync(d)
+      }
+      for (let i = 0; i < 2; i++) {
+        await sync(x)
+        await sync(y)
+      }
+
+      /* seven blocks done, one taken back: six, on both */
+      expect(weekTotal(x)).toBe(6)
+      expect(weekTotal(y)).toBe(6)
+      /* Y read X's Monday page, which it never put: it took a new id before
+         its own first block, and X keeps the shared one */
+      const fresh = await y.ledger.deviceId()
+      expect(fresh).not.toBe(id)
+      expect(await x.ledger.deviceId()).toBe(id)
+      for (const day of [WEEK[1], WEEK[3], WEEK[5]]) {
+        expect(pages.has(dayLogSlug(day, fresh))).toBe(true)
+        expect(pages.has(dayLogSlug(day, id))).toBe(false)
+      }
+      /* each id's summary carries what its own install folded, once */
+      const summary = (by: string) => {
+        const r = parseRecord(pages.get(weekLogSlug('2026-w24', by))?.body ?? '')
+        return r?.rec === 'weekly_summary' ? r.events.map((e) => [e.id, e.summary?.completed]) : []
+      }
+      expect(summary(id)).toEqual([[`ws:2026-w24:${id}`, 4]])
+      expect(summary(fresh)).toEqual([[`ws:2026-w24:${fresh}`, 2]])
+      for (const d of [x, y])
+        expect(
+          d.memory
+            .filter((e) => isoWeekKey(e.dayKey) === '2026-w24')
+            .map((e) => e.id)
+            .sort()
+        ).toEqual([`ws:2026-w24:${id}`, `ws:2026-w24:${fresh}`].sort())
+    }
+  )
 })
