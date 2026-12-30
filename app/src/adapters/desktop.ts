@@ -11,11 +11,20 @@ const log = logger.withContext('desktop')
 
 interface TauriFs {
   mkdir(path: string, opts: { baseDir: number; recursive?: boolean }): Promise<void>
-  writeTextFile(path: string, contents: string, opts: { baseDir: number }): Promise<void>
+  writeTextFile(
+    path: string,
+    contents: string,
+    opts: { baseDir: number; mode?: number }
+  ): Promise<void>
   readTextFile(path: string, opts: { baseDir: number }): Promise<string>
   readDir(path: string, opts: { baseDir: number }): Promise<{ name: string }[]>
   remove(path: string, opts: { baseDir: number }): Promise<void>
 }
+
+/* SEC 2: every copy MEW writes to Documents/MEW is the owner's alone to
+   read: the fs plugin opens a new file with this mode on unix (Windows
+   ignores it). A file already there keeps the mode it has. */
+const PRIVATE = { mode: 0o600 } as const
 
 interface TauriApi {
   fs: TauriFs
@@ -71,8 +80,8 @@ export async function writeBackup(json: string): Promise<void> {
   try {
     const baseDir = t.path.BaseDirectory.Document
     await t.fs.mkdir(DIR, { baseDir, recursive: true })
-    await t.fs.writeTextFile(LATEST, json, { baseDir })
-    await t.fs.writeTextFile(`${DIR}/mew-backup-${localDay()}.json`, json, { baseDir })
+    await t.fs.writeTextFile(LATEST, json, { baseDir, ...PRIVATE })
+    await t.fs.writeTextFile(`${DIR}/mew-backup-${localDay()}.json`, json, { baseDir, ...PRIVATE })
     const entries = await t.fs.readDir(DIR, { baseDir })
     const dated = entries
       .map((e) => e.name)
@@ -111,7 +120,7 @@ export async function writeSafetyBackup(json: () => Promise<string>): Promise<bo
   }
   try {
     await t.fs.mkdir(DIR, { baseDir, recursive: true })
-    await t.fs.writeTextFile(BEFORE_BRAIN, await json(), { baseDir })
+    await t.fs.writeTextFile(BEFORE_BRAIN, await json(), { baseDir, ...PRIVATE })
     return true
   } catch (err) {
     log.warn('backup/before-brain', { note: 'the move waits for this copy' }, err)
@@ -146,7 +155,7 @@ export async function writeRestoreSnapshot(
   try {
     const baseDir = t.path.BaseDirectory.Document
     await t.fs.mkdir(DIR, { baseDir, recursive: true })
-    await t.fs.writeTextFile(`${DIR}/${SNAPSHOT_FILE[which]}`, json, { baseDir })
+    await t.fs.writeTextFile(`${DIR}/${SNAPSHOT_FILE[which]}`, json, { baseDir, ...PRIVATE })
     return true
   } catch (err) {
     log.warn(`backup/before-${which}`, { note: 'the copy is kept in memory until a reload' }, err)

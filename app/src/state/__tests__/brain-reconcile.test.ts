@@ -21,6 +21,7 @@ import type { BrainPage, BrainRecordPage } from '../../adapters/brain/types'
 import { META_SLUG, RECORD_V, parseRecord, type MemRecord } from '../../adapters/brain/records'
 import { renderRecord, slugOfRef, stateKey } from '../../adapters/brain/recordRender'
 import type { DirtyRow } from '../../adapters/brain/syncStore'
+import { RESTORE_PENDING_KEY } from '../../adapters/storage-port'
 import { RECONCILE_EVERY_MS } from '../../domain/memorySync'
 import { PREF_CAP, mergeActivePrefs } from '../../domain/prefMerge'
 import type { LearnedRule } from '../../domain/prefs'
@@ -48,23 +49,48 @@ const h = vi.hoisted(() => ({
   calls: [] as string[],
   /* the ledger cannot write memory: the store saves the plain way */
   ledgerFails: false,
+  /* the ledger's restore step fails once; the next load fails once (the
+     window closes during a restore's hydrate) */
+  restoredFails: false,
+  loadFails: false,
 }))
 
-/* a backup holds memory (the shape exportJson writes); a restore replaces
-   memory with it */
+/* a backup holds the week and memory (the shape exportJson writes); a
+   restore replaces memory with it, and, as the Dexie import does in its own
+   transaction (storage.restore.test proves it on a real IndexedDB), forgets
+   what landed on the brain and leaves the restore pending */
 vi.mock('../../adapters/storage', () => {
   const real = storageMock()
   return {
     ...real,
-    createDexieStorage: () => ({
-      ...real.createDexieStorage(),
-      exportJson: async () => JSON.stringify({ memory: [...fakeDb.memory.values()] }),
-      importJson: async (json: string) => {
-        fakeDb.memory.clear()
-        for (const e of (JSON.parse(json) as { memory: MemoryEvent[] }).memory)
-          fakeDb.memory.set(e.id, e)
-      },
-    }),
+    createDexieStorage: () => {
+      const base = real.createDexieStorage()
+      return {
+        ...base,
+        async load() {
+          if (h.loadFails) {
+            h.loadFails = false
+            throw new Error('the window closed')
+          }
+          return base.load()
+        },
+        exportJson: async () =>
+          JSON.stringify({
+            blocks: [...fakeDb.blocks.values()],
+            memory: [...fakeDb.memory.values()],
+          }),
+        importJson: async (json: string, opts?: { restore?: boolean }) => {
+          fakeDb.memory.clear()
+          for (const e of (JSON.parse(json) as { memory: MemoryEvent[] }).memory)
+            fakeDb.memory.set(e.id, e)
+          if (opts?.restore) {
+            h.base.clear()
+            h.dirty.clear()
+            h.kv.set(RESTORE_PENDING_KEY, Date.now())
+          }
+        },
+      }
+    },
   }
 })
 vi.mock('../../adapters/brain/syncStore', async (importOriginal) => {
@@ -81,6 +107,13 @@ vi.mock('../../adapters/brain/syncStore', async (importOriginal) => {
       const closed = () => new Error('the ledger is closed')
       return {
         ...ledger,
+        async restored(...a: Parameters<typeof ledger.restored>) {
+          if (h.restoredFails) {
+            h.restoredFails = false
+            throw closed()
+          }
+          return ledger.restored(...a)
+        },
         async putMemory(...a: Parameters<typeof ledger.putMemory>) {
           if (h.ledgerFails) throw closed()
           return ledger.putMemory(...a)
@@ -266,6 +299,8 @@ beforeEach(() => {
   h.calls.length = 0
   h.stamp = 0
   h.ledgerFails = false
+  h.restoredFails = false
+  h.loadFails = false
   setBrainRecords(true)
   brainSide.meta('brain-one')
 })
@@ -925,5 +960,65 @@ describe('MEMORY S4 — reconcile', () => {
     const lines = prefLinesFrom(memory(), null)
     expect(lines).toHaveLength(PREF_CAP)
     expect(lines.every((l) => l.startsWith('errand '))).toBe(true)
+  })
+})
+
+describe('MEMORY restore safety (M1) — a restore never makes the brain let go of a rule', () => {
+  /* a backup, then a rule made since it, landed on the brain */
+  const madeSinceBackup = async () => {
+    await boot()
+    const backup = await useMew.getState().exportData()
+    await say('remember that gym is always at 7am')
+    await run(2_000)
+    const slug = pageOf(newest('preference'))
+    expect(onBrain(slug)).toMatchObject({ rec: 'preference', status: 'active' })
+    return { backup, slug }
+  }
+  /* what the backup lacks came back from the brain, and the brain kept it */
+  const keptOnBoth = (slug: string) => {
+    expect(onBrain(slug)).toMatchObject({ rec: 'preference', status: 'active' })
+    expect(activePrefsFrom(memory(), null).map((p) => `${p.match} ${p.value}`)).toEqual([
+      'gym starts 07:00',
+    ])
+    expect(h.calls.some((c) => c === `put ${slug}`)).toBe(false)
+    expect(h.kv.has(RESTORE_PENDING_KEY)).toBe(false)
+  }
+
+  it('a restore with the switch off keeps rules made since the backup when it comes back on', async () => {
+    const { backup, slug } = await madeSinceBackup()
+    useMew.getState().updateSettings({ brainRecords: false })
+    await run(2_000)
+    await useMew.getState().importData(backup)
+    await run(2_000)
+    expect(activePrefsFrom(memory(), null)).toEqual([])
+    h.calls.length = 0
+
+    useMew.getState().updateSettings({ brainRecords: true })
+    await run(5_000)
+    keptOnBoth(slug)
+  })
+
+  it('a restore whose ledger step fails keeps them, finished at the next start', async () => {
+    const { backup, slug } = await madeSinceBackup()
+    h.restoredFails = true
+    await useMew.getState().importData(backup)
+    await run(2_000)
+    h.calls.length = 0
+
+    await relaunch()
+    await nextSync()
+    keptOnBoth(slug)
+  })
+
+  it('a restore cut off while it loads keeps them, finished at the next start', async () => {
+    const { backup, slug } = await madeSinceBackup()
+    /* the window closes during the restore's hydrate */
+    h.loadFails = true
+    await expect(useMew.getState().importData(backup)).rejects.toThrow('the window closed')
+    h.calls.length = 0
+
+    await relaunch()
+    await nextSync()
+    keptOnBoth(slug)
   })
 })

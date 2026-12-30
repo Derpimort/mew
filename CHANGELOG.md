@@ -111,8 +111,24 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   browser until a reload), and one tap on "put it back" returns your data and your brain's pages to
   how they stood, and the next sync keeps them that way. Another device's history in that backup
   stays whole. When anything changed since the restore, the tap says what it would set aside and
-  takes one more tap; it keeps a copy of that first (Documents/MEW/mew-backup-before-put-back.json),
-  and one tap brings it back. A put-back cut off partway finishes on the next tap or the next start.
+  takes one more tap; it keeps a copy of that first (on the desktop in
+  Documents/MEW/mew-backup-before-put-back.json; in the browser while the tab stays open), and one
+  tap brings it back. A put-back cut off partway finishes on the next tap or the next start.
+- A restore brings your data and choices and leaves this device's connections as they are: its
+  model keys and brain token, whether its brain is connected and keeps your memory, and its brain
+  and Ollama addresses. A backup's capture shortcut comes along when it holds Ctrl, Alt or Cmd. The
+  restore line names the backup's address where this device kept its own, and Settings is where you
+  change it; a device with no brain of its own takes the backup's address, ready to switch on with
+  its token. Sources under a reply link web pages, and every file MEW writes to Documents/MEW from
+  now on is readable by your account alone.
+
+### Fixed
+
+- Restoring keeps your brain and your week safe. A restore made while brain memory is switched off,
+  or one cut off partway, finishes the next time MEW starts with it on, and every rule made since the
+  backup comes back from your brain. A saved row missing a field MEW reads is kept aside on this
+  device while everything else loads, and one line says how many. Picking a file other than a MEW
+  backup leaves your week, keys and calendars just as they were, and MEW says which file to pick.
 
 ### Use your ChatGPT plan
 

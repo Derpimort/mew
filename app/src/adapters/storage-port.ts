@@ -3,6 +3,7 @@
    this file, so Core can import the contract without pulling in Dexie. This
    is the seam ARCHITECTURE.md §2 names ("StoragePort ← Dexie/IndexedDB
    (Tauri: SQLite)"). */
+import { DEFAULT_SETTINGS } from '../domain/types'
 import type { Block, Capture, ChatMessage, MemoryEvent, Settings } from '../domain/types'
 import type { SyncEntry } from './calendar/types'
 import type { ChatDigest } from './brain/syncStore'
@@ -26,6 +27,105 @@ export function stripSecrets(settings: Settings | null): Settings | null {
   return out
 }
 
+/** What a restore left with this device rather than take from the backup,
+    named in the restore line so the owner knows where Settings stands. */
+export interface RestoreAside {
+  /** the backup's brain address (host:port), where this device kept its own */
+  brain?: string
+  /** the backup's brain address, taken by a device with no brain of its own:
+      it waits in Settings for its token, switched off */
+  brainReady?: string
+  /** the backup's Ollama address (host:port), where this device kept its own */
+  ollama?: string
+  /** the backup's capture shortcut, which has no Ctrl, Alt or Cmd key */
+  hotkey?: string
+}
+
+/* A system-wide shortcut holds one of these, so it never takes a key other
+   apps type with (Shift alone is a capital letter). The names are the ones
+   the shell's accelerator parser reads. */
+const HOTKEY_MODIFIERS = new Set([
+  'ctrl',
+  'control',
+  'alt',
+  'option',
+  'cmd',
+  'command',
+  'super',
+  'meta',
+  'cmdorctrl',
+  'cmdorcontrol',
+  'commandorctrl',
+  'commandorcontrol',
+])
+
+/** "CmdOrCtrl+Shift+C" has one; "C", "Space" and "Shift+A" do not. */
+export function hotkeyHasModifier(accel: string): boolean {
+  const parts = accel.split('+').map((part) => part.trim().toLowerCase())
+  return parts.length > 1 && parts.slice(0, -1).some((part) => HOTKEY_MODIFIERS.has(part))
+}
+
+function hostOf(url: string): string {
+  try {
+    return new URL(url).host || url.trim()
+  } catch {
+    return url.trim()
+  }
+}
+
+/** SEC 2: the settings a restore lands. A backup brings the owner's data and
+    choices; what points this device somewhere stays this device's own, in
+    both storage vehicles:
+    - its model keys and brain token, always;
+    - whether its brain is connected (brainEnabled), always, so a backup never
+      connects a brain by itself;
+    - its brain address (brainUrl, brainMode) while its brain is on or holds a
+      token; a device with neither takes the backup's address, ready for its
+      token in Settings;
+    - its answer to whether its brain keeps MEW's memory (brainRecords,
+      brainRecordsAsked), always: that is asked on this device and confirmed
+      here, and an older backup without it would switch memory off;
+    - its Ollama address, always;
+    - its capture shortcut, when the backup's has no Ctrl, Alt or Cmd key.
+    `aside` names what the backup held that this device kept its own of. */
+export function restoredSettings(
+  backup: Settings,
+  here: Partial<Settings> | null | undefined
+): { settings: Settings; aside: RestoreAside } {
+  const own = { ...DEFAULT_SETTINGS, ...(here ?? {}) }
+  const keepsBrain = own.brainEnabled || own.brainToken !== ''
+  const brain = keepsBrain
+    ? { brainUrl: own.brainUrl, brainMode: own.brainMode }
+    : { brainUrl: backup.brainUrl ?? own.brainUrl, brainMode: backup.brainMode ?? own.brainMode }
+  const theirs = backup.globalCaptureHotkey
+  const hotkey =
+    theirs === null || (typeof theirs === 'string' && hotkeyHasModifier(theirs))
+      ? theirs
+      : own.globalCaptureHotkey
+  const aside: RestoreAside = {}
+  const backupBrain = backup.brainEnabled && backup.brainUrl ? hostOf(backup.brainUrl) : null
+  if (backupBrain && keepsBrain && backupBrain !== hostOf(own.brainUrl)) aside.brain = backupBrain
+  if (backupBrain && !keepsBrain) aside.brainReady = backupBrain
+  if (backup.ollamaUrl && hostOf(backup.ollamaUrl) !== hostOf(own.ollamaUrl))
+    aside.ollama = hostOf(backup.ollamaUrl)
+  if (typeof theirs === 'string' && hotkey !== theirs) aside.hotkey = theirs
+  return {
+    settings: {
+      ...backup,
+      anthropicKey: own.anthropicKey,
+      openaiKey: own.openaiKey,
+      brainToken: own.brainToken,
+      brainEnabled: own.brainEnabled,
+      brainRecords: own.brainRecords,
+      brainRecordsAsked: own.brainRecordsAsked,
+      ...brain,
+      ollamaUrl: own.ollamaUrl,
+      globalCaptureHotkey: hotkey,
+    },
+    aside,
+  }
+}
+
 export interface PersistedState {
   blocks: Block[]
   captures: Capture[]
@@ -39,6 +139,66 @@ export interface PersistedState {
   /** Whole condensed days. Absent in a backup from before Dexie v4, and a
       restore of one keeps the digests this device holds. */
   chatDigests?: ChatDigest[]
+  /** `load()` only: how many saved rows this load kept aside because they
+      miss a field MEW reads (see `usableRow`). Absent when none. */
+  setAside?: number
+}
+
+/** The four tables whose rows a load and a restore check one by one. */
+export type RowTable = 'blocks' | 'captures' | 'chat' | 'memory'
+export const ROW_TABLES: readonly RowTable[] = ['blocks', 'captures', 'chat', 'memory']
+
+const filled = (v: unknown): v is string => typeof v === 'string' && v.length > 0
+
+/** Whether MEW can read a saved row: the fields each table is keyed and
+    ordered by, the same ones `validateSchema` names as required. A row that
+    misses one is kept aside, never the table around it. */
+export function usableRow(table: RowTable, row: unknown): boolean {
+  if (typeof row !== 'object' || row === null) return false
+  const r = row as Record<string, unknown>
+  if (!filled(r.id)) return false
+  switch (table) {
+    case 'blocks':
+      return filled(r.dayKey) && filled(r.status)
+    case 'captures':
+      return true
+    case 'chat':
+      return typeof r.ts === 'number'
+    case 'memory':
+      return typeof r.ts === 'number' && filled(r.kind)
+  }
+}
+
+/** A restore's file read as a MEW backup: an object holding the `blocks` and
+    `memory` arrays every backup MEW writes carries, with each other table an
+    array and settings an object when present. Anything else is null, and a
+    restore of it changes nothing. */
+export function backupOf(json: string): PersistedState | null {
+  let value: unknown
+  try {
+    value = JSON.parse(json)
+  } catch {
+    return null
+  }
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return null
+  const v = value as Record<string, unknown>
+  const list = (key: string) => v[key] === undefined || Array.isArray(v[key])
+  if (!Array.isArray(v.blocks) || !Array.isArray(v.memory)) return null
+  if (!list('captures') || !list('chat') || !list('chatDigests')) return null
+  const settings = v.settings
+  if (
+    settings !== undefined &&
+    settings !== null &&
+    (typeof settings !== 'object' || Array.isArray(settings))
+  )
+    return null
+  return value as PersistedState
+}
+
+/** What an import did, for the restore line. */
+export interface ImportReport {
+  /** rows of the backup kept aside (see `usableRow`) rather than restored */
+  setAside: number
 }
 
 /** The kv key that marks the legacy chat-digest import done for one brain is
@@ -46,6 +206,17 @@ export interface PersistedState {
     import runs again on the next connect and brings back any digest the
     restored copy lacks. */
 export const LEGACY_DIGESTS_MARKER = 'legacyChatDigests:'
+
+/** The kv key a restore sets in its own transaction, with the restore's
+    time: the brain outbox has yet to treat the new copy as a restore
+    (`restored()`), which clears it. Set whatever the brain switch, so a
+    restore made while it is off, one whose `restored()` failed, or one cut off
+    before it ran is finished the next time the outbox starts. */
+export const RESTORE_PENDING_KEY = 'brainRestorePending'
+
+/** The kv key holding rows a load or a restore kept aside (`usableRow`):
+    `{ table, row, at, from }`, newest last. They stay on this device. */
+export const SET_ASIDE_KEY = 'setAsideRows'
 
 /** How many chat messages `load()` hydrates at boot — the newest window.
     One constant so every vehicle (Dexie, SQLite, fakes) pages identically. */
@@ -123,7 +294,13 @@ export interface StoragePort {
   saveSyncMap(put: SyncEntry[], removeIds: string[]): Promise<void>
   deleteSyncForCalendar(calId: string): Promise<void>
   exportJson(): Promise<string>
-  importJson(json: string): Promise<void>
+  /** Replace the local copy with a backup (`backupOf`; anything else throws
+      and changes nothing). Rows MEW cannot read are kept aside, not written.
+      `restore`: the copy is a restore, so in the same transaction the brain
+      ledger forgets what landed and a restore waits for the outbox
+      (`RESTORE_PENDING_KEY`). A put-back leaves it off: it brings the
+      ledger's own state back. */
+  importJson(json: string, opts?: { restore?: boolean }): Promise<ImportReport | void>
   /** Read the migration/validation audit trail, newest first. */
   getAuditLog(): Promise<AuditEntry[]>
   wipe(): Promise<void>

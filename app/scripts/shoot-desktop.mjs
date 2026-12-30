@@ -154,6 +154,12 @@ const putBack = await until(
   8000
 )
 check(!!putBack, 'put it back → "Put back:" in chat')
+check(
+  (await page.textContent('.session-scroll'))?.includes(
+    'What changed since is kept in Documents/MEW/mew-backup-before-put-back.json, and one tap brings it back.'
+  ),
+  'the put-back line says where the copy of what changed is kept'
+)
 const aside = await page.evaluate(
   () => window.__tauri.files.get('MEW/mew-backup-before-put-back.json') ?? ''
 )

@@ -47,6 +47,8 @@ const h = vi.hoisted(() => ({
   failAt: null as Step | null,
   /* imports of a put-back's snapshot (the restore's own import is the first) */
   imports: 0,
+  /* the desktop write of the copy a put-back keeps fails */
+  asideWriteFails: false,
 }))
 const cut = (step: Step) => {
   if (h.failAt !== step) return
@@ -120,6 +122,7 @@ vi.mock('../../adapters/desktop', () => ({
       h.calls.push('snapshot')
       h.file = json
     } else {
+      if (h.asideWriteFails) return false
       h.calls.push('aside')
       h.asideFile = json
     }
@@ -324,6 +327,7 @@ beforeEach(() => {
   h.asideFile = null
   h.failAt = null
   h.imports = 0
+  h.asideWriteFails = false
   setBrainRecords(true)
   /* a brain MEW has moved into */
   const meta = renderRecord({ rec: 'meta', format: RECORD_V, brainId: 'brain-one', migratedAt: 0 })
@@ -545,7 +549,7 @@ describe('MEMORY S6b — a restore keeps a way back', () => {
     expect(memory().some((e) => e.id === 'p-piano')).toBe(true)
     const ask = chat().at(-1)!
     expect(ask.body).toBe(
-      'Putting it back sets aside what changed here since the restore: 1 block, 1 capture, 1 chat message and 1 memory change not yet in your brain. I keep a copy of that first in Documents/MEW/mew-backup-before-put-back.json, and one tap brings it back.'
+      'Putting it back sets aside what changed here since the restore: 1 block, 1 capture, 1 chat message and 1 memory change. I keep a copy of that first in Documents/MEW/mew-backup-before-put-back.json, and one tap brings it back.'
     )
     expect(ask.choices!.map((c) => [c.id.startsWith('set-aside-'), c.label])).toEqual([
       [true, 'put it back'],
@@ -563,7 +567,7 @@ describe('MEMORY S6b — a restore keeps a way back', () => {
     expect(useMew.getState().captures).toEqual([])
     const line = chat().findLast((m) => /^Put back:/.test(m.body))!
     expect(line.body).toBe(
-      "Put back: your data is as it was before the restore, and your brain's pages follow as soon as it answers. What changed since is kept, and one tap brings it back."
+      "Put back: your data is as it was before the restore, and your brain's pages follow as soon as it answers. What changed since is kept in Documents/MEW/mew-backup-before-put-back.json, and one tap brings it back."
     )
 
     /* one tap brings it back, as a restore of that copy, with its own way back */
@@ -594,17 +598,50 @@ describe('MEMORY S6b — a restore keeps a way back', () => {
     await putBack()
     const ask = chat().at(-1)!
     expect(ask.body).toBe(
-      'Putting it back sets aside what changed here since the restore: 1 capture. I keep a copy of that first, and one tap brings it back.'
+      'Putting it back sets aside what changed here since the restore: 1 capture. I keep a copy of that first, for as long as this tab stays open, and one tap brings it back.'
     )
     await useMew.getState().pickChoice(ask.id, ask.choices![0].id)
     await settle((ms) => vi.advanceTimersByTime(ms))
     await run(5_000)
     expect(h.calls).not.toContain('aside')
+    expect(mewSaid(/^Put back:/).at(-1)!.body).toBe(
+      `${PUT_BACK_LINE} What changed since is kept while this tab stays open, and one tap brings it back.`
+    )
     const bringing = () =>
       chat().some((m) => m.choices?.some((c) => c.id.startsWith('bring-back-')))
     expect(bringing()).toBe(true)
     await relaunch()
     expect(bringing()).toBe(false)
+  })
+
+  it('on the desktop, a copy whose file write fails is kept until MEW closes, and the line says so', async () => {
+    await restored()
+    useMew.getState().capture('Call the dentist')
+    h.asideWriteFails = true
+    await putBack()
+    const ask = chat().at(-1)!
+    await useMew.getState().pickChoice(ask.id, ask.choices![0].id)
+    await settle((ms) => vi.advanceTimersByTime(ms))
+    await run(5_000)
+    expect(h.calls).not.toContain('aside')
+    expect(mewSaid(/^Put back:/).at(-1)!.body).toBe(
+      `${PUT_BACK_LINE} What changed since is kept until MEW closes, and one tap brings it back.`
+    )
+  })
+
+  it('with brain records on, a rule changed since the restore is named, also once it reached the brain', async () => {
+    await restored()
+    /* the memory console's forget, outside chat, lands on the brain */
+    useMew.getState().forgetStandingPref(pref('gym', 'starts 08:00'))
+    await run(5_000)
+    expect(h.dirty.size).toBe(0)
+    const imports = h.imports
+    await putBack()
+    expect(h.imports).toBe(imports)
+    expect(chat().at(-1)!.body).toBe(
+      /* the forget's row, and the rule's row it replaces */
+      'Putting it back sets aside what changed here since the restore: 2 memory changes. I keep a copy of that first in Documents/MEW/mew-backup-before-put-back.json, and one tap brings it back.'
+    )
   })
 
   it('with brain records off, restore and put-back work on local data alone', async () => {

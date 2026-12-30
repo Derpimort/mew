@@ -3183,7 +3183,8 @@ describe('interface font setting', () => {
        the merge-defaults backfill fills uiFont with the default */
     const legacy = { ...useMew.getState().settings } as Partial<Settings>
     delete legacy.uiFont
-    await useMew.getState().importData(JSON.stringify({ settings: legacy }))
+    const week = JSON.parse(await useMew.getState().exportData()) as Record<string, unknown>
+    await useMew.getState().importData(JSON.stringify({ ...week, settings: legacy }))
     expect(useMew.getState().settings.uiFont).toBe('hanken')
     await vi.advanceTimersByTimeAsync(60_000)
   })
@@ -3223,7 +3224,8 @@ describe('onboarding tour first-run flag', () => {
        flag as unseen, so a returning user gets the one-time tour, never a crash */
     const legacy = { ...useMew.getState().settings } as Partial<Settings>
     delete legacy.hasSeenOnboarding
-    await useMew.getState().importData(JSON.stringify({ settings: legacy }))
+    const week = JSON.parse(await useMew.getState().exportData()) as Record<string, unknown>
+    await useMew.getState().importData(JSON.stringify({ ...week, settings: legacy }))
     expect(useMew.getState().settings.hasSeenOnboarding).toBe(false)
     await vi.advanceTimersByTimeAsync(60_000)
   })

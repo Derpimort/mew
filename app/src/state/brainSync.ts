@@ -219,8 +219,6 @@ export interface BrainSync {
       and marked imported, when local memory is the snapshot's, so its import
       landed before the reload */
   putBackLanded(): Promise<boolean>
-  /** MEMORY S6b: pages changed after `at` that have not reached the brain */
-  waitingSince(at: number): Promise<number>
   /** the put-back under way, or null */
   putBackState(): Promise<{ id: string; stage: 'planned' | 'imported' } | null>
   /** finish a put-back whose snapshot is imported, then send */
@@ -288,7 +286,6 @@ export function createBrainSync(deps: BrainSyncDeps): BrainSync {
     planPutBack: async (id, before, times) => (await load()).planPutBack(id, before, times),
     putBackImported: async () => (await load()).putBackImported(),
     putBackLanded: async () => (await load()).putBackLanded(),
-    waitingSince: async (at) => (recordsOn ? (await load()).waitingSince(at) : 0),
     putBackState: async () => (recordsOn ? (await load()).putBackState() : null),
     finishPutBack: async () => (await load()).finishPutBack(),
     dropPutBack: async () => (await load()).dropPutBack(),

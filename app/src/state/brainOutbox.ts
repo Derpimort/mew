@@ -1459,6 +1459,44 @@ export function createBrainOutbox(deps: BrainSyncDeps): BrainSync {
 
   /** Mark again any page whose render no longer matches what last landed,
       take what the brain changed, then send what waited. */
+  /* A restore replaced the local copy. What landed before is no guide to
+     it: an older backup would read as rules let go, and a mark for a page
+     the backup lacks would render retired. So the brain is treated as
+     holding nothing, and every page the restored copy holds is marked and
+     dated by the restore: that is the newest change, so each of those
+     pages is written to match the backup, also where the brain's is
+     newer. The reconcile takes from the brain only what the backup lacks
+     (nothing is read as a delete), and then what is left goes. */
+  async function afterRestore() {
+    const key = deps.brainKey()
+    const device = await by()
+    const now = deps.now()
+    const backup = deps.memory()
+    await st().restored(
+      refsOf(backup).map((ref) => dirtyRow(key, slugOfRef(ref, device), ref, now, now)),
+      [],
+      backup.filter(isDayEvent).map((e) => e.id)
+    )
+    await reconcile()
+    /* A removal known only to the brain still needs a higher restored mark. */
+    knownOriginPages = undefined
+    originReadsComplete = false
+    await refresh(key, device)
+    const known = await st().eventMarks()
+    const restoredMarks = backup
+      .filter((event) => isDayEvent(event) && removedAtTop(known, event.id))
+      .map((event): EventMark => ({
+        id: event.id,
+        day: event.dayKey,
+        by: device,
+        revision: nextRevision(known, event.id),
+        state: 'restored',
+        event: stamped(event, device),
+      }))
+    if (restoredMarks.length) await st().putMemory([], () => [], restoredMarks)
+    await drain(true)
+  }
+
   async function boot() {
     if (!closeHooked && deps.onClose) {
       closeHooked = true
@@ -1474,6 +1512,23 @@ export function createBrainOutbox(deps: BrainSyncDeps): BrainSync {
     if (!focusHooked && typeof window !== 'undefined') {
       focusHooked = true
       window.addEventListener('focus', () => void reconcile())
+    }
+    /* a restore imported while the switch was off, whose restored() failed,
+       or that was cut off before it ran: what landed went with the import,
+       and the rest of the restore happens now, before anything is read */
+    let pending: number | null = null
+    try {
+      pending = await st().restorePending()
+    } catch {
+      /* a ledger that does not open is the safety net's to meet below */
+    }
+    if (pending !== null) {
+      try {
+        await afterRestore()
+      } catch (err) {
+        log.warn('brain-outbox/restore', { note: 'the restore finishes on the next start' }, err)
+      }
+      return
     }
     try {
       const key = deps.brainKey()
@@ -1660,9 +1715,6 @@ export function createBrainOutbox(deps: BrainSyncDeps): BrainSync {
       const p = await s.putBack()
       if (p?.stage === 'planned') await s.setPutBack({ ...p, stage: 'imported' })
     },
-    async waitingSince(at) {
-      return (await st().dirty(deps.brainKey())).filter((row) => row.markedAt > at).length
-    },
     async putBackLanded() {
       const s = st()
       const p = await s.putBack()
@@ -1690,43 +1742,10 @@ export function createBrainOutbox(deps: BrainSyncDeps): BrainSync {
       await reconcile()
       await drain(true)
     },
-    /* A restore replaced the local copy. What landed before is no guide to
-       it: an older backup would read as rules let go, and a mark for a page
-       the backup lacks would render retired. So the brain is treated as
-       holding nothing, and every page the restored copy holds is marked and
-       dated by the restore: that is the newest change, so each of those
-       pages is written to match the backup, also where the brain's is
-       newer. The reconcile takes from the brain only what the backup lacks
-       (nothing is read as a delete), and then what is left goes. */
+    /* A restore replaced the local copy (afterRestore). */
     async restored() {
       restart()
-      const key = deps.brainKey()
-      const device = await by()
-      const now = deps.now()
-      const backup = deps.memory()
-      await st().restored(
-        refsOf(backup).map((ref) => dirtyRow(key, slugOfRef(ref, device), ref, now, now)),
-        [],
-        backup.filter(isDayEvent).map((e) => e.id)
-      )
-      await reconcile()
-      /* A removal known only to the brain still needs a higher restored mark. */
-      knownOriginPages = undefined
-      originReadsComplete = false
-      await refresh(key, device)
-      const known = await st().eventMarks()
-      const restoredMarks = backup
-        .filter((event) => isDayEvent(event) && removedAtTop(known, event.id))
-        .map((event): EventMark => ({
-          id: event.id,
-          day: event.dayKey,
-          by: device,
-          revision: nextRevision(known, event.id),
-          state: 'restored',
-          event: stamped(event, device),
-        }))
-      if (restoredMarks.length) await st().putMemory([], () => [], restoredMarks)
-      await drain(true)
+      await afterRestore()
     },
     observe() {
       /* switched off: the next switch-on is a boot of its own */
