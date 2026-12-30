@@ -432,11 +432,22 @@ describe('#165 part 1 — every executor wrapper forwards every argument it decl
     const zeroParam = [...arities].filter(([, n]) => n === 0).length
     expect(objectArg.size + zeroParam).toBe(members)
 
+    /* SEC 3 and SEC 5b (#302, met in PERF 25's landing merge): two members
+       reach no executor by design. `offer` posts the offer line a tap acts
+       on, and `forModel` reads a reply's copy for the model. Each is named
+       here, each must still exist, and each must still call no exec*, so a
+       name on this list cannot hide a dropped field */
+    const REACHES_NO_EXEC = new Set(['forModel', 'offer'])
+    expect([...REACHES_NO_EXEC].filter((n) => !objectArg.has(n))).toEqual([])
     const rebuilt: string[] = []
     for (const name of objectArg) {
       const w = wrappers.get(name)
       if (!w) {
         rebuilt.push(`${name}: takes a named object but has no wrapper in the exec literal`)
+        continue
+      }
+      if (REACHES_NO_EXEC.has(name)) {
+        if (w.execArgs.length) rebuilt.push(`${name}: named as reaching no executor, yet calls one`)
         continue
       }
       /* PERF 25: the calls now read `ex().execX(…)`. A reader that stopped
