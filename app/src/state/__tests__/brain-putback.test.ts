@@ -19,7 +19,7 @@ import { renderRecord, slugOfRef, stateKey } from '../../adapters/brain/recordRe
 import type { DirtyRow } from '../../adapters/brain/syncStore'
 import { RECONCILE_EVERY_MS } from '../../domain/memorySync'
 import type { ChatMessage, MemoryEvent, PrefPayload, Settings } from '../../domain/types'
-import { restoredSettings } from '../../adapters/storage-port'
+import { PUT_BACK_LANDED_KEY, restoredSettings } from '../../adapters/storage-port'
 import {
   aiAdapterMock,
   brainMock,
@@ -31,7 +31,9 @@ import {
   storageMock,
 } from './storeHarness'
 
-type Step = 'plan' | 'import' | 'imported' | 'apply'
+/* `committed`: the import's transaction commits, then the app is cut off
+   before anything else runs */
+type Step = 'plan' | 'import' | 'committed' | 'imported' | 'apply'
 
 const h = vi.hoisted(() => ({
   dirty: new Map<string, DirtyRow>(),
@@ -90,7 +92,10 @@ vi.mock('../../adapters/storage', () => {
           memory: [...fakeDb.memory.values()],
           settings: fakeDb.settings,
         }),
-      importJson: async (json: string) => {
+      /* one transaction: a cut at `import` writes nothing; the put-back's
+         mark commits with the tables (task 110), and a cut at `committed`
+         comes after both */
+      importJson: async (json: string, opts: { putBack?: string } = {}) => {
         h.imports++
         if (h.imports > 1) cut('import')
         h.calls.push('import')
@@ -103,7 +108,11 @@ vi.mock('../../adapters/storage', () => {
         }
         if (state.settings)
           fakeDb.settings = restoredSettings(state.settings, fakeDb.settings).settings
+        if (opts.putBack) h.kv.set(PUT_BACK_LANDED_KEY, opts.putBack)
+        else h.kv.delete(PUT_BACK_LANDED_KEY)
+        if (h.imports > 1) cut('committed')
       },
+      putBackLanded: async () => (h.kv.get(PUT_BACK_LANDED_KEY) as string | undefined) ?? null,
     }),
   }
 })
@@ -1302,5 +1311,225 @@ describe('DS-1 through the one door: a put-back imports as a restore does', () =
     expect(mewSaid(/^Put back:/)).toEqual([])
     await relaunch()
     await expectPutBackOfAnOffer(restored)
+  })
+})
+
+/* Task 110: a put-back's copy of what it sets aside is written once, before
+   its import. A step that fails after it leaves the put-back to finish: by a
+   second tap while the chip is still live, or by the next start. Either way
+   the copy stays what the first tap wrote, and "bring it back" returns what
+   changed since the restore. */
+describe('a put-back cut off partway keeps the copy its first tap wrote', () => {
+  const setAsideChip = () =>
+    chat().findLast(
+      (m) => m.choices?.some((c) => c.id.startsWith('set-aside-')) && choicesActive(chat(), m)
+    )
+
+  /* the import landed: the tables are the snapshot's, so the first tap's
+     copy is the one that holds what changed */
+  it.each(['committed', 'imported', 'apply'] as Step[])(
+    "cut off at %s, after its import landed, then finished: the copy is the first tap's, byte for byte, and one tap brings back what changed",
+    async (step) => {
+      const before = await restored()
+      useMew.getState().capture('Call the dentist')
+      await run(5_000)
+      await putBack()
+      const ask = chat().at(-1)!
+      expect(ask.body).toMatch(/^Putting it back sets aside what changed here since the restore: /)
+      h.failAt = step
+      await tap(ask, ask.choices![0].id)
+      expect(h.failAt).toBeNull()
+      const first = h.asideFile
+      expect(
+        (JSON.parse(first!) as { captures: { title: string }[] }).captures.map((c) => c.title)
+      ).toEqual(['Call the dentist'])
+      /* the chip is live until the put-back's hydrate: a second tap finishes
+         it; after that, the next start does */
+      const again = setAsideChip()
+      if (step === 'apply') {
+        expect(again).toBeUndefined()
+        await relaunch()
+      } else await tap(again!, again!.choices![0].id)
+      expect(h.asideFile).toBe(first)
+      expect(await exported()).toEqual(before.local)
+      expectBrainAsBefore(before.brain)
+      const line = mewSaid(/^Put back:/)
+      expect(line).toHaveLength(1)
+      expect(h.kv.get('brainPutBack')).toBeUndefined()
+      const bring = line[0].choices!.find((c) => c.id.startsWith('bring-back-'))!
+      await tap(line[0], bring.id)
+      expect(useMew.getState().captures.map((c) => c.title)).toEqual(['Call the dentist'])
+    }
+  )
+
+  it.each(['second tap', 'next start'])(
+    'cut off right after its import commits, with brain records off, then the %s: the first copy stands, byte for byte',
+    async (then) => {
+      await boot(false)
+      const before = await exported()
+      h.imports = 0
+      await restore()
+      useMew.getState().capture('Call the dentist')
+      await run(5_000)
+      await putBack()
+      const ask = chat().at(-1)!
+      h.failAt = 'committed'
+      await tap(ask, ask.choices![0].id)
+      expect(h.failAt).toBeNull()
+      const first = h.asideFile
+      expect(first).toMatch(/Call the dentist/)
+      if (then === 'second tap') {
+        const again = setAsideChip()!
+        await tap(again, again.choices![0].id)
+        const line = mewSaid(/^Put back:/)
+        expect(line).toHaveLength(1)
+        expect(h.asideFile).toBe(first)
+        expect(await exported()).toEqual(before)
+        await tap(line[0], line[0].choices!.find((c) => c.id.startsWith('bring-back-'))!.id)
+        expect(useMew.getState().captures.map((c) => c.title)).toEqual(['Call the dentist'])
+      } else {
+        await relaunch()
+        expect(h.asideFile).toBe(first)
+        expect(await exported()).toEqual(before)
+      }
+    }
+  )
+
+  it('cut off right after its import commits, with brain records on, then the next start: it finishes from the first copy', async () => {
+    const before = await restored()
+    useMew.getState().capture('Call the dentist')
+    await run(5_000)
+    await putBack()
+    const ask = chat().at(-1)!
+    h.failAt = 'committed'
+    await tap(ask, ask.choices![0].id)
+    expect(h.failAt).toBeNull()
+    const first = h.asideFile
+    await relaunch()
+    expect(h.asideFile).toBe(first)
+    expect(await exported()).toEqual(before.local)
+    expectBrainAsBefore(before.brain)
+    const line = mewSaid(/^Put back:/)
+    expect(line).toHaveLength(1)
+    await tap(line[0], line[0].choices!.find((c) => c.id.startsWith('bring-back-'))!.id)
+    expect(useMew.getState().captures.map((c) => c.title)).toEqual(['Call the dentist'])
+  })
+
+  /* cut off before its import: the tables are still the owner's, so what
+     they change next belongs in the copy too */
+  it.each(['plan', 'import'] as Step[])(
+    'cut off at %s, before its import, then a new capture, then a second tap: the copy holds both captures, and "bring it back" returns both',
+    async (step) => {
+      const before = await restored()
+      useMew.getState().capture('Call the dentist')
+      await run(5_000)
+      await putBack()
+      const ask = chat().at(-1)!
+      h.failAt = step
+      await tap(ask, ask.choices![0].id)
+      expect(h.failAt).toBeNull()
+      expect(h.asideFile).toMatch(/Call the dentist/)
+      useMew.getState().capture('Water the plants')
+      await run(5_000)
+      const again = setAsideChip()!
+      await tap(again, again.choices![0].id)
+      const copy = JSON.parse(h.asideFile!) as { captures: { title: string }[] }
+      expect(copy.captures.map((c) => c.title).sort()).toEqual([
+        'Call the dentist',
+        'Water the plants',
+      ])
+      expect(await exported()).toEqual(before.local)
+      expectBrainAsBefore(before.brain)
+      const line = mewSaid(/^Put back:/)
+      expect(line).toHaveLength(1)
+      await tap(line[0], line[0].choices!.find((c) => c.id.startsWith('bring-back-'))!.id)
+      expect(
+        useMew
+          .getState()
+          .captures.map((c) => c.title)
+          .sort()
+      ).toEqual(['Call the dentist', 'Water the plants'])
+    }
+  )
+
+  it.each(['plan', 'import'] as Step[])(
+    'a put-back with nothing changed, cut off at %s, then a capture, then a second tap: the ask names the capture, and the copy holds it',
+    async (step) => {
+      await restored()
+      h.failAt = step
+      await putBack()
+      expect(h.failAt).toBeNull()
+      expect(mewSaid(/^Put back:/)).toEqual([])
+      useMew.getState().capture('Water the plants')
+      await run(5_000)
+      await putBack()
+      const ask = chat().at(-1)!
+      expect(ask.body).toMatch(
+        /^Putting it back sets aside what changed here since the restore: 1 capture\./
+      )
+      await tap(ask, ask.choices![0].id)
+      const copy = JSON.parse(h.asideFile!) as { captures: { title: string }[] }
+      expect(copy.captures.map((c) => c.title)).toEqual(['Water the plants'])
+      const line = mewSaid(/^Put back:/)
+      expect(line).toHaveLength(1)
+      await tap(line[0], line[0].choices!.find((c) => c.id.startsWith('bring-back-'))!.id)
+      expect(useMew.getState().captures.map((c) => c.title)).toEqual(['Water the plants'])
+    }
+  )
+
+  it('with brain records off, cut off before its import, a relaunch, then a capture: the second tap keeps both captures in the copy on disk', async () => {
+    await boot(false)
+    const before = await exported()
+    h.imports = 0
+    await restore()
+    useMew.getState().capture('Call the dentist')
+    await run(5_000)
+    await putBack()
+    const ask = chat().at(-1)!
+    h.failAt = 'import'
+    await tap(ask, ask.choices![0].id)
+    expect(h.failAt).toBeNull()
+    expect(h.asideFile).toMatch(/Call the dentist/)
+    await relaunch()
+    useMew.getState().capture('Water the plants')
+    await run(5_000)
+    const again = setAsideChip()!
+    await tap(again, again.choices![0].id)
+    const copy = JSON.parse(h.asideFile!) as { captures: { title: string }[] }
+    expect(copy.captures.map((c) => c.title).sort()).toEqual([
+      'Call the dentist',
+      'Water the plants',
+    ])
+    expect(await exported()).toEqual(before)
+    const line = mewSaid(/^Put back:/)
+    await tap(line[0], line[0].choices!.find((c) => c.id.startsWith('bring-back-'))!.id)
+    expect(
+      useMew
+        .getState()
+        .captures.map((c) => c.title)
+        .sort()
+    ).toEqual(['Call the dentist', 'Water the plants'])
+  })
+
+  it('a new put-back, of another restore, writes its own copy', async () => {
+    await restored()
+    useMew.getState().capture('Call the dentist')
+    await run(5_000)
+    await putBack()
+    await tap(chat().at(-1)!, chat().at(-1)!.choices![0].id)
+    const first = h.asideFile
+    /* "bring it back" is a restore of that copy, with its own way back */
+    const line = mewSaid(/^Put back:/).at(-1)!
+    await tap(line, line.choices!.find((c) => c.id.startsWith('bring-back-'))!.id)
+    useMew.getState().capture('Water the plants')
+    await run(5_000)
+    await putBack()
+    await tap(chat().at(-1)!, chat().at(-1)!.choices![0].id)
+    expect(h.asideFile).not.toBe(first)
+    const second = JSON.parse(h.asideFile!) as { captures: { title: string }[] }
+    expect(second.captures.map((c) => c.title).sort()).toEqual([
+      'Call the dentist',
+      'Water the plants',
+    ])
   })
 })

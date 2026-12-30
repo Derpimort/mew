@@ -214,6 +214,12 @@ export const LEGACY_DIGESTS_MARKER = 'legacyChatDigests:'
     before it ran is finished the next time the outbox starts. */
 export const RESTORE_PENDING_KEY = 'brainRestorePending'
 
+/** The kv key naming the put-back these tables are (task 110): a put-back's
+    import writes its restore's id in the import's own transaction, and every
+    other import clears it in its own. So it is set exactly when the last
+    import that committed was that put-back's, whatever was cut off after. */
+export const PUT_BACK_LANDED_KEY = 'putBackLanded'
+
 /** The kv key holding rows a load or a restore kept aside (`usableRow`):
     `{ table, row, at, from }`, newest last. They stay on this device. */
 export const SET_ASIDE_KEY = 'setAsideRows'
@@ -299,8 +305,16 @@ export interface StoragePort {
       `restore`: the copy is a restore, so in the same transaction the brain
       ledger forgets what landed and a restore waits for the outbox
       (`RESTORE_PENDING_KEY`). A put-back leaves it off: it brings the
-      ledger's own state back. */
-  importJson(json: string, opts?: { restore?: boolean }): Promise<ImportReport | void>
+      ledger's own state back. `putBack`: the copy is a put-back of that
+      restore, and the same transaction names it (`PUT_BACK_LANDED_KEY`);
+      every other import clears the name in its own. */
+  importJson(
+    json: string,
+    opts?: { restore?: boolean; putBack?: string }
+  ): Promise<ImportReport | void>
+  /** The restore whose put-back these tables are (`PUT_BACK_LANDED_KEY`),
+      or null. Older vehicles may omit it: then no put-back reads as landed. */
+  putBackLanded?(): Promise<string | null>
   /** Read the migration/validation audit trail, newest first. */
   getAuditLog(): Promise<AuditEntry[]>
   wipe(): Promise<void>

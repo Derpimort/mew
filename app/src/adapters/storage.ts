@@ -11,6 +11,7 @@ import type { BaseRow, BrainSyncStore, ChatDigest, DirtyRow } from './brain/sync
 import {
   CHAT_BOOT_PAGE,
   LEGACY_DIGESTS_MARKER,
+  PUT_BACK_LANDED_KEY,
   RESTORE_PENDING_KEY,
   RETRY_EVERY_MS,
   RETRY_MS,
@@ -602,6 +603,10 @@ export function createDexieStorage(): StoragePort & BrainSyncStore {
             await db.brainDirty.clear()
             await db.kv.put({ key: RESTORE_PENDING_KEY, value: Date.now() })
           }
+          /* task 110: which put-back these tables are commits with them, so
+             a tap after a cut reads it true exactly when this import landed */
+          if (opts.putBack) await db.kv.put({ key: PUT_BACK_LANDED_KEY, value: opts.putBack })
+          else await db.kv.delete(PUT_BACK_LANDED_KEY)
         }
       )
       return { setAside: aside.length }
@@ -611,6 +616,10 @@ export function createDexieStorage(): StoragePort & BrainSyncStore {
     },
     reopen() {
       return unchecked ? checkCopy() : openAgain()
+    },
+    async putBackLanded() {
+      const value = (await db.kv.get(PUT_BACK_LANDED_KEY))?.value
+      return typeof value === 'string' ? value : null
     },
     async getAuditLog() {
       /* newest first — the most recent load's story reads at the top */
