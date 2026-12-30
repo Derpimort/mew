@@ -141,6 +141,9 @@ export interface BrainSyncDeps {
   safetyBackup?: () => Promise<boolean | null>
   /** MEMORY S6: the move is done; mew/meta is written */
   movedIn?: (move: BrainMove) => void
+  /** DS-1: this device is about to read a brain moved in elsewhere for the
+      first time; what it lets go of here is never sent there */
+  joining?: () => Promise<void>
   /** MEMORY S6: what Settings shows, after every change to it */
   status?: (status: BrainRecordsStatus) => void
 }
@@ -207,6 +210,30 @@ export interface BrainSync {
       rows it had (S4 keeps them), for Settings to offer back; none while the
       switch is off. */
   kept(): Promise<KeptRule[]>
+  /** MEMORY S6b: the ledger's retire and change times now, kept with a
+      restore's snapshot (empty while the switch is off). */
+  times(): Promise<LedgerTimes>
+  /** MEMORY S6b: plan putting back snapshot `id`, whose local copy is
+      `before` and whose ledger times are `times`; kept until it is done. */
+  planPutBack(id: string, before: readonly MemoryEvent[], times: LedgerTimes): Promise<void>
+  /** the snapshot is imported: only the ledger's part is left */
+  putBackImported(): Promise<void>
+  /** a planned put-back whose snapshot is gone (a reload on the web): true,
+      and marked imported, when local memory is the snapshot's, so its import
+      landed before the reload */
+  putBackLanded(): Promise<boolean>
+  /** the put-back under way, or null */
+  putBackState(): Promise<{ id: string; stage: 'planned' | 'imported' } | null>
+  /** finish a put-back whose snapshot is imported, then send */
+  finishPutBack(): Promise<void>
+  /** let go of a put-back that cannot be finished (its snapshot is gone) */
+  dropPutBack(): Promise<void>
+}
+
+/** The ledger's retire and change times (MEMORY S6b), by refId. */
+export interface LedgerTimes {
+  changed: Record<string, number>
+  retired: Record<string, number>
 }
 
 /* MEMORY S6: where memory stands, for Settings; null until the outbox has
@@ -258,6 +285,13 @@ export function createBrainSync(deps: BrainSyncDeps): BrainSync {
     restored: async () => (await load()).restored(),
     reconcile: async () => (await load()).reconcile(),
     kept: async () => (recordsOn ? (await load()).kept() : []),
+    times: async () => (recordsOn ? (await load()).times() : { changed: {}, retired: {} }),
+    planPutBack: async (id, before, times) => (await load()).planPutBack(id, before, times),
+    putBackImported: async () => (await load()).putBackImported(),
+    putBackLanded: async () => (await load()).putBackLanded(),
+    putBackState: async () => (recordsOn ? (await load()).putBackState() : null),
+    finishPutBack: async () => (await load()).finishPutBack(),
+    dropPutBack: async () => (await load()).dropPutBack(),
     observe() {
       /* off, a loaded outbox still hears it, so switching on boots afresh */
       if (!recordsOn) return outbox?.observe()

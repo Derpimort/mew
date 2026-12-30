@@ -1,13 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import {
-  adoptOrphanedExternals,
-  adoptRemoteLedger,
-  mergePull,
-  planPush,
-  runSync,
-  staleSyncEntries,
-  syncWindow,
-} from '../sync'
+import { adoptOrphanedExternals, mergePull, syncWindow } from '../merge'
+import { adoptRemoteLedger, planPush, runSync, staleSyncEntries } from '../sync'
 import type { CalendarAccount, PushEventBody, RemoteEvent, SyncEntry } from '../types'
 import type { Block, ConnectedCalendar, RoutingMatrix } from '../../../domain/types'
 

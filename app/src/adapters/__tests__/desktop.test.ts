@@ -10,7 +10,9 @@ import {
   brainEndpoint,
   brainStatus,
   focusMainWindow,
+  hasBackup,
   isTauri,
+  keepBackup,
   latestBackupDate,
   oauthLoopback,
   onBrainEndpoint,
@@ -18,11 +20,14 @@ import {
   onTrayAction,
   onUpdateReady,
   readBackup,
+  readRestoreSnapshot,
   registerCloseFlush,
+  restoreSnapshotPath,
   safetyBackupPath,
   setCaptureHotkey,
   updateTray,
   writeBackup,
+  writeRestoreSnapshot,
   writeSafetyBackup,
 } from '../desktop'
 
@@ -190,6 +195,126 @@ describe('desktop adapter', () => {
     expect(await writeSafetyBackup(async () => '{}')).toBeNull()
   })
 
+  it('the copy from before a restore: one undated file, replaced by the next restore, outside the rotation (MEMORY S6b)', async () => {
+    const shell = fakeShell()
+    vi.stubGlobal('window', shell.win)
+    expect(await readRestoreSnapshot()).toBeNull()
+    expect(await writeRestoreSnapshot('{"memory":["first"]}')).toBe(true)
+    expect(await readRestoreSnapshot()).toBe('{"memory":["first"]}')
+    expect(restoreSnapshotPath()).toBe('Documents/MEW/mew-backup-before-restore.json')
+
+    /* the next restore replaces it: still one file */
+    expect(await writeRestoreSnapshot('{"memory":["second"]}')).toBe(true)
+    expect(await readRestoreSnapshot()).toBe('{"memory":["second"]}')
+    expect([...shell.files.keys()].filter((p) => p.includes('before-restore'))).toEqual([
+      'MEW/mew-backup-before-restore.json',
+    ])
+
+    /* twenty days of backups rotate past it */
+    vi.useFakeTimers()
+    try {
+      for (let d = 1; d <= 20; d++) {
+        vi.setSystemTime(new Date(2026, 6, d, 12))
+        await writeBackup(`{"day":${d}}`)
+      }
+    } finally {
+      vi.useRealTimers()
+    }
+    expect(shell.removed.length).toBeGreaterThan(0)
+    expect(shell.removed).not.toContain('MEW/mew-backup-before-restore.json')
+    expect(await readRestoreSnapshot()).toBe('{"memory":["second"]}')
+  })
+
+  it('the copy from before a put-back: its own undated file beside the restore one, outside the rotation (MEMORY S6b)', async () => {
+    const shell = fakeShell()
+    vi.stubGlobal('window', shell.win)
+    expect(await writeRestoreSnapshot('{"memory":["restore"]}')).toBe(true)
+    expect(await readRestoreSnapshot('put-back')).toBeNull()
+    expect(await writeRestoreSnapshot('{"memory":["set aside"]}', 'put-back')).toBe(true)
+    expect(await readRestoreSnapshot('put-back')).toBe('{"memory":["set aside"]}')
+    expect(await readRestoreSnapshot()).toBe('{"memory":["restore"]}')
+    expect(restoreSnapshotPath('put-back')).toBe('Documents/MEW/mew-backup-before-put-back.json')
+    vi.useFakeTimers()
+    try {
+      for (let d = 1; d <= 20; d++) {
+        vi.setSystemTime(new Date(2026, 6, d, 12))
+        await writeBackup(`{"day":${d}}`)
+      }
+    } finally {
+      vi.useRealTimers()
+    }
+    expect(shell.removed).not.toContain('MEW/mew-backup-before-put-back.json')
+    expect(await readRestoreSnapshot('put-back')).toBe('{"memory":["set aside"]}')
+  })
+
+  it('the copy from before a restore: false when it cannot be written, null in a plain browser', async () => {
+    const shell = fakeShell()
+    shell.win.__TAURI__.fs.writeTextFile = async () => {
+      throw new Error('EACCES')
+    }
+    vi.stubGlobal('window', shell.win)
+    expect(await writeRestoreSnapshot('{}')).toBe(false)
+    vi.stubGlobal('window', {})
+    expect(await writeRestoreSnapshot('{}')).toBeNull()
+    expect(await readRestoreSnapshot()).toBeNull()
+  })
+
+  it("keeps a declined offer's backup under a dated name that rotation never prunes (DS-1)", async () => {
+    const shell = fakeShell()
+    vi.stubGlobal('window', shell.win)
+    const first = `MEW/mew-backup-kept-${day()}.json`
+    const second = `MEW/mew-backup-kept-${day()}-2.json`
+    expect(await keepBackup('{"week":"theirs"}')).toBe(`Documents/${first}`)
+    expect(shell.files.get(first)).toBe('{"week":"theirs"}')
+    /* a second copy the same day takes the next name; the first stays */
+    expect(await keepBackup('{"week":"second"}')).toBe(`Documents/${second}`)
+    expect(shell.files.get(first)).toBe('{"week":"theirs"}')
+    expect(shell.files.get(second)).toBe('{"week":"second"}')
+
+    /* twenty days of backups rotate past both */
+    vi.useFakeTimers()
+    try {
+      for (let d = 1; d <= 20; d++) {
+        vi.setSystemTime(new Date(2026, 6, d, 12))
+        await writeBackup(`{"day":${d}}`)
+      }
+    } finally {
+      vi.useRealTimers()
+    }
+    expect(shell.removed).not.toContain(first)
+    expect(shell.removed).not.toContain(second)
+    expect(shell.files.get(first)).toBe('{"week":"theirs"}')
+    /* and "found a backup from <date>" still names the rotation's newest day */
+    expect(await latestBackupDate()).toBe('2026-07-20')
+  })
+
+  it('keepBackup: null when the copy cannot be written, and in a plain browser', async () => {
+    const shell = fakeShell()
+    shell.win.__TAURI__.fs.writeTextFile = async () => {
+      throw new Error('EACCES')
+    }
+    vi.stubGlobal('window', shell.win)
+    expect(await keepBackup('{}')).toBeNull()
+    vi.stubGlobal('window', {})
+    expect(await keepBackup('{}')).toBeNull()
+  })
+
+  it('hasBackup: whether the latest snapshot is on disk; yes when the folder cannot be read', async () => {
+    const shell = fakeShell()
+    vi.stubGlobal('window', shell.win)
+    expect(await hasBackup()).toBe(false)
+    shell.files.set(`MEW/mew-backup-${day()}.json`, '{}')
+    expect(await hasBackup()).toBe(false) // a dated copy alone is not the latest
+    shell.files.set('MEW/mew-backup.json', '{}')
+    expect(await hasBackup()).toBe(true)
+    shell.win.__TAURI__.fs.readDir = async () => {
+      throw new Error('EBUSY')
+    }
+    expect(await hasBackup()).toBe(true)
+    vi.stubGlobal('window', {})
+    expect(await hasBackup()).toBe(false)
+  })
+
   it('readBackup returns the snapshot, or null when the file is gone', async () => {
     const shell = fakeShell()
     shell.files.set('MEW/mew-backup.json', '{"x":1}')
@@ -197,6 +322,25 @@ describe('desktop adapter', () => {
     expect(await readBackup()).toBe('{"x":1}')
     shell.files.delete('MEW/mew-backup.json')
     expect(await readBackup()).toBeNull()
+  })
+
+  it('DS-1: a kept copy is read and found by its name, and only a backup name is read', async () => {
+    const shell = fakeShell()
+    vi.stubGlobal('window', shell.win)
+    const kept = await keepBackup('{"week":"theirs"}')
+    const name = kept!.slice(kept!.lastIndexOf('/') + 1)
+    expect(name).toBe(`mew-backup-kept-${day()}.json`)
+    expect(backupPath(name)).toBe(kept)
+    expect(await readBackup(name)).toBe('{"week":"theirs"}')
+    expect(await hasBackup(name)).toBe(true)
+    expect(await hasBackup(`mew-backup-kept-${day()}-2.json`)).toBe(false)
+    /* a name from settings never reaches outside the folder or another file */
+    shell.files.set('MEW/notes.json', '{"secret":1}')
+    shell.files.set('notes.json', '{"secret":1}')
+    for (const other of ['notes.json', '../notes.json', 'mew-backup-before-brain.json']) {
+      expect(await readBackup(other)).toBeNull()
+      expect(await hasBackup(other)).toBe(false)
+    }
   })
 
   it('latestBackupDate reads the newest rotation name', async () => {

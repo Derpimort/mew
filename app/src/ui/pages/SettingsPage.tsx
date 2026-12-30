@@ -2,7 +2,15 @@
    the whole page; the routing matrix, connect flow, sync status, quiet hours
    and model settings keep their full behavior, re-skinned. */
 
-import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
+import {
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type ReactNode,
+} from 'react'
 import {
   brainIsOn,
   mewBrain,
@@ -23,6 +31,7 @@ import { aggregates } from '../../domain/memory'
 import { computeInsights, insightsCard } from '../../domain/insights'
 import { energyProfile } from '../../domain/energy'
 import { Button, Segc, Tgl } from '../primitives'
+import { SwitchLabelContext } from '../primitives/switchLabel'
 import { PETS, petById } from '../primitives/pets'
 import { backupPath, isTauri, openBackupFolder } from '../../adapters/desktop'
 import { usePetPalette } from '../components/petPalette'
@@ -51,13 +60,19 @@ const VIS_CLASS = { details: 'det', busy: 'busy', hidden: 'hid' } as const
 const VIS_LABEL = { details: 'details', busy: 'busy', hidden: 'hidden' } as const
 
 function SetRow({ t, s, children }: { t: string; s?: string; children: ReactNode }) {
+  const titleId = useId()
   return (
-    <div className="set-row">
-      <div style={{ minWidth: 0 }}>
-        <div className="rt">{t}</div>
+    <div className="set-row fit">
+      <div className="rx">
+        <div className="rt" id={titleId}>
+          {t}
+        </div>
         {s && <div className="rs">{s}</div>}
       </div>
-      <div className="rc">{children}</div>
+      <div className="rc">
+        {/* a switch in this row is named by the row's title */}
+        <SwitchLabelContext.Provider value={titleId}>{children}</SwitchLabelContext.Provider>
+      </div>
     </div>
   )
 }
@@ -823,7 +838,7 @@ function CalendarsCard() {
           onChange={async (e) => {
             const files = [...(e.target.files ?? [])]
             e.target.value = ''
-            for (const f of files) importIcs(f.name, await f.text())
+            for (const f of files) await importIcs(f.name, await f.text())
             setPageToWeek()
           }}
         />
@@ -1571,7 +1586,18 @@ export function PrivacyModelCard() {
                 : 'MEW learns and applies on this device. A gbrain adds cross-session recall on top — off means nothing leaves this tab.'
         }
       >
-        <span style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+        {/* the controls wrap onto further lines, right-aligned, when the card is
+            narrower than all of them (brain on, 'My gbrain' with its URL field) */}
+        <span
+          style={{
+            display: 'flex',
+            flexWrap: 'wrap',
+            justifyContent: 'flex-end',
+            alignItems: 'center',
+            gap: 8,
+            minWidth: 0,
+          }}
+        >
           {/* the dot + word follow the EFFECTIVE brain — a live sidecar shows
               health here even with the toggle off; a dead one honestly shows
               nothing. The word states the mode so it's seen, not only hovered:

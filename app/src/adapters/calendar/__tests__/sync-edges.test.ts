@@ -4,13 +4,8 @@
    creates is listed back with its mewBlockId on the next pull. No network. */
 
 import { describe, expect, it } from 'vitest'
-import {
-  adoptOrphanedExternals,
-  adoptRemoteLedger,
-  dropCalendar,
-  mergePull,
-  runSync,
-} from '../sync'
+import { adoptOrphanedExternals, dropCalendar, mergePull } from '../merge'
+import { adoptRemoteLedger, runSync } from '../sync'
 import type { CalendarAccount, PushEventBody, RemoteEvent, SyncEntry } from '../types'
 import type { Block, ConnectedCalendar, RoutingMatrix } from '../../../domain/types'
 import { carriedBy } from '../../../domain/calendarLinks'

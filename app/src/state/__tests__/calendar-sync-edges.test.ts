@@ -139,8 +139,9 @@ describe('#80 m11 — a takeover during a fetch', () => {
     google.gate = new Promise((resolve) => (release = resolve))
     const listedBefore = google.listed
     const sync = st().syncNow()
-    for (let i = 0; i < 20 && google.listed === listedBefore; i++) await Promise.resolve()
-    expect(google.listed).toBe(listedBefore + 1) // the fetch is in flight
+    /* the calendar's network side loads on first use (PERF 1), so the fetch
+       starts once that chunk is in */
+    await vi.waitFor(() => expect(google.listed).toBe(listedBefore + 1)) // the fetch is in flight
 
     /* the owner drags the meeting to 14:00 while the calendar answers */
     st().dragMove('review', MON, 14 * 60)
