@@ -172,13 +172,13 @@ describe('round-299 R1, both doors: a taught rule of the same word leaves the ne
   })
 })
 
-describe("task 145: the root's activity words follow R1's activity rule", () => {
+describe("task 145: the root's activity words stay the owner's unless the title reads as work", () => {
   /* since #298 the root read "training", "exercise", "workout", "fitness",
-     "gaming" and "games" wherever they stood. Each is the activity when the
-     title is the activity itself, and a work thing keeps its root tag when
-     the word is its object or a modifier. Paperwork, housework and chores
-     name the owner's own errands wherever they stand (#298), so "paperwork
-     review" stays private. */
+     "gaming" and "games" wherever they stood. They still do, unless the
+     title reads as work: a work object right after the word, a work
+     audience, the word as a verb, or a work area right before it. Paperwork,
+     housework and chores name the owner's own errands wherever they stand
+     (#298), so "paperwork review" stays private. */
   const NEAR = [
     'Training plan for new hires',
     'Exercise the release checklist',
@@ -186,7 +186,20 @@ describe("task 145: the root's activity words follow R1's activity rule", () => 
     'Security training',
     'Fitness tracker data review',
     'Games analytics review',
+    'Compliance training',
+    'Onboarding training',
+    'Sales training',
+    'Training the new hires',
+    'New hire training',
+    'Training materials',
+    'Safety training',
+    'Fitness data review',
+    'Leadership training',
+    'Product training session',
+    'training plan review',
   ]
+  /* what owners type (reviewer-gate's run on #331, and more): each reads as
+     it did on #299's head, or as the activity it is */
   const HEALTH = [
     'training at 6',
     'morning exercise',
@@ -196,8 +209,54 @@ describe("task 145: the root's activity words follow R1's activity rule", () => 
     'Workout',
     'strength workout 45 min',
     'Workout — legs',
+    'Workout - legs',
+    'Workout: legs',
+    'Workout (legs)',
+    'Leg day workout',
+    'Workout at home',
+    'Workout 6pm',
+    'Workout at 6pm',
+    'Morning workout + stretch',
+    'Workout and stretch',
+    'Fitness class',
+    'Exercise routine',
+    'Exercise bike',
+    'Training session',
+    'Football training',
+    'Soccer training',
+    'Marathon training',
+    'Half marathon training',
+    'Swim training',
+    'Training run',
+    'Climbing training',
+    'BJJ training',
+    'Evening exercise',
+    'Pilates workout',
+    'Crossfit training',
+    'Workout w/ Sam',
+    'Workout with Sam and Alex',
+    'Gym workout',
+    'HIIT workout',
+    'Training for a 10k',
+    'Exercises for back pain',
+    'Stretching exercises',
+    'Workout plan',
+    'Training plan',
+    'Fitness tracker',
+    'Marathon training plan',
+    'Exercise plan for the week',
   ]
-  const PRIVATE = ['Gaming', 'Gaming after work', 'board games', 'games night with Sam']
+  const PRIVATE = [
+    'Gaming',
+    'Gaming after work',
+    'board games',
+    'games night with Sam',
+    'Gaming - Elden Ring',
+    'Gaming with friends',
+    'Video games',
+    'Weekend gaming',
+    'Gaming night',
+  ]
 
   it.each(NEAR)('%s is work at the root', (title) => {
     expect(inferTag(title)).toBe('work')
