@@ -187,9 +187,12 @@ export interface BaseSide {
   deleted?: string
 }
 
-/** The brain's side: its page, a page that does not read, or a delete. */
+/** The brain's side: its page, a page that does not read, or a delete.
+    `late`: the page is this device's own render of a row it still holds as
+    it is, stored after a newer one (task 77: a tab whose seat moved sent it
+    before it heard, or a put the device gave up on landed after all). */
 export type RemoteSide =
-  | { page: StateSide; updatedAt: string }
+  | { page: StateSide; updatedAt: string; late?: boolean }
   | { unreadable: true }
   | { deletedAt: string }
   /** a page an older MEW wrote (task 72): read as the row it means (null:
@@ -275,6 +278,11 @@ export function planReconcile(
   const r = remote.page
   if (local && r.hash === local.hash) return { do: 'settle' }
   if (local && base && r.hash === base.hash) return { do: 'push' }
+  /* a late landing of this device's own, older than what it holds now: no
+     one edited the page, so the newer row goes again (task 77, H5). An
+     edit by hand changes the row, and another device's page (its undo, a
+     change it made) is weighed below as before */
+  if (remote.late && local && local.ts > r.ts) return { do: 'push' }
   const handEdit = base?.ts !== undefined && r.ts <= base.ts
   const at = handEdit ? Math.max(msOf(remote.updatedAt, 0), base!.ts! + 1) : r.ts
   const localChanged = local !== null && (!base || local.hash !== base.hash)

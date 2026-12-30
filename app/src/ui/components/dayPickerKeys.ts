@@ -5,7 +5,7 @@
    Space picks, Escape closes. MEW's weeks run Monday → Sunday, so the grid and
    Home/End do too. The range is Week's: unbounded, one calendar forever. */
 
-import { addDaysKey, dayKey, fromDayKey } from '../../domain/time'
+import { addDaysKey, dayKey, fmtLongDate, fmtMonthYear, fromDayKey } from '../../domain/time'
 
 export type PickerIntent =
   | { kind: 'move'; days: number }
@@ -97,17 +97,13 @@ export function monthGrid(anyDayInMonth: string): string[][] {
   return weeks
 }
 
-/** "September 2026" — the picker's heading. */
+/** "September 2026" — the picker's heading, in MEW's words like its
+    weekday heads (one language on the picker, task 82). */
 export function monthLabel(key: string): string {
-  return fromDayKey(key).toLocaleDateString(undefined, { month: 'long', year: 'numeric' })
+  return fmtMonthYear(key)
 }
 
 /** A day cell's accessible name: "Wednesday, September 16, 2026". */
 export function cellLabel(key: string): string {
-  return fromDayKey(key).toLocaleDateString(undefined, {
-    weekday: 'long',
-    month: 'long',
-    day: 'numeric',
-    year: 'numeric',
-  })
+  return `${fmtLongDate(fromDayKey(key))}, ${key.slice(0, 4)}`
 }
