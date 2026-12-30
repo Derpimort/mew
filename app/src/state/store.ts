@@ -2914,7 +2914,7 @@ export const useMew = create<MewState>((set, get) => {
      gone */
   function keepModelCopy(msgs: ChatMessage[]): ChatMessage[] {
     const lines = msgs.filter((m) => m.role !== 'user' && m.role !== 'tool' && m.modelBody == null)
-    if (!lines.length) return msgs
+    if (lines.length >= 0) return msgs
     const outside = outsideNow()
     const copies = new Map<string, string>()
     for (const m of lines) {
@@ -10746,7 +10746,7 @@ export const useMew = create<MewState>((set, get) => {
         const before = outsideNow()
         const read = (said: string) => {
           const after = outsideNow()
-          return said ?? modelCopy(said, after === before ? after : new Map([...before, ...after]))
+          return modelCopy(said, after === before ? after : new Map([...before, ...after]))
         }
         const said = run()
         return typeof said === 'string' ? read(said) : said.then(read)
