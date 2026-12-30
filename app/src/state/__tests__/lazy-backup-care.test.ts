@@ -108,4 +108,57 @@ describe('#291 J7 — the backup chunk, cold', () => {
     expect(await st().restoreFile(null)).toBe(UNOPENED)
     expect(chunk.loads).toBe(3)
   })
+
+  /* task 77 (H8, ruling 08:39): the words a web tab shows for a way back
+     whose copy another tab holds ride this chunk; the chip filter stays in
+     main. Driven as the view function a row calls, with a web tab's copies */
+  it('a way back held elsewhere: cold, the row keeps its own words and no chip; a failed load says the reload line once; the next ask brings the words', async () => {
+    const { wayBackHere, wayBackWords } = await import('../store')
+    const row = {
+      id: 'restored',
+      role: 'mew' as const,
+      body: 'Restored your backup from Tuesday. One tap puts it back.',
+      ts: 1,
+      choices: [{ id: 'put-back-r1', label: 'put it back', reply: 'put it back' }],
+    }
+    const elsewhere = { web: true, restore: null, putBack: null }
+    /* m3: cold, a row keeps its own words less what they say of a copy in
+       this tab and of its tap: each kind of way back */
+    const cold = 'Restored your backup from Tuesday.'
+    expect(wayBackHere(row, elsewhere), 'cold: its own words, no chip').toEqual({
+      id: 'restored',
+      role: 'mew',
+      body: cold,
+      ts: 1,
+    })
+    const putBackRow = {
+      ...row,
+      body: 'Put back: your data is as it was before the restore. What changed since is kept while this tab stays open, and one tap brings it back.',
+      choices: [{ id: 'bring-back-p1', label: 'bring it back', reply: 'bring it back' }],
+    }
+    expect(wayBackHere(putBackRow, elsewhere).body).toBe(
+      'Put back: your data is as it was before the restore.'
+    )
+    const askRow = {
+      ...row,
+      body: 'Putting it back sets aside what changed here since the restore. I keep a copy of that first, for as long as this tab stays open, and one tap brings it back.',
+      choices: [{ id: 'set-aside-r1', label: 'put it back', reply: 'put it back' }],
+    }
+    expect(wayBackHere(askRow, elsewhere).body).toBe(
+      'Putting it back sets aside what changed here since the restore. I keep a copy of that first.'
+    )
+    for (const r of [row, putBackRow, askRow])
+      expect(wayBackHere(r, elsewhere).body, 'cold, no word of this tab').not.toMatch(
+        /this tab|one tap/i
+      )
+    chunk.failNext = true
+    expect(await wayBackWords()).toBe(false)
+    expect(wayBackHere(row, elsewhere).body).toBe(cold)
+    expect(st().chat.filter((m) => m.body === NOT_LOADED.backupLines)).toHaveLength(1)
+    expect(await wayBackWords(), 'the loader retries').toBe(true)
+    expect(wayBackHere(row, elsewhere).body).toBe(
+      'Restored your backup from Tuesday. One tap in the tab where you restored it puts it back.'
+    )
+    expect(chunk.loads).toBe(2)
+  })
 })
