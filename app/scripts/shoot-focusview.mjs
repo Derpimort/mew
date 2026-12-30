@@ -1503,6 +1503,35 @@ assert(
 await useDay.evaluate((chip) => chip.blur())
 await noGhosts()
 
+/* The read's own control. A picture that goes while the chip holds still
+   under the pointer and the chat gains no line is the app's, and the read
+   fails on it at once, with no read again. Here a leave sent to the chip
+   alone takes the picture (React's onPointerLeave rides pointerout) while
+   the real pointer stays on the chip, as an app fault would. The read must
+   stop with that failure; a read that passes, or fails on anything else,
+   fails the proof. */
+const lostAt = await readWhole(useDay, '.focus-dial-ghosts [data-ghost="add"]', null, async () => {
+  await useDay.evaluate((chip) =>
+    chip.dispatchEvent(
+      new PointerEvent('pointerout', {
+        bubbles: true,
+        pointerType: 'mouse',
+        relatedTarget: document.body,
+      })
+    )
+  )
+  await noGhosts()
+}).then(
+  () => 'the read passed',
+  (error) => error.message
+)
+assert(
+  lostAt.includes('a held hover lost its picture'),
+  `the read's control: a picture lost under a held hover fails the read at once (${lostAt})`
+)
+console.log(`the read's control failed the read as it should: ${lostAt}`)
+await away()
+
 /* carbon and white, with the text a ghost carries read from pixels */
 const contrast = {}
 for (const theme of ['carbon', 'white']) {
