@@ -1,7 +1,15 @@
 'use client'
 
 import { useEffect, useState, useRef, useCallback } from 'react'
-import { AnimatePresence, motion, useMotionValue, useTransform, type PanInfo } from 'motion/react'
+import {
+  AnimatePresence,
+  LazyMotion,
+  m,
+  useMotionValue,
+  useTransform,
+  type PanInfo,
+} from 'motion/react'
+import { loadMotionFeaturesMax } from '../motion/lazyFeatures'
 import { cn } from '@/lib/utils'
 
 export interface AnimatedListItem {
@@ -62,7 +70,7 @@ const Ripple: React.FC<{ x: number; y: number; onComplete: () => void }> = ({
   onComplete,
 }) => {
   return (
-    <motion.span
+    <m.span
       className="absolute rounded-full bg-white/30 pointer-events-none"
       style={{ left: x, top: y, x: '-50%', y: '-50%' }}
       initial={{ width: 0, height: 0, opacity: 0.5 }}
@@ -114,7 +122,7 @@ const AnimatedListItemComponent: React.FC<{
   }
 
   return (
-    <motion.div
+    <m.div
       ref={itemRef}
       className={cn(
         'relative overflow-hidden rounded-2xl',
@@ -137,18 +145,18 @@ const AnimatedListItemComponent: React.FC<{
     >
       {/* Swipe indicator */}
       {swipeToDismiss && (
-        <motion.div
+        <m.div
           className="absolute inset-0 flex items-center justify-center pointer-events-none"
           style={{ opacity: swipeIndicatorOpacity }}
         >
           <span className="text-red-500 font-semibold text-sm">Dismiss</span>
-        </motion.div>
+        </m.div>
       )}
 
       {/* Main content */}
-      <motion.div className="p-4" style={swipeToDismiss ? { x, opacity, rotateZ } : undefined}>
+      <m.div className="p-4" style={swipeToDismiss ? { x, opacity, rotateZ } : undefined}>
         {itemRenderer(item)}
-      </motion.div>
+      </m.div>
 
       {/* Ripples */}
       {ripples.map((ripple) => (
@@ -159,7 +167,7 @@ const AnimatedListItemComponent: React.FC<{
           onComplete={() => removeRipple(ripple.id)}
         />
       ))}
-    </motion.div>
+    </m.div>
   )
 }
 
@@ -330,74 +338,77 @@ const AnimatedList: React.FC<AnimatedListProps> = ({
   const paddingClass =
     startFrom === 'center' ? 'pt-[50%]' : startFrom === 'bottom' ? 'pt-[100%]' : ''
 
+  /* PERF 5: the list drags and animates layout, so it brings domMax with its
+     own LazyMotion; the app's boundary carries domAnimation alone */
   return (
-    <div className={cn('w-full relative overflow-hidden', className)} style={{ height }}>
-      {/* Fade edge overlays */}
-      {fadeEdges && (
-        <>
-          <div
-            className="absolute top-0 left-0 right-0 pointer-events-none z-10"
-            style={{
-              height: fadeEdgeSize,
-              background: `linear-gradient(to bottom, ${fadeColor || 'var(--background, #0a0a0a)'} 0%, transparent 100%)`,
-            }}
-          />
-          <div
-            className="absolute bottom-0 left-0 right-0 pointer-events-none z-10"
-            style={{
-              height: fadeEdgeSize,
-              background: `linear-gradient(to top, ${fadeColor || 'var(--background, #0a0a0a)'} 0%, transparent 100%)`,
-            }}
-          />
-        </>
-      )}
+    <LazyMotion features={loadMotionFeaturesMax}>
+      <div className={cn('w-full relative overflow-hidden', className)} style={{ height }}>
+        {/* Fade edge overlays */}
+        {fadeEdges && (
+          <>
+            <div
+              className="absolute top-0 left-0 right-0 pointer-events-none z-10"
+              style={{
+                height: fadeEdgeSize,
+                background: `linear-gradient(to bottom, ${fadeColor || 'var(--background, #0a0a0a)'} 0%, transparent 100%)`,
+              }}
+            />
+            <div
+              className="absolute bottom-0 left-0 right-0 pointer-events-none z-10"
+              style={{
+                height: fadeEdgeSize,
+                background: `linear-gradient(to top, ${fadeColor || 'var(--background, #0a0a0a)'} 0%, transparent 100%)`,
+              }}
+            />
+          </>
+        )}
 
-      <div
-        className="h-full overflow-y-auto overflow-x-hidden scrollbar-hide"
-        onMouseEnter={() => pauseOnHover && setIsPaused(true)}
-        onMouseLeave={() => pauseOnHover && setIsPaused(false)}
-      >
-        <ul
-          className={cn('p-4', paddingClass)}
-          style={{
-            display: 'flex',
-            flexDirection: 'column',
-            gap: `${itemGap}px`,
-          }}
+        <div
+          className="h-full overflow-y-auto overflow-x-hidden scrollbar-hide"
+          onMouseEnter={() => pauseOnHover && setIsPaused(true)}
+          onMouseLeave={() => pauseOnHover && setIsPaused(false)}
         >
-          <AnimatePresence initial={false} mode="popLayout">
-            {items.map((item) => {
-              return (
-                <motion.li
-                  key={item.id}
-                  layout
-                  initial={getInitialAnimation()}
-                  animate={getAnimateState()}
-                  exit={getExitAnimation()}
-                  transition={getTransition()}
-                  style={{
-                    overflow: 'visible',
-                    willChange: 'transform, opacity, height',
-                  }}
-                >
-                  <AnimatedListItemComponent
-                    item={item}
-                    itemRenderer={itemRenderer}
-                    hoverEffect={hoverEffect}
-                    clickEffect={clickEffect}
-                    swipeToDismiss={swipeToDismiss}
-                    onDismiss={handleDismiss}
-                    onItemClick={onItemClick}
-                  />
-                </motion.li>
-              )
-            })}
-          </AnimatePresence>
-        </ul>
-      </div>
+          <ul
+            className={cn('p-4', paddingClass)}
+            style={{
+              display: 'flex',
+              flexDirection: 'column',
+              gap: `${itemGap}px`,
+            }}
+          >
+            <AnimatePresence initial={false} mode="popLayout">
+              {items.map((item) => {
+                return (
+                  <m.li
+                    key={item.id}
+                    layout
+                    initial={getInitialAnimation()}
+                    animate={getAnimateState()}
+                    exit={getExitAnimation()}
+                    transition={getTransition()}
+                    style={{
+                      overflow: 'visible',
+                      willChange: 'transform, opacity, height',
+                    }}
+                  >
+                    <AnimatedListItemComponent
+                      item={item}
+                      itemRenderer={itemRenderer}
+                      hoverEffect={hoverEffect}
+                      clickEffect={clickEffect}
+                      swipeToDismiss={swipeToDismiss}
+                      onDismiss={handleDismiss}
+                      onItemClick={onItemClick}
+                    />
+                  </m.li>
+                )
+              })}
+            </AnimatePresence>
+          </ul>
+        </div>
 
-      {/* Custom styles */}
-      <style>{`
+        {/* Custom styles */}
+        <style>{`
         .scrollbar-hide {
           -ms-overflow-style: none;
           scrollbar-width: none;
@@ -406,7 +417,8 @@ const AnimatedList: React.FC<AnimatedListProps> = ({
           display: none;
         }
       `}</style>
-    </div>
+      </div>
+    </LazyMotion>
   )
 }
 

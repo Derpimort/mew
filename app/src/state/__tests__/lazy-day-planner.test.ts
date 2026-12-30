@@ -126,11 +126,16 @@ describe('PLANNER slice 6 — the day planner loads after first paint', () => {
           .chat.filter((m) => m.role === 'mew')
           .map((m) => m.body)
       await useMew.getState().speak('plan my day')
-      /* lazy-load rule 7: what happened, and that a reload brings it */
-      expect(mewSaid().at(-1)).toBe(
-        'The day planner is one reload away: reloading MEW brings it, and today stays as it is.'
-      )
-      expect(mewSaid().at(-1)).not.toMatch(NEGATION)
+      /* lazy-load rule 7: what happened, that a reload brings it, and its
+         one chip (task 84); the line written for a model stays off screen */
+      const reload = useMew.getState().chat.at(-1)!
+      expect([reload.nudgeType, reload.body, reload.actions?.map((a) => a.label)]).toEqual([
+        'reload',
+        'The day planner is one reload away: reloading MEW brings it, and today stays as it is.',
+        ['reload MEW'],
+      ])
+      expect(reload.body).not.toMatch(NEGATION)
+      expect(mewSaid().join('\n')).not.toContain('clickable chips')
       expect(useMew.getState().blocks).toEqual([])
       /* the loader: the failed load is forgotten, so this ask loads it afresh */
       await useMew.getState().speak('plan my day')
@@ -360,9 +365,16 @@ describe('PLANNER slice 6 — the day planner loads after first paint', () => {
         .getState()
         .chat.filter((m) => m.role === 'mew')
         .map((m) => m.body)
-      expect(said.at(-1)).toMatch(
-        /^The day planner is one reload away: reloading MEW brings it; meanwhile each task you named goes in on its own\./
+      /* task 84: the planner's line carries the "reload MEW" chip; the
+         tasks' own line follows it */
+      const reload = useMew.getState().chat.findLast((m) => m.nudgeType === 'reload')
+      expect(reload, 'the planner line carries the reload chip').toBeDefined()
+      expect(reload!.body).toBe(
+        'The day planner is one reload away: reloading MEW brings it; meanwhile each task you named goes in on its own.'
       )
+      expect(reload!.actions?.map((a) => a.label)).toEqual(['reload MEW'])
+      expect(reload!.body).not.toMatch(NEGATION)
+      expect(said.at(-1)).toMatch(/"undo that" takes all of it back in one step\.$/)
       expect(said.at(-1)).not.toMatch(NEGATION)
       const titles = [
         ...useMew.getState().blocks.map((b) => b.title.toLowerCase()),
@@ -402,11 +414,13 @@ describe('PLANNER slice 6 — the day planner loads after first paint', () => {
       }
       useMew.setState({ chat: [proposal], blocks: [report] })
       await useMew.getState().pickChoice(proposal.id, 'day-use')
-      const said = useMew.getState().chat.filter((m) => m.role === 'mew')
-      expect(said.at(-1)!.body).toBe(
+      /* task 84: the line carries the "reload MEW" chip */
+      const reload = useMew.getState().chat.at(-1)!
+      expect(reload.body).toBe(
         'Today changed since this shape was drawn. The day planner is one reload away: reloading MEW brings it, and today stays as it is.'
       )
-      expect(said.at(-1)!.body).not.toMatch(NEGATION)
+      expect(reload.actions?.map((a) => a.label)).toEqual(['reload MEW'])
+      expect(reload.body).not.toMatch(NEGATION)
       expect(useMew.getState().blocks).toEqual([report])
     } finally {
       vi.doUnmock('../../domain/dayProposal')
@@ -499,11 +513,17 @@ describe('PLANNER slice 6 — the day planner loads after first paint', () => {
         recurringBlockId: 'gym',
       }))
       useMew.setState({ blocks: [...lunches, ...gym] })
+      /* task 84: the planner's reload line is a "reload MEW" nudge */
       const said = () =>
         useMew
           .getState()
-          .chat.filter((m) => m.role === 'mew')
+          .chat.filter((m) => m.role === 'mew' || m.nudgeType === 'reload')
           .at(-1)!.body
+      const reloadChip = () =>
+        useMew
+          .getState()
+          .chat.at(-1)!
+          .actions?.map((a) => a.label)
       const lunch = () => useMew.getState().blocks.filter((b) => b.title === 'Lunch')
       /* a series from Thursday on comes off, and the receipt says it short */
       await useMew.getState().speak('remove gym on thursday this and following')
@@ -519,6 +539,7 @@ describe('PLANNER slice 6 — the day planner loads after first paint', () => {
       expect(said()).toBe(
         'The day planner is one reload away: reloading MEW brings it, and the week stays as it is.'
       )
+      expect(reloadChip()).toEqual(['reload MEW'])
       expect(said()).not.toMatch(NEGATION)
       expect(lunch()).toEqual(lunches)
       expect(
@@ -578,11 +599,17 @@ describe('PLANNER slice 6 — the day planner loads after first paint', () => {
         ],
       }
       useMew.setState({ blocks: [...gym, ...call], chat: [offer] })
+      /* task 84: the planner's reload line is a "reload MEW" nudge */
       const said = () =>
         useMew
           .getState()
-          .chat.filter((m) => m.role === 'mew')
+          .chat.filter((m) => m.role === 'mew' || m.nudgeType === 'reload')
           .at(-1)!.body
+      const reloadChip = () =>
+        useMew
+          .getState()
+          .chat.at(-1)!
+          .actions?.map((a) => a.label)
       const gymAt = () =>
         useMew
           .getState()
@@ -599,6 +626,7 @@ describe('PLANNER slice 6 — the day planner loads after first paint', () => {
       expect(said()).toBe(
         'The day planner is one reload away: reloading MEW brings it, and the week stays as it is.'
       )
+      expect(reloadChip()).toEqual(['reload MEW'])
       expect(gymAt()).toEqual([18 * 60, 18 * 60, 18 * 60])
       expect(chip().picked).toBeFalsy()
       /* once the chunk can land, the same tap loads it and moves the series */
@@ -668,11 +696,17 @@ describe('PLANNER slice 6 — the day planner loads after first paint', () => {
         ],
       }
       useMew.setState({ blocks: [live], chat: [offer] })
+      /* task 84: the planner's reload line is a "reload MEW" nudge */
       const said = () =>
         useMew
           .getState()
-          .chat.filter((m) => m.role === 'mew')
+          .chat.filter((m) => m.role === 'mew' || m.nudgeType === 'reload')
           .at(-1)!.body
+      const reloadChip = () =>
+        useMew
+          .getState()
+          .chat.at(-1)!
+          .actions?.map((a) => a.label)
       const chip = () =>
         useMew
           .getState()
@@ -684,6 +718,7 @@ describe('PLANNER slice 6 — the day planner loads after first paint', () => {
       expect(said()).toBe(
         'The day planner is one reload away: reloading MEW brings it, and the week stays as it is.'
       )
+      expect(reloadChip()).toEqual(['reload MEW'])
       expect(useMew.getState().blocks).toEqual([live])
       expect(chip().picked).toBeFalsy()
       /* once the chunk can land, the same tap loads it: the slot goes back
