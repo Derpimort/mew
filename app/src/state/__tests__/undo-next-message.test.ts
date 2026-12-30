@@ -429,7 +429,9 @@ describe('#130 — a held undo acts only while the week is what the change left'
     expect(stored()).toEqual(['Board call', 'Standup', 'deck'])
   })
 
-  it('a checkbox in between: the block stays done and its mew stays', async () => {
+  /* task 88: a checkbox is a tap with its own snapshot, so it is the newest
+     change and "undo that" takes it back; before, #130's guard declined here */
+  it('a checkbox in between: "undo that" takes back the checkbox, and the plan stays', async () => {
     await fresh([block({ id: 'email', title: 'Email', startMin: 510, endMin: 540 })])
     await say('block 1h for deck at 15:00')
     await settle()
@@ -440,11 +442,9 @@ describe('#130 — a held undo acts only while the week is what the change left'
 
     await say('undo that')
     await settle()
-    expect(lastMew()).toBe(
-      "something else changed since (Email was checked off), so that change stays; tell me what to put back and I'll do it directly."
-    )
-    expect(blocks().find((b) => b.id === 'email')!.status).toBe('done')
-    expect(mews()).toBe(1)
+    expect(lastMew()).toBe('Undone — Email is open again, still at 8:30.')
+    expect(blocks().find((b) => b.id === 'email')!.status).toBe('open')
+    expect(mews()).toBe(0)
     expect(blocks().map((b) => b.title)).toContain('deck')
   })
 
@@ -465,7 +465,7 @@ describe('#130 — a held undo acts only while the week is what the change left'
     ])
   })
 
-  it('a tap holds its undo the same way: a drag, then a checkbox, then "undo that" declines', async () => {
+  it('a tap holds its undo the same way: a drag, then a checkbox, then "undo that" takes back the checkbox', async () => {
     await fresh([
       block({ id: 'deck', title: 'Deck', startMin: 600, endMin: 660, protected: false }),
       block({ id: 'email', title: 'Email', startMin: 510, endMin: 540 }),
@@ -476,11 +476,9 @@ describe('#130 — a held undo acts only while the week is what the change left'
 
     await say('undo that')
     await settle()
-    expect(lastMew()).toBe(
-      "something else changed since (Email was checked off), so that change stays; tell me what to put back and I'll do it directly."
-    )
+    expect(lastMew()).toBe('Undone — Email is open again, still at 8:30.')
     expect(blocks().find((b) => b.id === 'deck')!.startMin).toBe(14 * 60)
-    expect(blocks().find((b) => b.id === 'email')!.status).toBe('done')
+    expect(blocks().find((b) => b.id === 'email')!.status).toBe('open')
   })
 
   it("the owner's own toggles count too: a protect or an attention change in between declines", async () => {

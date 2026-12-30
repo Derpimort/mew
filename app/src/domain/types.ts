@@ -652,6 +652,20 @@ export interface Settings {
       state like brainBackfillAt: kept from the evening until a reachable
       brain stack takes the page, keyed by effectiveBrainKey. */
   brainDebriefOwed?: { key: string; day: string; body: string }[]
+  /** Block events a brain has yet to hear that memory keeps no row of, so
+      the backfill cannot offer them (task 88): a completion taken back while
+      the brain was away, and an undo's own line. Machine state like
+      brainDebriefOwed, keyed by effectiveBrainKey. */
+  brainEventsOwed?: {
+    key: string
+    kind: 'completed' | 'rolled' | 'interrupted' | 'reopened'
+    ts: number
+    title: string
+    tag: Tag
+    dayKey: string
+    startMin: number
+    endMin: number
+  }[]
   /** Quick-capture default (Cmd/Ctrl+Shift+C, #171): 'open' queues a capture
       with no when-where interrupt; 'auto-place' drops it in the first free
       30-min slot today, falling back to 'open' when the day is full. Default
@@ -728,6 +742,7 @@ export interface ScheduleIntent {
   kind:
     | 'plan'
     | 'complete'
+    | 'uncomplete'
     | 'move'
     | 'capture'
     | 'undo'
@@ -815,7 +830,9 @@ export interface ScheduleIntent {
       <weekday>" — through the same reader, so one vocabulary addresses a block
       whichever verb is acting on it. Distinct from toDayKey, which is where the
       block is going. A weekday at the FRONT of a title ("the friday demo") is
-      the title's and never a day, on both verbs: #72's decision, pinned. */
+      the title's and never a day, on both verbs: #72's decision, pinned.
+      uncomplete (task 88, finding B): the done block's day, read inside this
+      week, past days included, so it may be negative; yesterday counts too. */
   fromDayOffset?: number
   /** a keyless "put paperwork at 22:00": a move when a block answers to the
       name, and these words go to the inbox when none does */
