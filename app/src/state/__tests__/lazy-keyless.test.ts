@@ -6,7 +6,7 @@
    case says. Keyless, on Wednesday 2026-12-30 at 08:30. Neutral fixtures. */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import type { Block } from '../../domain/types'
+import type { Block, ChatMessage, Settings } from '../../domain/types'
 import { NOT_LOADED } from '../firstUse'
 import {
   aiAdapterMock,
@@ -14,6 +14,7 @@ import {
   desktopMock,
   freshStore,
   notifyMock,
+  scriptedModel,
   settle,
   storageMock,
 } from './storeHarness'
@@ -46,12 +47,21 @@ const desk: Block = {
 
 /** The store's modules afresh, booted, with each ask for the chunk answered
     by `answer` (the real module comes from `real`). */
-async function boot(answer: (real: () => Promise<unknown>) => Promise<unknown>) {
+async function boot(
+  answer: (real: () => Promise<unknown>) => Promise<unknown>,
+  opts: { blocks?: Block[]; settings?: Partial<Settings>; at?: Date } = {}
+) {
+  const at = opts.at ?? AT
   vi.doMock(CHUNK, async (importOriginal) => answer(importOriginal))
   vi.resetModules()
   const { useMew } = await import('../store')
-  vi.setSystemTime(AT)
-  await freshStore(useMew, { at: AT, blocks: [desk], pristine: useMew.getState() })
+  vi.setSystemTime(at)
+  await freshStore(useMew, {
+    at,
+    blocks: opts.blocks ?? [desk],
+    ...(opts.settings ? { settings: opts.settings } : {}),
+    pristine: useMew.getState(),
+  })
   const flush = () => settle((ms) => vi.advanceTimersByTime(ms))
   return {
     useMew,
@@ -70,6 +80,7 @@ async function boot(answer: (real: () => Promise<unknown>) => Promise<unknown>) 
 
 beforeEach(() => vi.useFakeTimers())
 afterEach(() => {
+  scriptedModel.reset()
   vi.doUnmock(CHUNK)
   vi.useRealTimers()
 })
@@ -162,7 +173,7 @@ describe("PERF 8 — the keyless floor's chunk, cold", () => {
     await useMew.getState().pickChoice(offer.id, 'tomorrow')
     expect(added()).toEqual([])
     const said = useMew.getState().chat.at(-1)!
-    expect(said).toMatchObject({ role: 'nudge', nudgeType: 'reload', body: NOT_LOADED.keyless })
+    expect(said).toMatchObject({ role: 'nudge', nudgeType: 'reload', body: NOT_LOADED.keylessTap })
     expect(said.body).not.toMatch(NEGATION)
     /* the chip stays live: tapped again, the floor arrives, and the recheck
        finds the chip meant yesterday's tomorrow */
@@ -203,7 +214,7 @@ describe("PERF 8 — the keyless floor's chunk, cold", () => {
     const hasFiles = () => useMew.getState().blocks.some((b) => b.id === 'files')
     await useMew.getState().pickChoice(offer.id, 'drop-files')
     const said = useMew.getState().chat.at(-1)!
-    expect(said).toMatchObject({ role: 'nudge', nudgeType: 'reload', body: NOT_LOADED.keyless })
+    expect(said).toMatchObject({ role: 'nudge', nudgeType: 'reload', body: NOT_LOADED.keylessTap })
     expect(said.body).not.toMatch(NEGATION)
     expect(chip().picked).toBeFalsy()
     expect(hasFiles()).toBe(true)
@@ -213,5 +224,112 @@ describe("PERF 8 — the keyless floor's chunk, cold", () => {
     await settle((ms) => vi.advanceTimersByTime(ms))
     expect(chip().picked).toBe(true)
     expect(hasFiles()).toBe(false)
+  })
+
+  /* reviewer-gate on #339 (B2): a same-day chip whose reply the floor reads */
+  it('(g) keyless, a same-day chip tapped while the chunk is out: the tap line, the chip stays ready and the week as it is; tapped again once the floor is in, it acts once', async () => {
+    /* the start's ask and the tap's ask fail; the next one brings the chunk */
+    let asks = 0
+    const { useMew, added } = await boot((real) => {
+      if (++asks <= 2) throw new Error('chunk load failed')
+      return real()
+    })
+    const offer: ChatMessage = {
+      id: 'offer-today',
+      role: 'mew',
+      body: 'Want paperwork this afternoon?',
+      ts: AT.getTime(),
+      choices: [{ id: 'later', label: 'paperwork at 15:00', reply: 'add paperwork at 15' }],
+    }
+    useMew.setState({ chat: [...useMew.getState().chat, offer] })
+    const chip = () => useMew.getState().chat.find((m) => m.id === offer.id)!.choices![0]
+    await useMew.getState().pickChoice(offer.id, 'later')
+    expect(added()).toEqual([])
+    const said = useMew.getState().chat.at(-1)!
+    expect(said).toMatchObject({ role: 'nudge', nudgeType: 'reload', body: NOT_LOADED.keylessTap })
+    expect(said.body).not.toMatch(NEGATION)
+    expect(chip().picked).toBeFalsy()
+    await useMew.getState().pickChoice(offer.id, 'later')
+    await settle((ms) => vi.advanceTimersByTime(ms))
+    expect(added()).toEqual([['paperwork', 900]])
+    expect(chip().picked).toBe(true)
+  })
+
+  /* reviewer-gate on #339 (Y2): the drift offer reads ready(). With the floor
+     out, a keyed tool's block over another gets no shift chip and no drop
+     chip, since neither reply can be checked; with only "keep both" left,
+     the offer stays unasked (with the floor in, this week asks all three) */
+  it('(h) the chunk out, a keyed plan lands on a flexible block: the offer leaves out the shift and drop chips', async () => {
+    const block = (over: Partial<Block>): Block => ({ ...desk, dayKey: '2026-12-30', ...over })
+    const { useMew, say } = await boot(
+      () => {
+        throw new Error('chunk load failed')
+      },
+      {
+        blocks: [
+          desk,
+          block({
+            id: 'groceries',
+            title: 'Groceries',
+            tag: 'private',
+            startMin: 840,
+            endMin: 930,
+          }),
+          block({ id: 'wall-am', title: 'Offsite', startMin: 480, endMin: 840, protected: true }),
+          block({ id: 'wall-pm', title: 'Offsite', startMin: 930, endMin: 1350, protected: true }),
+          block({
+            id: 'thu-wall',
+            title: 'Workshop',
+            dayKey: '2026-12-31',
+            startMin: 600,
+            endMin: 1350,
+            protected: true,
+          }),
+        ],
+        settings: { modelLocation: 'local', sustenance: 'off' },
+      }
+    )
+    scriptedModel.midTurn = (exec) => {
+      exec.plan({
+        places: [
+          { title: 'release review', dayOffset: 0, startMin: 840, durationMin: 60, tag: 'work' },
+        ],
+        frees: [],
+      })
+    }
+    scriptedModel.chunks = ['Placed it.']
+    await say('block 1h for the release review today at 14')
+    const offers = useMew.getState().chat.filter((m) => (m.choices?.length ?? 0) > 0)
+    const ids = offers.flatMap((m) => m.choices!.map((c) => c.id))
+    expect(ids).not.toContain('shift')
+    expect(ids.filter((id) => id.startsWith('drop-'))).toEqual([])
+  })
+
+  /* Y2's third branch: the other option's move-to reply names the block's
+     time as well as its title, since the floor that would check the title
+     alone is out */
+  it("(i) the chunk out, a keyed plan past the day's usual end: the other option's reply names the block's time", async () => {
+    const { useMew, say } = await boot(
+      () => {
+        throw new Error('chunk load failed')
+      },
+      {
+        at: new Date(2026, 11, 30, 21, 30),
+        settings: { modelLocation: 'local', sustenance: 'off' },
+      }
+    )
+    scriptedModel.midTurn = (exec) => {
+      exec.plan({
+        places: [{ title: 'paperwork', dayOffset: 0, durationMin: 120, tag: 'private' }],
+        frees: [],
+      })
+    }
+    scriptedModel.chunks = ['Placed it.']
+    await say('add paperwork 2h')
+    const replies = useMew
+      .getState()
+      .chat.flatMap((m) => m.choices ?? [])
+      .map((c) => c.reply)
+    expect(replies).toContain('move the paperwork at 21:30 to tomorrow at 8:00')
   })
 })

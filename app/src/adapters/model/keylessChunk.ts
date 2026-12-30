@@ -12,6 +12,3 @@
 import { firstUse } from '../../state/firstUse'
 
 export const keyless = firstUse(() => import('./keylessFloor'), 'parseCommand')
-
-/** The keyless floor's chunk, once it has arrived */
-export type KeylessFloor = typeof import('./keylessFloor')

@@ -6,5 +6,5 @@
    the two chunks share it; both start in hydrate. */
 
 export { createRulesAdapter } from './rules'
-export { captureLeadIn, parseCommand } from '../../domain/parse'
+export { parseCommand } from '../../domain/parse'
 export { chipReplyEffect, chipStillMeans } from '../../domain/chipEffect'

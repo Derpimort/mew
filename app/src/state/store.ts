@@ -4589,6 +4589,13 @@ export const useMew = create<MewState>((set, get) => {
     if (offer) post([choicesMsg(offer.body, offer.choices)])
   }
 
+  /** PERF 8 (B2): the turn's chain is the keyless floor alone (no model set) */
+  function keylessChain(): boolean {
+    return selectAdapters(get().settings, () => new Date(get().nowMs)).every(
+      (a) => a.id === 'rules'
+    )
+  }
+
   function offerAlternative(
     placedId: string,
     alt: Placement,
@@ -11804,7 +11811,7 @@ export const useMew = create<MewState>((set, get) => {
         choice.id.startsWith('drop-') || dayKey(new Date(msg.ts)) !== dayKey(new Date(s.nowMs))
       if (readsGrammar && !keyless.ready()) {
         await keyless.load()
-        if (!keyless.ready()) return get().noteNotLoaded(NOT_LOADED.keyless)
+        if (!keyless.ready()) return get().noteNotLoaded(NOT_LOADED.keylessTap)
         return get().pickChoice(msgId, choiceId)
       }
       set((st) => ({
@@ -11990,6 +11997,30 @@ export const useMew = create<MewState>((set, get) => {
           ),
         ])
         return
+      }
+      /* PERF 8 (B2): with no model on the chain, the keyless floor reads the
+         chip's reply. While its chunk stays out, the tap is handed back: the
+         chip stays ready for the same tap once the floor is in, and the reload
+         line says so (rule 7) */
+      if (!keyless.ready() && keylessChain()) {
+        await keyless.load()
+        if (!keyless.ready()) {
+          set((st) => ({
+            chat: st.chat.map((m) =>
+              m.id === msgId
+                ? {
+                    ...m,
+                    choices: m.choices!.map((c) =>
+                      c.id === choiceId ? { ...c, picked: undefined } : c
+                    ),
+                  }
+                : m
+            ),
+          }))
+          const back = get().chat.find((m) => m.id === msgId)
+          if (back) persistChat([back])
+          return get().noteNotLoaded(NOT_LOADED.keylessTap)
+        }
       }
       /* the pick IS the user's next message — the normal turn does the rest */
       restTap = choice.id.startsWith(LINE_REST)
