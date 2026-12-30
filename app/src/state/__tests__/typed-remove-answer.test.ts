@@ -8,7 +8,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Block, ChatMessage, MemoryEvent, Settings } from '../../domain/types'
 import { chatOrder } from '../../adapters/storage-port'
-import { typedRemoveAnswer } from '../../domain/choices'
+import { REMOVE_NAMED, typedRemoveAnswer } from '../../domain/choices'
 
 /* ── fakes ────────────────────────────────────────────────────────── */
 
@@ -249,7 +249,7 @@ describe('#131 — a typed answer to a live remove ask does what its chip does',
       await say(said)
       await settle()
       expect(lunchIds(), said).toEqual([])
-      expect(lastUser(), said).toBe('remove all lunch')
+      expect(lastUser(), said).toBe('all of them') // the chip's own words (task 138)
       expect(useMew.getState().captures, said).toEqual([])
     }
   })
@@ -270,7 +270,7 @@ describe('#131 — a typed answer to a live remove ask does what its chip does',
     /* and the words it suggests do it */
     await say('all of them')
     await settle()
-    expect(lastUser()).toBe('remove all lunch')
+    expect(lastUser()).toBe('all of them')
     expect(lunchIds()).toEqual([])
   })
 
@@ -303,7 +303,7 @@ describe('#131 — a typed answer to a live remove ask does what its chip does',
       await say(said)
       await settle()
       expect(lunchIds(), said).toEqual([])
-      expect(lastUser(), said).toBe('remove all lunch')
+      expect(lastUser(), said).toBe('both')
     }
   })
 
@@ -361,7 +361,13 @@ describe('#131 — typedRemoveAnswer (pure)', () => {
     role: 'mew' as const,
     body: 'which?',
     ts: 1,
-    choices: choices.map(([label, reply], i) => ({ id: `c${i + 1}`, label, reply, picked })),
+    /* the all-chip is MEW's named chip (task 138), found by its id */
+    choices: choices.map(([label, reply], i) => ({
+      id: /: (both|all of them)$/.test(reply) ? REMOVE_NAMED : `c${i + 1}`,
+      label,
+      reply,
+      picked,
+    })),
   })
   const user = (id: string) => ({ id, role: 'user' as const, body: 'x', ts: 0 })
   /* every ask below is stamped ts: 1, so ASK_DAY answers it on its own day and
@@ -373,7 +379,7 @@ describe('#131 — typedRemoveAnswer (pure)', () => {
     const removeAsk = ask('a', [
       ['the 12:00', 'remove lunch 12:00'],
       ['the 12:30', 'remove lunch 12:30'],
-      ['both', 'remove all lunch'],
+      ['both', 'remove lunch: both'],
     ])
     expect(typedRemoveAnswer([user('u'), removeAsk], 'the 12:30', ASK_DAY)).toEqual({
       msgId: 'a',
@@ -381,7 +387,7 @@ describe('#131 — typedRemoveAnswer (pure)', () => {
     })
     expect(typedRemoveAnswer([user('u'), removeAsk], 'both', ASK_DAY)).toEqual({
       msgId: 'a',
-      choiceId: 'c3',
+      choiceId: REMOVE_NAMED,
     })
     expect(typedRemoveAnswer([user('u'), removeAsk], '12:00', ASK_DAY)).toEqual({
       msgId: 'a',
@@ -392,30 +398,68 @@ describe('#131 — typedRemoveAnswer (pure)', () => {
       ...ask('n', [
         ['the 12:00', 'remove lunch 12:00'],
         ['the 12:30', 'remove lunch 12:30'],
-        ['all of them', 'remove all lunch'],
+        ['all of them', 'remove lunch: all of them'],
       ]),
       body: '3 "lunch" blocks ahead — which?',
     }
     /* the line carries the ask's own chips back, since the answer settled the
        ones above it — and leads with the count, so it reads as the ask it is */
-    expect(typedRemoveAnswer([user('u'), threeAsk], 'both', ASK_DAY)).toEqual({
+    const again = {
       clarify: '3 "lunch" blocks ahead — say "all of them" to drop all 3, or tell me which one.',
       choices: [
         { id: 'c1', label: 'the 12:00', reply: 'remove lunch 12:00' },
         { id: 'c2', label: 'the 12:30', reply: 'remove lunch 12:30' },
-        { id: 'c3', label: 'all of them', reply: 'remove all lunch' },
+        { id: REMOVE_NAMED, label: 'all of them', reply: 'remove lunch: all of them' },
       ],
-    })
-    /* once the day has turned, those chips would point at other days (#94), so
-       the line names words that stand on their own and brings none back */
-    expect(typedRemoveAnswer([user('u'), threeAsk], 'both', NEXT_DAY)).toEqual({
-      clarify:
-        '3 "lunch" blocks ahead — say "remove all lunch" to drop all 3, or "remove lunch" to pick one.',
-    })
+    }
+    expect(typedRemoveAnswer([user('u'), threeAsk], 'both', ASK_DAY)).toEqual(again)
+    /* the same on a later day (task 138): the named chip reads its blocks by
+       id, and a time chip's own pick re-checks its day words (#94) */
+    expect(typedRemoveAnswer([user('u'), threeAsk], 'both', NEXT_DAY)).toEqual(again)
     expect(typedRemoveAnswer([user('u'), threeAsk], 'all three', ASK_DAY)).toEqual({
       msgId: 'n',
+      choiceId: REMOVE_NAMED,
+    })
+    /* a title that starts with "all" (reviewer-gate's Y2 on #316): the time
+       chips' replies read "remove All hands …", and the named chip is still
+       the one, by its id; the line keeps the title whole */
+    const hands = {
+      ...ask('h', [
+        ['the 10:00', 'remove All hands 10:00'],
+        ['the 15:00', 'remove All hands 15:00'],
+        ['both', 'remove All hands: both'],
+      ]),
+      body: '2 "All hands" blocks ahead — which?',
+    }
+    for (const typed of ['all of them', 'both of them', 'both', 'remove both', 'all 2'])
+      expect(typedRemoveAnswer([user('u'), hands], typed, ASK_DAY), typed).toEqual({
+        msgId: 'h',
+        choiceId: REMOVE_NAMED,
+      })
+    const threeHands = {
+      ...ask('h3', [
+        ['the 10:00', 'remove All hands 10:00'],
+        ['the 15:00', 'remove All hands 15:00'],
+        ['all of them', 'remove All hands: all of them'],
+      ]),
+      body: '3 "All hands" blocks ahead — which?',
+    }
+    expect(typedRemoveAnswer([user('u'), threeHands], 'both', ASK_DAY)).toMatchObject({
+      clarify:
+        '3 "All hands" blocks ahead — say "all of them" to drop all 3, or tell me which one.',
+    })
+    /* an ask posted before task 138 carries a "remove all" chip: its own
+       label, typed, still picks it as a tap would; a count word reads on */
+    const legacy = ask('l', [
+      ['the 12:00', 'remove lunch 12:00'],
+      ['the 12:30', 'remove lunch 12:30'],
+      ['all of them', 'remove all lunch'],
+    ])
+    expect(typedRemoveAnswer([user('u'), legacy], 'all of them', ASK_DAY)).toEqual({
+      msgId: 'l',
       choiceId: 'c3',
     })
+    expect(typedRemoveAnswer([user('u'), legacy], 'both', ASK_DAY)).toBeNull()
     /* not a remove ask: a drift offer's "keep both" is its own family */
     const drift = ask('d', [
       ['drop Groceries', 'remove the Groceries today at 14:00'],
@@ -443,7 +487,7 @@ describe('#131 — typedRemoveAnswer (pure)', () => {
     /* picked, or left behind by a newer user message: not live */
     expect(
       typedRemoveAnswer(
-        [user('u'), ask('p', [['both', 'remove all lunch']], true)],
+        [user('u'), ask('p', [['both', 'remove lunch: both']], true)],
         'both',
         ASK_DAY
       )
