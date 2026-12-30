@@ -99,6 +99,18 @@ describe('(1) two things in one line: both are acted on, or the part left is nam
     ])
   })
 
+  /* the overlap proof's seed line: a length is no when, so the side before
+     the joiner stays in the title */
+  it('"block 2h for quarterly investor narrative deck review with legal and finance today at 15": one block', async () => {
+    await boot()
+    await say(
+      'block 2h for quarterly investor narrative deck review with legal and finance today at 15'
+    )
+    expect(fresh()).toEqual([
+      ['quarterly investor narrative deck review with legal and finance', TODAY, 900, 1020],
+    ])
+  })
+
   it('"move standup and lunch to tomorrow" with both on the week: both move, one undo', async () => {
     await boot()
     await say('add standup at 9:30')

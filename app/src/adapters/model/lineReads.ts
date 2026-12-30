@@ -170,7 +170,8 @@ export function readLine(
     title, the line reads again in its comma form. A side with its own words
     and its own when is a block of its own (the verb carried to it), and a
     time alone is the rest-of-line chip (ruling 5116). One plan: one receipt,
-    one undo. */
+    one undo. A when is a time or a day: a length alone ("block 2h for review
+    with legal and finance today at 15") keeps the line whole. */
 function asCommaLine(line: string, now: Date): string {
   const verb = line.match(VERB)
   const first = verb ? ruleParse(line, now) : null
@@ -180,8 +181,7 @@ function asCommaLine(line: string, now: Date): string {
     const b = line.slice(m.index + m[0].length)
     /* "between 11 and 13:30" is one window */
     if (/\bbetween\s+\S+$/i.test(a)) continue
-    const own = (q: Place | undefined) =>
-      !!q && (q.startMin != null || q.dayOffset != null || q.durationMin != null)
+    const own = (q: Place | undefined) => !!q && (q.startMin != null || q.dayOffset != null)
     if (!own(ruleParse(a, now).places?.[0])) continue
     if (own(ruleParse(`${verb![0]}${b}`, now).places?.[0])) return `${a}, ${verb![0]}${b}`
     if (ruleParse(`${a}, ${b}`, now).left?.some((l) => l.again)) return `${a}, ${b}`
