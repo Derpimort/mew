@@ -188,6 +188,11 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   back": one tap puts it back while the new block keeps its time, and one undo takes that back. An
   "instead" option names what its tap would move before you tap it, and dragging a block away from
   its usual time asks once: "keep it at 12:05 today?" with "just today" and "put it back".
+- "Put it back" keeps its copy of what you changed since the restore. A put-back cut off partway
+  is finished by your next tap or the next start. Once it has brought back your earlier data, the
+  copy it kept first stays as it was; until then, your next tap keeps a fresh copy, with anything
+  you changed in between, and asks first when something changed. Either way, "bring it back"
+  returns all of your changes.
 - MEW's count of how much work rolls over keeps working across the new year. From Monday 4 January
   it would have read the four weeks before as empty for a month, and with more than a year of
   history it mixed each week with the same week a year earlier. Weeks are now told apart by date.
