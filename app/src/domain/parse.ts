@@ -233,7 +233,7 @@ function readStated(text: string, now: Date): Stated {
     if (s >= 0 && e >= 0) {
       out.rest = out.rest.replace(r[0], ' ')
       if (e > s) [out.start, out.dur] = [s, e - s]
-      else if (e + 1440 - s <= 720) [out.start, out.dur, out.next] = [s, 1439 - s, e]
+      else if (e + 1440 - s <= 720) [out.start, out.dur, out.next] = [s, 1440 - s, e]
       else out.flip = [s, e]
     }
   }

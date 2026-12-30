@@ -871,7 +871,7 @@ describe('the keyless floor reads a stated time where it says', () => {
 
   it('a range past midnight runs into the next day, one piece on each', () => {
     expect(landed('block 23:00 to 01:00 tomorrow for deploy')).toEqual([
-      { dayKey: keyOf(1), startMin: 1380, endMin: 1439, title: 'deploy' },
+      { dayKey: keyOf(1), startMin: 1380, endMin: 1440, title: 'deploy' },
       { dayKey: keyOf(2), startMin: 0, endMin: 60, title: 'deploy' },
     ])
   })
