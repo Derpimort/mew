@@ -464,9 +464,15 @@ describe('PLANNER slice 6 — the morning day proposal', () => {
     await pick(msg, 'day-use')
     const lunches = useMew.getState().blocks.filter((b) => /lunch/i.test(b.title))
     expect(lunches.map((b) => b.title)).toEqual(['Lunch with Sam'])
-    expect(chat().some((m) => m.body.startsWith('Today changed since this shape was drawn'))).toBe(
-      true
-    )
+    /* task 96: the lunch rule's piece reads the day as the draw does, so the
+       line names what holds it */
+    expect(
+      chat().some((m) =>
+        m.body.startsWith(
+          'Today already holds Lunch with Sam 14:00–14:30, so everything stays as it is.'
+        )
+      )
+    ).toBe(true)
   })
 
   it('an alternate leaves a set piece the owner renamed where it is', async () => {

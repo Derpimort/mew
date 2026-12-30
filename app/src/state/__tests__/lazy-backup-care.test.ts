@@ -1,0 +1,111 @@
+/* #291 J7, the backup chunk, cold (lazy-load-rule.md §5). The backup side
+   MEW needs only now and then (state/backupCare.ts: what it says about this
+   device's copy and its backups, the restore picker, a held backup's dated
+   copy) loads once the week is on screen: hydrate starts it in its one wait,
+   and every use waits on that load. Each test starts with a fresh module
+   registry, so the chunk is cold when the store first asks for it. Every
+   case awaits the action it drives (hydrate, the restore picker); none waits
+   by time. Fixtures are neutral. */
+
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { aiAdapterMock, brainMock, fakeDb, notifyMock, storageMock } from './storeHarness'
+
+/* a desktop whose Documents/MEW holds a backup from an earlier install */
+const disk = vi.hoisted(() => ({ backup: null as string | null }))
+
+vi.mock('../../adapters/storage', () => storageMock())
+vi.mock('../../adapters/notify', () => notifyMock())
+vi.mock('../../adapters/brain/gbrainHttp', () => brainMock())
+vi.mock('../../adapters/model/aiAdapter', () => aiAdapterMock())
+vi.mock('../../adapters/desktop', async () => {
+  const { desktopMock } = await import('./storeHarness')
+  return {
+    ...desktopMock(),
+    isTauri: () => true,
+    setCaptureHotkey: async () => true,
+    readBackup: async () => disk.backup,
+    hasBackup: async () => disk.backup !== null,
+    latestBackupDate: async () => 'Tuesday',
+    backupPath: (file = 'mew-backup.json') => `Documents/MEW/${file}`,
+  }
+})
+
+import { NOT_LOADED } from '../firstUse'
+
+/* the chunk, counted, with a switch that makes its next load fail the way a
+   browser fails to fetch a chunk while offline. Registered per test (doMock,
+   after resetModules), so each test's first import runs it afresh. */
+const chunk = { loads: 0, failNext: false }
+const countedChunk = async (importOriginal: () => Promise<unknown>) => {
+  chunk.loads++
+  if (chunk.failNext) {
+    chunk.failNext = false
+    throw new TypeError('Failed to fetch dynamically imported module')
+  }
+  return importOriginal()
+}
+
+type Store = typeof import('../store')
+let useMew: Store['useMew']
+const st = () => useMew.getState()
+
+const OFFER = `found a backup from Tuesday in Documents/MEW — want me to bring it back?`
+const UNOPENED =
+  'That file was out of reach just now, so your week stays as it is. Pick it again, or another copy.'
+const UNREAD = 'That file reads as something other than a MEW backup, so your week stays as it is.'
+
+beforeEach(async () => {
+  vi.setSystemTime(new Date(2026, 5, 9, 9, 40))
+  vi.resetModules()
+  vi.doMock('../backupCare', countedChunk)
+  chunk.loads = 0
+  chunk.failNext = false
+  fakeDb.reset()
+  disk.backup = JSON.stringify({ blocks: [], captures: [], chat: [], memory: [] })
+  ;({ useMew } = await import('../store'))
+})
+afterEach(() => {
+  vi.useRealTimers()
+})
+
+describe('#291 J7 — the backup chunk, cold', () => {
+  it("a desktop's first start finds a backup: hydrate resolves with the offer said from the chunk it loaded", async () => {
+    expect(chunk.loads).toBe(0)
+    await st().hydrate()
+    expect(chunk.loads).toBe(1)
+    const offer = st().chat.find((m) => m.nudgeType === 'restore')
+    expect(offer?.body).toBe(OFFER)
+    expect(offer?.actions?.map((a) => a.id)).toEqual(['accept', 'decline'])
+  })
+
+  it('asks that arrive while the chunk loads are answered after it, on one load', async () => {
+    const asks = [st().restoreFile(null), st().hydrate(), st().restoreFile('{"half": ')]
+    expect(st().chat.some((m) => m.body === OFFER)).toBe(false)
+    const [unopened, , unread] = await Promise.all(asks)
+    expect(chunk.loads).toBe(1)
+    expect(unopened).toBe(UNOPENED)
+    expect(unread).toBe(UNREAD)
+    expect(st().chat.filter((m) => m.body === OFFER)).toHaveLength(1)
+  })
+
+  it('a failed load says a reload brings it, with the chip, in place of the offer; the loader still retries on the next ask', async () => {
+    chunk.failNext = true
+    await st().hydrate()
+    expect(st().hydrated).toBe(true)
+    expect(st().chat.some((m) => m.body === OFFER)).toBe(false)
+    const reload = st().chat.filter((m) => m.body === NOT_LOADED.backupLines)
+    expect(reload).toHaveLength(1)
+    expect(reload[0]).toMatchObject({ role: 'nudge', nudgeType: 'reload' })
+    expect(reload[0].actions).toEqual([{ id: 'reload', label: 'reload MEW', kind: 'primary' }])
+    /* the offer's backup is held as it was: the hold stays on the file */
+    expect(st().settings.backupHold).toBe('offer')
+
+    /* the picker, a status line, says the same in its own place */
+    chunk.failNext = true
+    expect(await st().restoreFile(null)).toBe(NOT_LOADED.backupLines)
+
+    /* the loader itself still retries: the next ask loads the chunk */
+    expect(await st().restoreFile(null)).toBe(UNOPENED)
+    expect(chunk.loads).toBe(3)
+  })
+})
