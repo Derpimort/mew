@@ -648,6 +648,8 @@ let importUnshown = false
 type LandingHold = {
   base: Settings
   patch: Partial<Record<keyof Settings, unknown>>
+  /** a write in the patch was the owner's (task 77: ownersWrite) */
+  owners: boolean
   sync: boolean
   shown: Promise<void>
   show: () => void
@@ -663,16 +665,37 @@ function holdForImport() {
   landings++
   let show = () => {}
   const shown = new Promise<void>((r) => (show = r))
-  landingHold = { base: useMew.getState().settings, patch: {}, sync: false, shown, show }
+  landingHold = {
+    base: useMew.getState().settings,
+    patch: {},
+    owners: false,
+    sync: false,
+    shown,
+    show,
+  }
 }
 /** A whole-settings write while the window is open: kept as its change. */
 function heldSettings(st: Settings): boolean {
   const h = landingHold
   if (!h) return false
+  if (ownersWrite()) h.owners = true
   for (const k of new Set([...Object.keys(h.base), ...Object.keys(st)]) as Set<keyof Settings>)
     if (st[k] !== h.base[k]) h.patch[k] = st[k]
     else delete h.patch[k]
   return true
+}
+/** The window closes where this tab stops writing (the seat moved, #289):
+    what it held goes, as every write of a tab that follows does, and when
+    a change of the owner's was held, its line says that change is not in
+    the week (H11). Taps waiting on `shown` go on; the writer syncs. Every
+    exit between holdForImport and the hydrate's holdLaid closes it this
+    way or with holdReleased (review J1). */
+function holdDropped(): void {
+  const h = landingHold
+  if (!h) return
+  landingHold = null
+  h.show()
+  if (h.owners && Object.keys(h.patch).length) useMew.setState({ seatLostWrite: true })
 }
 /** The window closes on `settings` (the row the import landed, or the
     store's own when it did not land): what was written meanwhile, laid on.
@@ -3961,8 +3984,12 @@ export const useMew = create<MewState>((set, get) => {
             }
             /* the seat moved: storage refused the import (the tab follows), or
                this tab heard first and shut its doors. A plan it left, and an
-               import that landed after all, are the new writer's (task 77) */
-            if (!seated()) return true
+               import that landed after all, are the new writer's (task 77).
+               Its landing window closes with it (task 171, J1) */
+            if (!seated()) {
+              holdDropped()
+              return true
+            }
             landed = true
             importUnshown = true
             await landImport('put-back', kept ? () => records.putBackImported() : undefined)
@@ -4176,8 +4203,12 @@ export const useMew = create<MewState>((set, get) => {
           throw err
         })
       /* the seat moved: storage refused the import (the tab follows and
-         reads storage again), or this tab heard first and shut its doors */
-      if (!seated()) return null
+         reads storage again), or this tab heard first and shut its doors.
+         Its landing window closes with it (task 171, J1) */
+      if (!seated()) {
+        holdDropped()
+        return null
+      }
       importUnshown = true
       await landImport(owed)
       return { report }
@@ -4223,7 +4254,10 @@ export const useMew = create<MewState>((set, get) => {
     try {
       if (imported) await imported()
     } finally {
-      if (await stillSeated()) {
+      /* the seat moved after the import landed: the new writer lands it,
+         and this tab's landing window closes (task 171, J1) */
+      if (!(await stillSeated())) holdDropped()
+      else {
         if (importUnshown) {
           importing = true
           try {
@@ -11806,8 +11840,9 @@ export const useMew = create<MewState>((set, get) => {
       if (get().openFailed) set({ openFailed: false })
       /* the seat moved while it read (task 77): the tab follows, and its
          follower's read, newer than this one, shows the week; nothing of a
-         writer's start runs here (H9) */
-      if (following) return
+         writer's start runs here (H9), and an import's landing window
+         closes (task 171, J1) */
+      if (following) return holdDropped()
       /* PERF 3: what storage holds now, the base every later change is
          compared with (a restore or an import replaced the tables just
          before this load, so its full write is already done) */
