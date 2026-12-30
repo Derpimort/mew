@@ -323,6 +323,17 @@ describe('MemoryConsole — rules let go, kept for 30 days (MEMORY S6)', () => {
     expect(ownDismissals(['deep work'], [kept[0]], memory)).toEqual(['deep work'])
   })
 
+  it("a dismissal the brain's delete made stays the brain's with no ledger behind it (a restore onto another machine)", () => {
+    const letGo = row('deep-let-go', 2 * DAY, 'dismissed_rule', {
+      rule: { match: 'deep work' },
+      letGo: true,
+    })
+    expect(ownDismissals(['deep work'], [], [letGo])).toEqual([])
+    /* the owner's own "not a rule" beside it is still theirs */
+    const own = row('deep-no', 3 * DAY, 'dismissed_rule', { rule: { match: 'deep work' } })
+    expect(ownDismissals(['deep work'], [], [letGo, own])).toEqual(['deep work'])
+  })
+
   it('each rule row and the heading can take focus, so a bring-back never drops it on the page', () => {
     const html = renderToStaticMarkup(
       <MemoryConsole

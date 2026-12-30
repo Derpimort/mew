@@ -136,8 +136,10 @@ export interface OutboxLedger {
   /** Make what the brain held local: memory rows, retire times, what landed
       and any page to send back, in one transaction. */
   adopt(a: Adoption): Promise<void>
-  /** A reset brain: forget what landed on it and mark every page again. */
-  reseed(brainKey: string, marks: DirtyRow[]): Promise<void>
+  /** A reset brain: forget what landed on it and mark every page again.
+      `keep` are rows written back in the same transaction (a move that met a
+      mew/meta keeps its held and deleted pages, MEMORY S6). */
+  reseed(brainKey: string, marks: DirtyRow[], keep?: BaseRow[]): Promise<void>
   syncState(brainKey: string): Promise<SyncState>
   setSyncState(brainKey: string, state: SyncState): Promise<void>
   /** The rules a delete in the brain retired here, newest copy per rule. */
@@ -314,8 +316,9 @@ export function createMemoryOutboxLedger(t: OutboxTables): OutboxLedger & {
       putMarks(a.marks)
       if (a.kept.length) tables.kv.set(KEPT_KEY, keptAfter(tables.kv.get(KEPT_KEY), a.kept))
     },
-    async reseed(brainKey, marks) {
+    async reseed(brainKey, marks, keep = []) {
       for (const [k, r] of tables.base) if (r.brainKey === brainKey) tables.base.delete(k)
+      for (const r of keep) tables.base.set(rowKey(r.brainKey, r.slug), { ...r })
       putMarks(marks)
     },
     async syncState(brainKey) {
@@ -450,9 +453,10 @@ export function createDexieOutboxLedger(): OutboxLedger {
         }
       })
     },
-    async reseed(brainKey, marks) {
+    async reseed(brainKey, marks, keep = []) {
       await db.transaction('rw', [db.brainDirty, db.brainBase], async () => {
         await db.brainBase.where('brainKey').equals(brainKey).delete()
+        if (keep.length) await db.brainBase.bulkPut(keep.map((r) => ({ ...r })))
         await putMarks(marks)
       })
     },

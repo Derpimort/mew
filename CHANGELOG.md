@@ -67,8 +67,10 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   brain as soon as it answers, so the week plans as before while the brain is away, and a move cut
   off partway picks up where it stopped. Settings shows where memory is kept and how many changes
   are waiting, with one switch to keep it on this device, and offers back for 30 days a rule whose
-  page was deleted in the brain. A restore says when the brain's pages match the backup. With your
-  own gbrain connected, MEW asks once whether to keep memory there.
+  page was deleted in the brain. A device joining the brain later weighs such a page by date: a delete
+  newer than its own change lets the rule go there too, and a newer change brings the page back. A
+  restore says when the brain's pages match the backup. With your own gbrain connected, MEW asks once
+  whether to keep memory there.
 
 ### Use your ChatGPT plan
 - Desktop Settings can connect an eligible ChatGPT plan with OpenAI's signed-in OAuth flow, keep renewal credentials in protected on-device storage, and run MEW's existing tools through the plan.

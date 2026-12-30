@@ -352,10 +352,33 @@ describe('what wins, page by page (MEMORY S4)', () => {
       expect(planReconcile(base, forgot, del)).toEqual({ do: 'deleted' })
     })
 
-    it('a page this device never landed, or a delete already taken, changes nothing', () => {
-      expect(planReconcile(undefined, here, del)).toEqual({ do: 'nothing' })
+    it('a delete already taken changes nothing', () => {
       expect(planReconcile({ ...base, deleted: del.deletedAt }, here, del)).toEqual({
         do: 'nothing',
+      })
+    })
+
+    describe('a page this device never landed (JOIN: weighed by date)', () => {
+      it('the delete newer than the change here is a forget, dated by the delete', () => {
+        expect(planReconcile(undefined, here, del)).toEqual({ do: 'forget', at: T(del.deletedAt) })
+      })
+
+      it('the change here newer brings the page back; a tie goes to this device', () => {
+        const later = side('h-mine', pref('p2', T('2026-06-10T13:00:00.000Z'), 'starts 06:30'))
+        expect(planReconcile(undefined, later, del)).toEqual({ do: 'restore' })
+        const same = side('h-mine', pref('p3', T(del.deletedAt), 'starts 06:30'))
+        expect(planReconcile(undefined, same, del)).toEqual({ do: 'restore' })
+      })
+
+      it('a rule let go here too only notes the delete, whenever it went', () => {
+        for (const ts of [300, T('2026-06-10T13:00:00.000Z')]) {
+          const forgot = side('h-forgot', pref('f2', ts, '', 'forgotten_pref'), 'retired')
+          expect(planReconcile(undefined, forgot, del)).toEqual({ do: 'deleted' })
+        }
+      })
+
+      it('a rule this device does not hold changes nothing', () => {
+        expect(planReconcile(undefined, null, del)).toEqual({ do: 'nothing' })
       })
     })
   })
