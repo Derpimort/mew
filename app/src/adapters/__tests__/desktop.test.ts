@@ -456,6 +456,32 @@ describe('desktop adapter', () => {
     expect(await readRestoreSnapshot('put-back')).toBe('{"memory":["set aside"]}')
   })
 
+  it('the copy from before an earlier restore: its own undated file beside the other two, outside the rotation (task 197)', async () => {
+    const shell = fakeShell()
+    vi.stubGlobal('window', shell.win)
+    expect(await writeRestoreSnapshot('{"memory":["restore"]}')).toBe(true)
+    expect(await writeRestoreSnapshot('{"memory":["set aside"]}', 'put-back')).toBe(true)
+    expect(await readRestoreSnapshot('earlier')).toBeNull()
+    expect(await writeRestoreSnapshot('{"memory":["first"]}', 'earlier')).toBe(true)
+    expect(await readRestoreSnapshot('earlier')).toBe('{"memory":["first"]}')
+    expect(await readRestoreSnapshot()).toBe('{"memory":["restore"]}')
+    expect(await readRestoreSnapshot('put-back')).toBe('{"memory":["set aside"]}')
+    expect(restoreSnapshotPath('earlier')).toBe(
+      'Documents/MEW/mew-backup-before-earlier-restore.json'
+    )
+    vi.useFakeTimers()
+    try {
+      for (let d = 1; d <= 20; d++) {
+        vi.setSystemTime(new Date(2026, 6, d, 12))
+        await writeBackup(`{"day":${d}}`)
+      }
+    } finally {
+      vi.useRealTimers()
+    }
+    expect(shell.removed).not.toContain('MEW/mew-backup-before-earlier-restore.json')
+    expect(await readRestoreSnapshot('earlier')).toBe('{"memory":["first"]}')
+  })
+
   it('a way back that is there and does not open rejects, so it stays offered; null only when it is not there (task 141)', async () => {
     const shell = fakeShell()
     vi.stubGlobal('window', shell.win)

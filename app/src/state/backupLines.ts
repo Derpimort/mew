@@ -90,4 +90,11 @@ export const backupLines = {
     'What the put-back set aside is kept in the tab where you put it back, while that tab stays open: one tap there brings it back.',
   putBackThere:
     'The way back from that restore is kept in the tab where you restored it, while that tab stays open: one tap there puts it back.',
+  /** task 197: a restore made while an earlier one's way back was still
+      offered: where the copy from before these restores is (`path` on the
+      desktop, null on the web), and its chip */
+  earlierKept: (path: string | null) =>
+    path
+      ? ` What you had before these restores stays in ${path}, and "put back the earlier copy" brings it back.`
+      : ' What you had before these restores is kept in the tab where you restored them, while that tab stays open, and "put back the earlier copy" there brings it back.',
 }

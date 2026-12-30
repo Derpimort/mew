@@ -1022,6 +1022,10 @@ const BRAIN_RECORDS_HERE = 'brain-records-here'
 /* MEMORY S6b: the chip after a restore; its id names the snapshot it puts
    back, so a chip from an earlier restore never puts back a later one */
 const PUT_BACK = 'put-back-'
+/** task 197: a later restore's chip for the copy an earlier one kept */
+const EARLIER = 'put back the earlier copy'
+/** a way back's file names the restore it belongs to */
+type SnapshotId = { restoreSnapshot?: { id?: string } }
 /* when something changed since the restore, the tap names it and this chip
    confirms; and the chip that brings back what a put-back set aside */
 const SET_ASIDE = 'set-aside-'
@@ -1059,6 +1063,8 @@ export interface WayBackHeld {
   web: boolean
   /** the restore whose copy this tab holds ([put it back], its ask) */
   restore: string | null
+  /** task 197: an earlier restore's copy this tab holds beside it */
+  earlier?: string | null
   /** the put-back whose set-aside copy this tab holds ([bring it back]) */
   putBack: string | null
 }
@@ -1085,9 +1091,9 @@ export function wayBackHere(
     id.startsWith(BRING_BACK)
       ? held.putBack === id.slice(BRING_BACK.length)
       : id.startsWith(SET_ASIDE)
-        ? held.restore === id.slice(SET_ASIDE.length)
+        ? [held.restore, held.earlier].includes(id.slice(SET_ASIDE.length))
         : id.startsWith(PUT_BACK)
-          ? held.restore === id.slice(PUT_BACK.length)
+          ? [held.restore, held.earlier].includes(id.slice(PUT_BACK.length))
           : true
   const gone = msg.choices.filter((c) => !servedHere(c.id))
   if (!gone.length) return msg
@@ -1189,11 +1195,32 @@ function printsChanged(then: Record<string, string>, now: Record<string, string>
     or a later restore replaced it). A snapshot is the backup shape, plus its
     id and the brain ledger's times then (null while brain records were
     off); `held` is the one this session holds. While the desktop side is not
-    in, the read rejects with the reload line: nothing is gone then (PERF 6). */
+    in, the read rejects with the reload line: nothing is gone then (PERF 6).
+    Task 197: a restore's copy that a later restore kept (restoreEarlier, its
+    own file on the desktop) answers for its id too; ids are never shared, so
+    a copy found there is that chip's whichever way the last copy reads. */
 async function snapshotFor(
   id: string,
   held: { id: string; json: string } | null,
   which: 'restore' | 'put-back' = 'restore'
+): Promise<RestoreSnapshot | 'unread' | null> {
+  if (which !== 'restore') return readSnapshot(id, held, which)
+  const earlier = () => readSnapshot(id, useMew.getState().restoreEarlier, 'earlier')
+  const found = (s: RestoreSnapshot | 'unread' | null): s is RestoreSnapshot =>
+    s !== null && s !== 'unread'
+  const snap = await readSnapshot(id, held, which).catch(async (err: unknown) => {
+    const kept = await earlier().catch(() => null)
+    if (found(kept)) return kept
+    throw err
+  })
+  if (found(snap)) return snap
+  const kept = await earlier()
+  return found(kept) ? kept : (snap ?? kept)
+}
+async function readSnapshot(
+  id: string,
+  held: { id: string; json: string } | null,
+  which: Snapshot
 ): Promise<RestoreSnapshot | 'unread' | null> {
   const json = held?.id === id ? held.json : await readRestoreSnapshot(which)
   if (!json) return null
@@ -1676,6 +1703,10 @@ export interface MewState {
       held for this session (on the desktop it is also on disk; on the web
       it is gone after a reload). Its id names the chip that puts it back. */
   restoreSnapshot: { id: string; json: string } | null
+  /** Non-persisted (task 197): the copy from before an earlier restore whose
+      way back was still offered when a later one came, held beside it (on
+      the desktop also on disk, SNAPSHOT_FILE.earlier) */
+  restoreEarlier: { id: string; json: string } | null
   /** Non-persisted (PERF 6 G1): a Settings restore that waits for its way
       back, for the Settings row to say (with the reload chip when MEW's
       desktop side is out); the next pick answers it. */
@@ -3808,13 +3839,20 @@ export const useMew = create<MewState>((set, get) => {
     return UNREAD
   }
 
-  /** A put-back chip whose snapshot is gone is no longer offered. */
-  function dropPutBackChip(msgId: string) {
+  /** A put-back chip whose snapshot (`id`) is gone is no longer offered. */
+  function dropPutBackChip(msgId: string, id: string) {
     const msg = get().chat.find((m) => m.id === msgId)
     if (!msg?.choices) return
-    /* the message keeps its words and gives up its options: nothing is
-       offered here, so the two builders stay the only way options are given */
-    const { choices: _gone, ...updated } = msg
+    /* the message keeps its words and gives up those options: nothing is
+       offered here, so the two builders stay the only way options are given.
+       Task 197: a restore's line can offer an earlier restore's way back
+       too, and that one stays */
+    const left = msg.choices.filter(
+      (c) => ![PUT_BACK, SET_ASIDE, BRING_BACK].some((p) => c.id === `${p}${id}`)
+    )
+    if (left.length === msg.choices.length) return
+    const { choices: _gone, ...rest } = msg
+    const updated: ChatMessage = left.length ? { ...rest, choices: left } : rest
     set((s) => ({ chat: s.chat.map((m) => (m.id === msgId ? updated : m)) }))
     persistChat([updated])
   }
@@ -3850,7 +3888,7 @@ export const useMew = create<MewState>((set, get) => {
           )
           if (snap === UNREAD) return
           if (cutBySeat()) return
-          if (!snap) return isTauri() ? dropPutBackChip(msgId) : undefined
+          if (!snap) return isTauri() ? dropPutBackChip(msgId, id) : undefined
           if (snap === 'unread') return snapshotUnread('restore')
           const kept = brainRecordsOn() && snap.times !== null
           /* task 110: its import landed before a cut (the mark commits in the
@@ -4003,7 +4041,7 @@ export const useMew = create<MewState>((set, get) => {
       keptUnread(err, { id, which: 'put-back' })
     )
     if (snap === UNREAD) return
-    if (!snap) return isTauri() ? dropPutBackChip(msgId) : undefined
+    if (!snap) return isTauri() ? dropPutBackChip(msgId, id) : undefined
     if (snap === 'unread') return snapshotUnread('put-back')
     const outcome = await restoreFrom(
       snap.json,
@@ -4021,6 +4059,7 @@ export const useMew = create<MewState>((set, get) => {
   const wayBackHeld = (): WayBackHeld => ({
     web: !isTauri(),
     restore: get().restoreSnapshot?.id ?? null,
+    earlier: get().restoreEarlier?.id ?? null,
     putBack: get().putBackSnapshot?.id ?? null,
   })
 
@@ -4191,6 +4230,52 @@ export const useMew = create<MewState>((set, get) => {
     }
   }
 
+  /** Task 197: while an earlier restore's way back is still offered (a chip
+      for it is in `chat`, the whole stored chat), a later restore keeps it
+      beside its own. The copy from before the first of them stays: under
+      its own name on the desktop (SNAPSHOT_FILE.earlier), in this tab's
+      memory on the web. It goes when its offer does: its put-back lands
+      (the import takes its chips with the chat), or its chips leave the
+      chat; on the web, also with the tab, as every way back there. From
+      three in a row the middle one's copy goes with the next restore, as
+      one unanswered way back went before. Gives the kept copy's id and
+      where it is (null on the web), null when none is offered, and false
+      when it could not be kept: the restore then waits, as for its own. */
+  async function keepEarlier(
+    chat: readonly ChatMessage[]
+  ): Promise<{ id: string; at: string | null } | null | false> {
+    const offered = new Set(
+      chat.flatMap((m) =>
+        (m.choices ?? []).flatMap((c) =>
+          c.id.startsWith(PUT_BACK) ? [c.id.slice(PUT_BACK.length)] : []
+        )
+      )
+    )
+    if (!offered.size) return null
+    const at = isTauri() ? restoreSnapshotPath('earlier') : null
+    /* a copy and its id, held here or read from its file; one that does
+       not parse is no way back (its tap says so) and is replaced as before */
+    const copyOf = async (which: 'restore' | 'earlier') => {
+      const mine = which === 'restore' ? get().restoreSnapshot : get().restoreEarlier
+      const json = mine?.json ?? (await readRestoreSnapshot(which))
+      try {
+        const id = json && (JSON.parse(json) as SnapshotId).restoreSnapshot?.id
+        return json && id ? { id, json } : null
+      } catch {
+        return null
+      }
+    }
+    const last = await copyOf('restore')
+    /* the kept copy is read only when a chip offers a copy the last one is
+       not, so a file the chat no longer offers never holds a restore up */
+    const kept = [...offered].some((o) => o !== last?.id) ? await copyOf('earlier') : null
+    if (kept && offered.has(kept.id)) return { id: kept.id, at }
+    if (!last || !offered.has(last.id)) return null
+    if ((await writeRestoreSnapshot(last.json, 'earlier')) === false) return false
+    set({ restoreEarlier: last })
+    return { id: last.id, at }
+  }
+
   /** Restore `json` with a way back: a snapshot of the local data first,
       then the import, the brain's part, and one line with "put it back".
       `say` gives that line's words, handed the brain's part of it; what this
@@ -4217,12 +4302,17 @@ export const useMew = create<MewState>((set, get) => {
        that writes keeps it */
     if (await cutBySeatAsked()) return 'not-here'
     const was = get().restoreSnapshot
+    const wasEarlier = get().restoreEarlier
     /* PERF 6 G1: on the desktop a restore starts only once its way back is
        on disk (the web keeps it in memory: null). A write that answers false
        imports nothing, and the caller says why. The facade answers false for
        a disk that took no copy and for a desktop side that is out; whether
-       the shell is in tells the two apart. The earlier way back stays. */
-    const wrote = await writeRestoreSnapshot(snapshot)
+       the shell is in tells the two apart. The earlier way back stays.
+       Task 197: so does an earlier restore's, kept first */
+    const earlier = await keepEarlier((before.chat ?? []) as ChatMessage[]).catch(
+      () => false as const
+    )
+    const wrote = earlier === false ? false : await writeRestoreSnapshot(snapshot)
     if (wrote === false) return desktopShellLoaded() ? 'copy-waits' : 'needs-reload'
     set({ restoreSnapshot: { id, json: snapshot } })
     /* SEC 2: what of the backup's this device keeps its own of, for the line */
@@ -4243,7 +4333,7 @@ export const useMew = create<MewState>((set, get) => {
     if (kept && (!landed || !seated())) await records.resume().catch(() => {})
     /* nothing was restored here: an earlier restore's way back stays */
     if (!landed) {
-      set({ restoreSnapshot: was })
+      set({ restoreSnapshot: was, restoreEarlier: wasEarlier })
       cutBySeat()
       return 'not-here'
     }
@@ -4270,9 +4360,18 @@ export const useMew = create<MewState>((set, get) => {
         : status.phase === 'kept' && status.waiting === 0
           ? `Your brain's pages for these records now match this backup.`
           : `Your brain's pages for these records follow as soon as it answers.`
+    /* task 197: where the copy from before the earlier restore is, in the
+       backup chunk's words, and its own chip */
+    const care = earlier ? await withBackupCare() : null
+    if (earlier && !care) get().noteNotLoaded(NOT_LOADED.backupLines)
     const line = choicesMsg(
-      `${say(brain)}${restoreAsideLine(aside)}${keptAsideLine(landed.report)}`,
-      [{ id: `${PUT_BACK}${id}`, label: 'put it back', reply: 'put it back', lasting: true }]
+      `${say(brain)}${restoreAsideLine(aside)}${keptAsideLine(landed.report)}${earlier && care ? care.backupLines.earlierKept(earlier.at) : ''}`,
+      [
+        { id: `${PUT_BACK}${id}`, label: 'put it back', reply: 'put it back', lasting: true },
+        ...(earlier
+          ? [{ id: `${PUT_BACK}${earlier.id}`, label: EARLIER, reply: EARLIER, lasting: true }]
+          : []),
+      ]
     )
     post([line])
     /* what changes from here on is what a put-back would set aside */
@@ -4365,7 +4464,7 @@ export const useMew = create<MewState>((set, get) => {
     if (!snap && !isTauri()) return
     for (const m of get().chat)
       if (m.choices?.some((c) => c.id === `${PUT_BACK}${id}` || c.id === `${SET_ASIDE}${id}`))
-        dropPutBackChip(m.id)
+        dropPutBackChip(m.id, id)
     if (!snap) return
     post([
       {
@@ -4441,7 +4540,7 @@ export const useMew = create<MewState>((set, get) => {
         )
         /* H8: on the web a copy this tab does not hold may be in another
            tab's memory; its row stays as it is (wayBackHere shows it) */
-        if (!snap && seated() && isTauri()) dropPutBackChip(m.id)
+        if (!snap && seated() && isTauri()) dropPutBackChip(m.id, chip.id.slice(prefix.length))
       }
     }
     if (puttingBack || !seated()) return
@@ -11612,6 +11711,7 @@ export const useMew = create<MewState>((set, get) => {
     lastReferent: null,
     brainSidecar: 'off',
     restoreSnapshot: null,
+    restoreEarlier: null,
     restoreWait: null,
     putBackSnapshot: null,
     brainPrefs: null,
