@@ -106,7 +106,8 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   to it (drawn first, each kept on its own day, one undo step) or to leave them. "Plan thursday"
   names a block outside a rule in the same way, and says the day already holds what your rules ask
   only when it does. Settings' Lunch and Dinner rows show a meal rule you taught, its start and
-  length, as yours, and a tap there changes that same rule.
+  length, as yours, and a tap there changes that same rule. A rule changed there or in the memory
+  console shows the same count right under it, with the same two taps.
 
 ### Changed
 
