@@ -92,6 +92,11 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
 
 ### Changed
 
+- Text that someone else wrote reaches MEW's model as a quote that names where it came from. A
+  calendar's event reads as `[calendar "Work"] "Quarterly review"` and a line your brain recalls
+  as `[brain] "…"`, so a newline, a quote mark or a tag in an invite's title stays inside its
+  quote, and the model takes what to do from your own message. Your own blocks, every screen and
+  MEW's answers without a model read every title as written.
 - An ask now lands even when the day you named is full. "Block 1h for taxes today" at 22:00 holds
   22:00–23:00, says it runs 30 minutes past your usual end, and puts tomorrow morning beside it as
   one tap; that tap moves the same block, and one undo brings it back. Moves, copies, the inbox,
