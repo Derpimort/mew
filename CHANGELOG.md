@@ -101,6 +101,16 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   reach the brain. A restore says when the brain's pages match the backup. With your own gbrain connected, MEW asks once
   whether to keep memory there.
 
+### Fixed
+
+- Switching "Where memory is kept" off and on again keeps every rule in step with your brain. While
+  it is off, a rule you change still reaches a brain MEW has moved into, now as the same page MEW
+  keeps there, and a launch with nothing changed writes nothing, also past 30 rules. Before, those
+  writes used the older page format (and from 31 rules on, each launch rewrote a few), so switching
+  back on left those pages as they were and kept later changes to their rules on the device. A page
+  an older MEW writes over a rule now reads as an older copy of it: the newer change wins and the
+  page is brought up to date, including pages an earlier build left as they were.
+
 ### Use your ChatGPT plan
 
 - Desktop Settings can connect an eligible ChatGPT plan with OpenAI's signed-in OAuth flow, keep renewal credentials in protected on-device storage, and run MEW's existing tools through the plan.

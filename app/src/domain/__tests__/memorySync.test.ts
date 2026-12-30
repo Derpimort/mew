@@ -470,3 +470,105 @@ describe('what the move does, page by page (MEMORY S6)', () => {
     expect(planMigrate(here, { unreadable: true })).toEqual({ do: 'hold' })
   })
 })
+
+describe('a page an older MEW wrote over a record, once MEW has moved in (task 72)', () => {
+  /* an older MEW (rc1, or this build before the fix, with the switch off)
+     writes a rule's page in its own format: the payload with no envelope.
+     The reconcile reads it as the move does, an older copy of the rule dated
+     when the brain stored it, and never holds it */
+  const pref = (id: string, ts: number, value: string, kind: MemoryEvent['kind'] = 'preference') =>
+    row(id, kind, { ts, pref: { ...gym, value } })
+  const side = (
+    hash: string,
+    event: MemoryEvent | null,
+    status: StateSide['status'] = 'active',
+    ts = event?.ts ?? 0
+  ): StateSide => ({ hash, ts, status, event })
+  const here = side('h-here', pref('p0', 100, 'starts 07:00'))
+  /* what this device landed on the page: the same rule */
+  const landed = { hash: 'h-here', ts: 100 }
+
+  it('holding the rule this device holds, it is rewritten in this format', () => {
+    const older = pref('brain-p', 150, 'starts 07:00')
+    expect(planReconcile(landed, here, { older, at: 150 })).toEqual({ do: 'push' })
+    expect(planReconcile(undefined, here, { older, at: 150 })).toEqual({ do: 'push' })
+  })
+
+  it('written over what this device landed, with nothing changed here since: it is the newer, whatever the clocks say', () => {
+    /* CAUSE BEFORE CLOCK: the page held this device's copy, so the older
+       MEW wrote after it; a clock behind this one dates the change after
+       the row it replaces */
+    const behind = pref('brain-p', 60, 'starts 08:00')
+    expect(planReconcile(landed, here, { older: behind, at: 60 })).toEqual({
+      do: 'adopt',
+      event: { ...behind, id: datedId(behind.id, 101), ts: 101 },
+      at: 101,
+    })
+    const ahead = pref('brain-p', 150, 'starts 08:00')
+    expect(planReconcile(landed, here, { older: ahead, at: 150 })).toEqual({
+      do: 'adopt',
+      event: ahead,
+      at: 150,
+    })
+  })
+
+  it('with a change made here since, the newer wins and a tie stays here', () => {
+    const changed = side('h-changed', pref('p1', 200, 'starts 09:00'))
+    const told = pref('brain-p', 300, 'starts 08:00')
+    expect(planReconcile(landed, changed, { older: told, at: 300 })).toEqual({
+      do: 'adopt',
+      event: told,
+      at: 300,
+    })
+    expect(planReconcile(landed, changed, { older: { ...told, ts: 200 }, at: 200 })).toEqual({
+      do: 'push',
+    })
+    expect(planReconcile(landed, changed, { older: { ...told, ts: 150 }, at: 150 })).toEqual({
+      do: 'push',
+    })
+  })
+
+  it('on a page this device never landed (a join), the newer wins and a tie stays here', () => {
+    const told = pref('brain-p', 150, 'starts 08:00')
+    expect(planReconcile(undefined, here, { older: told, at: 150 })).toEqual({
+      do: 'adopt',
+      event: told,
+      at: 150,
+    })
+    expect(planReconcile(undefined, here, { older: { ...told, ts: 100 }, at: 100 })).toEqual({
+      do: 'push',
+    })
+    expect(planReconcile(undefined, null, { older: told, at: 150 })).toEqual({
+      do: 'adopt',
+      event: told,
+      at: 150,
+    })
+  })
+
+  it('a "let go" page lets the rule go here unless this device changed it since, and later', () => {
+    expect(planReconcile(landed, here, { older: null, at: 60 })).toEqual({
+      do: 'adopt',
+      event: null,
+      at: 101,
+    })
+    const changed = side('h-changed', pref('p1', 200, 'starts 09:00'))
+    expect(planReconcile(landed, changed, { older: null, at: 150 })).toEqual({ do: 'push' })
+    expect(planReconcile(landed, changed, { older: null, at: 250 })).toEqual({
+      do: 'adopt',
+      event: null,
+      at: 250,
+    })
+    /* let go here too: the page is rewritten as this format's let-go record */
+    const forgot = side('h-gone', pref('f0', 300, '', 'forgotten_pref'), 'retired')
+    expect(planReconcile(landed, forgot, { older: null, at: 400 })).toEqual({ do: 'push' })
+    /* a rule this device never held: nothing to take */
+    expect(planReconcile(undefined, null, { older: null, at: 50 })).toEqual({ do: 'nothing' })
+  })
+
+  it('is never held', () => {
+    for (const older of [pref('brain-p', 150, 'starts 08:00'), null])
+      for (const local of [here, null])
+        for (const base of [landed, undefined])
+          expect(planReconcile(base, local, { older, at: 150 }).do).not.toBe('hold')
+  })
+})

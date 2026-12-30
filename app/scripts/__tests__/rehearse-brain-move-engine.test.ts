@@ -130,22 +130,18 @@ describe('the rehearsal engine, on the in-memory brain', () => {
     expect(vetReport(report)).not.toBeNull()
   }, 120_000)
 
-  /* Found by this case: an S6 fault (notes 3366, 3340). With more than 30
-     preference pages and the switch off, the older replay rewrites rule
-     pages the listing leaves out in the rc1 format, and on again leaves them
-     unreadable (check 4: pagesChangedWhileOff 8; check 5: brainUnread 8).
-     Expected to fail until task 72 lands; its fix PR flips it to a plain it(). */
-  it.fails(
-    'task 72: a profile with more than 30 preference pages passes every check',
-    async () => {
-      /* the brain lists at most 30 preference pages (let-go ones too); with the
+  /* Found by this case: an S6 fault (notes 3366, 3340), fixed by task 72.
+     With more than 30 preference pages and the switch off, the older replay
+     rewrote rule pages the listing left out in the rc1 format, and on again
+     left them unreadable (check 4: pagesChangedWhileOff 8; check 5:
+     brainUnread 8). */
+  it('a profile with more than 30 preference pages passes every check (task 72)', async () => {
+    /* the brain lists at most 30 preference pages (let-go ones too); with the
        switch off the older replay reads that list */
-      const report = await run('', 36)
-      const failed = report.checks.filter((c) => c.verdict !== 'PASS')
-      expect(failed.map((c) => ({ name: c.name, counts: c.counts }))).toEqual([])
-      expect(report.verdict).toBe('PASS')
-      expect(report.backupKinds.preference).toBeGreaterThan(30)
-    },
-    120_000
-  )
+    const report = await run('', 36)
+    const failed = report.checks.filter((c) => c.verdict !== 'PASS')
+    expect(failed.map((c) => ({ name: c.name, counts: c.counts }))).toEqual([])
+    expect(report.verdict).toBe('PASS')
+    expect(report.backupKinds.preference).toBeGreaterThan(30)
+  }, 120_000)
 })

@@ -133,7 +133,8 @@ import {
   type BrainMove,
 } from './brainSync'
 import { createGbrainHttp } from '../adapters/brain/gbrainHttp'
-import type { BrainPort } from '../adapters/brain/types'
+import type { BrainPage, BrainPort } from '../adapters/brain/types'
+import type { StateRef } from '../domain/memorySync'
 import type { BrainSyncStore, ChatDigest, KeptRule } from '../adapters/brain/syncStore'
 import { LEGACY_DIGESTS_MARKER } from '../adapters/storage-port'
 import {
@@ -147,6 +148,7 @@ import {
   knownProjectsFrom,
   learnedRulePage,
   makeChatBatcher,
+  parsePrefBody,
   peopleFrom,
   prefPage,
   slugify,
@@ -514,7 +516,11 @@ function pullLegacyChatDigests(): void {
    the brain once it answers. The plan comes from the pure merge rule
    (prefReplayPlan). A session ledger keyed by brain + rule + value makes each
    replay happen exactly once. Nothing is claimed unless the brain proves
-   reachable, so a down brain is simply retried on the next connect. */
+   reachable, so a down brain is simply retried on the next connect.
+   Task 72: the brain lists only its newest 30 preference pages, so a rule
+   that list leaves out is asked for by its own page before it is written,
+   and a launch with nothing changed writes nothing. A brain MEW has moved
+   into takes each rule as its record (mirrorOff). */
 const replayedPrefs = new Set<string>()
 function replayLocalPrefs(fromBrain: PrefPayload[]): void {
   const s = useMew.getState()
@@ -522,31 +528,90 @@ function replayLocalPrefs(fromBrain: PrefPayload[]): void {
   const plan = prefReplayPlan(s.memory, fromBrain)
   if (!plan.remember.length && !plan.forget.length) return
   const brainKey = effectiveBrainKey(s.settings)
+  const listed = new Set(fromBrain.map(prefKey))
   void (async () => {
     if (!(await brain.health())) return
-    let wrote = false
-    /* claim before the write (a concurrent replay can't double it), then confirm
-       the brain is still there: ingest never throws, so a brain that went away
-       mid-loop releases the claim and stops — the next reachable connect replays
-       it instead of the ledger remembering a write that never landed */
-    const replay = async (id: string, page: Parameters<typeof brain.ingest>[0]) => {
-      if (replayedPrefs.has(id)) return true
-      replayedPrefs.add(id)
-      await brain.ingest(page)
-      if (await brain.health()) return (wrote = true)
-      replayedPrefs.delete(id)
-      return false
+    const todo = [
+      ...plan.remember.map((p) => ({
+        p,
+        id: `${brainKey}|${prefKey(p)}|${p.value}`,
+        page: () => prefPage(p),
+      })),
+      ...plan.forget.map((p) => ({
+        p,
+        id: `${brainKey}|${prefKey(p)}|forgotten`,
+        page: () => forgottenPrefPage(p),
+      })),
+    ].filter((t) => !replayedPrefs.has(t.id))
+    if (!todo.length) return
+    /* claim before the write, so a concurrent replay can't double it; a
+       brain that went away releases what it did not take, and the next
+       reachable connect replays it instead of the ledger remembering a
+       write that never landed */
+    for (const t of todo) replayedPrefs.add(t.id)
+    const release = (from: number) => {
+      for (const t of todo.slice(from)) replayedPrefs.delete(t.id)
     }
-    for (const p of plan.remember)
-      if (!(await replay(`${brainKey}|${prefKey(p)}|${p.value}`, prefPage(p)))) return
-    for (const p of plan.forget)
-      if (!(await replay(`${brainKey}|${prefKey(p)}|forgotten`, forgottenPrefPage(p)))) return
+    let sent: number | null
+    try {
+      sent = await records.offWrite(
+        todo.map((t) => prefRef(t.p)),
+        { ifChanged: true }
+      )
+    } catch {
+      return release(0)
+    }
+    let wrote = !!sent
+    /* a brain MEW has not moved into takes the older pages; ingest never
+       throws, so the brain is asked whether it is still there after each */
+    if (sent === null)
+      for (const [i, t] of todo.entries()) {
+        if (!listed.has(prefKey(t.p)) && (await pageHolds(t.page().slug, t.p.value))) continue
+        await brain.ingest(t.page())
+        if (!(await brain.health())) return release(i)
+        wrote = true
+      }
     // re-read the brain's copy; no second replay, the ledger already holds these
     if (wrote)
       void brain.listPrefs().then((prefs) => {
         setBrainPrefs(prefs)
       })
   })()
+}
+
+/** Whether the brain's page at `slug` holds a rule with this value (a port
+    that cannot read a page holds nothing it can show). */
+async function pageHolds(slug: string, value: string): Promise<boolean> {
+  if (typeof brain.getPage !== 'function') return false
+  const page = await brain.getPage(slug).catch(() => null)
+  return !!page?.body && parsePrefBody(page.body)?.value === value
+}
+
+const prefRef = (p: Pick<PrefPayload, 'kind' | 'match'>): StateRef => ({
+  rec: 'preference',
+  key: prefKey(p),
+})
+/** a learned rule's page, for mirrorOff */
+const ruleOff = (rule: LearnedRule): [StateRef[], () => BrainPage[]] => [
+  [{ rec: 'learned_rule', key: rule.match }],
+  () => [learnedRulePage(rule)],
+]
+
+/** Task 72: with the switch off, a rule change still reaches a connected
+    brain. A brain MEW has moved into (it holds mew/meta) takes the rule's
+    record, as the outbox writes it, at its record's page; a brain never
+    moved takes the older page, as before. When the brain does not answer,
+    the rule stays here, and a standing rule goes with the next connect's
+    replay. */
+function mirrorOff(refs: StateRef[], older: () => BrainPage[]): Promise<void> {
+  return records.offWrite(refs).then(
+    async (sent) => {
+      if (sent === null) await Promise.all(older().map((p) => brain.ingest(p)))
+    },
+    (err: unknown) => {
+      log.warn('brain/off-write', { note: 'the change is kept on this device' }, err)
+    }
+  )
 }
 
 /** newest-first, deduped by kind+match — the standing rulebook, as data */
@@ -6086,7 +6151,7 @@ export const useMew = create<MewState>((set, get) => {
        sides (slug = kind+match in the brain; newest event wins locally) */
     logMemory({ kind: 'preference', dayKey: dayKey(new Date(get().nowMs)), pref })
     if (brainOn() && !brainRecordsOn()) {
-      void brain.ingest(prefPage(pref)).then(() => refreshBrainPrefs())
+      void mirrorOff([prefRef(pref)], () => [prefPage(pref)]).then(() => refreshBrainPrefs())
     }
     return `Remembered — ${pref.match} ${pref.value}.`
   }
@@ -6126,7 +6191,9 @@ export const useMew = create<MewState>((set, get) => {
     })
     /* MEMORY S3: with brain records on, the outbox carries the change */
     if (brainOn() && !brainRecordsOn())
-      void brain.ingest(forgottenPrefPage(pref)).then(() => refreshBrainPrefs())
+      void mirrorOff([prefRef(pref)], () => [forgottenPrefPage(pref)]).then(() =>
+        refreshBrainPrefs()
+      )
     else refreshBrainPrefs()
   }
 
@@ -6137,7 +6204,7 @@ export const useMew = create<MewState>((set, get) => {
     const today = dayKey(new Date(get().nowMs))
     for (const pref of prefs) logMemory({ kind: 'preference', dayKey: today, pref })
     if (brainOn() && !brainRecordsOn())
-      void Promise.all(prefs.map((p) => brain.ingest(prefPage(p)))).then(() => refreshBrainPrefs())
+      void mirrorOff(prefs.map(prefRef), () => prefs.map(prefPage)).then(() => refreshBrainPrefs())
   }
 
   const rulebookNow = () => activePrefsFrom(get().memory, brainOn() ? brainPrefs : null)
@@ -8527,7 +8594,7 @@ export const useMew = create<MewState>((set, get) => {
                changes nothing and spends no undo slot. */
             snapshotForUndo()
             logMemory({ kind: 'learned_rule', dayKey: todayKey, rule })
-            if (brainOn() && !brainRecordsOn()) void brain.ingest(learnedRulePage(rule))
+            if (brainOn() && !brainRecordsOn()) void mirrorOff(...ruleOff(rule))
             post([mewMsg("Got it — I'll just do that from now on.")])
             markUndoLeft()
           }
@@ -9356,7 +9423,7 @@ export const useMew = create<MewState>((set, get) => {
          unlike the forget below, where there is. */
       snapshotForUndo()
       logMemory({ kind: 'learned_rule', dayKey: dayKey(new Date(get().nowMs)), rule })
-      if (brainOn() && !brainRecordsOn()) void brain.ingest(learnedRulePage(rule))
+      if (brainOn() && !brainRecordsOn()) void mirrorOff(...ruleOff(rule))
       markUndoLeft()
     },
     forgetRule(match) {
@@ -9429,7 +9496,7 @@ export const useMew = create<MewState>((set, get) => {
           persistDeleteMemory(drop)
         }
         logMemory({ kind: 'learned_rule', dayKey: dayKey(new Date(get().nowMs)), rule })
-        if (brainOn() && !brainRecordsOn()) void brain.ingest(learnedRulePage(rule))
+        if (brainOn() && !brainRecordsOn()) void mirrorOff(...ruleOff(rule))
       }
       markUndoLeft()
     },
