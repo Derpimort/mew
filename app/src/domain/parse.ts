@@ -100,7 +100,21 @@ const EVERY = new RegExp(
   `\\bevery\\s+(?:(other|\\d+)\\s+)?(?:${EVERY_UNIT}|${EVERY_WD}(?:\\s*(?:,|and|&)\\s*${EVERY_WD})*)`,
   'i'
 )
-const COUNT_WORDS = ['a', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten', 'eleven', 'twelve']
+const COUNT_WORDS = [
+  'a',
+  'one',
+  'two',
+  'three',
+  'four',
+  'five',
+  'six',
+  'seven',
+  'eight',
+  'nine',
+  'ten',
+  'eleven',
+  'twelve',
+]
 const BOUND =
   /\s+(?:for\s+(\d+|an?|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)\s+(weeks?|days?|times?)|this\s+week)\b/i
 const WD_NAMES: Record<string, string> = {
@@ -134,12 +148,19 @@ function everyRepeat(rest: string, now: Date): Every | null {
     .replace(/\s*&\s*/g, ' and ')
     .replace(/\s+/g, ' ')
     .toLowerCase()
-    .replace(/(monday|tuesday|wednesday|thursday|friday|saturday|sunday)/g, (d) => d[0].toUpperCase() + d.slice(1))
+    .replace(
+      /(monday|tuesday|wednesday|thursday|friday|saturday|sunday)/g,
+      (d) => d[0].toUpperCase() + d.slice(1)
+    )
   const unit = m[2]?.toLowerCase()
   if (unit === 'month' || unit === 'year') return { words, say }
   const n = m[1] == null ? 1 : /other/i.test(m[1]) ? 2 : Math.max(1, Math.min(52, +m[1]))
   const b = rest.match(BOUND)
-  const k = b?.[1] ? (/^\d+$/.test(b[1]) ? +b[1] : Math.max(1, COUNT_WORDS.indexOf(b[1].toLowerCase()))) : 0
+  const k = b?.[1]
+    ? /^\d+$/.test(b[1])
+      ? +b[1]
+      : Math.max(1, COUNT_WORDS.indexOf(b[1].toLowerCase()))
+    : 0
   const bound: Every['bound'] = b
     ? {
         said: b[0].trim().toLowerCase(),
@@ -206,7 +227,10 @@ function repeatOf(
   const day = w === 'today' || w === 'tomorrow' ? w : WD_NAMES[DOW_KEYS[fromDayKey(first).getDay()]]
   let once = clause
   for (const x of e.words) once = once.replace(x, ' ')
-  once = once.replace(/^\s*(?:block|schedule|add|hold|plan)\b/i, '').replace(/\s+/g, ' ').trim()
+  once = once
+    .replace(/^\s*(?:block|schedule|add|hold|plan)\b/i, '')
+    .replace(/\s+/g, ' ')
+    .trim()
   return {
     rrule,
     offer: {

@@ -97,7 +97,9 @@ export function runIntent(
         const rest = places.filter((p) => !p.offer)
         for (const p of offered)
           exec.offerChoices({ prompt: p.offer!.prompt, options: [p.offer!.series, p.offer!.once] })
-        return rest.length || frees.length ? runIntent({ ...intent, places: rest }, exec, ctx, rawText, planMode) : ''
+        return rest.length || frees.length
+          ? runIntent({ ...intent, places: rest }, exec, ctx, rawText, planMode)
+          : ''
       }
       /* plan mode's keyless gear (#293): a braindump of separate, un-pinned
          items goes through the scenario picker instead of the one-pass place
