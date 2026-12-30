@@ -5,9 +5,10 @@
    (ui-proof-shots-b, claude-plan-access.png): a key above the plan with its offer, after
    that tap, a key above a token sign-in with its offer, after that tap, a key alone (with
    Check again), a gateway with the plan, after the tap with a gateway, and a gateway with
-   a token. Each state's words and chips are checked on the page, so the shot shows what
-   the rows pin. It writes to shots/latest
-   (shotsRelDir), so a run leaves the tracked canon as it is. */
+   a token. Task 208: and the sign-ins Claude Code reports by name where the route has no
+   words: a token, a Console API key, a key helper and a cloud provider. Each state's words
+   and chips are checked on the page, so the shot shows what the rows pin. It writes to
+   shots/latest (shotsRelDir), so a run leaves the tracked canon as it is. */
 import { mkdirSync, readFileSync } from 'node:fs'
 import path from 'node:path'
 import React from 'react'
@@ -114,6 +115,31 @@ try {
       'a gateway with a token',
       { probe: { ...gateway, authMethod: 'oauth_token', environmentKey: true } },
       ['running through your gateway'],
+      [],
+    ],
+    /* task 208: the sign-in Claude Code reports, by name, where the route has no words */
+    [
+      'a token sign-in',
+      { probe: { ...ready, authMethod: 'oauth_token' } },
+      ['signed in with a token', 'A token from claude setup-token counts toward your plan'],
+      [],
+    ],
+    [
+      'a Console API key',
+      { probe: { ...ready, authMethod: 'api_key' } },
+      ['signed in with a Claude Console API key', 'billed to that API key'],
+      ['Check again'],
+    ],
+    [
+      'a key helper',
+      { probe: { ...ready, authMethod: 'api_key_helper' } },
+      ['signed in with the key from apiKeyHelper', 'or ask whoever manages them'],
+      ['Check again'],
+    ],
+    [
+      'a cloud provider',
+      { probe: { ...ready, authMethod: 'third_party' } },
+      ['signed in through a cloud provider', 'the cloud provider that a CLAUDE_CODE_USE_…'],
       [],
     ],
   ]
