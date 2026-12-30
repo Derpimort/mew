@@ -59,6 +59,11 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   are waiting, with one switch to keep it on this device, and offers back for 30 days a rule whose
   page was deleted in the brain. A restore says when the brain's pages match the backup. With your
   own gbrain connected, MEW asks once whether to keep memory there.
+- A restore now keeps a way back. MEW saves your data as it is just before it imports a backup (on
+  the desktop to Documents/MEW/mew-backup-before-restore.json, replaced by the next restore; in the
+  browser until a reload), and one tap on "put it back" returns your data and your brain's pages to
+  how they stood, and the next sync keeps them that way. A put-back cut off partway finishes on the
+  next tap or the next start.
 
 ### Use your ChatGPT plan
 - Desktop Settings can connect an eligible ChatGPT plan with OpenAI's signed-in OAuth flow, keep renewal credentials in protected on-device storage, and run MEW's existing tools through the plan.

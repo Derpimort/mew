@@ -148,6 +148,9 @@ describe.skipIf(!LIVE)('the reconcile, live on the pinned gbrain', () => {
         migratedAt: Date.now(),
       })
     )
+    /* a launch's first sync reads mew/meta; pages go to a brain once it has
+       (MEMORY S6) */
+    await outbox.reconcile()
   })
   afterAll(() => setBrainRecords(false))
 
@@ -223,7 +226,7 @@ describe.skipIf(!LIVE)('the reconcile, live on the pinned gbrain', () => {
     calls.length = 0
     await outbox.remove([forgot[0].id])
     await outbox.drain(true)
-    expect(calls).toEqual([`restore ${slug}`, `put ${slug}`])
+    expect(calls, calls.join(', ')).toEqual([`restore ${slug}`, `put ${slug}`])
     expect(await pageOn(slug)).toMatchObject({
       status: 'active',
       event: { pref: { value: 'starts 08:00' } },
@@ -251,6 +254,74 @@ describe.skipIf(!LIVE)('the reconcile, live on the pinned gbrain', () => {
     expect(adoptions.slice(before).flatMap(ours)).toEqual([])
     console.log(`ok ${slug} restored to 07:00 over the brain's 08:00`)
   }, 120_000)
+
+  it('a put-back returns the brain to how it stood before the restore, and the next sync agrees (MEMORY S6b)', async () => {
+    const key = `endpoint:${URL_}`
+    const device = await ledger.deviceId()
+    const told = (name: string, value: string): MemoryEvent => ({
+      ...pref,
+      id: `${run}-${name}`,
+      ts: Date.now(),
+      pref: { kind: 'time-default', match: `${name} ${run}`, value, stated: '' },
+    })
+    const slugOf = (e: MemoryEvent) => slugOfRef(refsOf([e])[0], device)
+    /* before the restore: gym at 07:00 (as above) and swim told here, landed */
+    const swim = told('swim', 'starts 06:00')
+    memory = [...memory, swim]
+    await outbox.save([swim])
+    await outbox.drain(true)
+    const before = [...memory]
+    const was = await outbox.times()
+    const then = { gym: await pageOn(slug), swim: await pageOn(slugOf(swim)) }
+    expect(then.gym).toMatchObject({ status: 'active', event: { pref: { value: 'starts 07:00' } } })
+    expect(then.swim).toMatchObject({ status: 'active', event: { id: swim.id } })
+
+    /* the backup: gym at 09:00, piano, no swim */
+    const piano = told('piano', 'starts 18:00')
+    const gymThen: MemoryEvent = { ...pref, pref: { ...pref.pref!, value: 'starts 09:00' } }
+    memory = [gymThen, piano]
+    disk.clear()
+    for (const e of memory) disk.set(e.id, e)
+    calls.length = 0
+    await outbox.restored()
+    expect(await pageOn(slug)).toMatchObject({ event: { pref: { value: 'starts 09:00' } } })
+    expect(await pageOn(slugOf(piano))).toMatchObject({ status: 'active' })
+    const restoreCalls = calls.filter((c) => c.includes(run)).join(', ')
+
+    /* put it back: plan, the snapshot's import, then the ledger and the send */
+    calls.length = 0
+    await outbox.planPutBack(`live-${run}`, before, was)
+    memory = before
+    disk.clear()
+    for (const e of before) disk.set(e.id, e)
+    await outbox.putBackImported()
+    await outbox.finishPutBack()
+    const putBackCalls = calls.filter((c) => c.includes(run)).join(', ')
+
+    expect(await pageOn(slug)).toEqual(then.gym)
+    expect(await pageOn(slugOf(swim))).toMatchObject({ status: 'active', event: { id: swim.id } })
+    expect(await pageOn(slugOf(piano))).toMatchObject({ rec: 'preference', status: 'retired' })
+    expect(await ledger.dirty(key)).toEqual([])
+
+    /* the next sync, and the next launch, take nothing the backup brought */
+    const seen = adoptions.length
+    await outbox.reconcile()
+    outbox = launch()
+    await outbox.reconcile()
+    const taken = adoptions
+      .slice(seen)
+      .flatMap((b) => b.put)
+      .filter((e) => e.id === piano.id || e.pref?.value === 'starts 09:00')
+    expect(taken).toEqual([])
+    expect(
+      memory.filter((e) => e.id.startsWith(run)).map((e) => `${e.id} ${e.pref?.value}`)
+    ).toEqual([`${pref.id} starts 07:00`, `${swim.id} starts 06:00`])
+    console.log(`ok restored: ${restoreCalls}`)
+    console.log(`ok put back: ${putBackCalls}`)
+    console.log(
+      `ok ${slug} reads 07:00 again, ${slugOf(swim)} active, ${slugOf(piano)} retired; the next sync and launch took nothing the backup brought`
+    )
+  }, 180_000)
 
   it('restore_page on a live page and on an absent one resolves', async () => {
     await port.restorePage(slug)

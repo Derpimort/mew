@@ -140,6 +140,51 @@ export interface OutboxLedger {
   setSyncState(brainKey: string, state: SyncState): Promise<void>
   /** The rules a delete in the brain retired here, newest copy per rule. */
   kept(): Promise<KeptRule[]>
+  /** MEMORY S6b: the put-back under way, or null. It is kept across the
+      snapshot's import, so a put-back cut off anywhere is finished by the
+      next tap or the next start. */
+  putBack(): Promise<PutBack | null>
+  setPutBack(p: PutBack | null): Promise<void>
+  /** The brain the last restore marked, and the pages it brought (refIds
+      of its marks). */
+  brought(): Promise<Brought>
+  /** Finish a put-back in one transaction: its marks in, the marks it drops
+      out, the retire and change times it sets, and the put-back done. */
+  applyPutBack(p: PutBack): Promise<void>
+}
+
+/** MEMORY S6b: what the last restore brought, and for which brain. */
+export interface Brought {
+  brainKey: string | null
+  refs: string[]
+}
+
+/** What a restore's marks record as brought. */
+const broughtBy = (marks: DirtyRow[]): Brought => ({
+  brainKey: marks[0]?.brainKey ?? null,
+  refs: marks.map((m) => refId(m.ref)),
+})
+
+/** MEMORY S6b: putting back the copy from before a restore, as the ledger
+    keeps it until it is done. */
+export interface PutBack {
+  /** the snapshot it puts back (its restore's id) */
+  id: string
+  /** planned: the snapshot is still to be imported; imported: only this
+      ledger's part is left */
+  stage: 'planned' | 'imported'
+  /** every page the restore or the snapshot touches, to send as the
+      snapshot renders it */
+  marks: DirtyRow[]
+  /** pages the restore marked that never reached the brain: their marks go */
+  unmark: { brainKey: string; slug: string }[]
+  /** pages the brain held that the restore's sync took here and the
+      snapshot lacks: what landed goes, so the next sync takes them again */
+  unbase: { brainKey: string; slug: string }[]
+  /** the retire and change times as they stood before the restore, plus
+      what the put-back itself retires and changes */
+  retired: Record<string, number>
+  changed: Record<string, number>
 }
 
 /** A device id: `d-` and 8 hex, from the platform's random source. */
@@ -160,6 +205,10 @@ const CHANGED_KEY = 'brainChanged'
 const SYNC_STATE_KEY = 'brainSyncState'
 /** kv key of the rules a delete in the brain retired, by refId (MEMORY S4) */
 const KEPT_KEY = 'brainKept'
+/** kv key of the put-back under way (MEMORY S6b) */
+const PUT_BACK_KEY = 'brainPutBack'
+/** kv key of the pages the last restore brought, by refId (MEMORY S6b) */
+const BROUGHT_KEY = 'brainRestoreBrought'
 
 const keptAfter = (prev: unknown, add: KeptRule[]): Record<string, KeptRule> => ({
   ...((prev ?? {}) as Record<string, KeptRule>),
@@ -264,6 +313,7 @@ export function createMemoryOutboxLedger(t: OutboxTables): OutboxLedger & {
       tables.kv.delete(RETIRED_KEY)
       tables.kv.set(CHANGED_KEY, changesAfter({}, marks))
       tables.kv.set(SYNC_STATE_KEY, fromTheStart(tables.kv.get(SYNC_STATE_KEY)))
+      tables.kv.set(BROUGHT_KEY, broughtBy(marks))
       putMarks(marks)
     },
     async dirty(brainKey) {
@@ -318,6 +368,24 @@ export function createMemoryOutboxLedger(t: OutboxTables): OutboxLedger & {
     },
     async kept() {
       return Object.values(keptAfter(tables.kv.get(KEPT_KEY), []))
+    },
+    async putBack() {
+      return (tables.kv.get(PUT_BACK_KEY) as PutBack | undefined) ?? null
+    },
+    async setPutBack(p) {
+      if (p) tables.kv.set(PUT_BACK_KEY, p)
+      else tables.kv.delete(PUT_BACK_KEY)
+    },
+    async brought() {
+      return (tables.kv.get(BROUGHT_KEY) as Brought | undefined) ?? { brainKey: null, refs: [] }
+    },
+    async applyPutBack(p) {
+      for (const u of p.unmark) tables.dirty.delete(rowKey(u.brainKey, u.slug))
+      for (const u of p.unbase) tables.base.delete(rowKey(u.brainKey, u.slug))
+      putMarks(p.marks)
+      tables.kv.set(RETIRED_KEY, { ...p.retired })
+      tables.kv.set(CHANGED_KEY, { ...p.changed })
+      tables.kv.delete(PUT_BACK_KEY)
     },
   }
 }
@@ -378,6 +446,7 @@ export function createDexieOutboxLedger(): OutboxLedger {
         await db.kv.put({ key: CHANGED_KEY, value: changesAfter({}, marks) })
         const feeds = fromTheStart((await db.kv.get(SYNC_STATE_KEY))?.value)
         await db.kv.put({ key: SYNC_STATE_KEY, value: feeds })
+        await db.kv.put({ key: BROUGHT_KEY, value: broughtBy(marks) })
         await putMarks(marks)
       })
     },
@@ -448,6 +517,31 @@ export function createDexieOutboxLedger(): OutboxLedger {
     },
     async kept() {
       return Object.values(keptAfter((await db.kv.get(KEPT_KEY))?.value, []))
+    },
+    async putBack() {
+      return ((await db.kv.get(PUT_BACK_KEY))?.value as PutBack | undefined) ?? null
+    },
+    async setPutBack(p) {
+      if (p) await db.kv.put({ key: PUT_BACK_KEY, value: p })
+      else await db.kv.delete(PUT_BACK_KEY)
+    },
+    async brought() {
+      return (
+        ((await db.kv.get(BROUGHT_KEY))?.value as Brought | undefined) ?? {
+          brainKey: null,
+          refs: [],
+        }
+      )
+    },
+    async applyPutBack(p) {
+      await db.transaction('rw', [db.brainDirty, db.brainBase, db.kv], async () => {
+        await db.brainDirty.bulkDelete(p.unmark.map((u): [string, string] => [u.brainKey, u.slug]))
+        await db.brainBase.bulkDelete(p.unbase.map((u): [string, string] => [u.brainKey, u.slug]))
+        await putMarks(p.marks)
+        await db.kv.put({ key: RETIRED_KEY, value: { ...p.retired } })
+        await db.kv.put({ key: CHANGED_KEY, value: { ...p.changed } })
+        await db.kv.delete(PUT_BACK_KEY)
+      })
     },
   }
 }

@@ -124,6 +124,7 @@ import {
   setBrainRecords,
   type BrainAdoption,
   type BrainMove,
+  type LedgerTimes,
 } from './brainSync'
 import { createGbrainHttp } from '../adapters/brain/gbrainHttp'
 import type { BrainPort } from '../adapters/brain/types'
@@ -197,11 +198,13 @@ import {
   onTrayAction,
   onUpdateReady,
   readBackup,
+  readRestoreSnapshot,
   registerCloseFlush,
   safetyBackupPath,
   setCaptureHotkey,
   updateTray,
   writeBackup,
+  writeRestoreSnapshot,
   writeSafetyBackup,
 } from '../adapters/desktop'
 import { trayShape, type TrayShape } from '../domain/tray'
@@ -332,6 +335,38 @@ const records = createBrainSync({
 /* MEMORY S6: the two answers to the once-only ask about your own gbrain */
 const BRAIN_RECORDS_YES = 'brain-records-yes'
 const BRAIN_RECORDS_HERE = 'brain-records-here'
+
+/* MEMORY S6b: the chip after a restore; its id names the snapshot it puts
+   back, so a chip from an earlier restore never puts back a later one */
+const PUT_BACK = 'put-back-'
+
+interface RestoreSnapshot {
+  json: string
+  memory: MemoryEvent[]
+  times: LedgerTimes | null
+}
+
+/** The snapshot `id` names, or null when it is gone (a reload on the web,
+    or a later restore replaced it). A snapshot is the backup shape, plus its
+    id and the brain ledger's times then (null while brain records were
+    off); `held` is the one this session holds. */
+async function snapshotFor(
+  id: string,
+  held: { id: string; json: string } | null
+): Promise<RestoreSnapshot | null> {
+  const json = held?.id === id ? held.json : await readRestoreSnapshot()
+  if (!json) return null
+  try {
+    const got = JSON.parse(json) as {
+      memory?: MemoryEvent[]
+      restoreSnapshot?: { id?: string; times?: LedgerTimes | null }
+    }
+    if (got.restoreSnapshot?.id !== id) return null
+    return { json, memory: got.memory ?? [], times: got.restoreSnapshot.times ?? null }
+  } catch {
+    return null
+  }
+}
 
 /** The one receipt line of the move (MEMORY S6). */
 function movedInLine({ rules, days }: BrainMove): string {
@@ -629,6 +664,10 @@ export interface MewState {
       beat). Settings renders it so a dead built-in brain is visibly dead —
       the user can always answer "is my brain on?" (#249). */
   brainSidecar: SidecarStatus
+  /** Non-persisted (MEMORY S6b): the copy from before the last restore,
+      held for this session (on the desktop it is also on disk; on the web
+      it is gone after a reload). Its id names the chip that puts it back. */
+  restoreSnapshot: { id: string; json: string } | null
   /** Non-persisted (#71): the brain's copy of the standing rulebook, as last
       listed this session (null until a brain answers, or with the brain off).
       Mirrors the store's cache so the memory console can show brain-only rules. */
@@ -1945,6 +1984,89 @@ export const useMew = create<MewState>((set, get) => {
   /* MEMORY S6: with your own gbrain, MEW asks once whether the brain keeps
      its memory, since memory would then leave this device. The built-in
      brain needs no ask: it runs on this machine. */
+  /* MEMORY S6b: put back the copy from before a restore: the local data,
+     and with brain records on, the brain's pages as they were. The steps
+     are kept in the brain ledger, so one cut off anywhere is finished by
+     the next tap or the next start: plan, import the snapshot, mark it
+     imported, then the ledger's part and the send. */
+  let puttingBack: Promise<void> | null = null
+
+  function putBackLine(kept: boolean): string {
+    if (!kept) return 'Put back: your data is as it was before the restore.'
+    const status = brainRecordsStatus()
+    if (status?.phase === 'read-only')
+      return 'Put back: your data is as it was before the restore, and your brain holds memory from a newer MEW, so I keep it here until this app updates.'
+    return status?.phase === 'kept' && status.waiting === 0 && brainOn()
+      ? "Put back: your data and your brain's pages are as they were before the restore."
+      : "Put back: your data is as it was before the restore, and your brain's pages follow as soon as it answers."
+  }
+
+  /** A put-back chip whose snapshot is gone is no longer offered. */
+  function dropPutBackChip(msgId: string) {
+    const msg = get().chat.find((m) => m.id === msgId)
+    if (!msg?.choices) return
+    const updated = { ...msg, choices: undefined }
+    set((s) => ({ chat: s.chat.map((m) => (m.id === msgId ? updated : m)) }))
+    persistChat([updated])
+  }
+
+  function putBack(msgId: string, id: string): Promise<void> {
+    puttingBack ??= (async () => {
+      try {
+        const snap = await snapshotFor(id, get().restoreSnapshot)
+        if (!snap) return dropPutBackChip(msgId)
+        const kept = brainRecordsOn() && snap.times !== null
+        if (kept) await records.planPutBack(id, snap.memory, snap.times!)
+        await storage.importJson(snap.json)
+        if (kept) await records.putBackImported()
+        await get().hydrate()
+        if (kept) await records.finishPutBack()
+        get().tick()
+        post([mewMsg(putBackLine(kept))])
+      } finally {
+        puttingBack = null
+      }
+    })()
+    return puttingBack
+  }
+
+  /** At start: a put-back cut off partway is finished; one whose snapshot
+      is gone (a reload on the web before it was imported) lets the restore
+      stand. Chips whose snapshot is gone are no longer offered. */
+  async function resumePutBack() {
+    for (const m of get().chat) {
+      const chip = m.choices?.find((c) => c.id.startsWith(PUT_BACK))
+      if (
+        chip &&
+        choicesActive(get().chat, m) &&
+        !(await snapshotFor(chip.id.slice(PUT_BACK.length), get().restoreSnapshot))
+      )
+        dropPutBackChip(m.id)
+    }
+    if (puttingBack || !brainRecordsOn()) return
+    puttingBack = (async () => {
+      try {
+        const p = await records.putBackState()
+        if (!p) return
+        if (p.stage === 'planned') {
+          const snap = await snapshotFor(p.id, get().restoreSnapshot)
+          if (!snap) return await records.dropPutBack()
+          await storage.importJson(snap.json)
+          await records.putBackImported()
+          await get().hydrate()
+        }
+        await records.finishPutBack()
+        get().tick()
+        post([mewMsg(putBackLine(true))])
+      } finally {
+        puttingBack = null
+      }
+    })()
+    await puttingBack.catch((err) =>
+      log.warn('restore/put-back', { note: 'the next start finishes it' }, err)
+    )
+  }
+
   function maybeAskBrainRecords() {
     const s = get()
     if (!s.hydrated || !s.settings.brainEnabled) return
@@ -7179,6 +7301,7 @@ export const useMew = create<MewState>((set, get) => {
     queuedSpeak: null,
     lastReferent: null,
     brainSidecar: 'off',
+    restoreSnapshot: null,
     brainPrefs: null,
 
     engine: { lastFired: {}, lastDriftBlockId: null },
@@ -7341,6 +7464,7 @@ export const useMew = create<MewState>((set, get) => {
          adopted before memory loaded) gets its offer now that memory exists */
       maybeBackfillBrain()
       maybeAskBrainRecords()
+      void resumePutBack().catch(() => {})
       /* nobody waits on hydrate to paint (App fires and forgets it); a caller
          that does (a test, a restore) gets the reader in too */
       await reader
@@ -7831,6 +7955,13 @@ export const useMew = create<MewState>((set, get) => {
       const choice = msg?.choices?.find((c) => c.id === choiceId)
       if (!msg || !choice) return
       if (!choicesActive(s.chat, msg)) return // picked or superseded — inert by law
+      /* MEMORY S6b: put back the copy from before the restore. The chip
+         stays until the put-back's own import replaces chat, so a put-back
+         cut off before then is finished by the next tap */
+      if (choice.id.startsWith(PUT_BACK))
+        return putBack(msgId, choice.id.slice(PUT_BACK.length)).catch((err) =>
+          log.warn('restore/put-back', { note: 'the next tap or the next start finishes it' }, err)
+        )
       set((st) => ({
         chat: st.chat.map((m) =>
           m.id === msgId
@@ -9353,25 +9484,33 @@ export const useMew = create<MewState>((set, get) => {
     },
 
     async importData(json: string) {
+      /* MEMORY S6b: the way back, kept before the import: the local copy as
+         it is now, with the brain ledger's times */
+      const kept = brainRecordsOn()
+      const id = uid()
+      const times = kept ? await records.times().catch(() => null) : null
+      const before = JSON.parse(await storage.exportJson()) as Record<string, unknown>
+      const snapshot = JSON.stringify({ ...before, restoreSnapshot: { id, times } })
+      set({ restoreSnapshot: { id, json: snapshot } })
+      await writeRestoreSnapshot(snapshot)
       await storage.importJson(json)
       await get().hydrate()
       /* MEMORY S3: the brain gets the restored copy as new; nothing is retired */
-      const kept = brainRecordsOn()
       if (kept) await records.restored().catch(() => {})
       get().tick()
       /* MEMORY S6: where the brain keeps memory, say where its pages stand */
       const status = kept ? brainRecordsStatus() : null
-      const brain = !status
-        ? ''
-        : status.phase === 'read-only'
-          ? ` Your brain holds memory from a newer MEW, so I keep this restore here until this app updates.`
-          : status.phase === 'kept' && status.waiting === 0
-            ? ` Your brain's pages for these records now match this backup.`
-            : ` Your brain's pages for these records follow as soon as it answers.`
+      const body = !status
+        ? `Restored — the week, captures, chat, and memory are back. Keys stay per-device; check Settings if the brain needs one.`
+        : `Restored. ${
+            status.phase === 'read-only'
+              ? `Your brain holds memory from a newer MEW, so I keep this restore here until this app updates.`
+              : status.phase === 'kept' && status.waiting === 0
+                ? `Your brain's pages for these records now match this backup.`
+                : `Your brain's pages for these records follow as soon as it answers.`
+          } The week, captures, chat, and memory are back; keys stay per-device, so check Settings if the brain needs one.`
       post([
-        mewMsg(
-          `Restored — the week, captures, chat, and memory are back.${brain} Keys stay per-device; check Settings if the brain needs one.`
-        ),
+        choicesMsg(body, [{ id: `${PUT_BACK}${id}`, label: 'put it back', reply: 'put it back' }]),
       ])
     },
 

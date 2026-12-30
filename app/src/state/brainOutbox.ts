@@ -320,6 +320,8 @@ export function createBrainOutbox(deps: BrainSyncDeps): BrainSync {
     const key = deps.brainKey()
     const s = st()
     if (!sends(await s.syncState(key))) return
+    /* a put-back under way (MEMORY S6b) sends once its marks are in */
+    if (await s.putBack()) return
     const device = await by()
     const rows = drainPlan(await s.dirty(key), deps.now(), all)
     if (!rows.length) return
@@ -713,6 +715,9 @@ export function createBrainOutbox(deps: BrainSyncDeps): BrainSync {
     if (!brainRecordsOn() || !deps.ready() || !deps.brainOn()) return
     const key = deps.brainKey()
     const s = st()
+    /* a put-back under way (MEMORY S6b) reads the brain once it is done: a
+       rule it is taking back would read here as the brain's to adopt */
+    if (await s.putBack()) return
     const device = await by()
     const moved = () =>
       !brainRecordsOn() || gen !== generation || deps.brainKey() !== key || !deps.brainOn()
@@ -1151,6 +1156,80 @@ export function createBrainOutbox(deps: BrainSyncDeps): BrainSync {
     drain,
     reconcile,
     kept: () => st().kept(),
+    times: async () => ({ changed: await st().changedAt(), retired: await st().retiredAt() }),
+    /* MEMORY S6b: plan putting back the copy from before a restore. Every
+       page the restore or the snapshot touches goes again as the snapshot
+       renders it. A page the backup brought that the snapshot lacks goes
+       retired where it landed, and its mark goes where it never did. A rule
+       the restore's sync took from the brain that the snapshot lacks was the
+       brain's all along: what landed of it goes, so the next sync takes it
+       again. The retire and change times go back to the snapshot's, and a
+       rule the restore changed is dated by the put-back, the newest change.
+       Until it is done, nothing is sent or read. */
+    async planPutBack(id, before, was) {
+      const s = st()
+      /* the brain the restore wrote to, whichever is on now */
+      const restoredTo = await s.brought()
+      const key = restoredTo.brainKey ?? deps.brainKey()
+      const device = await by()
+      const now = deps.now()
+      const after = deps.memory()
+      const landed = new Set((await s.base(key)).map((b) => b.slug))
+      const brought = new Set(restoredTo.refs)
+      const retiredNow = await s.retiredAt()
+      const retired = { ...was.retired }
+      const changed = { ...was.changed }
+      const marks: DirtyRow[] = []
+      const unmark: { brainKey: string; slug: string }[] = []
+      const unbase: { brainKey: string; slug: string }[] = []
+      const seen = new Set<string>()
+      for (const ref of [...refsOf(before), ...refsOf(after)]) {
+        const slug = slugOfRef(ref, device)
+        if (seen.has(slug)) continue
+        seen.add(slug)
+        const rid = refId(ref)
+        const held =
+          rowsFor(ref, before, device).length > 0 ||
+          (isStateRef(ref) && was.retired[rid] !== undefined)
+        if (!held && (!brought.has(rid) || !landed.has(slug))) {
+          unmark.push({ brainKey: key, slug })
+          if (!brought.has(rid) && landed.has(slug)) unbase.push({ brainKey: key, slug })
+          continue
+        }
+        if (isStateRef(ref)) {
+          if (!held) retired[rid] = now
+          const then = renderRecord(recordFor(ref, device, now, retired, before)).hash
+          const since = renderRecord(recordFor(ref, device, now, retiredNow, after)).hash
+          if (then !== since) changed[rid] = now
+        }
+        marks.push(dirtyRow(key, slug, ref, now, now))
+      }
+      await s.setPutBack({ id, stage: 'planned', marks, unmark, unbase, retired, changed })
+    },
+    async putBackImported() {
+      const s = st()
+      const p = await s.putBack()
+      if (p?.stage === 'planned') await s.setPutBack({ ...p, stage: 'imported' })
+    },
+    async putBackState() {
+      const p = await st().putBack()
+      return p ? { id: p.id, stage: p.stage } : null
+    },
+    /* the snapshot is in: the ledger's part in one transaction, then send */
+    async finishPutBack() {
+      const s = st()
+      const p = await s.putBack()
+      if (p?.stage !== 'imported') return
+      restart()
+      await s.applyPutBack(p)
+      await drain(true)
+    },
+    /* a put-back whose snapshot is gone: the restore stays, and what waited goes */
+    async dropPutBack() {
+      await st().setPutBack(null)
+      await reconcile()
+      await drain(true)
+    },
     /* A restore replaced the local copy. What landed before is no guide to
        it: an older backup would read as rules let go, and a mark for a page
        the backup lacks would render retired. So the brain is treated as
