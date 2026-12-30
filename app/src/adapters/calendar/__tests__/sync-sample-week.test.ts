@@ -94,7 +94,14 @@ function fakeCalendar() {
   }
   /** the block ids the calendar holds an event for, sorted */
   const holds = () => [...events.values()].map((e) => e.mewBlockId!).sort()
-  return { account, events, sent, holds }
+  /** the titles of the blocks it holds an event for, sorted: what a red names */
+  const titles = (blocks: Block[]) => {
+    const titleOf = new Map(blocks.map((b) => [b.id, b.title]))
+    return holds()
+      .map((id) => titleOf.get(id) ?? id)
+      .sort()
+  }
+  return { account, events, sent, holds, titles }
 }
 
 /** MEW's side: its week and its push ledger, synced at a given time */
@@ -155,6 +162,21 @@ function shown(blocks: Block[], now: Date): number {
   ).length
 }
 
+/** a block of the owner's own, on the Wednesday of the week of NOW */
+const own = (id: string, over: Partial<Block>): Block => ({
+  id,
+  title: '',
+  tag: 'private',
+  dayKey: dayKey(NOW),
+  startMin: 0,
+  endMin: 0,
+  protected: false,
+  status: 'open',
+  calendarRefs: [],
+  estimateSource: 'user',
+  ...over,
+})
+
 describe('task 233: the sample week stays on this device', () => {
   it('a first sync after a calendar is connected sends no block of the sample week (row 1)', async () => {
     const { blocks } = seed(NOW)
@@ -165,7 +187,7 @@ describe('task 233: the sample week stays on this device', () => {
     const cal = fakeCalendar()
     await mew(cal, blocks).syncAt(NOW)
     expect(cal.sent.created, 'events created').toEqual([])
-    expect(cal.holds(), 'blocks on the calendar').toEqual([])
+    expect(cal.titles(blocks), 'sample titles sent to the calendar').toEqual([])
   })
 
   it('a sample block the owner moved, resized, renamed or marked done is theirs, and goes (row 2)', async () => {
@@ -228,7 +250,7 @@ describe('task 233: the sample week stays on this device', () => {
       ).toBeGreaterThan(2)
       const cal = fakeCalendar()
       await mew(cal, blocks).syncAt(new Date(first.getTime() + 30 * 60_000))
-      expect(cal.holds(), 'blocks on the calendar').toEqual([])
+      expect(cal.titles(blocks), 'sample titles sent to the calendar').toEqual([])
     })
 
     it('the owner touched it: what they moved, renamed or marked done goes, the rest stays', async () => {
@@ -244,41 +266,108 @@ describe('task 233: the sample week stays on this device', () => {
         [moved.id, renamed.id, done.id].sort()
       )
     })
+  })
 
-    it('an owner’s own week that shares a block or two with the sample by chance goes whole', async () => {
-      /* the Monday seed's Wednesday gym and Thursday inbox sweep, to the minute */
-      const mine = (id: string, over: Partial<Block>): Block => ({
-        id,
-        title: '',
-        tag: 'private',
-        dayKey: dayKey(NOW),
-        startMin: 0,
-        endMin: 0,
-        protected: false,
-        status: 'open',
-        calendarRefs: [],
-        estimateSource: 'user',
-        ...over,
-      })
+  describe('what the tell holds back, pinned (row 4)', () => {
+    /* Why three: one or two blocks exactly like the sample's can be the
+       owner's own routine (a walk at 16:00, the gym at 17:00). Three that
+       are exactly what one first-run day's seed wrote (title, tag, day,
+       minute, hold and status) are the sample. An untouched sample week
+       holds more than twenty such blocks, and a seeded week the owner has
+       reworked keeps its untouched rest held down to three. */
+    /* the Monday seed's Wednesday, and the Tuesday seed's, to the minute */
+    const mondaySeeds = [
+      own('like-roadmap', {
+        title: 'Roadmap draft — deep work',
+        tag: 'work',
+        startMin: 9 * 60,
+        endMin: 12 * 60,
+        protected: true,
+      }),
+      own('like-dana', {
+        title: '1:1 with Dana',
+        tag: 'work',
+        startMin: 13 * 60,
+        endMin: 13 * 60 + 30,
+      }),
+      own('like-gym', { title: 'Gym', startMin: 17 * 60, endMin: 18 * 60 + 30, protected: true }),
+    ]
+    const tuesdaySeeds = [
+      own('like-spec', {
+        title: 'Spec review — deep work',
+        tag: 'work',
+        startMin: 8 * 60,
+        endMin: 12 * 60,
+        protected: true,
+      }),
+      own('like-deck', {
+        title: 'Q3 deck v2 — deep work',
+        tag: 'work',
+        startMin: 13 * 60,
+        endMin: 17 * 60,
+        protected: true,
+      }),
+      own('like-stretch', { title: 'Stretch', startMin: 17 * 60 + 30, endMin: 18 * 60 }),
+    ]
+    const dentist = own('own-dentist', { title: 'Dentist', startMin: 15 * 60, endMin: 16 * 60 })
+
+    it('at two: an owner’s week holding two blocks shaped like one first-run day’s sends them both', async () => {
+      /* the Monday seed's Wednesday gym and Thursday inbox sweep */
       const week = [
-        mine('own-gym', { title: 'Gym', startMin: 17 * 60, endMin: 18 * 60 + 30, protected: true }),
-        mine('own-inbox', {
+        mondaySeeds[2],
+        own('like-inbox', {
           title: 'Inbox sweep',
           tag: 'work',
           dayKey: addDaysKey(dayKey(NOW), 1),
           startMin: 9 * 60,
           endMin: 10 * 60,
         }),
-        mine('own-dentist', { title: 'Dentist', startMin: 15 * 60, endMin: 16 * 60 }),
+        dentist,
       ]
       const cal = fakeCalendar()
       await mew(cal, week).syncAt(NOW)
-      expect(cal.holds(), 'every block of the owner’s').toEqual([
-        'own-dentist',
-        'own-gym',
-        'own-inbox',
+      expect(cal.titles(week), 'titles sent to the calendar').toEqual([
+        'Dentist',
+        'Gym',
+        'Inbox sweep',
       ])
     })
+
+    it('at three: three blocks shaped like one first-run day’s stay, as the sample’s; the block beside them goes', async () => {
+      const week = [...mondaySeeds, dentist]
+      const cal = fakeCalendar()
+      await mew(cal, week).syncAt(NOW)
+      expect(cal.titles(week), 'titles sent to the calendar').toEqual(['Dentist'])
+    })
+
+    it('two first-run days tie at three each: the blocks of both stay', async () => {
+      /* "the first-run day that explains the most" names no one day here;
+         either could be the seed, so neither day's blocks leave */
+      const week = [...mondaySeeds, ...tuesdaySeeds, dentist]
+      const cal = fakeCalendar()
+      await mew(cal, week).syncAt(NOW)
+      expect(cal.titles(week), 'titles sent to the calendar').toEqual(['Dentist'])
+    })
+
+    it.each<[string, Partial<Block>]>([
+      ['a five-minute move', { startMin: 17 * 60 + 5, endMin: 18 * 60 + 35 }],
+      ['a new title', { title: 'Gym, legs day' }],
+      ['its hold let go', { protected: false }],
+    ])(
+      'the wrong way: a block the owner keeps exactly as the sample’s stays with it; %s sends it',
+      async (_, change) => {
+        /* an earlier MEW's week, whose Friday gym is the owner's own too */
+        const { blocks } = seed2026_9(NOW)
+        const gym = blocks.find((b) => b.title === 'Gym')!
+        const cal = fakeCalendar()
+        const m = mew(cal, blocks)
+        await m.syncAt(NOW)
+        expect(cal.titles(blocks), 'held with the sample').toEqual([])
+        m.edit(gym.id, change)
+        await m.syncAt(LATER)
+        expect(cal.holds(), 'the changed block, alone').toEqual([gym.id])
+      }
+    )
   })
 
   describe('a sample block an earlier build already pushed keeps its event (row 5)', () => {

@@ -59,9 +59,14 @@ const CAL: ConnectedCalendar = {
 }
 const MATRIX: RoutingMatrix = { [CAL.id]: { ...NEW_CALENDAR_DEFAULTS } }
 
-/** the blocks a first sync would send to the calendar just connected */
-const sentFrom = (blocks: Block[]): string[] =>
-  planPush(blocks, MATRIX, [CAL], syncWindow(WED), []).ops.map((op) => op.blockId)
+/** the titles of the blocks a first sync would send to the calendar just
+    connected, sorted: what a red names */
+const sentFrom = (blocks: Block[]): string[] => {
+  const titleOf = new Map(blocks.map((b) => [b.id, b.title]))
+  return planPush(blocks, MATRIX, [CAL], syncWindow(WED), [])
+    .ops.map((op) => titleOf.get(op.blockId) ?? op.blockId)
+    .sort()
+}
 /** the week as the next start reads it (the harness keeps rows untyped) */
 const onDisk = () => [...fakeDb.blocks.values()] as Block[]
 /** a row that finds none sent is about a week that holds blocks to send */
@@ -93,8 +98,8 @@ describe('task 233: the sample week stays on this device', () => {
     const { blocks, settings } = useMew.getState()
     expect(settings.seedPrint, 'the start seeded the week').toBeTruthy()
     expect(live(blocks), 'the sample week holds blocks').toBeGreaterThan(5)
-    expect(sentFrom(blocks), 'sent from the week').toEqual([])
-    expect(sentFrom(onDisk()), 'sent from the week on disk').toEqual([])
+    expect(sentFrom(blocks), 'titles sent from the week').toEqual([])
+    expect(sentFrom(onDisk()), 'titles sent from the week on disk').toEqual([])
   })
 
   it('a profile this RC seeded before the mark, its week still the untouched sample: after its next start it sends nothing (row 4)', async () => {
@@ -118,8 +123,8 @@ describe('task 233: the sample week stays on this device', () => {
       'the same week'
     ).toEqual(older.map((b) => b.id).sort())
     expect(live(st.blocks), 'the sample week holds blocks').toBeGreaterThan(5)
-    expect(sentFrom(st.blocks), 'sent from the week').toEqual([])
-    expect(sentFrom(onDisk()), 'sent from the week on disk').toEqual([])
+    expect(sentFrom(st.blocks), 'titles sent from the week').toEqual([])
+    expect(sentFrom(onDisk()), 'titles sent from the week on disk').toEqual([])
     /* the week still reads as the untouched sample, so the backup hold and
        the brain's gate stand */
     expect(st.settings.seedPrint, 'the seed’s print').toBe(print)
@@ -142,8 +147,8 @@ describe('task 233: the sample week stays on this device', () => {
     await run()
     const st = useMew.getState()
     expect(live(st.blocks), 'the sample week holds blocks').toBeGreaterThan(5)
-    expect(sentFrom(st.blocks), 'sent from the week').toEqual([moved.id])
-    expect(sentFrom(onDisk()), 'sent from the week on disk').toEqual([moved.id])
+    expect(sentFrom(st.blocks), 'titles sent from the week').toEqual([moved.title])
+    expect(sentFrom(onDisk()), 'titles sent from the week on disk').toEqual([moved.title])
   })
 
   describe('connecting a calendar (row 6)', () => {
@@ -166,7 +171,9 @@ describe('task 233: the sample week stays on this device', () => {
       const said = (await connect()).filter((b) => /sample/i.test(b))
       expect(said, 'one line of the sample').toHaveLength(1)
       expect(said[0], 'what is true first').toMatch(/the sample week stays on this device/i)
-      expect(said[0], 'what goes there second').toMatch(/what you add or change goes there/i)
+      expect(said[0], 'what goes there second').toMatch(/each block you add goes there/i)
+      /* nothing is held back unsaid: a sample block the owner changes goes */
+      expect(said[0], 'and a changed sample block').toMatch(/a sample block once you change it/i)
     })
 
     it('with no sample block in the week, no such line', async () => {
