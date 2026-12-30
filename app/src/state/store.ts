@@ -11770,16 +11770,20 @@ export const useMew = create<MewState>((set, get) => {
     const restoredMem = snap.memory.filter((e) => leftMem.get(e.id) !== e)
     const restoredIds = new Set(restoredMem.map((e) => e.id))
     const droppedIds = new Set(droppedMemIds)
-    /* in ts order, where a reload puts each row: the rulebook takes the last
-       row per rule, so a row written since with an older moment (another
-       device's edit, adopted) stays behind this device's newer one, on
-       screen as after a reload (a stable sort, as undoAdoption keeps it) */
-    const memoryBack = [
-      ...snap.memory.flatMap((e) =>
-        restoredIds.has(e.id) ? [e] : liveMem.has(e.id) ? [liveMem.get(e.id)!] : []
-      ),
-      ...s.memory.filter((e) => !snapMem.has(e.id) && !droppedIds.has(e.id)),
-    ].sort((x, y) => x.ts - y.ts)
+    /* the snapshot's rows keep their order, and each row written since goes
+       where a reload puts it, as an adoption slots it in (memory loads in ts
+       order): the rulebook takes the last row per rule, so a row written
+       since with an older moment (another device's edit, adopted) stays
+       behind this device's newer one, on screen as after a reload */
+    const memoryBack = snap.memory.flatMap((e) =>
+      restoredIds.has(e.id) ? [e] : liveMem.has(e.id) ? [liveMem.get(e.id)!] : []
+    )
+    for (const e of s.memory)
+      if (!snapMem.has(e.id) && !droppedIds.has(e.id)) {
+        let at = memoryBack.length
+        while (at > 0 && memoryBack[at - 1].ts > e.ts) at--
+        memoryBack.splice(at, 0, e)
+      }
     /* a "start my day at" tap: the start it moved comes back (task 100) */
     const hours = plannableOf(s.settings)
     const startBack =
