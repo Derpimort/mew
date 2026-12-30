@@ -2434,4 +2434,23 @@ describe('two-tabs: an import’s landing window closes where the seat cuts it (
     await backInA(a)
     expect(await briefIn(), 'the change held in the window').toBe(8 * 60 + 30)
   })
+
+  it("the landing's read fails, and the seat moves before it is read again: a change made while A follows is never laid", async () => {
+    await profile()
+    const a = await openTab()
+    const b = await openTab()
+    slow.failRead = tabNo.get(a)!
+    await a
+      .getState()
+      .importData(BACKUP)
+      .catch(() => {})
+    /* the window stays open for the read that shows the import (holdLaid) */
+    expect(a.getState().openFailed, "A's read-back did not open").toBe(true)
+    await b.getState().takeOverHere()
+    await until(() => a.getState().writerSeat === 'follower', 'A follows')
+    a.getState().updateSettings({ briefMin: 7 * 60 })
+    await landed()
+    await backInA(a)
+    expect(await briefIn(), 'the change A made while it followed').toBe(8 * 60 + 30)
+  })
 })
