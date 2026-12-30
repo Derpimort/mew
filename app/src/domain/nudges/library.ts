@@ -153,7 +153,7 @@ export const NUDGES: NudgeDef[] = [
       const base = b.title.split('—')[0].trim()
       return {
         body: `Still on ${base}, or should I move it? You've been off it ~${Math.round(c.idleMin)} minutes.`,
-        footnote: `Interrupted work takes ~25 minutes and a couple of detour tasks to get back to — and the old task's attention residue clings to the new one. (Mark, González & Harris, 2005; Leroy, 2009)`,
+        footnote: `People who planned around likely interruptions stayed engaged and productive; a quick check-in lets the plan bend with the day. (Parke et al., 2018)`,
         actions: [
           { id: 'still', label: 'Still on it', kind: 'primary' },
           { id: 'move', label: 'Move it', kind: 'secondary' },

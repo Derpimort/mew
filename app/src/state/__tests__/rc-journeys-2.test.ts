@@ -197,6 +197,14 @@ async function fresh(
 
 const chat = () => useMew.getState().chat
 const blocks = () => useMew.getState().blocks
+
+/** the morning proposal's "use this day" (PLANNER slice 6): the meals the
+    scaffold used to place unasked land on the owner's tap */
+async function useTheDay() {
+  const msg = chat().find((m) => m.choices?.some((c) => c.id === 'day-use'))!
+  await useMew.getState().pickChoice(msg.id, 'day-use')
+  await settle()
+}
 const say = (text: string) => useMew.getState().speak(text)
 const settle = async () => {
   await Promise.resolve()
@@ -277,12 +285,14 @@ describe('RC journey 6: a split pair, a seeded meal and a protected rest meet a 
 
   it('the batch offers the whole list, the calendar call as your own copy, and one undo puts it back', async () => {
     await fresh(afternoon(), { settings: { sustenance: 'on' } })
-    /* MEW placed three things on this day; the owner placed three */
+    await useTheDay()
+    /* MEW placed three things on this day (on the owner's tap, in the day's
+       order); the owner placed three */
     expect(
       blocks()
         .filter((b) => b.placedBy)
         .map((b) => b.title)
-    ).toEqual(['Lunch', 'Dinner', 'Breather'])
+    ).toEqual(['Lunch', 'Breather', 'Dinner'])
 
     /* 1 · the split (#107) works around the calendar call, and moves MEW's own
        breather aside rather than the owner's work */
@@ -314,7 +324,7 @@ describe('RC journey 6: a split pair, a seeded meal and a protected rest meet a 
       'user: push all work after 3pm back 30 min',
       'mew: move 3 blocks 30 min later today? Deck 15:00→15:30 · Client call 16:00→16:30 · Deck (part 2) 16:30→17:00. Deck (part 2) 17:00 would share time with Evening walk 18:30–19:15. Client call becomes your own copy; your calendar keeps the original.',
     ])
-    expect(chips().map(([label]) => label)).toEqual(['do it', 'not now'])
+    expect(chips().map(([label]) => label)).toEqual(['do it', 'keep them as they are'])
     expect(chips()[0][1]).toMatch(
       /^push all work after 15:00 today later by 30 min — yes, all 3 · [a-z0-9]+$/
     )
@@ -476,7 +486,7 @@ describe('RC journey 8: retagging a selection that includes a calendar event and
       "user: tag all of tomorrow's calls as work",
       'mew: tag 2 blocks as work tomorrow? Client call 9:00 · Vendor call 11:00. Board call 15:00 (from your calendar) and Standup call 17:00 (repeats) keep their tags.',
     ])
-    expect(chips().map(([label]) => label)).toEqual(['do it', 'not now'])
+    expect(chips().map(([label]) => label)).toEqual(['do it', 'keep them as they are'])
     expect(blocks().map((b) => b.tag)).toEqual(['private', 'private', 'private', 'private'])
 
     /* 2 · the pick retags exactly the two it listed and moves nothing at all */
@@ -552,6 +562,7 @@ describe("RC journey 9: MEW helped build the week, and none of its help is the o
       ],
       { at: FRI(17, 0), settings: { sustenance: 'on' } }
     )
+    await useTheDay()
     /* MEW placed a dinner on Friday and left the owner's own lunch alone */
     expect(
       blocks()

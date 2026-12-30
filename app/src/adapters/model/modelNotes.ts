@@ -10,10 +10,10 @@
 
 /** After a capture: the when-&-where nudge already offers a slot. */
 export const CAPTURE_NUDGE_NOTE =
-  " (The when-&-where nudge with a proposed slot is already posted — don't propose another time yourself.)"
+  ' (The when-&-where nudge with a proposed slot is already posted — let that slot stand as the offer.)'
 
-/** Inside a clash note's "(flexible …)": offer to drift the other block, never move it. */
-export const DRIFT_OFFER_NOTE = " — offer to drift it, don't move it unasked"
+/** Inside a clash note's "(flexible …)": offer to drift the other block, and move it on a yes. */
+export const DRIFT_OFFER_NOTE = ' — offer to drift it, and move it when the user says yes'
 
 const MODEL_NOTES = [CAPTURE_NUDGE_NOTE, DRIFT_OFFER_NOTE]
 

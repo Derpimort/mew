@@ -328,7 +328,7 @@ describe('#75 slice 2 — a retag, offered first and applied in place', () => {
     await say(`tag all today's "walk" as health`)
     await settle()
     expect(lastMew()).toBe(
-      'nothing there can be tagged as health today: Walk 17:00 (already health) keeps its tag. Everything stays as it is.'
+      'Tagging as health today leaves each block there with the tag it has: Walk 17:00 (already health) keeps its tag. Everything stays as it is.'
     )
   })
 
@@ -431,7 +431,7 @@ describe('#75 slice 2 — "between X and Y"', () => {
     await say('push everything between 2 and 5pm back 30 min')
     await settle()
     expect(lastMew()).toBe(
-      'nothing matches everything starting between 14:00 and 17:00 today, so everything stays as it is.'
+      'The search for everything starting between 14:00 and 17:00 today comes up empty, so everything stays as it is.'
     )
   })
 })

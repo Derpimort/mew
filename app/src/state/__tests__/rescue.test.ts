@@ -433,7 +433,7 @@ describe('an inbound meeting lands on planned work (#286)', () => {
     const reply = chat()
       .filter((m) => m.role === 'mew')
       .at(-1)!
-    expect(reply.body.startsWith(`I couldn't find "flurble" to split`)).toBe(true)
+    expect(reply.body.startsWith(`I'm looking for "flurble" to split`)).toBe(true)
     /* and no stray tail was placed — a failed shrink must never double time */
     expect(blocks().some((b) => b.title.includes('(part 2)'))).toBe(false)
   })
