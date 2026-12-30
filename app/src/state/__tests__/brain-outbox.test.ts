@@ -66,6 +66,8 @@ const h = vi.hoisted(() => ({
   closing: [] as { isDirty: () => boolean; flush: () => Promise<void> }[],
   /* a brain MEW has not moved into yet: mew/meta is what MEW writes there */
   freshBrain: false,
+  /* the ledger's next N folds are cut off before they commit (task 125) */
+  ledgerFoldFails: 0,
 }))
 
 /* a backup holds memory, never the outbox's ledger or the device id (the
@@ -94,13 +96,22 @@ vi.mock('../../adapters/brain/syncStore', async (importOriginal) => {
   const real = await importOriginal<typeof import('../../adapters/brain/syncStore')>()
   return {
     ...real,
-    createDexieOutboxLedger: () =>
-      real.createMemoryOutboxLedger({
+    createDexieOutboxLedger: () => {
+      const ledger = real.createMemoryOutboxLedger({
         memory: fakeDb.memory as Map<string, MemoryEvent>,
         dirty: h.dirty,
         base: h.base,
         kv: h.kv,
-      }),
+      })
+      return {
+        ...ledger,
+        foldMemory: (...a: Parameters<typeof ledger.foldMemory>) => {
+          if (!h.ledgerFoldFails) return ledger.foldMemory(...a)
+          h.ledgerFoldFails--
+          return Promise.reject(new Error('cut off before the fold committed'))
+        },
+      }
+    },
   }
 })
 vi.mock('../../adapters/desktop', () => ({
@@ -256,6 +267,7 @@ beforeEach(() => {
   h.holdSlug = null
   h.release = null
   h.freshBrain = false
+  h.ledgerFoldFails = 0
   setSidecarBrain(null)
   setBrainRecords(true)
 })
@@ -776,6 +788,114 @@ describe("task 147: the fold lets the sample week's history go", () => {
       const page = landed(SIDECAR.url, slug)
       if (page?.rec === 'events') expect(page.events.filter(isSeedRow)).toEqual([])
     }
+  })
+})
+
+/* Task 125 (PERF 12): the overnight fold at the first start after a night
+   MEW was closed, through records.fold, the one fold. fold-at-start.test.ts
+   has the rows with the records off. */
+describe('task 125: the overnight fold at the next start, with the records on', () => {
+  const MARK = '2026-05-01'
+  const TODAY = new Date(2026, 5, 10, 9, 40)
+  const at = (day: string, hh = 12, mm = 0) => {
+    const [y, mo, d] = day.split('-').map(Number)
+    return new Date(y, mo - 1, d, hh, mm)
+  }
+  /* the owner's history, January to the day before the mark */
+  const history = (): MemoryEvent[] => {
+    const rows: MemoryEvent[] = []
+    for (let i = 0, day = '2026-01-05'; day < MARK; i++, day = addDaysKey(day, 1)) {
+      const ts = at(day).getTime()
+      rows.push({
+        id: `raw-${day}-c`,
+        ts,
+        kind: 'completed',
+        dayKey: day,
+        title: `Report ${i}`,
+        tag: 'work',
+        plannedMin: 60,
+        ...(i % 2 ? {} : { deep: true }),
+      } as MemoryEvent)
+      if (i % 3 === 0)
+        rows.push({ id: `raw-${day}-r`, ts: ts + 1, kind: 'rolled', dayKey: day } as MemoryEvent)
+    }
+    return rows
+  }
+  /* a start at `when` on this history, the fold's mark at the mark day, and
+     the sidecar connected; the brain and the ledger start empty */
+  const startAt = async (when: Date) => {
+    h.dirty.clear()
+    h.base.clear()
+    h.kv.delete('brainRemoteLogs')
+    h.kv.delete('brainEventMarks')
+    h.brains.clear()
+    vi.setSystemTime(when)
+    await freshStore(useMew, {
+      at: when,
+      blocks: [DECK] as never,
+      memory: history(),
+      settings: { sustenance: 'off', lastFoldDay: MARK } as never,
+      pristine,
+    })
+    await connect(SIDECAR)
+  }
+  /* what the fold decided, with each summary's own fold moment left out */
+  const bare = (e: MemoryEvent) => {
+    const { foldedAt: _at, ...rest } = e
+    return rest
+  }
+  const outcome = () => ({
+    memory: memory()
+      .filter((e) => e.id.startsWith('raw-') || e.kind === 'weekly_summary')
+      .map(bare)
+      .sort((a, b) => a.id.localeCompare(b.id)),
+    pages: [...h.brains.get(SIDECAR.url)!.keys()]
+      .map((slug) => landed(SIDECAR.url, slug))
+      .filter((page) => page?.rec === 'weekly_summary')
+      .map((page) => (page as { events: MemoryEvent[] }).events.map(bare))
+      .sort((a, b) => a[0].id.localeCompare(b[0].id)),
+    removed: ((h.kv.get('brainEventMarks') ?? []) as { id: string; state: string }[])
+      .filter((m) => m.state === 'removed')
+      .map((m) => m.id)
+      .sort(),
+  })
+  /* the owner who keeps MEW open: started on the mark day, ticked at every
+     midnight through today */
+  const openEveryMidnight = async () => {
+    await startAt(at(MARK, 9, 40))
+    for (let day = addDaysKey(MARK, 1); day <= '2026-06-10'; day = addDaysKey(day, 1)) {
+      vi.setSystemTime(at(day, 0, 1))
+      useMew.getState().tick()
+      /* the night's fold rides the outbox's drain: it lands before morning */
+      await run(30 * 60_000)
+    }
+    return outcome()
+  }
+
+  it('a start with a stale fold day folds as a profile open every midnight did: the same rows, weekly pages and marks', async () => {
+    const open = await openEveryMidnight()
+    expect(open.pages.length).toBeGreaterThan(10)
+    await startAt(TODAY)
+    expect(memory().filter((e) => e.kind === 'weekly_summary')).toEqual([])
+    await run(30 * 60_000)
+    expect(outcome()).toEqual(open)
+    expect(fakeDb.settings?.lastFoldDay).toBe('2026-06-10')
+  })
+
+  it("a fold cut off in the ledger leaves the device's rows and the day as they were; the next start folds them, nothing counted twice", async () => {
+    const open = await openEveryMidnight()
+    await startAt(TODAY)
+    h.ledgerFoldFails = 1
+    await run(30 * 60_000)
+    expect(h.ledgerFoldFails).toBe(0)
+    expect(
+      [...fakeDb.memory.values()].filter((e) => (e as MemoryEvent).kind === 'weekly_summary')
+    ).toEqual([])
+    expect(fakeDb.settings?.lastFoldDay).toBe(MARK)
+    await restart()
+    await run(30 * 60_000)
+    expect(outcome()).toEqual(open)
+    expect(fakeDb.settings?.lastFoldDay).toBe('2026-06-10')
   })
 })
 
