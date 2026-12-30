@@ -125,10 +125,11 @@ export interface SeriesClash {
   /** the series' open occurrences, all told */
   of: number
   /** the one time every move gets; null when the moves land at different
-      times (a dragged day keeps its own offset, task 142) */
+      times or spans (a dragged or resized day keeps its own, task 142) */
   at: number | null
-  /** where each occurrence with room goes: the common start, else its day's nearest free one */
-  moves: { id: string; dayKey: string; startMin: number }[]
+  /** where each occurrence with room goes: the common start, else its day's
+      nearest free one; each keeps its own length (a resized day too) */
+  moves: { id: string; dayKey: string; startMin: number; endMin: number }[]
   /** the days full around it: those occurrences keep the series' time, beside what holds it */
   stays: { dayKey: string; holders: string[] }[]
   /** every clashing day has the first one's span; false when a dragged day
@@ -207,7 +208,7 @@ export function seriesClash(
   for (const o of hits) {
     const d = roomy.includes(o) ? (common ?? nearest((x) => freeBy(o, x))) : null
     if (d == null) stays.push({ dayKey: o.dayKey, holders: heldBy.get(o.id) ?? [] })
-    else moves.push({ id: o.id, dayKey: o.dayKey, startMin: o.startMin + d })
+    else moves.push({ id: o.id, dayKey: o.dayKey, startMin: o.startMin + d, endMin: o.endMin + d })
   }
   const first = hits[0]
   return {
@@ -218,12 +219,16 @@ export function seriesClash(
     days: hits.map((o) => o.dayKey),
     of: own.length,
     /* a shared time is named only when every move gets it (task 142) */
-    at: new Set(moves.map((m) => m.startMin)).size === 1 ? moves[0].startMin : null,
+    at: new Set(moves.map(spanOf)).size === 1 ? moves[0].startMin : null,
     moves,
     stays,
     oneSpan: hits.every((o) => o.startMin === first.startMin && o.endMin === first.endMin),
   }
 }
+
+/** "20:00–21:00": a move's span, as the words say it */
+const spanOf = (m: { startMin: number; endMin: number }) =>
+  `${fmtTime(m.startMin)}–${fmtTime(m.endMin)}`
 
 /** "the Mondays" / "Thursday" / "those days": the days a clash names */
 function whichDays(days: string[]): string {
@@ -242,7 +247,6 @@ export function clashLine(c: SeriesClash): string {
     n <= 3
       ? `on ${n} day${n === 1 ? '' : 's'}, ${someDays(c.days, 'days')}`
       : `on ${n} days, ${whichDays(c.days)} from ${dated(c.days[0], year)} to ${dated(c.days[n - 1], year)}`
-  const len = c.endMin - c.startMin
   const kept = c.stays.length
   const keeps = kept
     ? `; ${someDays(
@@ -261,7 +265,7 @@ export function clashLine(c: SeriesClash): string {
   const alt = !c.moves.length
     ? ` ${n === 1 ? 'That day is' : 'Each of those days is'} full around it, so it stays as it is.`
     : c.at != null
-      ? ` ${fmtTime(c.at)}–${fmtTime(c.at + len)} is free on ${roomy}, one tap away${keeps}.`
+      ? ` ${spanOf(c.moves[0])} is free on ${roomy}, one tap away${keeps}.`
       : ` The nearest free time on ${roomy} is one tap away${keeps}.`
   return `${c.name.charAt(0).toUpperCase()}${c.name.slice(1)} shares ${span} with ${listOf(c.holders)} ${where}.${alt}`
 }
@@ -288,24 +292,17 @@ export function clashMoved(c: SeriesClash): string {
             'of those days'
           )}`
         : `on those ${n} days`
-  const len = c.endMin - c.startMin
   const span = c.oneSpan ? `${fmtTime(c.startMin)}–${fmtTime(c.endMin)}` : 'time'
-  /* the moves by the time each got: one time reads once; a few read each
-     with its days (task 142) */
-  const at = new Map<number, string[]>()
-  for (const m of c.moves) at.set(m.startMin, [...(at.get(m.startMin) ?? []), m.dayKey])
+  /* the moves by the span each got: one span reads once; a few read each
+     with its days (task 142; a resized day keeps its own length) */
+  const at = new Map<string, string[]>()
+  for (const m of c.moves) at.set(spanOf(m), [...(at.get(spanOf(m)) ?? []), m.dayKey])
   if (at.size > 1 && at.size <= 3) {
-    const each = [...at].map(
-      ([t, ks]) => `to ${fmtTime(t)}–${fmtTime(t + len)} on ${someDays(ks, 'days')}`
-    )
+    const each = [...at].map(([t, ks]) => `to ${t} on ${someDays(ks, 'days')}`)
     on = `${each.slice(0, -1).join(', ')}, and ${each[each.length - 1]}`
   }
   const to =
-    c.at != null
-      ? `to ${fmtTime(c.at)}–${fmtTime(c.at + len)} `
-      : at.size <= 3
-        ? ''
-        : 'to the nearest free time '
+    c.at != null ? `to ${spanOf(c.moves[0])} ` : at.size <= 3 ? '' : 'to the nearest free time '
   const stay = kept
     ? `; ${someDays(
         c.stays.map((x) => x.dayKey),
@@ -331,12 +328,12 @@ export function seriesOffer(
 ): { body: string; choices: ChatChoice[] } | null {
   const c = seriesClash(blocks, seriesId, prefs, hours, { todayKey, nowMin })
   if (!c) return null
-  const len = c.endMin - c.startMin
-  /* the preview draws the first week of moves; the tap reads them all afresh */
+  /* the preview draws the first week of moves, each with its own length; the
+     tap reads them all afresh */
   const ghosts = c.moves.slice(0, 7).flatMap((m) => {
     const b = blocks.find((x) => x.id === m.id)
     return b
-      ? [ghostOf('move', b, { dayKey: b.dayKey, startMin: m.startMin, endMin: m.startMin + len })]
+      ? [ghostOf('move', b, { dayKey: b.dayKey, startMin: m.startMin, endMin: m.endMin })]
       : []
   })
   return {
@@ -377,12 +374,13 @@ export function seriesMove(
       blocks: null,
       line: 'Those days are clear now, so everything stays as it is.',
     }
-  const to = new Map(c.moves.map((m) => [m.id, m.startMin]))
+  /* each block gets exactly the span its move names */
+  const to = new Map(c.moves.map((m) => [m.id, m]))
   return {
     name: c.name,
     blocks: blocks.map((b) => {
-      const t = to.get(b.id)
-      return t == null ? b : { ...b, startMin: t, endMin: t + b.endMin - b.startMin }
+      const m = to.get(b.id)
+      return m ? { ...b, startMin: m.startMin, endMin: m.endMin } : b
     }),
     line: clashMoved(c),
   }
