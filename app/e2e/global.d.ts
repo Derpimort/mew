@@ -16,7 +16,9 @@ declare global {
     __mewMemoryKinds?: () => { kind: string; dayKey: string }[]
     /** Captured Notification mirrors, installed by the drift test's init script. */
     __mewNotifications?: { title: string; body?: string }[]
-    /** Patch settings (store.ts's dev/scenario hook); the CSP spec points the model at a stand-in. */
+    /** Patch settings through the store's updateSettings (store.ts's dev/scenario
+        hook): the brain spec turns a brain on with it, the CSP and offer specs point
+        the model at a stand-in. */
     __mewConfigure?: (patch: Record<string, unknown>) => void
   }
 }
