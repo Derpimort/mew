@@ -16,7 +16,7 @@ import { PREF_KINDS, type PrefKind, type PrefSpec } from '../../domain/types'
 import { normalizeSpec, specValueText } from '../../domain/planPrefs'
 import { normalizeRrule } from '../../domain/recurrence'
 import { addDaysKey, fmtDowLong, fmtShortDate, fmtTime } from '../../domain/time'
-import { clampInt, optInt } from './rules'
+import { clampInt, optInt } from './ruleArgs'
 /* the tools that change nothing (one list with the MCP annotations): every other
    tool is offered after a search until it is listed there */
 import { READ_ONLY_TOOLS } from './readOnly'
