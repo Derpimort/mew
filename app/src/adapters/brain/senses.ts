@@ -7,10 +7,14 @@ import type { LearnedRule } from '../../domain/prefs'
 import { fmtTime } from '../../domain/time'
 import type { BrainPage, PrefPayload } from './types'
 import { prefFromBody, prefSlug, ruleDims, ruleSlug, slugify } from './records'
+import { explicitProjectFrom } from './senseNames'
 
 /* Slugs and the fence reader live in records.ts, the one home of the page
-   format; senses keeps its own exports so every caller reads the same. */
+   format; the project names the store reads on first paint live in
+   senseNames.ts (PERF 2). Senses keeps their exports so every caller reads
+   the same. */
 export { slugify }
+export { explicitProjectFrom, knownProjectsFrom } from './senseNames'
 
 const STOP_NAMES = new Set(['the', 'a', 'an', 'team', 'everyone', 'all', 'me', 'us', 'them'])
 
@@ -47,33 +51,6 @@ export function peopleFrom(title: string): string[] {
 
 export function taskSlug(title: string): string {
   return `task/${slugify(title.split('—')[0].trim())}`
-}
-
-/* Projects follow the people rule: deliberate patterns only. Explicit
-   naming ("for Kite London" — a proper-noun run after 'for') is how a
-   project enters the graph; once known, a title fragment is enough to
-   keep linking it. Lowercase "for deep work" stays a phrase, not a project. */
-const PROJECT_EXPLICIT =
-  /\bfor\s+((?:[A-Z][\w&'-]*|[0-9][\w&'-]*)(?:\s+(?:[A-Z][\w&'-]*|[0-9][\w&'-]*)){0,3})\s*$/
-
-/** The explicit project name a title declares, if any — slug form. */
-export function explicitProjectFrom(title: string): string | null {
-  const m = title.match(PROJECT_EXPLICIT)
-  return m ? slugify(m[1]) : null
-}
-
-/** Every project name the week's titles have declared, slug → first-seen
-    display name. The graph's "existing project pages", derivable locally. */
-export function knownProjectsFrom(titles: string[]): Map<string, string> {
-  const out = new Map<string, string>()
-  for (const t of titles) {
-    const m = t.match(PROJECT_EXPLICIT)
-    if (m) {
-      const slug = slugify(m[1])
-      if (slug && !out.has(slug)) out.set(slug, m[1])
-    }
-  }
-  return out
 }
 
 /** project/ links for a title: its explicit declaration, plus any known

@@ -92,7 +92,7 @@
 
 import type { BrainPort } from '../adapters/brain/types'
 import type { KeptRule, OutboxLedger } from '../adapters/brain/syncStore'
-import { META_SLUG } from '../adapters/brain/records'
+import { META_SLUG } from '../adapters/brain/senseNames'
 import type { StateRef } from '../domain/memorySync'
 import type { MemoryEvent } from '../domain/types'
 
