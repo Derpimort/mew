@@ -302,6 +302,95 @@ describe('PERF 2 — the brain stack, cold', () => {
     expect(Object.values(fakeDb.settings?.brainBackfillAt ?? {})).toEqual([HISTORY[1].ts])
   })
 
+  /* finding B, round 2: thirty finished blocks of the owner's history, each
+     with its own title, and the deck done while the stack is out */
+  const THIRTY = Array.from({ length: 30 }, (_, i) =>
+    finished(
+      `h-${i}`,
+      `Review ${String(i + 1).padStart(2, '0')}`,
+      1 + (i % 8),
+      8 + Math.floor(i / 8)
+    )
+  )
+  const EVERY = [...THIRTY.map((e) => e.title!), deck.title]
+  /* how many times each reached the brain, by its page's heading */
+  const sentEach = () =>
+    EVERY.map((t) => spy.pages.filter((p) => p.text.startsWith(`# ${t}\n`)).length)
+  const ONCE = EVERY.map(() => 1)
+  const mark = () => Object.values(fakeDb.settings?.brainBackfillAt ?? {})
+  const doneTs = () => st().memory.find((e) => e.kind === 'completed' && e.title === deck.title)!.ts
+  /* a fresh page over the same storage */
+  async function reload() {
+    vi.resetModules()
+    vi.doMock('../../adapters/brain/brainStack', countedChunk)
+    ;({ useMew, mewBrainMissed } = await import('../store'))
+    await st().hydrate()
+  }
+
+  /** the brain on, its chunk cut off, and the deck done in the pause that
+      follows; then the next brain use after the pause brings the stack */
+  async function doneDuringMiss() {
+    await returning(false, THIRTY)
+    chunk.failNext = true
+    st().updateSettings({ brainEnabled: true, brainUrl: 'http://127.0.0.1:4242' })
+    await st().brainReady()
+    expect(mewBrainMissed()).toBe(true)
+    st().toggleComplete(deck.id)
+    await st().brainReady()
+    /* nothing went, so nothing is claimed: the mark stands where it was */
+    expect(spy.pages).toEqual([])
+    expect(mark()).toEqual([])
+
+    vi.setSystemTime(AT.getTime() + RETRY_PAUSE_MS)
+    await st().brainReady()
+    await vi.waitFor(() => expect(sentEach()).toEqual(ONCE))
+  }
+
+  it('a block completed during a miss: when the stack lands, the 30 history events and the completion each reach the brain once, and the mark ends at the completion', async () => {
+    await doneDuringMiss()
+    expect(mark()).toEqual([doneTs()])
+    expect(chunk.loads).toBe(2)
+  })
+
+  it('a block completed during a miss, the stack lands, then a reload: nothing is sent twice', async () => {
+    await doneDuringMiss()
+    await reload()
+    await st().brainReady()
+    expect(sentEach()).toEqual(ONCE)
+    expect(mark()).toEqual([doneTs()])
+  })
+
+  it('a block completed while the stack is loading (not missed): sent once, with the history', async () => {
+    await returning(false, THIRTY)
+    let land!: () => void
+    chunk.held = new Promise<void>((resolve) => (land = resolve))
+    st().updateSettings({ brainEnabled: true, brainUrl: 'http://127.0.0.1:4242' })
+    st().toggleComplete(deck.id)
+    expect(spy.pages).toEqual([]) // the stack is on its way
+
+    land()
+    await st().brainReady()
+    await vi.waitFor(() => expect(sentEach()).toEqual(ONCE))
+    expect(mark()).toEqual([doneTs()])
+    expect(chunk.loads).toBe(1)
+  })
+
+  it('a block completed while the stack is loading, then a reload before it lands: the next start sends it and the history once', async () => {
+    await returning(false, THIRTY)
+    chunk.held = new Promise<void>(() => {}) // this page's load never lands
+    st().updateSettings({ brainEnabled: true, brainUrl: 'http://127.0.0.1:4242' })
+    st().toggleComplete(deck.id)
+    /* the load has asked for the chunk, which waits on the hold for good */
+    await vi.waitFor(() => expect(chunk.loads).toBe(1))
+    /* nothing went, so nothing is claimed */
+    expect(mark()).toEqual([])
+
+    chunk.held = null
+    await reload()
+    await vi.waitFor(() => expect(sentEach()).toEqual(ONCE))
+    expect(mark()).toEqual([doneTs()])
+  })
+
   it('a reload chip reads as answered once the stack lands after the pause', async () => {
     await returning()
     chunk.failNext = true

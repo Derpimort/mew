@@ -259,8 +259,9 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   the brain while they arrive waits its turn and goes once, in the order it was said. If they are
   cut off on their way, the Brain row in Settings says a reload brings the brain, with its
   "reload MEW" button under the line, and MEW plans from your on-device memory meanwhile, asking
-  for them again after a short pause. Once they arrive, the history and rules the brain missed
-  reach it once, and the reload line in the chat reads as answered.
+  for them again after a short pause. Once they arrive, the history and rules the brain missed,
+  blocks finished meanwhile included, reach it once, and the reload line in the chat reads as
+  answered.
 - Every option MEW offers in chat now carries a picture of what picking it would do to the week:
   the blocks it adds, moves, resizes or removes, the blocks it renames, retags or marks done, or a
   plain flag when MEW works the change out only once the option is picked, ready for the dial and

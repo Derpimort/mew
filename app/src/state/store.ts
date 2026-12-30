@@ -2534,10 +2534,17 @@ export const useMew = create<MewState>((set, get) => {
       are inseparable: once offered — even if this send silently fails while
       the sidecar is between deaths — the event is never offered again. `ts`
       must be the ts the matching MemoryEvent is logged with, or a later
-      replay window could half-overlap the event and double it. */
+      replay window could half-overlap the event and double it.
+      PERF 2: the claim goes with a send handed to a LOADED brain stack. While
+      the stack is on its way or missed, the event stays under the mark, and
+      the replay offers it, once, in order with the history it joins: when
+      this load lands, when a later one lands (brainBack), or at the next
+      start. The replay runs a microtask later, after the caller has logged
+      the event (every caller logs it in the same turn). */
   function ingestBlockEvent(b: Block, kind: BlockEventKind, atMin: number, ts: number) {
     /* the port sends nothing while no brain is on, so the page waits for one */
     if (!brainOn()) return
+    if (!brainChunk.loaded()) return queueMicrotask(maybeBackfillBrain)
     claimBrainOffer(effectiveBrainKey(get().settings), ts)
     const known = [...knownProjectsFrom(get().blocks.map((x) => x.title)).keys()]
     void brainChunk.ingestPage((k) => k.blockEventPage(b, kind, b.dayKey, atMin, known))
