@@ -18,6 +18,11 @@
      never puts an older version back.
    - A restore or a wipe that lands replaces the copy the journal was written
      for: the journal goes with it, as the write keeper's held rows do.
+   - One writer per profile (task 77): a journal carries the writer seat its
+     tab held. The tab that takes the next seat makes it its own at the claim
+     (adoptJournal), and only the seat a journal carries lays it or adds to
+     it. A journal written by a tab whose seat had moved holds writes the
+     seat refused, so it goes, as those writes did.
    - A storage that refuses, or no localStorage at all, never stops a close. */
 
 import { SCHEMA_VERSION, stripSecrets } from '../adapters/storage-port'
@@ -48,6 +53,26 @@ export interface Journal {
   v: number
   rows: Pending
   ask?: CloseAsk
+  /** the writer seat its tab held, or took it over at (task 77) */
+  seat?: number
+}
+
+/** Whether `j` is the journal of seat `seat` (this tab's): written or
+    adopted under it, or with no seat in play on either side. */
+export const journalFits = (j: Journal, seat: number | undefined): boolean =>
+  seat === undefined || j.seat === undefined || j.seat === seat
+
+/** This tab took seat `n`: the journal the seat before it left (its close,
+    or one that seat took over) is this tab's now. One of an older seat is
+    left as it is, and goes where it is next read. */
+export function adoptJournal(n: number): void {
+  const [, j] = readJournal()
+  if (!j || (j.seat !== undefined && j.seat !== n - 1)) return
+  try {
+    localStorage.setItem(JOURNAL_KEY, JSON.stringify({ ...j, seat: n }))
+  } catch {
+    /* a storage that refuses: the next start reads what is there */
+  }
 }
 
 /** A journal kept aside, with when. `base`: a print of each of its rows as
@@ -87,18 +112,25 @@ export function readJournal(): [string | null, Journal | null] {
 }
 
 /** Write what is on its way, and the command asked with no reply yet, over
-    any journal of this version still waiting (one of another version goes
-    aside first). With neither, nothing is written. */
-export function writeJournal(rows: Pending, ask: CloseAsk | null): void {
+    any journal of this version and this tab's seat still waiting (one of
+    another version goes aside first; one of another seat goes). With
+    neither, nothing is written. `seat`: the writer seat this tab holds. */
+export function writeJournal(rows: Pending, ask: CloseAsk | null, seat?: number): void {
   if (!Object.keys(rows).length && !ask) return
-  const [text, was] = readJournal()
+  const [text, read] = readJournal()
+  const was = read && journalFits(read, seat) ? read : null
   try {
-    if (text && !was)
+    if (text && !read)
       localStorage.setItem(
         JOURNAL_ASIDE_KEY,
         JSON.stringify([...asides(), { at: Date.now(), text }])
       )
-    const next: Journal = { v: SCHEMA_VERSION, rows: { ...was?.rows }, ask: ask ?? was?.ask }
+    const next: Journal = {
+      v: SCHEMA_VERSION,
+      rows: { ...was?.rows },
+      ask: ask ?? was?.ask,
+      seat,
+    }
     for (const t of Object.keys(rows) as KeptTable[]) next.rows[t] = { ...next.rows[t], ...rows[t] }
     const s = next.rows.settings?.settings
     if (s) next.rows.settings = { settings: stripSecrets(s as Settings) }

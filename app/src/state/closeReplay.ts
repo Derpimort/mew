@@ -29,6 +29,7 @@ import {
   JOURNAL_ASIDE_KEY,
   JOURNAL_KEY,
   asides,
+  journalFits,
   journalWaits,
   readJournal,
   type Aside,
@@ -74,16 +75,25 @@ export const ASIDE_UNREAD =
 /** how long a journal kept aside waits for its answer */
 export const ASIDE_KEPT_MS = 7 * 24 * 60 * 60 * 1000
 
-/** Write the journal's rows to the copy; answer the state as it now reads. */
+/** The store's storage: it says whether the writer seat refused a write,
+    which it answers as written (store.ts, writerOnly) */
+type Port = StoragePort & { refused?(row: object): boolean }
+
+/** Write the journal's rows to the copy; answer the state as it now reads,
+    or null when the seat refused a write (task 77: this tab follows now,
+    and the journal is the writer's to lay). */
 export async function replay(
-  port: StoragePort,
+  port: Port,
   loaded: PersistedState,
   journal: Journal
-): Promise<PersistedState> {
+): Promise<PersistedState | null> {
   const out: PersistedState = { ...loaded }
   const writes: Promise<unknown>[] = []
-  const call = (method: string, arg: unknown) =>
-    (port as unknown as Record<string, (a: unknown) => Promise<unknown>>)[method](arg)
+  const sent: object[] = []
+  const call = (method: string, arg: object) => {
+    sent.push(arg)
+    return (port as unknown as Record<string, (a: unknown) => Promise<unknown>>)[method](arg)
+  }
   for (const [table, [put, del]] of Object.entries(ROWS) as [
     keyof typeof ROWS,
     readonly string[],
@@ -103,29 +113,34 @@ export async function replay(
   if (kept) {
     const settings = { ...kept }
     for (const k of SECRET_SETTING_KEYS) settings[k] = loaded.settings?.[k] ?? ''
-    writes.push(port.putSettings(settings))
+    writes.push(call('putSettings', settings))
     out.settings = settings
   }
   await Promise.allSettled(writes)
-  return out
+  return sent.some((arg) => port.refused?.(arg)) ? null : out
 }
 
 /** Lay the journal waiting over the copy, let it go, and answer what the
     start says of it once the week is in: only of an ask with no reply (its
     two chips, or what its tools were doing), or of a journal kept aside (its
     two chips, once). A journal kept aside 7 days goes. A storage that
-    refuses keeps the journal where it is; the start goes on. */
+    refuses keeps the journal where it is; the start goes on. `seat`: the
+    writer seat this tab took (task 77). A journal of another seat goes
+    unlaid; one whose writes the seat refused stays whole for the writer. */
 export async function lay(
-  port: StoragePort,
+  port: Port,
   loaded: PersistedState,
   say: (body: string) => ChatMessage,
-  offer: (body: string, choices: ChatChoice[]) => ChatMessage
+  offer: (body: string, choices: ChatChoice[]) => ChatMessage,
+  seat?: number
 ): Promise<{ loaded: PersistedState; lines: ChatMessage[] }> {
-  const [text, journal] = readJournal()
+  const [text, read] = readJournal()
+  const journal = read && journalFits(read, seat) ? read : null
   const now = Date.now()
   const list = asides()
-  if (text && !journal) list.push({ at: now, text })
+  if (text && !read) list.push({ at: now, text })
   const laid = journal ? await replay(port, loaded, journal) : loaded
+  if (!laid) return { loaded, lines: [] }
   const lines: ChatMessage[] = []
   /* a journal set aside here, or by a close since the last start, gets its
      line and the print of what its rows hold here now */
@@ -177,20 +192,23 @@ export async function lay(
     now, as a start lays it, so the way back the tap keeps holds the owner's
     last edits (browser rows 5b, 5c). Its ask goes with the copy the import
     replaces. Answers the copy as it now reads, or null with no journal of
-    this version waiting. */
+    this version and this tab's seat waiting (one of another seat goes), or
+    when the seat refused a write (the journal stays for the writer). */
 export async function layNow(
-  port: StoragePort,
-  copy: PersistedState
+  port: Port,
+  copy: PersistedState,
+  seat?: number
 ): Promise<PersistedState | null> {
   const [, journal] = readJournal()
   if (!journal) return null
-  const laid = await replay(port, copy, journal)
+  const laid = journalFits(journal, seat) ? await replay(port, copy, journal) : undefined
+  if (laid === null) return null
   try {
     localStorage.removeItem(JOURNAL_KEY)
   } catch {
     /* a storage that refuses: the import's drop takes it (journalReplaced) */
   }
-  return laid
+  return laid ?? null
 }
 
 const keepAsides = (list: Aside[]) =>

@@ -214,7 +214,8 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   them go, and a restore lands as the backup holds it, with those last edits kept in its way back. A
   reload or a navigation away during a model's reply says nothing of it and offers the command again
   at the next start, and a busy local model is said to have been retried only when a retry went out.
-  Keys and tokens stay out of what is kept.
+  Keys and tokens stay out of what is kept. With MEW open in more than one tab, the tab that writes
+  your week is the one that brings those last edits in.
 - On the desktop, MEW runs once. Opening it again while it sits in the tray (the Start menu, a
   shortcut, the Dock, or the installer's "run now") brings the running window forward, and your
   brain keeps one MEW reading and writing it.

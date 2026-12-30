@@ -363,6 +363,7 @@ import {
   CLOSE_ASIDE,
   CLOSE_ASK_GO,
   JOURNAL_KEY,
+  adoptJournal,
   asides,
   journalReplaced,
   journalSent,
@@ -463,6 +464,21 @@ function seatMovedAway(): void {
 }
 /** the seat's row in storage (startProfile), for the reads below */
 let seatStore: SeatStore | null = null
+/** the writer seat this tab took last (task 139: its close's journal
+    carries it, and only that seat lays a journal or adds to it) */
+let seatNo: number | undefined
+/** The seat's row, as startProfile uses it: a claim this tab wins makes the
+    journal the seat before it left this tab's, at once (adoptJournal) */
+function adopting(store: SeatStore): SeatStore {
+  return {
+    ...store,
+    async claim(expected, tab) {
+      const won = await store.claim(expected, tab)
+      if (won) adoptJournal((seatNo = won.n))
+      return won
+    },
+  }
+}
 /** this tab writes: it holds the seat, as far as it has heard, and its
     launch read has landed */
 const seated = () => !following && doorsOpen
@@ -624,8 +640,12 @@ const writeHooks: WriteHooks = {
   recovered: () => {},
   wrote: () => {},
   /* task 139: a later write outdates its row in a close's journal, and an
-     import or a wipe that lands takes a waiting journal with the copy */
-  sent: journalSent,
+     import or a wipe that lands takes a waiting journal with the copy. Only
+     a write this tab makes as the writer: a follower's goes nowhere, and
+     the journal's own writes leave it whole until its lay ends (#289) */
+  sent: (table, ids) => {
+    if (seated() && !journalDoor) journalSent(table, ids)
+  },
   replaced: journalReplaced,
 }
 const storage: SeatedWrites<StoragePort & BrainSyncStore> & { keeper: WriteKeeper } = keepWrites(
@@ -660,7 +680,9 @@ const leave = () => {
   leaving = true
   setTimeout(() => (leaving = false), 3_000)
 }
-const closeJournal = () => writeJournal(storage.keeper.pending(), closeAsk)
+const closeJournal = () => {
+  if (!following) writeJournal(storage.keeper.pending(), closeAsk, seatNo)
+}
 const heardJournal = (e: StorageEvent) => e.key === JOURNAL_KEY && journalWaits()
 const notifier = createNotifier() // native on the desktop shell, browser API on web (#168)
 const log = logger.withContext('store')
@@ -3999,7 +4021,7 @@ export const useMew = create<MewState>((set, get) => {
     if (!journalWaits()) return
     const { blocks, captures, chat, memory, settings } = get()
     const now = { blocks, captures, chat, memory, settings }
-    const laid = await (await closeReplay.load())?.layNow(journalPort, now)
+    const laid = await (await closeReplay.load())?.layNow(journalPort, now, seatNo)
     journalWaits()
     if (laid) set({ ...laid, settings: laid.settings ?? settings })
   }
@@ -7684,7 +7706,7 @@ export const useMew = create<MewState>((set, get) => {
     if (!waits && !asides().length) return { loaded, lines: [] }
     const chunk = await closeReplay.load()
     return chunk
-      ? chunk.lay(journalPort, loaded, mewMsg, choicesMsg)
+      ? chunk.lay(journalPort, loaded, mewMsg, choicesMsg, seatNo)
       : { loaded, lines: waits ? [reloadOffer(uid(), NOT_LOADED.closeEdits, nowFn())] : [] }
   }
   /* whenTurnSettles' waiters: each re-checks the gate when a turn settles, so a
@@ -11768,7 +11790,7 @@ export const useMew = create<MewState>((set, get) => {
         /* the seat row in the profile's storage decides who writes */
         seat = await claimSeat(name, events, {
           ...seatEnv(),
-          store: (seatStore = createSeatStore()),
+          store: (seatStore = adopting(createSeatStore())),
         })
       } catch (err) {
         /* storage's own failures are caught in claimSeat (n2r). Should
@@ -11776,7 +11798,9 @@ export const useMew = create<MewState>((set, get) => {
            neither Web Locks nor a channel: it writes only on a seat storage
            gave it, so a tab that claims after it stops its writes */
         log.warn('writer/claim', { note: 'this tab claims on the seat row alone' }, err)
-        seat = await claimSeat(name, events, { store: (seatStore ??= createSeatStore()) })
+        seat = await claimSeat(name, events, {
+          store: (seatStore ??= adopting(createSeatStore())),
+        })
       }
       if (typeof window !== 'undefined')
         window.addEventListener('pagehide', (e) => {
@@ -11836,6 +11860,9 @@ export const useMew = create<MewState>((set, get) => {
       const closed = importing
         ? (journalReplaced(), { loaded, lines: [] })
         : await layJournal(loaded)
+      /* the seat moved while it laid: the journal stays for the writer, and
+         the follower's read shows the week (#289 join) */
+      if (following) return
       loaded = closed.loaded
       /* PERF 3: what storage holds now, the base every later change is
          compared with (a restore or an import replaced the tables just
