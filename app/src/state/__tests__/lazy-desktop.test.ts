@@ -9,7 +9,15 @@
    result. Fixtures are neutral. */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { aiAdapterMock, brainMock, fakeDb, notifyMock, storageMock } from './storeHarness'
+import {
+  aiAdapterMock,
+  brainMock,
+  fakeDb,
+  notifyMock,
+  SHELL_HOOKS,
+  SHELL_MISSING,
+  storageMock,
+} from './storeHarness'
 
 vi.mock('../../adapters/storage', () => storageMock())
 vi.mock('../../adapters/notify', () => notifyMock())
@@ -247,44 +255,31 @@ describe('PERF 6 — the desktop calls, cold, inside the shell', () => {
     const d: Desktop = await import('../../adapters/desktop')
     chunk.failing = true
     await expect(d.desktopShellReady()).resolves.toBe(false)
-    /* the disk answers as one that did not answer: nothing written or read,
-       and a backup that may be there, so a caller keeps it */
-    await expect(d.writeBackup('{}')).resolves.toBeUndefined()
-    await expect(d.writeSafetyBackup(async () => '{}')).resolves.toBe(false)
-    await expect(d.writeRestoreSnapshot('{}')).resolves.toBe(false)
-    await expect(d.keepBackup('{}')).resolves.toBeNull()
-    await expect(d.hasBackup()).resolves.toBe(true)
-    await expect(d.readBackup()).resolves.toBeNull()
-    await expect(d.latestBackupDate()).resolves.toBeNull()
-    await expect(d.openBackupFolder()).resolves.toBeUndefined()
-    await expect(d.focusMainWindow()).resolves.toBeUndefined()
-    await expect(d.brainEndpoint()).resolves.toBeNull()
-    await expect(d.brainStatus()).resolves.toBeNull()
-    await expect(d.setCaptureHotkey('CmdOrCtrl+Shift+Space')).resolves.toBe(true)
-    await expect(d.updateTray('idle', 'MEW')).resolves.toBeUndefined()
-    await expect(d.setMcpServerEnabled(true)).resolves.toBeNull()
-    /* a call that passes the shell's error on rejects with the reload line,
-       and so does a read whose empty answer would mean "there is none" (a
-       way back gone): the caller keeps what it holds */
-    const refused = [
-      d.readRestoreSnapshot(),
-      d.readRestoreSnapshot('put-back'),
-      d.oauthLoopback(() => 'https://example.org'),
-      d.applyUpdate(),
-      d.mcpRespond('1', reply),
-      d.chatGptStatus(),
-      d.chatGptBegin({ redirectUri: 'r', stateValue: 's', nonce: 'n', challenge: 'c' }),
-      d.chatGptExchange({ code: 'c', clientId: null, redirectUri: 'r', verifier: 'v', nonce: 'n' }),
-      d.chatGptAccessToken(),
-      d.chatGptSignOut(),
-      d.openChatGptUsage(),
-      d.openClaudeSetup(),
-      d.claudeProbe(),
-      d.claudeStart('m', 'v', false),
-      d.claudeSend('1', 'hi'),
-      d.claudeStop('1'),
+    /* every call, by the harness's table (SHELL_MISSING, which store tests
+       build their missing shell from): the disk answers as one that did not
+       answer (nothing written or read, and a backup that may be there, so a
+       caller keeps it); a call that passes the shell's error on rejects with
+       the reload line, and so does a read whose empty answer would mean
+       "there is none" (a way back gone), so the caller keeps what it holds */
+    for (const [name, { args, answer }] of Object.entries(SHELL_MISSING)) {
+      const asked = (d[name as keyof Desktop] as (...a: unknown[]) => Promise<unknown>)(...args)
+      if (answer === 'reload') await expect(asked, name).rejects.toThrow(NOT_LOADED.desktop)
+      else await expect(asked, name).resolves.toBe(answer)
+    }
+    await expect(d.readRestoreSnapshot('put-back')).rejects.toThrow(NOT_LOADED.desktop)
+    /* the table names every call and every hook the facade has */
+    const helpers = [
+      'isTauri',
+      'backupPath',
+      'safetyBackupPath',
+      'restoreSnapshotPath',
+      'desktopShellReady',
+      'desktopShellLoaded',
     ]
-    for (const call of refused) await expect(call).rejects.toThrow(NOT_LOADED.desktop)
+    const fns = Object.keys(d).filter((k) => typeof d[k as keyof Desktop] === 'function')
+    expect(fns.filter((k) => !helpers.includes(k)).sort()).toEqual(
+      [...Object.keys(SHELL_MISSING), ...SHELL_HOOKS].sort()
+    )
     expect(NOT_LOADED.desktop).not.toMatch(NEGATION)
     expect(shell.written).toEqual([])
     expect(shell.invokes).toEqual([])

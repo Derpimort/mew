@@ -24,6 +24,7 @@ import {
   aiAdapterMock,
   brainMock,
   desktopMock,
+  desktopShellOut,
   fakeDb,
   freshStore,
   notifyMock,
@@ -61,10 +62,9 @@ const h = vi.hoisted(() => ({
   /* what the shell runs when the window closes: the store's backup flush
      (registered at its module init) and the outbox's */
   closers: [] as { dirty: () => boolean; flush: () => Promise<void> }[],
-  /* PERF 6: MEW's desktop side did not load at this start: the snapshot
-     read answers as the facade does then (lazy-desktop.test.ts pins it) */
+  /* PERF 6: MEW's desktop side did not load at this start: every call
+     answers as the facade does then (lazy-desktop.test.ts pins it) */
   shellOut: false,
-  notLoaded: '',
 }))
 const keptName = (n: number) => `mew-backup-kept-2026-06-10${n > 1 ? `-${n}` : ''}.json`
 const keptAt = (file: string) => {
@@ -136,49 +136,57 @@ vi.mock('../../adapters/brain/syncStore', async (importOriginal) => {
     },
   }
 })
-vi.mock('../../adapters/desktop', () => ({
-  ...desktopMock(),
-  isTauri: () => h.tauri,
-  setCaptureHotkey: async () => true,
-  restoreSnapshotPath: (which = 'restore') => `Documents/MEW/mew-backup-before-${which}.json`,
-  /* one file of each kind, replaced by the next; no disk on the web */
-  writeRestoreSnapshot: async (json: string, which = 'restore') => {
-    if (!h.tauri) return null
-    if (which === 'restore') {
-      h.calls.push('snapshot')
-      h.file = json
-    } else {
-      if (h.asideWriteFails) return false
-      h.calls.push('aside')
-      h.asideFile = json
-    }
-    return true
-  },
-  readRestoreSnapshot: async (which = 'restore') => {
-    if (h.tauri && h.shellOut) throw new Error(h.notLoaded)
-    return h.tauri ? (which === 'restore' ? h.file : h.asideFile) : null
-  },
-  desktopShellReady: async () => !(h.tauri && h.shellOut),
-  desktopShellLoaded: () => !(h.tauri && h.shellOut),
-  /* DS-1: mew-backup.json, or a kept copy by its name (the n-th is kept[n-1]) */
-  backupPath: (file = 'mew-backup.json') => `Documents/MEW/${file}`,
-  readBackup: async (file = 'mew-backup.json') =>
-    file === 'mew-backup.json' ? (h.readFails ? null : h.backup) : (h.kept[keptAt(file)] ?? null),
-  hasBackup: async (file = 'mew-backup.json') =>
-    file === 'mew-backup.json' ? h.backup !== null : h.kept[keptAt(file)] !== undefined,
-  keepBackup: async (json: string) => {
-    h.kept.push(json)
-    h.ops.push('keep')
-    return `Documents/MEW/${keptName(h.kept.length)}`
-  },
-  writeBackup: async (json: string) => {
-    h.backup = json
-    h.ops.push('write')
-  },
-  registerCloseFlush: (dirty: () => boolean, flush: () => Promise<void>) => {
-    h.closers.push({ dirty, flush })
-  },
-}))
+/* PERF 6: with h.shellOut on, the whole shell answers as the facade does
+   when MEW's desktop side did not load (SHELL_MISSING, pinned against the
+   facade by lazy-desktop.test.ts); otherwise the disk below answers */
+vi.mock('../../adapters/desktop', () =>
+  desktopShellOut(
+    {
+      ...desktopMock(),
+      isTauri: () => h.tauri,
+      setCaptureHotkey: async () => true,
+      restoreSnapshotPath: (which = 'restore') => `Documents/MEW/mew-backup-before-${which}.json`,
+      /* one file of each kind, replaced by the next; no disk on the web */
+      writeRestoreSnapshot: async (json: string, which = 'restore') => {
+        if (!h.tauri) return null
+        if (which === 'restore') {
+          h.calls.push('snapshot')
+          h.file = json
+        } else {
+          if (h.asideWriteFails) return false
+          h.calls.push('aside')
+          h.asideFile = json
+        }
+        return true
+      },
+      readRestoreSnapshot: async (which = 'restore') =>
+        h.tauri ? (which === 'restore' ? h.file : h.asideFile) : null,
+      /* DS-1: mew-backup.json, or a kept copy by its name (the n-th is kept[n-1]) */
+      backupPath: (file = 'mew-backup.json') => `Documents/MEW/${file}`,
+      readBackup: async (file = 'mew-backup.json') =>
+        file === 'mew-backup.json'
+          ? h.readFails
+            ? null
+            : h.backup
+          : (h.kept[keptAt(file)] ?? null),
+      hasBackup: async (file = 'mew-backup.json') =>
+        file === 'mew-backup.json' ? h.backup !== null : h.kept[keptAt(file)] !== undefined,
+      keepBackup: async (json: string) => {
+        h.kept.push(json)
+        h.ops.push('keep')
+        return `Documents/MEW/${keptName(h.kept.length)}`
+      },
+      writeBackup: async (json: string) => {
+        h.backup = json
+        h.ops.push('write')
+      },
+      registerCloseFlush: (dirty: () => boolean, flush: () => Promise<void>) => {
+        h.closers.push({ dirty, flush })
+      },
+    },
+    () => h.tauri && h.shellOut
+  )
+)
 vi.mock('../../adapters/notify', () => notifyMock())
 vi.mock('../../adapters/brain/gbrainHttp', () => {
   /* the server's clock: never twice the same instant */
@@ -383,7 +391,6 @@ beforeEach(() => {
   h.backup = null
   h.readFails = false
   h.shellOut = false
-  h.notLoaded = NOT_LOADED.desktop
   h.kept = []
   h.ops = []
   setBrainRecords(true)
