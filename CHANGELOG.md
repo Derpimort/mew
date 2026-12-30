@@ -52,6 +52,15 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   "is a 90-minute focus block better?" gets a straight answer either way, and a keyed answer that
   quotes one of those papers links it under the reply. OpenAI replies get room for 4,096 tokens so a searched answer
   finishes, and the morning brief's follow-through footnote now quotes what its study found.
+- MEW picks the day when you leave it open. Ask for three sessions of personal time and they land
+  on three days, inside your weekly cap whenever the days ahead have room. Placement follows
+  your planner rules: a block lands near its usual time, starts inside its window, work after the
+  time you stop work ranks low, and a day behind its daily floor comes first. When a pick goes past
+  a cap or outside a window, MEW says so and puts the best slot your rules are happy with one tap
+  away, with a preview. When a time you name lands on flexible work you rank higher, that block
+  keeps its time, MEW says why ("personal time comes before paperwork in your priorities"), and
+  offers to move the new block, drop the other, or keep both. A day MEW picks is always a new
+  session; name the day to re-plan a block that is already on the week.
 
 ### Changed
 
@@ -145,6 +154,9 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   module had names that differed only in case, which those systems read as one file, so the data
   module is now `nowPanelModel.ts`. A new lint check fails whenever two names in one folder differ
   only in case, so Linux CI catches this before a desktop build does.
+- The end-to-end test that closes the day picker by pressing empty dial space now finds that space
+  from the page itself. The Focus view's day list had moved under the fixed spot it used to press,
+  so the test failed though a press anywhere outside the picker still closes it.
 
 ## [2026.12.0] — 2026-12-29
 
