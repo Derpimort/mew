@@ -346,8 +346,12 @@ export function FocusOrbit({
       : `${base}px`
 
   /* today's all-day entries (#27): pill badges above the centre, never wedges.
-     A crowded day shows BADGE_MAX and "+N more" until opened (per day). */
-  const badges = dialBadges(blocks, viewDayKey)
+     A crowded day shows BADGE_MAX and "+N more" until opened (per day). The
+     list holds between renders (PERF 13), so DialOverlay keeps its observers
+     while the badges are the same. viewDayKey derives from the clock read,
+     as for `vis` above. */
+  // eslint-disable-next-line react-hooks/preserve-manual-memoization -- deps derive from a non-reactive clock read; manual memo is intentional
+  const badges = useMemo(() => dialBadges(blocks, viewDayKey), [blocks, viewDayKey])
   const [badgesOpenDay, setBadgesOpenDay] = useState<string | null>(null)
   const badgeView = badgeRow(badges, badgesOpenDay === viewDayKey)
   const badgeIds = badgeView.shown.map((b) => b.id)
