@@ -453,7 +453,9 @@ impl ChatGptService {
     /// to three calls to OpenAI (see `HttpLimits`), and a sign-in or a renewal still running
     /// sees the count move and saves nothing when it ends. The access token in memory goes
     /// now if the lock is free, and otherwise on the next call under it. The revoke is the
-    /// remote half, best effort, bounded by `HttpLimits::total`.
+    /// remote half, best effort: the answer waits up to `REVOKE_WAIT` for it. Past that the
+    /// answer says `remote_revoked: false`, true at that moment, and the revoke goes on in
+    /// the background within `HttpLimits::total`. It writes nothing anywhere.
     pub async fn sign_out(&self) -> Result<SignOutResult, ServiceError> {
         self.sign_outs.fetch_add(1, Ordering::SeqCst);
         let credentials = self.load().ok().flatten();
@@ -464,16 +466,24 @@ impl ChatGptService {
         cleared?;
         let mut remote_revoked = false;
         if let (Some(credentials), Some(client)) = (credentials, self.http.as_ref()) {
-            remote_revoked = client
+            let revoke = client
                 .post(&self.endpoints.revoke)
                 .form(&[
                     ("token", credentials.refresh_token.as_str()),
                     ("token_type_hint", "refresh_token"),
                     ("client_id", credentials.client_id.as_str()),
                 ])
-                .send()
-                .await
-                .is_ok_and(|response| response.status().is_success());
+                .send();
+            let revoking = tokio::spawn(async move {
+                revoke
+                    .await
+                    .is_ok_and(|response| response.status().is_success())
+            });
+            /* at the bound the handle is dropped, which leaves the task running */
+            remote_revoked = matches!(
+                tokio::time::timeout(REVOKE_WAIT, revoking).await,
+                Ok(Ok(true))
+            );
         }
         Ok(SignOutResult { remote_revoked })
     }
