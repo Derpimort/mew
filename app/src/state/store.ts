@@ -413,6 +413,62 @@ let importing = false
    import answered, or the put-back's mark says landed), so an import that
    stopped short leaves it as it was */
 let importUnshown = false
+/* Task 171 (C): from an import's start until the hydrate that shows its
+   tables, the settings the store holds are the ones the import replaces,
+   and a whole-settings write would put them back over the imported row.
+   While this window is open:
+   - a settings write is kept as what it changed (`patch`, against the
+     settings when the window opened), and the hydrate lays it on the row it
+     reads, once (holdLaid): the imported settings stand, with the change;
+   - the tick's passes wait (a nudge's mark, a series fill, a fold), and a
+     calendar tap waits for `shown`;
+   - a calendar pull lands nothing, and a sync waits: one runs once the
+     import is on screen, on its calendars (`sync`). */
+type LandingHold = {
+  base: Settings
+  patch: Partial<Record<keyof Settings, unknown>>
+  sync: boolean
+  shown: Promise<void>
+  show: () => void
+}
+let landingHold: LandingHold | null = null
+/* read through a call, past an await that may have opened it */
+const holdNow = (): LandingHold | null => landingHold
+/* every window opened so far: a pull begun before one lands nothing */
+let landings = 0
+/** An import is about to replace the tables: the window opens. */
+function holdForImport() {
+  if (landingHold) return
+  landings++
+  let show = () => {}
+  const shown = new Promise<void>((r) => (show = r))
+  landingHold = { base: useMew.getState().settings, patch: {}, sync: false, shown, show }
+}
+/** A whole-settings write while the window is open: kept as its change. */
+function heldSettings(st: Settings): boolean {
+  const h = landingHold
+  if (!h) return false
+  for (const k of new Set([...Object.keys(h.base), ...Object.keys(st)]) as Set<keyof Settings>)
+    if (st[k] !== h.base[k]) h.patch[k] = st[k]
+    else delete h.patch[k]
+  return true
+}
+/** The window closes on `settings` (the imported row, or the store's own
+    when the import did not land): what was written meanwhile, laid on. */
+function holdLaid(settings: Settings): { settings: Settings; laid: boolean; sync: boolean } {
+  const h = landingHold
+  if (!h) return { settings, laid: false, sync: false }
+  landingHold = null
+  h.show()
+  const keys = Object.keys(h.patch) as (keyof Settings)[]
+  if (!keys.length) return { settings, laid: false, sync: h.sync }
+  const out = { ...settings } as Record<string, unknown>
+  for (const k of keys) {
+    if (h.patch[k] === undefined) delete out[k]
+    else out[k] = h.patch[k]
+  }
+  return { settings: out as unknown as Settings, laid: true, sync: h.sync }
+}
 const LATEST_FILE = 'mew-backup.json'
 const fileOf = (where: string) => where.slice(where.lastIndexOf('/') + 1)
 /* the door posts its own lines; the store hands in its poster once it exists.
@@ -496,7 +552,7 @@ async function saveMachineSettings(
   ] as const)
     if (key in patch && patch[key] === undefined) delete settings[key]
   useMew.setState({ settings })
-  await storage.putSettings(settings)
+  if (!heldSettings(settings)) await storage.putSettings(settings)
   return settings
 }
 
@@ -2807,7 +2863,17 @@ export const useMew = create<MewState>((set, get) => {
   /* PERF 11: each write below queues its backup through the keeper's hook
      (writeHooks.wrote), so a change that writes nothing queues none */
   const persistSettings = (st: Settings) => {
-    storage.putSettings(st).catch(() => {})
+    if (!heldSettings(st)) storage.putSettings(st).catch(() => {})
+  }
+  /** Task 171 (C): an import that did not land: the window closes on the
+      store's own settings, with what was written meanwhile */
+  function holdReleased() {
+    const held = holdLaid(get().settings)
+    if (held.laid) {
+      set({ settings: held.settings })
+      persistSettings(held.settings)
+    }
+    if (held.sync) void get().syncNow()
   }
   const persistCaptures = (cs: Capture[]) => {
     seedMayGo()
@@ -2897,6 +2963,8 @@ export const useMew = create<MewState>((set, get) => {
     missing: string,
     onCard = false
   ) => {
+    /* task 171 (C): a tap while an import lands acts on its tables */
+    if (landingHold) await landingHold.shown
     const ready = calendarLive.ready()
     if (ready) return void (await act(ready))
     /* a card tap: the card's controls wait with it (round 3) */
@@ -3310,10 +3378,12 @@ export const useMew = create<MewState>((set, get) => {
         if (kept) await records.planPutBack(id, snap.memory, snap.times!)
         await whileLanding(async () => {
           try {
+            holdForImport()
             await storage.importJson(snap.json, { putBack: id })
           } catch (err) {
             /* a cut can come after the import's commit: its mark tells */
             if ((await storage.putBackLanded?.().catch(() => null)) !== id) {
+              holdReleased()
               /* letting the plan go can fail with the import (one database):
                  then the resume's own answer, one line and a try a minute
                  later, lets it go, so the brain's lane runs again */
@@ -3465,7 +3535,13 @@ export const useMew = create<MewState>((set, get) => {
        hydrate after it makes the restored rows the base persistBlocks
        compares with */
     return whileLanding(async () => {
-      const report = await storage.importJson(json, opts.restore ? { restore: true } : undefined)
+      holdForImport()
+      const report = await storage
+        .importJson(json, opts.restore ? { restore: true } : undefined)
+        .catch((err: unknown) => {
+          holdReleased()
+          throw err
+        })
       importUnshown = true
       await landImport(owed)
       return report
@@ -10902,6 +10978,9 @@ export const useMew = create<MewState>((set, get) => {
          compared with (a restore or an import replaced the tables just
          before this load, so its full write is already done) */
       blocksStored(loaded.blocks)
+      /* task 171 (C): the tables an import landed: the settings written
+         while it landed are laid on its row (holdLaid, below) */
+      const showsImport = importUnshown
       importUnshown = false // the tables on screen now are storage's
       /* a fresh profile: the seed loads in its own chunk (PERF 1) */
       const fresh = loaded.blocks.length === 0 && loaded.memory.length === 0
@@ -10962,6 +11041,8 @@ export const useMew = create<MewState>((set, get) => {
         const chatTotal = await storage.countChat().catch(() => loaded.chat.length)
         // merge so settings keys added in newer versions (pet, themeMode, …) backfill
         let settings = { ...DEFAULT_SETTINGS, ...(loaded.settings ?? {}) }
+        const held = showsImport ? holdLaid(settings) : null
+        if (held) settings = held.settings
         /* the persisted dedupe keys come back before the first tick — a brief
            that fired this morning must not fire again (#285). One heal: a
            ritual that fired INTO the quiet-hours queue dies with the queue on
@@ -11022,7 +11103,9 @@ export const useMew = create<MewState>((set, get) => {
         })
         if (swept.adopted || swept.relinked || healed.healed || filled.added.length)
           persistBlocks(filled.blocks)
-        if (filled.changed) persistSettings(settings)
+        if (filled.changed || held?.laid) persistSettings(settings)
+        /* a sync asked while the import landed runs once, on its calendars */
+        if (held?.sync) void get().syncNow()
         /* task 103: the week as stored meets the rulebook (no undo reaches
            across a start) */
         relabelLifeNow()
@@ -11148,6 +11231,8 @@ export const useMew = create<MewState>((set, get) => {
 
     tick() {
       if (get().openFailed) return // nothing to tick until the copy opens (M5)
+      /* task 171 (C): an import is landing: the passes wait for its tables */
+      if (landingHold) return
       const prevDay = get().lastTickDay
       const nowMs = nowFn()
       const todayKey = dayKey(new Date(nowMs))
@@ -13513,7 +13598,13 @@ export const useMew = create<MewState>((set, get) => {
         st.settings.calendars.filter((c) => c.kind === 'live' && c.provider === 'google')
       let live = liveIn(s)
       if (!live.length || s.syncing || !s.settings.googleClientId.trim()) return
+      /* task 171 (A): an import is landing: one sync runs once it is shown */
+      if (landingHold) return void (landingHold.sync = true)
       set({ syncing: true })
+      /* a pull computed before an import landed lands nothing; one more
+         sync runs on the imported tables */
+      const landed = landings
+      let pullStale = false
       /* the pull's before-snapshot for rescue detection (#286) — captured the
          moment the pull commits (runSync's one setBlocks), so a user turn that
          lands mid-await can never smear the diff. Null ⇒ the pull changed
@@ -13548,6 +13639,7 @@ export const useMew = create<MewState>((set, get) => {
           dismissed: dismissedSet,
           getBlocks: () => get().blocks,
           setBlocks: (blocks) => {
+            if (landingHold || landed !== landings) return void (pullStale = true)
             prePull ??= get().blocks
             set({ blocks })
             /* the rows a pull removed leave storage with this write */
@@ -13595,6 +13687,11 @@ export const useMew = create<MewState>((set, get) => {
            (#286); on success this posts right after the arrival line */
         if (prePull) offerRescues(prePull)
         set({ syncing: false })
+        if (pullStale) {
+          const hold = holdNow()
+          if (hold) hold.sync = true
+          else void get().syncNow()
+        }
       }
     },
 
