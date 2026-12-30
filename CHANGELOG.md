@@ -100,6 +100,12 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   copied profile takes its own device id once it sees the other copy writing, so both machines' days
   reach the brain. A restore says when the brain's pages match the backup. With your own gbrain connected, MEW asks once
   whether to keep memory there.
+- On desktop, Model access → My plan can run MEW through your installed Claude Code, signed in by you.
+  MEW tools still go through the same confirmed actions, and Stop leaves completed changes in place.
+  The Web research switch decides whether Claude Code may search the web; with it on, MEW asks for
+  general searches, up to three a turn, and lists the pages under the reply. The card offers its
+  models once Claude Code is ready, says where to install it and which command updates it or signs
+  it in, and checks again when you come back to MEW.
 
 ### Use your ChatGPT plan
 
@@ -157,6 +163,10 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
 - The end-to-end test that closes the day picker by pressing empty dial space now finds that space
   from the page itself. The Focus view's day list had moved under the fixed spot it used to press,
   so the test failed though a press anywhere outside the picker still closes it.
+- MEW's live brain tests now run in CI. A new job builds the pinned gbrain and starts a fresh brain
+  for each live test file, so the move, the outbox, the reconcile, the records and the round trip
+  are proven on every pull request that changes the brain code, and by hand on any branch. The job
+  fails if a test skips, so a missing brain cannot pass for a green one.
 
 ## [2026.12.0] — 2026-12-29
 

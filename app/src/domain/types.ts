@@ -601,7 +601,9 @@ export interface Settings {
      sources under the reply. The searches run at the user's provider, billed
      to their key per search plus the tokens the results add. 'off' sends no
      search tool. Local and keyless turns
-     answer from the built-in evidence table either way. */
+     answer from the built-in evidence table either way. On the Claude plan
+     (ACCESS 2) it decides whether the installed Claude Code gets its own
+     WebSearch tool; those searches count toward the owner's plan. */
   webResearch: 'on' | 'off'
   /** ACCESS: use the owner's provider key or their existing plan sign-in. */
   modelAccess: 'key' | 'plan'
@@ -609,7 +611,6 @@ export interface Settings {
   chatgptPlanModel: string
   /** The desktop loopback tool listener; no bearer is valid until MEW mints one. */
   mcpServer: boolean
-  planWebSearch: boolean
 }
 
 /* The Rive "PixieMachine" input contract — PRD §6. The placeholder SVG and the
@@ -851,5 +852,4 @@ export const DEFAULT_SETTINGS: Settings = {
   claudePlanModel: 'sonnet',
   chatgptPlanModel: 'gpt-5.4',
   mcpServer: true,
-  planWebSearch: true,
 }
