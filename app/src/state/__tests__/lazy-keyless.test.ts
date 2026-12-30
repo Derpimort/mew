@@ -226,6 +226,77 @@ describe("PERF 8 — the keyless floor's chunk, cold", () => {
     expect(hasFiles()).toBe(false)
   })
 
+  /* reviewer-gate on #339 (B1), with #326's m8 helper: a keyed owner whose
+     model fails while the floor is out reads the reload line and the model's
+     own part, and no line says it was handled */
+  it("(f) keyed, the model out of reach and the chunk out: the reload line, and the model's note claims nothing handled", async () => {
+    const { useMew, say, added } = await boot(
+      () => {
+        throw new Error('chunk load failed')
+      },
+      {
+        settings: { modelLocation: 'remote', remoteProvider: 'anthropic', anthropicKey: 'sk-test' },
+      }
+    )
+    await say(TWO)
+    expect(added()).toEqual([])
+    const chat = useMew.getState().chat
+    expect(chat.slice(-2).map((m) => [m.role, m.body])).toEqual([
+      ['nudge', NOT_LOADED.keyless],
+      ['mew', '(the model was busy just now.)'],
+    ])
+    expect(chat.filter((m) => /handled/i.test(m.body))).toEqual([])
+    expect(chat.at(-2)!.actions!.map((a) => a.label)).toEqual(['reload MEW'])
+  })
+
+  /* the same note, per class: each line is the handled form's own part */
+  it.each([
+    [
+      'a rejected key',
+      { statusCode: 401 },
+      '(your API key was rejected — open Settings to check it.)',
+    ],
+    [
+      'an unknown model',
+      { statusCode: 404 },
+      '(that model was out of reach — check the model name in Settings.)',
+    ],
+    ['a refused request', { statusCode: 400 }, '(the model rejected that request.)'],
+    ['a busy local model', { statusCode: 503 }, '(the local model was busy, also after a retry.)'],
+    [
+      'a dropped reply',
+      { name: 'AI_APICallError', statusCode: 200, isRetryable: true },
+      '(the connection to the model hiccuped.)',
+    ],
+    ['an unknown failure', {}, '(the model was out of reach just now.)'],
+    [
+      "a transport's own line",
+      { mewNote: 'Sign in to the model app.' },
+      '(Sign in to the model app.)',
+    ],
+  ])('(f) %s, with the chunk out: the reload line, then that note', async (_name, fields, note) => {
+    const { useMew, say, added } = await boot(
+      () => {
+        throw new Error('chunk load failed')
+      },
+      { settings: { modelLocation: 'local' } }
+    )
+    scriptedModel.midTurn = () => {
+      throw Object.assign(new Error('model failed'), fields)
+    }
+    await say(TWO)
+    expect(added()).toEqual([])
+    const tail = useMew
+      .getState()
+      .chat.slice(-2)
+      .map((m) => [m.role, m.body])
+    expect(tail).toEqual([
+      ['nudge', NOT_LOADED.keyless],
+      ['mew', note],
+    ])
+    expect(note).not.toMatch(NEGATION)
+  })
+
   /* reviewer-gate on #339 (B2): a same-day chip whose reply the floor reads */
   it('(g) keyless, a same-day chip tapped while the chunk is out: the tap line, the chip stays ready and the week as it is; tapped again once the floor is in, it acts once', async () => {
     /* the start's ask and the tap's ask fail; the next one brings the chunk */

@@ -41,6 +41,7 @@ import { runTool } from '../../adapters/model/tools'
 const pristine = useMew.getState()
 const TUE = (h: number, m = 0) => new Date(2026, 5, 9, h, m) // Tuesday, June 9
 const TODAY = '2026-06-09'
+const TOMORROW = '2026-06-10'
 
 let n = 0
 const rule = (kind: PrefPayload['kind'], match: string, spec: PrefSpec): MemoryEvent => ({
@@ -287,11 +288,12 @@ describe('round-299 R3: the pass says what it moved, with one tap that puts it b
     await flush()
   }
 
-  it('at the start: one line names what moved and how many; "put them back" makes them work, as the owner\'s', async () => {
+  it('at the start: one line names the rule words and the titles that moved; "put them back" makes them work, as the owner\'s', async () => {
     await boot(TUE(9, 40), RULES(), DAY())
     expect(lifeLine().map((m) => m.body)).toEqual([
-      /* the house's short list (#90) */
-      'I count paperwork, gaming and 2 more apart from work now: 4 blocks.',
+      /* the rule words as the house's short list (#90), then the titles
+         that moved: up to three, then how many more (task 145) */
+      'I count paperwork, gaming and 2 more apart from work now: paperwork, Gaming, partner time and 1 more block.',
     ])
     expect(lifeLine()[0].choices!.map((c) => c.label)).toEqual(['put them back'])
     await pick('life-back')
@@ -302,7 +304,7 @@ describe('round-299 R3: the pass says what it moved, with one tap that puts it b
       'Evening float': 'work',
     })
     expect(chat().at(-1)!.body).toBe(
-      'Put back: 4 blocks count as work again, and keep that tag as yours.'
+      'Put back: paperwork, Gaming, partner time and 1 more block count as work again, and keep that tag as yours.'
     )
     /* past the undo's reach, the next pass leaves them, and says nothing */
     await say('thanks')
@@ -316,7 +318,7 @@ describe('round-299 R3: the pass says what it moved, with one tap that puts it b
     expect(lifeLine()).toEqual([])
     await say('at least 3h of gaming a week')
     expect(tagOf('Gaming')).toBe('private')
-    expect(chat().at(-1)!.body).toBe('I count gaming apart from work now: 1 block.')
+    expect(chat().at(-1)!.body).toBe('I count gaming apart from work now: Gaming.')
     tick(TUE(10, 30))
     expect(lifeLine()).toHaveLength(1)
   })
@@ -429,5 +431,89 @@ describe('a block the owner tagged by hand keeps its tag', () => {
       ['b-gaming', 'work', 'owner'],
       ['b-gaming-late', 'work', 'owner'],
     ])
+  })
+})
+
+describe('task 145: the life line and its put-back name the titles that moved', () => {
+  const lifeLine = () => chat().filter((m) => /apart from work now/.test(m.body))
+  const pick = async (id: string) => {
+    const msg = chat().find((m) => m.choices?.some((c) => c.id === id))!
+    await useMew.getState().pickChoice(msg.id, id)
+    await flush()
+  }
+  const TRAINING = (): Block[] => [
+    block('Security training', 9 * 60, 10 * 60),
+    block('Training plan for new hires', 10 * 60, 11 * 60),
+    block('Exercise the release checklist', 11 * 60, 12 * 60),
+    block('Run payroll', 13 * 60, 14 * 60),
+    block('leg training', 17 * 60, 18 * 60),
+  ]
+
+  it('a rule of the same word names only what it moved: the near misses stay work and go unnamed', async () => {
+    await boot(TUE(9, 40), [], TRAINING())
+    await say('at least 2h of training a week')
+    expect(lifeLine().map((m) => m.body)).toEqual([
+      'I count training apart from work now: leg training.',
+    ])
+    expect(tagOf('Security training')).toBe('work')
+    expect(tagOf('Training plan for new hires')).toBe('work')
+    await pick('life-back')
+    expect(chat().at(-1)!.body).toBe(
+      'Put back: leg training counts as work again, and keeps that tag as yours.'
+    )
+    expect(tagOf('leg training')).toBe('work')
+  })
+
+  it('a title several blocks hold is named once, with how many', async () => {
+    const tomorrow = { dayKey: TOMORROW }
+    await boot(
+      TUE(9, 40),
+      [],
+      [...DAY(), block('Gaming', 17 * 60, 17 * 60 + 45, { id: 'b-gaming-2', ...tomorrow })]
+    )
+    await say('at least 3h of gaming a week')
+    expect(chat().at(-1)!.body).toBe('I count gaming apart from work now: Gaming (2 blocks).')
+    await pick('life-back')
+    expect(chat().at(-1)!.body).toBe(
+      'Put back: Gaming (2 blocks) count as work again, and keep that tag as yours.'
+    )
+  })
+
+  it('three titles are all named', async () => {
+    await boot(
+      TUE(9, 40),
+      RULES(),
+      DAY().filter((b) => b.title !== 'Evening float')
+    )
+    expect(lifeLine().map((m) => m.body)).toEqual([
+      'I count paperwork, gaming and partner time apart from work now: paperwork, Gaming and partner time.',
+    ])
+  })
+
+  it('the put-back names only what it puts back: a block the owner tagged since keeps its tag and goes unnamed', async () => {
+    await boot(TUE(9, 40), RULES(), DAY())
+    await runTool('edit_block', { query: 'Gaming', tag: 'health' }, makeExecutor())
+    await pick('life-back')
+    expect(chat().at(-1)!.body).toBe(
+      'Put back: paperwork, partner time and Evening float count as work again, and keep that tag as yours.'
+    )
+    expect(tagOf('Gaming')).toBe('health')
+  })
+
+  it('past three titles, the line says how many blocks more (blocks, not titles)', async () => {
+    await boot(TUE(9, 40), RULES(), [
+      ...DAY(),
+      block('paperwork', 15 * 60, 16 * 60, { id: 'b-paperwork-2', dayKey: TOMORROW }),
+      block('Gaming', 16 * 60, 16 * 60 + 45, { id: 'b-gaming-2', dayKey: TOMORROW }),
+      block('gaming night', 21 * 60 + 30, 22 * 60),
+      block('Evening float', 20 * 60 + 30, 21 * 60 + 15, { id: 'b-float-2', dayKey: TOMORROW }),
+    ])
+    expect(lifeLine().map((m) => m.body)).toEqual([
+      'I count paperwork, gaming and 2 more apart from work now: paperwork (2 blocks), Gaming (2 blocks), partner time and 3 more blocks.',
+    ])
+    await pick('life-back')
+    expect(chat().at(-1)!.body).toBe(
+      'Put back: paperwork (2 blocks), Gaming (2 blocks), partner time and 3 more blocks count as work again, and keep that tag as yours.'
+    )
   })
 })

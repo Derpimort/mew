@@ -358,6 +358,22 @@ describe('(3b) a length after a resize verb, a range after "from"', () => {
     }
   )
 
+  /* reviewer-mem on #326, round 4 (m7 and the guard's row): after a resize
+     verb, an hour of 13 to 23 after "to" is a clock, a clock after "from"
+     opens a range, and a length after "from" is the one it had */
+  it.each([
+    ['change focus to 14h30', 870, 930],
+    ['change focus to 14:30h', 870, 930],
+    ['change focus from 9h30 to 11h30', 570, 690],
+    ['set focus from 2h to 1h30', 780, 870],
+  ])('"%s": Focus runs %i–%i', async (line, start, end) => {
+    await boot(WED(8, 30), [desk, focus])
+    await say(line)
+    const b = useMew.getState().blocks.find((x) => x.id === 'focus')!
+    expect([b.startMin, b.endMin]).toEqual([start, end])
+    expect(fresh()).toEqual([])
+  })
+
   it('"block focus from 9h30 to 11h30": 9:30–11:30 today', async () => {
     await boot()
     await say('block focus from 9h30 to 11h30')
