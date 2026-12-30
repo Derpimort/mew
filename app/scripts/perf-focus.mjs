@@ -24,8 +24,8 @@ const layoutsSoFar = async () =>
   (await cdp.send('Performance.getMetrics')).metrics.find((item) => item.name === 'LayoutCount')
     ?.value ?? 0
 /** Resolve once nothing is on its way: no request in flight, the fonts
-    loaded, and two frames in a row that lay nothing out. Throws, naming what
-    still moves, when the page does not settle. */
+    loaded, and two frames in a row that lay nothing out with no request in
+    flight. Throws, naming what still moves, when the page does not settle. */
 async function settled() {
   const start = Date.now()
   while (inFlight > 0 || !(await page.evaluate(() => document.fonts.status === 'loaded'))) {
@@ -41,7 +41,8 @@ async function settled() {
       () => new Promise((resolve) => requestAnimationFrame(() => setTimeout(resolve, 0)))
     )
     const now = await layoutsSoFar()
-    quiet = now === last ? quiet + 1 : 0
+    /* a request that starts during the frames resets the count too */
+    quiet = now === last && inFlight === 0 ? quiet + 1 : 0
     last = now
   }
 }
@@ -190,20 +191,33 @@ await page.mouse.move(arcPoints[0].x, arcPoints[0].y)
    caused. So the clocks pause, and the sweep waits until that frame and
    anything else on its way has landed: no request in flight (a chunk or a
    font that lands lays out what it brings), the fonts loaded, and two frames
-   in a row that lay nothing out. The bound stays 0. */
+   in a row that lay nothing out. The bound stays 0.
+   The wait has a deadline: the clock writes once a second, so a write that
+   has not come in 3 s fails the proof by name, as does a dial with no time. */
 await page.evaluate(
-  () =>
-    new Promise((resolve) => {
+  (deadlineMs) =>
+    new Promise((resolve, reject) => {
+      const time = document.querySelector('.nx-time')
+      if (!time) {
+        reject(new Error('the dial shows no time (.nx-time) to wait on before the sweep'))
+        return
+      }
+      const late = setTimeout(() => {
+        written.disconnect()
+        reject(
+          new Error(
+            `the dial's time (.nx-time) was not written within ${deadlineMs} ms before the sweep`
+          )
+        )
+      }, deadlineMs)
       const written = new MutationObserver(() => {
+        clearTimeout(late)
         written.disconnect()
         resolve(undefined)
       })
-      written.observe(document.querySelector('.nx-time'), {
-        childList: true,
-        characterData: true,
-        subtree: true,
-      })
-    })
+      written.observe(time, { childList: true, characterData: true, subtree: true })
+    }),
+  3000
 )
 await page.evaluate(() => {
   window.__mewFocusPauseClock = true
