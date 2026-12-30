@@ -595,6 +595,10 @@ describe('MEMORY S4 — reconcile', () => {
     expect(activePrefsFrom(memory(), null)).toEqual([pref.pref])
     expect(onBrain(slug)).toMatchObject({ status: 'active', event: { id: pref.id } })
     expect(mewSaid(/^From your brain/)).toEqual([])
+    /* MEMORY S6: one line, and it says where the brain's pages stand */
+    expect(mewSaid(/^Restored —/).map((m) => m.body)).toEqual([
+      "Restored — the week, captures, chat, and memory are back. Your brain's pages for these records now match this backup. Keys stay per-device; check Settings if the brain needs one.",
+    ])
 
     /* the brain now holds what MEW holds: the next sync agrees */
     await nextSync()
@@ -617,6 +621,9 @@ describe('MEMORY S4 — reconcile', () => {
     await useMew.getState().importData(backup)
     await run(60_000)
     expect(onBrain(slug)).toMatchObject({ event: { pref: { value: 'starts 08:00' } } })
+    expect(mewSaid(/^Restored —/).map((m) => m.body)).toEqual([
+      "Restored — the week, captures, chat, and memory are back. Your brain's pages for these records follow as soon as it answers. Keys stay per-device; check Settings if the brain needs one.",
+    ])
 
     useMew.getState().updateSettings({ brainEnabled: true })
     await run(2_000)

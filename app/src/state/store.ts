@@ -9327,11 +9327,21 @@ export const useMew = create<MewState>((set, get) => {
       await storage.importJson(json)
       await get().hydrate()
       /* MEMORY S3: the brain gets the restored copy as new; nothing is retired */
-      if (brainRecordsOn()) await records.restored().catch(() => {})
+      const kept = brainRecordsOn()
+      if (kept) await records.restored().catch(() => {})
       get().tick()
+      /* MEMORY S6: where the brain keeps memory, say where its pages stand */
+      const status = kept ? brainRecordsStatus() : null
+      const brain = !status
+        ? ''
+        : status.phase === 'read-only'
+          ? ` Your brain holds memory from a newer MEW, so I keep this restore here until this app updates.`
+          : status.phase === 'kept' && status.waiting === 0
+            ? ` Your brain's pages for these records now match this backup.`
+            : ` Your brain's pages for these records follow as soon as it answers.`
       post([
         mewMsg(
-          `Restored — the week, captures, chat, and memory are back. Keys stay per-device; check Settings if the brain needs one.`
+          `Restored — the week, captures, chat, and memory are back.${brain} Keys stay per-device; check Settings if the brain needs one.`
         ),
       ])
     },
