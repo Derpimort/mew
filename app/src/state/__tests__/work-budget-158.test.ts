@@ -184,7 +184,7 @@ describe('task 158: a budget named for a tag counts the blocks that carry it', (
     const out = await runTool(
       'suggest_slots',
       { title: 'Gaming', tag: 'work', durationMin: 60 },
-      makeExecutor()
+      await makeExecutor()
     )
     expect(out).not.toContain('takes work past')
     expect(out).toMatch(/^Best slots for "Gaming", highest first: (today|tomorrow) /)

@@ -72,6 +72,8 @@ const desktopFake = {
   datedOwn: [] as (string | undefined)[],
   /* the next writeBackup fails (a disk that refuses the write) */
   writeFails: false,
+  /* while set, writeBackup waits for it: a write still on its way */
+  writeGate: null as Promise<void> | null,
   /* DS-1: the copies a declined offer keeps, and what the shell did in order */
   kept: [] as string[],
   keepRefuse: false, // models a disk that refuses the kept copy
@@ -82,6 +84,8 @@ const desktopFake = {
   safety: null as string | null,
   updateReady: null as ((v: string) => void) | null,
   applied: 0,
+  /* the shell's install rejects with this string, as Tauri's invoke does */
+  applyRejects: null as string | null,
   brain: null as { url: string; token: string } | null,
   brainLastBeat: null as string | null,
   brainReady: null as ((e: { url: string; token: string }) => void) | null,
@@ -99,6 +103,7 @@ const desktopFake = {
     this.dated = []
     this.datedOwn = []
     this.writeFails = false
+    this.writeGate = null
     this.kept = []
     this.keepRefuse = false
     this.readFails = false
@@ -108,6 +113,7 @@ const desktopFake = {
        the real listeners register once per app process and outlive any data
        wipe — the fake models that lifetime */
     this.applied = 0
+    this.applyRejects = null
     this.brain = null
     this.brainLastBeat = null
     this.trayPushes = []
@@ -241,6 +247,7 @@ vi.mock('../../adapters/desktop', () => ({
   /* one disk: what writeBackup puts is what readBackup reads next (DS-1);
      a dated copy alone leaves mew-backup.json as it is (ruling 7) */
   writeBackup: async (json: string, opts: { datedOnly?: boolean; own?: string } = {}) => {
+    if (desktopFake.writeGate) await desktopFake.writeGate
     if (desktopFake.writeFails) return false
     if (opts.datedOnly) {
       desktopFake.dated.push(json)
@@ -290,6 +297,7 @@ vi.mock('../../adapters/desktop', () => ({
   },
   applyUpdate: async () => {
     desktopFake.applied++
+    if (desktopFake.applyRejects) throw desktopFake.applyRejects
   },
   brainEndpoint: async () => desktopFake.brain,
   brainStatus: async () => desktopFake.brainLastBeat,
@@ -565,7 +573,7 @@ const askedChips = () => chat().filter((m) => (m.choices?.length ?? 0) > 0 && !i
     to place unasked land now on the owner's tap (PLANNER slice 6) */
 /** what the seeded Tuesday's morning proposes (it already holds a lunch) */
 const PROPOSED_SEED =
-  'Today fits with 6h to spare. A shape for today: breather 12:00–12:15 · dinner 19:00–20:00. Pick one and it lands; the day stays as it is until then.'
+  'Today has room: 6 hours free around your blocks. A shape for today: breather 12:00–12:15 · dinner 19:00–20:00. Pick one and it lands; the day stays as it is until then.'
 async function useTheDay() {
   const msg = chat().filter(isDayProposal).at(-1)!
   await useMew.getState().pickChoice(msg.id, 'day-use')
@@ -615,10 +623,11 @@ beforeEach(() => {
   vi.useFakeTimers()
 })
 afterEach(async () => {
-  /* the desktop shell flushes the pending backup on close (registerCloseFlush)
-     — model that lifecycle, so a backup timer armed in one scenario (e.g. the
-     boot brief's settings write, #285) can't leak a stale handle into the
-     next: useFakeTimers() discards pending timers but not the store's token */
+  /* the desktop shell flushes the pending backup on close (registerCloseFlush),
+     and waits for a write under way. A backup timer armed in one scenario
+     (e.g. the boot brief's settings write, #285) that useFakeTimers() discards
+     holds nothing back in the next: the store arms its timer afresh at each
+     ask (task 188), also while DS-1 holds the disk and the close writes none */
   for (const hook of closeFlushRef.all) if (hook.dirty()) await hook.flush().catch(() => {})
   vi.useRealTimers()
   brainFake.reset()
@@ -3142,6 +3151,23 @@ describe('desktop self-update', () => {
     expect(desktopFake.applied).toBe(1)
   })
 
+  /* task 188: apply_update hands the staged update over, so a failed install
+     leaves nothing staged; the next start's check offers it again (on
+     Windows, after the exit routine, that start is a restart at once) */
+  it('an install that fails names the reason and when the update comes back', async () => {
+    await fresh(TUE(9, 40))
+    desktopFake.applyRejects = 'the installer was blocked by the system'
+    desktopFake.updateReady?.('0.2.0')
+    const offer = nudges('update')[0]
+    useMew.getState().nudgeAction(offer.id, 'restart')
+    await vi.advanceTimersByTimeAsync(0)
+    expect(desktopFake.applied).toBe(1)
+    const line = chat().at(-1)!.body
+    expect(line).toBe(
+      'The update is on hold: the installer was blocked by the system. MEW keeps this version running and offers the update again at its next start.'
+    )
+  })
+
   it('announced before hydration, the offer waits for chat to exist', async () => {
     useMew.setState({ hydrated: false })
     desktopFake.updateReady?.('0.3.0')
@@ -3406,6 +3432,37 @@ describe('desktop backup & restore', () => {
     const resolved = chat().find((m) => m.id === offer.id)
     expect(resolved?.resolved).toBeTruthy()
     expect(useMew.getState().blocks.length).toBeGreaterThan(0) // seed stands
+  })
+
+  /* task 188 B2: the flush clears dirty as its write starts; an exit asked
+     while that write is on its way still waits for it to land */
+  it('a flush asked while a backup write is on its way answers after that write lands', async () => {
+    desktopFake.tauri = true
+    await fresh(TUE(9, 40))
+    await drain()
+    await vi.advanceTimersByTimeAsync(31_000) // the boot's own backup lands first
+    const backup = closeFlushRef.all[0] // the store's, registered at its module init
+    let land = () => {}
+    desktopFake.writeGate = new Promise<void>((resolve) => {
+      land = resolve
+    })
+    const before = desktopFake.written.length
+    await useMew.getState().speak('block 1h for spec review today at 15')
+    expect(backup.dirty()).toBe(true)
+    void backup.flush() // the window closes: the write starts, and waits at the disk
+    await drain()
+    expect(backup.dirty()).toBe(true) // a write on its way is still work
+    let answered = false
+    void backup.flush().then(() => {
+      answered = true
+    }) // the exit asks mid-write
+    await drain()
+    expect(answered).toBe(false)
+    land()
+    await drain()
+    expect(answered).toBe(true)
+    expect(desktopFake.written).toHaveLength(before + 1)
+    expect(backup.dirty()).toBe(false)
   })
 
   it('changes coalesce into one keys-stripped snapshot 30s later', async () => {
@@ -3827,10 +3884,15 @@ describe("DS-1: a seeded boot keeps the owner's backup", () => {
     const theirs = ownWeek()
     await seededBoot(theirs)
     const first = nudges('restore')[0]
-    /* the owner plans in the demo week without tapping, and closes MEW */
+    /* the owner plans in the demo week without tapping, and closes MEW: a
+       way out keeps a held disk as it is (task 188, one hold rule) */
     await say('block 1h for spec review today at 15')
     await closeWindow()
-    /* act: the offered backup is kept first, then this week is backed up */
+    expect(desktopFake.ops).toEqual([])
+    expect(useMew.getState().settings.backupHold).toBe('offer')
+    /* act, at the backup's 30 s timer: the offered backup is kept first, then
+       this week is backed up */
+    await vi.advanceTimersByTimeAsync(31_000)
     expect(desktopFake.kept).toEqual([theirs])
     expect(desktopFake.ops).toEqual(['keep', 'write'])
     expect(
@@ -6694,8 +6756,9 @@ describe('#293 — plan mode scenario picker', () => {
        (before, two "couldn't hold — the day is full" while 18:30–22:30 sat
        empty) and the day-load kindness line leads the reply. #116: the sixth
        has no hour left inside today's hours from 9:40, and it is never
-       back-filled into 8:00–9:00, which had already gone by. PLANNER slice 1:
-       it lands tonight past the usual end, tomorrow one tap away */
+       back-filled into 8:00–9:00, which had already gone by. Task 101: it
+       lands on the nearest day with room, tonight past the usual end one tap
+       away */
     expect(lastMsg().body).toMatch(
       /^that's \S+h of work against your usual \S+ — want me to keep it kind\?$/
     )
@@ -6709,15 +6772,23 @@ describe('#293 — plan mode scenario picker', () => {
         .getState()
         .blocks.filter((b) => b.title === 'reading time')
         .map((b) => [b.dayKey, b.startMin, b.endMin])
-    ).toEqual([[dayKey(TUE(9, 40)), 22 * 60 + 30, 23 * 60 + 30]])
+    ).toEqual([[addDaysKey(dayKey(TUE(9, 40)), 1), 12 * 60, 13 * 60]])
+    /* #292: the reply says the other option once, and the card names it */
     expect(
       chat().some((m) =>
-        m.body.includes('today 22:30–23:30 is held for reading time — past your usual 22:30;')
+        m.body.includes(
+          'Wednesday 12:00–13:00 is held for reading time — the nearest day with room; the other option is one tap away on screen'
+        )
       )
     ).toBe(true)
     expect(
       chat().some((m) =>
-        m.choices?.some((c) => c.appliesPreview && c.label.startsWith('tomorrow '))
+        m.body.includes('today 22:30–23:30 is the other option (past your usual 22:30)')
+      )
+    ).toBe(true)
+    expect(
+      chat().some((m) =>
+        m.choices?.some((c) => c.appliesPreview && c.label === 'today 22:30 instead')
       )
     ).toBe(true)
 

@@ -322,3 +322,182 @@ fn a_control_request_sent_as_text_reaches_claude_code_as_a_user_turn() {
         assert_eq!(turn.as_object().unwrap().len(), 3);
     }
 }
+
+/// Task 188: an exit asks the webview for the backup that waits first, and the children stop
+/// after its answer.
+#[test]
+fn an_exit_asks_for_the_backup_before_it_stops_the_children() {
+    use std::{
+        sync::{Arc, Mutex},
+        time::Duration,
+    };
+    let order = Arc::new(Mutex::new(Vec::new()));
+    let (asked, stopped) = (order.clone(), order.clone());
+    let flushed = exit_in_order(
+        move |answer| {
+            asked.lock().unwrap().push("ask");
+            answer.send(()).unwrap();
+            true
+        },
+        Duration::from_secs(3),
+        move || stopped.lock().unwrap().push("stop"),
+    );
+    assert!(flushed);
+    assert_eq!(*order.lock().unwrap(), ["ask", "stop"]);
+}
+
+/// The answer comes later, from another thread (the webview writing the backup), and the
+/// children stop once it has come.
+#[test]
+fn an_exit_waits_for_an_answer_that_takes_a_moment() {
+    use std::time::{Duration, Instant};
+    let started = Instant::now();
+    let mut stopped_after = None;
+    let flushed = exit_in_order(
+        |answer| {
+            std::thread::spawn(move || {
+                std::thread::sleep(Duration::from_millis(200));
+                let _ = answer.send(());
+            });
+            true
+        },
+        Duration::from_secs(10),
+        || stopped_after = Some(started.elapsed()),
+    );
+    assert!(flushed);
+    let stopped_after = stopped_after.expect("the children stopped");
+    assert!(stopped_after >= Duration::from_millis(200), "{stopped_after:?}");
+    assert!(stopped_after < Duration::from_secs(5), "{stopped_after:?}");
+}
+
+/// A webview that never answers holds the exit for the bound, and the children stop then.
+#[test]
+fn an_unanswered_ask_holds_the_exit_for_the_bound_alone() {
+    use std::{
+        sync::{Arc, Mutex},
+        time::{Duration, Instant},
+    };
+    // The sender stays held, unanswered, as the shell's ExitState holds it.
+    let kept = Arc::new(Mutex::new(None));
+    let holder = kept.clone();
+    let started = Instant::now();
+    let mut stopped = false;
+    let flushed = exit_in_order(
+        move |answer| {
+            *holder.lock().unwrap() = Some(answer);
+            true
+        },
+        Duration::from_millis(400),
+        || stopped = true,
+    );
+    let waited = started.elapsed();
+    assert!(!flushed);
+    assert!(stopped);
+    assert!(waited >= Duration::from_millis(400), "{waited:?}");
+    assert!(waited < Duration::from_secs(3), "{waited:?}");
+    assert!(kept.lock().unwrap().is_some());
+}
+
+/// With no webview to ask (or no flush asked for), the children stop at once.
+#[test]
+fn an_exit_with_nobody_to_ask_stops_the_children_at_once() {
+    use std::time::{Duration, Instant};
+    let started = Instant::now();
+    let mut stopped = false;
+    let flushed = exit_in_order(|_| false, Duration::from_secs(5), || stopped = true);
+    assert!(!flushed);
+    assert!(stopped);
+    assert!(started.elapsed() < Duration::from_secs(2));
+}
+
+/// Off Windows there is no job: MEW's own exit routes stop the children there.
+#[cfg(not(windows))]
+#[test]
+fn a_job_is_windows_only() {
+    assert!(KillOnClose::new().is_none());
+}
+
+/// Task 188: End task on MEW (or a crash, or an update's installer) closes MEW's job, and
+/// what the job holds ends with it: the child, and what the child started after it went in.
+#[cfg(windows)]
+#[test]
+fn closing_the_job_ends_the_child_and_what_it_started() {
+    use std::{
+        io::{BufRead, BufReader, Read, Write},
+        process::Stdio,
+        sync::mpsc,
+        time::Duration,
+    };
+    let directory = spaced_directory("job");
+    let fixture = directory.join("claude.cmd");
+    // cmd.exe waits for a line before it starts its long-lived grandchild, so the grandchild
+    // starts once cmd.exe is in the job (ping stands in for node, and holds stdout open).
+    std::fs::write(
+        &fixture,
+        "@echo off\r\necho ready\r\nset /p go=\r\nping -n 120 127.0.0.1\r\n",
+    )
+    .unwrap();
+    let job = KillOnClose::new().expect("Windows gives a job");
+    let mut child = agent_command(&fixture)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    assert!(job.adopt(&child), "the child went in the job");
+    let mut stdout = BufReader::new(child.stdout.take().unwrap());
+    let mut line = String::new();
+    while line.trim() != "ready" {
+        line.clear();
+        assert!(
+            stdout.read_line(&mut line).unwrap() > 0,
+            "the fixture ended early"
+        );
+    }
+    let mut stdin = child.stdin.take().unwrap();
+    stdin.write_all(b"go\r\n").unwrap();
+    stdin.flush().unwrap();
+    // A line after the go comes from the grandchild, so it is running now.
+    line.clear();
+    assert!(stdout.read_line(&mut line).unwrap() > 0, "ping never started");
+    drop(job);
+    // stdout reaches its end only when the grandchild has ended too.
+    let (done, ended) = mpsc::channel();
+    std::thread::spawn(move || {
+        let _ = stdout.read_to_end(&mut Vec::new());
+        let _ = done.send(());
+    });
+    assert!(
+        ended.recv_timeout(Duration::from_secs(10)).is_ok(),
+        "the grandchild outlived the job"
+    );
+    assert!(child.wait().is_ok());
+    drop(stdin);
+    std::fs::remove_dir_all(directory.parent().unwrap()).unwrap();
+}
+
+/// The brain sidecar is known by its process id alone: it goes in the job the same way.
+#[cfg(windows)]
+#[test]
+fn a_process_known_by_its_id_goes_in_the_job_too() {
+    use std::{
+        process::{Command, Stdio},
+        time::{Duration, Instant},
+    };
+    let job = KillOnClose::new().expect("Windows gives a job");
+    let mut child = Command::new("ping")
+        .args(["-n", "120", "127.0.0.1"])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    assert!(job.adopt_pid(child.id()), "the process went in the job");
+    assert!(matches!(child.try_wait(), Ok(None)), "ping ended early");
+    drop(job);
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while matches!(child.try_wait(), Ok(None)) {
+        assert!(Instant::now() < deadline, "the process outlived the job");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}

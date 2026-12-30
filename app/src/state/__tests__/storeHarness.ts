@@ -284,7 +284,10 @@ export const aiAdapterMock = () => ({
     The sample week's history carries their own ids, and the week no longer
     reads as the untouched seed: DS-1's print goes, as the first backup after
     the owner's change lets it go. The sample week itself never reaches a
-    brain, so a test of what a brain hears from history starts here. `db` is
+    brain, so a test of what a brain hears from history starts here. Its rows
+    keep the seed's exact shape, which task 185's start pass knows as
+    2026.9.0's sample history, so the profile carries the owner's word to
+    send that history too (`sampleSent`, as after "send them too"). `db` is
     the suite's in-memory database, which the next start reads. */
 export function ownersWeek(
   useMew: {
@@ -300,7 +303,8 @@ export function ownersWeek(
   )
   db.memory.clear()
   for (const e of own) db.memory.set(e.id, e)
-  const { seedPrint: _print, ...theirs } = settings
+  const { seedPrint: _print, ...rest } = settings
+  const theirs: Settings = { ...rest, sampleSent: true }
   db.settings = theirs
   useMew.setState({ memory: own, settings: theirs })
 }
