@@ -855,6 +855,7 @@ describe('DS-1: a seeded boot and the built-in brain, moved into already or not 
     await useMew.getState().speak('block 1h for spec review tomorrow at 15')
     await settle((ms) => vi.advanceTimersByTime(ms))
     await run(31_000) // the backup's 30 s timer: the offered backup is kept, the hold lifts
+    await vi.waitFor(() => expect(useMew.getState().settings.backupHold).toBeUndefined())
     expect(h.kept).toEqual([ownerBackup()])
     expect(useMew.getState().settings.backupHold).toBeUndefined()
     await run(120_000)
@@ -868,6 +869,7 @@ describe('DS-1: a seeded boot and the built-in brain, moved into already or not 
     await useMew.getState().speak('block 1h for spec review tomorrow at 15')
     await settle((ms) => vi.advanceTimersByTime(ms))
     await run(31_000) // the backup's 30 s timer: the offered backup is kept, the hold lifts
+    await vi.waitFor(() => expect(useMew.getState().settings.backupHold).toBeUndefined())
     expect(h.kept).toEqual([ownerBackup()])
     await run(120_000)
     expect(h.pages.has(META_SLUG)).toBe(true) // the move ran, the offer still open
@@ -892,6 +894,7 @@ describe('DS-1: a seeded boot and the built-in brain, moved into already or not 
     await useMew.getState().speak('block 1h for spec review tomorrow at 15')
     await settle((ms) => vi.advanceTimersByTime(ms))
     await run(31_000) // the backup's 30 s timer: the offered backup is kept, the hold lifts
+    await vi.waitFor(() => expect(useMew.getState().settings.backupHold).toBeUndefined())
     await run(120_000)
     expect(h.pages.has(META_SLUG)).toBe(true)
     /* the backup written meanwhile holds the demo week and its history */

@@ -1551,7 +1551,7 @@ describe('DS-1 through the one door: a put-back imports as a restore does', () =
     await closeWindow() // a way out under the hold writes nothing new (task 188)
     expect(h.ops.filter((op) => op !== 'dated')).toEqual([])
     await run(31_000) // the backup's 30 s timer
-    expect(h.ops.filter((op) => op !== 'dated')).toEqual(['keep', 'write'])
+    await vi.waitFor(() => expect(h.ops.filter((op) => op !== 'dated')).toEqual(['keep', 'write']))
     expectOwedCopyOffered()
   })
 
@@ -2792,7 +2792,7 @@ describe("task 113 — this device's machine keys, through every door", () => {
       await flush() // a way out under the hold writes nothing new (task 188)
       expect(disk.ops()).toEqual([])
       await run(31_000) // the backup's 30 s timer
-      expect(disk.ops()).toEqual(['keep', 'write'])
+      await vi.waitFor(() => expect(disk.ops()).toEqual(['keep', 'write']))
       expect(disk.kept()).toEqual([OWNERS])
       /* R2: the restore answered the offer, so the line says where, with no card */
       expect(lines(SAID_KEPT)).toHaveLength(1)

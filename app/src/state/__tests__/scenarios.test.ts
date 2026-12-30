@@ -623,15 +623,11 @@ beforeEach(() => {
   vi.useFakeTimers()
 })
 afterEach(async () => {
-  /* a backup timer armed in one scenario (e.g. the boot brief's settings
-     write, #285) must not leak a stale handle into the next: useFakeTimers()
-     discards pending timers but not the store's token. While DS-1 holds the
-     disk, a way out writes nothing new (task 188), so the close below leaves
-     that token; a scenario that ends under a hold lets its pending timers run
-     out instead, the backup's among them */
-  if (useMew.getState().settings.backupHold) await vi.runOnlyPendingTimersAsync()
   /* the desktop shell flushes the pending backup on close (registerCloseFlush),
-     and waits for a write under way */
+     and waits for a write under way. A backup timer armed in one scenario
+     (e.g. the boot brief's settings write, #285) that useFakeTimers() discards
+     holds nothing back in the next: the store arms its timer afresh at each
+     ask (task 188), also while DS-1 holds the disk and the close writes none */
   for (const hook of closeFlushRef.all) if (hook.dirty()) await hook.flush().catch(() => {})
   vi.useRealTimers()
   brainFake.reset()
