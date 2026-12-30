@@ -28,6 +28,7 @@ import {
   type Placement,
   type PlanCtx,
 } from './placement'
+import { spanText } from './ledger'
 import { outranks, rankFor, workStopMin } from './plannerTerms'
 import { matchesPref, parseTimeValue } from './prefs'
 import type { PlacementNote } from './preview'
@@ -92,7 +93,7 @@ export function bendNotes(
       text:
         p.startMin >= stopMin
           ? `after your ${fmtTime(stopMin)} stop`
-          : `runs ${p.endMin - stopMin} min past your ${fmtTime(stopMin)} stop`,
+          : `runs ${spanText(p.endMin - stopMin)} past your ${fmtTime(stopMin)} stop`,
       minutes: p.endMin - Math.max(stopMin, p.startMin),
     })
   if (p.endMin > hours.endMin && !said(`usual ${fmtTime(hours.endMin)}`))
@@ -100,7 +101,7 @@ export function bendNotes(
   if (p.startMin < hours.startMin && !said('before'))
     out.push({
       kind: 'past-hours',
-      text: `starts ${hours.startMin - p.startMin} min before your usual ${fmtTime(hours.startMin)}`,
+      text: `starts ${spanText(hours.startMin - p.startMin)} before your usual ${fmtTime(hours.startMin)}`,
       minutes: hours.startMin - p.startMin,
     })
   return out

@@ -123,6 +123,9 @@ export interface PlaceSpec {
   /** a bare "at 1" to "at 7" (ruling 3988): read as the afternoon, with the
       morning's same time as the one-tap alternative */
   halfDay?: boolean
+  /** the rest of a range past midnight (task 101): its bends are said once,
+      on the first piece */
+  continues?: boolean
 }
 export interface FreeSpec {
   dayOffset: number

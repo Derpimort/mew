@@ -5907,7 +5907,9 @@ export const useMew = create<MewState>((set, get) => {
       /* task 101: every bend is said (past the work stop, past the day's
          end, before its start), wherever the time came from */
       const bends =
-        bg || !dayPlanner ? [] : dayPlanner.bendsFor(placed, tag, planHours, prefs, landNotes)
+        bg || p.continues || !dayPlanner
+          ? []
+          : dayPlanner.bendsFor(placed, tag, planHours, prefs, landNotes)
       if (bends.length) landNotes = [...landNotes, ...bends]
       /* a stated time's turns and their one tap: gone by today, "next friday"
          on a Friday, a bare "at 7" read as 19:00 (the planner chunk says them) */

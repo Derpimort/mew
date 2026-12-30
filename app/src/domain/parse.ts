@@ -1923,6 +1923,7 @@ function parseCommandInner(text: string, now: Date): ScheduleIntent {
           startMin: 0,
           durationMin: st.next,
           protected: true,
+          continues: true,
         })
       continue
     }

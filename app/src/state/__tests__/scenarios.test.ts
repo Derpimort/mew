@@ -6249,11 +6249,17 @@ describe('#293 — plan mode scenario picker', () => {
         .blocks.filter((b) => b.title === 'reading time')
         .map((b) => [b.dayKey, b.startMin, b.endMin])
     ).toEqual([[addDaysKey(dayKey(TUE(9, 40)), 1), 12 * 60, 13 * 60]])
+    /* #292: the reply says the other option once, and the card names it */
     expect(
       chat().some((m) =>
         m.body.includes(
-          'Wednesday 12:00–13:00 is held for reading time — the nearest day with room; the other option is today 22:30–23:30'
+          'Wednesday 12:00–13:00 is held for reading time — the nearest day with room; the other option is one tap away on screen'
         )
+      )
+    ).toBe(true)
+    expect(
+      chat().some((m) =>
+        m.body.includes('today 22:30–23:30 is the other option (past your usual 22:30)')
       )
     ).toBe(true)
     expect(
