@@ -22,6 +22,11 @@ export const SECRET_SETTING_KEYS = ['anthropicKey', 'openaiKey', 'brainToken'] a
     backup restored on another machine never makes that choice there. */
 export const DEVICE_ONLY_KEYS = ['claudeKeysAside'] as const
 
+/** The Dexie schema version this app ships. A bump adds a `.version(n)`
+    block in storage.ts and is recorded in the audit log on the load that
+    first sees it; a close's journal is written under it (task 139). */
+export const SCHEMA_VERSION = 4
+
 /** Return a copy of `settings` with every secret field blanked to '', and with
     what this device alone decides (DEVICE_ONLY_KEYS) left out. Null passes
     through. Pure + Dexie-free so both storage vehicles share it and a backup
