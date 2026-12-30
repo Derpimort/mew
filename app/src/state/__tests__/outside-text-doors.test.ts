@@ -970,9 +970,11 @@ describe('SEC 5b: the property, no run of 12 characters of outside text reaches 
       const system = strings(wire.bodies.at(-1)?.system).join('\n')
       expect(system).toContain(`${first} → 45m`)
       expect(system).toContain(`">1 ${first} · 2 [brain] "`)
+      /* the budgets read newest first */
       expect(system).toContain(
-        `<budgets note="the user's weekly budgets — plan toward each one">${first} at least 2h`
+        `<budgets note="the user's weekly budgets — plan toward each one">[brain] "`
       )
+      expect(system).toContain(`${first} at least 2h`)
     }
   )
 
