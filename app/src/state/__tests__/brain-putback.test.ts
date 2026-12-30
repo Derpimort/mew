@@ -32,8 +32,9 @@ import {
 } from './storeHarness'
 
 /* `committed`: the import's transaction commits, then the app is cut off
-   before anything else runs */
-type Step = 'plan' | 'import' | 'committed' | 'imported' | 'apply'
+   before anything else runs; `drop`: the ledger lets go of a put-back;
+   `state`: the ledger's put-back is read at a start (task 118) */
+type Step = 'plan' | 'import' | 'committed' | 'imported' | 'apply' | 'drop' | 'state'
 
 const h = vi.hoisted(() => ({
   dirty: new Map<string, DirtyRow>(),
@@ -50,6 +51,8 @@ const h = vi.hoisted(() => ({
   asideFile: null as string | null,
   /* the step a put-back is cut off at, once */
   failAt: null as Step | null,
+  /* more cuts, each once, wherever they come (task 118) */
+  also: [] as Step[],
   /* imports of a put-back's snapshot (the restore's own import is the first) */
   imports: 0,
   /* the desktop write of the copy a put-back keeps fails */
@@ -70,8 +73,10 @@ const keptAt = (file: string) => {
   return m ? Number(m[1] ?? 1) - 1 : -1
 }
 const cut = (step: Step) => {
-  if (h.failAt !== step) return
-  h.failAt = null
+  const also = h.also.indexOf(step)
+  if (h.failAt !== step && also < 0) return
+  if (h.failAt === step) h.failAt = null
+  else h.also.splice(also, 1)
   throw new Error(`cut off at ${step}`)
 }
 
@@ -113,6 +118,9 @@ vi.mock('../../adapters/storage', () => {
         if (h.imports > 1) cut('committed')
       },
       putBackLanded: async () => (h.kv.get(PUT_BACK_LANDED_KEY) as string | undefined) ?? null,
+      putBackSaid: async (id: string) => {
+        if (h.kv.get(PUT_BACK_LANDED_KEY) === id) h.kv.delete(PUT_BACK_LANDED_KEY)
+      },
     }),
   }
 })
@@ -130,7 +138,7 @@ vi.mock('../../adapters/brain/syncStore', async (importOriginal) => {
       return {
         ...ledger,
         async setPutBack(...a: Parameters<typeof ledger.setPutBack>) {
-          cut(a[0]?.stage === 'imported' ? 'imported' : 'plan')
+          cut(!a[0] ? 'drop' : a[0].stage === 'imported' ? 'imported' : 'plan')
           return ledger.setPutBack(...a)
         },
         async applyPutBack(...a: Parameters<typeof ledger.applyPutBack>) {
@@ -138,6 +146,23 @@ vi.mock('../../adapters/brain/syncStore', async (importOriginal) => {
           return ledger.applyPutBack(...a)
         },
       }
+    },
+  }
+})
+/* the put-back the ledger holds, as a start reads it, can be cut off */
+vi.mock('../brainSync', async (importOriginal) => {
+  const real = await importOriginal<typeof import('../brainSync')>()
+  return {
+    ...real,
+    createBrainSync: (...a: Parameters<typeof real.createBrainSync>) => {
+      const sync = real.createBrainSync(...a)
+      const state = sync.putBackState
+      return Object.assign(sync, {
+        putBackState: async () => {
+          cut('state')
+          return state()
+        },
+      })
     },
   }
 })
@@ -330,16 +355,19 @@ const onBrain = (slug: string) => {
 /* the brain's pages as MEW reads them, mew/meta aside */
 const brainPages = () =>
   Object.fromEntries([...h.pages.keys()].filter((s) => s !== META_SLUG).map((s) => [s, onBrain(s)]))
-/* the local data as a backup holds it, with MEW's own line after the
-   put-back left out; settings are the DS-1 tests' own (the once-a-day keys
-   in them move with every pass) */
+/* the local data as a backup holds it, with MEW's own lines about the
+   put-back left out (task 118 gives them ids of their own); settings are
+   the DS-1 tests' own (the once-a-day keys in them move with every pass) */
 const exported = async () => {
   const { settings: _settings, ...all } = JSON.parse(await useMew.getState().exportData()) as {
     chat: ChatMessage[]
     memory: MemoryEvent[]
     settings: unknown
   }
-  return { ...all, chat: all.chat.filter((m) => !/^Put back:/.test(m.body)) }
+  return {
+    ...all,
+    chat: all.chat.filter((m) => !/^Put back:/.test(m.body) && !m.id.startsWith('putback-')),
+  }
 }
 const restore = async () => {
   await useMew.getState().importData(BACKUP)
@@ -378,6 +406,7 @@ beforeEach(() => {
   h.file = null
   h.asideFile = null
   h.failAt = null
+  h.also = []
   h.imports = 0
   h.asideWriteFails = false
   h.backup = null
@@ -1198,11 +1227,13 @@ describe('DS-1 through the one door: a put-back imports as a restore does', () =
     expect(machine()).toEqual({ hold: 'keep', offer: undefined })
   })
 
-  it('(a) its resume at the next start runs its hydrate as an import too', async () => {
+  it('(a) cut off after its import, finished at the next start: no start-up offer, no backup write', async () => {
     await owedThenRestored()
     h.readFails = false
     const ask = await askToPutBack()
-    h.failAt = 'import' // cut off at its import: the next start finishes it
+    /* cut off after its import (task 118: the next start finishes it, and
+       imports nothing; one cut before it keeps the chip for a fresh tap) */
+    h.failAt = 'imported'
     await confirm(ask)
     expect(h.failAt).toBeNull()
     expect(mewSaid(/^Put back:/)).toEqual([])
@@ -1261,7 +1292,7 @@ describe('a put-back cut off partway keeps the copy its first tap wrote', () => 
   /* the import landed: the tables are the snapshot's, so the first tap's
      copy is the one that holds what changed */
   it.each(['committed', 'imported', 'apply'] as Step[])(
-    "cut off at %s, after its import landed, then finished: the copy is the first tap's, byte for byte, and one tap brings back what changed",
+    "cut off at %s, after its import landed, then finished at the next start: the copy is the first tap's, byte for byte, and one tap brings back what changed",
     async (step) => {
       const before = await restored()
       useMew.getState().capture('Call the dentist')
@@ -1276,13 +1307,12 @@ describe('a put-back cut off partway keeps the copy its first tap wrote', () => 
       expect(
         (JSON.parse(first!) as { captures: { title: string }[] }).captures.map((c) => c.title)
       ).toEqual(['Call the dentist'])
-      /* the chip is live until the put-back's hydrate: a second tap finishes
-         it; after that, the next start does */
-      const again = setAsideChip()
-      if (step === 'apply') {
-        expect(again).toBeUndefined()
-        await relaunch()
-      } else await tap(again!, again!.choices![0].id)
+      /* task 118: the screen shows the tables the import landed, so the
+         chip went with them; the next start finishes it, importing nothing */
+      expect(setAsideChip()).toBeUndefined()
+      const calls = h.calls.length
+      await relaunch()
+      expect(h.calls.slice(calls)).not.toContain('import')
       expect(h.asideFile).toBe(first)
       expect(await exported()).toEqual(before.local)
       expectBrainAsBefore(before.brain)
@@ -1295,7 +1325,7 @@ describe('a put-back cut off partway keeps the copy its first tap wrote', () => 
     }
   )
 
-  it.each(['second tap', 'next start'])(
+  it.each(['try a minute later', 'next start'])(
     'cut off right after its import commits, with brain records off, then the %s: the first copy stands, byte for byte',
     async (then) => {
       await boot(false)
@@ -1311,9 +1341,10 @@ describe('a put-back cut off partway keeps the copy its first tap wrote', () => 
       expect(h.failAt).toBeNull()
       const first = h.asideFile
       expect(first).toMatch(/Call the dentist/)
-      if (then === 'second tap') {
-        const again = setAsideChip()!
-        await tap(again, again.choices![0].id)
+      /* task 118: the screen shows the tables the import landed */
+      expect(setAsideChip()).toBeUndefined()
+      if (then === 'try a minute later') {
+        await run(60_000)
         const line = mewSaid(/^Put back:/)
         expect(line).toHaveLength(1)
         expect(h.asideFile).toBe(first)
@@ -1464,5 +1495,167 @@ describe('a put-back cut off partway keeps the copy its first tap wrote', () => 
       'Call the dentist',
       'Water the plants',
     ])
+  })
+})
+
+/* Task 118: a start finishes a put-back only when its import landed (the
+   mark committed with the import's tables, task 110). One that did not
+   land is let go, so the work done since stays, the brain's lane runs, and
+   the chip is offered again for a fresh tap. A start that cannot finish says
+   so once, and tries again. */
+describe('task 118 — a resume finishes only a landed import', () => {
+  const PUT_BACK_KEY = 'brainPutBack'
+  const WAITING = /the week on screen is whole/
+  const captures = () => useMew.getState().captures.map((c) => c.title)
+
+  it("planned; the first start's finish fails; a capture; the next start: the capture is kept, the plan is dropped and the chip is offered again", async () => {
+    await restored()
+    /* the app is cut off at the import, and its plan stays */
+    h.failAt = 'import'
+    h.also = ['drop']
+    await putBack()
+    expect(h.failAt).toBeNull()
+    expect(h.kv.get(PUT_BACK_KEY)).toMatchObject({ stage: 'planned' })
+    /* the first start reads no put-back from the ledger */
+    h.also = ['state']
+    await relaunch()
+    expect(h.also).toEqual([])
+    /* a session of work */
+    useMew.getState().capture('Call the dentist')
+    await run(5_000)
+    const calls = h.calls.length
+    await relaunch()
+    expect(h.calls.slice(calls)).not.toContain('import')
+    expect(captures()).toEqual(['Call the dentist'])
+    expect(h.kv.get(PUT_BACK_KEY)).toBeUndefined()
+    expect(mewSaid(/^Put back:/)).toEqual([])
+    /* one live chip, the newest line's; a tap names the capture and keeps it */
+    const offer = chip()!
+    expect(offer.msg.id).toBe(chat().at(-1)!.id)
+    expect(
+      chat().filter(
+        (m) => m.choices?.some((c) => c.id.startsWith('put-back-')) && choicesActive(chat(), m)
+      )
+    ).toHaveLength(1)
+    await putBack()
+    const ask = chat().at(-1)!
+    expect(ask.body).toMatch(
+      /^Putting it back sets aside what changed here since the restore: 1 capture\./
+    )
+    await tap(ask, ask.choices![0].id)
+    expect(mewSaid(/^Put back:/)).toHaveLength(1)
+    expect(JSON.parse(h.asideFile!).captures.map((c: { title: string }) => c.title)).toEqual([
+      'Call the dentist',
+    ])
+  })
+
+  it('landed; the next start finishes without importing (importJson is not called)', async () => {
+    const before = await restored()
+    h.failAt = 'committed'
+    await putBack()
+    expect(h.failAt).toBeNull()
+    const calls = h.calls.length
+    await relaunch()
+    expect(h.calls.slice(calls)).not.toContain('import')
+    expect(await exported()).toEqual(before.local)
+    expectBrainAsBefore(before.brain)
+    expect(mewSaid(/^Put back:/).map((m) => m.body)).toEqual([PUT_BACK_LINE])
+    expect(h.kv.get(PUT_BACK_KEY)).toBeUndefined()
+    /* said once: the start after it has nothing left to say */
+    await relaunch()
+    expect(mewSaid(/^Put back:/)).toHaveLength(1)
+    expect(h.kv.get(PUT_BACK_LANDED_KEY)).toBeUndefined()
+  })
+
+  it("putBackImported fails: the week on screen is the snapshot's", async () => {
+    const before = await restored()
+    h.failAt = 'imported'
+    await putBack()
+    expect(h.failAt).toBeNull()
+    /* the screen right away: the tables the import landed, not the restore's */
+    expect(useMew.getState().blocks.map((b) => b.id)).toEqual(['b1'])
+    expect(
+      memory()
+        .map((e) => e.id)
+        .sort()
+    ).toEqual(before.local.memory.map((e) => e.id).sort())
+    expect(mewSaid(WAITING)).toHaveLength(1)
+    /* a minute later it finishes, in this session */
+    await run(60_000)
+    expect(await exported()).toEqual(before.local)
+    expectBrainAsBefore(before.brain)
+    expect(mewSaid(/^Put back:/).map((m) => m.body)).toEqual([PUT_BACK_LINE])
+    expect(h.kv.get(PUT_BACK_KEY)).toBeUndefined()
+  })
+
+  it('putBackImported fails, then a capture on the week on screen: it stays, and nothing imports over it (reviewer-mem, 4543)', async () => {
+    const before = await restored()
+    h.failAt = 'imported'
+    await putBack()
+    expect(h.failAt).toBeNull()
+    /* the capture lands on the snapshot's week, the one on screen */
+    useMew.getState().capture('Call the dentist')
+    await run(5_000)
+    const calls = h.calls.length
+    /* the chip went with the hydrate; the try a minute later finishes it */
+    expect(chip()).toBeNull()
+    await run(60_000)
+    expect(h.calls.slice(calls)).not.toContain('import')
+    expect(captures()).toEqual(['Call the dentist'])
+    expect(mewSaid(/^Put back:/).map((m) => m.body)).toEqual([PUT_BACK_LINE])
+    expectBrainAsBefore(before.brain)
+    await relaunch()
+    expect(captures()).toEqual(['Call the dentist'])
+    expect(mewSaid(/^Put back:/)).toHaveLength(1)
+  })
+
+  it("records off: a cut after the commit: the next start says the put-back's line with bring it back", async () => {
+    await boot(false)
+    const before = await exported()
+    h.imports = 0
+    await restore()
+    useMew.getState().capture('Call the dentist')
+    await run(5_000)
+    await putBack()
+    const ask = chat().at(-1)!
+    h.failAt = 'committed'
+    await tap(ask, ask.choices![0].id)
+    expect(h.failAt).toBeNull()
+    await relaunch()
+    expect(await exported()).toEqual(before)
+    const line = mewSaid(/^Put back:/)
+    expect(line).toHaveLength(1)
+    const bring = line[0].choices?.find((c) => c.id.startsWith('bring-back-'))
+    expect(bring).toBeDefined()
+    await tap(line[0], bring!.id)
+    expect(captures()).toEqual(['Call the dentist'])
+  })
+
+  it("a resume that fails says one line and the brain's lane runs", async () => {
+    await restored()
+    h.failAt = 'import'
+    h.also = ['drop']
+    await putBack()
+    expect(h.kv.get(PUT_BACK_KEY)).toMatchObject({ stage: 'planned' })
+    /* the start's letting go fails, and so does its first try again */
+    h.also = ['drop', 'drop']
+    await relaunch()
+    const said = mewSaid(WAITING)
+    expect(said).toHaveLength(1)
+    expect(said[0].body).not.toMatch(/\b(never|not|no|without|nothing|cannot)\b|\w+n't/i)
+    /* a rule told meanwhile waits on this device */
+    useMew.getState().saveStandingPref(pref('yoga', 'starts 18:00'))
+    await run(5_000)
+    expect(onBrain(prefSlug(pref('yoga', '')))).toBeNull()
+    await run(60_000)
+    expect(h.also).toEqual([])
+    expect(mewSaid(WAITING)).toHaveLength(1)
+    /* the next try lets the plan go, and the lane runs */
+    await run(60_000)
+    expect(h.kv.get(PUT_BACK_KEY)).toBeUndefined()
+    await run(5_000)
+    expect(onBrain(prefSlug(pref('yoga', '')))).toMatchObject({ status: 'active' })
+    expect(mewSaid(WAITING)).toHaveLength(1)
+    expect(chip()?.msg.id).toBe(chat().at(-1)!.id)
   })
 })

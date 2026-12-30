@@ -572,6 +572,12 @@ const PUT_BACK = 'put-back-'
    confirms; and the chip that brings back what a put-back set aside */
 const SET_ASIDE = 'set-aside-'
 const BRING_BACK = 'bring-back-'
+/* task 118: MEW's own lines about a put-back carry ids of their own: its
+   end, the step it has waiting, and the chip offered again. A start says
+   each once, and a tap counts none of them as a change since the restore */
+const PUT_BACK_LINE = 'putback-'
+const putBackLineId = (which: 'said' | 'wait' | 'again', id: string) =>
+  `${PUT_BACK_LINE}${which}-${id}`
 
 /** The local data just after a restore, so a put-back can say what changed
     here since: each row printed, and the restore line (chat after it is new). */
@@ -626,13 +632,15 @@ function printRows(rows: readonly { id: string }[]): Record<string, string> {
     reload orders chat by time, and lines of the same moment may change places.
     A nudge is left out: a restore and a put-back replace chat, so hydrate
     posts today's nudges again where their card is gone, with nothing anyone
-    did. So is the line a tap on "put it back" asks with. */
+    did. So is the line a tap on "put it back" asks with, and so are MEW's
+    own lines about the put-back (task 118). */
 function chatAfter(chat: readonly ChatMessage[], since: SinceRestore): number {
   return chat.filter(
     (m) =>
       m.ts > since.at &&
       m.id !== since.msg &&
       m.role !== 'nudge' &&
+      !m.id.startsWith(PUT_BACK_LINE) &&
       !m.choices?.some((c) => c.id.startsWith(SET_ASIDE))
   ).length
 }
@@ -2526,10 +2534,12 @@ export const useMew = create<MewState>((set, get) => {
   }
 
   /* MEMORY S6b: put back the copy from before a restore: the local data,
-     and with brain records on, the brain's pages as they were. The steps
-     are kept in the brain ledger, so one cut off anywhere is finished by
-     the next tap or the next start: plan, import the snapshot, mark it
-     imported, then the ledger's part and the send. */
+     and with brain records on, the brain's pages as they were. The steps:
+     plan (in the brain ledger), import the snapshot (its mark commits with
+     it, task 110), mark it imported, then the ledger's part and the send.
+     Task 118: a cut before the import lands leaves the owner's tables, and
+     the chip, for a fresh tap; one after it is finished from the mark, by
+     a try a minute later or the next start, and never imported again. */
   let puttingBack: Promise<void> | null = null
 
   /** `aside`: where the copy of what changed since is kept (a path on the
@@ -2625,34 +2635,50 @@ export const useMew = create<MewState>((set, get) => {
 
   /** A tap on "put it back": with something changed since the restore, the
       first tap names it and the confirming tap (`confirmed`) acts. What it
-      sets aside is kept first, the way a restore keeps its snapshot. */
+      sets aside is kept first, the way a restore keeps its snapshot.
+      Task 118: whether the import landed decides what a step that fails
+      leaves. Before it lands, the tables are the owner's: the plan goes, so
+      the brain's lane runs, and the chip stays for a fresh tap. Once it has
+      landed, the screen shows those tables, and the rest is tried again a
+      minute later, with one line. */
   function putBack(msgId: string, id: string, confirmed = false): Promise<void> {
     puttingBack ??= (async () => {
+      let landed = false
       try {
         const snap = await snapshotFor(id, get().restoreSnapshot)
         if (!snap) return dropPutBackChip(msgId)
-        /* task 110: the copy holds the tables as they were before the
-           put-back's import. Once that import has landed (its mark commits
-           in the import's own transaction), the tables are the snapshot's,
-           so a tap after a cut finishes it with the copy taken before it.
-           Until then the tables are the owner's, so each tap takes its copy
-           afresh, with the ask when something changed. */
-        const landed = (await storage.putBackLanded?.()) === id
-        const copy = landed ? await putBackCopy(id) : await keepPutBackCopy(id, snap, confirmed)
-        if (!landed && !copy) return
         const kept = brainRecordsOn() && snap.times !== null
+        /* DS-1: a copy still owed to a declined offer stays owed */
+        const keepOwed = get().settings.backupHold === 'keep'
+        /* task 110: its import landed before a cut (the mark commits in the
+           import's own transaction): the tables are the snapshot's, so it
+           is finished from here, with the copy its first tap kept */
+        if ((await storage.putBackLanded?.()) === id) {
+          landed = true
+          await landImport(keepOwed)
+          return await endPutBack(id, kept)
+        }
+        const copy = await keepPutBackCopy(id, snap, confirmed)
+        if (!copy) return
         if (kept) await records.planPutBack(id, snap.memory, snap.times!)
-        await importTables(snap.json, {
-          putBack: id,
-          imported: kept ? () => records.putBackImported() : undefined,
-        })
-        if (kept) await records.finishPutBack()
-        get().tick()
-        post([
-          copy?.changed
-            ? choicesMsg(putBackLine(kept, copy.at), [bringBackChoice(copy.id)])
-            : mewMsg(putBackLine(kept)),
-        ])
+        try {
+          await storage.importJson(snap.json, { putBack: id })
+        } catch (err) {
+          /* a cut can come after the import's commit: its mark tells */
+          if ((await storage.putBackLanded?.().catch(() => null)) !== id) {
+            if (kept) await records.dropPutBack().catch(() => {})
+            throw err
+          }
+          landed = true
+          await landImport(keepOwed)
+          throw err
+        }
+        landed = true
+        await landImport(keepOwed, kept ? () => records.putBackImported() : undefined)
+        await endPutBack(id, kept)
+      } catch (err) {
+        if (!landed) throw err
+        putBackWaits(id, err)
       } finally {
         puttingBack = null
       }
@@ -2764,40 +2790,47 @@ export const useMew = create<MewState>((set, get) => {
   }
 
   /** Replace the tables with `json` and hydrate them: the one way a
-      restore, a put-back and a file come in, so each runs DS-1's lines
-      once, and gives the import's report. `restore` is a restore's import
-      (M1); `putBack` names the restore a put-back's import undoes, in the
-      import's own transaction (task 110); `imported` runs between the
-      import and the hydrate (the brain's put-back mark). */
+      restore and a file come in (a put-back runs the same two steps), so
+      each runs DS-1's lines once, and gives the import's report. `restore`
+      is a restore's import (M1). */
   async function importTables(
     json: string,
-    opts: { restore?: boolean; putBack?: string; imported?: () => Promise<void> } = {}
+    opts: { restore?: boolean } = {}
   ): Promise<ImportReport | void> {
     /* DS-1: a copy still owed to a declined offer stays owed */
     const keepOwed = get().settings.backupHold === 'keep'
     /* PERF 3: a restore replaces every table whole, a full write; the
        hydrate after it makes the restored rows the base persistBlocks
        compares with */
-    const report = await storage.importJson(json, {
-      ...(opts.restore ? { restore: true } : {}),
-      ...(opts.putBack ? { putBack: opts.putBack } : {}),
-    })
-    if (opts.imported) await opts.imported()
-    importing = true
-    try {
-      await get().hydrate()
-    } finally {
-      importing = false
-    }
-    /* DS-1: a profile brought back by a tap (a restore, a put-back, a file)
-       is the owner's choice, so it answers any offer, and an offer's hold
-       never comes back with it, even in a copy taken while one was open */
-    const hold = keepOwed ? ('keep' as const) : undefined
-    heldBackup = null
-    const machine = get().settings
-    if (machine.backupHold !== hold || machine.backupOffer !== undefined)
-      await saveMachineSettings({ backupHold: hold, backupOffer: undefined })
+    const report = await storage.importJson(json, opts.restore ? { restore: true } : undefined)
+    await landImport(keepOwed)
     return report
+  }
+
+  /** What follows an import that landed: `imported` (the brain's put-back
+      mark), then the hydrate and DS-1's lines in a finally (task 118), so
+      the screen shows the tables the import landed even when the mark
+      fails. `keepOwed` is read before the import. */
+  async function landImport(keepOwed: boolean, imported?: () => Promise<void>) {
+    try {
+      if (imported) await imported()
+    } finally {
+      importing = true
+      try {
+        await get().hydrate()
+      } finally {
+        importing = false
+      }
+      /* DS-1: a profile brought back by a tap (a restore, a put-back, a
+         file) is the owner's choice, so it answers any offer, and an
+         offer's hold never comes back with it, even in a copy taken while
+         one was open */
+      const hold = keepOwed ? ('keep' as const) : undefined
+      heldBackup = null
+      const machine = get().settings
+      if (machine.backupHold !== hold || machine.backupOffer !== undefined)
+        await saveMachineSettings({ backupHold: hold, backupOffer: undefined })
+    }
   }
 
   /** Restore `json` with a way back: a snapshot of the local data first,
@@ -2844,9 +2877,80 @@ export const useMew = create<MewState>((set, get) => {
     await writeRestoreSnapshot(done)
   }
 
-  /** At start: a put-back cut off partway is finished; one whose snapshot
-      is gone (a reload on the web before it was imported) lets the restore
-      stand. Chips whose snapshot is gone are no longer offered. */
+  /** The put-back of restore `id`, its import landed, is finished (task
+      118): the ledger's part when it holds this put-back, then its line,
+      once, with "bring it back" when it set something aside, and then the
+      import's mark goes. `kept`: the brain's pages come back with it. */
+  async function endPutBack(id: string, kept: boolean) {
+    const p = brainRecordsOn() ? await records.putBackState() : null
+    if (p?.id === id) {
+      if (p.stage === 'planned') await records.putBackImported()
+      await records.finishPutBack()
+    }
+    get().tick()
+    const said = putBackLineId('said', id)
+    if (!get().chat.some((m) => m.id === said)) {
+      /* what the put-back set aside is offered back */
+      const copy = await putBackCopy(id)
+      const line = copy?.changed
+        ? choicesMsg(putBackLine(kept, copy.at), [bringBackChoice(copy.id)])
+        : mewMsg(putBackLine(kept))
+      post([{ ...line, id: said }])
+    }
+    await storage.putBackSaid?.(id)
+  }
+
+  /** A put-back of restore `id` whose import never landed is let go at a
+      start (task 118): the work done since stands, and the restore's chip
+      comes again as the newest line's, so a tap takes a fresh copy with its
+      ask. Its older chips give way to it. */
+  async function offerPutBackAgain(id: string) {
+    for (const m of get().chat)
+      if (m.choices?.some((c) => c.id === `${PUT_BACK}${id}` || c.id === `${SET_ASIDE}${id}`))
+        dropPutBackChip(m.id)
+    if (!(await snapshotFor(id, get().restoreSnapshot))) return
+    post([
+      {
+        ...choicesMsg(
+          'Your data is as you left it: the put-back from before paused ahead of its import. One tap puts it back, and I keep a copy of what changed first.',
+          [{ id: `${PUT_BACK}${id}`, label: 'put it back', reply: 'put it back', lasting: true }]
+        ),
+        id: `${putBackLineId('again', id)}-${uid()}`,
+      },
+    ])
+  }
+
+  /* task 118: a put-back with a step waiting tries it again a minute later */
+  const PUT_BACK_RETRY_MS = 60_000
+  let putBackRetry: ReturnType<typeof setTimeout> | null = null
+  /** A step of the put-back of restore `id` failed: one line, once, then a
+      try again a minute later (and on, a minute apart). With `id` unknown
+      (the ledger could not be read), the next start reads it again. */
+  function putBackWaits(id: string | null, err: unknown) {
+    log.warn('restore/put-back', { note: 'the step waits for the next try' }, err)
+    if (!id) return
+    const wait = putBackLineId('wait', id)
+    if (!get().chat.some((m) => m.id === wait))
+      post([
+        {
+          ...mewMsg(
+            'A put-back has a step waiting, and the week on screen is whole. I try that step again in a minute.'
+          ),
+          id: wait,
+        },
+      ])
+    if (putBackRetry) clearTimeout(putBackRetry)
+    putBackRetry = setTimeout(() => {
+      putBackRetry = null
+      void resumePutBack()
+    }, PUT_BACK_RETRY_MS)
+  }
+
+  /** At start, and a minute after a step failed: a put-back cut off partway
+      is finished when its import landed (the mark committed with it), with
+      brain records on or off, and never imported again; one whose import
+      never landed is let go, and the restore's chip comes again (task 118).
+      Chips whose snapshot is gone are no longer offered. */
   async function resumePutBack() {
     for (const m of get().chat) {
       if (!m.choices || !choicesActive(get().chat, m)) continue
@@ -2862,39 +2966,33 @@ export const useMew = create<MewState>((set, get) => {
           dropPutBackChip(m.id)
       }
     }
-    if (puttingBack || !brainRecordsOn()) return
+    if (puttingBack) return
+    let waiting: string | null = null
     puttingBack = (async () => {
       try {
-        const p = await records.putBackState()
-        if (!p) return
-        if (p.stage === 'planned') {
-          const snap = await snapshotFor(p.id, get().restoreSnapshot)
-          if (snap) {
-            await importTables(snap.json, {
-              putBack: p.id,
-              imported: () => records.putBackImported(),
-            })
-          } else if (!(await records.putBackLanded())) {
-            /* gone before its import (a reload on the web): the restore stands */
-            return await records.dropPutBack()
-          }
+        /* a vehicle with no mark reads the ledger's own guess instead */
+        const mark = storage.putBackLanded ? await storage.putBackLanded() : undefined
+        waiting = mark ?? null
+        const p = brainRecordsOn() ? await records.putBackState() : null
+        if (p) waiting = p.id
+        if (
+          p?.stage === 'planned' &&
+          !(mark === undefined ? await records.putBackLanded() : mark === p.id)
+        ) {
+          /* its import never landed: the tables are the owner's, the brain's
+             lane runs again, and the chip comes again */
+          await records.dropPutBack()
+          return await offerPutBackAgain(p.id)
         }
-        await records.finishPutBack()
-        get().tick()
-        /* what the put-back set aside is offered back, as its tap offers it */
-        const aside = await putBackCopy(p.id)
-        post([
-          aside?.changed
-            ? choicesMsg(putBackLine(true, aside.at), [bringBackChoice(aside.id)])
-            : mewMsg(putBackLine(true)),
-        ])
+        const id = p?.id ?? mark
+        if (!id) return
+        const snap = p ? null : await snapshotFor(id, get().restoreSnapshot)
+        await endPutBack(id, brainRecordsOn() && (p !== null || !!snap?.times))
       } finally {
         puttingBack = null
       }
     })()
-    await puttingBack.catch((err) =>
-      log.warn('restore/put-back', { note: 'the next start finishes it' }, err)
-    )
+    await puttingBack.catch((err) => putBackWaits(waiting, err))
   }
 
   /* MEMORY S6: with your own gbrain, MEW asks once whether the brain keeps
@@ -9895,7 +9993,7 @@ export const useMew = create<MewState>((set, get) => {
         const confirmed = choice.id.startsWith(SET_ASIDE)
         const id = choice.id.slice((confirmed ? SET_ASIDE : PUT_BACK).length)
         return putBack(msgId, id, confirmed).catch((err) =>
-          log.warn('restore/put-back', { note: 'the next tap or the next start finishes it' }, err)
+          log.warn('restore/put-back', { note: 'the chip stays for the next tap' }, err)
         )
       }
       if (choice.id.startsWith(BRING_BACK))
