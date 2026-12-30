@@ -247,20 +247,20 @@ test.describe('PERF 1 — first use with the chunk cold', () => {
         .getEntriesByType('resource')
         .find((e) => /\/assets\/WeekColumns-/.test(e.name))
       const paint = performance.getEntriesByName('first-contentful-paint')[0]
-      const preloads = [...document.querySelectorAll('link[rel="modulepreload"]')].map(
-        (l) => (l as HTMLLinkElement).href
-      )
       return {
         requestAt: chunk ? Math.round(chunk.startTime) : null,
         firstPaintAt: paint ? Math.round(paint.startTime) : null,
-        preloads,
       }
     })
     test.info().annotations.push({ type: 'week-chunk', description: JSON.stringify(timing) })
     expect(timing.requestAt).not.toBeNull()
     expect(timing.firstPaintAt).not.toBeNull()
     expect(timing.requestAt!).toBeGreaterThan(timing.firstPaintAt!)
-    expect(timing.preloads.filter((href) => /WeekColumns/.test(href))).toEqual([])
+    /* the served page names no Week chunk among its preloads (the loader's
+       own modulepreload is added at the import, after that paint) */
+    const html = await (await page.request.get('/')).text()
+    expect(html).toMatch(/rel="modulepreload"/)
+    expect(html).not.toMatch(/WeekColumns/)
 
     await page.locator('.seg2 button', { hasText: 'Week' }).click()
     await expect(page.locator('.nxs1')).toBeVisible()
@@ -291,9 +291,11 @@ test.describe('PERF 1 — first use with the chunk cold', () => {
     /* Focus stays on screen and usable: its mode switch still answers */
     await expect(page.locator('.focus-view')).toBeVisible()
     await expect(page.locator('.nxs1')).toHaveCount(0)
-    const list = page.locator('.focus-mode-switch button', { hasText: 'list' })
-    await list.click()
-    await expect(list).toHaveAttribute('aria-pressed', 'true')
+    const mode = (name: string) => page.locator('.focus-mode-switch button', { hasText: name })
+    await mode('list').click()
+    await expect(mode('list')).toHaveAttribute('aria-pressed', 'true')
+    await mode('auto').click() // the choice is kept: back to auto, so the start after the reload shows the dial
+    await expect(mode('auto')).toHaveAttribute('aria-pressed', 'true')
 
     /* the way back: the route let through, the chip saves and reloads */
     offline = false
