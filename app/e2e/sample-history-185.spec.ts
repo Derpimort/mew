@@ -555,14 +555,19 @@ test.describe('#358: the sample history 2026.9.0 started a profile with stays on
   test('the one tap, "send them too", sends them as the owner\'s, once, and a later start leaves them so', async ({
     page,
   }) => {
+    /* the start and the move (up to about 80 s), the send's minute below, a reload */
+    test.setTimeout(240_000)
     await chipIn(lineWith(page, KEPT_LINE), SEND).click()
     await expect.poll(async () => (await said(page, SENT_LINE)).length).toBe(1)
     await expect.poll(() => marked(page), { message: 'the marks let go' }).toEqual([])
     await expect.poll(async () => (await settings(page)).sampleSent).toBe(true)
+    /* a day's page is a log page: the outbox holds it a minute from its first mark before the
+       drain sends it (memorySync.ts LOG_DEBOUNCE_MS = 60_000; brainOutbox.ts arms a timer at the
+       row's dueAt), so the first put comes about 60 s after the tap, plus the drain */
     await expect
       .poll(() => carried(brain.puts, ids.sample).length, {
         message: 'every sample row reaches the brain',
-        timeout: 60_000,
+        timeout: 120_000,
       })
       .toBe(SAMPLE_COUNT)
 
