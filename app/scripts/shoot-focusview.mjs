@@ -1243,6 +1243,203 @@ await configure(page, { hasSeenOnboarding: false })
 await page.waitForSelector('.ob-scrim', { state: 'visible' })
 await page.screenshot({ path: path.join(outDir, 'focusmode-onboarding-narrow.png') })
 
+/* Task 69: the desktop window goes down to 520x360, the Focus view's minimum
+   (tauri.conf.json, FOCUS_HOLDS). Each view at that size:
+   - the tour's card fits the window and scrolls inside itself, so its last tap
+     is in reach;
+   - the Week on a stage narrower than its 730 px block (WEEK_W) still draws,
+     cut on both sides, and one line at the stage's foot says Focus fits, with
+     the tap that opens it; with that room it shows none;
+   - Settings stacks its cards in one column and scrolls nothing sideways. */
+const WEEK_ROOM_LINE = 'The Week reads best in a wider window. Focus fits this one.'
+const weekRoom = page.locator('[data-week-room]')
+const onScreen = (locator) =>
+  locator.evaluate((element) => {
+    const box = element.getBoundingClientRect()
+    return box.top >= 0 && box.left >= 0 && box.bottom <= innerHeight && box.right <= innerWidth
+  })
+const sideways = () =>
+  page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)
+/* two frames after a resize or a tap, past the switch's 0.18 s transition, so a
+   shot shows the painted state (the first run's tour shot was a black frame) */
+const painted = async () => {
+  await page.evaluate(
+    () => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)))
+  )
+  await page.waitForTimeout(250)
+}
+/* the boot curtain wipes away over 0.8 s after the tour paints (the second
+   run's shot caught it half way, over the card's right side): it is gone first */
+await page.locator('[aria-label="MEW loading"]').waitFor({ state: 'detached', timeout: 15_000 })
+await page.setViewportSize({ width: 520, height: 360 })
+await painted()
+await page.screenshot({ path: path.join(outDir, 'minimum-onboarding.png') })
+const tourCard = page.locator('.ob-card')
+/* what the window shows at the card's centre, named when it is not the card */
+const tourShown = () =>
+  tourCard.evaluate((card) => {
+    const box = card.getBoundingClientRect()
+    const hit = document.elementFromPoint(box.left + box.width / 2, box.top + 40)
+    const name = (el) => (el ? `${el.tagName.toLowerCase()}.${String(el.className)}` : 'nothing')
+    const chain = []
+    for (let el = hit; el && chain.length < 6; el = el.parentElement) chain.push(name(el))
+    const style = getComputedStyle(card)
+    return {
+      inside: card.contains(hit),
+      at: chain.join(' < '),
+      card: `${[box.left, box.top, box.width, box.height].map(Math.round).join(',')} opacity ${style.opacity} ${style.visibility}`,
+    }
+  })
+const tourAt = await tourShown()
+console.log(`tour at 520x360: ${tourAt.inside ? 'the card' : tourAt.at} (card ${tourAt.card})`)
+assert(tourAt.inside, `the tour card is what the window shows at 520x360: ${tourAt.at}`)
+assert(await onScreen(tourCard), 'the tour card fits the window at 520x360')
+const tourNext = page.locator('.ob-nav button').last()
+await tourNext.scrollIntoViewIfNeeded()
+await painted()
+await page.screenshot({ path: path.join(outDir, 'minimum-onboarding-end.png') })
+assert(await onScreen(tourNext), "the tour's next tap is in reach at 520x360")
+const tourEnd = await tourShown()
+assert(tourEnd.inside, `the tour card is what the window shows once scrolled: ${tourEnd.at}`)
+await configure(page, { hasSeenOnboarding: true })
+await page.waitForSelector('.ob-scrim', { state: 'detached' })
+
+const weekWithRoom = async (width, height, why) => {
+  await page.setViewportSize({ width, height })
+  await page.waitForTimeout(300)
+  assert((await weekRoom.count()) === 0, `the Week at ${width}x${height} (${why}) shows no line`)
+}
+await page.setViewportSize({ width: 1200, height: 740 })
+await page.getByRole('button', { name: 'Week', exact: true }).click()
+await page.waitForSelector('.nxb-dl')
+await weekWithRoom(1200, 740, '748 px of stage beside the chat')
+await weekWithRoom(800, 600, '800 px of stage, the chat folded')
+/* the ruling on the look by eye: a stage of 648 to 729 px cuts the 730 px
+   block, so the old minimum, 1100x740 with the chat beside it, says Focus
+   fits too (it showed no line while the room was 648) */
+await page.setViewportSize({ width: 1100, height: 740 })
+await weekRoom
+  .waitFor({ state: 'visible' })
+  .catch(() => assert(false, 'the Week at 1100x740 (648 px of stage) says Focus fits'))
+await page.setViewportSize({ width: 1000, height: 740 })
+await weekRoom
+  .waitFor({ state: 'visible' })
+  .catch(() => assert(false, 'the Week at 1000x740 (548 px of stage) says Focus fits'))
+await painted()
+await page.screenshot({ path: path.join(outDir, 'minimum-week-1000.png') })
+/* R1 (the review): the line covers no row of the Week. What is scrolled into
+   view the nearest way (as a focus scrolls it) lands clear of it, and
+   scrolled to the end the line is still at the stage's foot with every row
+   above it. Each measure is logged before the asserts (after the 520x360
+   one), so one run reads them all. */
+const weekStage = page.locator('.left-stage.week-stage')
+const atCentre = (locator) =>
+  locator.evaluate((element) => {
+    const box = element.getBoundingClientRect()
+    const hit = document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2)
+    const name = (el) => (el ? `${el.tagName.toLowerCase()}.${String(el.className)}` : 'nothing')
+    const chain = []
+    for (let el = hit; el && chain.length < 4; el = el.parentElement) chain.push(name(el))
+    return { shown: !!hit && (element === hit || element.contains(hit)), at: chain.join(' < ') }
+  })
+/* how far above the line's top a box ends (negative: under it), and whether
+   the line is inside the window */
+const aboveLine = (locator) =>
+  locator.evaluate((element) => {
+    const line = document.querySelector('[data-week-room]').getBoundingClientRect()
+    const box = element.getBoundingClientRect()
+    return {
+      gap: Math.round(line.top - box.bottom),
+      lineOnScreen: line.top >= 0 && line.bottom <= innerHeight,
+    }
+  })
+/* a block inside the stage and clear of the line, so the click is the block's */
+await page.evaluate(() => {
+  const stage = document.querySelector('.left-stage').getBoundingClientRect()
+  const line = document.querySelector('[data-week-room]').getBoundingClientRect()
+  const pick = [...document.querySelectorAll('.nxb-blk')].find((block) => {
+    const box = block.getBoundingClientRect()
+    return (
+      box.height > 12 &&
+      box.left >= stage.left &&
+      box.right <= stage.right &&
+      box.top >= stage.top + 80 &&
+      box.bottom <= line.top - 4
+    )
+  })
+  pick?.setAttribute('data-proof-pick', '')
+})
+assert((await page.locator('[data-proof-pick]').count()) === 1, 'a block to click at 1000x740')
+await page.locator('[data-proof-pick]').click()
+const firstAction = page.locator('.wk-dock .ca').first()
+await firstAction
+  .waitFor({ state: 'visible' })
+  .catch(() => assert(false, "a clicked block's details land in the dock at 1000x740"))
+await firstAction.evaluate((element) => element.scrollIntoView({ block: 'nearest' }))
+await painted()
+await page.screenshot({ path: path.join(outDir, 'minimum-week-1000-card.png') })
+const actionAt = await atCentre(firstAction)
+console.log(
+  `week at 1000x740, a clicked block's first action scrolled into view: ${actionAt.shown ? 'shown' : actionAt.at}`
+)
+await page.evaluate(() => document.querySelector('.wk-dock .cx')?.click())
+await weekStage.evaluate((stage) => stage.scrollTo({ top: 0 }))
+await page.setViewportSize({ width: 520, height: 360 })
+await weekRoom
+  .waitFor({ state: 'visible' })
+  .catch(() => assert(false, 'the Week at 520x360 says Focus fits'))
+assert(
+  (await weekRoom.locator('span').first().textContent()) === WEEK_ROOM_LINE,
+  'the line, word for word'
+)
+assert(await onScreen(weekRoom), 'the line is on screen at 520x360')
+await painted()
+await page.screenshot({ path: path.join(outDir, 'minimum-week.png') })
+await weekStage.evaluate((stage) => stage.scrollTo({ top: stage.scrollHeight }))
+await painted()
+await page.screenshot({ path: path.join(outDir, 'minimum-week-end.png') })
+const lastHour = await aboveLine(page.locator('.nxb-hl').last())
+const gridEnd = await aboveLine(page.locator('[role="application"][aria-label^="week grid"]'))
+const dockEnd = await aboveLine(page.locator('.wk-dock'))
+/* the week block's own end: its last row is the week's summary, under the dock */
+const weekEnd = await aboveLine(page.locator('.nxs1'))
+console.log(
+  `week at 520x360 scrolled to the end: the line on screen ${lastHour.lineOnScreen}; px above its top: the last hour's label ${lastHour.gap}, the grid ${gridEnd.gap}, the dock ${dockEnd.gap}, the week block ${weekEnd.gap}`
+)
+assert(
+  actionAt.shown,
+  `at 1000x740 a clicked block's first action, scrolled into view, is what the window shows at its centre: ${actionAt.at}`
+)
+assert(lastHour.lineOnScreen, "at 520x360 scrolled to the end, the line is at the stage's foot")
+assert(
+  lastHour.gap >= 0 && gridEnd.gap >= 0 && dockEnd.gap >= 0 && weekEnd.gap >= 0,
+  `at 520x360 scrolled to the end, the week is above the line: the last hour's label ${lastHour.gap} px, the grid ${gridEnd.gap} px, the dock ${dockEnd.gap} px, the week block ${weekEnd.gap} px`
+)
+await weekRoom.getByRole('button', { name: 'Focus view', exact: true }).click()
+await page
+  .waitForSelector('.focus-view[data-mode="panel"][data-minimised="true"]')
+  .catch(() => assert(false, "the line's tap opens Focus, the minimised strip"))
+assert((await weekRoom.count()) === 0, 'Focus shows no line')
+assert(
+  (await page.getByRole('button', { name: 'Focus', exact: true }).getAttribute('aria-pressed')) ===
+    'true',
+  'the switch reads Focus'
+)
+await painted()
+await page.screenshot({ path: path.join(outDir, 'minimum-focus.png') })
+await page.getByRole('button', { name: 'settings', exact: true }).click()
+await page.waitForSelector('.set-card', { state: 'visible' })
+assert(
+  await page
+    .locator('.set-grid')
+    .evaluate((grid) => getComputedStyle(grid).gridTemplateColumns.split(' ').length === 1),
+  'Settings at 520x360 stacks its cards in one column'
+)
+const settingsSideways = await sideways()
+assert(settingsSideways <= 0, `Settings at 520x360 scrolls ${settingsSideways} px sideways`)
+await painted()
+await page.screenshot({ path: path.join(outDir, 'minimum-settings.png') })
+
 await csp.assertNone('the whole focus proof')
 
 /* A cold load measures the stage before paint, so auto in a half-screen window
@@ -1313,6 +1510,121 @@ await legacy.waitForFunction(
 )
 await legacyCsp.assertNone('the insertRule fallback')
 await legacy.close()
+
+/* PERF 5: the first paint with Motion's animation features held back. They
+   load as their own chunk (assets/motionFeatures-*.js) after the first paint,
+   so a slow fetch must not show: what mounts before they land renders its
+   final state, and stays where it is when they arrive. Hold the chunk, shoot
+   and measure, let it go, measure again (within 1 px). A headline that mounts
+   after they land still plays its entrance. */
+const held = await browser.newPage({ viewport: { width: 1440, height: 900 } })
+const heldCsp = await watchCsp(held, base)
+const featuresChunk = /\/assets\/motionFeatures-[^/]+\.js$/
+const featureFetches = []
+let letFeaturesGo
+const featuresHeld = new Promise((resolve) => (letFeaturesGo = resolve))
+await held.route(featuresChunk, async (route) => {
+  featureFetches.push(route.request().url())
+  await featuresHeld
+  await route.continue()
+})
+await held.goto(clockUrl(base, '9:40'))
+await held.waitForSelector('.nx-stage')
+await configure(held, { hasSeenOnboarding: true })
+await held.waitForSelector('.ob-scrim', { state: 'detached', timeout: 5000 }).catch(() => {})
+await useTheDay(held)
+await held.waitForSelector('.focus-now-title')
+await held.waitForTimeout(600)
+assert(
+  featureFetches.length > 0,
+  "Motion's animation features load as their own chunk (motionFeatures-*.js) after the first paint"
+)
+
+/** What Motion draws at the first paint: the dial headline's words, with the
+    Focus panel's name and the chat's newest rows around them. */
+const motionBoxes = (target) =>
+  target.evaluate(() => {
+    const read = (selector, element) => {
+      const rect = element.getBoundingClientRect()
+      const style = getComputedStyle(element)
+      return {
+        what: `${selector} "${(element.textContent ?? '').trim().slice(0, 32)}"`,
+        box: [rect.x, rect.y, rect.width, rect.height],
+        opacity: style.opacity,
+        transform: style.transform,
+        filter: style.filter,
+      }
+    }
+    const all = (selector) =>
+      [...document.querySelectorAll(selector)].map((element) => read(selector, element))
+    return [
+      ...all('.clk-center .nx-task .staggered-text > span'),
+      ...all('.focus-now-title'),
+      ...all('[data-msg]').slice(-6),
+    ]
+  })
+const heldBoxes = await motionBoxes(held)
+const heldWords = heldBoxes.filter((entry) => entry.what.includes('.staggered-text'))
+assert(heldWords.length > 0, 'the dial headline renders its words with the features held')
+for (const word of heldWords)
+  assert(
+    word.opacity === '1' &&
+      ['none', 'matrix(1, 0, 0, 1, 0, 0)'].includes(word.transform) &&
+      ['none', 'blur(0px)'].includes(word.filter),
+    `with the features held, ${word.what} renders its final state ` +
+      `(opacity ${word.opacity}, transform ${word.transform}, filter ${word.filter})`
+  )
+await held.screenshot({ path: path.join(outDir, 'focusview-motion-held.png') })
+
+const featuresLanded = held.waitForResponse(featuresChunk)
+letFeaturesGo()
+await featuresLanded
+await held.waitForTimeout(1200)
+const loadedBoxes = await motionBoxes(held)
+assert(
+  loadedBoxes.length === heldBoxes.length,
+  `the same ${heldBoxes.length} elements once the features land (now ${loadedBoxes.length})`
+)
+heldBoxes.forEach((before, index) => {
+  const after = loadedBoxes[index]
+  const moved = before.box.map((value, axis) => Math.abs(value - after.box[axis]))
+  assert(
+    after.what === before.what && Math.max(...moved) <= 1 && after.opacity === before.opacity,
+    `${before.what} stays put when the features land: ` +
+      `[${before.box.map((v) => v.toFixed(1))}] opacity ${before.opacity} → ` +
+      `${after.what} [${after.box.map((v) => v.toFixed(1))}] opacity ${after.opacity}`
+  )
+})
+await held.screenshot({ path: path.join(outDir, 'focusview-motion-loaded.png') })
+
+await held.evaluate(() => {
+  window.__firstWordOpacity = null
+  new MutationObserver((records, observer) => {
+    for (const record of records)
+      for (const node of record.addedNodes) {
+        if (node.nodeType !== 1) continue
+        const text = node.matches('.staggered-text') ? node : node.querySelector('.staggered-text')
+        const word = text?.querySelector(':scope > span')
+        if (!word) continue
+        window.__firstWordOpacity = getComputedStyle(word).opacity
+        observer.disconnect()
+        return
+      }
+  }).observe(document.body, { childList: true, subtree: true })
+})
+await held.locator('.nx-day-step.prev').click()
+await held.waitForFunction(() => window.__firstWordOpacity !== null)
+const firstWordOpacity = await held.evaluate(() => window.__firstWordOpacity)
+assert(
+  Number(firstWordOpacity) < 1,
+  `a headline that mounts after the features land plays its entrance (first opacity ${firstWordOpacity})`
+)
+await heldCsp.assertNone('the first paint with the features held, and their landing')
+await held.close()
+console.log(
+  `motion features held: ${heldBoxes.length} elements in their final state, ` +
+    `the same within 1 px once the chunk lands; a later headline starts at opacity ${firstWordOpacity}`
+)
 
 /* VIEW 5 (task 70): hover or focus an option and see the day it would make.
    The morning proposal's "use this day" chip carries the day's meals and
@@ -1425,7 +1737,22 @@ const ghostCount = (selector) => ghostPage.locator(selector).count()
    moved under the still pointer: the learn offer posts on whichever 5 s tick
    first finds one, quiet hours do not hold it, and the chip slid out from
    under the pointer, which took the picture away as a real pointer's leave
-   does ('a ghost carries text'; 1.01:1). */
+   does ('a ghost carries text'; 1.01:1). The ghosts must be whole after the
+   read as well as before it, or a re-render during the shot is kept. And a
+   picture gone while the chip held still under the pointer and the chat did
+   not move is the app's: that fails at once, with no read again. */
+const isWhole = ([drawn, said]) => {
+  const shown = [...document.querySelectorAll(drawn)]
+  const text = said ? [...document.querySelectorAll(said)] : shown
+  return (
+    shown.length > 0 &&
+    text.length > 0 &&
+    (!said || text.every((element) => element.textContent.trim() !== '')) &&
+    shown.every((ghost) =>
+      ghost.getAnimations({ subtree: true }).every((a) => a.playState !== 'running')
+    )
+  )
+}
 const OFF = 'not under the pointer'
 const chipAt = (chip) =>
   chip.evaluate(
@@ -1439,39 +1766,27 @@ const chipAt = (chip) =>
 const readWhole = async (chip, ghosts, words, read) => {
   for (let tries = 1; ; tries += 1) {
     await chip.hover()
-    const whole = await ghostPage
-      .waitForFunction(
-        ([drawn, said]) => {
-          const shown = [...document.querySelectorAll(drawn)]
-          const text = said ? [...document.querySelectorAll(said)] : shown
-          return (
-            shown.length > 0 &&
-            text.length > 0 &&
-            (!said || text.every((element) => element.textContent.trim() !== '')) &&
-            shown.every((ghost) =>
-              ghost.getAnimations({ subtree: true }).every((a) => a.playState !== 'running')
-            )
-          )
-        },
-        [ghosts, words],
-        { timeout: 3000 }
-      )
-      .then(
-        () => true,
-        () => false
-      )
+    const whole = await ghostPage.waitForFunction(isWhole, [ghosts, words], { timeout: 3000 }).then(
+      () => true,
+      () => false
+    )
     const before = await chipAt(chip)
     /* a chip still under the pointer whose ghosts never come whole is the app's */
     assert(whole || before === OFF, `the hovered chip's ghosts are whole within 3 s (${ghosts})`)
     let after = before
+    let wholeAfter = false
     if (whole) {
       const result = await read()
       after = await chipAt(chip)
-      if (before === after && after !== OFF && (await ghostCount(ghosts)) > 0) return result
+      wholeAfter = await ghostPage.evaluate(isWhole, [ghosts, words])
+      const held = before === after && after !== OFF
+      if (wholeAfter && held) return result
+      assert(!held || (await ghostCount(ghosts)) > 0, `a held hover lost its picture (${ghosts})`)
     }
     assert(tries < 3, `the chat moved under the pointer on ${tries} reads (${before}; ${after})`)
     console.log(
-      `ghost read ${tries} did not hold, read again: ${before}; then ${after} (${ghosts})`
+      `ghost read ${tries} did not hold, read again: ${before}; then ${after}` +
+        `${wholeAfter ? '' : ', not whole'} (${ghosts})`
     )
     await away()
   }
@@ -1499,6 +1814,57 @@ assert(
 )
 await useDay.evaluate((chip) => chip.blur())
 await noGhosts()
+
+/* The read's own control. A picture that goes while the chip holds still
+   under the pointer and the chat gains no line is the app's, and the read
+   fails on it at once, with no read again. Here a leave sent to the chip
+   alone takes the picture (React's onPointerLeave rides pointerout) while
+   the real pointer stays on the chip, as an app fault would. The read must
+   stop with that failure; a read that passes, or fails on anything else,
+   fails the proof. */
+const lostAt = await readWhole(useDay, '.focus-dial-ghosts [data-ghost="add"]', null, async () => {
+  await useDay.evaluate((chip) =>
+    chip.dispatchEvent(
+      new PointerEvent('pointerout', {
+        bubbles: true,
+        pointerType: 'mouse',
+        relatedTarget: document.body,
+      })
+    )
+  )
+  await noGhosts()
+}).then(
+  () => 'the read passed',
+  (error) => error.message
+)
+assert(
+  lostAt.includes('a held hover lost its picture'),
+  `the read's control: a picture lost under a held hover fails the read at once (${lostAt})`
+)
+console.log(`the read's control failed the read as it should: ${lostAt}`)
+await away()
+
+/* Its second control, for the other half of "whole": a held read that is not
+   whole after its shot, with its ghosts still drawn, is read again. A 2 s
+   animation started on the ghosts inside the first read stands for a
+   re-render during the shot (it changes nothing drawn: opacity 1 to 1). The
+   read must go again once and then pass: two reads. */
+const dialGhosts = '.focus-dial-ghosts [data-ghost="add"]'
+let controlReads = 0
+await readWhole(useDay, dialGhosts, null, async () => {
+  controlReads += 1
+  if (controlReads === 1)
+    await ghostPage.evaluate((selector) => {
+      for (const ghost of document.querySelectorAll(selector))
+        ghost.animate([{ opacity: 1 }, { opacity: 1 }], { duration: 2000 })
+    }, dialGhosts)
+})
+assert(
+  controlReads === 2,
+  `the read's second control: a read not whole after its shot is read again once, then passes (${controlReads} reads)`
+)
+console.log(`the read's second control read again once, then passed: ${controlReads} reads`)
+await away()
 
 /* carbon and white, with the text a ghost carries read from pixels */
 const contrast = {}

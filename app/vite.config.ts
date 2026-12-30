@@ -17,6 +17,10 @@ const pkg = (...names: string[]) =>
     `[\\\\/]node_modules[\\\\/](?:\\.pnpm[\\\\/][^\\\\/]+[\\\\/]node_modules[\\\\/])?(?:${names.join('|')})(?:[\\\\/]|$)`
   )
 
+/* Motion's projection, layout and drag modules, which Motion 15 loads on
+   demand. Since PERF 5 vendor takes no Motion module the first paint does not
+   run (vendorModule, below); codeSplitting.test.ts still holds these out of
+   vendor and the first load. */
 const motionOnDemandPath =
   /[\\/]node_modules[\\/](?:\.pnpm[\\/][^\\/]+[\\/]node_modules[\\/])?(?:motion-dom|framer-motion)[\\/]dist[\\/]es[\\/](?:projection|gestures[\\/](?:drag|pan)|motion[\\/]features[\\/](?:layout|layout-fetched|drag|drag-measure))(?:[\\/]|\.mjs$)/
 // Core HTML/SVG rendering needs these small helpers before any feature loads.
@@ -49,6 +53,29 @@ const vendorPackages = pkg(
   'lucide-react',
   'dexie'
 )
+
+/* PERF 5 (task 63): Motion's part of vendor is what the first paint runs. MEW
+   renders Motion's light `m` components inside <LazyMotion>, whose animation
+   features (src/ui/motion/motionFeatures.ts: the renderer, the animation
+   engine and the gestures) load with import() after the first paint. Vendor
+   takes the modules behind the names the first load takes from Motion (m,
+   LazyMotion, useReducedMotion) and, through the group's default recursion,
+   what they import. Rolldown places every other Motion module by what uses
+   it after tree-shaking, so the features ride their own lazy chunk. Taking
+   Motion whole here would pull them back into the first load
+   (codeSplitting.test.ts holds that). PERF 26: AnimatePresence is not among
+   them: the boot curtain, its one eager user, moves in CSS, and it rides the
+   lazy chunks of the surfaces that animate an exit. */
+const motionPackages = pkg('motion', 'framer-motion', 'motion-dom', 'motion-utils')
+const motionFirstPaint =
+  /[\\/]node_modules[\\/](?:motion[\\/]dist[\\/]es[\\/]react|framer-motion[\\/]dist[\\/]es[\\/](?:render[\\/]components[\\/]m[\\/]proxy|components[\\/]LazyMotion[\\/]index|utils[\\/]reduced-motion[\\/]use-reduced-motion))\.mjs$/
+/* Vite's preload helper, which every import() in the build calls. It rode
+   vendor as a dependency of Motion's own import() of layout and drag; with
+   those gone from the build it would land in main (1.6 KB), so vendor names it. */
+const preloadHelper = '\0vite/preload-helper.js'
+const vendorModule = (id: string) =>
+  id === preloadHelper ||
+  (vendorPackages.test(id) && (!motionPackages.test(id) || motionFirstPaint.test(id)))
 
 /* `vite preview` serves the build under the web CSP the app ships with
    (docker/security-headers.conf), so every proof run against it meets the same
@@ -98,7 +125,8 @@ export default defineConfig({
     // and is deprecated — see node_modules/rolldown .d.mts). These manual groups
     // split two heavy dependency families out of the main entry so a change to app
     // code never silently re-bundles react or the AI SDK into the main chunk:
-    //   vendor → react/react-dom/scheduler + zustand + dexie + motion + lucide
+    //   vendor → react/react-dom/scheduler + zustand + dexie + lucide + the
+    //            part of motion the first paint runs (PERF 5)
     //            (the eager framework runtime + small always-on libs; kept lean).
     //            Pulling these out of the entry drops the main chunk under its
     //            520 KB budget and lets the browser cache the runtime separately.
@@ -144,9 +172,9 @@ export default defineConfig({
             { name: 'ai', test: pkg('ai', '@ai-sdk', '@anthropic-ai'), priority: 20 },
             {
               name: 'vendor',
-              // Motion 15 loads layout and drag on demand. Keep that graph out of
-              // the eager vendor chunk so its own dynamic imports stay lazy.
-              test: (id) => vendorPackages.test(id) && !motionOnDemand(id),
+              // Motion's part is what the first paint runs (vendorModule, above):
+              // its animation features, and layout and drag, stay lazy.
+              test: vendorModule,
               priority: 10,
             },
             ...(withAppGroup

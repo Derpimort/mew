@@ -186,3 +186,79 @@ describe('fillSeries', () => {
     expect(out.changed).toBe(true)
   })
 })
+
+/* Task 186: the upgrade path's sweep. An older MEW made a series through 52
+   weeks from its first day, so with no mark that window is the owner's as it
+   stands: what they removed in it stays removed, and the fill goes on after. */
+describe('fillSeries: a series an older MEW made (task 186)', () => {
+  it('its last two occurrences, removed one at a time, stay removed; the fill goes on after them', () => {
+    const trimmed = made(10).filter((b) => b.dayKey < keyIn(41))
+    const out = fillSeries(trimmed, undefined, MON)
+    expect(out.added.map((b) => b.dayKey)).toEqual(
+      Array.from({ length: 10 }, (_, n) => keyIn(43 + n))
+    )
+    expect(out.fill.s.through).toBe(keyIn(52))
+  })
+
+  it('a removed occurrence in the middle of its window stays removed too', () => {
+    const holed = made(10).filter((b) => b.dayKey !== keyIn(30) && b.dayKey !== keyIn(42))
+    const days = fillSeries(holed, undefined, MON).added.map((b) => b.dayKey)
+    expect(days).not.toContain(keyIn(30))
+    expect(days).not.toContain(keyIn(42))
+    expect(days[0]).toBe(keyIn(43))
+  })
+
+  it("a split's tail is read from the series it was split from: filled from the end of that window, with no gap", () => {
+    /* made 20 weeks ago, split 10 weeks ago ("this and following") */
+    const head = made(20)
+      .filter((b) => b.dayKey < keyIn(-10))
+      .map((b) => ({ ...b, rrule: { ...WEEKLY, until: addDaysKey(keyIn(-10), -1) } }))
+    const tail = made(20)
+      .filter((b) => b.dayKey >= keyIn(-10))
+      .map((b) => ({
+        ...b,
+        id: `t${b.id}`,
+        recurringBlockId: 't',
+        startMin: 18 * 60,
+        endMin: 19 * 60,
+      }))
+    const out = fillSeries([...head, ...tail], undefined, MON)
+    expect(out.added.map((b) => b.dayKey)).toEqual(
+      Array.from({ length: 20 }, (_, n) => keyIn(33 + n))
+    )
+    expect(out.added.every((b) => b.recurringBlockId === 't')).toBe(true)
+  })
+
+  it('what it makes for a series with no mark is fresh; what it makes for a marked one is not', () => {
+    const old = fillSeries(made(10), undefined, MON)
+    expect(old.fresh).toEqual(old.added)
+    expect(old.fresh).toHaveLength(10)
+    const marked = fillSeries(made(10), mark(10), MON)
+    expect(marked.added).toHaveLength(10)
+    expect(marked.fresh).toEqual([])
+  })
+
+  /* review M1: a split made here gives its tail a new id and no mark */
+  it("a split's tail is fresh only when no series has a mark: one made here is not", () => {
+    const head = made(20)
+      .filter((b) => b.dayKey < keyIn(-1))
+      .map((b) => ({ ...b, rrule: { ...WEEKLY, until: addDaysKey(keyIn(-1), -1) } }))
+    const tail = made(20)
+      .filter((b) => b.dayKey >= keyIn(-1))
+      .map((b) => ({ ...b, id: `t${b.id}`, recurringBlockId: 't' }))
+    const here = fillSeries([...head, ...tail], mark(20), MON)
+    expect(here.added.map((b) => b.dayKey)).toEqual(
+      Array.from({ length: 20 }, (_, n) => keyIn(33 + n))
+    )
+    expect(here.fresh).toEqual([])
+    const older = fillSeries([...head, ...tail], undefined, MON)
+    expect(older.fresh).toEqual(older.added)
+    expect(older.fresh).toHaveLength(20)
+  })
+
+  it('a series made today with no mark already reaches 52 weeks ahead: nothing is added', () => {
+    const out = fillSeries(made(0), undefined, MON)
+    expect(out.added).toEqual([])
+    expect(out.fresh).toEqual([])
+  })
+})

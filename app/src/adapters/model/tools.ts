@@ -7,7 +7,13 @@ import { gate } from './webGate'
 import { tapOffer as tap, type OfferHost } from './offerTap'
 export { offerDone } from './webGate'
 import { normalizeRrule, type Rrule } from '../../domain/recurrence'
-import { PREF_KINDS, type PlanMode, type PrefKind } from '../../domain/types'
+import {
+  CLEAR_SCOPES,
+  PREF_KINDS,
+  type ClearScope,
+  type PlanMode,
+  type PrefKind,
+} from '../../domain/types'
 import { normalizeSpec, PLANNER_KINDS, specValueText } from '../../domain/planPrefs'
 import { clampInt, optInt, parseListDay } from './ruleArgs'
 
@@ -478,7 +484,7 @@ export const MEW_TOOLS: NeutralTool[] = [
       properties: {
         scope: {
           type: 'string',
-          enum: ['today', 'tomorrow', 'week', 'upcoming'],
+          enum: [...CLEAR_SCOPES],
           description:
             '"week" = the rest of this week; "upcoming" = everything from today forward (default for "clean up my calendar")',
         },
@@ -1043,9 +1049,10 @@ function callTool(name: string, input: unknown, exec: ToolExecutor): string | Pr
       })
     }
     case 'clear_blocks': {
-      const scopes = ['today', 'tomorrow', 'week', 'upcoming'] as const
-      const scope = scopes.includes(o.scope as never) ? (o.scope as 'upcoming') : 'upcoming'
-      return exec.clear(scope)
+      /* task 78 (m7): a scope it cannot read clears nothing; the owner names it */
+      if (!CLEAR_SCOPES.includes(o.scope as never))
+        return 'Say which to clear: today, tomorrow, the rest of this week or everything upcoming.'
+      return exec.clear(o.scope as ClearScope)
     }
     case 'remember': {
       const kind = PREF_KINDS.includes(o.kind as PrefKind) ? (o.kind as PrefKind) : 'fact'
