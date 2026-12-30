@@ -20,7 +20,8 @@ import {
   useRef,
   useState,
 } from 'react'
-import { motion, useReducedMotion } from 'motion/react'
+import { m, useReducedMotion } from 'motion/react'
+import { useMotionCold } from '../motion/lazyFeatures'
 import { useMew, useLive, clockNow, takesSeat, wayBackHere, wayBackWords } from '../../state/store'
 import { isTauri } from '../../adapters/desktop'
 import { Button } from '../primitives/Button'
@@ -533,24 +534,27 @@ const SessionRow = memo(function SessionRow({
   thinking?: boolean
 }) {
   const live = useMew((s) => liveTail(s.chat, msg.id))
-  const m = live ?? msg
-  if (!animate) {
+  const row = live ?? msg
+  /* PERF 5: a row that lands before Motion's animation features do renders
+     plain, in its final state, rather than wait invisible for them */
+  const cold = useMotionCold()
+  if (!animate || cold) {
     /* history and paged-in rows: plain div — no motion instance for rows whose
        entrance moment is long past */
     return (
       <div>
-        <LogLine msg={m} superseded={superseded} thinking={thinking} />
+        <LogLine msg={row} superseded={superseded} thinking={thinking} />
       </div>
     )
   }
   return (
-    <motion.div
+    <m.div
       initial={{ opacity: 0, y: 6, filter: 'blur(3px)' }}
       animate={{ opacity: 1, y: 0, filter: 'blur(0px)' }}
       transition={{ duration: 0.25, ease: 'easeOut' }}
     >
-      <LogLine msg={m} superseded={superseded} thinking={thinking} />
-    </motion.div>
+      <LogLine msg={row} superseded={superseded} thinking={thinking} />
+    </m.div>
   )
 })
 
@@ -639,14 +643,16 @@ const ROLE_WORD: Record<ChatMessage['role'], string> = {
    tabs read where the copy is. The row in storage stays as it is. */
 function useWayBackHere(msg: ChatMessage): ChatMessage {
   const restore = useMew((s) => s.restoreSnapshot?.id ?? null)
+  /* task 197: an earlier restore's copy, held beside the last */
+  const earlier = useMew((s) => s.restoreEarlier?.id)
   const putBack = useMew((s) => s.putBackSnapshot?.id ?? null)
   /* the words for a way back held elsewhere ride the backup chunk: a row
      that needs them asks, and reads them once they are in */
   const [wordsIn, setWordsIn] = useState(false)
   const shown = useMemo(
-    () => wayBackHere(msg, { web: !isTauri(), restore, putBack }),
+    () => wayBackHere(msg, { web: !isTauri(), restore, earlier, putBack }),
     // eslint-disable-next-line react-hooks/exhaustive-deps -- wordsIn: the chunk landed
-    [msg, restore, putBack, wordsIn]
+    [msg, restore, earlier, putBack, wordsIn]
   )
   const asks = shown !== msg && !wordsIn
   useEffect(() => {

@@ -250,7 +250,7 @@ describe('task 170 B2 — the way back after a split, then the next sync', () =>
     await runTool(
       'edit_block',
       { query: 'design review', at: '10:00', title: 'Roadmap review' },
-      makeExecutor()
+      await makeExecutor()
     )
     await tick()
     await pickBack()

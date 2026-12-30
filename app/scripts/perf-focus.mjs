@@ -38,6 +38,7 @@ await page.addInitScript(() => {
     svgMutations: 0,
     clockMutations: 0,
     longTasks: [],
+    longTaskStarts: [],
     frames: [],
   }
   window.__mewFocusPerf = metrics
@@ -69,7 +70,10 @@ await page.addInitScript(() => {
     onCommitFiberUnmount() {},
   }
   new PerformanceObserver((list) => {
-    for (const entry of list.getEntries()) metrics.longTasks.push(entry.duration)
+    for (const entry of list.getEntries()) {
+      metrics.longTasks.push(entry.duration)
+      metrics.longTaskStarts.push(entry.startTime)
+    }
   }).observe({ entryTypes: ['longtask'] })
   let previous
   const frame = (time) => {
@@ -164,19 +168,42 @@ await page.evaluate(
       check()
     })
 )
+/* Quiet before the first sample. Three reds on CI came from work that is
+   not hover work, landing at the sweep's start. Twice, 1 layout came in the
+   sweep's first step and in no other, with no React commit beyond the
+   hover's own 12 and no clock write counted. A timer wrote to the page just
+   before the counts were reset (the seconds clocks write their text straight
+   into the DOM each second, the 5 s store tick re-renders), and its layout
+   was still owed, so step 0 paid it. Once, a 158 ms task came with no
+   layout, no commit beyond the 12, no clock write and 7 to 18 ms more page
+   script than the sweeps without it (29.0 to 40.3 ms). So the timers pause,
+   two frames pass so a layout already owed is done, the heap is collected so
+   the boot's and the controls' garbage is not collected mid-sweep, and only
+   then do the counts start. Every limit below is as it was. */
+const twoFrames = () =>
+  new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))
 await page.evaluate(() => {
+  window.__mewFocusPauseClock = true
+})
+await page.evaluate(twoFrames)
+await cdp.send('HeapProfiler.collectGarbage')
+await page.evaluate(twoFrames)
+const sweepFrom = await page.evaluate(() => {
   const metrics = window.__mewFocusPerf
   metrics.commits = 0
   metrics.dialCommits = 0
   metrics.svgMutations = 0
   metrics.clockMutations = 0
   metrics.longTasks.length = 0
+  metrics.longTaskStarts.length = 0
   metrics.frames.length = 0
-  window.__mewFocusPauseClock = true
+  return performance.now()
 })
 const before = await cdp.send('Performance.getMetrics')
 const layoutSteps = []
-let previousLayouts = before.metrics.find((item) => item.name === 'LayoutCount')?.value ?? 0
+const stepMetric = (metrics, name) => metrics.metrics.find((item) => item.name === name)?.value ?? 0
+let previousLayouts = stepMetric(before, 'LayoutCount')
+let previousTask = stepMetric(before, 'TaskDuration')
 for (let index = 0; index < count; index++) {
   await scroller.evaluate(
     (element, top) => element.scrollTo({ top, behavior: 'auto' }),
@@ -185,9 +212,15 @@ for (let index = 0; index < count; index++) {
   await page.mouse.move(scrollerBox.x + 20, scrollerBox.y + rowH / 2)
   if (process.env.PERF_ARCS !== '0') await page.mouse.move(arcPoints[index].x, arcPoints[index].y)
   const pointMetrics = await cdp.send('Performance.getMetrics')
-  const layouts = pointMetrics.metrics.find((item) => item.name === 'LayoutCount')?.value ?? 0
-  layoutSteps.push({ index, layouts: layouts - previousLayouts })
+  const layouts = stepMetric(pointMetrics, 'LayoutCount')
+  const task = stepMetric(pointMetrics, 'TaskDuration')
+  layoutSteps.push({
+    index,
+    layouts: layouts - previousLayouts,
+    taskMs: Number(((task - previousTask) * 1000).toFixed(1)),
+  })
   previousLayouts = layouts
+  previousTask = task
 }
 const after = await cdp.send('Performance.getMetrics')
 const measured = await page.evaluate(() => window.__mewFocusPerf)
@@ -400,6 +433,23 @@ const result = {
     (metric(after, 'ScriptDuration') - metric(before, 'ScriptDuration')) *
     1000
   ).toFixed(1),
+  /* where the sweep's main-thread time went, so a long task names itself */
+  sweepMainThread: {
+    taskMs: ((metric(after, 'TaskDuration') - metric(before, 'TaskDuration')) * 1000).toFixed(1),
+    styleMs: (
+      (metric(after, 'RecalcStyleDuration') - metric(before, 'RecalcStyleDuration')) *
+      1000
+    ).toFixed(1),
+    layoutMs: ((metric(after, 'LayoutDuration') - metric(before, 'LayoutDuration')) * 1000).toFixed(
+      1
+    ),
+    threadCpuMs: ((metric(after, 'ThreadTime') - metric(before, 'ThreadTime')) * 1000).toFixed(1),
+    heapMB: [before, after].map((m) => (metric(m, 'JSHeapUsedSize') / 2 ** 20).toFixed(1)),
+    longTasks: measured.longTasks.map((ms, i) => ({
+      atMs: (measured.longTaskStarts[i] - sweepFrom).toFixed(1),
+      ms: ms.toFixed(1),
+    })),
+  },
   gapSweeps: [gapAtPace, gapAt4x],
   gapSweepClocksRunning: gapClocksRunning,
   idleScriptMs: (
@@ -510,6 +560,7 @@ await page.waitForTimeout(400)
 await page.evaluate(() => {
   const metrics = window.__mewFocusPerf
   metrics.longTasks = []
+  metrics.longTaskStarts = []
   metrics.dialCommits = 0
   metrics.svgMutations = 0
   window.__mewFocusPauseClock = true

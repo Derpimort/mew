@@ -335,8 +335,11 @@ describe('task 171 (C): a settings write while a restore lands', () => {
         rrule: { freq: 'DAILY', interval: 1 },
       }
       /* the backup was taken three weeks ago, filled 52 weeks ahead of then;
-         this device has filled on to yesterday's 52 weeks */
-      const then = fillSeries([first], undefined, from)
+         this device has filled on to yesterday's 52 weeks. The series is one
+         this MEW made, so it carries its mark from its first day (one with no
+         mark reads as an older MEW's, already filled from its first day,
+         task 186) */
+      const then = fillSeries([first], { [S]: { from, through: from } }, from)
       const here = fillSeries(then.blocks, then.fill, yesterday)
       expect(here.fill[S].through > then.fill[S].through).toBe(true)
       vi.setSystemTime(lateYesterday)

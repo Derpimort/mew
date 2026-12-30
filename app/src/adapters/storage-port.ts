@@ -17,10 +17,31 @@ import type { ChatDigest } from './brain/syncStore'
    constant so the list can't drift out from under the redaction. */
 export const SECRET_SETTING_KEYS = ['anthropicKey', 'openaiKey', 'brainToken'] as const
 
-/** Return a copy of `settings` with every secret field blanked to ''. Null
-    passes through. Pure + Dexie-free so both storage vehicles share it and a
-    backup can never carry a key. */
+/** Task 195: what this device alone decides, which no backup carries: whether its
+    Claude Code runs on the plan with the key or token in MEW's environment set aside. A
+    backup restored on another machine never makes that choice there. */
+export const DEVICE_ONLY_KEYS = ['claudeKeysAside'] as const
+
+/** The Dexie schema version this app ships. A bump adds a `.version(n)`
+    block in storage.ts and is recorded in the audit log on the load that
+    first sees it; a close's journal is written under it (task 139). */
+export const SCHEMA_VERSION = 4
+
+/** Return a copy of `settings` with every secret field blanked to '', and with
+    what this device alone decides (DEVICE_ONLY_KEYS) left out: what may leave
+    this device. Null passes through. Pure + Dexie-free so both storage
+    vehicles share it and a backup can never carry a key. */
 export function stripSecrets(settings: Settings | null): Settings | null {
+  const out = blankSecrets(settings)
+  if (out) for (const k of DEVICE_ONLY_KEYS) delete out[k]
+  return out
+}
+
+/** Return a copy of `settings` with every secret field blanked to '', and
+    what this device alone decides kept: what may sit in this device's own
+    storage and come back to it, as a close's journal does (task 139). Null
+    passes through. */
+export function blankSecrets(settings: Settings | null): Settings | null {
   if (!settings) return settings
   const out = { ...settings }
   for (const k of SECRET_SETTING_KEYS) out[k] = ''
@@ -47,7 +68,7 @@ export interface RestoreAside {
 /** Task 184: this device's own switches, each with the name the restore's
     line gives it */
 const DEVICE_OWN = [
-  ['model access', 'modelAccess', 'claudePlanModel', 'chatgptPlanModel'],
+  ['model access', 'modelAccess', 'claudePlanModel', 'chatgptPlanModel', 'claudeKeysAside'],
   ['web research setting', 'webResearch'],
   ['tool server', 'mcpServer'],
 ] as const
