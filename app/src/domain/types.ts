@@ -446,6 +446,9 @@ export interface MemoryEvent {
   /** whether the completed block held your focus or ran in the background —
       the fourth signal repetition-learning reads (#327). undefined ⇒ focus. */
   attention?: 'focus' | 'background'
+  /** task 78 (M12): the block a completion belongs to, so its un-complete
+      takes back its own (rows written before it match by their moment) */
+  blockId?: string
   nudgeType?: NudgeId
   outcome?: 'accepted' | 'declined' | 'ignored'
   /* preference payload (kind:'preference') */
@@ -747,7 +750,10 @@ export interface PixieInputs {
   attention: boolean // a nudge is waiting in chat
 }
 
-export type ClearScope = 'today' | 'tomorrow' | 'week' | 'upcoming'
+/* The scopes a clear reads: one list for the tool's schema, its dispatch and the
+   web gate, so a scope the tool clears is always one the gate offers (task 78, m8) */
+export const CLEAR_SCOPES = ['today', 'tomorrow', 'week', 'upcoming'] as const
+export type ClearScope = (typeof CLEAR_SCOPES)[number]
 
 export interface ScheduleIntent {
   /** insights: read-only — surface what local memory computed (#287); no fields.

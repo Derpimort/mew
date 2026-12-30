@@ -196,7 +196,8 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   its study found.
 - Your brain's pages now give MEW only what belongs on them: a day's page that day's events, a
   week's page that week's summaries. A rule comes in only from its own page, with the line that
-  names it and "undo that", so a rule you let go stays let go. An event that another device's page
+  names it and "keep what I had" one tap away, so a rule you let go stays let go. An event that
+  another device's page
   lists under this device's name stays that page's, and lines recalled from the brain reach the
   model as plain text, at most 120 characters each.
 - A restore brings your data and choices and leaves this device's connections as they are: its
@@ -261,6 +262,12 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   brain is away reaches it once it is back. A typed reopen reaches a block done earlier this week
   too, and when two match, MEW asks which day. What a Done offers next (pulling in the next block, a
   short break) settles once that block is open again.
+- "Undo that" takes back exactly what the last change did. A rule you saved in Settings, a day
+  synced from another device or the overnight summary made since stays; the evening's "move it to
+  tomorrow" tap is a change of its own that undo takes back; un-checking a block takes back its own
+  completion, also on disk; a rule your brain changed has its own "keep what I had" tap and leaves
+  your undo in place; and a clear asks which part of the week to clear when the scope it got is
+  unclear.
 - After you sign in to Google from the desktop app, the browser's address bar and back button hold
   no sign-in token: the page the browser lands on clears its own address before it hands the
   sign-in to MEW.
@@ -719,9 +726,10 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   MEW's memory, and loads only then.
 - MEW can take what changes in its brain as its own memory. An edit made in the brain, by hand or
   by another agent, reaches placement after the next sync, with one line saying what changed and
-  "undo that" beside it. A page deleted in the brain is let go here too, and undo brings it back on
-  both sides. A brain that was reset gets every rule again, a page that does not read is left
-  exactly as it is and named once, and an older MEW leaves a newer brain as it is. A restore or an
+  "keep what I had" beside it. A page deleted in the brain is let go here too, and that tap brings
+  it back on both sides. A brain that was reset gets every rule again, a page that does not read is
+  left exactly as it is and named once, and an older MEW leaves a newer brain as it is.
+  A restore or an
   undo is the newest change, so it reaches the brain over an older edit made there. Every rule then
   applies when MEW places a block, while the model's prompt carries a set number of them.
 - Event history syncs as exact per-device day pages. Weekly summaries keep one deterministic identity and fold
