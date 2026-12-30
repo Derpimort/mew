@@ -144,6 +144,7 @@ describe('selectAdapters threads the chosen model to the unified adapter', () =>
       model: 'claude-custom-9',
       reasoning: false,
       planMode: 'auto',
+      webResearch: true,
     })
   })
 
@@ -159,6 +160,7 @@ describe('selectAdapters threads the chosen model to the unified adapter', () =>
       model: 'claude-sonnet-5',
       reasoning: false,
       planMode: 'auto',
+      webResearch: true,
     })
   })
 
@@ -175,6 +177,7 @@ describe('selectAdapters threads the chosen model to the unified adapter', () =>
       model: 'gpt-test-9',
       reasoning: false,
       planMode: 'auto',
+      webResearch: true,
     })
   })
 
@@ -190,6 +193,7 @@ describe('selectAdapters threads the chosen model to the unified adapter', () =>
       model: 'gpt-5.4-mini',
       reasoning: false,
       planMode: 'auto',
+      webResearch: true,
     })
   })
 
@@ -209,7 +213,17 @@ describe('selectAdapters threads the chosen model to the unified adapter', () =>
       model: 'claude-sonnet-5',
       reasoning: true,
       planMode: 'auto',
+      webResearch: true,
     })
+  })
+
+  it('the web research switch threads through: off reaches the factory as false (PLANNER 4)', async () => {
+    const [adapter] = selectAdapters(
+      settings({ remoteProvider: 'openai', openaiKey: 'sk-x', webResearch: 'off' }),
+      NOW
+    )
+    await drain(adapter.converse([{ role: 'user', text: 'hi' }], ctx, exec))
+    expect(createAiAdapter).toHaveBeenCalledWith(expect.objectContaining({ webResearch: false }))
   })
 })
 
@@ -231,6 +245,7 @@ describe('Ollama routes through the same unified adapter (#152)', () => {
       model: 'qwen3',
       reasoning: false,
       planMode: 'auto',
+      webResearch: true,
     })
   })
 
@@ -243,6 +258,7 @@ describe('Ollama routes through the same unified adapter (#152)', () => {
       model: 'llama3.2',
       reasoning: false,
       planMode: 'auto',
+      webResearch: true,
     })
   })
 })

@@ -282,6 +282,8 @@ const scriptedModel = {
   /** an optional pre-tool reasoning snapshot (#166), yielded first like the real
       AI adapter so the store's reasoning routing is exercised end-to-end. */
   reasoning: null as string | null,
+  /** the pages a reply drew on (PLANNER 4), yielded last like the real adapter */
+  sources: null as import('../../domain/types').SourceRef[] | null,
   /** the WeekContext the turn handed the model — the recall-honesty scenarios
       read the degraded flag off it (#249) */
   lastCtx: null as import('../../adapters/model').WeekContext | null,
@@ -311,6 +313,7 @@ const scriptedModel = {
   reset() {
     this.chunks = []
     this.reasoning = null
+    this.sources = null
     this.lastCtx = null
     this.lastThread = null
     this.midTurn = null
@@ -369,6 +372,7 @@ vi.mock('../../adapters/model/aiAdapter', () => ({
       if (signal?.aborted) throw Object.assign(new Error('aborted'), { name: 'AbortError' })
       if (scriptedModel.throwAfter) throw new Error('connection hiccup')
       for (const c of rest) yield c
+      if (scriptedModel.sources) yield { sources: scriptedModel.sources }
     },
   }),
 }))
@@ -3687,6 +3691,36 @@ describe('nudges defer until the turn completes', () => {
     await say('block thursday morning')
     const reply = chat().find((m) => m.role === 'mew' && m.body.includes('thursday is held'))!
     expect(reply.reasoning).toBeUndefined()
+    expect(reply.sources).toBeUndefined()
+  })
+
+  it("a reply's sources land on its message, the row after a tool card included (PLANNER 4)", async () => {
+    await fresh(TUE(9, 40))
+    useMew.getState().updateSettings({ modelLocation: 'local' })
+    const target = deckToday()
+    scriptedModel.chunks = ['On it — ', 'marked done.']
+    scriptedModel.midTurn = (exec) => {
+      exec.complete({ query: target.title })
+    }
+    scriptedModel.sources = [{ url: 'https://example.org/focus', title: 'A focus study' }]
+    await say('finish the deck')
+    // the sources arrive at the end of the turn, so they pin to the reply's last row
+    const tail = chat().find((m) => m.role === 'mew' && m.body.includes('marked done'))!
+    expect(tail.sources).toEqual([{ url: 'https://example.org/focus', title: 'A focus study' }])
+    const head = chat().find((m) => m.role === 'mew' && m.body.includes('On it'))!
+    expect(head.sources).toBeUndefined()
+  })
+
+  it('keyless: a research question answers from the evidence table, its paper as the source (PLANNER 4)', async () => {
+    await fresh(TUE(9, 40))
+    await say('is a 90-minute focus block better?')
+    const reply = lastMsg()
+    expect(reply.role).toBe('mew')
+    expect(reply.body).toContain('Keep focus in one unbroken stretch')
+    expect(reply.body).toContain('How strong: two lab experiments agree (Leroy, 2009).')
+    expect(reply.sources).toEqual([
+      { url: 'https://doi.org/10.1016/j.obhdp.2009.04.002', title: 'Leroy, 2009' },
+    ])
   })
 
   it('a turn that errors after acting still flushes its parked nudges', async () => {

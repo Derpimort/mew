@@ -4,8 +4,9 @@
    the typed "split the deck around the 1pm call", the keyed split_block tool,
    and the rescue chip's "split the deck around 13:00-13:45, keep 45m after".
    The executor (store.ts execSplit) owns targeting, the laws (a calendar block
-   is never split, a series asks its scope, part 2 lands only in free time) and
-   the one mutation, so the three doors can never drift apart. */
+   splits as MEW's own copy, a series asks its scope, part 2 lands where the
+   split puts it, named, with the way back) and the one mutation, so the three
+   doors can never drift apart. */
 
 import type { Block } from './types'
 

@@ -691,6 +691,21 @@ export const LogLine = memo(function LogLine({
             # {msg.observation}
           </div>
         )}
+        {/* the pages or papers the reply drew on (PLANNER 4): a minimal row of
+            links; the VIEW lane owns its final look */}
+        {(msg.sources?.length ?? 0) > 0 && (
+          <div className="cm sources" style={{ paddingLeft: 34 }}>
+            # sources:{' '}
+            {msg.sources!.map((src, i) => (
+              <span key={src.url}>
+                {i > 0 && ' · '}
+                <a className="md-link" href={src.url} target="_blank" rel="noopener noreferrer">
+                  {src.title || sourceHost(src.url)}
+                </a>
+              </span>
+            ))}
+          </div>
+        )}
         {(msg.choices?.length ?? 0) > 0 && (
           <ChoiceChips msg={msg} superseded={superseded} thinking={thinking} />
         )}
@@ -777,6 +792,15 @@ function ChoiceChips({
       ))}
     </div>
   )
+}
+
+/** A source's site name, for a link the provider sent without a title. */
+function sourceHost(url: string): string {
+  try {
+    return new URL(url).hostname.replace(/^www\./, '')
+  } catch {
+    return url
+  }
 }
 
 /** Middle-ellipsis for the queued row: both the head and the tail of a long

@@ -60,12 +60,13 @@ describe('planBatch — a retag, in place', () => {
     expect(plan.skipped).toEqual([{ block: b, reason }])
   })
 
-  it('an own fixed-time block ("Client call") takes the tag: a retag moves nothing, and a move still skips it', () => {
+  it('an own fixed-time block ("Client call") takes the tag in place, and a move takes it too (PLANNER 1c)', () => {
     const call = block({ id: 'x', title: 'Client call' })
     const retag = planBatch([call], { dayKey: WED }, { kind: 'setTag', tag: 'work' })
     expect(retag.moves.map((m) => m.block.id)).toEqual(['x'])
     const shift = planBatch([call], { dayKey: WED }, { kind: 'shift', deltaMin: 60 })
-    expect(shift.skipped.map((s) => s.reason)).toEqual(['fixed'])
+    expect(shift.moves.map((m) => [m.block.id, m.startMin])).toEqual([['x', 10 * 60]])
+    expect(shift.skipped).toEqual([])
   })
 
   it('the list token names the tag: the same blocks retagged differently are a different list', () => {

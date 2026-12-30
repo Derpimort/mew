@@ -111,6 +111,52 @@ maybe('live model-contract smoke', () => {
     30_000
   )
 
+  /* PLANNER 4: a research question with web research on runs a real hosted
+     search and comes back with text and at least one cited source. This is the
+     live check the wire pins in web-research.test.ts cannot give: that the
+     provider accepts the search tool from a browser-origin call on the key. */
+  const researched = async (spec: Parameters<typeof createAiAdapter>[0]) => {
+    let text = ''
+    let sources = 0
+    for await (const c of createAiAdapter(spec).converse(
+      [{ role: 'user', text: 'what does research say about scheduling leisure time?' }],
+      ctx,
+      exec
+    )) {
+      if (typeof c === 'string') text += c
+      else if ('sources' in c) sources += c.sources.length
+    }
+    return { text, sources }
+  }
+  oa(
+    'OpenAI: web research on, a research question returns text and sources (PLANNER 4)',
+    async () => {
+      const out = await researched({
+        provider: 'openai',
+        apiKey: OPENAI_KEY!,
+        model: PROVIDER_CONTRACT.openai.defaultModel,
+        webResearch: true,
+      })
+      expect(out.text.length).toBeGreaterThan(0)
+      expect(out.sources).toBeGreaterThan(0)
+    },
+    90_000
+  )
+  an(
+    'Anthropic: web research on, a research question returns text and sources (PLANNER 4)',
+    async () => {
+      const out = await researched({
+        provider: 'anthropic',
+        apiKey: ANTHROPIC_KEY!,
+        model: PROVIDER_CONTRACT.anthropic.defaultModel,
+        webResearch: true,
+      })
+      expect(out.text.length).toBeGreaterThan(0)
+      expect(out.sources).toBeGreaterThan(0)
+    },
+    90_000
+  )
+
   const ol = OLLAMA_URL ? it : it.skip
   ol(
     'Ollama: a real turn streams text through the OpenAI-compatible surface (#152)',

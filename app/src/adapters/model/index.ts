@@ -120,6 +120,9 @@ export function selectAdapters(settings: Settings, now: () => Date): ModelPort[]
      models get a re-geared tool registry, the rules floor a routing floor —
      one setting, identical meaning keyed or keyless. */
   const planMode = settings.planMode
+  /* cited web research (PLANNER 4), on unless the user switched it off; the
+     adapter adds the search tool only where the provider hosts one */
+  const webResearch = settings.webResearch !== 'off'
   if (settings.modelLocation === 'remote') {
     if (settings.remoteProvider === 'anthropic' && settings.modelAccess === 'plan') {
       chain.push(
@@ -141,6 +144,7 @@ export function selectAdapters(settings: Settings, now: () => Date): ModelPort[]
           model: settings.openaiModel || PROVIDER_CONTRACT.openai.defaultModel,
           reasoning,
           planMode,
+          webResearch,
         })
       )
     } else if (settings.remoteProvider !== 'openai' && settings.anthropicKey.trim()) {
@@ -151,6 +155,7 @@ export function selectAdapters(settings: Settings, now: () => Date): ModelPort[]
           model: settings.anthropicModel || PROVIDER_CONTRACT.anthropic.defaultModel,
           reasoning,
           planMode,
+          webResearch,
         })
       )
     }
@@ -166,6 +171,7 @@ export function selectAdapters(settings: Settings, now: () => Date): ModelPort[]
         model: settings.ollamaModel || PROVIDER_CONTRACT.ollama.defaultModel,
         reasoning,
         planMode,
+        webResearch,
       })
     )
   }

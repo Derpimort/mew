@@ -2,7 +2,7 @@
    the whole page; the routing matrix, connect flow, sync status, quiet hours
    and model settings keep their full behavior, re-skinned. */
 
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
 import {
   brainIsOn,
   mewBrain,
@@ -34,6 +34,8 @@ import { keySetupView } from '../components/apiKeySetup'
 import SimpleGraph from '../react-bits/simple-graph'
 import { PlannableHoursField } from '../components/PlannableHoursField'
 import { plannableOf } from '../../domain/plannable'
+import { webResearchNote } from '../../adapters/model/contract'
+import { searchRefusalsVersion, subscribeSearchRefusals } from '../../adapters/model/searchRefusals'
 import { ChatGptPlanAccess } from '../components/PlanAccess'
 import { ClaudePlanAccess } from '../components/ClaudePlanAccess'
 
@@ -1301,6 +1303,9 @@ export function PrivacyModelCard() {
   /* the EFFECTIVE brain (Settings opt-in OR live sidecar) drives the health
      row — the bare toggle lies on desktop, where a sidecar runs with it off */
   const effectiveOn = useMew((s) => brainIsOn(s.settings))
+  /* a provider that turns web search away mid-session changes the research
+     line: re-render when the session's record changes */
+  useSyncExternalStore(subscribeSearchRefusals, searchRefusalsVersion, searchRefusalsVersion)
   const [editingKey, setEditingKey] = useState(false)
   const [editingBrainToken, setEditingBrainToken] = useState(false)
   const [setupOpen, setSetupOpen] = useState(false)
@@ -1447,6 +1452,17 @@ export function PrivacyModelCard() {
           />
         </SetRow>
       )}
+      {/* cited web research (PLANNER 4): on by default; the line says what
+          answers research questions now, and who pays for the searches */}
+      <SetRow t="Web research" s={webResearchNote(settings)}>
+        <Tgl
+          title="web research on/off"
+          on={settings.webResearch !== 'off'}
+          onToggle={() =>
+            updateSettings({ webResearch: settings.webResearch === 'off' ? 'on' : 'off' })
+          }
+        />
+      </SetRow>
       {!planSelected && (
         <SetRow
           t="Bring your own key"
