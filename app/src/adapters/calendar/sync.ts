@@ -122,6 +122,9 @@ function hashOf(b: PushEventBody): string {
     of the hash (a title may hold a '|') */
 const slotOf = (hash: string): string => hash.split('|').slice(-3).join('|')
 
+/** the day a ledger row's event sits on, read the same way */
+export const ledgerDay = (hash: string): string => hash.split('|').slice(-3)[0]
+
 /** The push plan: what each calendar should see against what was pushed.
     `forget` names the ledger rows whose block would be seen there on a day
     outside the window and still sits where its event is (task 198, decision
