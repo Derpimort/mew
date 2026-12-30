@@ -41,9 +41,10 @@ import { keySetupView } from '../components/apiKeySetup'
 import SimpleGraph from '../react-bits/simple-graph'
 import { PlannableHoursField } from '../components/PlannableHoursField'
 import { plannableOf } from '../../domain/plannable'
-import { webResearchNote } from '../../adapters/model/contract'
+import { reasoningNote, webResearchNote } from '../../adapters/model/contract'
 import { searchRefusalsVersion, subscribeSearchRefusals } from '../../adapters/model/searchRefusals'
 import { ChatGptPlanAccess } from '../components/PlanAccess'
+import { ClaudePlanAccess } from '../components/ClaudePlanAccess'
 
 const TAGS: VisibleTag[] = ['work', 'private', 'health']
 const VIS_CLASS = { details: 'det', busy: 'busy', hidden: 'hid' } as const
@@ -1386,7 +1387,8 @@ export function PrivacyModelCard() {
   const activeKey = provider === 'openai' ? settings.openaiKey : settings.anthropicKey
   const masked = activeKey ? `sk-••••••••••${activeKey.slice(-4)}` : 'no key yet'
   const activeModel = provider === 'openai' ? settings.openaiModel : settings.anthropicModel
-  const planSelected = provider === 'openai' && settings.modelAccess === 'plan'
+  const planSelected = settings.modelAccess === 'plan'
+  const chatGptPlanSelected = provider === 'openai' && planSelected
 
   return (
     <div className="set-card">
@@ -1436,8 +1438,15 @@ export function PrivacyModelCard() {
           />
         </SetRow>
       )}
-      {settings.modelLocation === 'remote' && provider === 'openai' && (
-        <SetRow t="Model access" s="Use your own API key, or sign in to use your ChatGPT plan.">
+      {settings.modelLocation === 'remote' && (
+        <SetRow
+          t="Model access"
+          s={
+            provider === 'openai'
+              ? 'Use your own API key, or sign in to use your ChatGPT plan.'
+              : 'Use your own API key, or run your installed Claude Code, signed in by you.'
+          }
+        >
           <Segc
             options={[
               { id: 'key', label: 'My key' },
@@ -1448,7 +1457,10 @@ export function PrivacyModelCard() {
           />
         </SetRow>
       )}
-      {settings.modelLocation === 'remote' && planSelected && <ChatGptPlanAccess />}
+      {settings.modelLocation === 'remote' && chatGptPlanSelected && <ChatGptPlanAccess />}
+      {settings.modelLocation === 'remote' && provider === 'anthropic' && planSelected && (
+        <ClaudePlanAccess />
+      )}
       {settings.modelLocation === 'remote' && !planSelected && (
         <SetRow
           t="Model"
@@ -1471,10 +1483,7 @@ export function PrivacyModelCard() {
       {/* pre-tool reasoning snapshot (#166) — Anthropic-only, where the SDK
           surfaces a thinking stream. Off keeps every turn exactly as before. */}
       {settings.modelLocation === 'remote' && provider === 'anthropic' && (
-        <SetRow
-          t="Show the plan first"
-          s="Claude thinks before it acts; see that plan, collapsed under each reply. A little slower, costs a touch more on your key."
-        >
+        <SetRow t="Show the plan first" s={reasoningNote(settings)}>
           <Tgl
             on={settings.showReasoning}
             onToggle={() => updateSettings({ showReasoning: !settings.showReasoning })}
@@ -1483,7 +1492,7 @@ export function PrivacyModelCard() {
       )}
       {/* cited web research (PLANNER 4): on by default; the line says what
           answers research questions now, and who pays for the searches */}
-      <SetRow t="Web research" s={webResearchNote(settings)}>
+      <SetRow t="Web research" s={webResearchNote(settings, isTauri())}>
         <Tgl
           title="web research on/off"
           on={settings.webResearch !== 'off'}
