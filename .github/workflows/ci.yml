@@ -56,7 +56,6 @@ jobs:
   # The per-chunk breakdown goes to the job summary. ~1-2 min.
   bundle:
     if: false
-    if: github.base_ref != 'main'
     runs-on: ubuntu-latest
     defaults:
       run:
