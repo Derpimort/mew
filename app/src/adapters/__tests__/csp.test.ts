@@ -102,18 +102,18 @@ describe('CSP — style-src is tight (no unsafe-inline)', () => {
    through the system browser and a loopback, and reads the calendar from the
    Calendar API alone. With withGlobalTauri on, any script that ran in the
    webview would reach every command, so the desktop policy admits no Google
-   origin for code, styles, frames or images, and connects to Google's Calendar
-   API and nothing else of Google's. The web policy keeps what Google sign-in
-   needs there. */
+   origin for code, styles or images, loads no frame from anywhere (the app
+   draws none), and connects to Google's Calendar API and nothing else of
+   Google's. The web policy keeps what Google sign-in needs there. */
 describe('CSP — the desktop names no Google origin', () => {
   const GOOGLE = /https?:\/\/[^\s;]*(google|gstatic)[^\s;]*/gi
 
-  it('the desktop policy names no Google origin: code, styles, frames and images are its own, and it connects to the Calendar API only', () => {
+  it('the desktop policy names no Google origin: code, styles and images are its own, frames are none, and it connects to the Calendar API only', () => {
     const desktop = desktopCsp()
     for (const name of ['script-src', 'style-src', 'img-src'])
       expect(directive(desktop, name).match(GOOGLE)).toBeNull()
-    /* no frame-src: frames fall back to default-src 'self' */
-    expect(desktop.split(';').some((d) => d.trim().startsWith('frame-src'))).toBe(false)
+    /* frame-src 'none', so frames do not fall back to default-src 'self' */
+    expect(directive(desktop, 'frame-src')).toBe("frame-src 'none'")
     expect(desktop.match(GOOGLE)).toEqual(['https://www.googleapis.com'])
     expect(directive(desktop, 'connect-src')).toContain('https://www.googleapis.com')
   })
