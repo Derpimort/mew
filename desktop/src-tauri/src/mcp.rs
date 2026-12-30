@@ -17,13 +17,14 @@ pub async fn mcp_server_set_enabled(
     state: tauri::State<'_, McpServerState>,
     enabled: bool,
 ) -> Result<Option<McpEndpoint>, String> {
-    let mut current = state.0.lock().await;
     if !enabled {
-        if let Some(server) = current.take() {
+        let server = state.0.lock().await.take();
+        if let Some(server) = server {
             server.stop().await;
         }
         return Ok(None);
     }
+    let mut current = state.0.lock().await;
     if let Some(server) = current.as_ref() {
         return Ok(Some(McpEndpoint {
             port: server.port(),

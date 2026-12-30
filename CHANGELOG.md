@@ -100,6 +100,12 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   copied profile takes its own device id once it sees the other copy writing, so both machines' days
   reach the brain. A restore says when the brain's pages match the backup. With your own gbrain connected, MEW asks once
   whether to keep memory there.
+- On desktop, Model access → My plan can run MEW through your installed Claude Code, signed in by you.
+  MEW tools still go through the same confirmed actions, and Stop leaves completed changes in place.
+  The Web research switch decides whether Claude Code may search the web; with it on, MEW asks for
+  general searches, up to three a turn, and lists the pages under the reply. The card offers its
+  models once Claude Code is ready, says where to install it and which command updates it or signs
+  it in, and checks again when you come back to MEW.
 
 ### Fixed
 
