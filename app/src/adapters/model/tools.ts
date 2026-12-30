@@ -9,7 +9,7 @@ export { offerDone } from './webGate'
 import { normalizeRrule, type Rrule } from '../../domain/recurrence'
 import { PREF_KINDS, type PlanMode, type PrefKind } from '../../domain/types'
 import { normalizeSpec, PLANNER_KINDS, specValueText } from '../../domain/planPrefs'
-import { clampInt, optInt, parseListDay } from './rules'
+import { clampInt, optInt, parseListDay } from './ruleArgs'
 
 /** A model's loose `recurrence` arg → a clean Rrule, or undefined. The byday
     arrives as a CSV ("MO,WE") here; normalizeRrule wants an array, so split
