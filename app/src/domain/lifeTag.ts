@@ -1,25 +1,22 @@
 /* Task 103: what the owner keeps apart from work is not counted as work.
-   A block whose title a rule of theirs names (a priority, a budget, an anchor,
-   a flex piece or a float, or one of a float's uses) is apart from work,
-   unless that name is work itself. It takes the rule's own tag (a priority's
-   area), else the root's life tag (fitness health, lunch private, nap rest),
-   else private. Every count that says "work" reads tag 'work' only, so with
-   the tags right the counts are right: new blocks take the tag here
-   (placeTag), stored ones are corrected by one pass (relabelLife), and the
-   history the readers count from is read through the same names
-   (livedEvents). A tag the owner set by hand is theirs. Pure. */
+   A block's tag is its root tag (inferTag, from the title alone) unless
+   something of the owner's says otherwise: the rule's own tag (a priority's
+   area) or the owner's hand (tagBy 'owner'). Teaching a rule never changes a
+   tag by itself (round-299 R1, replacing ruling 4340 A): a name the root
+   reads as work ("team review", "deck prep") stays work. One source decides
+   (workThing's, in parse.ts). A float's own name is apart from work: it takes
+   its use's tag, else private. Every count that says "work" reads tag 'work'
+   only, so with the tags right the counts are right: new blocks take the tag
+   here (placeTag), stored ones a rule names are corrected by one pass
+   (relabelLife), and the history the readers count from is read through the
+   same names (livedEvents). A tag the owner set by hand is theirs. Pure. */
 
-import { inferTag } from './parse'
+import { inferTag, ownTag } from './parse'
 import { prefMatchKey } from './prefs'
 import type { Block, MemoryEvent, PrefPayload, Tag } from './types'
 
 /** the planner kinds that name a part of the owner's life */
 const NAMING = new Set<PrefPayload['kind']>(['priority', 'budget', 'anchor', 'flex', 'float'])
-
-/** A name that is work itself: the word work (deep work, work stop; never
-    paperwork or housework) or a plain work word (ruling 4340). */
-const WORK_NAME =
-  /\b(work|meetings?|sync|standups?|stand-ups?|1:1s?|one-on-ones?|emails?|inbox|clients?|code|coding)\b/i
 
 /** A name the rulebook keeps and the tag a block it names takes (null: work). */
 export interface LifeName {
@@ -29,29 +26,17 @@ export interface LifeName {
 
 /** Every name the rulebook keeps, the most specific (longest) first. */
 export function lifeNames(prefs: readonly PrefPayload[]): LifeName[] {
-  const own = new Map<string, Tag>()
-  for (const p of prefs)
-    if (p.spec?.t === 'priority' && p.spec.tag) own.set(prefMatchKey(p.match), p.spec.tag)
   const out = new Map<string, LifeName>()
-  const add = (name: string) => {
+  const add = (name: string, float = false) => {
     const key = prefMatchKey(name)
     if (!key || out.has(key)) return
-    const given = own.get(key)
-    const root = inferTag(name)
-    const tag = given
-      ? given === 'work'
-        ? null
-        : given
-      : WORK_NAME.test(name)
-        ? null
-        : root === 'work'
-          ? 'private'
-          : root
-    out.set(key, { key, tag })
+    const own = ownTag(name, prefs)
+    const tag = own ?? inferTag(name)
+    out.set(key, { key, tag: tag !== 'work' ? tag : float && !own ? 'private' : null })
   }
   for (const p of prefs) {
     if (!NAMING.has(p.kind)) continue
-    add(p.match)
+    add(p.match, p.spec?.t === 'float')
     /* a float's block takes the tag of the use it is given */
     if (p.spec?.t === 'float')
       for (const use of [...p.spec.uses, ...Object.values(p.spec.useByDay ?? {})]) if (use) add(use)
@@ -62,8 +47,13 @@ export function lifeNames(prefs: readonly PrefPayload[]): LifeName[] {
 /** The life tag the most specific name in `names` gives `title`; null when
     no name holds it or that name is work itself. */
 export function lifeTagIn(title: string, names: readonly LifeName[]): Tag | null {
+  return lifeNameIn(title, names)?.tag ?? null
+}
+
+/** The most specific name in `names` that holds `title`. */
+function lifeNameIn(title: string, names: readonly LifeName[]): LifeName | undefined {
   const t = ` ${prefMatchKey(title)} `
-  return names.find((n) => t.includes(` ${n.key} `))?.tag ?? null
+  return names.find((n) => t.includes(` ${n.key} `))
 }
 
 /** The tag a title takes when a rule names it apart from work; null otherwise. */
@@ -80,23 +70,28 @@ export function placeTag(title: string, tag: Tag, prefs: readonly PrefPayload[])
 /** Stored blocks saved as work that a rule names apart from work take the
     rule's tag, once: a pass over what is already right changes nothing and
     hands back the same array. A tag the owner set by hand and a calendar's
-    event keep theirs. Only the tag changes. */
+    event keep theirs. Only the tag changes. `names` are the rule names that
+    moved them, in the order first met (the pass says them, round-299 R3). */
 export function relabelLife(
   blocks: Block[],
   prefs: readonly PrefPayload[]
-): { blocks: Block[]; changed: Block[] } {
+): { blocks: Block[]; changed: Block[]; names: string[] } {
   const names = lifeNames(prefs)
-  if (!names.some((n) => n.tag)) return { blocks, changed: [] }
+  if (!names.some((n) => n.tag)) return { blocks, changed: [], names: [] }
   const changed: Block[] = []
+  const said = new Set<string>()
   const next = blocks.map((b) => {
     if (b.tag !== 'work' || b.tagBy === 'owner' || b.external) return b
-    const tag = lifeTagIn(b.title, names)
-    if (!tag) return b
-    const out = { ...b, tag }
+    const name = lifeNameIn(b.title, names)
+    if (!name?.tag) return b
+    said.add(name.key)
+    const out = { ...b, tag: name.tag }
     changed.push(out)
     return out
   })
-  return changed.length ? { blocks: next, changed } : { blocks, changed }
+  return changed.length
+    ? { blocks: next, changed, names: [...said] }
+    : { blocks, changed, names: [] }
 }
 
 /** The history the readers count from (the usual, the realistic best, the

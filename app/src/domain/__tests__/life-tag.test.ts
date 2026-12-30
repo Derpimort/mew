@@ -1,7 +1,9 @@
 /* Task 103: what the owner keeps apart from work is not counted as work.
-   A block whose title a rule of theirs names (a priority, a budget, an anchor,
-   a flex piece or a float, about anything but work itself) takes that rule's
-   tag, else the root's life tag, else private. Fixtures: the planner walk's
+   A block's tag is its root tag unless something of the owner's says
+   otherwise: the rule's own tag (a priority's area) or the owner's hand
+   (round-299 R1). The life words are in the root, so a rule that names
+   gaming finds it private, and a rule that names team review leaves it work.
+   A float takes its use's tag, else private. Fixtures: the planner walk's
    export (walkExportFixture.ts) and the neutral scenario as PrefSpec. */
 
 import { describe, expect, it } from 'vitest'
@@ -90,6 +92,119 @@ describe('the root: fitness is health, whether or not a rule names it (ruling 43
     ['paperwork', 'private'],
   ])('%s is %s', (title, tag) => {
     expect(inferTag(title)).toBe(tag)
+  })
+})
+
+describe('round-299 R1: a run or a swim is health when the title is the activity itself', () => {
+  /* the near misses first: a work thing that holds the word keeps its root tag */
+  it.each<[string, Tag]>([
+    ['Release dry run', 'work'],
+    ['Run payroll', 'work'],
+    ['Test run', 'work'],
+    ['run the numbers', 'work'],
+    ['Dry run of the demo', 'work'],
+    ['Swim lane review', 'work'],
+    ['run', 'health'],
+    ['Running', 'health'],
+    ['Morning run', 'health'],
+    ['run 5k', 'health'],
+    ['5k run', 'health'],
+    ['Evening swim', 'health'],
+    ['swim 20 laps', 'health'],
+    ['Long run with Sam', 'health'],
+  ])('%s is %s', (title, tag) => {
+    expect(inferTag(title)).toBe(tag)
+  })
+})
+
+describe('round-299 R1: teaching a rule never changes a tag by itself', () => {
+  const anchor = (match: string, atMin: number) =>
+    rule('anchor', match, { t: 'anchor', atMin, durationMin: 60, toleranceMin: 30 })
+  /* rules an owner plausibly teaches for work (reviewer-gate's run of 558901f) */
+  const WORK_RULES: PrefPayload[] = [
+    anchor('team review', 14 * 60),
+    anchor('weekly planning', 9 * 60),
+    anchor('sprint planning', 10 * 60),
+    rule('budget', 'deck', { t: 'budget', unit: 'min', floor: 120 }),
+    rule('budget', 'review', { t: 'budget', unit: 'min', floor: 180 }),
+    rule('budget', 'writing', { t: 'budget', unit: 'min', floor: 240 }),
+    rule('flex', 'admin', {
+      t: 'flex',
+      minMin: 30,
+      maxMin: 60,
+      earliestStartMin: 15 * 60,
+      latestStartMin: 17 * 60,
+    }),
+    rule('priority', 'hiring', { t: 'priority', rank: 1 }),
+    rule('priority', 'launch', { t: 'priority', rank: 2 }),
+    rule('priority', 'roadmap', { t: 'priority', rank: 3 }),
+  ]
+  const TITLES = [
+    'Team review',
+    'Weekly planning',
+    'Sprint planning',
+    'Deck prep',
+    'Admin',
+    'Hiring interviews',
+    'Launch prep',
+    'Writing the RFC',
+    'Code review',
+    'Design review',
+    'Roadmap',
+  ]
+
+  it.each(TITLES)('%s stays work with its rule taught', (title) => {
+    expect(lifeTag(title, WORK_RULES)).toBeNull()
+    expect(placeTag(title, 'work', WORK_RULES)).toBe('work')
+  })
+
+  it('the stored blocks those rules name are left as they are, and their history counts as work', () => {
+    const blocks = TITLES.map((title) => block({ id: title, title }))
+    const out = relabelLife(blocks, WORK_RULES)
+    expect(out.changed).toEqual([])
+    expect(out.blocks).toBe(blocks)
+    const events: MemoryEvent[] = TITLES.map((title, i) => ({
+      id: `w${i}`,
+      ts: i,
+      kind: 'completed',
+      dayKey: TUE,
+      title,
+      tag: 'work',
+      deep: true,
+      plannedMin: 60,
+      startMin: 9 * 60,
+      endMin: 10 * 60,
+    }))
+    expect(livedEvents(events, WORK_RULES, [])).toBe(events)
+  })
+
+  it("the owner's word is what moves one: a priority that gives writing the private area", () => {
+    const own = [
+      ...WORK_RULES,
+      rule('priority', 'writing', { t: 'priority', rank: 4, tag: 'private' }),
+    ]
+    expect(lifeTag('Writing the RFC', own)).toBe('private')
+    expect(lifeTag('Team review', own)).toBeNull()
+  })
+})
+
+describe("round-299 R1: a float takes its use's tag, else private", () => {
+  const free = rule('float', 'free slot', {
+    t: 'float',
+    startMin: 20 * 60,
+    endMin: 21 * 60,
+    uses: ['reading', 'side project'],
+    useByDay: { fri: 'gaming' },
+  })
+  it.each<[string, Tag | null]>([
+    /* the float's own name, which the root reads as work */
+    ['Free slot', 'private'],
+    ['Reading', 'private'],
+    ['Gaming', 'private'],
+    /* a use the root reads as work stays work */
+    ['Side project', null],
+  ])('%s → %s', (title, tag) => {
+    expect(lifeTag(title, [free])).toBe(tag)
   })
 })
 
