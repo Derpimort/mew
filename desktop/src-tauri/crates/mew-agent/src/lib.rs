@@ -155,6 +155,11 @@ pub fn mcp_json(port: u16, token: &str) -> String {
     .to_string()
 }
 
+/// Tests-first shim (task 116): today's behaviour, the webview's line is written as it is.
+pub fn user_turn_line(text: &str) -> String {
+    text.to_string()
+}
+
 #[cfg(unix)]
 pub fn write_private(path: &Path, contents: &str) -> std::io::Result<()> {
     use std::{

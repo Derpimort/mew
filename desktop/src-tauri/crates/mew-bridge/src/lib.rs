@@ -26,6 +26,24 @@ use tokio::{net::TcpListener, sync::oneshot, task::JoinHandle};
 pub const MAX_BODY_BYTES: usize = 1024 * 1024;
 const DEFAULT_TIMEOUT: Duration = Duration::from_secs(60);
 
+/// Tests-first shim (task 116): the limits the tests name, applied nowhere yet.
+#[derive(Clone, Copy, Debug)]
+pub struct ListenLimits {
+    pub header_read: Duration,
+    pub request_margin: Duration,
+    pub connections: usize,
+}
+
+impl Default for ListenLimits {
+    fn default() -> Self {
+        Self {
+            header_read: Duration::from_secs(30),
+            request_margin: Duration::from_secs(10),
+            connections: 32,
+        }
+    }
+}
+
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Caller {
@@ -132,6 +150,8 @@ struct AppState {
     bridge: McpBridge,
     forward: Forward,
     port: u16,
+    #[allow(dead_code)]
+    request_limit: Duration,
 }
 
 pub struct McpServer {
@@ -153,6 +173,17 @@ impl McpServer {
     where
         F: Fn(WebviewRequest) -> Result<(), String> + Send + Sync + 'static,
     {
+        Self::start_with_limits(timeout, ListenLimits::default(), forward).await
+    }
+
+    pub async fn start_with_limits<F>(
+        timeout: Duration,
+        limits: ListenLimits,
+        forward: F,
+    ) -> std::io::Result<Self>
+    where
+        F: Fn(WebviewRequest) -> Result<(), String> + Send + Sync + 'static,
+    {
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await?;
         let port = listener.local_addr()?.port();
         let bridge = McpBridge::new(timeout);
@@ -160,6 +191,7 @@ impl McpServer {
             bridge: bridge.clone(),
             forward: Arc::new(forward),
             port,
+            request_limit: timeout + limits.request_margin,
         };
         let app = router(state);
         let (shutdown, shutdown_rx) = oneshot::channel();
