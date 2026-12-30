@@ -92,12 +92,17 @@ vi.mock('../../adapters/notify', () => {
 })
 
 /* the brain's ingest records every page, so a pin can hear a roll the way the
-   brain does (a block page tagged with its event kind) */
-const brainIngest = vi.hoisted(() => ({ pages: [] as { tags?: string[]; body?: string }[] }))
+   brain does (a block page tagged with its event kind); a pin that waits for
+   pages is told as each one arrives */
+const brainIngest = vi.hoisted(() => ({
+  pages: [] as { tags?: string[]; body?: string }[],
+  waiting: [] as (() => void)[],
+}))
 vi.mock('../../adapters/brain/gbrainHttp', () => ({
   createGbrainHttp: () => ({
     ingest: async (page: { tags?: string[]; body?: string }) => {
       brainIngest.pages.push(page)
+      for (const told of brainIngest.waiting.splice(0)) told()
     },
     recall: async () => [],
     health: async () => false,
@@ -226,6 +231,7 @@ const learnedRule = (rule: NonNullable<MemoryEvent['rule']>): MemoryEvent => ({
 beforeEach(() => {
   vi.useFakeTimers()
   brainIngest.pages.length = 0
+  brainIngest.waiting.length = 0
 })
 afterEach(() => {
   vi.useRealTimers()
@@ -696,6 +702,15 @@ describe('rolling forward keeps to the owner’s rules (#19)', () => {
 describe('a review roll is logged and heard like every roll (#19)', () => {
   const rolledEvents = () => useMew.getState().memory.filter((e) => e.kind === 'rolled')
   const rolledPages = () => brainIngest.pages.filter((p) => p.tags?.includes('rolled'))
+  /* task 77 (F3): a page goes once its claim's own write has landed under
+     this tab's seat, a turn after the roll, so the pin waits for the pages
+     it counts, not for a number of turns */
+  const heard = (n: number) =>
+    new Promise<void>((done) => {
+      const check = () =>
+        rolledPages().length >= n ? done() : void brainIngest.waiting.push(check)
+      check()
+    })
   const three = () => {
     const rrule = { freq: 'WEEKLY' as const, interval: 1 }
     return [
@@ -761,6 +776,7 @@ describe('a review roll is logged and heard like every roll (#19)', () => {
 
     roll(['rd', 'gym-10', 'spec'])
 
+    await heard(2)
     const pages = rolledPages()
     expect(pages).toHaveLength(2)
     expect(pages.map((p) => p.body?.split('\n')[0]).sort()).toEqual(['# Gym', '# Roadmap draft'])

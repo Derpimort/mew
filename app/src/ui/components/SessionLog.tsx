@@ -21,7 +21,8 @@ import {
   useState,
 } from 'react'
 import { motion, useReducedMotion } from 'motion/react'
-import { useMew, useLive, clockNow } from '../../state/store'
+import { useMew, useLive, clockNow, takesSeat, wayBackHere, wayBackWords } from '../../state/store'
+import { isTauri } from '../../adapters/desktop'
 import { Button } from '../primitives/Button'
 import { Markdown } from './Markdown'
 import type { ChatMessage } from '../../domain/types'
@@ -123,6 +124,7 @@ export function SessionLog() {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+        if (useMew.getState().writerSeat === 'follower') return // task 77
         e.preventDefault()
         inputRef.current?.focus()
       }
@@ -600,12 +602,33 @@ const ROLE_WORD: Record<ChatMessage['role'], string> = {
   tool: 'mew',
 }
 
+/* Task 77 (H8): a row with a way back, as this tab shows it (wayBackHere):
+   on the web, a chip shows only in the tab that holds its copy, and other
+   tabs read where the copy is. The row in storage stays as it is. */
+function useWayBackHere(msg: ChatMessage): ChatMessage {
+  const restore = useMew((s) => s.restoreSnapshot?.id ?? null)
+  const putBack = useMew((s) => s.putBackSnapshot?.id ?? null)
+  /* the words for a way back held elsewhere ride the backup chunk: a row
+     that needs them asks, and reads them once they are in */
+  const [wordsIn, setWordsIn] = useState(false)
+  const shown = useMemo(
+    () => wayBackHere(msg, { web: !isTauri(), restore, putBack }),
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- wordsIn: the chunk landed
+    [msg, restore, putBack, wordsIn]
+  )
+  const asks = shown !== msg && !wordsIn
+  useEffect(() => {
+    if (asks) void wayBackWords().then(setWordsIn)
+  }, [asks])
+  return shown
+}
+
 /* Memoized (see SessionRow's note): messages are append-only and replaced
    immutably, never mutated — so `msg` reference equality is a sound bail-out
    and a list re-render touches O(changed) rows, not O(history). The #254 flag
    below rides the same default shallow comparison, so it stays significant. */
 export const LogLine = memo(function LogLine({
-  msg,
+  msg: stored,
   superseded = false,
   thinking = false,
 }: {
@@ -620,6 +643,7 @@ export const LogLine = memo(function LogLine({
       `superseded`. */
   thinking?: boolean
 }) {
+  const msg = useWayBackHere(stored)
   const showScience = useMew((s) => s.settings.showScience)
   const showReasoning = useMew((s) => s.settings.showReasoning)
   const nudgeAction = useMew((s) => s.nudgeAction)
@@ -827,6 +851,8 @@ function ChoiceChips({
           disabled={!active}
           aria-label={c.picked ? `${c.label} — picked` : `choose ${c.label}`}
           {...optionPreviewHandlers(optionKey(msg.id, c.id), active ? c.preview : undefined)}
+          /* a following tab lets a way back's tap through (task 77) */
+          data-takes-seat={takesSeat(c.id) || undefined}
           onClick={() => {
             clearOptionPreview(optionKey(msg.id, c.id))
             const picked = pickChoice(msg.id, c.id)

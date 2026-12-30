@@ -346,7 +346,29 @@
   box-shadow: inset 0 0 0 1px var(--line);
 }
 .focus-row.past {
-  opacity: 0.42;
+  /* a past row stays quieter than a coming one by colour and fill, never by
+     fading it: at 0.42 its time read 2.39 / 1.61:1 and its title 3.43 / 2.60:1.
+     Its title and time are the readable --muted (4.5:1 or more), the row loses
+     its tint, and the ink is kept for what is coming. The chip keeps its fill,
+     which tells a fixed time from a range or a float */
+  background: transparent;
+}
+.focus-row.past .focus-row-title {
+  color: var(--muted);
+  font-weight: 600;
+}
+.focus-row.past .focus-row-chip {
+  color: var(--muted);
+}
+/* Pet White: each pet's light accent is set at 4.5:1 on the bare surface, and the
+   chip's own 10% tint takes it to 4.0-4.5:1 (--muted to 4.1-4.5:1). Some of the
+   ink brings a coming time to 5.6:1 or more and a past one to 5.0:1 or more, for
+   every pet, and the past one stays the quieter (task 89) */
+.nx.sys.sys--light .focus-row-chip {
+  color: color-mix(in srgb, var(--row-accent) 75%, var(--ink));
+}
+.nx.sys.sys--light .focus-row.past .focus-row-chip {
+  color: color-mix(in srgb, var(--muted) 85%, var(--ink));
 }
 .focus-row-chip {
   padding: 5px 9px;
