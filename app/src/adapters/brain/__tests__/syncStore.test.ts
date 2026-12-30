@@ -304,6 +304,86 @@ describe('the reconcile on IndexedDB (MEMORY S4)', () => {
   })
 })
 
+describe('the put-back on IndexedDB (MEMORY S6b)', () => {
+  it("a restore records which brain it marked, the pages it brought and the backup's day events; the backup carries none of it", async () => {
+    const outbox = createDexieOutboxLedger()
+    expect(await outbox.brought()).toEqual({ brainKey: null, refs: [] })
+    const backup = await storage.exportJson()
+    await storage.importJson(backup)
+    await outbox.restored(
+      [
+        mark('rule/gym', { brainKey: 'endpoint:http://b.test' }),
+        mark('rule/piano', { brainKey: 'endpoint:http://b.test' }),
+      ],
+      [],
+      ['e-old']
+    )
+    expect(await createDexieOutboxLedger().brought()).toEqual({
+      brainKey: 'endpoint:http://b.test',
+      refs: ['learned_rule:gym', 'learned_rule:piano'],
+      events: ['e-old'],
+    })
+    expect(await storage.exportJson()).not.toContain('brainRestoreBrought')
+  })
+
+  it('a put-back under way outlives the snapshot’s import and finishes in one transaction', async () => {
+    const outbox = createDexieOutboxLedger()
+    await outbox.putMemory([ev('e1', 'gym'), ev('e2', 'swim')], marksFor({ markedAt: 1_000 }))
+    await outbox.deleteMemory(['e2'], marksFor({ markedAt: 5_000 }))
+    for (const r of await outbox.dirty('sidecar')) await outbox.settle(r, `h-${r.slug}`)
+    await outbox.mark([mark('rule/piano', { seq: 'never-sent' })])
+
+    const plan = {
+      id: 'r1',
+      stage: 'planned' as const,
+      marks: [mark('rule/gym', { seq: 'back-gym' }), mark('rule/swim', { seq: 'back-swim' })],
+      unmark: [{ brainKey: 'sidecar', slug: 'rule/piano' }],
+      unbase: [{ brainKey: 'sidecar', slug: 'rule/swim' }],
+      retired: { 'learned_rule:cafe': 2_000 },
+      changed: { 'learned_rule:gym': 1_000, 'learned_rule:cafe': 2_000 },
+      removed: [
+        { id: 'e-old', day: '2026-06-03', by: 'd-here', revision: 1, state: 'removed' as const },
+      ],
+      dropped: { brainKey: 'sidecar', by: 'd-here', ids: ['e-theirs'] },
+    }
+    await outbox.setPutBack(plan)
+    /* the snapshot's import replaces the data; the put-back stays */
+    await storage.importJson(await storage.exportJson())
+    expect(await createDexieOutboxLedger().putBack()).toEqual(plan)
+    await outbox.setPutBack({ ...plan, stage: 'imported' })
+
+    /* a mark that cannot be written leaves everything as it was */
+    await expect(
+      outbox.applyPutBack({ ...plan, marks: [mark('x', { slug: undefined as never })] })
+    ).rejects.toThrow()
+    expect(await outbox.putBack()).toMatchObject({ id: 'r1', stage: 'imported' })
+    expect((await outbox.dirty('sidecar')).map((r) => r.slug)).toEqual(['rule/piano'])
+    expect((await outbox.base('sidecar')).map((r) => r.slug).sort()).toEqual([
+      'rule/gym',
+      'rule/swim',
+    ])
+    expect(await outbox.retiredAt()).toEqual({ 'learned_rule:swim': 5_000 })
+    expect(await outbox.eventMarks()).toEqual([])
+    expect(await outbox.dropped()).toBeNull()
+
+    await outbox.applyPutBack(plan)
+    expect(await outbox.putBack()).toBeNull()
+    expect((await outbox.dirty('sidecar')).map((r) => `${r.slug} ${r.seq}`).sort()).toEqual([
+      'rule/gym back-gym',
+      'rule/swim back-swim',
+    ])
+    expect((await outbox.base('sidecar')).map((r) => r.slug)).toEqual(['rule/gym'])
+    expect(await createDexieOutboxLedger().retiredAt()).toEqual(plan.retired)
+    expect(await outbox.changedAt()).toEqual(plan.changed)
+    expect(await createDexieOutboxLedger().eventMarks()).toEqual(plan.removed)
+    /* what it dropped without a mark is kept, until the next put-back says */
+    expect(await createDexieOutboxLedger().dropped()).toEqual(plan.dropped)
+    await outbox.setPutBack({ ...plan, id: 'r2', dropped: undefined })
+    await outbox.applyPutBack({ ...plan, id: 'r2', dropped: undefined })
+    expect(await outbox.dropped()).toBeNull()
+  })
+})
+
 describe('schema v4', () => {
   it('opens a v3 profile with every row intact and the outbox tables empty', async () => {
     await storage.wipe()

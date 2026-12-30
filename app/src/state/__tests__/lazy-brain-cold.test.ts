@@ -3,8 +3,9 @@
    use; with the brain on at start, hydrate starts them. Each test starts with
    a fresh module registry, so the chunk is cold while the store hydrates (the
    reply reader and the day planner, which hydrate awaits, load as usual).
-   Every case awaits the action it drives; none waits by time. The brain is a
-   spy that records each call in order; nothing touches the network. */
+   Every case awaits the action it drives, or the pages it sends; none waits
+   a fixed time. The brain is a spy that records each call in order (a brain
+   MEW never moved its records into); nothing touches the network. */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { aiAdapterMock, desktopMock, fakeDb, notifyMock, storageMock } from './storeHarness'
@@ -33,6 +34,9 @@ vi.mock('../../adapters/brain/gbrainHttp', () => ({
       return [`· the deck review moved to Thursday (asked: ${q})`]
     },
     health: async () => true,
+    /* no mew/meta page: a rule told with the record switch off goes as its
+       older page (task 72) */
+    getPage: async () => null,
     listPrefs: async () => {
       spy.calls.push('listPrefs')
       return []
@@ -157,9 +161,13 @@ describe('PERF 2 — the brain stack, cold', () => {
     expect(chunk.loads).toBe(1)
     /* the rules' read hydrate made waited for the stack and ran */
     expect(spy.calls).toContain('listPrefs')
-    /* the stack is in: the next write goes straight to the brain */
+    /* the stack is in: the next write reaches the brain with no second load
+       (the replay's later copy is check 6, task 108's) */
     st().saveStandingPref(rule('gym', 'starts 07:00'))
-    expect(spy.calls.filter((c) => c.startsWith('ingest'))).toHaveLength(1)
+    const pages = () => spy.calls.filter((c) => c.startsWith('ingest'))
+    await vi.waitFor(() => expect(pages().length).toBeGreaterThanOrEqual(1))
+    expect(pages()[0]).toMatch(/gym/)
+    expect(chunk.loads).toBe(1)
   })
 
   it('brain writes issued before the chunk loads arrive in the order they were made', async () => {
@@ -171,10 +179,18 @@ describe('PERF 2 — the brain stack, cold', () => {
     expect(spy.calls.filter((c) => c.startsWith('ingest'))).toEqual([]) // on their way
 
     await st().brainReady()
+    const pages = () => spy.calls.filter((c) => c.startsWith('ingest'))
+    await vi.waitFor(() => expect(pages().length).toBeGreaterThanOrEqual(3))
     expect(chunk.loads).toBe(1)
-    const pages = spy.calls.filter((c) => c.startsWith('ingest'))
-    expect(pages).toHaveLength(3) // once each
-    expect(pages.map((p) => /gym|swim|piano/.exec(p)?.[0])).toEqual(['gym', 'swim', 'piano'])
+    /* the three, once each and in order, ahead of any other page. The rules'
+       read queued at switch-on lists none of them, so the replay sends each
+       again afterwards (check 6 on #293, older than this PR): task 108 ends
+       that, with a page already sent this session left unsent. */
+    expect(
+      pages()
+        .slice(0, 3)
+        .map((p) => /gym|swim|piano/.exec(p)?.[0])
+    ).toEqual(['gym', 'swim', 'piano'])
   })
 
   it('chat turns told while the stack loads join one batch when it lands, in order', async () => {

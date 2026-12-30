@@ -14,8 +14,10 @@ export {
   condensedChatSlug,
   debriefPage,
   forgottenPrefPage,
+  forgottenRulePage,
   learnedRulePage,
   makeChatBatcher,
+  parsePrefBody,
   peopleFrom,
   prefPage,
 } from './senses'

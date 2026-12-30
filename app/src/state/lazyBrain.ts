@@ -127,7 +127,14 @@ export function lazyBrain(
     ingest: (page) => call((p) => p.ingest(page), done, done),
     putRecord: (page) => call((p) => p.putRecord(page), notEnabled, stayedQuiet),
     listChanged: (after, opts) => call((p) => p.listChanged(after, opts), notEnabled, stayedQuiet),
-    getPage: (slug) => call((p) => p.getPage(slug), notEnabled, stayedQuiet),
+    /* a stand-in port with no page read reads no page, as the store's
+       checks for one read it when the port was built at module load */
+    getPage: (slug) =>
+      call(
+        (p) => (typeof p.getPage === 'function' ? p.getPage(slug) : Promise.resolve(null)),
+        notEnabled,
+        stayedQuiet
+      ),
     restorePage: (slug) => call((p) => p.restorePage(slug), notEnabled, stayedQuiet),
     recall: (question, opts) =>
       call(

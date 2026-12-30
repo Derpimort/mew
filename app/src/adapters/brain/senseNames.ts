@@ -5,6 +5,11 @@
    format (records.ts) load with the brain stack. Moved here verbatim from
    senses.ts and records.ts. */
 
+/** the page that says a brain holds MEW's records (the move wrote it). The
+    store asks for it with the record switch off (task 72), before the record
+    format loads. Moved here from records.ts, which re-exports it. */
+export const META_SLUG = 'mew/meta'
+
 /** brain-safe slugs: lowercase alnum + hyphens, collapsed and trimmed */
 export function slugify(text: string): string {
   return text

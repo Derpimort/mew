@@ -251,4 +251,13 @@ describe('PERF 2 — the brain port waits for its chunk in one queue', () => {
     await first
     expect(told).toEqual([])
   })
+  it('a stand-in port with no page read reads no page', async () => {
+    const hand = handChunk()
+    const spy = spyStack()
+    const brain = lazyBrain(cfg({ value: true }), hand.chunk)
+    const read = brain.port.getPage('mew/meta')
+    const { getPage: _, ...withoutRead } = spy.stack.createGbrainHttp(cfg({ value: true }))
+    hand.land({ ...spy.stack, createGbrainHttp: () => withoutRead as BrainPort })
+    await expect(read).resolves.toBeNull()
+  })
 })

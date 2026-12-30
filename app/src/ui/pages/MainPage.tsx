@@ -1,16 +1,18 @@
 /* The main page — left stage (Focus ⇄ Week) + the persistent right column
    (companion stage above the session). SurfaceMain in the handoff. */
 
-import { lazy, Suspense } from 'react'
+import { lazy, Suspense, useRef, useState } from 'react'
 import { useMew } from '../../state/store'
 import { FocusView } from '../focus/FocusView'
 import { WeekColumns } from '../components/WeekColumns'
 import { CompanionStage } from '../components/CompanionStage'
 import { SessionLog } from '../components/SessionLog'
 import { ErrorBoundary } from '../components/ErrorBoundary'
+import { Segc } from '../primitives'
 import { CommandPaletteHost } from '../components/CommandPaletteHost'
 import { firstUse, NOT_LOADED } from '../../state/firstUse'
 import { useFirstUse } from '../useFirstUse'
+import { chatToggleLabel, latestTs, ownerLastSpoke, unseenMewTurns } from './chatFold'
 
 /* First-run onboarding is lazy (#340): the tour + guided steps (and their
    key-probe field) are first-run-only, gated below by hasSeenOnboarding, so the
@@ -54,11 +56,29 @@ export function MainPage() {
      this flag is already the persisted value, not the default. Its own error
      boundary so a tour render fault never blocks the week behind it. */
   const showOnboarding = useMew((s) => !s.settings.hasSeenOnboarding)
+  const [chatOpen, setChatOpen] = useState(false)
+  /* the folded chat's count: MEW turns since the chat was last open, or since
+     the owner's own last turn before it was ever opened (chatFold.ts) */
+  const [seenAt, setSeenAt] = useState<number | null>(null)
+  const unseen = useMew((s) => unseenMewTurns(s.chat, seenAt ?? ownerLastSpoke(s.chat)))
+  const toggle = chatToggleLabel(chatOpen, unseen)
+  const toggleChat = () => {
+    setSeenAt(latestTs(useMew.getState().chat))
+    setChatOpen((open) => !open)
+  }
+  const toggleRef = useRef<HTMLButtonElement>(null)
+  /* Escape in the opened (folded) chat closes it and hands focus back to the
+     toggle; an Escape the composer used (stopping a turn) is its own */
+  const onChatKeyDown = (event: React.KeyboardEvent) => {
+    if (event.key !== 'Escape' || event.defaultPrevented || !chatOpen) return
+    if (!toggleRef.current?.offsetParent) return // wide: the column is not folded
+    event.preventDefault()
+    toggleChat()
+    toggleRef.current.focus()
+  }
 
   return (
-    <div
-      style={{ display: 'grid', gridTemplateColumns: '1fr 452px', height: '100%', minHeight: 0 }}
-    >
+    <div className={`main-page${chatOpen ? ' chat-open' : ''}`}>
       {showOnboarding && (
         <ErrorBoundary label="the tour">
           <Suspense fallback={null}>
@@ -66,7 +86,7 @@ export function MainPage() {
           </Suspense>
         </ErrorBoundary>
       )}
-      <div className="left-stage">
+      <div className={'left-stage' + (view === 'week' ? ' week-stage' : '')}>
         <div style={{ position: 'absolute', top: 20, left: 28, zIndex: 10 }}>
           {/* crisp wordmark — the GlitchText canvas mangled "MEW" at bold weight
               (autoFit + scatter in an 88px box); brand text renders clean */}
@@ -74,42 +94,58 @@ export function MainPage() {
             MEW
           </span>
         </div>
+        {/* the Focus/Week switch and the two page links share one row where it
+            fits, so the overlay is one control tall and ends above the week's
+            day headers (as a second row, the links sat over 'Sun sep 20' at
+            1280x800). The row keeps clear of the week's centred ‹ this week ›
+            control: half the stage, less that control's half-width (118px) and
+            the overlay's 24px inset, with a small gap. A narrower window wraps
+            the links under the switch, as before. Left to right, top to bottom
+            is also the Tab order: switch, inbox, settings. */}
         <div
+          className="stage-nav"
           style={{
             position: 'absolute',
             top: 20,
             right: 24,
             zIndex: 10,
             display: 'flex',
-            flexDirection: 'column',
-            alignItems: 'flex-end',
-            gap: 7,
+            flexWrap: 'wrap',
+            justifyContent: 'flex-end',
+            alignItems: 'center',
+            columnGap: 14,
+            rowGap: 7,
+            maxWidth: 'calc(50% - 150px)',
           }}
         >
-          <span className="seg2">
-            <button
-              type="button"
-              className={view === 'focus' ? 'on' : ''}
-              onClick={() => setView('focus')}
-            >
-              Focus
-            </button>
-            <button
-              type="button"
-              className={view === 'week' ? 'on' : ''}
-              onClick={() => setView('week')}
-            >
-              Week
-            </button>
-          </span>
-          {/* the two page links share one row so the overlay stays the same
-              height it was before the inbox link (never crowds the week grid) */}
+          <Segc
+            look="nav"
+            label="View"
+            options={[
+              { id: 'focus', label: 'Focus' },
+              { id: 'week', label: 'Week' },
+            ]}
+            value={view}
+            onChange={(id) => setView(id === 'week' ? 'week' : 'focus')}
+          />
           <span style={{ display: 'flex', gap: 14, alignItems: 'baseline' }}>
             <button type="button" className="navlink" onClick={() => setPage('inbox')}>
               inbox{inboxCount > 0 ? ` · ${inboxCount}` : ''}
             </button>
             <button type="button" className="navlink" onClick={() => setPage('settings')}>
               settings
+            </button>
+            {/* under 860 px only: the folded chat column */}
+            <button
+              type="button"
+              ref={toggleRef}
+              className="navlink main-chat-toggle"
+              aria-expanded={chatOpen}
+              aria-controls="main-chat"
+              aria-label={toggle.label}
+              onClick={toggleChat}
+            >
+              {toggle.text}
             </button>
           </span>
         </div>
@@ -119,7 +155,7 @@ export function MainPage() {
           {view === 'focus' ? <FocusView /> : <WeekColumns />}
         </ErrorBoundary>
       </div>
-      <div className="right-col">
+      <div id="main-chat" className="right-col" onKeyDown={onChatKeyDown}>
         <CompanionStage />
         {/* the chat is the other independent panel — its own boundary so a bad
             message render never takes the stage down with it */}

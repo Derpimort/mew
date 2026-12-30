@@ -366,7 +366,7 @@ await page.waitForFunction(
 )
 assert((await hiddenReply.count()) === 0, 'leaving arc focus restores the idle dial')
 
-const keyboard = await page.locator('.focus-row').evaluateAll((rows) =>
+const keyboard = await page.locator('.focus-row-hit').evaluateAll((rows) =>
   rows.map((row) => ({
     tabIndex: row.tabIndex,
     label: row.getAttribute('aria-label') ?? '',
@@ -378,11 +378,13 @@ assert(
     keyboard.every((row) => row.tabIndex <= 0 && /\d{1,2}:\d{2}/.test(row.label)),
   'one roving tab stop and every row announces its time'
 )
-await page.locator('.focus-row[tabindex="0"]').focus()
+await page.locator('.focus-row-hit[tabindex="0"]').focus()
 await page.keyboard.press('ArrowDown')
 await page.waitForFunction(() => document.activeElement?.getAttribute('tabindex') === '0')
 assert(
-  await page.locator('.focus-row[tabindex="0"]').evaluate((row) => row === document.activeElement),
+  await page
+    .locator('.focus-row-hit[tabindex="0"]')
+    .evaluate((row) => row === document.activeElement),
   'arrow keys move the row tab stop'
 )
 await page.evaluate(() => document.activeElement?.blur())
@@ -514,7 +516,7 @@ await page.waitForFunction(
 )
 
 // PageDown from a focused row: the list stays where the keys put it
-await page.locator('.focus-row[tabindex="0"]').focus()
+await page.locator('.focus-row-hit[tabindex="0"]').focus()
 await page.keyboard.press('PageDown')
 await page.waitForFunction(
   (top) => document.querySelector('.focus-day-list').scrollTop !== top,
@@ -773,6 +775,34 @@ assert(
   (await page.locator('.focus-row.next').count()) === 1,
   'demote selects the next foreground block with the panel rule'
 )
+/* the panel phase below starts from this demote, two page loads later: wait
+   until the block's row is stored, since a navigation can drop an IndexedDB
+   write still in flight (a slow runner, #269's d5a7cfe ui-proofs) */
+const storedAttention = (title, day) =>
+  page.evaluate(
+    ({ title, day }) =>
+      new Promise((resolve) => {
+        const open = indexedDB.open('mew')
+        open.onerror = () => resolve(null)
+        open.onsuccess = () => {
+          const db = open.result
+          const rows = db.transaction('blocks').objectStore('blocks').getAll()
+          rows.onerror = () => (db.close(), resolve(null))
+          rows.onsuccess = () => {
+            db.close()
+            const block = rows.result.find(
+              (row) => row.dayKey === day && row.title?.startsWith(title)
+            )
+            resolve(block ? (block.attention ?? 'focus') : null)
+          }
+        }
+      }),
+    { title, day }
+  )
+for (let tries = 0; (await storedAttention('Q3 deck', SHOOT_DATE)) !== 'background'; tries++) {
+  assert(tries < 30, 'the demote is stored before the page moves on')
+  await page.waitForTimeout(100)
+}
 
 /* Escape on the dial lets go: the readout, the reveal and the lit row clear. */
 await openAt('12:12')
@@ -827,7 +857,415 @@ await page.waitForFunction(
   () => document.querySelector('.pri-idle')?.getAttribute('aria-hidden') === 'false'
 )
 
+/* VIEW 4: the mode switch, remembered, and the dial's actions with the dial hidden. */
+const storedMode = () => page.evaluate(() => localStorage.getItem('mew.focus.mode'))
+const viewCard = '.focus-view > .nx-card.center'
+const closeCard = async () => {
+  await page.locator('.nx-card.center .cx').click()
+  await page.waitForSelector('.nx-card.center', { state: 'detached' })
+}
+await openAt('9:40')
+assert(
+  (await page.locator('.focus-view').getAttribute('data-mode')) === 'dial',
+  'auto shows the dial at 1440x900'
+)
+// with the dial on screen a row opens the dial's own card, never a second one
+await page.locator('.focus-row.next').click()
+await page.waitForSelector('.nx-stage .nx-card.center')
+assert(
+  (await page.locator('.nx-card.center').count()) === 1 &&
+    (await page.locator(viewCard).count()) === 0,
+  'in dial mode a row opens the dial’s one card'
+)
+assert(
+  (await page.locator('.nx-card.center .ct').textContent()) === 'Team standup',
+  'the dial card names the clicked row'
+)
+await closeCard()
+// a closed card hands focus back to what opened it, the dial's card too (part B)
+const dialModeRow = page.locator('.focus-row.next .focus-row-hit')
+await dialModeRow.focus()
+await page.keyboard.press(' ')
+await page.waitForSelector('.nx-stage .nx-card.center')
+await closeCard()
+assert(
+  await dialModeRow.evaluate((row) => row === document.activeElement),
+  'closing the dial’s card hands focus back to the row that opened it'
+)
+
+await page.getByRole('button', { name: 'list', exact: true }).click()
+await page.waitForSelector('.focus-view[data-mode="list"]')
+assert((await storedMode()) === 'list', 'list choice is stored')
+assert(
+  (await page.locator('.focus-mode-switch button[aria-pressed="true"]').textContent()) === 'list',
+  'the switch shows list pressed'
+)
+const nextRow = page.locator('.focus-row.next .focus-row-hit')
+await nextRow.click()
+await page.waitForSelector(viewCard)
+assert(
+  (await page.locator(`${viewCard} .ct`).textContent()) === 'Team standup',
+  'a row click opens its card with the dial hidden'
+)
+await closeCard()
+await nextRow.focus()
+await page.keyboard.press('Enter')
+await page.waitForSelector(viewCard)
+await closeCard()
+await nextRow.focus()
+await page.keyboard.press(' ')
+await page.waitForSelector(viewCard)
+await closeCard()
+assert(
+  await nextRow.evaluate((row) => row === document.activeElement),
+  'closing the view’s card hands focus back to its row'
+)
+// the view's card closes as the dial's does: Escape, or a press outside it (part B)
+await page.keyboard.press(' ')
+await page.waitForSelector(viewCard)
+await page.keyboard.press('Escape')
+await page
+  .waitForSelector(viewCard, { state: 'detached', timeout: 2000 })
+  .catch(() => assert(false, 'Escape closes the view’s card'))
+assert(
+  await nextRow.evaluate((row) => row === document.activeElement),
+  'Escape hands focus back to the row'
+)
+await nextRow.click()
+await page.waitForSelector(viewCard)
+await page.locator('.focus-now-eyebrow').click() // outside the card, and inert
+await page
+  .waitForSelector(viewCard, { state: 'detached', timeout: 2000 })
+  .catch(() => assert(false, 'a press outside closes the view’s card'))
+/* The panel carries the dial centre. Q3 deck is still in the background from the
+   demote phase above, so the panel names the next block, Team standup. */
+const deckRow = page.locator('.focus-row-hit[aria-label^="Q3 deck"]')
+const deckInBackground = async () =>
+  (await deckRow.getAttribute('aria-label'))?.includes('in the background') ?? false
+assert(await deckInBackground(), 'Q3 deck starts in the background (the demote phase above)')
+assert(
+  (await page.locator('.focus-now-demote').count()) === 0,
+  'no demote chip while nothing runs in focus'
+)
+await page.locator('.focus-now-open').click()
+await page.waitForSelector(viewCard)
+assert(
+  (await page.locator(`${viewCard} .ct`).textContent()) === 'Team standup',
+  'the panel title opens the block it names'
+)
+await closeCard()
+// Enter on a background row brings it to focus, as Enter does on the dial
+await deckRow.focus()
+await page.keyboard.press('Enter')
+await page.waitForSelector('.focus-now-demote')
+assert(
+  (await page.locator('.focus-now-title').textContent())?.startsWith('Q3 deck') &&
+    !(await deckInBackground()) &&
+    (await page.locator(viewCard).count()) === 0,
+  'Enter on a background row brings it to focus without opening a card'
+)
+// the panel's chip lets the running block run in the background, as the dial centre's does
+assert(
+  await page
+    .locator('.focus-now-demote')
+    .evaluate((chip) => getComputedStyle(chip).backgroundColor !== 'rgba(0, 0, 0, 0)'),
+  'the demote chip is tinted'
+)
+await page.locator('.focus-now-demote').click()
+await page.waitForSelector('.focus-now[data-kind="gap"]')
+assert(
+  (await deckInBackground()) && (await page.locator('.focus-now-demote').count()) === 0,
+  'the panel chip lets the running block run in the background'
+)
+await deckRow.focus()
+await page.keyboard.press('Enter')
+await page.waitForSelector('.focus-now-demote')
+// the all-day labels sit above the list as chips that open their card. Offsite
+// was pulled in by the badge phase above and is still there after the reload.
+const offsiteChip = page.locator('.focus-allday-chip', { hasText: 'Offsite' })
+assert((await offsiteChip.count()) === 1, 'the all-day label shows as one chip above the list')
+assert(
+  await offsiteChip.evaluate(
+    (chip) => getComputedStyle(chip).backgroundColor !== 'rgba(0, 0, 0, 0)'
+  ),
+  'the all-day chip is tinted'
+)
+await offsiteChip.click()
+await page.waitForSelector(viewCard)
+assert(
+  (await page.locator(`${viewCard} .ct`).textContent()) === 'Offsite',
+  'an all-day chip opens its card'
+)
+await closeCard()
+
+/* The dial's loose-threads rail stays reachable with the dial hidden (#269
+   review, red 2). A meeting that ended unmarked this morning is a slipped
+   thread: the rail sits in the list head in panel and list mode, expands, and
+   its action runs. */
+await page.evaluate(
+  (dayKey) =>
+    window.__mewSimulatePull?.([
+      { eventId: 'fv-slipped', title: 'Vendor call', startMin: 480, endMin: 510, dayKey },
+    ]),
+  SHOOT_DATE
+)
+const rail = page.locator('.focus-list-head .frail')
+await rail.waitFor({ timeout: 5000 })
+assert(
+  /^loose threads — [1-9]\d* open$/.test((await rail.getAttribute('aria-label')) ?? ''),
+  'list mode carries the loose-threads rail'
+)
+await page.getByRole('button', { name: 'panel', exact: true }).click()
+await page.waitForSelector('.focus-view[data-mode="panel"]')
+assert(await rail.isVisible(), 'panel mode carries the loose-threads rail')
+// panel mode: after "run in background", the panel offers the way back (part B)
+await page.locator('.focus-now-demote').click()
+const resume = page.getByRole('button', { name: 'bring Q3 deck back to focus', exact: true })
+await resume.waitFor({ timeout: 3000 })
+await page.screenshot({ path: path.join(outDir, 'focusmode-panel-resume.png') })
+await resume.click()
+await page.waitForSelector('.focus-now-demote')
+assert(
+  (await page.locator('.focus-now-title').textContent())?.startsWith('Q3 deck') &&
+    (await resume.count()) === 0,
+  'the panel brings the block it let run in the background back to focus'
+)
+await page.getByRole('button', { name: 'list', exact: true }).click()
+await page.waitForSelector('.focus-view[data-mode="list"]')
+await rail.click()
+const slippedRow = page.locator('.focus-list-head .tbox .trow', { hasText: 'Vendor call' })
+await slippedRow.waitFor()
+assert(
+  (await slippedRow.textContent())?.includes('was '),
+  'the rail lists the slipped meeting with when it was'
+)
+await page.screenshot({ path: path.join(outDir, 'focusmode-list-threads.png') })
+await slippedRow.getByRole('button', { name: 'done', exact: true }).click()
+await page
+  .waitForFunction(
+    () =>
+      ![...document.querySelectorAll('.trow')].some((row) =>
+        row.textContent.includes('Vendor call')
+      )
+  )
+  .catch(() => assert(false, 'the rail’s done action completes the slipped thread'))
+// the date between the arrows opens the dial's day picker (part B)
+const datePick = page.locator('.focus-list-pick')
+await datePick.click()
+await page.waitForSelector('.focus-list-dp [role="dialog"]')
+await page.waitForTimeout(300) // the picker's rise settles
+await page.screenshot({ path: path.join(outDir, 'focusmode-list-daypicker.png') })
+await page.keyboard.press('ArrowRight')
+await page.keyboard.press('Enter')
+await page.waitForSelector('.focus-list-dp', { state: 'detached' })
+assert(
+  (await page.locator('.focus-list-today').count()) === 1 &&
+    (await datePick.evaluate((button) => button === document.activeElement)),
+  'a picked day shows, and focus is back on the date'
+)
+await page.locator('.focus-list-today').click()
+await page.waitForSelector('.focus-list-today', { state: 'detached' })
+
+await page.reload()
+await page.evaluate(() => window.__mewConfigure?.({ hasSeenOnboarding: true }))
+await page.waitForSelector('.focus-view[data-mode="list"]')
+assert((await page.locator('.nx-stage').count()) === 0, 'reload remembers list mode')
+await page.setViewportSize({ width: 1920, height: 1080 })
+await page.waitForTimeout(150)
+assert(
+  (await page.locator('.focus-view').getAttribute('data-mode')) === 'list',
+  'explicit list wins over auto at a wide viewport'
+)
+await page.getByRole('button', { name: 'auto', exact: true }).click()
+await page.waitForSelector('.focus-view[data-arrangement="side"]')
+assert((await storedMode()) === 'auto', 'picking auto is stored')
+await page.reload()
+await page.evaluate(() => window.__mewConfigure?.({ hasSeenOnboarding: true }))
+await page.waitForSelector('.focus-view[data-mode="dial"][data-arrangement="side"]')
+assert(
+  (await page.locator('.focus-mode-switch button[aria-pressed="true"]').textContent()) === 'auto',
+  'reload keeps auto'
+)
+await page.waitForTimeout(1400)
+await page.screenshot({ path: path.join(outDir, 'focusmode-wide.png') })
+await page.setViewportSize({ width: 1440, height: 900 })
+await page.waitForSelector('.focus-view[data-mode="dial"][data-arrangement="stack"]')
+await page.screenshot({ path: path.join(outDir, 'focusmode-laptop.png') })
+await page.setViewportSize({ width: 960, height: 1080 })
+await page.waitForSelector('.focus-view[data-mode="list"]')
+await page.screenshot({ path: path.join(outDir, 'focusmode-half.png') })
+await page.setViewportSize({ width: 800, height: 600 })
+// loaded at this width, so the chat column mounts folded
+await page.reload()
+await page.evaluate(() => window.__mewConfigure?.({ hasSeenOnboarding: true }))
+await page.waitForSelector('.focus-view[data-mode="list"]')
+await page.waitForTimeout(1400) // the boot splash fades out
+const chatToggle = page.locator('.main-chat-toggle')
+assert(await chatToggle.isVisible(), 'narrow width offers the chat toggle')
+assert(!(await page.locator('.right-col').isVisible()), 'narrow width folds the chat column')
+/* the folded toggle counts MEW's new turns, in its name too (#269 review, yellow 4) */
+const OFFER = 'A new offer is waiting in chat.'
+await page.evaluate((body) => window.__mewSay?.(body), OFFER)
+const foldedName = (await chatToggle.getAttribute('aria-label')) ?? ''
+assert(
+  /^chat, [1-9]\d* new$/.test(foldedName),
+  `the folded toggle names its new turns: ${foldedName}`
+)
+assert(
+  /^chat · [1-9]\d*$/.test((await chatToggle.textContent()) ?? ''),
+  'the folded toggle shows the count'
+)
+await page.screenshot({ path: path.join(outDir, 'focusmode-narrow.png') })
+/* the opened chat can be typed into and sent from (#269 review, red 1) */
+await chatToggle.click()
+await page.locator('.right-col').waitFor()
+const composer = page.locator('.right-col textarea')
+const sendButton = page.locator('.right-col .send')
+const inViewport = (locator) =>
+  locator.evaluate((el) => {
+    const box = el.getBoundingClientRect()
+    return (
+      box.width > 0 &&
+      box.height > 0 &&
+      box.top >= 0 &&
+      box.left >= 0 &&
+      box.bottom <= innerHeight &&
+      box.right <= innerWidth
+    )
+  })
+assert(await inViewport(composer), 'the opened chat’s composer is inside the viewport')
+await page
+  .waitForFunction(() => {
+    const log = document.querySelector('.right-col .session-scroll')
+    return log && log.scrollHeight - log.scrollTop - log.clientHeight <= 4
+  })
+  .catch(() => assert(false, 'the chat opens on its latest message'))
+assert(await inViewport(page.getByText(OFFER).last()), 'the latest message is in view')
+await composer.click()
+await page.keyboard.type('hello')
+assert((await composer.inputValue()) === 'hello', 'typing lands in the composer')
+assert(await inViewport(sendButton), 'send is inside the viewport')
+assert(
+  await sendButton.evaluate((button) => {
+    const box = button.getBoundingClientRect()
+    const hit = document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2)
+    return button === hit || button.contains(hit)
+  }),
+  'nothing covers send: the point at its centre is send'
+)
+await page.screenshot({ path: path.join(outDir, 'focusmode-narrow-chat.png') })
+await sendButton.click()
+await page
+  .waitForFunction(() => document.querySelector('.right-col textarea')?.value === '')
+  .catch(() => assert(false, 'send takes the typed line'))
+await page.locator('.right-col [role="log"]').getByText('hello', { exact: true }).waitFor()
+await page.waitForSelector('.right-col .send', { timeout: 20000 })
+assert((await chatToggle.textContent()) === 'close chat', 'the open toggle closes the chat')
+// Escape in the open chat closes it and hands focus to the toggle (part B)
+await composer.focus()
+await page.keyboard.press('Escape')
+await page
+  .waitForFunction(() => !document.querySelector('.main-page.chat-open'))
+  .catch(() => assert(false, 'Escape closes the open chat'))
+assert(
+  await chatToggle.evaluate((toggle) => toggle === document.activeElement),
+  'Escape hands focus back to the chat toggle'
+)
+assert(
+  (await chatToggle.getAttribute('aria-label')) === 'chat',
+  'closing the chat counts what was seen in it as seen'
+)
+await page.setViewportSize({ width: 520, height: 360 })
+await page.waitForSelector('.focus-view[data-mode="panel"][data-minimised="true"]')
+assert(
+  (await page.locator('.focus-day-list').count()) === 0,
+  'minimised strip keeps the panel only'
+)
+await page.screenshot({ path: path.join(outDir, 'focusmode-minimised.png') })
+/* An explicit dial is kept where the window has no room for it: MEW draws what
+   auto would, the panel stays on screen, and the switch says the dial comes
+   back with room (part B). */
+const dialChoice = page.getByRole('button', { name: 'dial', exact: true })
+const dialWaits = async () =>
+  (await dialChoice.getAttribute('aria-pressed')) === 'true' &&
+  (await dialChoice.getAttribute('title')) === 'dial comes back when the window has room' &&
+  (await page.locator('#focus-dial-waits').textContent()) ===
+    'dial comes back when the window has room'
+await dialChoice.click()
+await page.waitForSelector('.focus-view[data-mode="panel"][data-minimised="true"]')
+assert((await storedMode()) === 'dial', 'the explicit dial is stored')
+assert(await dialWaits(), 'the minimised strip says the dial waits for room')
+assert(
+  await page.locator('.focus-now').evaluate((panel) => {
+    const box = panel.getBoundingClientRect()
+    return box.top >= 0 && box.bottom <= innerHeight
+  }),
+  'the panel stays on screen with dial chosen at 520x360'
+)
+await page.screenshot({ path: path.join(outDir, 'focusmode-dial-waits-minimised.png') })
+await page.setViewportSize({ width: 960, height: 1080 })
+await page.waitForSelector('.focus-view[data-mode="list"]')
+assert(await dialWaits(), 'half screen with dial chosen draws the list and says so')
+await page.screenshot({ path: path.join(outDir, 'focusmode-dial-waits-half.png') })
+await page.setViewportSize({ width: 1440, height: 900 })
+await page.waitForSelector('.focus-view[data-mode="dial"]')
+assert(
+  (await dialChoice.getAttribute('title')) === null &&
+    (await page.locator('#focus-dial-waits').count()) === 0,
+  'with room the dial comes back and the note goes'
+)
+await page.getByRole('button', { name: 'auto', exact: true }).click()
+/* the view's card belongs to the mode it opened in: a resize that changes the
+   mode closes it, and the mode coming back does not bring it back */
+await page.setViewportSize({ width: 960, height: 1080 })
+await page.waitForSelector('.focus-view[data-mode="list"]')
+await page.locator('.focus-row-hit').first().click()
+await page.waitForSelector(viewCard, { state: 'visible' })
+await page.setViewportSize({ width: 520, height: 360 })
+await page.waitForSelector('.focus-view[data-mode="panel"][data-minimised="true"]')
+assert((await page.locator(viewCard).count()) === 0, 'a resize into the strip closes the card')
+await page.setViewportSize({ width: 960, height: 1080 })
+await page.waitForSelector('.focus-view[data-mode="list"]')
+assert(
+  (await page.locator(viewCard).count()) === 0,
+  'the card stays closed when the list comes back'
+)
+
+await page.setViewportSize({ width: 800, height: 600 })
+await page.getByRole('button', { name: 'Week', exact: true }).click()
+await page.screenshot({ path: path.join(outDir, 'focusmode-week-narrow.png') })
+await page.getByRole('button', { name: 'settings', exact: true }).click()
+await page.waitForSelector('.set-card', { state: 'visible' })
+await page.screenshot({ path: path.join(outDir, 'focusmode-settings-narrow.png') })
+await page.goto(clockUrl(base, '12:12'))
+await page.evaluate(() => window.__mewConfigure?.({ hasSeenOnboarding: false }))
+await page.waitForSelector('.ob-scrim', { state: 'visible' })
+await page.screenshot({ path: path.join(outDir, 'focusmode-onboarding-narrow.png') })
+
 await csp.assertNone('the whole focus proof')
+
+/* A cold load measures the stage before paint, so auto in a half-screen window
+   never mounts the dial only to drop it (#269 review, yellow 9). */
+const cold = await browser.newPage({ viewport: { width: 960, height: 1080 } })
+const coldCsp = await watchCsp(cold, base)
+await cold.addInitScript(() => {
+  window.__stageMounts = 0
+  new MutationObserver((records) => {
+    for (const record of records)
+      for (const node of record.addedNodes)
+        if (node.nodeType === 1 && (node.matches('.nx-stage') || node.querySelector('.nx-stage')))
+          window.__stageMounts++
+  }).observe(document, { childList: true, subtree: true })
+})
+await cold.goto(clockUrl(base, '9:40'))
+await cold.waitForSelector('.focus-view[data-mode="list"]')
+await cold.waitForTimeout(600)
+assert(
+  (await cold.evaluate(() => window.__stageMounts)) === 0,
+  'a cold load at 960x1080 in auto never attaches the dial'
+)
+await coldCsp.assertNone('the cold half-screen load')
+await cold.close()
 
 /* A webview without constructed sheets (older macOS and Linux) gets the own-
    callout rule through one CSSOM insertRule: hover the current block's arc and

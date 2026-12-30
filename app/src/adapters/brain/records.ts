@@ -33,7 +33,7 @@ import { isDayEvent, isoWeekKey } from '../../domain/memory'
 import type { LearnedRule } from '../../domain/prefs'
 import { prefKey } from '../../domain/prefMerge'
 import type { MemoryEvent, PrefPayload } from '../../domain/types'
-import { slugify } from './senseNames'
+import { META_SLUG, slugify } from './senseNames'
 
 /* slugify lives with the names the store reads on first paint (senseNames.ts,
    PERF 2); the page format keeps exporting it, so every caller reads the same */
@@ -43,7 +43,9 @@ export { slugify }
 export const RECORD_V = 1
 /** the one tag the change feed filters on */
 export const RECORD_TAG = 'mew-record'
-export const META_SLUG = 'mew/meta'
+/* the meta page's slug lives with the names the store reads before this
+   module loads (senseNames.ts) */
+export { META_SLUG }
 
 /** what a page holds — also its tag, stable for the life of the slug */
 export type RecKind =

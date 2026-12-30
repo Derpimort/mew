@@ -11,11 +11,20 @@ const log = logger.withContext('desktop')
 
 interface TauriFs {
   mkdir(path: string, opts: { baseDir: number; recursive?: boolean }): Promise<void>
-  writeTextFile(path: string, contents: string, opts: { baseDir: number }): Promise<void>
+  writeTextFile(
+    path: string,
+    contents: string,
+    opts: { baseDir: number; mode?: number }
+  ): Promise<void>
   readTextFile(path: string, opts: { baseDir: number }): Promise<string>
   readDir(path: string, opts: { baseDir: number }): Promise<{ name: string }[]>
   remove(path: string, opts: { baseDir: number }): Promise<void>
 }
+
+/* SEC 2: every copy MEW writes to Documents/MEW is the owner's alone to
+   read: the fs plugin opens a new file with this mode on unix (Windows
+   ignores it). A file already there keeps the mode it has. */
+const PRIVATE = { mode: 0o600 } as const
 
 interface TauriApi {
   fs: TauriFs
@@ -77,8 +86,8 @@ export async function writeBackup(json: string): Promise<void> {
   try {
     const baseDir = t.path.BaseDirectory.Document
     await t.fs.mkdir(DIR, { baseDir, recursive: true })
-    await t.fs.writeTextFile(LATEST, json, { baseDir })
-    await t.fs.writeTextFile(`${DIR}/mew-backup-${localDay()}.json`, json, { baseDir })
+    await t.fs.writeTextFile(LATEST, json, { baseDir, ...PRIVATE })
+    await t.fs.writeTextFile(`${DIR}/mew-backup-${localDay()}.json`, json, { baseDir, ...PRIVATE })
     const entries = await t.fs.readDir(DIR, { baseDir })
     const dated = entries
       .map((e) => e.name)
@@ -117,11 +126,60 @@ export async function writeSafetyBackup(json: () => Promise<string>): Promise<bo
   }
   try {
     await t.fs.mkdir(DIR, { baseDir, recursive: true })
-    await t.fs.writeTextFile(BEFORE_BRAIN, await json(), { baseDir })
+    await t.fs.writeTextFile(BEFORE_BRAIN, await json(), { baseDir, ...PRIVATE })
     return true
   } catch (err) {
     log.warn('backup/before-brain', { note: 'the move waits for this copy' }, err)
     return false
+  }
+}
+
+/** MEMORY S6b: the local copy as it was just before a restore, so one tap
+    puts it back, and the one just before a put-back, so what the put-back
+    sets aside stays within reach. Each is one undated file that the next of
+    its kind replaces, so the rotation above never prunes it. */
+export type Snapshot = 'restore' | 'put-back'
+const SNAPSHOT_FILE: Record<Snapshot, string> = {
+  restore: 'mew-backup-before-restore.json',
+  'put-back': 'mew-backup-before-put-back.json',
+}
+
+/** Where that copy lives, for display. */
+export function restoreSnapshotPath(which: Snapshot = 'restore'): string {
+  return `Documents/MEW/${SNAPSHOT_FILE[which]}`
+}
+
+/** Keep the copy from before a restore (or a put-back), in place of the
+    last one. true once it is on disk, false when it could not be written,
+    null in a plain browser (no disk: the store keeps it in memory instead). */
+export async function writeRestoreSnapshot(
+  json: string,
+  which: Snapshot = 'restore'
+): Promise<boolean | null> {
+  const t = api()
+  if (!t) return null
+  try {
+    const baseDir = t.path.BaseDirectory.Document
+    await t.fs.mkdir(DIR, { baseDir, recursive: true })
+    await t.fs.writeTextFile(`${DIR}/${SNAPSHOT_FILE[which]}`, json, { baseDir, ...PRIVATE })
+    return true
+  } catch (err) {
+    log.warn(`backup/before-${which}`, { note: 'the copy is kept in memory until a reload' }, err)
+    return false
+  }
+}
+
+/** The copy from before the last restore (or put-back), or null when there
+    is none (or no disk). */
+export async function readRestoreSnapshot(which: Snapshot = 'restore'): Promise<string | null> {
+  const t = api()
+  if (!t) return null
+  try {
+    return await t.fs.readTextFile(`${DIR}/${SNAPSHOT_FILE[which]}`, {
+      baseDir: t.path.BaseDirectory.Document,
+    })
+  } catch {
+    return null
   }
 }
 
@@ -140,7 +198,7 @@ export async function keepBackup(json: string): Promise<string | null> {
     const day = localDay()
     let name = `mew-backup-kept-${day}.json`
     for (let n = 2; names.has(name); n++) name = `mew-backup-kept-${day}-${n}.json`
-    await t.fs.writeTextFile(`${DIR}/${name}`, json, { baseDir })
+    await t.fs.writeTextFile(`${DIR}/${name}`, json, { baseDir, ...PRIVATE })
     return `Documents/${DIR}/${name}`
   } catch (err) {
     log.warn('backup/keep', { note: 'the earlier backup stays as it is until a copy is kept' }, err)

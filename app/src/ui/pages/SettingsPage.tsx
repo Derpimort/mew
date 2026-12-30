@@ -2,7 +2,15 @@
    the whole page; the routing matrix, connect flow, sync status, quiet hours
    and model settings keep their full behavior, re-skinned. */
 
-import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
+import {
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type ReactNode,
+} from 'react'
 import {
   brainIsOn,
   mewBrain,
@@ -27,6 +35,7 @@ import { aggregates } from '../../domain/memory'
 import { computeInsights, insightsCard } from '../../domain/insights'
 import { energyProfile } from '../../domain/energy'
 import { Button, Segc, Tgl } from '../primitives'
+import { SwitchLabelContext } from '../primitives/switchLabel'
 import { PETS, petById } from '../primitives/pets'
 import { backupPath, isTauri, openBackupFolder } from '../../adapters/desktop'
 import { usePetPalette } from '../components/petPalette'
@@ -54,31 +63,34 @@ const TAGS: VisibleTag[] = ['work', 'private', 'health']
 const VIS_CLASS = { details: 'det', busy: 'busy', hidden: 'hid' } as const
 const VIS_LABEL = { details: 'details', busy: 'busy', hidden: 'hidden' } as const
 
-/** One settings row: its title and line on the left, its controls on the
-    right. `under` sits beneath the line, in the line's own column, so a
-    button there leaves the line its width. With `wrap`, controls too wide to
-    sit beside a readable line go under it. */
+/** One settings row: its title and line, and its controls. `under` sits
+    beneath the line, in the line's own column, so a button there leaves the
+    line its width (#293). */
 function SetRow({
   t,
   s,
   under,
-  wrap,
   children,
 }: {
   t: string
   s?: string
   under?: ReactNode
-  wrap?: boolean
   children: ReactNode
 }) {
+  const titleId = useId()
   return (
-    <div className={wrap ? 'set-row wrap' : 'set-row'}>
-      <div style={{ minWidth: 0 }}>
-        <div className="rt">{t}</div>
+    <div className="set-row fit">
+      <div className="rx">
+        <div className="rt" id={titleId}>
+          {t}
+        </div>
         {s && <div className="rs">{s}</div>}
         {under && <div className="ru">{under}</div>}
       </div>
-      <div className="rc">{children}</div>
+      <div className="rc">
+        {/* a switch in this row is named by the row's title */}
+        <SwitchLabelContext.Provider value={titleId}>{children}</SwitchLabelContext.Provider>
+      </div>
     </div>
   )
 }
@@ -170,7 +182,6 @@ export function SettingsPage() {
           alignItems: 'center',
           gap: 16,
           padding: '18px 28px',
-          borderBottom: '1px solid var(--line2)',
           position: 'relative',
           flex: 'none',
         }}
@@ -428,8 +439,9 @@ function CompanionCard() {
                   font: 'inherit',
                   fontWeight: 700,
                   border: 0,
-                  borderBottom: '1px solid var(--line)',
-                  background: 'transparent',
+                  borderRadius: 6,
+                  background: 'var(--bg)',
+                  padding: '1px 6px',
                   outline: 'none',
                   width: 120,
                 }}
@@ -546,11 +558,8 @@ function CalendarsCard() {
         ))}
         <span />
 
-        {/* hairline under the header, full width */}
-        <span
-          style={{ gridColumn: '1 / -1', height: 1, background: 'var(--line2)', margin: '-4px 0' }}
-        />
-
+        {/* the rows are set apart by the grid's spacing, with no line between them
+            (task 74) */}
         <span style={{ fontSize: 13, fontWeight: 700, color: 'var(--gold)' }}>MEW</span>
         {TAGS.map((t) => (
           <span key={t} className="vis-chip all">
@@ -563,14 +572,6 @@ function CalendarsCard() {
           const row = settings.matrix[c.id]
           return (
             <FragmentRow key={c.id}>
-              <span
-                style={{
-                  gridColumn: '1 / -1',
-                  height: 1,
-                  background: 'var(--line2)',
-                  opacity: 0.5,
-                }}
-              />
               <span style={{ display: 'flex', flexDirection: 'column', gap: 2, minWidth: 0 }}>
                 <span
                   style={{
@@ -766,10 +767,10 @@ function CalendarsCard() {
                 font: 'inherit',
                 width: '100%',
                 border: 0,
-                borderBottom: '1px solid var(--line)',
-                background: 'transparent',
+                borderRadius: 6,
+                background: 'var(--bg)',
                 outline: 'none',
-                padding: '4px 0',
+                padding: '4px 8px',
               }}
               onKeyDown={(e) => {
                 if (e.key === 'Enter') {
@@ -1583,7 +1584,6 @@ export function PrivacyModelCard() {
       )}
       <SetRow
         t="Brain"
-        wrap
         s={
           /* honest, always-positive: an ON brain that isn't answering reads as
              on-device (still helpful), never broken; an OFF brain says the
@@ -1611,13 +1611,16 @@ export function PrivacyModelCard() {
           )
         }
       >
+        {/* the controls wrap onto further lines, right-aligned, when the card is
+            narrower than all of them (brain on, 'My gbrain' with its URL field) */}
         <span
           style={{
             display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'flex-end',
             flexWrap: 'wrap',
+            justifyContent: 'flex-end',
+            alignItems: 'center',
             gap: 8,
+            minWidth: 0,
           }}
         >
           {/* the dot + word follow the EFFECTIVE brain — a live sidecar shows

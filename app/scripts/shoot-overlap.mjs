@@ -12,6 +12,7 @@ import { chromium } from 'playwright-core'
 import { mkdirSync } from 'node:fs'
 import path from 'node:path'
 import { findChromium } from './lib/chromium.mjs'
+import { installTauriStub } from './lib/tauri-stub.mjs'
 import { clockUrl } from './lib/shootClock.mjs'
 
 const base = process.argv[2] ?? 'http://localhost:5199'
@@ -220,6 +221,58 @@ const detect = async (label, shot = true) => {
 // .nx-stage is the dial container — always present; .nx-count is conditional
 // (only when a block is active), so it can't be the readiness signal.
 const ready = () => page.waitForSelector('.nx-stage', { timeout: 20000 })
+
+/* Measure a SETTLED page, never after a fixed time. Settled = no finite CSS or
+   Web animation still running AND every element that holds text keeping the same
+   box and opacity for SETTLE_FRAMES frames in a row. The second half catches the
+   dial title's word-by-word entrance (StaggeredText on motion), whose tweens run
+   on requestAnimationFrame and never show in document.getAnimations(). A fixed
+   1.3 s wait raced it under CI load: focus-15:20 measured the title mid-fade.
+   Infinite animations (a pulse) have no end and are not waited for. */
+const SETTLE_FRAMES = 12
+const settle = async (label, on = page) => {
+  await on.evaluate(() => {
+    window.__settle = { sig: '', frames: 0 }
+  })
+  await on
+    .waitForFunction(
+      (need) => {
+        const running = document
+          .getAnimations()
+          .some(
+            (a) =>
+              a.playState === 'running' &&
+              Number.isFinite(a.effect?.getComputedTiming().endTime ?? Infinity)
+          )
+        const parts = []
+        for (const el of document.body.querySelectorAll('*')) {
+          let text = false
+          for (const n of el.childNodes) if (n.nodeType === 3 && n.data.trim()) text = true
+          if (!text) continue
+          const r = el.getBoundingClientRect()
+          const s = getComputedStyle(el)
+          parts.push(
+            `${Math.round(r.x)},${Math.round(r.y)},${Math.round(r.width)},${Math.round(r.height)},${s.opacity},${s.filter}`
+          )
+        }
+        const sig = parts.join('|')
+        const state = window.__settle
+        if (running || sig !== state.sig) {
+          state.sig = sig
+          state.frames = 0
+          return false
+        }
+        return ++state.frames >= need
+      },
+      SETTLE_FRAMES,
+      { polling: 'raf', timeout: 15000 }
+    )
+    .catch(() => {
+      throw new Error(
+        `${label}: the page never settled within 15 s (an animation that never ends?)`
+      )
+    })
+}
 const seed = async (cmds) => {
   for (const cmd of cmds) {
     await page.fill('.prompt-row input, .prompt-row textarea', cmd).catch(() => {})
@@ -252,13 +305,80 @@ await seed([
   'block 1h for gym today at 18:30',
 ])
 
+/* The focus ring on a segment, from pixels (#290's browser check: on a PRESSED
+   segment the ring sat where the pressed ring is, so only 158-185 px changed
+   and the segment looked the same focused or not). The segment is shot with
+   focus elsewhere, then focused with keyboard focus; a pixel that changes by
+   3:1 or more is ring. WCAG 2.4.13's floor is the measure: that area is at
+   least a 2 px thick perimeter of the segment, which follows its rounded
+   corners (a rounded box's area is w*h - (4 - PI) * r^2). The png is read on a blank page's
+   canvas (no decoder in the tree); the shots are shots/overlap/ring-*.png. */
+const decoder = await (await browser.newContext()).newPage()
+const pixels = (buf) =>
+  decoder.evaluate(async (b64) => {
+    const img = new Image()
+    img.src = `data:image/png;base64,${b64}`
+    await img.decode()
+    const c = new OffscreenCanvas(img.width, img.height)
+    const g = c.getContext('2d')
+    g.drawImage(img, 0, 0)
+    return [...g.getImageData(0, 0, img.width, img.height).data]
+  }, buf.toString('base64'))
+const lum = (r, g, b) => {
+  const f = (v) => ((v /= 255) <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4)
+  return 0.2126 * f(r) + 0.7152 * f(g) + 0.0722 * f(b)
+}
+const ratio = (a, b) => (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05)
+const ringOn = async (sel, label) => {
+  const el = page.locator(sel).first()
+  if (!(await el.count())) {
+    console.log(`✗ ${label}: no ${sel} on the page`)
+    findings.push({ label, hits: [{ a: sel, b: 'page', overlap: 'missing', at: label }] })
+    return
+  }
+  await el.scrollIntoViewIfNeeded()
+  await page.mouse.move(1, 1)
+  await page.evaluate(() => document.activeElement?.blur?.())
+  await settle(`${label}-off`)
+  const box = await el.boundingBox()
+  const radius = await el.evaluate((e) => parseFloat(getComputedStyle(e).borderTopLeftRadius) || 0)
+  const clip = { x: box.x - 6, y: box.y - 6, width: box.width + 12, height: box.height + 12 }
+  const off = await page.screenshot({ clip })
+  await page.keyboard.press('Shift') // keyboard focus, so :focus-visible draws
+  await el.focus()
+  const visible = await el.evaluate((e) => e.matches(':focus-visible'))
+  await settle(`${label}-on`)
+  const on = await page.screenshot({ clip, path: `${outDir}/${label}.png` })
+  const [a, b] = await Promise.all([pixels(off), pixels(on)])
+  let ring = 0
+  let best = 1
+  for (let i = 0; i < a.length; i += 4) {
+    const r = ratio(lum(a[i], a[i + 1], a[i + 2]), lum(b[i], b[i + 1], b[i + 2]))
+    best = Math.max(best, r)
+    if (r >= 3) ring++
+  }
+  const rounded = (w, h, r) => w * h - (4 - Math.PI) * Math.min(r, w / 2, h / 2) ** 2
+  const need = Math.round(
+    rounded(box.width, box.height, radius) -
+      rounded(box.width - 4, box.height - 4, Math.max(radius - 2, 0))
+  )
+  const what = `${ring} px change by 3:1 or more (its 2 px perimeter is ${need}; the ring at ${best.toFixed(2)}:1)`
+  await page.evaluate(() => document.activeElement?.blur?.())
+  if (!visible || ring < need) {
+    console.log(`✗ ${label}: ${visible ? what : 'focus drew no :focus-visible ring'}`)
+    findings.push({ label, hits: [{ a: sel, b: 'focus ring', overlap: what, at: label }] })
+  } else {
+    console.log(`✓ ${label}: ${what}`)
+  }
+}
+
 /* 1 · focus dial across the clock — the now-hand, date, countdown and block
    labels must never stack. 11:09 is the time from the user's bug report. */
 const TIMES = ['00:05', '06:30', '09:40', '11:09', '12:00', '15:20', '18:45', '23:59']
 for (const t of TIMES) {
   await page.goto(clockUrl(base, t))
   await ready()
-  await page.waitForTimeout(1300) // let entrance/toast animations settle
+  await settle(`focus-${t}`) // the entrance (title words, toasts) has ended
   await detect(`focus-${t}`)
 }
 
@@ -266,12 +386,175 @@ for (const t of TIMES) {
 await page.goto(clockUrl(base, '11:09'))
 await ready()
 await page.click('.seg2 button:has-text("Week")').catch(() => {})
-await page.waitForTimeout(700)
+await settle('week')
 await detect('week')
+
+/* 2a · a 1280x800 window, where the week's day headers reach the top band: the
+   Focus/Week switch and the inbox/settings links sit clear of every header (the
+   'Sun sep 20' header once sat under the links), in both views. */
+await page.setViewportSize({ width: 1280, height: 800 })
+await settle('week-1280x800')
+await detect('week-1280x800')
+await page.click('.seg2 button:has-text("Focus")').catch(() => {})
+await settle('focus-1280x800')
+await detect('focus-1280x800')
+
+/* 2a' · the chat's chips are tap targets (task 74), in carbon and in white:
+   every nudge action and every option chip under a mew question is 24 px tall
+   or more and carries a fill of its own (the app's `.stl button` reset once
+   stripped the nudge chips to 18.7 px of bare text). The seeded nudges always
+   bring chips; none drawing is a finding too, so the check cannot pass on an
+   empty chat. The shots are the browser proofs: a nudge card with two chips
+   and a chat choice row, shots/overlap/chips-<theme>-nudge.png / -choices.png */
+for (const theme of ['carbon', 'white']) {
+  const label = `chips-${theme}-1280x800`
+  await page.evaluate((t) => window.__mewConfigure?.({ themeMode: t }), theme)
+  await page
+    .waitForSelector('.tui-acts .tui-btn', { state: 'visible', timeout: 15000 })
+    .catch(() => {})
+  await settle(label)
+  const chips = await page.$$eval('.tui-acts .tui-btn, .chip-choices button', (els) =>
+    els
+      .filter((e) => e.getClientRects().length)
+      .map((e) => {
+        const r = e.getBoundingClientRect()
+        const cs = getComputedStyle(e)
+        const none = (c) => c === 'transparent' || /rgba\([^)]*,\s*0\)$/.test(c)
+        const clear = none(cs.backgroundColor)
+        /* one family: a tinted chip, never an outlined one */
+        const outlined = ['Top', 'Right', 'Bottom', 'Left'].some(
+          (side) =>
+            parseFloat(cs[`border${side}Width`]) > 0 &&
+            cs[`border${side}Style`] !== 'none' &&
+            !none(cs[`border${side}Color`])
+        )
+        return { label: e.textContent?.trim() ?? '', height: r.height, clear, outlined }
+      })
+  )
+  const problems = []
+  if (!chips.length) problems.push('no chat chip drew')
+  for (const c of chips) {
+    if (c.height + 0.01 < 24) problems.push(`"${c.label}" is ${c.height.toFixed(1)} px tall`)
+    if (c.clear) problems.push(`"${c.label}" has no fill`)
+    if (c.outlined) problems.push(`"${c.label}" is outlined`)
+  }
+  const nudge = page.locator('.tui-nudge:has(.tui-acts .tui-btn + .tui-btn)').first()
+  if (await nudge.count()) {
+    await nudge.scrollIntoViewIfNeeded()
+    await nudge.screenshot({ path: `${outDir}/chips-${theme}-nudge.png` })
+  } else problems.push('no nudge card with two chips drew')
+  const choices = page.locator('.chip-choices').first()
+  if (await choices.count()) {
+    await choices.scrollIntoViewIfNeeded()
+    await choices.locator('xpath=..').screenshot({ path: `${outDir}/chips-${theme}-choices.png` })
+  } else problems.push('no chat choice row drew')
+  if (problems.length) {
+    console.log(`✗ ${label}: ${problems.join('; ')}`)
+    findings.push({
+      label,
+      hits: problems.map((a) => ({ a, b: 'a 24 px tinted chip', overlap: 'short', at: 'chat' })),
+    })
+  } else {
+    console.log(
+      `✓ ${label}: ${chips.length} chips, every one 24 px or taller with a fill and no outline`
+    )
+  }
+}
+/* 2a'' · the Focus/Week switch's focus ring, in carbon and in white: on the
+   pressed "Focus" (Focus is the view here) and on the unpressed "Week" */
+for (const theme of ['carbon', 'white']) {
+  await page.evaluate((t) => window.__mewConfigure?.({ themeMode: t }), theme)
+  await settle(`ring-${theme}`)
+  await ringOn('.seg2 button[aria-pressed="true"]', `ring-${theme}-view-pressed`)
+  await ringOn('.seg2 button[aria-pressed="false"]', `ring-${theme}-view`)
+}
+await page.evaluate(() => window.__mewConfigure?.({ themeMode: 'carbon' }))
+await settle('focus-1280x800-carbon')
+await page.click('.seg2 button:has-text("Week")').catch(() => {})
+
+/* 2b · the top row against the week's day headers, by box (the #271 browser
+   check found the switch over Sat and Sun at 1366x768, which the text net
+   above does not see when the boxes cover without the glyphs touching). At
+   1366x768 and wider nothing in the top row covers a header, and the stage
+   scrolls to the week's last line. The top row is the wordmark, the switch
+   and the page links. 1100x740 is the narrow Week (task 69): on the base the
+   wordmark covered Mon and the switch Fri, Sat and Sun there, 3739 px² in all,
+   so the cover may not grow. */
+const BASE_NARROW_COVER = 3739
+const topRowCover = () =>
+  page.evaluate(() => {
+    const nav = document.querySelector('.stage-nav')
+    const brand = document.querySelector('.brand')
+    const heads = [...document.querySelectorAll('.nxb-dl')]
+    const covers = []
+    for (const part of [brand, ...(nav ? nav.children : [])].filter(Boolean)) {
+      const a = part.getBoundingClientRect()
+      for (const h of heads) {
+        const b = h.getBoundingClientRect()
+        const ix = Math.min(a.right, b.right) - Math.max(a.left, b.left)
+        const iy = Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top)
+        if (ix > 0.5 && iy > 0.5)
+          covers.push({
+            what: part.textContent?.trim() ?? '',
+            day: h.querySelector('.d')?.textContent?.trim() ?? '?',
+            area: ix * iy,
+            box: `${ix.toFixed(1)}x${iy.toFixed(1)}`,
+          })
+      }
+    }
+    /* the week's last line can be reached: scroll the stage to its end */
+    const stage = document.querySelector('.left-stage')
+    const week = document.querySelector('.nxs1')
+    let unreached = 0
+    if (stage && week) {
+      stage.scrollTop = stage.scrollHeight
+      unreached = week.getBoundingClientRect().bottom - stage.getBoundingClientRect().bottom
+      stage.scrollTop = 0
+    }
+    return { navFound: !!nav && !!brand, heads: heads.length, covers, unreached }
+  })
+for (const [width, height, narrow] of [
+  [1366, 768, false],
+  [1440, 900, false],
+  [1536, 864, false],
+  [1920, 1080, false],
+  [1280, 800, false],
+  [1100, 740, true],
+]) {
+  const label = `week-top-${width}x${height}`
+  await page.setViewportSize({ width, height })
+  await settle(label)
+  const r = await topRowCover()
+  const area = r.covers.reduce((n, c) => n + c.area, 0)
+  const problems = []
+  if (!r.navFound || r.heads !== 7) problems.push(`top row ${r.navFound} / ${r.heads} day headers`)
+  if (!narrow && r.covers.length)
+    problems.push(...r.covers.map((c) => `${c.what} covers ${c.day} (${c.box})`))
+  if (narrow && area > BASE_NARROW_COVER)
+    problems.push(
+      `the top row covers ${Math.round(area)} px² of headers (the base: ${BASE_NARROW_COVER})`
+    )
+  if (r.unreached > 1)
+    problems.push(`the week's last ${Math.round(r.unreached)}px are out of reach`)
+  if (problems.length) {
+    console.log(`✗ ${label}: ${problems.join('; ')}`)
+    findings.push({
+      label,
+      hits: problems.map((a) => ({ a, b: 'day headers', overlap: 'covered', at: label })),
+    })
+  } else {
+    console.log(
+      `✓ ${label}: ${narrow ? `cover ${Math.round(area)} px² (base ${BASE_NARROW_COVER})` : 'no day header under the top row'}, the whole week reachable`
+    )
+  }
+  await page.screenshot({ path: `${outDir}/${label}.png` })
+}
+await page.setViewportSize({ width: 1280, height: 840 })
+await settle('week')
 
 /* 3 · settings */
 await page.click('text=settings').catch(() => {})
-await page.waitForTimeout(600)
+await settle('settings')
 await detect('settings')
 
 /* 3a · settings with the brain on and its chunk cut off (PERF 2, #293): the
@@ -335,6 +618,297 @@ findings.push({ label: 'settings-brain-row', hits: rowHits })
 await page.evaluate(() => window.__mewConfigure?.({ brainEnabled: false }))
 await page.unroute(brainChunk)
 
+/* Settings at one window size: the page never scrolls sideways, every card is
+   whole across and reachable by the grid's scroll, and every row's controls
+   (.set-row .rc) sit inside the card's padding. Returns what is cut off, in
+   words. */
+const settingsCut = (on) =>
+  on.evaluate(() => {
+    const grid = document.querySelector('.set-grid')
+    if (!grid) return ['no .set-grid on the Settings page']
+    const problems = []
+    if (grid.scrollWidth > grid.clientWidth + 1)
+      problems.push(`the grid is ${grid.scrollWidth - grid.clientWidth}px wider than the window`)
+    const doc = document.scrollingElement
+    if (doc && doc.scrollWidth > doc.clientWidth + 1)
+      problems.push(`the page scrolls ${doc.scrollWidth - doc.clientWidth}px sideways`)
+    for (const card of grid.querySelectorAll('.set-card')) {
+      const name = card.querySelector('h2')?.textContent?.trim() || 'a card'
+      /* rows are told apart by spacing: a row with an edge on some sides and
+         not others (a divider line) is a finding (task 74) */
+      for (const row of card.querySelectorAll('.set-row')) {
+        const cs = getComputedStyle(row)
+        const edges = ['Top', 'Right', 'Bottom', 'Left'].filter(
+          (side) => parseFloat(cs[`border${side}Width`]) > 0 && cs[`border${side}Style`] !== 'none'
+        )
+        if (edges.length && edges.length < 4) {
+          const t = row.querySelector('.rt')?.textContent?.trim() || 'a row'
+          problems.push(`${name} / ${t}: a ${edges.join('/').toLowerCase()} edge only`)
+        }
+      }
+      /* nor by a line drawn with a fill: an element (or its ::before / ::after)
+         1-2 px tall or wide, longer than 8 px, with a background and no text
+         (#290's browser check found two in the calendar matrix) */
+      const filled = (cs) =>
+        cs.backgroundImage !== 'none' ||
+        !(cs.backgroundColor === 'transparent' || /rgba\([^)]*,\s*0\)$/.test(cs.backgroundColor))
+      const thin = (w, h) => (h > 0 && h <= 2 && w >= 8) || (w > 0 && w <= 2 && h >= 8)
+      for (const el of card.querySelectorAll('*')) {
+        const r = el.getBoundingClientRect()
+        if (thin(r.width, r.height) && filled(getComputedStyle(el)) && !el.textContent?.trim())
+          problems.push(
+            `${name}: a ${Math.round(r.width)}x${Math.round(r.height)} line (${el.tagName.toLowerCase()})`
+          )
+        for (const pseudo of ['::before', '::after']) {
+          const ps = getComputedStyle(el, pseudo)
+          if (ps.content === 'none' || ps.display === 'none') continue
+          const w = parseFloat(ps.width)
+          const h = parseFloat(ps.height)
+          if (thin(w, h) && filled(ps))
+            problems.push(`${name}: a ${Math.round(w)}x${Math.round(h)} line (${pseudo})`)
+        }
+      }
+      card.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'instant' })
+      const box = grid.getBoundingClientRect()
+      const view = {
+        left: box.left,
+        right: box.left + grid.clientWidth,
+        top: box.top,
+        bottom: box.top + grid.clientHeight,
+      }
+      const c = card.getBoundingClientRect()
+      if (c.left < view.left - 1 || c.right > view.right + 1)
+        problems.push(`${name}: cut off across`)
+      const fits = c.height <= view.bottom - view.top
+      if (c.top < view.top - 1 || (fits ? c.bottom > view.bottom + 1 : c.top > view.bottom - 40))
+        problems.push(`${name}: the grid cannot scroll to it whole`)
+      /* a row's controls stay inside the card's padding: a column narrower than
+         its widest row wraps the row's text, and the controls must still fit */
+      const pad = getComputedStyle(card)
+      const inner = {
+        left: c.left + parseFloat(pad.borderLeftWidth) + parseFloat(pad.paddingLeft),
+        right: c.right - parseFloat(pad.borderRightWidth) - parseFloat(pad.paddingRight),
+      }
+      for (const rc of card.querySelectorAll('.set-row .rc')) {
+        const r = rc.getBoundingClientRect()
+        if (r.width === 0) continue
+        const row = rc.closest('.set-row')?.querySelector('.rt')?.textContent?.trim() || 'a row'
+        if (r.right > inner.right + 1 || r.left < inner.left - 1)
+          problems.push(
+            `${name} / ${row}: its controls reach ${Math.round(r.right - inner.right)}px past the card`
+          )
+      }
+      /* a Settings row's text stays inside the card too, and keeps a readable
+         measure: a title or description that wraps is at least as wide as 24
+         characters of its own type (the controls take their own line before
+         the text gets narrower). Text that fits on one line may be narrower:
+         a short label sized to itself is fine. The column is the title's
+         parent (SetRow's .rx), found by shape so an older row is measured
+         too; a row that is not drawn is skipped, and a drawn column squeezed
+         to 0 px wide (one word a line) is the worst case */
+      for (const title of card.querySelectorAll('.set-row .rt')) {
+        const rx = title.parentElement
+        if (!rx || !rx.getClientRects().length) continue
+        const r = rx.getBoundingClientRect()
+        const row = title.textContent?.trim() || 'a row'
+        if (r.right > inner.right + 1 || r.left < inner.left - 1)
+          problems.push(`${name} / ${row}: its text reaches past the card`)
+        for (const line of rx.querySelectorAll('.rt, .rs')) {
+          if (line.scrollWidth > line.clientWidth + 1)
+            problems.push(`${name} / ${row}: a line of its text runs past its box`)
+          /* lines, counted by the gaps between word boxes' tops (more than
+             half a line apart), so inline spans on one line count once */
+          const words = document.createRange()
+          words.selectNodeContents(line)
+          const css = getComputedStyle(line)
+          const lineHeight = parseFloat(css.lineHeight) || parseFloat(css.fontSize) * 1.2
+          const tops = [...words.getClientRects()]
+            .filter((b) => b.width > 0)
+            .map((b) => b.top)
+            .sort((a, b) => a - b)
+          const lines = tops.filter((t, i) => i === 0 || t - tops[i - 1] > lineHeight / 2).length
+          if (lines < 2) continue
+          const probe = document.createElement('span')
+          probe.textContent = '0'.repeat(24)
+          probe.style.cssText = 'position:absolute;visibility:hidden;white-space:nowrap'
+          line.appendChild(probe)
+          const measure = probe.getBoundingClientRect().width
+          probe.remove()
+          const width = line.getBoundingClientRect().width
+          if (width + 1 < measure)
+            problems.push(
+              `${name} / ${row}: its ${line.classList.contains('rt') ? 'title' : 'description'} wraps at ${Math.round(width)}px, under 24 characters (${Math.round(measure)}px)`
+            )
+        }
+      }
+    }
+    grid.scrollTop = 0
+    return problems
+  })
+
+/* 3 · Settings in both themes, top, middle and bottom of the page (task 74's
+   browser proofs): rows are told apart by spacing, with no edge on one side
+   (settingsCut also checks every row for that), and each part of the page is
+   shot: shots/overlap/settings-<theme>-<top|middle|bottom>.png */
+for (const theme of ['carbon', 'white']) {
+  await page.evaluate((t) => window.__mewConfigure?.({ themeMode: t }), theme)
+  await settle(`settings-${theme}`)
+  const cut = await settingsCut(page)
+  if (cut.length) {
+    console.log(`✗ settings-${theme}: ${cut.join('; ')}`)
+    findings.push({
+      label: `settings-${theme}-rows`,
+      hits: cut.map((a) => ({ a, b: 'window', overlap: 'cut off', at: `settings-${theme}` })),
+    })
+  } else {
+    console.log(`✓ settings-${theme}: every row whole, no row edged on one side`)
+  }
+  /* a pressed Settings choice's focus ring (the Mode row: the theme in use) */
+  await ringOn('.segc button[aria-pressed="true"]', `ring-${theme}-settings-pressed`)
+  for (const [part, at] of [
+    ['top', 0],
+    ['middle', 0.5],
+    ['bottom', 1],
+  ]) {
+    await page.$eval(
+      '.set-grid',
+      (g, f) => (g.scrollTop = (g.scrollHeight - g.clientHeight) * f),
+      at
+    )
+    await settle(`settings-${theme}-${part}`)
+    await page.screenshot({ path: `${outDir}/settings-${theme}-${part}.png` })
+  }
+  await page.$eval('.set-grid', (g) => (g.scrollTop = 0))
+}
+await page.evaluate(() => window.__mewConfigure?.({ themeMode: 'carbon' }))
+await settle('settings')
+
+/* 3a · Settings on short and narrow windows (a 720 px tall laptop, a 720 px wide
+   window): every card is whole across, and the grid scrolls to each card, so
+   nothing is cut off without a way to reach it. 1024 and 961 sit just above the
+   960 px breakpoint, where the two columns are narrowest: every row's controls
+   (.set-row .rc) stay inside their card's padding there too. The shots join the
+   Settings proofs: shots/overlap/settings-<w>x<h>.png */
+for (const [width, height] of [
+  [1280, 720],
+  [1440, 720],
+  [1024, 720],
+  [961, 720],
+  [720, 720],
+]) {
+  const label = `settings-${width}x${height}`
+  await page.setViewportSize({ width, height })
+  await settle(label)
+  const cut = await settingsCut(page)
+  if (cut.length) {
+    console.log(`✗ ${label}: ${cut.join('; ')}`)
+    findings.push({
+      label: `${label}-reach`,
+      hits: cut.map((a) => ({ a, b: 'window', overlap: 'cut off', at: label })),
+    })
+  } else {
+    console.log(`✓ ${label}: every card whole and reachable, every row's controls inside it`)
+  }
+  await detect(label)
+}
+/* 3a'' · the Brain row at its widest (the #271 browser check): the brain on,
+   'My gbrain' chosen and a long address, so the row holds its status, the
+   three-way choice, the URL field and the switch. Where the card is narrower
+   than text and controls together, the controls take their own line inside
+   the card and wrap there; the text keeps 24 characters a line; the page
+   never scrolls sideways. 1280x720 is where the base fitted and the first
+   round spilled by 30px. */
+await page.evaluate(() =>
+  window.__mewConfigure?.({
+    brainEnabled: true,
+    brainMode: 'endpoint',
+    brainUrl: 'http://localhost:3131/a-long-path/for-the-brain-address/that-keeps-going',
+  })
+)
+for (const [width, height] of [
+  [1280, 720],
+  [1100, 740],
+  [1024, 720],
+  [961, 720],
+]) {
+  const label = `settings-brain-${width}x${height}`
+  await page.setViewportSize({ width, height })
+  await settle(label)
+  const drawn = await page.$$eval('.set-row .rt', (els) =>
+    els.some((e) => e.textContent?.trim() === 'Brain')
+  )
+  const cut = drawn ? await settingsCut(page) : ['the Brain row never drew']
+  if (cut.length) {
+    console.log(`✗ ${label}: ${cut.join('; ')}`)
+    findings.push({
+      label: `${label}-reach`,
+      hits: cut.map((a) => ({ a, b: 'window', overlap: 'cut off', at: label })),
+    })
+  } else {
+    console.log(
+      `✓ ${label}: the Brain row's text and controls inside its card, 24 characters a line`
+    )
+  }
+  await detect(label)
+}
+await page.evaluate(() =>
+  window.__mewConfigure?.({
+    brainEnabled: false,
+    brainMode: 'sidecar',
+    brainUrl: 'http://localhost:3131',
+  })
+)
+await page.setViewportSize({ width: 1280, height: 840 })
+
+/* 3a' · the desktop Settings page: the rows only the desktop shell draws (Local
+   tool server, Global quick-capture with its key field, the brain's endpoint)
+   measured the same way, through the shell stand-in (scripts/lib/tauri-stub.mjs) */
+{
+  const desk = await (
+    await browser.newContext({ viewport: { width: 1280, height: 720 } })
+  ).newPage()
+  desk.on('pageerror', (e) => console.log('PAGE ERROR (desktop):', e.message))
+  await desk.addInitScript(installTauriStub)
+  await desk.goto(clockUrl(base, '09:40'))
+  await desk.waitForSelector('.nx-stage', { timeout: 20000 })
+  await desk.evaluate(() => window.__mewConfigure?.({ hasSeenOnboarding: true }))
+  await desk.waitForSelector('.ob-scrim', { state: 'detached', timeout: 5000 }).catch(() => {})
+  await desk.click('text=settings')
+  await desk.waitForSelector('.set-grid')
+  const rows = await desk.$$eval('.set-row .rt', (els) => els.map((e) => e.textContent?.trim()))
+  const shellRows = ['Local tool server', 'Global quick-capture']
+  const missing = shellRows.filter((t) => !rows.includes(t))
+  if (missing.length) {
+    console.log(`✗ settings-desktop: the shell's rows never drew: ${missing.join(', ')}`)
+    findings.push({
+      label: 'settings-desktop-rows',
+      hits: missing.map((a) => ({ a, b: 'desktop Settings', overlap: 'not drawn', at: '-' })),
+    })
+  }
+  for (const [width, height] of [
+    [1280, 720],
+    [1024, 720],
+    [961, 720],
+    [720, 720],
+  ]) {
+    const label = `settings-desktop-${width}x${height}`
+    await desk.setViewportSize({ width, height })
+    await settle(label, desk)
+    const cut = await settingsCut(desk)
+    await desk.screenshot({ path: `${outDir}/${label}.png` })
+    if (cut.length) {
+      console.log(`✗ ${label}: ${cut.join('; ')}`)
+      findings.push({
+        label: `${label}-reach`,
+        hits: cut.map((a) => ({ a, b: 'window', overlap: 'cut off', at: label })),
+      })
+    } else {
+      console.log(`✓ ${label}: every card whole and reachable, every row's controls inside it`)
+    }
+  }
+  await desk.close()
+}
+
 /* 3b · the quick-capture inbox (#348) — the capture field, waiting items, and
    each item's fitting-slot offer must never collide at any width */
 await page.goto(clockUrl(base, '15:20'))
@@ -346,7 +920,7 @@ for (const t of ['call the bank', 'ship the deck for the review']) {
   await page.click('.inbox-capture button:has-text("add")').catch(() => {})
   await page.waitForTimeout(200)
 }
-await page.waitForTimeout(400)
+await settle('inbox')
 await detect('inbox')
 
 /* 4 · crowded focus — pile blocks onto one morning so dial labels must de-collide */
@@ -357,7 +931,7 @@ await seed([
   'block 45m for code review today at 9:45',
   'block 30m for sync today at 9:15',
 ])
-await page.waitForTimeout(600)
+await settle('focus-crowded')
 await detect('focus-crowded')
 
 await browser.close()

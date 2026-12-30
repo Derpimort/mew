@@ -1,3 +1,6 @@
+import { useContext } from 'react'
+import { SwitchLabelContext } from './switchLabel'
+
 export { Button, type ButtonProps } from './Button'
 
 export function Tgl({
@@ -13,6 +16,7 @@ export function Tgl({
   onToggle?: () => void
   title?: string
 }) {
+  const labelledBy = useContext(SwitchLabelContext)
   return (
     <div className="rc" style={{ display: 'flex', alignItems: 'center' }}>
       {lock && cap && <span className="lockcap">{cap}</span>}
@@ -23,6 +27,7 @@ export function Tgl({
         className={'tg' + (on ? ' on' : '') + (lock ? ' lock' : '')}
         onClick={lock ? undefined : onToggle}
         role={lock ? undefined : 'switch'}
+        aria-labelledby={lock ? undefined : labelledBy}
         aria-checked={lock ? true : !!on}
         tabIndex={lock ? undefined : 0}
         onKeyDown={
@@ -59,23 +64,43 @@ export function Tgl({
   )
 }
 
+/* A choice of one among a few: the app's one segmented control. As buttons it is a
+   named group of toggle buttons: the group takes the Settings row's title as its name
+   (or `label` where no row gives one), and the chosen button says it is pressed, so a
+   screen reader hears "Model access, group; My plan, toggle button, pressed" and not
+   only the gold fill. The pressed look (the fill and a solid ring all round) is one
+   rule in primitives.css on the `on` this sets beside aria-pressed, so a control built
+   here shows and says its state the same way. `look="nav"` is the larger pill of the
+   top bar (Focus / Week). */
 export function Segc({
   options,
   value,
   onChange,
+  label,
+  look = 'row',
 }: {
   options: { id: string; label: string }[]
   value: string
   onChange?: (id: string) => void
+  /** the group's name where no Settings row names it */
+  label?: string
+  look?: 'row' | 'nav'
 }) {
+  const labelledBy = useContext(SwitchLabelContext)
   return (
-    <span className="segc">
+    <span
+      className={look === 'nav' ? 'seg2' : 'segc'}
+      role={onChange ? 'group' : undefined}
+      aria-label={onChange ? label : undefined}
+      aria-labelledby={onChange && !label ? labelledBy : undefined}
+    >
       {options.map((o) =>
         onChange ? (
           <button
             key={o.id}
             type="button"
             className={value === o.id ? 'on' : ''}
+            aria-pressed={value === o.id}
             onClick={() => onChange(o.id)}
           >
             {o.label}
