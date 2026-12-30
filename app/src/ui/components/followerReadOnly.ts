@@ -23,8 +23,11 @@ const SCROLL_KEYS = new Set([
 const isField = (t: EventTarget) =>
   t instanceof HTMLElement && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName))
 /** What changes only what this tab shows (the Focus / Week switch, marked
-    data-reads): looking is not writing, so it takes taps and keys (H12) */
-const reads = (t: EventTarget) => t instanceof Element && t.closest('[data-reads]') !== null
+    data-reads): looking is not writing, so it takes taps and keys (H12). And
+    a way back's chip (data-takes-seat): its tap is the owner's, as "use MEW
+    here" is, and the store takes the seat before it acts (task 77, H8) */
+const reads = (t: EventTarget) =>
+  t instanceof Element && t.closest('[data-reads], [data-takes-seat]') !== null
 /** nothing below sees it, and the browser does nothing with it */
 const stop = (e: SyntheticEvent) => {
   if (reads(e.target)) return

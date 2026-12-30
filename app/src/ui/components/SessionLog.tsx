@@ -21,7 +21,7 @@ import {
   useState,
 } from 'react'
 import { motion, useReducedMotion } from 'motion/react'
-import { useMew, useLive, clockNow, wayBackHere, wayBackWords } from '../../state/store'
+import { useMew, useLive, clockNow, takesSeat, wayBackHere, wayBackWords } from '../../state/store'
 import { isTauri } from '../../adapters/desktop'
 import { Button } from '../primitives/Button'
 import { Markdown } from './Markdown'
@@ -825,6 +825,8 @@ function ChoiceChips({
           size="sm"
           disabled={!active}
           aria-label={c.picked ? `${c.label} — picked` : `choose ${c.label}`}
+          /* a following tab lets a way back's tap through (task 77) */
+          data-takes-seat={takesSeat(c.id) || undefined}
           onClick={() => {
             const picked = pickChoice(msg.id, c.id)
             if (c.lasting) void picked.then(focusAfterWayBack)

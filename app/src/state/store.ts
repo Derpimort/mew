@@ -1011,6 +1011,11 @@ const PUT_BACK = 'put-back-'
    confirms; and the chip that brings back what a put-back set aside */
 const SET_ASIDE = 'set-aside-'
 const BRING_BACK = 'bring-back-'
+/** Task 77 (H8): a way back's chip. Its tap is the owner's act, as "use MEW
+    here" is: pickChoice takes the seat first when the tab follows, so a
+    following tab lets this tap through (SessionLog marks it data-takes-seat) */
+export const takesSeat = (choiceId: string) =>
+  [PUT_BACK, SET_ASIDE, BRING_BACK].some((p) => choiceId.startsWith(p))
 /* task 118: MEW's own lines about a put-back carry ids of their own: its
    end, the step it has waiting, the chip offered again, and (task 141) a
    tap whose copy is out of reach. A start says each once, and a tap counts
@@ -12264,8 +12269,7 @@ export const useMew = create<MewState>((set, get) => {
       if (!msg || !choice) return
       if (!choicesActive(s.chat, msg)) return // picked or superseded — inert by law
       if (choice.picked) return // a side chip taken once (task 100)
-      const wayBack = [PUT_BACK, SET_ASIDE, BRING_BACK].some((p) => choice.id.startsWith(p))
-      if (wayBack) {
+      if (takesSeat(choice.id)) {
         /* task 77 (H8): on the web a way back's tap works in the tab that
            holds its copy, and only there is the chip shown. There the tap
            is the owner's act, as "use MEW here" is: a tab that follows

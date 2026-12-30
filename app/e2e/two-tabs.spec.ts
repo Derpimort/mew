@@ -5,6 +5,7 @@
    (What a follower writes, and how the seat moves, is pinned store-side in
    state/__tests__/two-tabs.test.ts.) */
 
+import { readFile } from 'node:fs/promises'
 import { test, expect, type Page } from '@playwright/test'
 import { AT, boot } from './helpers'
 
@@ -152,3 +153,44 @@ for (const [how, ask] of [
     await expect(page.locator('.follower-line')).toBeVisible()
   })
 }
+
+test("a way back's tap in a following tab that holds its copy takes the seat, then acts", async ({
+  page,
+}) => {
+  await boot(page)
+  /* this week's backup, restored over it: the Restored line's [put it back]
+     is this tab's (its copy lives in this tab's memory) */
+  await page.getByRole('button', { name: 'settings', exact: true }).click()
+  const backup = page.locator('.set-row', { hasText: 'Backup' })
+  const [dl] = await Promise.all([
+    page.waitForEvent('download'),
+    backup.getByRole('button', { name: /^download$/i }).click(),
+  ])
+  const buffer = await readFile(await dl.path())
+  await backup
+    .locator('input[type="file"]')
+    .setInputFiles({ name: 'mew-backup.json', mimeType: 'application/json', buffer })
+  await page.getByText('back to your week').first().click()
+  const putBack = page
+    .locator('.session-scroll [data-msg]', { hasText: 'Restored' })
+    .last()
+    .getByRole('button', { name: 'choose put it back' })
+  await expect(putBack).toBeEnabled({ timeout: 15_000 })
+
+  /* another tab takes the seat: this one follows, and still holds the copy */
+  const b = await follower(page, { width: 1280, height: 800 })
+  await b.getByRole('button', { name: 'use MEW here' }).click()
+  await expect(b.locator('.follower-line')).toHaveCount(0)
+  await expect(page.locator('.follower-line')).toBeVisible()
+
+  /* the owner's tap on it is theirs, as "use MEW here" is: this tab writes
+     again, and the put-back answers here */
+  await putBack.click()
+  await expect(page.locator('.follower-line')).toHaveCount(0, { timeout: 15_000 })
+  await expect(b.locator('.follower-line')).toBeVisible()
+  await expect(
+    page
+      .locator('.session-scroll [data-msg]', { hasText: /Putting it back sets aside|Put back: / })
+      .last()
+  ).toBeVisible()
+})
