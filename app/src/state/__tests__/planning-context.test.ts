@@ -92,7 +92,7 @@ describe('PLANNER slice 3 — does the day fit, keyless', () => {
     expect(lastMew()).toBe(
       'Today\'s hours ended at 22:00. Ask "will tomorrow fit?" to plan the next day.'
     )
-    const out = await runTool('get_planning_context', { span: 1 }, makeExecutor())
+    const out = await runTool('get_planning_context', { span: 1 }, await makeExecutor())
     expect(out).toContain('\n- Today (2026-06-09): its hours ended at 22:00.\n')
     /* tomorrow reads whole, as before */
     await say('will tomorrow fit?')
@@ -178,7 +178,7 @@ describe('PLANNER slice 3 — get_planning_context is a pure read', () => {
   it('the tool reads priorities, the ledger and each day, and the week stays as it is', async () => {
     await boot()
     const before = useMew.getState().blocks
-    const out = await runTool('get_planning_context', { span: 2 }, makeExecutor())
+    const out = await runTool('get_planning_context', { span: 2 }, await makeExecutor())
     const lines = out.split('\n')
     expect(lines[0]).toBe('Priorities, in order: 1 fitness · 2 paperwork')
     expect(lines).toContain('Budgets this week:')
@@ -197,7 +197,7 @@ describe('PLANNER slice 3 — get_planning_context is a pure read', () => {
     await boot()
     await say('block 1h for paperwork today at 19:30')
     expect(useMew.getState().blocks).toHaveLength(DAY.length + 1)
-    const exec = makeExecutor()
+    const exec = await makeExecutor()
     await runTool('get_planning_context', { span: 7 }, exec)
     await runTool('get_planning_context', { dayOffset: 1 }, exec)
     /* had the read snapshotted, undo would restore the week as the read saw
