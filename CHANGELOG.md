@@ -41,6 +41,13 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   list that fits the available space. Readable is the default dial text mode, with labels that cannot fit hidden;
   the dial folds into the list below 680px of stage height. Dial size and list/panel/text modes can be tried with
   URL overrides.
+- MEW offers what it sees you do, and keeps it once you tap yes. When one area keeps taking a large
+  share of the hours you finished these four weeks, it asks "16h of the 22h you finished these four
+  weeks went to work, on 8 days — want me to keep work among your priorities?", and a yes adds it
+  below every rank you set yourself. When one thing keeps following another, it offers to plan
+  paperwork after partner time from now on. "Leave it off" or "keep it loose" keeps that offer
+  quiet, "forget that" right after a yes lets the rule go, one undo brings it back, and all of it
+  works without a model key.
 
 ### Changed
 

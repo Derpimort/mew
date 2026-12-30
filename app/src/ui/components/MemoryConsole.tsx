@@ -11,6 +11,7 @@
 
 import { useState, type CSSProperties } from 'react'
 import type { MemoryConsoleData, StandingRuleView, TaskRuleView } from '../../domain/console'
+import { ruleSource } from '../../domain/console'
 import type { LearnedRule } from '../../domain/prefs'
 import type { PrefPayload, TimeWindow } from '../../domain/types'
 
@@ -340,7 +341,7 @@ function StandingRuleRow({
           <>
             <div className="rs">{r.value}</div>
             <div style={SRC}>
-              {r.fromBrain ? 'from your brain' : 'you told me'}
+              {ruleSource(r)}
               {r.stated ? `: "${r.stated}"` : ''}
             </div>
           </>

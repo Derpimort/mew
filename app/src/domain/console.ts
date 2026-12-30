@@ -22,6 +22,7 @@ import {
   dismissedMatchesFrom,
   offerPhrase,
   ruleLabel,
+  taskRuleCovered,
 } from './learn'
 import type { LearnedRule } from './prefs'
 import type { MemoryEvent, PrefPayload } from './types'
@@ -248,7 +249,7 @@ export function memoryConsole(input: ConsoleInputs): MemoryConsoleData {
 
   /* pending — the next candidates the learn pass would offer (already covered
      rules/prefs skipped, dismissed skipped), shown before they interrupt. */
-  const covered = [...rules.map((r) => r.match), ...prefs.map((p) => p.match)]
+  const covered = taskRuleCovered(rules, prefs)
   const dismissed = dismissedMatchesFrom(events)
   const pending: PendingOfferView[] = detectTaskRules(events, covered, dismissed)
     .slice(0, 3)
@@ -280,6 +281,14 @@ export function memoryConsole(input: ConsoleInputs): MemoryConsoleData {
   }
 }
 
+/** Where a standing rule came from, as the console says it: the brain, the
+    owner's own words, or (PLANNER slice 8) a pattern in what they do that
+    they confirmed with a tap. */
+export function ruleSource(r: Pick<StandingRuleView, 'fromBrain' | 'pref'>): string {
+  if (r.fromBrain) return 'from your brain'
+  return r.pref.source === 'observed' ? 'from what you do' : 'you told me'
+}
+
 /** The kind line shown (and spoken) when there's genuinely nothing yet. */
 export const CONSOLE_EMPTY_LINE = "still getting to know you — I'll pick things up as we go."
 
@@ -291,8 +300,7 @@ export function consoleSummary(data: MemoryConsoleData): string[] {
   const lines: string[] = [data.title]
   for (const r of data.taskRules) lines.push(`• ${r.title}: ${r.label} (${r.claim})`)
   for (const r of data.rhythm) lines.push(`• ${r.label}: ${r.value}`)
-  for (const r of data.standingRules)
-    lines.push(`• ${r.fromBrain ? 'from your brain' : 'you told me'}: ${r.match} → ${r.value}`)
+  for (const r of data.standingRules) lines.push(`• ${ruleSource(r)}: ${r.match} → ${r.value}`)
   if (data.pending.length)
     lines.push(`about to ask about: ${data.pending.map((p) => p.match).join(', ')}`)
   if (data.dismissed.length) lines.push(`not learning (your call): ${data.dismissed.join(', ')}`)

@@ -14,6 +14,7 @@ import {
   type NudgeAction,
   type NudgeId,
   type PlannableHours,
+  type PrefKind,
   type PrefPayload,
   type Settings,
   type StoredScenario,
@@ -181,6 +182,11 @@ import {
   dismissedMatchesFrom,
   offerPhrase,
   parseLearnedRule,
+  detectPlanPrefs,
+  parseObservedPref,
+  planOfferPhrase,
+  taskRuleCovered,
+  type PlanCandidate,
   type RuleCandidate,
 } from '../domain/learn'
 import {
@@ -246,6 +252,7 @@ import {
   priorityChanges,
   priorityLine,
   priorityOrder,
+  prioritiesFrom,
   rankOf,
 } from '../domain/planPrefs'
 import { budgetsReply, fitReply, planningContextText } from '../domain/planningContext'
@@ -375,6 +382,8 @@ const brainScope = () => useMew.getState().settings.brainScope
    so a hang is still the race's to call). Losing the race (or a port error)
    reads as "the brain didn't answer", never as an empty history. */
 const TURN_RECALL_RACE_MS = 1500
+/** PLANNER slice 8: "forget that" (or it, this), said on its own */
+const FORGET_THAT = /^(?:forget|drop)\s+(?:that|it|this)(?:\s+one)?[.!]?$/i
 const QUERY_BRAIN_RACE_MS = 2500
 /** exposed for the Settings health dot — same instance the store writes through */
 export const mewBrain = brain
@@ -1199,6 +1208,31 @@ function learnOfferMsg(c: RuleCandidate): ChatMessage {
       { id: 'dismiss', label: 'not a rule', kind: 'secondary' },
     ],
     payload: { match: c.match, rule: JSON.stringify(candidateToRule(c)) },
+  }
+}
+
+/** PLANNER slice 8: the same one offer for a priority or an "X after Y"
+    pattern learned from what the owner does. The rule it keeps rides
+    `payload.pref` as JSON (source 'observed', with its spec), so the pick
+    resolves deterministically in nudgeAction, keyless as well; `match` is the
+    pattern's key, which a "leave it off" tap keeps as the dismissal. */
+function planOfferMsg(c: PlanCandidate): ChatMessage {
+  const priority = c.pref.kind === 'priority'
+  return {
+    id: uid(),
+    role: 'nudge',
+    body: planOfferPhrase(c),
+    ts: nowFn(),
+    nudgeType: 'learn-offer',
+    actions: [
+      {
+        id: 'confirm',
+        label: priority ? 'yes, it matters' : 'yes, keep that order',
+        kind: 'primary',
+      },
+      { id: 'dismiss', label: priority ? 'leave it off' : 'keep it loose', kind: 'secondary' },
+    ],
+    payload: { match: c.key, pref: JSON.stringify(c.pref) },
   }
 }
 
@@ -3043,16 +3077,24 @@ export const useMew = create<MewState>((set, get) => {
     if (!s.hydrated) return
     const todayKey = dayKey(new Date(s.nowMs))
     if (s.engine.lastFired['learn-offer']?.key === todayKey) return // one offer/day
-    const covered = [
-      ...confirmedRulesFrom(s.memory).map((r) => r.match),
-      ...activePrefsFrom(s.memory, brainOn() ? brainPrefs : null).map((p) => p.match),
-    ]
+    const rulebook = activePrefsFrom(s.memory, brainOn() ? brainPrefs : null)
+    const covered = taskRuleCovered(confirmedRulesFrom(s.memory), rulebook)
     const dismissed = dismissedMatchesFrom(s.memory)
-    const candidate = detectTaskRules(s.memory, covered, dismissed).find(
-      (c) => !s.chat.some((m) => m.nudgeType === 'learn-offer' && m.payload?.match === c.match)
+    const offered = (match: string) =>
+      s.chat.some((m) => m.nudgeType === 'learn-offer' && m.payload?.match === match)
+    const candidate = detectTaskRules(s.memory, covered, dismissed).find((c) => !offered(c.match))
+    if (candidate) {
+      post([learnOfferMsg(candidate)])
+      burnLearnKey(todayKey, s.nowMs)
+      return
+    }
+    /* PLANNER slice 8: with no task rule to offer, a priority or an "X after
+       Y" from the last four weeks, one at a time, on the same one-a-day key */
+    const plan = detectPlanPrefs(s.memory, todayKey, rulebook, dismissed).find(
+      (c) => !offered(c.key)
     )
-    if (!candidate) return
-    post([learnOfferMsg(candidate)])
+    if (!plan) return
+    post([planOfferMsg(plan)])
     burnLearnKey(todayKey, s.nowMs)
   }
 
@@ -5949,6 +5991,56 @@ export const useMew = create<MewState>((set, get) => {
 
   const rulebookNow = () => activePrefsFrom(get().memory, brainOn() ? brainPrefs : null)
 
+  /** PLANNER slice 8: keep a rule MEW observed and the owner confirmed. A
+      priority joins below every rank already held, so a stated rank always
+      outranks it; nothing else moves. Logged as remember logs it. Returns
+      the rule as kept. The caller takes the undo snapshot. */
+  function keepObserved(pref: PrefPayload): PrefPayload {
+    let kept = pref
+    if (pref.kind === 'priority') {
+      const ranks = prioritiesFrom(rulebookNow()).map((p) => rankOf(p) ?? 0)
+      const rank = Math.max(0, ...ranks) + 1
+      const tag = pref.spec?.t === 'priority' ? pref.spec.tag : undefined
+      kept = {
+        ...pref,
+        value: `priority ${rank}`,
+        spec: { t: 'priority', rank, ...(tag ? { tag } : {}) },
+      }
+    }
+    keepPrefs([kept])
+    return kept
+  }
+
+  /** The tap on an observed offer: the rule kept as one undo step, then its
+      receipt. Its own function, so the write guard reads this body alone. */
+  function confirmObserved(pref: PrefPayload) {
+    snapshotForUndo()
+    const kept = keepObserved(pref)
+    post([learnedReceipt(kept)])
+    markUndoLeft()
+  }
+
+  /** The observed rule the last message kept, while it still stands: what
+      "forget that" means right after its receipt. */
+  function learnedJustNow(): { kind: PrefKind; match: string } | null {
+    const last = get().chat.at(-1)
+    const kind = last?.role === 'mew' ? last.payload?.learnedKind : undefined
+    const match = last?.payload?.learnedMatch
+    if ((kind !== 'priority' && kind !== 'ordering') || typeof match !== 'string') return null
+    const key = prefKey({ kind, match })
+    return rulebookNow().some((p) => prefKey(p) === key) ? { kind, match } : null
+  }
+
+  /** The receipt for a kept observed rule. It carries the rule, so "forget
+      that" as the very next message lets exactly this one go. */
+  function learnedReceipt(pref: PrefPayload): ChatMessage {
+    const body =
+      pref.kind === 'priority'
+        ? `Got it — ${pref.match} is on your priorities: ${priorityLine(rulebookNow()) ?? `1 ${pref.match}`}. "Put ${pref.match} first" moves it up; "forget that" lets it go.`
+        : `Got it — I'll plan ${pref.match} ${pref.value}. "Forget that" lets it go.`
+    return { ...mewMsg(body), payload: { learnedKind: pref.kind, learnedMatch: pref.match } }
+  }
+
   /** The ranking becomes `order`: one set per rank that changes, a forget per
       entry left out. Returns what it changed. The caller takes the snapshot. */
   function applyPriorityOrder(
@@ -7633,6 +7725,17 @@ export const useMew = create<MewState>((set, get) => {
         const label = typedChipLabel(get().chat, trimmed)
         if (label) return get().pickChoice(label.msgId, label.choiceId)
       }
+      /* PLANNER slice 8: "forget that" as the very next message after MEW kept
+         a rule it learned from what you do lets exactly that rule go, as one
+         undo step, keyless or not. Anywhere else "forget that" stays the
+         shrug it always was (parse.ts). */
+      const learned = !typed && FORGET_THAT.test(trimmed) ? learnedJustNow() : null
+      if (learned) {
+        post([{ id: uid(), role: 'user', body: trimmed, ts: nowFn() }])
+        snapshotForUndo()
+        post([mewMsg(runChange('forget', { match: learned.match }, () => execForget(learned)))])
+        return
+      }
       post([{ id: uid(), role: 'user', body: trimmed, ts: nowFn() }])
       if (typed) {
         /* a count word that doesn't fit the ask ("both" for three) is answered
@@ -8299,6 +8402,15 @@ export const useMew = create<MewState>((set, get) => {
 
       switch (`${msg.nudgeType}:${actionId}`) {
         case 'learn-offer:confirm': {
+          /* PLANNER slice 8: a priority or an "X after Y" offer keeps an
+             observed standing rule, one undo step, and the receipt says how
+             to let it go */
+          if (typeof payload.pref === 'string') {
+            const pref = parseObservedPref(payload.pref)
+            if (pref) confirmObserved(pref)
+            resolveNudge(msgId, label)
+            break
+          }
           /* confirm = "remember this" (tools-only law: the confirm stores a
              pref, placement stays the executor's). The rule lands in the
              append-only memory — the always-on floor, survives restart — and
@@ -8330,7 +8442,7 @@ export const useMew = create<MewState>((set, get) => {
             logMemory({ kind: 'dismissed_rule', dayKey: todayKey, rule: { match } })
             markUndoLeft()
           }
-          resolveNudge(msgId, 'not a rule')
+          resolveNudge(msgId, label)
           break
         }
         case 'inbox-offer:place': {
