@@ -4,8 +4,9 @@
    settings) goes to the store at once and in order, as before. One that
    fails is not dropped: what it meant for each row (this version, or gone)
    is held and written again after 1 s, 5 s and 15 s, then every 30 s while
-   MEW runs. A later write to the same row takes over from the held one, so a
-   retry never puts an older version back. When the retries keep failing, MEW
+   MEW runs. Each round first asks a closed copy to open again (an open that
+   failed is kept until it is asked again). A later write to the same row
+   takes over from the held one, so a retry never puts an older version back. When the retries keep failing, MEW
    says so once (hooks.trouble); when everything held has landed, it says so
    (hooks.recovered). An export, and so every backup, carries what is held,
    so a copy taken meanwhile is the week on screen. A restore or a wipe
@@ -13,15 +14,13 @@
    lands what was held for the copy before goes with it, and when it fails
    the copy is as it was, so what is held stays held and is tried again. */
 
-import { stripSecrets, type StoragePort } from '../adapters/storage-port'
+import { RETRY_EVERY_MS, RETRY_MS, stripSecrets, type StoragePort } from '../adapters/storage-port'
 import type { Settings } from '../domain/types'
+
+export { RETRY_EVERY_MS, RETRY_MS }
 
 export type KeptTable = 'blocks' | 'captures' | 'chat' | 'memory' | 'settings'
 const TABLES: readonly KeptTable[] = ['blocks', 'captures', 'chat', 'memory', 'settings']
-
-/** The waits before each retry, then the wait between the ones after. */
-export const RETRY_MS = [1_000, 5_000, 15_000] as const
-export const RETRY_EVERY_MS = 30_000
 
 export interface WriteHooks {
   /** the retries keep failing: said once, until the writes land again */
@@ -158,7 +157,17 @@ export function keepWrites<S extends StoragePort>(
     if (closed || replacing) return
     retrying = true
     const writes: Promise<void>[] = []
-    for (const table of TABLES) {
+    /* a copy that closed (cleared, evicted, an open that failed) is asked to
+       open again before every round: an open that failed is kept until it
+       is asked again (Dexie 4), so a round without it never reaches the copy */
+    let open = true
+    try {
+      await inner.reopen?.()
+    } catch (err) {
+      open = false
+      lastErr = err
+    }
+    for (const table of open ? TABLES : []) {
       const intents = [...held[table].entries()]
       if (!intents.length) continue
       const puts = intents.flatMap(([, i]) => (i.row ? [i.row] : []))
@@ -175,7 +184,7 @@ export function keepWrites<S extends StoragePort>(
     }
     const results = await Promise.allSettled(writes)
     retrying = false
-    if (results.every((r) => r.status === 'fulfilled')) failedRounds = 0
+    if (open && results.every((r) => r.status === 'fulfilled')) failedRounds = 0
     else failedRounds++
     if (heldCount() === 0) {
       failedRounds = 0

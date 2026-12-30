@@ -131,4 +131,14 @@ export interface StoragePort {
       (deleted, evicted); the store is open again, empty. Vehicles that
       cannot tell omit it. */
   onLost?(handler: () => void): void
+  /** DATA-SAFETY M5: ask this copy to open again when it is closed (a failed
+      open is kept until it is asked again). Resolves once it is open, and
+      rejects while it stays out of reach. Vehicles that never close omit it. */
+  reopen?(): Promise<void>
 }
+
+/** DATA-SAFETY M5: the waits before each try at a write (or an open) that
+    did not go through, then the wait between the ones after. The write
+    keeper and the reopen after a close share them. */
+export const RETRY_MS = [1_000, 5_000, 15_000] as const
+export const RETRY_EVERY_MS = 30_000

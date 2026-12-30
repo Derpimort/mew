@@ -154,6 +154,36 @@ describe('a write that fails is kept until it lands', () => {
     expect(db.tables.blocks.get('b1')).toEqual({ id: 'b1', v: 2 })
   })
 
+  it('every retry asks a closed copy to open again before it writes; a round it cannot open counts as failed', async () => {
+    const { db, port } = fakeStore()
+    const h = hooks()
+    /* a copy that closed: every write is refused until it is asked to open */
+    let isOpen = false
+    let opens = 0
+    const reopen = vi.fn(async () => {
+      opens++
+      if (db.refuse.has('open')) throw new Error('AbortError')
+      isOpen = true
+    })
+    const s = keepWrites({ ...port, reopen } as StoragePort, h)
+    db.refuse.add('chat')
+    await quiet(s.putChat([{ id: 'm1', ts: 1 } as never]))
+    /* three rounds the copy does not open: no write is tried, and the line */
+    db.refuse.add('open')
+    await wait(RETRY_MS[0] + RETRY_MS[1] + RETRY_MS[2])
+    expect(opens).toBe(3)
+    expect(db.calls).toEqual(['chat put'])
+    expect(h.trouble).toHaveBeenCalledTimes(1)
+    /* it opens: the round asks first, then writes, and the held row lands */
+    db.refuse.clear()
+    await wait(RETRY_EVERY_MS)
+    expect(opens).toBe(4)
+    expect(isOpen).toBe(true)
+    expect(db.calls).toEqual(['chat put', 'chat put'])
+    expect(db.tables.chat.get('m1')).toEqual({ id: 'm1', ts: 1 })
+    expect(h.recovered).toHaveBeenCalledTimes(1)
+  })
+
   it('a refused delete is retried as a delete, and a put after it brings the row back', async () => {
     const { db, port } = fakeStore()
     const s = keepWrites(port, hooks())

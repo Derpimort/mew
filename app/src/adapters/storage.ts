@@ -8,7 +8,13 @@ import type { BaseRow, BrainSyncStore, ChatDigest, DirtyRow } from './brain/sync
 
 /* The contract now lives in storage-port.ts (Dexie-free, so MEW Core can
    import it). Re-exported here so existing callers are unchanged. */
-import { CHAT_BOOT_PAGE, LEGACY_DIGESTS_MARKER, stripSecrets } from './storage-port'
+import {
+  CHAT_BOOT_PAGE,
+  LEGACY_DIGESTS_MARKER,
+  RETRY_EVERY_MS,
+  RETRY_MS,
+  stripSecrets,
+} from './storage-port'
 import type { AuditEntry, PersistedState, StoragePort, ValidationError } from './storage-port'
 export type { AuditEntry, PersistedState, StoragePort, ValidationError } from './storage-port'
 export { CHAT_BOOT_PAGE } from './storage-port'
@@ -207,26 +213,85 @@ export function createDexieStorage(): StoragePort & BrainSyncStore {
   /* DATA-SAFETY M6: the database closed under a running app. That is a
      delete (devtools, a site-data clear), an eviction, or a newer MEW in
      another window upgrading it; MEW closes it itself only to wipe it, and
-     that close is its own. Dexie opens it
-     again on the next use, and a deleted one comes back new and empty
-     (Dexie 4.4, checked). A copy that opens without its settings row is a
-     lost one: the app is told, and puts back what it holds. One a newer MEW
-     upgraded opens again at the version it has (Dexie 4.4 reopens on a
-     VersionError) with its settings row, so nothing is said. */
+     that close is its own. A deleted one comes back new and empty when it
+     opens again (Dexie 4.4, checked). A copy that opens without its settings
+     row is a lost one: the app is told, and puts back what it holds. One a
+     newer MEW upgraded opens again at the version it has (Dexie 4.4 reopens
+     on a VersionError) with its settings row, so nothing is said.
+
+     The open after a close can fail: a site-data clear closes the connection
+     while its deletion still runs, and an open asked then aborts. Dexie keeps
+     an open that failed (complete, with no connection) and rejects every
+     later call until open() is asked again, so the check asks it again on the
+     write keeper's schedule until the copy opens; until then nothing reaches
+     it, and the keeper holds what the app writes. */
   const lostHandlers: (() => void)[] = []
   let wiping = false
+  /* a close asked for with auto-open off (db.close(), the wipe's delete) is
+     on purpose: the copy stays closed until it is opened on purpose. Dexie
+     4.4's hasBeenClosed() never reports one (it looks for 'DatabaseClosed';
+     the error is named 'DatabaseClosedError'), so the adapter keeps it. */
+  let closedOnPurpose = false
+  const closeDb = db.close.bind(db)
+  db.close = (options?: { disableAutoOpen: boolean }) => {
+    if (options?.disableAutoOpen !== false) closedOnPurpose = true
+    closeDb(options)
+  }
+  /* a copy that opened once: a start whose open fails is load's to tell */
+  let opened = false
+  db.on('ready', () => void (opened = true), true)
+  /* closed under the app, and not yet seen open again */
+  let unchecked = false
+  let round = 0
+  let checkTimer: ReturnType<typeof setTimeout> | null = null
+  let checking: Promise<void> | null = null
+
+  /** Ask a closed copy to open (Dexie keeps a failed open until asked). A
+      copy closed on purpose (db.close(): its auto-open off) stays closed. */
+  async function openAgain(): Promise<void> {
+    if (db.isOpen()) return
+    if (closedOnPurpose) throw new Dexie.DatabaseClosedError('closed on purpose')
+    await db.open()
+  }
+
+  /** The copy after a close: open it, and tell the app when it came back
+      empty. One check at a time; it rejects while the copy is out of reach. */
+  function checkCopy(): Promise<void> {
+    checking ??= (async () => {
+      try {
+        await openAgain()
+        const row = await db.kv.get('settings')
+        unchecked = false
+        round = 0
+        if (row) return
+        console.warn('[mew/storage] this copy was cleared while MEW ran')
+        for (const handler of lostHandlers) handler()
+      } finally {
+        checking = null
+      }
+    })()
+    return checking
+  }
+
+  function checkLater(wait: number) {
+    if (checkTimer) return
+    checkTimer = setTimeout(() => {
+      checkTimer = null
+      if (!unchecked || wiping) return
+      checkCopy().catch(() => {
+        checkLater(RETRY_MS[round] ?? RETRY_EVERY_MS)
+        round++
+      })
+    }, wait)
+  }
+
   db.on('close', () => {
-    if (wiping) return
-    setTimeout(() => {
-      db.kv.get('settings').then(
-        (row) => {
-          if (row) return
-          console.warn('[mew/storage] this copy was cleared while MEW ran')
-          for (const handler of lostHandlers) handler()
-        },
-        () => {}
-      )
-    }, 0)
+    /* MEW's own wipe or a close on purpose; a start whose open failed; a
+       check already under way (its own failed open closes again) */
+    if (wiping || closedOnPurpose || !opened || unchecked) return
+    unchecked = true
+    round = 0
+    checkLater(0)
   })
 
   /* Best-effort audit write: the trail must never be the thing that breaks a
@@ -247,6 +312,9 @@ export function createDexieStorage(): StoragePort & BrainSyncStore {
 
   return {
     async load() {
+      /* a start, or "try again now" after one whose open failed: ask the copy
+         to open again (a failed open is kept until it is asked) */
+      await (unchecked ? checkCopy() : openAgain())
       /* A bump can leave the DB at a higher version than this build last saw.
          Note it once per load so the trail shows which schema served the data.
          The note is the trail's, never the load's (DATA-SAFETY M5): a store
@@ -477,6 +545,9 @@ export function createDexieStorage(): StoragePort & BrainSyncStore {
     onLost(handler) {
       lostHandlers.push(handler)
     },
+    reopen() {
+      return unchecked ? checkCopy() : openAgain()
+    },
     async getAuditLog() {
       /* newest first — the most recent load's story reads at the top */
       return db.auditLog.orderBy('timestamp').reverse().toArray()
@@ -485,9 +556,11 @@ export function createDexieStorage(): StoragePort & BrainSyncStore {
       wiping = true // this close is MEW's own (M6)
       try {
         await db.delete()
+        closedOnPurpose = false // the wipe opens it again
         await db.open()
       } finally {
         wiping = false
+        closedOnPurpose = false
       }
     },
   }
