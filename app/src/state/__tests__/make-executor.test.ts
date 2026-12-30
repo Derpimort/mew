@@ -64,7 +64,7 @@ afterEach(() => {
 describe('PLANNER slice 0 — makeExecutor, from outside a chat turn', () => {
   it('a move lands through the store and one undo takes it back; each leaves its card', async () => {
     await boot()
-    const exec = makeExecutor()
+    const exec = await makeExecutor()
     const moved = await runTool(
       'move_task',
       { query: 'paperwork', toDayOffset: 0, toStartMin: 17 * 60 },
@@ -85,7 +85,7 @@ describe('PLANNER slice 0 — makeExecutor, from outside a chat turn', () => {
 
   it('a change made outside a turn: the next chat message can still undo it, once', async () => {
     await boot()
-    const exec = makeExecutor()
+    const exec = await makeExecutor()
     await runTool('move_task', { query: 'paperwork', toDayOffset: 0, toStartMin: 17 * 60 }, exec)
     await tick()
     expect(paper().startMin).toBe(17 * 60)
@@ -108,7 +108,7 @@ describe('PLANNER slice 0 — makeExecutor, from outside a chat turn', () => {
 
   it('a read changes nothing, and chips it posts carry previews', async () => {
     await boot()
-    const exec = makeExecutor()
+    const exec = await makeExecutor()
     const before = JSON.stringify(useMew.getState().blocks)
     await runTool('list_blocks', { day: 0 }, exec)
     expect(JSON.stringify(useMew.getState().blocks)).toBe(before)
@@ -134,7 +134,7 @@ describe('PLANNER slice 0 — makeExecutor, from outside a chat turn', () => {
     const labels: string[] = []
     let cardsAhead = 0
     const keys: string[] = []
-    const exec = makeExecutor({
+    const exec = await makeExecutor({
       onAct: () => acts.push('act'),
       working: (l) => labels.push(l),
       beforeCard: () => cardsAhead++,

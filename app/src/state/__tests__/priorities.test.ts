@@ -242,7 +242,7 @@ describe('PLANNER slice 2 — the remember tool carries the spec and forgets', (
   it('a priority at a rank is one move: the others shift, and one undo takes it back (review #255)', async () => {
     await boot()
     await say('priorities: fitness, paperwork, work')
-    const exec = makeExecutor()
+    const exec = await makeExecutor()
     const out = await runTool(
       'remember',
       { kind: 'priority', match: 'work', value: 'priority 1', spec: { rank: 1, tag: 'work' } },
@@ -262,7 +262,7 @@ describe('PLANNER slice 2 — the remember tool carries the spec and forgets', (
 
   it('a planner rule sent as a spec alone keeps its words from the spec', async () => {
     await boot()
-    const exec = makeExecutor()
+    const exec = await makeExecutor()
     await runTool(
       'remember',
       { kind: 'budget', match: 'paperwork', spec: { unit: 'min', floor: 120 } },
@@ -281,7 +281,7 @@ describe('PLANNER slice 2 — the remember tool carries the spec and forgets', (
 
   it('spec and source ride a set; op forget lets the rule go; each is one undo step', async () => {
     await boot()
-    const exec = makeExecutor()
+    const exec = await makeExecutor()
     await runTool(
       'remember',
       {
