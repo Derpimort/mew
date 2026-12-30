@@ -258,7 +258,7 @@ describe('task 101 — a lower-ranked or skippable piece yields, named, with one
     ]),
   ]
 
-  it('the walk rests Friday and gives its time to budget review; the tap gives it back and the review takes the other option', async () => {
+  it('the walk gives its Friday time to budget review and waits in the inbox; the tap gives it back and the review takes the other option', async () => {
     await boot(week([['walk', at(14, 45), at(15, 15), { tag: 'health' }]]), [...RULES, walk])
     const before = blocks()
     const walkId = one(

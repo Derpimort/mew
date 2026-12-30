@@ -132,6 +132,37 @@ export function pastHoursNote(
   }
 }
 
+/** Task 101: what a landing bends, as notes, each said once (`have` holds
+    the notes it already carries): past the work stop for work, past the day's
+    end, before the day's start. */
+export function bendNotes(
+  p: { startMin: number; endMin: number },
+  hours: PlannableHours,
+  stopMin: number | null,
+  have: readonly PlacementNote[]
+): PlacementNote[] {
+  const out: PlacementNote[] = []
+  const said = (word: string) => have.some((n) => n.kind === 'past-hours' && n.text.includes(word))
+  if (stopMin != null && p.endMin > stopMin && !said('stop'))
+    out.push({
+      kind: 'past-hours',
+      text:
+        p.startMin >= stopMin
+          ? `after your ${fmtTime(stopMin)} stop`
+          : `runs ${spanText(p.endMin - stopMin)} past your ${fmtTime(stopMin)} stop`,
+      minutes: p.endMin - Math.max(stopMin, p.startMin),
+    })
+  if (p.endMin > hours.endMin && !said(`usual ${fmtTime(hours.endMin)}`))
+    out.push(pastHoursNote(p.endMin, p.startMin, hours))
+  if (p.startMin < hours.startMin && !said('before'))
+    out.push({
+      kind: 'past-hours',
+      text: `starts ${spanText(hours.startMin - p.startMin)} before your usual ${fmtTime(hours.startMin)}`,
+      minutes: hours.startMin - p.startMin,
+    })
+  return out
+}
+
 /** Own flexible work: what MEW may share time with when nothing else is open.
     Fixed-time and calendar blocks, protected rest, background holds, all-day
     labels and optional events stay out of it. */

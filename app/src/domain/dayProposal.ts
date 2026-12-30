@@ -593,5 +593,5 @@ export {
   seriesOffer,
 } from './seriesWords'
 /* task 101: where an over-full day's ask lands, and whether an offer is real */
-export { bendsFor, isReal, orderAsk, realOffers } from './askOrder'
+export { bendsFor, isReal, orderAsk, realOffers, yieldBackOffer } from './askOrder'
 export { weekFitReply } from './weekFit'

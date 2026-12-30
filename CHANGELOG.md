@@ -112,8 +112,9 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   and MEW's own routines, breathers and plan picks follow your plannable hours when your day ends
   before 18:30.
 - A full day is planned by your priorities. When the day you name has room for work only past your
-  work stop, the ask takes the time of a skippable or lower-priority piece on that day, which rests
-  there, is named in the reply and comes back with one tap; otherwise it goes to the nearest day
+  work stop, the ask takes the time of a skippable or lower-priority piece on that day. That piece
+  waits in your inbox (a repeating one skips just that day), the reply names it, and "put it back"
+  stays on screen to bring it back as it was; otherwise the ask goes to the nearest day
   with room, and the late slot waits beside it as the one tap. Every placement past your work stop
   or the end of your day says so, and every slot MEW offers is still ahead, clear of your anchors
   and of what the same reply placed or offered. "Does Friday fit?" counts the time blocks hold past

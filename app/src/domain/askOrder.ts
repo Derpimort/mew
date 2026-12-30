@@ -6,8 +6,9 @@
      (a) a free slot on the asked day inside the owner's hours, and for work
          ending by the work stop;
      (b) a lower-ranked or skippable flexible piece on that day gives its time:
-         the piece rests that day, the line names it, and one tap gives it
-         back (the ask then takes its alternative);
+         a series day is skipped and a one-off waits in the inbox, never
+         deleted; the line says which, and the reply's own lasting chip gives
+         it back (the ask's alternative gives it back too);
      (c) the nearest other day with a slot like (a), clear of the anchors;
    and only when none of those has room, the late slot (past the work stop,
    past the day's end) or time shared with own flexible work, in the order
@@ -22,16 +23,16 @@
    start ("work is always at 8:20"). */
 
 import {
-  pastHoursNote,
+  andList,
+  bendNotes,
   placementTiers,
   type AskScope,
   type Placement,
   type PlanCtx,
 } from './placement'
-import { spanText } from './ledger'
 import { outranks, rankFor, workStopMin } from './plannerTerms'
 import { matchesPref, parseTimeValue } from './prefs'
-import type { PlacementNote } from './preview'
+import type { GhostBlock, PlacementNote } from './preview'
 import { scoreSlots, type SlotCandidate, type SlotQuery } from './scheduler'
 import { asPlannerPrefs } from './standing'
 import { mealClassOf } from './sustenance'
@@ -58,10 +59,15 @@ const DAY_MIN = 24 * 60
 /** as placementTiers: the other-day reach past the asked day */
 const OTHER_DAY_REACH = 7
 
+/** the bend notes live in main (placement.ts), so a bend is said with this chunk out too */
+export { bendNotes }
+
 const norm = (s: string) => s.trim().toLowerCase().replace(/\s+/g, ' ')
 const daysBetween = (from: string, to: string) =>
   Math.round((fromDayKey(to).getTime() - fromDayKey(from).getTime()) / 86_400_000)
 const base = (t: string) => t.split('—')[0].trim()
+const span = (b: { startMin: number; endMin: number }) =>
+  `${fmtTime(b.startMin)}–${fmtTime(b.endMin)}`
 
 /** The owner's taught work start ("work is always at 8:20"), for work. */
 function workStartMin(prefs: readonly PrefPayload[]): number | null {
@@ -74,37 +80,6 @@ function workStartMin(prefs: readonly PrefPayload[]): number | null {
     }
   }
   return null
-}
-
-/** Task 101: what a landing bends, as notes, each said once (`have` holds
-    the notes it already carries): past the work stop for work, past the day's
-    end, before the day's start. */
-export function bendNotes(
-  p: { startMin: number; endMin: number },
-  hours: PlannableHours,
-  stopMin: number | null,
-  have: readonly PlacementNote[]
-): PlacementNote[] {
-  const out: PlacementNote[] = []
-  const said = (word: string) => have.some((n) => n.kind === 'past-hours' && n.text.includes(word))
-  if (stopMin != null && p.endMin > stopMin && !said('stop'))
-    out.push({
-      kind: 'past-hours',
-      text:
-        p.startMin >= stopMin
-          ? `after your ${fmtTime(stopMin)} stop`
-          : `runs ${spanText(p.endMin - stopMin)} past your ${fmtTime(stopMin)} stop`,
-      minutes: p.endMin - Math.max(stopMin, p.startMin),
-    })
-  if (p.endMin > hours.endMin && !said(`usual ${fmtTime(hours.endMin)}`))
-    out.push(pastHoursNote(p.endMin, p.startMin, hours))
-  if (p.startMin < hours.startMin && !said('before'))
-    out.push({
-      kind: 'past-hours',
-      text: `starts ${spanText(hours.startMin - p.startMin)} before your usual ${fmtTime(hours.startMin)}`,
-      minutes: hours.startMin - p.startMin,
-    })
-  return out
 }
 
 /** The bends of a landing the store placed (task 101 item 2: a named or
@@ -163,7 +138,67 @@ export function realOffers(
         : null
       a.alternative = [o?.best, o?.alternative].find((x): x is Placement => !!x && clear(x)) ?? null
     }
+    if (a.alternative && a.yields?.length) {
+      /* its tap gives the rested pieces back too, and the line says so (M1) */
+      const back: PlacementNote = {
+        kind: 'yields',
+        text: `${andList(a.yields.map((b) => base(b.title)))} back at ${andList(a.yields.map(span))}`,
+      }
+      if (!a.alternative.notes.some((n) => n.text === back.text))
+        a.alternative = { ...a.alternative, notes: [...a.alternative.notes, back] }
+    }
     if (a.alternative) offered.push(a.alternative)
+  }
+}
+
+/** The reply's own way back for the pieces that gave their time (round 3):
+    one lasting chip that puts them back as they were, a one-off out of the
+    inbox, and says what each then shares its time with in `blocks` (the week
+    the reply left). */
+export function yieldBackOffer(
+  rested: readonly Block[],
+  blocks: readonly Block[],
+  todayKey: string
+): { body: string; label: string; reply: string; ghosts: GhostBlock[] } | null {
+  if (!rested.length) return null
+  const one = rested.length === 1
+  const name = one ? base(rested[0].title) : 'them'
+  const where = andList(
+    rested.map((b) => {
+      const w = dayWord(b.dayKey, todayKey)
+      return `${w === 'today' || w === 'tomorrow' ? w : fmtDowLong(b.dayKey)} ${span(b)}`
+    })
+  )
+  const inbox = rested.some((b) => !b.recurringBlockId)
+  const shares = rested.flatMap((b) => {
+    const with_ = blocks.filter(
+      (o) =>
+        o.id !== b.id &&
+        o.status === 'open' &&
+        o.dayKey === b.dayKey &&
+        o.startMin < b.endMin &&
+        b.startMin < o.endMin
+    )
+    if (!with_.length) return []
+    const from = Math.max(b.startMin, Math.min(...with_.map((o) => o.startMin)))
+    const to = Math.min(b.endMin, Math.max(...with_.map((o) => o.endMin)))
+    return [
+      `${one ? 'it' : base(b.title)} then shares ${span({ startMin: from, endMin: to })} with ${andList(with_.map((o) => base(o.title)))}`,
+    ]
+  })
+  return {
+    body: `Putting ${name} back returns ${one ? 'it' : 'them'} to ${where}${inbox ? ` and takes ${one ? 'it' : 'what waits there'} out of your inbox` : ''}${shares.length ? `; ${shares.join('; ')}` : ''}.`,
+    label: `put ${name} back`,
+    reply: one ? `put the ${name} back` : 'put them back',
+    ghosts: rested.map((b) => ({
+      kind: 'add',
+      title: b.title,
+      tag: b.tag,
+      dayKey: b.dayKey,
+      startMin: b.startMin,
+      endMin: b.endMin,
+      restores: b,
+    })),
   }
 }
 
@@ -171,8 +206,8 @@ export function realOffers(
 const skippableIn = (b: Block, prefs: readonly PrefPayload[]) =>
   prefs.some((p) => p.spec?.t === 'flex' && p.spec.skippable && matchesPref(b.title, p.match))
 
-/** "rests Friday", "rests today" */
-const restsOn = (dayKey: string, todayKey: string) => {
+/** "Friday", "today" */
+const dayWords = (dayKey: string, todayKey: string) => {
   const w = dayWord(dayKey, todayKey)
   return w === 'today' || w === 'tomorrow' ? w : fmtDowLong(dayKey)
 }
@@ -254,7 +289,8 @@ function yieldSlot(
   if (!pick) return null
   const notes: PlacementNote[] = pick.over.map((b) => ({
     kind: 'yields',
-    text: `${base(b.title)} rests ${restsOn(askDay, ctx.todayKey)} and gives it ${fmtTime(b.startMin)}–${fmtTime(b.endMin)}, as ${skippableIn(b, prefs) ? 'a skippable piece' : 'lower in your priorities'}`,
+    /* never deleted (round 3): a series day is skipped, a one-off waits in the inbox */
+    text: `${base(b.title)} ${b.recurringBlockId ? `skips ${dayWords(askDay, ctx.todayKey)} and gives it ${span(b)}` : `gives it ${span(b)} and waits in your inbox`}, as ${skippableIn(b, prefs) ? 'a skippable piece' : 'lower in your priorities'}`,
     blockId: b.id,
     minutes: b.endMin - b.startMin,
   }))
