@@ -480,7 +480,28 @@ result.resize = {
 const proposalChip = page.locator('.chip-choices button', { hasText: 'use this day' }).last()
 await proposalChip.scrollIntoViewIfNeeded()
 const chipBox = await proposalChip.boundingBox()
+const chipCenter = () =>
+  page.mouse.move(chipBox.x + chipBox.width / 2, chipBox.y + chipBox.height / 2)
+/* The drawing code rides its own chunk and loads on the first hover: that
+   hover is timed apart (page clock, hover to the first ghost on screen) with
+   the scripts it fetched, and the eight below are warm and fetch none. */
+const scriptsFetched = []
+const onScript = (request) => {
+  if (request.resourceType() === 'script') scriptsFetched.push(request.url().split('/').pop())
+}
+page.on('request', onScript)
 await page.mouse.move(2, 2)
+await page.waitForTimeout(400)
+const firstFrom = await page.evaluate(() => performance.now())
+await chipCenter()
+await page.waitForSelector('[data-ghost]')
+const firstAt = await page.evaluate(() => performance.now())
+result.chipFirstHover = {
+  drawnMs: (firstAt - firstFrom).toFixed(1),
+  scriptsFetched: scriptsFetched.splice(0),
+}
+await page.mouse.move(2, 2)
+await page.waitForFunction(() => !document.querySelector('[data-ghost]'))
 await page.waitForTimeout(400)
 await page.evaluate(() => {
   const metrics = window.__mewFocusPerf
@@ -491,7 +512,7 @@ await page.evaluate(() => {
 const chipBefore = await cdp.send('Performance.getMetrics')
 await browser.startTracing(page, { categories: ['devtools.timeline'] })
 for (let index = 0; index < 8; index++) {
-  await page.mouse.move(chipBox.x + chipBox.width / 2, chipBox.y + chipBox.height / 2)
+  await chipCenter()
   await page.waitForSelector('[data-ghost]')
   await page.mouse.move(2, 2)
   await page.waitForFunction(() => !document.querySelector('[data-ghost]'))
@@ -518,7 +539,9 @@ result.chipHover = {
   longestTaskMs: Math.max(0, ...chipMeasured.longTasks).toFixed(1),
   dialCommits: chipMeasured.dialCommits,
   mainSvgMutations: chipMeasured.svgMutations,
+  scriptsFetched: scriptsFetched.splice(0),
 }
+page.off('request', onScript)
 console.log(JSON.stringify(result, null, 2))
 await csp.assertNone('the hover sweep')
 if (controlDialCommits === 0) throw new Error('dial-commit positive control did not register')
@@ -555,6 +578,12 @@ if (Number(gapAtPace.longestFrameMsInShortCrossings) > FRAME_LIMIT_MS)
   )
 if (result.chipHover.tasksOver50Ms !== 0)
   throw new Error(`${result.chipHover.tasksOver50Ms} tasks of 50 ms or more on a chip hover`)
+if (result.chipFirstHover.scriptsFetched.length !== 1)
+  throw new Error(
+    `the first chip hover fetched ${JSON.stringify(result.chipFirstHover.scriptsFetched)}; one chunk, the drawing code, was expected`
+  )
+if (result.chipHover.scriptsFetched.length !== 0)
+  throw new Error(`the warm chip hovers fetched ${result.chipHover.scriptsFetched.join(', ')}`)
 if (result.chipHover.dialCommits !== 0)
   throw new Error(`a chip hover committed FocusOrbit ${result.chipHover.dialCommits} times`)
 if (result.chipHover.mainSvgMutations !== 0)

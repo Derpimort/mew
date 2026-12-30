@@ -17,10 +17,9 @@ import {
   type OptionPreview,
 } from '../../../domain/preview'
 import { radiiFor, visibleOrbit } from '../../components/orbitGeometry'
-import { DialGhostLayer } from '../DialGhosts'
+import { DialGhostLayer, PreviewItems } from '../ghostLayers'
 import { WeekGhostLayer } from '../WeekGhosts'
 import { DayRow } from '../DayRow'
-import { PreviewItems } from '../PreviewLine'
 import { dialGhosts, previewItems, previewRows, weekGhostsForDay } from '../ghostModel'
 import { drawnPreview } from '../drawnPreview'
 import { clearOptionPreview, getShownPreview, optionPreviewHandlers } from '../optionPreview'

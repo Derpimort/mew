@@ -1,5 +1,6 @@
 import { useEffect, useSyncExternalStore } from 'react'
 import type { OptionPreview } from '../../domain/preview'
+import { askGhostDrawing } from './ghostLoad'
 
 /* VIEW 5: the option the owner is pointing at, and the day it would make.
 
@@ -40,8 +41,10 @@ function publish(pointer: ShownPreview | null, focused: ShownPreview | null) {
 /** The key an option publishes under: its message and its own id. */
 export const optionKey = (msgId: string, optionId: string) => `${msgId}:${optionId}`
 
-/** The pointer reached an option, or focus landed on it: its day shows. */
+/** The pointer reached an option, or focus landed on it: its day shows (the
+    first one asks for the drawing code, which then draws it). */
 export function showOptionPreview(key: string, preview: OptionPreview, slot: OptionPreviewSlot) {
+  askGhostDrawing()
   const current = state[slot]
   if (current?.key === key && current.preview === preview) return
   const next = { key, preview }
