@@ -336,13 +336,14 @@ export function clearingOf(
     its chip and the restore ghosts that draw it. `was` holds each moved
     block as it stood before the act; `blocks` is the week now. The new
     blocks stay where they were asked, so the line says what then shares
-    their time. Null when nothing the act moved is still moved. */
+    their time; `tail` is that sentence alone, for a drag's receipt that
+    already names the moves. Null when nothing the act moved is still moved. */
 export function driftBackOffer(
   was: Iterable<Block>,
   blocks: readonly Block[],
   placedIds: readonly string[],
   todayKey: string
-): { body: string; label: string; reply: string; ghosts: GhostBlock[] } | null {
+): { body: string; tail: string; label: string; reply: string; ghosts: GhostBlock[] } | null {
   const placed = placedIds
     .map((id) => blocks.find((b) => b.id === id))
     .filter((b): b is Block => b != null)
@@ -377,8 +378,10 @@ export function driftBackOffer(
       ? [`keeps ${andList(keeps.map((b) => `${baseOf(b)} at ${span(b)}`))} too`]
       : []),
   ].join(' and ')
+  const tail = `Putting ${name} back ${tapDoes}, and ${one ? 'the two share' : 'they share'} that time.`
   return {
-    body: `Moved ${andList(moves)} to make room for ${andList(placed.map(baseOf))}. Putting ${name} back ${tapDoes}, and ${one ? 'the two share' : 'they share'} that time.`,
+    body: `Moved ${andList(moves)} to make room for ${andList(placed.map(baseOf))}. ${tail}`,
+    tail,
     label: `put ${name} back`,
     reply: one ? `put the ${name} back` : 'put them back',
     ghosts: moved.map(([old, now]) => ({ ...ghostOf('move', now, old), restores: old })),

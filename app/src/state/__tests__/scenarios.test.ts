@@ -960,8 +960,9 @@ describe('a seeded Tuesday morning', () => {
       const offer = chat()
         .filter((m) => m.choices?.length)
         .at(-1)!
+      /* task 105 (round 1): one drag, one message: the receipt carries the way back */
       expect(offer.body).toMatch(
-        /^Reply to Sam sits today .*, as you asked: it shares 11:30–12:00 with Team standup, a fixed time\. It stood today 14:30–15:00 before\.$/
+        /^Moved — Reply to Sam now lives today at 11:30 — it shares 11:30–12:00 with Team standup, a fixed time\. Putting it back at 14:30 is one tap away on screen\.$/
       )
       const [back, keep] = offer.choices!
       expect([back.label, keep.label]).toEqual(['put it back', 'keep it here'])

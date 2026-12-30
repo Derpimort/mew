@@ -345,7 +345,10 @@ describe('task 105 — a drag that takes a block away from its own rule asks onc
     await flush()
     expect(byId('fit').startMin).toBe(h(12, 5))
     const ask = chipMsg('back')!
-    expect(ask.body).toBe('Fitness is usually 5:45: keep it at 12:05 today?')
+    /* one drag, one message: the receipt, then the question */
+    expect(ask.body).toBe(
+      'Moved — fitness now lives today at 12:05. Fitness is usually 5:45: keep it at 12:05 today?'
+    )
     expect(ask.choices!.map((c) => c.label)).toEqual(['just today', 'put it back'])
     const asks = () => chat().filter((m) => m.choices?.some((c) => c.label === 'just today'))
     expect(asks()).toHaveLength(1)
@@ -375,10 +378,119 @@ describe('task 105 — a drag that takes a block away from its own rule asks onc
     /* another day: the same drag asks there once, and "just today" keeps it */
     useMew.getState().dragMove('fit', TOMORROW, h(12, 5))
     await flush()
-    const ask = chipMsg('keep')!
-    expect(ask.body).toBe('Fitness is usually 5:45: keep it at 12:05 on Wednesday?')
-    await pick(ask, 'keep')
+    const ask = chipMsg('drag-keep-fit')!
+    expect(ask.body).toBe(
+      'Moved — fitness now lives Wednesday at 12:05. Fitness is usually 5:45: keep it at 12:05 on Wednesday?'
+    )
+    await pick(ask, 'drag-keep-fit')
     expect(at(byId('fit'))).toEqual({ dayKey: TOMORROW, startMin: h(12, 5), endMin: h(13, 5) })
+  })
+
+  /* ui-tester-putback's c5: fitness (a usual 5:45) dragged onto a Breather,
+     with Lunch held in its window just after */
+  const c5 = () =>
+    boot(
+      [
+        block({ id: 'fit', title: 'fitness', startMin: h(5, 45), endMin: h(6, 45) }),
+        block({ id: 'br', title: 'Breather', tag: 'rest', startMin: h(12), endMin: h(12, 15) }),
+        block({
+          id: 'lunch',
+          title: 'Lunch, away from screen',
+          tag: 'private',
+          startMin: h(13),
+          endMin: h(13, 45),
+        }),
+      ],
+      FITNESS,
+      TUE(5)
+    )
+
+  it('one drag, one message: the receipt names every move, then the question, with one row; "put it back" takes back the whole act (c5)', async () => {
+    await c5()
+    const from = chat().length
+    useMew.getState().dragMove('fit', TODAY, h(12, 5))
+    await flush()
+    expect(at(byId('br'))).toEqual({ dayKey: TODAY, startMin: h(13, 45), endMin: h(14) })
+    const lines = said(from)
+    expect(lines).toHaveLength(1)
+    expect(lines[0].body).toBe(
+      'Moved — fitness now lives today at 12:05 — moved Breather to 13:45 to clear fitness — it shares 13:00–13:05 with Lunch, away from screen. Fitness is usually 5:45: keep it at 12:05 today?'
+    )
+    expect(lines[0].choices!.map((c) => c.label)).toEqual(['just today', 'put it back'])
+    /* its preview is the whole act, each block as it stood */
+    expect(lines[0].choices![1].preview!.ghosts).toMatchObject([
+      { blockId: 'fit', startMin: h(5, 45), restores: { startMin: h(5, 45) } },
+      { blockId: 'br', startMin: h(12), restores: { startMin: h(12) } },
+    ])
+
+    await pick(lines[0], 'back')
+    expect(at(byId('fit'))).toEqual({ dayKey: TODAY, startMin: h(5, 45), endMin: h(6, 45) })
+    expect(at(byId('br'))).toEqual({ dayKey: TODAY, startMin: h(12), endMin: h(12, 15) })
+    expect(at(byId('lunch'))).toEqual({ dayKey: TODAY, startMin: h(13), endMin: h(13, 45) })
+    expect(chat().at(-1)!.body).toBe('Back as it was — fitness 5:45–6:45 and Breather 12:00–12:15.')
+    /* one undo step: the drop as it was */
+    await say('undo that')
+    expect(byId('fit').startMin).toBe(h(12, 5))
+    expect(byId('br').startMin).toBe(h(13, 45))
+  })
+
+  it("the overlap's choices come only once the owner keeps the drop (c5)", async () => {
+    await c5()
+    useMew.getState().dragMove('fit', TODAY, h(12, 5))
+    await flush()
+    const overlapAsk = () => chat().filter((m) => m.choices?.some((c) => c.id === 'keep'))
+    expect(overlapAsk()).toHaveLength(0)
+
+    await pick(chipMsg('drag-keep-fit')!, 'drag-keep-fit')
+    expect(at(byId('fit'))).toEqual({ dayKey: TODAY, startMin: h(12, 5), endMin: h(13, 5) })
+    const offer = chat().at(-1)!
+    expect(overlapAsk()).toEqual([offer])
+    expect(offer.body).toMatch(/^Lunch, away from screen and fitness share 13:00–13:05/)
+    expect(offer.choices!.map((c) => c.label)).toContain('keep both')
+  })
+
+  it('a drag that began off the usual time: "put it back" says where it goes', async () => {
+    /* on Thursday's question about a usual 5:45, the way back is Wednesday's
+       14:00, where the drag began */
+    await boot(
+      [
+        block({
+          id: 'fit',
+          title: 'fitness',
+          tag: 'health',
+          dayKey: TOMORROW,
+          startMin: h(14),
+          endMin: h(15),
+        }),
+      ],
+      FITNESS,
+      TUE(5)
+    )
+    useMew.getState().dragMove('fit', THURSDAY, h(12, 5))
+    await flush()
+    const ask = chipMsg('back')!
+    expect(ask.body).toMatch(/Fitness is usually 5:45: keep it at 12:05 on Thursday\?$/)
+    expect(ask.choices!.map((c) => c.label)).toEqual(['just today', 'back to tomorrow 14:00'])
+    await pick(ask, 'back')
+    expect(at(byId('fit'))).toEqual({ dayKey: TOMORROW, startMin: h(14), endMin: h(15) })
+  })
+
+  it("a drag across days: the receipt's way back names the day it returns to", async () => {
+    await boot(
+      [
+        block({ id: 'deck', title: 'Deck', dayKey: TOMORROW, startMin: h(10), endMin: h(11) }),
+        block({ id: 'walk', title: 'Walk', startMin: h(14), endMin: h(14, 45), protected: true }),
+      ],
+      [],
+      TUE(9)
+    )
+    useMew.getState().dragMove('deck', TODAY, h(14))
+    await flush()
+    const ask = chipMsg('back')!
+    expect(ask.body).toBe(
+      'Moved — Deck now lives today at 14:00 — it shares 14:00–14:45 with Walk, a protected block. Putting it back tomorrow at 10:00 is one tap away on screen.'
+    )
+    expect(ask.choices!.map((c) => c.label)).toEqual(['put it back', 'keep it here'])
   })
 
   it('a drag that keeps to the rule asks nothing', async () => {

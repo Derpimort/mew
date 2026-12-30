@@ -580,6 +580,10 @@ const BRING_BACK = 'bring-back-'
 /* task 105: the chip on a receipt that moved blocks to make room: it puts
    them back where they were, and the new block stays */
 const DRIFT_BACK = 'drift-back'
+/* task 105 (round 1): keeping a drop on a drag's one question ("just
+   today", "keep it here"); the id names the dropped block, so that tap
+   offers the drop's overlap choices */
+const DRAG_KEEP = 'drag-keep-'
 
 /** The local data just after a restore, so a put-back can say what changed
     here since: each row printed, and the restore line (chat after it is new). */
@@ -3431,6 +3435,19 @@ export const useMew = create<MewState>((set, get) => {
     if (now > get().nowMs) set({ nowMs: now })
   }
 
+  /* task 105 (round 1): a drag is one act, one message. While a drag's
+     move runs, the offers it makes are gathered here by kind instead of
+     posted, and the drag's receipt carries them as one row of chips */
+  type OfferKind = 'overlap' | 'alt' | 'back'
+  let gathered: Partial<Record<OfferKind, ChatMessage[]>> | null = null
+  /** the drag's one row of chips, for dragMove to post with its receipt */
+  let dragRow: ChatChoice[] | null = null
+  function postOffer(kind: OfferKind, msgs: ChatMessage[], pending: ChatMessage[]) {
+    if (gathered) (gathered[kind] ??= []).push(...msgs)
+    else if (turnInFlight) pending.push(...msgs)
+    else queueMicrotask(() => post(msgs))
+  }
+
   let pendingDriftMsgs: ChatMessage[] = []
   function offerDriftChoices(
     stuck: { placedId: string; stuckIds: string[]; keptIds?: string[] }[],
@@ -3521,8 +3538,7 @@ export const useMew = create<MewState>((set, get) => {
       msgs.push(choicesMsg(`${parts.join(' ')} How should it go?`, choices))
     }
     if (!msgs.length) return false
-    if (turnInFlight) pendingDriftMsgs.push(...msgs)
-    else queueMicrotask(() => post(msgs))
+    postOffer('overlap', msgs, pendingDriftMsgs)
     return true
   }
   /* PLANNER slice 1 (design 1.5): the one-tap alternative beside a placement
@@ -3640,8 +3656,7 @@ export const useMew = create<MewState>((set, get) => {
         },
       ]
     )
-    if (turnInFlight) pendingAltMsgs.push(msg)
-    else queueMicrotask(() => post([msg]))
+    postOffer('alt', [msg], pendingAltMsgs)
     return true
   }
 
@@ -3729,8 +3744,7 @@ export const useMew = create<MewState>((set, get) => {
             ]),
       ]
     )
-    if (turnInFlight) pendingAltMsgs.push(msg)
-    else queueMicrotask(() => post([msg]))
+    postOffer('back', [msg], pendingAltMsgs)
     return true
   }
 
@@ -3782,22 +3796,52 @@ export const useMew = create<MewState>((set, get) => {
      their time; "undo that" still takes back the whole act. `was` holds each
      moved block as it stood before the act. */
   function offerDriftBack(was: ReadonlyMap<string, Block>, placedIds: string[], todayKey: string) {
+    const way = driftBackWay(was, placedIds, todayKey)
+    if (!way) return false
+    const msg = choicesMsg(way.body, [way.chip])
+    if (turnInFlight) pendingAltMsgs.push(msg)
+    else queueMicrotask(() => post([msg]))
+    return true
+  }
+
+  /** Task 105 (round 1): the owner kept a drag's drop, so what it shares
+      with their own blocks that have nowhere clean to go is theirs to settle
+      now: the choices a drop with no question carries, read from the week as
+      it stands (the drag's own mover, dry). */
+  function offerKeptDropOverlap(blockId: string) {
+    const s = get()
+    const b = s.blocks.find((x) => x.id === blockId)
+    if (!b || b.status !== 'open' || b.tag !== 'work' || week.isBackground(b)) return
+    const now = new Date(s.nowMs)
+    const todayKey = dayKey(now)
+    const prefs = activePrefsFrom(s.memory, brainOn() ? brainPrefs : null)
+    const d = driftReply(s.blocks, b, todayKey, minOfDay(now), prefs, true, plannableOf(s.settings))
+    if (d.stuckIds.length || d.keptIds.length)
+      offerDriftChoices([{ placedId: b.id, stuckIds: d.stuckIds, keptIds: d.keptIds }], todayKey)
+  }
+
+  /** The drift's way back as words and its one chip: `body` names the moves,
+      `tail` only what the tap then keeps (a drag's receipt names the moves). */
+  function driftBackWay(
+    was: ReadonlyMap<string, Block>,
+    placedIds: string[],
+    todayKey: string
+  ): { body: string; tail: string; chip: ChatChoice } | null {
     /* its words and ghosts are the planner chunk's (domain/mover.ts); a drift
        happened, so the mover, and with it the chunk, is in */
     const offer = dayPlanner?.driftBackOffer(was.values(), get().blocks, placedIds, todayKey)
-    if (!offer) return false
-    const msg = choicesMsg(offer.body, [
-      {
+    if (!offer) return null
+    return {
+      body: offer.body,
+      tail: offer.tail,
+      chip: {
         id: DRIFT_BACK,
         label: offer.label,
         reply: offer.reply,
         preview: previewOf(todayKey, offer.ghosts),
         appliesPreview: true,
       },
-    ])
-    if (turnInFlight) pendingAltMsgs.push(msg)
-    else queueMicrotask(() => post([msg]))
-    return true
+    }
   }
 
   /** "put it back" after a merge, split or batch (PLANNER 1c): every block the
@@ -6231,6 +6275,9 @@ export const useMew = create<MewState>((set, get) => {
     }
     setBlocks(moved)
     noteReferentId(target.id) // the turn touched one block — "it" now points here
+    /* task 105 (round 1): a drag's offers are gathered for its one message */
+    const gesture = offerBack === 'gesture'
+    if (gesture) gathered = {}
     const moveAsk =
       moveStuck.length || moveKept.length
         ? offerDriftChoices(
@@ -6285,8 +6332,11 @@ export const useMew = create<MewState>((set, get) => {
             bent ?? undefined
           )
         : false
-    /* task 105: what the move cleared out of its way, one tap back */
-    if (driftWas.size) offerDriftBack(driftWas, [target.id], todayKey)
+    /* task 105: what the move cleared out of its way, one tap back (a drag
+       says it in its one message, below) */
+    const offers = gathered
+    gathered = null
+    if (driftWas.size && !gesture) offerDriftBack(driftWas, [target.id], todayKey)
     /* the reply speaks to the owner: a drag names every overlap in owner words
        (what it shares, and what kind of time that is); a typed move keeps the
        clash note the model reads, which the keyless floor trims to owner words */
@@ -6299,7 +6349,69 @@ export const useMew = create<MewState>((set, get) => {
     const ownWords = windowNote ? [...sharedWords, windowNote] : sharedWords
     /* one sentence: where it lives, then what it costs; the period closes it */
     const notePart = `${moveAfter ? ` — ${orderKeptText(moveAfter)}` : ''}${landNotes.length ? ` — ${notesText(landNotes)}` : ''}${clashPart}${ownWords.length ? ` — it ${notesText(ownWords)}` : ''}`
-    return `Moved — ${target.title.split('—')[0].trim()} now lives ${landKey === todayKey ? 'today' : fmtDowLong(landKey)} at ${fmtTime(start)}${notePart}.${landAlt ? ` The other option is ${placementLabel(landAlt, todayKey)}${altOffered ? ', one tap away on screen' : ''}.` : ''}${moveAsk ? ' The options for that overlap are on screen.' : ''}${target.external ? ' It is your own copy now; your calendar keeps the original.' : ''}${backOffered ? ` Putting it back at ${fmtTime(target.startMin)} is one tap away on screen.` : ''}`
+    const lives = `Moved — ${target.title.split('—')[0].trim()} now lives ${landKey === todayKey ? 'today' : fmtDowLong(landKey)} at ${fmtTime(start)}${notePart}.${landAlt ? ` The other option is ${placementLabel(landAlt, todayKey)}${altOffered ? ', one tap away on screen' : ''}.` : ''}`
+    const copy = target.external
+      ? ' It is your own copy now; your calendar keeps the original.'
+      : ''
+    const backLine = ` Putting it back at ${fmtTime(target.startMin)} is one tap away on screen.`
+    if (!offers)
+      return `${lives}${moveAsk ? ' The options for that overlap are on screen.' : ''}${copy}${backOffered ? backLine : ''}`
+    /* a drag's one message names the day the way back returns to, when the
+       drop changed it (the put-back's own line said it before) */
+    const fromWord = dayLabel(target.dayKey, todayKey)
+    const backDay =
+      target.dayKey === landKey
+        ? ''
+        : ` ${fromWord === 'today' || fromWord === 'tomorrow' ? fromWord : `on ${fromWord}`}`
+    const dragBackLine = ` Putting it back${backDay} at ${fmtTime(target.startMin)} is one tap away on screen.`
+    /* task 105 (round 1): one drag, one message. With a question (a bent
+       rule, or the way back from held time) the receipt asks it, and its row
+       is the question's two chips: "put it back" takes back the whole act,
+       every block the drag moved, and keeping the drop is what brings the
+       overlap's choices (DRAG_KEEP). Without one, the receipt carries the
+       overlap's choices and the drift's way back in one row. */
+    const ask = offers.back?.[0]
+    const chips: ChatChoice[] = []
+    let tail = copy
+    if (ask) {
+      /* "put it back" goes where the drag began; when that start bends the
+         rule too, the chip says where it goes */
+      const startBent = bent ? dayPlanner?.ruleBentBy(target, target.startMin, prefs) : null
+      /* with blocks the drag moved out of its way, the way back restores
+         every block it touched exactly as it stood (PLANNER 1c's restore) */
+      const whole = driftWas.size ? restoreGhosts(s.blocks, get().blocks) : null
+      for (const c of ask.choices ?? []) {
+        if (c.id === 'keep') chips.push({ ...c, id: `${DRAG_KEEP}${target.id}` })
+        else if (c.id === 'back')
+          chips.push({
+            ...c,
+            ...(startBent
+              ? {
+                  label: `back to ${dayLabel(target.dayKey, todayKey)} ${fmtTime(target.startMin)}`,
+                }
+              : {}),
+            ...(whole ? { preview: previewOf(todayKey, whole) } : {}),
+          })
+      }
+      tail +=
+        bent && dayPlanner
+          ? ` ${dayPlanner.bentAsk(bent, landedBlock, [], todayKey)}`
+          : dragBackLine
+    } else {
+      for (const m of offers.overlap ?? []) {
+        tail += ` ${m.body}`
+        chips.push(...(m.choices ?? []))
+      }
+      const way = driftWas.size ? driftBackWay(driftWas, [target.id], todayKey) : null
+      if (way) {
+        tail += ` ${way.tail}`
+        chips.push(way.chip)
+      }
+    }
+    /* an order's or a held day's runner-up: its swap chip joins the row */
+    for (const m of offers.alt ?? []) chips.push(...(m.choices ?? []).filter((c) => c.id === 'alt'))
+    dragRow = chips.length ? chips : null
+    return `${lives}${tail}`
   }
 
   /* ── granular calendar ops (#335) ────────────────────────────────────────
@@ -10254,6 +10366,8 @@ export const useMew = create<MewState>((set, get) => {
       }
       /* the pick IS the user's next message — the normal turn does the rest */
       await get().speak(choice.reply)
+      /* task 105 (round 1): keeping a drag's drop brings its overlap's choices */
+      if (choice.id.startsWith(DRAG_KEEP)) offerKeptDropOverlap(choice.id.slice(DRAG_KEEP.length))
     },
 
     pickScenario(msgId: string, scenarioId: string) {
@@ -11362,10 +11476,18 @@ export const useMew = create<MewState>((set, get) => {
         )
         reply = `Resized — ${target.title.split('—')[0].trim()} now runs ${fmtTime(next.startMin)}–${fmtTime(next.endMin)} (${next.endMin - next.startMin} min)${shared.length ? ` — it ${notesText(shared)}` : ''}.${target.external ? ' It is your own copy now; your calendar keeps the original.' : ''}${back ? ' Putting it back is one tap away on screen.' : ''}`
       } else {
-        reply = moveResolved(target, toDayKey, toStartMin, undefined, false, 'gesture')
+        dragRow = null
+        try {
+          reply = moveResolved(target, toDayKey, toStartMin, undefined, false, 'gesture')
+        } finally {
+          gathered = null
+        }
       }
       markUndoLeft()
-      post([mewMsg(reply)])
+      /* task 105 (round 1): one drag, one message: the receipt and its row */
+      const row = dragRow
+      dragRow = null
+      post([row ? choicesMsg(reply, row) : mewMsg(reply)])
       return resized ? 'resized' : 'moved'
     },
     setAttention(blockId, attention) {
