@@ -9444,8 +9444,15 @@ export const useMew = create<MewState>((set, get) => {
       const showsImport = importUnshown
       let held: ReturnType<typeof holdLaid> | null = null
       importUnshown = false // the tables on screen now are storage's
-      /* a fresh profile: the seed loads in its own chunk (PERF 1) */
-      const fresh = loaded.blocks.length === 0 && loaded.memory.length === 0
+      /* a fresh profile: the seed loads in its own chunk (PERF 1). Only at a
+         start, and only on a profile that has brought nothing in: an
+         import's read-back shows the tables it brought, empty ones too, and
+         so does every start after it (task 199) */
+      const fresh =
+        !showsImport &&
+        !loaded.broughtIn &&
+        loaded.blocks.length === 0 &&
+        loaded.memory.length === 0
       /* DS-1's word at the start (the offer, or a held backup tried again):
          it waits on the backup chunk, and hydrate's one wait below
          takes it in (lazy-load rule 2) */
@@ -9460,13 +9467,12 @@ export const useMew = create<MewState>((set, get) => {
         /* DS-1: the seed's print, so a later backup can tell an untouched
            seed; on the desktop the disk is held from the seed's first write
            until the offer below is answered, or finds no backup to offer */
-        let settings: Settings = {
+        const settings: Settings = {
           ...s.settings,
           ...ownSettings(loaded.settings),
           seedPrint: printWeek(s.blocks),
           ...(isTauri() ? { backupHold: 'offer' as const, backupOffer: LATEST_FILE } : {}),
         }
-        if (showsImport) settings = (held = holdLaid(settings)).settings
         /* the reload offer an earlier start made for the seed is settled now
            that the sample week is here */
         const settled = loaded.chat
@@ -9477,6 +9483,8 @@ export const useMew = create<MewState>((set, get) => {
         doorsOpen = true // the launch read landed (task 77)
         set({
           blocks: s.blocks,
+          /* the inbox a profile kept while its seed was away (task 199) */
+          captures: loaded.captures,
           memory: s.memory,
           chat: [...ownChat, ...s.chat],
           chatHasEarlier: false, // a fresh seed IS the whole history
