@@ -24,8 +24,12 @@ vi.mock('../../adapters/desktop', () => desktopMock())
 vi.mock('../../adapters/notify', () => notifyMock())
 vi.mock('../../adapters/model/aiAdapter', () => aiAdapterMock())
 
-/* the brain, as a spy: each page it is sent, with its timeline lines */
-const spy = vi.hoisted(() => ({ pages: [] as { slug: string; tags: string[]; text: string }[] }))
+/* the brain, as a spy: each page it is sent, with its timeline lines; a row
+   that waits for pages is told as each one arrives */
+const spy = vi.hoisted(() => ({
+  pages: [] as { slug: string; tags: string[]; text: string }[],
+  waiting: [] as (() => void)[],
+}))
 vi.mock('../../adapters/brain/gbrainHttp', () => ({
   createGbrainHttp: () => ({
     ingest: async (page: {
@@ -39,6 +43,7 @@ vi.mock('../../adapters/brain/gbrainHttp', () => ({
         ...(page.timeline ?? []).map((t) => `${t.slug}: ${t.summary}`),
       ].join('\n')
       spy.pages.push({ slug: page.slug, tags: page.tags ?? [], text })
+      for (const told of spy.waiting.splice(0)) told()
       return true
     },
     recall: async () => [],
@@ -102,6 +107,7 @@ const monday = block({
 const boot = async (brain = false, extra: Block[] = []) => {
   vi.setSystemTime(WED)
   spy.pages = []
+  spy.waiting.length = 0
   await freshStore(useMew, {
     at: WED,
     blocks: [spec, monday, ...extra],
@@ -113,6 +119,14 @@ const boot = async (brain = false, extra: Block[] = []) => {
   })
 }
 const tick = () => settle((ms) => vi.advanceTimersByTime(ms))
+/* task 77 (F3), met on the forward onto the RC: a block event's page goes once
+   its claim's own write has landed under this tab's seat, some turns after
+   the act, so a row waits for the pages it reads, not for a number of turns */
+const heard = (lines: () => readonly unknown[], n: number) =>
+  new Promise<void>((done) => {
+    const check = () => (lines().length >= n ? done() : void spy.waiting.push(check))
+    check()
+  })
 const say = async (t: string) => {
   await useMew.getState().speak(t)
   await tick()
@@ -216,10 +230,12 @@ describe('(T6) complete then open again leaves no completion behind', () => {
     await tick()
     st().reopenBlock('spec')
     await tick()
-    const timeline = spy.pages
-      .filter((p) => p.text.includes(`week/${TODAY}:`))
-      .map((p) => p.text.split('\n').find((l) => l.startsWith(`week/${TODAY}:`)))
-    expect(timeline).toEqual([
+    const timeline = () =>
+      spy.pages
+        .filter((p) => p.text.includes(`week/${TODAY}:`))
+        .map((p) => p.text.split('\n').find((l) => l.startsWith(`week/${TODAY}:`)))
+    await heard(timeline, 2)
+    expect(timeline()).toEqual([
       `week/${TODAY}: 9:40 completed — Spec review (60m, deep)`,
       `week/${TODAY}: 9:40 reopened — Spec review (60m, deep)`,
     ])
@@ -335,6 +351,7 @@ describe("(T6) the brain's day page, round 1", () => {
     await tick()
     st().reopenBlock('notes')
     await tick()
+    await heard(() => dayLines('2026-06-08'), 2)
     expect(dayLines('2026-06-08')).toEqual([
       'week/2026-06-08: 2026-06-10 9:40 completed — Notes tidy (30m)',
       'week/2026-06-08: 2026-06-10 9:40 reopened — Notes tidy (30m)',
