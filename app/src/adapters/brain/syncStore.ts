@@ -227,6 +227,9 @@ export interface PutBack {
   /** removal marks for the day events the backup brought that the snapshot
       lacks, so no merged read brings them back (MERGED DAY RULES c) */
   removed?: EventMark[]
+  /** the snapshot's memory ids, printed: after a reload on the web (the
+      snapshot is gone), local memory that matches says its import landed */
+  memory?: string
 }
 
 /** A device id: `d-` and 8 hex, from the platform's random source. */

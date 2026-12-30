@@ -2107,10 +2107,14 @@ export const useMew = create<MewState>((set, get) => {
         if (!p) return
         if (p.stage === 'planned') {
           const snap = await snapshotFor(p.id, get().restoreSnapshot)
-          if (!snap) return await records.dropPutBack()
-          await storage.importJson(snap.json)
-          await records.putBackImported()
-          await get().hydrate()
+          if (snap) {
+            await storage.importJson(snap.json)
+            await records.putBackImported()
+            await get().hydrate()
+          } else if (!(await records.putBackLanded())) {
+            /* gone before its import (a reload on the web): the restore stands */
+            return await records.dropPutBack()
+          }
         }
         await records.finishPutBack()
         get().tick()

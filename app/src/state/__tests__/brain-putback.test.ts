@@ -173,6 +173,9 @@ vi.mock('../../adapters/model/aiAdapter', () => aiAdapterMock())
 
 import { activePrefsFrom, useMew } from '../store'
 import { setBrainRecords } from '../brainSync'
+import { createGbrainHttp } from '../../adapters/brain/gbrainHttp'
+import { NO_SYNC_STATE, createMemoryOutboxLedger } from '../../adapters/brain/syncStore'
+import { isDayEvent } from '../../domain/memory'
 
 const pristine = useMew.getState()
 const WED = new Date(2026, 5, 10, 9, 40)
@@ -480,6 +483,40 @@ describe('MEMORY S6b — a restore keeps a way back', () => {
     }
   })
 
+  it('on the web, a reload just after the snapshot is imported finishes the put-back; one before the import lets the restore stand', async () => {
+    h.tauri = false
+    const before = await restored()
+    h.failAt = 'imported'
+    await putBack()
+    expect(h.failAt).toBeNull()
+    /* the snapshot in memory goes with the reload; the local data is
+       already the snapshot's, so the next start finishes the rest */
+    await relaunch()
+    expect(await exported()).toEqual(before.local)
+    expectBrainAsBefore(before.brain)
+    expect(mewSaid(/^Put back:/).map((m) => m.body)).toEqual([PUT_BACK_LINE])
+    expect(h.kv.get('brainPutBack')).toBeUndefined()
+
+    /* cut off at the import itself, the reload leaves the restore as it was */
+    for (const k of [...h.kv.keys()]) if (k !== 'deviceId') h.kv.delete(k)
+    for (const k of [...h.pages.keys()]) if (k !== META_SLUG) h.pages.delete(k)
+    h.dirty.clear()
+    h.base.clear()
+    await restored()
+    const restoredCopy = await exported()
+    h.failAt = 'import'
+    await putBack()
+    await relaunch()
+    const now = await exported()
+    expect({ ...now, chat: now.chat.length }).toEqual({
+      ...restoredCopy,
+      chat: restoredCopy.chat.length,
+    })
+    expect(memory().map((e) => e.id)).toContain('p-piano')
+    expect(chip()).toBeNull()
+    expect(h.kv.get('brainPutBack')).toBeUndefined()
+  })
+
   it('with brain records off, restore and put-back work on local data alone', async () => {
     await boot(false)
     const before = await exported()
@@ -495,5 +532,88 @@ describe('MEMORY S6b — a restore keeps a way back', () => {
     ])
     expect(h.calls.filter((c) => !['snapshot', 'import'].includes(c))).toHaveLength(writes)
     expect(h.kv.get('brainPutBack')).toBeUndefined()
+  })
+
+  it("restoring another device's backup and putting it back leaves that device's history whole, on both", async () => {
+    await boot()
+    /* B, another machine on the same brain: two days of its own work, and
+       a block of a machine long gone that B adopted (its origin has no
+       page), land on B's pages after this device last read the brain */
+    const B = 'd-b0000000'
+    let onB: MemoryEvent[] = []
+    const bLedger = createMemoryOutboxLedger({
+      memory: new Map(),
+      kv: new Map<string, unknown>([['deviceId', B]]),
+    })
+    await bLedger.setSyncState('b', { ...NO_SYNC_STATE, brainId: 'brain-one' })
+    const b = (await import('../brainOutbox')).createBrainOutbox({
+      openLedger: () => bLedger,
+      brain: createGbrainHttp({ url: () => BRAIN, token: () => '', enabled: () => true }),
+      brainKey: () => 'b',
+      brainOn: () => true,
+      link: () => BRAIN,
+      memory: () => onB,
+      mergeEvents: async (day, events) => {
+        onB = [...onB.filter((e) => !isDayEvent(e) || e.dayKey !== day), ...events]
+        return true
+      },
+      ready: () => true,
+      now: () => Date.now(),
+    })
+    const mine = [
+      { ...done('b-mon', T0, 'Gym', '2026-06-04'), by: B },
+      { ...done('b-tue', T0, 'Piano', '2026-06-05'), by: B },
+      { ...done('gone-tue', T0, 'Run', '2026-06-05'), by: 'd-gone0000' },
+    ]
+    const ofB = (list: MemoryEvent[]) => list.filter((e) => mine.some((m) => m.id === e.id))
+    onB = [...mine]
+    await b.save(mine)
+    await b.drain(true)
+    const dayOfB = (day: string) =>
+      parseRecord(h.pages.get(slugOfRef({ rec: 'events', day }, B))?.body ?? '')
+    expect(dayOfB('2026-06-04')).toMatchObject({ events: [{ id: 'b-mon' }] })
+
+    /* this device restores B's backup: all of that, and one more block of
+       the machine long gone, which no page here holds */
+    const before = await exported()
+    h.imports = 0
+    await useMew.getState().importData(
+      JSON.stringify({
+        blocks: [],
+        captures: [],
+        chat: [],
+        memory: [...mine, { ...done('gone-wed', T0, 'Swim', '2026-06-04'), by: 'd-gone0000' }],
+      })
+    )
+    await run(5_000)
+    await putBack()
+    /* the data as before, with B's days as the brain holds them */
+    const back = await exported()
+    expect({ ...back, memory: back.memory.filter((e) => !ofB([e]).length) }).toEqual(before)
+    expect(ofB(back.memory)).toEqual(mine)
+
+    /* the block only this device put on the brain goes with a removal mark;
+       none of B's carries one, on any page, its adopted one included */
+    expect(onBrain(daySlug('2026-06-04'))).toMatchObject({
+      events: [],
+      marks: [{ id: 'gone-wed', state: 'removed' }],
+    })
+    const marked = [...h.pages.values()].flatMap((p) => {
+      const r = parseRecord(p.body)
+      return r?.rec === 'events' ? (r.marks ?? []).map((m) => m.id) : []
+    })
+    expect(marked).toEqual(['gone-wed'])
+
+    /* B's history stays whole: on B after its next sync, and here once this
+       device reads the brain again */
+    await b.drain(true)
+    expect(ofB(onB)).toEqual(mine)
+    expect(onB.map((e) => e.id)).not.toContain('gone-wed')
+    await run(RECONCILE_EVERY_MS)
+    const days = memory()
+      .filter(isDayEvent)
+      .map((e) => e.id)
+    expect(days).toEqual(expect.arrayContaining(['b-mon', 'b-tue', 'gone-tue']))
+    expect(days).not.toContain('gone-wed')
   })
 })

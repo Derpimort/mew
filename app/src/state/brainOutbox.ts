@@ -198,6 +198,17 @@ const removedAtTop = (marks: EventMark[], id: string) => {
   return revision > 0 && top.length > 0 && top.every((mark) => mark.state === 'removed')
 }
 
+/** A local copy's memory ids, printed (FNV-1a over the sorted ids): what a
+    put-back keeps to know its snapshot's import landed (MEMORY S6b). */
+function idsPrint(events: readonly MemoryEvent[]): string {
+  let h = 0x811c9dc5
+  for (const id of events.map((e) => e.id).sort()) {
+    for (let i = 0; i < id.length; i++) h = Math.imul(h ^ id.charCodeAt(i), 0x01000193)
+    h = Math.imul(h ^ 10, 0x01000193)
+  }
+  return `${events.length}:${(h >>> 0).toString(36)}`
+}
+
 export function createBrainOutbox(deps: BrainSyncDeps): BrainSync {
   let store: OutboxLedger | null = null
   const st = () => (store ??= (deps.openLedger ?? createDexieOutboxLedger)())
@@ -566,6 +577,25 @@ export function createBrainOutbox(deps: BrainSyncDeps): BrainSync {
       note: 'another install writes under this device id; this one takes a new id',
     })
     if (put.length) deps.adopt?.({ put, del: [] })
+  }
+
+  /** Whether this device writes the row (FOLD RULES g): its own, or one it
+      adopts because a complete read shows its origin has no page for that
+      period (MERGED DAY RULES e). Another device's row stays that device's. */
+  function writesHere(event: MemoryEvent): boolean {
+    if (!device) return false
+    const origin = event.by ?? device
+    if (origin === device) return true
+    const period = isDayEvent(event)
+      ? event.dayKey
+      : event.kind === 'weekly_summary'
+        ? isoWeekKey(event.dayKey)
+        : null
+    return (
+      originReadsComplete &&
+      period !== null &&
+      knownOriginPages?.has(`${origin}\u0000${period}`) === false
+    )
   }
 
   async function refresh(key: string, device: string) {
@@ -1520,22 +1550,7 @@ export function createBrainOutbox(deps: BrainSyncDeps): BrainSync {
       await st().foldMemory(events, ids, marksFor(deps.brainKey(), device, now), removed)
       await schedule()
     },
-    canFold(event) {
-      if (!device) return false
-      const origin = event.by ?? device
-      if (origin === device) return true
-      if (!event.by) return false
-      const period = isDayEvent(event)
-        ? event.dayKey
-        : event.kind === 'weekly_summary'
-          ? isoWeekKey(event.dayKey)
-          : null
-      return (
-        originReadsComplete &&
-        period !== null &&
-        knownOriginPages?.has(`${origin}\u0000${period}`) === false
-      )
-    },
+    canFold: writesHere,
     drain,
     reconcile,
     kept: () => st().kept(),
@@ -1549,7 +1564,8 @@ export function createBrainOutbox(deps: BrainSyncDeps): BrainSync {
        again. The retire and change times go back to the snapshot's, and a
        rule the restore changed is dated by the put-back, the newest change.
        A day event the backup brought that the snapshot lacks is removed with
-       a mark, as a removal here is (S5b).
+       a mark, as a removal here is (S5b), where only this device put it on
+       the brain; another device's history stays whole.
        Until it is done, nothing is sent or read. */
     async planPutBack(id, before, was) {
       const s = st()
@@ -1590,13 +1606,27 @@ export function createBrainOutbox(deps: BrainSyncDeps): BrainSync {
         marks.push(dirtyRow(key, slug, ref, now, now))
       }
       /* a day event the backup brought that the snapshot lacks goes with a
-         removal mark, so no merged read brings it back (MERGED DAY RULES c);
-         one the restore's sync took from the brain stays the brain's */
+         removal mark, so no merged read brings it back (MERGED DAY RULES c),
+         where only this device put it there: its own, or one it adopted that
+         no other device's page holds. Another device's event, and one the
+         restore's sync took from the brain, stay the brain's */
       const had = new Set(before.map((e) => e.id))
       const fromBackup = new Set(restoredTo.events ?? [])
+      const elsewhere = new Set(
+        (await s.remoteLogs(key)).records.flatMap((r) =>
+          r.rec === 'events' && r.by !== device ? r.events.map((e) => e.id) : []
+        )
+      )
       const known = await s.eventMarks()
       const removed = after
-        .filter((e) => isDayEvent(e) && fromBackup.has(e.id) && !had.has(e.id))
+        .filter(
+          (e) =>
+            isDayEvent(e) &&
+            fromBackup.has(e.id) &&
+            !had.has(e.id) &&
+            writesHere(e) &&
+            !elsewhere.has(e.id)
+        )
         .map((e): EventMark => ({
           id: e.id,
           day: e.dayKey,
@@ -1613,12 +1643,21 @@ export function createBrainOutbox(deps: BrainSyncDeps): BrainSync {
         retired,
         changed,
         removed,
+        memory: idsPrint(before),
       })
     },
     async putBackImported() {
       const s = st()
       const p = await s.putBack()
       if (p?.stage === 'planned') await s.setPutBack({ ...p, stage: 'imported' })
+    },
+    async putBackLanded() {
+      const s = st()
+      const p = await s.putBack()
+      if (p?.stage !== 'planned' || p.memory === undefined || p.memory !== idsPrint(deps.memory()))
+        return false
+      await s.setPutBack({ ...p, stage: 'imported' })
+      return true
     },
     async putBackState() {
       const p = await st().putBack()
