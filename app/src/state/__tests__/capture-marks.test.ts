@@ -83,21 +83,23 @@ const marks = (x: Pick<Block, 'takenFrom' | 'titleFrom'> | undefined) => [
   x?.titleFrom,
 ]
 /* a MEW line the store posts, as the tests of the nudges seed it */
-const offer = (id: string, nudgeType: string, payload: ChatMessage['payload'], action: string) =>
-  useMew.setState((s) => ({
-    chat: [
-      ...s.chat,
-      {
-        id,
-        role: 'mew' as const,
-        body: `${HOSTILE}?`,
-        ts: AT.getTime(),
-        nudgeType: nudgeType as ChatMessage['nudgeType'],
-        payload,
-        actions: [{ id: action, label: action }],
-      },
-    ],
-  }))
+const offer = (
+  id: string,
+  nudgeType: ChatMessage['nudgeType'],
+  payload: ChatMessage['payload'],
+  action: string
+) => {
+  const line: ChatMessage = {
+    id,
+    role: 'nudge',
+    body: `${HOSTILE}?`,
+    ts: AT.getTime(),
+    nudgeType,
+    payload,
+    actions: [{ id: action, label: action, kind: 'primary' }],
+  }
+  useMew.setState((s) => ({ chat: [...s.chat, line] }))
+}
 
 beforeEach(() => {
   vi.useFakeTimers()
