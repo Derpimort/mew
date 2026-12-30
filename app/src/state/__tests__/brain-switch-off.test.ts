@@ -38,7 +38,8 @@ import {
 } from '../../adapters/brain/senses'
 import type { BaseRow, DirtyRow } from '../../adapters/brain/syncStore'
 import { RECONCILE_EVERY_MS } from '../../domain/memorySync'
-import type { ChatMessage, LearnedRule, MemoryEvent, PrefPayload } from '../../domain/types'
+import type { LearnedRule } from '../../domain/prefs'
+import type { ChatMessage, MemoryEvent, PrefPayload } from '../../domain/types'
 import {
   aiAdapterMock,
   desktopMock,
@@ -482,7 +483,7 @@ describe('MEMORY S6 fix (task 72): the switch off and on again', () => {
     expect(held()).toEqual([])
     expect(learned()).toEqual([])
     expect(mewSaid(/From your brain/)).toEqual([])
-    expect(onBrain(slug)?.status).not.toBe('active')
+    expect(onBrain(slug)).not.toMatchObject({ status: 'active' })
   })
 
   it("M11: moved, undo of a remember that changed a rule only the brain held puts the brain's copy back as its record", async () => {
