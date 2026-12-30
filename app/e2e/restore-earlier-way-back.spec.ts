@@ -12,12 +12,15 @@
      chip is in no row any more, and C's earlier chip lands the week from before A, whole.
    - A copy goes when its offer does: once the earlier copy's put-back has landed, the next restore
      offers its own chip alone; on the web, a reload lets both copies go with the tab (the stored row
-     keeps its chips), and the next restore offers its own chip alone.
+     keeps its chips), and the next restore offers its own chip alone, its line saying it takes the
+     earlier way back's place (review m1).
    - Putting back the newer copy leaves the older offer standing, and its tap still lands the week
-     from before A.
+     from before A. That tap asks nothing and keeps no copy: the week is as A's restore left it, so
+     nothing changed since that restore.
    - On the desktop (a stand-in shell at window.__TAURI__): the earlier copy is its own file,
      byte for byte the first restore's copy, the line names it, and its chip lands the week from
-     before A.
+     before A. The desktop turns brain records on when the setting is unset, so this case says no
+     to them first, as the file's premise is the brain off.
 
    The clock: Wednesday 2026-11-25 at 09:40, on a shifted Date set by an init script. Every host but
    this one is refused. Written by ui-tester-putback while local runs were paused: CI's e2e job is
@@ -27,13 +30,17 @@ import { readFile } from 'node:fs/promises'
 import { test, expect, type BrowserContext, type Locator, type Page } from '@playwright/test'
 import { boot } from './helpers'
 
-/* the words, exact (store.ts, backupCare.ts and backupLines.ts at 6be7dac) */
+/* the words, exact (store.ts, backupCare.ts and backupLines.ts at 4186dd2) */
 const RESTORED =
   'Restored — the week, captures, chat, and memory are back. Keys stay per-device; check Settings if the brain needs one.'
 const EARLIER_WEB =
   ' What you had before these restores is kept in the tab where you restored them, while that tab stays open, and "put back the earlier copy" there brings it back.'
 const EARLIER_FILE = 'Documents/MEW/mew-backup-before-earlier-restore.json'
 const EARLIER_DESKTOP = ` What you had before these restores stays in ${EARLIER_FILE}, and "put back the earlier copy" brings it back.`
+/* backupLines.earlierReplaced: on the web, a restore in a tab that holds no copy of a way back
+   the chat still offers (review m1) */
+const EARLIER_REPLACED =
+  " The earlier restore's way back was kept in the tab where you made it; this restore takes its place."
 const PUT_BACK = 'Put back: your data is as it was before the restore.'
 const KEPT_IN_TAB =
   ' What changed since is kept while this tab stays open, and one tap brings it back.'
@@ -74,7 +81,7 @@ type Tables = Record<Table, (Json & Row)[]>
 type FilePayload = { name: string; mimeType: string; buffer: Buffer }
 
 /** the profile's IndexedDB ("mew"), read-only: a table */
-function table<T>(p: Page, name: Table): Promise<T[]> {
+function table<T>(p: Page, name: Table | 'kv'): Promise<T[]> {
   return p.evaluate(
     (name) =>
       new Promise<unknown[]>((resolve, reject) => {
@@ -197,6 +204,26 @@ const disk = (p: Page) =>
   ) as Promise<Record<string, string>>
 const copyId = (json: string | undefined) =>
   json ? (JSON.parse(json) as { restoreSnapshot?: { id?: string } }).restoreSnapshot?.id : undefined
+
+/** Brain records off on this device, proved stored. The desktop turns them on when the setting is
+    unset (brainSync.ts brainRecordsWanted: "on with the desktop's built-in brain"), and a restore
+    keeps this device's own answer (storage-port.ts restoredSettings), so the desktop case walks
+    the file's premise, the brain off, with RESTORED and PUT_BACK as they read there. */
+async function recordsOff(page: Page) {
+  await page.evaluate(() =>
+    (
+      window as unknown as { __mewConfigure?: (patch: Record<string, unknown>) => void }
+    ).__mewConfigure?.({ brainRecords: false })
+  )
+  await expect
+    .poll(
+      async () =>
+        (await table<{ key: string; value?: Json }>(page, 'kv')).find((r) => r.key === 'settings')
+          ?.value?.brainRecords,
+      { message: 'brain records off, stored' }
+    )
+    .toBe(false)
+}
 
 async function say(page: Page, text: string) {
   const box = page.getByLabel('compose message to MEW')
@@ -369,11 +396,12 @@ test.describe('#372: a second restore keeps the first way back (the browser walk
     expect(errs.consoleErrors, 'console errors').toEqual([])
     expect(refused, 'requests to another host').toEqual([])
   })
-  async function start(page: Page) {
+  async function start(page: Page, opts: { recordsOff?: boolean } = {}) {
     await boot(page, { at: '' })
     expect(await clock(page), 'the clock took: Wednesday 2026-11-25, 9:xx').toEqual([
       2026, 11, 25, 9,
     ])
+    if (opts.recordsOff) await recordsOff(page)
     return ownersWeek(page)
   }
 
@@ -454,7 +482,7 @@ test.describe('#372: a second restore keeps the first way back (the browser walk
     await expect(chipIn(row(page, c.id), EARLIER)).toHaveCount(0)
   })
 
-  test('on the web, a copy goes with the tab: after a reload the stored row keeps its chips, and the next restore offers its own chip alone', async ({
+  test('on the web, a copy goes with the tab: after a reload the stored row keeps its chips, and the next restore offers its own chip alone and says it takes the earlier way back’s place', async ({
     page,
   }) => {
     const base = await start(page)
@@ -477,8 +505,12 @@ test.describe('#372: a second restore keeps the first way back (the browser walk
     await expect(chipIn(row(page, b.id), PUT_IT_BACK)).toHaveCount(0)
     await expect(chipIn(row(page, b.id), EARLIER)).toHaveCount(0)
 
+    /* B's stored row still offers both ways back, and this tab holds neither copy: C's line says
+       that C takes the earlier way back's place (review m1), and offers C's own chip alone */
     const c = await restore(page, made(base, 'C'), 'C')
-    expect(c.body, "C's line names no earlier copy").toBe(RESTORED)
+    expect(c.body, "C's line: it takes the earlier way back's place").toBe(
+      `${RESTORED}${EARLIER_REPLACED}`
+    )
     expect(chipIds(c), "C's chip alone").toHaveLength(1)
     await expect(chipIn(row(page, c.id), EARLIER)).toHaveCount(0)
   })
@@ -503,8 +535,26 @@ test.describe('#372: a second restore keeps the first way back (the browser walk
     ).toEqual(chipIds(a))
     await expect(chipIn(row(page, a.id), PUT_IT_BACK)).toBeVisible()
 
-    const line = await putBack(page, a.id, PUT_IT_BACK)
-    expect(line.body, 'the Put back line').toBe(`${PUT_BACK}${KEPT_IN_TAB}`)
+    /* A's "put it back" now: the week is as A's restore left it, so nothing changed since that
+       restore (store.ts keepPutBackCopy: MEW's own put-back lines are no change). No ask comes, no
+       copy is kept, and the line is the Put back line alone, with no kept-where sentence */
+    const seen = new Set((await chat(page)).map((m) => m.id))
+    await chipIn(row(page, a.id), PUT_IT_BACK).click()
+    await expect
+      .poll(
+        async () => (await chat(page)).some((m) => !seen.has(m.id) && m.body?.startsWith(PUT_BACK)),
+        { message: "A's Put back line, with no ask before it", timeout: 15_000 }
+      )
+      .toBe(true)
+    const fresh = (await chat(page)).filter((m) => !seen.has(m.id))
+    expect(
+      fresh.filter((m) => m.body?.startsWith(ASK)).map((m) => m.id),
+      'no ask: nothing changed since A'
+    ).toEqual([])
+    expect(
+      fresh.filter((m) => m.body?.startsWith(PUT_BACK)).map((m) => m.body),
+      'the Put back line, alone: nothing was set aside'
+    ).toEqual([PUT_BACK])
     await landedBeforeA(page, before)
   })
 
@@ -512,7 +562,7 @@ test.describe('#372: a second restore keeps the first way back (the browser walk
     page,
   }) => {
     await page.addInitScript(stubShell)
-    const base = await start(page)
+    const base = await start(page, { recordsOff: true })
     const before = await tables(page)
     expect(Object.keys(await disk(page)), 'no way back on disk yet').not.toContain(LAST_COPY)
 
