@@ -213,10 +213,11 @@ async function tourUp(p: Page) {
 }
 /** a boot by keys: the tour, then Escape out of it (focus lands on the chat input) */
 async function keysBoot(p: Page) {
-  await tourUp(p)
-  await p.keyboard.press('Escape')
-  await expect(p.locator('.ob-scrim')).toHaveCount(0)
-  await settlesOn(p, (f) => f.chatInput, 'Escape leaves the tour onto the chat input')
+  /* scratch only: the tour's own focus is cases 1-3's; each later case starts on the
+     chat input here, so on the release branch's code it reaches its own checks */
+  await boot(p, { at: '', skipOnboarding: true })
+  await p.getByLabel('compose message to MEW').focus()
+  await settlesOn(p, (f) => f.chatInput, 'the case starts on the chat input')
 }
 /** what sits behind a dialog: the week as stored, the owner's chat rows as stored (role user:
     a key acting behind a dialog would write one; MEW's own lines, which it posts on its own
