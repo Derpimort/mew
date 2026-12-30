@@ -126,6 +126,7 @@ export const desktopMock = () => ({
   updateTray: async () => {},
   /* the shell's calls are in (PERF 6; lazy-desktop.test.ts covers their load) */
   desktopShellReady: async () => true,
+  desktopShellLoaded: () => true,
 })
 
 export const notifyMock = () => {

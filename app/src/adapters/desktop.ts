@@ -72,11 +72,32 @@ type Shell = typeof import('./desktopShell')
 
 const shellChunk = firstUse(() => import('./desktopShell'), 'writeBackup')
 
+/* listeners asked for while the chunk was not in: each is added when a
+   load brings it, whichever call's load that is (lost otherwise until a
+   reload, with every call working again) */
+const waiting = new Set<(m: Shell) => void>()
+
+function loadShell(): Promise<Shell | null> {
+  return shellChunk.load().then((m) => {
+    if (m) {
+      for (const add of [...waiting]) add(m)
+      waiting.clear()
+    }
+    return m
+  })
+}
+
 /** Whether the shell's calls are in: hydrate waits for this inside the shell,
     so the tray, the close flush and the backups find them at boot. True in a
     plain browser, which needs none of them. */
 export async function desktopShellReady(): Promise<boolean> {
-  return !isTauri() || (await shellChunk.load()) !== null
+  return !isTauri() || (await loadShell()) !== null
+}
+
+/** The same, answered now: a tap that reads the disk asks this first, so it
+    never takes a chunk still on its way for a file that did not open. */
+export function desktopShellLoaded(): boolean {
+  return !isTauri() || shellChunk.ready() !== null
 }
 
 /** An answer that is an error: the call rejects with this message. */
@@ -116,7 +137,7 @@ function call<K extends Calls>(
     if (!isTauri()) return answer(web)
     const ready = shellChunk.ready()
     if (ready) return (ready[name] as Fn)(...args)
-    return shellChunk.load().then((m) => (m ? (m[name] as Fn)(...args) : answer(missing)))
+    return loadShell().then((m) => (m ? (m[name] as Fn)(...args) : answer(missing)))
   }) as Shell[K]
 }
 
@@ -133,10 +154,9 @@ type Hooks =
   | 'onClaudeExit'
 
 /** One listener the shell calls back. Inside the shell it is added in the
-    same turn once the chunk is in, else when the chunk arrives; the removal a
-    hook returns holds either way. In a plain browser nothing is added, and
-    while the chunk is missing neither: the reload line hydrate posts is the
-    way through. */
+    same turn once the chunk is in, else when the chunk arrives: at boot, or
+    with any later call's load when boot's did not bring it. The removal a
+    hook returns holds either way. In a plain browser nothing is added. */
 function hook<K extends Hooks>(name: K): Shell[K] {
   type Fn = (...args: unknown[]) => (() => void) | void
   return ((...args: unknown[]) => {
@@ -148,9 +168,13 @@ function hook<K extends Hooks>(name: K): Shell[K] {
     }
     const ready = shellChunk.ready()
     if (ready) add(ready)
-    else void shellChunk.load().then(add)
+    else {
+      waiting.add(add)
+      void loadShell()
+    }
     return () => {
       removed = true
+      waiting.delete(add)
       off?.()
     }
   }) as Shell[K]
@@ -169,11 +193,14 @@ const NO_CLAUDE = Object.freeze({
 
 /* backups: a missing chunk answers as a disk that did not answer — nothing
    written, nothing read, and a backup that may be there (hasBackup: yes), so
-   a caller that keeps an existing backup keeps it */
+   a caller that keeps an existing backup keeps it. A read whose empty answer
+   means "there is none" rejects with the reload line instead, so no caller
+   lets go of what it holds (readRestoreSnapshot's null is "the way back is
+   gone"; readBackup's null is "did not open" beside hasBackup's yes) */
 export const writeBackup = call('writeBackup', undefined, undefined)
 export const writeSafetyBackup = call('writeSafetyBackup', null, false)
 export const writeRestoreSnapshot = call('writeRestoreSnapshot', null, false)
-export const readRestoreSnapshot = call('readRestoreSnapshot', null, null)
+export const readRestoreSnapshot = call('readRestoreSnapshot', null, RELOAD)
 export const keepBackup = call('keepBackup', null, null)
 export const hasBackup = call('hasBackup', false, true)
 export const readBackup = call('readBackup', null, null)

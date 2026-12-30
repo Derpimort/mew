@@ -61,6 +61,10 @@ const h = vi.hoisted(() => ({
   /* what the shell runs when the window closes: the store's backup flush
      (registered at its module init) and the outbox's */
   closers: [] as { dirty: () => boolean; flush: () => Promise<void> }[],
+  /* PERF 6: MEW's desktop side did not load at this start: the snapshot
+     read answers as the facade does then (lazy-desktop.test.ts pins it) */
+  shellOut: false,
+  notLoaded: '',
 }))
 const keptName = (n: number) => `mew-backup-kept-2026-06-10${n > 1 ? `-${n}` : ''}.json`
 const keptAt = (file: string) => {
@@ -150,8 +154,12 @@ vi.mock('../../adapters/desktop', () => ({
     }
     return true
   },
-  readRestoreSnapshot: async (which = 'restore') =>
-    h.tauri ? (which === 'restore' ? h.file : h.asideFile) : null,
+  readRestoreSnapshot: async (which = 'restore') => {
+    if (h.tauri && h.shellOut) throw new Error(h.notLoaded)
+    return h.tauri ? (which === 'restore' ? h.file : h.asideFile) : null
+  },
+  desktopShellReady: async () => !(h.tauri && h.shellOut),
+  desktopShellLoaded: () => !(h.tauri && h.shellOut),
   /* DS-1: mew-backup.json, or a kept copy by its name (the n-th is kept[n-1]) */
   backupPath: (file = 'mew-backup.json') => `Documents/MEW/${file}`,
   readBackup: async (file = 'mew-backup.json') =>
@@ -227,6 +235,7 @@ import { createGbrainHttp } from '../../adapters/brain/gbrainHttp'
 import { NO_SYNC_STATE, createMemoryOutboxLedger } from '../../adapters/brain/syncStore'
 import { isDayEvent } from '../../domain/memory'
 import { choicesActive } from '../../domain/choices'
+import { NOT_LOADED } from '../firstUse'
 
 const pristine = useMew.getState()
 const WED = new Date(2026, 5, 10, 9, 40)
@@ -373,6 +382,8 @@ beforeEach(() => {
   h.asideWriteFails = false
   h.backup = null
   h.readFails = false
+  h.shellOut = false
+  h.notLoaded = NOT_LOADED.desktop
   h.kept = []
   h.ops = []
   setBrainRecords(true)
@@ -1235,5 +1246,81 @@ describe('DS-1 through the one door: a put-back imports as a restore does', () =
     expect(mewSaid(/^Put back:/)).toEqual([])
     await relaunch()
     await expectPutBackOfAnOffer(restored)
+  })
+})
+
+/* PERF 6 (#297's round): inside the shell, MEW's desktop side loads at start.
+   A start without it reads no snapshot, and that is no answer about the
+   snapshot: the read rejects with the reload line (the facade's own missing
+   answer, pinned in lazy-desktop.test.ts), and every way back stays as it
+   is: the chips, a put-back under way, the files on disk. */
+describe('PERF 6 — without the desktop side, every way back is kept', () => {
+  const reloadLines = () => chat().filter((m) => m.body === NOT_LOADED.desktop)
+  const stored = (id: string) => fakeDb.chat.get(id) as ChatMessage | undefined
+
+  it('a start keeps the chip and the planned put-back; the next start with it finishes the put-back', async () => {
+    const before = await restored()
+    h.failAt = 'import' // the put-back is planned, cut off before its import
+    await putBack()
+    expect(h.kv.get('brainPutBack')).toMatchObject({ stage: 'planned' })
+    const offered = chip()!
+    h.shellOut = true
+    await relaunch()
+    /* kept: the chip in the chat and on disk, the plan, the data as restored */
+    expect(chip()?.choice.id).toBe(offered.choice.id)
+    expect(stored(offered.msg.id)?.choices?.map((c) => c.id)).toContain(offered.choice.id)
+    expect(h.kv.get('brainPutBack')).toMatchObject({ stage: 'planned' })
+    expect(mewSaid(/^Put back:/)).toEqual([])
+    expect(reloadLines()).toHaveLength(1)
+    /* the next start has it: the put-back finishes, as if never cut off */
+    h.shellOut = false
+    await relaunch()
+    expect(await exported()).toEqual(before.local)
+    expectBrainAsBefore(before.brain)
+    expect(mewSaid(/^Put back:/).map((m) => m.body)).toEqual([PUT_BACK_LINE])
+    expect(h.kv.get('brainPutBack')).toBeUndefined()
+    expect(chip()).toBeNull()
+  })
+
+  it('a put-back tap says the reload line and keeps the chip; with the desktop side in, the tap puts back', async () => {
+    const before = await restored()
+    h.shellOut = true
+    await relaunch()
+    const offered = chip()!
+    const imports = h.imports
+    await putBack()
+    expect(chat().at(-1)?.body).toBe(NOT_LOADED.desktop)
+    expect(chip()?.choice.id).toBe(offered.choice.id)
+    expect(stored(offered.msg.id)?.choices?.map((c) => c.id)).toContain(offered.choice.id)
+    expect(h.imports).toBe(imports)
+    expect(mewSaid(/^Put back:/)).toEqual([])
+    h.shellOut = false
+    await relaunch()
+    await putBack()
+    expect(await exported()).toEqual(before.local)
+    expect(mewSaid(/^Put back:/).map((m) => m.body)).toEqual([PUT_BACK_LINE])
+  })
+
+  it('a bring-back tap says the reload line and keeps the chip; with the desktop side in, it brings back', async () => {
+    await restored()
+    useMew.getState().capture('Call the dentist')
+    await putBack()
+    const ask = chat().at(-1)!
+    await tap(ask, ask.choices![0].id)
+    const bringMsg = () =>
+      chat().findLast((m) => m.choices?.some((c) => c.id.startsWith('bring-back-')))
+    const line = bringMsg()!
+    const bring = line.choices!.find((c) => c.id.startsWith('bring-back-'))!
+    h.shellOut = true
+    await relaunch()
+    expect(bringMsg()?.id).toBe(line.id)
+    await tap(bringMsg()!, bring.id)
+    expect(chat().at(-1)?.body).toBe(NOT_LOADED.desktop)
+    expect(stored(line.id)?.choices?.map((c) => c.id)).toContain(bring.id)
+    expect(useMew.getState().captures).toEqual([])
+    h.shellOut = false
+    await relaunch()
+    await tap(bringMsg()!, bring.id)
+    expect(useMew.getState().captures.map((c) => c.title)).toEqual(['Call the dentist'])
   })
 })

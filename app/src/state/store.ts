@@ -210,6 +210,7 @@ import {
   backupPath,
   brainEndpoint,
   brainStatus,
+  desktopShellLoaded,
   desktopShellReady,
   isTauri,
   latestBackupDate,
@@ -646,7 +647,8 @@ function printsChanged(then: Record<string, string>, now: Record<string, string>
 /** The snapshot `id` names, or null when it is gone (a reload on the web,
     or a later restore replaced it). A snapshot is the backup shape, plus its
     id and the brain ledger's times then (null while brain records were
-    off); `held` is the one this session holds. */
+    off); `held` is the one this session holds. While the desktop side is not
+    in, the read rejects with the reload line: nothing is gone then (PERF 6). */
 async function snapshotFor(
   id: string,
   held: { id: string; json: string } | null,
@@ -2611,6 +2613,18 @@ export const useMew = create<MewState>((set, get) => {
     return `Putting it back sets aside what changed here since the restore${what ? `: ${what}` : ''}. I keep a copy of that first${where}, and one tap brings it back.`
   }
 
+  /** PERF 6: a way back MEW could not read stays as it is: the chip, a
+      planned put-back, the copy on disk. A tap says what brings it (the
+      reload line, when the desktop side is not in), and the next tap or the
+      next start reads it again. */
+  const UNREAD = Symbol('unread')
+  function keptUnread(err: unknown, said = true): typeof UNREAD {
+    if (said && err instanceof Error && err.message === NOT_LOADED.desktop)
+      get().noteNotLoaded(NOT_LOADED.desktop)
+    else log.warn('restore/snapshot', { note: 'the way back stays; it is read again' }, err)
+    return UNREAD
+  }
+
   /** A put-back chip whose snapshot is gone is no longer offered. */
   function dropPutBackChip(msgId: string) {
     const msg = get().chat.find((m) => m.id === msgId)
@@ -2628,7 +2642,8 @@ export const useMew = create<MewState>((set, get) => {
   function putBack(msgId: string, id: string, confirmed = false): Promise<void> {
     puttingBack ??= (async () => {
       try {
-        const snap = await snapshotFor(id, get().restoreSnapshot)
+        const snap = await snapshotFor(id, get().restoreSnapshot).catch(keptUnread)
+        if (snap === UNREAD) return
         if (!snap) return dropPutBackChip(msgId)
         const aside = setAsideSince(snap)
         const changed = !aside || aside.blocks + aside.captures + aside.chat + aside.memory > 0
@@ -2709,7 +2724,8 @@ export const useMew = create<MewState>((set, get) => {
   /** A tap on "bring it back": what a put-back set aside comes back as a
       restore of that copy, with its own line and its own way back. */
   async function bringBack(msgId: string, id: string) {
-    const snap = await snapshotFor(id, get().putBackSnapshot, 'put-back')
+    const snap = await snapshotFor(id, get().putBackSnapshot, 'put-back').catch(keptUnread)
+    if (snap === UNREAD) return
     if (!snap) return dropPutBackChip(msgId)
     await restoreFrom(
       snap.json,
@@ -2825,7 +2841,9 @@ export const useMew = create<MewState>((set, get) => {
 
   /** At start: a put-back cut off partway is finished; one whose snapshot
       is gone (a reload on the web before it was imported) lets the restore
-      stand. Chips whose snapshot is gone are no longer offered. */
+      stand. Chips whose snapshot is gone are no longer offered. A snapshot
+      that did not read (the desktop side not in: hydrate says the reload
+      line once) keeps its chip and its put-back for the next start. */
   async function resumePutBack() {
     for (const m of get().chat) {
       if (!m.choices || !choicesActive(get().chat, m)) continue
@@ -2837,8 +2855,11 @@ export const useMew = create<MewState>((set, get) => {
             : chip.id.startsWith(PUT_BACK)
               ? ([PUT_BACK, get().restoreSnapshot, 'restore'] as const)
               : [null, null, null]
-        if (prefix && !(await snapshotFor(chip.id.slice(prefix.length), held, which)))
-          dropPutBackChip(m.id)
+        if (!prefix) continue
+        const snap = await snapshotFor(chip.id.slice(prefix.length), held, which).catch(
+          (err: unknown) => keptUnread(err, false)
+        )
+        if (!snap) dropPutBackChip(m.id)
       }
     }
     if (puttingBack || !brainRecordsOn()) return
@@ -2855,10 +2876,12 @@ export const useMew = create<MewState>((set, get) => {
             return await records.dropPutBack()
           }
         }
+        /* what the put-back set aside is offered back, as its tap offers it;
+           read before the put-back is marked finished, so a copy that did
+           not read leaves it for the next start to finish and offer */
+        const aside = await setAsideCopy(p.id)
         await records.finishPutBack()
         get().tick()
-        /* what the put-back set aside is offered back, as its tap offers it */
-        const aside = await setAsideCopy(p.id)
         post([
           aside
             ? choicesMsg(putBackLine(true, aside.at), [bringBackChoice(aside.id)])
@@ -10109,6 +10132,19 @@ export const useMew = create<MewState>((set, get) => {
 
       const accept = () => logOutcome(msg.nudgeType!, 'accepted')
       const decline = () => logOutcome(msg.nudgeType!, 'declined')
+
+      /* PERF 6: the restore offer's "bring it back" and "try again now" read
+         the file through the desktop side, so the tap asks for it first and
+         then goes on. When it does not arrive, MEW has not tried the file:
+         the offer stays open as it is and the reload line says what brings
+         it. "start fresh" keeps the file whatever the disk answers, and its
+         line says so, so it goes ahead */
+      if (msg.nudgeType === 'restore' && actionId !== 'decline' && !desktopShellLoaded()) {
+        void desktopShellReady().then((ok) =>
+          ok ? get().nudgeAction(msgId, actionId) : get().noteNotLoaded(NOT_LOADED.desktop)
+        )
+        return
+      }
 
       /* the two notification quick-actions (#305), routed through the doors the
          checkbox and a move already use — never a second mutation path, so a

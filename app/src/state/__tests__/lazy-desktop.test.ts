@@ -252,7 +252,6 @@ describe('PERF 6 — the desktop calls, cold, inside the shell', () => {
     await expect(d.writeBackup('{}')).resolves.toBeUndefined()
     await expect(d.writeSafetyBackup(async () => '{}')).resolves.toBe(false)
     await expect(d.writeRestoreSnapshot('{}')).resolves.toBe(false)
-    await expect(d.readRestoreSnapshot()).resolves.toBeNull()
     await expect(d.keepBackup('{}')).resolves.toBeNull()
     await expect(d.hasBackup()).resolves.toBe(true)
     await expect(d.readBackup()).resolves.toBeNull()
@@ -264,8 +263,12 @@ describe('PERF 6 — the desktop calls, cold, inside the shell', () => {
     await expect(d.setCaptureHotkey('CmdOrCtrl+Shift+Space')).resolves.toBe(true)
     await expect(d.updateTray('idle', 'MEW')).resolves.toBeUndefined()
     await expect(d.setMcpServerEnabled(true)).resolves.toBeNull()
-    /* a call that passes the shell's error on rejects with the reload line */
+    /* a call that passes the shell's error on rejects with the reload line,
+       and so does a read whose empty answer would mean "there is none" (a
+       way back gone): the caller keeps what it holds */
     const refused = [
+      d.readRestoreSnapshot(),
+      d.readRestoreSnapshot('put-back'),
       d.oauthLoopback(() => 'https://example.org'),
       d.applyUpdate(),
       d.mcpRespond('1', reply),
@@ -291,6 +294,80 @@ describe('PERF 6 — the desktop calls, cold, inside the shell', () => {
     chunk.failing = false
     await expect(d.readBackup()).resolves.toBe(THEIR_WEEK)
     expect(chunk.loads).toBe(asked + 1)
+  })
+
+  it('a listener asked for while the chunk did not arrive is added when a later call brings it; one removed before then is not', async () => {
+    const shell = fakeShell({ [BACKUP]: THEIR_WEEK })
+    vi.stubGlobal('window', shell.win)
+    const d: Desktop = await import('../../adapters/desktop')
+    chunk.failing = true
+    const tray: string[] = []
+    d.onTrayAction((action) => tray.push(action))
+    const offExit = d.onClaudeExit(() => {})
+    await expect(d.desktopShellReady()).resolves.toBe(false)
+    expect(shell.listeners.size).toBe(0)
+    offExit()
+    /* any later call's load brings them in */
+    chunk.failing = false
+    await expect(d.readBackup()).resolves.toBe(THEIR_WEEK)
+    await settle()
+    expect(shell.listeners.has('mew://claude-exit')).toBe(false)
+    shell.listeners.get('mew://tray')!({ payload: 'quick-capture' })
+    expect(tray).toEqual(['quick-capture'])
+    /* added once: a further load adds nothing twice */
+    await expect(d.hasBackup()).resolves.toBe(true)
+    expect([...shell.listeners.keys()].filter((k) => k === 'mew://tray')).toHaveLength(1)
+  })
+
+  it("the restore offer's taps, without them: the reload line, the offer open as it is, the file untried; once they load, the same tap acts", async () => {
+    const backup = JSON.stringify({ blocks: [], captures: [], chat: [], memory: [] })
+    const shell = fakeShell({ [BACKUP]: backup })
+    vi.stubGlobal('window', shell.win)
+    const offer = (id: string, retry: boolean) => ({
+      id,
+      role: 'nudge',
+      body: retry
+        ? 'Documents/MEW/mew-backup.json did not open just now; I try it again at the next start.'
+        : 'found a backup from earlier in Documents/MEW — want me to bring it back?',
+      ts: AT.getTime() - 60_000,
+      nudgeType: 'restore',
+      nudgeLabel: 'backup found',
+      actions: retry
+        ? [{ id: 'retry', label: 'try again now', kind: 'primary' }]
+        : [
+            { id: 'accept', label: 'bring it back', kind: 'primary' },
+            { id: 'decline', label: 'start fresh', kind: 'secondary' },
+          ],
+    })
+    fakeDb.chat.set('retry-offer', offer('retry-offer', true))
+    fakeDb.chat.set('restore-offer', {
+      ...offer('restore-offer', false),
+      ts: AT.getTime() - 30_000,
+    })
+    chunk.failing = true
+    const { useMew }: Store = await import('../store')
+    await useMew.getState().hydrate()
+    const chat = () => useMew.getState().chat
+    const open = (id: string) => !chat().find((m) => m.id === id)?.resolved
+    for (const [id, action] of [
+      ['restore-offer', 'accept'],
+      ['retry-offer', 'retry'],
+    ]) {
+      const loads = chunk.loads
+      useMew.getState().nudgeAction(id, action)
+      await vi.waitFor(() => expect(chunk.loads).toBeGreaterThan(loads))
+      await settle()
+      expect(open(id), id).toBe(true)
+      expect(chat().at(-1)?.body, id).toBe(NOT_LOADED.desktop)
+      expect(chat().filter((m) => /did not open just now, so/.test(m.body))).toEqual([])
+    }
+    expect(shell.written).toEqual([])
+    expect(shell.disk.get(BACKUP)).toBe(backup)
+    /* the desktop side arrives with the next tap: the file is read and restored */
+    chunk.failing = false
+    useMew.getState().nudgeAction('restore-offer', 'accept')
+    await vi.waitFor(() => expect(chat().at(-1)?.body).toMatch(/^Restored/))
+    expect(open('restore-offer')).toBe(false)
   })
 
   it('a desktop start without them: the reload line with the chip, the backup on disk held as it is, and the next start offers it', async () => {
