@@ -587,3 +587,98 @@
 .focus-threads:empty {
   display: none;
 }
+
+/* ── VIEW 5: ghost previews ──────────────────────────────────────────────
+   The day an option would make, while it is pointed at. A ghost reads as "not
+   yet": a dashed outline or a dashed arc in its block's colour, on a lighter
+   tint. Text in a ghost keeps the theme's own ink (4.5:1 or better); only the
+   tint and the dashes say "not yet". Opacity animates, nothing else. */
+@keyframes focus-ghost-in {
+  from {
+    opacity: 0;
+  }
+}
+.focus-dial-ghosts {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  overflow: visible;
+  pointer-events: none;
+}
+.focus-ghost-arc {
+  fill: none;
+  stroke-width: 7;
+  stroke-linecap: round;
+  stroke-dasharray: 10 7;
+  opacity: 0.7;
+  animation: focus-ghost-in 0.16s ease;
+}
+.focus-ghost-arc.work {
+  stroke: var(--ice);
+}
+.focus-ghost-arc.life {
+  stroke: var(--teal);
+}
+.focus-ghost-arc.range {
+  stroke-dasharray: 2 6;
+}
+.focus-ghost-arc.from,
+.focus-ghost-arc.remove {
+  stroke-dasharray: 3 7;
+  opacity: 0.34;
+}
+.focus-ghost-arc.touch {
+  stroke-width: 13;
+  stroke-dasharray: none;
+  opacity: 0.3;
+}
+.focus-ghost-label {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 11px;
+  font-weight: 600;
+  fill: var(--ink);
+  paint-order: stroke;
+  stroke: var(--panel);
+  stroke-width: 4px;
+  stroke-linejoin: round;
+  animation: focus-ghost-in 0.16s ease;
+}
+.focus-row.ghost {
+  background: linear-gradient(90deg, var(--row-soft), transparent 70%);
+  outline: 1px dashed var(--row-accent);
+  outline-offset: -1px;
+  animation: focus-ghost-in 0.16s ease;
+}
+.focus-row.ghost-remove .focus-row-title {
+  text-decoration: line-through;
+}
+.focus-row.touched {
+  box-shadow: inset 0 0 0 1px var(--row-accent);
+}
+.focus-row.touched .focus-row-hit {
+  grid-template-columns: max-content minmax(0, 1fr) max-content max-content;
+}
+.focus-row-touch {
+  padding: 2px 7px;
+  border-radius: 999px;
+  border: 1px dashed var(--row-accent);
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 10px;
+  font-weight: 600;
+  white-space: nowrap;
+  color: var(--ink);
+}
+.focus-preview {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 10px;
+  animation: focus-ghost-in 0.16s ease;
+}
+.focus-preview-item {
+  padding: 3px 8px;
+  border-radius: 9px;
+  border: 1px dashed var(--line2);
+  font-size: 12px;
+  color: var(--ink);
+}
