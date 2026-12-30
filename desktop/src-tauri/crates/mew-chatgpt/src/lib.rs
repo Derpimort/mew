@@ -19,6 +19,9 @@ const RESOURCE: &str = "https://api.openai.com/v1";
 const SCOPES: &str =
     "openid profile email offline_access resource.invoke chatgpt.tokens.use.direct";
 const PLAN_SCOPE: &str = "chatgpt.tokens.use.direct";
+/// How long a sign-out's answer waits for OpenAI to confirm the revoke (SEC 7). The saved
+/// sign-in is gone before the revoke starts.
+const REVOKE_WAIT: Duration = Duration::from_secs(3);
 
 #[derive(Clone)]
 pub struct Endpoints {

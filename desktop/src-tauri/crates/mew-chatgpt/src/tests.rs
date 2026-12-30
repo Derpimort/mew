@@ -328,6 +328,70 @@ async fn sign_out_revokes_and_removes_the_stored_secret() {
     assert!(service.access_token().await.unwrap().is_none());
 }
 
+/// SEC 7: a revoke endpoint that takes the request and never answers holds the sign-out's
+/// answer for `REVOKE_WAIT` (3 s) and no longer, under the client's own 30 s bound. The
+/// answer says the revoke is not confirmed and the saved sign-in is gone. After the answer
+/// the revoke is still waiting on its connection: it goes on in the background.
+#[tokio::test]
+async fn a_sign_out_answers_within_its_wait_when_the_revoke_never_answers() {
+    let server = mock_server(false).await;
+    let silent = tokio::net::TcpListener::bind(("127.0.0.1", 0))
+        .await
+        .unwrap();
+    let mut endpoints = server.endpoints.clone();
+    endpoints.revoke = format!("http://{}/revoke", silent.local_addr().unwrap());
+    let store = Arc::new(MemoryStore::default());
+    let service = ChatGptService::with_endpoints(
+        store.clone(),
+        "urn:uuid:00000000-0000-4000-8000-000000000000".into(),
+        endpoints,
+    );
+    exchange(&service).await;
+    let accepting = tokio::spawn(async move { silent.accept().await.unwrap().0 });
+    let asked = std::time::Instant::now();
+    let signed_out = tokio::time::timeout(Duration::from_secs(4), service.sign_out())
+        .await
+        .expect("the sign-out returns within 4 s while the revoke never answers")
+        .unwrap();
+    let waited = asked.elapsed();
+    assert!(!signed_out.remote_revoked);
+    assert!(
+        waited >= REVOKE_WAIT,
+        "the answer waits for the revoke first: {waited:?}"
+    );
+    assert!(store.load().unwrap().is_none());
+    assert!(service.status().unwrap().is_none());
+    assert!(service.access_token().await.unwrap().is_none());
+    let connection = tokio::time::timeout(Duration::from_secs(1), accepting)
+        .await
+        .expect("the revoke reached the endpoint")
+        .unwrap();
+    let mut request = Vec::new();
+    let mut buffer = [0u8; 4096];
+    /* the request is read; then half a second with nothing to read means the revoke is
+       still waiting on an open connection, and an end of stream means it was dropped */
+    let still_open = loop {
+        match tokio::time::timeout(Duration::from_millis(500), connection.readable()).await {
+            Err(_) => break true,
+            Ok(Err(_)) => break false,
+            Ok(Ok(())) => match connection.try_read(&mut buffer) {
+                Ok(0) => break false,
+                Ok(read) => request.extend_from_slice(&buffer[..read]),
+                Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => continue,
+                Err(_) => break false,
+            },
+        }
+    };
+    assert!(
+        String::from_utf8_lossy(&request).contains("token_type_hint=refresh_token"),
+        "the revoke sent the saved refresh credential"
+    );
+    assert!(
+        still_open,
+        "the revoke still waits for its answer after the sign-out returned"
+    );
+}
+
 /// SEC 7: sign-out is the last word and never waits. A renewal is held at a token endpoint
 /// that does not answer, under the client's own 30 s bound. The sign-out returns within a
 /// second and leaves no credential; released after it, the renewal saves nothing, hands
