@@ -239,6 +239,29 @@ describe('task 161: "add gym every wednesday at 7am" makes the weekly series, wi
     expect(new Set(gyms().map((b) => b.recurringBlockId)).size).toBe(1)
   })
 
+  /* reviewer-gate r5 (Y1): the tap takes back what is still open, as a
+     series removal does; an occurrence already done stays as it is */
+  it('the chip takes back only what is still open: two Wednesdays already done stay done, and the line says so', async () => {
+    await boot()
+    await say('add gym every wednesday at 7am')
+    const byDay = (bs: readonly Block[]) => [...bs].sort((a, b) => a.dayKey.localeCompare(b.dayKey))
+    const made = byDay(gyms())
+    const done = [made[1], made[2]]
+    for (const b of done) useMew.getState().toggleComplete(b.id)
+    await pickOneDay()
+    expect(byDay(gyms()).map((b) => [b.dayKey, b.status, b.recurringBlockId ?? null])).toEqual([
+      ['2026-06-17', 'open', null],
+      ['2026-06-24', 'done', made[1].recurringBlockId],
+      ['2026-07-01', 'done', made[2].recurringBlockId],
+    ])
+    expect(byDay(gyms(stored())).map((b) => b.id)).toEqual(made.slice(0, 3).map((b) => b.id))
+    expect(said().body).toMatch(
+      new RegExp(
+        `^Gym is held [^;]+ on its own; the rest of the series \\(${made.length - 3} blocks\\) is taken back, and the 2 already done stay as they are\\.$`
+      )
+    )
+  })
+
   it('a bound it reads ends the series at once: "for 4 weeks" is four Wednesdays, and "this week" ends on Sunday', async () => {
     await boot()
     await say('add gym every wed at 7am for 4 weeks')
