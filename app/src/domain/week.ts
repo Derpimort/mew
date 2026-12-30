@@ -57,7 +57,8 @@ export function blocksByDay(blocks: readonly Block[]): Map<string, Block[]> {
     if (day) day.push(b)
     else days.set(b.dayKey, [b])
   }
-  for (const day of days.values()) day.sort((a, b) => a.startMin - b.startMin || a.endMin - b.endMin)
+  for (const day of days.values())
+    day.sort((a, b) => a.startMin - b.startMin || a.endMin - b.endMin)
   return days
 }
 
