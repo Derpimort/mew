@@ -235,6 +235,30 @@ export interface BrainSync {
     refs: StateRef[],
     opts?: { ifChanged?: boolean; rows?: readonly MemoryEvent[] }
   ): Promise<number | null>
+  /** MEMORY S6b: the ledger's retire and change times now, kept with a
+      restore's snapshot (empty while the switch is off). */
+  times(): Promise<LedgerTimes>
+  /** MEMORY S6b: plan putting back snapshot `id`, whose local copy is
+      `before` and whose ledger times are `times`; kept until it is done. */
+  planPutBack(id: string, before: readonly MemoryEvent[], times: LedgerTimes): Promise<void>
+  /** the snapshot is imported: only the ledger's part is left */
+  putBackImported(): Promise<void>
+  /** a planned put-back whose snapshot is gone (a reload on the web): true,
+      and marked imported, when local memory is the snapshot's, so its import
+      landed before the reload */
+  putBackLanded(): Promise<boolean>
+  /** the put-back under way, or null */
+  putBackState(): Promise<{ id: string; stage: 'planned' | 'imported' } | null>
+  /** finish a put-back whose snapshot is imported, then send */
+  finishPutBack(): Promise<void>
+  /** let go of a put-back that cannot be finished (its snapshot is gone) */
+  dropPutBack(): Promise<void>
+}
+
+/** The ledger's retire and change times (MEMORY S6b), by refId. */
+export interface LedgerTimes {
+  changed: Record<string, number>
+  retired: Record<string, number>
 }
 
 /* MEMORY S6: where memory stands, for Settings; null until the outbox has
@@ -294,6 +318,13 @@ export function createBrainSync(deps: BrainSyncDeps): BrainSync {
       if (!(await deps.brain.getPage(META_SLUG))?.body) return null
       return (await load()).offWrite(refs, opts)
     },
+    times: async () => (recordsOn ? (await load()).times() : { changed: {}, retired: {} }),
+    planPutBack: async (id, before, times) => (await load()).planPutBack(id, before, times),
+    putBackImported: async () => (await load()).putBackImported(),
+    putBackLanded: async () => (await load()).putBackLanded(),
+    putBackState: async () => (recordsOn ? (await load()).putBackState() : null),
+    finishPutBack: async () => (await load()).finishPutBack(),
+    dropPutBack: async () => (await load()).dropPutBack(),
     observe() {
       /* off, a loaded outbox still hears it, so switching on boots afresh */
       if (!recordsOn) return outbox?.observe()

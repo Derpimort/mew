@@ -407,6 +407,70 @@ const result = {
   ).toFixed(1),
   pageErrors: errors,
 }
+/* Resizing across the layout thresholds (VIEW 4): each step may switch the
+   layout once and must settle there. A mode or arrangement that flips more than
+   once in a step is the jump the slice forbids. Layouts, long tasks and script
+   time are reported per step and in total. */
+await page.evaluate(() => {
+  window.__mewFocusFlips = []
+  new MutationObserver((records) => {
+    for (const record of records) window.__mewFocusFlips.push(record.attributeName)
+  }).observe(document.querySelector('.focus-view'), {
+    attributes: true,
+    attributeFilter: ['data-mode', 'data-arrangement', 'data-minimised'],
+  })
+})
+const resizeBefore = await cdp.send('Performance.getMetrics')
+const resizeTaskStart = await page.evaluate(() => window.__mewFocusPerf.longTasks.length)
+const resizeSteps = []
+for (const [width, height] of [
+  [960, 1080],
+  [800, 600],
+  [520, 360],
+  [1100, 740],
+  [1920, 1080],
+  [1280, 720],
+  [1440, 900],
+]) {
+  const stepBefore = await cdp.send('Performance.getMetrics')
+  const stepTaskStart = await page.evaluate(() => {
+    window.__mewFocusFlips = []
+    return window.__mewFocusPerf.longTasks.length
+  })
+  await page.setViewportSize({ width, height })
+  await page.waitForTimeout(300)
+  const stepAfter = await cdp.send('Performance.getMetrics')
+  const step = await page.evaluate((taskStart) => {
+    const view = document.querySelector('.focus-view')
+    return {
+      shows: `${view.dataset.mode}/${view.dataset.arrangement}${view.dataset.minimised === 'true' ? '/minimised' : ''}`,
+      flips: window.__mewFocusFlips,
+      longTasks: window.__mewFocusPerf.longTasks.slice(taskStart),
+    }
+  }, stepTaskStart)
+  for (const attribute of ['data-mode', 'data-arrangement', 'data-minimised']) {
+    const changes = step.flips.filter((name) => name === attribute).length
+    if (changes > 1)
+      throw new Error(`resize to ${width}x${height}: ${attribute} changed ${changes} times`)
+  }
+  resizeSteps.push({
+    viewport: `${width}x${height}`,
+    shows: step.shows,
+    layouts: metric(stepAfter, 'LayoutCount') - metric(stepBefore, 'LayoutCount'),
+    longestTaskMs: Math.max(0, ...step.longTasks).toFixed(1),
+  })
+}
+const resizeAfter = await cdp.send('Performance.getMetrics')
+const resizeTasks = await page.evaluate(() => window.__mewFocusPerf.longTasks)
+result.resize = {
+  steps: resizeSteps,
+  layouts: metric(resizeAfter, 'LayoutCount') - metric(resizeBefore, 'LayoutCount'),
+  longTasksOver16Ms: resizeTasks.slice(resizeTaskStart).filter((duration) => duration > 16).length,
+  scriptMs: (
+    (metric(resizeAfter, 'ScriptDuration') - metric(resizeBefore, 'ScriptDuration')) *
+    1000
+  ).toFixed(1),
+}
 console.log(JSON.stringify(result, null, 2))
 await csp.assertNone('the hover sweep')
 if (controlDialCommits === 0) throw new Error('dial-commit positive control did not register')

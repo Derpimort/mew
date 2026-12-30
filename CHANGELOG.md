@@ -86,6 +86,9 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   sets the day at once and keeps the other shapes one tap away, with or without a model key. The
   meals and breather MEW used to place on its own each morning now come as this proposal and land
   on your tap.
+- Focus offers auto, dial, list and panel modes on the device, down to a minimised panel strip. Rows open the
+  same block actions by mouse or keyboard, the loose threads stay at hand in every mode, and at narrow widths
+  the chat column folds behind a toggle that counts MEW's new messages.
 
 ### Changed
 
@@ -131,6 +134,17 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   general searches, up to three a turn, and lists the pages under the reply. The card offers its
   models once Claude Code is ready, says where to install it and which command updates it or signs
   it in, and checks again when you come back to MEW.
+- A restore now keeps a way back. MEW saves your data as it is just before it imports a backup (on
+  the desktop to Documents/MEW/mew-backup-before-restore.json, replaced by the next restore; in the
+  browser until a reload), and one tap on "put it back" returns your data and your brain's pages to
+  how they stood, and the next sync keeps them that way. The chip stays ready while you keep
+  chatting, and typing "put it back" or "undo the restore" does the same. Another device's history
+  in that backup stays whole: each device decides about its own events. When anything changed
+  since the restore, the tap says what it would set aside and takes one more tap; it keeps a copy
+  of that first (on the desktop in Documents/MEW/mew-backup-before-put-back.json; in the browser
+  while the tab stays open), and one tap brings it back and says what came back. A file that is not
+  a backup leaves everything as it was, the way back included, and MEW says so in one line. A
+  put-back cut off partway finishes on the next tap or the next start.
 - MEW's instructions to the model, the description of every action it can take, and the answers
   actions hand back now say what to do rather than what to avoid: "I'm looking for "deck" to move —
   say it the way it reads on the week?" where it used to report a miss, and "Read-only" on every
@@ -164,6 +178,14 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   copy. "Start fresh" keeps it the same way, and your brain gets none of the demo's history. A
   backup that does not open at first (a cloud file still offline) stays as it is, with "try again
   now" one tap away, and MEW offers it as soon as it opens.
+- Every Settings switch now tells a screen reader what it switches, by the title written beside it, and
+  each choice such as My key / My plan says which option is chosen. Settings
+  stacks into one column on a narrow window, so every card shows whole, and a row whose controls
+  don't fit beside its text (the Brain row with My gbrain chosen) puts them on their own line
+  inside its card. In the Week view, the Focus/Week switch and the inbox and settings links share
+  one row, and on a window shorter than the week the week starts below that row and scrolls, so
+  the row stays clear of every day header from 1366x768 up. In Pet white, the labels a hovered
+  dial shows are solid, so they read at 4.6:1 or better instead of 2.4:1.
 - Switching "Where memory is kept" off and on again keeps every rule in step with your brain. While
   it is off, a rule you change still reaches a brain MEW has moved into, now as the same page MEW
   keeps there, and a launch with nothing changed writes nothing, also past 30 rules. Before, those
@@ -188,6 +210,13 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
 - The main-bundle CI budget rises from 440 KB to 520 KB for v2026.12-rc2, making room for
   the planner, memory flip, plan access and Focus view. The next RC splits the planner into
   a chunk loaded after first paint and lowers the gate again.
+- MEW's first load is about 26 KB lighter. The calendar connection and its .ics reader, the
+  command palette, the weekly review and a new profile's sample week now load the first time
+  they are used. Keys typed while the palette is on its way land in it. A part cut off on its
+  way gets one chat line saying a reload brings it and what stays as it is, with a "reload
+  MEW" chip that finishes saving before it reloads; a new profile cut off from its sample
+  week starts on an empty page and gets the sample on a later start while the page is still
+  empty, settings kept.
 - Every option MEW offers in chat now carries a picture of what picking it would do to the week:
   the blocks it adds, moves, resizes or removes, the blocks it renames, retags or marks done, or a
   plain flag when MEW works the change out only once the option is picked, ready for the dial and
