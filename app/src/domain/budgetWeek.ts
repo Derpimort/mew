@@ -33,6 +33,16 @@ export interface BudgetWeek {
   }[]
   /** the line after plan's receipt: what the sessions reach */
   tail: string
+  /** the item as the week read it, for one block now beside it */
+  item: PlanItem
+}
+
+/** What the planner knows of an item's own length and window (the store's
+    resolveTaskSpec reads the owner's rules and history) */
+export interface ItemSpec {
+  durationMin?: number
+  window?: PlanItem['window']
+  windowFirm?: boolean
 }
 
 const DAY_MS = 86_400_000
@@ -51,10 +61,18 @@ const UNDO = '"undo that" takes all of it back.'
 export function budgetWeek(
   blocks: readonly Block[],
   budget: { match: string; spec: BudgetSpec },
-  item: PlanItem,
+  title: string,
+  tag: Tag,
+  own: ItemSpec,
   ctx: PlanCtx
 ): BudgetWeek | null {
   const { match, spec } = budget
+  const item: PlanItem = {
+    title,
+    tag,
+    durationMin: own.durationMin ?? 60,
+    ...(own.window != null ? { window: own.window, windowFirm: own.windowFirm } : {}),
+  }
   const week = weekKeys(fromDayKey(ctx.todayKey))
   const line = ledgerLine(blocks, match, spec, week, ctx.todayKey)
   const goal = spec.floor ?? spec.target
@@ -81,10 +99,12 @@ export function budgetWeek(
   if (!places.length)
     return {
       places,
+      item,
       tail: `The rest of this week is full: ${match} is ${amount(missing)} from ${yours}, and the week stays as it is.`,
     }
   return {
     places,
+    item,
     tail:
       got >= missing
         ? `With ${these(places.length)}, ${match} reaches ${yours} this week. ${UNDO}`
@@ -94,16 +114,18 @@ export function budgetWeek(
 
 /** One block now, the other option beside a budget's week: the item's own
     length at today's best free span, read on the week without the sessions
-    just placed. Null when today has no room left for it. */
+    just placed (`before` and `after` the week's placing). Null when today has
+    no room left for it. */
 export function budgetOneOffer(
-  blocks: readonly Block[],
-  placed: readonly Block[],
+  before: readonly Block[],
+  after: readonly Block[],
   item: PlanItem,
   ctx: PlanCtx
-): { body: string; label: string; preview: OptionPreview } | null {
+): { body: string; choice: { label: string; reply: string; preview: OptionPreview } } | null {
+  const was = new Set(before.map((b) => b.id))
+  const placed = after.filter((b) => !was.has(b.id))
+  const rest = after.filter((b) => was.has(b.id))
   if (!placed.length) return null
-  const ids = new Set(placed.map((b) => b.id))
-  const rest = blocks.filter((b) => !ids.has(b.id))
   const [slot] = scoreSlots(
     rest,
     {
@@ -124,11 +146,14 @@ export function budgetOneOffer(
   if (!slot) return null
   return {
     body: `One block now is the other option: ${item.title} today ${span(slot)}, in place of ${these(placed.length)}.`,
-    label: 'one block now',
-    preview: previewOf(ctx.todayKey, [
-      ...placed.map((b) => ghostOf('remove', b)),
-      addGhost(item.title, item.tag, slot),
-    ]),
+    choice: {
+      label: 'one block now',
+      reply: `add ${item.title} today`,
+      preview: previewOf(ctx.todayKey, [
+        ...placed.map((b) => ghostOf('remove', b)),
+        addGhost(item.title, item.tag, slot),
+      ]),
+    },
   }
 }
 

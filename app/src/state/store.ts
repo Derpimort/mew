@@ -4664,13 +4664,6 @@ export const useMew = create<MewState>((set, get) => {
     const todayKey = dayKey(now)
     const prefs = rulebookNow()
     const tag = placeTag(title, inferTag(title), prefs)
-    const { spec } = resolveTaskSpec(title, { tag }, prefs, histDurations(s), learnedRules(s))
-    const item = {
-      title,
-      tag,
-      durationMin: spec.durationMin ?? 60,
-      ...(spec.window != null ? { window: spec.window, windowFirm: spec.windowFirm } : {}),
-    }
     const ctx = {
       todayKey,
       nowMin: minOfDay(now),
@@ -4678,26 +4671,16 @@ export const useMew = create<MewState>((set, get) => {
       prefs,
       bufferMin: s.settings.meetingBufferMin ?? 0,
     }
-    const w = dayPlanner!.budgetWeek(s.blocks, budget, item, ctx)
+    const own = resolveTaskSpec(title, { tag }, prefs, histDurations(s), learnedRules(s)).spec
+    const w = dayPlanner!.budgetWeek(s.blocks, budget, title, tag, own, ctx)
     if (!w) return execPlanningContext({ reply: 'budgets', about: budget.match })
     if (!w.places.length) return w.tail
     snapshotForUndo()
-    const was = new Set(s.blocks.map((b) => b.id))
     const out = runChange('plan', { places: w.places, todayKey }, () =>
       execPlan({ places: w.places, frees: [] })
     )
-    const placed = get().blocks.filter((b) => !was.has(b.id))
-    const o = dayPlanner!.budgetOneOffer(get().blocks, placed, item, ctx)
-    if (o)
-      postOffer(
-        'alt',
-        [
-          choicesMsg(o.body, [
-            { id: BUDGET_ONE, label: o.label, reply: `add ${title} today`, preview: o.preview },
-          ]),
-        ],
-        pendingAltMsgs
-      )
+    const o = dayPlanner!.budgetOneOffer(s.blocks, get().blocks, w.item, ctx)
+    if (o) postOffer('alt', [choicesMsg(o.body, [{ ...o.choice, id: BUDGET_ONE }])], pendingAltMsgs)
     return `${out} ${w.tail}`
   }
 
