@@ -6697,6 +6697,9 @@ export const useMew = create<MewState>((set, get) => {
     return fitOffers(open, s.blocks, livedMemory(s), new Date(s.nowMs), {
       energyFit: s.settings.energyFit !== 'off',
       hours: plannableOf(s.settings), // #22
+      /* task 83: the rulebook a typed ask reads, so "place it" keeps it */
+      prefs: activePrefsFrom(s.memory, brainOn() ? brainPrefs : null),
+      bufferMin: s.settings.meetingBufferMin ?? 0,
     })
   }
 
