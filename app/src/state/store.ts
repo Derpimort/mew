@@ -3197,7 +3197,10 @@ export const useMew = create<MewState>((set, get) => {
   async function readStored() {
     const turn = seatTurn
     const loaded = await storage.load()
-    const chatTotal = await storage.countChat().catch(() => loaded.chat.length)
+    /* PERF 10: the load says whether older chat waits, as at a start */
+    const chatHasEarlier =
+      loaded.chatHasEarlier ??
+      (await storage.countChat().catch(() => loaded.chat.length)) > loaded.chat.length
     /* this tab took the profile while it read: what the writer loaded
        stands, and a write from this read would put back what it missed */
     if (!following || turn !== seatTurn) return
@@ -3206,7 +3209,7 @@ export const useMew = create<MewState>((set, get) => {
       blocks: loaded.blocks,
       captures: loaded.captures,
       chat: loaded.chat,
-      chatHasEarlier: chatTotal > loaded.chat.length,
+      chatHasEarlier,
       memory: loaded.memory,
       settings,
       engine: { lastFired: { ...(settings.nudgeLastFired ?? {}) }, lastDriftBlockId: null },
