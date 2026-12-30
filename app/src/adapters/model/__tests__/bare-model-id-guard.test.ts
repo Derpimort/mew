@@ -10,7 +10,8 @@
      · every call that takes a model passes one `buildModel` made, either
        directly or through a `const` set from it, whose name nothing else in
        the file declares (no second const, let, parameter or destructured
-       binding), so the name at the call can only mean such a const;
+       binding), so the name at the call can only mean such a const, or
+       a wrapLanguageModel call, whose own model is read the same way;
      · nothing takes the SDK through import('ai'), past the import scan;
      · `buildModel` is typed to return a provider's model and never a string
        (`ProviderModel`, `Exclude<LanguageModel, string>`), so the compiler
@@ -201,9 +202,18 @@ function bareModelIds(rel: string, text: string): string[] {
           : ts.isPropertyAssignment(prop)
             ? prop.initializer
             : undefined
+        /* a model wrapped in middleware is the model it wraps: the wrap's own
+           call is read here as well, for the model it takes */
+        const wrapped =
+          !!value &&
+          ts.isCallExpression(value) &&
+          ts.isIdentifier(value.expression) &&
+          takers.get(value.expression.text) === 'wrapLanguageModel'
         const ok =
           !!value &&
-          (isBuildModelCall(value) || (ts.isIdentifier(value) && builtConsts.has(value.text)))
+          (isBuildModelCall(value) ||
+            (ts.isIdentifier(value) && builtConsts.has(value.text)) ||
+            wrapped)
         if (!ok)
           problems.push(
             `${call}: its model is ${value ? value.getText(sf) : prop.getText(sf)}, where it takes one buildModel made`
@@ -235,7 +245,7 @@ describe('no MEW source hands the AI SDK a bare model id string (PERF 4)', () =>
     /* the reader saw the adapter's call: a guard that reads nothing passes too */
     const adapter = readFileSync(path.join(SRC, 'adapters/model/aiAdapter.ts'), 'utf8')
     expect(bareModelIds('adapters/model/aiAdapter.ts', adapter)).toEqual([])
-    expect(adapter).toMatch(/\bstreamText\(\{\s*model,/)
+    expect(adapter).toMatch(/\bstreamText\(\{[^}]*?\bmodel: wrapLanguageModel\(\{\s*model,/)
   })
 
   describe('the reader names each slip', () => {
@@ -275,6 +285,25 @@ async function buildModel(spec: Spec): Promise<ProviderModel> {
         'a.ts:9 streamText: its model is spec.model, where it takes one buildModel made',
         'a.ts:10 streamText: its model is other, where it takes one buildModel made',
         'a.ts:11 streamText: its model is `${spec.model}`, where it takes one buildModel made',
+      ])
+    })
+
+    it('a model wrapped in middleware holds when the wrap takes one buildModel made, and fails when not', () => {
+      const wrap = `import { streamText, wrapLanguageModel } from 'ai'
+import type { LanguageModel } from 'ai'
+type ProviderModel = Exclude<LanguageModel, string>
+async function buildModel(spec: Spec): Promise<ProviderModel> {
+  return createAnthropic({ apiKey: spec.apiKey })(spec.model)
+}
+async function go(spec: Spec) {
+  const model = await buildModel(spec)
+  streamText({ model: wrapLanguageModel({ model, middleware: [] }), prompt: 'hi' })
+  streamText({ model: wrapLanguageModel({ model: 'gpt-4o', middleware: [] }), prompt: 'hi' })
+  streamText({ model: pick(spec), prompt: 'hi' })
+}`
+      expect(bareModelIds('a.ts', wrap)).toEqual([
+        "a.ts:10 wrapLanguageModel: its model is 'gpt-4o', where it takes one buildModel made",
+        'a.ts:11 streamText: its model is pick(spec), where it takes one buildModel made',
       ])
     })
 
@@ -339,9 +368,11 @@ export const s = simulateReadableStream`
     const lineOf = (text: string, needle: string) =>
       text.split('\n').findIndex((line) => line.includes(needle)) + 1
     const BUILT = 'const model = await buildModel(spec)'
-    const CALL = 'const result = streamText({'
-    const takesBuilt = (text: string, needle: string) =>
-      `${REL}:${lineOf(text, needle)} streamText: its model is model, where it takes one buildModel made`
+    /* the adapter hands its model to wrapLanguageModel (the search watch),
+       and streamText takes the wrap */
+    const CALL = 'model: wrapLanguageModel({'
+    const takesBuilt = (text: string, needle: string, taker = 'streamText') =>
+      `${REL}:${lineOf(text, needle)} ${taker}: its model is model, where it takes one buildModel made`
     const declaredAgain = (text: string, needle: string) =>
       `${REL}:${lineOf(text, needle)} model is declared again here, where a const holds what buildModel made: give one of them another name`
 
@@ -358,7 +389,7 @@ export const s = simulateReadableStream`
 }`)
       expect(bareModelIds(REL, text)).toEqual([
         declaredAgain(text, "const model = 'gpt-4o'"),
-        takesBuilt(text, CALL),
+        takesBuilt(text, CALL, 'wrapLanguageModel'),
         takesBuilt(text, "return streamText({ model, prompt: 'hi' })"),
       ])
     })
@@ -370,7 +401,7 @@ export const s = simulateReadableStream`
 }`)
       expect(bareModelIds(REL, text)).toEqual([
         declaredAgain(text, "let model = 'gpt-4o'"),
-        takesBuilt(text, CALL),
+        takesBuilt(text, CALL, 'wrapLanguageModel'),
         takesBuilt(text, "return streamText({ model, prompt: 'hi' })"),
       ])
     })
@@ -381,7 +412,7 @@ export const s = simulateReadableStream`
 }`)
       expect(bareModelIds(REL, text)).toEqual([
         declaredAgain(text, 'export function slip(model: string)'),
-        takesBuilt(text, CALL),
+        takesBuilt(text, CALL, 'wrapLanguageModel'),
         takesBuilt(text, "return streamText({ model, prompt: 'hi' })"),
       ])
     })
@@ -393,7 +424,7 @@ export const s = simulateReadableStream`
 }`)
       expect(bareModelIds(REL, text)).toEqual([
         declaredAgain(text, 'const { model } = spec'),
-        takesBuilt(text, CALL),
+        takesBuilt(text, CALL, 'wrapLanguageModel'),
         takesBuilt(text, "return streamText({ model, prompt: 'hi' })"),
       ])
     })
@@ -401,7 +432,7 @@ export const s = simulateReadableStream`
     it("the adapter's own const made a let fails at its call", () => {
       const text = adapter.replace(BUILT, 'let model = await buildModel(spec)')
       expect(text).not.toBe(adapter)
-      expect(bareModelIds(REL, text)).toEqual([takesBuilt(text, CALL)])
+      expect(bareModelIds(REL, text)).toEqual([takesBuilt(text, CALL, 'wrapLanguageModel')])
     })
 
     it('a dynamic import of the SDK fails, as it escapes the import scan', () => {
