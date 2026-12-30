@@ -66,3 +66,48 @@ describe('weekly consolidation across nights', () => {
     expect(folded.kept[0].summary).toMatchObject({ completed: 2, deepMin: 60 })
   })
 })
+
+/* task 147: the sample week's history (DS-1's seed rows) is nobody's */
+describe("the sample week's history at the horizon", () => {
+  const row = (id: string, dayKey: string, extra: Partial<MemoryEvent> = {}): MemoryEvent => ({
+    id,
+    ts: 1,
+    kind: 'completed',
+    dayKey,
+    deep: true,
+    plannedMin: 30,
+    ...extra,
+  })
+
+  it("is let go with no summary: a week's numbers are the owner's rows alone", () => {
+    const rows = [
+      row('seed-a', '2026-03-24'),
+      row('seed-b', '2026-03-25', { kind: 'rolled' }),
+      row('seed-c', '2026-03-31'),
+      row('c1', '2026-03-25'),
+    ]
+    const out = consolidate(rows, new Date(2026, 5, 10), () => 'unused')
+    expect(out.summaries.map((e) => [e.id, e.summary])).toEqual([
+      [
+        'ws:2026-w13:local',
+        { completed: 1, rolled: 0, deepMin: 30, restKept: 0, restSkipped: 0, drifts: 0 },
+      ],
+    ])
+    expect(out.kept.map((e) => e.id)).toEqual(['ws:2026-w13:local'])
+    expect(out.removedIds.sort()).toEqual(['c1', 'seed-a', 'seed-b', 'seed-c'])
+  })
+
+  it('a week of demo rows alone makes no summary, and its rows still go', () => {
+    const out = consolidate([row('seed-a', '2026-03-24')], new Date(2026, 5, 10), () => 'unused')
+    expect(out).toEqual({ kept: [], removedIds: ['seed-a'], summaries: [] })
+  })
+
+  it('inside the horizon they stay, as every recent row does', () => {
+    const recent = row('seed-a', '2026-06-01')
+    expect(consolidate([recent], new Date(2026, 5, 10), () => 'unused')).toEqual({
+      kept: [recent],
+      removedIds: [],
+      summaries: [],
+    })
+  })
+})

@@ -60,7 +60,12 @@ export interface DayCtx {
   meals: Record<ScaffoldMealId, ScaffoldMealPlan> | null
   learned?: LearnedRule[]
   bufferMin?: number
+  /** a block's title in the proposal's lines, as written when absent. The model's
+      read passes one that quotes a calendar's title (SEC 5, outsideText.ts). */
+  title?: (b: Block) => string
 }
+
+const asWritten = (b: Block) => b.title
 
 /** One piece of the proposed day. */
 export interface DayPiece {
@@ -200,6 +205,7 @@ function resolve(
   const today = dayKey === ctx.todayKey
   const floor = today ? Math.ceil(ctx.nowMin / 5) * 5 : 0
   const weekend = ['sat', 'sun'].includes(dowOf(dayKey))
+  const named = ctx.title ?? asWritten
   const working: Block[] = [...blocks]
   const pieces: DayPiece[] = []
   const notes: PlacementNote[] = []
@@ -322,7 +328,7 @@ function resolve(
               b.endMin > at
           )
           .sort((a, b) => a.startMin - b.startMin)
-          .map((b) => `${b.title} holds ${fmtTime(b.startMin)}–${fmtTime(b.endMin)}`)
+          .map((b) => `${named(b)} holds ${fmtTime(b.startMin)}–${fmtTime(b.endMin)}`)
         notes.push({
           kind: 'window',
           text: `${m.title.toLowerCase()} sits at ${fmtTime(m.startMin)}, the nearest room to your ${fmtTime(at)}${by.length ? `; ${by.join(' and ')}` : ''}`,
@@ -346,7 +352,7 @@ function resolve(
     const s = nearest(free(), h.len, lo, ctx.hours.endMin - h.len, h.atMin)
     const room = s == null ? null : { start: s, end: s + h.len }
     waits.push(
-      `${h.match} needs ${spanText(h.len)} near ${fmtTime(h.atMin)}, and ${by ? `${by.title} holds ${fmtTime(by.startMin)}–${fmtTime(by.endMin)}` : 'the day is full there'}${room ? `; ${fmtTime(room.start)}–${fmtTime(room.end)} is the nearest room, one tap away` : ''}`
+      `${h.match} needs ${spanText(h.len)} near ${fmtTime(h.atMin)}, and ${by ? `${named(by)} holds ${fmtTime(by.startMin)}–${fmtTime(by.endMin)}` : 'the day is full there'}${room ? `; ${fmtTime(room.start)}–${fmtTime(room.end)} is the nearest room, one tap away` : ''}`
     )
     if (room)
       rooms.push({
@@ -504,7 +510,7 @@ export function proposeDay(
             )
             return {
               kind: 'window',
-              text: `${b.title} runs to ${fmtTime(b.endMin)}, ${spanText(b.endMin - stop)} past your ${fmtTime(stop)} stop${after.length ? `; ${after.map((x) => `${x.title.toLowerCase()} starts ${fmtTime(x.startMin)}`).join(', ')} after it` : ''}`,
+              text: `${(ctx.title ?? asWritten)(b)} runs to ${fmtTime(b.endMin)}, ${spanText(b.endMin - stop)} past your ${fmtTime(stop)} stop${after.length ? `; ${after.map((x) => `${x.title.toLowerCase()} starts ${fmtTime(x.startMin)}`).join(', ')} after it` : ''}`,
             }
           })
   /* why a standing time is held, for the store to say the first time
@@ -563,6 +569,9 @@ export function proposeDay(
 /* the pieces' one line lives in plannerTerms, which the store reads without
    loading this module (it loads lazily: the morning pass and propose_day) */
 export { piecesLine } from './plannerTerms'
+/* the mover and its way back (task 105) ride this chunk: hydrate loads it, and
+   the store reaches them through it alone */
+export * from './mover'
 export { habitFree, statedTimeTurns, usualStart } from './timeAsk'
 /* the store reads these through the loaded planner, so they stay off main */
 export { asPlannerPrefs, standingTimes, standingChange } from './standing'

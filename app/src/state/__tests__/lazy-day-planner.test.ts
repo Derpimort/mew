@@ -139,16 +139,135 @@ describe('PLANNER slice 6 — the day planner loads after first paint', () => {
     }
   })
 
+  it('the mover rides the planner chunk: with it out, a placement moves nothing and names what shares its time', async () => {
+    vi.doMock('../../domain/dayProposal', () => {
+      throw new Error('chunk load failed')
+    })
+    try {
+      const { useMew } = await coldStore(TUE(8, 31), true)
+      const lunch = {
+        id: 'lunch',
+        title: 'Lunch',
+        tag: 'private' as const,
+        dayKey: TODAY,
+        startMin: 12 * 60,
+        endMin: 12 * 60 + 45,
+        protected: false,
+        status: 'open' as const,
+        calendarRefs: [],
+        estimateSource: 'user' as const,
+      }
+      useMew.setState({ blocks: [lunch] })
+      await useMew.getState().speak('block 1h for report today at 12:00')
+      const s = useMew.getState()
+      /* task 105's cut: the lunch stays where it is, and the receipt says so */
+      expect(s.blocks.find((b) => b.id === 'lunch')).toMatchObject({ startMin: 12 * 60 })
+      expect(s.blocks.find((b) => b.title === 'report')).toMatchObject({ startMin: 12 * 60 })
+      const receipt = s.chat.filter((m) => m.role === 'mew').find((m) => /report/.test(m.body))
+      expect(receipt?.body).toContain('Lunch still shares that time')
+      expect(s.chat.some((m) => m.choices?.some((c) => c.id === 'drift-back'))).toBe(false)
+      /* task 105 round 1 (lazy-load rule 7): the line names the overlap and
+         that a reload brings the planner, with the "reload MEW" chip; it
+         gives no reason the mover never weighed */
+      const line =
+        'Lunch and report share 12:00–12:45 for now. The day planner is one reload away: reloading MEW brings it, and Lunch stays as it is.'
+      const reload = s.chat.find((m) => m.nudgeType === 'reload')
+      expect(reload?.body).toBe(line)
+      expect(reload?.actions?.map((a) => a.label)).toEqual(['reload MEW'])
+      expect(line).not.toMatch(NEGATION)
+      expect(s.chat.map((m) => m.body).join('\n')).not.toMatch(
+        /nearby slots|options for that overlap/
+      )
+      expect(s.chat.some((m) => m.choices?.some((c) => c.id === 'keep'))).toBe(false)
+    } finally {
+      vi.doUnmock('../../domain/dayProposal')
+    }
+  })
+
+  it("a drag's one message rides the planner chunk: with it out, the drag still says its move and offers the way back", async () => {
+    vi.doMock('../../domain/dayProposal', () => {
+      throw new Error('chunk load failed')
+    })
+    try {
+      const { useMew } = await coldStore(TUE(14), true)
+      const at = (h: number, m = 0) => h * 60 + m
+      const base = {
+        dayKey: TODAY,
+        status: 'open' as const,
+        calendarRefs: [],
+        estimateSource: 'user' as const,
+      }
+      useMew.setState({
+        blocks: [
+          {
+            ...base,
+            id: 'walk',
+            title: 'Walk',
+            tag: 'health',
+            startMin: at(16),
+            endMin: at(17),
+            protected: false,
+          },
+          {
+            ...base,
+            id: 'call',
+            title: 'Client call',
+            tag: 'work',
+            startMin: at(17),
+            endMin: at(18),
+            protected: true,
+          },
+        ],
+      })
+      const from = useMew.getState().chat.length
+      expect(useMew.getState().dragMove('walk', TODAY, at(17, 5))).toBe('moved')
+      await vi.dynamicImportSettled()
+      const said = useMew
+        .getState()
+        .chat.slice(from)
+        .filter((m) => m.role === 'mew')
+      /* the one message is the chunk's (domain/mover.ts); with it out, the
+         drag's receipt and its way back post as two lines, the way a typed
+         move's do, and the tap still puts it back */
+      expect(said).toHaveLength(2)
+      expect(said[0].body).toMatch(/^Moved — Walk now lives today at 17:05/)
+      expect(said[0].body).toContain('Putting it back at 16:00 is one tap away on screen.')
+      expect(said[1].choices?.map((c) => c.label)).toEqual(['put it back', 'keep it here'])
+      expect(useMew.getState().blocks.find((b) => b.id === 'walk')).toMatchObject({
+        startMin: at(17, 5),
+      })
+      await useMew.getState().pickChoice(said[1].id, 'back')
+      expect(useMew.getState().blocks.find((b) => b.id === 'walk')).toMatchObject({
+        startMin: at(16),
+      })
+    } finally {
+      vi.doUnmock('../../domain/dayProposal')
+    }
+  })
+
   /* task 96 (D-m2): the braindump's tasks go in before the reload line */
   it('a braindump while the planner chunk fails still lands each task or keeps it in the inbox', async () => {
     let failures = 1
+    /* the load the mock lets through, read in full */
+    let landed: Promise<unknown> | undefined
     vi.doMock('../../domain/dayProposal', async (importOriginal) => {
       if (failures-- > 0) throw new Error('chunk load failed')
-      return importOriginal()
+      landed = importOriginal()
+      return landed
     })
     try {
       const { useMew } = await coldStore(TUE(8, 0), true)
       await useMew.getState().speak('plan my day: paperwork 1h, call the bank')
+      /* the planner's next load (the mock lets it through) lands inside this
+         test, so the next one starts with nothing of it in flight: the real
+         module it reads in can still be on its way once the import settles,
+         so this waits for that too */
+      await vi.dynamicImportSettled()
+      await vi.waitFor(() =>
+        expect(landed, 'the braindump asks for the planner again').toBeDefined()
+      )
+      await landed
+      await vi.dynamicImportSettled()
       const said = useMew
         .getState()
         .chat.filter((m) => m.role === 'mew')
@@ -178,10 +297,10 @@ describe('PLANNER slice 6 — the day planner loads after first paint', () => {
       throw new Error('chunk load failed')
     })
     try {
-      /* a reload: the chat comes back, paperwork now sits on lunch, and
+      /* a reload: the chat comes back, report now sits on lunch, and
          this boot's planner chunk fails */
       const { useMew } = await coldStore(TUE(9, 0), true)
-      const paperwork = {
+      const report = {
         id: 'pw',
         title: 'Paperwork',
         tag: 'work' as const,
@@ -193,14 +312,14 @@ describe('PLANNER slice 6 — the day planner loads after first paint', () => {
         calendarRefs: [],
         estimateSource: 'user' as const,
       }
-      useMew.setState({ chat: [proposal], blocks: [paperwork] })
+      useMew.setState({ chat: [proposal], blocks: [report] })
       await useMew.getState().pickChoice(proposal.id, 'day-use')
       const said = useMew.getState().chat.filter((m) => m.role === 'mew')
       expect(said.at(-1)!.body).toBe(
         'Today changed since this shape was drawn. The day planner is one reload away: reloading MEW brings it, and today stays as it is.'
       )
       expect(said.at(-1)!.body).not.toMatch(NEGATION)
-      expect(useMew.getState().blocks).toEqual([paperwork])
+      expect(useMew.getState().blocks).toEqual([report])
     } finally {
       vi.doUnmock('../../domain/dayProposal')
     }
@@ -302,6 +421,81 @@ describe('PLANNER slice 6 — the day planner loads after first paint', () => {
       await useMew.getState().pickChoice(ask.id, both.id)
       expect(said()).toBe('Removed — Lunch (today 12:00), Lunch (today 13:00).')
       expect(lunch()).toEqual([])
+    } finally {
+      vi.doUnmock('../../domain/dayProposal')
+    }
+  })
+
+  it('while the planner chunk is out, a series clash chip kept across a restart stays live until the chunk lands (task 142)', async () => {
+    let fail = true
+    vi.doMock('../../domain/dayProposal', async (importOriginal) => {
+      if (fail) throw new Error('chunk load failed')
+      return importOriginal()
+    })
+    try {
+      const { useMew } = await coldStore(TUE(9, 0), true)
+      const mondays = ['2026-06-15', '2026-06-22', '2026-06-29']
+      const series = (id: string, title: string) =>
+        mondays.map((dayKey, i) => ({
+          id: `${id}-${i}`,
+          title,
+          tag: 'health' as const,
+          dayKey,
+          startMin: 18 * 60,
+          endMin: 19 * 60,
+          protected: false,
+          status: 'open' as const,
+          calendarRefs: [],
+          estimateSource: 'user' as const,
+          recurringBlockId: id,
+        }))
+      const gym = series('gym', 'Gym')
+      const call = series('call', 'Team call')
+      /* the offer as the last session left it in chat */
+      const offer = {
+        id: 'clash-offer',
+        role: 'mew' as const,
+        body: 'Gym shares 18:00–19:00 with Team call on 3 days. Mondays at 19:00 is free on all of them.',
+        ts: TUE(8, 50).getTime(),
+        choices: [
+          {
+            id: 'series-clash-gym',
+            label: 'Mondays at 19:00',
+            reply: 'move gym to 19:00 on those days',
+          },
+          { id: 'keep', label: 'keep them', reply: 'ok, keep them as they are' },
+        ],
+      }
+      useMew.setState({ blocks: [...gym, ...call], chat: [offer] })
+      const said = () =>
+        useMew
+          .getState()
+          .chat.filter((m) => m.role === 'mew')
+          .at(-1)!.body
+      const gymAt = () =>
+        useMew
+          .getState()
+          .blocks.filter((b) => b.recurringBlockId === 'gym')
+          .map((b) => b.startMin)
+      const chip = () =>
+        useMew
+          .getState()
+          .chat.find((m) => m.id === offer.id)!
+          .choices!.find((c) => c.id === 'series-clash-gym')!
+      /* the tap tries the load; while it fails, the reload line, the week as
+         it is, and the chip live */
+      await useMew.getState().pickChoice(offer.id, 'series-clash-gym')
+      expect(said()).toBe(
+        'The day planner is one reload away: reloading MEW brings it, and the week stays as it is.'
+      )
+      expect(gymAt()).toEqual([18 * 60, 18 * 60, 18 * 60])
+      expect(chip().picked).toBeFalsy()
+      /* once the chunk can land, the same tap loads it and moves the series */
+      fail = false
+      await useMew.getState().pickChoice(offer.id, 'series-clash-gym')
+      expect(said()).toMatch(/^Moved — Gym to 19:00–20:00/)
+      expect(gymAt()).toEqual([19 * 60, 19 * 60, 19 * 60])
+      expect(chip().picked).toBe(true)
     } finally {
       vi.doUnmock('../../domain/dayProposal')
     }
