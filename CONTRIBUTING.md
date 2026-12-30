@@ -103,7 +103,7 @@ re-run. Never ship red.
 
 **Rehearse the move into the brain on a copy of a backup** (MEMORY S6; needs Docker): download a backup (Settings →
 Backup & restore), copy it, then `node app/scripts/rehearse-brain-move.mjs --backup <copy> --report <out.json>`. It
-only reads the copy, removes its throwaway brain and profile, and prints counts, kinds, dates and verdicts; exit 0: all six checks passed. CI runs it on the synthetic backup when `brain-live.yml` is dispatched (§3, *Live brain tests*).
+only reads the copy, removes its throwaway brain and profile, and prints counts, kinds, dates and verdicts; exit 0: all six checks passed. CI runs it on the synthetic backup by dispatch: `gh workflow run 473806159 --ref <branch>` (§3, *Live brain tests*).
 
 ---
 
