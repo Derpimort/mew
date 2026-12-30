@@ -269,7 +269,9 @@ export function keepWrites<S extends StoragePort>(
     putSettings: (settings) =>
       send('settings', [settingsRow(settings)], [], () => inner.putSettings(settings)),
     exportJson: async () => overlay(await inner.exportJson()),
-    importJson: (json) => replace(() => inner.importJson(json)),
+    /* the options cross too: a restore's import ({restore:true}) forgets
+       what landed on the brain in its own transaction (#285 M1) */
+    importJson: (json, opts) => replace(() => inner.importJson(json, opts)),
     wipe: () => replace(() => inner.wipe()),
     keeper: {
       held: heldCount,
