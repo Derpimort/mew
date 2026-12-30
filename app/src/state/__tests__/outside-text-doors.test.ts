@@ -1,3 +1,4 @@
+// @ts-nocheck -- SCRATCH: SEC 5b's types are not on the base; only the screens are read
 /* SEC 5b (task 163): a calendar event's title and a brain line reach the model only
    quoted, through the two doors MEW's own words pass to it.
    - A tool's result: each change MEW makes beside an event names it (a clash note, a
