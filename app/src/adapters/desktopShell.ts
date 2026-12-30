@@ -818,6 +818,12 @@ export interface AgentProbe {
   authMethod: string | null
   /** Sent by every desktop side since task 195. */
   route?: ClaudePlanRoute
+  /** ANTHROPIC_API_KEY or ANTHROPIC_AUTH_TOKEN is set in MEW's environment. */
+  environmentKey?: boolean
+  /** ANTHROPIC_BASE_URL is set in MEW's environment. */
+  environmentGateway?: boolean
+  /** The sign-in Claude Code reports with those two set aside, when it reports one. */
+  asideMethod?: string | null
 }
 
 export interface ClaudeSession {

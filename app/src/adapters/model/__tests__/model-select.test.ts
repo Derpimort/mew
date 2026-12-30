@@ -415,6 +415,20 @@ describe('Claude Code plan selection', () => {
     expect(shell.stop).toHaveBeenCalledWith(shell.started[0])
   })
 
+  /* task 195, the ruling on review round 2: the owner's tap in Settings is the one thing that
+     starts Claude Code with the key or token in MEW's environment set aside. The probe and
+     the start both carry the switch, and a change of it starts a fresh child */
+  it('the plan-here switch reaches the probe and the start, and a change starts a fresh child', async () => {
+    answerEveryTurn()
+    const asIs = selectAdapters(planSettings(), NOW)
+    await drain(asIs[0].converse([{ role: 'user', text: 'hi' }], ctx, exec))
+    const aside = selectAdapters(planSettings({ claudeKeysAside: true }), NOW)
+    await drain(aside[0].converse([{ role: 'user', text: 'and again' }], ctx, exec))
+    expect(shell.probe.mock.calls.map((call) => call[0])).toEqual([false, true])
+    expect(shell.start.mock.calls.map((call) => call[3])).toEqual([false, true])
+    expect(shell.stop).toHaveBeenCalledWith(shell.started[0])
+  })
+
   it('after Claude Code turns web search away, the next child starts without it and Settings says so', async () => {
     const { webResearchNote } = await import('../contract')
     shell.send.mockImplementation(async (id: string) => {

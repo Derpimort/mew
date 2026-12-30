@@ -171,56 +171,166 @@ describe('Claude plan Settings card', () => {
     expect(onModel).toHaveBeenCalledWith('opus')
   })
 
-  /* task 195: the route MEW starts Claude Code on, as the probe reports it (mew-agent
-     PlanRoute), said in the card: which credential the turns run on, where they are billed,
-     and the step that puts them on the plan */
+  /* task 195, the manager's ruling on review round 2: nothing is set aside without the
+     owner's tap. The card says what Claude Code reports for the environment MEW starts it
+     in, and offers the plan here, by one chip, only when a key or token in that environment
+     sits above a plan sign-in; one chip takes the tap back */
   const NEGATION = /\b(never|not|no|without|nothing|neither|nor|cannot)\b|\w+n't/gi
+  const KEY_ABOVE_PLAN = {
+    ...READY,
+    authMethod: 'api_key',
+    route: 'asIs' as const,
+    environmentKey: true,
+    environmentGateway: false,
+    asideMethod: 'claude.ai',
+  }
+  const SET_ASIDE = {
+    ...KEY_ABOVE_PLAN,
+    authMethod: 'claude.ai',
+    route: 'withoutKeys' as const,
+  }
+  const chips = (patch: Partial<CardProps>) =>
+    tree(patch).filter((element) => element.type === Button)
+  const chipLabel = (chip: ReactElement) => (chip.props as { children: string }).children
+  const tap = (chip: ReactElement) => (chip.props as { onClick: () => void }).onClick()
+  const KEY_LINE =
+    'Claude Code here runs on the ANTHROPIC_API_KEY or ANTHROPIC_AUTH_TOKEN in the environment MEW starts from, and turns through it are billed to that key.'
 
-  it('a plan sign-in with a key beside it: the plan, and that MEW sets the key aside', () => {
-    const html = card({ probe: { ...READY, route: 'withoutKeys' } })
-    expect(text(html)).toContain('Claude Code 2.1.336 · signed in with your Claude plan.')
-    expect(text(html)).toContain(
-      'MEW sets the ANTHROPIC_API_KEY and ANTHROPIC_AUTH_TOKEN in its environment aside for Claude Code here, so these turns count toward your plan.'
-    )
-    expect(html).toContain('<code>ANTHROPIC_API_KEY</code>')
-    expect(html).toContain('<code>ANTHROPIC_AUTH_TOKEN</code>')
-  })
-
-  it('a key alone: the key it runs on, billed to it, and the plan sign-in as the step', () => {
-    const html = card({ probe: { ...READY, authMethod: 'api_key', route: 'environmentKey' } })
+  it('a key in the environment above a plan sign-in: the key, billed to it, and one chip that offers the plan here', () => {
+    const onKeysAside = vi.fn()
+    const html = card({ probe: KEY_ABOVE_PLAN, onKeysAside })
     expect(text(html)).toContain(
       'Claude Code 2.1.336 · signed in with the key in your environment.'
     )
     expect(text(html)).toContain(
-      'Claude Code here runs on the ANTHROPIC_API_KEY or ANTHROPIC_AUTH_TOKEN in the environment MEW starts from, and turns through it are billed to that key. For your Claude plan, run claude auth login in a terminal, sign in with your Claude account, and come back to MEW: MEW then sets that key aside for Claude Code here.'
+      `${KEY_LINE} Your Claude plan is signed in too: on your plan here, MEW sets those two aside for the Claude Code it starts, and your shell and your Claude Code settings stay as they are. Claude Code then signs in with your plan wherever its own settings send it.`
     )
-    expect(html).toContain('<code>claude auth login</code>')
+    expect(html).toContain('<code>ANTHROPIC_API_KEY</code>')
     expect(html).toContain('aria-label="Claude plan model"')
+    const offer = chips({ probe: KEY_ABOVE_PLAN, onKeysAside })
+    expect(offer.map(chipLabel)).toEqual(['Run on your plan here'])
+    tap(offer[0])
+    expect(onKeysAside).toHaveBeenCalledWith(true)
   })
 
-  it('a gateway: the gateway it runs through, billed there, and the step for the plan', () => {
-    const html = card({ probe: { ...READY, authMethod: 'api_key', route: 'gateway' } })
-    expect(text(html)).toContain('Claude Code 2.1.336 · running through your gateway.')
+  it('after the tap: the plan, the two set aside as the owner chose, and one chip back', () => {
+    const onKeysAside = vi.fn()
+    const patch = { probe: SET_ASIDE, keysAside: true, onKeysAside }
+    const html = card(patch)
+    expect(text(html)).toContain('Claude Code 2.1.336 · signed in with your Claude plan.')
     expect(text(html)).toContain(
-      'Claude Code here sends its turns through the gateway in ANTHROPIC_BASE_URL, with the environment MEW starts from as it is, and they are billed where that gateway sends them. For your Claude plan, unset ANTHROPIC_BASE_URL in the environment MEW starts from, then restart MEW.'
+      'As you chose, MEW sets any ANTHROPIC_API_KEY or ANTHROPIC_AUTH_TOKEN in its environment aside for the Claude Code it starts, so these turns count toward your plan. Your shell and your Claude Code settings stay as they are.'
+    )
+    const back = chips(patch)
+    expect(back.map(chipLabel)).toEqual(['Use the environment as it is'])
+    tap(back[0])
+    expect(onKeysAside).toHaveBeenCalledWith(false)
+  })
+
+  it('after the tap, a sign-in that ranks above the plan is named, with the chip back', () => {
+    const patch = {
+      probe: { ...SET_ASIDE, authMethod: 'api_key_helper', asideMethod: 'api_key_helper' },
+      keysAside: true,
+    }
+    expect(text(card(patch))).toContain(
+      'As you chose, MEW sets any ANTHROPIC_API_KEY or ANTHROPIC_AUTH_TOKEN in its environment aside for the Claude Code it starts. Claude Code then signs in with the key helper (apiKeyHelper) in its settings, which ranks above your plan sign-in.'
+    )
+    expect(chips(patch).map(chipLabel)).toEqual(['Use the environment as it is'])
+  })
+
+  it('after the tap, a plan sign-in that ran out keeps the chip back beside Check again', () => {
+    const patch = { probe: { ...SET_ASIDE, loggedIn: false }, keysAside: true }
+    expect(text(card(patch))).toContain(CLAUDE_PROBE_FIXES['signed-out'])
+    expect(chips(patch).map(chipLabel)).toEqual(['Check again', 'Use the environment as it is'])
+  })
+
+  it('a key alone: billed to it, and the plan sign-in as the step, with no chip', () => {
+    const patch = { probe: { ...KEY_ABOVE_PLAN, asideMethod: null } }
+    const html = card(patch)
+    expect(text(html)).toContain(
+      `${KEY_LINE} For your Claude plan, run claude auth login in a terminal and come back to MEW: MEW then offers to run Claude Code here on your plan.`
+    )
+    expect(html).toContain('<code>claude auth login</code>')
+    expect(chips(patch)).toEqual([])
+  })
+
+  it('a key helper above the plan (review Y2): named, with no offer', () => {
+    const patch = { probe: { ...KEY_ABOVE_PLAN, asideMethod: 'api_key_helper' } }
+    expect(text(card(patch))).toContain(
+      `${KEY_LINE} With those two set aside, Claude Code here signs in with the key helper (apiKeyHelper) in its settings, which ranks above a plan sign-in.`
+    )
+    expect(chips(patch)).toEqual([])
+  })
+
+  it('a gateway with the plan signed in (review Y1): on the plan, through the gateway, with no offer', () => {
+    const patch = {
+      probe: {
+        ...READY,
+        route: 'asIs' as const,
+        environmentKey: false,
+        environmentGateway: true,
+        asideMethod: null,
+      },
+    }
+    const html = card(patch)
+    expect(text(html)).toContain(
+      'Claude Code 2.1.336 · signed in with your Claude plan, through your gateway.'
+    )
+    expect(text(html)).toContain(
+      'Claude Code here sends its turns through the gateway in ANTHROPIC_BASE_URL, signed in with your Claude plan, so they count toward your plan.'
     )
     expect(html).toContain('<code>ANTHROPIC_BASE_URL</code>')
-    expect(html).toContain('aria-label="Claude plan model"')
+    expect(chips(patch)).toEqual([])
+  })
+
+  it('a gateway with a key: the gateway, billed where it sends them, with no offer', () => {
+    const patch = {
+      probe: { ...KEY_ABOVE_PLAN, environmentGateway: true, asideMethod: null },
+    }
+    const html = card(patch)
+    expect(text(html)).toContain('Claude Code 2.1.336 · running through your gateway.')
+    expect(text(html)).toContain(
+      'Claude Code here sends its turns through the gateway in ANTHROPIC_BASE_URL, with the environment MEW starts from as it is, and they are billed where that gateway sends them.'
+    )
+    expect(chips(patch)).toEqual([])
+  })
+
+  it('a cloud provider beside a gateway address (review Y1): named as itself, with no gateway line', () => {
+    const patch = {
+      probe: {
+        ...KEY_ABOVE_PLAN,
+        authMethod: 'third_party',
+        environmentGateway: true,
+        asideMethod: null,
+      },
+    }
+    const html = card(patch)
+    expect(text(html)).not.toMatch(/gateway/)
+    expect(html).not.toContain('class="rs plan-fix"')
+    expect(chips(patch)).toEqual([])
   })
 
   it.each([
-    ['as it is', { ...READY, route: 'asIs' as const }],
+    ['as it is', { ...READY, route: 'asIs' as const, environmentKey: false }],
     ['from a desktop side that sends no route', READY],
   ])('%s: the sign-in Claude Code reports, and no route line', (_, probe) => {
     const html = card({ probe })
     expect(text(html)).toContain('Claude Code 2.1.336 · signed in with your Claude plan.')
     expect(html).not.toContain('class="rs plan-fix"')
+    expect(chips({ probe })).toEqual([])
   })
 
-  it('the route lines are said in positive words', async () => {
-    const { CLAUDE_ROUTES } = await import('../../../adapters/model/claudeProbe')
-    const lines = Object.values(CLAUDE_ROUTES).flatMap((line) => [line.said, line.note])
-    expect(lines.filter(Boolean)).toHaveLength(5)
-    for (const line of lines) expect((line ?? '').match(NEGATION)).toBeNull()
+  it('every route line and chip is said in positive words', () => {
+    const cases: Partial<CardProps>[] = [
+      { probe: KEY_ABOVE_PLAN },
+      { probe: SET_ASIDE, keysAside: true },
+      { probe: { ...SET_ASIDE, authMethod: 'api_key_helper' }, keysAside: true },
+      { probe: { ...SET_ASIDE, loggedIn: false }, keysAside: true },
+      { probe: { ...KEY_ABOVE_PLAN, asideMethod: null } },
+      { probe: { ...KEY_ABOVE_PLAN, asideMethod: 'api_key_helper' } },
+      { probe: { ...READY, environmentGateway: true } },
+      { probe: { ...KEY_ABOVE_PLAN, environmentGateway: true, asideMethod: null } },
+    ]
+    for (const patch of cases) expect(text(card(patch)).match(NEGATION)).toBeNull()
   })
 })

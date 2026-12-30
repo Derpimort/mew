@@ -72,6 +72,12 @@ pub struct AgentProbe {
     pub auth_method: Option<String>,
     /// How MEW starts Claude Code for the plan route; Settings says it (task 195).
     pub route: PlanRoute,
+    /// `ANTHROPIC_AUTH_TOKEN` or `ANTHROPIC_API_KEY` is set in MEW's environment.
+    pub environment_key: bool,
+    /// `ANTHROPIC_BASE_URL` is set in MEW's environment.
+    pub environment_gateway: bool,
+    /// The sign-in Claude Code reports with those two set aside, when it reports one.
+    pub aside_method: Option<String>,
 }
 
 pub fn parse_version(value: &str) -> Option<(u64, u64, u64)> {
@@ -313,6 +319,9 @@ pub fn read_status(mut command: Command) -> Option<AuthStatus> {
 pub struct PlanProbe {
     pub route: PlanRoute,
     pub status: Option<AuthStatus>,
+    pub environment_key: bool,
+    pub environment_gateway: bool,
+    pub aside_method: Option<String>,
 }
 
 /// Asks Claude Code at `path` which route the plan child takes (task 195). `status` runs a
@@ -320,11 +329,16 @@ pub struct PlanProbe {
 /// set, and reads only `loggedIn` and `authMethod` of Claude Code's answers.
 pub fn probe_plan_route(
     path: &Path,
+    keys_aside: bool,
     status: impl Fn(Command) -> Option<AuthStatus>,
 ) -> PlanProbe {
+    let _ = keys_aside;
     let on = |route| PlanProbe {
         route,
         status: status(status_command(path, route)),
+        environment_key: PLAN_ROUTE_UNSET.into_iter().any(set_in_environment),
+        environment_gateway: set_in_environment(PLAN_ROUTE_GATEWAY),
+        aside_method: None,
     };
     // A gateway: setting the two aside could send the plan sign-in to the gateway's host.
     if set_in_environment(PLAN_ROUTE_GATEWAY) {
@@ -362,6 +376,9 @@ pub fn agent_probe(path: &Path, version: Option<String>, plan: PlanProbe) -> Age
         logged_in: plan.status.as_ref().is_some_and(|status| status.logged_in),
         auth_method: plan.status.and_then(|status| status.auth_method),
         route: plan.route,
+        environment_key: plan.environment_key,
+        environment_gateway: plan.environment_gateway,
+        aside_method: plan.aside_method,
     }
 }
 

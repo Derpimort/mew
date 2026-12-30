@@ -33,6 +33,10 @@ export interface ClaudePlanAccessCardProps {
   /** The check did not answer: its line, shown instead of a fix (a probe
       that did not run says nothing about the install). */
   error?: string
+  /** Task 195: the owner chose to run on the plan here, the two credentials set aside. */
+  keysAside?: boolean
+  /** The owner's tap on the plan-here chip, or on the chip back. */
+  onKeysAside?: (on: boolean) => void
 }
 
 /* The fix lines, as the card shows them: the same words chat uses (CLAUDE_PROBE_FIXES),

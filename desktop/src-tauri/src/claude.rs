@@ -114,31 +114,36 @@ fn not_installed() -> AgentProbe {
         logged_in: false,
         auth_method: None,
         route: PlanRoute::AsIs,
+        environment_key: false,
+        environment_gateway: false,
+        aside_method: None,
     }
 }
 
-fn probe() -> AgentProbe {
+fn probe(keys_aside: bool) -> AgentProbe {
     let Some(path) = resolve_claude() else {
         return not_installed();
     };
     let version =
         output(&path, &["--version"]).and_then(|value| value.lines().next().map(str::to_string));
     // The sign-in is asked in the environment the plan child will get (task 195).
-    let plan = probe_plan_route(&path, read_status);
+    let plan = probe_plan_route(&path, keys_aside, read_status);
     agent_probe(&path, version, plan)
 }
 
 /// The probe starts Claude Code two or three times (its version, then its sign-in on one route
 /// or two); it runs on a blocking thread, never the main one.
-async fn probe_off_main() -> AgentProbe {
-    tauri::async_runtime::spawn_blocking(probe)
+async fn probe_off_main(keys_aside: bool) -> AgentProbe {
+    tauri::async_runtime::spawn_blocking(move || probe(keys_aside))
         .await
         .unwrap_or_else(|_| not_installed())
 }
 
+/// `keys_aside` is the owner's choice in Settings to run Claude Code here on the plan with
+/// the two credentials set aside (task 195); a webview that sends none has not chosen it.
 #[tauri::command]
-pub async fn claude_probe() -> AgentProbe {
-    probe_off_main().await
+pub async fn claude_probe(keys_aside: Option<bool>) -> AgentProbe {
+    probe_off_main(keys_aside.unwrap_or(false)).await
 }
 
 /// Ends the child and everything it started, revokes its token, then removes its files.
@@ -363,10 +368,11 @@ pub async fn claude_start(
     model: String,
     voice: String,
     web_search: bool,
+    keys_aside: Option<bool>,
 ) -> Result<ClaudeSession, String> {
     check_model(&model)?;
     let _one_start = state.starting.lock().await;
-    let probe = probe_off_main().await;
+    let probe = probe_off_main(keys_aside.unwrap_or(false)).await;
     let binary = start_binary(&probe)?;
     let (port, bridge) = {
         let server = mcp.0.lock().await;
