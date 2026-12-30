@@ -403,7 +403,7 @@ test.describe('task 234: a key is held at the three other doors (the keys law)',
 
     await inboxLink(page).click()
     await expect(inboxField(page), '(precondition) the inbox page is open').toBeVisible()
-    await expect(inboxNote(page), '(precondition) the box has no line yet').toHaveCount(0)
+    await expect(inboxNote(page), '(precondition) the box has no line yet').toHaveText('')
 
     /* a key: held, the line under the box says so, and the line stays in the box */
     const line = `call the bank about ${OPENAI_SHAPE}`
@@ -417,7 +417,7 @@ test.describe('task 234: a key is held at the three other doors (the keys law)',
 
     /* the same text entered again: stored as typed, once, and listed */
     await inboxField(page).press('Enter')
-    await expect(inboxNote(page), 'the held line goes').toHaveCount(0)
+    await expect(inboxNote(page), 'the held line goes').toHaveText('')
     await expect(inboxField(page), 'the box clears').toHaveValue('')
     await expect
       .poll(() => capturesTitled(page, line), { message: 'one inbox item holds it, as typed' })
@@ -438,7 +438,7 @@ test.describe('task 234: a key is held at the three other doors (the keys law)',
     /* prose that names a prefix goes straight in */
     await inboxField(page).fill(INBOX_PROSE)
     await inboxField(page).press('Enter')
-    await expect(inboxNote(page), 'no held line for the prose').toHaveCount(0)
+    await expect(inboxNote(page), 'no held line for the prose').toHaveText('')
     await expect
       .poll(() => capturesTitled(page, INBOX_PROSE), { message: 'one inbox item holds it' })
       .toBe(1)
@@ -477,7 +477,7 @@ test.describe('task 234: a key is held at the three other doors (the keys law)',
 
     /* the same text saved again: stored as typed, and the edit closes on it */
     await save.click()
-    await expect(note, 'the held line goes').toHaveCount(0)
+    await expect(note, 'the held line goes').toHaveText('')
     await expect(field, 'the edit closes').toHaveCount(0)
     await expect(ruleRow(page).locator('.rs'), 'the rule reads as typed').toHaveText(value)
     await expect
@@ -496,10 +496,16 @@ test.describe('task 234: a key is held at the three other doors (the keys law)',
     await expect(field, 'the edit stays open with the token').toHaveValue(tokenValue)
     await leftNoTrace(page, seen, TOKEN_TRACE, afterKey, 'the token')
 
-    /* prose that names a prefix, saved from the same edit: it goes straight through */
+    /* cancel takes the held line with its edit: the next edit opens with none */
+    await ruleRow(page).getByRole('button', { name: 'cancel', exact: true }).click()
+    await expect(field, 'cancel closes the edit').toHaveCount(0)
+    await ruleRow(page).getByRole('button', { name: 'edit', exact: true }).click()
+    await expect(note, 'the next edit opens with no held line').toHaveText('')
+
+    /* prose that names a prefix, saved from that edit: it goes straight through */
     await field.fill(RULE_PROSE)
     await save.click()
-    await expect(note, 'no held line for the prose').toHaveCount(0)
+    await expect(note, 'no held line for the prose').toHaveText('')
     await expect(field, 'the edit closes').toHaveCount(0)
     await expect(ruleRow(page).locator('.rs'), 'the rule reads as said').toHaveText(RULE_PROSE)
     await expect
