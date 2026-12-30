@@ -229,6 +229,10 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   did, and "please" or "to my calendar" stays out of the block's name. A block more than this week
   away says its date ("Tuesday 15 June", with the year when it is another year's), and tool rows
   write weekdays as receipts do.
+- The day proposal and "plan my day: …" leave each task once. A shape tapped after you put your own
+  gym on that day lands no second gym, and the line names the one already there. A list sent while
+  the day planner is a reload away still lands each task or keeps it in your inbox, and a task that
+  re-plans a block such as "Q3 deck — deep work" leaves no inbox copy of it.
 - Switching "Where memory is kept" off and on again keeps every rule in step with your brain. While
   it is off, a rule you change still reaches a brain MEW has moved into, now as the same page MEW
   keeps there, and a launch with nothing changed writes nothing, also past 30 rules. Before, those

@@ -302,6 +302,7 @@ import {
   previewOf,
   restoreGhosts,
   scenarioPreview,
+  type GhostBlock,
   type OptionPreview,
   type PlacementNote,
 } from '../domain/preview'
@@ -3704,6 +3705,18 @@ export const useMew = create<MewState>((set, get) => {
       still stands as drawn (same title, same place); with those gone, each add
       sits in free air, a meal joins a day that has none of that meal yet, and
       today's are ahead of the clock. */
+  /** The rule pieces a shape adds that the day already holds as an open block
+      of that name (task 96): the owner put their own there since the shape
+      was drawn. Meals have their own check; a day may hold two breathers. */
+  const heldAlready = (ghosts: readonly GhostBlock[], blocks: readonly Block[]): Block[] =>
+    ghosts.flatMap((g) => {
+      if (g.kind !== 'add' || mealClassOf(g.title) || /^breather$/i.test(g.title)) return []
+      const b = blocks.find(
+        (x) => x.dayKey === g.dayKey && x.status === 'open' && matchesPref(x.title, g.title)
+      )
+      return b ? [b] : []
+    })
+
   function dayLands(p: OptionPreview): boolean {
     const s = get()
     const now = new Date(s.nowMs)
@@ -3711,6 +3724,7 @@ export const useMew = create<MewState>((set, get) => {
     const live = new Map(s.blocks.map((b) => [b.id, b]))
     const gone = new Set(p.ghosts.filter((g) => g.kind === 'remove').map((g) => g.blockId))
     const rest = s.blocks.filter((b) => !gone.has(b.id))
+    if (heldAlready(p.ghosts, rest).length) return false
     return p.ghosts.every((g) => {
       if (g.kind === 'remove') {
         const b = g.blockId ? live.get(g.blockId) : undefined
@@ -3812,7 +3826,14 @@ export const useMew = create<MewState>((set, get) => {
     const key = dayOfChoices(choices, todayKey)
     const word = dayName(key, todayKey)
     await loadDayPlanner()
-    const changed = `${Cap(word)} changed since this shape was drawn, so everything stays as it is.`
+    /* task 96: a piece the owner put there since is named */
+    const held = heldAlready(
+      choices.flatMap((c) => c.preview?.ghosts ?? []),
+      get().blocks
+    ).filter((b, i, all) => all.indexOf(b) === i)
+    const changed = held.length
+      ? `${Cap(word)} already holds ${joinHuman(held.map((b) => `${b.title.split('—')[0].trim()} ${fmtTime(b.startMin)}–${fmtTime(b.endMin)}`))}, so everything stays as it is.`
+      : `${Cap(word)} changed since this shape was drawn, so everything stays as it is.`
     if (!dayPlanner) {
       post([mewMsg(`${Cap(word)} changed since this shape was drawn. ${plannerReload(word)}`)])
       return
@@ -3923,8 +3944,6 @@ export const useMew = create<MewState>((set, get) => {
     const word = dayName(key, todayKey)
     /* a failed chunk load (lazy-load rule 7): the line says what happened and
        that a reload brings it; the loader still tries again on the next call */
-    if (!dayPlanner) return plannerReload(word)
-    const pr = proposalFor(key)
     /* the keyless braindump ("plan my day: paperwork 1h, …"): each task goes in
        on the day once it is set, inside the same undo step; a task with no
        time to be found goes to the inbox, so every task the owner named is kept */
@@ -3932,12 +3951,10 @@ export const useMew = create<MewState>((set, get) => {
       const places = args.places ?? []
       const was = new Map(get().blocks.map((b) => [b.id, b]))
       const placed = execPlan({ places, frees: [] })
-      const landed = new Set(
-        get()
-          .blocks.filter((b) => was.get(b.id) !== b)
-          .map((b) => b.title.toLowerCase())
-      )
-      const waiting = places.filter((p) => !landed.has(p.title.toLowerCase()))
+      /* task 96: a task landed when a block execPlan touched carries its name,
+         base title included ("Q3 deck — deep work" re-planned for "q3 deck") */
+      const touched = get().blocks.filter((b) => was.get(b.id) !== b)
+      const waiting = places.filter((p) => !touched.some((b) => matchesPref(b.title, p.title)))
       for (const p of waiting) execCapture(p.title, { durationMin: p.durationMin, quiet: true })
       const inbox = waiting.length
         ? ` ${joinHuman(waiting.map((p) => `"${p.title}"`))} ${waiting.length === 1 ? 'is' : 'are'} in your inbox meanwhile.`
@@ -3945,6 +3962,14 @@ export const useMew = create<MewState>((set, get) => {
       return `${line} ${placed.startsWith(CHOICES_POSTED) ? '' : placed}${inbox} "undo that" takes all of it back in one step.`
     }
     const tasks = args.apply === true && (args.places?.length ?? 0) > 0
+    /* task 96: with the planner a reload away, the tasks still go in first */
+    if (!dayPlanner)
+      return tasks
+        ? withTasks(
+            'The day planner is one reload away: reloading MEW brings it; meanwhile each task you named goes in on its own.'
+          )
+        : plannerReload(word)
+    const pr = proposalFor(key)
     /* the ask that shapes the day afresh: one the owner can send as is, and a
        bare one, so a braindump's tasks are never sent twice */
     const ask = `"${word === 'today' ? 'plan my day' : `plan ${word}`}"`
