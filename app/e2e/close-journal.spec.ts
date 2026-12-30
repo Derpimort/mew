@@ -69,6 +69,19 @@ test('a done, then the page closes at once: the next start has it', async ({ pag
   expect(blockTitled(await stored(next, 'blocks'), /^Q3 deck — deep work/)?.status).toBe('done')
 })
 
+test('a delete, then the page closes at once: the next start has it', async ({ page }) => {
+  await boot(page)
+  await openWeek(page)
+  await page.locator('.nxb-blk[aria-label^="Reply to Sam"]').first().click()
+  const card = page.locator('.wk-dock .nx-card')
+  await card.getByRole('button', { name: 'Remove', exact: true }).click()
+  await card.getByRole('button', { name: 'Remove?' }).click()
+  const next = await closeAndStart(page)
+  expect(blockTitled(await stored(next, 'blocks'), /^Reply to Sam/)).toBeUndefined()
+  await openWeek(next)
+  await expect(next.locator('.nxb-blk[aria-label^="Reply to Sam"]')).toHaveCount(0)
+})
+
 test('a typed command, then the page closes at once: its block and both lines are there', async ({
   page,
 }) => {
