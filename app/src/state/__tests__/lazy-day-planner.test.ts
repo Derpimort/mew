@@ -263,7 +263,9 @@ describe('PLANNER slice 6 — the day planner loads after first paint', () => {
          module it reads in can still be on its way once the import settles,
          so this waits for that too */
       await vi.dynamicImportSettled()
-      await vi.waitFor(() => expect(landed).toBeDefined())
+      await vi.waitFor(() =>
+        expect(landed, 'the braindump asks for the planner again').toBeDefined()
+      )
       await landed
       await vi.dynamicImportSettled()
       const said = useMew
