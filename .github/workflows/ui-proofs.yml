@@ -62,15 +62,22 @@ jobs:
   #   build       one install and one `pnpm build`; dist/ goes up as an artifact,
   #               so every group serves the SAME bytes, as the single job did.
   #   shoot (a-c) three groups in parallel, each with its own preview server on
-  #               that dist/ and a cached chromium; the proofs are split by their
+  #               that dist/ and its own chromium; the proofs are split by their
   #               measured times (about 62s per group).
   #   proofs      the check name PRs and the merge bar read. It needs the other
   #               two and fails unless the build and every group passed, so the
   #               check set a PR shows keeps a job named exactly `proofs`.
   # Each proof is still its own step, so a failure names itself; a step runs in
-  # exactly one group, by its `if: matrix.group == …`. The build job checks that
-  # (a proof step with no group, two groups or an unknown group fails it), so a
-  # new proof cannot run three times or, worse, never.
+  # exactly one group, by its `if: matrix.group == …`. The build job checks that:
+  # any step that names a scripts/*.mjs file, written on one line or as a
+  # `run: |` block, needs exactly one known group, and so does every step after
+  # `serve` that is not an `if: always()` guard or upload. A new proof or a new
+  # step runs once, in the group it names.
+  # The browser is not cached. A PR reads only its own cache and its base
+  # branch's, and this workflow never runs on a base branch, so each PR would
+  # write its own 268 MB copy into a repo cache already over its 10 GB limit,
+  # evicting the rust caches, to save about 10s a group (measured on #279: cache
+  # restore plus install took 15-28s on a hit, 20-31s on a miss).
   build:
     name: proofs build
     runs-on: ubuntu-latest
@@ -124,19 +131,29 @@ jobs:
           const job = src.slice(src.indexOf('\n  shoot:'), src.indexOf('\n  proofs:'))
           const per = Object.fromEntries(groups.map((g) => [g, []]))
           const bad = []
+          let served = false
           for (const step of job.split(/\n {6}- /).slice(1)) {
-            const proof = step.match(/run: node scripts\/([\w.-]+\.mjs) http:\/\/localhost:5198/)
-            if (!proof) continue
-            const tags = [...step.matchAll(/if: matrix\.group == '([^']*)'/g)].map((m) => m[1])
-            if (tags.length !== 1 || !groups.includes(tags[0])) bad.push(`${proof[1]} (groups: ${tags.join(', ') || 'none'})`)
-            else per[tags[0]].push(proof[1])
+            const name = (step.match(/^name: (.*)/) ?? step.match(/^uses: (.*)/) ?? [, step.split('\n')[0]])[1].trim()
+            // a proof is any step that names a scripts/*.mjs file, wherever in the step
+            const proof = step.match(/scripts\/([\w.-]+\.mjs)/)
+            // a group is one `if:` that reads exactly matrix.group == '<group>'
+            const ifs = [...step.matchAll(/\n\s*if: (.*)/g)].map((m) => m[1].trim())
+            const tag = ifs.length === 1 && ifs[0].match(/^matrix\.group == '([^']*)'$/)
+            const always = ifs.length === 1 && ifs[0] === 'always()'
+            if (name === 'serve') served = true
+            else if (proof || (served && !always)) {
+              const what = proof ? proof[1] : `step '${name}'`
+              if (!tag || !groups.includes(tag[1])) bad.push(`${what} (if: ${ifs.join('; ') || 'none'})`)
+              else per[tag[1]].push(what)
+            }
           }
+          if (!served) bad.push("no 'serve' step in the shoot job")
           for (const g of groups) {
             console.log(`group ${g}: ${per[g].join(' ')}`)
             if (!per[g].length) bad.push(`group ${g} runs no proof`)
           }
           if (bad.length) {
-            console.log(`::error::every proof step needs exactly one known group: ${bad.join('; ')}`)
+            console.log(`::error::every proof, and every step after serve but an always() guard, needs exactly one known group: ${bad.join('; ')}`)
             process.exit(1)
           }
           EOF
@@ -168,13 +185,7 @@ jobs:
         with: { node-version: 22, cache: pnpm, cache-dependency-path: app/pnpm-lock.yaml }
       - run: pnpm install --frozen-lockfile
       # version-matched chromium for playwright-core (ephemeral npx — no dep added;
-      # keep this pin, and the cache key's, in lockstep with app/package.json's
-      # playwright-core). The browser download is cached; --with-deps still
-      # installs the system libraries the runner needs.
-      - uses: actions/cache@v6
-        with:
-          path: ~/.cache/ms-playwright
-          key: ms-playwright-chromium-1.62.1-${{ runner.os }}
+      # keep this pin in lockstep with app/package.json's playwright-core)
       - run: npx -y playwright@1.62.1 install --with-deps chromium
       # the build job checked PIN_CANON for the workflow; this checks this job's own
       # environment, which a job-level env: could change

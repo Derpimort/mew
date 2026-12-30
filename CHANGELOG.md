@@ -174,10 +174,10 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   version the fix asks for. These releases are less than a week old, which the security fix
   justifies; nothing else in either lockfile changed version.
 - Pull requests get their UI proofs back sooner. The proofs now run in three groups side by side,
-  all against one shared build and a cached browser, and the check that gates a merge keeps its
-  name. The Lighthouse job now keeps its reports, and its command-line tool is pinned to an exact
-  release, with everything it installs held to releases at least a week old. The desktop check on a
-  release pull request now refuses a Rust lockfile that does not already match what builds.
+  all against one shared build, and the check that gates a merge keeps its name. The Lighthouse
+  job now keeps its reports, and its command-line tool is pinned to an exact release, with
+  everything it installs held to releases at least a week old. The desktop check on a release pull
+  request now refuses a Rust lockfile that does not already match what builds.
 
 ## [2026.12.0] — 2026-12-29
 
