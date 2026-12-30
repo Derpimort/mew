@@ -103,6 +103,29 @@ export function fitReply(inp: PlanningInputs, dayOffset: number): string {
     : `${lead} (${measured}). Tell me the shape of your day, like "lunch between 11:00 and 13:30 for 45-60 min", and I'll weigh it in.`
 }
 
+/** The keyless answer to "does my week fit?" (task 101 item 5): each day from
+    today to Sunday, its fit as the day check reads it, then the budgets still
+    short of their floor. */
+export function weekFitReply(inp: PlanningInputs): string {
+  const week = weekKeys(fromDayKey(inp.todayKey))
+  const days = week.filter((d) => d >= inp.todayKey).map((d) => dayLoad(inp, d))
+  const out = [`This week, from ${days.length > 1 ? 'today to Sunday' : 'today, Sunday'}:`]
+  for (const { dayKey, fit } of days) {
+    const from = fit.fromMin > inp.hours.startMin ? `, from ${fmtTime(fit.fromMin)},` : ''
+    out.push(
+      fit.ended
+        ? `• ${dayName(dayKey, inp.todayKey)}: its hours ended at ${fmtTime(inp.hours.endMin)}.`
+        : `• ${dayName(dayKey, inp.todayKey)}${from} ${fit.line}.`
+    )
+  }
+  const short = budgetLedger(inp.blocks, inp.prefs, week, inp.todayKey).filter((l) => l.toFloor > 0)
+  if (short.length)
+    out.push('Still short of their floor this week:', ...short.map((l) => `• ${l.line}`))
+  else if (inp.prefs.some((p) => p.kind === 'budget'))
+    out.push('Every budget has its floor planned this week.')
+  return out.join('\n')
+}
+
 /** The keyless answer to "how is personal time this week?" (one budget) or
     "how are my budgets?" (each one). */
 export function budgetsReply(inp: PlanningInputs, about?: string): string {

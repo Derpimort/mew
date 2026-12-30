@@ -83,7 +83,9 @@ describe('PLANNER slice 6 — the day planner loads after first paint', () => {
 
     await vi.dynamicImportSettled()
     expect(proposals()).toHaveLength(1)
-    expect(proposals()[0].body).toMatch(/^Today fits with .*\. A shape for today: lunch /)
+    expect(proposals()[0].body).toMatch(
+      /^Today has room: .* free around your blocks\. A shape for today: lunch /
+    )
     expect(useMew.getState().engine.lastFired['day-proposal']?.key).toBe(TODAY)
 
     /* and once a day still holds: the next tick adds none */

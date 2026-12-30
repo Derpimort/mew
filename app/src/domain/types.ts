@@ -784,7 +784,8 @@ export interface ScheduleIntent {
     | { op: 'move'; match: string; to: number | 'last'; named?: boolean }
   /** fit (PLANNER slice 3): does this day (0–13 days out) hold what the
       owner's rules ask of it — read-only */
-  fit?: { dayOffset: number }
+  /** `week`: the week from today asked about as a week (task 101) */
+  fit?: { dayOffset: number; week?: boolean }
   /** budgets (PLANNER slice 3): how the week stands against one budget (by
       its match) or all of them — read-only */
   budgets?: { about?: string }

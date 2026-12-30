@@ -60,7 +60,7 @@ export interface FitReport {
   maxDemandMin: number
   slackAtMinMin: number
   overAtMaxMin: number
-  /** the fit in one line ("fits at your minimums with 30 min to spare") */
+  /** the fit in one line ("has room for your maximums: 30 min free around your blocks") */
   line: string
 }
 

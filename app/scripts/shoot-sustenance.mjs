@@ -74,7 +74,7 @@ await page.waitForSelector('.nx-stage', { timeout: 15000 })
 await page.evaluate(() => window.__mewConfigure?.({ hasSeenOnboarding: true }))
 await page.waitForSelector('.ob-scrim', { state: 'detached', timeout: 5000 }).catch(() => {})
 const PROPOSAL =
-  'Today fits with 6h to spare. A shape for today: breather 12:00–12:15 · dinner 19:00–20:00. Pick one and it lands; the day stays as it is until then.'
+  'Today has room: 6 hours free around your blocks. A shape for today: breather 12:00–12:15 · dinner 19:00–20:00. Pick one and it lands; the day stays as it is until then.'
 const LINE =
   'Today is set: breather 12:00–12:15 · dinner 19:00–20:00. "undo that" takes it back in one step.'
 const count = (want) =>

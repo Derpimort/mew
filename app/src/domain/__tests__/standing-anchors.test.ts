@@ -9,7 +9,7 @@ import { describe, expect, it } from 'vitest'
 import type { Block, PrefPayload, PrefSpec } from '../types'
 import { DEFAULT_SUSTENANCE_MEALS } from '../types'
 import { proposeDay, type DayCtx } from '../dayProposal'
-import { fitCheck } from '../fit'
+import { aboutText, fitCheck } from '../fit'
 import { asPlannerPrefs, standingChange, standingTimes } from '../standing'
 import { inferTag, workThing } from '../parse'
 import { priorityPref } from '../planPrefs'
@@ -275,12 +275,13 @@ describe("round of #298: the spare time is the shape's; a held anchor has its ne
     }
     return to - from - taken
   }
-  const hm = (n: number) => `${Math.floor(n / 60)}h${n % 60 ? ` ${n % 60}m` : ''}`
 
   it('on the 08:00 day the figure counts the meals and breathers the shape places, and the 5:45 before the day is outside it', () => {
     const p = proposeDay([], MON, RANKED, ctx())!
     const spare = freeIn(p.recommended.pieces, 8 * 60, 22 * 60 + 30)
-    expect(p.fit.line).toBe(`fits at your maximums with ${hm(spare)} to spare`)
+    expect(p.fit.line).toBe(
+      `has room for your maximums: ${aboutText(spare)} free around your blocks`
+    )
     expect(spare).toBeLessThan(14 * 60 + 30 - 60) // the meals are counted
   })
 
@@ -296,7 +297,9 @@ describe("round of #298: the spare time is the shape's; a held anchor has its ne
     const p = proposeDay([paper], MON, RANKED, ctx({ hours }))!
     expect(at(p.recommended.pieces, 'fitness')).toEqual([])
     const spare = freeIn([paper, ...p.recommended.pieces], hours.startMin, hours.endMin)
-    expect(p.fit.line).toBe(`fits at your maximums with ${hm(spare)} to spare`)
+    expect(p.fit.line).toBe(
+      `has room for your maximums: ${aboutText(spare)} free around your blocks`
+    )
   })
 
   it('an anchor whose time the day holds is said with the holder and the nearest room, as one tap', () => {

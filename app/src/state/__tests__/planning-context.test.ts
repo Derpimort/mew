@@ -186,9 +186,9 @@ describe('PLANNER slice 3 — get_planning_context is a pure read', () => {
     /* today reads from now (09:00): the parts in day order, a skippable
        piece as "up to", and what has passed named */
     expect(out).toContain(
-      '- Today (2026-06-09), from 9:00: 9h held of 13h; it fits at your minimums with zero slack; at your maximums it runs 1h over. Rules still to place: lunch 45 min–1h, gaming up to 45 min, dinner 45 min, evening float 45 min, screens off 45 min, partner time 1h. Already past today: wake, workout, morning personal time and breakfast.'
+      '- Today (2026-06-09), from 9:00: 9h held of 13h; it has room at your minimums, with no time left over; at your maximums it runs 1 hour over. Rules still to place: lunch 45 min–1h, gaming up to 45 min, dinner 45 min, evening float 45 min, screens off 45 min, partner time 1h. Already past today: wake, workout, morning personal time and breakfast.'
     )
-    expect(out).toMatch(/\n- Tomorrow \(2026-06-10\): 0 min held of 16h 30m; it fits/)
+    expect(out).toMatch(/\n- Tomorrow \(2026-06-10\): 0 min held of 16h 30m; it has room/)
     expect(lines.at(-1)).toMatch(/^Use it to plan: .*This read leaves the week as it is\.$/)
     expect(useMew.getState().blocks).toBe(before)
   })

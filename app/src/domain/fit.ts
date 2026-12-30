@@ -1,9 +1,11 @@
 /* The fit check (PLANNER slice 3, design 1.2) — pure. Does a day hold what the
    owner asked of it? Two sums against the plannable hours: every flexible
-   piece at its shortest, and every one at its longest. "Fits at your minimums
-   with zero slack; at your maximums it runs 2h over" is the answer, a plain
-   calculation for the model and the person. It informs; it never blocks a
-   placement.
+   piece at its shortest, and every one at its longest. "Has room at your
+   minimums, with no time left over; at your maximums it runs 2 hours over" is
+   the answer, a plain calculation for the model and the person, said as a plan
+   (to the quarter hour). Time a block holds past the hours and time two blocks
+   share are the day's bends: counted, and said first (task 101). It informs;
+   it never blocks a placement.
 
    What a day is asked to hold:
    - held time: the blocks already on it (union, clipped to the hours), done or
@@ -21,9 +23,16 @@
    anchor past its tolerance, a flex piece past its latest start, a float
    past its start, a daily floor once the hours have ended) is named in
    `passed` and asks nothing more of the day. Once the hours have ended
-   (`ended`), the day has nothing left to fit, and the line says so. */
+   (`ended`), the day has nothing left to fit, and the line says so.
 
-import { dowOf, minutesOn, spanText } from './ledger'
+   A bent day (task 101 item 4): blocks that run past the hours' end or
+   start before them, and blocks that share time, are counted too: the time
+   outside the hours, and what two blocks share over their union, are time
+   the day needs, so a day that holds them never reads as fitting. The line
+   says each bend first, by name, then the day counted with them. Times
+   read as a plan, to the quarter hour (item 6). */
+
+import { dowOf, minutesOn } from './ledger'
 import { matchesPref } from './prefs'
 import { fmtTime } from './time'
 import type { Block, Dow, PlannableHours, PrefKind, PrefPayload } from './types'
@@ -58,6 +67,14 @@ export interface FitReport {
   parts: FitPart[]
   /** rules whose window closed before `fromMin`, in day order */
   passed: string[]
+  /** what the day's blocks hold past the hours' end, and before their start
+      (the whole day only), from `fromMin` (task 101) */
+  pastEndMin: number
+  beforeStartMin: number
+  /** what blocks hold over their union, from `fromMin`: the time two (or
+      more) share; `shares` names the pairs, the most first */
+  sharedMin: number
+  shares: { a: string; b: string; min: number }[]
   /** today, read with the clock, after its hours ended: nothing left to fit */
   ended: boolean
   line: string
@@ -127,11 +144,26 @@ export function fitCheck(
     nowMin == null ? hours.startMin : Math.min(hours.endMin, Math.max(hours.startMin, nowMin))
   const ended = nowMin != null && nowMin >= hours.endMin
   const availableMin = Math.max(0, hours.endMin - fromMin)
-  const heldMin = unionMin(
-    day.map((b) => ({ s: b.startMin, e: b.endMin })),
-    fromMin,
-    hours.endMin
-  )
+  const spans = day.map((b) => ({ s: b.startMin, e: b.endMin }))
+  const heldMin = unionMin(spans, fromMin, hours.endMin)
+  /* the bends: outside the hours, and shared (task 101 item 4) */
+  const DAY_END = 24 * 60
+  const pastEndMin = unionMin(spans, Math.max(fromMin, hours.endMin), DAY_END)
+  const beforeStartMin = nowMin == null ? unionMin(spans, 0, hours.startMin) : 0
+  const from = nowMin == null ? 0 : fromMin
+  const sharedMin =
+    spans.reduce((n, x) => n + Math.max(0, Math.min(x.e, DAY_END) - Math.max(x.s, from)), 0) -
+    unionMin(spans, from, DAY_END)
+  const shares: FitReport['shares'] = []
+  if (sharedMin > 0)
+    day.forEach((x, i) =>
+      day.slice(i + 1).forEach((y) => {
+        const min = Math.min(x.endMin, y.endMin) - Math.max(x.startMin, y.startMin, from)
+        if (min > 0) shares.push({ a: x.title, b: y.title, min })
+      })
+    )
+  shares.sort((p, q) => q.min - p.min)
+  const bentMin = pastEndMin + beforeStartMin + sharedMin
   const onDay = (match: string) => day.some((b) => matchesPref(b.title, match))
   const dow = dowOf(dayKey)
   const weekend = dow === 'sat' || dow === 'sun'
@@ -189,8 +221,8 @@ export function fitCheck(
     else parts.push({ kind: p.kind, match: p.match, minMin, maxMin })
   }
 
-  const minDemandMin = heldMin + parts.reduce((n, x) => n + x.minMin, 0)
-  const maxDemandMin = heldMin + parts.reduce((n, x) => n + x.maxMin, 0)
+  const minDemandMin = heldMin + bentMin + parts.reduce((n, x) => n + x.minMin, 0)
+  const maxDemandMin = heldMin + bentMin + parts.reduce((n, x) => n + x.maxMin, 0)
   const slackAtMinMin = availableMin - minDemandMin
   const overAtMaxMin = Math.max(0, maxDemandMin - availableMin)
   return {
@@ -204,29 +236,80 @@ export function fitCheck(
     overAtMaxMin,
     parts,
     passed: passed.sort((a, b) => a.at - b.at).map((x) => x.match),
+    pastEndMin,
+    beforeStartMin,
+    sharedMin,
+    shares,
     ended,
     line: ended
       ? `ended at ${fmtTime(hours.endMin)}, the end of your hours`
-      : fitLine(availableMin, minDemandMin, maxDemandMin, parts.length + passed.length > 0),
+      : bentLine(
+          { pastEndMin, beforeStartMin, sharedMin, shares },
+          hours,
+          fitLine(availableMin, minDemandMin, maxDemandMin, parts.length + passed.length > 0)
+        ),
   }
 }
 
-/** The fit in words; each reading starts with its verb, so "Today " + line
-    reads as a sentence. */
+/** Minutes said as a plan, to the quarter hour: "about 8 hours", "2h 45m",
+    "30 min", "a few minutes"; "about" when the rounding changed them. */
+export function aboutText(min: number): string {
+  const m = Math.max(0, Math.round(min))
+  const q = Math.round(m / 15) * 15
+  if (q === 0) return m === 0 ? 'no time' : 'a few minutes'
+  const h = Math.floor(q / 60)
+  const r = q % 60
+  const text = q < 60 ? `${q} min` : r ? `${h}h ${r}m` : `${h} hour${h === 1 ? '' : 's'}`
+  return q === m ? text : `about ${text}`
+}
+
+/** The bends a day holds, said first and by name ("runs 1h 30m past 22:00,
+    and paperwork and budget review share 2 hours"), then the day's reading
+    counted with them; with no bend, the reading alone. */
+export function bentLine(
+  bent: Pick<FitReport, 'pastEndMin' | 'beforeStartMin' | 'sharedMin' | 'shares'>,
+  hours: PlannableHours,
+  reading: string
+): string {
+  const said: string[] = []
+  if (bent.beforeStartMin > 0)
+    said.push(`starts ${aboutText(bent.beforeStartMin)} before ${fmtTime(hours.startMin)}`)
+  if (bent.pastEndMin > 0)
+    said.push(`runs ${aboutText(bent.pastEndMin)} past ${fmtTime(hours.endMin)}`)
+  if (bent.sharedMin > 0) {
+    const [top, ...more] = bent.shares
+    said.push(
+      top
+        ? `${top.a} and ${top.b} share ${aboutText(top.min)}${more.length ? `, with ${more.length} more overlap${more.length === 1 ? '' : 's'}` : ''}`
+        : `blocks share ${aboutText(bent.sharedMin)}`
+    )
+  }
+  if (!said.length) return reading
+  const list = said.length < 2 ? said[0] : `${said.slice(0, -1).join(', ')}, and ${said.at(-1)}`
+  return `${list}; counting ${said.length < 2 ? 'that' : 'those'} inside your hours, it ${reading}`
+}
+
+/** The fit in words, as a plan; each reading starts with its verb, so
+    "Today " + line reads as a sentence. */
 export function fitLine(
   availableMin: number,
   minDemandMin: number,
   maxDemandMin: number,
   hasRules: boolean
 ): string {
-  const room = (n: number, word: string) => (n > 0 ? `${spanText(n)} ${word}` : 'zero slack')
-  if (!hasRules)
-    return minDemandMin <= availableMin
-      ? `fits with ${room(availableMin - minDemandMin, 'to spare')}`
-      : `runs ${spanText(minDemandMin - availableMin)} past your hours`
+  const free = (n: number) => `${aboutText(n)} free around your blocks`
+  if (!hasRules) {
+    if (minDemandMin > availableMin)
+      return `runs ${aboutText(minDemandMin - availableMin)} past your hours`
+    return availableMin > minDemandMin
+      ? `has room: ${free(availableMin - minDemandMin)}`
+      : 'has room for your blocks, with no time left over'
+  }
   if (maxDemandMin <= availableMin)
-    return `fits at your maximums with ${room(availableMin - maxDemandMin, 'to spare')}`
+    return availableMin > maxDemandMin
+      ? `has room for your maximums: ${free(availableMin - maxDemandMin)}`
+      : 'has room for your maximums, with no time left over'
   if (minDemandMin <= availableMin)
-    return `fits at your minimums with ${room(availableMin - minDemandMin, 'of slack')}; at your maximums it runs ${spanText(maxDemandMin - availableMin)} over`
-  return `runs ${spanText(minDemandMin - availableMin)} over at your minimums and ${spanText(maxDemandMin - availableMin)} over at your maximums; trimming the lowest priority first makes room`
+    return `has room at your minimums, with ${availableMin > minDemandMin ? `${aboutText(availableMin - minDemandMin)} free` : 'no time left over'}; at your maximums it runs ${aboutText(maxDemandMin - availableMin)} over`
+  return `runs ${aboutText(minDemandMin - availableMin)} over at your minimums and ${aboutText(maxDemandMin - availableMin)} over at your maximums; trimming the lowest priority first makes room`
 }

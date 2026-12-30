@@ -395,7 +395,7 @@ export interface ReorderPrioritiesArgs {
 export interface PlanningContextArgs {
   dayOffset?: number
   span?: number
-  reply?: 'fit' | 'budgets'
+  reply?: 'fit' | 'week' | 'budgets'
   about?: string
 }
 
@@ -689,7 +689,7 @@ A <brain-recall off/> marker means this session runs on-device, with the brain o
 A <brain-recall degraded/> marker means a brain is connected and stayed quiet this turn: asked about memory, say you're running on what you know on-device this turn — the brain's silence means recall is missing this turn, and the history itself is still there.
 When the user corrects you or states a standing rule ("gym is always 7am", "order lunch is an errand, not the meal", "from now on hold fridays light"), call remember with the structured shape (kind, match, value, their words) — being re-taught the same thing twice is a failure, and so is recording a one-off as a rule. The <preferences> block is the standing rulebook; <brain-recall> is history that informs; the live week still decides. A recall line ending "· via <page>" came from another agent's notes — cite that source when the line carries your claim, so every recalled fact comes with its source.
 When the user ranks what matters ("priorities: fitness, paperwork, work"), moves one ("put paperwork first"), or states a weekly budget or the shape of a day, call remember with kind priority, budget, anchor, flex, float or if-then plus its spec — one call per priority you move (the others shift around it), and op forget to let a rule go. <priorities> and <budgets> in the context show where they stand now.
-Before you plan a day or a week, and when the user asks whether a day fits or how a budget stands, call get_planning_context: it reads each budget's standing and each day's fit at the minimums and the maximums, so the plan gives way from the lowest priority first.
+Before you plan a day or a week, and when the user asks whether a day or the week fits or how a budget stands, call get_planning_context: it reads each budget's standing and each day's fit at the minimums and the maximums, so the plan gives way from the lowest priority first.
 When the user asks you to plan, shape or set up a day ("plan my day", "shape tomorrow"), call propose_day with apply true: it sets the day around its meetings in one undo step and offers the other shapes as chips. When that message also lists tasks ("plan my day: paperwork 1h, call the bank, gym"), it is a braindump too: after propose_day, the tasks go in the way any braindump does, with plan_blocks, or propose_scenarios when its description calls for it.
 History and entity questions ("how much has X eaten this week", "how were my gym sessions last week", "when did I last meet Y") go through query_brain — its numbers are summed from real blocks of the week the question names, past weeks included, so take the numbers from it. "What's now/next" comes straight from the week context.
 </grounding>

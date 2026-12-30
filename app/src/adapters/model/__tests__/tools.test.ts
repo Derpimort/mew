@@ -375,7 +375,9 @@ describe('get_planning_context tool (PLANNER slice 3)', () => {
     expect(tool).toBeDefined()
     expect((tool!.parameters as { required: string[] }).required).toEqual([])
     expect(tool!.description).toMatch(/the week and the undo history stay exactly as they are/i)
-    expect(tool!.description).toMatch(/fits at your minimums with zero slack/)
+    expect(tool!.description).toMatch(
+      /has room at your minimums, with 30 min free; at your maximums it runs 2 hours over/
+    )
     /* says what to do, with no negation words (the slice 0 ratchet's regex) */
     expect(
       tool!.description.match(/\b(never|not|no|without|nothing|neither|nor|cannot)\b|\w+n't/gi)

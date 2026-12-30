@@ -270,7 +270,12 @@ import {
   prioritiesFrom,
   rankOf,
 } from '../domain/planPrefs'
-import { budgetsReply, fitReply, planningContextText } from '../domain/planningContext'
+import {
+  budgetsReply,
+  fitReply,
+  planningContextText,
+  weekFitReply,
+} from '../domain/planningContext'
 import {
   choicesActive,
   scenariosActive,
@@ -8746,6 +8751,7 @@ export const useMew = create<MewState>((set, get) => {
     }
     const dayOffset = Math.min(13, Math.max(0, Math.round(args.dayOffset ?? 0)))
     if (args.reply === 'fit') return fitReply(inp, dayOffset)
+    if (args.reply === 'week') return weekFitReply(inp)
     if (args.reply === 'budgets') return budgetsReply(inp, args.about)
     const span = Math.min(7, Math.max(1, Math.round(args.span ?? 1)))
     return planningContextText(inp, dayOffset, span)
