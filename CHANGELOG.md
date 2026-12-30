@@ -232,11 +232,11 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   keeping its time, and a span into the next year carries its years. "Across the whole series" with
   a day named that holds a one-off leaves that one-off where it is and says how to take each.
 - Signing out of ChatGPT clears the saved sign-in at once, even while a renewal waits on a network
-  that stops answering, so quitting MEW right after leaves this device signed out. A renewal that
-  ends after a sign-out saves nothing, in this window or in a second MEW window, and a renewal
-  leaves alone a sign-in that another window saved meanwhile. Signing out waits at most 3 seconds
-  for OpenAI to confirm the revoke; past that, Settings asks you to confirm in ChatGPT and the
-  revoke goes on in the background.
+  that stops answering, so quitting MEW right after leaves this device signed out. A renewal or a
+  sign-in that ends after a sign-out saves nothing, in this window or in a second MEW window, and a
+  renewal leaves alone a sign-in that another window saved meanwhile. Signing out waits at most 3
+  seconds for OpenAI to confirm the revoke; past that, Settings asks you to confirm in ChatGPT and
+  the revoke goes on in the background.
 - The desktop app holds firmer against other programs on your computer: a Google or ChatGPT
   sign-in finishes only on the reply that carries the code MEW sent, Claude Code reads each message
   you send as your own words, and MEW's local tool server closes a slow connection after a short
@@ -405,24 +405,24 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   changes anything, and what the window holds then keeps saving. What MEW says about backups is
   worded positively throughout, the lines from a reinstall's backup offer included, and a path or
   the name MEW keeps its capitals in a card.
-- What you keep apart from work now stays apart from work. Gaming, partner and personal time,
-  paperwork, housework, chores and an evening float count as life, and fitness, the gym, yoga, a
-  run and a swim count as health ("Run payroll" and "Release dry run" stay work); a priority that
-  names an area gives it. A rule you teach keeps every tag as it is: "team review at 14:00" leaves
-  Team review as work. A day of a 3-hour team sync, an hour of paperwork, 45 minutes of gaming, an
-  hour with your partner and an evening float counts 3 hours of work in every place that counts:
-  the plan's reply, the morning brief, "against your usual", the deep-work hours and the
-  right-size offer, which now names work blocks only. Blocks saved before as work move once your
-  rule names them, and MEW says so in one line with "put them back" one tap away; "undo that"
-  after the rule takes those moves back with it, and your usual and your best stop counting past
-  sessions of them as work. A block you tagged yourself keeps its tag, also when you tag a block
-  that already had it. Training, exercise, a workout and fitness count as health, and gaming and
-  games as life, however you write them ("Workout - legs", "Football training", "Training run",
-  "Exercise the dog", "Gaming - Elden Ring"). A work block that names one, such as "Training plan
-  for new hires", "Exercise the release checklist", "Security training" or "Compliance training",
-  stays work, also once you teach a rule of the same name. The line that says what now counts
-  apart from work names the blocks it moved ("I count training apart from work now: leg
-  training"), up to three and then how many more, and "put them back" names what it puts back.
+- What you keep apart from work now stays apart from work. Gaming, partner, family and personal
+  time, me-time, paperwork, housework, chores and an evening float count as life, and fitness, the
+  gym, yoga, a run and a swim count as health ("Run payroll" and "Release dry run" stay work); a
+  priority that names an area gives it. A rule you teach keeps every tag as it is: "team review at
+  14:00" leaves Team review as work. A day of a 3-hour team sync, an hour of paperwork, 45 minutes
+  of gaming, an hour with your partner and an evening float counts 3 hours of work in every place
+  that counts: the plan's reply, the morning brief, "against your usual", the deep-work hours and
+  the right-size offer, which now names work blocks only. Blocks saved before as work move once your
+  rule names them, and MEW says so in one line with "put them back" one tap away; "undo that" after
+  the rule takes those moves back with it, and your usual and your best stop counting past sessions
+  of them as work. A block you tagged yourself keeps its tag, also when you tag a block that already
+  had it. Training, exercise, a workout and fitness count as health, and gaming and games as life,
+  however you write them ("Workout - legs", "Football training", "Training run", "Exercise the dog",
+  "Gaming - Elden Ring"). A work block that names one, such as "Training plan for new hires",
+  "Exercise the release checklist", "Security training" or "Compliance training", stays work, also
+  once you teach a rule of the same name. The line that says what now counts apart from work names
+  the blocks it moved ("I count training apart from work now: leg training"), up to three and then
+  how many more, and "put them back" names what it puts back.
 - A restore or a "put it back" tapped while your brain is syncing holds as you chose it. The sync
   that was running stops at its next day or page, and the restore or put-back begins once it has
   stopped, so what the put-back set aside stays aside and what the restore left out stays out.
