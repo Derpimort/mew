@@ -2435,15 +2435,20 @@ describe("two-tabs: a close's journal is laid by the writer (task 139)", () => {
     const c = await openPage()
     await editOnItsWay(a)
     /* B's first write of the journal waits until C has taken the seat; C's
-       launch read waits until the test lets it go */
-    let readC = () => {}
+       writes (its launch read lays the journal) wait until the test lets
+       them go. Not C's next read: the journal's other rows land from B at
+       once, and C, still following, reads them first */
+    let letC = () => {}
     slow.beforeWrite = {
       tab: tabNo.get(b)!,
       key: 'putBlocks',
       when: () => true,
       run: async () => {
-        slow.tab = tabNo.get(c)!
-        slow.next = new Promise<void>((r) => (readC = r))
+        slow.writes = {
+          tab: tabNo.get(c)!,
+          until: new Promise<void>((r) => (letC = r)),
+          reached: false,
+        }
         void c.getState().takeOverHere()
         for (let i = 0; i < 600 && (await seatNo()) !== 3; i++)
           await new Promise((r) => setTimeout(r, 10))
@@ -2455,9 +2460,9 @@ describe("two-tabs: a close's journal is laid by the writer (task 139)", () => {
     /* B's write meets C's seat, and its lay ends */
     await new Promise((r) => setTimeout(r, 200))
     expect(b.getState().writerSeat, 'B follows').toBe('follower')
-    expect(reviewIn((await stored()).blocks), 'B wrote nothing of it').toBe('open')
+    expect(reviewIn((await stored()).blocks), "B's refused write is not in storage").toBe('open')
     expect(journaled(), 'the journal stays for the writer').toMatchObject({ status: 'done' })
-    readC()
+    letC()
     await until(() => c.getState().writerSeat === 'writer', 'C writes')
     await landed()
     expect(reviewIn((await stored()).blocks)).toBe('done')
