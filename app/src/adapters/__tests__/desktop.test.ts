@@ -36,11 +36,13 @@ import {
   writeSafetyBackup,
 } from '../desktop'
 
-/* in-memory $DOCUMENT: path → contents */
+/* in-memory $DOCUMENT: path → contents, and each file's mode the way unix
+   keeps it: set when the file is made, kept by a write over it, carried by a
+   rename. `ops` is every write, rename and remove, in order. */
 function fakeShell() {
   const files = new Map<string, string>()
-  /* the mode each file was last written with (undefined: the default) */
-  const modes = new Map<string, number | undefined>()
+  const modes = new Map<string, number>()
+  const ops: string[] = []
   const removed: string[] = []
   const closeHandlers: Array<(e: { preventDefault(): void }) => void | Promise<void>> = []
   const openedUrls: string[] = []
@@ -51,8 +53,18 @@ function fakeShell() {
     fs: {
       mkdir: async () => {},
       writeTextFile: async (path: string, contents: string, opts?: { mode?: number }) => {
+        ops.push(`write ${path}`)
+        if (!files.has(path)) modes.set(path, opts?.mode ?? 0o644)
         files.set(path, contents)
-        modes.set(path, opts?.mode)
+      },
+      rename: async (from: string, to: string) => {
+        const c = files.get(from)
+        if (c == null) throw new Error(`ENOENT: ${from}`)
+        ops.push(`rename ${from} -> ${to}`)
+        files.set(to, c)
+        modes.set(to, modes.get(from)!)
+        files.delete(from)
+        modes.delete(from)
       },
       readTextFile: async (path: string) => {
         const c = files.get(path)
@@ -64,7 +76,10 @@ function fakeShell() {
           .filter((p) => p.startsWith(`${dir}/`))
           .map((p) => ({ name: p.slice(dir.length + 1) })),
       remove: async (path: string) => {
+        if (!files.has(path)) throw new Error(`ENOENT: ${path}`)
+        ops.push(`remove ${path}`)
         files.delete(path)
+        modes.delete(path)
         removed.push(path)
       },
     },
@@ -106,6 +121,7 @@ function fakeShell() {
   return {
     files,
     modes,
+    ops,
     removed,
     closeHandlers,
     openedUrls,
@@ -134,7 +150,7 @@ describe('desktop adapter', () => {
   it('is inert outside the shell: detection false, io resolves to nothing', async () => {
     vi.stubGlobal('window', {})
     expect(isTauri()).toBe(false)
-    await expect(writeBackup('{}')).resolves.toBeUndefined()
+    await expect(writeBackup('{}')).resolves.toBeNull()
     expect(await readBackup()).toBeNull()
     expect(await latestBackupDate()).toBeNull()
     expect(backupPath()).toContain('Documents/MEW')
@@ -153,6 +169,167 @@ describe('desktop adapter', () => {
     expect(shell.files.get(`MEW/mew-backup-${day()}.json`)).toBe('{"week":1}')
   })
 
+  it('a backup is written by temp file and rename', async () => {
+    const shell = fakeShell()
+    shell.files.set('MEW/mew-backup.json', '{"week":"before"}')
+    vi.stubGlobal('window', shell.win)
+    expect(await writeBackup('{"week":1}')).toBe(true)
+    expect(shell.ops).toEqual([
+      'write MEW/mew-backup.json.tmp',
+      'rename MEW/mew-backup.json.tmp -> MEW/mew-backup.json',
+      `write MEW/mew-backup-${day()}.json.tmp`,
+      `rename MEW/mew-backup-${day()}.json.tmp -> MEW/mew-backup-${day()}.json`,
+    ])
+    expect(shell.files.get('MEW/mew-backup.json')).toBe('{"week":1}')
+    expect([...shell.files.keys()].some((p) => p.endsWith('.tmp'))).toBe(false)
+
+    /* a write cut off partway leaves the copy before it whole */
+    shell.win.__TAURI__.fs.writeTextFile = async (path: string) => {
+      shell.files.set(path, '{"week":')
+      throw new Error('ENOSPC')
+    }
+    expect(await writeBackup('{"week":2}')).toBe(false)
+    expect(shell.files.get('MEW/mew-backup.json')).toBe('{"week":1}')
+  })
+
+  it('an existing backup at 0644 is 0600 after the next write', async () => {
+    const shell = fakeShell()
+    for (const p of ['MEW/mew-backup.json', `MEW/mew-backup-${day()}.json`]) {
+      shell.files.set(p, '{"old":true}')
+      shell.modes.set(p, 0o644)
+    }
+    /* and a temp file an earlier write left behind, readable by others */
+    shell.files.set('MEW/mew-backup.json.tmp', '{"cut')
+    shell.modes.set('MEW/mew-backup.json.tmp', 0o644)
+    vi.stubGlobal('window', shell.win)
+    await writeBackup('{"new":true}')
+    expect(shell.modes.get('MEW/mew-backup.json')).toBe(0o600)
+    expect(shell.modes.get(`MEW/mew-backup-${day()}.json`)).toBe(0o600)
+    expect(await keepBackup('{"kept":true}')).not.toBeNull()
+    expect(shell.modes.get(`MEW/mew-backup-kept-${day()}.json`)).toBe(0o600)
+    expect(await writeSafetyBackup(async () => '{"memory":[]}')).toBe(true)
+    expect(shell.modes.get('MEW/mew-backup-before-brain.json')).toBe(0o600)
+  })
+
+  it('a truncated before-brain copy is written again', async () => {
+    const shell = fakeShell()
+    shell.files.set('MEW/mew-backup-before-brain.json', '{"memory":[{"id":"e1","ts":')
+    vi.stubGlobal('window', shell.win)
+    expect(await writeSafetyBackup(async () => '{"memory":["whole"]}')).toBe(true)
+    expect(shell.files.get('MEW/mew-backup-before-brain.json')).toBe('{"memory":["whole"]}')
+    /* a whole one stays the one kept */
+    const later = vi.fn(async () => '{"memory":["later"]}')
+    expect(await writeSafetyBackup(later)).toBe(true)
+    expect(later).not.toHaveBeenCalled()
+  })
+
+  it("while mew-backup.json is held: today's dated copy alone, never over one this run did not write, nothing pruned (DS-1 ruling 7)", async () => {
+    vi.useFakeTimers()
+    try {
+      vi.setSystemTime(new Date(2026, 6, 20, 12))
+      const shell = fakeShell()
+      shell.files.set('MEW/mew-backup.json', '{"unread')
+      for (let i = 1; i <= 16; i++)
+        shell.files.set(`MEW/mew-backup-2026-06-${String(i).padStart(2, '0')}.json`, 'theirs')
+      vi.stubGlobal('window', shell.win)
+      /* a dated write answers with the name it wrote */
+      expect(await writeBackup('{"week":"held-1"}', { datedOnly: true })).toBe(
+        'mew-backup-2026-07-20.json'
+      )
+      expect(await writeBackup('{"week":"held-2"}', { datedOnly: true })).toBe(
+        'mew-backup-2026-07-20.json'
+      )
+      expect(shell.files.get('MEW/mew-backup-2026-07-20.json')).toBe('{"week":"held-2"}')
+      expect(shell.files.get('MEW/mew-backup.json')).toBe('{"unread')
+      expect(shell.removed).toEqual([])
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('two starts on one held day write one dated file: the name this profile wrote is its own (round 2, R2)', async () => {
+    vi.useFakeTimers()
+    try {
+      vi.setSystemTime(new Date(2026, 6, 24, 9))
+      const shell = fakeShell()
+      shell.files.set('MEW/mew-backup.json', '{"unread')
+      shell.files.set('MEW/mew-backup-2026-07-24.json', '{"today":"theirs"}')
+      vi.stubGlobal('window', shell.win)
+      /* the first start takes the next free name */
+      vi.resetModules()
+      const first = await import('../desktop')
+      const own = (await first.writeBackup('{"week":"start-1"}', { datedOnly: true })) as string
+      expect(own).toBe('mew-backup-2026-07-24-2.json')
+      /* a second start the same day: the store hands back the name it kept */
+      vi.setSystemTime(new Date(2026, 6, 24, 15))
+      vi.resetModules()
+      const second = await import('../desktop')
+      expect(await second.writeBackup('{"week":"start-2"}', { datedOnly: true, own })).toBe(
+        'mew-backup-2026-07-24-2.json'
+      )
+      expect(shell.files.get('MEW/mew-backup-2026-07-24-2.json')).toBe('{"week":"start-2"}')
+      expect(
+        [...shell.files.keys()].filter((n) => n.startsWith('MEW/mew-backup-2026-07-24'))
+      ).toEqual(['MEW/mew-backup-2026-07-24.json', 'MEW/mew-backup-2026-07-24-2.json'])
+      expect(shell.files.get('MEW/mew-backup-2026-07-24.json')).toBe('{"today":"theirs"}')
+      /* a name from another day, or one that is not a dated copy, is not taken */
+      vi.setSystemTime(new Date(2026, 6, 25, 9))
+      vi.resetModules()
+      const third = await import('../desktop')
+      expect(await third.writeBackup('{"week":"next-day"}', { datedOnly: true, own })).toBe(
+        'mew-backup-2026-07-25.json'
+      )
+      vi.resetModules()
+      const fourth = await import('../desktop')
+      expect(
+        await fourth.writeBackup('{"week":"odd"}', { datedOnly: true, own: 'mew-backup.json' })
+      ).toBe('mew-backup-2026-07-25-2.json')
+      expect(shell.files.get('MEW/mew-backup.json')).toBe('{"unread')
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it("a same-day reinstall: today's dated copy is the owner's, so the week goes to the next free dated name, rewritten whole all day (round 2, R2)", async () => {
+    vi.useFakeTimers()
+    try {
+      vi.setSystemTime(new Date(2026, 6, 22, 12))
+      const shell = fakeShell()
+      shell.files.set('MEW/mew-backup.json', '{"unread')
+      /* the earlier install's copies from today: the dated one and a -2 */
+      shell.files.set('MEW/mew-backup-2026-07-22.json', '{"today":"theirs"}')
+      shell.files.set('MEW/mew-backup-2026-07-22-2.json', '{"today":"theirs too"}')
+      vi.stubGlobal('window', shell.win)
+      /* the week reaches the disk, under the next free name */
+      expect(await writeBackup('{"week":"held-1"}', { datedOnly: true })).toBe(
+        'mew-backup-2026-07-22-3.json'
+      )
+      expect(shell.files.get('MEW/mew-backup-2026-07-22-3.json')).toBe('{"week":"held-1"}')
+      /* that one is rewritten whole for the rest of the day, through a temp file */
+      expect(await writeBackup('{"week":"held-2"}', { datedOnly: true })).toBe(
+        'mew-backup-2026-07-22-3.json'
+      )
+      expect(shell.files.get('MEW/mew-backup-2026-07-22-3.json')).toBe('{"week":"held-2"}')
+      expect(shell.modes.get('MEW/mew-backup-2026-07-22-3.json')).toBe(0o600)
+      expect(
+        [...shell.files.keys()].filter((n) => n.startsWith('MEW/mew-backup-2026-07-22'))
+      ).toHaveLength(3)
+      /* the owner's own copies from today stay as they are */
+      expect(shell.files.get('MEW/mew-backup-2026-07-22.json')).toBe('{"today":"theirs"}')
+      expect(shell.files.get('MEW/mew-backup-2026-07-22-2.json')).toBe('{"today":"theirs too"}')
+      expect(shell.files.get('MEW/mew-backup.json')).toBe('{"unread')
+      expect(shell.removed).toEqual([])
+      /* the next day's own name is free again */
+      vi.setSystemTime(new Date(2026, 6, 23, 12))
+      expect(await writeBackup('{"week":"held-3"}', { datedOnly: true })).toBe(
+        'mew-backup-2026-07-23.json'
+      )
+      expect(shell.files.get('MEW/mew-backup-2026-07-23.json')).toBe('{"week":"held-3"}')
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('prunes dated rotations to the newest 14, never the latest snapshot', async () => {
     const shell = fakeShell()
     for (let i = 1; i <= 16; i++) {
@@ -168,6 +345,22 @@ describe('desktop adapter', () => {
       'MEW/mew-backup-2026-01-03.json',
     ])
     expect(shell.files.has('MEW/mew-backup.json')).toBe(true)
+  })
+
+  it('PERF 11: with dated: false, mew-backup.json alone: no dated copy, nothing pruned', async () => {
+    const shell = fakeShell()
+    for (let i = 1; i <= 16; i++) {
+      shell.files.set(`MEW/mew-backup-2026-01-${String(i).padStart(2, '0')}.json`, 'old')
+    }
+    vi.stubGlobal('window', shell.win)
+    expect(await writeBackup('{"week":2}', { dated: false })).toBe(true)
+    expect(shell.ops).toEqual([
+      'write MEW/mew-backup.json.tmp',
+      'rename MEW/mew-backup.json.tmp -> MEW/mew-backup.json',
+    ])
+    expect(shell.files.get('MEW/mew-backup.json')).toBe('{"week":2}')
+    expect(shell.files.has(`MEW/mew-backup-${day()}.json`)).toBe(false)
+    expect(shell.removed).toEqual([])
   })
 
   it('the copy from before the move is written once and outlives the 14-day rotation (MEMORY S6)', async () => {
@@ -261,6 +454,36 @@ describe('desktop adapter', () => {
     }
     expect(shell.removed).not.toContain('MEW/mew-backup-before-put-back.json')
     expect(await readRestoreSnapshot('put-back')).toBe('{"memory":["set aside"]}')
+  })
+
+  it('a snapshot write cut off partway leaves the earlier snapshot whole, and an existing 0644 one becomes 0600 (forward join J2)', async () => {
+    const shell = fakeShell()
+    vi.stubGlobal('window', shell.win)
+    /* an older MEW wrote this one in place, readable by others */
+    shell.files.set('MEW/mew-backup-before-restore.json', '{"memory":["older"]}')
+    shell.modes.set('MEW/mew-backup-before-restore.json', 0o644)
+    expect(await writeRestoreSnapshot('{"memory":["first"]}')).toBe(true)
+    expect(shell.modes.get('MEW/mew-backup-before-restore.json')).toBe(0o600)
+    /* the second write (a restore writes its snapshot again after the
+       import) stops after part of the file: a full disk, a crash */
+    const write = shell.win.__TAURI__.fs.writeTextFile
+    shell.win.__TAURI__.fs.writeTextFile = async (path, contents, opts) => {
+      await write(path, contents.slice(0, 9), opts)
+      throw new Error('ENOSPC')
+    }
+    expect(await writeRestoreSnapshot('{"memory":["first","since"]}')).toBe(false)
+    /* the first copy still reads, whole */
+    expect(await readRestoreSnapshot()).toBe('{"memory":["first"]}')
+    expect(JSON.parse((await readRestoreSnapshot())!)).toEqual({ memory: ['first'] })
+    /* the same for the put-back's copy */
+    shell.win.__TAURI__.fs.writeTextFile = write
+    expect(await writeRestoreSnapshot('{"memory":["aside"]}', 'put-back')).toBe(true)
+    shell.win.__TAURI__.fs.writeTextFile = async (path, contents, opts) => {
+      await write(path, contents.slice(0, 9), opts)
+      throw new Error('ENOSPC')
+    }
+    expect(await writeRestoreSnapshot('{"memory":["aside","later"]}', 'put-back')).toBe(false)
+    expect(await readRestoreSnapshot('put-back')).toBe('{"memory":["aside"]}')
   })
 
   it('the copy from before a restore: false when it cannot be written, null in a plain browser', async () => {

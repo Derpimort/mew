@@ -133,6 +133,7 @@ export type NudgeId =
   | 'update' // system offer (desktop update staged), not an engine nudge
   | 'restore' // system offer (desktop backup found on first boot), not an engine nudge
   | 'reload' // system offer (a part that loads on first use did not arrive; state/reloadMew.ts), not an engine nudge
+  | 'storage' // system line (this device did not take MEW's writes), not an engine nudge
   | 'start-by'
   | 'pref-drift'
   | 'delegate'
@@ -543,6 +544,11 @@ export interface Settings {
       is open or still owed: mew-backup.json, or the dated copy kept from it.
       Absent ⇒ no offer is open. Machine state, like backupHold. */
   backupOffer?: string
+  /** DS-1 ruling 7 (#291 round 2): the dated copy in Documents/MEW this
+      profile writes while mew-backup.json is held, by its file name (the day
+      is in it), so a start later that day rewrites that one. It goes with
+      the hold. Machine state, like backupHold. */
+  backupDated?: string
   /** The standing day-scaffold (#299, v0.5 16b): each morning, after the
       brief, the day's missing meals + paced breathers join the day proposal
       (PLANNER slice 6) and land on the owner's tap, through the executor.
@@ -739,8 +745,18 @@ export interface ScheduleIntent {
     window?: 'evening'
     /** #117: "after dinner" — the evening, and after that day's dinner too */
     afterDinner?: boolean
+    /** "next friday" said on a Friday: a week on, with today one tap away */
+    aWeekOn?: boolean
+    /** "add": a new block, even beside one of the same name that day */
+    fresh?: boolean
+    /** a bare "at 7", read as 19:00, with 7:00 one tap away */
+    halfDay?: boolean
   }[]
   frees?: { dayKey: string; startMin: number; endMin: number; label: string }[]
+  /** the keyless floor's plan: what the line said past the blocks it placed
+      (task 73), each as said, and the same ask again when it is a time, a
+      day or a length alone ("block focus 1-3") */
+  left?: { said: string; again?: string }[]
   /* complete / move / remove */
   query?: string
   /** complete/move/edit: the TARGET block's start time ("19:45") pinning which

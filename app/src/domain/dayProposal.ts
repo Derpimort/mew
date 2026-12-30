@@ -28,7 +28,7 @@
 import { fitCheck, unionMin, type FitReport } from './fit'
 import { dowOf, spanText } from './ledger'
 import { inferTag } from './parse'
-import { rankFor, workStopMin } from './plannerTerms'
+import { heldOn, proposalDay, rankFor, workStopMin } from './plannerTerms'
 import { matchesPref, parseTimeValue, type LearnedRule } from './prefs'
 import { asPlannerPrefs, standingLine, weightOf } from './standing'
 import {
@@ -49,7 +49,7 @@ import type {
   ScaffoldMealPlan,
   Tag,
 } from './types'
-import { freeWindows, isAllDay, isBackground } from './week'
+import { freeWindows, isAllDay } from './week'
 
 export interface DayCtx {
   todayKey: string
@@ -71,6 +71,9 @@ export interface DayPiece {
   from: 'anchor' | 'flex' | 'float' | 'meal' | 'breather'
   range?: GhostBlock['range']
   float?: GhostBlock['float']
+  /** the planner rule the piece stands for (anchor, flex, float); its ghost
+      carries it, so a tap checks the day by the rule's own match (task 96) */
+  match?: string
 }
 
 export interface DayOption {
@@ -117,9 +120,6 @@ function tagOf(match: string, prefs: readonly PrefPayload[]): Tag {
     ? 'private'
     : tag
 }
-
-/** Whether the day already holds a block of the rule's own match. */
-const onDay = (day: readonly Block[], match: string) => day.some((b) => matchesPref(b.title, match))
 
 /** The span a block of `len` takes in the free air, starting between `lo` and
     `hi`, as near `want` as the air allows; null when none fits. */
@@ -225,7 +225,7 @@ function resolve(
         held.push({ match: p.match, title, tag, atMin: spec.atMin, len: spec.durationMin })
         continue
       }
-      add({ title, tag, startMin: s, endMin: s + spec.durationMin, from: 'anchor' })
+      add({ title, tag, startMin: s, endMin: s + spec.durationMin, from: 'anchor', match: p.match })
     } else if (spec.t === 'float') {
       const len = spec.endMin - spec.startMin
       const use = spec.useByDay?.[dowOf(dayKey)]
@@ -247,6 +247,7 @@ function resolve(
             startMin: s,
             endMin: s + len,
             from: 'float',
+            match: p.match,
           }
         : {
             title: spec.uses.length ? titleOf(spec.uses.join(' or ')) : title,
@@ -255,6 +256,7 @@ function resolve(
             endMin: s + len,
             from: 'float',
             float: { uses: spec.uses },
+            match: p.match,
           }
       if (s !== spec.startMin)
         notes.push({
@@ -284,6 +286,7 @@ function resolve(
         startMin: at.startMin,
         endMin: at.startMin + at.len,
         from: 'flex',
+        match: p.match,
         range: {
           earliestStartMin: spec.earliestStartMin,
           latestStartMin: spec.latestStartMin,
@@ -353,6 +356,7 @@ function resolve(
         startMin: room.start,
         endMin: room.end,
         from: 'anchor',
+        match: h.match,
       })
   }
   return { pieces, notes, waits, rooms }
@@ -363,6 +367,7 @@ const ghostsOf = (dayKey: string, pieces: DayPiece[]): GhostBlock[] =>
     ...addGhost(x.title, x.tag, { dayKey, startMin: x.startMin, endMin: x.endMin }),
     ...(x.range ? { range: x.range } : {}),
     ...(x.float ? { float: x.float } : {}),
+    ...(x.match ? { match: x.match } : {}),
   }))
 
 const sameDay = (a: DayPiece[], b: DayPiece[]) =>
@@ -384,14 +389,8 @@ export function proposeDay(
   const prefs = asPlannerPrefs(stored, { dayKey, blocks })
   const today = dayKey === ctx.todayKey
   const fit = fitCheck(blocks, dayKey, prefs, ctx.hours, today ? ctx.nowMin : undefined)
-  const day = blocks.filter(
-    (b) =>
-      b.dayKey === dayKey &&
-      b.status !== 'rolled' &&
-      !b.optional &&
-      !isAllDay(b) &&
-      !isBackground(b)
-  )
+  /* the day as a tap checks it again (task 96): one predicate for both */
+  const day = proposalDay(blocks, dayKey)
   /* the rules the fit check counts as still to come on this day */
   const open = new Set(fit.parts.map((x) => x.match))
   const rules: Rule[] = prefs
@@ -399,7 +398,7 @@ export function proposeDay(
       p.spec &&
       (p.spec.t === 'anchor' || p.spec.t === 'flex' || p.spec.t === 'float') &&
       open.has(p.match) &&
-      !onDay(day, p.match)
+      !heldOn(day, p.match)
         ? [
             {
               p,
@@ -568,7 +567,16 @@ export { piecesLine } from './plannerTerms'
 /* the mover and its way back (task 105) ride this chunk: hydrate loads it, and
    the store reaches them through it alone */
 export * from './mover'
+export { habitFree, statedTimeTurns, usualStart } from './timeAsk'
 /* the store reads these through the loaded planner, so they stay off main */
 export { asPlannerPrefs, standingTimes, standingChange } from './standing'
 /* task 132: a series' receipts and where it lands on another standing thing */
-export { breatherNotes, oneOffLine, removedNames, seriesMove, seriesOffer } from './seriesWords'
+export {
+  breatherNotes,
+  followingLine,
+  namedStill,
+  oneOffLine,
+  removedNames,
+  seriesMove,
+  seriesOffer,
+} from './seriesWords'

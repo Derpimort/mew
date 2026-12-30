@@ -18,7 +18,27 @@ import { fmtTime, fromDayKey, weekKeys } from './time'
 import type { Block, Dow, PrefPayload, PrefSpec, Tag } from './types'
 import type { PlacementNote } from './preview'
 import type { SlotCandidate } from './scheduler'
-import { isAllDay } from './week'
+import { isAllDay, isBackground } from './week'
+
+/** The day as a day proposal reads it (task 96): every block on it but a
+    rolled one, an optional one, an all-day one or a background one. A done
+    block counts: the owner did it there. The draw reads the day through this,
+    and a tap checks it again, so the two agree. */
+export const proposalDay = (blocks: readonly Block[], dayKey: string): Block[] =>
+  blocks.filter(
+    (b) =>
+      b.dayKey === dayKey &&
+      b.status !== 'rolled' &&
+      !b.optional &&
+      !isAllDay(b) &&
+      !isBackground(b)
+  )
+
+/** The block of that day already holding a rule's own match, if any: the
+    rule's piece is then left out of the shape, and a tap on a shape drawn
+    before it lands no second one (task 96). */
+export const heldOn = (day: readonly Block[], match: string): Block | undefined =>
+  day.find((b) => matchesPref(b.title, match))
 
 type AnchorSpec = Extract<PrefSpec, { t: 'anchor' }>
 type FlexSpec = Extract<PrefSpec, { t: 'flex' }>
