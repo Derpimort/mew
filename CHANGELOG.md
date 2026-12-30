@@ -106,6 +106,10 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   general searches, up to three a turn, and lists the pages under the reply. The card offers its
   models once Claude Code is ready, says where to install it and which command updates it or signs
   it in, and checks again when you come back to MEW.
+- On desktop, a link in a reply or in the sources under it opens in your default browser. MEW
+  opens only http and https links this way. The desktop's content policy names one Google
+  address, the Calendar API, since sign-in runs in your browser, and the file holding your ChatGPT
+  sign-in is set to owner-only access each time MEW writes it.
 
 ### Use your ChatGPT plan
 

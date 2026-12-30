@@ -5,10 +5,12 @@ import './ui/tokens.css'
 import './ui/primitives/primitives.css'
 import './ui/components/components.css'
 import App from './App.tsx'
-import { isTauri } from './adapters/desktop'
+import { installLinkHook, isTauri } from './adapters/desktop'
 import { useMew } from './state/store'
 
 if (isTauri()) {
+  /* a link clicked in chat opens in the system browser (http and https only) */
+  installLinkHook()
   void import('./adapters/mcp/bridge').then(({ startMcpBridge }) =>
     startMcpBridge({
       isEnabled: () => useMew.getState().settings.mcpServer,
