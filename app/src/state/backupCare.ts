@@ -3,9 +3,10 @@
    whatever needs it waits on that one load (store.ts, the backupCare loader).
    It holds what MEW says about this device's copy and its backups
    (backupLines), Settings' restore picker, the dated copy a held backup
-   writes, and DS-1's answers to the restore offer ("bring it back", "start
-   fresh", and "try again now" on a backup that did not open). When it does
-   not arrive, the offer stays open as it is and the reload line says what
+   writes, DS-1's answers to the restore offer ("bring it back", "start
+   fresh", and "try again now" on a backup that did not open), and the
+   earlier way back a later restore keeps (task 197). When it does not
+   arrive, the offer stays open as it is and the reload line says what
    brings it.
 
    What stays in main, beside the write keeper: the keeper's lines and the
@@ -16,15 +17,97 @@
    before the next write (settleKeep), which the backup timer and the
    window's close use. */
 
-import { backupPath, hasBackup, keepBackup, readBackup, writeBackup } from '../adapters/desktop'
+import {
+  backupPath,
+  hasBackup,
+  isTauri,
+  keepBackup,
+  readBackup,
+  readRestoreSnapshot,
+  restoreSnapshotPath,
+  writeBackup,
+  writeRestoreSnapshot,
+} from '../adapters/desktop'
 import { logger } from '../adapters/logger'
-import type { Settings } from '../domain/types'
+import type { ChatChoice, ChatMessage, Settings } from '../domain/types'
 import { backupLines } from './backupLines'
 import type { ImportOutcome } from './store'
 
 export { backupLines }
 
 const log = logger.withContext('store')
+
+/** A way back's copy as a tab holds it: its id, and the copy itself. */
+type Copy = { id: string; json: string }
+/** Task 197: what keepEarlier reads and keeps through (store.ts restoreNow) */
+export interface EarlierDoor {
+  /** the last restore's copy this tab holds, and the one kept before it */
+  restore: Copy | null
+  earlier: Copy | null
+  /** keep `copy` in this tab's memory as the earlier one (restoreEarlier) */
+  hold(copy: Copy): void
+  /** with brain records on: what the last restore brought, kept for `id` */
+  brought: ((id: string) => Promise<void>) | null
+}
+/* store.ts's chip for a restore's way back, by the copy's id (PUT_BACK) */
+const PUT_BACK = 'put-back-'
+const EARLIER = 'put back the earlier copy'
+
+/** Task 197: while an earlier restore's way back is still offered (a chip
+    for it is in `chat`, the whole stored chat), a later restore keeps it
+    beside its own before it writes anything: under its own name on the
+    desktop (SNAPSHOT_FILE.earlier), in this tab's memory on the web. It
+    goes when its offer does: its put-back lands (the import takes its chips
+    with the chat), or its chips leave the chat; on the web, also with the
+    tab, as every way back there. Of three in a row, the middle copy goes
+    with the third, as an unanswered way back went before. With brain
+    records on, what the last restore brought is kept for it too, so its
+    put-back lets go of every restore's pages since. Gives the words and the
+    chip for the later restore's line; null when none is offered; false when
+    the copy could not be kept, and the restore then waits, as for its own. */
+export async function keepEarlier(
+  chat: readonly ChatMessage[],
+  door: EarlierDoor
+): Promise<{ words: string; choice: ChatChoice } | null | false> {
+  const offered = new Set(
+    chat.flatMap((m) =>
+      (m.choices ?? []).flatMap((c) =>
+        c.id.startsWith(PUT_BACK) ? [c.id.slice(PUT_BACK.length)] : []
+      )
+    )
+  )
+  /* a copy and its id, held here or read from its file; one that does not
+     parse is no way back (its tap says so), and it is replaced as before */
+  const copyOf = async (which: 'restore' | 'earlier'): Promise<Copy | null> => {
+    const json = door[which]?.json ?? (await readRestoreSnapshot(which))
+    try {
+      const id =
+        json && (JSON.parse(json) as { restoreSnapshot?: { id?: string } }).restoreSnapshot?.id
+      return json && id ? { id, json } : null
+    } catch {
+      return null
+    }
+  }
+  const last = offered.size ? await copyOf('restore') : null
+  /* the kept copy is read only when a chip offers a copy the last one is
+     not, so a file the chat no longer offers never holds a restore up */
+  const kept = [...offered].some((o) => o !== last?.id) ? await copyOf('earlier') : null
+  const keep = kept && offered.has(kept.id) ? kept : last && offered.has(last.id) ? last : null
+  if (!keep) return null
+  if (keep === last) {
+    if ((await writeRestoreSnapshot(keep.json, 'earlier')) === false) return false
+    door.hold(keep)
+  }
+  /* one the ledger does not take leaves the brain's part as a restore made
+     while the brain is out leaves it */
+  await door
+    .brought?.(keep.id)
+    .catch((err: unknown) => log.warn('restore/earlier', { note: 'its brain pages may stay' }, err))
+  return {
+    words: backupLines.earlierKept(isTauri() ? restoreSnapshotPath('earlier') : null),
+    choice: { id: `${PUT_BACK}${keep.id}`, label: EARLIER, reply: EARLIER, lasting: true },
+  }
+}
 
 /** Settings' restore picker (DATA-SAFETY m2): the line for a file that does
     not come back, said where the tap was, or null once it is restored. A
