@@ -145,6 +145,25 @@ describe('the three edit grammars read a day, as move does (#160)', () => {
       'it on friday should be 8-8:30',
       { kind: 'edit', query: '@referent', edit: { startMin: 480, endMin: 510 }, fromDayOffset: 3 },
     ],
+    /* review round 2, Y1's fifth door: the relative length grammar for a
+       pronoun (parseReferentEdit) reads the day too, and the amount after it */
+    [
+      'make it on friday 30 min longer',
+      { kind: 'edit', query: '@referent', edit: { relDurationMin: 30 }, fromDayOffset: 3 },
+    ],
+    [
+      'make it on friday shorter',
+      { kind: 'edit', query: '@referent', edit: { relDurationMin: -15 }, fromDayOffset: 3 },
+    ],
+    [
+      'give it on friday another 30',
+      { kind: 'edit', query: '@referent', edit: { relDurationMin: 30 }, fromDayOffset: 3 },
+    ],
+    [
+      'extend it on friday by an hour',
+      { kind: 'edit', query: '@referent', edit: { relDurationMin: 60 }, fromDayOffset: 3 },
+    ],
+    ['make it 30 min longer', { kind: 'edit', query: '@referent', edit: { relDurationMin: 30 } }],
     [
       'rename the friday demo to retro',
       { kind: 'edit', query: 'friday demo', edit: { title: 'retro' } },
@@ -193,7 +212,11 @@ describe('the three edit grammars read a day, as move does (#160)', () => {
   /* review R1: "next <weekday>" is a day MEW leaves unpinned (#72: this week's
      or the one after is the owner's call). Remove asks among every match, so
      lifting it there is safe; an edit and a move take the soonest, so here it
-     stays in the name, and the name finds no block by it */
+     stays in the name, and the name finds no block by it. The length and
+     resize grammars then run stripTimeWords over the name, which drops the
+     weekday and leaves "review next": that name finds no block either (the
+     store rows below show both reviews keep their shape), and no day is
+     pinned (review round 2, n2) */
   it.each([
     [
       'rename review next friday to retro',
@@ -413,6 +436,28 @@ describe('a pronoun keeps the day it is said with (review Y1)', () => {
       "review is on Thursday, so everything stays as it is. Name the block on Friday and I'll take it from there."
     )
     expect(line).not.toMatch(NEGATION)
+  })
+
+  /* review round 2, Y1's fifth door: the relative length grammar keeps the
+     day too, and reads the amount said after it */
+  const lengths = () => STRETCH.map((b) => of(b.id).endMin - of(b.id).startMin)
+
+  it('"make it on friday 30 min longer", "it" a series: Friday\'s occurrence grows by 30, the rest keep theirs', async () => {
+    await boot()
+    pointAt('wlk-0') // today's walk
+    await say('make it on friday 30 min longer')
+    expect(lengths()).toEqual(STRETCH.map((b) => (b.dayKey === FRI ? 60 : 30)))
+  })
+
+  it('"make it on friday 30 min longer", "it" a one-off on Thursday: the week stays, and MEW says its day', async () => {
+    await boot()
+    pointAt('rev-thu')
+    const before = week()
+    await say('make it on friday 30 min longer')
+    expect(week()).toEqual(before)
+    expect(mews().at(-1)!.body).toBe(
+      "review is on Thursday, so everything stays as it is. Name the block on Friday and I'll take it from there."
+    )
   })
 })
 
