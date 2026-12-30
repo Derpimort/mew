@@ -6,3 +6,4 @@
 export { googleAccount } from './google'
 export { runSync } from './sync'
 export { icsToRemoteEvents } from './ics'
+export { seatedAccount } from './seated'
