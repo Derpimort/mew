@@ -256,6 +256,9 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
 
 ### Under the hood
 
+- The test suite gives the same result at any hour in any time zone: a test that starts MEW again
+  keeps the test's own clock, where it had taken the real one, which made eight tests fail on CI
+  every morning from 08:30 UTC.
 - The main-bundle CI budget rises from 440 KB to 520 KB for v2026.12-rc2, making room for
   the planner, memory flip, plan access and Focus view. The next RC splits the planner into
   a chunk loaded after first paint and lowers the gate again.

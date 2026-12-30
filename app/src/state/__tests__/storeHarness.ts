@@ -41,10 +41,28 @@
    fixtures, its own clock and its own `beforeEach` — this replaces the copied
    plumbing, not the test's own setup. */
 
+import { vi } from 'vitest'
 import { chatOrder } from '../../adapters/storage-port'
 import { dayKey } from '../../domain/time'
 import type { Block, ChatMessage, Settings } from '../../domain/types'
 import type { ToolExecutor } from '../../adapters/model/types'
+
+/* ── a relaunch's timers (task 128) ─────────────────────────────────── */
+
+/** Clear every pending timer and keep the test's own clock: the way a
+    relaunch in a store test drops the last launch's timers. vitest's
+    `vi.clearAllTimers()` alone also puts the fake clock back to the moment
+    fake timers were installed, which is the REAL now, so the launch after it
+    hydrated on the real date: once the real clock in CI (UTC) passed the
+    morning brief's 08:30, the boot tick posted a brief stamped with it and
+    eight tests failed. clock-guard.test.ts keeps raw `vi.clearAllTimers()`
+    to the after-hooks, where no launch follows. */
+export function clearTimersKeepClock(): void {
+  const now = Date.now()
+  vi.clearAllTimers()
+  vi.setSystemTime(now)
+  if (Date.now() !== now) throw new Error('a relaunch lost the test clock')
+}
 
 /* ── the in-memory database every store test writes through ────────── */
 
