@@ -179,7 +179,7 @@ test.describe('PERF 1 — first use with the chunk cold', () => {
     await expect(reloadOffer(page)).toHaveCount(1)
     const line = reloadOffer(page).locator('p')
     await expect(line).toHaveText(
-      'the command palette is one reload away: reloading mew brings it, and your week and chats stay as they are.'
+      'the command palette is one reload away: reloading MEW brings it, and your week and chats stay as they are.'
     )
     expect(await line.textContent()).not.toMatch(NEGATION)
     await expect(palette(page)).toHaveCount(0)
@@ -211,7 +211,7 @@ test.describe('PERF 1 — first use with the chunk cold', () => {
     await expect(reloadOffer(page)).toHaveCount(1)
     const line = reloadOffer(page).locator('p')
     await expect(line).toHaveText(
-      'your week in review is one reload away: reloading mew brings it, and your week and chats stay as they are.'
+      'your week in review is one reload away: reloading MEW brings it, and your week and chats stay as they are.'
     )
     expect(await line.textContent()).not.toMatch(NEGATION)
     await expect(review).toHaveCount(0)
