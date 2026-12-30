@@ -78,6 +78,14 @@ function mockExec(): ToolExecutor & { calls: string[] } {
       calls.push('remember')
       return `Remembered — ${pref.match} ${pref.value}.`
     }),
+    forget: vi.fn((args: { match: string }) => {
+      calls.push('forget')
+      return `Let go — ${args.match}.`
+    }),
+    reorderPriorities: vi.fn((args: { order: string[] }) => {
+      calls.push('reorderPriorities')
+      return `Priorities set — ${args.order.join(' · ')}.`
+    }),
     queryBrain: vi.fn(async (q: string) => {
       calls.push('queryBrain')
       return `Spicanova this week: 2.5h across 2 blocks. (asked: ${q})`

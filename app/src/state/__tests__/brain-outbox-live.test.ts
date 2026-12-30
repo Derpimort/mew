@@ -39,6 +39,7 @@ describe.skipIf(!LIVE)('the brain outbox, live on the pinned gbrain', () => {
     getPage: (slug: string) => port.getPage(slug),
     listChanged: (after?: string, opts?: { includeDeleted?: boolean; tag?: string }) =>
       port.listChanged(after, opts),
+    restorePage: (slug: string) => port.restorePage(slug),
   }
   let memory: MemoryEvent[] = []
   const disk = new Map<string, MemoryEvent>()

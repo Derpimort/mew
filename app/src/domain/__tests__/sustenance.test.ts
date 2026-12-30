@@ -14,6 +14,7 @@ import {
   mealAdjacencyPenalty,
   mealClassOf,
   mealWindowFor,
+  mealWindowNote,
   scaffoldDay,
   scaffoldLine,
   validateMealPlacement,
@@ -188,6 +189,34 @@ describe('sustenance — MEAL_WINDOWS & mealWindowFor (defaults, pref recenter)'
       stated: 'order lunch at 11',
     }
     expect(mealWindowFor('lunch', [errand])).toEqual(MEAL_WINDOWS.lunch)
+  })
+})
+
+describe('sustenance — mealWindowNote (PLANNER 1b: a moved meal names its window)', () => {
+  it('names the nearest window a meal sits outside, and stays quiet inside one', () => {
+    expect(mealWindowNote('Lunch', 16 * 60 + 5, 16 * 60 + 50)).toEqual({
+      kind: 'window',
+      text: "sits outside lunch's usual window, 12:00–14:00",
+    })
+    expect(mealWindowNote('Lunch with Sam', 12 * 60 + 30, 13 * 60 + 15)).toBeNull()
+    expect(mealWindowNote('Paperwork', 2 * 60, 3 * 60)).toBeNull()
+    /* snack has two windows: the afternoon one is nearer to 17:00 */
+    expect(mealWindowNote('Snack', 17 * 60, 17 * 60 + 15)!.text).toBe(
+      "sits outside snack's usual window, 15:00–16:30"
+    )
+  })
+
+  it("follows the rulebook's time for the meal", () => {
+    const later: PrefPayload = {
+      kind: 'time-default',
+      match: 'lunch',
+      value: 'starts 15:00',
+      stated: 'lunch is at 3pm',
+    }
+    expect(mealWindowNote('Lunch', 15 * 60, 15 * 60 + 45, [later])).toBeNull()
+    expect(mealWindowNote('Lunch', 12 * 60, 12 * 60 + 45, [later])!.text).toBe(
+      "sits outside lunch's usual window, 14:00–16:00"
+    )
   })
 })
 

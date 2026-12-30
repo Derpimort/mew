@@ -529,13 +529,16 @@ function driftSlot(
     include `placed`. Deterministic; drifts chain in start order so each later
     move sees the earlier one's new slot (no re-collision between drifted
     blocks). A background hold shares the clock, not the slot — it clears
-    nothing. */
+    nothing. A drag reads the owner's protected blocks as held
+    (`holdProtected`, PLANNER 1b): they stay where they are, and the caller
+    names them with the way back. */
 export function driftCollisions(
   blocks: Block[],
   placed: Block,
   todayKey: string,
   nowMin: number,
-  prefs: PrefPayload[] = []
+  prefs: PrefPayload[] = [],
+  holdProtected = false
 ): CollisionDrift {
   const drifts: FlexDrift[] = []
   const fixed: Block[] = []
@@ -560,6 +563,7 @@ export function driftCollisions(
       rests.push(c) // sacred rest → protect-rest's to move, never here; named (#122)
       continue
     }
+    if (holdProtected && c.protected) continue // held: it stays, the caller names it
     const slot = driftSlot(working, c, placed, todayKey, nowMin, prefs)
     if (!slot) {
       stuck.push(c)

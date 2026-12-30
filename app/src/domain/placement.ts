@@ -26,7 +26,7 @@ import type { Block, PlannableHours, PrefPayload } from './types'
 import type { PlacementNote } from './preview'
 import { scoreSlots, type SlotCandidate, type SlotQuery } from './scheduler'
 import { dayWord, fmtDowLong, fmtTime, fromDayKey, snapStart } from './time'
-import { freeWindows, isAllDay, isBackground, isFixedTime } from './week'
+import { conflictsWith, freeWindows, isAllDay, isBackground, isFixedTime } from './week'
 
 const DAY_MIN = 24 * 60
 /** the other-day tier looks this many days past the asked day */
@@ -131,6 +131,48 @@ function sharable(b: Block, prefs: PrefPayload[]): boolean {
     !isAllDay(b) &&
     !b.optional
   )
+}
+
+/** What a landing the owner named shares time with among the blocks that
+    stay where they are: fixed-time and calendar blocks and protected rest
+    (owner answers Q1-Q3: the owner's time lands, with a note). A drag also
+    counts the owner's protected blocks (`protectedToo`), which a gesture used
+    to bounce off. Read it after any drift has run, so own flexible work that
+    moved clear is left out. One 'overlaps' note per block, as data. */
+export function heldOverlapNotes(
+  blocks: Block[],
+  dayKey: string,
+  startMin: number,
+  endMin: number,
+  selfId: string | undefined,
+  prefs: PrefPayload[] = [],
+  protectedToo = false
+): PlacementNote[] {
+  return conflictsWith(blocks, dayKey, startMin, endMin, selfId, prefs)
+    .filter(
+      (b) =>
+        b.external ||
+        isFixedTime(b, prefs) ||
+        (b.tag === 'rest' && b.protected) ||
+        (protectedToo && b.protected)
+    )
+    .map((b) => {
+      const a = Math.max(b.startMin, startMin)
+      const z = Math.min(b.endMin, endMin)
+      const what = b.external
+        ? 'from your calendar'
+        : isFixedTime(b, prefs)
+          ? 'a fixed time'
+          : b.tag === 'rest'
+            ? 'your protected rest'
+            : 'a protected block'
+      return {
+        kind: 'overlaps' as const,
+        text: `shares ${fmtTime(a)}–${fmtTime(z)} with ${b.title.split('—')[0].trim()}, ${what}`,
+        blockId: b.id,
+        minutes: z - a,
+      }
+    })
 }
 
 /** Every placement tier for an ask, in order. Exported for the read-only tools,

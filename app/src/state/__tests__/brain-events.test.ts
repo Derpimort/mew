@@ -49,6 +49,7 @@ function sharedBrain() {
       const updatedAt = new Date(Date.UTC(2026, 0, 1, 0, 0, ++tick)).toISOString()
       pages.set(page.slug, { ...page, updatedAt })
     },
+    async restorePage() {},
     async getPage(slug: string) {
       reads++
       if (failReads.has(slug)) throw new Error(`read failed: ${slug}`)
