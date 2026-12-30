@@ -12,6 +12,7 @@ import { boot } from './helpers'
 
 const PALETTE_CHUNK = /\/assets\/CommandPalette-[\w-]+\.js$/
 const REVIEW_CHUNK = /\/assets\/WeeklyReview-[\w-]+\.js$/
+const CALENDAR_CHUNK = /\/assets\/calendarChunk-[\w-]+\.js$/
 /* lazy-load rule 7: the line says what stays and that a reload brings it */
 const NEGATION = /\b(never|not|no|without|nothing|neither|nor|cannot)\b|\w+n't/i
 
@@ -226,5 +227,70 @@ test.describe('PERF 1 — first use with the chunk cold', () => {
     await page.keyboard.press('Enter')
     await expect(review).toBeVisible()
     await expect(review.getByText('celebrate what you finished')).toBeVisible()
+  })
+})
+
+/* PERF 7: the calendar and settings actions' bodies ride the calendar chunk
+   (state/calendarChunk.ts). An imported calendar's Settings row reaches it on
+   its first tap after a start. */
+test.describe('PERF 7 — the calendar settings with the chunk cold', () => {
+  const STUDIO_ICS = [
+    'BEGIN:VCALENDAR',
+    'X-WR-CALNAME:Studio',
+    'BEGIN:VEVENT',
+    'UID:critique@example',
+    'DTSTART:20260609T160000',
+    'DTEND:20260609T163000',
+    'SUMMARY:Studio critique',
+    'END:VEVENT',
+    'END:VCALENDAR',
+  ].join('\r\n')
+  const settingsLink = (page: Page) => page.getByRole('button', { name: 'settings', exact: true })
+  const backToWeek = (page: Page) => page.getByRole('button', { name: '← back to your week' })
+  /* the imported calendar's row is the last one: its first chip is its work cell */
+  const studioWork = (page: Page) =>
+    page.getByTitle('click to cycle details → busy → hidden').nth(-3)
+
+  test('a calendar setting tapped with its chunk cut off says a reload brings it; after the chip, the tap acts', async ({
+    page,
+  }) => {
+    let offline = false
+    await page.route(CALENDAR_CHUNK, (route) =>
+      offline ? route.abort('internetdisconnected') : route.continue()
+    )
+    await boot(page)
+    await settingsLink(page).click()
+    await page.locator('input[type="file"][accept=".ics,text/calendar"]').setInputFiles({
+      name: 'studio.ics',
+      mimeType: 'text/calendar',
+      buffer: Buffer.from(STUDIO_ICS),
+    })
+    await expect(page.getByText(/^Imported Studio/i)).toBeVisible()
+
+    /* a new start: the chunk is cold, and cut off on its way */
+    offline = true
+    await page.reload()
+    await expect(page.locator('.nx-count')).toBeVisible({ timeout: 15_000 })
+    await expect(page.locator('[aria-label="MEW loading"]')).toHaveCount(0, { timeout: 15_000 })
+    await settingsLink(page).click()
+    await expect(page.getByText('ICS · Studio')).toBeVisible()
+    await expect(studioWork(page)).toHaveText('busy')
+    await studioWork(page).click()
+    await expect(studioWork(page)).toHaveText('busy')
+
+    await backToWeek(page).click()
+    await expect(reloadOffer(page)).toHaveCount(1)
+    const line = reloadOffer(page).locator('p')
+    await expect(line).toHaveText(
+      'your calendar settings are one reload away: reloading mew brings them, and your week and chats stay as they are.'
+    )
+    expect(await line.textContent()).not.toMatch(NEGATION)
+
+    /* the route let through: the chip reloads, and the same tap acts */
+    offline = false
+    await tapReload(page)
+    await settingsLink(page).click()
+    await studioWork(page).click()
+    await expect(studioWork(page)).toHaveText('hidden')
   })
 })

@@ -84,6 +84,7 @@ export function firstUse<T extends object>(
 export const NOT_LOADED = {
   calendarFile: `The calendar file reader is one reload away: reloading MEW brings it, and your week and chats stay as they are.`,
   calendarSync: `Calendar sync is one reload away: reloading MEW brings it, and your week stays as it is.`,
+  calendarSettings: `Your calendar settings are one reload away: reloading MEW brings them, and your week and chats stay as they are.`,
   palette: `The command palette is one reload away: reloading MEW brings it, and your week and chats stay as they are.`,
   review: `Your week in review is one reload away: reloading MEW brings it, and your week and chats stay as they are.`,
   seed: `Your week starts as a clean page. The sample week is one reload away while the page stays empty: reloading MEW brings it, and your settings stay as they are.`,

@@ -1,6 +1,8 @@
 /* PERF 1, the calendar chunk's cold path (lazy-load-rule.md §5). The calendar's
    network side (adapters/calendar/live.ts: the Google account, the two-way
-   sync run, the .ics reader) loads on first use. Each test starts with a fresh
+   sync run, the .ics reader) loads on first use; since PERF 7 the calendar and
+   settings actions' bodies ride the same chunk (state/calendarChunk.ts, its
+   entry, which these tests count). Each test starts with a fresh
    module registry, so the chunk is cold while the store has hydrated (the
    reply reader, which hydrate awaits, is warm). Every case awaits the action
    it drives; none waits by time. Fixtures are neutral. */
@@ -21,7 +23,7 @@ vi.mock('../../adapters/notify', () => notifyMock())
 vi.mock('../../adapters/brain/gbrainHttp', () => brainMock())
 vi.mock('../../adapters/model/aiAdapter', () => aiAdapterMock())
 
-import type { RemoteEvent } from '../../adapters/calendar/types'
+import type { RemoteCalendar, RemoteEvent } from '../../adapters/calendar/types'
 import type { Block } from '../../domain/types'
 import { NOT_LOADED } from '../firstUse'
 import { writesSettled } from '../pendingWrites'
@@ -30,11 +32,11 @@ import { writesSettled } from '../pendingWrites'
 const NEGATION = /\b(never|not|no|without|nothing|neither|nor|cannot)\b|\w+n't/i
 
 /* the remote calendar: what it lists, and no network */
-const remote = { events: [] as RemoteEvent[] }
+const remote = { events: [] as RemoteEvent[], calendars: [] as RemoteCalendar[] }
 vi.mock('../../adapters/calendar/google', () => ({
   googleAccount: () => ({
     authorize: async () => {},
-    listCalendars: async () => [],
+    listCalendars: async () => remote.calendars,
     listEvents: async () => remote.events,
     createEvent: async () => 'g-1',
     updateEvent: async () => {},
@@ -115,8 +117,9 @@ const titled = (title: string) => st().blocks.find((b) => b.title === title)
 beforeEach(async () => {
   vi.setSystemTime(AT)
   vi.resetModules()
-  vi.doMock('../../adapters/calendar/live', countedChunk)
+  vi.doMock('../calendarChunk', countedChunk)
   remote.events = []
+  remote.calendars = []
   chunk.loads = 0
   chunk.failNext = false
   ;({ useMew } = await import('../store'))
@@ -240,5 +243,117 @@ describe('PERF 1 — the calendar chunk, cold', () => {
     } finally {
       vi.unstubAllGlobals()
     }
+  })
+})
+
+describe('PERF 7 — the calendar and settings actions, cold', () => {
+  const visibility = () => st().settings.matrix[CAL].private
+  const settingsLine = () => st().chat.filter((m) => m.body === NOT_LOADED.calendarSettings)
+
+  it('a Settings tap before the chunk is in acts once, after it, as it does warm', async () => {
+    await returning()
+    expect(chunk.loads).toBe(0)
+
+    const tap = st().cycleVisibility(CAL, 'private')
+    /* the chunk is on its way: nothing changed yet */
+    expect(visibility()).toBe('hidden')
+    await tap
+    expect(chunk.loads).toBe(1)
+    expect(visibility()).toBe('details')
+    expect(st().lastSyncAt).toBe(0)
+
+    /* warm: the next tap acts in the same turn */
+    void st().cycleVisibility(CAL, 'private')
+    expect(visibility()).toBe('busy')
+    void st().cycleDefaultTag(CAL)
+    expect(st().settings.calendars[0].defaultTag).toBe('private')
+    expect(chunk.loads).toBe(1)
+    expect(settingsLine()).toHaveLength(0)
+  })
+
+  it('taps that arrive while the chunk loads are answered after it, in order, on one load', async () => {
+    await returning()
+    const taps = [
+      st().cycleVisibility(CAL, 'private'),
+      st().cycleVisibility(CAL, 'private'),
+      st().cycleDefaultTag(CAL),
+    ]
+    expect(visibility()).toBe('hidden')
+    await Promise.all(taps)
+    expect(chunk.loads).toBe(1)
+    /* hidden → details → busy: each tap once */
+    expect(visibility()).toBe('busy')
+    expect(st().settings.calendars[0].defaultTag).toBe('private')
+  })
+
+  it('a failed load says a reload brings it, with the chip, and changes nothing; the next tap acts', async () => {
+    await returning()
+    /* a meeting the calendar brought (hydrate would adopt it before the
+       calendar is connected, so it arrives after) */
+    useMew.setState({
+      blocks: [
+        ...st().blocks,
+        {
+          ...anchor,
+          id: 'meeting',
+          title: 'Design sync',
+          startMin: 780,
+          endMin: 825,
+          external: { calId: CAL, eventId: 'e1' },
+        },
+      ],
+    })
+    const settingsBefore = st().settings
+
+    chunk.failNext = true
+    await st().cycleVisibility(CAL, 'private')
+    expect(st().settings).toBe(settingsBefore)
+    const [offer] = settingsLine()
+    expect(offer.body).toMatch(/one reload away: reloading MEW brings them/)
+    expect(offer.body).not.toMatch(NEGATION)
+    expect(offer).toMatchObject({ role: 'nudge', nudgeType: 'reload' })
+    expect(offer.actions).toEqual([{ id: 'reload', label: 'reload MEW', kind: 'primary' }])
+
+    /* removing the calendar while it is still out: the calendar and its
+       meeting stay, and the line is said once */
+    chunk.failNext = true
+    await st().disconnectCalendar(CAL)
+    expect(st().settings.calendars.map((c) => c.id)).toEqual([CAL])
+    expect(titled('Design sync')).toBeDefined()
+    expect(settingsLine()).toHaveLength(1)
+
+    /* the loader retries: the next tap loads the chunk and acts */
+    await st().disconnectCalendar(CAL)
+    expect(chunk.loads).toBe(3)
+    expect(st().settings.calendars).toEqual([])
+    expect(titled('Design sync')).toBeUndefined()
+  })
+
+  it('connecting Google waits for the chunk, connecting the while; the picked calendar is added in the same turn', async () => {
+    await returning()
+    st().updateSettings({ calendars: [], matrix: {} })
+    remote.calendars = [
+      { id: 'studio@example.com', summary: 'Studio', primary: false, readOnly: false },
+    ]
+
+    const connect = st().connectGoogle()
+    expect(st().connecting).toBe(true)
+    await connect
+    expect(chunk.loads).toBe(1)
+    expect(st().connecting).toBe(false)
+    expect(st().googlePicker).toEqual(remote.calendars)
+
+    void st().addGoogleCalendar(remote.calendars[0])
+    expect(st().settings.calendars.map((c) => c.id)).toEqual(['studio@example.com'])
+    expect(st().googlePicker).toEqual([])
+  })
+
+  it('connecting Google with the chunk out: the sync line, connecting cleared', async () => {
+    await returning()
+    chunk.failNext = true
+    await st().connectGoogle()
+    expect(st().syncError).toBe(NOT_LOADED.calendarSync)
+    expect(st().connecting).toBe(false)
+    expect(st().googlePicker).toBeNull()
   })
 })
