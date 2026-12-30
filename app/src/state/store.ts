@@ -9057,7 +9057,7 @@ export const useMew = create<MewState>((set, get) => {
         working('remembering that…')
         closeStreamRow()
         return runChange('remember', { match: pref.match, value: pref.value }, () =>
-          ex().execRemember(pref, true)
+          ex().execRemember(pref)
         )
       },
       forget: (args) => {
@@ -12151,7 +12151,7 @@ export const useMew = create<MewState>((set, get) => {
          console stays as it is and its reload line says what brings it */
       if (pref && !exReady()) return tapOnceIn(() => get().bringBackRule({ pref, rule }), true)
       snapshotForUndo()
-      if (pref) ex().execRemember(pref)
+      if (pref) ex().execRemember(pref, true) // quiet: the console's own tap
       if (rule) {
         const drop = get()
           .memory.filter((e) => e.kind === 'dismissed_rule' && e.rule?.match === rule.match)
@@ -12174,7 +12174,7 @@ export const useMew = create<MewState>((set, get) => {
          and when it does not arrive, the console's reload line says what
          brings it */
       if (!exReady()) return tapOnceIn(() => get().saveStandingPref(pref), true)
-      ex().execRemember(pref)
+      ex().execRemember(pref, true) // quiet: Settings and the console post nothing in chat
     },
     forgetStandingPref(pref) {
       if (!prefHeld(pref)) return

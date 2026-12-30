@@ -3309,9 +3309,10 @@ export function createExecutors(ctx: ExecCtx) {
     else queueMicrotask(() => post([msg]))
   }
 
-  /** `offer`: said in chat, so the blocks a flex or anchor rule names that
-      sit outside it are offered the fit (task 106); Settings saves quietly. */
-  function execRemember(said: PrefPayload, offer = false): string {
+  /** Task 106: the blocks a flex or anchor rule names that sit outside it
+      are offered the fit under the receipt; `quiet`, a save from the memory
+      console or Settings, which posts nothing in chat. */
+  function execRemember(said: PrefPayload, quiet = false): string {
     /* SEC 5b: a match that repeats outside text keeps where its words came from */
     const marks = marksFor(said.match)
     const pref = marks.takenFrom == null && !marks.fromBrain ? said : { ...said, ...marks }
@@ -3338,7 +3339,7 @@ export function createExecutors(ctx: ExecCtx) {
     if (brainOn() && !brainRecordsOn()) {
       void mirrorOff([prefRef(pref)], (k) => [k.prefPage(pref)]).then(() => refreshBrainPrefs())
     }
-    if (offer && (pref.spec?.t === 'flex' || pref.spec?.t === 'anchor'))
+    if (!quiet && (pref.spec?.t === 'flex' || pref.spec?.t === 'anchor'))
       offerRuleFit({ match: pref.match }, dayKey(new Date(get().nowMs)))
     return `Remembered — ${pref.match} ${pref.value}.${standingSaid(before)}`
   }
