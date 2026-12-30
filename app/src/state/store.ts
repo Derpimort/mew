@@ -11930,12 +11930,23 @@ export const useMew = create<MewState>((set, get) => {
     },
 
     async restoreFile(text) {
+      if (get().restoreWait) set({ restoreWait: null })
       /* Settings' restore picker rides the backup chunk (#291 J7); while it
          is out of reach, the picker's line says a reload brings it. A failed
          read-back says so on the screen instead (hydrate). */
       const care = await withBackupCare()
       return care
-        ? care.pickedFile(text, restoreBackup, () => get().openFailed)
+        ? care.pickedFile(
+            text,
+            async (json) => {
+              const outcome = await restoreBackup(json)
+              /* G1: one that waits for its way back is said on the row */
+              if (outcome === 'needs-reload' || outcome === 'copy-waits')
+                set({ restoreWait: outcome })
+              return outcome
+            },
+            () => get().openFailed
+          )
         : NOT_LOADED.backupLines
     },
 

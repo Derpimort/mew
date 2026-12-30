@@ -1495,6 +1495,25 @@ describe('PERF 6 — without the desktop side, every way back is kept', () => {
     expect(restoreWait()).toBeNull()
   })
 
+  /* the forward onto #297: Settings' picker (#291's restoreFile) says it on
+     the same row as importData does */
+  it("Settings' picker: a restore whose way back the disk did not take is said on the row, with no line of its own; the next pick restores", async () => {
+    await boot()
+    const before = await exported()
+    h.restoreWriteFails = true
+    h.imports = 0
+    expect(await useMew.getState().restoreFile(BACKUP)).toBeNull()
+    await run(5_000)
+    expect(h.imports).toBe(0)
+    expect(await exported()).toEqual(before)
+    expect(restoreWait()).toBe('copy-waits')
+    h.restoreWriteFails = false
+    expect(await useMew.getState().restoreFile(BACKUP)).toBeNull()
+    await run(5_000)
+    expect(mewSaid(/^Restored/)).toHaveLength(1)
+    expect(restoreWait()).toBeNull()
+  })
+
   it('a restore whose way back the disk did not take imports nothing and says it waits for its copy; the next try restores', async () => {
     await boot()
     const before = await exported()
