@@ -844,10 +844,11 @@ export function clearSweep(
 /* ── merge (#74): adjacent same-tag blocks become one ───────────────────
    "merge my two deck blocks" names blocks by title; the parts are the matches
    on ONE day (never across days). The run keeps its first block — its id grows
-   to span every part — and the rest go. A merge only ever joins the owner's
-   own open, one-off blocks of one tag, and only across free air: anything else
-   in the span (a fixed call, a calendar event, another block, a done one) stays
-   exactly where it is and the merge doesn't happen. */
+   to span every part — and the rest go. A merge joins open, one-off parts of
+   one block and one tag, as the owner asked (PLANNER 1c): a calendar part
+   joins as MEW's own copy, and anything else in the span (a fixed call, a
+   calendar event, another block, a done one) stays exactly where it is while
+   the merged block runs over it, named. */
 
 /** A block's own name for merging: its title before any "—" qualifier,
     lowercased, with the " (part N)" a split adds (#73) read as the same block
@@ -921,38 +922,37 @@ export type MergeRun =
       endMin: number
       /** the kept block as it becomes: the span, holding its time as firmly as
           its firmest part — protected if any part was, background only if every
-          part was, and the earliest due */
+          part was, and the earliest due. MEW's own block: a calendar part
+          joins as MEW's own copy (PLANNER 1c) */
       merged: Block
+      /** what holds time inside the span and stays where it is (PLANNER 1c:
+          the owner's merge lands over it, and the reply names it) */
+      over: Block[]
     }
   | {
       ok: false
-      /** what stops it, in the order checked; `blockers` for 'blocked', the
-          offending parts for the rest */
-      reason: 'few' | 'days' | 'external' | 'done' | 'series' | 'titles' | 'tags' | 'blocked'
+      /** what stops it, in the order checked: the offending parts */
+      reason: 'few' | 'days' | 'done' | 'series' | 'titles' | 'tags'
       parts: Block[]
-      blockers: Block[]
     }
 
 /** Can these blocks become one? Pure. The span runs from the earliest start to
-    the latest end; the kept block is the earliest. */
+    the latest end; the kept block is the earliest. The owner's merge lands as
+    asked (PLANNER 1c, "land it, note it"): a calendar part joins as MEW's own
+    copy, and whatever holds time between the parts stays where it is, named
+    in `over`. Parts on other days, done or repeating parts, and parts of two
+    different blocks or tags stay apart, and the reason says which. */
 export function mergeRun(blocks: Block[], ids: string[]): MergeRun {
   const parts = blocks
     .filter((b) => ids.includes(b.id))
     .sort((a, b) => a.startMin - b.startMin || a.endMin - b.endMin)
-  const no = (
-    reason: Exclude<MergeRun, { ok: true }>['reason'],
-    offending: Block[],
-    blockers: Block[] = []
-  ): MergeRun => ({
+  const no = (reason: Exclude<MergeRun, { ok: true }>['reason'], offending: Block[]): MergeRun => ({
     ok: false,
     reason,
     parts: offending,
-    blockers,
   })
   if (parts.length < 2) return no('few', parts)
   if (new Set(parts.map((b) => b.dayKey)).size > 1) return no('days', parts)
-  const external = parts.filter((b) => b.external)
-  if (external.length) return no('external', external)
   const done = parts.filter((b) => b.status !== 'open')
   if (done.length) return no('done', done)
   const series = parts.filter((b) => b.recurringBlockId)
@@ -964,11 +964,11 @@ export function mergeRun(blocks: Block[], ids: string[]): MergeRun {
   if (new Set(parts.map((b) => b.tag)).size > 1) return no('tags', parts)
   const startMin = parts[0].startMin
   const endMin = Math.max(...parts.map((b) => b.endMin))
-  /* only free air may sit between the parts: every other block that holds time
-     in the span stays put and stops the merge — done blocks included, all-day
-     labels and background blocks aside (they hold no slot) */
+  /* every other block that holds time in the span stays where it is, and the
+     merged block lands over it: done blocks included, all-day labels and
+     background blocks aside (they hold no slot) */
   const partIds = new Set(parts.map((b) => b.id))
-  const blockers = blocksForDay(blocks, parts[0].dayKey).filter(
+  const over = blocksForDay(blocks, parts[0].dayKey).filter(
     (b) =>
       !partIds.has(b.id) &&
       !isAllDay(b) &&
@@ -976,10 +976,15 @@ export function mergeRun(blocks: Block[], ids: string[]): MergeRun {
       b.startMin < endMin &&
       b.endMin > startMin
   )
-  if (blockers.length) return no('blocked', parts, blockers)
   const keep = parts[0]
   const dues = parts.map((b) => b.due).filter((d): d is number => d != null)
-  const { attention: _attention, due: _due, optional: _optional, ...rest } = keep
+  const {
+    attention: _attention,
+    due: _due,
+    optional: _optional,
+    external: _external,
+    ...rest
+  } = keep
   const merged: Block = {
     ...rest,
     startMin,
@@ -1001,6 +1006,7 @@ export function mergeRun(blocks: Block[], ids: string[]): MergeRun {
     startMin,
     endMin,
     merged,
+    over,
   }
 }
 

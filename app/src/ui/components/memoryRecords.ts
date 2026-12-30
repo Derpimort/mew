@@ -106,20 +106,27 @@ export function ownDismissals(
 }
 
 /** Where focus goes once a bring-back takes its row away: the next "bring it
-    back", or after the last one the rule's own row, else the card heading;
-    never the page body. */
+    back", or after the last one the rule's own row, else the card heading,
+    scrolled to the middle of the view; never the page body. */
 export function focusAfterBringBack(
   card: Pick<ParentNode, 'querySelectorAll' | 'querySelector'>,
   match: string,
   index: number
 ): void {
   const buttons = [...card.querySelectorAll<HTMLElement>('[data-claim="kept"] button')]
+  const next = buttons[Math.min(index, buttons.length - 1)]
+  if (next) {
+    next.focus()
+    return
+  }
   const rows = [...card.querySelectorAll<HTMLElement>('[data-match]')]
   const target =
-    buttons[Math.min(index, buttons.length - 1)] ??
-    rows.find((el) => el.dataset.match === match) ??
-    card.querySelector<HTMLElement>('h2')
-  target?.focus()
+    rows.find((el) => el.dataset.match === match) ?? card.querySelector<HTMLElement>('h2')
+  if (!target) return
+  /* the section above it has just gone: the rule comes to the middle of the
+     view, with its list's label and its whole focus ring in sight */
+  target.focus({ preventScroll: true })
+  target.scrollIntoView({ block: 'center' })
 }
 
 /** A rule the console offers back: let go by a delete in the brain in the

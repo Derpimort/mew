@@ -354,7 +354,11 @@ describe('MemoryConsole — rules let go, kept for 30 days (MEMORY S6)', () => {
   })
 
   it('after a bring-back, focus goes to the next "bring it back", or after the last to the rule itself', () => {
-    const el = (match?: string) => ({ dataset: { match }, focus: vi.fn() })
+    const el = (match?: string) => ({
+      dataset: { match },
+      focus: vi.fn(),
+      scrollIntoView: vi.fn(),
+    })
     const card = (buttons: ReturnType<typeof el>[], rows: ReturnType<typeof el>[]) => {
       const heading = el()
       return {
@@ -367,6 +371,7 @@ describe('MemoryConsole — rules let go, kept for 30 days (MEMORY S6)', () => {
     const next = [el(), el()]
     focusAfterBringBack(card(next, []), 'swim', 1)
     expect(next[1].focus).toHaveBeenCalledOnce()
+    expect(next[1].focus).toHaveBeenCalledWith()
     /* the last one went past the end: the one before */
     const one = [el()]
     focusAfterBringBack(card(one, []), 'swim', 3)
@@ -376,10 +381,15 @@ describe('MemoryConsole — rules let go, kept for 30 days (MEMORY S6)', () => {
     focusAfterBringBack(card([], rows), 'swim', 0)
     expect(rows[1].focus).toHaveBeenCalledOnce()
     expect(rows[0].focus).not.toHaveBeenCalled()
+    /* the section above it went: it comes to the middle of the view, so its
+       list's label and its whole focus ring show */
+    expect(rows[1].focus).toHaveBeenCalledWith({ preventScroll: true })
+    expect(rows[1].scrollIntoView).toHaveBeenCalledWith({ block: 'center' })
     /* and when it is not drawn, the card heading */
     const bare = card([], [el('gym')])
     focusAfterBringBack(bare, 'swim', 0)
     expect(bare.heading.focus).toHaveBeenCalledOnce()
+    expect(bare.heading.scrollIntoView).toHaveBeenCalledWith({ block: 'center' })
   })
 
   it('with nothing let go, the section is not drawn', () => {

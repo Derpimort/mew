@@ -253,7 +253,7 @@ describe('planBatch — the laws still hold across a series', () => {
     expect(moved(one)).toEqual([['s-tue', THU, 9 * 60]])
   })
 
-  it('a calendar occurrence is named, never moved, whatever the answer', () => {
+  it("a calendar occurrence moves with the answer, as MEW's own copy (PLANNER 1c)", () => {
     const [tue, wed, thu] = series()
     const plan = planBatch(
       [tue, { ...wed, external: { calId: 'c', eventId: 'e' } }, thu],
@@ -264,18 +264,19 @@ describe('planBatch — the laws still hold across a series', () => {
     )
     expect(moved(plan)).toEqual([
       ['s-tue', TUE, 9 * 60 + 30],
+      ['s-wed', WED, 9 * 60 + 30],
       ['s-thu', THU, 9 * 60 + 30],
     ])
-    expect(plan.skipped.map((s) => [s.block.id, s.reason])).toEqual([['s-wed', 'calendar']])
+    expect(plan.skipped).toEqual([])
   })
 
-  it('a repeating standup is fixed-time: an answer never moves it, a retag still takes', () => {
-    /* fixed-time is read before the series question, so "which occurrences?"
-       never becomes a way around it (#122's law) */
+  it('a repeating standup is fixed-time: with an answer it moves as asked (PLANNER 1c), and a retag takes', () => {
+    /* the owner's sweep moves a fixed-time series once the series question is
+       answered; MEW's own picks still go around it */
     const standups = series({ title: 'Standup', tag: 'work' })
     const move = planBatch(standups, { dayKey: TUE }, { kind: 'shift', deltaMin: 30 }, [], 'series')
-    expect(move.moves).toEqual([])
-    expect(move.skipped.map((s) => s.reason)).toEqual(['fixed', 'fixed', 'fixed'])
+    expect(ids(move.moves.map((m) => m.block))).toEqual(['s-tue', 's-wed', 's-thu'])
+    expect(move.skipped).toEqual([])
 
     const retag = planBatch(
       standups,
