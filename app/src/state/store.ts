@@ -5611,8 +5611,8 @@ export const useMew = create<MewState>((set, get) => {
     /* task 247: each line is stamped as it is shown, after the line before
        it (joinTs), so an offer parked during a turn reads back under its
        reply, and a card that waited reads back where it was shown */
-    let last = get().chat.at(-1)?.ts
-    for (const m of msgs) last = m.ts = joinTs(last)
+    let shownTs = get().chat.at(-1)?.ts
+    for (const m of msgs) shownTs = m.ts = joinTs(shownTs)
     set((s) => ({ chat: [...s.chat, ...msgs] }))
     /* whether the line is in the week: a write the seat refused is not
        (task 77); one that failed otherwise is said as before. SEC 5b: each line
