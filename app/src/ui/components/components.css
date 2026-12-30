@@ -27,9 +27,13 @@
    rising into it, where the Focus/Week switch and the page links sit over the
    day headers, and the stage scrolls to the rest of the week (auto margins
    centre only while there is room). Across, nothing changes: a narrow
-   window's overflow stays clipped at the stage's edge, as before. */
+   window's overflow stays clipped at the stage's edge, as before. The stage
+   lays out as a column (top to bottom, centred across), so the room line
+   below can ride in its flow after the week block. */
 .left-stage.week-stage {
-  align-items: flex-start;
+  flex-direction: column;
+  justify-content: flex-start;
+  align-items: center;
   padding-block: 24px;
   overflow-y: auto;
   overflow-x: hidden;
@@ -38,6 +42,7 @@
    week block is the flex item without being a direct child */
 .left-stage.week-stage .nxs1 {
   margin-block: auto;
+  flex-shrink: 0;
 }
 /* PERF 15: the Week that could not load says so in the stage, at its foot,
    over the Focus that stays on screen and usable (its day list scrolls past
@@ -53,6 +58,26 @@
   display: flex;
   justify-content: center;
   pointer-events: none;
+}
+/* Task 69: in the Week the stage is the scroller, so the room line rides in
+   its flow after the week block and sticks to the stage's visible foot. It
+   takes room of its own: scrolled to the end, every row of the week is above
+   it. The stage's scroll padding keeps what is scrolled into view (a focused
+   tap, a clicked block's details) clear of the line at its tallest, two rows
+   plus its 20 px. */
+.left-stage.week-stage > .stage-reload {
+  position: sticky;
+  left: auto;
+  right: auto;
+  align-self: stretch;
+  flex-shrink: 0;
+  margin-inline: 28px 24px;
+}
+.left-stage.week-stage > .stage-reload:not(:empty) {
+  margin-top: 16px;
+}
+.left-stage.week-stage.week-cramped {
+  scroll-padding-bottom: 120px;
 }
 .stage-reload-line {
   pointer-events: auto;

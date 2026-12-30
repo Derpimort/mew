@@ -97,7 +97,12 @@ export function MainPage() {
           </Suspense>
         </ErrorBoundary>
       )}
-      <div ref={stageRef} className={'left-stage' + (week.Week ? ' week-stage' : '')}>
+      <div
+        ref={stageRef}
+        className={
+          'left-stage' + (week.Week ? ' week-stage' : '') + (weekCramped ? ' week-cramped' : '')
+        }
+      >
         <div style={{ position: 'absolute', top: 20, left: 28, zIndex: 10 }}>
           {/* crisp wordmark — the GlitchText canvas mangled "MEW" at bold weight
               (autoFit + scatter in an 88px box); brand text renders clean */}
@@ -167,7 +172,9 @@ export function MainPage() {
             geometry, motion. Contain a crash here so the session stays usable. */}
         <ErrorBoundary label="the stage">{week.Week ? <week.Week /> : <FocusView />}</ErrorBoundary>
         {/* a Week that could not load says so here, where the owner asked
-            for it; the live region stays mounted so the line is read */}
+            for it; the live region stays mounted so the line is read. In the
+            Week, the room line rides after the week block, at the stage's
+            visible foot, so it covers no row (components.css, task 69) */}
         <div role="status" className="stage-reload">
           {week.missing && (
             <div data-week-reload className="stage-reload-line">
