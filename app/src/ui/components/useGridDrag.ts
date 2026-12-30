@@ -205,6 +205,13 @@ export function useGridDrag(H: number, onArm: () => void): GridDrag {
         return
       }
       suppressClickRef.current = true // swallow the click that trails a real drag
+      /* task 162: and only that click. The browser fires it right after the
+         release, in the same task; a release off the block (a resize pulled past
+         its edge) brings the block none, so the next task lets the swallow go and
+         the owner's next click opens the card */
+      setTimeout(() => {
+        suppressClickRef.current = false
+      }, 0)
       reset()
       const changed = cur.mode === 'resize' ? isResized(cur) : isMoved(cur)
       if (!changed) return // dropped home → no-op, no chat

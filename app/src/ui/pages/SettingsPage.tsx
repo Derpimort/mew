@@ -1651,7 +1651,9 @@ export function PrivacyModelCard() {
               ? `Enriching your on-device memory with cross-session recall — gbrain at ${settings.brainUrl}.`
               : brainSidecar !== 'off'
                 ? 'A built-in brain runs on this machine (status below), enriching your on-device memory. Toggle on to point MEW at your own gbrain instead.'
-                : 'MEW learns and applies on this device. A gbrain adds cross-session recall on top — off means nothing leaves this tab.'
+                : /* task 162: on the desktop (its shell's chunk out reads as no
+                     sidecar) the brain's own copy stays on this device */
+                  `MEW learns and applies on this device. A gbrain adds cross-session recall on top — off means nothing leaves this ${isTauri() ? 'device' : 'tab'}.`
         }
         under={
           /* PERF 2: the brain's chunk did not arrive; a reload brings it
