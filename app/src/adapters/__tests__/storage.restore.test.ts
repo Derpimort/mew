@@ -381,4 +381,13 @@ describe('task 110 — which put-back these tables are commits with them', () =>
     await expect(store.importJson('{}', { putBack: 'r-2' })).rejects.toThrow()
     expect(await store.putBackLanded!()).toBe('r-1')
   })
+
+  it("task 118: the put-back's line said lets its name go, only its own, and the tables stay", async () => {
+    await store.importJson(BACKUP, { putBack: 'r-1' })
+    await store.putBackSaid!('r-2')
+    expect(await store.putBackLanded!()).toBe('r-1')
+    await store.putBackSaid!('r-1')
+    expect(await store.putBackLanded!()).toBeNull()
+    expect(await blocks()).toEqual(['b-1'])
+  })
 })

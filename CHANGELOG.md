@@ -191,11 +191,25 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   is named as keeping its time, and a span into the next year carries its years. "Across the whole
   series" with a day named that holds a one-off leaves that one-off where it is and says how to
   take each.
+- Signing out of ChatGPT always signs this device out. MEW clears the saved sign-in first and then
+  tells OpenAI. A renewal still under way at that moment, or a sign-in that finishes after it,
+  leaves the device signed out, and on a stalled network the sign-out waits 30 seconds at most. The
+  desktop app also holds firmer against other programs on your computer: a Google or ChatGPT
+  sign-in finishes only on the reply that carries the code MEW sent, Claude Code reads each message
+  you send as your own words, and MEW's local tool server closes a slow connection after a short
+  wait.
 - "Put it back" keeps its copy of what you changed since the restore. A put-back cut off partway
   is finished by your next tap or the next start. Once it has brought back your earlier data, the
   copy it kept first stays as it was; until then, your next tap keeps a fresh copy, with anything
   you changed in between, and asks first when something changed. Either way, "bring it back"
   returns all of your changes.
+- A put-back cut off before it brought back your earlier data leaves everything you did since as
+  it is: the next start lets that put-back go and offers "put it back" again, and a tap keeps a
+  fresh copy first. One cut off after it is finished from there, with brain records on or off, and
+  its line offers "bring it back". The week on screen is always the data underneath it, a backup
+  offer that came back with your earlier data reads as answered, also at the start that finishes
+  the put-back, and when a step has to wait, MEW says so in one line and tries that step again a
+  minute later.
 - MEW's count of how much work rolls over keeps working across the new year. From Monday 4 January
   it would have read the four weeks before as empty for a month, and with more than a year of
   history it mixed each week with the same week a year earlier. Weeks are now told apart by date.
@@ -308,6 +322,10 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   existing backup on disk as it is until a start that reads it. On the desktop a restore starts
   only once its way back is on disk; until then the week stays as it is, and the place you
   restored from says what the restore waits for.
+- MEW's first load is about 1.6 KB lighter: the answers to the desktop's backup offer ("bring it
+  back", "start fresh" and "try again now") load in their own part, at the desktop app's start. A
+  tap made while they are on their way waits for them and acts once. If they are cut off, the offer
+  stays open and one chat line says a reload brings them, with the "reload MEW" chip.
 - On the desktop, the window stays smooth while MEW checks its memory against the brain, even with
   a year of it. The check now reads each day's own entries instead of the whole year for every day,
   and lets the window take a turn every few weeks of days. On a synthetic year it went from about
