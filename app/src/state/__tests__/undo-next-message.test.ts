@@ -339,9 +339,12 @@ describe('#120 — the very next message reaches the last change', () => {
 
     await say('undo that')
     await settle()
+    /* the second undo finds the first one's step spent: the week stays as the
+       first undo left it, and the line says so */
     expect(lastMew()).toBe(
-      'nothing to undo right now — I can take back my last change in your very next message.'
+      "undo reaches the change from your message just before this one, and everything on the week stays as it stands — name what to put back and I'll move it directly."
     )
+    expect(week()).toEqual([['Deck polish', TODAY, 540, 660]])
     expect(useMew.getState().captures).toEqual([])
   })
 })
@@ -392,9 +395,12 @@ describe('#120 — one message, and always the newest change', () => {
 
     await say('undo that')
     await settle()
+    /* the split still stands, and the line claims no more than that: the week
+       stays as it stands, and the owner names what to put back */
     expect(lastMew()).toBe(
-      'nothing to undo right now — I can take back my last change in your very next message.'
+      "undo reaches the change from your message just before this one, and everything on the week stays as it stands — name what to put back and I'll move it directly."
     )
+    expect(lastMew()).not.toMatch(/as it was|took back|Undone/)
     expect(week()).toEqual(split)
   })
 })
@@ -417,7 +423,7 @@ describe('#130 — a held undo acts only while the week is what the change left'
     await say('undo that')
     await settle()
     expect(lastMew()).toBe(
-      "something else changed since, so I can't take that back cleanly: Board call came in from your calendar."
+      "something else changed since (Board call came in from your calendar), so that change stays; tell me what to put back and I'll do it directly."
     )
     expect(week()).toEqual(before)
     expect(stored()).toEqual(['Board call', 'Standup', 'deck'])
@@ -435,7 +441,7 @@ describe('#130 — a held undo acts only while the week is what the change left'
     await say('undo that')
     await settle()
     expect(lastMew()).toBe(
-      "something else changed since, so I can't take that back cleanly: Email was checked off."
+      "something else changed since (Email was checked off), so that change stays; tell me what to put back and I'll do it directly."
     )
     expect(blocks().find((b) => b.id === 'email')!.status).toBe('done')
     expect(mews()).toBe(1)
@@ -452,7 +458,7 @@ describe('#130 — a held undo acts only while the week is what the change left'
     await say('undo that')
     await settle()
     expect(lastMew()).toBe(
-      'something else changed since, so I can\'t take that back cleanly: "call the bank" went into your inbox.'
+      `something else changed since ("call the bank" went into your inbox), so that change stays; tell me what to put back and I'll do it directly.`
     )
     expect(useMew.getState().captures.map((c) => [c.title, c.status])).toEqual([
       ['call the bank', 'open'],
@@ -471,7 +477,7 @@ describe('#130 — a held undo acts only while the week is what the change left'
     await say('undo that')
     await settle()
     expect(lastMew()).toBe(
-      "something else changed since, so I can't take that back cleanly: Email was checked off."
+      "something else changed since (Email was checked off), so that change stays; tell me what to put back and I'll do it directly."
     )
     expect(blocks().find((b) => b.id === 'deck')!.startMin).toBe(14 * 60)
     expect(blocks().find((b) => b.id === 'email')!.status).toBe('done')
@@ -490,7 +496,7 @@ describe('#130 — a held undo acts only while the week is what the change left'
       await say('undo that')
       await settle()
       expect(lastMew(), toggle).toBe(
-        "something else changed since, so I can't take that back cleanly: Email changed."
+        "something else changed since (Email changed), so that change stays; tell me what to put back and I'll do it directly."
       )
       if (toggle === 'protect') expect(email().protected).toBe(false)
       else expect(email().attention).toBe('background')
