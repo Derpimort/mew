@@ -241,6 +241,10 @@ export interface ChatMessage {
      user picks among. Chat-only data: proposing mutates nothing; the pick
      applies the stored places byte-exactly through the plan executor. */
   scenarios?: StoredScenario[]
+  /* mew messages: what the reply drew on (PLANNER 4) — the pages a web search
+     read, or the papers behind a keyless evidence answer. Data only; the row
+     under the reply is the VIEW lane's to style. */
+  sources?: SourceRef[]
   /* nudge messages */
   nudgeType?: NudgeId
   nudgeLabel?: string
@@ -248,6 +252,13 @@ export interface ChatMessage {
   actions?: NudgeAction[]
   resolved?: string // label of the action taken
   payload?: Record<string, string | number> // action context (blockId, dayKey, …)
+}
+
+/** One source a reply drew on (PLANNER 4): a web page a provider search read,
+    or a paper's DOI link from the evidence table. http(s) only. */
+export interface SourceRef {
+  url: string
+  title?: string
 }
 
 /** A standing rule the user stated, structured enough to apply later. The
@@ -585,6 +596,13 @@ export interface Settings {
       room?"). 'always' silently pre-sizes the plan-mode scenario picker. A
       duration stated in the ask is never touched, in any mode. */
   estimateAutosize: 'off' | 'ask' | 'always'
+  /* PLANNER 4: cited web research. 'on' (default) lets a keyed Anthropic or
+     OpenAI turn search the web, at most three searches a turn, and cite its
+     sources under the reply. The searches run at the user's provider, billed
+     to their key per search plus the tokens the results add. 'off' sends no
+     search tool. Local and keyless turns
+     answer from the built-in evidence table either way. */
+  webResearch: 'on' | 'off'
   /** ACCESS: use the owner's provider key or their existing plan sign-in. */
   modelAccess: 'key' | 'plan'
   claudePlanModel: string
@@ -828,6 +846,7 @@ export const DEFAULT_SETTINGS: Settings = {
   meetingBufferMin: 0,
   energyFit: 'on',
   estimateAutosize: 'off',
+  webResearch: 'on',
   modelAccess: 'key',
   claudePlanModel: 'sonnet',
   chatgptPlanModel: 'gpt-5.4',
