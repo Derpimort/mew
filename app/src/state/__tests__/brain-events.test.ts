@@ -307,6 +307,21 @@ describe('MEMORY S5b — cursor-based log reads', () => {
     await install.drain()
     expect(install.day()).toEqual([foreign, own])
   })
+
+  it('a failed list keeps the last adoption context for a dirty put', async () => {
+    const remote = sharedBrain()
+    const first = event('first', 'd-retired')
+    const second = event('second', 'd-retired')
+    const install = createInstall(remote, 'd-new', [first])
+    await install.drain()
+    await install.save([second])
+    remote.failList = true
+
+    await install.drain()
+
+    expect(await page(remote, DAY, 'd-new')).toMatchObject({ events: [first, second] })
+    expect(install.outbox.canFold(first)).toBe(false)
+  })
 })
 
 const OLD_DAY = '2026-03-25'

@@ -142,6 +142,7 @@ export function createBrainOutbox(deps: BrainSyncDeps): BrainSync {
   const st = () => (store ??= (deps.openLedger ?? createDexieOutboxLedger)())
   let device: string | null = null
   let knownOriginPages: ReadonlySet<string> | undefined
+  let originReadsComplete = false
   const by = async () => (device ??= await st().deviceId())
 
   /* a boot is a new generation: a drain from an earlier one (a quit
@@ -336,6 +337,7 @@ export function createBrainOutbox(deps: BrainSyncDeps): BrainSync {
       if (match) originPages.add(`${match[2]}\u0000${match[1]}`)
     }
     knownOriginPages = originPages
+    originReadsComplete = !readFailed
 
     /* Remote marks join the durable local set before the merge, so a later
        offline action gets the highest revision this install has seen. */
@@ -428,9 +430,11 @@ export function createBrainOutbox(deps: BrainSyncDeps): BrainSync {
     try {
       return await syncRemote(key, device)
     } catch (err) {
-      knownOriginPages = undefined
+      /* Render with the last complete adoption map so a list outage cannot
+         empty an adopted page, but leave foreign folds until a read succeeds. */
+      originReadsComplete = false
       log.warn('brain-outbox/read', { note: 'dirty pages still go to the brain' }, err)
-      return undefined
+      return knownOriginPages
     }
   }
 
@@ -1001,7 +1005,11 @@ export function createBrainOutbox(deps: BrainSyncDeps): BrainSync {
         : event.kind === 'weekly_summary'
           ? isoWeekKey(event.dayKey)
           : null
-      return period !== null && knownOriginPages?.has(`${origin}\u0000${period}`) === false
+      return (
+        originReadsComplete &&
+        period !== null &&
+        knownOriginPages?.has(`${origin}\u0000${period}`) === false
+      )
     },
     drain,
     reconcile,
@@ -1025,6 +1033,7 @@ export function createBrainOutbox(deps: BrainSyncDeps): BrainSync {
       await reconcile()
       /* A removal known only to the brain still needs a higher restored mark. */
       knownOriginPages = undefined
+      originReadsComplete = false
       await refresh(key, device)
       const known = await st().eventMarks()
       const restoredMarks = backup
