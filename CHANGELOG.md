@@ -164,6 +164,14 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   copy. "Start fresh" keeps it the same way, and your brain gets none of the demo's history. A
   backup that does not open at first (a cloud file still offline) stays as it is, with "try again
   now" one tap away, and MEW offers it as soon as it opens.
+- Every Settings switch now tells a screen reader what it switches, by the title written beside it, and
+  each choice such as My key / My plan says which option is chosen. Settings
+  stacks into one column on a narrow window, so every card shows whole, and a row whose controls
+  don't fit beside its text (the Brain row with My gbrain chosen) puts them on their own line
+  inside its card. In the Week view, the Focus/Week switch and the inbox and settings links share
+  one row, and on a window shorter than the week the week starts below that row and scrolls, so
+  the row stays clear of every day header from 1366x768 up. In Pet white, the labels a hovered
+  dial shows are solid, so they read at 4.6:1 or better instead of 2.4:1.
 - Your week stays safe when this device's storage has trouble. A change the device turns away is
   held in the window and saved again after 1, 5 and 15 seconds, then every half minute. If that
   keeps happening, MEW says so once, with one tap that keeps a copy (on the desktop, the backup in
@@ -188,6 +196,13 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
 - The main-bundle CI budget rises from 440 KB to 520 KB for v2026.12-rc2, making room for
   the planner, memory flip, plan access and Focus view. The next RC splits the planner into
   a chunk loaded after first paint and lowers the gate again.
+- MEW's first load is about 26 KB lighter. The calendar connection and its .ics reader, the
+  command palette, the weekly review and a new profile's sample week now load the first time
+  they are used. Keys typed while the palette is on its way land in it. A part cut off on its
+  way gets one chat line saying a reload brings it and what stays as it is, with a "reload
+  MEW" chip that finishes saving before it reloads; a new profile cut off from its sample
+  week starts on an empty page and gets the sample on a later start while the page is still
+  empty, settings kept.
 - Every option MEW offers in chat now carries a picture of what picking it would do to the week:
   the blocks it adds, moves, resizes or removes, the blocks it renames, retags or marks done, or a
   plain flag when MEW works the change out only once the option is picked, ready for the dial and
