@@ -457,6 +457,11 @@ export interface MemoryEvent {
       (MEMORY S4), not the owner's own "not a rule". It travels with the row,
       so a restore onto another machine still reads it as the brain's */
   letGo?: true
+  /** task 185: a row of the sample history 2026.9.0's first-run seed wrote
+      (domain/sampleHistory). It stays on this device: on no brain page, kept
+      raw by the fold, and in every backup, until the owner sends it too. It
+      travels with the row, as `letGo` does. */
+  sample?: true
   /* weekly_summary payload */
   summary?: {
     completed: number
@@ -641,6 +646,10 @@ export interface Settings {
   brainRecords?: boolean
   /** MEMORY S6: MEW has asked once whether your own gbrain keeps its memory */
   brainRecordsAsked?: boolean
+  /** task 185: the owner tapped "send them too", so the sample history an
+      earlier MEW started this profile with goes to the brain as theirs, and
+      no later start marks it again. A profile key: it follows the memory. */
+  sampleSent?: true
   /** Backfill ledger (#249), machine state like dismissedEvents — not a
       preference. Per-brain watermark: the newest event ts that brain has
       already been OFFERED (live dispatch or replay), keyed by
@@ -808,6 +817,19 @@ export interface ScheduleIntent {
     fresh?: boolean
     /** a bare "at 7", read as 19:00, with 7:00 one tap away */
     halfDay?: boolean
+    /** task 161 (round 2): a series read from "every …" is offered before
+        it is made: the line, the chip that makes it ("repeat …"), and the
+        chip that holds its first day alone */
+    offer?: {
+      prompt: string
+      series: { label: string; reply: string }
+      once: { label: string; reply: string }
+    }
+    /** "every month": the words left the title, and the block is held once */
+    repeatOnce?: boolean
+    /** task 161 (round 5): a plain series, made as typed; the chip that keeps
+        its first day alone and takes the rest back */
+    oneDay?: { label: string; body: string }
     /** the rest of a range past midnight: its bends are said on the first piece */
     continues?: boolean
     /** the day came from a date the owner said ("on the 3rd"): the receipt

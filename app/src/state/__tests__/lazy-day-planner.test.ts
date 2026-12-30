@@ -191,6 +191,39 @@ describe('PLANNER slice 6 — the day planner loads after first paint', () => {
     }
   })
 
+  /* task 161 round 2 (Y2): the receipt with the planner out names the block, in the singular for one */
+  it('with the planner out, a series move from a day on names the block and counts it', async () => {
+    vi.doMock('../../domain/dayProposal', () => {
+      throw new Error('chunk load failed')
+    })
+    try {
+      const { useMew } = await coldStore(TUE(8, 31), true)
+      const gym = (id: string, dayKey: string) => ({
+        id,
+        title: 'Gym session',
+        tag: 'health' as const,
+        dayKey,
+        startMin: 18 * 60,
+        endMin: 19 * 60,
+        protected: false,
+        status: 'open' as const,
+        calendarRefs: [],
+        estimateSource: 'user' as const,
+        recurringBlockId: 'gym-s',
+        rrule: { freq: 'WEEKLY' as const, interval: 1, byday: ['TH' as const] },
+      })
+      useMew.setState({ blocks: [gym('g1', '2026-06-04'), gym('g2', '2026-06-11')] })
+      await useMew.getState().speak('move gym on thursday to 20:00 from now on')
+      const said = useMew
+        .getState()
+        .chat.filter((m) => m.role === 'mew')
+        .at(-1)
+      expect(said?.body).toBe('Moved — Gym session to 20:00: 1 block.')
+    } finally {
+      vi.doUnmock('../../domain/dayProposal')
+    }
+  })
+
   /* task 101 round 3 (reviewer-mem's M3): the bend's words live in main */
   it("with the planner out, a time past the day's end still says its bend", async () => {
     vi.doMock('../../domain/dayProposal', () => {

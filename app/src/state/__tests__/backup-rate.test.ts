@@ -27,6 +27,8 @@ const disk = vi.hoisted(() => ({
   held: null as string | null,
   kept: [] as string[],
   shellOut: false,
+  /* a write held at the disk: each write waits for it (a write under way) */
+  gate: null as Promise<void> | null,
 }))
 /* the brain outbox's hooks into the store, as the store hands them in */
 const outbox = vi.hoisted(() => ({ deps: null as { reconciled?: () => Promise<void> } | null }))
@@ -75,6 +77,7 @@ vi.mock('../../adapters/desktop', async () => {
     desktopShellLoaded: () => !disk.shellOut,
     writeBackup: async (json: string, opts: { dated?: boolean } = {}) => {
       disk.writes.push({ dated: opts.dated !== false, chat: JSON.parse(json).chat })
+      if (disk.gate) await disk.gate
       return true
     },
     registerCloseFlush: (dirty: () => boolean, flush: () => Promise<void>) => {
@@ -151,6 +154,7 @@ beforeEach(async () => {
   disk.held = null
   disk.kept = []
   disk.shellOut = false
+  disk.gate = null
   ;({ useMew } = await import('../store'))
 })
 afterEach(() => {
@@ -257,6 +261,23 @@ describe('PERF 22 — a chat line alone waits for its own window; the dated copy
     expect(disk.writes).toHaveLength(1)
   })
 
+  /* task 188, review n1: a backup whose time came while its timer had not run yet (a
+     wake from sleep, a busy thread) writes at once, at the next ask, a chat line's
+     included: the ask keeps the sooner time, which has passed, and waits no window of
+     its own. setSystemTime moves the clock and leaves the timer its own 29 s, as a
+     sleep does */
+  it("a backup overdue on its live timer writes at the next ask, a chat line's too, without its 10 minutes", async () => {
+    await boot()
+    st().capture('Call the dentist')
+    await vi.advanceTimersByTimeAsync(1_000)
+    vi.setSystemTime(Date.now() + WINDOW + 60_000)
+    expect(disk.writes).toEqual([])
+    await st().speak('thanks')
+    await vi.advanceTimersByTimeAsync(1_000)
+    expect(disk.writes).toHaveLength(1)
+    expect(disk.writes[0].chat).toEqual(fakeDb.chatAsc().map((m) => m.id))
+  })
+
   it('closing the window writes the chat that waited', async () => {
     await boot()
     await st().speak('thanks')
@@ -337,6 +358,107 @@ describe('PERF 22 — a chat line alone waits for its own window; the dated copy
     expect(disk.kept).toEqual([])
     expect(disk.writes).toEqual([])
     expect(st().settings).toMatchObject({ backupHold: 'offer', backupOffer: 'mew-backup.json' })
+  })
+
+  /* #341's round 4 (e), with the shell's close and exit (task 188 lands second, so it
+     carries the check): the window's close and the shell's exit ask each run the flush
+     it says it owes, as desktopShell's close hook and answerExit do */
+  const closeAndExit = async () => {
+    for (let ask = 0; ask < 2; ask++)
+      for (const hook of disk.close) if (hook.dirty()) await hook.flush()
+  }
+
+  it("the shell's close and exit with the backup on disk held write nothing through the shell, and leave the hold and its offer for the next start", async () => {
+    disk.held = JSON.stringify({ blocks: [], chat: [] })
+    disk.shellOut = true
+    fakeDb.blocks.set('b1', block('b1', '2026-06-10', 600, 660))
+    fakeDb.settings = {
+      brainRecords: false,
+      hasSeenOnboarding: true,
+      backupHold: 'keep',
+      backupOffer: 'mew-backup.json',
+    } as Settings
+    await st().hydrate()
+    await vi.advanceTimersByTimeAsync(2 * WINDOW)
+    expect(st().settings.backupHold).toBe('keep')
+    disk.shellOut = false
+    disk.writes = []
+    await st().speak('thanks')
+    await vi.advanceTimersByTimeAsync(WINDOW + 1_000)
+    await closeAndExit()
+    expect(disk.kept).toEqual([])
+    expect(disk.writes).toEqual([])
+    expect(st().settings).toMatchObject({ backupHold: 'keep', backupOffer: 'mew-backup.json' })
+  })
+
+  it("the shell's close and exit with the seeded offer open, on a sample week the owner touched, keep no copy and write nothing", async () => {
+    disk.held = JSON.stringify({ blocks: [], chat: [] })
+    await st().hydrate()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(st().settings).toMatchObject({ backupHold: 'offer', backupOffer: 'mew-backup.json' })
+    disk.writes = []
+    const sample = st().blocks.find((b) => b.status === 'open' && !b.placedBy)!
+    st().toggleComplete(sample.id)
+    await vi.advanceTimersByTimeAsync(1_000)
+    await closeAndExit()
+    expect(disk.kept).toEqual([])
+    expect(disk.writes).toEqual([])
+    expect(st().settings).toMatchObject({ backupHold: 'offer', backupOffer: 'mew-backup.json' })
+  })
+
+  /* a backup on disk that does not open: the start holds it for 'keep', and
+     today's dated copy is the one write that hold allows (DS-1 ruling 7). A
+     week change asks for it 30 s on; it is held at the disk, and a second
+     change comes while it is under way */
+  const keptWithAWriteUnderWay = async (): Promise<() => void> => {
+    fakeDb.blocks.set('b1', block('b1', '2026-06-10', 600, 660))
+    fakeDb.blocks.set('b2', block('b2', '2026-06-11', 600, 660))
+    fakeDb.settings = {
+      brainRecords: false,
+      hasSeenOnboarding: true,
+      backupHold: 'keep',
+      backupOffer: 'mew-backup.json',
+    } as Settings
+    await st().hydrate()
+    await vi.advanceTimersByTimeAsync(2 * WINDOW)
+    expect(st().settings.backupHold).toBe('keep')
+    disk.writes = []
+    let land!: () => void
+    disk.gate = new Promise<void>((done) => (land = done))
+    st().toggleComplete('b1')
+    await vi.advanceTimersByTimeAsync(WINDOW + 1_000)
+    expect(disk.writes).toHaveLength(1)
+    st().toggleComplete('b2')
+    return land
+  }
+
+  it("under a hold, the shell's close and exit wait for a write already under way, then write nothing new", async () => {
+    const land = await keptWithAWriteUnderWay()
+    let answered = false
+    const out = closeAndExit().then(() => (answered = true))
+    await vi.advanceTimersByTimeAsync(1_000)
+    expect(answered).toBe(false)
+    land()
+    await out
+    expect(disk.writes).toHaveLength(1)
+    expect(disk.kept).toEqual([])
+    expect(st().settings).toMatchObject({ backupHold: 'keep', backupOffer: 'mew-backup.json' })
+  })
+
+  it('under a hold, a reload waits for a write already under way, then writes nothing new', async () => {
+    const land = await keptWithAWriteUnderWay()
+    const { reloadMew } = await import('../reloadMew')
+    const { writesSettled } = await import('../pendingWrites')
+    let gone = false
+    const reload = reloadMew(writesSettled, () => (gone = true))
+    await vi.advanceTimersByTimeAsync(1_000)
+    expect(gone).toBe(false)
+    land()
+    await vi.advanceTimersByTimeAsync(0)
+    await reload
+    expect(gone).toBe(true)
+    expect(disk.writes).toHaveLength(1)
+    expect(st().settings).toMatchObject({ backupHold: 'keep', backupOffer: 'mew-backup.json' })
   })
 
   it("an update's restart writes the chat that waited before the installer runs", async () => {
