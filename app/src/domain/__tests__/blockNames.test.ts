@@ -44,6 +44,15 @@ const CHAINS: Record<string, Placed> = {
   },
   '.trim()': { name: (t) => t.trim() },
   '.toLowerCase()': { name: (t) => t.toLowerCase() },
+  /* task 169, plan_budget: the budget's name as the model typed it, less a closing
+     "this week". tools.ts hands it to the executor, which writes it onto the week's
+     blocks when the budget's ledger counts that name; webGate.ts says it in the
+     offer's line, which adds its own "this week". On a title that ends any other way
+     it is the title itself */
+  ".replace(/\\s+this\\s+week$/i, '').trim()": {
+    name: (t) => t.replace(/\s+this\s+week$/i, '').trim(),
+  },
+  ".replace(/\\s+this\\s+week$/i, '')": { name: (t) => t.replace(/\s+this\s+week$/i, '') },
   /* weekly.ts capitalises a short name it lowered (`title[0].toUpperCase() +
      title.slice(1)`): case, which the renderer reads through */
   '[0].toUpperCase()': { case: 'weekly.ts capitalises a lowered short name' },
