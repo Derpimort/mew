@@ -506,9 +506,14 @@ fn a_process_known_by_its_id_goes_in_the_job_too() {
 /// ANTHROPIC_API_KEY, above the plan sign-in, so the child runs without both when MEW has them.
 /// Every other variable still reaches it (ANTHROPIC_BASE_URL here), and `agent_command`, which
 /// the probes use, passes all three as before.
+/// The rows that set variables in this process take it in turn: tests run on parallel
+/// threads, and the environment is the whole process's.
+static ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 #[test]
 fn the_plan_child_runs_without_the_two_credentials_its_parent_has() {
     use std::process::Stdio;
+    let _env = ENV_LOCK.lock().unwrap_or_else(|held| held.into_inner());
     #[cfg(windows)]
     let (directory, fixture) = {
         let directory = spaced_directory("env");
@@ -547,5 +552,68 @@ fn the_plan_child_runs_without_the_two_credentials_its_parent_has() {
     assert_eq!(inherited, ["key=set", "token=set", "base=set"]);
     assert_eq!(plan, ["key=unset", "token=unset", "base=set"]);
     #[cfg(windows)]
+    std::fs::remove_dir_all(directory.parent().unwrap()).unwrap();
+}
+
+/// Task 208: the status probe Settings reads for the plan route runs in the plan child's own
+/// environment, so the sign-in it reports is the one the plan child uses. A stand-in claude
+/// in a folder with a space reports its arguments and which of the three variables it sees.
+/// On Linux and macOS the stand-in is /bin/sh, started in that folder: `sh auth status --json`
+/// reads the folder's `auth` script (a plain file, so nothing is written and then run).
+#[test]
+fn the_status_probe_runs_in_the_plan_childs_environment() {
+    use std::process::Stdio;
+    let _env = ENV_LOCK.lock().unwrap_or_else(|held| held.into_inner());
+    #[cfg(windows)]
+    let (directory, fixture) = {
+        let directory = spaced_directory("status");
+        let fixture = directory.join("claude.cmd");
+        std::fs::write(
+            &fixture,
+            "@echo off\r\necho args=%*\r\nif defined ANTHROPIC_API_KEY (echo key=set) else (echo key=unset)\r\nif defined ANTHROPIC_AUTH_TOKEN (echo token=set) else (echo token=unset)\r\nif defined ANTHROPIC_BASE_URL (echo base=set) else (echo base=unset)\r\n",
+        )
+        .unwrap();
+        (directory, fixture)
+    };
+    #[cfg(unix)]
+    let (directory, fixture) = {
+        let directory = std::env::temp_dir()
+            .join(format!("mew agent status {}", std::process::id()))
+            .join("npm & bin");
+        std::fs::create_dir_all(&directory).unwrap();
+        std::fs::write(
+            directory.join("auth"),
+            "echo \"args=$0 $*\"\nfor v in ANTHROPIC_API_KEY:key ANTHROPIC_AUTH_TOKEN:token ANTHROPIC_BASE_URL:base; do \
+             eval \"x=\\${${v%%:*}+set}\"; echo \"${v#*:}=${x:-unset}\"; done\n",
+        )
+        .unwrap();
+        (directory, PathBuf::from("/bin/sh"))
+    };
+    std::env::set_var("ANTHROPIC_API_KEY", "test-value-one");
+    std::env::set_var("ANTHROPIC_AUTH_TOKEN", "test-value-two");
+    std::env::set_var("ANTHROPIC_BASE_URL", "http://127.0.0.1:9");
+    let mut command = status_command(&fixture);
+    let output = command
+        .current_dir(&directory)
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    for name in PLAN_ROUTE_UNSET.into_iter().chain(["ANTHROPIC_BASE_URL"]) {
+        std::env::remove_var(name);
+    }
+    assert!(output.status.success(), "{output:?}");
+    let seen: Vec<String> = String::from_utf8_lossy(&output.stdout)
+        .lines()
+        .map(|line| line.trim().to_string())
+        .collect();
+    assert_eq!(
+        seen,
+        [
+            "args=auth status --json",
+            "key=unset",
+            "token=unset",
+            "base=set"
+        ]
+    );
     std::fs::remove_dir_all(directory.parent().unwrap()).unwrap();
 }

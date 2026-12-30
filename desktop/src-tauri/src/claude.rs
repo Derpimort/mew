@@ -1,7 +1,7 @@
 use mew_agent::{
     agent_command, check_model, claude_args, end_process_tree, is_child_file, mcp_json,
-    plan_command, user_turn_line, version_is_supported, AgentProbe, AuthStatus, KillOnClose,
-    PrivateFile,
+    plan_command, status_command, user_turn_line, version_is_supported, AgentProbe, AuthStatus,
+    KillOnClose, PrivateFile,
 };
 use mew_bridge::{Caller, McpBridge};
 use serde::Serialize;
@@ -9,7 +9,7 @@ use std::{
     env, fs,
     io::{BufRead, BufReader, Write},
     path::{Path, PathBuf},
-    process::{Child, ChildStderr, ChildStdin, ChildStdout, Stdio},
+    process::{Child, ChildStderr, ChildStdin, ChildStdout, Command, Stdio},
     sync::{Arc, Mutex},
     thread,
     time::{Duration, Instant},
@@ -93,16 +93,18 @@ fn resolve_claude() -> Option<PathBuf> {
         .find(|path| executable(path))
 }
 
-fn output(path: &Path, args: &[&str]) -> Option<String> {
-    let output = agent_command(path)
-        .args(args)
-        .stdin(Stdio::null())
-        .output()
-        .ok()?;
+fn run(mut command: Command) -> Option<String> {
+    let output = command.stdin(Stdio::null()).output().ok()?;
     if !output.status.success() {
         return None;
     }
     Some(String::from_utf8_lossy(&output.stdout).trim().to_string())
+}
+
+fn output(path: &Path, args: &[&str]) -> Option<String> {
+    let mut command = agent_command(path);
+    command.args(args);
+    run(command)
 }
 
 fn not_installed() -> AgentProbe {
@@ -122,7 +124,7 @@ fn probe() -> AgentProbe {
     };
     let version =
         output(&path, &["--version"]).and_then(|value| value.lines().next().map(str::to_string));
-    let auth = output(&path, &["auth", "status", "--json"])
+    let auth = run(status_command(&path))
         .and_then(|value| serde_json::from_str::<AuthStatus>(&value).ok());
     AgentProbe {
         installed: true,

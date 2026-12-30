@@ -73,10 +73,53 @@ describe('Claude plan Settings card', () => {
     expect(html).not.toContain('Check again')
   })
 
-  it('ready with any other sign-in: plainly signed in', () => {
-    expect(text(card({ probe: { ...READY, authMethod: 'api_key' } }))).toContain(
+  it('ready with a sign-in it has no words for: plainly signed in', () => {
+    expect(text(card({ probe: { ...READY, authMethod: 'a_later_method' } }))).toContain(
       'Claude Code 2.1.336 · signed in.'
     )
+  })
+
+  /* task 208: the sign-in Claude Code reports for the plan route, by name. One that bills
+     elsewhere says where its turns go and the step in Claude Code itself; MEW reads the
+     method alone */
+  it.each([
+    [
+      'api_key',
+      'signed in with a Claude Console API key',
+      'Turns through Claude Code here are billed to that API key. For your Claude plan, run claude auth logout and then claude auth login in a terminal, sign in with your Claude account, and come back to MEW.',
+      ['claude auth logout', 'claude auth login'],
+    ],
+    [
+      'api_key_helper',
+      'signed in with the key from apiKeyHelper',
+      'Claude Code here takes its key from apiKeyHelper in its settings, and turns through it are billed to that key. For your Claude plan, remove apiKeyHelper from your Claude Code settings, then come back to MEW.',
+      ['apiKeyHelper'],
+    ],
+    [
+      'third_party',
+      'signed in through a cloud provider',
+      "Claude Code here runs through Amazon Bedrock, Google Cloud's Agent Platform or Microsoft Foundry, and turns through it are billed there. For your Claude plan, take CLAUDE_CODE_USE_BEDROCK, CLAUDE_CODE_USE_VERTEX or CLAUDE_CODE_USE_FOUNDRY out of your environment and your Claude Code settings, then restart MEW.",
+      ['CLAUDE_CODE_USE_BEDROCK', 'CLAUDE_CODE_USE_VERTEX', 'CLAUDE_CODE_USE_FOUNDRY'],
+    ],
+  ])(
+    '%s: the sign-in by name, where its turns are billed, and the step in Claude Code',
+    (authMethod, said, note, codes) => {
+      const html = card({ probe: { ...READY, authMethod } })
+      expect(text(html)).toContain(`Claude Code 2.1.336 · ${said}.`)
+      expect(text(html)).toContain(note)
+      for (const code of codes) expect(html).toContain(`<code>${code}</code>`)
+      /* the model choice stays: the route runs, on that sign-in */
+      expect(html).toContain('aria-label="Claude plan model"')
+    }
+  )
+
+  it('a token from claude setup-token is the plan, and the plan sign-in names no other billing', () => {
+    const token = text(card({ probe: { ...READY, authMethod: 'oauth_token' } }))
+    expect(token).toContain(
+      'Claude Code 2.1.336 · signed in with your Claude plan, through a token from claude setup-token.'
+    )
+    expect(token).not.toMatch(/billed/)
+    expect(text(card())).not.toMatch(/billed/)
   })
 
   it.each(STATES)('%s: the line only, with no model choice to save', (_, state) => {

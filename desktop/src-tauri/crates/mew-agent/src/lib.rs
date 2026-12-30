@@ -248,6 +248,17 @@ pub fn plan_command(path: &Path) -> Command {
     command
 }
 
+/// The status probe's arguments: `claude auth status --json`. MEW reads two fields of its
+/// answer, `loggedIn` and `authMethod` (`AuthStatus`), and never a credential.
+pub const AUTH_STATUS_ARGS: [&str; 3] = ["auth", "status", "--json"];
+
+/// The status probe Settings reads for the plan route (task 208).
+pub fn status_command(path: &Path) -> Command {
+    let mut command = agent_command(path);
+    command.args(AUTH_STATUS_ARGS);
+    command
+}
+
 /// Ends `child` and everything it started, then reaps it and returns its exit code.
 ///
 /// On Windows a batch install runs cmd.exe, which starts node: killing cmd.exe alone leaves
