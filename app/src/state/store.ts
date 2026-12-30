@@ -3070,13 +3070,18 @@ export const useMew = create<MewState>((set, get) => {
         }
         const id = p?.id ?? mark
         if (!id) return
-        const snap = p
-          ? null
-          : await snapshotFor(id, get().restoreSnapshot).catch(unreadWhileShellOut)
-        if (snap === UNREAD) return
         /* its import landed: it lands on screen as the tap's does (the
-           hydrate, DS-1's lines), whether or not the tap got that far */
+           hydrate, DS-1's lines), whether or not the tap got that far, and
+           with the desktop side out too (ui-tester-putback, B) */
         await landImport(get().settings.backupHold === 'keep')
+        /* with records on and the ledger let go, the snapshot says whether
+           the brain had a part; one that does not read keeps the line for
+           the next start */
+        const snap =
+          p || !brainRecordsOn()
+            ? null
+            : await snapshotFor(id, get().restoreSnapshot).catch(unreadWhileShellOut)
+        if (snap === UNREAD) return
         await endPutBack(id, brainRecordsOn() && (p !== null || !!snap?.times))
       } finally {
         puttingBack = null
@@ -9561,10 +9566,13 @@ export const useMew = create<MewState>((set, get) => {
       const reader = loadReplyReader()
       const planner = loadDayPlanner()
       /* inside the desktop shell its calls load at boot (PERF 6): the close
-         flush asked for them at store creation, so this waits on that load */
+         flush asked for them at store creation, so this waits on that load.
+         The start says the reload line; the hydrate that lands an import
+         later in the same session leaves it to the start (task 118) */
+      const landing = importing
       const shellCalls = isTauri()
         ? desktopShellReady().then((ok) => {
-            if (!ok) get().noteNotLoaded(NOT_LOADED.desktop)
+            if (!ok && !landing) get().noteNotLoaded(NOT_LOADED.desktop)
           })
         : null
       runTickEngine({ skipLearn: true })

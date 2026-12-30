@@ -1334,6 +1334,40 @@ describe('DS-1 through the one door: a put-back imports as a restore does', () =
     }
   )
 
+  it.each([true, false])(
+    "(f) cut off between the import's commit and its landing, then a start without MEW's desktop side (brain records %s): the import lands at that start, with no start-up card and the reload line once; the put-back's line waits for the start with it (ui-tester-putback, B and C)",
+    async (records) => {
+      const { ask, restored } = await acceptedThenChanged(records)
+      h.failAt = 'load'
+      await confirm(ask)
+      expect(h.failAt).toBeNull()
+      /* the start without the desktop side: the start says the reload line,
+         and the put-back's landing leaves it to the start (in the built app
+         its re-hydrate said it again, 46 ms later, after another line) */
+      h.shellOut = true
+      clearTimersKeepClock()
+      useMew.setState({ ...pristine }, true) // a copy: the spy stays off pristine
+      const said = vi.spyOn(useMew.getState(), 'noteNotLoaded')
+      await useMew.getState().hydrate()
+      await run(5_000)
+      expect(said.mock.calls).toEqual([[NOT_LOADED.desktop]])
+      said.mockRestore()
+      expect(chat().filter((m) => m.body === NOT_LOADED.desktop)).toHaveLength(1)
+      expect(machine()).toEqual({ hold: undefined, offer: undefined })
+      expect(offers().filter((m) => !m.resolved)).toEqual([])
+      expect(useMew.getState().blocks.map((b) => b.title)).not.toContain('Planning from the disk')
+      expect(mewSaid(/^Put back:/)).toEqual([])
+      /* the start with it: the line, once, and nothing imported again */
+      h.shellOut = false
+      const imports = h.imports
+      await relaunch()
+      await run(60_000)
+      expect(h.imports).toBe(imports)
+      expect(mewSaid(/^Put back:/)).toHaveLength(1)
+      await expectPutBackOfAnOffer(restored)
+    }
+  )
+
   it('(c) with brain records off: a put-back of an offer leaves no start-up card open', async () => {
     const { ask, restored } = await acceptedThenChanged(false)
     await confirm(ask)
