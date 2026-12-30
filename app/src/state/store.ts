@@ -821,7 +821,9 @@ async function offerBackupAtStart(): Promise<void> {
    the store shows an offer and a hold the landing is about to answer, over
    tables it has already replaced. It waits by being asked again, never by awaiting: the
    reconcile that asks for one runs inside a put-back's landing, and would
-   wait on itself. This guards every vehicle and door, also one whose
+   wait on itself. Only the flush the shell asks for (the exit's, the
+   window's close) waits for that write to land (task 188 m4); nothing
+   inside a landing awaits it. This guards every vehicle and door, also one whose
    settings do not come through restoredSettings (the keys rule, the first
    guard, covers the ones that do). */
 let importsLanding = 0
@@ -834,11 +836,40 @@ async function whileLanding<T>(run: () => Promise<T>): Promise<T> {
     importsLanding--
     if (!importsLanding && backupAfterLanding) {
       backupAfterLanding = false
-      void backupToDisk().catch((err: unknown) =>
-        log.warn('backup/write', { note: 'will retry on the next change' }, err)
-      )
+      /* the write asked during the landing: its mark, set at the ask, ends
+         once this write lands (task 188 m4) */
+      void backupToDisk()
+        .catch((err: unknown) =>
+          log.warn('backup/write', { note: 'will retry on the next change' }, err)
+        )
+        .finally(backupLanded)
     }
   }
+}
+
+/* Task 188 m4: every backup write under way, whoever asked for it (the
+   30 s flush, the write a landing defers, the storage trouble line, a
+   put-back's end), so an exit waits for each of them. A write asked
+   during a landing counts from the ask. Writes go one at a time, in the
+   order asked, so the newest copy lands last. */
+let backupsUnderWay = 0
+let backupQueue: Promise<unknown> = Promise.resolve()
+let backupIdle: (() => void)[] = []
+function backupLanded(): void {
+  if (--backupsUnderWay) return
+  const waiting = backupIdle
+  backupIdle = []
+  for (const done of waiting) done()
+}
+/** Resolves once no backup write is under way: at once when none is. */
+function backupsLanded(): Promise<void> {
+  return backupsUnderWay ? new Promise((done) => backupIdle.push(done)) : Promise.resolve()
+}
+/** A write asked while an import lands: whileLanding writes it after. */
+function backupAfterTheLanding(): null {
+  if (!backupAfterLanding) backupsUnderWay++
+  backupAfterLanding = true
+  return null
 }
 
 /** The backup just written with the week on screen (its display path), or
@@ -846,10 +877,20 @@ async function whileLanding<T>(run: () => Promise<T>): Promise<T> {
 async function backupToDisk(): Promise<string | null> {
   /* a tab that follows writes nothing to the disk either (task 77) */
   if (!isTauri() || following) return null
-  if (importsLanding) {
-    backupAfterLanding = true
-    return null
+  if (importsLanding) return backupAfterTheLanding()
+  backupsUnderWay++
+  const write = backupQueue.then(() =>
+    following ? null : importsLanding ? backupAfterTheLanding() : writeBackupNow()
+  )
+  backupQueue = write.catch(() => undefined)
+  try {
+    return await write
+  } finally {
+    backupLanded()
   }
+}
+
+async function writeBackupNow(): Promise<string | null> {
   let settings = useMew.getState().settings
   if (settings.backupHold === 'offer') {
     if (settings.seedPrint && untouchedSeed(settings.seedPrint, useMew.getState())) return null
@@ -3019,40 +3060,25 @@ export const useMew = create<MewState>((set, get) => {
   let backupDirty = false
   /* the settings a backup carries (keys stripped), as last written */
   let backedSettings = ''
-  /* the write under way, so a flush asked mid-write (the exit's, task 188
-     B2) waits for it: dirty is cleared as the write starts, and that alone
-     read as "nothing to write" while the copy was still on its way */
-  let backupWriting: Promise<void> | null = null
   const flushBackup = async () => {
-    /* task 77: a tab that follows writes no backup; task 188 B2: a clean
-       backup still waits for a write under way */
+    /* task 77: a tab that follows writes no backup */
     if (following) return
-    if (!backupDirty) {
-      if (backupWriting) await backupWriting
-      return
-    }
-    backupDirty = false
-    if (backupTimer) {
-      clearTimeout(backupTimer)
-      backupTimer = null
-    }
-    /* one write at a time: a change made during a write waits for it, so
-       the newest copy lands last and the exit's wait covers both */
-    const before = backupWriting
-    const write = (async () => {
-      if (before) await before
+    if (backupDirty) {
+      backupDirty = false
+      if (backupTimer) {
+        clearTimeout(backupTimer)
+        backupTimer = null
+      }
       try {
         await backupToDisk()
       } catch (err) {
         log.warn('backup/write', { note: 'will retry on the next change' }, err)
       }
-    })()
-    backupWriting = write
-    try {
-      await write
-    } finally {
-      if (backupWriting === write) backupWriting = null
     }
+    /* task 188 B2, m4: dirty is cleared as a write starts, so the flush
+       (the exit's) also waits for every write still under way, whoever
+       asked for it, a write a landing holds until it ends included */
+    await backupsLanded()
   }
   const queueBackup = () => {
     if (!isTauri() || following) return
@@ -3064,7 +3090,7 @@ export const useMew = create<MewState>((set, get) => {
     }, 30_000)
   }
   /* a write under way counts as work: the exit waits for it to land */
-  registerCloseFlush(() => backupDirty || backupWriting !== null, flushBackup)
+  registerCloseFlush(() => backupDirty || backupsUnderWay > 0, flushBackup)
   queueBackupSoon = queueBackup
   /* DS-1: the backup door's own lines; a new offer answers any earlier one */
   sayBackup = (message, settled) => {
