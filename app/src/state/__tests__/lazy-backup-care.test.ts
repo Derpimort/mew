@@ -54,7 +54,6 @@ vi.mock('../../adapters/desktop', async () => {
   return {
     ...desktopMock(),
     isTauri: () => true,
-    setCaptureHotkey: async () => true,
     readBackup: async () => disk.backup,
     hasBackup: async () => disk.backup !== null,
     latestBackupDate: async () => 'Tuesday',
