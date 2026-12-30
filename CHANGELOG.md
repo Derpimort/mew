@@ -204,6 +204,10 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   sign-in finishes only on the reply that carries the code MEW sent, Claude Code reads each message
   you send as your own words, and MEW's local tool server closes a slow connection after a short
   wait.
+- A ChatGPT-plan reply still at work when you sign out stops at its next step: MEW reads the sign-in
+  for every request it sends, so nothing goes to OpenAI after the sign-out. What the reply already
+  changed stays and one undo takes it back, and its last line says "Your ChatGPT plan is signed out.
+  Choose Continue with ChatGPT in Settings to sign in again."
 - "Put it back" keeps its copy of what you changed since the restore. A put-back cut off partway
   is finished by your next tap or the next start. Once it has brought back your earlier data, the
   copy it kept first stays as it was; until then, your next tap keeps a fresh copy, with anything

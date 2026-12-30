@@ -10437,9 +10437,16 @@ export const useMew = create<MewState>((set, get) => {
             }
             if (acted || spoke || live.buffer.trim()) {
               /* the week already changed (or MEW already spoke — including a
-                 row a tool card closed, #282) — finish honestly, don't replay */
+                 row a tool card closed, #282) — finish honestly, don't replay.
+                 A transport that knows why the turn ended says so in its own
+                 line (SEC 6: the plan signed out between two steps). */
+              const own = mewNoteOf(err)
               post([
-                mewMsg(`(The connection hiccuped mid-thought — everything above did go through.)`),
+                mewMsg(
+                  own
+                    ? `(${own}. Everything above did go through.)`
+                    : `(The connection hiccuped mid-thought — everything above did go through.)`
+                ),
               ])
               return
             }
