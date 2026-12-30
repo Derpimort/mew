@@ -6,11 +6,14 @@
 
    Minutes are real block lengths through week.rollup: actual time is not
    tracked, so "done" is the length of the finished blocks. A budget counts the
-   blocks its own match names (manager ruling, design question 6). */
+   blocks its own match names (manager ruling, design question 6); a budget
+   named for a tag (work, health, life, private, rest) counts the blocks that
+   carry it, so "at most 20h of work" reads every work block, and none the
+   owner keeps apart from work (task 158). */
 
 import { matchesPref } from './prefs'
 import { spell } from './time'
-import type { Block, Dow, PrefPayload, PrefSpec } from './types'
+import type { Block, Dow, PrefPayload, PrefSpec, Tag } from './types'
 import { duration, isAllDay, rollup } from './week'
 
 export type BudgetSpec = Extract<PrefSpec, { t: 'budget' }>
@@ -57,23 +60,32 @@ export function spanText(min: number): string {
 const sessions = (n: number) => `${n} session${n === 1 ? '' : 's'}`
 const roundUp5 = (n: number) => Math.ceil(n / 5) * 5
 
-/** the blocks a rule's match names: timed, holding time, still where they are */
-export const countsFor =
-  (match: string) =>
-  (b: Block): boolean =>
-    matchesPref(b.title, match)
+/** the tag a budget's name is, if it is one: life is the private tag (#299) */
+const TAG_NAMES = new Map<string, Tag>([
+  ['work', 'work'],
+  ['health', 'health'],
+  ['life', 'private'],
+  ['private', 'private'],
+  ['rest', 'rest'],
+])
+export const budgetTag = (match: string): Tag | undefined =>
+  TAG_NAMES.get(match.trim().toLowerCase())
+
+/** the blocks a rule's match names: those that carry its tag when it names
+    one, else those whose title it names */
+export const countsFor = (match: string): ((b: Pick<Block, 'title' | 'tag'>) => boolean) => {
+  const tag = budgetTag(match)
+  return tag ? (b) => b.tag === tag : (b) => matchesPref(b.title, match)
+}
 
 /** minutes the match holds on one day (rolled, optional and all-day blocks
     stay out, as in week.rollup) */
 export function minutesOn(blocks: readonly Block[], dayKey: string, match: string): number {
+  const counts = countsFor(match)
   return blocks
     .filter(
       (b) =>
-        b.dayKey === dayKey &&
-        b.status !== 'rolled' &&
-        !b.optional &&
-        !isAllDay(b) &&
-        matchesPref(b.title, match)
+        b.dayKey === dayKey && b.status !== 'rolled' && !b.optional && !isAllDay(b) && counts(b)
     )
     .reduce((sum, b) => sum + duration(b), 0)
 }

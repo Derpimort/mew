@@ -211,11 +211,20 @@ vi.mock('../brainSync', async (importOriginal) => {
     createBrainSync: (...a: Parameters<typeof real.createBrainSync>) => {
       const sync = real.createBrainSync(...a)
       const state = sync.putBackState
+      /* task 151: when the outbox is told of a restore, among the imports */
+      const told =
+        (step: 'quiesce' | 'resume' | 'restored', fn: () => Promise<void>) => async () => {
+          h.calls.push(step)
+          return fn()
+        }
       return Object.assign(sync, {
         putBackState: async () => {
           cut('state')
           return state()
         },
+        quiesce: told('quiesce', sync.quiesce),
+        resume: told('resume', sync.resume),
+        restored: told('restored', sync.restored),
       })
     },
   }
@@ -1798,7 +1807,8 @@ describe('PERF 6 — without the desktop side, every way back is kept', () => {
     const now = await tablesNow()
     await expect(useMew.getState().importData(BACKUP)).resolves.toBe('restored')
     await run(5_000)
-    expect(h.calls.slice(0, 2)).toEqual(['snapshot', 'import'])
+    /* the way back first; the outbox is quiet before the import (task 151) */
+    expect(h.calls.slice(0, 3)).toEqual(['snapshot', 'quiesce', 'import'])
     expect(wayBackOnDisk()).toEqual(now)
     expect(mewSaid(/^Restored/)).toHaveLength(1)
     expect(chip()).not.toBeNull()
@@ -2992,5 +3002,30 @@ describe('task 141 — a way back that does not open stays, and the minute retry
     expect(await exported()).toEqual(before.local)
     expectBrainAsBefore(before.brain)
     expect(mewSaid(/^Put back:/).map((m) => m.body)).toEqual([PUT_BACK_LINE])
+  })
+})
+
+describe('task 151: a restore tells the outbox before its import', () => {
+  const told = () => h.calls.filter((c) => ['quiesce', 'import', 'resume', 'restored'].includes(c))
+
+  it('the outbox quiesces before the import and hears restored() after it', async () => {
+    await boot()
+    h.calls.length = 0
+    await restore()
+    expect(told()).toEqual(['quiesce', 'import', 'restored'])
+  })
+
+  it('an import that does not land lets the outbox go again (resume), and restored() never comes', async () => {
+    await boot()
+    h.calls.length = 0
+    /* the restore's own import is cut off */
+    h.imports = 1
+    h.failAt = 'import'
+    await useMew
+      .getState()
+      .importData(BACKUP)
+      .catch(() => {})
+    await run(5_000)
+    expect(told()).toEqual(['quiesce', 'resume'])
   })
 })

@@ -201,6 +201,14 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
 
 - Disconnecting a Google calendar removes each event MEW put there in one request: a sync that runs
   at the same moment leaves that calendar to the disconnect, which cleans it up and then forgets it.
+- A budget named for a kind of time counts every block of that kind. "At most 20h of work a week"
+  counts each block in your work area, whatever its name, so "how are my budgets?" reads the week
+  you planned ("work: 31h planned this week"), and the plan's "hour-plus work block" count reads
+  the same blocks. A new work block that takes the week past your cap says so, with a slot next
+  week one tap away. A block you tagged yourself counts where you put it, the time MEW keeps apart
+  from work stays apart, and health, life and rest budgets read their kind the same way. A budget
+  named for a thing ("paperwork", "gym") counts the blocks by that name, as before, and it is the
+  one the planner weighs for them: a gym session meets your gym limit.
 - When MEW moves a block to make room for a new one, the block lands where its own rules hold:
   lunch stays in its lunch window, deep work ends by your work stop, and a block with a usual time
   keeps that time, with the shared time named. The line that moved a block carries "put Lunch
@@ -425,6 +433,17 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   after the rule takes those moves back with it, and your usual and your best stop counting past
   sessions of them as work. A block you tagged yourself keeps its tag, also when you tag a block
   that already had it.
+- Training, exercise, a workout and fitness count as health, and gaming and games as life, however
+  you write them ("Workout - legs", "Football training", "Training run", "Exercise the dog",
+  "Gaming - Elden Ring"). A work block that names one, such as "Training plan for new hires",
+  "Exercise the release checklist", "Security training" or "Compliance training", stays work, also
+  once you teach a rule of the same name.
+  Paperwork, housework and chores stay life wherever they appear. The line that says what now
+  counts apart from work names the blocks it moved ("I count training apart from work now: leg
+  training"), up to three and then how many more, and "put them back" names what it puts back.
+- A restore or a "put it back" tapped while your brain is syncing holds as you chose it. The sync
+  that was running stops at its next day or page, and the restore or put-back begins once it has
+  stopped, so what the put-back set aside stays aside and what the restore left out stays out.
 
 ### Use your ChatGPT plan
 
@@ -449,6 +468,9 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
 - The brain-replay test that failed about one CI run in eight now passes every run: two earlier
   scenarios' memory saves finished late and landed in its data, and now each scenario's save
   finishes within that scenario.
+- The UI proofs set MEW up only once it has opened its saved data. The onboarding proof had needed
+  a second try about one CI run in three, and now passes on the first. Each proof that sets MEW up
+  waits for MEW to say it is ready, and stops with a clear message if it never does.
 - The main-bundle CI budget rises from 440 KB to 520 KB for v2026.12-rc2, making room for
   the planner, memory flip, plan access and Focus view. The next RC splits the planner into
   a chunk loaded after first paint and lowers the gate again.
@@ -574,6 +596,11 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
 - The build check counts the scripts MEW loads before its first screen from the build's own map of
   what loads what, and asks for one preload link for each of them and for them alone, so a build
   that drops those links, or preloads a screen MEW opens later, shows up as the slower start it is.
+- The Week stays quick on a long history. Moving the pointer over the grid redraws only the time
+  marker and the hover card, a drag works out where it lands once per frame, and the command
+  palette folds what it searches once, so each keystroke reads only the new text. An Enter typed
+  right after Ctrl+K, while the palette is still on its way, runs the row the text selects, in
+  the order it was typed.
 
 ## [2026.12.0] — 2026-12-29
 
