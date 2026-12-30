@@ -78,6 +78,14 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   clear of the hour numerals and the clock, and a keyboard-focused item keeps its readout while the mouse
   passes over another. Moving from one arc to the next keeps the item lit across the gap between them, so
   the dial goes straight from one readout to the next, and the list waits a moment before it scrolls back.
+- Each morning, after the brief, MEW proposes the day around its meetings: your standing shapes
+  first (lunch somewhere between 11:00 and 13:30, an evening of personal time), then the meals and a
+  breather, with how the day fits and which shape it shortens when the day runs over. The day
+  changes when you tap "use this day" or one of up to two other shapes, "at your minimums" and
+  "meals only", each with a preview, and one undo takes it back. "Plan my day" or "shape tomorrow"
+  sets the day at once and keeps the other shapes one tap away, with or without a model key. The
+  meals and breather MEW used to place on its own each morning now come as this proposal and land
+  on your tap.
 
 ### Changed
 
@@ -123,6 +131,12 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   general searches, up to three a turn, and lists the pages under the reply. The card offers its
   models once Claude Code is ready, says where to install it and which command updates it or signs
   it in, and checks again when you come back to MEW.
+- MEW's instructions to the model, the description of every action it can take, and the answers
+  actions hand back now say what to do rather than what to avoid: "I'm looking for "deck" to move —
+  say it the way it reads on the week?" where it used to report a miss, and "Read-only" on every
+  lookup. Tests read the instructions, every description and the answers each action gives across
+  a sample week, and the planner behaves as before. The drift check-in's footnote now quotes what
+  its study found.
 - Your brain's pages now give MEW only what belongs on them: a day's page that day's events, a
   week's page that week's summaries. A rule comes in only from its own page, with the line that
   names it and "undo that", so a rule you let go stays let go. An event that another device's page
@@ -198,6 +212,13 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   for each live test file, so the move, the outbox, the reconcile, the records and the round trip
   are proven on every pull request that changes the brain code, and by hand on any branch. The job
   fails if a test skips, so a missing brain cannot pass for a green one.
+- Moving memory into the brain can be rehearsed on a copy of a backup first, with one command
+  (`app/scripts/rehearse-brain-move.mjs`). It restores the copy into a throwaway profile, moves it
+  into a throwaway gbrain at the pin, and checks that nothing was lost, doubled or written twice:
+  the local copy, one brain page per record with every week's totals, a quiet second launch, the
+  switch off and on, the same backup restored again, and the move's receipts. It shows counts,
+  kinds, dates and verdicts only, only reads the backup, and removes the brain and the profile at
+  the end, also when a check fails.
 - Three security advisories that came out on 29 December are cleared, so the scan in front of a
   release passes again. The desktop app's Linux D-Bus libraries, zbus and zvariant, move to their
   patched releases, together with the two companion crates those releases require. The lint

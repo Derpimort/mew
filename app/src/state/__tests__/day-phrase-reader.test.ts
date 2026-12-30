@@ -273,13 +273,17 @@ describe('#160: move reads the day phrases remove already read', () => {
     await fresh(gyms())
     await say('move the gym on friday to 15:00')
     await settle()
-    expect(lastBody()).toBe(`I couldn't find "gym" on Friday to move — say it another way?`)
+    expect(lastBody()).toBe(
+      `I'm looking for "gym" on Friday to move — say it the way it reads on the week?`
+    )
     expect([at('g-wed'), at('g-thu')]).toEqual([`${TOMORROW}@510`, `${THU}@510`])
 
     await fresh(gyms())
     await say('remove the gym on friday')
     await settle()
-    expect(lastBody()).toBe(`I couldn't find "gym" on Friday to remove — say it another way?`)
+    expect(lastBody()).toBe(
+      `I'm looking for "gym" on Friday to remove — say it the way it reads on the week?`
+    )
     expect(blocks()).toHaveLength(2)
   })
 
@@ -289,7 +293,9 @@ describe('#160: move reads the day phrases remove already read', () => {
     await fresh([block({ id: 'deck', title: 'Deck polish', startMin: 540, endMin: 660 })])
     await say('split the flurble around 13:00-13:45, keep 45m after')
     await settle()
-    expect(lastBody()).toBe(`I couldn't find "flurble" to split — say it another way?`)
+    expect(lastBody()).toBe(
+      `I'm looking for "flurble" to split — say it the way it reads on the week?`
+    )
   })
 
   it("the adjective form is NOT a day phrase, on either verb — #72's decision, pinned", async () => {
@@ -302,7 +308,9 @@ describe('#160: move reads the day phrases remove already read', () => {
     await fresh(gyms())
     await say('move the wednesday gym to 15:00')
     await settle()
-    expect(lastBody()).toBe(`I couldn't find "wednesday gym" to move — say it another way?`)
+    expect(lastBody()).toBe(
+      `I'm looking for "wednesday gym" to move — say it the way it reads on the week?`
+    )
     expect([at('g-wed'), at('g-thu')]).toEqual([`${TOMORROW}@510`, `${THU}@510`])
 
     await fresh(gyms())

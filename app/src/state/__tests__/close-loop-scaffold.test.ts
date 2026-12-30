@@ -194,6 +194,14 @@ async function fresh(
 
 const chat = () => useMew.getState().chat
 const blocks = () => useMew.getState().blocks
+
+/** the morning proposal's "use this day" (PLANNER slice 6): the meals the
+    scaffold used to place unasked land on the owner's tap */
+async function useTheDay() {
+  const msg = chat().find((m) => m.choices?.some((c) => c.id === 'day-use'))!
+  await useMew.getState().pickChoice(msg.id, 'day-use')
+  await settle()
+}
 const settle = async () => {
   await Promise.resolve()
   vi.advanceTimersByTime(1)
@@ -219,6 +227,7 @@ const nudges = (from: number) =>
 describe("close-the-loop and the day's open items leave MEW's seeded meals out", () => {
   it("the repro: the owner's work is done, so the day is clear and 18:05 offers nothing to roll", async () => {
     await fresh([deck()], seeded)
+    await useTheDay()
     expect(
       blocks()
         .filter((b) => b.placedBy === 'sustenance')
@@ -287,6 +296,7 @@ describe("close-the-loop and the day's open items leave MEW's seeded meals out",
       ],
       seeded
     )
+    await useTheDay()
     expect(blocks().filter((b) => b.placedBy).length).toBeGreaterThan(0)
     expect(blocks().find((b) => b.id === 'deck')!.placedBy).toBeUndefined()
     expect(blocks().find((b) => b.id === 'sam')!.placedBy).toBeUndefined()
