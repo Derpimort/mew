@@ -167,7 +167,8 @@ const focus = (p: Page) =>
       /* a block by its label (", held" and the time follow the title) */
       block: el.matches('.nxb-blk') ? el.getAttribute('aria-label') : null,
       arc: el.matches('.pri-arc') ? el.getAttribute('aria-label') : null,
-      nav: el.getAttribute('data-nav'),
+      /* scratch only: the release branch's nav links carry no data-nav; read one by its first word */
+      nav: el.getAttribute('data-nav') ?? (el.matches('.navlink') ? text.split(' ')[0] : null),
       heading: /^H[1-6]$/.test(el.tagName) ? (el.textContent ?? '').trim() : null,
       match: el.closest('[data-match]')?.getAttribute('data-match') ?? null,
       inMemory: !!el.closest('[data-card="memory"]'),
@@ -191,8 +192,21 @@ async function tabTo(p: Page, want: (f: Focus) => boolean, { back = false, max =
 }
 /** Focus, read until it settles where `want` says (a move rides a frame or an effect). A red
     prints the last focus read ("not there: <element>"). */
+/* scratch only: cases 7 and 8 read every settle softly, so each runs on to its own claims */
+let softly = false
+test.beforeEach(() => {
+  softly = false
+})
 async function settlesOn(p: Page, want: (f: Focus) => boolean, message: string): Promise<Focus> {
   let last = await focus(p)
+  if (softly) {
+    for (let t = 0; t < 30 && !want(last); t++) {
+      await p.waitForTimeout(100)
+      last = await focus(p)
+    }
+    expect.soft(want(last) ? 'there' : `not there: ${last.name}`, message).toBe('there')
+    return last
+  }
   await expect
     .poll(
       async () => {
@@ -563,6 +577,7 @@ test.describe('keys only: focus never falls behind a dialog or to nowhere (task 
   test('Settings: opening lands on its heading; Escape and "back to your week" land on the "settings" link', async ({
     page,
   }) => {
+    softly = true
     await keysBoot(page)
     const link = await tabTo(page, (x) => x.nav === 'settings', { back: true, max: 100 })
     expect(link, 'Shift+Tab reaches the "settings" link').not.toBeNull()
@@ -574,7 +589,7 @@ test.describe('keys only: focus never falls behind a dialog or to nowhere (task 
     )
     await press(page, 'Escape', 600)
     await expect(
-      page.locator('.navlink[data-nav="settings"]'),
+      page.locator('.navlink').filter({ hasText: /^settings$/ }),
       'Escape left Settings'
     ).toBeVisible()
     await settlesOn(
@@ -601,6 +616,7 @@ test.describe('keys only: focus never falls behind a dialog or to nowhere (task 
     page,
   }) => {
     test.setTimeout(90_000)
+    softly = true
     await keysBoot(page)
     /* seed (a dev seam: the learn-offer's own "yes, always" path): two learned rules */
     await page.evaluate(() => {
@@ -663,7 +679,7 @@ test.describe('keys only: focus never falls behind a dialog or to nowhere (task 
     await page.keyboard.type('9')
     await press(page, 'Escape', 500)
     await expect(
-      page.getByRole('heading', { name: 'settings', exact: true }),
+      page.locator('[data-card="memory"]'),
       'Escape closed only the editor'
     ).toBeVisible()
     await expect(page.locator('[data-card="memory"] input[aria-label^="edit rule"]')).toHaveCount(0)
