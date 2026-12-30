@@ -62,6 +62,32 @@ async function openByKeyboard(page: Page) {
   await expect(dialog(page)).toBeVisible()
 }
 
+/** A point on the dial where nothing sits: the topmost element there is the
+    stage itself or the dial's bare SVG canvas, so the press lands on empty dial
+    space and not on an arc, the top bar, the picker, the now panel or the day
+    list. Found by hit-testing the live layout (the stage's box minus whatever
+    covers it), never a fixed pixel: #246's day list slid under the old (12, 600)
+    and took the press. Relative to the stage's box, as Playwright's `position`. */
+async function emptyStagePoint(page: Page): Promise<{ x: number; y: number }> {
+  const found = await page.evaluate(() => {
+    const stage = document.querySelector('.nx-stage')
+    if (!stage) return null
+    const canvas = stage.querySelector(':scope > svg')
+    const box = stage.getBoundingClientRect()
+    const right = Math.min(box.right, window.innerWidth) - 2
+    const bottom = Math.min(box.bottom, window.innerHeight) - 2
+    for (let y = Math.max(box.top, 0) + 2; y < bottom; y += 6) {
+      for (let x = Math.max(box.left, 0) + 2; x < right; x += 6) {
+        const hit = document.elementFromPoint(x, y)
+        if (hit && (hit === stage || hit === canvas)) return { x: x - box.left, y: y - box.top }
+      }
+    }
+    return null
+  })
+  expect(found, 'the dial shows some empty space to press').not.toBeNull()
+  return found!
+}
+
 async function press(page: Page, key: string, expected: string) {
   await page.keyboard.press(key)
   await expect.poll(() => activeDay(page), { message: `${key} → ${expected}` }).toBe(expected)
@@ -218,7 +244,7 @@ test.describe('the Focus dial day picker (#23 slice 2)', () => {
       .click()
     await expect(heading).toHaveText(month)
 
-    await page.locator('.nx-stage').click({ position: { x: 12, y: 600 } }) // clear stage corner
+    await page.locator('.nx-stage').click({ position: await emptyStagePoint(page) })
     await expect(dialog(page)).toHaveCount(0)
     await expect(trigger(page)).toHaveAttribute('aria-expanded', 'false')
   })
