@@ -87,6 +87,8 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   undo is the newest change, so it reaches the brain over an older edit made there. Every rule then
   applies when MEW places a block, while the model's prompt carries a set number of them. It stays
   off until the brain becomes MEW's memory of record.
+- Event history syncs as exact per-device day pages. Weekly summaries keep one deterministic identity and fold
+  each night's new events into the week's totals, so retries and restores preserve the whole week.
 - The app's animation runtime is now Motion 15.0.3, and its layout and drag code loads only when needed,
   making the first download smaller.
 - The desktop app now hosts a guarded local tool-server foundation with a Settings off switch, ready for upcoming plan sign-in and external connections.
