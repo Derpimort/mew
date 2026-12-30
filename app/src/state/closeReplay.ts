@@ -17,7 +17,7 @@
 import {
   SCHEMA_VERSION,
   SECRET_SETTING_KEYS,
-  stripSecrets,
+  blankSecrets,
   usableRow,
   type PersistedState,
   type StoragePort,
@@ -349,7 +349,7 @@ export async function answerAside(
     else (rows[table as keyof Pending] ??= {})[id] = row as never
   }
   if (Object.keys(keys).length)
-    rows.settings = { settings: { ...stripSecrets(copy.settings), ...keys } }
+    rows.settings = { settings: { ...blankSecrets(copy.settings), ...keys } }
   if (!Object.keys(rows).length)
     return say(changed ? ALL_CHANGED : held ? ASIDE_HELD : ASIDE_UNREAD)
   const [, waiting] = readJournal()

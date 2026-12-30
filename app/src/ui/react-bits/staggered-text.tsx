@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState, useImperativeHandle, forwardRef } from 'react'
-import { motion, type Transition, type Easing } from 'motion/react'
+import { m, type Transition, type Easing } from 'motion/react'
+import { useMotionCold } from '../motion/lazyFeatures'
 
 type MotionStyle = Record<string, string | number>
 type SegmentBy = 'chars' | 'words' | 'lines'
@@ -86,6 +87,18 @@ const buildKeyframes = (
   return keyframes
 }
 
+/**
+ * The state the keyframes end on: each key's last defined value.
+ */
+const lastKeyframes = (keyframes: Record<string, Array<string | number>>): MotionStyle => {
+  const last: MotionStyle = {}
+  for (const [key, values] of Object.entries(keyframes)) {
+    const value = values.findLast((v) => v !== undefined)
+    if (value !== undefined) last[key] = value
+  }
+  return last
+}
+
 const StaggeredText = forwardRef<StaggeredTextHandle, StaggeredTextProps>(
   (
     {
@@ -112,6 +125,10 @@ const StaggeredText = forwardRef<StaggeredTextHandle, StaggeredTextProps>(
     ref
   ) => {
     const rootRef = useRef<HTMLElement | null>(null)
+    /* PERF 5: text that mounts before Motion's animation features land shows
+       its last keyframe at once, rather than wait invisible for them. Its exit
+       still plays once they are in. */
+    const cold = useMotionCold()
 
     const [hasEnteredView, setHasEnteredView] = useState<boolean>(false)
     const [isExiting, setIsExiting] = useState<boolean>(false)
@@ -257,6 +274,7 @@ const StaggeredText = forwardRef<StaggeredTextHandle, StaggeredTextProps>(
     if (!text) return null
 
     const animateKeyframes = buildKeyframes(fromSnapshot, toSnapshots)
+    const finalSnapshot = lastKeyframes(animateKeyframes)
 
     let globalIndexCounter = 0
 
@@ -305,11 +323,17 @@ const StaggeredText = forwardRef<StaggeredTextHandle, StaggeredTextProps>(
                   }
 
               return (
-                <motion.span
+                <m.span
                   key={`seg-${rowIndex}-${rowSegIndex}`}
-                  initial={fromSnapshot}
+                  initial={cold ? false : fromSnapshot}
                   animate={
-                    isExiting ? fromSnapshot : hasEnteredView ? animateKeyframes : fromSnapshot
+                    isExiting
+                      ? fromSnapshot
+                      : cold
+                        ? finalSnapshot
+                        : hasEnteredView
+                          ? animateKeyframes
+                          : fromSnapshot
                   }
                   transition={transition}
                   onAnimationComplete={
@@ -330,7 +354,7 @@ const StaggeredText = forwardRef<StaggeredTextHandle, StaggeredTextProps>(
                 >
                   {segmentBy === 'chars' ? (segment === '' ? '' : segment) : segment}
                   {segmentBy === 'words' && rowSegIndex < rowSegments.length - 1 && ''}
-                </motion.span>
+                </m.span>
               )
             })}
             {rowIndex < rowsSegments.length - 1 && segmentBy !== 'lines' && (

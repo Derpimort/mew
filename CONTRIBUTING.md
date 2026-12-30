@@ -173,8 +173,12 @@ Two checks guard it:
   main leaves too little room under 440 KB for four lanes. The next RC splits the planner
   into a post-paint chunk and lowers the gate again. (History: 370 → 340 for v0.6 (#340),
   when onboarding, the plan-mode picker and the Settings route went lazy.)
-- **vendor chunk < 460 KB** — react, react-dom, zustand, dexie, lucide + the motion family
-  (motion 12.41+ ships a non-dissolvable re-export shim, so framer-motion/motion-dom ride here).
+- **vendor chunk < 460 KB** — react, react-dom, zustand, dexie, lucide + the part of the
+  motion family the first paint runs: the light `m` components, `LazyMotion`,
+  `AnimatePresence` and `useReducedMotion`. Since PERF 5 the animation features
+  (`domAnimation`) load after the first paint as their own chunk (`motionFeatures`,
+  `app/src/ui/motion/lazyFeatures.ts`); render `m.*` components, never `motion.*`
+  (`lazy-motion-guard.test.ts` fails on the full component).
 - **lazy chunks < 300 KB** by default. The known-heavy lazy families have their own
   larger ceilings (`ai`; `three` keeps one as a backstop, with no such chunk built
   today) — all the hard budgets live in the `BUDGETS` map at the top of
