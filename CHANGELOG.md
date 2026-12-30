@@ -570,6 +570,11 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
 - The build check counts the scripts MEW loads before its first screen from the build's own map of
   what loads what, and asks for one preload link for each of them and for them alone, so a build
   that drops those links, or preloads a screen MEW opens later, shows up as the slower start it is.
+- The Week stays quick on a long history. Moving the pointer over the grid redraws only the time
+  marker and the hover card, a drag works out where it lands once per frame, and the command
+  palette folds what it searches once, so each keystroke reads only the new text. An Enter typed
+  right after Ctrl+K, while the palette is still on its way, runs the row the text selects, in
+  the order it was typed.
 
 ## [2026.12.0] — 2026-12-29
 

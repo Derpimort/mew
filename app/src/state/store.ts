@@ -65,7 +65,13 @@ import {
   type BatchSelector,
   type BatchSkip,
 } from '../domain/batch'
-import { search as searchDomain, type SearchHit, type SearchKind } from '../domain/search'
+import {
+  searchIndex,
+  searchIndexed,
+  type SearchHit,
+  type SearchIndex,
+  type SearchKind,
+} from '../domain/search'
 import {
   describeRrule,
   expandRrule,
@@ -3049,6 +3055,15 @@ export const useMew = create<MewState>((set, get) => {
     set({ hotkeyCollision: !ok })
     return ok
   }
+
+  /* what searchAll matches against, folded once per blocks, captures and
+     chat (PERF 13) */
+  let searchFolded: {
+    blocks: Block[]
+    captures: Capture[]
+    chat: ChatMessage[]
+    index: SearchIndex
+  } | null = null
 
   /* tray dot + tooltip (#283): recomputed per tick, pushed only on change —
      the shell repaints on block transitions and countdown-minute flips,
@@ -13626,11 +13641,21 @@ export const useMew = create<MewState>((set, get) => {
 
     searchAll(query: string) {
       const s = get()
-      return searchDomain({
+      /* PERF 13: the palette's first keystroke folds what it searches, and
+         the next ones reuse it while the blocks, captures and chat stay */
+      if (
+        searchFolded?.blocks !== s.blocks ||
+        searchFolded.captures !== s.captures ||
+        searchFolded.chat !== s.chat
+      )
+        searchFolded = {
+          blocks: s.blocks,
+          captures: s.captures,
+          chat: s.chat,
+          index: searchIndex(s.blocks, s.captures, s.chat),
+        }
+      return searchIndexed(searchFolded.index, {
         query,
-        blocks: s.blocks,
-        captures: s.captures,
-        chat: s.chat,
         weekKeys: weekKeys(new Date(s.nowMs)),
         nowMs: s.nowMs,
       })
