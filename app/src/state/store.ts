@@ -8074,9 +8074,12 @@ export const useMew = create<MewState>((set, get) => {
                the honest per-class fallback copy above (#153, local included —
                a 404'd model tag or a tool-less local model must not read as
                "busy"), and every non-rules failure is logged so a key/model/
-               network cause is diagnosable in devtools. */
+               network cause is diagnosable in devtools. A transport's own
+               owner-facing line (mewNote: sign in, install, choose a model) is
+               a handled outcome, so it logs at info. */
             if (adapter.id !== 'rules') lastModelErr = err
-            if (adapter.id !== 'rules') log.error('model/adapter', { adapter: adapter.id }, err)
+            if (adapter.id !== 'rules')
+              (mewNoteOf(err) ? log.info : log.error)('model/adapter', { adapter: adapter.id }, err)
             failed.push(adapter.id)
           }
         }
