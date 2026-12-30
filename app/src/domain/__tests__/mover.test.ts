@@ -5,7 +5,7 @@
    The rows from the two browser reports come first. */
 
 import { describe, expect, it } from 'vitest'
-import { driftCollisions, ownStarts } from '../scheduler'
+import { driftCollisions, ownStarts, ruleBentBy } from '../scheduler'
 import type { Block, PlannableHours, PrefPayload, PrefSpec } from '../types'
 
 const D = '2026-06-09' // Tuesday
@@ -59,7 +59,12 @@ const rows: Row[] = [
   {
     kind: 'meal',
     name: '#287 10c: "block 10am to 2 for paperwork" keeps lunch out of 09:00 (it stays, the overlap named)',
-    own: mk({ title: 'Lunch, away from screen', tag: 'private', startMin: h(13), endMin: h(13, 45) }),
+    own: mk({
+      title: 'Lunch, away from screen',
+      tag: 'private',
+      startMin: h(13),
+      endMin: h(13, 45),
+    }),
     placed: mk({ title: 'paperwork', startMin: h(10), endMin: h(14) }),
     expect: { stays: 'stuck' },
   },
@@ -151,7 +156,9 @@ const rows: Row[] = [
     name: 'a float use with no room left in the float time, that day or the next, stays',
     own: mk({ title: 'gaming', tag: 'private', startMin: h(19), endMin: h(20) }),
     placed: mk({ title: 'call', startMin: h(19), endMin: h(20, 30) }),
-    around: [mk({ title: 'dinner out', tag: 'private', dayKey: NEXT, startMin: h(18), endMin: h(22) })],
+    around: [
+      mk({ title: 'dinner out', tag: 'private', dayKey: NEXT, startMin: h(18), endMin: h(22) }),
+    ],
     prefs: [
       rule('evening float', {
         t: 'float',
@@ -217,4 +224,89 @@ describe('task 105 — the mover keeps each block to its own rules', () => {
       { from: h(8), to: h(8) },
     ])
   })
+
+  /* the drag's question (rule 5): which of the block's own rules a drop at
+     `start` takes it away from, in the words the ask opens with; null when
+     the drop keeps to them */
+  it.each([
+    {
+      rule: 'anchor, beyond its tolerance',
+      title: 'fitness',
+      prefs: [rule('fitness', { t: 'anchor', atMin: h(6), toleranceMin: 15 })],
+      start: h(12, 5),
+      says: 'fitness is usually 6:00',
+    },
+    {
+      rule: 'anchor, inside its tolerance',
+      title: 'fitness',
+      prefs: [rule('fitness', { t: 'anchor', atMin: h(6), toleranceMin: 15 })],
+      start: h(6, 10),
+      says: null,
+    },
+    {
+      rule: 'a stated usual time',
+      title: 'fitness',
+      prefs: [
+        { kind: 'time-default', match: 'fitness', value: '05:45', stated: 'fitness is at 5:45' },
+      ],
+      start: h(12, 5),
+      says: 'fitness is usually 5:45',
+    },
+    {
+      rule: 'stays where it is',
+      title: 'reading',
+      prefs: [staysPut('reading')],
+      start: h(20),
+      says: 'reading stays where it is, as you said',
+    },
+    {
+      rule: 'a flex start window',
+      title: 'reading',
+      prefs: [
+        rule('reading', {
+          t: 'flex',
+          minMin: 30,
+          maxMin: 60,
+          earliestStartMin: h(19),
+          latestStartMin: h(21),
+        }),
+      ],
+      start: h(22),
+      says: 'reading usually starts between 19:00 and 21:00',
+    },
+    {
+      rule: 'a float time',
+      title: 'gaming',
+      prefs: [
+        rule('evening float', { t: 'float', startMin: h(19), endMin: h(21), uses: ['gaming'] }),
+      ],
+      start: h(20, 45),
+      says: 'gaming usually sits in 19:00–21:00',
+    },
+    {
+      rule: 'the work stop',
+      title: 'Q3 deck — deep work',
+      prefs: [WORK_STOP],
+      start: h(17, 30),
+      says: 'work stops at 18:00',
+    },
+    {
+      rule: 'a meal keeps to its window by the mover, so the drag asks nothing',
+      title: 'Lunch',
+      prefs: [],
+      start: h(16),
+      says: null,
+    },
+  ] as { rule: string; title: string; prefs: PrefPayload[]; start: number; says: string | null }[])(
+    'ruleBentBy: $rule',
+    ({ title, prefs, start, says }) => {
+      const b = mk({
+        title,
+        tag: title === 'Lunch' ? 'private' : 'work',
+        startMin: h(9),
+        endMin: h(10),
+      })
+      expect(ruleBentBy(b, start, prefs)).toBe(says)
+    }
+  )
 })

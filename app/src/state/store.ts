@@ -101,6 +101,7 @@ import {
   driftCollisions,
   moveBlockedBy,
   restInsertion,
+  ruleBentBy,
   scoreSlots,
   type SlotQuery,
   type TimeWindow,
@@ -291,6 +292,8 @@ import {
   previewOf,
   restoreGhosts,
   scenarioPreview,
+  type GhostBlock,
+  type GhostSpan,
   type OptionPreview,
   type PlacementNote,
 } from '../domain/preview'
@@ -561,6 +564,10 @@ const PUT_BACK = 'put-back-'
    confirms; and the chip that brings back what a put-back set aside */
 const SET_ASIDE = 'set-aside-'
 const BRING_BACK = 'bring-back-'
+
+/* task 105: the chip on a receipt that moved blocks to make room: it puts
+   them back where they were, and the new block stays */
+const DRIFT_BACK = 'drift-back'
 
 /** The local data just after a restore, so a put-back can say what changed
     here since: each row printed, and the restore line (chat after it is new). */
@@ -2022,6 +2029,44 @@ function keptLine(kept: Block[], placedBase: string): string {
   return `${list(names)} ${kept.length === 1 ? 'comes' : 'come'} before ${placedBase} in your priorities, so ${kept.length === 1 ? 'it keeps' : 'they keep'} ${list(spans)}`
 }
 
+/** Task 105: what moving block `id` to `to` would move out of its way, read
+    by the same mover a typed time, a drag and a chip's tap run (driftReply,
+    rule 4), so a chip's preview names exactly what its tap moves. Each such
+    block is a ghost that `clears` the moved one; the note names each move
+    ("moves Q3 deck to 18:00"). */
+function clearingFor(
+  blocks: Block[],
+  id: string,
+  to: GhostSpan,
+  todayKey: string,
+  nowMin: number,
+  prefs: PrefPayload[],
+  hours: PlannableHours
+): { ghosts: GhostBlock[]; note: PlacementNote | null } {
+  const moved = week.move(blocks, id, to.dayKey, to.startMin)
+  const landed = moved.find((b) => b.id === id)
+  if (!landed || landed.tag !== 'work' || week.isBackground(landed))
+    return { ghosts: [], note: null }
+  const d = driftReply(moved, landed, todayKey, nowMin, prefs, false, hours)
+  const ghosts: GhostBlock[] = []
+  const moves: string[] = []
+  for (const did of d.driftedIds) {
+    const was = blocks.find((b) => b.id === did)
+    const now = d.blocks.find((b) => b.id === did)
+    if (!was || !now) continue
+    ghosts.push({ ...ghostOf('move', was, now), clears: id })
+    const day =
+      now.dayKey === to.dayKey
+        ? ''
+        : `${now.dayKey === todayKey ? 'today' : fmtDowLong(now.dayKey)} `
+    moves.push(`${was.title.split('—')[0].trim()} to ${day}${fmtTime(now.startMin)}`)
+  }
+  return {
+    ghosts,
+    note: moves.length ? { kind: 'moves', text: `moves ${andList(moves)}` } : null,
+  }
+}
+
 function weekContext(s: MewState, recallLines: string[] = [], recallDegraded = false): WeekContext {
   const now = new Date(s.nowMs)
   const todayKey = dayKey(now)
@@ -3319,6 +3364,19 @@ export const useMew = create<MewState>((set, get) => {
      a pick after the week moved still means the same thing through the rules
      floor. Parked like the drift ask, so it lands right after the turn's reply. */
   let pendingAltMsgs: ChatMessage[] = []
+  /** Task 105 (rule 5): whether a drag already asked about this block's rule
+      on this day. Read from the chat, so the ask holds across a reload: its
+      "put it back" chip previews this block, dropped on this day */
+  const ruleAsked = (blockId: string, dayKey: string): boolean =>
+    [...get().chat, ...pendingAltMsgs].some(
+      (m) =>
+        m.choices?.some((c) => c.label === 'just today') &&
+        m.choices.some(
+          (c) =>
+            c.id === 'back' &&
+            c.preview?.ghosts.some((g) => g.blockId === blockId && g.from?.dayKey === dayKey)
+        )
+    )
   /* PLANNER 8 (the manager's ruling on #268): a block at a time the owner
      named (in words, by a standing time rule, or by a drag), before the Y
      their "X after Y" puts first that day. The time stands: this gives the
@@ -3372,8 +3430,26 @@ export const useMew = create<MewState>((set, get) => {
       chipReplyEffect(get().blocks, byTitle, new Date(get().nowMs), todayKey)?.target === placed.id
         ? byTitle
         : `move the ${base} at ${at} ${to}`
+    /* task 105: what the tap would move out of the way, by the tap's own
+       mover, is named in the line and drawn in the preview */
+    const landing = {
+      dayKey: alt.dayKey,
+      startMin: alt.startMin,
+      endMin: alt.startMin + week.duration(placed),
+    }
+    const s = get()
+    const clearing = clearingFor(
+      s.blocks,
+      placed.id,
+      landing,
+      todayKey,
+      minOfDay(new Date(s.nowMs)),
+      activePrefsFrom(s.memory, brainOn() ? brainPrefs : null),
+      plannableOf(s.settings)
+    )
+    const altNotes = clearing.note ? [...alt.notes, clearing.note] : alt.notes
     const msg = choicesMsg(
-      `${base} is held ${placementLabel(placed, todayKey)}${keepNotes.length ? ` (${notesText(keepNotes)})` : ''}, and ${placementLabel(alt, todayKey)} is the other option${alt.notes.length ? ` (${notesText(alt.notes)})` : ''}.`,
+      `${base} is held ${placementLabel(placed, todayKey)}${keepNotes.length ? ` (${notesText(keepNotes)})` : ''}, and ${placementLabel(alt, todayKey)} is the other option${altNotes.length ? ` (${notesText(altNotes)})` : ''}.`,
       [
         {
           id: 'alt',
@@ -3381,14 +3457,8 @@ export const useMew = create<MewState>((set, get) => {
           reply,
           preview: previewOf(
             todayKey,
-            [
-              ghostOf('move', placed, {
-                dayKey: alt.dayKey,
-                startMin: alt.startMin,
-                endMin: alt.startMin + week.duration(placed),
-              }),
-            ],
-            alt.notes
+            [ghostOf('move', placed, landing), ...clearing.ghosts],
+            altNotes
           ),
           appliesPreview: true,
         },
@@ -3419,36 +3489,74 @@ export const useMew = create<MewState>((set, get) => {
     from: { dayKey: string; startMin: number; endMin: number },
     todayKey: string,
     notes: PlacementNote[],
-    link?: Block['external']
+    link?: Block['external'],
+    /* task 105 (rule 5): the block's own rule the drag took it away from,
+       in owner words; the one message asks about it, the notes beside it */
+    bent?: string
   ): boolean {
-    const b = get().blocks.find((x) => x.id === blockId)
+    const s = get()
+    const b = s.blocks.find((x) => x.id === blockId)
     const word = dayWord(from.dayKey, todayKey)
-    if (!b || !word || !notes.length) return false
+    if (!b || !word || (!notes.length && !bent)) return false
     const base = b.title.split('—')[0].trim()
     const resized = from.endMin - from.startMin !== week.duration(b)
     const back = {
       ...ghostOf(resized ? 'resize' : 'move', b, from),
       ...(link ? { relinks: { calId: link.calId, eventId: link.eventId } } : {}),
     }
+    /* task 105: what the way back would move out of its own way is named */
+    const clearing =
+      resized || link
+        ? { ghosts: [], note: null }
+        : clearingFor(
+            s.blocks,
+            b.id,
+            from,
+            todayKey,
+            minOfDay(new Date(s.nowMs)),
+            activePrefsFrom(s.memory, brainOn() ? brainPrefs : null),
+            plannableOf(s.settings)
+          )
     const reply = resized
       ? `make ${base} at ${fmtTime(b.startMin)} ${from.endMin - from.startMin} min`
       : `move the ${base} at ${fmtTime(b.startMin)} to ${word} at ${fmtTime(from.startMin)}`
+    const onDay = b.dayKey === todayKey ? 'today' : `on ${fmtDowLong(b.dayKey)}`
     const msg = choicesMsg(
-      `${base} sits ${placementLabel(b, todayKey)}, as you asked: it ${notesText(notes)}. It stood ${placementLabel(from, todayKey)} before.`,
+      bent
+        ? `${Cap(bent)}: keep it at ${fmtTime(b.startMin)} ${onDay}?${notes.length ? ` It ${notesText(notes)} there.` : ''}`
+        : `${base} sits ${placementLabel(b, todayKey)}, as you asked: it ${notesText(notes)}. It stood ${placementLabel(from, todayKey)} before.`,
       [
+        ...(bent
+          ? [
+              {
+                id: 'keep',
+                label: 'just today',
+                reply: 'ok, keep it as it is',
+                preview: previewOf(todayKey, [], notes),
+              },
+            ]
+          : []),
         {
           id: 'back',
           label: 'put it back',
           reply,
-          preview: previewOf(todayKey, [back]),
+          preview: previewOf(
+            todayKey,
+            [back, ...clearing.ghosts],
+            clearing.note ? [clearing.note] : []
+          ),
           appliesPreview: true,
         },
-        {
-          id: 'keep',
-          label: 'keep it here',
-          reply: 'ok, keep it as it is',
-          preview: previewOf(todayKey, [], notes),
-        },
+        ...(bent
+          ? []
+          : [
+              {
+                id: 'keep',
+                label: 'keep it here',
+                reply: 'ok, keep it as it is',
+                preview: previewOf(todayKey, [], notes),
+              },
+            ]),
       ]
     )
     if (turnInFlight) pendingAltMsgs.push(msg)
@@ -3490,11 +3598,77 @@ export const useMew = create<MewState>((set, get) => {
     return true
   }
 
+  /** Each block a drift moved, as it stood before it (task 105's way back). */
+  function noteDrifted(was: Map<string, Block>, before: readonly Block[], ids: string[]) {
+    for (const id of ids) {
+      const b = before.find((x) => x.id === id)
+      if (b && !was.has(id)) was.set(id, b)
+    }
+  }
+
+  /* Task 105: every receipt that moved blocks to make room carries one chip
+     that puts them back where they were (restore ghosts, one undo step). The
+     new blocks stay where they were asked, so the line says what then shares
+     their time; "undo that" still takes back the whole act. `was` holds each
+     moved block as it stood before the act. */
+  function offerDriftBack(was: ReadonlyMap<string, Block>, placedIds: string[], todayKey: string) {
+    const s = get()
+    const base = (b: Pick<Block, 'title'>) => b.title.split('—')[0].trim()
+    const placed = placedIds
+      .map((id) => s.blocks.find((b) => b.id === id))
+      .filter((b): b is Block => b != null)
+    const moved = [...was.values()]
+      .map((old) => [old, s.blocks.find((b) => b.id === old.id)] as const)
+      .filter(
+        (pair): pair is readonly [Block, Block] =>
+          pair[1] != null &&
+          (pair[1].dayKey !== pair[0].dayKey || pair[1].startMin !== pair[0].startMin)
+      )
+    if (!placed.length || !moved.length) return false
+    const one = moved.length === 1
+    const name = one ? base(moved[0][1]) : 'them'
+    const moves = moved.map(([old, now]) => {
+      const day = now.dayKey === old.dayKey ? '' : `${dayLabel(now.dayKey, todayKey)} `
+      return `${base(now)} to ${day}${fmtTime(now.startMin)}`
+    })
+    const spans = placed.map((b) => `${base(b)} at ${fmtTime(b.startMin)}–${fmtTime(b.endMin)}`)
+    const msg = choicesMsg(
+      `Moved ${andList(moves)} to make room for ${andList(placed.map(base))}. Putting ${name} back keeps ${andList(spans)} too, and ${one ? 'the two share' : 'they share'} that time.`,
+      [
+        {
+          id: DRIFT_BACK,
+          label: `put ${name} back`,
+          reply: one ? `put the ${name} back` : 'put them back',
+          preview: previewOf(
+            todayKey,
+            moved.map(([old, now]) => ({ ...ghostOf('move', now, old), restores: old }))
+          ),
+          appliesPreview: true,
+        },
+      ]
+    )
+    if (turnInFlight) pendingAltMsgs.push(msg)
+    else queueMicrotask(() => post([msg]))
+    return true
+  }
+
   /** "put it back" after a merge, split or batch (PLANNER 1c): every block the
       preview carries returns exactly as it stood, under one undo snapshot. A
       block the change added goes; a calendar event comes back linked, and its
-      tombstone lifts so the next sync follows it again. */
-  function applyRestore(p: OptionPreview): void {
+      tombstone lifts so the next sync follows it again. `sharesNamed` (task
+      105, the drift's way back): the line also says what each block then
+      shares its time with. */
+  function applyRestore(p: OptionPreview, sharesNamed = false): void {
+    /* "Lunch shares 12:00–12:45 with STG push." */
+    const sharesLine = (b: Block): string => {
+      const others = week
+        .conflictsWith(get().blocks, b.dayKey, b.startMin, b.endMin, b.id, [])
+        .filter((o) => o.status === 'open')
+      if (!others.length) return ''
+      const from = Math.max(b.startMin, Math.min(...others.map((o) => o.startMin)))
+      const to = Math.min(b.endMin, Math.max(...others.map((o) => o.endMin)))
+      return `${b.title.split('—')[0].trim()} shares ${fmtTime(from)}–${fmtTime(to)} with ${andList(others.map((o) => o.title.split('—')[0].trim()))}.`
+    }
     snapshotForUndo()
     try {
       const line = runChange('move', { query: 'put it back' }, () => {
@@ -3524,7 +3698,8 @@ export const useMew = create<MewState>((set, get) => {
           .slice()
           .sort((a, b) => a.dayKey.localeCompare(b.dayKey) || a.startMin - b.startMin)
           .map((b) => `${b.title.split('—')[0].trim()} ${fmtTime(b.startMin)}–${fmtTime(b.endMin)}`)
-        return `Back as it was — ${andList(spans)}${links.length ? ', your calendar events linked to your calendar again' : ''}.`
+        const shares = sharesNamed ? restored.map(sharesLine).filter(Boolean) : []
+        return `Back as it was — ${andList(spans)}${links.length ? ', your calendar events linked to your calendar again' : ''}.${shares.length ? ` ${shares.join(' ')}` : ''}`
       })
       post([mewMsg(line)])
     } catch (err) {
@@ -3848,10 +4023,13 @@ export const useMew = create<MewState>((set, get) => {
       p.ghosts.some((g) => (g.kind !== 'move' && g.kind !== 'resize') || !g.blockId)
     )
       return false
+    /* task 105: a block the preview moves out of the way goes with the
+       mover of the block it clears, which names it */
+    const lead = p.ghosts.filter((g) => !g.clears)
     snapshotForUndo()
     try {
-      const line = runChange('move', { query: p.ghosts.map((g) => g.title).join(', ') }, () =>
-        p.ghosts
+      const line = runChange('move', { query: lead.map((g) => g.title).join(', ') }, () =>
+        lead
           .map((g) => {
             const b = get().blocks.find((x) => x.id === g.blockId)
             if (!b) return ''
@@ -4620,6 +4798,9 @@ export const useMew = create<MewState>((set, get) => {
        honest note); every other placement keeps the place-then-offer note
        (#102). `blocks` must already hold `landed`. Mutates blocks + touchedDays. */
     const stuckDrifts: { placedId: string; stuckIds: string[]; keptIds?: string[] }[] = [] // #12
+    /* task 105: what the drift moved, as it stood, for the receipt's way back */
+    const driftWas = new Map<string, Block>()
+    const driftFor: string[] = []
     const collisionNote = (landed: Block, key: string): string => {
       if (landed.tag === 'work' && !week.isBackground(landed)) {
         const d = driftReply(
@@ -4633,6 +4814,10 @@ export const useMew = create<MewState>((set, get) => {
         )
         if (d.stuckIds.length || d.keptIds.length)
           stuckDrifts.push({ placedId: landed.id, stuckIds: d.stuckIds, keptIds: d.keptIds })
+        if (d.driftedIds.length) {
+          noteDrifted(driftWas, blocks, d.driftedIds)
+          driftFor.push(landed.id)
+        }
         blocks = d.blocks
         for (const id of d.driftedIds) {
           const b = blocks.find((x) => x.id === id)
@@ -5138,6 +5323,7 @@ export const useMew = create<MewState>((set, get) => {
     setBlocks(blocks)
     for (const a of alternatives) offerAlternative(a.placedId, a.alternative, todayKey, a.notes)
     for (const b of putBacks) offerPutBack(b.id, b.from, todayKey, b.notes)
+    if (driftWas.size) offerDriftBack(driftWas, driftFor, todayKey)
     /* #12: any own flexible block left overlapping gets a real choice (chips) */
     const driftAsk = stuckDrifts.length ? offerDriftChoices(stuckDrifts, todayKey) : false
 
@@ -5839,6 +6025,7 @@ export const useMew = create<MewState>((set, get) => {
     let clashPart: string
     let moveStuck: string[] = [] // #12
     let moveKept: string[] = [] // PLANNER 5: ranked above the moved work
+    const driftWas = new Map<string, Block>() // task 105: the way back
     if (grant) {
       clashPart = sharedTimeNote([...grant.shares, ...grant.refuse]) // #49: as the owner said — no drift
     } else if (landedBlock.tag === 'work' && !week.isBackground(landedBlock)) {
@@ -5853,6 +6040,7 @@ export const useMew = create<MewState>((set, get) => {
         offerBack === 'gesture',
         plannableOf(get().settings)
       )
+      noteDrifted(driftWas, moved, d.driftedIds)
       moved = d.blocks
       clashPart = offerBack === 'gesture' ? `${d.driftNote}${d.keptNote}` : d.note
       moveStuck = d.stuckIds
@@ -5907,15 +6095,25 @@ export const useMew = create<MewState>((set, get) => {
         ? mealWindowNote(target.title, start, start + week.duration(target), prefs)
         : null
     const backNotes = windowNote ? [...held, windowNote] : held
-    const backOffered = backNotes.length
-      ? offerPutBack(
-          target.id,
-          { dayKey: target.dayKey, startMin: target.startMin, endMin: target.endMin },
-          todayKey,
-          backNotes,
-          target.external
-        )
-      : false
+    /* task 105 (rule 5): a drag that takes a block away from its own rule
+       asks once, in the same message as its way back */
+    const bent =
+      offerBack === 'gesture' && !ruleAsked(target.id, landKey)
+        ? ruleBentBy(target, start, prefs)
+        : null
+    const backOffered =
+      backNotes.length || bent
+        ? offerPutBack(
+            target.id,
+            { dayKey: target.dayKey, startMin: target.startMin, endMin: target.endMin },
+            todayKey,
+            backNotes,
+            target.external,
+            bent ?? undefined
+          )
+        : false
+    /* task 105: what the move cleared out of its way, one tap back */
+    if (driftWas.size) offerDriftBack(driftWas, [target.id], todayKey)
     /* the reply speaks to the owner: a drag names every overlap in owner words
        (what it shares, and what kind of time that is); a typed move keeps the
        clash note the model reads, which the keyless floor trims to owner words */
@@ -6110,6 +6308,7 @@ export const useMew = create<MewState>((set, get) => {
     let note: string
     let copyStuck: string[] = [] // #12
     let copyKept: string[] = [] // PLANNER 5: ranked above the copy
+    const driftWas = new Map<string, Block>() // task 105: the way back
     if (made.tag === 'work' && !week.isBackground(made)) {
       const d = driftReply(
         blocks,
@@ -6120,6 +6319,7 @@ export const useMew = create<MewState>((set, get) => {
         false,
         plannableOf(get().settings)
       )
+      noteDrifted(driftWas, blocks, d.driftedIds)
       blocks = d.blocks
       note = d.note
       copyStuck = d.stuckIds
@@ -6132,6 +6332,7 @@ export const useMew = create<MewState>((set, get) => {
     }
     setBlocks(blocks)
     noteReferentId(made.id) // the fresh copy is now "it"
+    if (driftWas.size) offerDriftBack(driftWas, [made.id], todayKey)
     const copyAsk =
       copyStuck.length || copyKept.length
         ? offerDriftChoices(
@@ -6767,6 +6968,7 @@ export const useMew = create<MewState>((set, get) => {
     let driftNote = ''
     let stuckIds: string[] = []
     let keptIds: string[] = [] // PLANNER 5: ranked above the second part
+    const splitDriftWas = new Map<string, Block>() // task 105: the way back
     if (focusWork) {
       /* the held blocks stay where they are, and the notes below name them */
       const d = driftReply(
@@ -6778,6 +6980,7 @@ export const useMew = create<MewState>((set, get) => {
         true,
         plannableOf(get().settings)
       )
+      noteDrifted(splitDriftWas, blocks, d.driftedIds)
       blocks = d.blocks
       driftNote = over.length ? `${d.driftNote}${d.keptNote}` : d.note
       stuckIds = d.stuckIds
@@ -6788,6 +6991,7 @@ export const useMew = create<MewState>((set, get) => {
       : { blocks, notes: [] }
     if (owned) dismissExternal([t])
     setBlocks(paced.blocks)
+    if (splitDriftWas.size) offerDriftBack(splitDriftWas, [tail.id], todayKey)
     const choices =
       stuckIds.length || keptIds.length
         ? offerDriftChoices([{ placedId: tail.id, stuckIds, keptIds }], todayKey)
@@ -9613,6 +9817,17 @@ export const useMew = create<MewState>((set, get) => {
         post([
           mewMsg(`${Cap(word)} stays as it is; "propose ${word} again" brings the shapes back.`),
         ])
+        return
+      }
+      /* task 105: the drift's way back puts the moved blocks back and says
+         what they then share time with (a stale one falls to PLANNER 1c's
+         line below) */
+      if (
+        choice.id === DRIFT_BACK &&
+        choice.preview &&
+        previewFresh(s.blocks, choice.preview, dayKey(new Date(s.nowMs)))
+      ) {
+        applyRestore(choice.preview, true)
         return
       }
       /* PLANNER slice 1 (design 1.5): an alternative MEW offered beside what it

@@ -23,7 +23,7 @@ import {
   rankFor,
 } from './plannerTerms'
 import { mealAdjacencyPenalty, mealClassOf, mealWindowFor, type MealWindow } from './sustenance'
-import { matchesPref } from './prefs'
+import { flexOverride, matchesPref, parseTimeValue } from './prefs'
 import {
   blocksForDay,
   conflictsWith,
@@ -624,6 +624,42 @@ export function ownStarts(
 
 const inStarts = (ranges: readonly StartRange[], startMin: number) =>
   ranges.some((r) => startMin >= r.from && startMin <= r.to)
+
+/** Task 105 (rule 5): the block's own rule that starting at `startMin` takes
+    it away from, in owner words ("fitness is usually 5:45"), or null when the
+    start keeps to it: a usual time (an anchor beyond its tolerance, or a
+    standing time), a block the owner said stays where it is, a flex rule's
+    start window, the float time, work past the work stop. A meal's window has
+    its own note (the store's mealWindowNote), so a meal is left to it. */
+export function ruleBentBy(
+  b: Pick<Block, 'title' | 'tag' | 'startMin' | 'endMin'>,
+  startMin: number,
+  prefs: readonly PrefPayload[]
+): string | null {
+  if (mealClassOf(b.title)) return null
+  const name = b.title.split('—')[0].trim()
+  const len = b.endMin - b.startMin
+  const terms = plannerTermsFor({ title: b.title, tag: b.tag }, prefs)
+  if (terms?.anchor) {
+    const { atMin, toleranceMin } = terms.anchor.spec
+    return Math.abs(startMin - atMin) > toleranceMin ? `${name} is usually ${fmtTime(atMin)}` : null
+  }
+  const standing = prefs.find((p) => p.kind === 'time-default' && matchesPref(b.title, p.match))
+  const usual = standing ? parseTimeValue(standing.value) : null
+  if (usual != null) return startMin !== usual ? `${name} is usually ${fmtTime(usual)}` : null
+  if (flexOverride(b.title, [...prefs]) === 'fixed') return `${name} stays where it is, as you said`
+  if (terms?.flex) {
+    const { earliestStartMin: from, latestStartMin: to } = terms.flex.spec
+    if (startMin < from || startMin > to)
+      return `${name} usually starts between ${fmtTime(from)} and ${fmtTime(to)}`
+  }
+  const float = floatFor(b.title, prefs)
+  if (float && (startMin < float.startMin || startMin + len > float.endMin))
+    return `${name} usually sits in ${fmtTime(float.startMin)}–${fmtTime(float.endMin)}`
+  if (terms?.workStopMin != null && startMin + len > terms.workStopMin)
+    return `work stops at ${fmtTime(terms.workStopMin)}`
+  return null
+}
 
 /** The nearest conflict-free home for one flexible block yielding to `placed`,
     inside its own rules (`starts`, task 105). A meal re-anchors through the

@@ -258,7 +258,9 @@ describe('PLANNER slice 1b — a named time lands, noted, with a way back', () =
     expect(replyLine()).toBe(
       `Moved — Deck now lives today at 14:00 — moved Reading to ${fmtTime(byId('read').startMin)} to clear Deck — it shares 14:00–14:45 with Walk, a protected block. Putting it back at 10:00 is one tap away on screen.`
     )
-    const offer = lastChips()
+    /* task 105: the drift's own way back comes after the drop's */
+    expect(lastChips().choices!.map((c) => c.label)).toEqual(['put Reading back'])
+    const offer = chat().findLast((m) => m.choices?.some((c) => c.id === 'back'))!
     const [back, keep] = offer.choices!
     expect(keep.preview!.notes.map((n) => n.blockId)).toEqual(['walk'])
     await useMew.getState().pickChoice(offer.id, back.id)

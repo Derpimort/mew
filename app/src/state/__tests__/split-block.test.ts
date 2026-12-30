@@ -281,9 +281,15 @@ describe('#73 — split the deck around the 1pm call', () => {
       startMin: 15 * 60 + 45,
       endMin: 16 * 60,
     })
-    expect(lastMew()).toBe(
+    const said = chat().filter((m) => m.role === 'mew')
+    expect(said.at(-2)!.body).toBe(
       'Split — Deck now runs 12:00–13:00, and Deck (part 2) picks up 13:45–15:45, around Client call 13:00–13:45 — moved Breather to 15:45 to clear Deck (part 2).'
     )
+    /* task 105: the receipt that moved the breather carries its way back */
+    expect(lastMew()).toBe(
+      'Moved Breather to 15:45 to make room for Deck (part 2). Putting Breather back keeps Deck (part 2) at 13:45–15:45 too, and the two share that time.'
+    )
+    expect(said.at(-1)!.choices!.map((c) => c.label)).toEqual(['put Breather back'])
   })
 
   it('keyed: the split_block executor call lands exactly as the typed ask does', async () => {

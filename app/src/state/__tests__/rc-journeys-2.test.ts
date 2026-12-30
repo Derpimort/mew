@@ -302,6 +302,8 @@ describe('RC journey 6: a split pair, a seeded meal and a protected rest meet a 
     expect(seen(from)).toEqual([
       'user: split the deck around the 4pm call',
       'mew: Split — Deck now runs 15:00–16:00, and Deck (part 2) picks up 16:30–18:30, around Client call 16:00–16:30 — moved Breather to 19:15 to clear Deck (part 2).',
+      /* task 105: the receipt that moved the breather carries its way back */
+      'mew: Moved Breather to 19:15 to make room for Deck (part 2). Putting Breather back keeps Deck (part 2) at 16:30–18:30 too, and the two share that time.',
     ])
     const afterSplit = dayRows(TODAY)
     expect(afterSplit).toEqual([
