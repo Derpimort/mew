@@ -131,6 +131,9 @@ export interface SeriesClash {
   moves: { id: string; dayKey: string; startMin: number }[]
   /** the days full around it: those occurrences keep the series' time, beside what holds it */
   stays: { dayKey: string; holders: string[] }[]
+  /** every clashing day has the first one's span; false when a dragged day
+      holds its own (its words then name no single span, task 142) */
+  oneSpan: boolean
 }
 
 /** The occurrences of `seriesId` that share time with another series or with a
@@ -218,6 +221,7 @@ export function seriesClash(
     at: new Set(moves.map((m) => m.startMin)).size === 1 ? moves[0].startMin : null,
     moves,
     stays,
+    oneSpan: hits.every((o) => o.startMin === first.startMin && o.endMin === first.endMin),
   }
 }
 
@@ -232,7 +236,7 @@ function whichDays(days: string[]): string {
     have room and the days full around it, each as what it is. */
 export function clashLine(c: SeriesClash): string {
   const n = c.days.length
-  const span = `${fmtTime(c.startMin)}–${fmtTime(c.endMin)}`
+  const span = c.oneSpan ? `${fmtTime(c.startMin)}–${fmtTime(c.endMin)}` : 'time'
   const year = c.days[0].slice(0, 4) !== c.days[n - 1].slice(0, 4)
   const where =
     n <= 3
@@ -244,7 +248,7 @@ export function clashLine(c: SeriesClash): string {
     ? `; ${someDays(
         c.stays.map((x) => x.dayKey),
         'of them'
-      )} ${kept === 1 ? 'is' : 'are'} full around it, so ${kept === 1 ? 'that one keeps' : 'those keep'} ${fmtTime(c.startMin)}`
+      )} ${kept === 1 ? 'is' : 'are'} full around it, so ${kept === 1 ? 'that one keeps' : 'those keep'} ${c.oneSpan ? fmtTime(c.startMin) : kept === 1 ? 'its time' : 'their times'}`
     : ''
   const roomy = kept
     ? someDays(
@@ -285,7 +289,7 @@ export function clashMoved(c: SeriesClash): string {
           )}`
         : `on those ${n} days`
   const len = c.endMin - c.startMin
-  const span = `${fmtTime(c.startMin)}–${fmtTime(c.endMin)}`
+  const span = c.oneSpan ? `${fmtTime(c.startMin)}–${fmtTime(c.endMin)}` : 'time'
   /* the moves by the time each got: one time reads once; a few read each
      with its days (task 142) */
   const at = new Map<number, string[]>()
