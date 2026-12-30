@@ -86,6 +86,9 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   sets the day at once and keeps the other shapes one tap away, with or without a model key. The
   meals and breather MEW used to place on its own each morning now come as this proposal and land
   on your tap.
+- Focus offers auto, dial, list and panel modes on the device, down to a minimised panel strip. Rows open the
+  same block actions by mouse or keyboard, the loose threads stay at hand in every mode, and at narrow widths
+  the chat column folds behind a toggle that counts MEW's new messages.
 
 ### Changed
 
@@ -153,6 +156,13 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   names it and "undo that", so a rule you let go stays let go. An event that another device's page
   lists under this device's name stays that page's, and lines recalled from the brain reach the
   model as plain text, at most 120 characters each.
+- A restore brings your data and choices and leaves this device's connections as they are: its
+  model keys and brain token, whether its brain is connected and keeps your memory, and its brain
+  and Ollama addresses. A backup's capture shortcut comes along when it holds Ctrl, Alt or Cmd. The
+  restore line names the backup's address where this device kept its own, and Settings is where you
+  change it; a device with no brain of its own takes the backup's address, ready to switch on with
+  its token. Sources under a reply link web pages, and every file MEW creates in Documents/MEW from
+  now on is readable by your account alone.
 - On desktop, a link in a reply or in the sources under it opens in your default browser. MEW
   opens only http and https links this way. The desktop's content policy names one Google
   address, the Calendar API, since sign-in runs in your browser, and the file holding your ChatGPT
@@ -167,6 +177,11 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
 - MEW's count of how much work rolls over keeps working across the new year. From Monday 4 January
   it would have read the four weeks before as empty for a month, and with more than a year of
   history it mixed each week with the same week a year earlier. Weeks are now told apart by date.
+- Restoring keeps your brain and your week safe. A restore made while brain memory is switched off,
+  or one cut off partway, finishes the next time MEW starts with it on, and every rule made since the
+  backup comes back from your brain. A saved row missing a field MEW reads is kept aside on this
+  device while everything else loads, and one line says how many. Picking a file other than a MEW
+  backup leaves your week, keys and calendars just as they were, and MEW says which file to pick.
 - After a reinstall, "bring it back" brings back your own week. When the desktop app starts on an
   empty profile and offers the backup it found in Documents/MEW, it holds that backup and restores
   the very copy it offered. While the demo week is untouched, it writes no backup over yours and
@@ -183,6 +198,20 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   one row, and on a window shorter than the week the week starts below that row and scrolls, so
   the row stays clear of every day header from 1366x768 up. In Pet white, the labels a hovered
   dial shows are solid, so they read at 4.6:1 or better instead of 2.4:1.
+- Switching "Where memory is kept" off and on again keeps every rule in step with your brain. While
+  it is off, a rule you change still reaches a brain MEW has moved into, now as the same page MEW
+  keeps there, and a launch with nothing changed writes nothing, also past 30 rules. Before, those
+  writes used the older page format (and from 31 rules on, each launch rewrote a few), so switching
+  back on left those pages as they were and kept later changes to their rules on the device. A page
+  an older MEW writes over a rule now reads as an older copy of it: the newer change wins and the
+  page is brought up to date, including pages an earlier build left as they were.
+- With the switch off and a brain connected, "undo that" after telling MEW a rule, or after "yes,
+  always" on a rule MEW offered, now takes the rule back on the brain too. Before, the brain kept
+  the copy MEW had just sent, so the rule went on placing blocks after MEW said it took it back, or
+  came back when you switched on again. A rule that only the brain held before gets its earlier
+  value back. If the brain does not answer at the time, the undo still holds on this device: a rule
+  it took back stays out and the brain's copy is let go later, at the next launch or when you switch
+  back on, and a rule it set back to an earlier value keeps that value when you switch back on.
 - A repeating block keeps going past its first year. Each time MEW starts, and again each new day,
   every series you keep reaches 52 weeks ahead, as far as a series made today, so a weekly gym slot
   made 53 weeks ago is still there next week. An occurrence you deleted or moved stays as you left

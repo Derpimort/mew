@@ -139,7 +139,8 @@ const withoutHeld = ({ held: _held, ...rest }: BaseRow): BaseRow => rest
 
 /* ── the move (MEMORY S6) ──────────────────────────────────────────── */
 
-/** The line an older MEW wrote on a rule it let go (senses' forgottenPrefPage). */
+/** The line an older MEW wrote on a rule it let go (senses' forgottenPrefPage,
+    and forgottenRulePage for a learned rule). */
 const LET_GO = /^(.+?) — let go of this rule; MEW no longer applies it\.$/
 
 /** A page an older MEW wrote, read as the row it means, dated `at` (when the
@@ -168,6 +169,13 @@ function olderPage(
     return { ref: { rec: 'preference', key: prefKey({ kind, match: name }) }, event: null }
   }
   if (!slug.startsWith('rule/')) return null
+  /* the "let go" page an undo with the switch off writes (forgottenRulePage):
+     the rule it names, let go */
+  const name = LET_GO.exec(body.trim())?.[1]
+  if (name !== undefined)
+    return slug === `rule/${slugify(name)}`
+      ? { ref: { rec: 'learned_rule', key: name }, event: null }
+      : null
   const f = readFence(body)
   const v = f.ok ? (f.value as Record<string, unknown> | null) : null
   if (!v || typeof v !== 'object' || v._mew !== undefined || typeof v.match !== 'string')
@@ -1204,6 +1212,9 @@ export function createBrainOutbox(deps: BrainSyncDeps): BrainSync {
     /* and each page this device holds that never landed there: the brain's
        copy, if it has one, is weighed before this device's goes */
     const unlanded = (slug: string) => sweep && !bases.has(slug) && held.has(slug)
+    /* and each page held as it was: a build before task 72 held the pages an
+       older MEW wrote, which now read as older copies of their rules */
+    const wasHeld = (slug: string) => sweep && bases.get(slug)?.held !== undefined
     type Seen = {
       remote: RemoteSide
       ref: StateRef | null
@@ -1211,6 +1222,29 @@ export function createBrainOutbox(deps: BrainSyncDeps): BrainSync {
       code: RecordWarning
     }
     const seen = new Map<string, Seen>()
+    /* pages an older MEW wrote again under a slug the move let go */
+    const elsewhere: { slug: string; ref: StateRef; remote: RemoteSide }[] = []
+    /** A page an older MEW wrote (an rc1 device, or a MEW with the switch off
+        before task 72): read as the move reads it, an older copy of the rule
+        dated when the brain stored it, and weighed like any edit, never held.
+        False when the page is not one. */
+    const readOlder = (
+      slug: string,
+      body: string,
+      updatedAt: string,
+      code: RecordWarning | undefined,
+      rule: StateRecord | null
+    ) => {
+      if (rule || (code !== 'record/no-envelope' && code !== 'record/no-fence')) return false
+      const at = Date.parse(updatedAt)
+      const copy = olderPage(slug, body, at, device)
+      if (!copy) return false
+      const remote = { older: copy.event, at }
+      if (stateSlug(copy.ref.rec, copy.ref.key) === slug)
+        seen.set(slug, { remote, ref: copy.ref, updatedAt, code: 'record/bad-shape' })
+      else elsewhere.push({ slug, ref: copy.ref, remote })
+      return true
+    }
     for (const c of feed.pages) {
       if (!c.slug.startsWith('pref/') && !c.slug.startsWith('rule/')) continue
       if (c.deletedAt) {
@@ -1222,7 +1256,13 @@ export function createBrainOutbox(deps: BrainSyncDeps): BrainSync {
         })
         continue
       }
-      if (Date.parse(c.updatedAt) < since && !unmarked(c.slug) && !unlanded(c.slug)) continue
+      if (
+        Date.parse(c.updatedAt) < since &&
+        !unmarked(c.slug) &&
+        !unlanded(c.slug) &&
+        !wasHeld(c.slug)
+      )
+        continue
       const page = await deps.brain.getPage(c.slug)
       if (moved()) return
       if (!page?.body) continue
@@ -1243,6 +1283,8 @@ export function createBrainOutbox(deps: BrainSyncDeps): BrainSync {
         })
       } else if (rule && hash !== null && rule.status !== 'active') {
         /* a rule the move let go under an older slug: nothing to read */
+        continue
+      } else if (readOlder(c.slug, page.body, updatedAt, read.code, rule)) {
         continue
       } else {
         /* a page that does not read, or a rule copied to another rule's page */
@@ -1281,6 +1323,28 @@ export function createBrainOutbox(deps: BrainSyncDeps): BrainSync {
       | { ref: StateRef; slug: string; kind: 'adopt'; hash: string; ts: number }
       | { ref: StateRef; slug: string; kind: 'forget'; at: number; deletedAt: string }
     const taken: Taken[] = []
+    /** What the brain's side won becomes the local copy: its row, or the
+        rule let go at `at`, with its words for the receipt. */
+    const take = (
+      ref: StateRef,
+      before: MemoryEvent | null,
+      event: MemoryEvent | null,
+      at: number
+    ) => {
+      if (event) {
+        put.push(event)
+        /* a dismissal from the brain retires the rule here as a forget
+           does: its learned rows go (the undo brings them back) */
+        if (event.kind === 'dismissed_rule')
+          for (const e of rowsOf(ref)) if (e.kind === 'learned_rule') del.add(e.id)
+        retiredSet[refId(ref)] = null
+      } else {
+        for (const e of rowsOf(ref)) del.add(e.id)
+        retiredSet[refId(ref)] = at
+      }
+      const words = changeWords(ref, before, event)
+      if (words) items.push(words)
+    }
 
     for (const [slug, got] of seen) {
       const b = bases.get(slug)
@@ -1314,8 +1378,13 @@ export function createBrainOutbox(deps: BrainSyncDeps): BrainSync {
         ? removedSide(ref, device, b.ts ?? 0)
         : localSide(ref, device, retired, memory)
       const local = datedSide(rendered, changed[refId(ref)])
+      /* an older MEW's page over what this device landed: what landed is
+         the base, also where a build before task 72 held the page */
+      const isOlder = 'older' in got.remote
       const step = planReconcile(
-        b && b.held === undefined ? { hash: b.hash, ts: b.ts, deleted: b.deleted } : undefined,
+        b && (b.held === undefined || isOlder)
+          ? { hash: b.hash, ts: b.ts, deleted: b.deleted }
+          : undefined,
         local,
         got.remote
       )
@@ -1333,7 +1402,11 @@ export function createBrainOutbox(deps: BrainSyncDeps): BrainSync {
              put, which alone would leave it deleted */
           if (b && 'deletedAt' in got.remote)
             baseRows.push({ ...withoutHeld(b), deleted: got.remote.deletedAt })
-          else if (unheld) baseRows.push(unheld)
+          else if (isOlder && b) {
+            /* an older MEW's page: what landed is no longer there, so the
+               send goes even where the render matches it */
+            baseRows.push({ ...withoutHeld(b), hash: '' })
+          } else if (unheld) baseRows.push(unheld)
           break
         case 'nothing':
           if (unheld) baseRows.push(unheld)
@@ -1353,23 +1426,16 @@ export function createBrainOutbox(deps: BrainSyncDeps): BrainSync {
             })
           break
         case 'adopt': {
-          if (!('page' in got.remote)) break
-          const before = local?.event ?? null
-          if (step.event) {
-            put.push(step.event)
-            /* a dismissal from the brain retires the rule here as a forget
-               does: its learned rows go (the undo brings them back) */
-            if (step.event.kind === 'dismissed_rule')
-              for (const e of rowsOf(ref)) if (e.kind === 'learned_rule') del.add(e.id)
-            retiredSet[refId(ref)] = null
-          } else {
-            for (const e of rowsOf(ref)) del.add(e.id)
-            retiredSet[refId(ref)] = step.at
+          if ('page' in got.remote) {
+            take(ref, local?.event ?? null, step.event, step.at)
+            const r = got.remote.page
+            taken.push({ ref, slug, kind: 'adopt', hash: r.hash, ts: r.ts })
+          } else if (isOlder) {
+            /* taken, then written back in this build's format */
+            take(ref, local?.event ?? null, step.event, step.at)
+            remark.push(dirtyRow(key, slug, ref, now, now))
+            if (b) baseRows.push({ ...withoutHeld(b), hash: '' })
           }
-          const words = changeWords(ref, before, step.event)
-          if (words) items.push(words)
-          const r = got.remote.page
-          taken.push({ ref, slug, kind: 'adopt', hash: r.hash, ts: r.ts })
           break
         }
         case 'forget': {
@@ -1415,6 +1481,21 @@ export function createBrainOutbox(deps: BrainSyncDeps): BrainSync {
       }
     }
 
+    /* a page the move let go under an older slug, which an older MEW wrote
+       again: weighed by date against the rule here (unless the rule's own
+       page changed too, and was weighed above), then let go there again */
+    const weighed = new Set(seen.keys())
+    for (const e of elsewhere) {
+      const own = slugOfRef(e.ref, device)
+      if (weighed.has(own)) continue
+      weighed.add(own)
+      const local = datedSide(localSide(e.ref, device, retired, memory), changed[refId(e.ref)])
+      const step = planReconcile(undefined, local, e.remote)
+      if (step.do === 'adopt') take(e.ref, local?.event ?? null, step.event, step.at)
+      if (step.do === 'adopt' || step.do === 'push')
+        remark.push(dirtyRow(key, own, e.ref, now, now))
+    }
+
     /* what this device holds once the adoption is in: a page that matches
        the brain's is landed; one that does not (a hand edit, dated and given
        its own id here) goes back with its time */
@@ -1457,6 +1538,14 @@ export function createBrainOutbox(deps: BrainSyncDeps): BrainSync {
         ...(items.length ? { receipt: receiptLine(items) } : {}),
         notes,
       })
+    /* what an older MEW wrote under an older slug goes retired there again */
+    for (const { slug, ref } of elsewhere) {
+      if (moved()) return
+      await deps.brain.putRecord({
+        ...renderRecord(retiredRecord(ref.rec, ref.key, now, device)),
+        slug,
+      })
+    }
     await s.setSyncState(key, { ...state, cursor: feed.cursor ?? state.cursor })
     swept.add(key)
   }
@@ -1516,6 +1605,44 @@ export function createBrainOutbox(deps: BrainSyncDeps): BrainSync {
 
   /** Mark again any page whose render no longer matches what last landed,
       take what the brain changed, then send what waited. */
+  /* A restore replaced the local copy. What landed before is no guide to
+     it: an older backup would read as rules let go, and a mark for a page
+     the backup lacks would render retired. So the brain is treated as
+     holding nothing, and every page the restored copy holds is marked and
+     dated by the restore: that is the newest change, so each of those
+     pages is written to match the backup, also where the brain's is
+     newer. The reconcile takes from the brain only what the backup lacks
+     (nothing is read as a delete), and then what is left goes. */
+  async function afterRestore() {
+    const key = deps.brainKey()
+    const device = await by()
+    const now = deps.now()
+    const backup = deps.memory()
+    await st().restored(
+      refsOf(backup).map((ref) => dirtyRow(key, slugOfRef(ref, device), ref, now, now)),
+      [],
+      backup.filter(isDayEvent).map((e) => e.id)
+    )
+    await reconcile()
+    /* A removal known only to the brain still needs a higher restored mark. */
+    knownOriginPages = undefined
+    originReadsComplete = false
+    await refresh(key, device)
+    const known = await st().eventMarks()
+    const restoredMarks = backup
+      .filter((event) => isDayEvent(event) && removedAtTop(known, event.id))
+      .map((event): EventMark => ({
+        id: event.id,
+        day: event.dayKey,
+        by: device,
+        revision: nextRevision(known, event.id),
+        state: 'restored',
+        event: stamped(event, device),
+      }))
+    if (restoredMarks.length) await st().putMemory([], () => [], restoredMarks)
+    await drain(true)
+  }
+
   async function boot() {
     if (!closeHooked && deps.onClose) {
       closeHooked = true
@@ -1531,6 +1658,23 @@ export function createBrainOutbox(deps: BrainSyncDeps): BrainSync {
     if (!focusHooked && typeof window !== 'undefined') {
       focusHooked = true
       window.addEventListener('focus', () => void reconcile())
+    }
+    /* a restore imported while the switch was off, whose restored() failed,
+       or that was cut off before it ran: what landed went with the import,
+       and the rest of the restore happens now, before anything is read */
+    let pending: number | null = null
+    try {
+      pending = await st().restorePending()
+    } catch {
+      /* a ledger that does not open is the safety net's to meet below */
+    }
+    if (pending !== null) {
+      try {
+        await afterRestore()
+      } catch (err) {
+        log.warn('brain-outbox/restore', { note: 'the restore finishes on the next start' }, err)
+      }
+      return
     }
     try {
       const key = deps.brainKey()
@@ -1620,6 +1764,31 @@ export function createBrainOutbox(deps: BrainSyncDeps): BrainSync {
     drain,
     reconcile,
     kept: () => st().kept(),
+    /* task 72: brainSync's door found mew/meta, so MEW has moved into this
+       brain, and a rule changed with the switch off goes as its record,
+       rendered as the drain renders it. The ledger is not touched: what
+       landed stays what the next reconcile weighs, and a page this wrote
+       reads as the local copy, so it settles there */
+    async offWrite(refs, opts = {}) {
+      const metaPage = await deps.brain.getPage(META_SLUG)
+      const meta = metaPage?.body ? parseRecord(metaPage.body) : null
+      /* a newer MEW keeps this brain, or its mew/meta does not read */
+      if (meta?.rec !== 'meta' || meta.format > RECORD_V) return 0
+      const device = await by()
+      const retired = await st().retiredAt()
+      const memory = opts.rows?.length ? [...deps.memory(), ...opts.rows] : deps.memory()
+      let sent = 0
+      for (const ref of refs) {
+        const page = renderRecord(recordFor(ref, device, deps.now(), retired, memory))
+        if (opts.ifChanged) {
+          const there = await deps.brain.getPage(page.slug)
+          if (there?.body && recordHash(there.body) === page.hash) continue
+        }
+        await deps.brain.putRecord(page)
+        sent++
+      }
+      return sent
+    },
     times: async () => ({ changed: await st().changedAt(), retired: await st().retiredAt() }),
     /* MEMORY S6b: plan putting back the copy from before a restore. Every
        page the restore or the snapshot touches goes again as the snapshot
@@ -1753,43 +1922,10 @@ export function createBrainOutbox(deps: BrainSyncDeps): BrainSync {
       await reconcile()
       await drain(true)
     },
-    /* A restore replaced the local copy. What landed before is no guide to
-       it: an older backup would read as rules let go, and a mark for a page
-       the backup lacks would render retired. So the brain is treated as
-       holding nothing, and every page the restored copy holds is marked and
-       dated by the restore: that is the newest change, so each of those
-       pages is written to match the backup, also where the brain's is
-       newer. The reconcile takes from the brain only what the backup lacks
-       (nothing is read as a delete), and then what is left goes. */
+    /* A restore replaced the local copy (afterRestore). */
     async restored() {
       restart()
-      const key = deps.brainKey()
-      const device = await by()
-      const now = deps.now()
-      const backup = deps.memory()
-      await st().restored(
-        refsOf(backup).map((ref) => dirtyRow(key, slugOfRef(ref, device), ref, now, now)),
-        [],
-        backup.filter(isDayEvent).map((e) => e.id)
-      )
-      await reconcile()
-      /* A removal known only to the brain still needs a higher restored mark. */
-      knownOriginPages = undefined
-      originReadsComplete = false
-      await refresh(key, device)
-      const known = await st().eventMarks()
-      const restoredMarks = backup
-        .filter((event) => isDayEvent(event) && removedAtTop(known, event.id))
-        .map((event): EventMark => ({
-          id: event.id,
-          day: event.dayKey,
-          by: device,
-          revision: nextRevision(known, event.id),
-          state: 'restored',
-          event: stamped(event, device),
-        }))
-      if (restoredMarks.length) await st().putMemory([], () => [], restoredMarks)
-      await drain(true)
+      await afterRestore()
     },
     observe() {
       /* switched off: the next switch-on is a boot of its own */
