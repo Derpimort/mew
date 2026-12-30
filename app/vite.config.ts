@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs'
 import path from 'node:path'
 /* vitest/config is a superset of vite's defineConfig — it adds the `test` field
    while leaving the build untouched (vite ignores `test`). We use it so the unit
@@ -37,6 +38,18 @@ const vendorPackages = pkg(
   'dexie'
 )
 
+/* `vite preview` serves the build under the web CSP the app ships with
+   (docker/security-headers.conf), so every proof run against it meets the same
+   policy as a real install: a runtime <style> element is refused there, not
+   only after release. Read from the nginx file so the two cannot drift;
+   csp.test.ts locks what the policy says. */
+const shippedCsp = readFileSync(
+  path.resolve(__dirname, 'docker/security-headers.conf'),
+  'utf8'
+).match(/add_header\s+Content-Security-Policy\s+"([^"]+)"/i)?.[1]
+if (!shippedCsp)
+  throw new Error('no Content-Security-Policy add_header in docker/security-headers.conf')
+
 // https://vite.dev/config/
 export default defineConfig({
   plugins: [react(), tailwindcss()],
@@ -44,6 +57,9 @@ export default defineConfig({
     alias: {
       '@': path.resolve(__dirname, './src'),
     },
+  },
+  preview: {
+    headers: { 'Content-Security-Policy': shippedCsp },
   },
   test: {
     /* unit/integration suites live beside the code they cover, under src/, plus
