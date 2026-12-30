@@ -251,7 +251,6 @@ vi.mock('../../adapters/desktop', () => {
     {
       ...desktopMock(),
       isTauri: () => h.tauri,
-      setCaptureHotkey: async () => true,
       restoreSnapshotPath: (which: Snapshot = 'restore') => `Documents/MEW/${FILES[which]}`,
       /* one file of each kind, replaced by the next; no disk on the web */
       writeRestoreSnapshot: async (json: string, which = 'restore') => {

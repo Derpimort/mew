@@ -65,7 +65,6 @@ vi.mock('../../adapters/desktop', async () => {
   return {
     ...desktopMock(),
     isTauri: () => true,
-    setCaptureHotkey: async () => true,
     hasBackup: async () => true,
     readBackup: async () => (disk.shellOut ? null : disk.held),
     keepBackup: async (json: string) => {
