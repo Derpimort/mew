@@ -28,6 +28,7 @@
    gate, every other slug) is recordRender.ts, which loads with the outbox
    and never on first paint. */
 
+import { isDayEvent, isoWeekKey } from '../../domain/memory'
 import type { LearnedRule } from '../../domain/prefs'
 import { prefKey } from '../../domain/prefMerge'
 import type { MemoryEvent, PrefPayload } from '../../domain/types'
@@ -128,6 +129,8 @@ export type RecordWarning =
   | 'record/newer-version'
   | 'record/bad-shape'
   | 'record/key-changed'
+  /** the record reads; rows or fields that belong elsewhere were set aside */
+  | 'record/set-aside'
 
 export type WarnFn = (code: RecordWarning, detail: string) => void
 
@@ -259,6 +262,38 @@ function isRule(v: unknown): v is LearnedRule {
   return isObj(v) && isStr(v.match)
 }
 
+const DAY_KEY = /^\d{4}-\d{2}-\d{2}$/
+
+/** The fields a rulebook row carries in `_mew.more`, and the only ones read
+    back: the device that made the row, and, on a learned rule, the mark of a
+    rule a delete in the brain let go. A page cannot add anything else to a
+    rule row.
+    A new rule-row field needs RECORD_V + 1. Every top-level field of a rule
+    row past id, ts, kind, dayKey, pref and rule travels in `_mew.more`, and a
+    build reads back only the fields listed here: an older build at the same
+    RECORD_V sets a newer field aside, its reconcile re-sends the page without
+    it, and the field is gone on every device. One version up, an older
+    build leaves the page as it is and plans with its own copy
+    (record/newer-version). The pin is
+    "the fields a rule row carries beside its payload are fixed per RECORD_V"
+    in records.test.ts. */
+export const MORE_FIELDS: Record<'by' | 'letGo', (v: unknown, rec: StateRec) => boolean> = {
+  by: isStr,
+  letGo: (v, rec) => rec === 'learned_rule' && v === true,
+}
+
+function moreOf(env: Obj, rec: StateRec, warn: WarnFn): Partial<MemoryEvent> {
+  if (env.more === undefined) return {}
+  const more = isObj(env.more) ? env.more : {}
+  const kept: Record<string, unknown> = {}
+  for (const [field, reads] of Object.entries(MORE_FIELDS))
+    if (Object.hasOwn(more, field) && reads(more[field], rec)) kept[field] = more[field]
+  const aside = isObj(env.more) ? Object.keys(more).length - Object.keys(kept).length : 1
+  if (aside > 0)
+    warn('record/set-aside', `kept the row fields MEW writes; ${aside} other field(s) set aside`)
+  return kept
+}
+
 /** Read a fence value as a v1 record. */
 function fromFence(value: unknown, warn: WarnFn): MemRecord | null {
   const bad = (detail: string) => {
@@ -306,9 +341,8 @@ function fromFence(value: unknown, warn: WarnFn): MemRecord | null {
           return bad(`an active ${rec} needs its payload at the top level`)
         if (keyChanged(top)) return null
         if (!isStr(env.id) || !isStr(env.day)) return bad('_mew needs id and day')
-        const more = isObj(env.more) ? env.more : {}
         const event = {
-          ...more,
+          ...moreOf(env, rec, warn),
           id: env.id,
           ts: env.ts,
           kind: rec,
@@ -325,9 +359,8 @@ function fromFence(value: unknown, warn: WarnFn): MemRecord | null {
       if (env.payload !== undefined && !(rec === 'preference' ? isObj : isRule)(env.payload))
         return bad('the tucked payload is malformed')
       if (keyChanged(env.payload)) return null
-      const more = isObj(env.more) ? env.more : {}
       const event = {
-        ...more,
+        ...moreOf(env, rec, warn),
         id: env.id,
         ts: env.ts,
         kind: rec === 'preference' ? 'forgotten_pref' : 'dismissed_rule',
@@ -360,12 +393,37 @@ function fromFence(value: unknown, warn: WarnFn): MemRecord | null {
           (mark.event !== undefined && !isRow(mark.event))
       )
       if (badMark >= 0) return bad(`mark ${badMark} is malformed`)
+      /* A page carries only the rows that belong to it: a day page that
+         day's events, a week page that week's summaries, and marks only on a
+         day page, for that day. A rule row or another day's event reaches
+         memory through its own page or not at all, so the rest is set aside
+         with one warning and the page reads as what it may hold. */
+      const rec = env.rec
+      const belongs = (event: MemoryEvent) =>
+        rec === 'events'
+          ? isDayEvent(event) && event.dayKey === period
+          : event.kind === 'weekly_summary' &&
+            DAY_KEY.test(event.dayKey) &&
+            isoWeekKey(event.dayKey) === period
+      const events = (value.events as MemoryEvent[]).filter(belongs)
+      const kept = (marks as EventMark[]).filter(
+        (mark) =>
+          rec === 'events' &&
+          mark.day === period &&
+          (mark.event === undefined || (mark.event.id === mark.id && belongs(mark.event)))
+      )
+      const aside = value.events.length - events.length + marks.length - kept.length
+      if (aside > 0)
+        warn(
+          'record/set-aside',
+          `kept the rows that belong to ${period}; ${aside} other(s) set aside`
+        )
       return {
-        rec: env.rec,
+        rec,
         period,
         by: env.by,
-        events: value.events as MemoryEvent[],
-        ...(marks.length ? { marks: marks as EventMark[] } : {}),
+        events,
+        ...(kept.length ? { marks: kept } : {}),
       }
     }
     case 'chat_digest': {

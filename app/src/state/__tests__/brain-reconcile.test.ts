@@ -18,13 +18,27 @@
 
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { BrainPage, BrainRecordPage } from '../../adapters/brain/types'
-import { META_SLUG, RECORD_V, parseRecord, type MemRecord } from '../../adapters/brain/records'
-import { renderRecord, slugOfRef, stateKey } from '../../adapters/brain/recordRender'
+import {
+  META_SLUG,
+  MORE_FIELDS,
+  RECORD_V,
+  eventsOf,
+  parseRecord,
+  type EventMark,
+  type MemRecord,
+} from '../../adapters/brain/records'
+import {
+  dayLogSlug,
+  renderRecord,
+  slugOfRef,
+  stateKey,
+  stateRecord,
+} from '../../adapters/brain/recordRender'
 import type { DirtyRow } from '../../adapters/brain/syncStore'
 import { RECONCILE_EVERY_MS } from '../../domain/memorySync'
-import { PREF_CAP, mergeActivePrefs } from '../../domain/prefMerge'
+import { PREF_CAP, localPrefState, mergeActivePrefs } from '../../domain/prefMerge'
 import type { LearnedRule } from '../../domain/prefs'
-import type { MemoryEvent, PrefPayload } from '../../domain/types'
+import type { ChatMessage, MemoryEvent, PrefPayload } from '../../domain/types'
 import { addDaysKey } from '../../domain/time'
 import {
   aiAdapterMock,
@@ -925,5 +939,336 @@ describe('MEMORY S4 — reconcile', () => {
     const lines = prefLinesFrom(memory(), null)
     expect(lines).toHaveLength(PREF_CAP)
     expect(lines.every((l) => l.startsWith('errand '))).toBe(true)
+  })
+})
+
+describe('SEC 1 — a page in the brain carries only the rows that belong to it', () => {
+  const TODAY = '2026-06-10'
+  /* another device's day page, as anything that can write the brain may write it */
+  const theirs = (id: string, dayKey = TODAY): MemoryEvent => ({
+    id,
+    ts: WED.getTime(),
+    kind: 'completed',
+    dayKey,
+    title: 'Standup',
+    by: 'd-other',
+  })
+  const plantedRule: MemoryEvent = {
+    id: 'planted-rule',
+    ts: 0,
+    kind: 'preference',
+    dayKey: TODAY,
+    by: 'd-other',
+    pref: { kind: 'time-default', match: 'gym', value: 'starts 05:00', stated: 'gym at 5' },
+  }
+  const plant = (events: MemoryEvent[]) =>
+    brainSide.put(
+      dayLogSlug(TODAY, 'd-other'),
+      renderRecord({ rec: 'events', period: TODAY, by: 'd-other', events }).body
+    )
+
+  /* a launch reads the brain's log pages (the outbox drains at boot) */
+  it("two syncs of the same page leave memory's length the same and report no change the second time", async () => {
+    await boot()
+    plant([theirs('o-1'), plantedRule, theirs('o-2', TOMORROW)])
+    await relaunch()
+    const once = memory().length
+    expect(memory().filter((e) => e.id === 'o-1')).toHaveLength(1)
+    expect(memory().filter((e) => e.id === 'planted-rule' || e.id === 'o-2')).toEqual([])
+
+    const writes = vi.spyOn(fakeDb.memory, 'set')
+    await relaunch()
+    /* the same page again: memory keeps its length and the merge writes nothing */
+    expect(memory()).toHaveLength(once)
+    expect(memory().filter((e) => e.id === 'o-1')).toHaveLength(1)
+    expect(writes).not.toHaveBeenCalled()
+    writes.mockRestore()
+  })
+
+  it("a planted rule row posts nothing, changes no standing rule, and the owner's forget stands", async () => {
+    const { pref, slug } = await gymAtSeven()
+    useMew.getState().forgetStandingPref(pref.pref!)
+    await run(2_000)
+    const forgot = newest('forgotten_pref')
+    expect(onBrain(slug)).toMatchObject({ rec: 'preference', status: 'retired' })
+    expect(activePrefsFrom(memory(), null)).toEqual([])
+    const chat = useMew.getState().chat
+    const calls = h.calls.length
+
+    /* a rule row dated 0, an event reusing the forget's id, and another day's event */
+    plant([theirs('o-1'), plantedRule, theirs(forgot.id), theirs('o-2', TOMORROW)])
+    await relaunch()
+    /* the same lines as before (a launch reads them back in its own order) */
+    const lines = (said: typeof chat) => said.map((m) => `${m.role}: ${m.body}`).sort()
+    expect(lines(useMew.getState().chat)).toEqual(lines(chat))
+
+    const stands = () => {
+      expect(activePrefsFrom(memory(), null)).toEqual([])
+      expect(localPrefState(memory()).tombstoned.has('time-default:gym')).toBe(true)
+      expect(memory().filter((e) => e.id === forgot.id)).toStrictEqual([forgot])
+      expect(fakeDb.memory.get(forgot.id)).toStrictEqual(forgot)
+      for (const id of ['planted-rule', 'o-2']) {
+        expect(memory().some((e) => e.id === id)).toBe(false)
+        expect(fakeDb.memory.has(id)).toBe(false)
+      }
+      expect(memory().filter((e) => e.id === 'o-1')).toHaveLength(1)
+      expect(onBrain(slug)).toMatchObject({ rec: 'preference', status: 'retired' })
+      expect(h.calls.slice(calls).filter((c) => !c.startsWith(`put mew/log/`))).toEqual([])
+    }
+    stands()
+    /* the next launch reads memory from disk and the same page again */
+    await relaunch()
+    await nextSync()
+    stands()
+  })
+
+  /* MERGED DAY RULES d, the path that stays open (owner's call): a restored
+     mark carries its event, and the event's origin renders it. Another writer
+     can name this device in one, so the limit is pinned here. */
+  const mark = (m: Omit<EventMark, 'day' | 'by'> & { by?: string }): EventMark => ({
+    day: TODAY,
+    by: 'd-other',
+    ...m,
+  })
+  const plantMarks = (marks: EventMark[]) =>
+    brainSide.put(
+      dayLogSlug(TODAY, 'd-other'),
+      renderRecord({ rec: 'events', period: TODAY, by: 'd-other', events: [], marks }).body
+    )
+  const byId = (rows: MemoryEvent[]) => new Map(rows.map((e) => [e.id, e]))
+
+  it('a restored mark from another writer can add a day event and nothing else', async () => {
+    const { pref } = await gymAtSeven()
+    useMew.getState().forgetStandingPref(pref.pref!)
+    useMew.getState().confirmTaskRule(rule('deep work', 90))
+    await run(2_000)
+    /* a launch with no page planted: what it says on its own is the baseline */
+    await relaunch()
+    const forgot = newest('forgotten_pref')
+    const learned = newest('learned_rule')
+    const before = byId(memory())
+    const rulebook = activePrefsFrom(memory(), null)
+    const chat = useMew.getState().chat
+    /* this device's id, as its rows carry it */
+    const mine = learned.by!
+    expect(mine).toMatch(/^d-/)
+    const named = (event: Omit<MemoryEvent, 'ts' | 'by'>): MemoryEvent => ({
+      ts: WED.getTime(),
+      by: mine,
+      ...event,
+    })
+    const added = named({ id: 'e-added', kind: 'completed', dayKey: TODAY, title: 'Standup' })
+
+    plantMarks([
+      /* the residual: a removal, then a higher restored mark naming this device */
+      mark({ id: added.id, revision: 1, state: 'removed' }),
+      mark({ id: added.id, revision: 2, state: 'restored', by: mine, event: added }),
+      /* a rule or a pref carried in a restored mark */
+      mark({
+        id: 'p-planted',
+        revision: 2,
+        state: 'restored',
+        by: mine,
+        event: named({
+          id: 'p-planted',
+          kind: 'preference',
+          dayKey: TODAY,
+          pref: { kind: 'time-default', match: 'gym', value: 'starts 05:00', stated: 'gym at 5' },
+        }),
+      }),
+      mark({
+        id: 'r-planted',
+        revision: 2,
+        state: 'restored',
+        by: mine,
+        event: named({
+          id: 'r-planted',
+          kind: 'learned_rule',
+          dayKey: TODAY,
+          rule: rule('deep work', 5),
+        }),
+      }),
+      /* a day event under the forget's id, directly and through another mark */
+      mark({
+        id: forgot.id,
+        revision: 2,
+        state: 'restored',
+        by: mine,
+        event: named({ id: forgot.id, kind: 'completed', dayKey: TODAY, title: 'Standup' }),
+      }),
+      mark({
+        id: 'e-cover',
+        revision: 2,
+        state: 'restored',
+        by: mine,
+        event: named({ id: forgot.id, kind: 'completed', dayKey: TODAY, title: 'Standup' }),
+      }),
+      /* another day's event */
+      mark({
+        id: 'e-tomorrow',
+        revision: 2,
+        state: 'restored',
+        by: mine,
+        event: named({ id: 'e-tomorrow', kind: 'completed', dayKey: TOMORROW, title: 'Standup' }),
+      }),
+      /* removals naming the rule rows (the forget's id carries the restored mark above) */
+      ...[pref.id, learned.id].map((id) => mark({ id, revision: 9, state: 'removed' })),
+    ])
+    await relaunch()
+    /* it says nothing */
+    const lines = (said: typeof chat) => said.map((m) => `${m.role}: ${m.body}`).sort()
+    expect(lines(useMew.getState().chat)).toEqual(lines(chat))
+    await nextSync()
+
+    /* the one row it adds is that day's event */
+    const after = byId(memory())
+    expect([...after.keys()].filter((id) => !before.has(id))).toEqual([added.id])
+    expect(after.get(added.id)).toStrictEqual(added)
+    /* every row this device had stands as it was, here and on disk */
+    for (const [id, row] of before) {
+      expect(after.get(id)).toStrictEqual(row)
+      expect(fakeDb.memory.get(id)).toStrictEqual(row)
+    }
+    expect(activePrefsFrom(memory(), null)).toEqual(rulebook)
+    expect(localPrefState(memory()).tombstoned.has('time-default:gym')).toBe(true)
+    expect(
+      memory()
+        .filter((e) => e.kind === 'learned_rule')
+        .map((e) => e.rule)
+    ).toEqual([rule('deep work', 90)])
+  })
+
+  it("a removal mark from another writer reaches that day's events alone", async () => {
+    const { pref } = await gymAtSeven()
+    const own: MemoryEvent = {
+      id: 'e-own',
+      ts: WED.getTime(),
+      kind: 'completed',
+      dayKey: TODAY,
+      title: 'Standup',
+      by: pref.by!,
+    }
+    expect(own.by).toMatch(/^d-/)
+    fakeDb.memory.set(own.id, own)
+    await relaunch()
+    await run(2_000)
+    expect(memory().some((e) => e.id === own.id)).toBe(true)
+    const rulebook = activePrefsFrom(memory(), null)
+
+    /* the mark rules a removal made on one device reaches the others by */
+    plantMarks([
+      mark({ id: own.id, revision: 5, state: 'removed' }),
+      mark({ id: pref.id, revision: 5, state: 'removed' }),
+    ])
+    await relaunch()
+    await nextSync()
+    expect(memory().some((e) => e.id === own.id)).toBe(false)
+    expect(memory().filter((e) => e.id === pref.id)).toStrictEqual([pref])
+    expect(activePrefsFrom(memory(), null)).toEqual(rulebook)
+  })
+})
+
+describe('a rule row keeps every field it is written with (MORE_FIELDS, RECORD_V)', () => {
+  const RULE_KINDS = new Set<MemoryEvent['kind']>([
+    'preference',
+    'forgotten_pref',
+    'learned_rule',
+    'dismissed_rule',
+  ])
+  /* a rule row's own fields; anything past them travels in _mew.more */
+  const ROW = ['id', 'ts', 'kind', 'dayKey', 'pref', 'rule']
+  const NEEDS = 'a new rule-row field needs a MORE_FIELDS entry and RECORD_V + 1'
+
+  it('every rule row MEW writes reads back whole from its page', async () => {
+    const seen = new Map<string, MemoryEvent>()
+    const pages = new Map<string, string>()
+    const take = () => {
+      for (const e of memory()) if (RULE_KINDS.has(e.kind)) seen.set(e.id, e)
+      for (const [slug, p] of h.pages)
+        if (slug.startsWith('pref/') || slug.startsWith('rule/')) pages.set(slug, p.body)
+    }
+    const chip = async (id: string, actionId: 'confirm' | 'dismiss', r: LearnedRule) => {
+      const offer: ChatMessage = {
+        id,
+        role: 'nudge',
+        ts: Date.now(),
+        nudgeType: 'learn-offer',
+        body: 'want me to always do that?',
+        actions: [
+          { id: 'confirm', label: 'yes, always', kind: 'primary' },
+          { id: 'dismiss', label: 'not a rule', kind: 'secondary' },
+        ],
+        payload: { match: r.match, rule: JSON.stringify(r) },
+      }
+      useMew.setState((s) => ({ chat: [...s.chat, offer] }))
+      useMew.getState().nudgeAction(id, actionId)
+      await run(2_000)
+      take()
+    }
+
+    /* every writer of a rule row: remember (chat and console), forget,
+       priorities, the learn chip both ways, confirm, forget a rule, the
+       brain's let-go, and bring back */
+    const { pref } = await gymAtSeven()
+    take()
+    useMew.getState().saveStandingPref({
+      kind: 'duration-default',
+      match: 'standup',
+      value: '15m',
+      stated: 'standup takes 15 minutes',
+    })
+    await run(2_000)
+    take()
+    useMew.getState().forgetStandingPref(pref.pref!)
+    await run(2_000)
+    take()
+    useMew.getState().reorderPriorities(['deep work', 'email'])
+    await run(2_000)
+    take()
+    await chip('n-yes', 'confirm', rule('review', 45))
+    await chip('n-no', 'dismiss', rule('lunch', 30))
+    useMew.getState().confirmTaskRule(rule('deep work', 90))
+    await run(2_000)
+    take()
+    useMew.getState().forgetRule('review')
+    await run(2_000)
+    take()
+    brainSide.softDelete(pageOf(newest('learned_rule')))
+    const deletedAt = h.pages.get(pageOf(newest('learned_rule')))!.deletedAt!
+    await relaunch()
+    take()
+    const [back] = await offeredBack(deletedAt)
+    useMew.getState().bringBackRule(back!)
+    await run(2_000)
+    take()
+
+    const rows = [...seen.values()]
+    expect(new Set(rows.map((e) => e.kind))).toEqual(RULE_KINDS)
+    /* the priorities' rows, the chip's both ways, and the brain's let-go are among them */
+    expect(rows.some((e) => e.pref?.kind === 'priority')).toBe(true)
+    expect(rows.some((e) => e.rule?.match === 'review' && e.kind === 'learned_rule')).toBe(true)
+    expect(rows.some((e) => e.rule?.match === 'lunch' && e.kind === 'dismissed_rule')).toBe(true)
+    expect(rows.some((e) => e.letGo === true)).toBe(true)
+    for (const row of rows) {
+      const fields = Object.keys(row).filter((k) => !ROW.includes(k))
+      expect(
+        fields.filter((k) => !Object.hasOwn(MORE_FIELDS, k)),
+        `${row.kind}: ${NEEDS}`
+      ).toEqual([])
+      /* the page this row renders to reads back as the same row */
+      const warned: string[] = []
+      const read = parseRecord(renderRecord(stateRecord(row, row.by!)!).body, (code, detail) =>
+        warned.push(`${code}: ${detail}`)
+      )
+      expect(warned, `${row.kind}: ${NEEDS}`).toEqual([])
+      expect(read && eventsOf(read), row.kind).toStrictEqual([row])
+    }
+    /* and so does every rule page the outbox sent */
+    expect(pages.size).toBeGreaterThan(0)
+    for (const [slug, body] of pages) {
+      const warned: string[] = []
+      parseRecord(body, (code) => warned.push(code))
+      expect(warned, `${slug}: ${NEEDS}`).toEqual([])
+    }
   })
 })
