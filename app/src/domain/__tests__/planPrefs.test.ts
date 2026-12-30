@@ -112,9 +112,10 @@ describe('PLANNER slice 2 — the keyless grammar', () => {
   })
 
   it('what already meant something keeps its meaning', () => {
-    /* "put it back" is a move, "forget it" a shrug, "block … for 45-60 min" an ask */
+    /* "put it back" is a move, "block … for 45-60 min" an ask. A bare "forget
+       it" names no rule: it asks which one to let go (task 73) */
     expect(parseCommand('put it back', NOW).kind).not.toBe('priorities')
-    expect(parseCommand('forget it', NOW).kind).not.toBe('forget')
+    expect(parseCommand('forget it', NOW)).toEqual({ kind: 'forget' })
     expect(parseCommand('block lunch between 11:00 and 13:30 for 45-60 min', NOW).kind).not.toBe(
       'remember'
     )

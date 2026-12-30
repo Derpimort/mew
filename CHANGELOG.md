@@ -92,6 +92,12 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
 
 ### Changed
 
+- With no model key, a time you state lands where you said it. "Block 14:00 to 15:00 today for
+  paperwork" holds 14:00–15:00, and so do "14:00-15:00", "from 2 to 3pm", "2pm to 3:30pm", "at
+  14:00 for 1h", "1h at 2pm", "14-15" and "block 2pm today", for today, tomorrow, a weekday or a
+  date ("june 15"). "10am to 2" ends at 14:00, a range past midnight runs on into the next day, an
+  end before its start gets one question, and a time that has already passed today lands as asked
+  with tomorrow one tap away.
 - An ask now lands even when the day you named is full. "Block 1h for taxes today" at 22:00 holds
   22:00–23:00, says it runs 30 minutes past your usual end, and puts tomorrow morning beside it as
   one tap; that tap moves the same block, and one undo brings it back. Moves, copies, the inbox,
@@ -260,6 +266,26 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   one row, and on a window shorter than the week the week starts below that row and scrolls, so
   the row stays clear of every day header from 1366x768 up. In Pet white, the labels a hovered
   dial shows are solid, so they read at 4.6:1 or better instead of 2.4:1.
+- With no model key, MEW understands the first things you type. A bare "forget that" asks which rule
+  to let go, with the newest one tap away, and adds nothing to your inbox. "Work is my top
+  priority", "work matters most" and "put work first" put work first, say so, and "undo that" puts
+  the order back. "Your usual" now means your own finished history: partner time you have finished
+  at 18:00 three times lands at 18:00, and personal, partner and family time, me-time and time with
+  your partner stay out of the work-block count. "Plan paperwork and partner time" makes two blocks
+  when you have used both names. "Next friday" said on a Friday is the Friday a week on, with today
+  one tap away, and "add" always makes a new block, with moving the one already there one tap away.
+  A list typed into the first-run "plan my day" box ("paperwork 1h, fitness 40 min, …") now lands on
+  today, as the same words after "plan my day:" do in chat. "Block gym at 7" holds 19:00 and says
+  so, with 7:00 one tap away; "at 7 tomorrow morning", "at 7:30 a.m." and "at 07:30" stay in the
+  morning; "2.30pm" and "7:30p.m." read as 14:30 and 19:30. "May I block …", "could you schedule …"
+  and "let's plan …" read as the ask itself when they name a block and a time; a question such as
+  "can I add something?", or one that offers a choice ("… at 6pm or 7pm?"), gets the reply it always
+  did, and "please" or "to my calendar" stays out of the block's name. A day, a time or a length
+  after a comma belongs to the ask ("add gym at 6pm, tomorrow", "…, for 45 mins"), and "an hour",
+  "half an hour" and "2 hrs" read as lengths ("an hour of piano" is piano, for an hour; "the one
+  hour challenge" keeps its name). A block more than this week away says its date
+  ("Tuesday 15 June", with the year when it is another year's), and tool rows write weekdays as
+  receipts do.
 - Switching "Where memory is kept" off and on again keeps every rule in step with your brain. While
   it is off, a rule you change still reaches a brain MEW has moved into, now as the same page MEW
   keeps there, and a launch with nothing changed writes nothing, also past 30 rules. Before, those
