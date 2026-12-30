@@ -807,6 +807,67 @@ await page.waitForFunction(
   () => document.querySelector('.pri-idle')?.getAttribute('aria-hidden') === 'false'
 )
 
+await openAt('9:40')
+await page.getByRole('button', { name: 'list', exact: true }).click()
+await page.waitForSelector('.focus-view[data-mode="list"]')
+assert(
+  (await page.evaluate(() => localStorage.getItem('mew.focus.mode'))) === 'list',
+  'list choice is stored'
+)
+const nextRow = page.locator('.focus-row.next')
+await nextRow.click()
+await page.waitForSelector('.nx-card.center')
+await page.locator('.nx-card.center .cx').click()
+await nextRow.focus()
+await page.keyboard.press('Enter')
+await page.waitForSelector('.nx-card.center')
+await page.locator('.nx-card.center .cx').click()
+await page.reload()
+await page.evaluate(() => window.__mewConfigure?.({ hasSeenOnboarding: true }))
+await page.waitForSelector('.focus-view[data-mode="list"]')
+assert((await page.locator('.nx-stage').count()) === 0, 'reload remembers list mode')
+await page.setViewportSize({ width: 1920, height: 1080 })
+await page.waitForTimeout(150)
+assert(
+  (await page.locator('.focus-view').getAttribute('data-mode')) === 'list',
+  'explicit list wins over auto at a wide viewport'
+)
+await page.getByRole('button', { name: 'auto', exact: true }).click()
+await page.waitForSelector('.focus-view[data-arrangement="side"]')
+await page.screenshot({ path: path.join(outDir, 'focusmode-wide.png') })
+await page.setViewportSize({ width: 1440, height: 900 })
+await page.waitForSelector('.focus-view[data-mode="dial"]')
+await page.screenshot({ path: path.join(outDir, 'focusmode-laptop.png') })
+await page.setViewportSize({ width: 960, height: 1080 })
+await page.waitForSelector('.focus-view[data-mode="list"]')
+await page.screenshot({ path: path.join(outDir, 'focusmode-half.png') })
+await page.setViewportSize({ width: 800, height: 600 })
+await page.waitForSelector('.focus-view[data-mode="list"]')
+assert(await page.locator('.main-chat-toggle').isVisible(), 'narrow width offers the chat toggle')
+assert(!(await page.locator('.right-col').isVisible()), 'narrow width folds the chat column')
+await page.screenshot({ path: path.join(outDir, 'focusmode-narrow.png') })
+await page.locator('.main-chat-toggle').click()
+assert(await page.locator('.right-col').isVisible(), 'the toggle opens chat')
+await page.locator('.main-chat-toggle').click()
+await page.setViewportSize({ width: 520, height: 360 })
+await page.waitForSelector('.focus-view[data-mode="panel"][data-minimised="true"]')
+assert(
+  (await page.locator('.focus-day-list').count()) === 0,
+  'minimised strip keeps the panel only'
+)
+await page.screenshot({ path: path.join(outDir, 'focusmode-minimised.png') })
+
+await page.setViewportSize({ width: 800, height: 600 })
+await page.getByRole('button', { name: 'Week', exact: true }).click()
+await page.screenshot({ path: path.join(outDir, 'focusmode-week-narrow.png') })
+await page.getByRole('button', { name: 'settings', exact: true }).click()
+await page.waitForSelector('.set-card', { state: 'visible' })
+await page.screenshot({ path: path.join(outDir, 'focusmode-settings-narrow.png') })
+await page.goto(clockUrl(base, '12:12'))
+await page.evaluate(() => window.__mewConfigure?.({ hasSeenOnboarding: false }))
+await page.waitForSelector('.ob-scrim', { state: 'visible' })
+await page.screenshot({ path: path.join(outDir, 'focusmode-onboarding-narrow.png') })
+
 console.log(
   `focus view: ${arcCount} arcs clickable · panel name/range/time left · NOW visible · ` +
     `${keyboard.length} keyboard rows · short windows + side nav + initial scroll + text size → ${outDir}`

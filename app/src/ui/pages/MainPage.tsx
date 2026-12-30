@@ -1,7 +1,7 @@
 /* The main page — left stage (Focus ⇄ Week) + the persistent right column
    (companion stage above the session). SurfaceMain in the handoff. */
 
-import { lazy, Suspense } from 'react'
+import { lazy, Suspense, useState } from 'react'
 import { useMew } from '../../state/store'
 import { FocusView } from '../focus/FocusView'
 import { WeekColumns } from '../components/WeekColumns'
@@ -34,11 +34,10 @@ export function MainPage() {
      this flag is already the persisted value, not the default. Its own error
      boundary so a tour render fault never blocks the week behind it. */
   const showOnboarding = useMew((s) => !s.settings.hasSeenOnboarding)
+  const [chatOpen, setChatOpen] = useState(false)
 
   return (
-    <div
-      style={{ display: 'grid', gridTemplateColumns: '1fr 452px', height: '100%', minHeight: 0 }}
-    >
+    <div className={`main-page${chatOpen ? ' chat-open' : ''}`}>
       {showOnboarding && (
         <ErrorBoundary label="the tour">
           <Suspense fallback={null}>
@@ -46,6 +45,15 @@ export function MainPage() {
           </Suspense>
         </ErrorBoundary>
       )}
+      <button
+        type="button"
+        className="main-chat-toggle"
+        aria-expanded={chatOpen}
+        aria-controls="main-chat"
+        onClick={() => setChatOpen((open) => !open)}
+      >
+        {chatOpen ? 'close chat' : 'chat'}
+      </button>
       <div className="left-stage">
         <div style={{ position: 'absolute', top: 20, left: 28, zIndex: 10 }}>
           {/* crisp wordmark — the GlitchText canvas mangled "MEW" at bold weight
@@ -99,7 +107,7 @@ export function MainPage() {
           {view === 'focus' ? <FocusView /> : <WeekColumns />}
         </ErrorBoundary>
       </div>
-      <div className="right-col">
+      <div id="main-chat" className="right-col">
         <CompanionStage />
         {/* the chat is the other independent panel — its own boundary so a bad
             message render never takes the stage down with it */}

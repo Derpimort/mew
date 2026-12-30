@@ -1,4 +1,5 @@
 import type { CSSProperties } from 'react'
+import { isBackground } from '../../domain/week'
 import type { DayRowModel } from './dayRows'
 import { clearFocusLit, setFocusLit, useFocusLinkSelected } from './focusLink'
 
@@ -7,12 +8,16 @@ export function DayRow({
   index,
   tabIndex,
   onFocus,
+  onOpen,
+  onPromote,
   rowRef,
 }: {
   row: DayRowModel
   index: number
   tabIndex: number
   onFocus: () => void
+  onOpen: () => void
+  onPromote: () => void
   rowRef: (element: HTMLDivElement | null) => void
 }) {
   const style = {
@@ -22,6 +27,7 @@ export function DayRow({
   } as CSSProperties
   const current = row.relation === 'current'
   const lit = useFocusLinkSelected(row.id)
+  const background = isBackground(row.block)
   return (
     <div
       className={`focus-row ${row.relation}${lit ? ' lit' : ''}`}
@@ -36,8 +42,17 @@ export function DayRow({
       onBlur={() => clearFocusLit(row.id, 'row', 'focused')}
       onMouseEnter={() => setFocusLit(row.id, 'row', 'pointer')}
       onMouseLeave={() => clearFocusLit(row.id, 'row', 'pointer')}
+      onClick={onOpen}
+      onKeyDown={(event) => {
+        if (event.key !== 'Enter' && event.key !== ' ') return
+        event.preventDefault()
+        /* the dial's grammar: Enter brings a background block to focus, Space opens */
+        if (event.key === 'Enter' && background) onPromote()
+        else onOpen()
+      }}
       aria-current={current ? 'time' : undefined}
-      aria-label={`${row.title}, ${row.range}${current ? ', now' : ''}${row.note ? `, ${row.note}` : ''}`}
+      aria-haspopup="dialog"
+      aria-label={`${row.title}, ${row.range}${current ? ', now' : ''}${row.note ? `, ${row.note}` : ''}${background ? ', in the background — Enter brings it to focus' : ''}`}
       data-block-id={row.id}
     >
       <span className={`focus-row-chip chip-${row.chip.kind}`}>{row.range}</span>

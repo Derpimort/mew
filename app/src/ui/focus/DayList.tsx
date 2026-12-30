@@ -17,11 +17,16 @@ export function DayList({
   density,
   label,
   emptyText,
+  onOpen,
+  onPromote,
 }: {
   rows: DayRowModel[]
   density: 'comfortable' | 'compact'
   label: string
   emptyText: string
+  onOpen: (id: string) => void
+  /** Enter on a block running in the background brings it to focus, as on the dial */
+  onPromote: (id: string) => void
 }) {
   const scrollerRef = useRef<HTMLDivElement>(null)
   const follow = useRef<ListFollow>(FOLLOWING_NOW)
@@ -162,6 +167,8 @@ export function DayList({
             index={index}
             tabIndex={row.id === resolvedActiveId ? 0 : -1}
             onFocus={() => setActiveId(row.id)}
+            onOpen={() => onOpen(row.id)}
+            onPromote={() => onPromote(row.id)}
             rowRef={(element) => {
               rowRefs.current.set(row.id, element)
             }}

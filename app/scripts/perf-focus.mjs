@@ -220,6 +220,28 @@ const result = {
   ),
   pageErrors: errors,
 }
+const resizeBefore = await cdp.send('Performance.getMetrics')
+const resizeTaskStart = await page.evaluate(() => window.__mewFocusPerf.longTasks.length)
+for (const [width, height] of [
+  [1440, 900],
+  [960, 1080],
+  [1100, 740],
+  [1920, 1080],
+  [1280, 720],
+]) {
+  await page.setViewportSize({ width, height })
+  await page.waitForTimeout(100)
+}
+const resizeAfter = await cdp.send('Performance.getMetrics')
+const resizeTasks = await page.evaluate(() => window.__mewFocusPerf.longTasks)
+result.resize = {
+  layouts: metric(resizeAfter, 'LayoutCount') - metric(resizeBefore, 'LayoutCount'),
+  longTasksOver16Ms: resizeTasks.slice(resizeTaskStart).filter((duration) => duration > 16).length,
+  scriptMs: (
+    (metric(resizeAfter, 'ScriptDuration') - metric(resizeBefore, 'ScriptDuration')) *
+    1000
+  ).toFixed(1),
+}
 console.log(JSON.stringify(result, null, 2))
 if (controlDialCommits === 0) throw new Error('dial-commit positive control did not register')
 if (controlSvgMutations === 0) throw new Error('SVG-mutation positive control did not register')

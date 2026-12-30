@@ -44,6 +44,8 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   while the dial avoids extra renders and layout work. A lit arc shows its full title in a tinted chip that stays
   clear of the hour numerals and the clock, and a keyboard-focused item keeps its readout while the mouse
   passes over another.
+- Focus offers auto, dial, list and panel modes on the device, down to a minimised panel strip. Rows open the
+  same block actions by mouse or keyboard, and the chat column folds behind a toggle at narrow widths.
 
 ### Changed
 - An ask now lands even when the day you named is full. "Block 1h for taxes today" at 22:00 holds

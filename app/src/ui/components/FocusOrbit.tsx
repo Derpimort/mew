@@ -46,6 +46,7 @@ import StaggeredText from '../react-bits/staggered-text'
 import type { DialTextMode } from '../focus/focusLayout'
 import { DialOverlay } from '../focus/DialOverlay'
 import { clearFocusLit, setFocusLit } from '../focus/focusLink'
+import { onFocusOpen } from '../focus/focusOpen'
 import {
   dayLine,
   dayRelation,
@@ -361,6 +362,15 @@ export function FocusOrbit({
     setCardId((v) => (v === id ? null : id))
     noteReferent(id) // tapping a block makes it the conversational "it" (#320)
   }
+  /* a day row or the panel asks for a card: the dial opens its own, never a second */
+  useEffect(
+    () =>
+      onFocusOpen((id) => {
+        setCardId(id)
+        noteReferent(id)
+      }),
+    [noteReferent]
+  )
   const demote = () => {
     if (focusId) setAttention(focusId, 'background')
     setCardId(null)

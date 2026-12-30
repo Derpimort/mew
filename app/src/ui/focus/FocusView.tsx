@@ -1,18 +1,24 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { clockNow, useLive, useMew } from '../../state/store'
 import { dayKey, minOfDay } from '../../domain/time'
+import { blocksForDay, isAllDay } from '../../domain/week'
 import { FocusOrbit } from '../components/FocusOrbit'
+import { BlockCard } from '../components/BlockCard'
 import { dayLine, spokenDay, stepDay } from '../components/dialDay'
+import { badgeAriaLabel, dialBadges } from '../components/orbitGeometry'
 import { DayList } from './DayList'
 import { dayRowsFor } from './dayRows'
 import { NowPanel } from './NowPanel'
 import { nowPanelModel, offDayPanelModel } from './nowPanel'
+import { readFocusMode, writeFocusMode } from './focusPrefs'
+import { requestFocusOpen } from './focusOpen'
 import {
   focusModeOverride,
   focusScaleOverride,
   focusTextOverride,
   resolveFocusLayout,
   type FocusLayout,
+  type FocusModeChoice,
 } from './focusLayout'
 import './focus.css'
 
@@ -21,13 +27,18 @@ export function FocusView() {
   const nowMs = useMew((s) => s.nowMs)
   const focusedDayKey = useMew((s) => s.focusedDayKey)
   const focusDay = useMew((s) => s.focusDay)
+  const noteReferent = useMew((s) => s.noteReferent)
+  const setAttention = useMew((s) => s.setAttention)
   const live = useLive()
   const rootRef = useRef<HTMLDivElement>(null)
-  const choice = focusModeOverride(window.location.search)
+  const [choice, setChoice] = useState<FocusModeChoice>(() =>
+    focusModeOverride(window.location.search, readFocusMode(window.localStorage))
+  )
   const scaleOverride = focusScaleOverride(window.location.search)
   const textMode = focusTextOverride(window.location.search)
   const [activeScale, setActiveScale] = useState(scaleOverride ?? 0.62)
   const [layout, setLayout] = useState<FocusLayout>(() => resolveFocusLayout(1024, 900, choice))
+  const [openId, setOpenId] = useState<string | null>(null)
 
   useEffect(() => {
     const root = rootRef.current
@@ -41,7 +52,8 @@ export function FocusView() {
         previous.mode === next.mode &&
         previous.arrangement === next.arrangement &&
         previous.density === next.density &&
-        previous.chat === next.chat
+        previous.chat === next.chat &&
+        previous.minimised === next.minimised
           ? previous
           : next
       )
@@ -65,6 +77,20 @@ export function FocusView() {
     () => dayRowsFor(blocks, viewDayKey, nowMin, isToday),
     [blocks, viewDayKey, nowMin, isToday]
   )
+  const allDay = useMemo(() => dialBadges(blocks, viewDayKey), [blocks, viewDayKey])
+  /* the block the panel names, as nowPanel.ts picks it */
+  const panelBlock = isToday
+    ? (live.current ?? live.next ?? null)
+    : (blocksForDay(blocks, viewDayKey).find((block) => !isAllDay(block)) ?? null)
+  const dialHidden = layout.mode !== 'dial'
+  /* every route to a card lands on the same one: the dial's own when it is on
+     screen, else this view's */
+  const open = (id: string) => {
+    if (requestFocusOpen(id)) return
+    setOpenId(id)
+    noteReferent(id) // tapping a block makes it the conversational "it" (#320)
+  }
+  const openBlock = dialHidden && openId ? blocks.find((block) => block.id === openId) : undefined
 
   return (
     <div
@@ -74,6 +100,7 @@ export function FocusView() {
       data-arrangement={layout.arrangement}
       data-density={layout.density}
       data-chat={layout.chat}
+      data-minimised={layout.minimised}
       data-dial-text={textMode}
       style={{ '--dial-s': activeScale } as React.CSSProperties}
     >
@@ -83,31 +110,65 @@ export function FocusView() {
         </div>
       )}
       <div className="focus-day">
-        {layout.mode !== 'dial' && (
-          <nav className="focus-list-day" aria-label="Choose day">
-            <button
-              type="button"
-              aria-label={`previous day — ${spokenDay(stepDay(viewDayKey, -1))}`}
-              onClick={() => focusDay(stepDay(viewDayKey, -1))}
-            >
-              ‹
-            </button>
-            <span>{dayLine(viewDayKey)}</span>
-            <button
-              type="button"
-              aria-label={`next day — ${spokenDay(stepDay(viewDayKey, 1))}`}
-              onClick={() => focusDay(stepDay(viewDayKey, 1))}
-            >
-              ›
-            </button>
-            {!isToday && (
-              <button type="button" className="focus-list-today" onClick={() => focusDay(null)}>
-                back to today
+        {dialHidden && (
+          <div className="focus-list-head">
+            <nav className="focus-list-day" aria-label="Choose day">
+              <button
+                type="button"
+                aria-label={`previous day — ${spokenDay(stepDay(viewDayKey, -1))}`}
+                onClick={() => focusDay(stepDay(viewDayKey, -1))}
+              >
+                ‹
               </button>
+              <span>{dayLine(viewDayKey)}</span>
+              <button
+                type="button"
+                aria-label={`next day — ${spokenDay(stepDay(viewDayKey, 1))}`}
+                onClick={() => focusDay(stepDay(viewDayKey, 1))}
+              >
+                ›
+              </button>
+              {!isToday && (
+                <button type="button" className="focus-list-today" onClick={() => focusDay(null)}>
+                  back to today
+                </button>
+              )}
+            </nav>
+            {allDay.length > 0 && (
+              <div
+                className="focus-allday"
+                role="group"
+                aria-label={
+                  isToday ? "today's all-day labels" : `all-day labels for ${spokenDay(viewDayKey)}`
+                }
+              >
+                {allDay.map((block) => (
+                  <button
+                    key={block.id}
+                    type="button"
+                    className={`focus-allday-chip${block.status === 'done' ? ' done' : ''}`}
+                    aria-haspopup="dialog"
+                    aria-label={badgeAriaLabel(block, viewDayKey)}
+                    title={block.title}
+                    onClick={() => open(block.id)}
+                  >
+                    {block.title.split('—')[0].trim()}
+                  </button>
+                ))}
+              </div>
             )}
-          </nav>
+          </div>
         )}
-        <NowPanel model={panel} />
+        <NowPanel
+          model={panel}
+          onOpen={panelBlock ? () => open(panelBlock.id) : undefined}
+          /* the dial's centre chip, for when the dial is hidden */
+          onDemote={
+            dialHidden && isToday && live.current
+              ? () => setAttention(live.current!.id, 'background')
+              : undefined
+          }
+        />
         {layout.mode !== 'panel' && (
           <DayList
             key={viewDayKey}
@@ -115,9 +176,37 @@ export function FocusView() {
             density={layout.density}
             label={`Blocks for ${isToday ? 'today' : viewDayKey}`}
             emptyText={isPast ? 'A clear day.' : 'A clear day — room for what matters.'}
+            onOpen={open}
+            onPromote={(id) => setAttention(id, 'focus')}
           />
         )}
       </div>
+      <div className="focus-mode-switch" role="group" aria-label="Focus view mode">
+        {(['auto', 'dial', 'list', 'panel'] as const).map((mode) => (
+          <button
+            key={mode}
+            type="button"
+            aria-pressed={choice === mode}
+            onClick={() => {
+              setChoice(mode)
+              writeFocusMode(window.localStorage, mode)
+            }}
+          >
+            {mode}
+          </button>
+        ))}
+      </div>
+      {openBlock && (
+        <BlockCard
+          variant="center"
+          block={openBlock}
+          isNow={isToday && openBlock.id === live.current?.id}
+          offDay={isToday ? undefined : isPast ? 'past' : 'future'}
+          pinned
+          onClose={() => setOpenId(null)}
+          style={{ left: '50%', top: '50%' }}
+        />
+      )}
     </div>
   )
 }

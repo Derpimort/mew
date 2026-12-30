@@ -8,6 +8,7 @@ export interface FocusLayout {
   dialScale: number
   density: 'comfortable' | 'compact'
   chat: 'column' | 'toggle'
+  minimised: boolean
 }
 
 export function resolveFocusLayout(
@@ -33,12 +34,16 @@ export function resolveFocusLayout(
       ? widthScale
       : Math.round(Math.max(0.4, Math.min(widthScale, heightScale)) * 100) / 100
   const chat = stageW < 408 ? 'toggle' : 'column'
-  return { mode, arrangement, dialScale, density, chat }
+  const minimised = mode === 'panel' && (stageH <= 420 || stageW <= 520)
+  return { mode, arrangement, dialScale, density, chat, minimised }
 }
 
-export function focusModeOverride(search: string): FocusModeChoice {
+export function focusModeOverride(
+  search: string,
+  fallback: FocusModeChoice = 'auto'
+): FocusModeChoice {
   const mode = new URLSearchParams(search).get('mode')
-  return mode === 'dial' || mode === 'list' || mode === 'panel' ? mode : 'auto'
+  return mode === 'dial' || mode === 'list' || mode === 'panel' ? mode : fallback
 }
 
 export function focusTextOverride(search: string): DialTextMode {
