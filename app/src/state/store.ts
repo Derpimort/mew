@@ -8821,12 +8821,7 @@ export const useMew = create<MewState>((set, get) => {
       screen in place of the rows they were */
   function swapRows(rows: MemoryEvent[]) {
     const by = new Map(rows.map((e) => [e.id, e]))
-    const swap = (memory: MewState['memory']) => memory.map((e) => by.get(e.id) ?? e)
-    set((st) => ({ memory: swap(st.memory) }))
-    /* task 186: a swap is no step of its own, so an undo pending keeps it (the
-       first start's fill takes its snapshot before the sample pass lands) */
-    if (preMutationSnapshot)
-      preMutationSnapshot = { ...preMutationSnapshot, memory: swap(preMutationSnapshot.memory) }
+    set((st) => ({ memory: st.memory.map((e) => by.get(e.id) ?? e) }))
   }
   /** The life pass's line (round-299 R3): what it counts apart from work now
       and the titles that moved (task 145), with "put them back" (the blocks it

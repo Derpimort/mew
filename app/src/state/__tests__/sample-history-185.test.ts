@@ -18,7 +18,7 @@ import { META_SLUG, RECORD_V, parseRecord } from '../../adapters/brain/records'
 import { renderRecord } from '../../adapters/brain/recordRender'
 import type { DirtyRow } from '../../adapters/brain/syncStore'
 import { RESTORE_PENDING_KEY } from '../../adapters/storage-port'
-import type { Block, ChatMessage, MemoryEvent } from '../../domain/types'
+import type { ChatMessage, MemoryEvent } from '../../domain/types'
 import { addDaysKey, dayKey, fromDayKey, uid } from '../../domain/time'
 import { seed } from '../../domain/__tests__/seed2026_9'
 import {
@@ -467,64 +467,5 @@ describe('task 185: the sample history 2026.9.0 wrote stays on this device', () 
     expect(sampleOnBrain()).toEqual([])
     expect([...onBrain()]).toEqual(expect.arrayContaining(OWN.map((e) => e.id)))
     expect(dayPages()).toEqual(ownDays())
-  })
-})
-
-/* Task 186 meets task 185: a profile 2026.9.0 made, with a series of the
-   owner's from then. Its first start here fills the series and takes the
-   fill's undo snapshot at once; the sample pass marks its rows a moment
-   later, once its chunk is in. "undo that" in the next message takes the
-   fill back and leaves the marks: on screen, on disk and off the brain. */
-describe("task 186 x 185: the first start's fill and the sample pass", () => {
-  it('"undo that" takes the fill back, and the sample rows stay marked', async () => {
-    const today = dayKey(NOW)
-    /* an older MEW made it ten weeks ago: 53 Wednesdays from that day, and no fill mark */
-    const swims = Array.from({ length: 53 }, (_, n): Block => ({
-      id: `swim-${n}`,
-      title: 'Swim',
-      tag: 'private',
-      dayKey: addDaysKey(today, (n - 10) * 7),
-      startMin: 7 * 60,
-      endMin: 8 * 60,
-      protected: false,
-      status: 'open',
-      calendarRefs: [],
-      estimateSource: 'user',
-      recurringBlockId: 'swim',
-      rrule: { freq: 'WEEKLY', interval: 1, byday: ['WE'] },
-    }))
-    const lastSwim = () =>
-      useMew
-        .getState()
-        .blocks.filter((b) => b.title === 'Swim')
-        .map((b) => b.dayKey)
-        .sort()
-        .at(-1)
-    const marked = () => useMew.getState().memory.filter((e) => sampleIds.has(e.id) && e.sample)
-    vi.setSystemTime(NOW)
-    await freshStore(useMew, {
-      at: NOW,
-      blocks: swims,
-      memory: memory0(),
-      settings: ON as never,
-      pristine,
-    })
-    await vi.dynamicImportSettled()
-    await run(10_000)
-    /* the fill went on ten weeks past where the older MEW stopped, and said so */
-    expect(lastSwim()).toBe(addDaysKey(today, 52 * 7))
-    expect(
-      useMew.getState().chat.filter((m) => m.choices?.some((c) => c.id === 'end-fill'))
-    ).toHaveLength(1)
-    /* the sample pass marked its rows, and the move sent none */
-    expect(marked()).toHaveLength(SAMPLE.length)
-    expect(sampleOnBrain()).toEqual([])
-
-    await useMew.getState().speak('undo that')
-    await run(70_000)
-    expect(lastSwim()).toBe(addDaysKey(today, 42 * 7))
-    expect(marked()).toHaveLength(SAMPLE.length)
-    expect(disk().filter((e) => sampleIds.has(e.id) && e.sample)).toHaveLength(SAMPLE.length)
-    expect(sampleOnBrain()).toEqual([])
   })
 })
