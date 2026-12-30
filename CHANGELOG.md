@@ -237,8 +237,9 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   its brain and Claude Code with it.
 - With your Claude plan chosen in Settings, Settings says what Claude Code runs on and where those
   turns are billed: your plan, an Anthropic API key or auth token in your environment, or the
-  gateway you set. When a key in your environment sits above your plan's sign-in, one tap runs
-  Claude Code here on your plan, with that key set aside for it alone, and one tap takes it back.
+  gateway you set. When a key in your environment sits above your plan's sign-in, or above a token
+  Claude Code signs in with, one tap runs Claude Code here on that sign-in, with that key set aside
+  for it alone, and one tap takes it back.
   The choice is this computer's own: a restore keeps it, and a backup carries none.
 - Settings also names a Claude Console API key, a key from apiKeyHelper and a cloud provider when
   Claude Code reports one, with where those turns are billed and the step in Claude Code that puts

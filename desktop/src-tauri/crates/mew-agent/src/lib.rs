@@ -52,14 +52,6 @@ pub struct AuthStatus {
     pub auth_method: Option<String>,
 }
 
-impl AuthStatus {
-    /// Claude Code reports a Claude plan: the sign-in from `claude auth login`, or a token
-    /// from `claude setup-token`, which authenticates with the subscription.
-    pub fn is_plan(&self) -> bool {
-        self.logged_in && matches!(self.auth_method.as_deref(), Some("claude.ai" | "oauth_token"))
-    }
-}
-
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AgentProbe {
