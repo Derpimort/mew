@@ -211,6 +211,10 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
 
 ### Fixed
 
+- A restore keeps this device's own switches: how it reaches its models (a key or a plan, and the
+  plan's model) and whether its tool server runs stay as they are here, and a backup from a MEW made
+  before web research leaves this device's choice. A backup that carries web research brings its
+  choice. The restore's line names the settings that stayed.
 - On the desktop, MEW runs once. Opening it again while it sits in the tray (the Start menu, a
   shortcut, the Dock, or the installer's "run now") brings the running window forward, and your
   brain keeps one MEW reading and writing it.
