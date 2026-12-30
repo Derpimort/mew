@@ -356,10 +356,8 @@ const LogList = memo(function LogList({ onJump }: { onJump: () => void }) {
     const row = logRef.current?.querySelector<HTMLElement>(`[data-msg="${scrollToMsgId}"]`)
     const view = logRef.current?.closest<HTMLElement>('.session-scroll')
     if (row) onJump()
-    row?.scrollIntoView({
-      behavior: 'smooth',
-      block: view && row.offsetHeight > view.clientHeight ? 'start' : 'center',
-    })
+    if (row && view) view.scrollTo({ top: jumpTop(row, view), behavior: 'smooth' })
+    else row?.scrollIntoView({ behavior: 'smooth', block: 'center' })
     clearScroll()
   }, [scrollToMsgId, chat, start, boundary, clearScroll, onJump])
 
@@ -803,6 +801,21 @@ export const LogLine = memo(function LogLine({
     </div>
   )
 })
+
+/** Where a jump puts the view: a row that fits sits in the middle, a taller one
+    shows from its first line. Measured from the row's place in the log, not from
+    where it is drawn: a row that has just landed still enters 6 px low, and a
+    jump read from that would leave its first line 6 px above the view (SEC 3, B2). */
+function jumpTop(row: HTMLElement, view: HTMLElement): number {
+  let entering = 0
+  for (let n: HTMLElement | null = row; n && n !== view; n = n.parentElement) {
+    const t = getComputedStyle(n).transform
+    if (t && t !== 'none') entering += new DOMMatrixReadOnly(t).m42
+  }
+  const box = row.getBoundingClientRect()
+  const top = view.scrollTop + box.top - view.getBoundingClientRect().top - entering
+  return box.height > view.clientHeight ? top : top - (view.clientHeight - box.height) / 2
+}
 
 /* SEC 3 (T1): what a taken offer line shows when its change was not made */
 const OFFER_RESULT = { asked: 'asked below', unchanged: 'stays as it is' } as const
