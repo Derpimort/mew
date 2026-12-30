@@ -140,7 +140,7 @@ await page.locator('.nx-stage path[role="button"][aria-label^="Reply to Sam"]').
 await page.waitForFunction(
   () => getComputedStyle(document.querySelector('.pri-readout')).opacity === '1'
 )
-assert((await hiddenReply.count()) === 1, 'keyboard focus restores a fit-hidden label')
+assert((await hiddenReply.count()) === 0, 'a fit-hidden label stays hidden on keyboard focus')
 const keyboardReadout = await page.locator('.pri-readout').textContent()
 assert(
   keyboardReadout?.includes('14:30') &&
@@ -148,6 +148,12 @@ assert(
     keyboardReadout.includes('Reply to Sam'),
   'keyboard focus drives the same range and title readout as hover'
 )
+await page.mouse.move(1000, 100)
+await page.keyboard.press('Tab')
+await page.waitForFunction(
+  () => getComputedStyle(document.querySelector('.pri-readout')).opacity === '0'
+)
+assert((await hiddenReply.count()) === 0, 'leaving arc focus restores the idle dial')
 
 const keyboard = await page.locator('.focus-row').evaluateAll((rows) =>
   rows.map((row) => ({

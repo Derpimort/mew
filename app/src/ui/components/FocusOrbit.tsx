@@ -185,6 +185,8 @@ const NUMERALS: ReadonlyArray<readonly [string, number]> = [
   ['6', 180],
   ['9', 270],
 ]
+/* SVG units, outward from the centre: clears 12 by at least 2px at the default scale. */
+const REVEAL_NUMERAL_OFFSET = 3
 
 export function FocusOrbit({
   dialScale = 1,
@@ -259,6 +261,7 @@ export function FocusOrbit({
     [isToday, nowH]
   )
   const [kbFocus, setKbFocus] = useState<string | null>(null)
+  const [arcFocus, setArcFocus] = useState<string | null>(null)
   const labels = useMemo(() => {
     if (textMode === 'none') return new Map()
     if (textMode === 'all') return allLabels
@@ -276,10 +279,8 @@ export function FocusOrbit({
         ).visible
       })
     )
-    const focused = kbFocus ? allLabels.get(kbFocus) : undefined
-    if (kbFocus && focused) visible.set(kbFocus, focused)
     return visible
-  }, [allLabels, textMode, vis, fontValue, timeNoteFor, kbFocus])
+  }, [allLabels, textMode, vis, fontValue, timeNoteFor])
   const textSize = (base: number, minimum: number) =>
     textMode === 'readable'
       ? `calc(max(${minimum}px, ${base}px * var(--dial-s, 1)) / var(--dial-s, 1))`
@@ -357,6 +358,7 @@ export function FocusOrbit({
       case 'demote':
         e.preventDefault()
         demote()
+        setArcFocus(null)
         break
     }
   }
@@ -378,6 +380,7 @@ export function FocusOrbit({
         break
       case 'demote':
         setCardId(null)
+        setArcFocus(null)
         break
     }
   }
@@ -399,8 +402,12 @@ export function FocusOrbit({
         onFocusBadge={(id) => {
           setKbFocus(id)
           setBadgeFocus(id)
+          setArcFocus(id)
         }}
-        onBlurBadge={(id) => setBadgeFocus((f) => (f === id ? null : f))}
+        onBlurBadge={(id) => {
+          setBadgeFocus((f) => (f === id ? null : f))
+          setArcFocus((f) => (f === id ? null : f))
+        }}
         onOpen={openCard}
         onBadgeKey={(id, e) => onBadgeKeyDown(id)(e)}
         onMore={() => setBadgesOpenDay(viewDayKey)}
@@ -584,7 +591,7 @@ export function FocusOrbit({
           const isF = b.id === focusId
           const isDone = b.status === 'done'
           const r = radii.get(b.id) ?? OG.ro
-          const isKb = kbFocus === b.id // keyboard focus reveals the same detail hover does
+          const isKb = arcFocus === b.id // actual focus, not the roving tab-stop memory
           const isH = hover === b.id || isKb
           const col = isDone ? 'var(--faint)' : orbitColor(b, isF)
           const op = isDone ? 0.34 : isF ? 1 : isH ? 0.95 : 0.42
@@ -665,7 +672,11 @@ export function FocusOrbit({
                   arcRefs.current.set(b.id, el)
                 }}
                 onKeyDown={onArcKeyDown(b.id)}
-                onFocus={() => setKbFocus(b.id)}
+                onFocus={() => {
+                  setKbFocus(b.id)
+                  setArcFocus(b.id)
+                }}
+                onBlur={() => setArcFocus((current) => (current === b.id ? null : current))}
                 style={{ cursor: 'pointer' }}
                 {...handlers}
               />
@@ -785,7 +796,10 @@ export function FocusOrbit({
                       /* an edge-hugging anchor is nudged inward until a line
                          can hold ~14 chars — wrapped words, not broken ones */
                       const fittedX = revealAnchorX(lbl.x, lbl.right, font)
-                      const ax = lbl.y < OG.cy ? fittedX + (lbl.right ? 3 : -3) : fittedX
+                      const ax =
+                        lbl.y < OG.cy
+                          ? fittedX + (lbl.right ? REVEAL_NUMERAL_OFFSET : -REVEAL_NUMERAL_OFFSET)
+                          : fittedX
                       const lines = wrapLabel(title, labelBudget(ax, lbl.right, font))
                       const lineH = font * 1.35
                       return (
@@ -1026,12 +1040,12 @@ export function FocusOrbit({
         style={{
           left: `calc(${OG.cx + OG.ox}px * var(--dial-s, 1))`,
           top: `calc(${OG.h - 42}px * var(--dial-s, 1))`,
-          opacity: dialHover || kbFocus ? 1 : 0,
+          opacity: dialHover || arcFocus ? 1 : 0,
           pointerEvents: 'none',
         }}
       >
         {(() => {
-          const readoutId = hover ?? kbFocus
+          const readoutId = hover ?? arcFocus
           const hb = readoutId
             ? (vis.find((b) => b.id === readoutId) ?? badges.find((b) => b.id === readoutId))
             : null
