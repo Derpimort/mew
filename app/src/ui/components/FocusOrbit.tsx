@@ -18,6 +18,7 @@ import {
   arcAriaLabel,
   badgeAriaLabel,
   badgeRow,
+  calloutFit,
   crossDaySpan,
   dayFill,
   dialBadges,
@@ -41,6 +42,7 @@ import { BlockCard } from './BlockCard'
 import { DayPicker } from './DayPicker'
 import { ThreadRail } from './ThreadRail'
 import StaggeredText from '../react-bits/staggered-text'
+import type { DialTextMode } from '../focus/focusLayout'
 import {
   dayLine,
   dayRelation,
@@ -183,8 +185,16 @@ const NUMERALS: ReadonlyArray<readonly [string, number]> = [
   ['6', 180],
   ['9', 270],
 ]
+/* SVG units, outward from the centre: clears 12 by at least 2px at the default scale. */
+const REVEAL_NUMERAL_OFFSET = 3
 
-export function FocusOrbit() {
+export function FocusOrbit({
+  dialScale = 1,
+  textMode = 'readable',
+}: {
+  dialScale?: number
+  textMode?: DialTextMode
+}) {
   const blocks = useMew((s) => s.blocks)
   const nowMs = useMew((s) => s.nowMs)
   const setAttention = useMew((s) => s.setAttention)
@@ -221,7 +231,7 @@ export function FocusOrbit() {
   const radii = useMemo(() => radiiFor(vis, focusId, nowH), [vis, focusId, nowH])
   /* only open blocks carry a persistent callout — done ones are quiet markers
      (title shows in the hover hint), keeping a full day's face uncluttered */
-  const labels = useMemo(
+  const allLabels = useMemo(
     () =>
       resolveLabels(
         vis.filter((b) => b.status === 'open'),
@@ -229,6 +239,52 @@ export function FocusOrbit() {
       ),
     [vis, radii]
   )
+  const fontValue = useCallback(
+    (base: number, minimum: number) =>
+      textMode === 'readable' ? Math.max(minimum, base * dialScale) / dialScale : base,
+    [textMode, dialScale]
+  )
+  const timeNoteFor = useCallback(
+    (block: Block) => {
+      const span = crossDaySpan(block.startMin, block.endMin)
+      const dueBg = isBackground(block) && block.due != null
+      return dueBg
+        ? `due ${fmtTime(block.due!)}`
+        : span.continuesAfter
+          ? `→ ${fmtTime(span.endLabelMin)}`
+          : span.continuesFrom
+            ? `ends ${fmtTime(span.endLabelMin)}`
+            : isToday && isRunning(block, nowH)
+              ? `→ ${fmtTime(block.endMin)}`
+              : `@ ${fmtTime(block.startMin)}`
+    },
+    [isToday, nowH]
+  )
+  const [kbFocus, setKbFocus] = useState<string | null>(null)
+  const [arcFocus, setArcFocus] = useState<string | null>(null)
+  const labels = useMemo(() => {
+    if (textMode === 'none') return new Map()
+    if (textMode === 'all') return allLabels
+    const visible = new Map(
+      [...allLabels].filter(([id, label]) => {
+        const block = vis.find((item) => item.id === id)!
+        const note = timeNoteFor(block)
+        return calloutFit(
+          label.x,
+          label.right,
+          block.title.split('—')[0].trim(),
+          note,
+          fontValue(11.5, 11),
+          fontValue(9, 10)
+        ).visible
+      })
+    )
+    return visible
+  }, [allLabels, textMode, vis, fontValue, timeNoteFor])
+  const textSize = (base: number, minimum: number) =>
+    textMode === 'readable'
+      ? `calc(max(${minimum}px, ${base}px * var(--dial-s, 1)) / var(--dial-s, 1))`
+      : `${base}px`
 
   /* today's all-day entries (#27): pill badges above the centre, never wedges.
      A crowded day shows BADGE_MAX and "+N more" until opened (per day). */
@@ -265,7 +321,6 @@ export function FocusOrbit() {
   const arcOrder = useMemo(() => dialFocusOrder(vis), [vis])
   /* badges lead the reading order: they sit above the centre and cover the day */
   const order = [...badgeIds, ...arcOrder]
-  const [kbFocus, setKbFocus] = useState<string | null>(null)
   const [chipFocused, setChipFocused] = useState(false) // keyboard focus on the demote chip reveals it
   // the single roving tab stop (one tabindex=0): last keyboard arc, else the live
   // focus item, else the first by time — so Tab always reaches the dial.
@@ -303,6 +358,7 @@ export function FocusOrbit() {
       case 'demote':
         e.preventDefault()
         demote()
+        setArcFocus(null)
         break
     }
   }
@@ -324,6 +380,7 @@ export function FocusOrbit() {
         break
       case 'demote':
         setCardId(null)
+        setArcFocus(null)
         break
     }
   }
@@ -345,8 +402,12 @@ export function FocusOrbit() {
         onFocusBadge={(id) => {
           setKbFocus(id)
           setBadgeFocus(id)
+          setArcFocus(id)
         }}
-        onBlurBadge={(id) => setBadgeFocus((f) => (f === id ? null : f))}
+        onBlurBadge={(id) => {
+          setBadgeFocus((f) => (f === id ? null : f))
+          setArcFocus((f) => (f === id ? null : f))
+        }}
         onOpen={openCard}
         onBadgeKey={(id, e) => onBadgeKeyDown(id)(e)}
         onMore={() => setBadgesOpenDay(viewDayKey)}
@@ -371,7 +432,11 @@ export function FocusOrbit() {
   return (
     <div
       className="nx-stage"
-      style={{ width: OG.w, height: OG.h, position: 'relative' }}
+      style={{
+        width: `calc(${OG.w}px * var(--dial-s, 1))`,
+        height: `calc(${OG.h}px * var(--dial-s, 1))`,
+        position: 'relative',
+      }}
       /* role=application: this is a custom 2-D widget with its own arrow-key model,
          not a document region, so AT hands keystrokes straight to it (APG). The
          label names what it is; the hint line describes how to read it. */
@@ -410,7 +475,7 @@ export function FocusOrbit() {
         />
         <ThreadRail onOpen={(id) => setCardId(id)} />
       </div>
-      <svg width={OG.w} height={OG.h} viewBox={`-${OG.ox} 0 ${OG.w} ${OG.h}`}>
+      <svg width="100%" height="100%" viewBox={`-${OG.ox} 0 ${OG.w} ${OG.h}`}>
         {/* day progress + framing: the fill aligns to the two rings — the AM zone
             fills the inner disk up to the inner ring (disk→ri) over the first 12 h,
             then the PM zone fills the gap between the inner and outer rings (ri→pm)
@@ -504,28 +569,29 @@ export function FocusOrbit() {
               />
             )
           })}
-          {NUMERALS.map(([n, deg]) => {
-            const [x, y] = rPolar(OG.cx, OG.cy, OG.num, deg)
-            return (
-              <text
-                key={`nm-${n}`}
-                className="nx-num"
-                x={x}
-                y={y}
-                textAnchor="middle"
-                dominantBaseline="central"
-              >
-                {n}
-              </text>
-            )
-          })}
+          {textMode !== 'none' &&
+            NUMERALS.map(([n, deg]) => {
+              const [x, y] = rPolar(OG.cx, OG.cy, OG.num, deg)
+              return (
+                <text
+                  key={`nm-${n}`}
+                  className="nx-num"
+                  x={x}
+                  y={y}
+                  textAnchor="middle"
+                  dominantBaseline="central"
+                >
+                  {n}
+                </text>
+              )
+            })}
         </g>
 
         {vis.map((b) => {
           const isF = b.id === focusId
           const isDone = b.status === 'done'
           const r = radii.get(b.id) ?? OG.ro
-          const isKb = kbFocus === b.id // keyboard focus reveals the same detail hover does
+          const isKb = arcFocus === b.id // actual focus, not the roving tab-stop memory
           const isH = hover === b.id || isKb
           const col = isDone ? 'var(--faint)' : orbitColor(b, isF)
           const op = isDone ? 0.34 : isF ? 1 : isH ? 0.95 : 0.42
@@ -551,15 +617,7 @@ export function FocusOrbit() {
             },
           }
           const title = b.title.split('—')[0].trim()
-          const timeNote = dueBg
-            ? `due ${fmtTime(b.due!)}`
-            : span.continuesAfter
-              ? `→ ${fmtTime(span.endLabelMin)}` // runs into tomorrow; show its real end
-              : span.continuesFrom
-                ? `ends ${fmtTime(span.endLabelMin)}` // tail of a block that began yesterday
-                : isToday && isRunning(b, nowH)
-                  ? `→ ${fmtTime(b.endMin)}`
-                  : `@ ${fmtTime(b.startMin)}`
+          const timeNote = timeNoteFor(b)
           const arcPath = rArc(OG.cx, OG.cy, r, d0, d1)
           return (
             <g key={b.id}>
@@ -614,7 +672,11 @@ export function FocusOrbit() {
                   arcRefs.current.set(b.id, el)
                 }}
                 onKeyDown={onArcKeyDown(b.id)}
-                onFocus={() => setKbFocus(b.id)}
+                onFocus={() => {
+                  setKbFocus(b.id)
+                  setArcFocus(b.id)
+                }}
+                onBlur={() => setArcFocus((current) => (current === b.id ? null : current))}
                 style={{ cursor: 'pointer' }}
                 {...handlers}
               />
@@ -660,7 +722,7 @@ export function FocusOrbit() {
                         style={{
                           fill: col,
                           fontFamily: "'JetBrains Mono',monospace",
-                          fontSize: 11,
+                          fontSize: textSize(11, 10),
                           fontWeight: 700,
                         }}
                         opacity={Math.min(op + 0.2, 1)}
@@ -676,7 +738,7 @@ export function FocusOrbit() {
                         style={{
                           fill: 'var(--muted)',
                           fontFamily: "'JetBrains Mono',monospace",
-                          fontSize: 9,
+                          fontSize: textSize(9, 10),
                         }}
                         opacity={dialHover || isH || isF ? 0.85 : 0}
                       >
@@ -712,7 +774,7 @@ export function FocusOrbit() {
                   style={{
                     fill: isF ? 'var(--ink)' : col,
                     fontFamily: "'Hanken Grotesk',sans-serif",
-                    fontSize: isH ? 13 : 11.5,
+                    fontSize: textSize(isH ? 13 : 11.5, 11),
                     fontWeight: isH ? 760 : 650,
                     /* the reveal states halo in the stage colour so wrapped
                        lines stay legible over numerals or a neighbour label */
@@ -728,13 +790,18 @@ export function FocusOrbit() {
                       FULL title wraps into stacked lines instead — the reveal
                       exists to read the task, so no characters are eaten. */}
                   {(() => {
-                    const font = isH ? 13 : 11.5
+                    const font = fontValue(isH ? 13 : 11.5, 11)
+                    const timeFont = fontValue(9, 10)
                     if (isH || isF) {
                       /* an edge-hugging anchor is nudged inward until a line
                          can hold ~14 chars — wrapped words, not broken ones */
-                      const ax = revealAnchorX(lbl.x, lbl.right, font)
+                      const fittedX = revealAnchorX(lbl.x, lbl.right, font)
+                      const ax =
+                        lbl.y < OG.cy
+                          ? fittedX + (lbl.right ? REVEAL_NUMERAL_OFFSET : -REVEAL_NUMERAL_OFFSET)
+                          : fittedX
                       const lines = wrapLabel(title, labelBudget(ax, lbl.right, font))
-                      const lineH = 15
+                      const lineH = font * 1.35
                       return (
                         <>
                           {lines.map((ln, i) => (
@@ -748,11 +815,11 @@ export function FocusOrbit() {
                           ))}
                           <tspan
                             x={ax}
-                            dy={lineH}
+                            dy={timeFont * 1.5}
                             style={{
                               fill: 'var(--muted)',
                               fontFamily: "'JetBrains Mono',monospace",
-                              fontSize: 9,
+                              fontSize: textSize(9, 10),
                             }}
                           >
                             {timeNote}
@@ -760,15 +827,22 @@ export function FocusOrbit() {
                         </>
                       )
                     }
-                    const budget = labelBudget(lbl.x, lbl.right, font, timeNote.length * 5.6 + 6)
+                    const { titleChars } = calloutFit(
+                      lbl.x,
+                      lbl.right,
+                      title,
+                      timeNote,
+                      font,
+                      timeFont
+                    )
                     return (
                       <>
-                        {fitLabel(title, Math.min(budget, 19))}{' '}
+                        {fitLabel(title, Math.min(titleChars, 19))}{' '}
                         <tspan
                           style={{
                             fill: 'var(--muted)',
                             fontFamily: "'JetBrains Mono',monospace",
-                            fontSize: 9,
+                            fontSize: textSize(9, 10),
                           }}
                         >
                           {timeNote}
@@ -822,14 +896,22 @@ export function FocusOrbit() {
           style={cardId ? { opacity: 0, pointerEvents: 'none' } : undefined}
         >
           {badgeRowEl}
-          <div className="nx-count" style={{ fontSize: count.length > 5 ? 48 : 64 }}>
+          <div
+            className="nx-count"
+            style={{
+              fontSize: textSize(count.length > 5 ? 48 : 64, 30),
+            }}
+          >
             {count}
           </div>
           <div className="nx-meta">{meta}</div>
           <button
             type="button"
             className="nx-task"
-            style={{ fontSize: 25, cursor: 'pointer' }}
+            style={{
+              fontSize: textSize(25, 15),
+              cursor: 'pointer',
+            }}
             aria-label={`${live.headline} — open details`}
             onClick={(e) => {
               e.stopPropagation()
@@ -876,7 +958,13 @@ export function FocusOrbit() {
       ) : isToday ? (
         <div className="clk-center" style={{ width: 280 }}>
           {badgeRowEl}
-          <div className="nx-task" style={{ fontSize: 24, color: 'var(--muted)' }}>
+          <div
+            className="nx-task"
+            style={{
+              fontSize: textSize(24, 15),
+              color: 'var(--muted)',
+            }}
+          >
             <StaggeredText
               key={live.headline}
               text={live.headline}
@@ -893,7 +981,13 @@ export function FocusOrbit() {
       ) : (
         <div className="clk-center" style={{ width: 280 }}>
           {badgeRowEl}
-          <div className="nx-task" style={{ fontSize: 24, color: 'var(--muted)' }}>
+          <div
+            className="nx-task"
+            style={{
+              fontSize: textSize(24, 15),
+              color: 'var(--muted)',
+            }}
+          >
             <StaggeredText
               key={viewDayKey}
               text={dayTitle(viewDayKey)}
@@ -904,7 +998,7 @@ export function FocusOrbit() {
             />
           </div>
           <div className="nx-meta" style={{ marginTop: 10 }}>
-            {daySummaryLine(daySummary(blocks, viewDayKey))}
+            {daySummaryLine(daySummary(blocks, viewDayKey), relation)}
           </div>
         </div>
       )}
@@ -926,7 +1020,10 @@ export function FocusOrbit() {
             offDay={relation === 'today' ? undefined : relation}
             pinned
             onClose={() => setCardId(null)}
-            style={{ left: OG.cx + OG.ox, top: OG.cy }}
+            style={{
+              left: `calc(${OG.cx + OG.ox}px * var(--dial-s, 1))`,
+              top: `calc(${OG.cy}px * var(--dial-s, 1))`,
+            }}
           />
         )
       })()}
@@ -941,15 +1038,16 @@ export function FocusOrbit() {
         id="dial-hint"
         className="pri-readout dial-reveal"
         style={{
-          left: OG.cx + OG.ox,
-          top: OG.h - 42,
-          opacity: dialHover ? 1 : 0,
+          left: `calc(${OG.cx + OG.ox}px * var(--dial-s, 1))`,
+          top: `calc(${OG.h - 42}px * var(--dial-s, 1))`,
+          opacity: dialHover || arcFocus ? 1 : 0,
           pointerEvents: 'none',
         }}
       >
         {(() => {
-          const hb = hover
-            ? (vis.find((b) => b.id === hover) ?? badges.find((b) => b.id === hover))
+          const readoutId = hover ?? arcFocus
+          const hb = readoutId
+            ? (vis.find((b) => b.id === readoutId) ?? badges.find((b) => b.id === readoutId))
             : null
           if (hb && isAllDay(hb)) {
             /* a badge's readout: the whole day, never a clock span */
