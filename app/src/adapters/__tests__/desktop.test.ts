@@ -257,6 +257,25 @@ describe('desktop adapter', () => {
     expect(await readBackup()).toBeNull()
   })
 
+  it('DS-1: a kept copy is read and found by its name, and only a backup name is read', async () => {
+    const shell = fakeShell()
+    vi.stubGlobal('window', shell.win)
+    const kept = await keepBackup('{"week":"theirs"}')
+    const name = kept!.slice(kept!.lastIndexOf('/') + 1)
+    expect(name).toBe(`mew-backup-kept-${day()}.json`)
+    expect(backupPath(name)).toBe(kept)
+    expect(await readBackup(name)).toBe('{"week":"theirs"}')
+    expect(await hasBackup(name)).toBe(true)
+    expect(await hasBackup(`mew-backup-kept-${day()}-2.json`)).toBe(false)
+    /* a name from settings never reaches outside the folder or another file */
+    shell.files.set('MEW/notes.json', '{"secret":1}')
+    shell.files.set('notes.json', '{"secret":1}')
+    for (const other of ['notes.json', '../notes.json', 'mew-backup-before-brain.json']) {
+      expect(await readBackup(other)).toBeNull()
+      expect(await hasBackup(other)).toBe(false)
+    }
+  })
+
   it('latestBackupDate reads the newest rotation name', async () => {
     const shell = fakeShell()
     shell.files.set('MEW/mew-backup-2026-05-30.json', '{}')

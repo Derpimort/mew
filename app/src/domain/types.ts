@@ -504,10 +504,16 @@ export interface Settings {
       stays as it is. Absent ⇒ not seeded here, or the owner's now. */
   seedPrint?: string
   /** DS-1: a seeded boot's restore offer holds the disk. 'offer': the offer
-      is unanswered, so no backup is written at all; 'keep': it was declined,
-      and the backup it named is kept under a dated name before the next
-      backup is written. Absent ⇒ backups are written as usual. */
+      is open and the profile is still the untouched seed, so no backup is
+      written and the brain waits; 'keep': mew-backup.json is kept under a
+      dated name before the next backup is written (an offer declined, a
+      backup that did not open, or a profile that became the owner's while
+      the offer was open). Absent ⇒ backups are written as usual. */
   backupHold?: 'offer' | 'keep'
+  /** DS-1: the file in Documents/MEW the restore offer brings back while it
+      is open or still owed: mew-backup.json, or the dated copy kept from it.
+      Absent ⇒ no offer is open. Machine state, like backupHold. */
+  backupOffer?: string
   /** The standing day-scaffold (#299, v0.5 16b): each morning at the brief's
       tick the day gains its missing meals + paced breathers, once, through
       the executor. 'off' restores the un-scaffolded behavior byte-for-byte. */

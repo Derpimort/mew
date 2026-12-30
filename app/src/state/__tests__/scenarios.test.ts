@@ -40,6 +40,15 @@ const fakeDb = {
   },
 }
 
+/* DS-1: the dated copies the fake keeps, named as desktop.ts names them */
+function keptName(n: number) {
+  return `mew-backup-kept-2026-06-09${n > 1 ? `-${n}` : ''}.json`
+}
+function keptIndex(file: string) {
+  const m = /^mew-backup-kept-2026-06-09(?:-(\d+))?\.json$/.exec(file)
+  return m ? Number(m[1] ?? 1) - 1 : -1
+}
+
 /* the desktop shell, faked at the adapter seam (web runs leave tauri=false) */
 const desktopFake = {
   tauri: false,
@@ -49,6 +58,9 @@ const desktopFake = {
   /* DS-1: the copies a declined offer keeps, and what the shell did in order */
   kept: [] as string[],
   keepRefuse: false, // models a disk that refuses the kept copy
+  /* models mew-backup.json on disk that does not open (a cloud file offline,
+     a locked file): it is there, and reading it fails */
+  readFails: false,
   ops: [] as string[],
   safety: null as string | null,
   updateReady: null as ((v: string) => void) | null,
@@ -69,6 +81,7 @@ const desktopFake = {
     this.written = []
     this.kept = []
     this.keepRefuse = false
+    this.readFails = false
     this.ops = []
     this.safety = null
     /* updateReady/brainReady/brainBeat/shellTick/trayAction survive reset:
@@ -155,7 +168,11 @@ vi.mock('../../adapters/storage', () => ({
 
 vi.mock('../../adapters/desktop', () => ({
   isTauri: () => desktopFake.tauri,
-  readBackup: async () => desktopFake.backup,
+  /* mew-backup.json, or a kept copy by its name (the n-th kept is kept[n-1]) */
+  readBackup: async (file = 'mew-backup.json') => {
+    if (file === 'mew-backup.json') return desktopFake.readFails ? null : desktopFake.backup
+    return desktopFake.kept[keptIndex(file)] ?? null
+  },
   latestBackupDate: async () => desktopFake.backupDate,
   /* one disk: what writeBackup puts is what readBackup reads next (DS-1) */
   writeBackup: async (json: string) => {
@@ -163,12 +180,15 @@ vi.mock('../../adapters/desktop', () => ({
     desktopFake.backup = json
     desktopFake.ops.push('write')
   },
-  hasBackup: async () => desktopFake.backup !== null,
+  hasBackup: async (file = 'mew-backup.json') =>
+    file === 'mew-backup.json'
+      ? desktopFake.backup !== null
+      : desktopFake.kept[keptIndex(file)] !== undefined,
   keepBackup: async (json: string) => {
     if (desktopFake.keepRefuse) return null
     desktopFake.kept.push(json)
     desktopFake.ops.push('keep')
-    return `Documents/MEW/mew-backup-kept-2026-06-09${desktopFake.kept.length > 1 ? `-${desktopFake.kept.length}` : ''}.json`
+    return `Documents/MEW/${keptName(desktopFake.kept.length)}`
   },
   /* the store registers its backup flush once during its module init (before
      this file's consts exist — hence the hoisted ref, same as brainCfg), and
@@ -178,7 +198,7 @@ vi.mock('../../adapters/desktop', () => ({
   registerCloseFlush: (dirty: () => boolean, flush: () => Promise<void>) => {
     closeFlushRef.all.push({ dirty, flush })
   },
-  backupPath: () => 'Documents/MEW/mew-backup.json',
+  backupPath: (file = 'mew-backup.json') => `Documents/MEW/${file}`,
   /* MEMORY S6: the copy kept before the move, written once */
   safetyBackupPath: () => 'Documents/MEW/mew-backup-before-brain.json',
   writeSafetyBackup: async (json: () => Promise<string>) => {
@@ -3213,16 +3233,18 @@ describe("DS-1: a seeded boot keeps the owner's backup", () => {
     expect(titles()).not.toContain('a later file — not the one offered')
   })
 
-  it('closing the window while the offer is unanswered writes no backup', async () => {
+  it('while the offer is open on the untouched seed, nothing is written, across a restart', async () => {
     const theirs = ownWeek()
     await seededBoot(theirs)
-    /* the owner works on the demo week meanwhile, and closes MEW */
-    await say('block 1h for spec review today at 15')
+    /* MEW's own writes (the tick's keys, its lines) and a settings change
+       leave the seed untouched; the timer and the close write nothing */
+    useMew.getState().updateSettings({ mewName: 'Pixie' })
+    await vi.advanceTimersByTimeAsync(31_000)
     await closeWindow()
     expect(desktopFake.written).toHaveLength(0)
     expect(desktopFake.backup).toBe(theirs)
 
-    /* the next launch: the offer is still unanswered, so the disk stays held */
+    /* the next launch: the offer is still open, so the disk stays held */
     await useMew.getState().hydrate()
     useMew.getState().tick()
     await vi.advanceTimersByTimeAsync(31_000)
@@ -3231,10 +3253,48 @@ describe("DS-1: a seeded boot keeps the owner's backup", () => {
     expect(desktopFake.backup).toBe(theirs)
     expect(nudges('restore')).toHaveLength(1) // no second offer
 
-    /* the offer from before the restart still brings the disk week back */
+    /* the offer from before the restart reads the file, which nothing wrote */
     act(nudges('restore')[0], 'accept')
     await vi.waitFor(() => expect(lastMsg().body).toMatch(/^Restored —/))
     expect(titles()).toContain(OWN)
+  })
+
+  it('once the owner works on the demo week with the offer open, the backup is kept and the offer points at it', async () => {
+    const theirs = ownWeek()
+    await seededBoot(theirs)
+    const first = nudges('restore')[0]
+    /* the owner plans in the demo week without tapping, and closes MEW */
+    await say('block 1h for spec review today at 15')
+    await closeWindow()
+    /* act: the offered backup is kept first, then this week is backed up */
+    expect(desktopFake.kept).toEqual([theirs])
+    expect(desktopFake.ops).toEqual(['keep', 'write'])
+    expect(
+      JSON.parse(desktopFake.backup!).blocks.some((b: { title: string }) =>
+        /spec review/i.test(b.title)
+      )
+    ).toBe(true)
+    const machine = useMew.getState().settings
+    expect(machine.backupHold).toBeUndefined()
+    expect(machine.backupOffer).toBe('mew-backup-kept-2026-06-09.json')
+    /* then offer: one line says where it is, and the tap still restores it */
+    const open = nudges('restore').filter((m) => !m.resolved)
+    expect(open).toHaveLength(1)
+    expect(open[0].body).toBe(
+      "Your earlier backup is kept as Documents/MEW/mew-backup-kept-2026-06-09.json, and this week's backups go on from here. Want me to bring it back?"
+    )
+    expect(useMew.getState().chat.find((m) => m.id === first.id)!.resolved).toBe(
+      'kept as a dated copy'
+    )
+
+    /* after a restart the tap reads the kept copy, not mew-backup.json,
+       which now holds the demo week */
+    await useMew.getState().hydrate()
+    act(open[0], 'accept')
+    await vi.waitFor(() => expect(lastMsg().body).toMatch(/^Restored —/))
+    expect(titles()).toContain(OWN)
+    expect(titles()).not.toContain('Q3 deck — deep work')
+    expect(useMew.getState().settings.backupOffer).toBeUndefined()
   })
 
   it('declining keeps the old backup under a dated name and says where', async () => {
@@ -3280,9 +3340,57 @@ describe("DS-1: a seeded boot keeps the owner's backup", () => {
     expect(desktopFake.ops).toEqual(['keep', 'write'])
   })
 
-  it('an untouched seed never overwrites a backup of real data', async () => {
-    /* the boot read no backup (a sync client still held the file), so it
-       offered nothing; the owner's backup is on disk all the same */
+  it('a backup on disk that does not open at boot is kept as it is, and offered once it opens', async () => {
+    /* the file is there, and reading it fails (a cloud file offline, a
+       locked file): no offer can read it yet */
+    const theirs = ownWeek()
+    desktopFake.readFails = true
+    await seededBoot(theirs)
+    expect(useMew.getState().settings.backupHold).toBe('keep')
+    const wait = nudges('restore')
+    expect(wait).toHaveLength(1)
+    expect(wait[0].body).toBe(
+      'Your backup in Documents/MEW/mew-backup.json is there and did not open just now, so I keep it as it is and write nothing over it. I try it again at the next start.'
+    )
+    expect(wait[0].actions!.map((x) => x.label)).toEqual(['try again now'])
+
+    /* the owner's first message: still nothing is written over the file */
+    await say('block 1h for spec review today at 15')
+    await vi.advanceTimersByTimeAsync(31_000)
+    await closeWindow()
+    expect(desktopFake.written).toHaveLength(0)
+    expect(desktopFake.backup).toBe(theirs)
+
+    /* "try again now" while it still does not open says so, once more */
+    act(wait[0], 'retry')
+    await vi.waitFor(() =>
+      expect(lastMsg().body).toBe(
+        'Documents/MEW/mew-backup.json still did not open, so it stays as it is, and I try it again at the next start.'
+      )
+    )
+
+    /* the next start, and the file opens: it is kept, then offered */
+    desktopFake.readFails = false
+    await useMew.getState().hydrate()
+    await drain()
+    expect(desktopFake.kept).toEqual([theirs])
+    const offer = nudges('restore').filter((m) => !m.resolved)
+    expect(offer).toHaveLength(1)
+    expect(offer[0].actions!.map((x) => x.id)).toEqual(['accept', 'decline'])
+    expect(useMew.getState().settings.backupHold).toBeUndefined()
+
+    /* backups go on after the copy, in that order */
+    await say('block 30m for inbox today at 16:30')
+    await vi.advanceTimersByTimeAsync(31_000)
+    expect(desktopFake.ops).toEqual(['keep', 'write'])
+    act(offer[0], 'accept')
+    await vi.waitFor(() => expect(lastMsg().body).toMatch(/^Restored —/))
+    expect(titles()).toContain(OWN)
+  })
+
+  it('an untouched seed writes nothing over a backup that arrives after the boot', async () => {
+    /* no file at the boot, so no offer; a sync client brings the owner's
+       backup down a moment later */
     await seededBoot(null)
     expect(nudges('restore')).toHaveLength(0)
     const theirs = ownWeek()
@@ -3297,13 +3405,53 @@ describe("DS-1: a seeded boot keeps the owner's backup", () => {
     expect(desktopFake.written).toHaveLength(0)
     expect(desktopFake.backup).toBe(theirs)
     expect(useMew.getState().settings.seedPrint).toBeDefined()
+  })
 
-    /* the owner's first word makes the profile theirs: backups go on */
+  it('a tap on a backup that does not open says so and offers to try again', async () => {
+    const theirs = ownWeek()
+    await seededBoot(theirs)
+    /* a restart, and then the file stops opening (a cloud file offline) */
+    await useMew.getState().hydrate()
+    desktopFake.readFails = true
+    act(nudges('restore')[0], 'accept')
+    await vi.waitFor(() =>
+      expect(lastMsg().body).toBe(
+        'Documents/MEW/mew-backup.json did not open just now, so this week stays as it is. I keep that file as it is and write nothing over it, and I try it again at the next start.'
+      )
+    )
+    expect(lastMsg().actions!.map((x) => x.label)).toEqual(['try again now'])
+    expect(useMew.getState().settings.backupHold).toBe('keep')
+    expect(titles()).toContain('Q3 deck — deep work') // the week stays as it is
+
+    /* it opens: kept, offered, restored */
+    desktopFake.readFails = false
+    act(lastMsg(), 'retry')
+    await vi.waitFor(() => expect(desktopFake.kept).toEqual([theirs]))
+    const offer = nudges('restore').filter((m) => !m.resolved)
+    expect(offer).toHaveLength(1)
+    act(offer[0], 'accept')
+    await vi.waitFor(() => expect(lastMsg().body).toMatch(/^Restored —/))
+    expect(titles()).toContain(OWN)
+  })
+
+  it('an offered file that is not a MEW backup keeps the week, says so once, and is kept before the next write', async () => {
+    const notOurs = '{"blocks": [' // opens, and is no MEW backup
+    await seededBoot(notOurs)
+    act(nudges('restore')[0], 'accept')
+    await vi.waitFor(() =>
+      expect(lastMsg().body).toBe(
+        'That file opened as something other than a MEW backup, so this week stays as it is. The backup stays in Documents/MEW/mew-backup.json, and I keep a copy of it before I write the next backup.'
+      )
+    )
+    expect(
+      useMew.getState().chat.filter((m) => /something other than a MEW backup/.test(m.body))
+    ).toHaveLength(1)
+    expect(useMew.getState().settings.backupHold).toBe('keep')
+    expect(titles()).toContain('Q3 deck — deep work')
     await say('block 1h for spec review today at 15')
     await vi.advanceTimersByTimeAsync(31_000)
-    expect(desktopFake.written).toHaveLength(1)
-    expect(useMew.getState().settings.seedPrint).toBeUndefined()
-    expect(JSON.parse(desktopFake.backup!).settings.seedPrint).toBeUndefined()
+    expect(desktopFake.kept).toEqual([notOurs])
+    expect(desktopFake.ops).toEqual(['keep', 'write'])
   })
 
   it("a profile brought back by a tap never brings an open offer's hold with it", async () => {

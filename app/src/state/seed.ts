@@ -71,6 +71,13 @@ function planFor(offsetFromToday: number): DayPlan[] {
   }
 }
 
+/** DS-1: the seed's demo history carries this mark in its ids, so a device
+    that joins a brain already holding MEW memory lets it go first (the demo is
+    nobody's history). Blocks and chat are the owner's to keep or change. */
+const SEED_ROW = 'seed-'
+const seedRowId = () => `${SEED_ROW}${uid()}`
+export const isSeedRow = (event: { id: string }) => event.id.startsWith(SEED_ROW)
+
 export interface SeedResult {
   blocks: Block[]
   memory: MemoryEvent[]
@@ -121,7 +128,7 @@ export function seed(now: Date): SeedResult {
         const b = mkBlock(key, p, done ? 'done' : 'rolled', done ? tsAt(key, p.end) : undefined)
         blocks.push(b)
         memory.push({
-          id: uid(),
+          id: seedRowId(),
           ts: tsAt(key, p.end),
           kind: done ? 'completed' : 'rolled',
           dayKey: key,
@@ -130,7 +137,7 @@ export function seed(now: Date): SeedResult {
           deep: p.tag === 'work' && p.end - p.start >= 1,
         })
         if (p.tag === 'private' || p.tag === 'rest') {
-          memory.push({ id: uid(), ts: tsAt(key, 21), kind: 'rest_kept', dayKey: key })
+          memory.push({ id: seedRowId(), ts: tsAt(key, 21), kind: 'rest_kept', dayKey: key })
         }
       }
     } else {
@@ -140,7 +147,7 @@ export function seed(now: Date): SeedResult {
         blocks.push(b)
         if (past) {
           memory.push({
-            id: uid(),
+            id: seedRowId(),
             ts: tsAt(key, p.end),
             kind: 'completed',
             dayKey: key,
@@ -170,7 +177,7 @@ export function seed(now: Date): SeedResult {
       const deepStart = 9 * 60
       const deepEnd = deepStart + H(deepHours[d])
       memory.push({
-        id: uid(),
+        id: seedRowId(),
         ts: tsAtMin(key, deepEnd + 20), // honest lateness: ~20 min past the block
         kind: 'completed',
         dayKey: key,
@@ -184,7 +191,7 @@ export function seed(now: Date): SeedResult {
       /* the late-afternoon slot: holds early-week, slips late-week */
       const lateHolds = d <= 1
       memory.push({
-        id: uid(),
+        id: seedRowId(),
         ts: tsAtMin(key, lateHolds ? 16 * 60 + 15 : 18 * 60),
         kind: lateHolds ? 'completed' : 'rolled',
         dayKey: key,
@@ -196,10 +203,10 @@ export function seed(now: Date): SeedResult {
         endMin: 16 * 60 + 15,
       })
       if (d >= 2) {
-        memory.push({ id: uid(), ts: tsAtMin(key, 15 * 60 + 40), kind: 'drift', dayKey: key })
+        memory.push({ id: seedRowId(), ts: tsAtMin(key, 15 * 60 + 40), kind: 'drift', dayKey: key })
       }
       memory.push({
-        id: uid(),
+        id: seedRowId(),
         ts: tsAt(key, 21),
         kind: d === 2 && w === 1 ? 'rest_skipped' : 'rest_kept',
         dayKey: key,
