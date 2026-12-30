@@ -527,9 +527,6 @@ const WRITES = [
     it; the writer's writes tell the followers to read storage again. The
     brain outbox writes its ledger through its own connection: `ready` below
     stands it still while following, and persistMemory sends it nothing. */
-/** What a write door answers when it did not write: the tab follows, its
-    doors shut, or storage refused it because the seat moved. */
-const REFUSED = Symbol('refused')
 /** The store's writes, and whether the seat refused one. */
 type SeatedWrites<T> = T & {
   /** Whether the write that carried `row` (its first argument) was refused:
@@ -543,33 +540,39 @@ type SeatedWrites<T> = T & {
 /** the rows of the writes the seat refused */
 const refusedRows = new WeakSet<object>()
 function writerOnly<T extends object>(port: T): SeatedWrites<T> {
-  const write = async (key: string, args: unknown[]): Promise<unknown> => {
+  /* one .then over the port's own promise, no async layers: a write
+     settles, and a failure reaches its caller (PERF 3's writeAllNext), in
+     the turns it takes without the seat */
+  const write = (key: string, args: unknown[]): Promise<unknown> => {
+    /* a refused write answers as written (undefined), its row marked */
     const refuse = () => {
       if (typeof args[0] === 'object' && args[0] !== null) refusedRows.add(args[0])
-      return REFUSED
+      return undefined
     }
-    if (following || !doorsOpen) return refuse()
+    if (following || !doorsOpen) return Promise.resolve(refuse())
     const owners = ownersWrite()
-    let wrote: unknown
+    let p: Promise<unknown>
     try {
-      wrote = await (port as Record<string, (...a: unknown[]) => Promise<unknown>>)[key](...args)
+      p = (port as Record<string, (...a: unknown[]) => Promise<unknown>>)[key](...args)
     } catch (err) {
-      if (!seatMovedError(err)) throw err
-      seatMovedUnder(owners)
-      return refuse()
+      p = Promise.reject(err)
     }
-    seat?.changed()
-    return wrote
+    return p.then(
+      (wrote) => {
+        seat?.changed()
+        return wrote
+      },
+      (err: unknown) => {
+        if (!seatMovedError(err)) throw err
+        seatMovedUnder(owners)
+        return refuse()
+      }
+    )
   }
   const out = { ...port } as Record<string, unknown>
-  for (const key of WRITES) {
-    if (typeof out[key] !== 'function') continue
-    /* what the write answers (importJson: the rows it kept aside) */
-    out[key] = async (...args: unknown[]) => {
-      const wrote = await write(key, args)
-      return wrote === REFUSED ? undefined : wrote
-    }
-  }
+  /* what the write answers (importJson: the rows it kept aside) */
+  for (const key of WRITES)
+    if (typeof out[key] === 'function') out[key] = (...args: unknown[]) => write(key, args)
   out.refused = (row: object) => refusedRows.has(row)
   return out as SeatedWrites<T>
 }
