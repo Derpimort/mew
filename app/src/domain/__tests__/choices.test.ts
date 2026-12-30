@@ -181,17 +181,19 @@ describe('typedChipLabel (#139)', () => {
 /* Task 92: a tick can ask the same again while an older card still waits (the
    right-size ask comes back after its cooldown). The newest card is the live
    one; an older card with the same ask has its actions inert, in the log and
-   in the store's nudgeAction, so the same action is never offered twice. */
+   in the store's nudgeAction, so the same action is never offered twice.
+   "Newer" is a later ts: a start reads the chat back from storage, where two
+   cards of one millisecond can come back in either order. */
 describe('a nudge card asked again (task 92)', () => {
   const RIGHT_SIZE = [
     { id: 'rightsize', label: 'Right-size it', kind: 'primary' as const },
     { id: 'keep', label: 'Keep as is', kind: 'secondary' as const },
   ]
-  const card = (id: string, over: Partial<ChatMessage> = {}): ChatMessage => ({
+  const card = (id: string, ts: number, over: Partial<ChatMessage> = {}): ChatMessage => ({
     id,
     role: 'nudge',
     body: 'you have planned 7 hours of deep work thursday',
-    ts: 3,
+    ts,
     nudgeType: 'right-size',
     actions: RIGHT_SIZE,
     payload: { dayKey: '2026-06-11' },
@@ -199,7 +201,7 @@ describe('a nudge card asked again (task 92)', () => {
   })
 
   it('the same kind about the same thing: the older card is asked again, the newest is live', () => {
-    const chat = [card('n1'), user('u1'), mew('m1'), card('n2')]
+    const chat = [card('n1', 10), user('u1'), mew('m1'), card('n2', 20)]
     expect([...nudgesAskedAgain(chat)]).toEqual(['n1'])
     expect(nudgeAskedAgain(chat, 'n1')).toBe(true)
     expect(nudgeAskedAgain(chat, 'n2')).toBe(false)
@@ -207,30 +209,53 @@ describe('a nudge card asked again (task 92)', () => {
 
   it('three of one ask: all but the newest; the payload’s key order does not matter', () => {
     const chat = [
-      card('n1', { payload: { dayKey: '2026-06-11', extra: 1 } }),
-      card('n2', { payload: { extra: 1, dayKey: '2026-06-11' } }),
-      card('n3', { payload: { dayKey: '2026-06-11', extra: 1 } }),
+      card('n1', 10, { payload: { dayKey: '2026-06-11', extra: 1 } }),
+      card('n2', 20, { payload: { extra: 1, dayKey: '2026-06-11' } }),
+      card('n3', 30, { payload: { dayKey: '2026-06-11', extra: 1 } }),
     ]
     expect([...nudgesAskedAgain(chat)].sort()).toEqual(['n1', 'n2'])
   })
 
+  it('newer is a later time, not a later place: read back out of order, the older is still the one', () => {
+    const chat = [card('n2', 20), card('n1', 10)]
+    expect([...nudgesAskedAgain(chat)]).toEqual(['n1'])
+    expect(nudgeAskedAgain(chat, 'n1')).toBe(true)
+    expect(nudgeAskedAgain(chat, 'n2')).toBe(false)
+  })
+
+  it('two cards of one millisecond: neither is asked again, in either order', () => {
+    for (const chat of [
+      [card('n1', 10), card('n2', 10)],
+      [card('n2', 10), card('n1', 10)],
+    ]) {
+      expect(nudgesAskedAgain(chat).size).toBe(0)
+      expect(nudgeAskedAgain(chat, 'n1')).toBe(false)
+      expect(nudgeAskedAgain(chat, 'n2')).toBe(false)
+    }
+  })
+
   it('a newer card that was answered still asks it again', () => {
-    const chat = [card('n1'), card('n2', { resolved: 'Keep as is' })]
+    const chat = [card('n1', 10), card('n2', 20, { resolved: 'Keep as is' })]
     expect(nudgeAskedAgain(chat, 'n1')).toBe(true)
   })
 
-  it('another day, another kind or other actions is another ask: both stay live', () => {
+  it('another day, another kind or other actions is another ask: all stay live', () => {
     const chat = [
-      card('n1'),
-      card('n2', { payload: { dayKey: '2026-06-12' } }),
-      card('n3', { nudgeType: 'drift' }),
-      card('n4', { actions: [RIGHT_SIZE[1]] }),
+      card('n1', 10),
+      card('n2', 20, { payload: { dayKey: '2026-06-12' } }),
+      card('n3', 30, { nudgeType: 'drift' }),
+      card('n4', 40, { actions: [RIGHT_SIZE[1]] }),
     ]
     expect(nudgesAskedAgain(chat).size).toBe(0)
   })
 
   it('a card with no actions asks nothing; other rows and an unknown id are never asked again', () => {
-    const chat = [card('n1', { actions: [] }), card('n2', { actions: [] }), mew('m1'), user('u1')]
+    const chat = [
+      card('n1', 10, { actions: [] }),
+      card('n2', 20, { actions: [] }),
+      mew('m1'),
+      user('u1'),
+    ]
     expect(nudgesAskedAgain(chat).size).toBe(0)
     expect(nudgeAskedAgain(chat, 'm1')).toBe(false)
     expect(nudgeAskedAgain(chat, 'nope')).toBe(false)

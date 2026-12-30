@@ -72,7 +72,10 @@ export function scenariosActive(chat: ChatMessage[], msg: ChatMessage): boolean 
    words, and its actions go inert, so the same action is never offered twice.
    The same ask is the same kind of nudge about the same thing, with the same
    actions: its type, its whole payload and its action ids. A card with no
-   actions asks nothing. Shared by the store's nudgeAction guard and the log. */
+   actions asks nothing. "Newer" is a later time, not a later place in the
+   chat: a start reads the chat back from storage, and two cards made in the
+   same millisecond can come back in either order, so a tie makes neither card
+   inert. Shared by the store's nudgeAction guard and the log. */
 
 /** The ask a nudge card makes, or null for any other row. */
 function nudgeAsk(m: ChatMessage): string | null {
@@ -84,26 +87,26 @@ function nudgeAsk(m: ChatMessage): string | null {
   return JSON.stringify([m.nudgeType, fields, m.actions.map((a) => a.id)])
 }
 
-/** The ids of the nudge cards that a newer card in the chat asks again: one pass. */
+/** The ids of the nudge cards that a later card in the chat asks again: two passes. */
 export function nudgesAskedAgain(chat: readonly ChatMessage[]): ReadonlySet<string> {
-  const seen = new Set<string>()
+  const latest = new Map<string, number>()
+  const asks = chat.map(nudgeAsk)
+  asks.forEach((ask, i) => {
+    if (ask != null) latest.set(ask, Math.max(latest.get(ask) ?? -Infinity, chat[i].ts))
+  })
   const again = new Set<string>()
-  for (let i = chat.length - 1; i >= 0; i--) {
-    const ask = nudgeAsk(chat[i])
-    if (ask == null) continue
-    if (seen.has(ask)) again.add(chat[i].id)
-    else seen.add(ask)
-  }
+  asks.forEach((ask, i) => {
+    if (ask != null && chat[i].ts < latest.get(ask)!) again.add(chat[i].id)
+  })
   return again
 }
 
-/** True when a newer card in the chat asks what this nudge card asks. */
+/** True when a later card in the chat asks what this nudge card asks. */
 export function nudgeAskedAgain(chat: readonly ChatMessage[], msgId: string): boolean {
-  const idx = chat.findIndex((m) => m.id === msgId)
-  const ask = idx < 0 ? null : nudgeAsk(chat[idx])
+  const msg = chat.find((m) => m.id === msgId)
+  const ask = msg ? nudgeAsk(msg) : null
   if (ask == null) return false
-  for (let i = idx + 1; i < chat.length; i++) if (nudgeAsk(chat[i]) === ask) return true
-  return false
+  return chat.some((m) => m.ts > msg!.ts && nudgeAsk(m) === ask)
 }
 
 /* ── a remove ask answered in words (#131) ─────────────────────────────

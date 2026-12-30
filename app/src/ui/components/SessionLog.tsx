@@ -34,6 +34,7 @@ import { safeHref } from './markdownParser'
 import { streamAnnouncement } from './sessionAnnounce'
 import { cardCase } from './cardCase'
 import { nudgeSubject } from './nudgeSubject'
+import { CHAT_INPUT_ID } from './chatInputId'
 import { focusAfterTap } from './focusAfterTap'
 import {
   PAGE,
@@ -52,9 +53,6 @@ const STICK_THRESHOLD = 80
 /** id the prompt's aria-describedby points at, so a screen reader reads the
     ⌘K / shift+↵ hint line after the textarea's own label. */
 const PROMPT_HINTS_ID = 'prompt-hints'
-/** the chat input's id: the page's skip link goes to it (task 92) */
-export const CHAT_INPUT_ID = 'chat-input'
-
 /* The plan-mode scenario picker is lazy (#340): its cards + strip geometry only
    render when a mew message carries `scenarios` (plan mode), so they stay off
    the entry chunk and out of every keyless/no-plan session. Mounted only inside
