@@ -554,6 +554,12 @@ export interface Settings {
       (default 17:30). The engine owns the once-per-day key; the quiet-hours
       queue owns delivery timing. */
   briefMin: number
+  /** Task 104, as ruled: the brief time came from the owner's tap on MEW's
+      offer, so the brief comes at that minute through quiet hours, which
+      still hold every other nudge. Absent or false: it waits with the rest. */
+  briefThroughQuiet?: boolean
+  /** Task 104: MEW offered once to bring the brief to the owner's day start. */
+  briefTimeOffered?: boolean
   wrapMin: number
   /** The weekly planning ritual's time (#304), minutes from midnight: Sunday
       at this time MEW posts one shaping invite per ISO week (default 17:00 —

@@ -3919,6 +3919,55 @@ export const useMew = create<MewState>((set, get) => {
   const detachExternal = (blocks: Block[], id: string): Block[] =>
     blocks.map((b) => (b.id === id ? ownCopy(b) : b))
 
+  /* task 104: the owner's day starts before the morning brief: MEW offers
+     once, in chat, to bring the brief to that start. A system offer: the tap
+     sets the time, and "keep" leaves it */
+  function offerBriefTime() {
+    const s = get()
+    if (!s.hydrated || s.settings.briefTimeOffered) return
+    const start = plannableOf(s.settings).startMin
+    if (start >= s.settings.briefMin) return
+    const at = fmtTime(start)
+    post([
+      {
+        id: uid(),
+        role: 'nudge',
+        body: `Your day starts at ${at}: bring the morning brief to ${at} too?`,
+        ts: nowFn(),
+        nudgeType: 'brief-time',
+        nudgeLabel: 'morning brief',
+        actions: [
+          { id: 'bring', label: `bring it to ${at}`, kind: 'primary' },
+          { id: 'keep', label: `keep ${fmtTime(s.settings.briefMin)}`, kind: 'secondary' },
+        ],
+        payload: { startMin: start },
+      },
+    ])
+    get().updateSettings({ briefTimeOffered: true })
+  }
+
+  /** The brief brought to `startMin` by the owner's tap: it comes at that
+      minute through quiet hours, and the reply says both facts, with one chip
+      that puts it back with the rest (ruled). */
+  function bringBriefTo(startMin: number) {
+    get().updateSettings({ briefMin: startMin, briefThroughQuiet: true })
+    const q = get().settings.quietHours
+    const quiet = inQuietHours(startMin, q)
+    post([
+      {
+        id: uid(),
+        role: 'nudge',
+        body: `Your morning brief comes at ${fmtTime(startMin)}.${quiet ? ` Quiet hours still hold everything else until ${fmtTime(q.endMin)}.` : ''}`,
+        ts: nowFn(),
+        nudgeType: 'brief-time',
+        nudgeLabel: 'morning brief',
+        actions: quiet
+          ? [{ id: 'hold', label: 'hold it until quiet hours end', kind: 'secondary' }]
+          : [],
+      },
+    ])
+  }
+
   /* desktop self-update: the shell stages the download and announces it;
      MEW offers a restart in chat and installs only on accept — an update
      never restarts a running week by itself. The shell can announce before
@@ -7248,7 +7297,10 @@ export const useMew = create<MewState>((set, get) => {
     for (const n of fired) {
       markFired(n, s.nowMs)
       const msg = nudgeMsg(n)
-      if (inQuietHours(nowMin, s.settings.quietHours)) {
+      /* task 104, as ruled: a brief time the owner picked by tapping MEW's
+         offer comes at its minute; quiet hours hold every other nudge */
+      const ownersBrief = n.type === 'morning-brief' && s.settings.briefThroughQuiet === true
+      if (inQuietHours(nowMin, s.settings.quietHours) && !ownersBrief) {
         set((st) => ({ queuedNudges: [...st.queuedNudges, msg] }))
       } else {
         post([msg], { mirror: s.settings.browserMirror })
@@ -11386,6 +11438,20 @@ export const useMew = create<MewState>((set, get) => {
             })
           break
         }
+        /* task 104: the brief-time offer is a system offer, not an engine nudge */
+        case 'brief-time:bring':
+          bringBriefTo(Number(payload.startMin))
+          break
+        case 'brief-time:keep':
+          break
+        case 'brief-time:hold':
+          get().updateSettings({ briefThroughQuiet: false })
+          post([
+            mewMsg(
+              `Your morning brief waits with the rest until quiet hours end at ${fmtTime(get().settings.quietHours.endMin)}.`
+            ),
+          ])
+          break
         case 'update:later':
           /* "later" defers the staged update — a pure dismissal, no restore, no
              outcome stats (update is a system offer, not an engine nudge) */
@@ -12170,6 +12236,8 @@ export const useMew = create<MewState>((set, get) => {
       const settings = { ...get().settings, ...patch }
       set({ settings })
       persistSettings(settings)
+      /* task 104: a day start before the brief: MEW offers once to bring it there */
+      if ('plannableHours' in patch) offerBriefTime()
       /* flipping the brain choice is a connect: the now-effective brain
          (opt-in on, or the sidecar it falls back to) gets its offer (#249).
          URL/token edits alone don't trigger — a half-typed endpoint must not
