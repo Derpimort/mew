@@ -137,6 +137,11 @@ export function createAiAdapter(spec: AiAdapterSpec): ModelPort {
       exec: ToolExecutor,
       signal?: AbortSignal
     ): AsyncIterable<ConverseChunk> {
+      /* Whether a MEW tool ran this turn: a rerun after that could repeat a
+         change, so the search refusal below reruns only a turn that has
+         neither acted nor streamed. The adapter sees every tool the same way,
+         so a read counts too. */
+      let acted = false
       /* One run of the turn, with or without the provider's search tool. */
       const run = async function* (search: Tool | null): AsyncGenerator<ConverseChunk> {
         /* MEW tools → SDK tools. `execute` runs in-browser and calls the store
@@ -152,7 +157,10 @@ export function createAiAdapter(spec: AiAdapterSpec): ModelPort {
             tool({
               description: t.description,
               inputSchema: jsonSchema(t.parameters as Parameters<typeof jsonSchema>[0]),
-              execute: (args: unknown) => runTool(t.name, args, exec),
+              execute: (args: unknown) => {
+                acted = true
+                return runTool(t.name, args, exec)
+              },
               ...(spec.planAccess
                 ? {
                     providerOptions: {
@@ -423,11 +431,13 @@ export function createAiAdapter(spec: AiAdapterSpec): ModelPort {
       }
 
       /* PLANNER 4: a provider can turn the search tool away (an organization
-         whose admin has web search switched off answers with a 400). When it
-         does before anything streamed, the turn runs once more with MEW's own
-         tools, search stays off for this key for the session, and the reply
-         says so once, with where to switch it on. Any other failure, or one
-         after the reply began, keeps its usual path through the store's chain. */
+         whose admin has web search switched off answers with a 400). Search
+         then stays off for this key for the session, and the reply says so
+         once. Before MEW acted or anything streamed, the turn runs once more
+         with MEW's own tools. After that, the turn ends where it stands, and
+         the line says everything above went through: a rerun could repeat a
+         change. Any other failure keeps its usual path through the store's
+         chain. */
       const search = searchToolFor(spec)
       let streamed = false
       try {
@@ -436,9 +446,15 @@ export function createAiAdapter(spec: AiAdapterSpec): ModelPort {
           yield chunk
         }
       } catch (e) {
-        if (!search || streamed || signal?.aborted || !isSearchRefusal(e)) throw e
-        noteSearchRefused(spec)
-        logger.debug('model/search-refused', { provider: spec.provider })
+        if (!search || signal?.aborted || !isSearchRefusal(e)) throw e
+        noteSearchRefused(spec, e)
+        logger.debug('model/search-refused', { provider: spec.provider, acted, streamed })
+        if (acted || streamed) {
+          /* after tool cards alone, the line opens its own row */
+          const line = searchRefusalNotice(spec, true)
+          yield streamed ? line : line.trimStart()
+          return
+        }
         yield* run(null)
       }
       const notice = searchRefusalNotice(spec)

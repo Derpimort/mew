@@ -353,6 +353,50 @@ describe('a provider that turns the search tool away', () => {
     expect(textOf(next.chunks)).toBe('Shorter blocks suit most people.')
   })
 
+  it('after a MEW tool ran, a search 400 ends the turn there: no rerun, one honest line', async () => {
+    /* step 1 runs MEW's list_blocks; step 2's request comes back refused. A
+       rerun could repeat what step 1 did, so the turn stops where it stands. */
+    const captured = captureFetch((n) =>
+      n === 1 ? anthropicSse(searchTurn(0, 'a')) : anthropicRefusal()
+    )
+    const spec = ANTHROPIC('claude-sonnet-5', { webResearch: true })
+    const first = await run(spec)
+    expect(first.err).toBeNull()
+    expect(captured).toHaveLength(2)
+    expect(searchOf(captured[1])).toBeDefined()
+    const said = textOf(first.chunks)
+    expect(said).toBe(
+      "(Everything above went through. Anthropic turned web search away for this key partway through, so I stopped there. Ask again and I answer from what I know and MEW's evidence table. An admin can switch web search on in the Claude Console under Settings → Capabilities; MEW tries web search again the next time you open the app.)"
+    )
+    /* the next turn asks without the tool, quietly */
+    captured.length = 0
+    captureFetch(() => anthropicSse(textTurn('Shorter blocks suit most people.')))
+    const next = await run(spec)
+    expect(textOf(next.chunks)).toBe('Shorter blocks suit most people.')
+  })
+
+  it('a search 400 that says nothing of a switch: the rerun line leaves the admin out', async () => {
+    const captured = captureFetch((n) =>
+      n === 1
+        ? new Response(
+            JSON.stringify({
+              type: 'error',
+              error: {
+                type: 'invalid_request_error',
+                message: 'Invalid encrypted_content in web_search_tool_result block.',
+              },
+            }),
+            { status: 400, headers: { 'content-type': 'application/json' } }
+          )
+        : anthropicSse(textTurn('Shorter blocks suit most people.'))
+    )
+    const said = textOf((await run(ANTHROPIC('claude-sonnet-5', { webResearch: true }))).chunks)
+    expect(captured).toHaveLength(2)
+    expect(said).toContain('Anthropic turned web search away for this key, so I answered')
+    expect(said).toContain('MEW tries web search again the next time you open the app.)')
+    expect(said).not.toContain('admin')
+  })
+
   it('any other 400 keeps its usual path: one request, the error to the store, search kept', async () => {
     const captured = captureFetch(reject400)
     const spec = ANTHROPIC('claude-sonnet-5', { webResearch: true })
@@ -387,6 +431,9 @@ describe('the guidance and the Settings line', () => {
       expect(line.match(NEGATION)).toBeNull()
       expect(searchRefusalNotice(spec)).toBe('')
     }
+    resetSearchRefusals()
+    noteSearchRefused(ANTHROPIC())
+    expect(searchRefusalNotice(ANTHROPIC(), true).match(NEGATION)).toBeNull()
     expect(RESEARCH_GUIDANCE).toContain('Keep names, calendar details and private notes inside MEW')
     expect(RESEARCH_GUIDANCE).toContain('several trials agree')
   })
@@ -414,7 +461,7 @@ describe('the guidance and the Settings line', () => {
     expect(
       webResearchNote({ ...keyed, remoteProvider: 'openai', modelAccess: 'plan' as const })
     ).toBe(
-      "With your ChatGPT plan, research questions get answers from MEW's built-in evidence table. An OpenAI key adds live, cited web search."
+      "With your ChatGPT plan, research questions get answers from MEW's built-in evidence table. Switch to your OpenAI key for live, cited web search."
     )
   })
 

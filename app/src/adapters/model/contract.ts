@@ -175,7 +175,7 @@ export function webResearchNote(
     return `Your local model answers research questions from ${table}. Use an Anthropic or OpenAI key for live, cited web search.`
   /* the ChatGPT plan's transport (#241) runs MEW's tools only */
   if (s.remoteProvider === 'openai' && s.modelAccess === 'plan')
-    return `With your ChatGPT plan, research questions get answers from ${table}. An OpenAI key adds live, cited web search.`
+    return `With your ChatGPT plan, research questions get answers from ${table}. Switch to your OpenAI key for live, cited web search.`
   const openai = s.remoteProvider === 'openai'
   const name = openai ? 'OpenAI' : 'Anthropic'
   const key = (openai ? s.openaiKey : s.anthropicKey).trim()

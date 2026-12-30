@@ -39,7 +39,7 @@ export const EVIDENCE: readonly EvidenceEntry[] = [
       /\b(?:90|ninety)[\s-]*min\w*|\bpomodoro\b|\b52\s*\/\s*17\b|\bultradian\b|\bfocus(?:ed)?\s+(?:blocks?|sessions?|time|stretch\w*)|\bdeep[\s-]work\b|\bhow long\b[^?]*\b(?:focus|concentrate)\b|\b(?:context|task)[\s-]switch\w*|\bmultitask\w*/i,
     advice: 'Keep focus in one unbroken stretch, sized to the work.',
     finding:
-      'Switching away from an unfinished task leaves part of your attention on it, and the next task suffers.',
+      'Finishing a task before you switch keeps your full attention for the next one; switching mid-task leaves part of it behind.',
     strength: 'two lab experiments agree',
     caveat:
       'Set lengths like 90 minutes, 52/17 or Pomodoro are rules of thumb, so pick the length the task needs and keep it whole.',

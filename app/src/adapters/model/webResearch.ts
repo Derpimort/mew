@@ -44,7 +44,7 @@ export const MAX_SOURCES = 5
    every turn (selectAdapters), so the session's answer lives here, beside the
    spec's own `hostedSearch` flag that `searchOn` reads. A new key, or the
    next launch, asks the provider again. */
-const refused = new Map<string, { told: boolean }>()
+const refused = new Map<string, { told: boolean; switchedOff: boolean }>()
 const keyOf = (spec: AiAdapterSpec) =>
   spec.provider === 'ollama' ? spec.provider : `${spec.provider}:${spec.apiKey.slice(-8)}`
 
@@ -70,24 +70,35 @@ export function isSearchRefusal(e: unknown): boolean {
   return /web[\s_-]?search/i.test(`${e.message} ${e.responseBody ?? ''}`)
 }
 
-/** Remember the refusal for this key until the app next opens. */
-export function noteSearchRefused(spec: AiAdapterSpec): void {
-  if (!refused.has(keyOf(spec))) refused.set(keyOf(spec), { told: false })
+/** Remember the refusal for this key until the app next opens, and whether
+    the provider said web search is switched off for it ("not enabled"), the
+    one case an admin's setting answers. */
+export function noteSearchRefused(spec: AiAdapterSpec, e?: unknown): void {
+  if (refused.has(keyOf(spec))) return
+  const said = APICallError.isInstance(e) ? `${e.message} ${e.responseBody ?? ''}` : ''
+  refused.set(keyOf(spec), { told: false, switchedOff: /\bnot enabled\b/i.test(said) })
 }
 
 /** The line that tells the owner, once per refusal, that this key answers
-    from MEW's own knowledge and where web search can be switched on; empty
-    once said, and for a key the provider kept the tool for. */
-export function searchRefusalNotice(spec: AiAdapterSpec): string {
+    from MEW's own knowledge; where web search can be switched on joins it
+    when the provider said it is switched off. `partway`: the refusal came
+    after MEW acted or the reply began, so the turn ends there, and the line
+    says what stands and what to do next. Empty once said, and for a key the
+    provider kept the tool for. */
+export function searchRefusalNotice(spec: AiAdapterSpec, partway = false): string {
   const r = refused.get(keyOf(spec))
   if (!r || r.told) return ''
   r.told = true
-  const where =
-    spec.provider === 'anthropic'
-      ? 'An admin can switch web search on in the Claude Console under Settings → Capabilities'
-      : "Web search for this key follows your OpenAI organization's settings"
+  const where = !r.switchedOff
+    ? ''
+    : spec.provider === 'anthropic'
+      ? 'An admin can switch web search on in the Claude Console under Settings → Capabilities; '
+      : "Web search for this key follows your OpenAI organization's settings; "
   const who = spec.provider === 'anthropic' ? 'Anthropic' : 'OpenAI'
-  return `\n\n(${who} turned web search away for this key, so I answered from what I know and MEW's evidence table. ${where}; MEW tries it again the next time you open the app.)`
+  const again = `${where}MEW tries web search again the next time you open the app.`
+  return partway
+    ? `\n\n(Everything above went through. ${who} turned web search away for this key partway through, so I stopped there. Ask again and I answer from what I know and MEW's evidence table. ${again})`
+    : `\n\n(${who} turned web search away for this key, so I answered from what I know and MEW's evidence table. ${again})`
 }
 
 /** Test seam: forget this session's refusals. */
