@@ -7654,12 +7654,75 @@ export const useMew = create<MewState>((set, get) => {
     return `Marked ${base} done — that's a mew, ${spell(live.mewsToday)} today.${tail}`
   }
 
+  /* task 88, review r1 push 5: a description by its day and time ("reopen
+     the one at 9", "the block on monday", parse.ts's DONE_PICK) picks among
+     this week's done blocks, the most recent day first; two ask which, by
+     name and day. An open block there says so, and otherwise MEW asks */
+  function pickDoneByPin(
+    args: UncompleteArgs,
+    todayKey: string
+  ): { block: Block } | { reply: string } {
+    const s = get()
+    const days = weekKeys(new Date(s.nowMs))
+    const onDay = args.fromDayOffset != null ? addDaysKey(todayKey, args.fromDayOffset) : null
+    const atMin = args.at ? parseTimeValue(args.at) : null
+    const fits = (b: Block) =>
+      days.includes(b.dayKey) &&
+      (onDay == null || b.dayKey === onDay) &&
+      (atMin == null || b.startMin === atMin)
+    const done = s.blocks
+      .filter((b) => b.status === 'done' && fits(b))
+      .sort((a, b) => b.dayKey.localeCompare(a.dayKey) || a.startMin - b.startMin)
+    if (done.length === 1) return { block: done[0] }
+    const dayName = (k: string) => (k === todayKey ? 'today' : fmtDowLong(k))
+    const where =
+      (onDay == null ? '' : onDay === todayKey ? ' today' : ` on ${fmtDowLong(onDay)}`) +
+      (atMin == null ? '' : ` at ${fmtTime(atMin)}`) +
+      (onDay == null ? ' this week' : '')
+    if (done.length) {
+      const name = (b: Block) =>
+        [
+          baseOf(b.title),
+          ...(onDay == null ? [dayName(b.dayKey)] : []),
+          ...(atMin == null ? [fmtTime(b.startMin)] : []),
+        ].join(' ')
+      const names = done.map(name)
+      const tail =
+        names.length === 2
+          ? `${names[0]} or ${names[1]}`
+          : `${names.slice(0, -1).join(', ')}, or ${names[names.length - 1]}`
+      const pin = (b: Block) => (b.dayKey === todayKey ? ' today' : ` on ${fmtDowLong(b.dayKey)}`)
+      return {
+        reply: postChoices(
+          `${spell(done.length)} done blocks${where} — ${tail}? Which one?`,
+          done.slice(0, 5).map((b) => ({
+            label: name(b),
+            reply: `reopen ${baseOf(b.title)}${pin(b)} at ${fmtTime(b.startMin)}`,
+          }))
+        ),
+      }
+    }
+    const open = s.blocks.filter((b) => b.status === 'open' && fits(b))
+    if (open.length === 1)
+      return { reply: `${baseOf(open[0].title)} is open already, so everything stays as it is.` }
+    return { reply: `I'm looking for a done block${where} — name it, and I'll open it again.` }
+  }
+
   /* task 88: "not done with the deck", "reopen the deck": the named done block
      opens again (the same args as complete) */
   function execUncomplete(args: UncompleteArgs): string {
     const { query, at } = args
     const s = get()
     const todayKey = dayKey(new Date(s.nowMs))
+    /* parse.ts's DONE_PICK: a description by day and time, read before the
+       referent resolver, which only knows pointers */
+    if (query === '@done') {
+      const pick = pickDoneByPin(args, todayKey)
+      if ('reply' in pick) return pick.reply
+      noteReferentId(pick.block.id)
+      reopenDone(pick.block)
+      return reopenedLine(pick.block)
+    }
     const res = resolveTarget(query, 'complete')
     if ('reply' in res) return res.reply
     let target: Block | undefined

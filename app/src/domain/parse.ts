@@ -734,6 +734,14 @@ function pluralQuery(phrase: string): string | null {
   return PLURAL_POINTER.test(p) ? PLURAL_REFERENT : null
 }
 
+/** Done-pick sentinel (task 88, review r1 on #345): "the one", "the block"
+    and "the thing" describe, and a day or a time after them is the
+    description ("reopen the one at 9", "the block on monday", "the 9am
+    one"). The reopen picks among this week's done blocks by that day and
+    time (the intent's `fromDayOffset` and `at`), or asks. */
+export const DONE_PICK = '@done'
+const DESCRIPTIVE_HEAD = /^(?:the|that|this)\s+(?:one|block|thing)$/i
+
 const DEICTIC =
   /^(it|that|this|that one|this one|the one|the block|the thing|it again|the same( one)?|the last (one|thing)( i (added|made|placed|created|did))?|the (one|thing) i just (added|made|placed|created|did))$/i
 const NEXT_ONE = /^(my |the )?next( (block|one|thing|task|up|meeting|event))?$/i
@@ -1662,14 +1670,34 @@ function parseCommandInner(text: string, now: Date): ScheduleIntent {
        pointer is read after each thing that comes off the line, the day
        (review r1 Y1) and then the time (push 4): "reopen it on monday at 9"
        is the block "it" points to, which knows its own day and time. Them,
-       these and those point to more than one, so they ask which */
+       these and those point to more than one, so they ask which. Only it,
+       that and this point (push 5): "the one at 9", "the block on monday"
+       and "the 9am one" are descriptions, a DONE_PICK by their day and time */
     const day = reopenDayPin(undoneM[1], now)
     const named =
       day == null
         ? undoneM[1]
         : stripRemoveDayPhrases(undoneM[1]).replace(/\b(?:today|yesterday|tomorrow)\b/g, ' ')
     const { at, rest } = extractTargetAt(named)
-    const refQ = referentQuery(named) ?? referentQuery(rest) ?? pluralQuery(rest)
+    const whole = referentQuery(named)
+    const atRef = whole?.match(/^@at:(\d+)$/)
+    const head = rest
+      .trim()
+      .replace(/^please\s+/i, '')
+      .replace(/[?.!]+$/, '')
+      .trim()
+    if (atRef || ((at || day != null) && DESCRIPTIVE_HEAD.test(head))) {
+      const min = atRef ? Number(atRef[1]) : null
+      const pinAt =
+        min != null ? `${Math.floor(min / 60)}:${String(min % 60).padStart(2, '0')}` : at
+      return {
+        kind: 'uncomplete',
+        query: DONE_PICK,
+        ...(pinAt ? { at: pinAt } : {}),
+        ...(day != null ? { fromDayOffset: day } : {}),
+      }
+    }
+    const refQ = whole ?? referentQuery(rest) ?? pluralQuery(rest)
     const query = refQ ?? cleanTitle(rest)
     if (query)
       return {
