@@ -79,6 +79,7 @@ describe('mergeRun — one block, or exactly why not', () => {
       startMin: 9 * 60,
       endMin: 12 * 60,
       merged: { ...bs[0], startMin: 9 * 60, endMin: 12 * 60 },
+      over: [],
     })
   })
 
@@ -157,14 +158,23 @@ describe('mergeRun — one block, or exactly why not', () => {
       'a done block',
       block({ id: 'x', title: 'Email', startMin: 10 * 60, endMin: 10 * 60 + 30, status: 'done' }),
     ],
-  ])('%s in the span stops it, and is named as the blocker', (_what, between) => {
-    const bs = [block({ id: 'a' }), between, block({ id: 'b', startMin: 11 * 60, endMin: 12 * 60 })]
-    expect(mergeRun(bs, ['a', 'b'])).toMatchObject({
-      ok: false,
-      reason: 'blocked',
-      blockers: [between],
-    })
-  })
+  ])(
+    'PLANNER 1c: %s in the span stays where it is, the merge lands over it, and `over` names it',
+    (_what, between) => {
+      const bs = [
+        block({ id: 'a' }),
+        between,
+        block({ id: 'b', startMin: 11 * 60, endMin: 12 * 60 }),
+      ]
+      expect(mergeRun(bs, ['a', 'b'])).toMatchObject({
+        ok: true,
+        removeIds: ['b'],
+        startMin: 9 * 60,
+        endMin: 12 * 60,
+        over: [between],
+      })
+    }
+  )
 
   it('a background block or an all-day label in the span holds no slot, so the merge goes ahead', () => {
     const bs = [
@@ -179,11 +189,25 @@ describe('mergeRun — one block, or exactly why not', () => {
       block({ id: 'hol', title: 'Holiday', startMin: 0, endMin: 0, allDay: true }),
       block({ id: 'b', startMin: 11 * 60, endMin: 12 * 60 }),
     ]
-    expect(mergeRun(bs, ['a', 'b'])).toMatchObject({ ok: true, endMin: 12 * 60 })
+    expect(mergeRun(bs, ['a', 'b'])).toMatchObject({ ok: true, endMin: 12 * 60, over: [] })
+  })
+
+  it("PLANNER 1c: a calendar part joins as MEW's own copy: the merged block carries no calendar link", () => {
+    const cal = { calId: 'c', eventId: 'e' }
+    const first = mergeRun(
+      [block({ id: 'a', external: cal }), block({ id: 'b', startMin: 10 * 60, endMin: 11 * 60 })],
+      ['a', 'b']
+    )
+    expect(first).toMatchObject({ ok: true, keep: { id: 'a' }, endMin: 11 * 60 })
+    expect(first.ok && 'external' in first.merged).toBe(false)
+    const second = mergeRun(
+      [block({ id: 'a' }), block({ id: 'b', startMin: 10 * 60, endMin: 11 * 60, external: cal })],
+      ['a', 'b']
+    )
+    expect(second).toMatchObject({ ok: true, keep: { id: 'a' }, removeIds: ['b'] })
   })
 
   it.each([
-    ['external', { external: { calId: 'c', eventId: 'e' } }],
     ['done', { status: 'done' as const }],
     ['series', { recurringBlockId: 's1', rrule: { freq: 'WEEKLY' as const, interval: 1 } }],
     ['tags', { tag: 'private' as const }],

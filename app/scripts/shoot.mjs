@@ -1129,5 +1129,52 @@ phase = 'memory-console-empty'
   console.log('memory console: populated rows asserted; empty state honest')
 }
 
+/* 7 · cited web research (PLANNER 4, #260), keyless: the Settings row under
+   Privacy & model (on by default; with no key its line points to the
+   evidence table), then a research question the evidence table answers, with
+   its strength in words and a sources row under the reply. Last, so the chat
+   it adds reaches no canon shot. */
+phase = 'web-research'
+{
+  const row = page.locator('.set-row', {
+    has: page.locator('.rt', { hasText: /^Web research$/ }),
+  })
+  await row.scrollIntoViewIfNeeded()
+  assert(
+    /MEW's built-in evidence table/.test((await row.textContent()) ?? ''),
+    'keyless, the Web research row must point to the evidence table'
+  )
+  assert(
+    (await row.locator('[role="switch"]').getAttribute('aria-checked')) === 'true',
+    'web research must ship on by default'
+  )
+  await row.screenshot({ path: `${outDir}/17-web-research-row.png` }) // gitignored — proof
+  await page.click('button.navlink.gold:has-text("back to your week")')
+  await page.waitForSelector('.seg2')
+  await page.fill(composer, 'is a 90-minute focus block better?')
+  await page.press(composer, 'Enter')
+  const sources = page.locator('.cm.sources').last()
+  await sources.waitFor({ timeout: 4000 })
+  assert(
+    /# sources:.*Leroy, 2009/.test((await sources.textContent()) ?? ''),
+    'the evidence answer must pin its paper in a sources row'
+  )
+  const reply = (await page.$$eval('.log', (els) => els.map((e) => e.textContent).join('\n')))
+    .split("Here's what the research supports")
+    .at(-1)
+  assert(
+    reply && /How strong: [^.]*\(Leroy, 2009\)/.test(reply),
+    'the reply must answer from the evidence table, its strength in words'
+  )
+  assert(
+    (await sources.locator('a.md-link').first().getAttribute('target')) === '_blank',
+    'a source opens outside the MEW window'
+  )
+  await sources.scrollIntoViewIfNeeded()
+  await page.waitForTimeout(300)
+  await page.screenshot({ path: `${outDir}/17-sources-row.png` }) // gitignored — proof
+  console.log('web research: the Settings row and a keyless sources row asserted')
+}
+
 await browser.close()
 console.log('done →', outDir)

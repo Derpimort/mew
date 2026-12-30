@@ -9,7 +9,7 @@ import { badgeAriaLabel, dialBadges } from '../components/orbitGeometry'
 import { DayList } from './DayList'
 import { dayRowsFor } from './dayRows'
 import { NowPanel } from './NowPanel'
-import { nowPanelModel, offDayPanelModel } from './nowPanel'
+import { nowPanelModel, offDayPanelModel } from './nowPanelModel'
 import { readFocusMode, writeFocusMode } from './focusPrefs'
 import { requestFocusOpen } from './focusOpen'
 import {

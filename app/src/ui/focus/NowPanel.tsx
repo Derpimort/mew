@@ -1,4 +1,4 @@
-import type { NowPanelModel } from './nowPanel'
+import type { NowPanelModel } from './nowPanelModel'
 
 /** The panel names one block. With the dial hidden it carries the dial centre's
     two actions: its title opens that block's card, and a running block can be

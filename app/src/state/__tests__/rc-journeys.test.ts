@@ -399,7 +399,7 @@ describe('RC journey 2: a meeting lands on flexible work', () => {
     await pick('split around it')
   }
 
-  it('the rescue split leaves the meeting uncovered, merge never joins across it, and a keyed move of part 2 is undone in its own turn', async () => {
+  it('the rescue split leaves the meeting uncovered, a merge across it lands and puts back exactly, and a keyed move of part 2 is undone in its own turn', async () => {
     await fresh([deckPolish()], { at: TUE(8, 0) })
     let from = chat().length
     useMew.getState().simulatePull([meeting])
@@ -421,12 +421,25 @@ describe('RC journey 2: a meeting lands on flexible work', () => {
     ])
     expect(dayRows(TODAY)).toEqual(SPLIT)
 
-    /* merge never joins across the calendar meeting, and says so (#121) */
+    /* PLANNER 1c: a merge across the calendar meeting lands as asked, the
+       meeting stays where it is and is named, and "put it back" restores the
+       split exactly (#121's pair, its breather and all) */
+    from = chat().length
     await say('merge my two deck polish blocks')
     await settle()
+    expect(seen(from)).toEqual([
+      'user: merge my two deck polish blocks',
+      'mew: Merged — Deck polish now runs today 9:00–11:00 as one block (2 joined) — it shares 9:30–10:15 with Design sync, from your calendar. Putting it back is one tap away on screen.',
+      'mew: Deck polish runs today 9:00–11:00 as one block, as you asked: it shares 9:30–10:15 with Design sync, from your calendar. The parts stood 9:00–9:30 and 10:15–11:00 before.',
+    ])
+    expect(chips()).toEqual([
+      ['put it back', 'put it back'],
+      ['keep it here', 'ok, keep it as it is'],
+    ])
+    await pick('put it back')
     expect(dayRows(TODAY)).toEqual(SPLIT)
     expect(lastMew()).toBe(
-      'Design sync 9:30–10:15 (from your calendar) sits between them today, so everything stays as it is.'
+      'Back as it was — Deck polish 9:00–9:30 and Deck polish (part 2) 10:15–11:00.'
     )
 
     /* keyed: a move of part 2 and its undo in one turn put the week back exactly */
