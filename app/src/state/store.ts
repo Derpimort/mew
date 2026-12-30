@@ -2631,20 +2631,25 @@ export const useMew = create<MewState>((set, get) => {
       try {
         const snap = await snapshotFor(id, get().restoreSnapshot)
         if (!snap) return dropPutBackChip(msgId)
-        /* the copy is written once, before the import: a tap on a put-back
-           a failed step cut off finishes it with the copy its first tap
-           wrote, since the tables may already be the snapshot's */
-        const copy = (await putBackCopy(id)) ?? (await keepPutBackCopy(id, snap, confirmed))
-        if (!copy) return
+        /* task 110: the copy holds the tables as they were before the
+           put-back's import. Once that import has landed (its mark commits
+           in the import's own transaction), the tables are the snapshot's,
+           so a tap after a cut finishes it with the copy taken before it.
+           Until then the tables are the owner's, so each tap takes its copy
+           afresh, with the ask when something changed. */
+        const landed = (await storage.putBackLanded?.()) === id
+        const copy = landed ? await putBackCopy(id) : await keepPutBackCopy(id, snap, confirmed)
+        if (!landed && !copy) return
         const kept = brainRecordsOn() && snap.times !== null
         if (kept) await records.planPutBack(id, snap.memory, snap.times!)
         await importTables(snap.json, {
+          putBack: id,
           imported: kept ? () => records.putBackImported() : undefined,
         })
         if (kept) await records.finishPutBack()
         get().tick()
         post([
-          copy.changed
+          copy?.changed
             ? choicesMsg(putBackLine(kept, copy.at), [bringBackChoice(copy.id)])
             : mewMsg(putBackLine(kept)),
         ])
@@ -2697,7 +2702,8 @@ export const useMew = create<MewState>((set, get) => {
   }
 
   /** The copy a put-back of restore `id` kept before its import, and where
-      it is kept (putBackLine's `aside`). */
+      it is kept (putBackLine's `aside`). A tap reads it only once that
+      import has landed (putBack). */
   async function putBackCopy(id: string) {
     const onDisk = await readRestoreSnapshot('put-back')
     const json = get().putBackSnapshot?.json ?? onDisk
@@ -2760,18 +2766,22 @@ export const useMew = create<MewState>((set, get) => {
   /** Replace the tables with `json` and hydrate them: the one way a
       restore, a put-back and a file come in, so each runs DS-1's lines
       once, and gives the import's report. `restore` is a restore's import
-      (M1); `imported` runs between the import and the hydrate (the brain's
-      put-back mark). */
+      (M1); `putBack` names the restore a put-back's import undoes, in the
+      import's own transaction (task 110); `imported` runs between the
+      import and the hydrate (the brain's put-back mark). */
   async function importTables(
     json: string,
-    opts: { restore?: boolean; imported?: () => Promise<void> } = {}
+    opts: { restore?: boolean; putBack?: string; imported?: () => Promise<void> } = {}
   ): Promise<ImportReport | void> {
     /* DS-1: a copy still owed to a declined offer stays owed */
     const keepOwed = get().settings.backupHold === 'keep'
     /* PERF 3: a restore replaces every table whole, a full write; the
        hydrate after it makes the restored rows the base persistBlocks
        compares with */
-    const report = await storage.importJson(json, opts.restore ? { restore: true } : undefined)
+    const report = await storage.importJson(json, {
+      ...(opts.restore ? { restore: true } : {}),
+      ...(opts.putBack ? { putBack: opts.putBack } : {}),
+    })
     if (opts.imported) await opts.imported()
     importing = true
     try {
@@ -2860,7 +2870,10 @@ export const useMew = create<MewState>((set, get) => {
         if (p.stage === 'planned') {
           const snap = await snapshotFor(p.id, get().restoreSnapshot)
           if (snap) {
-            await importTables(snap.json, { imported: () => records.putBackImported() })
+            await importTables(snap.json, {
+              putBack: p.id,
+              imported: () => records.putBackImported(),
+            })
           } else if (!(await records.putBackLanded())) {
             /* gone before its import (a reload on the web): the restore stands */
             return await records.dropPutBack()
