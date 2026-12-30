@@ -6602,26 +6602,22 @@ export const useMew = create<MewState>((set, get) => {
     lifeSeen = { blocks: get().blocks, print }
   }
   /** The life pass's line (round-299 R3): what it counts apart from work now
-      and how many blocks moved, with "put them back" (the blocks it moved, as
-      the preview's touches) */
+      and the titles that moved (task 145), with "put them back" (the blocks it
+      moved, as the preview's touches) */
   function lifeMovedMsg(changed: Block[], names: string[]): ChatMessage {
-    const n = changed.length
-    return choicesMsg(
-      `I count ${andList(names)} apart from work now: ${n} block${n === 1 ? '' : 's'}.`,
-      [
-        {
-          id: LIFE_BACK,
-          label: 'put them back',
-          reply: 'put them back',
-          /* a way back, live whatever is said after it, until it is picked */
-          lasting: true,
-          preview: {
-            ...noChangePreview(dayKey(new Date(get().nowMs))),
-            touches: changed.map((b) => ({ blockId: b.id, label: 'counts as work' })),
-          },
+    return choicesMsg(`I count ${andList(names)} apart from work now: ${movedTitles(changed)}.`, [
+      {
+        id: LIFE_BACK,
+        label: 'put them back',
+        reply: 'put them back',
+        /* a way back, live whatever is said after it, until it is picked */
+        lasting: true,
+        preview: {
+          ...noChangePreview(dayKey(new Date(get().nowMs))),
+          touches: changed.map((b) => ({ blockId: b.id, label: 'counts as work' })),
         },
-      ]
-    )
+      },
+    ])
   }
   /** "put them back": the blocks the pass moved that still wear its tag count
       as work again, as the owner's, so no later pass moves them; one undo step */
@@ -6634,13 +6630,14 @@ export const useMew = create<MewState>((set, get) => {
           .map((b) => b.id)
       )
       if (!back.size) return 'Those blocks count as work already, so everything stays as it is.'
+      const moved = get().blocks.filter((b) => back.has(b.id))
       setBlocks(
         get().blocks.map((b) =>
           back.has(b.id) ? { ...b, tag: 'work' as const, tagBy: 'owner' as const } : b
         )
       )
       const n = back.size
-      return `Put back: ${n} block${n === 1 ? '' : 's'} count${n === 1 ? 's' : ''} as work again, and keep${n === 1 ? 's' : ''} that tag as yours.`
+      return `Put back: ${movedTitles(moved)} count${n === 1 ? 's' : ''} as work again, and keep${n === 1 ? 's' : ''} that tag as yours.`
     })
     post([mewMsg(line)])
   }
@@ -13488,6 +13485,20 @@ function andList(parts: string[]): string {
   if (parts.length <= 1) return parts[0] ?? ''
   if (parts.length > 3) return `${parts.slice(0, 2).join(', ')} and ${parts.length - 2} more`
   return `${parts.slice(0, -1).join(', ')} and ${parts[parts.length - 1]}`
+}
+
+/** Task 145: the blocks the life pass moved, by title: up to three titles (one
+    several blocks hold says how many), then how many blocks more */
+function movedTitles(blocks: Block[]): string {
+  const by = new Map<string, number>()
+  for (const b of blocks) {
+    const t = b.title.split('—')[0].trim()
+    by.set(t, (by.get(t) ?? 0) + 1)
+  }
+  const named = [...by].map(([t, k]) => (k > 1 ? `${t} (${k} blocks)` : t))
+  if (named.length <= 3) return andList(named)
+  const rest = [...by.values()].slice(3).reduce((n, k) => n + k, 0)
+  return `${named.slice(0, 3).join(', ')} and ${rest} more block${rest === 1 ? '' : 's'}`
 }
 
 /** #90: the spoken names of the blocks with `ids`, in id order, each title once */

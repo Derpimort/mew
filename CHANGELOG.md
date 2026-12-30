@@ -380,7 +380,9 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   block is the activity itself ("training at 6", "morning exercise", "leg training", "gaming after
   work"). A work block that names one, such as "Training plan for new hires", "Exercise the release
   checklist" or "Security training", stays work, also once you teach a rule of the same name.
-  Paperwork, housework and chores stay life wherever they appear.
+  Paperwork, housework and chores stay life wherever they appear. The line that says what now
+  counts apart from work names the blocks it moved ("I count training apart from work now: leg
+  training"), up to three and then how many more, and "put them back" names what it puts back.
 
 ### Use your ChatGPT plan
 
