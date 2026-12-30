@@ -8360,6 +8360,12 @@ export const useMew = create<MewState>((set, get) => {
     return `${lead}I looked through ${blocksOf} blocks${brainChecked}, and they hold other things${now ? ' so far' : ''}.${brainSilent}`
   }
 
+  /* SEC 5: the model's own query_brain, whose brain lines arrive quoted. A function
+     of its own, so the executor hands the question over whole (#165). */
+  function execQueryBrainForModel(question: string): Promise<string> {
+    return execQueryBrain(question, true)
+  }
+
   /** The ask-a-question / suggestions engine (#254): post one mew message
       carrying clickable choice chips. Chat-only by law — the week never
       changes here; a pick posts the choice's reply as an ordinary user turn
@@ -9471,7 +9477,7 @@ export const useMew = create<MewState>((set, get) => {
       queryBrain: (q) => {
         working('checking what I know…')
         closeStreamRow()
-        return runToolWithCard('queryBrain', { question: q }, () => execQueryBrain(q, true)) // read-only
+        return runToolWithCard('queryBrain', { question: q }, () => execQueryBrainForModel(q)) // read-only
       },
       remember: (pref) => {
         onAct()
