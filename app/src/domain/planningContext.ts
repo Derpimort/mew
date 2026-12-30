@@ -91,9 +91,10 @@ export function fitReply(inp: PlanningInputs, dayOffset: number): string {
       ? `measured from now, ${fmtTime(fit.fromMin)}, to the end of your hours at ${fmtTime(inp.hours.endMin)}`
       : `measured against your hours, ${plannableLabel(inp.hours)}`
   const passed = fit.passed.length ? ` Already past today: ${listText(fit.passed)}.` : ''
-  /* after the hours: what has passed, and where the next plan lives */
+  /* after the hours every rule has passed, so the reply names where the next
+     plan lives (FitReport.passed still lists them) */
   if (fit.ended)
-    return `Today's hours ended at ${fmtTime(inp.hours.endMin)}.${passed} Ask "will tomorrow fit?" to plan the next day.`
+    return `Today's hours ended at ${fmtTime(inp.hours.endMin)}. Ask "will tomorrow fit?" to plan the next day.`
   return fit.parts.length || fit.passed.length
     ? `${lead} (${measured}).${passed}`
     : `${lead} (${measured}). Tell me the shape of your day, like "lunch between 11:00 and 13:30 for 45-60 min", and I'll weigh it in.`
@@ -149,7 +150,7 @@ export function planningContextText(inp: PlanningInputs, dayOffset: number, span
     const from = d.fit.fromMin > inp.hours.startMin ? `, from ${fmtTime(d.fit.fromMin)}` : ''
     out.push(
       d.fit.ended
-        ? `- ${dayName(d.dayKey, inp.todayKey)} (${d.dayKey}): its hours ended at ${fmtTime(inp.hours.endMin)}.${passed}`
+        ? `- ${dayName(d.dayKey, inp.todayKey)} (${d.dayKey}): its hours ended at ${fmtTime(inp.hours.endMin)}.`
         : `- ${dayName(d.dayKey, inp.todayKey)} (${d.dayKey})${from}: ${spanText(d.fit.heldMin)} held of ${spanText(d.fit.availableMin)}${cal}; it ${d.fit.line}.${adds}${passed}`
     )
   }

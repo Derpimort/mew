@@ -85,16 +85,15 @@ describe('PLANNER slice 3 — does the day fit, keyless', () => {
     )
   })
 
-  it('after the hours end, today says so, names what passed and points to tomorrow (#257 review)', async () => {
+  it('after the hours end, today says so and points to tomorrow (#257 review)', async () => {
     await boot(true, new Date(2026, 5, 9, 23, 0))
     await say('does today fit?')
+    /* every rule has passed by then, so the reply skips the list */
     expect(lastMew()).toBe(
-      'Today\'s hours ended at 22:00. Already past today: wake, workout, morning personal time, breakfast, lunch, gaming, dinner, evening float, screens off and partner time. Ask "will tomorrow fit?" to plan the next day.'
+      'Today\'s hours ended at 22:00. Ask "will tomorrow fit?" to plan the next day.'
     )
     const out = await runTool('get_planning_context', { span: 1 }, makeExecutor())
-    expect(out).toContain(
-      '- Today (2026-06-09): its hours ended at 22:00. Already past today: wake, workout, morning personal time, breakfast, lunch, gaming, dinner, evening float, screens off and partner time.'
-    )
+    expect(out).toContain('\n- Today (2026-06-09): its hours ended at 22:00.\n')
     /* tomorrow reads whole, as before */
     await say('will tomorrow fit?')
     expect(lastMew()).toMatch(
