@@ -775,3 +775,75 @@ describe('PLANNER slice 6 — the day planner loads after first paint', () => {
     expect(eager).toEqual([])
   })
 })
+
+/* task 104, as ruled: the morning's offer of yesterday's open blocks is built
+   in the planner chunk. Main keeps the gate (is there anything to offer at
+   all) and the wait: while the chunk is out, no offer is made and nothing is
+   marked as offered, so the next tick asks again; a chunk refused raises
+   nothing */
+describe("task 104: the morning's offer of yesterday rides the planner chunk", () => {
+  const paperwork = {
+    id: 'pw',
+    title: 'Paperwork',
+    tag: 'work' as const,
+    dayKey: '2026-06-08', // yesterday
+    startMin: 9 * 60,
+    endMin: 10 * 60,
+    protected: false,
+    status: 'open' as const,
+    calendarRefs: [],
+    estimateSource: 'user' as const,
+  }
+  type Store = Awaited<ReturnType<typeof coldStore>>['useMew']
+  const offers = (useMew: Store) =>
+    useMew.getState().chat.filter((m) => m.choices?.some((c) => c.id === 'yesterday-bring'))
+  const marked = (useMew: Store) => useMew.getState().engine.lastFired['yesterday-offer']
+
+  it('the chunk still out when the tick asks: no offer, nothing marked as offered; the next tick asks again and offers once', async () => {
+    let failures = 1
+    vi.doMock('../../domain/dayProposal', async (importOriginal) => {
+      if (failures-- > 0) throw new Error('chunk load failed')
+      return importOriginal()
+    })
+    try {
+      const { useMew } = await coldStore(TUE(8, 40), true)
+      useMew.setState({ blocks: [paperwork] })
+      useMew.getState().tick()
+      await vi.dynamicImportSettled()
+      expect(useMew.getState().chat.some((m) => m.nudgeType === 'morning-brief')).toBe(true)
+      expect(offers(useMew)).toHaveLength(0)
+      expect(marked(useMew)).toBeUndefined()
+
+      vi.setSystemTime(TUE(8, 41))
+      useMew.getState().tick()
+      await vi.dynamicImportSettled()
+      expect(offers(useMew)).toHaveLength(1)
+      expect(offers(useMew)[0].body).toMatch(/^One from yesterday is still open: Paperwork\. /)
+      expect(marked(useMew)?.key).toBe(TODAY)
+
+      useMew.getState().tick()
+      await vi.dynamicImportSettled()
+      expect(offers(useMew)).toHaveLength(1)
+    } finally {
+      vi.doUnmock('../../domain/dayProposal')
+    }
+  })
+
+  it('a refused chunk raises nothing: the tick goes on, with no offer, no line and nothing marked', async () => {
+    vi.doMock('../../domain/dayProposal', () => {
+      throw new Error('chunk load failed')
+    })
+    try {
+      const { useMew } = await coldStore(TUE(8, 40), true)
+      useMew.setState({ blocks: [paperwork] })
+      expect(() => useMew.getState().tick()).not.toThrow()
+      await vi.dynamicImportSettled()
+      expect(useMew.getState().chat.some((m) => m.nudgeType === 'morning-brief')).toBe(true)
+      expect(offers(useMew)).toHaveLength(0)
+      expect(useMew.getState().chat.some((m) => /reload/.test(m.body))).toBe(false)
+      expect(marked(useMew)).toBeUndefined()
+    } finally {
+      vi.doUnmock('../../domain/dayProposal')
+    }
+  })
+})
