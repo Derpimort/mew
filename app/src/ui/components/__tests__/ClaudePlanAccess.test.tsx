@@ -136,7 +136,7 @@ describe('Claude plan Settings card', () => {
     expect(text(html)).toContain(
       'A token from claude setup-token counts toward your plan, and an ANTHROPIC_AUTH_TOKEN in its settings is billed where it sends its turns.'
     )
-    expect(text(html)).not.toMatch(/your Claude plan/)
+    expect(text(html)).not.toMatch(PLAN_CLAIM)
     expect(html).toContain('<code>claude setup-token</code>')
     expect(html).toContain('<code>ANTHROPIC_AUTH_TOKEN</code>')
   })
