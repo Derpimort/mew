@@ -192,7 +192,7 @@ describe('task 169: "plan <a budget> this week" is the budget\'s own ask', () =>
     expect(now[0]).toMatchObject({ dayKey: TODAY, startMin: add.startMin, endMin: add.endMin })
     const line = mew().at(-1)!.body
     expect(line).toBe(
-      `Paperwork is one block now, today ${fmtTime(add.startMin)}–${fmtTime(add.endMin)}; the two blocks placed for the week are taken back, and "undo that" returns them.`
+      `Paperwork is one block now, today ${fmtTime(add.startMin)}–${fmtTime(add.endMin)}; the two blocks placed for the week are taken back, and "undo that" returns them. Paperwork: 2h planned this week, 1h done — 1h more reaches your 3h floor, about 15 min a day over the 6 days left.`
     )
     expect(line).not.toMatch(NEGATION)
     await say('undo that')
@@ -231,23 +231,66 @@ describe('task 169: "plan <a budget> this week" is the budget\'s own ask', () =>
     )
   })
 
-  it('a cap: the ledger line, and the week stays as it is', async () => {
+  it('a cap: the ledger line, the week stays as it is, and one block now is one tap away', async () => {
     await boot()
     const before = week()
     await say('plan work this week')
-    expect(mew().at(-1)!.body).toBe('Work: 12h planned this week — within your cap of 20h.')
+    expect(mew().find((m) => m.body.startsWith('Work: '))?.body).toBe(
+      'Work: 12h planned this week — within your cap of 20h.'
+    )
     expect(week()).toEqual(before)
-    expect(oneNow()).toBeUndefined()
+    /* round 2 (the manager's ruling (b)): the owner asked to plan it, so one
+       block is always one tap away */
+    const offer = oneNow()!
+    const add = offer.choices![0].preview!.ghosts.find((g) => g.kind === 'add')!
+    const at = `today ${fmtTime(add.startMin)}–${fmtTime(add.endMin)}`
+    expect(offer.body).toBe(`One block now is one tap away: work ${at}.`)
+    await useMew.getState().pickChoice(offer.id, offer.choices![0].id)
+    await flush()
+    expect(open('work')).toEqual([
+      expect.objectContaining({ dayKey: TODAY, startMin: add.startMin }),
+    ])
+    expect(mew().at(-1)!.body).toBe(`Work is held ${at}; "undo that" takes it back.`)
+    await say('undo that')
+    expect(week()).toEqual(before)
   })
 
-  it('a floor already met: the ledger line, and the week stays as it is', async () => {
+  it('past a cap: the ledger line, and one block now says it takes the budget past the cap, in its offer and its receipt', async () => {
+    await boot(NOW, WEEK(), [rule('work', { t: 'budget', unit: 'min', cap: 4 * 60 })])
+    await say('plan work this week')
+    expect(mew().find((m) => m.body.startsWith('Work: '))?.body).toBe(
+      'Work: 12h planned this week — 8h past your cap of 4h.'
+    )
+    const offer = oneNow()!
+    const add = offer.choices![0].preview!.ghosts.find((g) => g.kind === 'add')!
+    const at = `today ${fmtTime(add.startMin)}–${fmtTime(add.endMin)}`
+    expect(offer.body).toBe(
+      `One block now is one tap away: work ${at} (takes work past your 4h a week).`
+    )
+    await useMew.getState().pickChoice(offer.id, offer.choices![0].id)
+    await flush()
+    expect(mew().at(-1)!.body).toBe(
+      `Work is held ${at} (takes work past your 4h a week); "undo that" takes it back.`
+    )
+  })
+
+  it('a floor already met: the ledger line, the week stays as it is, and one block now is one tap away', async () => {
     await boot()
     const before = week()
     await say('plan gym this week')
-    expect(mew().at(-1)!.body).toBe(
+    expect(mew().find((m) => m.body.startsWith('Gym: '))?.body).toBe(
       'Gym: 3 sessions planned this week, 1 session done — your 3 sessions floor is covered.'
     )
     expect(week()).toEqual(before)
+    const offer = oneNow()!
+    const add = offer.choices![0].preview!.ghosts.find((g) => g.kind === 'add')!
+    const at = `today ${fmtTime(add.startMin)}–${fmtTime(add.endMin)}`
+    expect(offer.body).toBe(`One block now is one tap away: gym ${at}.`)
+    await useMew.getState().pickChoice(offer.id, offer.choices![0].id)
+    await flush()
+    expect(mew().at(-1)!.body).toBe(
+      `Gym is held ${at}; "undo that" takes it back. Gym: 4 sessions planned this week, 1 session done — your 3 sessions floor is covered.`
+    )
   })
 
   it('a name that is no budget keeps today\'s path, and its title leaves "this week" out', async () => {
@@ -290,6 +333,34 @@ describe('task 169: "plan <a budget> this week" is the budget\'s own ask', () =>
       'The rest of this week is full: paperwork is 3h from your 3h floor, and the week stays as it is.'
     )
     expect(oneNow()).toBeUndefined()
+  })
+
+  /* round 2 (reviewer-gate's B2): at the end of the week the time left goes
+     into the free spans left, more than one a day if need be */
+  it('Sunday with 7h free in three spans places the 5h floor', async () => {
+    const SUNDAY = new Date(2026, 5, 14, 8, 0)
+    await boot(
+      SUNDAY,
+      [block('Planning call', SUN, 11, 1), block('Review call', SUN, 15, 1)],
+      [rule('paperwork', { t: 'budget', unit: 'min', floor: 300 })]
+    )
+    await say('plan paperwork this week')
+    const pieces = open('paperwork')
+    expect(pieces.every((b) => b.dayKey === SUN)).toBe(true)
+    expect(pieces.reduce((sum, b) => sum + b.endMin - b.startMin, 0)).toBe(300)
+    expect(mew().find((m) => m.body.startsWith('Done — '))?.body).toMatch(
+      /paperwork reaches your 5h floor this week\. "undo that" takes all of it back\.$/
+    )
+  })
+
+  it('Sunday 16:00 with 2h free places 2h and says 1h is still to go', async () => {
+    const LATE = new Date(2026, 5, 14, 16, 0)
+    await boot(LATE, [], [rule('paperwork', { t: 'budget', unit: 'min', floor: 180 })])
+    await say('plan paperwork this week')
+    expect(open('paperwork').reduce((sum, b) => sum + b.endMin - b.startMin, 0)).toBe(120)
+    expect(mew().find((m) => m.body.startsWith('Done — '))?.body).toMatch(
+      /paperwork is 1h from your 3h floor this week, and the rest of the week is full\./
+    )
   })
 
   it('a target with no floor is planned to the target', async () => {
@@ -362,6 +433,9 @@ describe('task 169: the parser reads "plan <a name> this week"', () => {
     ['schedule gym this week', 'gym'],
     ['plan time for reading this week', 'reading'],
     ['Plan paperwork this week.', 'paperwork'],
+    /* round 2 (Y2): an article leaves the name, as it did before */
+    ['plan a break this week', 'break'],
+    ['plan an errand run this week', 'errand run'],
   ])('%s → the budget ask for %s', (t, title) => {
     expect(read(t)).toEqual({ kind: 'planBudget', planBudget: { title } })
   })
