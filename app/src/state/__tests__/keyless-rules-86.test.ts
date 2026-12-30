@@ -282,6 +282,26 @@ describe('task 86 (f): an order said bare', () => {
       'paperwork after partner time'
     )
   })
+
+  /* review m2: a noun-first line may be a to-do ("taxes before april"), so
+     the rule is kept and the to-do is one tap away, as for a note */
+  it('its receipt offers "make it a to-do": the tap puts the words in the inbox and lets the rule go, one step', async () => {
+    const F = 'paperwork after partner time'
+    await boot()
+    await say(SEED)
+    await say(F)
+    const line = mewSaid().at(-1)!
+    expect(line.body).toBe('Remembered — paperwork after partner time. "undo that" takes it back.')
+    expect(line.choices?.map((c) => c.label)).toEqual(['make it a to-do'])
+    await useMew.getState().pickChoice(line.id, line.choices![0].id)
+    await flush()
+    expect(captures()).toEqual([F])
+    expect(taught()).toEqual([])
+    /* one step: the rule is back, and the inbox as it was before the tap */
+    await say('undo that')
+    expect(taught().map((p) => [p.kind, p.match, p.stated])).toEqual([['ordering', 'paperwork', F]])
+    expect(captures()).toEqual([])
+  })
 })
 
 describe('task 86 (g): a standing rule that fits no kind is kept in the owner’s words', () => {
@@ -301,7 +321,9 @@ describe('task 86 (g): a standing rule that fits no kind is kept in the owner’
       expect(kept, 'the memory holds the sentence once').toHaveLength(1)
       expect(kept[0].pref!.kind).toBe('fact')
       const line = mewSaid().at(-1)!
-      expect(line.body).toBe(`Kept in your words as a standing note: "${S}".`)
+      expect(line.body).toBe(
+        `Kept in your words as a standing note: "${S}". "undo that" takes it back.`
+      )
       expect(line.choices?.map((c) => c.label)).toEqual(['make it a to-do'])
       expect(consoleLines()).toContain(toldMe(kept[0].pref!))
       /* the one tap makes the to-do, and the note goes */
@@ -310,6 +332,62 @@ describe('task 86 (g): a standing rule that fits no kind is kept in the owner’
       expect(captures()).toEqual([S])
       expect(rulebook().filter((p) => p.stated === S)).toEqual([])
     })
+
+  const NOTE = 'I always review the week on friday afternoons'
+  const keptNotes = () =>
+    rulebook()
+      .filter((p) => p.kind === 'fact')
+      .map((p) => p.stated)
+
+  /* review m1: "undo that" removes exactly what the line kept */
+  it('"undo that" after a note takes the note back, and the inbox stays as it was', async () => {
+    await boot()
+    await say(NOTE)
+    expect(keptNotes()).toEqual([NOTE])
+    await say('undo that')
+    expect(keptNotes()).toEqual([])
+    expect(captures()).toEqual([])
+  })
+
+  /* review M1: the tap is one step, so "undo that" right after it brings the
+     note back and takes the to-do out */
+  it('"undo that" after the to-do tap brings the note back and takes the to-do out', async () => {
+    await boot()
+    await say(NOTE)
+    const line = mewSaid().at(-1)!
+    await useMew.getState().pickChoice(line.id, line.choices![0].id)
+    await flush()
+    expect(captures()).toEqual([NOTE])
+    expect(keptNotes()).toEqual([])
+    await say('undo that')
+    expect(keptNotes(), 'the note is back').toEqual([NOTE])
+    expect(
+      consoleLines().some((l) => l.includes(NOTE)),
+      'and in the console'
+    ).toBe(true)
+    expect(captures(), 'the inbox as it was before the tap').toEqual([])
+  })
+
+  /* review M2: two notes alike in their first words are two notes, and each
+     chip lets its own go. The first one's chip ends when the second line is
+     typed (a chip that is not lasting does), so the live one is the second's */
+  it('two notes alike in their first 40 characters are both kept, and one’s tap leaves the other', async () => {
+    const LONGER = `${NOTE} over coffee`
+    await boot()
+    await say(NOTE)
+    expect(mewSaid().at(-1)!.body).toMatch(/^Kept in your words as a standing note/)
+    await say(LONGER)
+    const second = mewSaid().at(-1)!
+    expect(second.body).toMatch(/^Kept in your words as a standing note/)
+    expect(keptNotes().sort()).toEqual([NOTE, LONGER])
+    const lines = consoleLines()
+    for (const S of [NOTE, LONGER])
+      expect(lines.filter((l) => l.endsWith(`→ ${S}`)).length, S).toBe(1)
+    await useMew.getState().pickChoice(second.id, second.choices![0].id)
+    await flush()
+    expect(captures()).toEqual([LONGER])
+    expect(keptNotes()).toEqual([NOTE])
+  })
 })
 
 describe('task 86: "what are my rules" reads them all back', () => {
