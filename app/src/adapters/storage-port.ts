@@ -236,6 +236,10 @@ export interface PersistedState {
   /** `load()` only: how many saved rows this load kept aside because they
       miss a field MEW reads (see `usableRow`). Absent when none. */
   setAside?: number
+  /** `load()` only (PERF 10): whether chat rows older than the boot window
+      are stored. Absent from a load that does not say (the desktop's core
+      store), which the start then counts. */
+  chatHasEarlier?: boolean
 }
 
 /** The four tables whose rows a load and a restore check one by one. */

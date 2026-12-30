@@ -11172,9 +11172,13 @@ export const useMew = create<MewState>((set, get) => {
             log.warn('backup/offer', { note: 'the backup stays on disk as it is' }, err)
           )
       } else {
-        /* loaded.chat is the newest window (#250 phase 2); counting after the
-           load keeps the flag exact even if load's recovery cleared the table */
-        const chatTotal = await storage.countChat().catch(() => loaded.chat.length)
+        /* loaded.chat is the newest window (#250 phase 2). The load says
+           whether older rows wait (PERF 10: in its own read); one that does
+           not say is counted after it, which keeps the flag exact even if
+           load's recovery cleared the table */
+        const chatHasEarlier =
+          loaded.chatHasEarlier ??
+          (await storage.countChat().catch(() => loaded.chat.length)) > loaded.chat.length
         // merge so settings keys added in newer versions (pet, themeMode, …) backfill
         let settings = { ...DEFAULT_SETTINGS, ...(loaded.settings ?? {}) }
         /* the persisted dedupe keys come back before the first tick — a brief
@@ -11228,7 +11232,7 @@ export const useMew = create<MewState>((set, get) => {
           blocks: filled.blocks,
           captures: loaded.captures,
           chat: cards.msgs,
-          chatHasEarlier: chatTotal > loaded.chat.length,
+          chatHasEarlier,
           memory: loaded.memory,
           settings,
           engine: { lastFired, lastDriftBlockId: null },
