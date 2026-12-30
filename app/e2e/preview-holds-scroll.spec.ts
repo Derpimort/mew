@@ -202,9 +202,13 @@ async function holds(
     expect(await chip.evaluate((e) => e.matches(':hover')), 'still under the pointer').toBe(true)
   else await expect(chip, 'still focused').toBeFocused()
   expect(await ghosts(page).count(), 'its ghosts stay drawn').toBeGreaterThan(0)
+  /* below the view's content: the scroller's bottom padding (14 px) is where a log pinned to its
+     end ends, so a row appended there starts inside that padding, not past the scroller's edge */
   const below = await line.evaluate((e) => {
-    const view = e.closest('.session-scroll')!.getBoundingClientRect()
-    return e.getBoundingClientRect().top >= view.bottom - 1
+    const scroller = e.closest<HTMLElement>('.session-scroll')!
+    const contentBottom =
+      scroller.getBoundingClientRect().bottom - parseFloat(getComputedStyle(scroller).paddingBottom)
+    return e.getBoundingClientRect().top >= contentBottom - 1
   })
   expect(below, 'the new line waits below the view').toBe(true)
   await expect(page.locator('.scroll-new'), 'no pill comes up under the pointer').toHaveCount(0)
