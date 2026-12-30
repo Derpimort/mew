@@ -111,6 +111,22 @@ const br = vi.hoisted(() => ({
    again after each reset instead. */
 function ownStorage() {
   const test = br.test
+  /* A tab left from an earlier test is closed in all but name: Dexie opens
+     a connection the delete closed again at its next step, so it would read
+     and write this test's database. Each step of its storage and its writer
+     seat waits instead, as its ledger's do (below); `keep` names the ones
+     that answer at once. Its seat matters most: its lock manager is the
+     earlier test's, so once that test's writer finds this test's seat in the
+     row and lets go of its lock, the earlier tab queued on that lock claims
+     the next seat here, and this test's writer loses it mid-row (task 236) */
+  const fenced = <T extends object>(steps: T, keep: string[]): T => {
+    const out: Record<string, unknown> = Object.fromEntries(Object.entries(steps))
+    for (const [key, step] of Object.entries(out))
+      if (typeof step === 'function' && !keep.includes(key))
+        out[key] = (...a: unknown[]) =>
+          test === br.test ? (step as (...x: unknown[]) => unknown)(...a) : new Promise(() => {})
+    return out as T
+  }
   vi.doMock('../../adapters/storage', async (real) => {
     const mod = await real<typeof import('../../adapters/storage')>()
     return {
@@ -118,7 +134,7 @@ function ownStorage() {
       createDexieStorage: () => {
         const tab = br.tab
         const port = mod.createDexieStorage()
-        return {
+        const own = {
           ...port,
           ...Object.fromEntries(
             (
@@ -134,9 +150,6 @@ function ownStorage() {
             ).map((key) => [
               key,
               async (...a: unknown[]) => {
-                /* a tab from an earlier test writes here no more (its
-                   ledger's fence, below) */
-                if (test !== br.test) await new Promise(() => {})
                 const held = slow.writes?.tab === tab ? slow.writes : null
                 if (held) {
                   held.reached = true
@@ -215,11 +228,12 @@ function ownStorage() {
             return out
           },
         }
+        return fenced(own, ['onLost'])
       },
       createSeatStore: () => {
         const tab = br.tab
         const seats = mod.createSeatStore()
-        return {
+        const own = {
           ...seats,
           read: async () => {
             if (slow.failSeatRead === tab) {
@@ -234,6 +248,7 @@ function ownStorage() {
             return seats.holds()
           },
         }
+        return fenced(own, ['drop'])
       },
     }
   })
