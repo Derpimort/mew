@@ -206,6 +206,10 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
 - MEW's count of how much work rolls over keeps working across the new year. From Monday 4 January
   it would have read the four weeks before as empty for a month, and with more than a year of
   history it mixed each week with the same week a year earlier. Weeks are now told apart by date.
+- A backup MEW says it keeps stays kept. A restore, a put-back, "bring it back" and a yes to the
+  start-up offer keep this device's own backup and brain state, and a backup due while one of them
+  lands is written once it has landed. So when a copy of mew-backup.json is owed, it is kept under
+  a dated name before anything is written over it, and your brain gets each day's history once.
 - Restoring keeps your brain and your week safe. A restore made while brain memory is switched off,
   or one cut off partway, finishes the next time MEW starts with it on, and every rule made since the
   backup comes back from your brain. A saved row missing a field MEW reads is kept aside on this

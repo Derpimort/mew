@@ -19,6 +19,7 @@ import { renderRecord, slugOfRef, stateKey } from '../../adapters/brain/recordRe
 import type { DirtyRow } from '../../adapters/brain/syncStore'
 import { RECONCILE_EVERY_MS } from '../../domain/memorySync'
 import type { ChatMessage, MemoryEvent, PrefPayload, Settings } from '../../domain/types'
+import { DEFAULT_SETTINGS } from '../../domain/types'
 import { PUT_BACK_LANDED_KEY, restoredSettings } from '../../adapters/storage-port'
 import {
   aiAdapterMock,
@@ -2064,5 +2065,192 @@ describe('task 118 — a resume finishes only a landed import', () => {
     /* the tables stayed the owner's, with the rule told since */
     expect(h.calls.slice(calls)).not.toContain('import')
     expect(useMew.getState().blocks).toEqual(week)
+  })
+})
+
+/* Task 113: a restore, a put-back and the start-up offer's accept keep this
+   device's machine keys (storage-port's MACHINE_KEYS), and a backup asked for
+   while an import lands is written once it has landed. A flush is forced into
+   the window: inside the landing's hydrate, after it shows the imported
+   tables and before DS-1's lines answer the offer. A change made just before
+   the tap marks the backup due, and nothing here waits the 30 s that would
+   write it first. */
+describe("task 113 — this device's machine keys, through every door", () => {
+  /* a backup as MEW writes one: the owner's data, with settings that hold
+     no device's hold, print or backfill mark */
+  const withSettings = (json: string, more: Partial<Settings> = {}) =>
+    JSON.stringify({
+      ...(JSON.parse(json) as object),
+      settings: { ...DEFAULT_SETTINGS, sustenance: 'off', ...more },
+    })
+  /* mew-backup.json on the disk: the owner's earlier week */
+  const OWNERS = withSettings(
+    JSON.stringify({
+      ...(JSON.parse(BACKUP) as object),
+      blocks: [{ ...REVIEW, id: 'b-disk', title: 'Planning from the disk' }],
+    })
+  )
+  const machine = () => {
+    const s = useMew.getState().settings
+    return { hold: s.backupHold, offer: s.backupOffer }
+  }
+  const offers = () => chat().filter((m) => m.nudgeType === 'restore')
+  const keptLines = () => chat().filter((m) => /^Your earlier backup is kept as/.test(m.body))
+  const seededBoot = async () => {
+    vi.setSystemTime(WED)
+    await freshStore(useMew, {
+      at: WED,
+      settings: {
+        sustenance: 'off',
+        brainEnabled: true,
+        brainUrl: BRAIN,
+        brainRecords: false,
+      } as never,
+      pristine,
+    })
+    await run(5_000)
+  }
+  const flushInWindow = () => {
+    h.inWindow = async () => {
+      for (const c of h.closers) if (c.dirty()) await c.flush()
+    }
+  }
+  /* what the disk did from here on: what it kept, and in what order */
+  const fromHere = () => {
+    const [kept, ops] = [h.kept.length, h.ops.length]
+    return { kept: () => h.kept.slice(kept), ops: () => h.ops.slice(ops) }
+  }
+
+  it('a copy owed, then a restore of a backup that holds no hold, with a backup flush while it lands: mew-backup.json is kept under a dated name before anything is written over it', async () => {
+    h.backup = OWNERS
+    h.readFails = true // it did not open at the seeded boot: a copy is owed
+    await seededBoot()
+    expect(machine()).toEqual({ hold: 'keep', offer: 'mew-backup.json' })
+    h.readFails = false
+    const disk = fromHere()
+    useMew.getState().capture('Call the dentist')
+    flushInWindow()
+    await useMew.getState().importData(withSettings(BACKUP))
+    await run(5_000)
+    expect(h.inWindow).toBeNull()
+    expect(disk.ops().slice(0, 2)).toEqual(['keep', 'write'])
+    expect(disk.kept()[0]).toBe(OWNERS)
+    /* a line that names a kept copy names the earlier backup */
+    for (const m of keptLines()) expect(m.body).toMatch(/mew-backup-kept-2026-06-10\.json/)
+  })
+
+  it('a copy owed, then a put-back of a copy that holds no hold, with a backup flush while it lands: mew-backup.json is kept under a dated name before anything is written over it', async () => {
+    h.backup = OWNERS
+    await boot(false)
+    await restore() // its way back: this device's week, with no hold
+    /* a copy comes to be owed (as "start fresh" on an offer leaves it) */
+    useMew.setState((s) => ({ settings: { ...s.settings, backupHold: 'keep' } }))
+    fakeDb.settings = { ...fakeDb.settings!, backupHold: 'keep' }
+    const earlier = h.backup
+    expect(earlier).not.toBeNull()
+    useMew.getState().capture('Call the dentist')
+    const ask = chip()!
+    await useMew.getState().pickChoice(ask.msg.id, ask.choice.id)
+    await run(1_000)
+    const confirmAsk = chat().at(-1)!
+    expect(confirmAsk.body).toMatch(/^Putting it back sets aside what changed here/)
+    const disk = fromHere()
+    flushInWindow()
+    await useMew.getState().pickChoice(confirmAsk.id, confirmAsk.choices![0].id)
+    await run(5_000)
+    expect(mewSaid(/^Put back:/)).toHaveLength(1)
+    expect(h.inWindow).toBeNull()
+    expect(disk.ops().slice(0, 2)).toEqual(['keep', 'write'])
+    expect(disk.kept()[0]).toBe(earlier)
+  })
+
+  it("a copy owed, then the start-up offer's accept, with a backup flush while it lands: mew-backup.json is kept under a dated name before anything is written over it, as the offer said", async () => {
+    h.backup = OWNERS
+    h.readFails = true
+    await seededBoot()
+    /* it opens, and its dated copy is refused: the offer comes, and says the
+       copy is kept before the next backup */
+    h.readFails = false
+    h.keepRefused = true
+    const retry = offers().findLast((m) => m.actions?.some((a) => a.id === 'retry'))!
+    useMew.getState().nudgeAction(retry.id, 'retry')
+    await run(1_000)
+    const offer = offers().findLast(
+      (m) => !m.resolved && m.actions?.some((a) => a.id === 'accept')
+    )!
+    expect(offer.body).toMatch(/I keep a copy of it before I write the next backup/)
+    expect(machine()).toEqual({ hold: 'keep', offer: 'mew-backup.json' })
+    h.keepRefused = false
+    const disk = fromHere()
+    useMew.getState().capture('Call the dentist')
+    flushInWindow()
+    useMew.getState().nudgeAction(offer.id, 'accept')
+    await run(5_000)
+    expect(useMew.getState().blocks.map((b) => b.title)).toContain('Planning from the disk')
+    expect(h.inWindow).toBeNull()
+    expect(disk.ops().slice(0, 2)).toEqual(['keep', 'write'])
+    expect(disk.kept()[0]).toBe(OWNERS)
+  })
+
+  /* the wait, on its own: with this device's keys alone, a flush in the
+     window would read the offer as still open on a week that is the
+     owner's, and keep the very backup the tap is bringing back */
+  it("the start-up offer's accept with a backup flush while it lands: nothing is kept under a dated name and no line says so; the backup is written once it has landed", async () => {
+    h.backup = OWNERS
+    await seededBoot()
+    expect(machine()).toEqual({ hold: 'offer', offer: 'mew-backup.json' })
+    useMew.getState().capture('Call the dentist')
+    flushInWindow()
+    useMew.getState().nudgeAction(offers()[0].id, 'accept')
+    await run(5_000)
+    expect(useMew.getState().blocks.map((b) => b.title)).toContain('Planning from the disk')
+    expect(h.inWindow).toBeNull()
+    expect(h.kept).toEqual([])
+    expect(keptLines()).toEqual([])
+    expect(machine()).toEqual({ hold: undefined, offer: undefined })
+    expect(h.ops).toEqual(['write'])
+  })
+
+  /* the keys, on their own: the backfill ledger is this device's */
+  it('a restore of a backup with an older backfill mark sends the brain no event page twice', async () => {
+    const at = (hour: number) => new Date(2026, 5, 9, hour).getTime()
+    const ev = (id: string, hour: number, title: string) =>
+      ({
+        id,
+        ts: at(hour),
+        kind: 'completed',
+        dayKey: '2026-06-09',
+        title,
+        tag: 'work',
+        startMin: (hour - 1) * 60,
+        endMin: hour * 60,
+      }) as MemoryEvent
+    const DONE = [ev('e-a', 10, 'Draft the brief'), ev('e-b', 12, 'Review the brief')]
+    vi.setSystemTime(WED)
+    await freshStore(useMew, {
+      at: WED,
+      blocks: [REVIEW] as never,
+      memory: DONE,
+      settings: {
+        sustenance: 'off',
+        brainEnabled: true,
+        brainUrl: BRAIN,
+        brainRecords: false,
+      } as never,
+      pristine,
+    })
+    await run(5_000)
+    const sent = () => h.ingests.filter((p) => /Draft the brief|Review the brief/.test(p))
+    expect(sent()).toHaveLength(2)
+    const key = Object.keys(useMew.getState().settings.brainBackfillAt ?? {})[0]
+    expect(key).toBeDefined()
+    /* a backup this device wrote before its brain had taken those two */
+    const older = withSettings(
+      JSON.stringify({ blocks: [REVIEW], captures: [], chat: [], memory: DONE }),
+      { brainBackfillAt: { [key]: at(9) } }
+    )
+    await useMew.getState().importData(older)
+    await run(5_000)
+    expect(sent()).toHaveLength(2)
   })
 })

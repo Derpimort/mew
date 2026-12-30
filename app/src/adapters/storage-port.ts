@@ -73,6 +73,16 @@ function hostOf(url: string): string {
   }
 }
 
+/** Task 113: the settings that describe THIS device's disk and brain, not the
+    owner's data: DS-1's print of the seed this profile started as, the hold
+    and offer on its own Documents/MEW backup, and what it has offered its
+    brain (the backfill ledger). A restore, a put-back, a bring-back and the
+    start-up offer's accept never take them from a backup or a snapshot: a
+    backup's hold would let a backup be written over one still owed a copy,
+    and its older ledger would send the brain what it already holds. */
+export const MACHINE_KEYS = ['seedPrint', 'backupHold', 'backupOffer', 'brainBackfillAt'] as const
+export type MachineKey = (typeof MACHINE_KEYS)[number]
+
 /** SEC 2: the settings a restore lands. A backup brings the owner's data and
     choices; what points this device somewhere stays this device's own, in
     both storage vehicles:
@@ -86,7 +96,8 @@ function hostOf(url: string): string {
       brainRecordsAsked), always: that is asked on this device and confirmed
       here, and an older backup without it would switch memory off;
     - its Ollama address, always;
-    - its capture shortcut, when the backup's has no Ctrl, Alt or Cmd key.
+    - its capture shortcut, when the backup's has no Ctrl, Alt or Cmd key;
+    - its machine keys (MACHINE_KEYS), always, and none when it holds none.
     `aside` names what the backup held that this device kept its own of. */
 export function restoredSettings(
   backup: Settings,
@@ -109,21 +120,23 @@ export function restoredSettings(
   if (backup.ollamaUrl && hostOf(backup.ollamaUrl) !== hostOf(own.ollamaUrl))
     aside.ollama = hostOf(backup.ollamaUrl)
   if (typeof theirs === 'string' && hotkey !== theirs) aside.hotkey = theirs
-  return {
-    settings: {
-      ...backup,
-      anthropicKey: own.anthropicKey,
-      openaiKey: own.openaiKey,
-      brainToken: own.brainToken,
-      brainEnabled: own.brainEnabled,
-      brainRecords: own.brainRecords,
-      brainRecordsAsked: own.brainRecordsAsked,
-      ...brain,
-      ollamaUrl: own.ollamaUrl,
-      globalCaptureHotkey: hotkey,
-    },
-    aside,
+  const settings: Settings = {
+    ...backup,
+    anthropicKey: own.anthropicKey,
+    openaiKey: own.openaiKey,
+    brainToken: own.brainToken,
+    brainEnabled: own.brainEnabled,
+    brainRecords: own.brainRecords,
+    brainRecordsAsked: own.brainRecordsAsked,
+    ...brain,
+    ollamaUrl: own.ollamaUrl,
+    globalCaptureHotkey: hotkey,
   }
+  for (const key of MACHINE_KEYS) {
+    if (own[key] === undefined) delete settings[key]
+    else (settings as Record<MachineKey, unknown>)[key] = own[key]
+  }
+  return { settings, aside }
 }
 
 export interface PersistedState {

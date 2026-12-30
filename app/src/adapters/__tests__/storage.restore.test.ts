@@ -11,6 +11,8 @@ import { beforeEach, describe, expect, it } from 'vitest'
 import { DEFAULT_SETTINGS, type Settings } from '../../domain/types'
 import { MewDb, createDexieStorage } from '../storage'
 import {
+  MACHINE_KEYS,
+  type MachineKey,
   RESTORE_PENDING_KEY,
   SET_ASIDE_KEY,
   backupOf as readBackup,
@@ -52,6 +54,40 @@ const restore = async (settings: Partial<Settings>) => {
 beforeEach(async () => {
   store = createDexieStorage()
   await store.wipe()
+})
+
+describe("task 113 — this device's machine keys stay its own through a restore", () => {
+  /* what this device's disk and brain say, and what an older backup says */
+  const HERE: Pick<Settings, MachineKey> = {
+    seedPrint: 'print-of-this-device',
+    backupHold: 'keep',
+    backupOffer: 'mew-backup-kept-2026-06-10.json',
+    brainBackfillAt: { 'endpoint:http://127.0.0.1:3131': 1_781_000_000_000 },
+  }
+  const THEIRS: Pick<Settings, MachineKey> = {
+    seedPrint: 'print-of-the-backup',
+    backupHold: 'offer',
+    backupOffer: 'mew-backup.json',
+    brainBackfillAt: { 'endpoint:http://127.0.0.1:3131': 1_770_000_000_000 },
+  }
+
+  it("the one list names each key that describes this device's disk or brain", () => {
+    expect([...MACHINE_KEYS].sort()).toEqual([
+      'backupHold',
+      'backupOffer',
+      'brainBackfillAt',
+      'seedPrint',
+    ])
+  })
+
+  it.each([...MACHINE_KEYS])("%s: this device's value, whatever the backup holds", async (key) => {
+    await store.putSettings(device({ [key]: HERE[key] }))
+    expect((await restore({ [key]: THEIRS[key] }))[key]).toEqual(HERE[key])
+    expect((await restore({}))[key]).toEqual(HERE[key])
+    /* a device that holds none keeps none */
+    await store.putSettings(device({ [key]: undefined }))
+    expect((await restore({ [key]: THEIRS[key] }))[key]).toBeUndefined()
+  })
 })
 
 describe("SEC 2 — a restore leaves this device's connections alone", () => {

@@ -439,8 +439,38 @@ async function settleKeepAtStart(): Promise<void> {
   if (!landed) await settleKeep()
 }
 
+/* Task 113: an import is landing, from its write to DS-1's lines. A backup
+   asked for meanwhile (the 30 s timer, the close flush, the outbox's
+   reconcile) is written once it has landed: in between, the store shows an
+   offer and a hold the landing is about to answer, over tables it has
+   already replaced. It waits by being asked again, never by awaiting: the
+   reconcile that asks for one runs inside a put-back's landing, and would
+   wait on itself. This guards every vehicle and door, also one whose
+   settings do not come through restoredSettings (the keys rule, the first
+   guard, covers the ones that do). */
+let importsLanding = 0
+let backupAfterLanding = false
+async function whileLanding<T>(run: () => Promise<T>): Promise<T> {
+  importsLanding++
+  try {
+    return await run()
+  } finally {
+    importsLanding--
+    if (!importsLanding && backupAfterLanding) {
+      backupAfterLanding = false
+      void backupToDisk().catch((err: unknown) =>
+        log.warn('backup/write', { note: 'will retry on the next change' }, err)
+      )
+    }
+  }
+}
+
 async function backupToDisk(): Promise<void> {
   if (!isTauri()) return
+  if (importsLanding) {
+    backupAfterLanding = true
+    return
+  }
   let settings = useMew.getState().settings
   if (settings.backupHold === 'offer') {
     if (settings.seedPrint && untouchedSeed(settings.seedPrint, useMew.getState())) return
@@ -2732,23 +2762,25 @@ export const useMew = create<MewState>((set, get) => {
         const copy = await keepPutBackCopy(id, snap, confirmed)
         if (!copy) return
         if (kept) await records.planPutBack(id, snap.memory, snap.times!)
-        try {
-          await storage.importJson(snap.json, { putBack: id })
-        } catch (err) {
-          /* a cut can come after the import's commit: its mark tells */
-          if ((await storage.putBackLanded?.().catch(() => null)) !== id) {
-            /* letting the plan go can fail with the import (one database):
-               then the resume's own answer, one line and a try a minute
-               later, lets it go, so the brain's lane runs again */
-            if (kept) await records.dropPutBack().catch((dropErr) => putBackWaits(id, dropErr))
+        await whileLanding(async () => {
+          try {
+            await storage.importJson(snap.json, { putBack: id })
+          } catch (err) {
+            /* a cut can come after the import's commit: its mark tells */
+            if ((await storage.putBackLanded?.().catch(() => null)) !== id) {
+              /* letting the plan go can fail with the import (one database):
+                 then the resume's own answer, one line and a try a minute
+                 later, lets it go, so the brain's lane runs again */
+              if (kept) await records.dropPutBack().catch((dropErr) => putBackWaits(id, dropErr))
+              throw err
+            }
+            landed = true
+            await landImport(keepOwed)
             throw err
           }
           landed = true
-          await landImport(keepOwed)
-          throw err
-        }
-        landed = true
-        await landImport(keepOwed, kept ? () => records.putBackImported() : undefined)
+          await landImport(keepOwed, kept ? () => records.putBackImported() : undefined)
+        })
         await endPutBack(id, kept)
       } catch (err) {
         if (!landed) throw err
@@ -2879,9 +2911,11 @@ export const useMew = create<MewState>((set, get) => {
     /* PERF 3: a restore replaces every table whole, a full write; the
        hydrate after it makes the restored rows the base persistBlocks
        compares with */
-    const report = await storage.importJson(json, opts.restore ? { restore: true } : undefined)
-    await landImport(keepOwed)
-    return report
+    return whileLanding(async () => {
+      const report = await storage.importJson(json, opts.restore ? { restore: true } : undefined)
+      await landImport(keepOwed)
+      return report
+    })
   }
 
   /** DS-1: the label an offer's card takes when an import answers it */
@@ -2892,7 +2926,10 @@ export const useMew = create<MewState>((set, get) => {
       (task 118), so the screen shows the tables the import landed even when
       the mark fails, and no offer's hold or card comes back with them.
       `keepOwed` is read before the import. */
-  async function landImport(keepOwed: boolean, imported?: () => Promise<void>) {
+  function landImport(keepOwed: boolean, imported?: () => Promise<void>): Promise<void> {
+    return whileLanding(() => landTables(keepOwed, imported))
+  }
+  async function landTables(keepOwed: boolean, imported?: () => Promise<void>) {
     try {
       if (imported) await imported()
     } finally {
