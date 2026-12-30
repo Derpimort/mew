@@ -54,12 +54,29 @@ const TAGS: VisibleTag[] = ['work', 'private', 'health']
 const VIS_CLASS = { details: 'det', busy: 'busy', hidden: 'hid' } as const
 const VIS_LABEL = { details: 'details', busy: 'busy', hidden: 'hidden' } as const
 
-function SetRow({ t, s, children }: { t: string; s?: string; children: ReactNode }) {
+/** One settings row: its title and line on the left, its controls on the
+    right. `under` sits beneath the line, in the line's own column, so a
+    button there leaves the line its width. With `wrap`, controls too wide to
+    sit beside a readable line go under it. */
+function SetRow({
+  t,
+  s,
+  under,
+  wrap,
+  children,
+}: {
+  t: string
+  s?: string
+  under?: ReactNode
+  wrap?: boolean
+  children: ReactNode
+}) {
   return (
-    <div className="set-row">
+    <div className={wrap ? 'set-row wrap' : 'set-row'}>
       <div style={{ minWidth: 0 }}>
         <div className="rt">{t}</div>
         {s && <div className="rs">{s}</div>}
+        {under && <div className="ru">{under}</div>}
       </div>
       <div className="rc">{children}</div>
     </div>
@@ -1566,6 +1583,7 @@ export function PrivacyModelCard() {
       )}
       <SetRow
         t="Brain"
+        wrap
         s={
           /* honest, always-positive: an ON brain that isn't answering reads as
              on-device (still helpful), never broken; an OFF brain says the
@@ -1580,8 +1598,28 @@ export function PrivacyModelCard() {
                 ? 'A built-in brain runs on this machine (status below), enriching your on-device memory. Toggle on to point MEW at your own gbrain instead.'
                 : 'MEW learns and applies on this device. A gbrain adds cross-session recall on top — off means nothing leaves this tab.'
         }
+        under={
+          /* PERF 2: the brain's chunk did not arrive; a reload brings it
+             (lazy-load rule 7), once the pending writes are saved. It sits
+             under the line, so the line keeps its width (#293). */
+          effectiveOn &&
+          brainUp === false &&
+          brainMissed && (
+            <Button variant="primary" size="sm" onClick={() => void reloadMew(writesSettled)}>
+              reload MEW
+            </Button>
+          )
+        }
       >
-        <span style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+        <span
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'flex-end',
+            flexWrap: 'wrap',
+            gap: 8,
+          }}
+        >
           {/* the dot + word follow the EFFECTIVE brain — a live sidecar shows
               health here even with the toggle off; a dead one honestly shows
               nothing. The word states the mode so it's seen, not only hovered:
@@ -1607,13 +1645,6 @@ export function PrivacyModelCard() {
               >
                 {brainUp == null ? 'checking…' : brainUp ? 'enriching' : 'on device'}
               </span>
-              {/* PERF 2: the brain's chunk did not arrive; a reload brings it
-                  (lazy-load rule 7), once the pending writes are saved */}
-              {brainUp === false && brainMissed && (
-                <Button variant="primary" size="sm" onClick={() => void reloadMew(writesSettled)}>
-                  reload MEW
-                </Button>
-              )}
             </>
           )}
           {settings.brainEnabled && (

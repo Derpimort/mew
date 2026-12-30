@@ -286,7 +286,7 @@ describe('PERF 2 — the brain stack, cold', () => {
     expect(Object.values(fakeDb.settings?.brainBackfillAt ?? {})).toEqual([HISTORY[1].ts])
   })
 
-  it('a reload chip reads as answered once the stack is in: when it lands after the pause, and on the next start', async () => {
+  it('a reload chip reads as answered once the stack lands after the pause', async () => {
     await returning()
     chunk.failNext = true
     st().updateSettings({ brainEnabled: true, brainUrl: 'http://127.0.0.1:4242' })

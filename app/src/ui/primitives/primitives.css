@@ -929,6 +929,22 @@
   color: var(--muted);
   margin-top: 1px;
 }
+.set-row .ru {
+  margin-top: 8px;
+}
+/* a row whose controls can grow wide (the Brain row's mode, address and
+   switch): they go under the line once they would press it below a reading
+   width */
+.set-row.wrap {
+  flex-wrap: wrap;
+}
+.set-row.wrap > :first-child {
+  flex: 1 1 240px;
+}
+.set-row.wrap > .rc {
+  flex: 0 1 auto;
+  min-width: 0;
+}
 .set-row .rc {
   margin-left: auto;
   flex: none;
