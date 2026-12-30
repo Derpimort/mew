@@ -2666,7 +2666,10 @@ export const useMew = create<MewState>((set, get) => {
         } catch (err) {
           /* a cut can come after the import's commit: its mark tells */
           if ((await storage.putBackLanded?.().catch(() => null)) !== id) {
-            if (kept) await records.dropPutBack().catch(() => {})
+            /* letting the plan go can fail with the import (one database):
+               then the resume's own answer, one line and a try a minute
+               later, lets it go, so the brain's lane runs again */
+            if (kept) await records.dropPutBack().catch((dropErr) => putBackWaits(id, dropErr))
             throw err
           }
           landed = true
@@ -2912,7 +2915,7 @@ export const useMew = create<MewState>((set, get) => {
     post([
       {
         ...choicesMsg(
-          'Your data is as you left it: the put-back from before paused ahead of its import. One tap puts it back, and I keep a copy of what changed first.',
+          'Your data is as you left it, and the put-back from before is ready again. One tap puts it back, and I keep a copy of what changed first.',
           [{ id: `${PUT_BACK}${id}`, label: 'put it back', reply: 'put it back', lasting: true }]
         ),
         id: `${putBackLineId('again', id)}-${uid()}`,

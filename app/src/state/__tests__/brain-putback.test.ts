@@ -1659,4 +1659,32 @@ describe('task 118 — a resume finishes only a landed import', () => {
     expect(mewSaid(WAITING)).toHaveLength(1)
     expect(chip()?.msg.id).toBe(chat().at(-1)!.id)
   })
+
+  it("the tap's import fails and letting go of the plan fails too: one line; a minute later the plan is let go, a rule told meanwhile reaches the brain, and the chip is the newest line's (reviewer-mem, #303)", async () => {
+    await restored()
+    const week = useMew.getState().blocks
+    h.failAt = 'import'
+    h.also = ['drop']
+    await putBack()
+    expect(h.also).toEqual([])
+    expect(h.kv.get(PUT_BACK_KEY)).toMatchObject({ stage: 'planned' })
+    const calls = h.calls.length
+    const said = mewSaid(WAITING)
+    expect(said).toHaveLength(1)
+    expect(said[0].body).not.toMatch(/\b(never|not|no|without|nothing|cannot)\b|\w+n't/i)
+    /* a rule told meanwhile waits on this device */
+    useMew.getState().saveStandingPref(pref('yoga', 'starts 18:00'))
+    await run(5_000)
+    expect(onBrain(prefSlug(pref('yoga', '')))).toBeNull()
+    /* a minute later, in the same session: the plan goes and the lane runs */
+    await run(60_000)
+    expect(h.kv.get(PUT_BACK_KEY)).toBeUndefined()
+    await run(5_000)
+    expect(onBrain(prefSlug(pref('yoga', '')))).toMatchObject({ status: 'active' })
+    expect(mewSaid(WAITING)).toHaveLength(1)
+    expect(chip()?.msg.id).toBe(chat().at(-1)!.id)
+    /* the tables stayed the owner's, with the rule told since */
+    expect(h.calls.slice(calls)).not.toContain('import')
+    expect(useMew.getState().blocks).toEqual(week)
+  })
 })
