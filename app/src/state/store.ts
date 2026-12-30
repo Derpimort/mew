@@ -115,6 +115,7 @@ import {
   brainMarkOf,
   carrying,
   markOf,
+  marksAtStart,
   modelCopy,
   outsideOf,
   ruleRead,
@@ -13061,8 +13062,11 @@ export const useMew = create<MewState>((set, get) => {
         /* heal blocks whose source calendar is gone (restored backup, cleared
            connections): adopt them as MEW's own so sync can place them again */
         const swept = adoptOrphanedExternals(healed.blocks, settings.calendars)
+        /* SEC 5d (task 222): a block an earlier build placed under an invite's words
+           takes the invite's mark, as a place gives one now, and keeps it in storage */
+        const marked = marksAtStart(swept.blocks)
         /* task 81: every live series reaches SERIES_AHEAD_WEEKS ahead again */
-        const filled = fillSeries(swept.blocks, settings.seriesFill, bootDay)
+        const filled = fillSeries(marked, settings.seriesFill, bootDay)
         if (filled.changed) settings = { ...settings, seriesFill: filled.fill }
         /* the day-proposal key (PLANNER slice 6) heals by the same chat-as-truth
            rule: today's key with no proposal in today's chat means the pass
@@ -13089,7 +13093,13 @@ export const useMew = create<MewState>((set, get) => {
           hydrated: true,
           nowMs: nowFn(),
         })
-        if (swept.adopted || swept.relinked || healed.healed || filled.added.length)
+        if (
+          swept.adopted ||
+          swept.relinked ||
+          healed.healed ||
+          filled.added.length ||
+          marked !== swept.blocks
+        )
           persistBlocks(filled.blocks)
         if (filled.changed) persistSettings(settings)
         /* task 103: the week as stored meets the rulebook (no undo reaches

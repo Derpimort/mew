@@ -234,6 +234,21 @@ export function markOf(text: string, blocks: readonly Block[]): string | undefin
   return markedOf(blocks).find(([, old]) => repeatsIn(old, low))?.[0]
 }
 
+/** SEC 5d (task 222): the week at a start, each block an earlier build placed under an
+    invite's words (a block with no mark) marked as a place marks one now (markOf),
+    against the invites and marked words the week holds then. It is read against those
+    alone, so the block's own copy of a short title is no owner's name. A block whose
+    invite is gone stays as it is, and a week with nothing to mark comes back the same. */
+export function marksAtStart(blocks: Block[]): Block[] {
+  const marked = blocks.filter((b) => wordsFrom(b) != null)
+  let out: Block[] | undefined
+  blocks.forEach((b, i) => {
+    const titleFrom = wordsFrom(b) == null ? markOf(b.title, marked) : undefined
+    if (titleFrom != null) (out ??= [...blocks])[i] = { ...b, titleFrom }
+  })
+  return out ?? blocks
+}
+
 /** Whether a text repeats a line the brain gave the model (as markOf reads a title). A
     standing rule keeps that as its mark, so its match reads quoted as the brain's
     after the brain stops recalling the line. */
