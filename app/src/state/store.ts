@@ -6068,10 +6068,10 @@ export const useMew = create<MewState>((set, get) => {
     const changed = held.length
       ? `${Cap(word)} already holds ${joinHuman(held.map((b) => `${b.title.split('—')[0].trim()} ${fmtTime(b.startMin)}–${fmtTime(b.endMin)}`))}, so everything stays as it is.`
       : `${Cap(word)} changed since this shape was drawn, so everything stays as it is.`
-    if (!dayPlanner) {
-      post([mewMsg(`${Cap(word)} changed since this shape was drawn. ${plannerReload(word)}`)])
-      return
-    }
+    if (!dayPlanner)
+      return get().noteNotLoaded(
+        `${Cap(word)} changed since this shape was drawn. ${plannerReload(word)}`
+      )
     const pr = proposalFor(key)
     post(
       pr
@@ -6167,10 +6167,11 @@ export const useMew = create<MewState>((set, get) => {
     todayKey: string,
     chips: ChatChoice[],
     applied: Block[],
-    extra: ChatChoice[] = []
+    extra: ChatChoice[] = [],
+    lead = ''
   ): ChatMessage {
     const back = applied.map((b) => ghostOf('remove', b))
-    return choicesMsg(`Or shape ${word} another way:`, [
+    return choicesMsg(`${lead}Or shape ${word} another way:`, [
       ...chips.map((c) => ({
         ...c,
         preview: { ...c.preview!, ghosts: [...back, ...c.preview!.ghosts] },
@@ -6189,10 +6190,13 @@ export const useMew = create<MewState>((set, get) => {
       propose_day both wait for it). `forModel`: its lines quote a calendar's
       titles (SEC 5). */
   function proposalFor(key: string, forModel = false): DayProposal | null {
+    return dayPlanner?.proposeDay(...dayInputs(key, forModel)) ?? null
+  }
+  /** what the planner reads for `key`: the week, the day, the records, the context */
+  function dayInputs(key: string, forModel = false) {
     const s = get()
     const now = new Date(s.nowMs)
-    if (!dayPlanner) return null
-    return dayPlanner.proposeDay(
+    return [
       s.blocks,
       key,
       activePrefsFrom(s.memory, brainOn() ? brainPrefs : null),
@@ -6204,8 +6208,8 @@ export const useMew = create<MewState>((set, get) => {
         learned: learnedRules(s),
         bufferMin: s.settings.meetingBufferMin ?? 0,
         ...(forModel ? { title: (b: Block) => modelTitle(b, s.settings.calendars) } : {}),
-      }
-    )
+      },
+    ] as const
   }
 
   /** propose_day: the proposal for a day. Asked for (`apply`), the day is set
@@ -6235,17 +6239,44 @@ export const useMew = create<MewState>((set, get) => {
       return `${line} ${placed.startsWith(CHOICES_POSTED) ? '' : placed}${inbox} "undo that" takes all of it back in one step.`
     }
     const tasks = args.apply === true && (args.places?.length ?? 0) > 0
-    /* task 96: with the planner a reload away, the tasks still go in first */
-    if (!dayPlanner)
-      return tasks
-        ? withTasks(
-            'The day planner is one reload away: reloading MEW brings it; meanwhile each task you named goes in on its own.'
-          )
+    /* task 96: with the planner a reload away, the tasks still go in first.
+       Task 84: the line carries the "reload MEW" chip (lazy-load rule 7) */
+    if (!dayPlanner) {
+      const away = tasks
+        ? 'The day planner is one reload away: reloading MEW brings it; meanwhile each task you named goes in on its own.'
         : plannerReload(word)
+      get().noteNotLoaded(away)
+      return tasks
+        ? withTasks('').trim()
+        : `${CHOICES_POSTED}: ${away} END your turn here; the owner's tap reloads MEW.`
+    }
     const pr = proposalFor(key)
     /* the ask that shapes the day afresh: one the owner can send as is, and a
        bare one, so a braindump's tasks are never sent twice */
     const ask = `"${word === 'today' ? 'plan my day' : `plan ${word}`}"`
+    /* task 84: a day already set offers the shapes it did not take, each
+       taking the set pieces back first; one tap, one undo step */
+    const set = !pr && !tasks ? dayPlanner.otherShapes(...dayInputs(key)) : null
+    if (set) {
+      const reply = `propose ${word} again`
+      post([
+        otherShapesMsg(
+          word,
+          todayKey,
+          set.shapes.map((o) => ({
+            id: o.id,
+            label: o.label,
+            reply,
+            preview: o.preview,
+            appliesPreview: true,
+          })),
+          set.set,
+          [],
+          `${Cap(word)} is set: ${piecesLine([...set.set].sort((a, b) => a.startMin - b.startMin))}. `
+        ),
+      ])
+      return `${CHOICES_POSTED}: ${word} is set, and its other shapes are on screen. END your turn here; the owner's tap reshapes the day.`
+    }
     if (!pr) {
       const holds = `${Cap(word)} already holds what your rules and meals ask of it`
       return tasks ? withTasks(`${holds}.`) : `${holds}, so the day stays as it is.`
@@ -13287,7 +13318,7 @@ export const useMew = create<MewState>((set, get) => {
         !dayPlanner
       ) {
         await loadDayPlanner()
-        if (!dayPlanner) return post([mewMsg(plannerReload('the week'))])
+        if (!dayPlanner) return get().noteNotLoaded(plannerReload('the week'))
         return get().pickChoice(msgId, choiceId)
       }
       /* MEMORY S6b: put back the copy from before the restore. The chip
@@ -13466,8 +13497,12 @@ export const useMew = create<MewState>((set, get) => {
         if (choice.side && preMutationSnapshot)
           preMutationSnapshot.chipsFrom = { msgId: msg.id, chipId: choice.id }
         /* PLANNER slice 6: a shape tapped on the morning proposal leaves its
-           other shapes one tap away, as "plan my day" does */
-        const proposal = (msg.choices ?? []).some((c) => c.id === 'day-use')
+           other shapes one tap away, as "plan my day" does. A set day's
+           other shapes (task 84) take its pieces back, so theirs are for
+           that day alone: the next ask draws them afresh */
+        const proposal =
+          (msg.choices ?? []).some((c) => c.id === 'day-use') &&
+          !choice.preview.ghosts.some((g) => g.kind === 'remove')
         const others = (msg.choices ?? []).filter(
           (c) => DAY_SHAPE_CHIPS.has(c.id) && c.id !== choice.id
         )

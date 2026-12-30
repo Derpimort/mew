@@ -566,6 +566,49 @@ export function proposeDay(
   }
 }
 
+/** Task 84: a day already set holds the pieces a shape placed: MEW's own
+    open blocks on that day, still ahead, each named as a piece of a shape.
+    The planner reads them as its own (movable): it draws the day without
+    them, and gives the shapes other than the one they make, with those
+    pieces, which each shape takes back first. What the owner placed stays
+    put. Null when the day holds none of them, or no other shape. */
+export function otherShapes(
+  blocks: readonly Block[],
+  dayKey: string,
+  stored: readonly PrefPayload[],
+  ctx: DayCtx
+): { set: Block[]; shapes: DayOption[] } | null {
+  const ahead = dayKey > ctx.todayKey ? 0 : ctx.nowMin
+  const mine = blocks.filter(
+    (b) =>
+      b.dayKey === dayKey &&
+      b.status === 'open' &&
+      b.estimateSource === 'mew' &&
+      !b.external &&
+      b.startMin >= ahead
+  )
+  if (!mine.length) return null
+  const ids = new Set(mine.map((b) => b.id))
+  const pr = proposeDay(
+    blocks.filter((b) => !ids.has(b.id)),
+    dayKey,
+    stored,
+    ctx
+  )
+  if (!pr) return null
+  const all = [pr.recommended, ...pr.alternates]
+  const named = new Set(all.flatMap((o) => o.pieces.map((x) => x.title.toLowerCase())))
+  const set = mine.filter((b) => named.has(b.title.toLowerCase()))
+  const shape = (xs: readonly { title: string; startMin: number; endMin: number }[]) =>
+    xs
+      .map((x) => `${x.title.toLowerCase()} ${x.startMin} ${x.endMin}`)
+      .sort()
+      .join('|')
+  const now = shape(set)
+  const shapes = all.filter((o) => shape(o.pieces) !== now)
+  return set.length && shapes.length ? { set, shapes } : null
+}
+
 /* the pieces' one line lives in plannerTerms, which the store reads without
    loading this module (it loads lazily: the morning pass and propose_day) */
 export { piecesLine } from './plannerTerms'

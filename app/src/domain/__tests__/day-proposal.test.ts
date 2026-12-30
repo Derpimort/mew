@@ -7,7 +7,7 @@
 import { describe, expect, it } from 'vitest'
 import type { Block, PrefPayload, PrefSpec } from '../types'
 import { DEFAULT_SUSTENANCE_MEALS } from '../types'
-import { piecesLine, proposeDay, type DayCtx } from '../dayProposal'
+import { otherShapes, piecesLine, proposeDay, type DayCtx } from '../dayProposal'
 import { scaffoldDay } from '../sustenance'
 import { priorityPref } from '../planPrefs'
 
@@ -218,5 +218,54 @@ describe('proposeDay — the day against its calendar', () => {
     ]
     expect(proposeDay(fed, TUE, [], ctx())).toBeNull()
     expect(proposeDay([], TUE, [], ctx({ meals: null }))).toBeNull()
+  })
+})
+
+/* Task 84: a day a shape set. Its pieces are MEW's own blocks, still ahead,
+   named as a piece of a shape; the planner reads them as movable and gives
+   the shapes other than the one they make. */
+describe('otherShapes — a set day', () => {
+  const day = [meeting(12 * 60, 13 * 60 + 30)]
+  const first = proposeDay(day, TUE, [lunchShape], ctx())!
+  /* the recommended shape, as setting it places it: MEW's blocks */
+  const set = first.recommended.pieces.map((x, i) =>
+    block({
+      id: `set-${i}`,
+      title: x.title,
+      tag: x.tag,
+      startMin: x.startMin,
+      endMin: x.endMin,
+      estimateSource: 'mew',
+    })
+  )
+
+  it('gives the shapes the set one is not, with the pieces it set', () => {
+    const o = otherShapes([...day, ...set], TUE, [lunchShape], ctx())!
+    expect(o.set.map((b) => b.id)).toEqual(set.map((b) => b.id))
+    expect(o.shapes.map((s) => s.id)).toEqual(first.alternates.map((a) => a.id))
+    expect(o.shapes.length).toBeGreaterThan(0)
+  })
+
+  it("leaves the owner's blocks out of the set, a piece's name included", () => {
+    const owned = set.map((b) => ({ ...b, estimateSource: 'user' as const }))
+    expect(otherShapes([...day, ...owned], TUE, [lunchShape], ctx())).toBeNull()
+    /* the owner's own lunch stays theirs; MEW's other pieces are still the set */
+    const mixed = set.map((b) =>
+      b.title === 'Lunch' ? { ...b, estimateSource: 'user' as const } : b
+    )
+    const o = otherShapes([...day, ...mixed], TUE, [lunchShape], ctx())
+    expect(o?.set.some((b) => b.title === 'Lunch') ?? false).toBe(false)
+  })
+
+  it('leaves a piece already under way where it is', () => {
+    /* at 11:30 the 11:00 lunch has started: it is no longer the planner's to move */
+    const o = otherShapes([...day, ...set], TUE, [lunchShape], ctx({ nowMin: 11 * 60 + 30 }))
+    expect(o?.set.some((b) => b.title === 'Lunch') ?? false).toBe(false)
+  })
+
+  it('gives nothing when the day holds no set piece: none at all, or only on another day', () => {
+    expect(otherShapes(day, TUE, [lunchShape], ctx())).toBeNull()
+    const elsewhere = set.map((b) => ({ ...b, dayKey: SAT }))
+    expect(otherShapes([...day, ...elsewhere], TUE, [lunchShape], ctx())).toBeNull()
   })
 })
