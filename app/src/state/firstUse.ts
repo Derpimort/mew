@@ -94,6 +94,7 @@ export const NOT_LOADED = {
      device's copy meanwhile */
   brain: `Your brain's recall is one reload away: reloading MEW brings it, and your week stays as it is.`,
   brainRow: `Your brain's connection is one reload away: reloading MEW brings it, and MEW plans from your on-device memory meanwhile.`,
+  week: `The Week view is one reload away: reloading MEW brings it, and your blocks and chats stay as they are.`,
 } as const
 
 /** How the seed's reload offer reads once a later start brings the sample
