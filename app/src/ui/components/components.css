@@ -71,7 +71,9 @@
    inside the stage's 24 px padding, so without it the line holds 20 px over
    the week's last row at the end. The stage's scroll padding keeps what is
    scrolled into view (a focused tap, a clicked block's details) clear of the
-   line at its tallest: two rows (about 78 px), its 20 px and that padding. */
+   line at its tallest: two rows (about 78 px), its 20 px offset, that 24 px
+   padding, and 14 px of air between what comes into view and the line, so
+   136 px in all. */
 .left-stage.week-stage > .stage-reload {
   position: sticky;
   left: auto;
