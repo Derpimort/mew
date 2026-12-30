@@ -190,11 +190,13 @@ function ghostText(ghost: GhostBlock): string {
   const title = titleOf(ghost.title)
   if (ghost.kind === 'remove') return `clears ${title} ${spanText(ghost.startMin, ghost.endMin)}`
   if (ghost.kind === 'resize') return `${title} runs ${spanText(ghost.startMin, ghost.endMin)}`
-  if (ghost.kind === 'move') return `${title} moves to ${spanText(ghost.startMin, ghost.endMin)}`
+  /* a window, not a point: MEW picks the time inside it at the tap */
   if (ghost.range) {
     const { earliestStartMin, latestStartMin, maxMin } = ghost.range
-    return `${title} between ${fmtTime(earliestStartMin)} and ${fmtTime((latestStartMin + maxMin) % 1440)}`
+    const within = `between ${fmtTime(earliestStartMin)} and ${fmtTime((latestStartMin + maxMin) % 1440)}`
+    return ghost.kind === 'move' ? `${title} moves to a time ${within}` : `${title} ${within}`
   }
+  if (ghost.kind === 'move') return `${title} moves to ${spanText(ghost.startMin, ghost.endMin)}`
   const span = `${title} ${spanText(ghost.startMin, ghost.endMin)}`
   return ghost.float ? `${span}, held for ${ghost.float.uses.join(' or ')}` : span
 }

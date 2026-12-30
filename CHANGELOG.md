@@ -28,7 +28,9 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   action or a plan card, and the Focus view draws what it adds and moves on the dial and in the
   day list, the Week grid shows it on its day, and a line under the panel says it in words
   ("tomorrow: Lunch 12:00–13:00" for a change on another day). The picture goes as the pointer or
-  focus leaves, and a tap lands the blocks right where they were drawn.
+  focus leaves, and a tap lands the blocks right where they were drawn, with a model connected
+  and without. A time MEW picks at the tap is drawn as its window ("Paperwork moves to a time
+  between 8:00 and 22:30").
 - Tell MEW what matters most and it keeps the order: "priorities: fitness, paperwork, work",
   "put paperwork first", "what are my priorities?" and "forget paperwork" all work without a model
   key, and one undo brings back the last change. Weekly budgets ("at least 21h of personal time a
