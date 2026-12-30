@@ -205,11 +205,26 @@ type MoveStep = 'drain' | 'done' | 'wait'
 
 /** A row without `by` was made on this device (EVENT ORIGIN). */
 const stamped = (e: MemoryEvent, device: string): MemoryEvent => (e.by ? e : { ...e, by: device })
-const nextRevision = (marks: EventMark[], id: string) =>
-  Math.max(0, ...marks.filter((mark) => mark.id === id).map((mark) => mark.revision)) + 1
-const removedAtTop = (marks: EventMark[], id: string) => {
+/** The marks grouped by event id, once per read of them: the checks below
+    read one event's marks. Before, each check read every mark, so a
+    restore, a fold, a put-back or a new device id read rows x marks
+    (PERF 10). */
+type MarksById = ReadonlyMap<string, readonly EventMark[]>
+export function marksById(marks: readonly EventMark[]): MarksById {
+  const byId = new Map<string, EventMark[]>()
+  for (const mark of marks) {
+    const own = byId.get(mark.id)
+    if (own) own.push(mark)
+    else byId.set(mark.id, [mark])
+  }
+  return byId
+}
+const NO_MARKS: readonly EventMark[] = []
+export const nextRevision = (marks: MarksById, id: string) =>
+  Math.max(0, ...(marks.get(id) ?? NO_MARKS).map((mark) => mark.revision)) + 1
+export const removedAtTop = (marks: MarksById, id: string) => {
   const revision = nextRevision(marks, id) - 1
-  const top = marks.filter((mark) => mark.id === id && mark.revision === revision)
+  const top = (marks.get(id) ?? NO_MARKS).filter((mark) => mark.revision === revision)
   return revision > 0 && top.length > 0 && top.every((mark) => mark.state === 'removed')
 }
 
@@ -454,12 +469,13 @@ export function createBrainOutbox(deps: BrainSyncDeps): BrainSync {
        reaches a page, as a row or as a mark: an undo or a restore on the demo
        week marks it here, and those marks stay on this device. */
     const marks = eventMarks.filter((mark) => mark.day === ref.day && !isSeedRow(mark))
+    let byId: MarksById | undefined
     for (const mark of marks) {
       if (
         mark.by === device &&
         mark.state === 'restored' &&
         mark.event &&
-        !removedAtTop(eventMarks, mark.id) &&
+        !removedAtTop((byId ??= marksById(eventMarks)), mark.id) &&
         !rows.some((event) => event.id === mark.id)
       )
         rows.push(stamped(mark.event, device))
@@ -751,7 +767,7 @@ export function createBrainOutbox(deps: BrainSyncDeps): BrainSync {
   async function takeNewId(key: string, old: string, remote: MemRecord[]) {
     const s = st()
     const id = mintDeviceId()
-    const marks = await s.eventMarks()
+    const marks = marksById(await s.eventMarks())
     const onShared = new Set(
       remote.flatMap((r) => (r.rec === 'events' && r.by === old ? r.events.map((e) => e.id) : []))
     )
@@ -1785,7 +1801,7 @@ export function createBrainOutbox(deps: BrainSyncDeps): BrainSync {
     knownOriginPages = undefined
     originReadsComplete = false
     await refresh(key, device, gen)
-    const known = await st().eventMarks()
+    const known = marksById(await st().eventMarks())
     const restoredMarks = backup
       .filter((event) => isDayEvent(event) && removedAtTop(known, event.id))
       .map((event): EventMark => ({
@@ -1912,7 +1928,7 @@ export function createBrainOutbox(deps: BrainSyncDeps): BrainSync {
         r.rec === 'events' && r.by !== device ? r.events.map((e) => e.id) : []
       )
     )
-    const known = await s.eventMarks()
+    const known = marksById(await s.eventMarks())
     const removed = after
       .filter(
         (e) =>
@@ -1957,7 +1973,7 @@ export function createBrainOutbox(deps: BrainSyncDeps): BrainSync {
       const now = deps.now()
       const device = await by()
       const stampedEvents = events.map((e) => stamped(e, device))
-      const known = await st().eventMarks()
+      const known = marksById(await st().eventMarks())
       const restored: EventMark[] = []
       for (const event of stampedEvents) {
         if (!removedAtTop(known, event.id)) continue
@@ -1979,7 +1995,7 @@ export function createBrainOutbox(deps: BrainSyncDeps): BrainSync {
       const now = deps.now()
       const device = await by()
       const wanted = new Set(ids)
-      const known = await st().eventMarks()
+      const known = marksById(await st().eventMarks())
       const removed = (await st().getEvents(ids))
         .filter((event) => isDayEvent(event) && wanted.has(event.id))
         .map((event): EventMark => ({
@@ -1996,7 +2012,7 @@ export function createBrainOutbox(deps: BrainSyncDeps): BrainSync {
     async fold(events, ids) {
       const now = deps.now()
       const device = await by()
-      const known = await st().eventMarks()
+      const known = marksById(await st().eventMarks())
       /* a demo row let go at the horizon (task 147) was on no page, so it
          leaves no mark either */
       const removed = (await st().getEvents(ids))
