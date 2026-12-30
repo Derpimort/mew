@@ -130,8 +130,12 @@ export interface SeriesClash {
   /** where each occurrence with room goes: the common start, else its day's
       nearest free one; each keeps its own length (a resized day too) */
   moves: { id: string; dayKey: string; startMin: number; endMin: number }[]
-  /** the days full around it: those occurrences keep the series' time, beside what holds it */
-  stays: { dayKey: string; holders: string[] }[]
+  /** the days full around it: those occurrences keep the series' time, beside
+      what holds it. `passed`: today, whose free time has gone by (task 142) */
+  stays: { dayKey: string; holders: string[]; passed?: true }[]
+  /** the start the rest of the series keeps (the occurrences outside the
+      clash); null when those hold different starts (task 142) */
+  restAt: number | null
   /** every clashing day has the first one's span; false when a dragged day
       holds its own (its words then name no single span, task 142) */
   oneSpan: boolean
@@ -180,13 +184,15 @@ export function seriesClash(
     return by.length > 0
   })
   if (!hits.length) return null
-  const freeBy = (o: Block, shift: number) => {
+  /* `live` false reads the day as if the clock were at its start: a day with
+     room then, and none now, is today, whose free time has passed */
+  const freeBy = (o: Block, shift: number, live = true) => {
     const start = o.startMin + shift
     const end = o.endMin + shift
     return (
       start >= Math.min(hours.startMin, o.startMin) &&
       end <= Math.max(hours.endMin, o.endMin) &&
-      ahead(o.dayKey, start) &&
+      (!live || ahead(o.dayKey, start)) &&
       !(byDay.get(o.dayKey) ?? []).some(
         (b) => b.id !== o.id && overlaps(b.startMin, b.endMin, start, end)
       )
@@ -207,10 +213,16 @@ export function seriesClash(
   const stays: SeriesClash['stays'] = []
   for (const o of hits) {
     const d = roomy.includes(o) ? (common ?? nearest((x) => freeBy(o, x))) : null
-    if (d == null) stays.push({ dayKey: o.dayKey, holders: heldBy.get(o.id) ?? [] })
+    if (d == null)
+      stays.push({
+        dayKey: o.dayKey,
+        holders: heldBy.get(o.id) ?? [],
+        ...(nearest((x) => freeBy(o, x, false)) != null ? { passed: true as const } : {}),
+      })
     else moves.push({ id: o.id, dayKey: o.dayKey, startMin: o.startMin + d, endMin: o.endMin + d })
   }
   const first = hits[0]
+  const rest = own.filter((o) => !hits.includes(o))
   return {
     name: nameOf(first),
     startMin: first.startMin,
@@ -223,7 +235,20 @@ export function seriesClash(
     moves,
     stays,
     oneSpan: hits.every((o) => o.startMin === first.startMin && o.endMin === first.endMin),
+    restAt: new Set(rest.map((o) => o.startMin)).size === 1 ? rest[0].startMin : null,
   }
+}
+
+/** Why the days that keep their time do: "Monday Jan 4 is full around it",
+    or today, "Wednesday Dec 30's free time has passed" (task 142) */
+function keptWhy(stays: SeriesClash['stays'], many: string): string {
+  const full = stays.filter((x) => !x.passed).map((x) => x.dayKey)
+  return listOf([
+    ...stays.filter((x) => x.passed).map((x) => `${dayDate(x.dayKey)}'s free time has passed`),
+    ...(full.length
+      ? [`${someDays(full, many)} ${full.length === 1 ? 'is' : 'are'} full around it`]
+      : []),
+  ])
 }
 
 /** "20:00–21:00": a move's span, as the words say it */
@@ -249,10 +274,7 @@ export function clashLine(c: SeriesClash): string {
       : `on ${n} days, ${whichDays(c.days)} from ${dated(c.days[0], year)} to ${dated(c.days[n - 1], year)}`
   const kept = c.stays.length
   const keeps = kept
-    ? `; ${someDays(
-        c.stays.map((x) => x.dayKey),
-        'of them'
-      )} ${kept === 1 ? 'is' : 'are'} full around it, so ${kept === 1 ? 'that one keeps' : 'those keep'} ${c.oneSpan ? fmtTime(c.startMin) : kept === 1 ? 'its time' : 'their times'}`
+    ? `; ${keptWhy(c.stays, 'of them')}, so ${kept === 1 ? 'that one keeps' : 'those keep'} ${c.oneSpan ? fmtTime(c.startMin) : kept === 1 ? 'its time' : 'their times'}`
     : ''
   const roomy = kept
     ? someDays(
@@ -263,7 +285,9 @@ export function clashLine(c: SeriesClash): string {
       ? 'that day'
       : 'each of them'
   const alt = !c.moves.length
-    ? ` ${n === 1 ? 'That day is' : 'Each of those days is'} full around it, so it stays as it is.`
+    ? c.stays.some((x) => x.passed)
+      ? ` ${keptWhy(c.stays, 'days')}, so ${n === 1 ? 'it stays as it is' : 'they stay as they are'}.`
+      : ` ${n === 1 ? 'That day is' : 'Each of those days is'} full around it, so it stays as it is.`
     : c.at != null
       ? ` ${spanOf(c.moves[0])} is free on ${roomy}, one tap away${keeps}.`
       : ` The nearest free time on ${roomy} is one tap away${keeps}.`
@@ -304,12 +328,14 @@ export function clashMoved(c: SeriesClash): string {
   const to =
     c.at != null ? `to ${spanOf(c.moves[0])} ` : at.size <= 3 ? '' : 'to the nearest free time '
   const stay = kept
-    ? `; ${someDays(
-        c.stays.map((x) => x.dayKey),
-        'of those days'
-      )} ${kept === 1 ? 'is' : 'are'} full around it and still ${kept === 1 ? 'shares' : 'share'} ${span} with ${listOf([...new Set(c.stays.flatMap((x) => x.holders))])}`
+    ? `; ${keptWhy(c.stays, 'of those days')}${c.stays.some((x) => x.passed) ? `, so ${kept === 1 ? 'it' : 'they'}` : ' and'} still ${kept === 1 ? 'shares' : 'share'} ${span} with ${listOf([...new Set(c.stays.flatMap((x) => x.holders))])}`
     : ''
-  const rest = n + kept < c.of ? `; the rest of the series keeps ${fmtTime(c.startMin)}` : ''
+  /* the series' own time: what the occurrences outside the clash hold, not
+     the first clashing day's, which the owner may have dragged (task 142) */
+  const rest =
+    n + kept < c.of
+      ? `; the rest of the series ${c.restAt != null ? `keeps ${fmtTime(c.restAt)}` : 'stays as it is'}`
+      : ''
   return `Moved — ${c.name} ${to}${on}${stay}${rest}.`
 }
 

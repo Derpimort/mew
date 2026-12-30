@@ -387,6 +387,38 @@ describe('the time each day really gets (F3)', () => {
     ])
   })
 
+  /* ui-tester-drag on #320 (A2): with the FIRST clashing Monday dragged, the
+     rest of the series keeps the series' own time, which the receipt names */
+  it("the first Monday dragged to 19:30: the receipt says the rest keeps the series' own 19:00", () => {
+    const withCall = (gym: Block[]) => [
+      ...gym,
+      ...['2027-01-04', '2027-01-11', '2027-01-18'].map((dayKey, i) =>
+        block({
+          id: `c-${i}`,
+          title: 'Team call',
+          tag: 'work',
+          dayKey,
+          startMin: 19 * 60,
+          endMin: 20 * 60,
+          recurringBlockId: 'c',
+        })
+      ),
+    ]
+    const gym = weeklyGym('2027-01-04', 4, { startMin: 19 * 60, endMin: 20 * 60 })
+    gym[0] = { ...gym[0], startMin: 19 * 60 + 30, endMin: 20 * 60 + 30 }
+    const m = seriesMove(withCall(gym), 'g', [], HOURS, early)
+    expect(m.line).toBe(
+      'Moved — Gym to 20:30–21:30 on Monday Jan 4, and to 20:00–21:00 on Monday Jan 11 and Monday Jan 18; the rest of the series keeps 19:00.'
+    )
+    expect(m.blocks!.find((b) => b.id === 'g-3')).toMatchObject({ startMin: 19 * 60 })
+    /* the rest holding two starts names none */
+    const five = weeklyGym('2027-01-04', 5, { startMin: 19 * 60, endMin: 20 * 60 })
+    five[4] = { ...five[4], startMin: 18 * 60, endMin: 19 * 60 }
+    expect(seriesMove(withCall(five), 'g', [], HOURS, early).line).toMatch(
+      /; the rest of the series stays as it is\.$/
+    )
+  })
+
   it('one shared time still reads once, on the chip and in the receipt', () => {
     const gym = weeklyGym('2027-01-04', 3, { startMin: 19 * 60, endMin: 20 * 60 })
     const call = gym.map((g, i) => ({
@@ -414,12 +446,32 @@ describe('the time each day really gets (F3)', () => {
     expect(c.moves).toEqual([
       { id: 'g-1', dayKey: '2026-06-10', startMin: 20 * 60, endMin: 20 * 60 + 60 },
     ])
-    expect(c.stays).toEqual([{ dayKey: TODAY, holders: ['Reading'] }])
+    expect(c.stays).toEqual([{ dayKey: TODAY, holders: ['Reading'], passed: true }])
     const m = seriesMove(reproB(), 'g', [], HOURS, now)
     expect(m.blocks!.find((b) => b.id === 'g-0')).toMatchObject({ startMin: 21 * 60 })
     expect(m.blocks!.find((b) => b.id === 'g-1')).toMatchObject({ startMin: 20 * 60 })
     // nothing lands before now
     expect(m.blocks!.every((b) => b.dayKey > TODAY || b.startMin >= now.nowMin)).toBe(true)
+  })
+
+  /* ui-tester-drag on #320 (W): today has room, but its free hour has gone
+     by; the words say that, and a day with no room at all is full around it */
+  it("at 20:30, the words say today's free time has passed; a day with no room is full around it", () => {
+    const now = { todayKey: TODAY, nowMin: 20 * 60 + 30 }
+    const c = seriesClash(reproB(), 'g', [], HOURS, now)!
+    expect(clashLine(c)).toMatch(
+      /20:00–21:00 is free on Wednesday Jun 10, one tap away; Tuesday Jun 9's free time has passed, so that one keeps 21:00\.$/
+    )
+    expect(clashMoved(c)).toBe(
+      "Moved — Gym to 20:00–21:00 on Wednesday Jun 10; Tuesday Jun 9's free time has passed, so it still shares 21:00–22:00 with Reading."
+    )
+    /* today held from the day's start to its end: no room, then or now */
+    const full = reproB().map((b) => (b.id === 'r-0' ? { ...b, startMin: HOURS.startMin } : b))
+    const f = seriesClash(full, 'g', [], HOURS, now)!
+    expect(f.stays).toEqual([{ dayKey: TODAY, holders: ['Reading'] }])
+    expect(clashMoved(f)).toBe(
+      'Moved — Gym to 20:00–21:00 on Wednesday Jun 10; Tuesday Jun 9 is full around it and still shares 21:00–22:00 with Reading.'
+    )
   })
 
   it('at 19:00, both days move to 20:00, today included', () => {

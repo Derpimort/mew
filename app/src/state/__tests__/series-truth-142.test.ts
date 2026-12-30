@@ -113,14 +113,14 @@ describe('a clash tapped after the time it offered moves nothing into the past (
       [TOMORROW, 20 * 60],
     ])
     expect(lastMew()).toBe(
-      'Moved — gym to 20:00–21:00 on Thursday Dec 31; Wednesday Dec 30 is full around it and still shares 21:00–22:00 with Reading; the rest of the series keeps 21:00.'
+      "Moved — gym to 20:00–21:00 on Thursday Dec 31; Wednesday Dec 30's free time has passed, so it still shares 21:00–22:00 with Reading; the rest of the series keeps 21:00."
     )
   })
 
   it('offered at 20:30: the line offers tomorrow alone, and says today keeps 21:00', async () => {
     const offer = await offeredAt(20, 30)
     expect(offer.body).toMatch(
-      /20:00–21:00 is free on Thursday Dec 31, one tap away; Wednesday Dec 30 is full around it, so that one keeps 21:00\.$/
+      /20:00–21:00 is free on Thursday Dec 31, one tap away; Wednesday Dec 30's free time has passed, so that one keeps 21:00\.$/
     )
     await tapAt(offer, 20, 30)
     expect(gyms()).toEqual([
