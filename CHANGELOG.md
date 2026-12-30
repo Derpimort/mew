@@ -41,7 +41,9 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   the dial folds into the list below 680px of stage height. Dial size and list/panel/text modes can be tried with
   URL overrides.
 - Day-list rows and dial arcs light each other in both directions, including keyboard focus and off-screen rows,
-  while the dial avoids extra renders and layout work.
+  while the dial avoids extra renders and layout work. A lit arc shows its full title in a tinted chip that stays
+  clear of the hour numerals and the clock, and a keyboard-focused item keeps its readout while the mouse
+  passes over another.
 
 ### Changed
 - An ask now lands even when the day you named is full. "Block 1h for taxes today" at 22:00 holds

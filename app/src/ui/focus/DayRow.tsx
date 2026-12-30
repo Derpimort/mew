@@ -31,11 +31,11 @@ export function DayRow({
       ref={rowRef}
       onFocus={() => {
         onFocus()
-        setFocusLit(row.id, 'row')
+        setFocusLit(row.id, 'row', 'focused')
       }}
-      onBlur={() => clearFocusLit(row.id, 'row')}
-      onMouseEnter={() => setFocusLit(row.id, 'row')}
-      onMouseLeave={() => clearFocusLit(row.id, 'row')}
+      onBlur={() => clearFocusLit(row.id, 'row', 'focused')}
+      onMouseEnter={() => setFocusLit(row.id, 'row', 'pointer')}
+      onMouseLeave={() => clearFocusLit(row.id, 'row', 'pointer')}
       aria-current={current ? 'time' : undefined}
       aria-label={`${row.title}, ${row.range}${current ? ', now' : ''}${row.note ? `, ${row.note}` : ''}`}
       data-block-id={row.id}

@@ -15,6 +15,7 @@ import { dayKey, fmtTime, minOfDay } from '../../domain/time'
 import { isBackground } from '../../domain/week'
 import { clockDeg, dialKeyAction, rArc, rPolar, sector } from './dialGeometry'
 import {
+  DIAL_NUMERALS,
   arcAriaLabel,
   badgeAriaLabel,
   badgeRow,
@@ -33,7 +34,7 @@ import {
   radiiFor,
   resolveLabels,
   rovingFocusId,
-  revealAnchorX,
+  revealAnchor,
   stepDialFocus,
   visibleOrbit,
   wrapLabel,
@@ -240,15 +241,6 @@ function DialCountdown({
     </div>
   )
 }
-
-const NUMERALS: ReadonlyArray<readonly [string, number]> = [
-  ['12', 0],
-  ['3', 90],
-  ['6', 180],
-  ['9', 270],
-]
-/* SVG units, outward from the centre: clears 12 by at least 2px at the default scale. */
-const REVEAL_NUMERAL_OFFSET = 4
 
 export function FocusOrbit({
   dialScale = 1,
@@ -463,17 +455,19 @@ export function FocusOrbit({
         }}
         onHover={(id) => {
           setHover(id)
-          if (id) setFocusLit(id, 'dial')
-          else clearFocusLit(undefined, 'dial')
+          if (id) setFocusLit(id, 'dial', 'pointer')
+          else clearFocusLit(undefined, 'dial', 'pointer')
         }}
         onFocusBadge={(id) => {
           setKbFocus(id)
           setBadgeFocus(id)
           setArcFocus(id)
+          setFocusLit(id, 'dial', 'focused') // keyboard focus drives the readout, as hover does
         }}
         onBlurBadge={(id) => {
           setBadgeFocus((f) => (f === id ? null : f))
           setArcFocus((f) => (f === id ? null : f))
+          clearFocusLit(id, 'dial', 'focused')
         }}
         onOpen={openCard}
         onBadgeKey={(id, e) => onBadgeKeyDown(id)(e)}
@@ -637,7 +631,7 @@ export function FocusOrbit({
             )
           })}
           {textMode !== 'none' &&
-            NUMERALS.map(([n, deg]) => {
+            DIAL_NUMERALS.map(([n, deg]) => {
               const [x, y] = rPolar(OG.cx, OG.cy, OG.num, deg)
               return (
                 <text
@@ -659,9 +653,8 @@ export function FocusOrbit({
           const isDone = b.status === 'done'
           const r = radii.get(b.id) ?? OG.ro
           const isKb = arcFocus === b.id // actual focus, not the roving tab-stop memory
-          const isH = hover === b.id
           const col = isDone ? 'var(--faint)' : orbitColor(b, isF)
-          const op = isDone ? 0.34 : isF ? 1 : isH ? 0.95 : 0.42
+          const op = isDone ? 0.34 : isF ? 1 : 0.42
           const dueBg = isBackground(b) && b.due != null
           /* the arc spans the block's REAL clock angles, but a block that runs
              past midnight is clipped to today's segment — a 12-h face has no
@@ -676,8 +669,8 @@ export function FocusOrbit({
           const [ex, ey] = rPolar(OG.cx, OG.cy, r, d1)
           const lbl = labels.get(b.id) // open blocks only; done are quiet markers
           const handlers = {
-            onMouseEnter: () => setFocusLit(b.id, 'dial'),
-            onMouseLeave: () => clearFocusLit(b.id, 'dial'),
+            onMouseEnter: () => setFocusLit(b.id, 'dial', 'pointer'),
+            onMouseLeave: () => clearFocusLit(b.id, 'dial', 'pointer'),
             onClick: (ev: React.MouseEvent) => {
               ev.stopPropagation()
               openCard(b.id) // every item opens its centred card with actions
@@ -714,7 +707,7 @@ export function FocusOrbit({
                 d={arcPath}
                 fill="none"
                 stroke={col}
-                strokeWidth={isDone ? 2.5 : isF ? 5 : isH ? 5 : 3.5}
+                strokeWidth={isDone ? 2.5 : isF ? 5 : 3.5}
                 strokeLinecap="round"
                 strokeDasharray={
                   isDone ? 'none' : dueBg ? '1 5' : b.tag === 'rest' ? '2 7' : 'none'
@@ -741,11 +734,11 @@ export function FocusOrbit({
                 onKeyDown={onArcKeyDown(b.id)}
                 onFocus={() => {
                   setKbFocus(b.id)
-                  setFocusLit(b.id, 'dial')
+                  setFocusLit(b.id, 'dial', 'focused')
                   setArcFocus(b.id)
                 }}
                 onBlur={() => {
-                  clearFocusLit(b.id, 'dial')
+                  clearFocusLit(b.id, 'dial', 'focused')
                   setArcFocus((current) => (current === b.id ? null : current))
                 }}
                 style={{ cursor: 'pointer' }}
@@ -755,7 +748,7 @@ export function FocusOrbit({
               <circle
                 cx={ex}
                 cy={ey}
-                r={isDone ? 3 : isF ? 5 : isH ? 5 : dueBg ? 4.5 : 3.5}
+                r={isDone ? 3 : isF ? 5 : dueBg ? 4.5 : 3.5}
                 fill={col}
                 opacity={Math.min(op + 0.15, 1)}
                 style={
@@ -811,7 +804,7 @@ export function FocusOrbit({
                           fontFamily: "'JetBrains Mono',monospace",
                           fontSize: textSize(9, 10),
                         }}
-                        opacity={isH || isF ? 0.85 : 0}
+                        opacity={isF ? 0.85 : 0}
                       >
                         {fwd ? `→ ${fmtTime(span.endLabelMin)}` : `${fmtTime(span.endLabelMin)} →`}
                       </text>
@@ -828,7 +821,7 @@ export function FocusOrbit({
                   y2={lbl.y}
                   stroke={col}
                   strokeWidth="1"
-                  opacity={isH || isF ? op * 0.5 : 0}
+                  opacity={isF ? op * 0.5 : 0}
                   style={{ '--dial-hover-opacity': op * 0.5 } as React.CSSProperties}
                   pointerEvents="none"
                 />
@@ -836,23 +829,24 @@ export function FocusOrbit({
               {lbl && (
                 <text
                   className="pri-lbl"
+                  data-block-id={b.id}
                   aria-hidden="true"
                   x={lbl.x}
                   y={lbl.y}
                   textAnchor={lbl.right ? 'start' : 'end'}
                   dominantBaseline="central"
-                  opacity={isH || isF ? (isF ? 1 : isH ? 0.95 : 0.6) : 0}
-                  pointerEvents={isH || isF ? undefined : 'none'}
+                  opacity={isF ? 1 : 0}
+                  pointerEvents={isF ? undefined : 'none'}
                   style={
                     {
                       fill: isF ? 'var(--ink)' : col,
                       fontFamily: "'Hanken Grotesk',sans-serif",
-                      fontSize: textSize(isH ? 13 : 11.5, 11),
-                      fontWeight: isH ? 760 : 650,
-                      '--dial-rest-opacity': isF ? 1 : isH ? 0.95 : 0.6,
-                      /* the reveal states halo in the stage colour so wrapped
-                       lines stay legible over numerals or a neighbour label */
-                      ...(isH || isF
+                      fontSize: textSize(11.5, 11),
+                      fontWeight: 650,
+                      '--dial-rest-opacity': isF ? 1 : 0.6,
+                      /* the current block's always-on label halos in the stage
+                       colour so its wrapped lines stay legible over numerals */
+                      ...(isF
                         ? { paintOrder: 'stroke', stroke: 'var(--bg)', strokeWidth: 3.5 }
                         : {}),
                     } as React.CSSProperties
@@ -865,16 +859,15 @@ export function FocusOrbit({
                       FULL title wraps into stacked lines instead — the reveal
                       exists to read the task, so no characters are eaten. */}
                   {(() => {
-                    const font = fontValue(isH ? 13 : 11.5, 11)
+                    const font = fontValue(11.5, 11)
                     const timeFont = fontValue(9, 10)
-                    if (isH || isF) {
+                    /* the current block keeps its full title on at rest. Hover and
+                       keyboard reveals live in the HTML overlay (DialOverlay); `hover`
+                       only ever holds a badge id, so no other arc takes this branch. */
+                    if (isF) {
                       /* an edge-hugging anchor is nudged inward until a line
                          can hold ~14 chars — wrapped words, not broken ones */
-                      const fittedX = revealAnchorX(lbl.x, lbl.right, font)
-                      const ax =
-                        lbl.y < OG.cy
-                          ? fittedX + (lbl.right ? REVEAL_NUMERAL_OFFSET : -REVEAL_NUMERAL_OFFSET)
-                          : fittedX
+                      const ax = revealAnchor(lbl.x, lbl.y, lbl.right, font)
                       const lines = wrapLabel(title, labelBudget(ax, lbl.right, font))
                       const lineH = font * 1.35
                       return (

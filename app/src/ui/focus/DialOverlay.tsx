@@ -3,13 +3,7 @@ import type { Block } from '../../domain/types'
 import { fmtDow, fmtTime } from '../../domain/time'
 import { isAllDay, isBackground } from '../../domain/week'
 import { clockDeg, rArc, rPolar } from '../components/dialGeometry'
-import {
-  crossDaySpan,
-  labelBudget,
-  OG,
-  revealAnchorX,
-  wrapLabel,
-} from '../components/orbitGeometry'
+import { crossDaySpan, OG } from '../components/orbitGeometry'
 import type { DialTextMode } from './focusLayout'
 import {
   getFocusLinkSnapshot,
@@ -17,6 +11,11 @@ import {
   useFocusLinkSnapshot,
   type FocusLit,
 } from './focusLink'
+import { numeralBoxes, placeReveal, REVEAL_PAD_X } from './revealPlacement'
+
+/** A block id as a CSS string literal's content. */
+const cssString = (value: string) =>
+  value.replace(/["\\\n]/g, (char) => `\\${char.charCodeAt(0).toString(16)} `)
 
 type DialLabels = ReadonlyMap<string, { x: number; y: number; right: boolean }>
 
@@ -61,28 +60,19 @@ function DialTextOverlay({
     () => items.map((block) => ({ id: block.id, text: readoutText(block, viewDayKey) })),
     [items, viewDayKey]
   )
-  const titleFont = textMode === 'readable' ? Math.max(11, 13 * dialScale) / dialScale : 13
-  const reveals = useMemo(
-    () =>
-      vis.flatMap((block) => {
-        const label = labels.get(block.id)
-        if (!label) return []
-        const fitted = revealAnchorX(label.x, label.right, titleFont)
-        const anchor = label.y < OG.cy ? fitted + (label.right ? 4 : -4) : fitted
-        return [
-          {
-            block,
-            label,
-            anchor,
-            lines: wrapLabel(
-              block.title.split('—')[0].trim(),
-              labelBudget(anchor, label.right, titleFont)
-            ),
-          },
-        ]
-      }),
-    [labels, titleFont, vis]
-  )
+  const reveals = useMemo(() => {
+    if (textMode === 'none') return []
+    const numerals = numeralBoxes(dialScale, textMode)
+    return vis.flatMap((block) => {
+      const label = labels.get(block.id)
+      if (!label) return []
+      const title = block.title.split('—')[0].trim()
+      const time = timeNoteFor(block)
+      const place = placeReveal(label, title, time, dialScale, numerals)
+      return [{ block, time, right: label.right, place }]
+    })
+  }, [dialScale, labels, textMode, timeNoteFor, vis])
+  const litReveal = lit && reveals.some(({ block }) => block.id === lit.id) ? lit.id : null
 
   return (
     <>
@@ -117,43 +107,42 @@ function DialTextOverlay({
         </span>
       </div>
       <div className="focus-dial-reveal" aria-hidden="true">
-        {textMode !== 'none' &&
-          reveals.map(({ block, label, anchor, lines }) => (
-            <span
-              key={block.id}
-              className="focus-dial-reveal-label"
-              style={{
-                left: `calc(${anchor + OG.ox}px * var(--dial-s, 1))`,
-                top: `calc(${label.y}px * var(--dial-s, 1))`,
+        {/* while a reveal shows, the lit block's resting callout hides, and the
+            callouts a pointer over the dial brings up step back, so no fragment of
+            a neighbour peeks out beside the chip (at rest they stay hidden). A rule
+            outside the dial's svg: a hover writes nothing into it. */}
+        <style>
+          {litReveal
+            ? `.nx-stage[data-dial-hover='true'] .pri-lbl{opacity:0.22!important}` +
+              `.nx-stage .pri-lbl[data-block-id="${cssString(litReveal)}"]{opacity:0!important}`
+            : ''}
+        </style>
+        {reveals.map(({ block, time, right, place }) => (
+          <span
+            key={block.id}
+            className="focus-dial-reveal-label"
+            data-block-id={block.id}
+            style={
+              {
+                left: `calc(${place.anchor + OG.ox}px * var(--dial-s, 1))`,
+                top: `calc(${place.centerY}px * var(--dial-s, 1))`,
                 opacity: lit?.id === block.id ? 1 : 0,
-                color: 'var(--ink)',
-                fontFamily: "'Hanken Grotesk',sans-serif",
-                fontSize: '11px',
-                fontWeight: 760,
-                lineHeight: 1.35,
-                textAlign: label.right ? 'left' : 'right',
-                transform: `translate(${label.right ? '0' : '-100%'}, -50%)`,
-                textShadow: '0 0 3px var(--bg), 1px 0 2px var(--bg), -1px 0 2px var(--bg)',
-              }}
-            >
-              {lines.map((line, index) => (
-                <span key={index} className="focus-reveal-line">
-                  {line}
-                </span>
-              ))}
-              <span
-                className="focus-reveal-line"
-                style={{
-                  color: 'var(--muted)',
-                  fontFamily: "'JetBrains Mono',monospace",
-                  fontSize: '10px',
-                  lineHeight: 1.5,
-                }}
-              >
-                {timeNoteFor(block)}
+                textAlign: right ? 'left' : 'right',
+                transform: `translate(${right ? '0' : '-100%'}, -50%)`,
+                /* the padding grows the backdrop outward; the text stays on its anchor */
+                marginLeft: right ? -REVEAL_PAD_X : REVEAL_PAD_X,
+                '--reveal-soft': block.tag === 'work' ? 'var(--ice-soft)' : 'var(--teal-soft)',
+              } as CSSProperties
+            }
+          >
+            {place.lines.map((line, index) => (
+              <span key={index} className="focus-reveal-line">
+                {line}
               </span>
-            </span>
-          ))}
+            ))}
+            <span className="focus-reveal-line focus-reveal-time">{time}</span>
+          </span>
+        ))}
       </div>
     </>
   )

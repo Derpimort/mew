@@ -15,7 +15,11 @@ page.on('pageerror', (error) => {
 })
 
 await page.addInitScript(() => {
-  /* Clock text has its own idle sample; its periodic layout is not hover work. */
+  /* The sweep pauses every 1000 ms interval (the seconds clock, the countdown):
+     their text changes lay out once a tick, which is not hover work. This also
+     hides any one-second work a hover might start, so the sweep measures hover
+     work only. The 10 s idle sample after it reports the clock's script time
+     and asserts nothing. */
   window.__mewFocusPauseClock = false
   const nativeSetInterval = window.setInterval.bind(window)
   window.setInterval = (handler, timeout = 0, ...args) => {
