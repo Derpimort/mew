@@ -9,6 +9,9 @@ import './ui/components/components.css'
 import App from './App.tsx'
 import { installLinkHook, isTauri } from './adapters/desktop'
 import { useMew } from './state/store'
+/* SCRATCH (not for merging): a static import from the entry pulls the model contract into main */
+import { REMOTE_OFFERS } from './adapters/model/contract'
+console.debug('offers', REMOTE_OFFERS.length)
 
 /* on the desktop, a link clicked in chat opens in the system browser (http
    and https only); in a browser tab this adds nothing */
