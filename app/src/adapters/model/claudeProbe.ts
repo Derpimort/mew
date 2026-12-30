@@ -144,10 +144,13 @@ export function claudeRouteView(
   }
   /* the owner's tap: the two set aside, said as the owner chose, with the chip back */
   if (tapped) {
+    /* MEW sees a gateway in its own environment only, and one in Claude Code's own
+       settings decides the billing, so the line ends as the offer does (the second look,
+       ruled) */
     if (isPlanMethod(method))
       return {
         said: null,
-        note: `${SET_ASIDE_LINE}, so these turns count toward your plan. Your shell and your Claude Code settings stay as they are.`,
+        note: `${SET_ASIDE_LINE}, and your shell and your Claude Code settings stay as they are. Claude Code then signs in with your plan wherever its own settings send it.`,
         chip: 'back',
       }
     if (probe.loggedIn && method === TOKEN_METHOD)
