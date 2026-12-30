@@ -880,12 +880,14 @@ function Prompt({ inputRef }: { inputRef: React.RefObject<HTMLTextAreaElement | 
 
   /* auto-grow: the box follows the content up to ~6 comfortable rows, then
      scrolls internally — multi-line asks (and pastes) stop fighting a
-     single-line slit. Runs after every value change, paste included. */
+     single-line slit. Runs after every value change, paste included. A
+     composer mounted folded (the chat column below 860 px) measures nothing:
+     it keeps its one-row height instead of a 0 px slit. */
   useLayoutEffect(() => {
     const el = inputRef.current
     if (!el) return
     el.style.height = 'auto'
-    el.style.height = `${Math.min(el.scrollHeight, 150)}px`
+    if (el.scrollHeight) el.style.height = `${Math.min(el.scrollHeight, 150)}px`
   }, [text, inputRef])
 
   const submit = () => {

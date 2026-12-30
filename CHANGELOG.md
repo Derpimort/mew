@@ -86,6 +86,9 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   sets the day at once and keeps the other shapes one tap away, with or without a model key. The
   meals and breather MEW used to place on its own each morning now come as this proposal and land
   on your tap.
+- Focus offers auto, dial, list and panel modes on the device, down to a minimised panel strip. Rows open the
+  same block actions by mouse or keyboard, the loose threads stay at hand in every mode, and at narrow widths
+  the chat column folds behind a toggle that counts MEW's new messages.
 
 ### Changed
 
