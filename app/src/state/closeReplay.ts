@@ -23,6 +23,8 @@ import {
   type StoragePort,
 } from '../adapters/storage-port'
 import { DEFAULT_SETTINGS, type ChatChoice, type ChatMessage, type Settings } from '../domain/types'
+import { previewOf } from '../domain/preview'
+import { dayKey } from '../domain/time'
 import {
   CLOSE_ASIDE,
   CLOSE_ASK_GO,
@@ -183,7 +185,17 @@ export async function lay(
       ask.ran
         ? say(closeRanLine(ask.text, ask.ran))
         : offer(closeAskLine(ask.text), [
-            { id: `close-ask-${ask.id}`, label: 'ask it again', reply: ask.text },
+            /* the owner's ask of a model: its own picture is "worked out at
+               the pick", so the tap asks the model again. Read as a reply,
+               an ask the floor can draw would be drawn, and VIEW 5 sends a
+               drawn chip to the rules floor (pickChoice), which would act
+               on the sentence in the model's place */
+            {
+              id: `close-ask-${ask.id}`,
+              label: 'ask it again',
+              reply: ask.text,
+              preview: previewOf(dayKey(new Date(now)), [], [], { unresolved: true }),
+            },
             { id: CLOSE_ASK_GO, label: 'let it go', reply: 'let it go' },
           ])
     )

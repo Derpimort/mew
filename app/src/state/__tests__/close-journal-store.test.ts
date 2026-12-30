@@ -488,6 +488,16 @@ describe('a command asked of a model that had no reply when the page went', () =
     expect(offer?.choices?.map((c) => c.label)).toEqual(['ask it again', 'let it go'])
   })
 
+  it('"ask it again" draws nothing: the model works it out at the pick, so the floor never acts on it', async () => {
+    await askedThenClosed()
+    const b = await start(model)
+    const offer = b.getState().chat.find((m) => m.body === line)!
+    /* VIEW 5: a chip whose picture draws ghosts or touches is spoken on the
+       rules floor, and this ask reads to the floor as a plan for the afternoon */
+    expect(offer.choices![0].preview).toMatchObject({ ghosts: [], unresolved: true })
+    expect(offer.choices![0].preview?.touches).toBeUndefined()
+  })
+
   it('"ask it again" runs it once; a second tap does nothing', async () => {
     await askedThenClosed()
     const b = await start(model)
