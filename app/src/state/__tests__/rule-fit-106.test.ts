@@ -325,3 +325,90 @@ describe('task 106: a changed rule names the placed blocks outside it, and offer
     expect(reply).not.toContain('starting between 12:00 and 13:00')
   })
 })
+
+/* review M2: a rule changed outside chat (Settings' meal row, the memory
+   console's save or bring-back) counts the placed blocks outside it in place,
+   under that row, with the chat's two taps; chat says nothing. The tap fits
+   them in one undo step and the line in place says where. Settings' Lunch
+   row's length, tapped once: 60 min steps to 30, so each of the five lunches
+   from now on keeps its start and takes 30 min. */
+describe('task 106: a rule changed in Settings or the console counts the blocks outside it in place', () => {
+  const shorter = () =>
+    taughtMealNext(taughtMeal(standingRulebook(st()).prefs, 'lunch')!, 'lunch', 'length')
+  const FITTED = [
+    `${MON} 12:00–13:00`,
+    `${TUE} 12:00–13:00`,
+    `${WED} 13:30–14:00`,
+    `${THU} 12:00–12:30`,
+    `${FRI} 15:30–16:00`,
+    `${SAT} 12:00–12:30`,
+    `${SUN} 12:00–12:30`,
+  ]
+
+  it("the meal row's tap: the count and its two taps under the row, and nothing in chat", async () => {
+    await boot()
+    await st().saveStandingPref(shorter(), 'meal')
+    await flush()
+    const here = st().ruleFitHere
+    expect(here?.place).toBe('meal')
+    expect(here?.match).toBe('lunch')
+    expect(here?.body).toBe('5 lunches this week sit outside that.')
+    expect(here?.choices.map((c) => c.label)).toEqual(['fit them to it', 'leave them'])
+    expect(offers()).toEqual([])
+    expect(lunches()).toEqual(AS_PLACED)
+  })
+
+  it('"fit them to it" fits the five in one undo step, and the line in place says where', async () => {
+    await boot()
+    await st().saveStandingPref(shorter(), 'meal')
+    await flush()
+    expect(st().ruleFitHere?.choices).toHaveLength(2)
+    st().pickRuleFitHere(st().ruleFitHere!.choices[0].id)
+    await flush()
+    expect(lunches()).toEqual(FITTED)
+    expect(st().ruleFitHere?.body).toBe(
+      'Moved — 5 lunches inside your rule: today 13:30–14:00, tomorrow 12:00–12:30, Friday 15:30–16:00, Saturday 12:00–12:30, Sunday 12:00–12:30.'
+    )
+    expect(st().ruleFitHere?.choices).toEqual([])
+    expect(offers()).toEqual([])
+    await say('undo that')
+    expect(lunches()).toEqual(AS_PLACED)
+  })
+
+  it('"leave them" changes nothing, and the place clears', async () => {
+    await boot()
+    await st().saveStandingPref(shorter(), 'meal')
+    await flush()
+    expect(st().ruleFitHere?.choices).toHaveLength(2)
+    const leave = st().ruleFitHere!.choices.find((c) => c.label === 'leave them')!
+    st().pickRuleFitHere(leave.id)
+    await flush()
+    expect(st().ruleFitHere).toBeNull()
+    expect(lunches()).toEqual(AS_PLACED)
+  })
+
+  it("the console's save shows it under that rule", async () => {
+    await boot()
+    await st().saveStandingPref(shorter())
+    await flush()
+    expect(st().ruleFitHere?.place).toBe('console')
+    expect(st().ruleFitHere?.body).toBe('5 lunches this week sit outside that.')
+    expect(offers()).toEqual([])
+  })
+
+  it("the console's bring-back shows it under that rule", async () => {
+    await boot()
+    await st().bringBackRule({ pref: shorter() })
+    await flush()
+    expect(st().ruleFitHere?.place).toBe('console')
+    expect(st().ruleFitHere?.body).toBe('5 lunches this week sit outside that.')
+    expect(offers()).toEqual([])
+  })
+
+  it('a rule every placed block keeps: the place stays empty', async () => {
+    await boot()
+    await st().saveStandingPref(WIDE.pref!, 'meal')
+    await flush()
+    expect(st().ruleFitHere).toBeNull()
+  })
+})

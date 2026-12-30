@@ -101,6 +101,22 @@ describe('task 106: the blocks a rule leaves outside it', () => {
     )
   })
 
+  it('a 90-minute dinner under "dinner at 19:00 for an hour" is counted and fitted to the hour', () => {
+    const dinner = pref('anchor', 'dinner', {
+      t: 'anchor',
+      atMin: h(19),
+      toleranceMin: 15,
+      durationMin: 60,
+    })
+    const blocks = [block('thu', 'Dinner', THU, h(19), h(20.5))]
+    expect(ruleMisfits(blocks, [dinner], AT).map((m) => [m.block.id, m.to])).toEqual([
+      ['thu', { startMin: h(19), endMin: h(20) }],
+    ])
+    expect(ruleFitOffer(blocks, [dinner], AT, 'rule-fit-|')?.body).toBe(
+      '1 dinner this week sits outside that.'
+    )
+  })
+
   it("an anchor with no length keeps the block's own: a 60-minute walk at 8:15 lands at 7:30–8:30", () => {
     const free = pref('anchor', 'walk', { t: 'anchor', atMin: h(7.5), toleranceMin: 10 })
     const blocks = [block('fri', 'Walk', FRI, h(8.25), h(9.25))]

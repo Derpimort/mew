@@ -7,7 +7,7 @@
 import { renderToStaticMarkup } from 'react-dom/server'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { DEFAULT_SETTINGS, type MemoryEvent, type PrefPayload } from '../../../domain/types'
-import { useMew } from '../../../state/store'
+import { RULE_FIT, useMew, type RuleFitHere } from '../../../state/store'
 import { SettingsPage } from '../SettingsPage'
 
 /* the positive-voice ratchet's negation pattern (positive-voice.test.ts) */
@@ -65,15 +65,24 @@ const DINNER: PrefPayload = {
   source: 'stated',
 }
 
-const initial = { memory: useMew.getState().memory, settings: useMew.getState().settings }
+const initial = {
+  memory: useMew.getState().memory,
+  settings: useMew.getState().settings,
+  ruleFitHere: useMew.getState().ruleFitHere,
+}
 afterEach(() => {
   useMew.setState(initial)
 })
 
+/** Settings as markup, with `memory` kept and a count in place, if any */
+function page(memory: MemoryEvent[], ruleFitHere: RuleFitHere | null = null): string {
+  useMew.setState({ memory, settings: { ...DEFAULT_SETTINGS, sustenance: 'on' }, ruleFitHere })
+  return renderToStaticMarkup(<SettingsPage />)
+}
+
 /** the Settings row titled `title`, as text, with `memory` kept */
-function row(title: string, memory: MemoryEvent[]): string {
-  useMew.setState({ memory, settings: { ...DEFAULT_SETTINGS, sustenance: 'on' } })
-  const html = renderToStaticMarkup(<SettingsPage />)
+function row(title: string, memory: MemoryEvent[], here: RuleFitHere | null = null): string {
+  const html = page(memory, here)
   const at = html.indexOf(`>${title}</div>`)
   expect(at, `a row titled ${title}`).toBeGreaterThan(-1)
   const next = html.indexOf('class="set-row', at)
@@ -108,5 +117,46 @@ describe("task 106: Settings' meal row shows what was taught", () => {
   it("the taught row's words are positive", () => {
     const lunch = row('Lunch', [said(LUNCH, 0)])
     expect(lunch).not.toMatch(NEGATION)
+  })
+})
+
+/* review M2: the count in place, under the row the rule changed from */
+describe('task 106: the count of the blocks outside a changed rule, in place', () => {
+  const here = (place: RuleFitHere['place']): RuleFitHere => ({
+    match: 'lunch',
+    place,
+    body: '5 lunches this week sit outside that.',
+    choices: [
+      { id: `${RULE_FIT}|lunch`, label: 'fit them to it', reply: 'fit lunch to its rule' },
+      { id: 'keep', label: 'leave them', reply: 'ok, keep it as it is' },
+    ],
+  })
+  /** the console's rule for `match`, as text: to the next row's data-claim */
+  const consoleRule = (html: string, match: string) => {
+    const at = html.indexOf(`data-match="${match}"`)
+    expect(at, `a console rule for ${match}`).toBeGreaterThan(-1)
+    const next = html.indexOf('data-claim=', at)
+    return text(html.slice(at, next < 0 ? undefined : next))
+  }
+
+  it("from the meal row: the count and its two taps under Lunch, positive; the console's rule stays as it is", () => {
+    const lunch = row('Lunch', [said(LUNCH, 0)], here('meal'))
+    expect(lunch).toContain('5 lunches this week sit outside that.')
+    expect(lunch).toContain('fit them to it')
+    expect(lunch).toContain('leave them')
+    expect(lunch).not.toMatch(NEGATION)
+    expect(row('Dinner', [said(LUNCH, 0)], here('meal'))).not.toContain('sit outside that')
+    expect(consoleRule(page([said(LUNCH, 0)], here('meal')), 'lunch')).not.toContain(
+      'sit outside that'
+    )
+  })
+
+  it('from the console: the count and its two taps under that rule; the Lunch row stays as it is', () => {
+    const html = page([said(LUNCH, 0)], here('console'))
+    const rule = consoleRule(html, 'lunch')
+    expect(rule).toContain('5 lunches this week sit outside that.')
+    expect(rule).toContain('fit them to it')
+    expect(rule).toContain('leave them')
+    expect(row('Lunch', [said(LUNCH, 0)], here('console'))).not.toContain('sit outside that')
   })
 })

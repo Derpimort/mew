@@ -1256,6 +1256,14 @@ export const SERIES_ONE = 'series-one-'
     nothing, for the rest of the week), '|', and the rule's name (or nothing,
     for every rule) follow */
 export const RULE_FIT = 'rule-fit-'
+/** Task 106 (review M2): where a rule changed outside chat shows its count */
+export type RuleFitPlace = 'meal' | 'console'
+export interface RuleFitHere {
+  match: string
+  place: RuleFitPlace
+  body: string
+  choices: ChatChoice[]
+}
 /** task 144: a rest-of-line chip; its tap is the second half of the line
     the owner typed, so it places without the twin offer */
 export const LINE_REST = 'line-rest-'
@@ -1964,6 +1972,10 @@ export interface MewState {
       console in Settings shows it with its chip. It settles once the chunk
       is in. */
   consoleReload: string | null
+  /** Task 106 (review M2): a rule changed in Settings' meal row or the memory
+      console counts the placed blocks outside it in place, under that row,
+      with the chat's two taps; null when none sit outside it. */
+  ruleFitHere: RuleFitHere | null
   /** PERF 7 round 3: a Settings calendar tap waits for the calendar chunk.
       The card's chunk controls wait with it (pressed, aria-busy), so a
       second tap during the wait starts nothing; they free once it acts. */
@@ -2076,7 +2088,11 @@ export interface MewState {
   reEnableRule(match: string): void
   /** Save a standing rule (stated preference) — the same remember path a typed
       rule takes; newest per kind+match wins. */
-  saveStandingPref(pref: PrefPayload): void | Promise<void>
+  saveStandingPref(pref: PrefPayload, place?: RuleFitPlace): void | Promise<void>
+  /** Task 106 (review M2): a tap on the count in place: "fit them to it"
+      fits them in one undo step, and the line in place says where; "leave
+      them" clears it. */
+  pickRuleFitHere(choiceId: string): void
   /** Forget a standing rule: delete its preference event(s) so it stops
       applying (and refresh the brain-backed cache). */
   forgetStandingPref(pref: PrefPayload): void
@@ -9246,6 +9262,7 @@ export const useMew = create<MewState>((set, get) => {
     syncError: null,
     calendarReload: null,
     consoleReload: null,
+    ruleFitHere: null,
     calendarLanding: false,
     needsReconnect: false,
     keyOffer: null,
@@ -12176,6 +12193,7 @@ export const useMew = create<MewState>((set, get) => {
       if (!exReady()) return tapOnceIn(() => get().saveStandingPref(pref), true)
       ex().execRemember(pref, true) // quiet: Settings and the console post nothing in chat
     },
+    pickRuleFitHere() {},
     forgetStandingPref(pref) {
       if (!prefHeld(pref)) return
       /* #158: forgetting a rule is undoable, like every other action that takes
