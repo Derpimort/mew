@@ -1237,3 +1237,72 @@ describe('DS-1 through the one door: a put-back imports as a restore does', () =
     await expectPutBackOfAnOffer(restored)
   })
 })
+
+/* Task 110: a put-back's copy of what it sets aside is written once, before
+   its import. A step that fails after it leaves the put-back to finish: by a
+   second tap while the chip is still live, or by the next start. Either way
+   the copy stays what the first tap wrote, and "bring it back" returns what
+   changed since the restore. */
+describe('a put-back cut off partway keeps the copy its first tap wrote', () => {
+  const setAsideChip = () =>
+    chat().findLast(
+      (m) => m.choices?.some((c) => c.id.startsWith('set-aside-')) && choicesActive(chat(), m)
+    )
+
+  it.each(['plan', 'import', 'imported', 'apply'] as Step[])(
+    "cut off at %s, then finished: the copy is the first tap's, byte for byte, and one tap brings back what changed",
+    async (step) => {
+      const before = await restored()
+      useMew.getState().capture('Call the dentist')
+      await run(5_000)
+      await putBack()
+      const ask = chat().at(-1)!
+      expect(ask.body).toMatch(/^Putting it back sets aside what changed here since the restore: /)
+      h.failAt = step
+      await tap(ask, ask.choices![0].id)
+      expect(h.failAt).toBeNull()
+      const first = h.asideFile
+      expect(
+        (JSON.parse(first!) as { captures: { title: string }[] }).captures.map((c) => c.title)
+      ).toEqual(['Call the dentist'])
+      /* the chip is live until the put-back's hydrate: a second tap finishes
+         it; after that, the next start does */
+      const again = setAsideChip()
+      if (step === 'apply') {
+        expect(again).toBeUndefined()
+        await relaunch()
+      } else await tap(again!, again!.choices![0].id)
+      expect(h.asideFile).toBe(first)
+      expect(await exported()).toEqual(before.local)
+      expectBrainAsBefore(before.brain)
+      const line = mewSaid(/^Put back:/)
+      expect(line).toHaveLength(1)
+      expect(h.kv.get('brainPutBack')).toBeUndefined()
+      const bring = line[0].choices!.find((c) => c.id.startsWith('bring-back-'))!
+      await tap(line[0], bring.id)
+      expect(useMew.getState().captures.map((c) => c.title)).toEqual(['Call the dentist'])
+    }
+  )
+
+  it('a new put-back, of another restore, writes its own copy', async () => {
+    await restored()
+    useMew.getState().capture('Call the dentist')
+    await run(5_000)
+    await putBack()
+    await tap(chat().at(-1)!, chat().at(-1)!.choices![0].id)
+    const first = h.asideFile
+    /* "bring it back" is a restore of that copy, with its own way back */
+    const line = mewSaid(/^Put back:/).at(-1)!
+    await tap(line, line.choices!.find((c) => c.id.startsWith('bring-back-'))!.id)
+    useMew.getState().capture('Water the plants')
+    await run(5_000)
+    await putBack()
+    await tap(chat().at(-1)!, chat().at(-1)!.choices![0].id)
+    expect(h.asideFile).not.toBe(first)
+    const second = JSON.parse(h.asideFile!) as { captures: { title: string }[] }
+    expect(second.captures.map((c) => c.title).sort()).toEqual([
+      'Call the dentist',
+      'Water the plants',
+    ])
+  })
+})

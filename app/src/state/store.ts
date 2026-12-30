@@ -2563,32 +2563,11 @@ export const useMew = create<MewState>((set, get) => {
       try {
         const snap = await snapshotFor(id, get().restoreSnapshot)
         if (!snap) return dropPutBackChip(msgId)
-        const aside = setAsideSince(snap)
-        const changed = !aside || aside.blocks + aside.captures + aside.chat + aside.memory > 0
-        if (changed && !confirmed) {
-          post([
-            choicesMsg(setAsideLine(aside), [
-              {
-                id: `${SET_ASIDE}${id}`,
-                label: 'put it back',
-                reply: 'put it back',
-                lasting: true,
-              },
-            ]),
-          ])
-          return
-        }
-        const asideId = uid()
-        /* `of` and `changed`: the restore this put-back undoes, and whether
-           it set anything aside, so a start that finishes it offers the
-           copy as this tap does */
-        const asideJson = JSON.stringify({
-          ...(JSON.parse(await storage.exportJson()) as Record<string, unknown>),
-          restoreSnapshot: { id: asideId, times: null, what: asideWhat(aside), of: id, changed },
-        })
-        set({ putBackSnapshot: { id: asideId, json: asideJson } })
-        const wrote = await writeRestoreSnapshot(asideJson, 'put-back')
-        const keptAt = wrote === null ? 'tab' : wrote ? restoreSnapshotPath('put-back') : 'memory'
+        /* the copy is written once, before the import: a tap on a put-back
+           a failed step cut off finishes it with the copy its first tap
+           wrote, since the tables may already be the snapshot's */
+        const copy = (await putBackCopy(id)) ?? (await keepPutBackCopy(id, snap, confirmed))
+        if (!copy) return
         const kept = brainRecordsOn() && snap.times !== null
         if (kept) await records.planPutBack(id, snap.memory, snap.times!)
         await importTables(snap.json, {
@@ -2597,8 +2576,8 @@ export const useMew = create<MewState>((set, get) => {
         if (kept) await records.finishPutBack()
         get().tick()
         post([
-          changed
-            ? choicesMsg(putBackLine(kept, keptAt), [bringBackChoice(asideId)])
+          copy.changed
+            ? choicesMsg(putBackLine(kept, copy.at), [bringBackChoice(copy.id)])
             : mewMsg(putBackLine(kept)),
         ])
       } finally {
@@ -2606,6 +2585,37 @@ export const useMew = create<MewState>((set, get) => {
       }
     })()
     return puttingBack
+  }
+
+  /** A put-back's copy of the data as it is now, before its import. With
+      something changed since the restore, the first tap (unconfirmed) names
+      it and asks once more, and gives null. `of` and `changed`: the restore
+      this put-back undoes, and whether it set anything aside. */
+  async function keepPutBackCopy(id: string, snap: RestoreSnapshot, confirmed: boolean) {
+    const aside = setAsideSince(snap)
+    const changed = !aside || aside.blocks + aside.captures + aside.chat + aside.memory > 0
+    if (changed && !confirmed) {
+      post([
+        choicesMsg(setAsideLine(aside), [
+          {
+            id: `${SET_ASIDE}${id}`,
+            label: 'put it back',
+            reply: 'put it back',
+            lasting: true,
+          },
+        ]),
+      ])
+      return null
+    }
+    const asideId = uid()
+    const asideJson = JSON.stringify({
+      ...(JSON.parse(await storage.exportJson()) as Record<string, unknown>),
+      restoreSnapshot: { id: asideId, times: null, what: asideWhat(aside), of: id, changed },
+    })
+    set({ putBackSnapshot: { id: asideId, json: asideJson } })
+    const wrote = await writeRestoreSnapshot(asideJson, 'put-back')
+    const at = wrote === null ? 'tab' : wrote ? restoreSnapshotPath('put-back') : 'memory'
+    return { id: asideId, changed, at }
   }
 
   /** The tap that brings back what the put-back kept as `asideId`. */
@@ -2618,9 +2628,9 @@ export const useMew = create<MewState>((set, get) => {
     }
   }
 
-  /** The copy a put-back of restore `id` kept of what it set aside, when it
-      set something aside, and where it is kept (putBackLine's `aside`). */
-  async function setAsideCopy(id: string) {
+  /** The copy a put-back of restore `id` kept before its import, and where
+      it is kept (putBackLine's `aside`). */
+  async function putBackCopy(id: string) {
     const onDisk = await readRestoreSnapshot('put-back')
     const json = get().putBackSnapshot?.json ?? onDisk
     if (!json) return null
@@ -2630,10 +2640,10 @@ export const useMew = create<MewState>((set, get) => {
           restoreSnapshot?: { id?: string; of?: string; changed?: boolean }
         }
       ).restoreSnapshot
-      if (!got?.id || got.of !== id || !got.changed) return null
+      if (!got?.id || got.of !== id) return null
       set({ putBackSnapshot: { id: got.id, json } })
       const at = json === onDisk ? restoreSnapshotPath('put-back') : isTauri() ? 'memory' : 'tab'
-      return { id: got.id, at }
+      return { id: got.id, changed: got.changed === true, at }
     } catch {
       return null
     }
@@ -2791,9 +2801,9 @@ export const useMew = create<MewState>((set, get) => {
         await records.finishPutBack()
         get().tick()
         /* what the put-back set aside is offered back, as its tap offers it */
-        const aside = await setAsideCopy(p.id)
+        const aside = await putBackCopy(p.id)
         post([
-          aside
+          aside?.changed
             ? choicesMsg(putBackLine(true, aside.at), [bringBackChoice(aside.id)])
             : mewMsg(putBackLine(true)),
         ])
