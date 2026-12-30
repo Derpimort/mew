@@ -320,6 +320,87 @@ describe('Claude plan Settings card', () => {
     expect(chips({ probe })).toEqual([])
   })
 
+  /* review round 3, as ruled: Claude Code reports 'oauth_token' for a token from claude
+     setup-token and for an ANTHROPIC_AUTH_TOKEN alike (measured on 2.1.336), so a token
+     claims no plan. Only the claude.ai sign-in is said as the plan. The key line and the
+     offer follow what MEW's own environment holds, whatever the method reported */
+  const TOKEN_READINGS =
+    'A token from claude setup-token counts toward your plan, and an ANTHROPIC_AUTH_TOKEN in its settings is billed where it sends its turns.'
+
+  it('a token in the environment above a plan sign-in: the key line, billed to it, and the plan offer', () => {
+    const patch = { probe: { ...KEY_ABOVE_PLAN, authMethod: 'oauth_token' } }
+    const html = card(patch)
+    expect(text(html)).toContain(
+      'Claude Code 2.1.336 · signed in with the key in your environment.'
+    )
+    expect(text(html)).toContain(`${KEY_LINE} Your Claude plan is signed in too:`)
+    expect(chips(patch).map(chipLabel)).toEqual(['Run on your plan here'])
+  })
+
+  it("a key above a token sign-in: the offer runs on Claude Code's own sign-in, with no plan claim", () => {
+    const onKeysAside = vi.fn()
+    const patch = { probe: { ...KEY_ABOVE_PLAN, asideMethod: 'oauth_token' }, onKeysAside }
+    const html = card(patch)
+    expect(text(html)).toContain(
+      `${KEY_LINE} Claude Code also holds a token sign-in of its own: to run on it here, MEW sets those two aside for the Claude Code it starts, and your shell and your Claude Code settings stay as they are. ${TOKEN_READINGS}`
+    )
+    expect(html).toContain('<code>claude setup-token</code>')
+    expect(text(html)).not.toContain('Your Claude plan is signed in')
+    const offer = chips(patch)
+    expect(offer.map(chipLabel)).toEqual(["Run on Claude Code's own sign-in here"])
+    tap(offer[0])
+    expect(onKeysAside).toHaveBeenCalledWith(true)
+  })
+
+  it('after the tap, a token sign-in: named with both readings, with no plan claim, and the chip back', () => {
+    const patch = {
+      probe: { ...SET_ASIDE, authMethod: 'oauth_token', asideMethod: 'oauth_token' },
+      keysAside: true,
+    }
+    const html = card(patch)
+    expect(text(html)).toContain(
+      `As you chose, MEW sets any ANTHROPIC_API_KEY or ANTHROPIC_AUTH_TOKEN in its environment aside for the Claude Code it starts. Claude Code then reports a token sign-in. ${TOKEN_READINGS}`
+    )
+    expect(text(html)).not.toContain('so these turns count toward your plan')
+    expect(chips(patch).map(chipLabel)).toEqual(['Use the environment as it is'])
+  })
+
+  it('a token in the environment with no sign-in behind it: the key line and the plan step, with no chip', () => {
+    const patch = { probe: { ...KEY_ABOVE_PLAN, authMethod: 'oauth_token', asideMethod: null } }
+    expect(text(card(patch))).toContain(
+      `${KEY_LINE} For your Claude plan, run claude auth login in a terminal and come back to MEW: MEW then offers to run Claude Code here on your plan.`
+    )
+    expect(chips(patch)).toEqual([])
+  })
+
+  it.each([false, true])(
+    'a gateway with a token sign-in (a key in the environment: %s): through the gateway, billed where it sends them, with no plan claim',
+    (environmentKey) => {
+      const patch = {
+        probe: {
+          ...READY,
+          authMethod: 'oauth_token',
+          route: 'asIs' as const,
+          environmentKey,
+          environmentGateway: true,
+          asideMethod: null,
+        },
+      }
+      const html = card(patch)
+      expect(text(html)).toContain('Claude Code 2.1.336 · running through your gateway.')
+      expect(text(html)).not.toMatch(/your Claude plan/)
+      expect(chips(patch)).toEqual([])
+    }
+  )
+
+  it('a key in the environment while the status reports the plan sign-in: the plan, as the status reports it', () => {
+    const patch = { probe: { ...KEY_ABOVE_PLAN, authMethod: 'claude.ai' } }
+    const html = card(patch)
+    expect(text(html)).toContain('Claude Code 2.1.336 · signed in with your Claude plan.')
+    expect(text(html)).not.toContain(KEY_LINE)
+    expect(chips(patch)).toEqual([])
+  })
+
   it('every route line and chip is said in positive words', () => {
     const cases: Partial<CardProps>[] = [
       { probe: KEY_ABOVE_PLAN },
@@ -330,6 +411,13 @@ describe('Claude plan Settings card', () => {
       { probe: { ...KEY_ABOVE_PLAN, asideMethod: 'api_key_helper' } },
       { probe: { ...READY, environmentGateway: true } },
       { probe: { ...KEY_ABOVE_PLAN, environmentGateway: true, asideMethod: null } },
+      { probe: { ...KEY_ABOVE_PLAN, authMethod: 'oauth_token' } },
+      { probe: { ...KEY_ABOVE_PLAN, asideMethod: 'oauth_token' } },
+      {
+        probe: { ...SET_ASIDE, authMethod: 'oauth_token', asideMethod: 'oauth_token' },
+        keysAside: true,
+      },
+      { probe: { ...KEY_ABOVE_PLAN, authMethod: 'oauth_token', asideMethod: null } },
     ]
     for (const patch of cases) expect(text(card(patch)).match(NEGATION)).toBeNull()
   })
