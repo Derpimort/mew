@@ -366,12 +366,37 @@ describe('(3b) a length after a resize verb, a range after "from"', () => {
     ['change focus to 14:30h', 870, 930],
     ['change focus from 9h30 to 11h30', 570, 690],
     ['set focus from 2h to 1h30', 780, 870],
+    /* round 6 (m9 and the table's bare-hour column): an hour of 13 to 23 is
+       a clock, after "to" or in a pair after "from"; any resize verb opens a
+       span; the colon form reads as the h form */
+    ['change focus to 14h', 840, 900],
+    ['change focus from 9h to 14h', 540, 840],
+    ['set focus from 14h to 16h30', 840, 990],
+    ['shorten focus from 9h30 to 11h30', 570, 690],
+    ['change focus from 9:30 to 11:30', 570, 690],
   ])('"%s": Focus runs %i–%i', async (line, start, end) => {
     await boot(WED(8, 30), [desk, focus])
     await say(line)
     const b = useMew.getState().blocks.find((x) => x.id === 'focus')!
     expect([b.startMin, b.endMin]).toEqual([start, end])
     expect(fresh()).toEqual([])
+  })
+
+  /* reviewer-mem on #326, round 5 (m9): a pair of bare hours of 12 or less
+     that grows reads two ways (a span, or two lengths), so the grammar asks
+     and Focus stays as it is, as on a6e7720; never an 11-hour Focus */
+  it.each([
+    'change focus from 9h to 11h',
+    'change focus from 9h to 11h30',
+    'extend focus from 1h to 2h',
+  ])('"%s": the grammar asks, and Focus stays 13:00–14:00', async (line) => {
+    await boot(WED(8, 30), [desk, focus])
+    await say(line)
+    const b = useMew.getState().blocks.find((x) => x.id === 'focus')!
+    expect([b.startMin, b.endMin]).toEqual([780, 840])
+    expect(fresh()).toEqual([])
+    expect(useMew.getState().captures).toEqual([])
+    expect(mewSaid().at(-1)!.body).toMatch(/^I'm looking for "focus from"/)
   })
 
   it('"block focus from 9h30 to 11h30": 9:30–11:30 today', async () => {

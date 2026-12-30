@@ -10,5 +10,7 @@ import { firstUse } from '../../state/firstUse'
 export const lineReads = firstUse(() => import('./lineReads'), 'readLine')
 
 /** A line the chunk would read: a joiner, a choice, a condition, a length
-    like 1h30, or a date like "on the 3rd" */
-export const READS_LINE = /\s(?:and|then|or|if)\s|;|\d+h\d\d|\d:\d\d\s*h(?:ours?|rs?)?\b|\bthe \d/i
+    like 1h30, a date like "on the 3rd", or a bare hour it reads as a clock
+    ("to 14h", "from 9h to …") */
+export const READS_LINE =
+  /\s(?:and|then|or|if)\s|;|\d+h\d\d|\d:\d\d\s*h(?:ours?|rs?)?\b|\bthe \d|\bto\s+(?:1[3-9]|2[0-3])h\b|\bfrom\s+\d{1,2}h\s+to\b/i

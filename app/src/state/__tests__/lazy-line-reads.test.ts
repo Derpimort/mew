@@ -142,6 +142,11 @@ describe("the keyless floor's line reads, cold", () => {
     await say('add focus 1:30 hours on friday')
     expect(added()).toEqual([])
     expect(useMew.getState().chat.at(-1)!.body).toBe(NOT_LOADED.lines)
+    /* and a bare hour the reads take as a clock (round 6) */
+    for (const line of ['change desk tidy to 14h', 'change desk tidy from 9h to 11h']) {
+      await say(line)
+      expect(useMew.getState().chat.at(-1)!.body, line).toBe(NOT_LOADED.lines)
+    }
     /* a line the chunk has no read for goes to the grammar, as before */
     await say('add gym at 6pm')
     expect(added()).toEqual([['gym', 18 * 60]])
