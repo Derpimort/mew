@@ -1,6 +1,9 @@
 /* MEMORY S6: where memory is kept, as the memory console shows it. Pure,
    so the console's markup test and Settings read the same words. */
 
+import { prefKey } from '../../domain/prefMerge'
+import { prefValueText } from '../../domain/planPrefs'
+import type { MemoryEvent, PrefPayload } from '../../domain/types'
 import type { BrainRecordsStatus } from '../../state/brainSync'
 
 /** MEMORY S6: where memory is kept, as the console shows it. */
@@ -56,4 +59,49 @@ export function recordsView(
     copy: 'Kept in your brain. Every change is saved here first and reaches it as soon as it answers.',
     chip: { label: 'kept in your brain', tone: 'teal' },
   }
+}
+
+/** How long the console offers a rule back after it is let go. */
+export const KEPT_FOR_MS = 30 * 86_400_000
+
+/** A standing rule let go in the last 30 days whose copy this device still
+    holds (a page deleted in the brain lets the rule go and keeps the copy). */
+export interface KeptRuleView {
+  pref: PrefPayload
+  match: string
+  value: string
+  /** when it was let go */
+  at: number
+  /** "let go today", "let go 3 days ago" */
+  when: string
+}
+
+/** The rules the console offers back, newest first: each one's newest row is
+    a let-go from the last 30 days, and the rule as it last stood is still
+    here. A rule told again since is live, so it is not listed. */
+export function keptRules(memory: readonly MemoryEvent[], now: number): KeptRuleView[] {
+  const newest = new Map<string, MemoryEvent>()
+  const copy = new Map<string, MemoryEvent>()
+  for (const e of memory) {
+    if ((e.kind !== 'preference' && e.kind !== 'forgotten_pref') || !e.pref) continue
+    const key = prefKey(e.pref)
+    const was = newest.get(key)
+    if (!was || e.ts >= was.ts) newest.set(key, e)
+    const had = copy.get(key)
+    if (e.kind === 'preference' && (!had || e.ts >= had.ts)) copy.set(key, e)
+  }
+  const kept: KeptRuleView[] = []
+  for (const [key, e] of newest) {
+    const rule = copy.get(key)?.pref
+    if (e.kind !== 'forgotten_pref' || !rule || now - e.ts > KEPT_FOR_MS) continue
+    const days = Math.max(0, Math.floor((now - e.ts) / 86_400_000))
+    kept.push({
+      pref: rule,
+      match: rule.match,
+      value: prefValueText(rule),
+      at: e.ts,
+      when: days === 0 ? 'let go today' : `let go ${days} day${days === 1 ? '' : 's'} ago`,
+    })
+  }
+  return kept.sort((a, b) => b.at - a.at)
 }

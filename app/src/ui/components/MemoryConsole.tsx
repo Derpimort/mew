@@ -14,7 +14,7 @@ import type { MemoryConsoleData, StandingRuleView, TaskRuleView } from '../../do
 import type { LearnedRule } from '../../domain/prefs'
 import type { PrefPayload, TimeWindow } from '../../domain/types'
 import { Tgl } from '../primitives'
-import type { RecordsView } from './memoryRecords'
+import type { KeptRuleView, RecordsView } from './memoryRecords'
 
 const LABEL: CSSProperties = {
   fontSize: 10,
@@ -35,6 +35,16 @@ const TINT: Record<'teal' | 'ice' | 'gold', CSSProperties> = {
   ice: { background: 'var(--ice-soft)', color: 'var(--ice)' },
   gold: { background: 'var(--gold-soft)', color: 'var(--gold)' },
 }
+/* a rule kept after it was let go: a tinted rounded row, no dividers */
+const KEPT: CSSProperties = {
+  display: 'flex',
+  alignItems: 'center',
+  gap: 12,
+  padding: '8px 12px',
+  marginTop: 6,
+  borderRadius: 10,
+  background: 'var(--ice-soft)',
+}
 const CHIP: CSSProperties = {
   fontSize: 10.5,
   fontWeight: 600,
@@ -48,6 +58,9 @@ export interface MemoryConsoleProps {
   /** MEMORY S6: where memory is kept and its switch; absent where there is
       no brain to keep it in */
   records?: RecordsView & { onToggle: () => void }
+  /** MEMORY S6: standing rules let go in the last 30 days whose copy is
+      kept here (keptRules); bringing one back saves it again */
+  kept?: KeptRuleView[]
   onConfirm: (rule: LearnedRule) => void
   onForget: (match: string) => void
   onReEnable: (match: string) => void
@@ -58,6 +71,7 @@ export interface MemoryConsoleProps {
 export function MemoryConsole({
   data,
   records,
+  kept,
   onConfirm,
   onForget,
   onReEnable,
@@ -207,6 +221,35 @@ export function MemoryConsole({
               ))}
             </>
           )}
+        </>
+      )}
+
+      {kept && kept.length > 0 && (
+        <>
+          <div className="mono" style={LABEL}>
+            let go, kept for 30 days
+          </div>
+          {kept.map((k) => (
+            <div key={`${k.pref.kind}:${k.match}`} data-claim="kept" style={KEPT}>
+              <div style={{ minWidth: 0 }}>
+                <div style={{ fontSize: 13.5, fontWeight: 500 }}>{k.match}</div>
+                <div style={{ fontSize: 11.5, color: 'var(--muted)', marginTop: 1 }}>
+                  {k.value} · {k.when}
+                </div>
+              </div>
+              <button
+                type="button"
+                className="mono"
+                style={{ ...PRIMARY, marginLeft: 'auto', flex: 'none' }}
+                onClick={() => onSavePref(k.pref)}
+              >
+                bring it back
+              </button>
+            </div>
+          ))}
+          <div style={SRC}>
+            each one stays here for 30 days after it goes, so one tap brings it back.
+          </div>
         </>
       )}
     </div>

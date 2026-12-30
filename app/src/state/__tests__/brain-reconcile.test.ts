@@ -163,6 +163,7 @@ vi.mock('../../adapters/model/aiAdapter', () => aiAdapterMock())
 
 import { activePrefsFrom, prefLinesFrom, useMew } from '../store'
 import { setBrainRecords } from '../brainSync'
+import { keptRules } from '../../ui/components/memoryRecords'
 import * as gbrain from '../../adapters/brain/gbrainHttp'
 
 const brainSide = (
@@ -502,13 +503,18 @@ describe('MEMORY S4 — reconcile', () => {
     expect(mewSaid(/^From your brain/).map((m) => m.body)).toEqual([
       'From your brain: let go of gym, whose page was deleted there. I plan with that from now on; say "undo that" to keep what I had.',
     ])
-    /* the rule's rows are kept on the device for the undo */
+    /* the rule's rows are kept on the device for the undo, and Settings
+       offers it back for 30 days (MEMORY S6) */
     expect(fakeDb.memory.get(pref.id)).toBeDefined()
+    expect(keptRules(memory(), deletedAt).map((k) => [k.match, k.value, k.when])).toEqual([
+      ['gym', 'starts 07:00', 'let go today'],
+    ])
     expect(h.calls.filter((c) => c.endsWith(slug))).toEqual([`put ${slug}`])
 
     /* undo brings the rule back here, and on the brain: restored before the put */
     await say('undo that')
     expect(activePrefsFrom(memory(), null)).toEqual([pref.pref])
+    expect(keptRules(memory(), deletedAt)).toEqual([])
     await run(2_000)
     expect(h.calls.filter((c) => c.endsWith(slug))).toEqual([
       `put ${slug}`,

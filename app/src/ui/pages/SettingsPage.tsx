@@ -28,7 +28,7 @@ import { backupPath, isTauri, openBackupFolder } from '../../adapters/desktop'
 import { usePetPalette } from '../components/petPalette'
 import { NoticedCard } from '../components/NoticedCard'
 import { MemoryConsole } from '../components/MemoryConsole'
-import { recordsView } from '../components/memoryRecords'
+import { keptRules, recordsView } from '../components/memoryRecords'
 import { brainRecordsStatus, brainRecordsWanted, onBrainRecordsStatus } from '../../state/brainSync'
 import { memoryConsole } from '../../domain/console'
 import { ApiKeySetupFlow } from '../components/ApiKeySetupFlow'
@@ -274,10 +274,13 @@ function MemoryConsoleFromStore() {
       energy: energyProfile(memory, agg, now), // #15: the band × task-type rows
     })
   }, [memory, nowMs, settings, brainPrefs])
+  /* MEMORY S6: rules let go in the last 30 days, offered back */
+  const kept = useMemo(() => keptRules(memory, nowMs), [memory, nowMs])
   return (
     <MemoryConsole
       data={data}
       records={records}
+      kept={kept}
       onConfirm={confirmTaskRule}
       onForget={forgetRule}
       onReEnable={reEnableRule}
