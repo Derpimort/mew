@@ -22,14 +22,19 @@
    or when a link there reaches past them. The printed line counts those
    links.
 
+   It also holds the AI providers apart (PERF 4): each provider's package
+   rides its own lazy chunk, no chunk loads two of them through its static
+   imports, and the model adapter's chunk loads none until one is chosen
+   (checkProviderChunks).
+
    In CI (CI=true), or with --app-group, it also runs the app group's
    standing check (PERF 17, scripts/lib/appGroup.mjs): the app built with
    vite.config.ts's `app` group and without it must load the same src modules
    first. That is two more builds, so a local run asks for it.
 
-   The pure pieces (BUDGETS, categorize, evaluate, eagerFiles, formatReport) are
-   exported so scripts/__tests__/check-bundle-size.test.ts can exercise the
-   policy without a real build. */
+   The pure pieces (BUDGETS, categorize, evaluate, eagerFiles, formatReport,
+   checkProviderChunks) are exported so scripts/__tests__/check-bundle-size.test.ts
+   and provider-chunks.test.ts can exercise the policy without a real build. */
 
 import { readFileSync, statSync, existsSync, appendFileSync, mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -69,7 +74,8 @@ export const BUDGETS = {
   // are gone). No build emits a three chunk today; this ceiling stays so a stray
   // re-introduction is caught with a budget rather than going unnoticed.
   three: 950 * KB,
-  // lazy, only when a model call runs: ai + @ai-sdk/* (off the first-load path).
+  // lazy, only when a model call runs: ai and the SDK's shared packages (off the
+  // first-load path); each provider's package is its own lazy chunk (PERF 4).
   // 560→580 for v0.5: the streaming + tool-loop paths grew it ~1 KB past the
   // old line; headroom restored, still lazy so first-load is unaffected.
   // 580→620 for v2026.09 (#54): the ai-sdk security group (ai 7.0.92, @ai-sdk/openai
@@ -82,7 +88,11 @@ export const BUDGETS = {
   // 599.7→621.9 KB. That is zod's own code, bundled here because the AI SDK is its
   // only importer. Still lazy: main, vendor and first load are unchanged (399 / 403 /
   // 802 KB). 640 leaves ~18 KB of headroom, about what the last raise left.
-  ai: 640 * KB,
+  // 640→305 for PERF 4 (2026-12-30): the SDK's gateway is a stub (gatewayStub.ts)
+  // and each provider's package rides its own lazy chunk (ai-anthropic 104.6,
+  // ai-openai 147.4, ai-ollama 23.8 KB, each under the `lazy` line), so the
+  // shared chunk went 621.9→286.8 KB. 305 keeps the ~18 KB of headroom.
+  ai: 305 * KB,
   // any other lazy chunk (dynamic import())
   lazy: 300 * KB,
   // what a first visit actually downloads: the entry chunk + everything it
@@ -332,6 +342,72 @@ export function checkPreloads(html, manifest, max = ENTRY_PRELOADS_MAX) {
   return { ok: !problems.length, count: files.length, eager, unlinked, stray, line, problems }
 }
 
+/* PERF 4: the AI providers' chunks, named by vite.config.ts (aiProviders).
+   The model adapter (MODEL_ADAPTER) imports the chosen provider's package on
+   use, so a session on one provider downloads that chunk alone. */
+export const PROVIDER_CHUNKS = ['ai-anthropic', 'ai-openai', 'ai-ollama']
+export const MODEL_ADAPTER = 'src/adapters/model/aiAdapter.ts'
+
+/** "a", "a or b", "a, b or c" (`last` joins the final two). */
+function listOf(names, last) {
+  return names.length < 2
+    ? names.join('')
+    : `${names.slice(0, -1).join(', ')} ${last} ${names[names.length - 1]}`
+}
+
+/** The chunk names a manifest key loads with it: its own chunk's and every
+ *  chunk's its static `imports` reach (dynamicImports wait for their call). */
+function staticNames(manifest, key) {
+  const names = new Set()
+  const seen = new Set()
+  const visit = (k) => {
+    if (seen.has(k)) return
+    seen.add(k)
+    const node = manifest[k]
+    if (!node) return
+    if (node.name) names.add(node.name)
+    for (const imp of node.imports ?? []) visit(imp)
+  }
+  visit(key)
+  return names
+}
+
+/** The provider gate: ok when every provider chunk is in the build, no
+ *  manifest key loads two of them, and the model adapter's key loads none.
+ *  `problems` says what failed, by file. */
+export function checkProviderChunks(
+  manifest,
+  providers = PROVIDER_CHUNKS,
+  adapter = MODEL_ADAPTER
+) {
+  const problems = []
+  const built = new Set(Object.values(manifest).map((node) => node.name))
+  const missing = providers.filter((name) => !built.has(name))
+  if (missing.length)
+    problems.push(
+      `no ${listOf(missing, 'or')} chunk in the build: each provider's package rides its own (vite.config.ts)`
+    )
+  if (!manifest[adapter])
+    problems.push(
+      `no ${adapter} in the manifest: the gate reads what the model adapter loads from its entry there`
+    )
+  const reported = new Set()
+  for (const key of Object.keys(manifest)) {
+    const loads = providers.filter((name) => staticNames(manifest, key).has(name))
+    const file = manifest[key].file
+    if (key === adapter && loads.length)
+      problems.push(
+        `the model adapter's chunk (${file}) loads ${listOf(loads, 'and')} before a provider is chosen`
+      )
+    else if (loads.length > 1 && !reported.has(file)) {
+      reported.add(file)
+      problems.push(`${file} loads ${listOf(loads, 'and')} together`)
+    }
+  }
+  const line = `provider chunks: ${listOf(providers, 'and')} each load alone; the model adapter loads none until one is chosen`
+  return { ok: !problems.length, problems, line }
+}
+
 // ---- CLI ----------------------------------------------------------------
 // Run only when invoked directly (`node scripts/check-bundle-size.mjs`), so
 // importing the pure helpers in a test doesn't trigger a build read / exit.
@@ -392,6 +468,13 @@ if (invokedDirectly) {
     }
   }
 
+  /* each AI provider in its own chunk, loaded when chosen (PERF 4) */
+  const providers = checkProviderChunks(manifest)
+  console.log(`\n${providers.ok ? providers.line : 'provider chunks: FAIL'}`)
+  if (process.env.GITHUB_STEP_SUMMARY && providers.ok) {
+    appendFileSync(process.env.GITHUB_STEP_SUMMARY, `\n${providers.line}\n`)
+  }
+
   let group = null
   if (args.includes('--app-group') || process.env.CI === 'true') {
     try {
@@ -409,9 +492,13 @@ if (invokedDirectly) {
     console.log('\napp group: checked in CI; --app-group checks it here (two builds)')
   }
 
-  if (!result.ok || (group && !group.ok) || (preloads && !preloads.ok)) {
+  if (!result.ok || (group && !group.ok) || (preloads && !preloads.ok) || !providers.ok) {
     console.error('\ncheck-bundle-size: FAIL')
     for (const line of result.failures) console.error(`  - ${line}`)
+    if (!providers.ok) {
+      console.error('  - provider chunks (PROVIDER_CHUNKS, vite.config.ts aiProviders):')
+      for (const line of providers.problems) console.error(`    ${line}`)
+    }
     if (preloads && !preloads.ok) {
       console.error(`  - ${preloads.line} (ENTRY_PRELOADS_MAX):`)
       for (const line of preloads.problems) console.error(`    ${line}`)

@@ -472,6 +472,84 @@ result.resize = {
     1000
   ).toFixed(1),
 }
+/* VIEW 5 (task 70): a hover on a chat chip draws the day its pick would make
+   (the dial's ghost layer, the list's ghost rows, the panel's line). Eight
+   enters and leaves on the morning proposal's "use this day" at 4x: the
+   elements restyled and the style time from the trace, layouts, long tasks,
+   and no commit of the dial and no write into its own svg. Beside the row and
+   arc sweep above. */
+const proposalChip = page.locator('.chip-choices button', { hasText: 'use this day' }).last()
+await proposalChip.scrollIntoViewIfNeeded()
+const chipBox = await proposalChip.boundingBox()
+const chipCenter = () =>
+  page.mouse.move(chipBox.x + chipBox.width / 2, chipBox.y + chipBox.height / 2)
+/* The drawing code rides its own chunk and loads on the first hover: that
+   hover is timed apart (page clock, hover to the first ghost on screen) with
+   the scripts it fetched (the drawing code's chunks alone), and the eight
+   below are warm and fetch none. */
+const scriptsFetched = []
+const onScript = (request) => {
+  if (request.resourceType() === 'script') scriptsFetched.push(request.url().split('/').pop())
+}
+page.on('request', onScript)
+await page.mouse.move(2, 2)
+await page.waitForTimeout(400)
+const firstFrom = await page.evaluate(() => performance.now())
+await chipCenter()
+await page.waitForSelector('[data-ghost]')
+const firstAt = await page.evaluate(() => performance.now())
+result.chipFirstHover = {
+  drawnMs: (firstAt - firstFrom).toFixed(1),
+  scriptsFetched: scriptsFetched.splice(0),
+}
+await page.mouse.move(2, 2)
+await page.waitForFunction(() => !document.querySelector('[data-ghost]'))
+await page.waitForTimeout(400)
+/* the clocks paused as for the row sweep: the dial's second and minute
+   ticks re-render it, and they are not hover work */
+await page.evaluate(() => {
+  const metrics = window.__mewFocusPerf
+  metrics.longTasks = []
+  metrics.dialCommits = 0
+  metrics.svgMutations = 0
+  window.__mewFocusPauseClock = true
+})
+const chipBefore = await cdp.send('Performance.getMetrics')
+await browser.startTracing(page, { categories: ['devtools.timeline'] })
+for (let index = 0; index < 8; index++) {
+  await chipCenter()
+  await page.waitForSelector('[data-ghost]')
+  await page.mouse.move(2, 2)
+  await page.waitForFunction(() => !document.querySelector('[data-ghost]'))
+}
+const chipTrace = JSON.parse((await browser.stopTracing()).toString())
+const chipAfter = await cdp.send('Performance.getMetrics')
+const chipMeasured = await page.evaluate(() => {
+  window.__mewFocusPauseClock = false
+  return window.__mewFocusPerf
+})
+const styleEvents = chipTrace.traceEvents.filter(
+  (event) => event.name === 'UpdateLayoutTree' && event.ph === 'X'
+)
+result.chipHover = {
+  hovers: 8,
+  elementsRestyled: styleEvents.reduce(
+    (sum, event) => sum + (event.args?.elementCount ?? event.args?.data?.elementCount ?? 0),
+    0
+  ),
+  styleMs: (styleEvents.reduce((sum, event) => sum + (event.dur ?? 0), 0) / 1000).toFixed(1),
+  layouts: metric(chipAfter, 'LayoutCount') - metric(chipBefore, 'LayoutCount'),
+  scriptMs: (
+    (metric(chipAfter, 'ScriptDuration') - metric(chipBefore, 'ScriptDuration')) *
+    1000
+  ).toFixed(1),
+  tasksOver50Ms: chipMeasured.longTasks.length,
+  longestTaskMs: Math.max(0, ...chipMeasured.longTasks).toFixed(1),
+  dialCommits: chipMeasured.dialCommits,
+  mainSvgMutations: chipMeasured.svgMutations,
+  scriptsFetched: scriptsFetched.splice(0),
+}
+page.off('request', onScript)
 console.log(JSON.stringify(result, null, 2))
 await csp.assertNone('the hover sweep')
 if (controlDialCommits === 0) throw new Error('dial-commit positive control did not register')
@@ -505,6 +583,26 @@ for (const sweep of [gapAtPace, gapAt4x]) {
 if (Number(gapAtPace.longestFrameMsInShortCrossings) > FRAME_LIMIT_MS)
   throw new Error(
     `1x: a frame inside a gap crossed within the let-go took ${gapAtPace.longestFrameMsInShortCrossings} ms, over two frames' time`
+  )
+if (result.chipHover.tasksOver50Ms !== 0)
+  throw new Error(`${result.chipHover.tasksOver50Ms} tasks of 50 ms or more on a chip hover`)
+/* the drawing code's chunk, and the ghost model it shares with the Week
+   grid's chunk when the grid has yet to load it */
+const firstFetched = result.chipFirstHover.scriptsFetched
+if (
+  !firstFetched.some((name) => name.startsWith('ghostDrawing-')) ||
+  firstFetched.some((name) => !name.startsWith('ghost'))
+)
+  throw new Error(
+    `the first chip hover fetched ${JSON.stringify(firstFetched)}; the drawing code's chunks were expected`
+  )
+if (result.chipHover.scriptsFetched.length !== 0)
+  throw new Error(`the warm chip hovers fetched ${result.chipHover.scriptsFetched.join(', ')}`)
+if (result.chipHover.dialCommits !== 0)
+  throw new Error(`a chip hover committed FocusOrbit ${result.chipHover.dialCommits} times`)
+if (result.chipHover.mainSvgMutations !== 0)
+  throw new Error(
+    `a chip hover wrote into the dial's own svg ${result.chipHover.mainSvgMutations} times`
   )
 if (errors.length) throw new Error(errors.join('\n'))
 await browser.close()

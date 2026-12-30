@@ -89,6 +89,14 @@ describe('which calls a turn that searched offers', () => {
       'move "Q3 deck" to tomorrow at 9:00'
     )
     expect(offerLine('move_task', { query: 'Q3 deck' })).toBe('move "Q3 deck"')
+    /* task 169: a budget's week, named as runTool reads it */
+    expect(offerLine('plan_budget', { title: 'Paperwork this week' })).toBe(
+      'plan "Paperwork" this week'
+    )
+    /* task 161: a move of a repeating block names the reach the call gives */
+    expect(offerLine('move_task', { query: 'gym', toStartMin: 480, scope: 'following' })).toBe(
+      'move "gym" to 8:00, for this one and the ones after it'
+    )
     expect(offerLine('batch_blocks', { op: 'shift', tag: 'work', deltaMin: -30 })).toBe(
       'shift your work blocks 30 minutes earlier'
     )

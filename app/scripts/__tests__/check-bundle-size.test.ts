@@ -18,7 +18,7 @@ function healthyChunks() {
     { file: 'assets/index-x.js', name: 'index', isEntry: true, bytes: 300 * KB },
     { file: 'assets/vendor-x.js', name: 'vendor', isEntry: false, bytes: 280 * KB },
     { file: 'assets/three-x.js', name: 'three', isEntry: false, bytes: 850 * KB },
-    { file: 'assets/ai-x.js', name: 'ai', isEntry: false, bytes: 470 * KB },
+    { file: 'assets/ai-x.js', name: 'ai', isEntry: false, bytes: 280 * KB },
     { file: 'assets/aiAdapter-x.js', name: 'aiAdapter', isEntry: false, bytes: 13 * KB },
   ]
 }
@@ -94,16 +94,16 @@ describe('bundle-size budget policy', () => {
     // under main, vendor and a statically imported ai chunk under theirs), so only
     // the first-load *sum* is what trips — proving that budget is real.
     const eager = [
-      { file: 'a.js', name: 'index', isEntry: true, bytes: 200 * KB }, // main (eager app) < 520
+      { file: 'a.js', name: 'index', isEntry: true, bytes: 440 * KB }, // main (eager app) < 520
       { file: 'b.js', name: 'vendor', isEntry: false, bytes: 450 * KB }, // < 460 vendor
-      { file: 'c.js', name: 'ai', isEntry: false, bytes: 540 * KB }, // < 640 ai
+      { file: 'c.js', name: 'ai', isEntry: false, bytes: 300 * KB }, // < 305 ai
     ]
     const allEager = new Set(['a.js', 'b.js', 'c.js'])
-    // 200 + 450 + 540 = 1190KB, still under 1200
+    // 440 + 450 + 300 = 1190KB, still under 1200
     expect(evaluate(eager, BUDGETS, allEager).firstLoadOver).toBe(false)
 
     // one more small eager chunk pushes the first-load sum past 1.2MB (the eager
-    // app becomes 220KB, still well under main)
+    // app becomes 460KB, still under main)
     eager.push({ file: 'd.js', name: 'shared', isEntry: false, bytes: 20 * KB })
     allEager.add('d.js')
     const result = evaluate(eager, BUDGETS, allEager)

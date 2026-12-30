@@ -128,7 +128,12 @@ test.describe('MEW core flows', () => {
 
       // adapter seam — the unfocused tab got a Notification mirror of the drift
       // nudge (the seed's heavy Saturday also raises a right-size nudge at boot,
-      // so we match the drift mirror by its body, not by position).
+      // so we match the drift mirror by its body, not by position). The mirror
+      // goes once the line is written (store.ts: while a tab seat is in play the
+      // toast waits for the chat write), so the list is waited on, not read once.
+      await expect
+        .poll(() => page.evaluate(() => window.__mewNotifications ?? []))
+        .toContainEqual(expect.objectContaining({ body: expect.stringMatching(/still on/i) }))
       const notes = await page.evaluate(() => window.__mewNotifications ?? [])
       const driftNote = notes.find((n) => /still on/i.test(n.body ?? ''))
       expect(driftNote, `notifications: ${JSON.stringify(notes)}`).toBeTruthy()

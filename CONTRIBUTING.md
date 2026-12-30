@@ -141,7 +141,12 @@ Run it by hand with `gh workflow run brain-live.yml --ref <branch>` (until the f
 
 The build is **code-split** so the heavy dependency families load lazily and
 never bloat first paint: `react`/`zustand`/`dexie` → a `vendor` chunk,
-`ai`/`@ai-sdk/*` → a lazy `ai` chunk (only a model call needs it).
+`ai` and the SDK's shared packages → a lazy `ai` chunk (only a model call needs it),
+and each provider's package (`@ai-sdk/anthropic`, `@ai-sdk/openai`,
+`@ai-sdk/openai-compatible`) → its own lazy chunk (`ai-anthropic`, `ai-openai`,
+`ai-ollama`), loaded when that provider is the one chosen. The SDK's default
+provider, `@ai-sdk/gateway`, is aliased to a stub that refuses a bare model id
+string (`app/src/adapters/model/gatewayStub.ts`), so it stays out of the build.
 The split lives in `app/vite.config.ts` (`build.rolldownOptions.output`). No build
 emits a `three` chunk today: three.js was removed with the ambient WebGL animations,
 and its budget stays as a backstop only.
@@ -155,7 +160,9 @@ Two checks guard it:
    job** (`ci.yml`) on every PR into `develop` and the RC, and in the `desktop.yml`
    check job on PRs into `main` (where `bundle` skips, so the minutes don't double).
    It reads the build manifest, stats each chunk, and prints a per-chunk breakdown to
-   the job summary. The policy itself is unit-tested (`app/scripts/__tests__/`), and
+   the job summary. It also fails when a chunk loads two provider chunks through its
+   static imports, or the model adapter's chunk loads one before a provider is chosen
+   (`checkProviderChunks`). The policy itself is unit-tested (`app/scripts/__tests__/`), and
    those tests run in `pnpm test`, so a broken budget rule fails CI too.
 
 **Budgets** (uncompressed; the targets to keep):

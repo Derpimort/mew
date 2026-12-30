@@ -26,6 +26,26 @@ const motionEagerShell =
 export const motionOnDemand = (id: string) =>
   motionOnDemandPath.test(id) && !motionEagerShell.test(id)
 
+/* PERF 4: each AI provider's package rides its own lazy chunk, which the
+   model adapter imports when that provider is the one chosen (aiAdapter.ts,
+   webResearch.ts), so a session on one provider downloads that package
+   alone. The names are load-bearing: check-bundle-size.mjs
+   (PROVIDER_CHUNKS) fails a build where a chunk loads two of them, or the
+   adapter's chunk loads one before it is chosen. */
+const aiProviders = [
+  { name: 'ai-anthropic', test: pkg('@ai-sdk[\\\\/]anthropic') },
+  { name: 'ai-openai', test: pkg('@ai-sdk[\\\\/]openai') },
+  { name: 'ai-ollama', test: pkg('@ai-sdk[\\\\/]openai-compatible') },
+]
+const aiSdk = pkg('ai', '@ai-sdk', '@anthropic-ai')
+
+/* PERF 4: the AI SDK's default provider, the Vercel AI Gateway, is a stub
+   (src/adapters/model/gatewayStub.ts). `ai` reaches for it only when a call
+   passes a bare model id string; MEW builds every model with its provider's
+   own factory, so the real package and @vercel/oidc stay out of the build.
+   The tests run `ai` through the same alias (test.server.deps.inline). */
+const gatewayStub = path.resolve(__dirname, 'src/adapters/model/gatewayStub.ts')
+
 /** The app's own source files (src/), which the `app` group may hold. */
 const appSrc = path.resolve(__dirname, 'src') + path.sep
 const appSource = (id: string) => id.startsWith(appSrc)
@@ -68,6 +88,7 @@ export default defineConfig({
   resolve: {
     alias: {
       '@': path.resolve(__dirname, './src'),
+      '@ai-sdk/gateway': gatewayStub,
     },
   },
   preview: {
@@ -82,6 +103,9 @@ export default defineConfig({
        though it shares the .spec naming. */
     include: ['src/**/*.{test,spec}.{ts,tsx}', 'scripts/__tests__/*.test.ts'],
     exclude: ['**/node_modules/**', '**/dist/**', 'e2e/**'],
+    /* `ai` runs through Vite's resolver in the tests, as in the build, so
+       its import of the gateway meets the stub (resolve.alias above) */
+    server: { deps: { inline: [/[\\/]node_modules[\\/]ai[\\/]/] } },
   },
   build: {
     // Emit dist/.vite/manifest.json so scripts/check-bundle-size.mjs can read
@@ -141,7 +165,16 @@ export default defineConfig({
       output: {
         codeSplitting: {
           groups: [
-            { name: 'ai', test: pkg('ai', '@ai-sdk', '@anthropic-ai'), priority: 20 },
+            /* the SDK core first, with all it imports (the provider
+               utilities, zod, the gateway stub), so each provider chunk
+               below shares it and none imports another (PERF 4) */
+            {
+              name: 'ai',
+              test: (id) =>
+                id === gatewayStub || (aiSdk.test(id) && !aiProviders.some((p) => p.test.test(id))),
+              priority: 30,
+            },
+            ...aiProviders.map((p) => ({ ...p, priority: 20 })),
             {
               name: 'vendor',
               // Motion 15 loads layout and drag on demand. Keep that graph out of

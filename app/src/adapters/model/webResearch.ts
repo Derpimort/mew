@@ -21,10 +21,10 @@
    with where to switch it on.
 
    Loaded only inside the lazy AI chunk (aiAdapter imports it), so a keyless
-   session never pays for it. */
+   session never pays for it. Each provider's search tool comes from that
+   provider's own package, imported when the turn searches (PERF 4), so a
+   session on one provider never downloads the other's. */
 
-import { anthropic } from '@ai-sdk/anthropic'
-import { openai } from '@ai-sdk/openai'
 import { APICallError, type Tool } from 'ai'
 import type { SourceRef } from '../../domain/types'
 import type { AiAdapterSpec } from './aiAdapter'
@@ -116,11 +116,16 @@ export function resetSearchRefusals(): void {
 /** The provider's own search tool for this turn, capped at the per-turn
     budget; null when search is off for this spec. A fresh tool per turn: the
     step planner below lowers its cap as the turn spends searches. */
-export function searchToolFor(spec: AiAdapterSpec): Tool | null {
+export async function searchToolFor(spec: AiAdapterSpec): Promise<Tool | null> {
   if (!searchOn(spec)) return null
-  if (spec.provider === 'anthropic')
+  if (spec.provider === 'anthropic') {
+    const { anthropic } = await import('@ai-sdk/anthropic')
     return anthropic.tools[anthropicWebSearch(spec.model)]({ maxUses: SEARCHES_PER_TURN }) as Tool
-  if (spec.provider === 'openai') return openai.tools.webSearch({}) as Tool
+  }
+  if (spec.provider === 'openai') {
+    const { openai } = await import('@ai-sdk/openai')
+    return openai.tools.webSearch({}) as Tool
+  }
   return null
 }
 
