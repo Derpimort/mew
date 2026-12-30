@@ -137,6 +137,10 @@ export interface PlaceSpec {
       made as typed, and this chip, posted under the receipt, keeps its first
       day alone and takes the rest back */
   oneDay?: { label: string; body: string }
+  /** the keyless floor's (task 86, e): a weekly time said as a standing fact;
+      the receipt names the length, and a series of that name already standing
+      on that day and time makes nothing new */
+  standing?: boolean
 }
 export interface FreeSpec {
   dayOffset: number
@@ -547,7 +551,11 @@ export interface ToolExecutor {
   edit(args: EditArgs): string
   /** Persist a standing rule the user stated. Brain-off it falls back to a
       local MemoryEvent — the feature works single-device; gbrain upgrades it. */
-  remember(pref: import('../brain/types').PrefPayload): string
+  remember(
+    pref: import('../brain/types').PrefPayload,
+    /** task 86: more records the same words wrote, kept in the same undo step */
+    more?: readonly import('../brain/types').PrefPayload[]
+  ): string
   /** Let go of a standing rule (PLANNER slice 2): a tombstone, so it stays
       gone with the brain on, undoable in one step. Letting a priority go moves
       the ones below it up. */

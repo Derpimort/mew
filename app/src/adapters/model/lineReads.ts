@@ -299,6 +299,11 @@ function moveEach(intent: ScheduleIntent, exec: ToolExecutor, ctx: WeekContext):
     .join(' ')
 }
 
+/** The floor's fallback lines end here (task 86, h): what Settings offers
+    today, true on the web and on the desktop, where a plan connects too. */
+export const CONNECT_TAIL =
+  "(Connect a model in Settings, with your own key or, on the desktop, your Claude or ChatGPT plan, and I'll understand more.)"
+
 /** A question the floor leaves with the owner ("can you add gym at 6pm, then
     remind me to stretch", ruling 4473) names the block it read in it, one tap
     away */
@@ -309,7 +314,7 @@ function namedIn(line: string, now: Date, exec: ToolExecutor): string | null {
   const said = whenSaid(p, now)
   return quiet(
     exec.offerChoices({
-      prompt: `I read "${said}" in that, and it is one tap away. For the rest, try "block thursday morning for the deck", "move the deck to friday", or "done with the walk". (Connect a key in Settings and I'll understand more.)`,
+      prompt: `I read "${said}" in that, and it is one tap away. For the rest, try "block thursday morning for the deck", "move the deck to friday", or "done with the walk". ${CONNECT_TAIL}`,
       options: [{ label: said, reply: `add ${said}` }],
     })
   )
