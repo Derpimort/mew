@@ -267,6 +267,10 @@ export interface PersistedState {
   /** `load()` only: how many saved rows this load kept aside because they
       miss a field MEW reads (see `usableRow`). Absent when none. */
   setAside?: number
+  /** `load()` only: this profile has brought something in
+      (`BROUGHT_IN_KEY`). Absent when it never has, and in a vehicle that
+      keeps no such row. */
+  broughtIn?: true
 }
 
 /** The four tables whose rows a load and a restore check one by one. */
@@ -344,6 +348,15 @@ export const RESTORE_PENDING_KEY = 'brainRestorePending'
     other import clears it in its own. So it is set exactly when the last
     import that committed was that put-back's, whatever was cut off after. */
 export const PUT_BACK_LANDED_KEY = 'putBackLanded'
+
+/** The kv key saying this profile has brought something in (task 199): a
+    restore, a put-back, the start-up offer's accept. Every import writes it
+    in its own transaction, and nothing clears it but a wipe of the whole
+    copy. A start seeds the sample week only where it is absent, so empty
+    tables a profile brought in stay the owner's. It is this device's row:
+    a backup holds the tables and the settings row, so none carries it, and
+    each import writes its own. */
+export const BROUGHT_IN_KEY = 'broughtIn'
 
 /** The kv key holding rows a load or a restore kept aside (`usableRow`):
     `{ table, row, at, from }`, newest last. They stay on this device. */
@@ -432,7 +445,8 @@ export interface StoragePort {
       (`RESTORE_PENDING_KEY`). A put-back leaves it off: it brings the
       ledger's own state back. `putBack`: the copy is a put-back of that
       restore, and the same transaction names it (`PUT_BACK_LANDED_KEY`);
-      every other import clears the name in its own. */
+      every other import clears the name in its own. Every import marks the
+      profile as having brought something in (`BROUGHT_IN_KEY`). */
   importJson(
     json: string,
     opts?: { restore?: boolean; putBack?: string }

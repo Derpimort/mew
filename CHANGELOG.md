@@ -578,7 +578,9 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   stopped, so what the put-back set aside stays aside and what the restore left out stays out.
 - A backup whose week and history are empty restores as it is: the week stays empty, and the inbox
   on screen is the one the backup holds. "Put it back" after a restore does the same for a week you
-  had cleared. A first start still brings the sample week, with an inbox kept from before it in view.
+  had cleared. Every later start keeps it as you restored it, and a calendar it syncs with gets your
+  own blocks only. A first start still brings the sample week, with an inbox kept from before it in
+  view.
 
 ### Under the hood
 

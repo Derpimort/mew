@@ -15,6 +15,7 @@ import type { BaseRow, BrainSyncStore, ChatDigest, DirtyRow } from './brain/sync
 /* The contract now lives in storage-port.ts (Dexie-free, so MEW Core can
    import it). Re-exported here so existing callers are unchanged. */
 import {
+  BROUGHT_IN_KEY,
   CHAT_BOOT_PAGE,
   LEGACY_DIGESTS_MARKER,
   PUT_BACK_LANDED_KEY,
@@ -524,12 +525,13 @@ export function createDexieStorage(): StoragePort & BrainSyncStore {
          ascending order the full `orderBy('ts')` scan used to return. Older
          pages come through loadChatBefore on demand; exportJson still reads
          the whole table. */
-      const [blocks, captures, chatWindow, memory, settingsRow] = await Promise.all([
+      const [blocks, captures, chatWindow, memory, settingsRow, broughtIn] = await Promise.all([
         db.blocks.toArray(),
         db.captures.toArray(),
         db.chat.orderBy('ts').reverse().limit(CHAT_BOOT_PAGE).toArray(),
         db.memory.orderBy('ts').toArray(),
         db.kv.get('settings'),
+        db.kv.get(BROUGHT_IN_KEY),
       ])
       const state: PersistedState = {
         blocks,
@@ -537,6 +539,7 @@ export function createDexieStorage(): StoragePort & BrainSyncStore {
         chat: chatWindow.reverse(),
         memory,
         settings: (settingsRow?.value as Settings) ?? null,
+        ...(broughtIn ? { broughtIn: true as const } : {}),
       }
 
       /* Validate the loaded state (chat: the hydrated window — rows outside
@@ -754,6 +757,9 @@ export function createDexieStorage(): StoragePort & BrainSyncStore {
             })
           }
           if (aside.length) await keepAside(aside, 'restore')
+          /* task 199: this profile has brought something in, so its empty
+             tables are the owner's and no start seeds them */
+          await db.kv.put({ key: BROUGHT_IN_KEY, value: true })
           /* MEMORY restore safety (M1): what landed on any brain is no guide
              to the restored copy, so it goes with the import, and the outbox
              finishes the restore whenever it next runs, whatever the switch */

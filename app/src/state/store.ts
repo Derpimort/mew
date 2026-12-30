@@ -13218,9 +13218,14 @@ export const useMew = create<MewState>((set, get) => {
       let held: ReturnType<typeof holdLaid> | null = null
       importUnshown = false // the tables on screen now are storage's
       /* a fresh profile: the seed loads in its own chunk (PERF 1). Only at a
-         start: an import's read-back shows the tables it brought, empty ones
-         too (task 199) */
-      const fresh = !showsImport && loaded.blocks.length === 0 && loaded.memory.length === 0
+         start, and only on a profile that has brought nothing in: an
+         import's read-back shows the tables it brought, empty ones too, and
+         so does every start after it (task 199) */
+      const fresh =
+        !showsImport &&
+        !loaded.broughtIn &&
+        loaded.blocks.length === 0 &&
+        loaded.memory.length === 0
       /* DS-1's word at the start (the offer, or a held backup tried again):
          it waits on the backup chunk, and hydrate's one wait below
          takes it in (lazy-load rule 2) */
