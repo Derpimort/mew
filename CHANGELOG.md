@@ -212,6 +212,11 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   value back. If the brain does not answer at the time, the undo still holds on this device: a rule
   it took back stays out and the brain's copy is let go later, at the next launch or when you switch
   back on, and a rule it set back to an earlier value keeps that value when you switch back on.
+- A repeating block keeps going past its first year. Each time MEW starts, and again each new day,
+  every series you keep reaches 52 weeks ahead, as far as a series made today, so a weekly gym slot
+  made 53 weeks ago is still there next week. An occurrence you deleted or moved stays as you left
+  it, a series with an end date or a count ends where it says, and a series you removed whole, or
+  cleared everything ahead of, stays that way.
 
 ### Use your ChatGPT plan
 
