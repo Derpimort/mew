@@ -56,7 +56,30 @@ on:
   workflow_dispatch:
 
 jobs:
-  proofs:
+  # THREE JOBS WHERE THERE WAS ONE (task 64). The single job took about 4m15s, and
+  # every PR waited on it: about 65s of setup (the browser alone 33s) and 187s of
+  # proofs run one after another. Now:
+  #   build       one install and one `pnpm build`; dist/ goes up as an artifact,
+  #               so every group serves the SAME bytes, as the single job did.
+  #   shoot (a-c) three groups in parallel, each with its own preview server on
+  #               that dist/ and its own chromium; the proofs are split by their
+  #               measured times (78-86s per group, from run 52677756745).
+  #   proofs      the check name PRs and the merge bar read. It needs the other
+  #               two and fails unless the build and every group passed, so the
+  #               check set a PR shows keeps a job named exactly `proofs`.
+  # Each proof is still its own step, so a failure names itself; a step runs in
+  # exactly one group, by its `if: matrix.group == …`. The build job checks that:
+  # any step that names a scripts/*.mjs file, written on one line or as a
+  # `run: |` block, needs exactly one known group, and so does every step after
+  # `serve` that is not an `if: always()` guard or upload. A new proof or a new
+  # step runs once, in the group it names.
+  # The browser is not cached. A PR reads only its own cache and its base
+  # branch's, and this workflow never runs on a base branch, so each PR would
+  # write its own 268 MB copy into a repo cache already over its 10 GB limit,
+  # evicting the rust caches, to save about 10s a group (measured on #279: cache
+  # restore plus install took 15-28s on a hit, 20-31s on a miss).
+  build:
+    name: proofs build
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -68,9 +91,6 @@ jobs:
       - uses: actions/setup-node@v7
         with: { node-version: 22, cache: pnpm, cache-dependency-path: app/pnpm-lock.yaml }
       - run: pnpm install --frozen-lockfile
-      # version-matched chromium for playwright-core (ephemeral npx — no dep added;
-      # keep this pin in lockstep with app/package.json's playwright-core)
-      - run: npx -y playwright@1.62.1 install --with-deps chromium
 
       # CANON IS NEVER REWRITTEN IN CI (#171). app/shots/ is gitignored (.gitignore:13)
       # yet nineteen PNGs are force-tracked under it. A proof writes to shots/latest/
@@ -102,55 +122,143 @@ jobs:
             echo "::error::PIN_CANON=1 — this job would overwrite tracked canon PNGs in place"
             exit 1
           fi
-
+      - name: every proof step runs in exactly one group
+        working-directory: .
+        run: |
+          node - <<'EOF'
+          const src = require('fs').readFileSync('.github/workflows/ui-proofs.yml', 'utf8')
+          const groups = src.match(/\n {8}group: \[([^\]]*)\]/)[1].split(',').map((g) => g.trim())
+          const job = src.slice(src.indexOf('\n  shoot:'), src.indexOf('\n  proofs:'))
+          const per = Object.fromEntries(groups.map((g) => [g, []]))
+          const bad = []
+          let served = false
+          for (const step of job.split(/\n {6}- /).slice(1)) {
+            const name = (step.match(/^name: (.*)/) ?? step.match(/^uses: (.*)/) ?? [, step.split('\n')[0]])[1].trim()
+            // a proof is any step that names a scripts/*.mjs file, wherever in the step
+            const proof = step.match(/scripts\/([\w.-]+\.mjs)/)
+            // a group is one `if:` that reads exactly matrix.group == '<group>'
+            const ifs = [...step.matchAll(/\n\s*if: (.*)/g)].map((m) => m[1].trim())
+            const tag = ifs.length === 1 && ifs[0].match(/^matrix\.group == '([^']*)'$/)
+            const always = ifs.length === 1 && ifs[0] === 'always()'
+            if (name === 'serve') served = true
+            else if (proof || (served && !always)) {
+              const what = proof ? proof[1] : `step '${name}'`
+              if (!tag || !groups.includes(tag[1])) bad.push(`${what} (if: ${ifs.join('; ') || 'none'})`)
+              else per[tag[1]].push(what)
+            }
+          }
+          if (!served) bad.push("no 'serve' step in the shoot job")
+          for (const g of groups) {
+            console.log(`group ${g}: ${per[g].join(' ')}`)
+            if (!per[g].length) bad.push(`group ${g} runs no proof`)
+          }
+          if (bad.length) {
+            console.log(`::error::every proof, and every step after serve but an always() guard, needs exactly one known group: ${bad.join('; ')}`)
+            process.exit(1)
+          }
+          EOF
       - run: pnpm build
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ui-proofs-dist
+          path: app/dist
+          retention-days: 1
+          if-no-files-found: error
 
-      # One build, one preview server, seventeen proofs against the same bytes.
-      # Each proof is its own step so a failure names itself in the job summary
-      # instead of hiding inside a loop's exit code.
+  shoot:
+    name: proofs (${{ matrix.group }})
+    needs: build
+    runs-on: ubuntu-latest
+    strategy:
+      # every group runs to the end, so one red proof does not hide another
+      fail-fast: false
+      matrix:
+        group: [a, b, c]
+    defaults:
+      run:
+        working-directory: app
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+        with: { version: 9 }
+      - uses: actions/setup-node@v7
+        with: { node-version: 22, cache: pnpm, cache-dependency-path: app/pnpm-lock.yaml }
+      - run: pnpm install --frozen-lockfile
+      # version-matched chromium for playwright-core (ephemeral npx — no dep added;
+      # keep this pin in lockstep with app/package.json's playwright-core)
+      - run: npx -y playwright@1.62.1 install --with-deps chromium
+      # the build job checked PIN_CANON for the workflow; this checks this job's own
+      # environment, which a job-level env: could change
+      - name: PIN_CANON must not be set
+        run: |
+          if [ "${PIN_CANON:-}" = "1" ]; then
+            echo "::error::PIN_CANON=1 — this job would overwrite tracked canon PNGs in place"
+            exit 1
+          fi
+      - uses: actions/download-artifact@v8
+        with:
+          name: ui-proofs-dist
+          path: app/dist
+      # One build, one preview server per group, every proof against the same bytes.
       - name: serve
         run: |
           pnpm exec vite preview --port 5198 --strictPort &
           for i in $(seq 1 30); do curl -sf http://localhost:5198/ >/dev/null && break || sleep 1; done
           curl -sf http://localhost:5198/ >/dev/null
-
       - name: text-overlap net
+        if: matrix.group == 'a'
         run: node scripts/shoot-overlap.mjs http://localhost:5198
       - name: dial a11y contract + canonical shots
+        if: matrix.group == 'a'
         run: node scripts/shoot.mjs http://localhost:5198
+      - name: sustenance scaffold + morning brief
+        if: matrix.group == 'c'
+        run: node scripts/shoot-sustenance.mjs http://localhost:5198
       - name: Focus panel + responsive day list
+        if: matrix.group == 'b'
         run: node scripts/shoot-focusview.mjs http://localhost:5198
       - name: Focus hover performance
+        if: matrix.group == 'a'
         run: node scripts/perf-focus.mjs http://localhost:5198
       - name: all-day lane geometry
+        if: matrix.group == 'c'
         run: node scripts/shoot-allday.mjs http://localhost:5198
       - name: past/future day view
+        if: matrix.group == 'b'
         run: node scripts/shoot-dayview.mjs http://localhost:5198
       - name: day picker
+        if: matrix.group == 'c'
         run: node scripts/shoot-daypicker.mjs http://localhost:5198
       - name: desktop shell (stubbed)
+        if: matrix.group == 'c'
         run: node scripts/shoot-desktop.mjs http://localhost:5198
       - name: calendar OAuth flow (stubbed)
+        if: matrix.group == 'c'
         run: node scripts/shoot-oauth.mjs http://localhost:5198
       - name: loose-thread rail
+        if: matrix.group == 'c'
         run: node scripts/shoot-threads.mjs http://localhost:5198
       - name: staged update nudge
+        if: matrix.group == 'c'
         run: node scripts/shoot-update.mjs http://localhost:5198
       - name: week scaffold
+        if: matrix.group == 'c'
         run: node scripts/shoot-scaffold.mjs http://localhost:5198
       - name: weekly review ritual
+        if: matrix.group == 'c'
         run: node scripts/shoot-review.mjs http://localhost:5198
       - name: weekly planning ritual
+        if: matrix.group == 'c'
         run: node scripts/shoot-ritual.mjs http://localhost:5198
       - name: memory console against a real gbrain
+        if: matrix.group == 'c'
         run: node scripts/shoot-console-brain.mjs http://localhost:5198
       - name: first-run onboarding
+        if: matrix.group == 'c'
         run: node scripts/shoot-onboarding.mjs http://localhost:5198
       - name: calendar-pull rescue chips
+        if: matrix.group == 'c'
         run: node scripts/shoot-rescue.mjs http://localhost:5198
-      - name: sustenance scaffold + morning brief
-        run: node scripts/shoot-sustenance.mjs http://localhost:5198
-
       # THE PROOFS MUST NOT DIRTY THE TREE, AND THIS IS THE GUARD THAT COVERS EVERY
       # ROUTE, and it is verified with all SEVENTEEN rather than the twelve-proof run
       # this line used to cite — seventeen is not twelve plus a guess. CI run
@@ -173,12 +281,11 @@ jobs:
             echo "$dirty"
             exit 1
           fi
-          echo "tree clean after all seventeen proofs"
-
+          echo "tree clean after group ${{ matrix.group }}'s proofs"
       - uses: actions/upload-artifact@v7
         if: always()
         with:
-          name: ui-proof-shots
+          name: ui-proof-shots-${{ matrix.group }}
           # only what the wired proofs actually write. shots/onboarding was
           # REMOVED here in #203 because shoot-onboarding was excluded then, and is
           # BACK because it is wired now (shoot-onboarding.mjs:17 resolves
@@ -191,3 +298,17 @@ jobs:
             app/shots/onboarding
             app/shots/*.png
           if-no-files-found: ignore
+
+  proofs:
+    name: proofs
+    needs: [build, shoot]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: the build and every group passed
+        run: |
+          echo "build: ${{ needs.build.result }}, groups: ${{ needs.shoot.result }}"
+          if [ "${{ needs.build.result }}" != success ] || [ "${{ needs.shoot.result }}" != success ]; then
+            echo "::error::ui-proofs failed: build ${{ needs.build.result }}, groups ${{ needs.shoot.result }}"
+            exit 1
+          fi
