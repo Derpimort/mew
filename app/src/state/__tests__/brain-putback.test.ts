@@ -73,6 +73,13 @@ const h = vi.hoisted(() => ({
   /* PERF 6: MEW's desktop side did not load at this start: every call
      answers as the facade does then (lazy-desktop.test.ts pins it) */
   shellOut: false,
+  /* task 113: a dated copy the disk does not take; something run once
+     inside the next hydrate, after it shows its tables (a backup flush in
+     an import's window); and every page the brain was sent */
+  keepRefused: false,
+  inWindow: null as null | (() => Promise<void>),
+  shellTicks: 0,
+  ingests: [] as string[],
 }))
 const keptName = (n: number) => `mew-backup-kept-2026-06-10${n > 1 ? `-${n}` : ''}.json`
 const keptAt = (file: string) => {
@@ -184,8 +191,8 @@ vi.mock('../brainSync', async (importOriginal) => {
 /* PERF 6: with h.shellOut on, the whole shell answers as the facade does
    when MEW's desktop side did not load (SHELL_MISSING, pinned against the
    facade by lazy-desktop.test.ts); otherwise the disk below answers */
-vi.mock('../../adapters/desktop', () =>
-  desktopShellOut(
+vi.mock('../../adapters/desktop', () => {
+  const shell = desktopShellOut(
     {
       ...desktopMock(),
       isTauri: () => h.tauri,
@@ -218,6 +225,7 @@ vi.mock('../../adapters/desktop', () =>
       hasBackup: async (file = 'mew-backup.json') =>
         file === 'mew-backup.json' ? h.backup !== null : h.kept[keptAt(file)] !== undefined,
       keepBackup: async (json: string) => {
+        if (h.keepRefused) return null
         h.kept.push(json)
         h.ops.push('keep')
         return `Documents/MEW/${keptName(h.kept.length)}`
@@ -232,7 +240,23 @@ vi.mock('../../adapters/desktop', () =>
     },
     () => h.tauri && h.shellOut
   )
-)
+  return {
+    ...shell,
+    /* hydrate waits on the shell right after it shows its tables: the
+       window task 113 forces a backup flush into */
+    desktopShellReady: () => {
+      const run = h.inWindow
+      h.inWindow = null
+      if (!run && !h.shellTicks) return shell.desktopShellReady()
+      return (async () => {
+        if (run) await run()
+        /* the shell answers a few turns later than the hydrate asks */
+        for (let i = 0; i < h.shellTicks; i++) await Promise.resolve()
+        return shell.desktopShellReady()
+      })()
+    },
+  }
+})
 vi.mock('../../adapters/notify', () => notifyMock())
 vi.mock('../../adapters/brain/gbrainHttp', () => {
   /* the server's clock: never twice the same instant */
@@ -241,6 +265,12 @@ vi.mock('../../adapters/brain/gbrainHttp', () => {
   return {
     createGbrainHttp: (cfg: { enabled: () => boolean }) => ({
       ...brainMock().createGbrainHttp(),
+      async ingest(page: BrainPage) {
+        if (cfg.enabled())
+          h.ingests.push(
+            `${page.slug} ${JSON.stringify((page as { timeline?: unknown }).timeline ?? null)}`
+          )
+      },
       async putRecord(page: BrainRecordPage) {
         if (!cfg.enabled()) throw new Error('brain is not enabled')
         h.calls.push(`put ${page.slug}`)
@@ -444,6 +474,10 @@ beforeEach(() => {
   h.shellOut = false
   h.kept = []
   h.ops = []
+  h.keepRefused = false
+  h.inWindow = null
+  h.shellTicks = 0
+  h.ingests = []
   setBrainRecords(true)
   /* a brain MEW has moved into */
   const meta = renderRecord({ rec: 'meta', format: RECORD_V, brainId: 'brain-one', migratedAt: 0 })
@@ -1365,6 +1399,24 @@ describe('DS-1 through the one door: a put-back imports as a restore does', () =
       expect(h.imports).toBe(imports)
       expect(mewSaid(/^Put back:/)).toHaveLength(1)
       await expectPutBackOfAnOffer(restored)
+    }
+  )
+
+  it.each([true, false])(
+    "(f) the same, with the shell's answer landing while the put-back's landing loads (brain records %s): the reload line still shows, once",
+    async (records) => {
+      const { ask } = await acceptedThenChanged(records)
+      h.failAt = 'load'
+      await confirm(ask)
+      expect(h.failAt).toBeNull()
+      /* the start's reload line is posted while the landing's hydrate reads
+         the chat back from disk, which replaces the chat on screen */
+      h.shellOut = true
+      h.shellTicks = 1
+      await relaunch()
+      expect(chat().filter((m) => m.body === NOT_LOADED.desktop)).toHaveLength(1)
+      expect(machine()).toEqual({ hold: undefined, offer: undefined })
+      expect(offers().filter((m) => !m.resolved)).toEqual([])
     }
   )
 

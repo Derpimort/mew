@@ -9731,11 +9731,16 @@ export const useMew = create<MewState>((set, get) => {
       /* inside the desktop shell its calls load at boot (PERF 6): the close
          flush asked for them at store creation, so this waits on that load.
          The start says the reload line; the hydrate that lands an import
-         later in the same session leaves it to the start (task 118) */
+         later in the same session says it only when no card holds it (task
+         118): the start's may have been posted while this one read the chat
+         back from disk, and then it is not on screen */
       const landing = importing
       const shellCalls = isTauri()
         ? desktopShellReady().then((ok) => {
-            if (!ok && !landing) get().noteNotLoaded(NOT_LOADED.desktop)
+            const open = get().chat.some(
+              (m) => m.nudgeType === 'reload' && m.body === NOT_LOADED.desktop && !m.resolved
+            )
+            if (!ok && !(landing && open)) get().noteNotLoaded(NOT_LOADED.desktop)
           })
         : null
       runTickEngine({ skipLearn: true })
