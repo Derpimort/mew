@@ -11743,8 +11743,9 @@ export const useMew = create<MewState>((set, get) => {
       if (text === null) return backupLines.restoreUnopened
       if (!parses(text)) return RESTORE_UNREAD
       try {
-        await get().importData(text)
-        return null
+        /* JSON that holds no MEW backup changes nothing (restore safety M4),
+           and the picker says so where the tap was */
+        return (await restoreBackup(text)) === 'not-a-backup' ? RESTORE_UNREAD : null
       } catch (err) {
         log.warn('restore/file', { note: 'the week stays as it is' }, err)
         return RESTORE_FAILED

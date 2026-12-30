@@ -3424,6 +3424,18 @@ describe('DATA-SAFETY: storage trouble is seen and survived (M5, M6, m2, m5)', (
     expect(JSON.stringify(useMew.getState().blocks)).toBe(week)
   })
 
+  it('a file that reads as JSON and holds no MEW backup says so where the tap was, once', async () => {
+    await fresh(TUE(9, 40))
+    const week = JSON.stringify(useMew.getState().blocks)
+    const lines = chat().length
+    expect(await useMew.getState().restoreFile('{"calendar":"an export of something else"}')).toBe(
+      'That file reads as something other than a MEW backup, so your week stays as it is.'
+    )
+    /* the line is the picker's: the chat gets no second one */
+    expect(chat()).toHaveLength(lines)
+    expect(JSON.stringify(useMew.getState().blocks)).toBe(week)
+  })
+
   it('a restore that fails says so', async () => {
     await fresh(TUE(9, 40))
     const backup = await useMew.getState().exportData()
