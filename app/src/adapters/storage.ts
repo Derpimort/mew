@@ -8,8 +8,24 @@ import type { BaseRow, BrainSyncStore, ChatDigest, DirtyRow } from './brain/sync
 
 /* The contract now lives in storage-port.ts (Dexie-free, so MEW Core can
    import it). Re-exported here so existing callers are unchanged. */
-import { CHAT_BOOT_PAGE, LEGACY_DIGESTS_MARKER, stripSecrets } from './storage-port'
-import type { AuditEntry, PersistedState, StoragePort, ValidationError } from './storage-port'
+import {
+  CHAT_BOOT_PAGE,
+  LEGACY_DIGESTS_MARKER,
+  RESTORE_PENDING_KEY,
+  ROW_TABLES,
+  SET_ASIDE_KEY,
+  backupOf,
+  restoredSettings,
+  stripSecrets,
+  usableRow,
+} from './storage-port'
+import type {
+  AuditEntry,
+  PersistedState,
+  RowTable,
+  StoragePort,
+  ValidationError,
+} from './storage-port'
 export type { AuditEntry, PersistedState, StoragePort, ValidationError } from './storage-port'
 export { CHAT_BOOT_PAGE } from './storage-port'
 
@@ -139,16 +155,22 @@ export function validateSchema(state: PersistedState): ValidationError[] {
   return errors
 }
 
-/** Which tables hold rows so broken the engine can't load them — only these are
-    cleared on a failed load. A missing id/dayKey/status/ts/kind makes a row
-    unusable; an orphaned reference does not, so memory-orphan-only stays intact.
-    Returns the set of tables to clear, so recovery touches nothing it needn't. */
-function corruptTables(errors: ValidationError[]): Set<ValidationError['table']> {
-  const fatal = new Set<ValidationError['table']>()
-  for (const e of errors) {
-    if (e.message.includes('missing required')) fatal.add(e.table)
+/** A row kept aside by a load or a restore, with where it came from. */
+type AsideRow = { table: RowTable; row: unknown }
+
+/** Split each table into the rows MEW reads (`usableRow`) and the rest. A
+    missing id/dayKey/status/ts/kind makes a row unusable; an orphaned
+    reference does not. The table around a bad row is always kept. */
+function splitUsable(state: PersistedState): AsideRow[] {
+  const aside: AsideRow[] = []
+  for (const table of ROW_TABLES) {
+    const rows = (state[table] ?? []) as unknown[]
+    const kept = rows.filter((row) => usableRow(table, row))
+    if (kept.length === rows.length) continue
+    for (const row of rows) if (!usableRow(table, row)) aside.push({ table, row })
+    ;(state as unknown as Record<RowTable, unknown[]>)[table] = kept
   }
-  return fatal
+  return aside
 }
 
 /** The one IndexedDB schema. Exported for the brain outbox's ledger
@@ -220,6 +242,17 @@ export function createDexieStorage(): StoragePort & BrainSyncStore {
     }
   }
 
+  /* inside a transaction that holds kv: the rows kept aside stay on this
+     device, newest last */
+  async function keepAside(rows: AsideRow[], from: 'load' | 'restore'): Promise<void> {
+    const at = Date.now()
+    const was = ((await db.kv.get(SET_ASIDE_KEY))?.value ?? []) as unknown[]
+    await db.kv.put({
+      key: SET_ASIDE_KEY,
+      value: [...was, ...rows.map(({ table, row }) => ({ table, row, at, from }))],
+    })
+  }
+
   return {
     async load() {
       /* A bump can leave the DB at a higher version than this build last saw.
@@ -271,16 +304,34 @@ export function createDexieStorage(): StoragePort & BrainSyncStore {
           `${errors.length} issue(s): ${errors.map((e) => `${e.table}${e.id ? `#${e.id}` : ''} — ${e.message}`).join('; ')}`
         )
 
-        /* No data loss across the board: clear ONLY the tables that hold
-           unusable rows, keep every other table intact, and return the
-           remaining state. The corrupt table comes back empty, not undefined. */
-        const fatal = corruptTables(errors)
-        for (const table of fatal) {
-          await db[table].clear()
-          state[table] = []
-          await audit('fallback', `cleared corrupted \`${table}\` table; other tables left intact`)
+        /* No data loss: a row MEW cannot read is kept aside (SET_ASIDE_KEY)
+           and every other row of its table loads. Emptying a table would
+           read, with brain records on, as every rule in it let go. */
+        const aside = splitUsable(state)
+        if (aside.length) {
+          await db.transaction(
+            'rw',
+            [db.blocks, db.captures, db.chat, db.memory, db.kv],
+            async () => {
+              await keepAside(aside, 'load')
+              for (const table of ROW_TABLES) {
+                const ids = aside.flatMap((a) =>
+                  a.table === table ? [(a.row as { id?: unknown }).id] : []
+                )
+                const keys = ids.filter((id): id is string | number =>
+                  ['string', 'number'].includes(typeof id)
+                )
+                if (keys.length) await db[table].bulkDelete(keys as string[])
+              }
+            }
+          )
+          state.setAside = aside.length
+          await audit(
+            'fallback',
+            `kept ${aside.length} unreadable row(s) aside (${[...new Set(aside.map((a) => a.table))].join(', ')}); every other row loaded`
+          )
           console.warn(
-            `[mew/storage] cleared corrupted \`${table}\` table to recover; other tables kept`
+            `[mew/storage] kept ${aside.length} unreadable row(s) aside under kv ${SET_ASIDE_KEY}; every other row loaded`
           )
         }
       }
@@ -397,14 +448,26 @@ export function createDexieStorage(): StoragePort & BrainSyncStore {
         2
       )
     },
-    async importJson(json) {
-      const state = JSON.parse(json) as PersistedState
+    async importJson(json, opts = {}) {
+      const state = backupOf(json)
+      if (!state) throw new Error('this file holds no MEW backup: blocks and memory arrays')
+      /* a row MEW cannot read is kept aside, never written: on the next
+         load it would cost its whole table */
+      const aside = splitUsable(state)
       await db.transaction(
         'rw',
-        [db.blocks, db.captures, db.chat, db.memory, db.chatDigests, db.kv],
+        [
+          db.blocks,
+          db.captures,
+          db.chat,
+          db.memory,
+          db.chatDigests,
+          db.kv,
+          db.brainBase,
+          db.brainDirty,
+        ],
         async () => {
-          const current = (await db.kv.get('settings'))?.value as
-            { anthropicKey?: string; openaiKey?: string; brainToken?: string } | undefined
+          const current = (await db.kv.get('settings'))?.value as Partial<Settings> | undefined
           /* a backup from before v4 has no chatDigests: the digests then lived
              only in the brain, so the ones on this device stay as they are */
           const digests = Array.isArray(state.chatDigests) ? state.chatDigests : null
@@ -422,19 +485,24 @@ export function createDexieStorage(): StoragePort & BrainSyncStore {
           await db.memory.bulkPut(state.memory ?? [])
           if (digests) await db.chatDigests.bulkPut(digests)
           if (state.settings) {
-            /* this device's keys survive a restore — backups carry none */
+            /* SEC 2: the backup's data and choices; this device's keys and connections */
             await db.kv.put({
               key: 'settings',
-              value: {
-                ...state.settings,
-                anthropicKey: state.settings.anthropicKey || current?.anthropicKey || '',
-                openaiKey: state.settings.openaiKey || current?.openaiKey || '',
-                brainToken: state.settings.brainToken || current?.brainToken || '',
-              },
+              value: restoredSettings(state.settings, current).settings,
             })
+          }
+          if (aside.length) await keepAside(aside, 'restore')
+          /* MEMORY restore safety (M1): what landed on any brain is no guide
+             to the restored copy, so it goes with the import, and the outbox
+             finishes the restore whenever it next runs, whatever the switch */
+          if (opts.restore) {
+            await db.brainBase.clear()
+            await db.brainDirty.clear()
+            await db.kv.put({ key: RESTORE_PENDING_KEY, value: Date.now() })
           }
         }
       )
+      return { setAside: aside.length }
     },
     async getAuditLog() {
       /* newest first — the most recent load's story reads at the top */

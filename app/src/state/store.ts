@@ -132,7 +132,13 @@ import { createGbrainHttp } from '../adapters/brain/gbrainHttp'
 import type { BrainPage, BrainPort } from '../adapters/brain/types'
 import type { StateRef } from '../domain/memorySync'
 import type { BrainSyncStore, ChatDigest, KeptRule } from '../adapters/brain/syncStore'
-import { LEGACY_DIGESTS_MARKER } from '../adapters/storage-port'
+import {
+  LEGACY_DIGESTS_MARKER,
+  backupOf,
+  restoredSettings,
+  type ImportReport,
+  type RestoreAside,
+} from '../adapters/storage-port'
 import {
   type BlockEventKind,
   blockEventPage,
@@ -975,6 +981,10 @@ const nowFn = () => Date.now() + CLOCK_OFFSET
 /** The app clock (honors the ?t= override) — for UI that ticks faster than the store. */
 export const clockNow = nowFn
 
+/** What a restore made of a file: restored, or no MEW backup in it (nothing
+    changed). */
+export type ImportOutcome = 'restored' | 'not-a-backup'
+
 export interface MewState {
   hydrated: boolean
   blocks: Block[]
@@ -1273,8 +1283,10 @@ export interface MewState {
   importIcs(fileName: string, text: string): Promise<void>
   /** Full-state backup as JSON (API keys stripped — they stay on-device). */
   exportData(): Promise<string>
-  /** Restore a backup, then re-hydrate the live store from storage. */
-  importData(json: string): Promise<void>
+  /** Restore a backup, then re-hydrate the live store from storage. A file
+      that holds no MEW backup changes nothing and gets one line; the outcome
+      says which, for a caller that branches on it. */
+  importData(json: string): Promise<ImportOutcome>
   connectGoogle(): Promise<void>
   /** The deliberate click that ends a `needsReconnect` pause: interactive
       sign-in, then an immediate catch-up sync. The ONLY silent-path exit. */
@@ -2633,28 +2645,26 @@ export const useMew = create<MewState>((set, get) => {
           return
         }
         const asideId = uid()
+        /* `of` and `changed`: the restore this put-back undoes, and whether
+           it set anything aside, so a start that finishes it offers the
+           copy as this tap does */
         const asideJson = JSON.stringify({
           ...(JSON.parse(await storage.exportJson()) as Record<string, unknown>),
-          restoreSnapshot: { id: asideId, times: null, what: asideWhat(aside) },
+          restoreSnapshot: { id: asideId, times: null, what: asideWhat(aside), of: id, changed },
         })
         set({ putBackSnapshot: { id: asideId, json: asideJson } })
         const wrote = await writeRestoreSnapshot(asideJson, 'put-back')
         const keptAt = wrote === null ? 'tab' : wrote ? restoreSnapshotPath('put-back') : 'memory'
         const kept = brainRecordsOn() && snap.times !== null
         if (kept) await records.planPutBack(id, snap.memory, snap.times!)
-        await importTables(snap.json, kept ? () => records.putBackImported() : undefined)
+        await importTables(snap.json, {
+          imported: kept ? () => records.putBackImported() : undefined,
+        })
         if (kept) await records.finishPutBack()
         get().tick()
         post([
           changed
-            ? choicesMsg(putBackLine(kept, keptAt), [
-                {
-                  id: `${BRING_BACK}${asideId}`,
-                  label: 'bring it back',
-                  reply: 'bring it back',
-                  lasting: true,
-                },
-              ])
+            ? choicesMsg(putBackLine(kept, keptAt), [bringBackChoice(asideId)])
             : mewMsg(putBackLine(kept)),
         ])
       } finally {
@@ -2662,6 +2672,37 @@ export const useMew = create<MewState>((set, get) => {
       }
     })()
     return puttingBack
+  }
+
+  /** The tap that brings back what the put-back kept as `asideId`. */
+  function bringBackChoice(asideId: string) {
+    return {
+      id: `${BRING_BACK}${asideId}`,
+      label: 'bring it back',
+      reply: 'bring it back',
+      lasting: true,
+    }
+  }
+
+  /** The copy a put-back of restore `id` kept of what it set aside, when it
+      set something aside, and where it is kept (putBackLine's `aside`). */
+  async function setAsideCopy(id: string) {
+    const onDisk = await readRestoreSnapshot('put-back')
+    const json = get().putBackSnapshot?.json ?? onDisk
+    if (!json) return null
+    try {
+      const got = (
+        JSON.parse(json) as {
+          restoreSnapshot?: { id?: string; of?: string; changed?: boolean }
+        }
+      ).restoreSnapshot
+      if (!got?.id || got.of !== id || !got.changed) return null
+      set({ putBackSnapshot: { id: got.id, json } })
+      const at = json === onDisk ? restoreSnapshotPath('put-back') : isTauri() ? 'memory' : 'tab'
+      return { id: got.id, at }
+    } catch {
+      return null
+    }
   }
 
   /** A tap on "bring it back": what a put-back set aside comes back as a
@@ -2690,18 +2731,36 @@ export const useMew = create<MewState>((set, get) => {
     return null
   }
 
+  /** Restore a file the owner picked: one that holds no MEW backup changes
+      nothing (restore safety M4), before any snapshot is kept, so an earlier
+      restore's way back stays as it was (MEMORY S6b). The outcome is the
+      caller's to say: importData posts the not-a-backup line. */
+  async function restoreBackup(json: string): Promise<ImportOutcome> {
+    if (!backupOf(json)) return 'not-a-backup'
+    await restoreFrom(json, (brain) =>
+      !brain
+        ? `Restored — the week, captures, chat, and memory are back. Keys stay per-device; check Settings if the brain needs one.`
+        : `Restored. ${brain} The week, captures, chat, and memory are back; keys stay per-device, so check Settings if the brain needs one.`
+    )
+    return 'restored'
+  }
+
   /** Replace the tables with `json` and hydrate them: the one way a
       restore, a put-back and a file come in, so each runs DS-1's lines
-      once. `imported` runs between the import and the hydrate (the brain's
+      once, and gives the import's report. `restore` is a restore's import
+      (M1); `imported` runs between the import and the hydrate (the brain's
       put-back mark). */
-  async function importTables(json: string, imported?: () => Promise<void>) {
+  async function importTables(
+    json: string,
+    opts: { restore?: boolean; imported?: () => Promise<void> } = {}
+  ): Promise<ImportReport | void> {
     /* DS-1: a copy still owed to a declined offer stays owed */
     const keepOwed = get().settings.backupHold === 'keep'
     /* PERF 3: a restore replaces every table whole, a full write; the
        hydrate after it makes the restored rows the base persistBlocks
        compares with */
-    await storage.importJson(json)
-    if (imported) await imported()
+    const report = await storage.importJson(json, opts.restore ? { restore: true } : undefined)
+    if (opts.imported) await opts.imported()
     importing = true
     try {
       await get().hydrate()
@@ -2716,11 +2775,13 @@ export const useMew = create<MewState>((set, get) => {
     const machine = get().settings
     if (machine.backupHold !== hold || machine.backupOffer !== undefined)
       await saveMachineSettings({ backupHold: hold, backupOffer: undefined })
+    return report
   }
 
   /** Restore `json` with a way back: a snapshot of the local data first,
       then the import, the brain's part, and one line with "put it back".
-      `say` gives that line's words, handed the brain's part of it. */
+      `say` gives that line's words, handed the brain's part of it; what this
+      device kept its own of, and the rows kept aside, follow it. */
   async function restoreFrom(json: string, say: (brain: string | null) => string) {
     /* MEMORY S6b: the way back, kept before the import: the local copy as
        it is now, with the brain ledger's times */
@@ -2731,8 +2792,14 @@ export const useMew = create<MewState>((set, get) => {
     const snapshot = JSON.stringify({ ...before, restoreSnapshot: { id, times } })
     set({ restoreSnapshot: { id, json: snapshot } })
     await writeRestoreSnapshot(snapshot)
-    await importTables(json)
-    /* MEMORY S3: the brain gets the restored copy as new; nothing is retired */
+    /* SEC 2: what of the backup's this device keeps its own of, for the line */
+    const theirs = (JSON.parse(json) as { settings?: Settings | null }).settings
+    const aside = theirs ? restoredSettings(theirs, get().settings).aside : {}
+    /* the import forgets what landed on the brain in its own transaction,
+       and leaves the rest of the restore to the outbox (M1) */
+    const report = await importTables(json, { restore: true })
+    /* MEMORY S3: the brain gets the restored copy as new; nothing is
+       retired. With the switch off, it happens when the switch is on. */
     if (kept) await records.restored().catch(() => {})
     get().tick()
     /* MEMORY S6: where the brain keeps memory, say where its pages stand */
@@ -2744,7 +2811,7 @@ export const useMew = create<MewState>((set, get) => {
         : status.phase === 'kept' && status.waiting === 0
           ? `Your brain's pages for these records now match this backup.`
           : `Your brain's pages for these records follow as soon as it answers.`
-    const line = choicesMsg(say(brain), [
+    const line = choicesMsg(`${say(brain)}${restoreAsideLine(aside)}${keptAsideLine(report)}`, [
       { id: `${PUT_BACK}${id}`, label: 'put it back', reply: 'put it back', lasting: true },
     ])
     post([line])
@@ -2781,7 +2848,7 @@ export const useMew = create<MewState>((set, get) => {
         if (p.stage === 'planned') {
           const snap = await snapshotFor(p.id, get().restoreSnapshot)
           if (snap) {
-            await importTables(snap.json, () => records.putBackImported())
+            await importTables(snap.json, { imported: () => records.putBackImported() })
           } else if (!(await records.putBackLanded())) {
             /* gone before its import (a reload on the web): the restore stands */
             return await records.dropPutBack()
@@ -2789,7 +2856,13 @@ export const useMew = create<MewState>((set, get) => {
         }
         await records.finishPutBack()
         get().tick()
-        post([mewMsg(putBackLine(true))])
+        /* what the put-back set aside is offered back, as its tap offers it */
+        const aside = await setAsideCopy(p.id)
+        post([
+          aside
+            ? choicesMsg(putBackLine(true, aside.at), [bringBackChoice(aside.id)])
+            : mewMsg(putBackLine(true)),
+        ])
       } finally {
         puttingBack = null
       }
@@ -9129,6 +9202,9 @@ export const useMew = create<MewState>((set, get) => {
         })
         if (swept.adopted || healed.healed) persistBlocks(swept.blocks)
         if (cards.flipped.length) persistChat(cards.flipped)
+        /* restore safety (M3): a saved row MEW cannot read was kept aside,
+           and every other row loaded; said once, on the load that did it */
+        if (loaded.setAside) post([mewMsg(loadAsideLine(loaded.setAside))])
         /* a fresh profile whose seed did not arrive (offline on the web, or
            gone after an update) starts as an empty returning one: MEW says
            the sample week is one reload away while the page stays empty */
@@ -10575,10 +10651,11 @@ export const useMew = create<MewState>((set, get) => {
               return
             }
             try {
-              /* a file that reads as no backup takes the catch's path: the
-                 file kept, the offer answered, one line naming the file */
-              if (!readsAsBackup(json)) throw new Error('the offered file is not a MEW backup')
-              await get().importData(json)
+              /* a file that holds no MEW backup takes the catch's path: the
+                 file kept, the offer answered, one line naming the file (the
+                 restore posts nothing for it) */
+              if ((await restoreBackup(json)) === 'not-a-backup')
+                throw new Error('the offered file is not a MEW backup')
               heldBackup = null
             } catch (err) {
               log.warn('backup/restore', { note: 'the backup stays on disk as it is' }, err)
@@ -11469,17 +11546,10 @@ export const useMew = create<MewState>((set, get) => {
     },
 
     async importData(json: string) {
-      /* a file that reads as no backup changes nothing, before any snapshot
-         is kept, so an earlier restore's way back stays as it was */
-      if (!readsAsBackup(json)) {
-        post([mewMsg(NOT_A_BACKUP)])
-        return
-      }
-      await restoreFrom(json, (brain) =>
-        !brain
-          ? `Restored — the week, captures, chat, and memory are back. Keys stay per-device; check Settings if the brain needs one.`
-          : `Restored. ${brain} The week, captures, chat, and memory are back; keys stay per-device, so check Settings if the brain needs one.`
-      )
+      /* a file that holds no MEW backup changes nothing and gets one line */
+      const outcome = await restoreBackup(json)
+      if (outcome === 'not-a-backup') post([mewMsg(NOT_A_BACKUP)])
+      return outcome
     },
 
     async importIcs(fileName: string, text: string) {
@@ -12026,14 +12096,44 @@ function listShort(parts: string[]): string {
 const NOT_A_BACKUP =
   'Your week stays just as it was. To restore, pick a MEW backup: the .json that "download" under Backup & restore saves, with your blocks and memory in it.'
 
-/** Whether `json` reads as a backup at all: JSON text holding one object. */
-function readsAsBackup(json: string): boolean {
-  try {
-    const got: unknown = JSON.parse(json)
-    return typeof got === 'object' && got !== null && !Array.isArray(got)
-  } catch {
-    return false
+/** The rows a load kept aside, said once. */
+function loadAsideLine(n: number): string {
+  return `Your week and memory are here. I kept ${n === 1 ? '1 saved row' : `${n} saved rows`} aside, since ${n === 1 ? 'it misses' : 'they miss'} a field MEW reads; ${n === 1 ? 'it stays' : 'they stay'} saved on this device.`
+}
+
+/** The rows of a backup a restore kept aside, said once. */
+function keptAsideLine(report: ImportReport | void): string {
+  const n = report?.setAside ?? 0
+  if (!n) return ''
+  return ` I kept ${n === 1 ? '1 row' : `${n} rows`} of the backup aside, since ${n === 1 ? 'it misses' : 'they miss'} a field MEW reads; ${n === 1 ? 'it stays' : 'they stay'} saved on this device.`
+}
+
+/** SEC 2: what a restore left with this device rather than take from the
+    backup, said once in the restore line. Settings is where it changes. */
+function restoreAsideLine(aside: RestoreAside): string {
+  const every = (parts: string[]) =>
+    parts.length <= 1 ? (parts[0] ?? '') : `${parts.slice(0, -1).join(', ')} and ${parts.at(-1)}`
+  const kept: string[] = []
+  const theirs: string[] = []
+  if (aside.brain) {
+    kept.push('brain connection')
+    theirs.push(`brain address was ${aside.brain}`)
   }
+  if (aside.ollama) {
+    kept.push('Ollama address')
+    theirs.push(`Ollama address was ${aside.ollama}`)
+  }
+  if (aside.hotkey) {
+    kept.push('capture shortcut')
+    theirs.push(`capture shortcut was ${aside.hotkey} (a shortcut here holds Ctrl, Alt or Cmd)`)
+  }
+  const own = kept.length
+    ? ` This device keeps its own ${every([...kept, 'keys'])}; the backup's ${every(theirs)}.`
+    : ''
+  const ready = aside.brainReady
+    ? ` Settings holds the backup's brain address, ${aside.brainReady}, ready to switch on with its token.`
+    : ''
+  return `${own}${ready}`
 }
 
 /** #90: "a", "a and b", "a, b and c", "a, b and 2 more" — a short, human list */
