@@ -340,6 +340,10 @@ import { printWeek, untouchedSeed } from './seedPrint'
    caller that finds the module already in goes on in the same turn. */
 const calendarLive = firstUse(() => import('../adapters/calendar/live'), 'runSync')
 const firstRunSeed = firstUse(() => import('./seed'), 'seed')
+/* SEC 3 (task 115): MEW's tools, for the tap on a change a turn that read the
+   web offered. A turn that searched loaded them already; an offer kept from an
+   earlier session loads them on its tap. */
+const offerTools = firstUse(() => import('../adapters/model/tools'), 'runTool')
 
 /** The settings an owner moved off their defaults: a late seed fills only the
     rest, so a choice made on a start without the seed is kept. */
@@ -1511,6 +1515,7 @@ const OFFER_DO = 'offer-do-'
 const OFFER_KEEP = 'offer-keep-'
 function offerMsg(offer: ToolOffer): ChatMessage {
   const n = uid()
+  const today = dayKey(new Date(useMew.getState().nowMs))
   return choicesMsg(
     `I can ${offer.line}. This turn read the web, so the change waits for your tap.`,
     [
@@ -1519,11 +1524,15 @@ function offerMsg(offer: ToolOffer): ChatMessage {
         label: 'do it',
         reply: 'do it',
         appliesTool: { name: offer.name, input: offer.input, line: offer.line },
+        /* "do it" holds nothing a reply reader can draw: its preview says so, and
+           the line above names the change */
+        preview: previewOf(today, [], [], { unresolved: true }),
       },
       {
         id: `${OFFER_KEEP}${n}`,
         label: 'keep things as they are',
         reply: 'keep things as they are',
+        preview: previewOf(today, []),
       },
     ]
   )
@@ -5526,8 +5535,10 @@ export const useMew = create<MewState>((set, get) => {
       tap: the same call through the same executor (its card, and the snapshot
       "undo that" takes back), and a line that names what changed. A change
       outside the week (a rule) answers in the executor's own words. */
-  async function runOffered(call: { name: string; input: unknown }) {
-    const { runTool } = await import('../adapters/model/tools')
+  async function runOffered(
+    runTool: typeof import('../adapters/model/tools').runTool,
+    call: { name: string; input: unknown }
+  ) {
     const mark = weekMark()
     const said = await runTool(call.name, call.input, makeExecutor())
     const changed = changedSince(mark)
@@ -9960,6 +9971,15 @@ export const useMew = create<MewState>((set, get) => {
         return bringBack(msgId, choice.id.slice(BRING_BACK.length)).catch((err) =>
           log.warn('restore/bring-back', { note: 'the next tap tries again' }, err)
         )
+      /* SEC 3 (task 115): a change a turn that read the web offered runs through
+         MEW's tools. They arrive before the chip settles, so a tap whose load
+         failed leaves the chip live, beside the line that a reload brings them */
+      const tools = choice.appliesTool ? (offerTools.ready() ?? (await offerTools.load())) : null
+      if (choice.appliesTool) {
+        if (!tools) return get().noteNotLoaded(NOT_LOADED.offer)
+        const now = get().chat.find((m) => m.id === msgId)
+        if (turnInFlight || !now || !choicesActive(get().chat, now)) return
+      }
       set((st) => ({
         chat: st.chat.map((m) =>
           m.id === msgId
@@ -9974,7 +9994,7 @@ export const useMew = create<MewState>((set, get) => {
       if (updated) persistChat([updated]) // delta putChat, same as resolveNudge
       /* SEC 3 (task 115): a change a turn that read the web held back. The tap
          makes exactly that call; keeping things as they are changes nothing */
-      if (choice.appliesTool) return runOffered(choice.appliesTool)
+      if (choice.appliesTool && tools) return runOffered(tools.runTool, choice.appliesTool)
       if (choice.id.startsWith(OFFER_KEEP)) {
         post([mewMsg('Everything stays as it is.')])
         return

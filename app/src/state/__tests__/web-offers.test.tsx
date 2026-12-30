@@ -140,12 +140,8 @@ const boot = async (route: 'key' | 'plan') => {
   })
 }
 
-/* a turn: the store's own speak, with every timer it waits on run out */
-const turn = async (text: string) => {
-  const spoken = useMew.getState().speak(text)
-  for (let i = 0; i < 60; i++) await vi.advanceTimersByTimeAsync(50)
-  await spoken
-}
+/* a turn: the store's own speak, awaited (the clock is fixed, the timers are real) */
+const turn = (text: string) => useMew.getState().speak(text)
 
 const week = () => useMew.getState().blocks.map((b) => [b.id, b.dayKey, b.startMin, b.status])
 const memoryRows = () => useMew.getState().memory.length
@@ -249,7 +245,8 @@ beforeAll(async () => {
 }, 30_000)
 
 beforeEach(() => {
-  vi.useFakeTimers()
+  /* the store's clock stands still at WED; its timers and the SDK's run for real */
+  vi.useFakeTimers({ toFake: ['Date'] })
   wire.bodies = []
   wire.replies = []
   vi.stubGlobal(

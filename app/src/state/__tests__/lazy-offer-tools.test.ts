@@ -1,0 +1,146 @@
+/* SEC 3 (task 115), MEW's tools on the tap of an offer, cold (lazy-load-rule.md §5).
+   A turn that read the web offers its changes; the tap runs the call through MEW's
+   tools (adapters/model/tools.ts, a lazy chunk). A turn that searched has loaded them
+   already; an offer kept from an earlier session, tapped after a reload, loads them
+   on its tap. Each test starts with a fresh module registry, so the chunk is cold
+   while the store has hydrated. Every case awaits the tap it drives; none waits by
+   time. */
+
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import {
+  aiAdapterMock,
+  brainMock,
+  desktopMock,
+  freshStore,
+  notifyMock,
+  storageMock,
+} from './storeHarness'
+
+vi.mock('../../adapters/storage', () => storageMock())
+vi.mock('../../adapters/desktop', () => desktopMock())
+vi.mock('../../adapters/notify', () => notifyMock())
+vi.mock('../../adapters/brain/gbrainHttp', () => brainMock())
+vi.mock('../../adapters/model/aiAdapter', () => aiAdapterMock())
+
+import type { Block, ChatMessage } from '../../domain/types'
+import { NOT_LOADED } from '../firstUse'
+
+/* the positive-voice ratchet's negation pattern (positive-voice.test.ts) */
+const NEGATION = /\b(never|not|no|without|nothing|neither|nor|cannot)\b|\w+n't/i
+
+/* the chunk, counted, with a switch that makes its next load fail the way a
+   browser fails to fetch a chunk while offline. Registered per test (doMock,
+   after resetModules), so each test's first import runs it afresh. */
+const chunk = { loads: 0, failNext: false }
+const countedChunk = async (importOriginal: () => Promise<unknown>) => {
+  chunk.loads++
+  if (chunk.failNext) {
+    chunk.failNext = false
+    throw new TypeError('Failed to fetch dynamically imported module')
+  }
+  return importOriginal()
+}
+
+type Store = typeof import('../store')
+let useMew: Store['useMew']
+let makeExecutor: Store['makeExecutor']
+const st = () => useMew.getState()
+
+const AT = new Date(2026, 5, 10, 9, 40) // Wednesday, June 10
+const block = (id: string, title: string, dayKey: string, startMin: number): Block => ({
+  id,
+  title,
+  tag: 'work',
+  dayKey,
+  startMin,
+  endMin: startMin + 60,
+  protected: false,
+  status: 'open',
+  calendarRefs: [],
+  estimateSource: 'user',
+})
+const PAPER = block('paper', 'Paperwork', '2026-06-10', 14 * 60)
+const DECK = block('deck', 'Q3 deck', '2026-06-11', 10 * 60)
+
+/* an offer as a turn that read the web posts it */
+const offer = (name: string, input: unknown, line: string): ChatMessage => {
+  makeExecutor().offer!({ name, input, line })
+  return st().chat.at(-1)!
+}
+const doIt = (m: ChatMessage) => m.choices!.find((c) => c.appliesTool)!
+const tap = (m: ChatMessage) => st().pickChoice(m.id, doIt(m).id)
+const picked = (m: ChatMessage) =>
+  st()
+    .chat.find((x) => x.id === m.id)!
+    .choices!.some((c) => c.picked)
+const ours = () => st().blocks.filter((b) => b.id === 'paper' || b.id === 'deck')
+
+beforeEach(async () => {
+  vi.useFakeTimers({ toFake: ['Date'] })
+  vi.setSystemTime(AT)
+  vi.resetModules()
+  vi.doMock('../../adapters/model/tools', countedChunk)
+  chunk.loads = 0
+  chunk.failNext = false
+  ;({ useMew, makeExecutor } = await import('../store'))
+  await freshStore(useMew, {
+    at: AT,
+    blocks: [PAPER, DECK],
+    settings: { sustenance: 'off' },
+    pristine: useMew.getState(),
+  })
+})
+afterEach(() => {
+  vi.useRealTimers()
+})
+
+describe('SEC 3 — MEW’s tools on the tap of an offer, cold', () => {
+  it('the tap waits for its tools, then makes exactly that change', async () => {
+    const m = offer('clear_blocks', { scope: 'week' }, "clear the week's open blocks")
+    expect(chunk.loads).toBe(0)
+
+    const tapped = tap(m)
+    /* on its way: the week as it was, the chip still live */
+    expect(ours()).toHaveLength(2)
+    expect(picked(m)).toBe(false)
+
+    await tapped
+    expect(chunk.loads).toBe(1)
+    expect(ours()).toEqual([])
+    expect(picked(m)).toBe(true)
+    expect(st().chat.at(-1)?.body).toMatch(/^Done: .*Paperwork was removed/)
+  })
+
+  it('taps that arrive while the tools load are answered after it, on one load', async () => {
+    const clear = offer('clear_blocks', { scope: 'week' }, "clear the week's open blocks")
+    const jot = offer('capture_intention', { title: 'call the plumber' }, 'add "call the plumber"')
+    const taps = [tap(jot), tap(clear)]
+    expect(st().captures.some((c) => c.title === 'call the plumber')).toBe(false)
+
+    await Promise.all(taps)
+    expect(chunk.loads).toBe(1)
+    expect(st().captures.some((c) => c.title === 'call the plumber')).toBe(true)
+    expect(ours()).toEqual([])
+  })
+
+  it('a failed load says a reload brings it, with the chip; the offer stays live, and the next tap makes it', async () => {
+    const m = offer('clear_blocks', { scope: 'week' }, "clear the week's open blocks")
+    const offline = () => st().chat.filter((x) => x.body === NOT_LOADED.offer)
+
+    chunk.failNext = true
+    await tap(m)
+    expect(ours()).toHaveLength(2)
+    expect(picked(m)).toBe(false)
+    expect(offline()).toHaveLength(1)
+    const [line] = offline()
+    expect(line.body).toMatch(/one reload away: reloading MEW brings it/)
+    expect(line.body).not.toMatch(NEGATION)
+    expect(line.actions?.map((a) => a.label)).toEqual(['reload MEW'])
+
+    /* the loader still tries again on the next tap */
+    await tap(m)
+    expect(chunk.loads).toBe(2)
+    expect(ours()).toEqual([])
+    expect(picked(m)).toBe(true)
+  })
+})
