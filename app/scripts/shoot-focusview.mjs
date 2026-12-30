@@ -180,7 +180,7 @@ assert(
   (await keyboardReveal.evaluate((label) => getComputedStyle(label).opacity)) === '1',
   'keyboard focus reveals a fit-hidden label in the overlay'
 )
-const keyboardReadout = await page.locator('.pri-readout').textContent()
+const keyboardReadout = await page.locator('.focus-readout-item[aria-hidden="false"]').textContent()
 assert(
   keyboardReadout?.includes('14:30') &&
     keyboardReadout.includes('15:00') &&

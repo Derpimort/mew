@@ -415,7 +415,10 @@ assert(
 await page.hover('.dial-badges .dial-badge:not(.more)')
 await page.waitForTimeout(300)
 const readout = await page.evaluate(
-  () => document.querySelector('.pri-readout .pri-range')?.textContent?.trim() ?? ''
+  () =>
+    document
+      .querySelector('.focus-readout-item[aria-hidden="false"] .pri-range')
+      ?.textContent?.trim() ?? ''
 )
 const endsOn = dow(pinned).toLowerCase() // "wed" on the pin
 console.log(`badge hover readout on ${weekday(SPAN_FROM)}:`, JSON.stringify(readout))
