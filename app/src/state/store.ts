@@ -410,10 +410,11 @@ const sampleOwed = (memory: readonly MemoryEvent[], settings: Settings) =>
 const SAMPLE_SEND = 'sample-send'
 const sampleKeptLine = (n: number) =>
   `${n} sample entr${n === 1 ? 'y' : 'ies'} an earlier MEW started you with stay${n === 1 ? 's' : ''} on this device, so your brain holds your own history.`
+const SEND_TOO = 'send them too'
 const SAMPLE_CHOICE: ChatChoice = {
   id: SAMPLE_SEND,
-  label: 'send them too',
-  reply: 'send them too',
+  label: SEND_TOO,
+  reply: SEND_TOO,
   /* a way to send them, live whatever is said after it, until it is picked */
   lasting: true,
 }
@@ -13060,17 +13061,15 @@ export const useMew = create<MewState>((set, get) => {
          so the same tap works once it is in (rule 7; task 138's guard) */
       const readsGrammar =
         choice.id.startsWith('drop-') || dayKey(new Date(msg.ts)) !== dayKey(new Date(s.nowMs))
-      if (readsGrammar && !keyless.ready()) {
-        await keyless.load()
-        if (!keyless.ready()) return get().noteNotLoaded(NOT_LOADED.keylessTap)
-        return get().pickChoice(msgId, choiceId)
-      }
       /* task 185: "send them too" runs in the sample chunk, so it loads
-         before the chip is spent, as above; while it stays out, the reload
-         line, and the chip stays live for the same tap (rule 7) */
-      if (choice.id === SAMPLE_SEND && !sampleChunk.ready()) {
-        await sampleChunk.load()
-        if (!sampleChunk.ready()) return get().noteNotLoaded(NOT_LOADED.keylessTap)
+         before the chip is spent the same way (a later day's tap needs both,
+         one at a time) */
+      const needs =
+        (readsGrammar && !keyless.ready() && keyless) ||
+        (choice.id === SAMPLE_SEND && !sampleChunk.ready() && sampleChunk)
+      if (needs) {
+        await needs.load()
+        if (!needs.ready()) return get().noteNotLoaded(NOT_LOADED.keylessTap)
         return get().pickChoice(msgId, choiceId)
       }
       set((st) => ({
@@ -13103,14 +13102,12 @@ export const useMew = create<MewState>((set, get) => {
       if (choice.id === REMOVE_NAMED) return removeNamed(choice)
       /* task 185: the sample history goes to the brain too, as the owner's */
       if (choice.id === SAMPLE_SEND) {
-        const chunk = sampleChunk.ready()!
-        const rows = chunk.unmarked(get().memory)
-        const settings = { ...get().settings, sampleSent: true as const }
+        const { rows, settings, line } = sampleChunk.ready()!.sendAll(get())
         swapRows(rows)
         set({ settings })
         persistMemory(rows)
         persistSettings(settings)
-        post([mewMsg(chunk.sentLine(rows.length))])
+        post([mewMsg(line)])
         return
       }
       /* task 103 R3: the life pass's way back */

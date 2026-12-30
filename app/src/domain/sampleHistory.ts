@@ -18,7 +18,7 @@
 
 import { addDaysKey, dayKey, fromDayKey, isoWeek, weekKeys } from './time'
 import { isSeedRow } from './seedRow'
-import type { MemoryEvent, Tag } from './types'
+import type { MemoryEvent, Settings, Tag } from './types'
 
 interface DayPlan {
   tag: Tag
@@ -237,3 +237,14 @@ export const unmarked = (memory: readonly MemoryEvent[]): MemoryEvent[] =>
    the move says it whether or not this chunk is in (lazy-load rule 7) */
 export const sentLine = (n: number) =>
   `Done: the ${n} sample entr${n === 1 ? 'y goes' : 'ies go'} to your brain too.`
+
+/** "send them too": every marked row, its mark let go, the owner's word
+    that keeps a later start from marking them again, and the line */
+export function sendAll(s: { memory: readonly MemoryEvent[]; settings: Settings }) {
+  const rows = unmarked(s.memory)
+  return {
+    rows,
+    settings: { ...s.settings, sampleSent: true as const },
+    line: sentLine(rows.length),
+  }
+}
