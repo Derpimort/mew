@@ -40,6 +40,9 @@ import { describe, expect, it } from 'vitest'
 
 const TYPES = fileURLToPath(new URL('../../adapters/model/types.ts', import.meta.url))
 const STORE = fileURLToPath(new URL('../store.ts', import.meta.url))
+/* PERF 25 (task 204): the exec* functions moved, verbatim, to the executors'
+   chunk; the wrappers stay in store.ts and reach them as `ex().execX(…)` */
+const EXECUTORS = fileURLToPath(new URL('../executors.ts', import.meta.url))
 
 const parse = (path: string) =>
   ts.createSourceFile(path, readFileSync(path, 'utf8'), ts.ScriptTarget.Latest, true)
@@ -108,7 +111,8 @@ function declaredArities(): {
    reads a diff for; the third is the parser's problem, not the executor's. */
 interface Wrapper {
   params: string[]
-  /** the arguments of every `exec*(…)` call in the body, as written */
+  /** the arguments of every `exec*(…)` call in the body (bare, or through the
+      executors' chunk as `ex().exec*(…)`), as written */
   execArgs: string[][]
   /** a `...rest` forwards whatever it is given, so arity stops being the question */
   rest: boolean
@@ -121,6 +125,19 @@ interface Wrapper {
     The literal lives inside the factory `makeExecutor` calls (PLANNER slice 0);
     the walk finds it at any depth, and the last describe below pins that there
     is exactly one and that every caller reaches it through makeExecutor. */
+/** the name an exec* call reaches: `execX(…)` in executors.ts, or
+    `ex().execX(…)` where the store's wrappers reach the chunk (PERF 25) */
+function execCallee(e: ts.Expression): string | null {
+  if (ts.isIdentifier(e)) return e.text
+  if (
+    ts.isPropertyAccessExpression(e) &&
+    ts.isCallExpression(e.expression) &&
+    e.expression.getText() === 'ex()'
+  )
+    return e.name.text
+  return null
+}
+
 function wrapperShapes(): { wrappers: Map<string, Wrapper>; properties: number } {
   const wrappers = new Map<string, Wrapper>()
   let properties = 0
@@ -168,11 +185,7 @@ function wrapperShapes(): { wrappers: Map<string, Wrapper>; properties: number }
         collect(fn.body)
         const execArgs: string[][] = []
         const calls = (x: ts.Node): void => {
-          if (
-            ts.isCallExpression(x) &&
-            ts.isIdentifier(x.expression) &&
-            /^exec[A-Z]/.test(x.expression.text)
-          )
+          if (ts.isCallExpression(x) && /^exec[A-Z]/.test(execCallee(x.expression) ?? ''))
             execArgs.push(x.arguments.map((a) => a.getText()))
           x.forEachChild(calls)
         }
@@ -230,7 +243,8 @@ interface ArgsConsumer {
   whole: boolean
 }
 
-/** every `function exec*(args: SomeArgs)` in store.ts, with the fields it reads.
+/** every `function exec*(args: SomeArgs)` in store.ts and executors.ts (their
+ *  home since PERF 25), with the fields it reads.
  *
  *  FOLLOWING ALIASES IS WHAT MAKES THIS SOUND, and it is not a refinement — it is
  *  the difference between a pin and a false alarm. Three functions here take the
@@ -334,6 +348,7 @@ function argsConsumers(): Map<string, ArgsConsumer> {
     n.forEachChild(walk)
   }
   walk(parse(STORE))
+  walk(parse(EXECUTORS))
   return consumers
 }
 
@@ -423,6 +438,10 @@ describe('#165 part 1 — every executor wrapper forwards every argument it decl
         rebuilt.push(`${name}: takes a named object but has no wrapper in the exec literal`)
         continue
       }
+      /* PERF 25: the calls now read `ex().execX(…)`. A reader that stopped
+         seeing them would make the loop below pass on nothing, so each watched
+         wrapper must show the reader at least one exec* call */
+      if (!w.execArgs.length) rebuilt.push(`${name}: the reader finds no exec* call in its wrapper`)
       const [param] = w.params
       for (const args of w.execArgs) {
         if (args.length !== 1 || args[0] !== param)
@@ -482,7 +501,10 @@ describe('#165 part 1 — every executor wrapper forwards every argument it decl
        cannot do this: it shares the predicate with the thing it is checking. */
     const unknown = [...consumers]
       .filter(([, c]) => !fields.has(c.type))
-      .map(([n, c]) => `${n}: ${c.type} is annotated in store.ts but not found in types.ts`)
+      .map(
+        ([n, c]) =>
+          `${n}: ${c.type} is annotated in store.ts or executors.ts but not found in types.ts`
+      )
     expect(unknown).toEqual([])
 
     const consumed = new Set([...consumers.values()].map((c) => c.type))
