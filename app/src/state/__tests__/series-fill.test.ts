@@ -227,7 +227,7 @@ describe('task 81: series made before the fill existed', () => {
     expect(gymDays().at(-1)).toBe(keyIn(52))
     expect(gymDays()).toHaveLength(53 + 40)
     expect(useMew.getState().settings.seriesFill?.old).toEqual({
-      from: keyIn(-40),
+      from: keyIn(12),
       through: keyIn(52),
     })
   })

@@ -11,10 +11,12 @@
    mark was lost, makes the same block and never a second one.
 
    A series with no mark yet (made before this pass existed, or restored from
-   an older backup) takes its first block's day as where its rule counts from
-   and its last block's day as how far it is filled; it is filled only while
-   it still has an open occurrence today or later, so a series removed under
-   an older MEW stays removed. Pure. */
+   an older backup) is read from its blocks: filled through its last one, and
+   counted from its newest occurrence, the one furthest ahead and so the one
+   least likely to have been moved (its weekday and its interval's phase), or
+   from its first block when its rule has a COUNT, which counts from there.
+   It is filled only while it still has an open occurrence today or later,
+   so a series removed under an older MEW stays removed. Pure. */
 
 import { expandRrule, RRULE_DEFAULT_WEEKS } from './recurrence'
 import { addDaysKey } from './time'
@@ -69,19 +71,15 @@ export function fillSeries(
     members.sort(byDay)
     const mark = fill?.[sid]
     if (!mark && !members.some((b) => b.status === 'open' && b.dayKey >= todayKey)) continue
-    const from = mark?.from ?? members[0].dayKey
-    const through = mark?.through ?? members[members.length - 1].dayKey
-    if (through >= horizon) {
-      next[sid] = { from, through }
-      continue
-    }
     /* the newest occurrence carries the series as it is now: its rule (a
        split's head ends the day before, an end date) and its time and title
        (a whole-series edit). A rolled original kept its old rule, so it never
        speaks for the series; one left with rolled originals alone (its
        copies removed) stays as it is. */
     const latest = members.filter((b) => b.status !== 'rolled').pop()
-    if (!latest) {
+    const from = mark?.from ?? (latest && latest.rrule!.count == null ? latest : members[0]).dayKey
+    const through = mark?.through ?? members[members.length - 1].dayKey
+    if (!latest || through >= horizon) {
       next[sid] = { from, through }
       continue
     }

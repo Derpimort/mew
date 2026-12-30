@@ -119,7 +119,35 @@ describe('fillSeries', () => {
   it('a series with no mark is filled from its last block while it has a day ahead', () => {
     const out = fillSeries(made(20), undefined, MON)
     expect(out.added).toHaveLength(20)
-    expect(out.fill.s).toEqual({ from: keyIn(-20), through: keyIn(52) })
+    /* counted from its newest occurrence, the one furthest ahead */
+    expect(out.fill.s).toEqual({ from: keyIn(32), through: keyIn(52) })
+  })
+
+  it('a series with no mark keeps its weekday when its first block was moved', () => {
+    /* a weekly rule naming no weekday fires on its anchor's: the first
+       Monday was moved to the Wednesday after */
+    const rule: Rrule = { freq: 'WEEKLY', interval: 1 }
+    const blocks = made(20).map((b, n) =>
+      n === 0 ? { ...b, rrule: rule, dayKey: addDaysKey(b.dayKey, 2) } : { ...b, rrule: rule }
+    )
+    const out = fillSeries(blocks, undefined, MON)
+    expect(out.added.map((b) => b.dayKey)).toEqual(
+      Array.from({ length: 20 }, (_, n) => keyIn(33 + n))
+    )
+  })
+
+  it('a series with no mark and a COUNT counts from its first block', () => {
+    /* 60 Mondays from 20 weeks ago: 53 made, the last 7 to come */
+    const counted = { ...WEEKLY, count: 60 }
+    const out = fillSeries(
+      made(20).map((b) => ({ ...b, rrule: counted })),
+      undefined,
+      MON
+    )
+    expect(out.fill.s.from).toBe(keyIn(-20))
+    expect(out.added.map((b) => b.dayKey)).toEqual(
+      Array.from({ length: 7 }, (_, n) => keyIn(33 + n))
+    )
   })
 
   it('a series with no mark and nothing open ahead stays as it is', () => {
