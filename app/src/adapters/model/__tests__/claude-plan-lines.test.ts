@@ -138,9 +138,9 @@ describe('the card’s Claude Code lines', () => {
   it('word Claude Code’s sign-in: each kind it reports by name, anything else plainly', () => {
     expect(claudeSignedIn('claude.ai')).toBe('signed in with your Claude plan')
     /* task 208: the kinds Claude Code's auth status reports, by name */
-    expect(claudeSignedIn('oauth_token')).toBe(
-      'signed in with your Claude plan, through a token from claude setup-token'
-    )
+    /* review round 3: a token from claude setup-token and an ANTHROPIC_AUTH_TOKEN both
+       report 'oauth_token', so it claims no plan */
+    expect(claudeSignedIn('oauth_token')).toBe('signed in with a token')
     expect(claudeSignedIn('api_key')).toBe('signed in with a Claude Console API key')
     expect(claudeSignedIn('api_key_helper')).toBe('signed in with the key from apiKeyHelper')
     expect(claudeSignedIn('third_party')).toBe('signed in through a cloud provider')

@@ -122,12 +122,21 @@ describe('Claude plan Settings card', () => {
     expect(cloud).toContain('take that variable out of your environment')
   })
 
-  it('a token from claude setup-token is the plan, and the plan sign-in names no other billing', () => {
-    const token = text(card({ probe: { ...READY, authMethod: 'oauth_token' } }))
-    expect(token).toContain(
-      'Claude Code 2.1.336 · signed in with your Claude plan, through a token from claude setup-token.'
+  /* review round 3, as ruled: Claude Code reports 'oauth_token' for a token from claude
+     setup-token and for an ANTHROPIC_AUTH_TOKEN alike (measured on 2.1.336), so the card says
+     a token sign-in as what it is, with both readings, and claims no plan for it */
+  it('a token sign-in is said as a token, with both readings and no plan claim', () => {
+    const html = card({ probe: { ...READY, authMethod: 'oauth_token' } })
+    expect(text(html)).toContain('Claude Code 2.1.336 · signed in with a token.')
+    expect(text(html)).toContain(
+      'A token from claude setup-token counts toward your plan, and an ANTHROPIC_AUTH_TOKEN in its settings is billed where it sends its turns.'
     )
-    expect(token).not.toMatch(/billed/)
+    expect(text(html)).not.toMatch(/your Claude plan/)
+    expect(html).toContain('<code>claude setup-token</code>')
+    expect(html).toContain('<code>ANTHROPIC_AUTH_TOKEN</code>')
+  })
+
+  it('the plan sign-in names no other billing', () => {
     expect(text(card())).not.toMatch(/billed/)
   })
 
@@ -416,15 +425,17 @@ describe('Claude plan Settings card', () => {
     expect(text(after)).not.toContain('remove apiKeyHelper')
   })
 
-  /* the row before #366's ruling held a key in MEW's environment as the route's to say,
-     whatever the method. With the environment as it is, that key or token reaches Claude
-     Code and ranks above every sign-in but a cloud provider's, so the method Claude Code
-     reports there is the key's own: the card names no other kind for it, and reads plainly */
+  /* round 2 read these plainly. Round 3, as ruled: the key line follows what MEW's own
+     environment holds, whatever the method Claude Code reports, so with the environment as
+     it is a key or token in it is the route's to say, and the card names no other kind */
   it.each(['oauth_token', 'api_key_helper', 'a_later_method'])(
-    'a key in the environment as it is, with %s reported: plainly signed in, and no other kind named',
+    'a key in the environment as it is, with %s reported: the key in your environment, and no other kind named',
     (authMethod) => {
       const html = card({ probe: { ...KEY_ABOVE_PLAN, authMethod } })
-      expect(text(html)).toContain('Claude Code 2.1.336 · signed in.')
+      expect(text(html)).toContain(
+        'Claude Code 2.1.336 · signed in with the key in your environment.'
+      )
+      expect(text(html)).toContain(KEY_LINE)
       expect(text(html)).not.toMatch(/setup-token|apiKeyHelper|cloud provider|Console/)
     }
   )
