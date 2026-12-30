@@ -157,6 +157,138 @@ test.describe('PERF 1 — first use with the chunk cold', () => {
     await expect(composer(page)).toHaveValue('')
   })
 
+  /* F8 (lazy-load rule 5b): Enter is one of the keys typed while the chunk
+     loads, so it lands in order too: it runs the row the text before it
+     selects, as it would with the palette in */
+  test('an Enter typed while the chunk loads runs the row the text before it selects', async ({
+    page,
+  }) => {
+    let release!: () => void
+    const held = new Promise<void>((resolve) => (release = resolve))
+    let fetched = 0
+    await page.route(PALETTE_CHUNK, async (route) => {
+      fetched++
+      await held
+      await route.continue()
+    })
+    await boot(page)
+    await composer(page).focus()
+    await expect(page.locator('.wk-grid')).toHaveCount(0) // MEW starts in Focus
+    await page.keyboard.press('ControlOrMeta+k')
+    await page.keyboard.type('go to week')
+    await page.keyboard.press('Enter')
+    await expect.poll(() => fetched).toBe(1)
+    await expect(palette(page)).toHaveCount(0) // still on its way
+
+    release()
+    await expect(page.locator('.wk-grid')).toBeVisible()
+    await expect(palette(page)).toHaveCount(0) // the command ran and closed it
+    await expect(composer(page)).toHaveValue('')
+  })
+
+  test('after a reload, an Enter typed right after the hotkey runs its row', async ({ page }) => {
+    await boot(page)
+    await page.keyboard.press('ControlOrMeta+k')
+    await expect(palette(page)).toBeVisible()
+    await page.keyboard.press('Escape')
+    await page.reload()
+    await expect(page.locator('.nx-count')).toBeVisible({ timeout: 15_000 })
+    await expect(page.locator('[aria-label="MEW loading"]')).toHaveCount(0, { timeout: 15_000 })
+    await composer(page).focus()
+    await page.keyboard.press('ControlOrMeta+k')
+    await page.keyboard.type('go to week')
+    await page.keyboard.press('Enter')
+    await expect(page.locator('.wk-grid')).toBeVisible()
+    await expect(palette(page)).toHaveCount(0)
+  })
+
+  test('keys typed after a held Enter land after it: a capture files, and the next one starts', async ({
+    page,
+  }) => {
+    let release!: () => void
+    const held = new Promise<void>((resolve) => (release = resolve))
+    await page.route(PALETTE_CHUNK, async (route) => {
+      await held
+      await route.continue()
+    })
+    await boot(page)
+    await composer(page).focus()
+    await page.keyboard.press('ControlOrMeta+Shift+c')
+    await page.keyboard.type('buy stamps')
+    await page.keyboard.press('Enter')
+    await page.keyboard.type('call the bank')
+    release()
+    const input = palette(page).locator('.cmdk-input')
+    await expect(input).toHaveValue('call the bank')
+    /* the first one filed: the palette's toast says so */
+    await expect(palette(page).locator('.cmdk-toast')).toContainText('Captured: buy stamps')
+  })
+
+  /* each held key acts once: a pane opened after the palette came in (the
+     hotkey for another pane, or the tray's quick capture) starts empty, and
+     the Enter held for the first pane stays spent */
+  test('a pane opened after the palette came in starts empty: the held Enter ran once, in its own pane', async ({
+    page,
+  }) => {
+    let release!: () => void
+    const held = new Promise<void>((resolve) => (release = resolve))
+    await page.route(PALETTE_CHUNK, async (route) => {
+      await held
+      await route.continue()
+    })
+    await boot(page)
+    await composer(page).focus()
+    await page.keyboard.press('ControlOrMeta+k')
+    await page.keyboard.type('zzq')
+    await page.keyboard.press('Enter') // no row reads zzq: the palette stays open on it
+    release()
+    const input = palette(page).locator('.cmdk-input')
+    await expect(input).toHaveValue('zzq')
+
+    await page.keyboard.press('ControlOrMeta+Shift+c')
+    await expect(palette(page).getByRole('tab', { name: 'capture' })).toHaveAttribute(
+      'aria-selected',
+      'true'
+    )
+    /* a key typed in the new pane lands after everything its opening ran;
+       the toast is read once, then: a waiting check would outlast its 3 s */
+    await page.keyboard.type('x')
+    await expect(input).toHaveValue('x')
+    expect(await palette(page).locator('.cmdk-toast').allTextContents()).toEqual([])
+  })
+
+  /* the keys typed while it loads belong to the pane they were typed for: a
+     hotkey for another pane before the palette comes in opens that pane
+     empty, and the keys stay with the first */
+  test('a pane switched while the palette loads opens empty: the keys typed for the first pane stay there', async ({
+    page,
+  }) => {
+    let release!: () => void
+    const held = new Promise<void>((resolve) => (release = resolve))
+    await page.route(PALETTE_CHUNK, async (route) => {
+      await held
+      await route.continue()
+    })
+    await boot(page)
+    await composer(page).focus()
+    await page.keyboard.press('ControlOrMeta+k')
+    await page.keyboard.type('zzq')
+    await page.keyboard.press('Enter')
+    await page.keyboard.press('ControlOrMeta+Shift+c')
+    release()
+    await expect(palette(page).getByRole('tab', { name: 'capture' })).toHaveAttribute(
+      'aria-selected',
+      'true'
+    )
+    const input = palette(page).locator('.cmdk-input')
+    await expect(input).toHaveValue('')
+    /* a capture of zzq would say so in the toast: read once, as a waiting
+       check would outlast its 3 s */
+    expect(await palette(page).locator('.cmdk-toast').allTextContents()).toEqual([])
+    await page.keyboard.type('x')
+    await expect(input).toHaveValue('x')
+  })
+
   test('the weekly review opens from its chip', async ({ page }) => {
     /* Friday 2026-06-12 at 18:15: after the 17:30 wrap, so the boot tick offers
        the review; the seed's "Rest — earned" block is running */
