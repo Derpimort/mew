@@ -164,7 +164,6 @@ export function SettingsPage() {
           alignItems: 'center',
           gap: 16,
           padding: '18px 28px',
-          borderBottom: '1px solid var(--line2)',
           position: 'relative',
           flex: 'none',
         }}
@@ -422,8 +421,9 @@ function CompanionCard() {
                   font: 'inherit',
                   fontWeight: 700,
                   border: 0,
-                  borderBottom: '1px solid var(--line)',
-                  background: 'transparent',
+                  borderRadius: 6,
+                  background: 'var(--bg)',
+                  padding: '1px 6px',
                   outline: 'none',
                   width: 120,
                 }}
@@ -760,10 +760,10 @@ function CalendarsCard() {
                 font: 'inherit',
                 width: '100%',
                 border: 0,
-                borderBottom: '1px solid var(--line)',
-                background: 'transparent',
+                borderRadius: 6,
+                background: 'var(--bg)',
                 outline: 'none',
-                padding: '4px 0',
+                padding: '4px 8px',
               }}
               onKeyDown={(e) => {
                 if (e.key === 'Enter') {

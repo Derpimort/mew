@@ -331,6 +331,59 @@ await detect('week-1280x800')
 await page.click('.seg2 button:has-text("Focus")').catch(() => {})
 await settle('focus-1280x800')
 await detect('focus-1280x800')
+
+/* 2a' · the chat's chips are tap targets (task 74), in carbon and in white:
+   every nudge action and every option chip under a mew question is 24 px tall
+   or more and carries a fill of its own (the app's `.stl button` reset once
+   stripped the nudge chips to 18.7 px of bare text). The seeded nudges always
+   bring chips; none drawing is a finding too, so the check cannot pass on an
+   empty chat. The shots are the browser proofs: a nudge card with two chips
+   and a chat choice row, shots/overlap/chips-<theme>-nudge.png / -choices.png */
+for (const theme of ['carbon', 'white']) {
+  const label = `chips-${theme}-1280x800`
+  await page.evaluate((t) => window.__mewConfigure?.({ themeMode: t }), theme)
+  await page
+    .waitForSelector('.tui-acts .tui-btn', { state: 'visible', timeout: 15000 })
+    .catch(() => {})
+  await settle(label)
+  const chips = await page.$$eval('.tui-acts .tui-btn, .chip-choices button', (els) =>
+    els
+      .filter((e) => e.getClientRects().length)
+      .map((e) => {
+        const r = e.getBoundingClientRect()
+        const bg = getComputedStyle(e).backgroundColor
+        const clear = bg === 'transparent' || /rgba\([^)]*,\s*0\)$/.test(bg)
+        return { label: e.textContent?.trim() ?? '', height: r.height, clear }
+      })
+  )
+  const problems = []
+  if (!chips.length) problems.push('no chat chip drew')
+  for (const c of chips) {
+    if (c.height + 0.01 < 24) problems.push(`"${c.label}" is ${c.height.toFixed(1)} px tall`)
+    if (c.clear) problems.push(`"${c.label}" has no fill`)
+  }
+  const nudge = page.locator('.tui-nudge:has(.tui-acts .tui-btn + .tui-btn)').first()
+  if (await nudge.count()) {
+    await nudge.scrollIntoViewIfNeeded()
+    await nudge.screenshot({ path: `${outDir}/chips-${theme}-nudge.png` })
+  } else problems.push('no nudge card with two chips drew')
+  const choices = page.locator('.chip-choices').first()
+  if (await choices.count()) {
+    await choices.scrollIntoViewIfNeeded()
+    await choices.locator('xpath=..').screenshot({ path: `${outDir}/chips-${theme}-choices.png` })
+  } else problems.push('no chat choice row drew')
+  if (problems.length) {
+    console.log(`✗ ${label}: ${problems.join('; ')}`)
+    findings.push({
+      label,
+      hits: problems.map((a) => ({ a, b: 'a 24 px tinted chip', overlap: 'short', at: 'chat' })),
+    })
+  } else {
+    console.log(`✓ ${label}: ${chips.length} chips, every one 24 px or taller with a fill`)
+  }
+}
+await page.evaluate(() => window.__mewConfigure?.({ themeMode: 'carbon' }))
+await settle('focus-1280x800-carbon')
 await page.click('.seg2 button:has-text("Week")').catch(() => {})
 
 /* 2b · the top row against the week's day headers, by box (the #271 browser
@@ -434,6 +487,18 @@ const settingsCut = (on) =>
       problems.push(`the page scrolls ${doc.scrollWidth - doc.clientWidth}px sideways`)
     for (const card of grid.querySelectorAll('.set-card')) {
       const name = card.querySelector('h2')?.textContent?.trim() || 'a card'
+      /* rows are told apart by spacing: a row with an edge on some sides and
+         not others (a divider line) is a finding (task 74) */
+      for (const row of card.querySelectorAll('.set-row')) {
+        const cs = getComputedStyle(row)
+        const edges = ['Top', 'Right', 'Bottom', 'Left'].filter(
+          (side) => parseFloat(cs[`border${side}Width`]) > 0 && cs[`border${side}Style`] !== 'none'
+        )
+        if (edges.length && edges.length < 4) {
+          const t = row.querySelector('.rt')?.textContent?.trim() || 'a row'
+          problems.push(`${name} / ${t}: a ${edges.join('/').toLowerCase()} edge only`)
+        }
+      }
       card.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'instant' })
       const box = grid.getBoundingClientRect()
       const view = {
@@ -511,6 +576,41 @@ const settingsCut = (on) =>
     grid.scrollTop = 0
     return problems
   })
+
+/* 3 · Settings in both themes, top, middle and bottom of the page (task 74's
+   browser proofs): rows are told apart by spacing, with no edge on one side
+   (settingsCut also checks every row for that), and each part of the page is
+   shot: shots/overlap/settings-<theme>-<top|middle|bottom>.png */
+for (const theme of ['carbon', 'white']) {
+  await page.evaluate((t) => window.__mewConfigure?.({ themeMode: t }), theme)
+  await settle(`settings-${theme}`)
+  const cut = await settingsCut(page)
+  if (cut.length) {
+    console.log(`✗ settings-${theme}: ${cut.join('; ')}`)
+    findings.push({
+      label: `settings-${theme}-rows`,
+      hits: cut.map((a) => ({ a, b: 'window', overlap: 'cut off', at: `settings-${theme}` })),
+    })
+  } else {
+    console.log(`✓ settings-${theme}: every row whole, no row edged on one side`)
+  }
+  for (const [part, at] of [
+    ['top', 0],
+    ['middle', 0.5],
+    ['bottom', 1],
+  ]) {
+    await page.$eval(
+      '.set-grid',
+      (g, f) => (g.scrollTop = (g.scrollHeight - g.clientHeight) * f),
+      at
+    )
+    await settle(`settings-${theme}-${part}`)
+    await page.screenshot({ path: `${outDir}/settings-${theme}-${part}.png` })
+  }
+  await page.$eval('.set-grid', (g) => (g.scrollTop = 0))
+}
+await page.evaluate(() => window.__mewConfigure?.({ themeMode: 'carbon' }))
+await settle('settings')
 
 /* 3a · Settings on short and narrow windows (a 720 px tall laptop, a 720 px wide
    window): every card is whole across, and the grid scrolls to each card, so

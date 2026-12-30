@@ -142,6 +142,11 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   names it and "undo that", so a rule you let go stays let go. An event that another device's page
   lists under this device's name stays that page's, and lines recalled from the brain reach the
   model as plain text, at most 120 characters each.
+- Settings rows are set apart by spacing, and the chat column by tinted, rounded surfaces, in
+  place of divider lines. A nudge's choices are tinted chips 24 px tall, the main one solid and
+  the others a quieter tint, and every chip under a question is 24 px tall too. A chosen option
+  in Settings and in the Focus/Week switch has a solid ring around it, and the time under each
+  label on a hovered dial reads at 6.4:1 or better in Carbon.
 
 ### Fixed
 
