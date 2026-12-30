@@ -7007,8 +7007,9 @@ export const useMew = create<MewState>((set, get) => {
       /* R3: nothing moves silently. One line says what moved, with one tap
          that puts it back; after a turn's change it lands after the reply */
       const msg = lifeMovedMsg(r.changed, r.names)
-      /* made inside a change (before its mark): that change's undo takes it */
-      if (preMutationSnapshot && !undoLeft) (preMutationSnapshot.lifeLines ??= []).push(msg.id)
+      /* made while a change's undo is live: that undo takes it (a line made
+         after the change's mark moved blocks since, so that undo declines) */
+      if (preMutationSnapshot) (preMutationSnapshot.lifeLines ??= []).push(msg.id)
       if (turnInFlight) pendingAltMsgs.push(msg)
       else post([msg])
     }
@@ -11724,11 +11725,10 @@ export const useMew = create<MewState>((set, get) => {
       const s = get()
       const target = s.blocks.find((b) => b.id === blockId)
       if (!target || (target.status !== 'done' && target.status !== 'open')) return
-      /* the tip walk (task 78): a check-off on the card or from a notification
-         is a change of its own, so "undo that" next takes it back; a chat
-         turn's check-off rides the turn's own step */
-      const own = !chatCompletion
-      if (own) snapshotForUndo()
+      /* the tip walk (task 78): a check-off is a change of its own, so "undo
+         that" next takes it back (in a chat turn the executor's snapshot
+         just before is the same week) */
+      snapshotForUndo()
       if (target.status === 'done') {
         /* a misclick undo — its own completion event goes too, on disk (M12) */
         const ev = completionOf(target, s.memory)
@@ -11737,7 +11737,7 @@ export const useMew = create<MewState>((set, get) => {
           set((st) => ({ memory: st.memory.filter((e) => e.id !== ev.id) }))
           persistDeleteMemory([ev.id])
         }
-        if (own) markUndoLeft()
+        markUndoLeft()
         return
       }
       const nowMs = nowFn()
@@ -11757,7 +11757,7 @@ export const useMew = create<MewState>((set, get) => {
         ts: nowMs,
       })
       set({ celebratePulse: nowMs })
-      if (own) markUndoLeft()
+      markUndoLeft()
       const done = { ...target, status: 'done' as const, completedAt: nowMs }
       fireEventNudges({ justCompleted: done })
     },
@@ -11834,7 +11834,7 @@ export const useMew = create<MewState>((set, get) => {
           mewMsg(
             adoptionBack?.msgId === msg.id
               ? undoAdoption()
-              : 'Your rules stay as they are now; a later sync changed them since.'
+              : 'That way back was for your rules as they stood then, so they stay as they are now.'
           ),
         ])
         return

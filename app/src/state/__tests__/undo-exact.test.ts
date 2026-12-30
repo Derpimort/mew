@@ -112,6 +112,39 @@ describe('task 78 M2 — undo restores only the memory its step touched', () => 
     expect(onDisk().map((e) => e.id)).toContain(rule.id)
   })
 
+  it('a rule saved in the console between a check-off and undo survives the undo (the checkbox twin)', async () => {
+    await boot()
+    st().toggleComplete('paper')
+    await flush()
+    st().saveStandingPref(GAMING)
+    await flush()
+    const rule = st().memory.find((e) => e.kind === 'preference' && e.pref?.match === 'gaming')!
+    expect(rule).toBeDefined()
+    await say('undo that')
+    expect(byId('paper').status).toBe('open')
+    expect(onDisk().filter((e) => e.kind === 'completed')).toEqual([])
+    expect(st().memory.map((e) => e.id)).toContain(rule.id)
+    expect(onDisk().map((e) => e.id)).toContain(rule.id)
+  })
+
+  it('undo of an un-check puts its completion back, on disk too, and a rule saved since stays', async () => {
+    await boot()
+    st().toggleComplete('paper')
+    await flush()
+    const done = st().memory.find((e) => e.kind === 'completed')!
+    st().toggleComplete('paper')
+    await flush()
+    expect(onDisk().filter((e) => e.kind === 'completed')).toEqual([])
+    st().saveStandingPref(GAMING)
+    await flush()
+    const rule = st().memory.find((e) => e.kind === 'preference' && e.pref?.match === 'gaming')!
+    await say('undo that')
+    expect(byId('paper').status).toBe('done')
+    expect(onDisk().find((e) => e.kind === 'completed')).toEqual(done)
+    expect(st().memory.map((e) => e.id)).toContain(rule.id)
+    expect(onDisk().map((e) => e.id)).toContain(rule.id)
+  })
+
   it('a day event merged from another device between an action and its undo survives', async () => {
     await boot()
     await say('move paperwork to 15:00')
@@ -174,6 +207,63 @@ describe('task 78 M12 — un-completing a block takes back its own completion, o
         .filter((e) => e.kind === 'completed')
         .map((e) => e.title)
     ).toEqual(['Memo'])
+  })
+
+  const doneTitles = () => ({
+    live: st()
+      .memory.filter((e) => e.kind === 'completed')
+      .map((e) => e.title),
+    disk: onDisk()
+      .filter((e) => e.kind === 'completed')
+      .map((e) => e.title),
+  })
+
+  it('two same-length blocks checked off at the same moment: un-checking one keeps the other', async () => {
+    const memo = block({ id: 'memo', title: 'Memo', startMin: h(13), endMin: h(14) })
+    await boot([PAPER, memo])
+    st().toggleComplete('paper')
+    st().toggleComplete('memo')
+    await flush()
+    st().toggleComplete('paper')
+    await flush()
+    expect(doneTitles()).toEqual({ live: ['Memo'], disk: ['Memo'] })
+  })
+
+  it("un-checking a block that came in done with no completion of its own keeps another block's", async () => {
+    /* a restore or another device's week can bring a block in done, its mew
+       elsewhere; Memo is checked off at the very moment Paperwork says */
+    const paper = { ...PAPER, status: 'done', completedAt: TUE(9).getTime() } as Block
+    await boot([paper, block({ id: 'memo', title: 'Memo', startMin: h(13), endMin: h(14) })])
+    st().toggleComplete('memo')
+    await flush()
+    st().toggleComplete('paper')
+    await flush()
+    expect(byId('paper').status).toBe('open')
+    expect(doneTitles()).toEqual({ live: ['Memo'], disk: ['Memo'] })
+  })
+
+  it('a completion written before rows named their block still comes off by its check-off moment', async () => {
+    const memo = block({ id: 'memo', title: 'Memo', startMin: h(13), endMin: h(14) })
+    const row = (id: string, title: string, at: Date) =>
+      ({
+        id,
+        ts: at.getTime(),
+        kind: 'completed',
+        dayKey: TODAY,
+        plannedMin: 60,
+        title,
+        tag: 'work',
+      }) as MemoryEvent
+    await boot(
+      [
+        { ...PAPER, status: 'done', completedAt: TUE(8).getTime() } as Block,
+        { ...memo, status: 'done', completedAt: TUE(8, 30).getTime() } as Block,
+      ],
+      [row('old-paper', 'Paperwork', TUE(8)), row('old-memo', 'Memo', TUE(8, 30))]
+    )
+    st().toggleComplete('paper')
+    await flush()
+    expect(doneTitles()).toEqual({ live: ['Memo'], disk: ['Memo'] })
   })
 })
 
@@ -305,9 +395,16 @@ describe('task 78 m6 — an undo across the overnight fold', () => {
         .reduce((n, e) => n + (e.kind === 'rolled' ? 1 : (e.summary?.rolled ?? 0)), 0)
     expect(st().memory.some((e) => e.id === 'raw-apr14')).toBe(false)
     expect(rolledIn(st().memory)).toBe(2)
+    const fold = st().memory.find((e) => e.id === summary.id)!
+    expect(fold.summary?.rolled).toBe(2)
     await say('undo that')
     expect(byId('plan').title).toBe('Planning')
     expect(rolledIn(st().memory)).toBe(2)
     expect(rolledIn(onDisk())).toBe(2)
+    /* the fold, written since the edit, stays as it landed */
+    expect(st().memory.find((e) => e.id === summary.id)).toBe(fold)
+    expect(fakeDb.memory.get(summary.id)).toStrictEqual(fold)
+    expect(st().memory.some((e) => e.id === raw.id)).toBe(false)
+    expect(fakeDb.memory.has(raw.id)).toBe(false)
   })
 })
