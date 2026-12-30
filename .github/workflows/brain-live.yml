@@ -59,7 +59,8 @@ jobs:
           START_BRAIN: ${{ (inputs.control || 'none') == 'none' }}
           LIVE: ${{ inputs.control != 'skipped' && '1' || '0' }}
         run: |
-          set -uo pipefail
+          # Actions runs this with bash -e; the loop reads every exit code itself
+          set +e -uo pipefail
           GBRAIN=$(ls "$GITHUB_WORKSPACE"/desktop/src-tauri/binaries/gbrain-* | head -1)
           echo "gbrain $(cat desktop/gbrain.version): $GBRAIN"
           echo "start brain: $START_BRAIN, MEW_BRAIN_LIVE=$LIVE"
@@ -83,10 +84,17 @@ jobs:
             echo "::group::$name on $url"
             if [ "$START_BRAIN" = "true" ]; then
               home="$RUNNER_TEMP/brain-$name"
-              GBRAIN_HOME="$home" "$GBRAIN" init --pglite --non-interactive --no-embedding
+              GBRAIN_HOME="$home" "$GBRAIN" init --pglite --non-interactive --no-embedding \
+                > "$RUNNER_TEMP/$name.init.log" 2>&1
               token=$(GBRAIN_HOME="$home" "$GBRAIN" auth create mew-ci --takes-holders world \
                 | sed -n 's/^[[:space:]]*\(gbrain_[^[:space:]]*\).*/\1/p' | head -1)
-              [ -n "$token" ] || { echo "::error::$name: gbrain auth create printed no token"; failed=1; echo "::endgroup::"; continue; }
+              if [ -z "$token" ]; then
+                echo "::error::$name: gbrain init or auth create gave no token"
+                cat "$RUNNER_TEMP/$name.init.log"
+                failed=1
+                echo "::endgroup::"
+                continue
+              fi
               GBRAIN_HOME="$home" "$GBRAIN" serve --http --port "$port" --suppress-bootstrap-token \
                 > "$RUNNER_TEMP/$name.serve.log" 2>&1 &
               pid=$!
@@ -94,7 +102,7 @@ jobs:
               if ! curl -fs "$url/health"; then
                 echo "::error::$name: gbrain never answered /health"
                 cat "$RUNNER_TEMP/$name.serve.log"
-                kill "$pid" 2> /dev/null
+                kill "$pid" 2> /dev/null || true
                 failed=1
                 echo "::endgroup::"
                 continue
@@ -107,8 +115,8 @@ jobs:
               npx vitest run "$f" --reporter=verbose --reporter=json --outputFile.json="$RUNNER_TEMP/$name.json")
             code=$?
             if [ -n "$pid" ]; then
-              kill "$pid" 2> /dev/null
-              wait "$pid" 2> /dev/null
+              kill "$pid" 2> /dev/null || true
+              wait "$pid" 2> /dev/null || true
             fi
             echo "::endgroup::"
             # every live case runs and passes: no skips, no failures, at least one pass
