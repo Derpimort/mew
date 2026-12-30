@@ -146,17 +146,18 @@ describe('PERF 1 — what loads on first use stays out of the first load', () =>
   })
 })
 
-/* PERF 16 (task 135): DS-1's answers to the restore offer and their lines
-   live in state/backupCare.ts alone. A copy of a line, or of the answer, in
-   any module the first load reaches puts its weight back in main. */
+/* PERF 16 (task 135): DS-1's answers to the restore offer live in
+   state/backupCare.ts, and their lines in state/backupLines.ts, which rides
+   the same chunk (#291 J7). A copy of a line, or of the answer, in any module
+   the first load reaches puts its weight back in main. */
 const ANSWERS = {
-  module: 'state/backupCare.ts',
+  modules: ['state/backupCare.ts', 'state/backupLines.ts'],
   names: ['answerOffer'],
   lines: [
-    'holds no backup now, so this week stays as it is',
+    'is gone now, so this week stays as it is',
     'opened as something other than a MEW backup',
     'Starting fresh. Your earlier backup',
-    'still did not open, so it stays as it is',
+    'is still out of reach, so it stays as it is',
   ],
 }
 
@@ -198,7 +199,8 @@ describe('PERF 16 — the answers to the restore offer stay in their chunk', () 
   it('no file the first load reaches declares the answer or carries its lines', () => {
     const eager = eagerFiles()
     expect(eager.has(path.join(SRC, 'state/store.ts'))).toBe(true)
-    expect(eager.has(path.join(SRC, ANSWERS.module))).toBe(false)
+    for (const module of ANSWERS.modules)
+      expect(eager.has(path.join(SRC, module)), module).toBe(false)
     for (const file of eager) {
       const text = readFileSync(file, 'utf8')
       const names = declaredNames(file)
@@ -210,9 +212,9 @@ describe('PERF 16 — the answers to the restore offer stay in their chunk', () 
   })
 
   it('the chunk holds each of them, so the guard looks for what is there', () => {
-    const file = path.join(SRC, ANSWERS.module)
-    const text = readFileSync(file, 'utf8')
-    const names = declaredNames(file)
+    const files = ANSWERS.modules.map((module) => path.join(SRC, module))
+    const text = files.map((file) => readFileSync(file, 'utf8')).join('\n')
+    const names = new Set(files.flatMap((file) => [...declaredNames(file)]))
     for (const name of ANSWERS.names) expect(names.has(name), name).toBe(true)
     for (const line of ANSWERS.lines) expect(text.includes(line), line).toBe(true)
   })
