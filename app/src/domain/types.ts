@@ -148,6 +148,7 @@ export type NudgeId =
   | 'debrief'
   | 'heads-up'
   | 'morning-brief'
+  | 'brief-time' // system offer (task 104: bring the brief to the day's start), not an engine nudge
   | 'evening-wrap'
   | 'weekly-ritual'
   | 'learn-offer' // gbrain Pillar 1 (#327): a learned-rule offer — a store ritual, not an engine nudge
