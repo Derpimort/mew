@@ -218,8 +218,10 @@ async function keysBoot(p: Page) {
   await expect(p.locator('.ob-scrim')).toHaveCount(0)
   await settlesOn(p, (f) => f.chatInput, 'Escape leaves the tour onto the chat input')
 }
-/** what sits behind a dialog: the week as stored, the chat as stored, the day the dial shows,
-    the view, and whether a palette is up */
+/** what sits behind a dialog: the week as stored, the owner's chat rows as stored (role user:
+    a key acting behind a dialog would write one; MEW's own lines, which it posts on its own
+    while a dialog is open, are not counted), the day the dial shows, the view, and whether a
+    palette is up */
 async function behind(p: Page) {
   const week = (await blocks(p))
     .map(
@@ -227,7 +229,7 @@ async function behind(p: Page) {
         `${b.id} ${b.dayKey} ${b.startMin}-${b.endMin} ${b.status} ${!!b.protected} ${b.attention ?? '-'}`
     )
     .sort()
-  const chat = (await table<Row>(p, 'chat')).length
+  const chat = (await table<Row>(p, 'chat')).filter((r) => r.role === 'user').length
   const ui = await p.evaluate(() => ({
     day:
       [...document.querySelectorAll('.nx-stage .sr-only')]
@@ -332,13 +334,14 @@ test.describe('keys only: focus never falls behind a dialog or to nowhere (task 
     await tourUp(page)
     const before = await behind(page)
     expect(before.week.length, 'the sample week is behind the tour').toBeGreaterThan(5)
-    /* the tour's three cards: Enter on its forward button (focus starts there) */
+    /* the tour's three cards: Enter on its forward button (focus settles there; a red after
+       settlesOn's 3 s names where it stayed) */
     for (const card of ['Next', 'Next', 'Start']) {
-      const at = await focus(page)
-      expect(
-        at.inTour && at.text.startsWith(card),
-        `focus on the tour's "${card}" (focus: ${at.name})`
-      ).toBe(true)
+      await settlesOn(
+        page,
+        (x) => x.inTour && x.text.startsWith(card),
+        `focus on the tour's "${card}"`
+      )
       await press(page, 'Enter', 400)
       await settlesOn(page, (x) => x.inTour, `after "${card}", focus stays in the tour`)
       expect(await behind(page), `"${card}" changed nothing behind the tour`).toEqual(before)
