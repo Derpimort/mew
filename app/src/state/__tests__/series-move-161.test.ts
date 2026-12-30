@@ -67,6 +67,12 @@ const say = async (t: string) => {
 }
 const mew = () => useMew.getState().chat.filter((m) => m.role === 'mew')
 const said = () => mew().at(-1)!
+/* the move's own receipt: task 136 follows a move pinned to one day of a
+   series with the wider scopes, as chips, after it */
+const receipt = () =>
+  mew()
+    .filter((m) => !m.choices?.length)
+    .at(-1)!
 /* the blocks of one title by their start hour, in the store and in storage */
 const hours = (title: string, from: readonly Block[]) =>
   from
@@ -121,7 +127,7 @@ describe('task 161: each scope word moves exactly its scope, and the receipt say
       expect(hours('gym', useMew.getState().blocks)).toEqual({ 18: n - 1, 20: 1 })
       expect(hours('gym', stored())).toEqual({ 18: n - 1, 20: 1 })
       expect(at('gym', THU)).toBe(20)
-      expect(said().body).toMatch(/ The rest of the series keeps 18:00\.$/)
+      expect(receipt().body).toMatch(/ The rest of the series keeps 18:00\.$/)
     }
   )
 })

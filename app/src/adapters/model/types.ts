@@ -309,6 +309,9 @@ export interface ResizeArgs {
   at?: string
   /** how a RECURRING block's resize lands */
   scope?: 'this' | 'following' | 'series'
+  /** task 136: the block's own day, days from today ("make stretch on friday
+      15 min longer"); the keyless floor's day pin */
+  fromDayOffset?: number
 }
 
 /** Everything `relativeMove` needs, by name (#165). */
@@ -344,6 +347,10 @@ export interface EditArgs {
   at?: string
   /** how a RECURRING block's edit lands */
   scope?: 'this' | 'following' | 'series'
+  /** task 136: the block's own day, days from today ("rename stretch on
+      friday to yoga"); the keyless floor's day pin. On a series it names one
+      occurrence, and MEW offers the wider scopes after acting on it. */
+  fromDayOffset?: number
 }
 
 /** Everything `complete` needs, by name (#165). */

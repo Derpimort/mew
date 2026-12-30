@@ -1249,6 +1249,14 @@ const putBackLineId = (which: 'said' | 'wait' | 'again' | 'unread', id: string) 
   `${PUT_BACK_LINE}${which}-${id}`
 /** task 132: the tap that moves a series off what it shares time with */
 export const SERIES_CLASH = 'series-clash-'
+/** task 136: the wider scopes offered after a change pinned to one day */
+export const SERIES_SCOPE = 'series-scope-'
+/** task 136: how a chip's typed ask names its block's day, as the edit and
+    move grammars read it back (#160); empty past the week ahead */
+export function dayPin(k: string, todayKey: string): string {
+  const w = dayWord(k, todayKey)
+  return !w ? '' : w === 'today' || w === 'tomorrow' ? ` ${w}` : ` on ${w}`
+}
 /* task 161 (round 5): the chip under a series the owner typed that keeps its
    first day alone; the series id follows */
 export const SERIES_ONE = 'series-one-'
@@ -8719,6 +8727,7 @@ export const useMew = create<MewState>((set, get) => {
       resolveNudge,
       retireDoneOffers,
       rulebookNow,
+      runChange,
       seriesParts,
       setBlocks,
       setDay,
@@ -10398,6 +10407,7 @@ export const useMew = create<MewState>((set, get) => {
       if (
         (choice.id === REMOVE_NAMED ||
           choice.id.startsWith(SERIES_CLASH) ||
+          choice.id.startsWith(SERIES_SCOPE) ||
           choice.preview?.ghosts.some((g) => g.restores)) &&
         !dayPlanner
       ) {
@@ -10405,6 +10415,10 @@ export const useMew = create<MewState>((set, get) => {
         if (!dayPlanner) return post([mewMsg(plannerReload('the week'))])
         return get().pickChoice(msgId, choiceId)
       }
+      /* task 136 x PERF 25: a wider scope runs the move and edit executors,
+         so the tap waits for their chunk before the chip is spent */
+      if (choice.id.startsWith(SERIES_SCOPE) && !exReady())
+        return tapOnceIn(() => get().pickChoice(msgId, choiceId))
       /* task 139: a journal kept aside is answered in the replay's chunk */
       if (choice.id.startsWith(CLOSE_ASIDE) && !(await closeReplay.load()))
         return post([reloadOffer(uid(), NOT_LOADED.closeAside, nowFn())])
@@ -10513,6 +10527,9 @@ export const useMew = create<MewState>((set, get) => {
         return
       }
       if (choice.id === REMOVE_NAMED) return removeNamed(choice)
+      /* task 136: a wider-scope tap runs in the executors' chunk, which the
+         wait above brought in */
+      if (choice.id.startsWith(SERIES_SCOPE)) return ex().pickWiderScope(choice)
       /* task 185: the sample history goes to the brain too, as the owner's */
       if (choice.id === SAMPLE_SEND) {
         const { rows, settings, line } = sampleChunk.ready()!.sendAll(get())

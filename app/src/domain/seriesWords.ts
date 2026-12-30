@@ -5,7 +5,7 @@
 
 import { ghostOf, previewOf, type GhostBlock } from './preview'
 import { dayWord, fmtDowLong, fmtShortDate, fmtShortDateFrom, fmtTime } from './time'
-import { isAllDay, isBackground, isFixedTime, overlaps, resolveRemoval } from './week'
+import { duration, isAllDay, isBackground, isFixedTime, overlaps, resolveRemoval } from './week'
 import type { Block, ChatChoice, PlannableHours, PrefPayload } from './types'
 
 const nameOf = (b: Block) => b.title.split('—')[0].trim()
@@ -80,6 +80,78 @@ export function scopeMoveLine(
 /** Task 161: one day of a series moved; the rest says where it stays. */
 export function restKeepsLine(rest: Block[]): string {
   return rest.length ? ` The rest of the series keeps ${keptTime(rest)}.` : ''
+}
+
+/** Task 136: what a change the owner pinned to one day of a series reached on
+    that occurrence: its name, its start, its span, or its length. */
+export type ScopeKind = 'title' | 'start' | 'span' | 'length'
+
+/** Task 136: one day of a series changed by the day the owner named; the other
+    open occurrences keep theirs, and the same change reaches further in one
+    tap: "this & the ones after" (when later ones remain) and "the whole
+    series". Each chip's id carries the occurrence as the change left it
+    (`prefix` + scope, kind, id, day, start, end, title, joined by "|"), so its
+    tap can read whether that still stands; `reissue` gives the typed ask it
+    stands for, and the preview draws up to the first seven blocks it reaches.
+    Null when no other occurrence is open. */
+export function scopeOffer(
+  blocks: Block[],
+  occ: Block,
+  kind: ScopeKind,
+  todayKey: string,
+  prefix: string,
+  reissue: (scope: 'following' | 'series') => string
+): { body: string; choices: ChatChoice[] } | null {
+  const others = blocks.filter(
+    (b) => b.recurringBlockId === occ.recurringBlockId && b.id !== occ.id && b.status === 'open'
+  )
+  if (!occ.recurringBlockId || !others.length) return null
+  const later = others.filter((b) => b.dayKey > occ.dayKey)
+  const span = (o: Block) =>
+    kind === 'start'
+      ? { startMin: occ.startMin, endMin: occ.startMin + duration(o) }
+      : kind === 'span'
+        ? { startMin: occ.startMin, endMin: occ.endMin }
+        : { startMin: o.startMin, endMin: o.startMin + duration(occ) }
+  const preview = (reach: Block[]) => {
+    const week = reach.slice(0, 7)
+    return kind === 'title'
+      ? previewOf(todayKey, [], [], {
+          touches: week.map((o) => ({ blockId: o.id, label: `renamed to ${occ.title}` })),
+        })
+      : previewOf(
+          todayKey,
+          week.map((o) => {
+            const to = span(o)
+            return ghostOf(to.startMin === o.startMin ? 'resize' : 'move', o, {
+              dayKey: o.dayKey,
+              ...to,
+            })
+          })
+        )
+  }
+  const chip = (scope: 'following' | 'series', label: string, reach: Block[]): ChatChoice => ({
+    id: [prefix + scope, kind, occ.id, occ.dayKey, occ.startMin, occ.endMin, occ.title].join('|'),
+    label,
+    reply: reissue(scope),
+    preview: preview(reach),
+  })
+  const n = others.length
+  const noun = kind === 'title' ? 'name' : kind === 'length' ? 'length' : 'time'
+  return {
+    body: `The other ${n} ${nameOf(others[0])} block${n === 1 ? ' keeps its' : 's keep their'} ${noun}. The same for more of them?`,
+    choices: [
+      ...(later.length ? [chip('following', 'this & the ones after', later)] : []),
+      chip('series', 'the whole series', others),
+    ],
+  }
+}
+
+/** Task 136: a wider-scope tap whose occurrence has changed since the offer
+    (moved, renamed, done or gone): the line it says, and the week stays. */
+export function scopeStale(title: string, day: string, todayKey: string): string {
+  const whose = day === todayKey ? 'Today' : fmtDowLong(day)
+  return `${whose}'s ${title.split('—')[0].trim()} has changed since, so everything stays as it is.`
 }
 
 /** A series from one day on: "Removed — gym from Monday on: 53 blocks through

@@ -305,6 +305,23 @@ function stripRemoveDayPhrases(text: string): string {
   )
 }
 
+/** Task 136: the day an edit names for its block ("rename stretch on friday to
+    yoga"), read with the move path's reader (#160): the offset, and the
+    target's words with the day phrase lifted out, a possessive today's or
+    tomorrow's whole. A weekday at the front of a title stays the title's.
+    The words lose a day phrase only when it pins: "next <weekday>" stays
+    unpinned (#72), and an edit or a move takes the soonest block of a name,
+    so lifting it would change a block the owner never named (review R1).
+    Remove lifts it because remove asks among every match. */
+function editDayPin(text: string, now: Date): { day?: number; text: string } {
+  const day = removeDayPin(text, now)
+  if (day == null) return { text }
+  return {
+    day,
+    text: stripRemoveDayPhrases(text).replace(/\b(?:today|tomorrow)(?:['’]s)?\b/gi, ' '),
+  }
+}
+
 /** task 88's browser walk, finding B, as ruled: the day a reopen names, read
     inside this week (Monday to Sunday), past days included, so the offset may
     be negative. The phrases are remove's (#62): today / tomorrow, "on
@@ -1317,8 +1334,15 @@ function parseDurAmount(text: string): number | null {
     ("make it 45", "make that 90 min", "make it longer", "give it another 30",
     "extend it by an hour"). Returns null when the target names a real title —
     the caller falls through to the named-edit grammar so "make the release 45"
-    is byte-unchanged. */
-function parseReferentEdit(text: string): ScheduleIntent | null {
+    is byte-unchanged.
+    Task 136 (review round 2, Y1's fifth door): a day said with the pronoun
+    pins it, with the edits' own reader, and comes off before the amount is
+    read, so "make it on friday 30 min longer" is Friday's, by 30. A line
+    with no day reads as before. */
+function parseReferentEdit(said: string, now: Date): ScheduleIntent | null {
+  const pin = editDayPin(said, now)
+  const text = pin.text.replace(/\s+/g, ' ').trim()
+  const onDay = pin.day != null ? { fromDayOffset: pin.day } : {}
   // relative: "make/give it [N] longer|shorter" (bare ⇒ ±15)
   let m = text.match(
     /^(?:make|set|give|keep)\s+(.+?)(?:\s+(.+?))?\s+(longer|shorter|bigger|smaller)$/i
@@ -1328,7 +1352,7 @@ function parseReferentEdit(text: string): ScheduleIntent | null {
     if (q) {
       const amt = m[2] ? (parseDurAmount(m[2]) ?? 15) : 15
       const sign = /longer|bigger/i.test(m[3]) ? 1 : -1
-      return { kind: 'edit', query: q, edit: { relDurationMin: sign * amt } }
+      return { kind: 'edit', query: q, ...onDay, edit: { relDurationMin: sign * amt } }
     }
   }
   // relative: "give it another 30 (min)" / "give it another hour"
@@ -1336,7 +1360,7 @@ function parseReferentEdit(text: string): ScheduleIntent | null {
   if (m) {
     const q = referentQuery(m[1])
     const amt = parseDurAmount(m[2])
-    if (q && amt != null) return { kind: 'edit', query: q, edit: { relDurationMin: amt } }
+    if (q && amt != null) return { kind: 'edit', query: q, ...onDay, edit: { relDurationMin: amt } }
   }
   // relative: "extend it (by an hour)" / "shorten it (by 15)" — bare defaults 30
   m = text.match(/^(extend|lengthen|stretch|shorten|trim|shrink)\s+(.+?)(?:\s+by\s+(.+))?$/i)
@@ -1345,7 +1369,7 @@ function parseReferentEdit(text: string): ScheduleIntent | null {
     if (q) {
       const sign = /^(extend|lengthen|stretch)/i.test(m[1]) ? 1 : -1
       const amt = m[3] != null ? (parseDurAmount(m[3]) ?? 30) : 30
-      return { kind: 'edit', query: q, edit: { relDurationMin: sign * amt } }
+      return { kind: 'edit', query: q, ...onDay, edit: { relDurationMin: sign * amt } }
     }
   }
   // absolute: "make it 45 (min)" / "make that 90 minutes" (bare number ⇒ minutes)
@@ -1358,7 +1382,7 @@ function parseReferentEdit(text: string): ScheduleIntent | null {
       const dur = /^h/i.test(m[3] ?? '')
         ? Math.round(parseFloat(m[2]) * 60)
         : Math.round(parseFloat(m[2]))
-      return { kind: 'edit', query: q, edit: { durationMin: dur } }
+      return { kind: 'edit', query: q, ...onDay, edit: { durationMin: dur } }
     }
   }
   return null
@@ -1372,16 +1396,25 @@ function parseReferentEdit(text: string): ScheduleIntent | null {
     "resize X to N" an absolute one. Returns null for a referent target
     (parseReferentEdit owns those) and for the plain "make X N min" absolute edit
     (durEdit owns that, unchanged), so nothing existing regresses. */
-function parseResize(text: string): ScheduleIntent | null {
+function parseResize(text: string, now: Date): ScheduleIntent | null {
   const mk = (
     raw: string,
     resize: { durationMin?: number; relDurationMin?: number }
   ): ScheduleIntent | null => {
-    if (referentQuery(raw)) return null // a referent resize stays an edit (parseReferentEdit)
-    const { at, rest } = extractTargetAt(raw)
+    const pin = editDayPin(raw, now) // task 136: the day names which
+    /* a referent resize is parseReferentEdit's, which runs first and reads
+       the day said with it; one that reaches here stays out of this grammar */
+    if (referentQuery(pin.text)) return null
+    const { at, rest } = extractTargetAt(pin.text)
     const query = cleanTitle(stripTimeWords(rest))
     if (!query) return null
-    return { kind: 'resize', query, ...(at ? { at } : {}), resize }
+    return {
+      kind: 'resize',
+      query,
+      ...(at ? { at } : {}),
+      ...(pin.day != null ? { fromDayOffset: pin.day } : {}),
+      resize,
+    }
   }
   // "make/set/resize <target> [N unit] longer|shorter|bigger|smaller" (bare ⇒ ±15)
   let m = text.match(
@@ -1766,14 +1799,14 @@ function parseCommandInner(text: string, now: Date): ScheduleIntent {
   /* relative/absolute duration on a referent (#320): "make it 45", "make that
      90 min", "make it longer", "give it another 30". Named targets fall
      through to the durEdit grammar below (returns null here). */
-  const refEdit = parseReferentEdit(trimmed)
+  const refEdit = parseReferentEdit(trimmed, now)
   if (refEdit) return refEdit
 
   /* #335: a NAMED-target resize — "make the deck 30 min longer", "shorten the
      review by 15", "resize standup to 45". Runs after the referent edit (which
      owns "it/that") and before durEdit (which owns the plain "make X N min"
      absolute edit), so both of those stay byte-unchanged. */
-  const resize = parseResize(trimmed)
+  const resize = parseResize(trimmed, now)
   if (resize) return resize
 
   /* "start it at 2 [instead]" — an absolute retime of the referent (same day) */
@@ -1797,8 +1830,14 @@ function parseCommandInner(text: string, now: Date): ScheduleIntent {
      by title AND time. Keyless rename is new — the ambiguity chip reply uses it. */
   const renameM = lower.match(/^(?:rename|retitle)\s+(.+?)\s+to\s+(.+)$/)
   if (renameM) {
-    const refQ = referentQuery(renameM[1])
-    const { at, rest } = extractTargetAt(renameM[1])
+    /* task 136: "rename stretch on friday to yoga" names Friday's. The
+       pronoun is read after the day comes off, and the day stays with it
+       (review Y1): "rename it on friday to yoga" is the block "it" points to
+       when that block is on Friday, its series' Friday one when it repeats,
+       and otherwise the reply says the day it is on */
+    const pin = editDayPin(renameM[1], now)
+    const refQ = referentQuery(pin.text)
+    const { at, rest } = extractTargetAt(pin.text)
     const title = cleanTitle(renameM[2].replace(/^["']|["']$/g, ''))
     if (title)
       return {
@@ -1806,6 +1845,7 @@ function parseCommandInner(text: string, now: Date): ScheduleIntent {
         query: refQ ?? cleanTitle(rest),
         edit: { title },
         ...(!refQ && at ? { at } : {}),
+        ...(pin.day != null ? { fromDayOffset: pin.day } : {}),
       }
   }
 
@@ -1817,13 +1857,15 @@ function parseCommandInner(text: string, now: Date): ScheduleIntent {
   if (durEdit) {
     const n = Number(durEdit[2])
     const dur = /^h/.test(durEdit[3]) ? Math.round(n * 60) : Math.round(n)
-    const refQ = referentQuery(durEdit[1])
-    const { at, rest } = extractTargetAt(durEdit[1])
+    const pin = editDayPin(durEdit[1], now)
+    const refQ = referentQuery(pin.text)
+    const { at, rest } = extractTargetAt(pin.text)
     return {
       kind: 'edit',
       query: refQ ?? cleanTitle(stripTimeWords(rest)),
       edit: { durationMin: dur },
       ...(!refQ && at ? { at } : {}),
+      ...(pin.day != null ? { fromDayOffset: pin.day } : {}),
     }
   }
   const rangeEdit = lower.match(
@@ -1833,13 +1875,15 @@ function parseCommandInner(text: string, now: Date): ScheduleIntent {
     const s1 = Number(rangeEdit[2]) * 60 + (rangeEdit[3] ? Number(rangeEdit[3]) : 0)
     let e1 = Number(rangeEdit[4]) * 60 + (rangeEdit[5] ? Number(rangeEdit[5]) : 0)
     if (e1 <= s1) e1 += 12 * 60 // "10-1:30" style pm wrap
-    const refQ = referentQuery(rangeEdit[1])
-    const { at, rest } = extractTargetAt(rangeEdit[1])
+    const pin = editDayPin(rangeEdit[1], now)
+    const refQ = referentQuery(pin.text)
+    const { at, rest } = extractTargetAt(pin.text)
     return {
       kind: 'edit',
       query: refQ ?? cleanTitle(rest),
       edit: { startMin: s1, endMin: e1 },
       ...(!refQ && at ? { at } : {}),
+      ...(pin.day != null ? { fromDayOffset: pin.day } : {}),
     }
   }
 
@@ -2018,16 +2062,20 @@ function parseCommandInner(text: string, now: Date): ScheduleIntent {
   if (moveM) {
     const day = parseDayOffset(moveM[2], now)
     const time = parseDestTime(moveM[2]) ?? parsePart(moveM[2])?.start ?? undefined
-    const refQ = referentQuery(moveM[1])
+    /* task 136: the pronoun is read after the day comes off, and the day
+       stays with it (review Y1), as the edits' does */
+    const refQ = referentQuery(editDayPin(moveM[1], now).text)
     /* #160: the TARGET half reads its day with the SAME reader remove has used
        since #72 — removeDayPin to pin it, stripRemoveDayPhrases to lift it out
        of the title — rather than a second reader that could drift from it. So
        "move the gym on wednesday to 15:00" names Wednesday's gym, exactly as
-       "remove the gym on wednesday" already did. The phrases both verbs read are
-       the same set, which also means both EXCLUDE a weekday at the front of a
-       title ("the friday demo"): that stays the title's, by #72's decision. */
-    const fromDay = refQ ? null : removeDayPin(moveM[1], now)
-    const targetText = refQ ? moveM[1] : stripRemoveDayPhrases(moveM[1])
+       "remove the gym on wednesday" already did. Both verbs EXCLUDE a weekday
+       at the front of a title ("the friday demo"): that stays the title's, by
+       #72's decision. One phrase differs since task 136's review R1: remove
+       lifts "next <weekday>" (it asks among every match), and move keeps it
+       in the name, unpinned, as the edits do (editDayPin). */
+    const fromDay = removeDayPin(moveM[1], now)
+    const targetText = refQ ? moveM[1] : editDayPin(moveM[1], now).text
     const { at, rest } = extractTargetAt(targetText)
     return {
       kind: 'move',
