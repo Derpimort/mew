@@ -299,8 +299,11 @@ describe('Claude plan Settings card', () => {
     const html = card(patch)
     expect(text(html)).toContain('Claude Code 2.1.336 · signed in with your Claude plan.')
     expect(text(html)).toContain(
-      'As you chose, MEW sets any ANTHROPIC_API_KEY or ANTHROPIC_AUTH_TOKEN in its environment aside for the Claude Code it starts, so these turns count toward your plan. Your shell and your Claude Code settings stay as they are.'
+      'As you chose, MEW sets any ANTHROPIC_API_KEY or ANTHROPIC_AUTH_TOKEN in its environment aside for the Claude Code it starts, and your shell and your Claude Code settings stay as they are. Claude Code then signs in with your plan wherever its own settings send it.'
     )
+    /* MEW sees a gateway in its own environment only: one in Claude Code's own settings
+       decides the billing, so the line says where the sign-in goes, as the offer does */
+    expect(text(html)).not.toContain('count toward your plan')
     const back = chips(patch)
     expect(back.map(chipLabel)).toEqual(['Use the environment as it is'])
     tap(back[0])
