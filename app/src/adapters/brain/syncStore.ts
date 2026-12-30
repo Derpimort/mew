@@ -65,6 +65,9 @@ export interface SyncState {
   brainId: string | null
   /** the brain holds a newer record format: this build leaves it as it is */
   readOnly: boolean
+  /** MEMORY S6: the move into this brain has taken what the brain held and
+      marked every page; what is left is to send, check, and write mew/meta */
+  moving?: true
 }
 
 export const NO_SYNC_STATE: SyncState = { cursor: null, brainId: null, readOnly: false }
@@ -143,6 +146,18 @@ export interface OutboxLedger {
   changedAt(): Promise<Record<string, number>>
   /** This device's id, minted once and kept. */
   deviceId(): Promise<string>
+  /** Another install writes this device's pages under the same id (a cloned
+      disk or a copied profile; MERGED DAY RULES f). In one transaction this
+      install keeps `id` from now on, holds `put` (its rows, now under that
+      id), lets go of the marks queued for `drop` (its log pages under the old
+      id) and marks `marks` (the same days under the new one). */
+  takeDeviceId(a: {
+    id: string
+    brainKey: string
+    put: MemoryEvent[]
+    drop: string[]
+    marks: DirtyRow[]
+  }): Promise<void>
   /** The local copy was replaced (a restore): what landed on any brain is
       no guide to it any more, so every base row, cached remote log and retire
       time goes, every brain's change feed starts over, and `marks` (every page
@@ -151,8 +166,10 @@ export interface OutboxLedger {
   /** Make what the brain held local: memory rows, retire times, what landed
       and any page to send back, in one transaction. */
   adopt(a: Adoption): Promise<void>
-  /** A reset brain: forget what landed on it and mark every page again. */
-  reseed(brainKey: string, marks: DirtyRow[]): Promise<void>
+  /** A reset brain: forget what landed on it and mark every page again.
+      `keep` are rows written back in the same transaction (a move that met a
+      mew/meta keeps its held and deleted pages, MEMORY S6). */
+  reseed(brainKey: string, marks: DirtyRow[], keep?: BaseRow[]): Promise<void>
   syncState(brainKey: string): Promise<SyncState>
   setSyncState(brainKey: string, state: SyncState): Promise<void>
   /** The rules a delete in the brain retired here, newest copy per rule. */
@@ -357,6 +374,12 @@ export function createMemoryOutboxLedger(t: OutboxTables): OutboxLedger & {
       }
       return id
     },
+    async takeDeviceId(a) {
+      tables.kv.set('deviceId', a.id)
+      for (const e of a.put) tables.memory.set(e.id, e)
+      for (const slug of a.drop) tables.dirty.delete(rowKey(a.brainKey, slug))
+      putMarks(a.marks)
+    },
     async adopt(a) {
       for (const id of a.del) tables.memory.delete(id)
       for (const e of a.put) tables.memory.set(e.id, e)
@@ -365,8 +388,9 @@ export function createMemoryOutboxLedger(t: OutboxTables): OutboxLedger & {
       putMarks(a.marks)
       if (a.kept.length) tables.kv.set(KEPT_KEY, keptAfter(tables.kv.get(KEPT_KEY), a.kept))
     },
-    async reseed(brainKey, marks) {
+    async reseed(brainKey, marks, keep = []) {
       for (const [k, r] of tables.base) if (r.brainKey === brainKey) tables.base.delete(k)
+      for (const r of keep) tables.base.set(rowKey(r.brainKey, r.slug), { ...r })
       const logs = remoteLogs()
       delete logs[brainKey]
       tables.kv.set(REMOTE_LOGS_KEY, logs)
@@ -518,6 +542,14 @@ export function createDexieOutboxLedger(): OutboxLedger {
         return id
       })
     },
+    async takeDeviceId(a) {
+      await db.transaction('rw', [db.memory, db.brainDirty, db.kv], async () => {
+        await db.kv.put({ key: 'brainDeviceId', value: a.id })
+        await db.memory.bulkPut(a.put)
+        await db.brainDirty.bulkDelete(a.drop.map((slug): [string, string] => [a.brainKey, slug]))
+        await putMarks(a.marks)
+      })
+    },
     async adopt(a) {
       await db.transaction('rw', [db.memory, db.brainDirty, db.brainBase, db.kv], async () => {
         await db.memory.bulkDelete(a.del)
@@ -532,9 +564,10 @@ export function createDexieOutboxLedger(): OutboxLedger {
         }
       })
     },
-    async reseed(brainKey, marks) {
+    async reseed(brainKey, marks, keep = []) {
       await db.transaction('rw', [db.brainDirty, db.brainBase, db.kv], async () => {
         await db.brainBase.where('brainKey').equals(brainKey).delete()
+        if (keep.length) await db.brainBase.bulkPut(keep.map((r) => ({ ...r })))
         const logs = await readRemoteLogs()
         delete logs[brainKey]
         await db.kv.put({ key: REMOTE_LOGS_KEY, value: logs })

@@ -11,6 +11,7 @@ import {
   debounceFor,
   drainPlan,
   isoWeekKey,
+  planMigrate,
   planReconcile,
   refOf,
   refsOf,
@@ -351,10 +352,33 @@ describe('what wins, page by page (MEMORY S4)', () => {
       expect(planReconcile(base, forgot, del)).toEqual({ do: 'deleted' })
     })
 
-    it('a page this device never landed, or a delete already taken, changes nothing', () => {
-      expect(planReconcile(undefined, here, del)).toEqual({ do: 'nothing' })
+    it('a delete already taken changes nothing', () => {
       expect(planReconcile({ ...base, deleted: del.deletedAt }, here, del)).toEqual({
         do: 'nothing',
+      })
+    })
+
+    describe('a page this device never landed (JOIN: weighed by date)', () => {
+      it('the delete newer than the change here is a forget, dated by the delete', () => {
+        expect(planReconcile(undefined, here, del)).toEqual({ do: 'forget', at: T(del.deletedAt) })
+      })
+
+      it('the change here newer brings the page back; a tie goes to this device', () => {
+        const later = side('h-mine', pref('p2', T('2026-06-10T13:00:00.000Z'), 'starts 06:30'))
+        expect(planReconcile(undefined, later, del)).toEqual({ do: 'restore' })
+        const same = side('h-mine', pref('p3', T(del.deletedAt), 'starts 06:30'))
+        expect(planReconcile(undefined, same, del)).toEqual({ do: 'restore' })
+      })
+
+      it('a rule let go here too only notes the delete, whenever it went', () => {
+        for (const ts of [300, T('2026-06-10T13:00:00.000Z')]) {
+          const forgot = side('h-forgot', pref('f2', ts, '', 'forgotten_pref'), 'retired')
+          expect(planReconcile(undefined, forgot, del)).toEqual({ do: 'deleted' })
+        }
+      })
+
+      it('a rule this device does not hold changes nothing', () => {
+        expect(planReconcile(undefined, null, del)).toEqual({ do: 'nothing' })
       })
     })
   })
@@ -362,5 +386,87 @@ describe('what wins, page by page (MEMORY S4)', () => {
   it('a page that does not read is held, whatever else changed', () => {
     expect(planReconcile(base, here, { unreadable: true })).toEqual({ do: 'hold' })
     expect(planReconcile(undefined, null, { unreadable: true })).toEqual({ do: 'hold' })
+  })
+})
+
+describe('what the move does, page by page (MEMORY S6)', () => {
+  const pref = (id: string, ts: number, value: string, kind: MemoryEvent['kind'] = 'preference') =>
+    row(id, kind, { ts, pref: { ...gym, value } })
+  const side = (
+    hash: string,
+    event: MemoryEvent | null,
+    status: StateSide['status'] = 'active',
+    ts = event?.ts ?? 0
+  ): StateSide => ({ hash, ts, status, event })
+  const here = side('h-here', pref('p0', 100, 'starts 07:00'))
+
+  it("an older MEW's page holding the rule this device holds is rewritten in place", () => {
+    /* written after the rule was told, as every mirror write was */
+    const older = pref('brain-p', 150, 'starts 07:00')
+    expect(planMigrate(here, { older, at: 150 })).toEqual({ do: 'push' })
+  })
+
+  it("an older MEW's page with another value: the newer wins, and a tie stays here", () => {
+    const told = pref('brain-p', 200, 'starts 08:00')
+    expect(planMigrate(here, { older: told, at: 200 })).toEqual({
+      do: 'adopt',
+      event: told,
+      at: 200,
+    })
+    expect(planMigrate(here, { older: { ...told, ts: 100 }, at: 100 })).toEqual({ do: 'push' })
+    expect(planMigrate(here, { older: { ...told, ts: 50 }, at: 50 })).toEqual({ do: 'push' })
+  })
+
+  it('a forget made here after the page was written still wins', () => {
+    const forgot = side('h-gone', pref('f0', 300, '', 'forgotten_pref'), 'retired')
+    expect(planMigrate(forgot, { older: pref('brain-p', 150, 'starts 07:00'), at: 150 })).toEqual({
+      do: 'push',
+    })
+    /* told in the brain after that forget: the brain's is the newer */
+    const later = pref('brain-p', 400, 'starts 07:00')
+    expect(planMigrate(forgot, { older: later, at: 400 })).toEqual({
+      do: 'adopt',
+      event: later,
+      at: 400,
+    })
+  })
+
+  it('a rule only the brain holds is taken', () => {
+    const only = pref('brain-p', 150, 'starts 09:00')
+    expect(planMigrate(null, { older: only, at: 150 })).toEqual({
+      do: 'adopt',
+      event: only,
+      at: 150,
+    })
+  })
+
+  it('a "let go" page: newer than the rule here it lets go of it, older it is rewritten', () => {
+    expect(planMigrate(here, { older: null, at: 200 })).toEqual({
+      do: 'adopt',
+      event: null,
+      at: 200,
+    })
+    expect(planMigrate(here, { older: null, at: 50 })).toEqual({ do: 'push' })
+    const forgot = side('h-gone', pref('f0', 300, '', 'forgotten_pref'), 'retired')
+    expect(planMigrate(forgot, { older: null, at: 50 })).toEqual({ do: 'push' })
+    /* a rule this device never held: nothing to take */
+    expect(planMigrate(null, { older: null, at: 50 })).toEqual({ do: 'nothing' })
+  })
+
+  it("a page in this build's format is a reconcile with no base", () => {
+    const moved = side('h-here', pref('p0', 100, 'starts 07:00'))
+    expect(planMigrate(here, { page: moved, updatedAt: '2026-06-10T12:00:00.000Z' })).toEqual({
+      do: 'settle',
+    })
+    const newer = side('h-brain', pref('p1', 200, 'starts 08:00'))
+    expect(planMigrate(here, { page: newer, updatedAt: '2026-06-10T12:00:00.000Z' })).toEqual({
+      do: 'adopt',
+      event: newer.event,
+      at: 200,
+    })
+  })
+
+  it('a page that does not read is held', () => {
+    expect(planMigrate(here, { unreadable: true })).toEqual({ do: 'hold' })
   })
 })

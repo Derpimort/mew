@@ -117,10 +117,18 @@ import type { NudgeInstance } from '../domain/nudges/library'
 import { coalesceNudges } from '../domain/nudges/queue'
 import { NEW_CALENDAR_DEFAULTS } from '../domain/project'
 import { createDexieStorage, type StoragePort } from '../adapters/storage'
-import { brainRecordsOn, createBrainSync, type BrainAdoption } from './brainSync'
+import {
+  brainRecordsOn,
+  brainRecordsStatus,
+  brainRecordsWanted,
+  createBrainSync,
+  setBrainRecords,
+  type BrainAdoption,
+  type BrainMove,
+} from './brainSync'
 import { createGbrainHttp } from '../adapters/brain/gbrainHttp'
 import type { BrainPort } from '../adapters/brain/types'
-import type { BrainSyncStore, ChatDigest } from '../adapters/brain/syncStore'
+import type { BrainSyncStore, ChatDigest, KeptRule } from '../adapters/brain/syncStore'
 import { LEGACY_DIGESTS_MARKER } from '../adapters/storage-port'
 import {
   type BlockEventKind,
@@ -191,9 +199,11 @@ import {
   onUpdateReady,
   readBackup,
   registerCloseFlush,
+  safetyBackupPath,
   setCaptureHotkey,
   updateTray,
   writeBackup,
+  writeSafetyBackup,
 } from '../adapters/desktop'
 import { trayShape, type TrayShape } from '../domain/tray'
 import {
@@ -359,7 +369,26 @@ const records = createBrainSync({
   now: () => Date.now(),
   onClose: registerCloseFlush,
   adopt: (batch) => useMew.getState().adoptBrainRecords(batch),
+  /* MEMORY S6: the way back, kept before the move sends anything */
+  safetyBackup: () => writeSafetyBackup(() => storage.exportJson()),
+  movedIn: (move) => useMew.getState().brainMovedIn(move),
 })
+
+/* MEMORY S6: the two answers to the once-only ask about your own gbrain */
+const BRAIN_RECORDS_YES = 'brain-records-yes'
+const BRAIN_RECORDS_HERE = 'brain-records-here'
+
+/** The one receipt line of the move (MEMORY S6). */
+function movedInLine({ rules, days }: BrainMove): string {
+  const what = [
+    rules ? `${rules} rule${rules === 1 ? '' : 's'}` : '',
+    days ? `${days} page${days === 1 ? '' : 's'} of history` : '',
+  ].filter(Boolean)
+  const kept = isTauri()
+    ? ` A copy from before the move is in ${safetyBackupPath()}; switch this off anytime in Settings.`
+    : ' Switch this off anytime in Settings.'
+  return `Your memory now lives in your brain${what.length ? `: ${what.join(' and ')}` : ''}. Every change is saved here first and reaches your brain as soon as it answers.${kept}`
+}
 /** the same truth for UI selectors: Settings health must render the EFFECTIVE
     brain (sidecar included), never the bare toggle — a running or dead sidecar
     must not look "Off" (#249). Reactive through useMew: brainSidecar ticks on
@@ -760,6 +789,17 @@ export interface MewState {
   /** MEMORY S4: what a reconcile took from the brain, already saved on the
       device, joins memory; one receipt line offers "undo that". */
   adoptBrainRecords(batch: BrainAdoption): void
+  /** MEMORY S6: the move's one receipt; it takes the place of the answer to
+      "keep it in my brain" when that answer is still waiting for it. */
+  brainMovedIn(move: BrainMove): void
+  /** MEMORY S6: the rules a delete in the brain let go here, with the rows
+      each had, for the memory console to offer back (none while brain
+      records are off). */
+  keptRules(): Promise<KeptRule[]>
+  /** MEMORY S6: bring back a rule let go by a delete in the brain, one undo
+      step: a standing rule is told again; a learned rule is confirmed again
+      and its "not learning" entry lifted. */
+  bringBackRule(rule: { pref?: PrefPayload; rule?: LearnedRule }): void
   /** Set the ranked priorities (PLANNER slice 2), first first: one set per
       rank that changes, an entry left out is let go, one undo step. The memory
       console's reorder handles call it. */
@@ -1977,6 +2017,37 @@ export const useMew = create<MewState>((set, get) => {
     void brain.ingest(blockEventPage(b, kind, b.dayKey, atMin, known))
   }
 
+  /* MEMORY S6: with your own gbrain, MEW asks once whether the brain keeps
+     its memory, since memory would then leave this device. The built-in
+     brain needs no ask: it runs on this machine. */
+  /* the answer to "keep it in my brain", until the move's receipt takes its
+     place (one line, not two) */
+  let yesLine: string | null = null
+
+  function maybeAskBrainRecords() {
+    const s = get()
+    if (!s.hydrated || !s.settings.brainEnabled) return
+    if (s.settings.brainRecords !== undefined || s.settings.brainRecordsAsked) return
+    get().updateSettings({ brainRecordsAsked: true })
+    post([
+      choicesMsg(
+        'Shall your gbrain be where I keep my memory? Every change is saved here first and reaches it as soon as it answers, and you can switch this anytime in Settings.',
+        [
+          {
+            id: BRAIN_RECORDS_YES,
+            label: 'keep it in my brain',
+            reply: 'keep my memory in my brain',
+          },
+          {
+            id: BRAIN_RECORDS_HERE,
+            label: 'keep it on this device',
+            reply: 'keep my memory on this device',
+          },
+        ]
+      ),
+    ])
+  }
+
   /** Replay what the effective brain missed — fire-and-forget, off-gated,
       never blocks the UI. Hydration-gated too: claiming over an unloaded
       memory would mark events as offered that were never even seen. Only
@@ -2071,6 +2142,8 @@ export const useMew = create<MewState>((set, get) => {
   let earlierChatPending: Promise<number> | null = null
   async function condenseOldChat(): Promise<void> {
     if (condenseInFlight || !brainOn()) return
+    /* MEMORY S6: until the brain is where memory is kept, chat stays whole */
+    if (brainRecordsOn() && brainRecordsStatus()?.phase !== 'kept') return
     condenseInFlight = true
     try {
       const todayKey = dayKey(new Date(get().nowMs))
@@ -7768,6 +7841,7 @@ export const useMew = create<MewState>((set, get) => {
       /* a brain already on at boot (persisted Settings opt-in, or a sidecar
          adopted before memory loaded) gets its offer now that memory exists */
       maybeBackfillBrain()
+      maybeAskBrainRecords()
       /* nobody waits on hydrate to paint (App fires and forgets it); a caller
          that does (a test, a restore) gets the reader in too */
       await reader
@@ -8312,6 +8386,19 @@ export const useMew = create<MewState>((set, get) => {
       }))
       const updated = get().chat.find((m) => m.id === msgId)
       if (updated) persistChat([updated]) // delta putChat, same as resolveNudge
+      /* MEMORY S6: the answer to the once-only ask about your own gbrain */
+      if (choice.id === BRAIN_RECORDS_YES || choice.id === BRAIN_RECORDS_HERE) {
+        const yes = choice.id === BRAIN_RECORDS_YES
+        get().updateSettings({ brainRecords: yes })
+        const answer = mewMsg(
+          yes
+            ? 'Done: your brain keeps my memory from now on, and every change is saved here first.'
+            : 'Done: my memory stays on this device. Switch it to your brain anytime in Settings.'
+        )
+        yesLine = yes ? answer.id : null
+        post([answer])
+        return
+      }
       /* a drift drop chip (#12) re-runs its exactness guard with the pick's own
          clock: "remove the Groceries today at 14:00", offered Tuesday and picked
          after midnight, means Wednesday's Groceries now. It speaks only while it
@@ -9486,6 +9573,27 @@ export const useMew = create<MewState>((set, get) => {
       persistDeleteMemory(drop)
       markUndoLeft()
     },
+    keptRules() {
+      return records.kept().catch(() => [])
+    },
+    bringBackRule({ pref, rule }) {
+      if (!pref && !rule) return
+      snapshotForUndo()
+      if (pref) execRemember(pref)
+      if (rule) {
+        const drop = get()
+          .memory.filter((e) => e.kind === 'dismissed_rule' && e.rule?.match === rule.match)
+          .map((e) => e.id)
+        if (drop.length) {
+          const gone = new Set(drop)
+          set((s) => ({ memory: s.memory.filter((e) => !gone.has(e.id)) }))
+          persistDeleteMemory(drop)
+        }
+        logMemory({ kind: 'learned_rule', dayKey: dayKey(new Date(get().nowMs)), rule })
+        if (brainOn() && !brainRecordsOn()) void brain.ingest(learnedRulePage(rule))
+      }
+      markUndoLeft()
+    },
     saveStandingPref(pref) {
       /* the same remember path a typed rule takes (append + mirror to brain);
          the console re-renders from memory, so no chat confirmation is posted. */
@@ -9516,7 +9624,7 @@ export const useMew = create<MewState>((set, get) => {
       applyPriorityOrder(want, `priorities: ${want.join(', ')}`)
       markUndoLeft()
     },
-    adoptBrainRecords({ put, del, receipt, notes }) {
+    adoptBrainRecords({ put, del, stamp, receipt, notes }) {
       /* MEMORY S4: the rows are already on the device (the reconcile wrote
          them in one transaction), so this shows them. A change the owner can
          see is undoable like the forget above: snapshot before, mark after,
@@ -9536,9 +9644,24 @@ export const useMew = create<MewState>((set, get) => {
         set({ memory })
         if (receipt) markUndoLeft()
       }
+      if (stamp?.ids.length) {
+        const ids = new Set(stamp.ids)
+        set((s) => ({
+          memory: s.memory.map((e) => (ids.has(e.id) && !e.by ? { ...e, by: stamp.by } : e)),
+        }))
+      }
       if (receipt)
         msgs.push(choicesMsg(receipt, [{ id: 'undo', label: 'undo that', reply: 'undo that' }]))
       if (msgs.length) post(msgs)
+    },
+    brainMovedIn(move) {
+      const line = movedInLine(move)
+      const answer = yesLine ? get().chat.find((m) => m.id === yesLine) : undefined
+      yesLine = null
+      if (!answer) return post([mewMsg(line)])
+      const updated = { ...answer, body: line }
+      set((s) => ({ chat: s.chat.map((m) => (m.id === answer.id ? updated : m)) }))
+      persistChat([updated])
     },
 
     /* ── weekly review (#346) ──────────────────────────────────────────
@@ -9745,7 +9868,8 @@ export const useMew = create<MewState>((set, get) => {
         /* #15: the connect re-reads the brain's rulebook, and that read replays
            whatever the owner told MEW while it was away (once, idempotently) */
         refreshBrainPrefs(true)
-      }
+        maybeAskBrainRecords()
+      } else if ('brainRecords' in patch) refreshBrainPrefs(true)
     },
 
     async applyCaptureHotkey(accel) {
@@ -9801,11 +9925,21 @@ export const useMew = create<MewState>((set, get) => {
       await storage.importJson(json)
       await get().hydrate()
       /* MEMORY S3: the brain gets the restored copy as new; nothing is retired */
-      if (brainRecordsOn()) await records.restored().catch(() => {})
+      const kept = brainRecordsOn()
+      if (kept) await records.restored().catch(() => {})
       get().tick()
+      /* MEMORY S6: where the brain keeps memory, say where its pages stand */
+      const status = kept ? brainRecordsStatus() : null
+      const brain = !status
+        ? ''
+        : status.phase === 'read-only'
+          ? ` Your brain holds memory from a newer MEW, so I keep this restore here until this app updates.`
+          : status.phase === 'kept' && status.waiting === 0
+            ? ` Your brain's pages for these records now match this backup.`
+            : ` Your brain's pages for these records follow as soon as it answers.`
       post([
         mewMsg(
-          `Restored — the week, captures, chat, and memory are back. Keys stay per-device; check Settings if the brain needs one.`
+          `Restored — the week, captures, chat, and memory are back.${brain} Keys stay per-device; check Settings if the brain needs one.`
         ),
       ])
     },
@@ -10241,7 +10375,11 @@ export const useMew = create<MewState>((set, get) => {
 })
 /* the outbox boots once memory has loaded, and sends what waited whenever
    the brain comes back or changes */
-useMew.subscribe(() => records.observe())
+useMew.subscribe(() => {
+  /* MEMORY S6: the switch follows its setting */
+  setBrainRecords(brainRecordsWanted(useMew.getState().settings, isTauri()))
+  records.observe()
+})
 
 /** The store's tool executor, the same one every chat turn uses: every tool
     a model can call, wired to the store's one mutation path, the undo snapshot

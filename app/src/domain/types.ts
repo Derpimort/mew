@@ -398,6 +398,10 @@ export interface MemoryEvent {
   /* the confirmed/dismissed learned rule (kind:'learned_rule'|'dismissed_rule',
      #327). A dismissal carries only `match`; a confirmation the full rule. */
   rule?: LearnedRule
+  /** a dismissal MEW made because a delete in the brain let the rule go
+      (MEMORY S4), not the owner's own "not a rule". It travels with the row,
+      so a restore onto another machine still reads it as the brain's */
+  letGo?: true
   /* weekly_summary payload */
   summary?: {
     completed: number
@@ -538,6 +542,13 @@ export interface Settings {
   /** Recall scope: MEW's own pages only (default) or the whole shared brain
       — strictly opt-in; whole-brain in a calendar is noise until it isn't. */
   brainScope: 'mew' | 'all'
+  /** MEMORY S6: the brain is where MEW keeps its memory (every change saved
+      on this device first). Unset: on with the desktop's built-in brain;
+      with your own gbrain MEW asks once, since memory would then leave this
+      device. Off: the copy on this device is the record. */
+  brainRecords?: boolean
+  /** MEMORY S6: MEW has asked once whether your own gbrain keeps its memory */
+  brainRecordsAsked?: boolean
   /** Backfill ledger (#249), machine state like dismissedEvents — not a
       preference. Per-brain watermark: the newest event ts that brain has
       already been OFFERED (live dispatch or replay), keyed by
