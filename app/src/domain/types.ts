@@ -615,6 +615,8 @@ export interface ScheduleIntent {
     | 'remember'
     | 'forget'
     | 'priorities'
+    | 'fit'
+    | 'budgets'
     | 'chat'
     | 'insights'
     | 'list'
@@ -707,6 +709,12 @@ export interface ScheduleIntent {
     | { op: 'set'; order: string[] }
     | { op: 'show' }
     | { op: 'move'; match: string; to: number | 'last'; named?: boolean }
+  /** fit (PLANNER slice 3): does this day (0–13 days out) hold what the
+      owner's rules ask of it — read-only */
+  fit?: { dayOffset: number }
+  /** budgets (PLANNER slice 3): how the week stands against one budget (by
+      its match) or all of them — read-only */
+  budgets?: { about?: string }
   /** list: which day(s) to itemize (a 0–13 day offset, or the whole week) and
       an optional tag filter (#333) — read-only, mutates nothing. */
   list?: { day: number | 'week'; tag?: Tag }
