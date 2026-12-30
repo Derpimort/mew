@@ -313,7 +313,7 @@ describe('#117 — the evening, said the way people say it', () => {
     await settle()
     expect(at('writing')).toEqual([[TODAY, 22 * 60, 24 * 60]])
     expect(lastMew()).toBe(
-      'writing is held today 22:00–midnight (runs 90 min past your usual 22:30), and tomorrow 9:30–11:30 is the other option (the nearest day with room).'
+      'writing is held today 22:00–midnight (runs 1h 30m past your usual 22:30), and tomorrow 9:30–11:30 is the other option (the nearest day with room).'
     )
     expect(
       chipMsgs()

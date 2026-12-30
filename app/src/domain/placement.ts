@@ -32,6 +32,7 @@ import { scoreSlots, type SlotCandidate, type SlotQuery } from './scheduler'
 import { dayInWords, dayWord, fmtTime, fromDayKey, snapStart } from './time'
 import { conflictsWith, freeWindows, isAllDay, isBackground, isFixedTime } from './week'
 import { rankFor } from './plannerTerms'
+import { spanText } from './ledger'
 
 const DAY_MIN = 24 * 60
 /** the other-day tier looks this many days past the asked day */
@@ -126,7 +127,7 @@ export function pastHoursNote(
     text:
       startMin >= hours.endMin
         ? `past your usual ${fmtTime(hours.endMin)}`
-        : `runs ${over} min past your usual ${fmtTime(hours.endMin)}`,
+        : `runs ${spanText(over)} past your usual ${fmtTime(hours.endMin)}`,
     minutes: over,
   }
 }

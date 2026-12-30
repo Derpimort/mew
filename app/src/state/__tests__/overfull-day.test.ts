@@ -233,7 +233,7 @@ describe('task 101 — the three Friday asks land by the order of choices', () =
     /* the late slot is the offer, never the act: Friday past the day's end */
     const review = mew().find((m) => m.body.startsWith('budget review is held'))!.body
     expect(review).toMatch(
-      /and Friday 21:15–23:15 is the other option \(runs 75 min past your usual 22:00; after your 16:45 stop\)\.$/
+      /and Friday 21:15–23:15 is the other option \(runs 1h 15m past your usual 22:00; after your 16:45 stop\)\.$/
     )
   })
 })
@@ -327,7 +327,7 @@ describe('task 101 — a bend is always said', () => {
     await say('plan friday: paperwork 3h')
     const line = mew().find((m) => m.body.includes('is held for paperwork'))!.body
     expect(line).toMatch(
-      /Friday 20:30–23:30 is held for paperwork \(your standing rule\) — runs 90 min past your usual 22:00/
+      /Friday 20:30–23:30 is held for paperwork \(your standing rule\) — runs 1h 30m past your usual 22:00/
     )
   })
 })
