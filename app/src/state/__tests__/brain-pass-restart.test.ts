@@ -150,7 +150,8 @@ function install(initial: MemoryEvent[]) {
       return true
     },
     mergeSummaries: async (week, events) => {
-      const inWeek = (e: MemoryEvent) => e.kind === 'weekly_summary' && isoWeekKey(e.dayKey) === week
+      const inWeek = (e: MemoryEvent) =>
+        e.kind === 'weekly_summary' && isoWeekKey(e.dayKey) === week
       memory = [...memory.filter((e) => !inWeek(e)), ...events]
       await at.pass('week', week)
       return true
