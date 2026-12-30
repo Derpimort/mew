@@ -57,12 +57,12 @@ test.describe("Task 144 — the keyless floor's line reads, cut off", () => {
     offline = false
     const before = fetched
     const loaded = page.waitForEvent('load')
-    await reloadOffer(page).getByRole('button', { name: 'reload mew' }).click()
+    await reloadOffer(page).getByRole('button', { name: 'reload MEW' }).click()
     await loaded
     await expect(page.locator('.nx-count')).toBeVisible({ timeout: 15_000 })
     await expect(page.locator('[aria-label="MEW loading"]')).toHaveCount(0, { timeout: 15_000 })
     await expect(page.locator('.ob-scrim')).toHaveCount(0)
-    await expect(reloadOffer(page)).toContainText('✓ reload mew')
+    await expect(reloadOffer(page)).toContainText('✓ reload MEW')
     expect(fetched).toBe(before + 1)
 
     /* the same line now reads in full: both blocks are held */
