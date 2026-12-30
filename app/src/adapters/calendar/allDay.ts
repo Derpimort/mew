@@ -9,6 +9,7 @@
    first-day clamp. */
 
 import { addDaysKey } from '../../domain/time'
+import { MORNING_PIECE } from '../../domain/calendarLinks'
 
 /** The wire fields for an all-day entry covering firstKey … lastKey (inclusive). */
 export function allDaySpan(
@@ -41,9 +42,9 @@ export function midnightSpan(
   return { firstKey: start.dayKey, lastKey: addDaysKey(end.dayKey, -1) }
 }
 
-/** The id a timed span's next-morning piece takes: its event's own, marked,
-    so each pull finds the same piece again and the two never fold together. */
-export const MORNING_PIECE = '~morning'
+/* The id a timed span's next-morning piece takes (domain/calendarLinks.ts,
+   where a delete reads it too) */
+export { MORNING_PIECE }
 
 /** The days a timed span holds, as wire pieces (task 82). Its own day from its
     start; a span that runs into the next day holds its evening to 24:00 and

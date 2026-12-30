@@ -317,7 +317,7 @@ import {
   type Placement,
 } from '../domain/placement'
 import { orderGivesWay, orderKeptText } from '../domain/plannerTerms'
-import { linkKeys } from '../domain/calendarLinks'
+import { linkKeys, wholeEvents } from '../domain/calendarLinks'
 import { planAcross, type PlanItem } from '../domain/planAcross'
 import type { ReplyPreviewCtx } from '../domain/replyPreview'
 import { createNotifier, type NotifyActionId } from '../adapters/notify'
@@ -2906,9 +2906,10 @@ export const useMew = create<MewState>((set, get) => {
   let cardWaits = 0
   /* tombstone imported events the user deleted or took ownership of (moved/
      edited) — a re-sync (mergePull reads dismissedEvents) won't resurrect them. */
-  const dismissExternal = (blocks: Block[]) => {
+  const dismissExternal = (blocks: Block[]) =>
     /* every copy of the meeting (#80): one on two calendars stays taken over whole */
-    const keys = blocks.flatMap((b) => linkKeys(b.external))
+    dismissKeys(blocks.flatMap((b) => linkKeys(b.external)))
+  const dismissKeys = (keys: string[]) => {
     if (!keys.length) return
     const cur = get().settings
     const next = {
@@ -7245,7 +7246,12 @@ export const useMew = create<MewState>((set, get) => {
       so "undo that" restores the block AND its mew. Runs outside a chat turn. */
   function removeBlocksConfirmed(ids: string[]): void {
     const s = get()
-    const targets = s.blocks.filter((b) => ids.includes(b.id))
+    /* an overnight event goes whole: both its pieces (task 82) */
+    const whole = wholeEvents(
+      s.blocks,
+      s.blocks.filter((b) => ids.includes(b.id))
+    )
+    const targets = whole.blocks
     if (!targets.length) return
     snapshotForUndo()
     const todayKey = dayKey(new Date(s.nowMs))
@@ -7269,7 +7275,7 @@ export const useMew = create<MewState>((set, get) => {
         dropEv.add(ev.id)
       }
     }
-    const keep = new Set(ids)
+    const keep = new Set(targets.map((b) => b.id))
     const kept = s.blocks.filter((b) => !keep.has(b.id))
     set({
       blocks: kept,
@@ -7279,7 +7285,7 @@ export const useMew = create<MewState>((set, get) => {
     persistBlocks(kept)
     if (dropEv.size) persistDeleteMemory([...dropEv])
     markUndoLeft()
-    dismissExternal(targets) // an external we deleted stays gone across a re-sync
+    dismissKeys(whole.keys) // an external we deleted stays gone across a re-sync
     if (targets.some((b) => b.id === get().lastReferent?.blockId)) clearReferent()
     const names = targets
       .map(
@@ -9745,6 +9751,12 @@ export const useMew = create<MewState>((set, get) => {
       candidates = []
       if (scope === 'series') wholeSeries = true
     }
+    /* an overnight event's two pieces are one thing to ask about, and the
+       delete takes it whole (task 82): each event is named once */
+    candidates = candidates.filter(
+      (b, i) => !candidates.slice(0, i).some((a) => wholeEvents([a, b], [a]).blocks.includes(b))
+    )
+    if (!matches.length && candidates.length === 1) [matches, candidates] = [candidates, []]
     /* several share the title and nothing singled one out — name them with
        their times and ask, rather than dropping a block they didn't mean */
     if (!matches.length && candidates.length > 1) {
@@ -9865,14 +9877,17 @@ export const useMew = create<MewState>((set, get) => {
 
   /** Take `removed` off the week and say what went: a remove's last step, and
       the which-block ask's named chip (task 138) */
-  function dropBlocks(removed: Block[], wholeSeries: boolean, todayKey: string): string {
+  function dropBlocks(named: Block[], wholeSeries: boolean, todayKey: string): string {
     const s = get()
+    /* an overnight event goes whole: both its pieces (task 82) */
+    const whole = wholeEvents(s.blocks, named)
+    const removed = whole.blocks
     /* the touched block is gone — a dangling "it" would resolve to nothing, so
        clear it (subsequent "it" then asks, never guesses) (#320) */
     if (removed.some((b) => b.id === s.lastReferent?.blockId)) clearReferent()
     /* imported events CAN be removed now — tombstone them so a re-sync won't
        resurrect them; everything else just deletes */
-    dismissExternal(removed)
+    dismissKeys(whole.keys)
     const keep = new Set(removed.map((b) => b.id))
     const kept = endSeries(
       s.blocks.filter((b) => !keep.has(b.id)),
@@ -10284,7 +10299,11 @@ export const useMew = create<MewState>((set, get) => {
     /* slice 1b: a calendar event the owner moved became MEW's own copy and its
        source was tombstoned; undo brings the event back, so the next sync keeps
        reading it from the calendar again */
-    liftTombstones(snap.blocks.flatMap((b) => linkKeys(b.external)))
+    liftTombstones([
+      ...snap.blocks.flatMap((b) => linkKeys(b.external)),
+      /* a deleted overnight event comes back whole: both pieces (task 82) */
+      ...wholeEvents(snap.blocks, removed).keys,
+    ])
     if (snap.captures.length) persistCaptures(snap.captures)
     persistDeleteCaptures(addedCaptureIds)
     /* a when-&-where offer for a capture the undo took back is withdrawn */
@@ -10824,7 +10843,9 @@ export const useMew = create<MewState>((set, get) => {
     guardUntilMin: null,
     guardDayKey: null,
     queuedNudges: [],
-    lastTickDay: dayKey(new Date()),
+    /* the day the ticks read (?d= and ?t= included), so the forwards-only
+       rollover compares one clock with itself (task 82) */
+    lastTickDay: dayKey(new Date(nowFn())),
 
     googlePicker: null,
     connecting: false,

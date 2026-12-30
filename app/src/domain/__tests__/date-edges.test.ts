@@ -12,6 +12,7 @@ import { comingWeekKey, dayKey, minOfDay, weekKey } from '../time'
 import { liveNow } from '../liveNow'
 import { placementLabel } from '../placement'
 import { dayLine, spokenDay } from '../../ui/components/dialDay'
+import { cellLabel, monthLabel } from '../../ui/components/dayPickerKeys'
 import type { Block } from '../types'
 
 /** run a describe's rows on `tz`'s wall clock, the process zone put back after */
@@ -186,7 +187,7 @@ describe.each(['America/New_York', 'America/Los_Angeles'])(
   }
 )
 
-describe('the dial’s date line uses one locale', () => {
+describe('the dial and the day picker use one locale', () => {
   it('weekday and date are both MEW’s words, whatever the device’s locale', () => {
     const german = vi
       .spyOn(Date.prototype, 'toLocaleDateString')
@@ -194,6 +195,19 @@ describe('the dial’s date line uses one locale', () => {
     try {
       expect(dayLine('2026-09-16')).toBe('Wed · Sep 16')
       expect(spokenDay('2026-09-18')).toBe('Friday, September 18')
+    } finally {
+      german.mockRestore()
+    }
+  })
+
+  it('the picker’s heading and its cells read in MEW’s words under its English weekday heads', () => {
+    const german = vi
+      .spyOn(Date.prototype, 'toLocaleDateString')
+      .mockImplementation(() => 'Mittwoch, 16. Dezember 2026')
+    try {
+      expect(monthLabel('2026-12-16')).toBe('December 2026')
+      expect(cellLabel('2026-12-16')).toBe('Wednesday, December 16, 2026')
+      expect(cellLabel('2027-01-01')).toBe('Friday, January 1, 2027')
     } finally {
       german.mockRestore()
     }

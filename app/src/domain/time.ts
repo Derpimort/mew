@@ -164,6 +164,11 @@ export function dayInWords(key: string, todayKey: string): string {
 export function fmtLongDate(d: Date): string {
   return `${DOW_LONG[d.getDay()]}, ${MON_LONG[d.getMonth()]} ${d.getDate()}`
 }
+/** "September 2026": a month and its year, in MEW's words */
+export function fmtMonthYear(key: string): string {
+  const d = fromDayKey(key)
+  return `${MON_LONG[d.getMonth()]} ${d.getFullYear()}`
+}
 
 export function hoursLabel(totalMin: number): string {
   const h = totalMin / 60
