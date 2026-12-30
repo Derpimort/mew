@@ -2441,8 +2441,10 @@ const keyKept = (what: string, from = 'chat') =>
 const SIGN_IN_WHAT = 'a Claude sign-in token, which belongs to Claude Code'
 /* task 234: the same hold at the doors that store typed text outside chat
    (quick capture, the inbox's box, a rule's text). Each answers on its own
-   line in place, and the same text entered again at that door goes in as
-   typed, as "send it as typed" sends it */
+   line in place, and the same text entered again in the same place goes in
+   as typed, as "send it as typed" sends it. The place is the one the line
+   names: both inbox doors are "your inbox", so the second entry may come
+   through either. An inbox door reads the line as typed, before its cut */
 let doorTyped: string | null = null
 function doorHold(text: string, from: string): string | null {
   const at = `${from}\n${text}`
@@ -12747,10 +12749,11 @@ export const useMew = create<MewState>((set, get) => {
     },
 
     quickCapture(title: string, autoPlace?: boolean) {
-      const clean = title.trim().slice(0, 120) // matches Block.title constraint (#171)
+      const typed = title.trim()
+      const clean = typed.slice(0, 120) // matches Block.title constraint (#171)
       if (!clean)
         return { kind: 'empty' as const, message: 'Nothing to capture yet — type a few words.' }
-      const keyLine = doorHold(clean, 'your inbox')
+      const keyLine = doorHold(typed, 'your inbox') // the line as typed, before the cut
       if (keyLine) return { kind: 'held' as const, message: keyLine }
       const wantPlace = autoPlace ?? get().settings.quickCaptureMode === 'auto-place'
 
@@ -12819,10 +12822,11 @@ export const useMew = create<MewState>((set, get) => {
     },
 
     capture(text, opts) {
-      const clean = text.trim().slice(0, 120) // Block.title constraint (#171)
+      const typed = text.trim()
+      const clean = typed.slice(0, 120) // Block.title constraint (#171)
       if (!clean)
         return { kind: 'empty' as const, message: 'Nothing to capture yet — type a few words.' }
-      const keyLine = doorHold(clean, 'your inbox')
+      const keyLine = doorHold(typed, 'your inbox') // the line as typed, before the cut
       if (keyLine) return { kind: 'held' as const, message: keyLine }
       const item: Capture = {
         id: uid(),
