@@ -835,6 +835,7 @@ const ACTING: Record<string, unknown> = {
   move_relative: { query: 'Paperwork', direction: 'later', amountMin: 30 },
   give_room: { focusClass: 'deep' },
   split_block: { query: 'Paperwork', aroundStartMin: 14 * 60 + 20, aroundEndMin: 14 * 60 + 30 },
+  plan_budget: { title: 'paperwork' },
 }
 const CHANGING = [
   ...new Set((['auto', 'always', 'off'] as const).flatMap((g) => mewTools(g).map((t) => t.name))),
