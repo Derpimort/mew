@@ -251,7 +251,6 @@ vi.mock('../../adapters/desktop', () => {
     {
       ...desktopMock(),
       isTauri: () => h.tauri,
-      setCaptureHotkey: async () => true,
       restoreSnapshotPath: (which: Snapshot = 'restore') => `Documents/MEW/${FILES[which]}`,
       /* one file of each kind, replaced by the next; no disk on the web */
       writeRestoreSnapshot: async (json: string, which = 'restore') => {
@@ -1208,10 +1207,13 @@ describe('MEMORY S6b — the round after the browser check', () => {
     ).toEqual(['user', 'tool', 'mew'])
 
     /* "put it back" is the chip's tap: with something said since, it asks
-       first, counting your own message too */
+       first, counting your own message too. Task 78 (M10) added the memory
+       change: the restore's reconcile adopted the brain's swim page, and
+       "undo that", with no change of the owner's own pending, took that
+       adoption back (it used to decline here) */
     await say('put it back')
     expect(chat().at(-1)!.body).toMatch(
-      /^Putting it back sets aside what changed here since the restore: 3 chat messages\. /
+      /^Putting it back sets aside what changed here since the restore: 3 chat messages and 1 memory change\. /
     )
     expect(memory().some((e) => e.id === 'p-piano')).toBe(true)
     /* and once more confirms, as the ask's own chip does */
