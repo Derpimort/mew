@@ -221,6 +221,8 @@ async function tapWorks(page: Page) {
   await card.getByRole('button', { name: 'close', exact: true }).click()
   await expect(page.locator('.nx-card.center'), "the card's close closes it").toHaveCount(0)
   await page.mouse.move(1, 1)
+  await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur())
+  await expect(page.locator('.focus-row.lit'), 'nothing lit after the tap').toHaveCount(0)
   return at
 }
 /** The tour's answer is on disk (curtain-features.spec.ts's tourSaved): boot()'s "Skip all" is
