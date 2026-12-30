@@ -21,6 +21,7 @@ const KEPT = 'Documents/MEW/mew-backup-kept-2026-12-30.json'
 const forms: Record<keyof typeof backupLines | keyof typeof heldLines, () => string[]> = {
   offer: () => [backupLines.offer('Tuesday')],
   keptAndOffered: () => [backupLines.keptAndOffered(KEPT)],
+  kept: () => [backupLines.kept(KEPT)],
   outOfReachAtStart: () => [backupLines.outOfReachAtStart(PATH)],
   outOfReach: () => [backupLines.outOfReach(PATH, true), backupLines.outOfReach(KEPT, false)],
   stillOutOfReach: () => [

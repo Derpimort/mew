@@ -544,6 +544,11 @@ export interface Settings {
       is open or still owed: mew-backup.json, or the dated copy kept from it.
       Absent ⇒ no offer is open. Machine state, like backupHold. */
   backupOffer?: string
+  /** DS-1 (task 113): the dated copy kept of mew-backup.json after an
+      import answered the offer it was owed to, so a put-back of that import
+      offers the kept copy again. The next import lets it go. Machine state,
+      like backupHold. */
+  backupKept?: string
   /** DS-1 ruling 7 (#291 round 2): the dated copy in Documents/MEW this
       profile writes while mew-backup.json is held, by its file name (the day
       is in it), so a start later that day rewrites that one. It goes with

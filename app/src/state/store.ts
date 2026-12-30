@@ -119,7 +119,6 @@ import {
 } from '../domain/nudges/engine'
 import type { NudgeInstance } from '../domain/nudges/library'
 import { coalesceNudges } from '../domain/nudges/queue'
-import { NEW_CALENDAR_DEFAULTS } from '../domain/project'
 import { createDexieStorage, type StoragePort } from '../adapters/storage'
 import {
   brainRecordsOn,
@@ -222,6 +221,7 @@ import {
   writeBackup,
   writeRestoreSnapshot,
   writeSafetyBackup,
+  type Snapshot,
 } from '../adapters/desktop'
 import { trayShape, type TrayShape } from '../domain/tray'
 import {
@@ -316,7 +316,6 @@ import { createNotifier, type NotifyActionId } from '../adapters/notify'
 import { logger } from '../adapters/logger'
 import {
   adoptOrphanedExternals,
-  dropCalendar,
   healAllDayBlocks,
   mergePull,
   syncWindow,
@@ -324,6 +323,7 @@ import {
 import type { RemoteCalendar } from '../adapters/calendar/types'
 import { ReauthRequiredError } from '../adapters/calendar/types'
 import { BRAIN_LANDED, firstUse, NOT_LOADED, SEED_LANDED } from './firstUse'
+import type { CalendarDeps } from './calendarActions'
 import { lazyBrain, type BrainStack } from './lazyBrain'
 import { trackWrites, writesSettled } from './pendingWrites'
 import { reloadMew, reloadOffer } from './reloadMew'
@@ -336,8 +336,11 @@ import type { OfferDoor } from './backupCare'
 
 /* PERF 1: the calendar's network side (Google, the two-way sync run, the .ics
    reader) and the first-run seed load on first use, each in its own chunk. A
-   caller that finds the module already in goes on in the same turn. */
-const calendarLive = firstUse(() => import('../adapters/calendar/live'), 'runSync')
+   caller that finds the module already in goes on in the same turn. PERF 7:
+   the calendar and settings actions' bodies ride the calendar chunk
+   (calendarChunk.ts). */
+const calendarLive = firstUse(() => import('./calendarChunk'), 'runSync')
+type CalendarChunk = typeof import('./calendarChunk')
 const firstRunSeed = firstUse(() => import('./seed'), 'seed')
 /* the backup chunk (state/backupCare): what MEW says about this device's
    copy and its backups, Settings' restore picker, a held backup's dated copy
@@ -390,6 +393,13 @@ const log = logger.withContext('store')
 let heldBackup: string | null = null
 /* an import re-hydrates with the file's own settings; its start is no start */
 let importing = false
+/* task 141: an import committed that no hydrate has shown yet. Only then
+   does landing it load the tables: a start has just loaded them, and a
+   live session's minute retry would load the disk over the owner's edits
+   whose writes are still waiting. It is set once the commit is known (the
+   import answered, or the put-back's mark says landed), so an import that
+   stopped short leaves it as it was */
+let importUnshown = false
 const LATEST_FILE = 'mew-backup.json'
 const fileOf = (where: string) => where.slice(where.lastIndexOf('/') + 1)
 /* the door posts its own lines; the store hands in its poster once it exists.
@@ -456,13 +466,21 @@ function storageNudge(written: string | null): ChatMessage {
 }
 
 /** Machine state in settings (seedPrint, backupHold, backupOffer,
-    backupDated): set in the store and on disk before the caller goes on, so
+    backupKept, backupDated): set in the store and on disk before the caller goes on, so
     the export that follows carries it. */
 async function saveMachineSettings(
-  patch: Partial<Pick<Settings, 'seedPrint' | 'backupHold' | 'backupOffer' | 'backupDated'>>
+  patch: Partial<
+    Pick<Settings, 'seedPrint' | 'backupHold' | 'backupOffer' | 'backupKept' | 'backupDated'>
+  >
 ) {
   const settings: Settings = { ...useMew.getState().settings, ...patch }
-  for (const key of ['seedPrint', 'backupHold', 'backupOffer', 'backupDated'] as const)
+  for (const key of [
+    'seedPrint',
+    'backupHold',
+    'backupOffer',
+    'backupKept',
+    'backupDated',
+  ] as const)
     if (key in patch && patch[key] === undefined) delete settings[key]
   useMew.setState({ settings })
   await storage.putSettings(settings)
@@ -471,9 +489,12 @@ async function saveMachineSettings(
 
 /** DS-1: keep mew-backup.json under a dated name, then lift the hold. When an
     offer is open or owed on that file, it points at the copy from then on,
-    and MEW offers it again in one line. 'unread': the file is there and did
-    not open; 'refused': the copy could not be written; 'gone': no backup to
-    keep. Either of the first two leaves the hold as it is. */
+    and MEW offers it again in one line. With no offer on it (an import or
+    "start fresh" answered it), MEW says once where it is kept, and a
+    put-back of that import offers it again (backupKept, task 113). 'unread':
+    the file is there and did not open; 'refused': the copy could not be
+    written; 'gone': no backup to keep. Either of the first two leaves the
+    hold as it is. */
 async function settleKeep(): Promise<'kept' | 'gone' | 'unread' | 'refused'> {
   const offered = useMew.getState().settings.backupOffer === LATEST_FILE
   const json = (offered ? heldBackup : null) ?? (await readBackup())
@@ -489,6 +510,13 @@ async function settleKeep(): Promise<'kept' | 'gone' | 'unread' | 'refused'> {
       backupOffer: fileOf(where),
     })
     await sayBackupLine((l) => restoreNudge(l.keptAndOffered(where)), 'kept as a dated copy')
+  } else if (where) {
+    await saveMachineSettings({
+      backupHold: undefined,
+      backupDated: undefined,
+      backupKept: fileOf(where),
+    })
+    await sayBackupLine((l) => mewMsg(l.kept(where)))
   } else
     await saveMachineSettings({
       backupHold: undefined,
@@ -500,17 +528,74 @@ async function settleKeep(): Promise<'kept' | 'gone' | 'unread' | 'refused'> {
 
 /** DS-1's try at each start, except while a put-back whose import landed
     is still to finish (its mark is there): the start's resume lands it, and
-    that answers the offer, so this start keeps no copy and says no line
-    first. A mark that does not read waits for the next start too (task 118) */
+    the copy owed is kept once the put-back is said (task 113, R1), so this
+    start keeps no copy and says no line first. A mark that does not read
+    waits for the next start too (task 118) */
 async function settleKeepAtStart(): Promise<void> {
   const landed = storage.putBackLanded ? await storage.putBackLanded().catch(() => 'unread') : null
   if (!landed) await settleKeep()
+}
+
+/** DS-1's offer at a start: the backup in Documents/MEW is read and offered,
+    and a tap restores the copy read here. Said at the seeded first start,
+    and (task 153) at a later start that still owes it: one whose backup
+    lines did not arrive said the reload line in its place, and that line's
+    promise is that a reload brings them. Without the shell's calls the disk
+    is held as it is and the next start reads it (PERF 6); a file that is
+    there and does not open is held and tried again at each start. */
+async function offerBackupAtStart(): Promise<void> {
+  if (!(await desktopShellReady())) {
+    await saveMachineSettings({ backupHold: 'keep' })
+    return
+  }
+  const json = await readBackup()
+  if (json === null) {
+    if (await hasBackup()) {
+      await saveMachineSettings({ backupHold: 'keep' })
+      await sayBackupLine((l) => restoreNudge(l.outOfReachAtStart(backupPath()), true))
+    } else await saveMachineSettings({ backupHold: undefined, backupOffer: undefined })
+    return
+  }
+  heldBackup = json
+  const when = (await latestBackupDate()) ?? 'earlier'
+  await sayBackupLine((l) => restoreNudge(l.offer(when)))
+}
+
+/* Task 113: an import is landing, from its write to DS-1's lines, and a
+   put-back's on to its own line, so a copy it keeps is offered after that
+   line (5512). A backup asked for meanwhile (the 30 s timer, the close
+   flush, the outbox's reconcile) is written once it has landed: in between,
+   the store shows an offer and a hold the landing is about to answer, over
+   tables it has already replaced. It waits by being asked again, never by awaiting: the
+   reconcile that asks for one runs inside a put-back's landing, and would
+   wait on itself. This guards every vehicle and door, also one whose
+   settings do not come through restoredSettings (the keys rule, the first
+   guard, covers the ones that do). */
+let importsLanding = 0
+let backupAfterLanding = false
+async function whileLanding<T>(run: () => Promise<T>): Promise<T> {
+  importsLanding++
+  try {
+    return await run()
+  } finally {
+    importsLanding--
+    if (!importsLanding && backupAfterLanding) {
+      backupAfterLanding = false
+      void backupToDisk().catch((err: unknown) =>
+        log.warn('backup/write', { note: 'will retry on the next change' }, err)
+      )
+    }
+  }
 }
 
 /** The backup just written with the week on screen (its display path), or
     null when none was written. */
 async function backupToDisk(): Promise<string | null> {
   if (!isTauri()) return null
+  if (importsLanding) {
+    backupAfterLanding = true
+    return null
+  }
   let settings = useMew.getState().settings
   if (settings.backupHold === 'offer') {
     if (settings.seedPrint && untouchedSeed(settings.seedPrint, useMew.getState())) return null
@@ -676,10 +761,11 @@ const PUT_BACK = 'put-back-'
 const SET_ASIDE = 'set-aside-'
 const BRING_BACK = 'bring-back-'
 /* task 118: MEW's own lines about a put-back carry ids of their own: its
-   end, the step it has waiting, and the chip offered again. A start says
-   each once, and a tap counts none of them as a change since the restore */
+   end, the step it has waiting, the chip offered again, and (task 141) a
+   tap whose copy is out of reach. A start says each once, and a tap counts
+   none of them as a change since the restore */
 const PUT_BACK_LINE = 'putback-'
-const putBackLineId = (which: 'said' | 'wait' | 'again', id: string) =>
+const putBackLineId = (which: 'said' | 'wait' | 'again' | 'unread', id: string) =>
   `${PUT_BACK_LINE}${which}-${id}`
 /** task 132: the tap that moves a series off what it shares time with */
 const SERIES_CLASH = 'series-clash-'
@@ -1221,6 +1307,15 @@ export interface MewState {
   syncing: boolean
   lastSyncAt: number
   syncError: string | null
+  /** PERF 7: the reload line a calendar settings tap got when the calendar
+      chunk was cut off; the Settings calendar card shows it with its chip
+      (as it shows a connect's or a sync's NOT_LOADED.calendarSync). Both
+      settle when the chunk lands. */
+  calendarReload: string | null
+  /** PERF 7 round 3: a Settings calendar tap waits for the calendar chunk.
+      The card's chunk controls wait with it (pressed, aria-busy), so a
+      second tap during the wait starts nothing; they free once it acts. */
+  calendarLanding: boolean
   /** Desktop pause (#25): google needs a fresh sign-in and the browser may
       only open on a deliberate click — Settings shows `reconnect` while true. */
   needsReconnect: boolean
@@ -1437,8 +1532,9 @@ export interface MewState {
   placeCapture(captureId: string): void
   clearScroll(): void
   updateSettings(patch: Partial<Settings>): void
-  cycleVisibility(calId: string, tag: VisibleTag): void
-  cycleDefaultTag(calId: string): void
+  /* PERF 7: these calendar actions settle once the calendar chunk is in */
+  cycleVisibility(calId: string, tag: VisibleTag): Promise<void>
+  cycleDefaultTag(calId: string): Promise<void>
   /** Consume an exported .ics snapshot as external events (re-import updates).
       Resolves once the file is in (the .ics reader loads on first use). */
   importIcs(fileName: string, text: string): Promise<void>
@@ -1457,10 +1553,13 @@ export interface MewState {
   /** The deliberate click that ends a `needsReconnect` pause: interactive
       sign-in, then an immediate catch-up sync. The ONLY silent-path exit. */
   reconnectGoogle(): Promise<void>
-  addGoogleCalendar(cal: RemoteCalendar): void
+  addGoogleCalendar(cal: RemoteCalendar): Promise<void>
   dismissPicker(): void
-  disconnectCalendar(calId: string): void
+  disconnectCalendar(calId: string): Promise<void>
   syncNow(): Promise<void>
+  /** PERF 7: the Settings calendar card asks for the calendar chunk when it
+      opens (a first use), so its taps act in the same turn */
+  warmCalendar(): Promise<void>
   /** Dev/scenario seam (#286): drive an inbound calendar listing through the
       REAL pull path — mergePull diffs it against the week exactly as runSync
       does, then the same rescue-offer pass runs — with no network and no
@@ -2523,7 +2622,24 @@ export const useMew = create<MewState>((set, get) => {
   const writeAllNext = () => {
     rewriteAll = true
   }
+  /* Task 147: the seed's print goes the moment the profile is the owner's,
+     on every platform (DS-1 let it go only in the desktop's backup), so no
+     later change prints the week to ask. Asked once a turn after a block,
+     capture or message of the owner's is saved, from the state that saved
+     it; with no print left it costs nothing. */
+  let seedAsked = false
+  const seedMayGo = () => {
+    if (seedAsked || !get().settings.seedPrint) return
+    seedAsked = true
+    queueMicrotask(() => {
+      seedAsked = false
+      const s = get()
+      if (s.hydrated && s.settings.seedPrint && !untouchedSeed(s.settings.seedPrint, s))
+        void saveMachineSettings({ seedPrint: undefined })
+    })
+  }
   const persistBlocks = (blocks: Block[]) => {
+    seedMayGo()
     const next = new Map(blocks.map((b) => [b.id, frozenBlock(b)]))
     const put = rewriteAll ? blocks : blocks.filter((b) => storedBlocks.get(b.id) !== b)
     const gone = [...storedBlocks.keys(), ...deleteAgain].filter((id) => !next.has(id))
@@ -2536,7 +2652,10 @@ export const useMew = create<MewState>((set, get) => {
         for (const id of gone) deleteAgain.add(id)
       })
   }
-  const persistChat = (msgs: ChatMessage[]) => storage.putChat(msgs).catch(() => {})
+  const persistChat = (msgs: ChatMessage[]) => {
+    if (msgs.some((m) => m.role === 'user')) seedMayGo()
+    return storage.putChat(msgs).catch(() => {})
+  }
   /* with brainRecords on, the outbox writes the rows with their marks; if it
      cannot (its chunk failed to load, its ledger failed), the rows are saved
      the plain way, and the next boot's safety net marks again any page that
@@ -2570,6 +2689,7 @@ export const useMew = create<MewState>((set, get) => {
     storage.putSettings(st).catch(() => {})
   }
   const persistCaptures = (cs: Capture[]) => {
+    seedMayGo()
     if (cs.length) storage.putCaptures(cs).catch(() => {})
   }
   /* undo (#162) may take back a capture a tool jotted this turn — the only path
@@ -2579,6 +2699,95 @@ export const useMew = create<MewState>((set, get) => {
     storage.deleteCaptures(ids).catch(() => {})
   }
   const dismissedSet = () => new Set(get().settings.dismissedEvents ?? [])
+  /* PERF 7: what the calendar and settings actions' bodies (in the calendar
+     chunk, calendarActions.ts) read and write */
+  const calendarDeps: CalendarDeps = {
+    get,
+    set,
+    say: (body) => post([mewMsg(body)]),
+    persistSettings,
+    persistBlocks,
+    dismissedSet,
+    storage,
+  }
+  /** Calls of loadCalendar between their ask and the end of their act, and
+      what waits for them all: the sync a cut-off chunk owed, and a sync
+      that loaded the chunk itself. */
+  let calendarWaiters = 0
+  let afterCalendarActs: (() => void)[] = []
+  /** Settles once every act that waited on the calendar chunk's load has
+      run; at once when none waits. */
+  const calendarActsRun = () =>
+    new Promise<void>((done) => {
+      if (calendarWaiters === 0) done()
+      else afterCalendarActs.push(done)
+    })
+  /** The calendar chunk's load, then `act` (the tap that asked for it).
+      Once it lands, the card's reload line and a connect's or sync's
+      NOT_LOADED line are settled: what they named is in. Callers ask
+      `calendarLive.ready()` first, so a caller that finds the chunk in goes
+      on in the same turn.
+
+      A sync cut off from the chunk runs once it lands, after every act that
+      waited on the same load: it reads the calendars and the matrix those
+      acts leave, so a disconnect's calendar is out of it and a visibility
+      tap's push goes out with it (round 3). */
+  const loadCalendar = async (act?: (chunk: CalendarChunk) => unknown) => {
+    calendarWaiters++
+    try {
+      const chunk = await calendarLive.load()
+      if (!chunk) return null
+      const { calendarReload, syncError } = get()
+      const syncWaited = syncError === NOT_LOADED.calendarSync
+      if (syncWaited) calendarSyncOwed = true
+      if (calendarReload || syncWaited)
+        set({
+          calendarReload: null,
+          ...(syncWaited ? { syncError: null } : {}),
+        })
+      if (act) await act(chunk)
+      return chunk
+    } finally {
+      if (--calendarWaiters === 0) {
+        const waiting = afterCalendarActs
+        afterCalendarActs = []
+        for (const done of waiting) done()
+        /* the sync cut off from the chunk, now that it is in and the taps
+           have acted (the status line reads the last sync that ran, so this
+           one runs to say it) */
+        if (calendarSyncOwed) {
+          calendarSyncOwed = false
+          void get().syncNow()
+        }
+      }
+    }
+  }
+  let calendarSyncOwed = false
+  /** When a calendar sync was last tried, run or cut off: the tick's back-off
+      clock. lastSyncAt is the last sync that ran, which the card shows. */
+  let syncTriedAt = 0
+  /** One of those actions: in the same turn when the chunk is in, else once
+      it loads, ahead of a sync it owed; a load that fails says `missing`
+      (the reload line) and changes nothing: in the chat, or on the Settings
+      calendar card where the tap was (`onCard`). The promise settles once
+      the action has run. */
+  const withCalendar = async (
+    act: (chunk: CalendarChunk) => unknown,
+    missing: string,
+    onCard = false
+  ) => {
+    const ready = calendarLive.ready()
+    if (ready) return void (await act(ready))
+    /* a card tap: the card's controls wait with it (round 3) */
+    if (onCard && cardWaits++ === 0) set({ calendarLanding: true })
+    try {
+      if (await loadCalendar(act)) return
+    } finally {
+      if (onCard && --cardWaits === 0) set({ calendarLanding: false })
+    }
+    return onCard ? set({ calendarReload: missing }) : get().noteNotLoaded(missing)
+  }
+  let cardWaits = 0
   /* tombstone imported events the user deleted or took ownership of (moved/
      edited) — a re-sync (mergePull reads dismissedEvents) won't resurrect them. */
   const dismissExternal = (blocks: Block[]) => {
@@ -2890,19 +3099,39 @@ export const useMew = create<MewState>((set, get) => {
 
   /** A tap on a way back whose copy is on disk and out of reach: the week
       and the copy stay as they are, the chip stays, one line says so. */
-  function snapshotUnread(which: 'restore' | 'put-back') {
-    return sayBackupLine((l) => mewMsg(l.snapshotOutOfReach(restoreSnapshotPath(which))))
+  function snapshotUnread(which: 'restore' | 'put-back', tapId?: string) {
+    /* task 141's tap carries a put-back line's id (task 118), so a later tap
+       counts it as no change since the restore; a copy that does not parse
+       (#291 J2) says it as a chat line, as its own test pins */
+    return sayBackupLine((l) => ({
+      ...mewMsg(l.snapshotOutOfReach(restoreSnapshotPath(which))),
+      ...(tapId ? { id: `${putBackLineId('unread', tapId)}-${uid()}` } : {}),
+    }))
   }
 
   /** PERF 6: a way back MEW could not read stays as it is: the chip, a
-      planned put-back, the copy on disk. A tap says what brings it (the
-      reload line, when the desktop side is not in), and the next tap or the
-      next start reads it again. */
+      planned put-back, the copy on disk. A tap (`tap`: its way back and the
+      file it reads) says what brings it: the reload line when the desktop
+      side is not in, or (task 141) that the copy is out of reach just now,
+      when it is there and does not open, in the backup lines' words
+      (snapshotUnread, as for a copy that does not parse; reviewer-mem m1).
+      The next tap or the next start reads it again. */
   const UNREAD = Symbol('unread')
-  function keptUnread(err: unknown, said = true): typeof UNREAD {
-    if (said && err instanceof Error && err.message === NOT_LOADED.desktop)
+  function keptUnread(err: unknown): typeof UNREAD
+  function keptUnread(
+    err: unknown,
+    tap: { id: string; which: Snapshot }
+  ): typeof UNREAD | Promise<typeof UNREAD>
+  function keptUnread(
+    err: unknown,
+    tap?: { id: string; which: Snapshot }
+  ): typeof UNREAD | Promise<typeof UNREAD> {
+    if (tap && err instanceof Error && err.message === NOT_LOADED.desktop)
       get().noteNotLoaded(NOT_LOADED.desktop)
-    else log.warn('restore/snapshot', { note: 'the way back stays; it is read again' }, err)
+    else {
+      log.warn('restore/snapshot', { note: 'the way back stays; it is read again' }, err)
+      if (tap) return snapshotUnread(tap.which, tap.id).then(() => UNREAD)
+    }
     return UNREAD
   }
 
@@ -2929,42 +3158,48 @@ export const useMew = create<MewState>((set, get) => {
     puttingBack ??= (async () => {
       let landed = false
       try {
-        const snap = await snapshotFor(id, get().restoreSnapshot).catch(keptUnread)
+        const snap = await snapshotFor(id, get().restoreSnapshot).catch((err: unknown) =>
+          keptUnread(err, { id, which: 'restore' })
+        )
         if (snap === UNREAD) return
         if (!snap) return dropPutBackChip(msgId)
         if (snap === 'unread') return snapshotUnread('restore')
         const kept = brainRecordsOn() && snap.times !== null
-        /* DS-1: what an offer still owes, read before the import */
-        const owed = owedNow()
         /* task 110: its import landed before a cut (the mark commits in the
            import's own transaction): the tables are the snapshot's, so it
            is finished from here, with the copy its first tap kept */
         if ((await storage.putBackLanded?.()) === id) {
           landed = true
-          await landImport(owed)
-          return await endPutBack(id, kept)
+          return await whileLanding(async () => {
+            await landImport('put-back')
+            await endPutBack(id, kept)
+          })
         }
         const copy = await keepPutBackCopy(id, snap, confirmed)
         if (!copy) return
         if (kept) await records.planPutBack(id, snap.memory, snap.times!)
-        try {
-          await storage.importJson(snap.json, { putBack: id })
-        } catch (err) {
-          /* a cut can come after the import's commit: its mark tells */
-          if ((await storage.putBackLanded?.().catch(() => null)) !== id) {
-            /* letting the plan go can fail with the import (one database):
-               then the resume's own answer, one line and a try a minute
-               later, lets it go, so the brain's lane runs again */
-            if (kept) await records.dropPutBack().catch((dropErr) => putBackWaits(id, dropErr))
+        await whileLanding(async () => {
+          try {
+            await storage.importJson(snap.json, { putBack: id })
+          } catch (err) {
+            /* a cut can come after the import's commit: its mark tells */
+            if ((await storage.putBackLanded?.().catch(() => null)) !== id) {
+              /* letting the plan go can fail with the import (one database):
+                 then the resume's own answer, one line and a try a minute
+                 later, lets it go, so the brain's lane runs again */
+              if (kept) await records.dropPutBack().catch((dropErr) => putBackWaits(id, dropErr))
+              throw err
+            }
+            landed = true
+            importUnshown = true
+            await landImport('put-back')
             throw err
           }
           landed = true
-          await landImport(owed)
-          throw err
-        }
-        landed = true
-        await landImport(owed, kept ? () => records.putBackImported() : undefined)
-        await endPutBack(id, kept)
+          importUnshown = true
+          await landImport('put-back', kept ? () => records.putBackImported() : undefined)
+          await endPutBack(id, kept)
+        })
       } catch (err) {
         if (!landed) throw err
         putBackWaits(id, err)
@@ -3043,7 +3278,9 @@ export const useMew = create<MewState>((set, get) => {
   /** A tap on "bring it back": what a put-back set aside comes back as a
       restore of that copy, with its own line and its own way back. */
   async function bringBack(msgId: string, id: string) {
-    const snap = await snapshotFor(id, get().putBackSnapshot, 'put-back').catch(keptUnread)
+    const snap = await snapshotFor(id, get().putBackSnapshot, 'put-back').catch((err: unknown) =>
+      keptUnread(err, { id, which: 'put-back' })
+    )
     if (snap === UNREAD) return
     if (!snap) return dropPutBackChip(msgId)
     if (snap === 'unread') return snapshotUnread('put-back')
@@ -3097,9 +3334,12 @@ export const useMew = create<MewState>((set, get) => {
     /* PERF 3: a restore replaces every table whole, a full write; the
        hydrate after it makes the restored rows the base persistBlocks
        compares with */
-    const report = await storage.importJson(json, opts.restore ? { restore: true } : undefined)
-    await landImport(owed)
-    return report
+    return whileLanding(async () => {
+      const report = await storage.importJson(json, opts.restore ? { restore: true } : undefined)
+      importUnshown = true
+      await landImport(owed)
+      return report
+    })
   }
 
   /** DS-1: the label an offer's card takes when an import answers it */
@@ -3112,40 +3352,75 @@ export const useMew = create<MewState>((set, get) => {
     keep: get().settings.backupHold === 'keep',
     dated: get().settings.backupDated,
   })
+  /** DS-1's part in an import that landed: a restore's (a restore, a file,
+      a bring-back), with what was owed before its import, or a put-back's */
+  type Landing = Owed | 'put-back'
   /** What follows an import that landed, the one way it lands (a restore, a
       put-back's tap, and a put-back's resume after a cut): `imported` (the
       brain's put-back mark), then the hydrate and DS-1's lines in a finally
       (task 118), so the screen shows the tables the import landed even when
-      the mark fails, and no offer's hold or card comes back with them.
-      `owed` is read before the import (owedNow). */
-  async function landImport(owed: Owed, imported?: () => Promise<void>) {
+      the mark fails. A restore's `landing` is read before its import
+      (owedNow). Task 141: the hydrate runs only while the import is not on
+      screen yet (importUnshown), so a start and the minute retry run DS-1's
+      lines alone. */
+  function landImport(landing: Landing, imported?: () => Promise<void>): Promise<void> {
+    return whileLanding(() => landTables(landing, imported))
+  }
+  /** an open offer's card in the chat names `file` */
+  const offerOn = (file: string) =>
+    get().chat.some(
+      (m) =>
+        m.nudgeType === 'restore' &&
+        !m.resolved &&
+        !!m.actions?.length &&
+        m.body.includes(backupPath(file))
+    )
+  async function landTables(landing: Landing, imported?: () => Promise<void>) {
     try {
       if (imported) await imported()
     } finally {
-      importing = true
-      try {
-        await get().hydrate()
-      } finally {
-        importing = false
+      if (importUnshown) {
+        importing = true
+        try {
+          await get().hydrate()
+        } finally {
+          importing = false
+        }
       }
-      /* DS-1: a profile brought back by a tap (a restore, a put-back, a
-         file) is the owner's choice, so it answers any offer, and an
-         offer's hold never comes back with it, even in a copy taken while
-         one was open */
-      const hold = owed.keep ? ('keep' as const) : undefined
-      const dated = owed.keep ? owed.dated : undefined
       heldBackup = null
       const machine = get().settings
-      if (
-        machine.backupHold !== hold ||
-        machine.backupOffer !== undefined ||
-        machine.backupDated !== dated
-      )
-        await saveMachineSettings({ backupHold: hold, backupOffer: undefined, backupDated: dated })
-      /* the offer's card a copy brings with it reads as answered too */
-      for (const m of get().chat)
-        if (m.nudgeType === 'restore' && !m.resolved && m.actions?.length)
-          resolveNudge(m.id, OFFER_ANSWERED)
+      if (landing === 'put-back') {
+        /* task 113, R1: the put-back's import brought back this device's
+           own hold and offer from before the restore, where the disk still
+           matches them (putBackDisk). Both are said after the put-back's
+           line (endPutBack) */
+        if (machine.backupKept) await saveMachineSettings({ backupKept: undefined })
+      } else {
+        /* DS-1: a profile brought back by a tap (a restore, a file, a
+           bring-back) is the owner's choice, so it answers any offer, and
+           an offer's hold never comes back with it, even in a copy taken
+           while one was open */
+        const hold = landing.keep ? ('keep' as const) : undefined
+        const dated = landing.keep ? landing.dated : undefined
+        if (
+          machine.backupHold !== hold ||
+          machine.backupOffer !== undefined ||
+          machine.backupKept !== undefined ||
+          machine.backupDated !== dated
+        )
+          await saveMachineSettings({
+            backupHold: hold,
+            backupOffer: undefined,
+            backupKept: undefined,
+            backupDated: dated,
+          })
+      }
+      /* the offer's card a copy brings with it reads as answered too, unless
+         a put-back brought its offer back */
+      if (landing !== 'put-back' || !get().settings.backupOffer)
+        for (const m of get().chat)
+          if (m.nudgeType === 'restore' && !m.resolved && m.actions?.length)
+            resolveNudge(m.id, OFFER_ANSWERED)
     }
   }
 
@@ -3238,13 +3513,26 @@ export const useMew = create<MewState>((set, get) => {
       if (copy === 'unread' && !lines) get().noteNotLoaded(NOT_LOADED.backupLines)
     }
     await storage.putBackSaid?.(id)
+    /* task 113, R1: after the put-back's line, an offer on a kept copy whose
+       card is not in the chat is said once, with its card; a copy owed, as
+       it was before the restore, is kept now, and offered (settleKeep) */
+    const offer = get().settings.backupOffer
+    if (offer && offer !== LATEST_FILE && !offerOn(offer))
+      await sayBackupLine(
+        (l) => restoreNudge(l.keptAndOffered(backupPath(offer))),
+        'kept as a dated copy'
+      )
+    if (get().settings.backupHold === 'keep')
+      void backupToDisk().catch((err: unknown) =>
+        log.warn('backup/write', { note: 'will retry on the next change' }, err)
+      )
   }
 
   /** PERF 6 with task 118: a read that needs MEW's desktop side while it is
       out waits for the next start (hydrate says the reload line once); any
       other failure is a step that waits, tried again a minute later. */
   function unreadWhileShellOut(err: unknown): typeof UNREAD {
-    if (err instanceof Error && err.message === NOT_LOADED.desktop) return keptUnread(err, false)
+    if (err instanceof Error && err.message === NOT_LOADED.desktop) return keptUnread(err)
     throw err
   }
 
@@ -3254,8 +3542,12 @@ export const useMew = create<MewState>((set, get) => {
       ask. Its older chips give way to it. */
   async function offerPutBackAgain(id: string) {
     /* PERF 6: a snapshot that did not read keeps the chips as they are,
-       and so does one on disk that does not parse (#291 J2) */
-    const snap = await snapshotFor(id, get().restoreSnapshot).catch(unreadWhileShellOut)
+       whether the desktop side is out or (task 141) the copy is there and
+       does not open, and so does one on disk that does not parse (#291 J2):
+       the next start reads it again */
+    const snap = await snapshotFor(id, get().restoreSnapshot).catch((err: unknown): typeof UNREAD =>
+      keptUnread(err)
+    )
     if (snap === UNREAD || snap === 'unread') return
     for (const m of get().chat)
       if (m.choices?.some((c) => c.id === `${PUT_BACK}${id}` || c.id === `${SET_ASIDE}${id}`))
@@ -3321,7 +3613,7 @@ export const useMew = create<MewState>((set, get) => {
               : [null, null, null]
         if (!prefix) continue
         const snap = await snapshotFor(chip.id.slice(prefix.length), held, which).catch(
-          (err: unknown) => keptUnread(err, false)
+          (err: unknown) => keptUnread(err)
         )
         if (!snap) dropPutBackChip(m.id)
       }
@@ -3349,19 +3641,21 @@ export const useMew = create<MewState>((set, get) => {
         /* its import landed: it lands on screen as the tap's does (the
            hydrate, DS-1's lines), whether or not the tap got that far, and
            with the desktop side out too (ui-tester-putback, B) */
-        await landImport(owedNow())
-        /* with records on and the ledger let go, the snapshot says whether
-           the brain had a part; one that does not read keeps the line for
-           the next start */
-        const snap =
-          p || !brainRecordsOn()
-            ? null
-            : await snapshotFor(id, get().restoreSnapshot).catch(unreadWhileShellOut)
-        if (snap === UNREAD) return
-        /* a copy on disk that does not parse (#291 J2) stays out of reach at
-           every start, so its line is said now, claiming no brain part */
-        const brainPart = p !== null || (snap !== 'unread' && !!snap?.times)
-        await endPutBack(id, brainRecordsOn() && brainPart)
+        await whileLanding(async () => {
+          await landImport('put-back')
+          /* with records on and the ledger let go, the snapshot says whether
+             the brain had a part; one that does not read keeps the line for
+             the next start */
+          const snap =
+            p || !brainRecordsOn()
+              ? null
+              : await snapshotFor(id, get().restoreSnapshot).catch(unreadWhileShellOut)
+          if (snap === UNREAD) return
+          /* a copy on disk that does not parse (#291 J2) stays out of reach at
+             every start, so its line is said now, claiming no brain part */
+          const brainPart = p !== null || (snap !== 'unread' && !!snap?.times)
+          await endPutBack(id, brainRecordsOn() && brainPart)
+        })
       } finally {
         puttingBack = null
       }
@@ -3477,9 +3771,10 @@ export const useMew = create<MewState>((set, get) => {
   /* task 108: the evening debrief's page is kept owed until a brain takes
      it: a stack that missed or a brain that is down leaves it owed, and it
      goes when the brain comes back (brainBack), at the next connect and at
-     the next start (the backfill's moments). Claimed before its send, as the
-     backfill claims, so it goes once. A debrief of the untouched sample
-     week is nobody's story: it is never owed. */
+     the next start (the backfill's moments). It leaves the owed list once
+     its write has landed (task 147: a timeline write the brain refused,
+     with its health answering, kept it nowhere). A debrief of the untouched
+     sample week is nobody's story: it is never owed. */
   const DEBRIEFS_KEPT = 14
   let debriefsSending = false
   function oweDebrief(day: string, body: string) {
@@ -3504,14 +3799,20 @@ export const useMew = create<MewState>((set, get) => {
       if (!(await brainChunk.load()) || !(await brain.health())) return
       for (let d = mine()[0]; d; d = mine()[0]) {
         if (!brainHears() || effectiveBrainKey(get().settings) !== key) return
+        const { day, body } = d
+        /* task 147: a story leaves the owed list once its timeline write has
+           landed; one that did not stays owed, first in line, for the next
+           connect. A cut between the write and this leaves it owed, so it
+           can go twice, never zero times */
+        if (!(await brainChunk.ingestPage((k) => k.debriefPage(body, day)))) return
         const settings = {
           ...get().settings,
-          brainDebriefOwed: (get().settings.brainDebriefOwed ?? []).filter((x) => x !== d),
+          brainDebriefOwed: (get().settings.brainDebriefOwed ?? []).filter(
+            (x) => x.key !== d.key || x.day !== day || x.body !== body
+          ),
         }
         set({ settings })
         persistSettings(settings)
-        const { day, body } = d
-        await brainChunk.ingestPage((k) => k.debriefPage(body, day))
       }
     } finally {
       debriefsSending = false
@@ -10031,6 +10332,8 @@ export const useMew = create<MewState>((set, get) => {
     syncing: false,
     lastSyncAt: 0,
     syncError: null,
+    calendarReload: null,
+    calendarLanding: false,
     needsReconnect: false,
 
     commandPaletteOpen: false,
@@ -10079,6 +10382,7 @@ export const useMew = create<MewState>((set, get) => {
          compared with (a restore or an import replaced the tables just
          before this load, so its full write is already done) */
       blocksStored(loaded.blocks)
+      importUnshown = false // the tables on screen now are storage's
       /* a fresh profile: the seed loads in its own chunk (PERF 1) */
       const fresh = loaded.blocks.length === 0 && loaded.memory.length === 0
       /* DS-1's word at the start (the offer, or a held backup tried again):
@@ -10128,33 +10432,10 @@ export const useMew = create<MewState>((set, get) => {
         /* desktop first boot on an empty DB: a disk backup may hold the real
            week — offer it in chat. Suggest, don't seize: restore only on
            accept, and restore the backup this offer read (DS-1). */
-        if (isTauri()) {
-          backupSaid = (async () => {
-            /* PERF 6: without the shell's calls the disk is held as it is,
-               nothing written over it, and the next start reads it (the
-               reload line hydrate posts says why) */
-            if (!(await desktopShellReady())) {
-              await saveMachineSettings({ backupHold: 'keep' })
-              return
-            }
-            const json = await readBackup()
-            if (json === null) {
-              if (await hasBackup()) {
-                /* DS-1: the file is there and did not open (a cloud file
-                   offline, a locked file): it stays as it is, nothing is
-                   written over it, and it is offered once it opens */
-                await saveMachineSettings({ backupHold: 'keep' })
-                await sayBackupLine((l) => restoreNudge(l.outOfReachAtStart(backupPath()), true))
-              } else await saveMachineSettings({ backupHold: undefined, backupOffer: undefined })
-              return
-            }
-            heldBackup = json
-            const when = (await latestBackupDate()) ?? 'earlier'
-            await sayBackupLine((l) => restoreNudge(l.offer(when)))
-          })().catch((err) =>
+        if (isTauri())
+          backupSaid = offerBackupAtStart().catch((err) =>
             log.warn('backup/offer', { note: 'the backup stays on disk as it is' }, err)
           )
-        }
       } else {
         /* loaded.chat is the newest window (#250 phase 2); counting after the
            load keeps the flag exact even if load's recovery cleared the table */
@@ -10242,6 +10523,17 @@ export const useMew = create<MewState>((set, get) => {
           backupSaid = settleKeepAtStart().catch((err) =>
             log.warn('backup/keep', { note: 'tried again at the next backup' }, err)
           )
+        /* task 153: the offer is still owed and its card is in no chat (the
+           backup lines did not arrive when it was due): it is said again */
+        else if (
+          isTauri() &&
+          !importing &&
+          settings.backupHold === 'offer' &&
+          !get().chat.some((m) => m.nudgeType === 'restore' && !m.resolved && !!m.actions?.length)
+        )
+          backupSaid = offerBackupAtStart().catch((err) =>
+            log.warn('backup/offer', { note: 'the backup stays on disk as it is' }, err)
+          )
       }
       /* the persisted binding registers on every desktop boot — and again
          after a restore re-hydrates (#284); null keeps the OS untouched
@@ -10258,11 +10550,16 @@ export const useMew = create<MewState>((set, get) => {
       /* inside the desktop shell its calls load at boot (PERF 6): the close
          flush asked for them at store creation, so this waits on that load.
          The start says the reload line; the hydrate that lands an import
-         later in the same session leaves it to the start (task 118) */
+         later in the same session says it only when no card holds it (task
+         118): the start's may have been posted while this one read the chat
+         back from disk, and then it is not on screen */
       const landing = importing
       const shellCalls = isTauri()
         ? desktopShellReady().then((ok) => {
-            if (!ok && !landing) get().noteNotLoaded(NOT_LOADED.desktop)
+            const open = get().chat.some(
+              (m) => m.nudgeType === 'reload' && m.body === NOT_LOADED.desktop && !m.resolved
+            )
+            if (!ok && !(landing && open)) get().noteNotLoaded(NOT_LOADED.desktop)
           })
         : null
       runTickEngine({ skipLearn: true })
@@ -10416,7 +10713,7 @@ export const useMew = create<MewState>((set, get) => {
 
       /* background calendar sync every ~5 minutes when live calendars exist */
       const hasLive = s.settings.calendars.some((c) => c.kind === 'live')
-      if (hasLive && !s.syncing && nowMs - s.lastSyncAt > 5 * 60_000) {
+      if (hasLive && !s.syncing && nowMs - Math.max(s.lastSyncAt, syncTriedAt) > 5 * 60_000) {
         void get().syncNow()
       }
 
@@ -12544,39 +12841,19 @@ export const useMew = create<MewState>((set, get) => {
     },
 
     cycleVisibility(calId, tag) {
-      const s = get()
-      const order = ['details', 'busy', 'hidden'] as const
-      const row = s.settings.matrix[calId] ?? { ...NEW_CALENDAR_DEFAULTS }
-      const next = order[(order.indexOf(row[tag]) + 1) % order.length]
-      const settings: Settings = {
-        ...s.settings,
-        matrix: { ...s.settings.matrix, [calId]: { ...row, [tag]: next } },
-      }
-      set({ settings })
-      persistSettings(settings)
-      /* matrix edits apply on next sync (acceptance #6) — pull it forward */
-      if (s.settings.calendars.find((c) => c.id === calId)?.kind === 'live') {
-        set({ lastSyncAt: 0 })
-      }
+      return withCalendar(
+        (c) => c.actions.cycleVisibility(calendarDeps, calId, tag),
+        NOT_LOADED.calendarSettings,
+        true
+      )
     },
 
     cycleDefaultTag(calId) {
-      const s = get()
-      const order: VisibleTag[] = ['work', 'private', 'health']
-      const settings: Settings = {
-        ...s.settings,
-        calendars: s.settings.calendars.map((c) =>
-          c.id === calId
-            ? {
-                ...c,
-                defaultTag: order[(order.indexOf(c.defaultTag ?? 'work') + 1) % order.length],
-              }
-            : c
-        ),
-      }
-      set({ settings })
-      persistSettings(settings)
-      set({ lastSyncAt: 0 })
+      return withCalendar(
+        (c) => c.actions.cycleDefaultTag(calendarDeps, calId),
+        NOT_LOADED.calendarSettings,
+        true
+      )
     },
 
     async exportData() {
@@ -12614,139 +12891,45 @@ export const useMew = create<MewState>((set, get) => {
         : NOT_LOADED.backupLines
     },
 
-    async importIcs(fileName: string, text: string) {
+    importIcs(fileName: string, text: string) {
       /* the .ics reader is in the calendar chunk; a pick while it can't load
          says so once, and the next pick loads it */
-      const live = calendarLive.ready() ?? (await calendarLive.load())
-      if (!live) return get().noteNotLoaded(NOT_LOADED.calendarFile)
-      const s = get()
-      const now = new Date(s.nowMs)
-      const win = syncWindow(now)
-      const windowStart = fromDayKey(win.startKey)
-      const windowEnd = fromDayKey(win.endKey)
-      let result: ReturnType<typeof live.icsToRemoteEvents>
-      try {
-        const probableOwner = /@/.test(fileName) ? fileName.replace(/\.ics$/i, '') : undefined
-        result = live.icsToRemoteEvents(text, '', windowStart, windowEnd, probableOwner) // calId set below
-      } catch {
-        post([mewMsg(`That file didn't read as a calendar (.ics) — is it the right export?`)])
-        return
-      }
-      /* one calendar entry per source name; re-import refreshes it */
-      const sourceName = result.calName ?? fileName.replace(/\.ics$/i, '')
-      const calId = `ics:${sourceName}`
-      const events = result.events.map((e) => ({ ...e, calId }))
-
-      let settings = get().settings
-      let cal = settings.calendars.find((c) => c.id === calId)
-      if (!cal) {
-        cal = {
-          id: calId,
-          name: `ICS · ${sourceName}`,
-          who: 'imported · snapshot',
-          provider: 'ics',
-          kind: 'import',
-          defaultTag: 'work',
-          readOnly: true,
-        }
-        settings = {
-          ...settings,
-          calendars: [...settings.calendars, cal],
-          matrix: { ...settings.matrix, [calId]: { ...NEW_CALENDAR_DEFAULTS } },
-        }
-        set({ settings })
-        persistSettings(settings)
-      }
-
-      const before = get().blocks
-      const merged = mergePull(before, events, [cal], win, dismissedSet())
-      set({ blocks: merged.blocks })
-      persistBlocks(merged.blocks)
-
-      const optionalCount = events.filter((e) => e.optional).length
-      /* all-day entries arrive as day labels now (#27) — only monthly/yearly
-         rules still stay out */
-      const allDayCount = events.filter((e) => e.allDay).length
-      const skipped =
-        result.skippedRules > 0
-          ? ` (skipped ${result.skippedRules} monthly/yearly-recurring — they don't sit on the day grid)`
-          : ''
-      post([
-        mewMsg(
-          `Imported ${sourceName} — ${merged.added} event${merged.added === 1 ? '' : 's'} in this window landed in the week${merged.updated ? `, ${merged.updated} updated` : ''}${merged.removed ? `, ${merged.removed} gone since last import` : ''}${optionalCount ? `, ${optionalCount} tentative/free (thin tint — they don't hold time)` : ''}${allDayCount ? `, ${allDayCount} all-day (a label on the day — no time held)` : ''}${skipped}. They're calendar facts: I plan around them, never over them.`
-        ),
-      ])
+      return withCalendar(
+        (c) => c.actions.importIcs(calendarDeps, fileName, text),
+        NOT_LOADED.calendarFile
+      )
     },
 
     async connectGoogle() {
       const s = get()
       if (!s.settings.googleClientId.trim()) return
+      /* a sync cut off from the chunk stays owed past the line this clears */
+      if (s.syncError === NOT_LOADED.calendarSync) calendarSyncOwed = true
       set({ connecting: true, syncError: null })
-      try {
-        const live = calendarLive.ready() ?? (await calendarLive.load())
-        if (!live) {
-          set({ syncError: NOT_LOADED.calendarSync })
-          return
-        }
-        const acct = live.googleAccount(s.settings.googleClientId.trim())
-        await acct.authorize(true)
-        const all = await acct.listCalendars()
-        const connected = new Set(s.settings.calendars.map((c) => c.id))
-        set({ googlePicker: all.filter((c) => !connected.has(c.id)), needsReconnect: false })
-      } catch (e) {
-        set({ syncError: e instanceof Error ? e.message : 'sign-in failed' })
-      } finally {
-        set({ connecting: false })
-      }
+      const ready = calendarLive.ready()
+      if (ready) return ready.actions.connectGoogle(calendarDeps, s)
+      const live = await loadCalendar((c) => c.actions.connectGoogle(calendarDeps, s))
+      if (!live) set({ syncError: NOT_LOADED.calendarSync, connecting: false })
     },
 
     async reconnectGoogle() {
       const s = get()
       if (!s.settings.googleClientId.trim()) return
+      /* a sync cut off from the chunk stays owed past the line this clears */
+      if (s.syncError === NOT_LOADED.calendarSync) calendarSyncOwed = true
       set({ connecting: true, syncError: null })
-      try {
-        const live = calendarLive.ready() ?? (await calendarLive.load())
-        if (!live) {
-          set({ syncError: NOT_LOADED.calendarSync })
-          return
-        }
-        /* same memoized account (and so the same token slot) connectGoogle
-           uses — the click is the consent, so interactive is honest here */
-        await live.googleAccount(s.settings.googleClientId.trim()).authorize(true)
-        set({ needsReconnect: false })
-        void get().syncNow() // catch the week up right away
-      } catch (e) {
-        set({ syncError: e instanceof Error ? e.message : 'sign-in failed' })
-      } finally {
-        set({ connecting: false })
-      }
+      const ready = calendarLive.ready()
+      if (ready) return ready.actions.reconnectGoogle(calendarDeps, s)
+      const live = await loadCalendar((c) => c.actions.reconnectGoogle(calendarDeps, s))
+      if (!live) set({ syncError: NOT_LOADED.calendarSync, connecting: false })
     },
 
     addGoogleCalendar(cal) {
-      const s = get()
-      const entry = {
-        id: cal.id,
-        /* label by the calendar's real name/email — for a primary that's the
-           account address (e.g. "you@acme.com"), so a work account reads as
-           work, not a generic "Primary" that hid which account it was (#cal). */
-        name: `Google · ${cal.summary}${cal.primary ? ' (primary)' : ''}`,
-        who: cal.readOnly ? 'live · read-only' : 'live · two-way',
-        provider: 'google' as const,
-        kind: 'live' as const,
-        defaultTag: 'work' as const,
-        readOnly: cal.readOnly,
-      }
-      const settings: Settings = {
-        ...s.settings,
-        calendars: [...s.settings.calendars, entry],
-        matrix: { ...s.settings.matrix, [cal.id]: { ...NEW_CALENDAR_DEFAULTS } },
-      }
-      set({
-        settings,
-        googlePicker: s.googlePicker?.filter((c) => c.id !== cal.id) ?? null,
-        lastSyncAt: 0, // sync on the next tick
-      })
-      persistSettings(settings)
+      return withCalendar(
+        (c) => c.actions.addGoogleCalendar(calendarDeps, cal),
+        NOT_LOADED.calendarSettings,
+        true
+      )
     },
 
     dismissPicker() {
@@ -12754,42 +12937,22 @@ export const useMew = create<MewState>((set, get) => {
     },
 
     disconnectCalendar(calId) {
-      const s = get()
-      const wasLiveGoogle = s.settings.calendars.find((c) => c.id === calId)?.kind === 'live'
-      const settings: Settings = {
-        ...s.settings,
-        calendars: s.settings.calendars.filter((c) => c.id !== calId),
-        matrix: Object.fromEntries(Object.entries(s.settings.matrix).filter(([k]) => k !== calId)),
-      }
-      /* drop this calendar's inbound blocks from the week; a meeting another
-         connected calendar also carries stays, following that copy (#80) */
-      const { blocks } = dropCalendar(s.blocks, calId)
-      /* no live google left ⇒ nothing to reconnect to — the pause dies with it */
-      const liveLeft = settings.calendars.some((c) => c.kind === 'live' && c.provider === 'google')
-      set({ settings, blocks, ...(liveLeft ? {} : { needsReconnect: false }) })
-      persistSettings(settings)
-      persistBlocks(blocks)
-      if (!wasLiveGoogle) return // .ics imports have nothing remote to clean up
-      /* best-effort: remove the events MEW pushed there, then forget the ledger */
-      void (async () => {
-        try {
-          const map = (await storage.loadSyncMap()).filter((e) => e.calId === calId)
-          const live = calendarLive.ready() ?? (await calendarLive.load())
-          if (!live) return // offline: the events stay on the remote calendar, like a signed-out cleanup
-          const acct = live.googleAccount(get().settings.googleClientId.trim())
-          await acct.authorize(false)
-          for (const e of map) await acct.deleteEvent(e.calId, e.eventId).catch(() => {})
-        } catch {
-          /* signed out — events stay on the remote calendar, harmless */
-        } finally {
-          await storage.deleteSyncForCalendar(calId).catch(() => {})
-        }
-      })()
+      return withCalendar(
+        (c) => c.actions.disconnectCalendar(calendarDeps, calId),
+        NOT_LOADED.calendarSettings,
+        true
+      )
+    },
+
+    async warmCalendar() {
+      if (!calendarLive.ready()) await loadCalendar()
     },
 
     async syncNow() {
-      const s = get()
-      const live = s.settings.calendars.filter((c) => c.kind === 'live' && c.provider === 'google')
+      let s = get()
+      const liveIn = (st: MewState) =>
+        st.settings.calendars.filter((c) => c.kind === 'live' && c.provider === 'google')
+      let live = liveIn(s)
       if (!live.length || s.syncing || !s.settings.googleClientId.trim()) return
       set({ syncing: true })
       /* the pull's before-snapshot for rescue detection (#286) — captured the
@@ -12800,10 +12963,22 @@ export const useMew = create<MewState>((set, get) => {
       try {
         /* the first sync waits for the calendar chunk; one that can't load
            backs off like any failed sync and says when it picks up */
-        const chunk = calendarLive.ready() ?? (await calendarLive.load())
+        let chunk = calendarLive.ready()
         if (!chunk) {
-          set({ lastSyncAt: nowFn(), syncError: NOT_LOADED.calendarSync })
-          return
+          chunk = await loadCalendar()
+          if (!chunk) {
+            /* no sync ran: the back-off clock moves, the card's "synced"
+               time stays the last sync that did */
+            syncTriedAt = nowFn()
+            set({ syncError: NOT_LOADED.calendarSync })
+            return
+          }
+          /* taps that waited on the same load act first; the sync reads the
+             calendars they leave (a disconnect's calendar is out of it) */
+          await calendarActsRun()
+          s = get()
+          live = liveIn(s)
+          if (!live.length || !s.settings.googleClientId.trim()) return
         }
         const report = await chunk.runSync({
           account: chunk.googleAccount(s.settings.googleClientId.trim()),
@@ -13085,6 +13260,12 @@ useMew.subscribe(() => {
      it goes now, as when the brain stack comes back. A microtask later, so
      the change that opened it has logged its own event first. */
   if (!useMew.getState().hydrated) return
+  /* task 147: with no brain on, nothing hears, so the gate is not asked
+     (it prints the week while the seed's print is there) */
+  if (!brainOn()) {
+    brainShut = false
+    return
+  }
   const hears = brainHears()
   if (hears && brainShut) queueMicrotask(() => brainBack())
   brainShut = !hears

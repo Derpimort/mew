@@ -1890,13 +1890,17 @@ export function createBrainOutbox(deps: BrainSyncDeps): BrainSync {
       const now = deps.now()
       const device = await by()
       const known = await st().eventMarks()
-      const removed = (await st().getEvents(ids)).filter(isDayEvent).map((event): EventMark => ({
-        id: event.id,
-        day: event.dayKey,
-        by: device,
-        revision: nextRevision(known, event.id),
-        state: 'removed',
-      }))
+      /* a demo row let go at the horizon (task 147) was on no page, so it
+         leaves no mark either */
+      const removed = (await st().getEvents(ids))
+        .filter((event) => isDayEvent(event) && !isSeedRow(event))
+        .map((event): EventMark => ({
+          id: event.id,
+          day: event.dayKey,
+          by: device,
+          revision: nextRevision(known, event.id),
+          state: 'removed',
+        }))
       await st().foldMemory(events, ids, marksFor(deps.brainKey(), device, now), removed)
       await schedule()
     },

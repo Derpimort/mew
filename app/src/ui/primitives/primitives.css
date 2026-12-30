@@ -233,6 +233,12 @@
   background: var(--teal);
   color: var(--on-acc);
 }
+/* a calendar tap waiting for its chunk (PERF 7): the card's chunk controls
+   read as held until it acts */
+.vis-chip[aria-busy='true'] {
+  cursor: progress;
+  opacity: 0.6;
+}
 
 .keyfield {
   font-family: 'JetBrains Mono', monospace;

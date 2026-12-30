@@ -589,7 +589,8 @@ export function createDexieStorage(): StoragePort & BrainSyncStore {
             /* SEC 2: the backup's data and choices; this device's keys and connections */
             await db.kv.put({
               key: 'settings',
-              value: restoredSettings(state.settings, current).settings,
+              value: restoredSettings(state.settings, current, { putBack: !!opts.putBack })
+                .settings,
             })
           }
           if (aside.length) await keepAside(aside, 'restore')
