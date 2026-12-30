@@ -4,8 +4,17 @@
    turns a pointer position into a candidate {dayKey, startMin}, which the store's
    executor (the only mutation path) then validates and commits. */
 
-import type { Block } from '../../domain/types'
-import { duration, overlaps } from '../../domain/week'
+import type { Block, PrefPayload } from '../../domain/types'
+import {
+  conflictsWith,
+  duration,
+  isAllDay,
+  isBackground,
+  isFixedTime,
+  overlaps,
+} from '../../domain/week'
+import { heldOverlapNotes } from '../../domain/placement'
+import { mealWindowNote } from '../../domain/sustenance'
 import { DAY_MIN } from './orbitGeometry'
 
 /** Drop snaps to this grid (minutes) — Google/Outlook use the same 5-min feel. */
@@ -136,6 +145,53 @@ export function ghostConflicts(
   )
 }
 
+/* same transparency rule the domain uses (conflictsWith / findFreeSlot): an
+   optional block holds no slot unless it's fixed-time; a background block never
+   holds the slot, nor does an all-day label (#27). Kept identical so the live
+   ghost glow matches a real drop. */
+export const dragTransparent = (b: Block): boolean =>
+  (!!b.optional && !isFixedTime(b)) || isBackground(b) || isAllDay(b)
+
+/** The blocks a candidate drop lands beside with a note (PLANNER slice 1b,
+    owner answers Q1-Q3): the drop lands where it falls, and the reply names
+    what it shares time with. A move notes fixed, calendar and protected time,
+    and drifts own flexible work clear (#324), which stays unmarked. A resize
+    moves nothing out of the way, so every overlap in its new span is noted.
+    Same functions, same arguments as the store's dragMove: `heldOverlapNotes`
+    with protected counted (a gesture) for a move, `conflictsWith` for a
+    resize, both read through `prefs`, the owner's rulebook the drop reads
+    (`dragRulebook`). */
+export function dropNoted(blocks: Block[], next: DragState, prefs: PrefPayload[] = []): Block[] {
+  const end = next.toStartMin + next.durationMin
+  const ids = new Set(
+    next.mode === 'resize'
+      ? conflictsWith(blocks, next.toDayKey, next.toStartMin, end, next.id, prefs).map((b) => b.id)
+      : heldOverlapNotes(blocks, next.toDayKey, next.toStartMin, end, next.id, prefs, true).map(
+          (n) => n.blockId
+        )
+  )
+  return blocks.filter((b) => ids.has(b.id))
+}
+
+/** A meal carried outside its usual window lands there, and the drop's reply
+    names the window (PLANNER 1b, browser 4d), so the ghost wears the same
+    'with a note' cue while it is held there. The window comes from the same
+    `mealWindowNote` call the reply makes, with the owner's rulebook, so a
+    lunch rule moves the cue exactly as it moves the reply. Moves only: a
+    resize reply names no window. */
+export function dropOffWindow(
+  blocks: Block[],
+  next: DragState,
+  prefs: PrefPayload[] = []
+): boolean {
+  if (next.mode !== 'move') return false
+  const b = blocks.find((x) => x.id === next.id)
+  return (
+    !!b &&
+    mealWindowNote(b.title, next.toStartMin, next.toStartMin + next.durationMin, prefs) != null
+  )
+}
+
 /** Seed a fresh drag from the block the user grabbed. The candidate drop starts
     exactly where the block lives, so an immediate mouseup (a plain click) is a
     no-op move. */
@@ -175,7 +231,7 @@ export function startResize(b: Block, edge: 'top' | 'bottom'): DragState {
     minute (snapped to the grid), the opposite edge stays anchored. Clamped so
     the block keeps its MIN_RESIZE_MIN floor and never runs past midnight — the
     same bounds the keyboard resize and the edit executor hold. Pure — the store
-    decides whether the new length is allowed (a clash still bounces). */
+    decides how the new length lands (with a note beside held time). */
 export function resizeTo(
   drag: DragState,
   clientY: number,
