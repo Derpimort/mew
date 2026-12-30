@@ -88,6 +88,34 @@ function searchPages(event: JsonObject, block: JsonObject): SourceRef[] {
   return pages
 }
 
+const isSearchUse = (block: JsonObject | null) =>
+  block?.type === 'tool_use' && block.name === CLAUDE_SEARCH_TOOL
+
+/** Whether one line of Claude Code's stream starts a WebSearch call: the partial event
+    that opens its tool_use block, or the whole assistant message that holds it. The
+    plan route marks its turn searched on this line as it arrives (SEC 3, task 115),
+    ahead of any MEW tool the turn calls after it. */
+export function isSearchLine(line: string): boolean {
+  if (!line.includes(CLAUDE_SEARCH_TOOL)) return false
+  let event: JsonObject | null
+  try {
+    event = object(JSON.parse(line))
+  } catch {
+    return false
+  }
+  if (event?.type === 'stream_event') {
+    const streamEvent = object(event.event)
+    return (
+      streamEvent?.type === 'content_block_start' && isSearchUse(object(streamEvent.content_block))
+    )
+  }
+  if (event?.type === 'assistant') {
+    const content = object(event.message)?.content
+    return Array.isArray(content) && content.some((part) => isSearchUse(object(part)))
+  }
+  return false
+}
+
 function resultFailure(event: JsonObject): Error {
   const detail = JSON.stringify(event).toLowerCase()
   if (
@@ -132,12 +160,15 @@ export async function* readClaudeStream(
   const pages = new Map<string, SourceRef>()
 
   const noteSearch = (block: JsonObject | null) => {
-    if (
-      block?.type === 'tool_use' &&
-      block.name === CLAUDE_SEARCH_TOOL &&
-      typeof block.id === 'string'
-    )
-      searches.add(block.id)
+    if (isSearchUse(block) && typeof block?.id === 'string') searches.add(block.id)
+  }
+  /* SEC 3: from the turn's first search, the pages it returned, each time that list
+     grows: a link in the reply opens only to these */
+  let linkableSent = -1
+  const linkableNow = function* (): Generator<ConverseChunk> {
+    if (!searches.size || pages.size === linkableSent) return
+    linkableSent = pages.size
+    yield { linkable: [...pages.keys()] }
   }
   /* the sources row: pages the reply links come first; a reply that links none shows the
      pages its searches returned; a turn with no pages falls back to the evidence table */
@@ -192,6 +223,7 @@ export async function* readClaudeStream(
           const block = object(streamEvent.content_block)
           if (block?.type === 'thinking') yield* openThinking()
           noteSearch(block)
+          yield* linkableNow()
           if (block?.type === 'tool_use') {
             thinking = false
             yield* flushReasoning()
@@ -226,6 +258,7 @@ export async function* readClaudeStream(
       if (event.type === 'assistant') {
         const content = object(event.message)?.content
         if (Array.isArray(content)) for (const part of content) noteSearch(object(part))
+        yield* linkableNow()
         continue
       }
 
@@ -245,6 +278,7 @@ export async function* readClaudeStream(
           for (const page of searchPages(event, block))
             if (!pages.has(page.url)) pages.set(page.url, page)
         }
+        yield* linkableNow()
         continue
       }
 
