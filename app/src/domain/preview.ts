@@ -100,12 +100,14 @@ export interface GhostBlock extends GhostSpan {
       changes (PLANNER slice 1b) */
   relinks?: NonNullable<Block['external']>
   /** "put it back" after a merge, split or batch the owner asked for (PLANNER
-      1c): the block as it stood. The pick puts back its slot and its
-      calendar link, and keeps the owner's edits since (task 170, mover.ts
-      wayBack). On an add, it returns a block the change removed. */
+      1c): the block as it stood. The pick puts back what the change did and
+      keeps the owner's edits since (task 170, mover.ts wayBack). On an add,
+      it returns a block the change removed. */
   restores?: Block
-  /** task 170: on a way back's remove, the block as the change added it.
-      Edited since, it holds the owner's edit, so the way back is stale */
+  /** task 170: the block as the change left it. On a way back's remove,
+      the piece the change added: edited since, it holds the owner's edit, so
+      the way back is stale. On a move or resize, the block the change moved
+      or reshaped: the pick reads it field by field (mover.ts wayBack) */
   left?: Block
   /** task 105: a block the option moves out of the way of the block this id
       names. The view draws it as any move; the pick's own mover takes it
@@ -282,9 +284,10 @@ function sameBlock(a: Block, b: Block): boolean {
 
 /** The way back after a merge, split or batch the owner asked for (PLANNER
     1c), from the week before and after the change: a block the change added
-    goes, a block it removed comes back, and a block it changed returns to its
-    slot and calendar link. Every ghost carries the block as it stood
-    (`restores`), and the view draws each one. */
+    goes, a block it removed comes back, and a block it changed gets back
+    what the change set. Every ghost carries the block as it stood
+    (`restores`) and as the change left it (`left`), and the view draws each
+    one. */
 export function restoreGhosts(before: readonly Block[], after: readonly Block[]): GhostBlock[] {
   const was = new Map(before.map((b) => [b.id, b]))
   const now = new Set(after.map((b) => b.id))
@@ -294,7 +297,7 @@ export function restoreGhosts(before: readonly Block[], after: readonly Block[])
     if (!old) out.push({ ...ghostOf('remove', b), left: b })
     else if (!sameBlock(old, b)) {
       const moved = old.dayKey !== b.dayKey || old.startMin !== b.startMin
-      out.push({ ...ghostOf(moved ? 'move' : 'resize', b, old), restores: old })
+      out.push({ ...ghostOf(moved ? 'move' : 'resize', b, old), restores: old, left: b })
     }
   }
   for (const b of before)

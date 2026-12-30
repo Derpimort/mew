@@ -390,16 +390,25 @@ const KEPT: Record<string, string> = {
   protected: 'its protection',
   due: 'its deadline',
   attention: 'its focus setting',
+  optional: 'its tentative mark',
   recurringBlockId: 'its series',
   rrule: 'its series',
 }
 
-/** Task 170: what a way-back pick puts back (store.ts applyRestore). A
-    drift, merge, split, batch or drag changes a block's slot and, taking a
-    calendar event as MEW's own copy, its link; the pick puts those back on
-    the LIVE block (`restores` holds them as they stood), so a rename, a tag,
-    protection or a series edit made since stays. `since` names those edits
-    for the receipt ('' when none stay). */
+/* what the next sync writes over a linked block from its event beyond the
+   slot (calendar/merge.ts mergePull) */
+const SYNC_WRITES = ['title', 'optional'] as const
+
+/** Task 170: what a way-back pick puts back (store.ts applyRestore), field
+    by field, from the block as it stood (`restores`), as the change left it
+    (`left`) and live: a field still as the change left it goes back, and one
+    the owner changed since stays. So a merge's protection, deadline, focus
+    and tentative mark go back with its slot, and a rename since stays.
+    `since` names what stays for the receipt ('' when nothing does).
+    A calendar copy the change took as MEW's own is linked again only while
+    it holds the event's name and tentative mark: the next sync writes those
+    over the block, so a copy the owner renamed stays MEW's own and the
+    receipt says the calendar keeps the original. */
 export function wayBack(
   live: readonly Block[],
   ghosts: readonly GhostBlock[]
@@ -407,25 +416,47 @@ export function wayBack(
   const now = new Map(live.map((b) => [b.id, b]))
   const back = new Map<string, Block>()
   const kept = new Set<string>()
+  const held: Block[] = []
+  const field = (x: Block, k: string) =>
+    JSON.stringify((x as unknown as Record<string, unknown>)[k])
   for (const g of ghosts) {
     const was = g.restores
     if (g.kind === 'add' || !was || !g.blockId) continue
-    const { external: _link, ...rest } = now.get(g.blockId) ?? was
-    const b: Block = {
-      ...rest,
-      dayKey: was.dayKey,
-      startMin: was.startMin,
-      endMin: was.endMin,
-      ...(was.external ? { external: was.external } : {}),
+    const cur = now.get(g.blockId) ?? was
+    /* no `left`: a drift's ghost (a drift changes the slot alone), or an
+       offer an older session left in chat. It reads as a change of slot and
+       calendar link alone */
+    const left: Block = g.left ?? {
+      ...was,
+      dayKey: cur.dayKey,
+      startMin: cur.startMin,
+      endMin: cur.endMin,
+      external: cur.external,
     }
-    const field = (x: Block, k: string) =>
-      JSON.stringify((x as unknown as Record<string, unknown>)[k])
-    for (const k of new Set([...Object.keys(b), ...Object.keys(was)]))
-      if (k !== 'tagBy' && field(b, k) !== field(was, k)) kept.add(k)
-    back.set(g.blockId, b)
+    const out: Record<string, unknown> = {}
+    for (const k of new Set([...Object.keys(was), ...Object.keys(left), ...Object.keys(cur)])) {
+      const since = field(cur, k) !== field(left, k)
+      const v = (since ? cur : was) as unknown as Record<string, unknown>
+      if (v[k] !== undefined) out[k] = v[k]
+      if (since && k !== 'tagBy' && field(cur, k) !== field(was, k)) kept.add(k)
+    }
+    const b = out as unknown as Block
+    const relinks = !!b.external && !cur.external
+    if (relinks && SYNC_WRITES.some((k) => (b[k] ?? false) !== (was[k] ?? false))) {
+      const { external: _link, ...own } = b
+      back.set(g.blockId, own)
+      held.push(own)
+    } else back.set(g.blockId, b)
   }
   const words = [...new Set([...kept].map((k) => KEPT[k] ?? 'your other edits'))]
-  return { back, since: words.length ? ` Your changes since stay: ${andList(words)}.` : '' }
+  const one = held.length === 1
+  const own = held.length
+    ? ` ${andList(held.map(baseOf))} ${one ? 'stays' : 'stay'} MEW's own ${one ? 'copy' : 'copies'} with your edits, and your calendar keeps the original${one ? '' : 's'}.`
+    : ''
+  return {
+    back,
+    since: words.length ? ` Your changes since stay: ${andList(words)}.${own}` : own,
+  }
 }
 
 /** The way back after a receipt that moved blocks to make room: its line,

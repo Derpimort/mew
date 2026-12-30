@@ -3,7 +3,8 @@
    move onto a fixed call all land as the owner asked. Each reply names what the
    block shares time with, a calendar event the change touches becomes MEW's
    own copy, and "put it back" waits on screen: its preview draws the week as it
-   stood, and the pick restores exactly that week, calendar links included. One
+   stood, and with nothing changed since the pick restores exactly that week,
+   calendar links included (task 170: what the owner changed since stays). One
    undo covers the whole gesture. Keyless; storeHarness fakes the adapters.
    Fixtures use the neutral scenario. */
 
@@ -374,6 +375,67 @@ describe('task 170 — the way back takes back what the change did; what the own
     kept('its protection')
   })
 
+  /** parts that differ in what a merge sets on the part it keeps */
+  const FRI = new Date(2026, 5, 12, 17, 0).getTime()
+  const unlike = () => [
+    block({
+      id: 'p1',
+      startMin: 10 * 60,
+      endMin: 11 * 60,
+      optional: true,
+      attention: 'background',
+    }),
+    call(11 * 60, 11 * 60 + 30),
+    block({ id: 'p2', startMin: 12 * 60, endMin: 13 * 60, protected: true, due: FRI }),
+  ]
+
+  it('merge of parts that differ, tapped with nothing changed since: the week is the week before, and the receipt says so', async () => {
+    await boot(unlike())
+    const before = week()
+    await say('merge my two paperwork blocks')
+    await tick()
+    /* what the merge set on the part it kept (week.ts mergeRun) */
+    expect(byId('p1')).toMatchObject({ protected: true, due: FRI })
+    expect(byId('p1')!.optional).toBeUndefined()
+    expect(byId('p1')!.attention).toBeUndefined()
+    await pickBack()
+    expect(week()).toEqual(before)
+    expect(chat().at(-1)!.body).toBe(
+      'Back as it was — Paperwork 10:00–11:00 and Paperwork 12:00–13:00.'
+    )
+  })
+
+  it('merge of parts that differ, renamed since: the name stays, and what the merge set goes back', async () => {
+    await boot(unlike())
+    const before = week()
+    await say('merge my two paperwork blocks')
+    await tick()
+    await edit({ query: 'paperwork', at: '10:00', title: 'Tax paperwork' })
+    expect(byId('p1')!.title).toBe('Tax paperwork')
+    await pickBack()
+    expect(week().map(({ tagBy: _by, ...b }) => b)).toEqual(
+      withEdit(before, 'p1', { title: 'Tax paperwork' }).map(({ tagBy: _by, ...b }) => b)
+    )
+    expect(chat().at(-1)!.body).toBe(
+      'Back where it was — Tax paperwork 10:00–11:00 and Paperwork 12:00–13:00. Your changes since stay: its new name.'
+    )
+  })
+
+  it('merge of parts that differ, with the protection it set turned off since: the week is the week before, and nothing is named', async () => {
+    await boot(unlike())
+    const before = week()
+    await say('merge my two paperwork blocks')
+    await tick()
+    useMew.getState().toggleProtected('p1')
+    await tick()
+    expect(byId('p1')!.protected).toBe(false)
+    await pickBack()
+    expect(week()).toEqual(before)
+    expect(chat().at(-1)!.body).toBe(
+      'Back as it was — Paperwork 10:00–11:00 and Paperwork 12:00–13:00.'
+    )
+  })
+
   it('merge: "undo that" after the tap returns to just before it, the edit included', async () => {
     await boot([
       block({ id: 'p1', startMin: 10 * 60, endMin: 11 * 60 }),
@@ -391,7 +453,7 @@ describe('task 170 — the way back takes back what the change did; what the own
     expect(week()).toEqual(edited)
   })
 
-  it('split: a rename of the first piece since stays; the second piece goes, and the calendar link comes back', async () => {
+  it("split: a rename of the first piece since stays, so that copy stays MEW's own; the second piece goes", async () => {
     await boot([
       event('plan', 'Planning session', 14 * 60, 16 * 60),
       block({ id: 'paper', startMin: 16 * 60, endMin: 17 * 60, protected: true }),
@@ -402,10 +464,16 @@ describe('task 170 — the way back takes back what the change did; what the own
     await edit({ query: 'planning session', at: '14:00', title: 'Roadmap session' })
     expect(byId('plan')!.title).toBe('Roadmap session')
     await pickBack()
-    const back = withEdit(before, 'plan', { title: 'Roadmap session' })
-    expect(week().map(({ tagBy: _by, ...b }) => b)).toEqual(back)
-    expect(dismissed()).not.toContain('work:plan-ev')
-    kept('its new name')
+    /* B2 (#342 review): linked again, the next sync would write the event's
+       name over the owner's (calendar-sync-edges runs that sync) */
+    const back = withEdit(before, 'plan', { title: 'Roadmap session', external: undefined })
+    expect(week().map(({ tagBy: _by, ...b }) => b)).toEqual(
+      back.map((b) => JSON.parse(JSON.stringify(b)) as Block)
+    )
+    expect(dismissed()).toContain('work:plan-ev')
+    expect(chat().at(-1)!.body).toBe(
+      "Back where it was — Roadmap session 14:00–16:00. Your changes since stay: its new name. Roadmap session stays MEW's own copy with your edits, and your calendar keeps the original."
+    )
   })
 
   it('split: a second piece edited since cannot go without losing the edit: the way back counts as stale and says so', async () => {
