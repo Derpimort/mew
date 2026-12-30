@@ -163,6 +163,23 @@ describe('fillSeries', () => {
     expect(out.added.at(-1)!.dayKey).toBe(keyIn(52))
   })
 
+  it('a series with a mark and nothing open from today on is over: a clear of everything ahead stays clear', () => {
+    /* everything from today on cleared; the done ones before it stay */
+    const left = made(20)
+      .filter((b) => b.dayKey < MON)
+      .map((b) => ({ ...b, status: 'done' as const }))
+    for (const day of [MON, addDaysKey(MON, 7), addDaysKey(MON, 21)]) {
+      const out = fillSeries(left, mark(20), day)
+      expect(out.added).toEqual([])
+      expect(out.fill.s).toEqual(mark(20).s)
+    }
+  })
+
+  it('a clear of today alone leaves the series going', () => {
+    const rest = made(20).filter((b) => b.dayKey !== MON)
+    expect(fillSeries(rest, mark(20), MON).added).toHaveLength(20)
+  })
+
   it('a mark for a series with no block left drops out', () => {
     const out = fillSeries([], mark(0), MON)
     expect(out.fill).toEqual({})

@@ -16,7 +16,12 @@
    least likely to have been moved (its weekday and its interval's phase), or
    from its first block when its rule has a COUNT, which counts from there.
    It is filled only while it still has an open occurrence today or later,
-   so a series removed under an older MEW stays removed. Pure. */
+   so a series removed under an older MEW stays removed.
+
+   The same reading holds for a series with a mark: once its fill has reached
+   today, nothing open from today on means it is over (everything ahead was
+   cleared, or it ended), and it stays as it is. A mark behind today (MEW was
+   closed past its last day) still fills. Pure. */
 
 import { expandRrule, RRULE_DEFAULT_WEEKS } from './recurrence'
 import { addDaysKey } from './time'
@@ -70,7 +75,12 @@ export function fillSeries(
   for (const [sid, members] of series) {
     members.sort(byDay)
     const mark = fill?.[sid]
-    if (!mark && !members.some((b) => b.status === 'open' && b.dayKey >= todayKey)) continue
+    const openAhead = members.some((b) => b.status === 'open' && b.dayKey >= todayKey)
+    if (!mark && !openAhead) continue
+    if (mark && mark.through >= todayKey && !openAhead) {
+      next[sid] = { from: mark.from, through: mark.through }
+      continue
+    }
     /* the newest occurrence carries the series as it is now: its rule (a
        split's head ends the day before, an end date) and its time and title
        (a whole-series edit). A rolled original kept its old rule, so it never

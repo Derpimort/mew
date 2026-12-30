@@ -7760,7 +7760,20 @@ export const useMew = create<MewState>((set, get) => {
     const doneInScope = s.blocks.filter((b) => b.status === 'done' && !b.external && inDayScope(b))
     if (!removed.length && !doneInScope.length)
       return `${scope === 'upcoming' ? 'Everything ahead' : scope === 'week' ? 'The week' : `${scope.charAt(0).toUpperCase()}${scope.slice(1)}`} is already a blank page.`
-    const kept = s.blocks.filter((b) => !inScope(b))
+    /* task 81: a series this clear leaves with nothing open from today on is
+       over, so its rule ends on its last block left (endSeries), and the fill
+       never grows it back, even after a long absence. A clear of today or of
+       the week leaves a series going. */
+    const left = s.blocks.filter((b) => !inScope(b))
+    const ended = removed.filter(
+      (r) =>
+        r.recurringBlockId &&
+        !left.some(
+          (b) =>
+            b.recurringBlockId === r.recurringBlockId && b.status === 'open' && b.dayKey >= todayKey
+        )
+    )
+    const kept = endSeries(left, ended)
     const keptExternal = s.blocks.filter(
       (b) => b.external && b.status === 'open' && b.dayKey >= todayKey
     ).length
@@ -8633,10 +8646,17 @@ export const useMew = create<MewState>((set, get) => {
           if (brainRecordsOn()) void records.drain(true).then(fold)
           else fold()
         }
-        /* task 81: each new day, every live series reaches a day further */
-        const filled = fillSeries(get().blocks, get().settings.seriesFill, todayKey)
-        if (filled.added.length) setBlocks(filled.blocks)
-        if (filled.changed) {
+        /* task 81: each new day, every live series reaches a day further. While
+           the owner's next message could still undo a change, the fill waits:
+           a block it added would read as "something else changed" and the
+           undo would decline. The next rollover, or the next start, fills the
+           days it waited, since it fills on from the mark. */
+        const undoOpen = !!preMutationSnapshot && (snapshotHolds || turnInFlight)
+        const filled = undoOpen
+          ? null
+          : fillSeries(get().blocks, get().settings.seriesFill, todayKey)
+        if (filled?.added.length) setBlocks(filled.blocks)
+        if (filled?.changed) {
           const settings = { ...get().settings, seriesFill: filled.fill }
           set({ settings })
           persistSettings(settings)

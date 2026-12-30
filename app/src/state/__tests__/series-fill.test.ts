@@ -79,6 +79,15 @@ async function startAt(when: Date) {
   await useMew.getState().hydrate()
 }
 
+/* the owner says something that changes nothing: from here "undo that" no
+   longer reaches the change before, so the rollover fill runs */
+async function chat(text = 'thanks') {
+  scriptedModel.chunks = ['Sure.']
+  scriptedModel.midTurn = null
+  await useMew.getState().speak(text)
+  await settle((ms) => vi.advanceTimersByTime(ms))
+}
+
 /* MEW stays open across midnight into `when` */
 function rollTo(when: Date) {
   vi.setSystemTime(when)
@@ -110,10 +119,77 @@ describe('task 81: a recurring series keeps going past 52 weeks', () => {
 
   it('the day rolling over while MEW is open reaches one day further', async () => {
     await makeGym({ freq: 'DAILY', interval: 1 })
+    await chat()
     const before = gyms().length
     rollTo(new Date(2026, 5, 9, 0, 5))
     expect(gymDays().at(-1)).toBe(addDaysKey('2026-06-09', 52 * 7))
     expect(gyms()).toHaveLength(before + 1)
+  })
+
+  it('a change at 23:59 is undone after midnight: the fill waits for the undo, then catches up', async () => {
+    await makeGym({ freq: 'DAILY', interval: 1 })
+    await chat()
+    const before = gyms().length
+    vi.setSystemTime(new Date(2026, 5, 8, 23, 59))
+    scriptedModel.chunks = ['Placed.']
+    scriptedModel.midTurn = (exec) => {
+      exec.plan({
+        places: [{ title: 'Call', tag: 'work', dayOffset: 1, startMin: 9 * 60, durationMin: 30 }],
+        frees: [],
+      })
+    }
+    await useMew.getState().speak('call tomorrow at 9')
+    await settle((ms) => vi.advanceTimersByTime(ms))
+    const calls = () => useMew.getState().blocks.filter((b) => b.title === 'Call')
+    expect(calls()).toHaveLength(1)
+    rollTo(new Date(2026, 5, 9, 0, 5))
+    expect(gyms()).toHaveLength(before) // the fill waits while the call can be undone
+    let reply = ''
+    scriptedModel.midTurn = (exec) => {
+      reply = exec.undoLast()
+    }
+    await useMew.getState().speak('undo that')
+    await settle((ms) => vi.advanceTimersByTime(ms))
+    expect(reply).not.toMatch(/something else changed/)
+    expect(calls()).toEqual([])
+    /* the next rollover fills the day it waited and its own */
+    rollTo(new Date(2026, 5, 10, 0, 5))
+    expect(gymDays().at(-1)).toBe(addDaysKey('2026-06-10', 52 * 7))
+    expect(gyms()).toHaveLength(before + 2)
+  })
+
+  it('a clear of everything ahead stays clear: rollovers and a year away add nothing', async () => {
+    await makeGym()
+    const today = gyms()[0]
+    useMew.getState().toggleComplete(today.id) // this morning's gym, done
+    scriptedModel.chunks = ['Cleared.']
+    scriptedModel.midTurn = (exec) => {
+      exec.clear('upcoming')
+    }
+    await useMew.getState().speak('clear everything ahead')
+    await settle((ms) => vi.advanceTimersByTime(ms))
+    expect(gymDays()).toEqual([MON_KEY])
+    await chat()
+    for (let d = 1; d <= 21; d++) rollTo(new Date(2026, 5, 8 + d, 0, 5))
+    expect(gymDays()).toEqual([MON_KEY])
+    /* the clear ended the series on the Monday left, so a start a year and
+       more on (past the mark's last day) brings nothing back either */
+    await startAt(WEEKS(60))
+    expect(gymDays()).toEqual([MON_KEY])
+  })
+
+  it('a clear of today alone leaves the series going', async () => {
+    await makeGym({ freq: 'DAILY', interval: 1 })
+    scriptedModel.chunks = ['Cleared.']
+    scriptedModel.midTurn = (exec) => {
+      exec.clear('today')
+    }
+    await useMew.getState().speak('clear today')
+    await settle((ms) => vi.advanceTimersByTime(ms))
+    expect(gymDays()[0]).toBe(addDaysKey(MON_KEY, 1))
+    await chat()
+    rollTo(new Date(2026, 5, 9, 0, 5))
+    expect(gymDays().at(-1)).toBe(addDaysKey('2026-06-09', 52 * 7))
   })
 
   it('extending twice adds nothing the second time', async () => {
