@@ -28,10 +28,21 @@ export function choicesSuperseded(chat: ChatMessage[], msgId: string): boolean {
   return idx < 0 || idx < lastUserIndex(chat)
 }
 
+/** True when the message offers a way back that stays open through the chat
+    (ChatChoice.lasting): a newer user message leaves it live. */
+export function choicesLast(msg: ChatMessage): boolean {
+  return (msg.choices ?? []).some((c) => c.lasting)
+}
+
 /** Chips stay clickable only while the question is live: options exist, none
-    picked yet, and no newer user message has landed. */
+    picked yet, and no newer user message has landed (a way back that lasts
+    stays live through those). */
 export function choicesActive(chat: ChatMessage[], msg: ChatMessage): boolean {
-  return (msg.choices?.length ?? 0) > 0 && !choicePicked(msg) && !choicesSuperseded(chat, msg.id)
+  return (
+    (msg.choices?.length ?? 0) > 0 &&
+    !choicePicked(msg) &&
+    (choicesLast(msg) || !choicesSuperseded(chat, msg.id))
+  )
 }
 
 /* Plan-mode scenario cards (#293) ride the exact same grammar: one pick, a
