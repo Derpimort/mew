@@ -6613,7 +6613,9 @@ export const useMew = create<MewState>((set, get) => {
         estimateSource: 'mew',
         placedBy: pieceOwner(g),
       })
-      if (made) blocks = [...blocks, made]
+      /* task 84: the day's pieces carry what laid them, so a later "propose
+         today again" takes back these and nothing the owner placed */
+      if (made) blocks = [...blocks, { ...made, setBy: 'shape' }]
     }
     setBlocks(blocks)
     /* setBlocks only writes what is there; the pieces taken back leave storage
@@ -6685,10 +6687,10 @@ export const useMew = create<MewState>((set, get) => {
     const changed = held.length
       ? `${Cap(word)} already holds ${joinHuman(held.map((b) => `${b.title.split('—')[0].trim()} ${fmtTime(b.startMin)}–${fmtTime(b.endMin)}`))}, so everything stays as it is.`
       : `${Cap(word)} changed since this shape was drawn, so everything stays as it is.`
-    if (!dayPlanner) {
-      post([mewMsg(`${Cap(word)} changed since this shape was drawn. ${plannerReload(word)}`)])
-      return
-    }
+    if (!dayPlanner)
+      return get().noteNotLoaded(
+        `${Cap(word)} changed since this shape was drawn. ${plannerReload(word)}`
+      )
     const pr = proposalFor(key)
     post(
       pr
@@ -6784,10 +6786,11 @@ export const useMew = create<MewState>((set, get) => {
     todayKey: string,
     chips: ChatChoice[],
     applied: Block[],
-    extra: ChatChoice[] = []
+    extra: ChatChoice[] = [],
+    lead = ''
   ): ChatMessage {
     const back = applied.map((b) => ghostOf('remove', b))
-    return choicesMsg(`Or shape ${word} another way:`, [
+    return choicesMsg(`${lead}Or shape ${word} another way:`, [
       ...chips.map((c) => ({
         ...c,
         preview: { ...c.preview!, ghosts: [...back, ...c.preview!.ghosts] },
@@ -6806,10 +6809,13 @@ export const useMew = create<MewState>((set, get) => {
       propose_day both wait for it). `forModel`: its lines quote a calendar's
       titles (SEC 5). */
   function proposalFor(key: string, forModel = false): DayProposal | null {
+    return dayPlanner?.proposeDay(...dayInputs(key, forModel)) ?? null
+  }
+  /** what the planner reads for `key`: the week, the day, the records, the context */
+  function dayInputs(key: string, forModel = false) {
     const s = get()
     const now = new Date(s.nowMs)
-    if (!dayPlanner) return null
-    return dayPlanner.proposeDay(
+    return [
       s.blocks,
       key,
       activePrefsFrom(s.memory, brainOn() ? brainPrefs : null),
@@ -6821,8 +6827,8 @@ export const useMew = create<MewState>((set, get) => {
         learned: learnedRules(s),
         bufferMin: s.settings.meetingBufferMin ?? 0,
         ...(forModel ? { title: (b: Block) => modelTitle(b, s.settings.calendars) } : {}),
-      }
-    )
+      },
+    ] as const
   }
 
   /** task 101 (round 4): a lone mover's receipt says the bends its offer
@@ -8776,6 +8782,7 @@ export const useMew = create<MewState>((set, get) => {
       changedSince,
       clearReferent,
       completionOf,
+      dayInputs,
       dayName,
       dayOfChoices,
       dayProposalMsg,
@@ -8800,6 +8807,7 @@ export const useMew = create<MewState>((set, get) => {
       offerDriftChoices,
       offerPutBack,
       orderAfterNamed,
+      otherShapesMsg,
       persistBlocks,
       persistCaptures,
       persistChat,
@@ -10523,7 +10531,7 @@ export const useMew = create<MewState>((set, get) => {
         !dayPlanner
       ) {
         await loadDayPlanner()
-        if (!dayPlanner) return post([mewMsg(plannerReload('the week'))])
+        if (!dayPlanner) return get().noteNotLoaded(plannerReload('the week'))
         return get().pickChoice(msgId, choiceId)
       }
       /* task 139: a journal kept aside is answered in the replay's chunk */
@@ -10778,8 +10786,12 @@ export const useMew = create<MewState>((set, get) => {
         if (choice.side && preMutationSnapshot)
           preMutationSnapshot.chipsFrom = { msgId: msg.id, chipId: choice.id }
         /* PLANNER slice 6: a shape tapped on the morning proposal leaves its
-           other shapes one tap away, as "plan my day" does */
-        const proposal = (msg.choices ?? []).some((c) => c.id === 'day-use')
+           other shapes one tap away, as "plan my day" does. A set day's
+           other shapes (task 84) take its pieces back, so theirs are for
+           that day alone: the next ask draws them afresh */
+        const proposal =
+          (msg.choices ?? []).some((c) => c.id === 'day-use') &&
+          !choice.preview.ghosts.some((g) => g.kind === 'remove')
         const others = (msg.choices ?? []).filter(
           (c) => DAY_SHAPE_CHIPS.has(c.id) && c.id !== choice.id
         )

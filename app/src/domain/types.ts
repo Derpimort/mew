@@ -41,6 +41,11 @@ export interface Block {
       so the weekly review never offers it to roll into next week. Unset for
       every block the owner asked for, including meals and rest they named. */
   placedBy?: 'pacing' | 'sustenance'
+  /** Task 84: a day's shape laid this block (the store's setDay, on every
+      piece it adds). "propose today again" reads the day's pieces from it:
+      the ones a new shape may take back. A block the owner placed carries
+      none, also once MEW has rolled it to another day. */
+  setBy?: 'shape'
   rolledToId?: string
   completedAt?: number
   /** Set by "Start now" — a started block completes or gets interrupted; it

@@ -98,6 +98,10 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   sets the day at once and keeps the other shapes one tap away, with or without a model key. The
   meals and breather MEW used to place on its own each morning now come as this proposal and land
   on your tap.
+- "Propose today again" on a day MEW already set says what is set and offers the other shapes, as
+  a tap on the morning proposal does; each one swaps out MEW's pieces and leaves what you placed
+  yourself, and one undo brings the first shape back. When the day planner is a reload away, its
+  line carries the "reload MEW" chip.
 - On the desktop, Settings can connect an eligible ChatGPT plan: you sign in with OpenAI in your
   browser, the renewal stays in protected storage on this device, and MEW's tools run through the
   plan.

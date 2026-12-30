@@ -131,7 +131,7 @@ import {
 } from '../domain/planPrefs'
 import { budgetsReply, fitReply, planningContextText } from '../domain/planningContext'
 import { REMOVE_NAMED, choicePicked } from '../domain/choices'
-import type { DayProposal } from '../domain/dayProposal'
+import type { DayCtx, DayProposal } from '../domain/dayProposal'
 import { orderKeptText, piecesLine, plainWorkStop } from '../domain/plannerTerms'
 import {
   type PlacementNote,
@@ -235,6 +235,11 @@ export interface ExecCtx {
   ) => MemoryEvent | undefined
   dayName: (key: string, todayKey: string) => string
   dayOfChoices: (choices: readonly ChatChoice[], todayKey: string) => string
+  /** what the planner reads for a day (task 84: a set day's other shapes) */
+  dayInputs: (
+    key: string,
+    forModel?: boolean
+  ) => readonly [readonly Block[], string, readonly PrefPayload[], DayCtx]
   dayProposalMsg: (pr: DayProposal, todayKey: string, applied?: Block[] | null) => ChatMessage
   dismissExternal: (blocks: Block[]) => void
   dropBlocks: (named: Block[], wholeSeries: boolean, todayKey: string) => string
@@ -299,6 +304,15 @@ export interface ExecCtx {
     link?: Block['external'],
     bent?: string
   ) => boolean
+  /** a set day's other shapes as chips, each taking the set pieces back (task 84) */
+  otherShapesMsg: (
+    word: string,
+    todayKey: string,
+    chips: ChatChoice[],
+    applied: Block[],
+    extra?: ChatChoice[],
+    lead?: string
+  ) => ChatMessage
   orderAfterNamed: (
     all: Block[],
     landed: Block,
@@ -355,6 +369,7 @@ export function createExecutors(ctx: ExecCtx) {
     clearReferent,
     completionOf,
     dayName,
+    dayInputs,
     dayOfChoices,
     dayProposalMsg,
     dismissExternal,
@@ -379,6 +394,7 @@ export function createExecutors(ctx: ExecCtx) {
     offerDriftChoices,
     offerPutBack,
     orderAfterNamed,
+    otherShapesMsg,
     persistBlocks,
     persistCaptures,
     persistChat,
@@ -530,17 +546,44 @@ export function createExecutors(ctx: ExecCtx) {
       return `${line} ${placed.startsWith(CHOICES_POSTED) ? '' : placed}${inbox} "undo that" takes all of it back in one step.`
     }
     const tasks = args.apply === true && (args.places?.length ?? 0) > 0
-    /* task 96: with the planner a reload away, the tasks still go in first */
-    if (!dayPlanner)
-      return tasks
-        ? withTasks(
-            'The day planner is one reload away: reloading MEW brings it; meanwhile each task you named goes in on its own.'
-          )
+    /* task 96: with the planner a reload away, the tasks still go in first.
+       Task 84: the line carries the "reload MEW" chip (lazy-load rule 7) */
+    if (!dayPlanner) {
+      const away = tasks
+        ? 'The day planner is one reload away: reloading MEW brings it; meanwhile each task you named goes in on its own.'
         : plannerReload(word)
+      get().noteNotLoaded(away)
+      return tasks
+        ? withTasks('').trim()
+        : `${CHOICES_POSTED}: ${away} END your turn here; the owner's tap reloads MEW.`
+    }
     const pr = proposalFor(key)
     /* the ask that shapes the day afresh: one the owner can send as is, and a
        bare one, so a braindump's tasks are never sent twice */
     const ask = `"${word === 'today' ? 'plan my day' : `plan ${word}`}"`
+    /* task 84: a day already set offers the shapes it did not take, each
+       taking the set pieces back first; one tap, one undo step */
+    const set = !pr && !tasks ? dayPlanner.otherShapes(...dayInputs(key)) : null
+    if (set) {
+      const reply = `propose ${word} again`
+      post([
+        otherShapesMsg(
+          word,
+          todayKey,
+          set.shapes.map((o) => ({
+            id: o.id,
+            label: o.label,
+            reply,
+            preview: o.preview,
+            appliesPreview: true,
+          })),
+          set.set,
+          [],
+          `${Cap(word)} is set: ${piecesLine([...set.set].sort((a, b) => a.startMin - b.startMin))}. `
+        ),
+      ])
+      return `${CHOICES_POSTED}: ${word} is set, and its other shapes are on screen. END your turn here; the owner's tap reshapes the day.`
+    }
     if (!pr) {
       const holds = `${Cap(word)} already holds what your rules and meals ask of it`
       return tasks ? withTasks(`${holds}.`) : `${holds}, so the day stays as it is.`
