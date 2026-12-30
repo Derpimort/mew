@@ -393,6 +393,9 @@ export interface PrefPayload {
   /** SEC 5b: the calendar whose event's words the match repeats (12 characters in a
       row), set when it is remembered; the model reads that match quoted */
   takenFrom?: string
+  /** SEC 5b: the match repeats a line the brain gave the model, set when it is
+      remembered; the model reads that match quoted as the brain's */
+  fromBrain?: true
 }
 
 export type MemoryKind =

@@ -123,10 +123,16 @@ export const BASE_SCREENS: Record<string, string> = {
     'cf0380fe8bc341cc',
   'SEC 5b: the property, no run of 12 characters of outside text reaches the model unquoted > a rule, a priority or a budget that repeats an invite keeps it quoted after the calendar drops the event':
     '2f8398eb6383b1fe',
+  'SEC 5b: the property, no run of 12 characters of outside text reaches the model unquoted > a rule, a priority or a budget copied from a brain line (query_brain) keeps it quoted after the brain stops recalling it':
+    'f1cffea9e59da7ea',
+  'SEC 5b: the property, no run of 12 characters of outside text reaches the model unquoted > a rule, a priority or a budget copied from a brain line (recall) keeps it quoted after the brain stops recalling it':
+    'b4ff1582a210acfa',
+  'SEC 5b: the property, no run of 12 characters of outside text reaches the model unquoted > a short title with angle brackets, kept as a rule, a priority or a budget, reads quoted after the calendar drops the event':
+    '092a6db2b9d73f66',
   "SEC 5b: the property, no run of 12 characters of outside text reaches the model unquoted > a retitle that repeats the invite's words keeps them quoted; new words read as written":
     'dc6abe6583b5b459',
   'SEC 5b: the property, no run of 12 characters of outside text reaches the model unquoted > every nudge kind about each hostile event, from its saved copy and as a line saved before it had one':
-    'f33e851fd6be8220',
+    'c3e9a9bcbc8de56d',
   "SEC 5b: the property, no run of 12 characters of outside text reaches the model unquoted > the keyless floor's lines about the hostile week reach a later keyed turn quoted":
     'c0b8894eb48ac9d1',
 }
