@@ -3,7 +3,7 @@
    other days are shapes. ‹ › pages week by week; the summary line carries the
    pending-nudge teaser. */
 
-import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
+import { Fragment, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { livedMemory, useMew, useLive } from '../../state/store'
 import type { Block } from '../../domain/types'
 import {
@@ -84,6 +84,15 @@ function previewSlot() {
   }
 }
 type PreviewSlot = ReturnType<typeof previewSlot>
+
+/* task 89: a grip is one 24 px target straddling its edge. GRIP_IN_PX of it lie
+   inside the tile (.nxb-resize, above the body) and GRIP_OUT_PX beyond it
+   (.nxb-grip-out, under every tile, so it reaches only free space). A tile shorter
+   than GRIP_TILE_MIN keeps its whole body for the carry and the click, and resizes
+   by Alt+arrows */
+const GRIP_IN_PX = 6
+const GRIP_OUT_PX = 24 - GRIP_IN_PX
+const GRIP_TILE_MIN = 3 * GRIP_IN_PX
 
 export function WeekColumns() {
   const allBlocks = useMew((s) => s.blocks)
@@ -273,6 +282,9 @@ export function WeekColumns() {
     if (el) blockRefs.current.set(id, el)
     else if (!blockRefs.current.get(id)?.isConnected) blockRefs.current.delete(id)
   }
+  /* a press on a grip's outer part hands focus to its tile at once, as a press
+     on the tile does (task 89) */
+  const focusTileNow = (id: string) => blockRefs.current.get(id)?.focus({ preventScroll: true })
   const focusBlock = (id: string | null) => {
     if (!id) return
     setKbFocus(id)
@@ -518,118 +530,164 @@ export function WeekColumns() {
                    sliver would swallow its own body); external blocks aren't
                    ours to resize, and a resize past the keyboard floor is the
                    Alt+arrow alternative. */
-                const resizable = !b.external && !done && blkH >= 24
+                const resizable = !b.external && !done && blkH >= GRIP_TILE_MIN
                 const openBlock = () => openCard(b)
+                const tileTop = nxwY(sH, H) + 1.5
+                const gripBox = {
+                  height: GRIP_OUT_PX,
+                  left: `calc(${(lane / lanes) * 100}% + 4px)`,
+                  width: `calc(${100 / lanes}% - ${lanes > 1 ? 6 : 8}px)`,
+                }
+                const gripClick = (e: React.MouseEvent) => {
+                  e.stopPropagation()
+                  if (consumeSuppressedClick()) return
+                  openBlock()
+                }
                 return (
-                  <div
-                    key={b.id}
-                    className={
-                      'nxb-blk ' +
-                      b.tag +
-                      (isNow ? ' now' : '') +
-                      (done ? ' done' : '') +
-                      (b.optional ? ' optional' : '') +
-                      (twoLine ? '' : ' thin') +
-                      (isDragSrc ? ' drag-src' : '') +
-                      (isNoted ? ' noted' : '')
-                    }
-                    style={{
-                      top: nxwY(sH, H) + 1.5,
-                      height: blkH,
-                      left: `calc(${(lane / lanes) * 100}% + 4px)`,
-                      width: `calc(${100 / lanes}% - ${lanes > 1 ? 6 : 8}px)`,
-                      right: 'auto',
-                    }}
-                    /* a keyboard-reachable block (#303): ONE roving tab stop for
+                  <Fragment key={b.id}>
+                    <div
+                      className={
+                        'nxb-blk ' +
+                        b.tag +
+                        (isNow ? ' now' : '') +
+                        (done ? ' done' : '') +
+                        (b.optional ? ' optional' : '') +
+                        (twoLine ? '' : ' thin') +
+                        (isDragSrc ? ' drag-src' : '') +
+                        (isNoted ? ' noted' : '')
+                      }
+                      style={{
+                        top: tileTop,
+                        height: blkH,
+                        left: `calc(${(lane / lanes) * 100}% + 4px)`,
+                        width: `calc(${100 / lanes}% - ${lanes > 1 ? 6 : 8}px)`,
+                        right: 'auto',
+                      }}
+                      /* a keyboard-reachable block (#303): ONE roving tab stop for
                        the whole grid — Tab lands on the live block (else the
                        first in visual order), arrows walk the rest, Shift/Alt
                        chords nudge/resize through the drag door. Enter/Space
                        opens its detail card — the same thing a click does.
                        aria-label speaks title, time, and nature (calendar/held)
                        so a screen reader knows a fixed block before trying it. */
-                    role="button"
-                    tabIndex={rovingId === b.id ? 0 : -1}
-                    aria-label={blockAriaLabel(b)}
-                    ref={refFor(b.id)}
-                    onFocus={() => setKbFocus(b.id)}
-                    onMouseDown={(e) => {
-                      if (e.button !== 0) return // left button only
-                      beginPress(b, e)
-                    }}
-                    onMouseEnter={(e) => {
-                      if (!drag) hoverPreview(b, e.currentTarget)
-                    }}
-                    onClick={(e) => {
-                      e.stopPropagation()
-                      if (consumeSuppressedClick()) return // this click trailed a drag — swallow it
-                      openBlock()
-                    }}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter' || e.key === ' ') {
-                        e.preventDefault()
+                      role="button"
+                      tabIndex={rovingId === b.id ? 0 : -1}
+                      aria-label={blockAriaLabel(b)}
+                      ref={refFor(b.id)}
+                      onFocus={() => setKbFocus(b.id)}
+                      onMouseDown={(e) => {
+                        if (e.button !== 0) return // left button only
+                        beginPress(b, e)
+                      }}
+                      onMouseEnter={(e) => {
+                        if (!drag) hoverPreview(b, e.currentTarget)
+                      }}
+                      onClick={(e) => {
                         e.stopPropagation()
+                        if (consumeSuppressedClick()) return // this click trailed a drag — swallow it
                         openBlock()
-                        return
-                      }
-                      onBlockKeyDown(b)(e)
-                    }}
-                  >
-                    {/* resize grips (#347): drag an edge to change duration. The
+                      }}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' || e.key === ' ') {
+                          e.preventDefault()
+                          e.stopPropagation()
+                          openBlock()
+                          return
+                        }
+                        onBlockKeyDown(b)(e)
+                      }}
+                    >
+                      {/* resize grips (#347): drag an edge to change duration. The
                         top edge moves the start, the bottom the end; both commit
                         through the SAME dragMove door the move gesture and the
                         keyboard Alt+arrows use. Pointer-only + aria-hidden — the
                         keyboard alternative owns a11y, so these add no tab stop
-                        and no text for the overlap gate to see. */}
+                        and no text for the overlap gate to see. Each grip is one
+                        target straddling its edge (task 89): this inner part, and
+                        an outer part beside the tile (below). A click on either
+                        without a drag opens the block, as a click on it does. */}
+                      {resizable && (
+                        <>
+                          <div
+                            className="nxb-resize top"
+                            data-grip={`${b.id}:top`}
+                            aria-hidden="true"
+                            onMouseDown={(e) => beginResize(b, 'top', e)}
+                          />
+                          <div
+                            className="nxb-resize bottom"
+                            data-grip={`${b.id}:bottom`}
+                            aria-hidden="true"
+                            onMouseDown={(e) => beginResize(b, 'bottom', e)}
+                          />
+                        </>
+                      )}
+                      <div
+                        className={
+                          't' +
+                          (isSel ? '' : ' small') +
+                          (tiny ? ' tiny' : '') +
+                          (inlineTime ? ' timed' : '')
+                        }
+                      >
+                        {inlineTime ? (
+                          /* the title first in the line's order, so when the start time
+                           and the title do not both fit, the time is the one that goes
+                           (.t.timed, task 89) */
+                          <>
+                            <span className="tt">
+                              {done ? '✓ ' : ''}
+                              {b.title}
+                            </span>
+                            <span className="ti">{fmtTime(b.startMin)}</span>
+                          </>
+                        ) : (
+                          <>
+                            {done ? '✓ ' : ''}
+                            {b.title}
+                          </>
+                        )}
+                      </div>
+                      {twoLine && (
+                        <div className="m">
+                          {fmtTime(b.startMin)}–{fmtTime(b.endMin)}
+                          {b.protected ? ' · held' : ''}
+                          {isNow ? ' · now' : ''}
+                        </div>
+                      )}
+                    </div>
+                    {/* each grip's outer part, beyond its edge: it sits under every tile
+                      (.nxb-grip-out), so it reaches only free space and a neighbour's
+                      tile keeps its own pixels (task 89) */}
                     {resizable && (
                       <>
                         <div
-                          className="nxb-resize top"
+                          className="nxb-grip-out top"
+                          data-grip={`${b.id}:top`}
                           aria-hidden="true"
-                          onMouseDown={(e) => beginResize(b, 'top', e)}
-                          onClick={(e) => e.stopPropagation()}
+                          style={{ ...gripBox, top: tileTop - GRIP_OUT_PX }}
+                          onMouseDown={(e) => {
+                            if (e.button !== 0) return
+                            focusTileNow(b.id)
+                            beginResize(b, 'top', e)
+                          }}
+                          onClick={gripClick}
                         />
                         <div
-                          className="nxb-resize bottom"
+                          className="nxb-grip-out bottom"
+                          data-grip={`${b.id}:bottom`}
                           aria-hidden="true"
-                          onMouseDown={(e) => beginResize(b, 'bottom', e)}
-                          onClick={(e) => e.stopPropagation()}
+                          style={{ ...gripBox, top: tileTop + blkH }}
+                          onMouseDown={(e) => {
+                            if (e.button !== 0) return
+                            focusTileNow(b.id)
+                            beginResize(b, 'bottom', e)
+                          }}
+                          onClick={gripClick}
                         />
                       </>
                     )}
-                    <div
-                      className={
-                        't' +
-                        (isSel ? '' : ' small') +
-                        (tiny ? ' tiny' : '') +
-                        (inlineTime ? ' timed' : '')
-                      }
-                    >
-                      {inlineTime ? (
-                        /* the title first in the line's order, so when the start time
-                           and the title do not both fit, the time is the one that goes
-                           (.t.timed, task 89) */
-                        <>
-                          <span className="tt">
-                            {done ? '✓ ' : ''}
-                            {b.title}
-                          </span>
-                          <span className="ti">{fmtTime(b.startMin)}</span>
-                        </>
-                      ) : (
-                        <>
-                          {done ? '✓ ' : ''}
-                          {b.title}
-                        </>
-                      )}
-                    </div>
-                    {twoLine && (
-                      <div className="m">
-                        {fmtTime(b.startMin)}–{fmtTime(b.endMin)}
-                        {b.protected ? ' · held' : ''}
-                        {isNow ? ' · now' : ''}
-                      </div>
-                    )}
-                  </div>
+                  </Fragment>
                 )
               })}
               {/* VIEW 5: the day a pointed-at option would make, on this day */}

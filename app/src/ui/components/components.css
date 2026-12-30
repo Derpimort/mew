@@ -958,6 +958,9 @@
   position: relative;
   border-radius: 12px;
   cursor: pointer;
+  /* the column stacks its own tiles and grips: a grip's outer part (z-index -1)
+     paints over the column and under every tile (task 89) */
+  isolation: isolate;
 }
 /* a focusable day column (it's a clickable region, made tabbable in WeekColumns).
    A plain outline would be clipped by the lane's own clipping, so the ring is a
@@ -1312,17 +1315,47 @@
 .nxb-blk {
   cursor: grab;
 }
-/* resize grips (#347) — thin edge zones; the drag/keyboard both change duration.
-   Transparent at rest so a block reads clean; a faint bar surfaces on hover so
-   the affordance is discoverable. Pointer-only (aria-hidden), so no text for the
-   overlap gate and no extra tab stop — the keyboard Alt+arrows own a11y. */
+/* resize grips (#347) — edge zones; the drag/keyboard both change duration.
+   Transparent at rest so a block reads clean; a tinted rounded pill surfaces on
+   hover, on focus and while the edge is held, so the affordance is discoverable,
+   and no edge line is ever drawn (task 89). Pointer-only (aria-hidden), so no text
+   for the overlap gate and no extra tab stop — the keyboard Alt+arrows own a11y.
+   Each grip is one 24 px target straddling its edge: 6 px inside the tile (here)
+   and 18 px beyond it (.nxb-grip-out, under every tile). */
 .nxb-resize {
   position: absolute;
   left: 0;
   right: 0;
-  height: 7px;
+  height: 6px;
   z-index: 6;
   cursor: ns-resize;
+}
+.nxb-grip-out {
+  position: absolute;
+  z-index: -1;
+  cursor: ns-resize;
+}
+.nxb-grip-out::after {
+  content: '';
+  position: absolute;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 22px;
+  max-width: 60%;
+  height: 4px;
+  border-radius: 999px;
+  background: var(--muted);
+  opacity: 0;
+  transition: opacity 0.12s ease;
+}
+.nxb-grip-out.top::after {
+  bottom: 2px;
+}
+.nxb-grip-out.bottom::after {
+  top: 2px;
+}
+.nxb-grip-out:hover::after {
+  opacity: 0.5;
 }
 .nxb-resize.top {
   top: 0;
@@ -1337,8 +1370,8 @@
   transform: translateX(-50%);
   width: 22px;
   max-width: 60%;
-  height: 3px;
-  border-radius: 2px;
+  height: 4px;
+  border-radius: 999px;
   background: currentColor;
   opacity: 0;
   transition: opacity 0.12s ease;
@@ -1349,11 +1382,14 @@
 .nxb-resize.bottom::after {
   bottom: 1px;
 }
-.nxb-blk:hover .nxb-resize::after {
+.nxb-blk:hover .nxb-resize::after,
+.nxb-blk:focus-visible .nxb-resize::after,
+.wk-grid.resizing .nxb-blk.drag-src .nxb-resize::after {
   opacity: 0.4;
 }
 @media (prefers-reduced-motion: reduce) {
-  .nxb-resize::after {
+  .nxb-resize::after,
+  .nxb-grip-out::after {
     transition: none;
   }
 }
