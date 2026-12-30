@@ -156,6 +156,14 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
 - MEW's count of how much work rolls over keeps working across the new year. From Monday 4 January
   it would have read the four weeks before as empty for a month, and with more than a year of
   history it mixed each week with the same week a year earlier. Weeks are now told apart by date.
+- After a reinstall, "bring it back" brings back your own week. When the desktop app starts on an
+  empty profile and offers the backup it found in Documents/MEW, it holds that backup and restores
+  the very copy it offered. While the demo week is untouched, it writes no backup over yours and
+  your brain waits for your answer. Once you start planning in the demo week, MEW keeps your backup
+  in the same folder as `mew-backup-kept-<date>.json`, says so, and "bring it back" restores that
+  copy. "Start fresh" keeps it the same way, and your brain gets none of the demo's history. A
+  backup that does not open at first (a cloud file still offline) stays as it is, with "try again
+  now" one tap away, and MEW offers it as soon as it opens.
 
 ### Use your ChatGPT plan
 
