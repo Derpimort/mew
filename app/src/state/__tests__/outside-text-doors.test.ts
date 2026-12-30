@@ -757,7 +757,7 @@ function expectNoUnquotedRun(text: string, where: string) {
   /* where the first run stands, with the quoted lines around it marked */
   const rest = unquote(text)
   const at = runs.length ? rest.toLowerCase().indexOf(runs[0]) : 0
-  expect(runs, `${where}: …${rest.slice(Math.max(0, at - 200), at + 120)}…`).toEqual([])
+  expect.soft(runs, `${where}: …${rest.slice(Math.max(0, at - 200), at + 120)}…`).toEqual([])
 }
 /** One key-route turn whose every request holds no unquoted run. */
 async function turnSendsQuoted(
@@ -1300,7 +1300,7 @@ describe("SEC 5d: a block placed or retitled under an invite's words keeps the i
     await make()
     /* which side the new block is on: the invite's */
     const made = useMew.getState().blocks.filter((b) => b.external == null && b.title === title)
-    expect(made.map((b) => b.titleFrom)).toEqual(['cal-work'])
+    expect.soft(made.map((b) => b.titleFrom)).toEqual(['cal-work'])
     /* the invites are withdrawn: the next sync takes every event out of the week */
     useMew.setState((s) => ({ blocks: s.blocks.filter((b) => b.external == null) }))
     await turnSendsQuoted(
