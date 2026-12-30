@@ -59,6 +59,37 @@ export function removedNames(removed: Block[], todayKey: string): string {
   return parts.join(', ')
 }
 
+/** "18:00" when every block keeps one start, else "its times" */
+const keptTime = (kept: Block[]) =>
+  kept.length && kept.every((b) => b.startMin === kept[0].startMin)
+    ? fmtTime(kept[0].startMin)
+    : 'its times'
+
+/** Task 161: a typed move on a series, in the scope its words gave: "Moved —
+    gym to 20:00 across the whole series: 52 blocks through Jun 10, 2027." or
+    "Moved — gym to 20:00 from Thursday on: 51 blocks through …; the earlier
+    ones keep 18:00." `earlier` is what the series holds before the move's day. */
+export function scopeMoveLine(
+  target: Block,
+  moved: Block[],
+  toMin: number,
+  scope: 'following' | 'series',
+  earlier: Block[],
+  todayKey: string
+): string {
+  const last = moved.reduce((k, b) => (b.dayKey > k ? b.dayKey : k), target.dayKey)
+  const n = `${moved.length} block${moved.length === 1 ? '' : 's'} through ${fmtShortDateFrom(last, todayKey)}`
+  const head = `Moved — ${nameOf(target)} to ${fmtTime(toMin)}`
+  if (scope === 'series') return `${head} across the whole series: ${n}.`
+  const keep = earlier.length ? `; the earlier ones keep ${keptTime(earlier)}` : ''
+  return `${head} from ${dayOf(target.dayKey, todayKey)} on: ${n}${keep}.`
+}
+
+/** Task 161: one day of a series moved; the rest says where it stays. */
+export function restKeepsLine(rest: Block[]): string {
+  return rest.length ? ` The rest of the series keeps ${keptTime(rest)}.` : ''
+}
+
 /** A series from one day on: "Removed — gym from Monday on: 53 blocks through
     Jun 14, 2027; the earlier ones stay." The year when the last one is in
     another year (task 138). */

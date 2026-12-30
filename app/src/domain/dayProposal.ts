@@ -25,7 +25,7 @@
    With no planner preferences the proposal is the meal scaffold alone: the
    meals and breathers MEW used to place each morning, now offered. */
 
-import { fitCheck, unionMin, type FitReport } from './fit'
+import { aboutText, bentLine, fitCheck, unionMin, type FitReport } from './fit'
 import { dowOf, spanText } from './ledger'
 import { inferTag } from './parseWords'
 import { lifeTag } from './lifeTag'
@@ -455,14 +455,21 @@ export function proposeDay(
       fit.fromMin,
       ctx.hours.endMin
     )
-    const spare = fit.availableMin - taken
+    /* time past the hours and time two blocks share are the day's bends:
+       counted against it and said first (task 101 item 4) */
+    const spare = fit.availableMin - taken - (fit.pastEndMin + fit.beforeStartMin + fit.sharedMin)
     if (fit.ended || spare < 0) return fit.line
-    const left = spare > 0 ? `${spanText(spare)} to spare` : 'zero slack'
-    return fit.overAtMaxMin > 0
-      ? `fits as shaped with ${left}; at your maximums it runs ${spanText(fit.overAtMaxMin)} over`
-      : recommended && fit.parts.length + fit.passed.length > 0
-        ? `fits at your maximums with ${left}`
-        : `fits with ${left}`
+    const left =
+      spare > 0 ? `: ${aboutText(spare)} free around your blocks` : ', filling your hours exactly'
+    return bentLine(
+      fit,
+      ctx.hours,
+      fit.overAtMaxMin > 0
+        ? `has room as shaped${left}; at your maximums it runs ${aboutText(fit.overAtMaxMin)} over`
+        : recommended && fit.parts.length + fit.passed.length > 0
+          ? `has room for your maximums${left}`
+          : `has room${left}`
+    )
   }
   const option = (
     id: DayOption['id'],
@@ -585,6 +592,11 @@ export {
   namedStill,
   oneOffLine,
   removedNames,
+  restKeepsLine,
+  scopeMoveLine,
   seriesMove,
   seriesOffer,
 } from './seriesWords'
+/* task 101: where an over-full day's ask lands, and whether an offer is real */
+export { bendsFor, isReal, orderAsk, realOffers, yieldBackOffer } from './askOrder'
+export { weekFitReply } from './weekFit'

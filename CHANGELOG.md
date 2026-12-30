@@ -24,6 +24,15 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
 
 ### Added
 
+- Point at an option and see the day it would make. Hover or focus a chip in the chat, a nudge's
+  action or a plan card, and the Focus view draws what it adds and moves on the dial and in the
+  day list, the Week grid shows it on its day, and a line under the panel says it in words
+  ("tomorrow: Lunch 12:00–13:00" for a change on another day). The picture goes as the pointer or
+  focus leaves, and a tap lands the blocks where they were drawn, with a model connected and
+  without. A time MEW picks at the tap is drawn as its window, a band from its earliest start to
+  its latest end ("Paperwork moves to a time between 8:00 and 22:30"), and the tap lands inside
+  it. The short Breather MEW's pacing adds after a long run of work arrives with the tap, beside
+  what the picture drew.
 - Tell MEW what matters most and it keeps the order: "priorities: fitness, paperwork, work",
   "put paperwork first", "what are my priorities?" and "forget paperwork" all work without a model
   key, and one undo brings back the last change. Weekly budgets ("at least 21h of personal time a
@@ -32,8 +41,8 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   reads "stays where it is". A rank said alone ("put dinner last") moves what is already on the
   list and offers to add anything else, and "put paperwork at 22:00" moves the block by that name.
 - Ask "does today fit?" and MEW measures the day against your hours, with every flexible piece at
-  its shortest and at its longest: "fits at your minimums with zero slack; at your maximums it runs
-  2h over". Ask "how is personal time this week?" or "how are my budgets?" and it reads each budget
+  its shortest and at its longest: "has room at your minimums, filling your hours exactly; at your
+  maximums it runs 2 hours over". Ask "how is personal time this week?" or "how are my budgets?" and it reads each budget
   against the week: what is planned and done, what still reaches your floor and target, and what
   each day left is asked for. Both work without a model key, and the model reads the same numbers
   before it plans. Asking changes nothing on your week.
@@ -107,13 +116,32 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   as `[brain] "…"`, so a newline, a quote mark or a tag in an invite's title stays inside its
   quote, and the model takes what to do from your own message. Your own blocks, every screen and
   MEW's answers without a model read every title as written.
+- That quote now holds wherever a calendar's title or a recalled line reaches the model: in what
+  a change says back ("Moved — … now lives Friday", a clash, a split, a batch), in the earlier
+  messages a later turn carries (a heads-up's recalled lines included), and for an event MEW took
+  as your own copy by moving, editing, merging or copying it, whose title someone else still
+  wrote (until it is renamed in new words). A standing rule that repeats an event's title or a
+  recalled line reads it quoted too, after the event or the line is gone. What you read on screen
+  is unchanged.
 - An ask now lands even when the day you named is full. "Block 1h for taxes today" at 22:00 holds
-  22:00–23:00, says it runs 30 minutes past your usual end, and puts tomorrow morning beside it as
-  one tap; that tap moves the same block, and one undo brings it back. Moves, copies, the inbox,
+  tomorrow morning and puts 22:00–23:00 beside it as one tap, saying it runs 30 minutes past your
+  usual end; that tap moves the same block, and one undo brings it back. Moves, copies, the inbox,
   the next free slot and the slot finders work the same way. An ask for "tonight" with tonight
   full lands tomorrow evening and says why, with the earliest free time one tap away. "Tonight"
   and MEW's own routines, breathers and plan picks follow your plannable hours when your day ends
   before 18:30.
+- A full day is planned by your priorities. When the day you name has room for work only past your
+  work stop, the ask takes the time of a skippable or lower-priority piece on that day. That piece
+  waits in your inbox (a repeating one skips just that day), the reply names it, and "put it back"
+  stays on screen to bring it back as it was; otherwise the ask goes to the nearest day
+  with room, and the late slot waits beside it as the one tap. Every placement past your work stop
+  or the end of your day says so; a time you name says it even before MEW's planner has loaded, and
+  the other options of a plan with several tasks say it once the planner is in. Every slot MEW
+  offers is still ahead, clear of your anchors and of what the same reply placed or offered. "Does Friday fit?" counts the time blocks hold past
+  your hours and the time two blocks share, and says it first ("runs 1h 30m past 22:00, and
+  paperwork and budget review share 2 hours"); "does my week fit?" answers for each day ahead and
+  the budgets still short of their floor; and the fit reads as a plan, to the quarter hour ("Today
+  has room: about 8 hours free around your blocks").
 - A time you name now lands where you said, even over a meeting, a calendar event or your protected
   rest, typed or dragged. MEW names what it shares time with and puts "put it back" (or the nearest
   clear time) one tap away. A calendar event you drag becomes your own copy, your calendar stays as it
@@ -238,9 +266,24 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   plan's model) and whether its tool server runs stay as they are here, and a backup from a MEW made
   before web research leaves this device's choice. A backup that carries web research brings its
   choice. The restore's line names the settings that stayed.
+- A restore lands whole while MEW keeps working. A Settings change, a calendar you disconnect, a
+  nudge or a new day's series fill that comes while it lands is laid on the restored settings and
+  week, once, and a calendar sync waits for it and then runs on the restored calendars. A desktop
+  start offers a backup on the untouched sample week only, and finds an offer still open however
+  long the chat has grown since.
 - On the desktop, MEW runs once. Opening it again while it sits in the tray (the Start menu, a
   shortcut, the Dock, or the installer's "run now") brings the running window forward, and your
   brain keeps one MEW reading and writing it.
+- Quitting MEW from the tray or the macOS app menu writes the backup that waits first, then stops
+  MEW's brain and Claude Code, so nothing of MEW's keeps running after it. Installing an update does
+  the same before the installer starts. A Windows shutdown or a Quit from the macOS Dock stops them
+  too, and there the backup is the copy MEW last wrote. On Windows, ending MEW from Task Manager ends
+  its brain and Claude Code with it.
+- The sample history MEW 2026.9 and 2026.12 started each new profile with stays on this device when
+  your memory moves into your brain. The move, a second device joining the same brain and the
+  catch-up at connect leave those entries out; the overnight summary keeps them as they are; every
+  backup keeps them. One line at the move says how many entries stay, and "send them too" sends
+  them. MEW knows them by the exact entries that version wrote, so your own history goes as before.
 - Dates hold at the day's edges. A copy downloaded from Settings carries your own day in its name.
   An overnight event from your calendar holds the next morning until it ends, the way a range you
   type past midnight does, and one delete takes all of it, with one undo to bring it back. An hour
@@ -255,6 +298,18 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   receipt says your calendar keeps the original. When you have edited a piece the change added, the
   way back says the week has moved on and leaves it as it is. "Undo that" after the tap returns to
   just before it.
+- A move on a repeating block takes the reach you name. "Move gym on thursday to 20:00 from now on"
+  (or "this and following") moves that Thursday and every one after it, "across the whole series"
+  moves them all, and "just this one" or a named day moves that one day while the rest keeps its
+  time. The reply names the reach and how many blocks moved, a move with neither asks which once,
+  with three taps, and "undo that" takes the whole move back. "Add gym every wednesday at 7am"
+  makes gym a weekly series on Wednesdays at 7:00, as typed: the reply says how far it runs, "undo
+  that" takes it back, and one tap keeps just that Wednesday instead. "Every day", "every weekday"
+  and a bound such as "for 4 weeks" read the same way. "Every other wednesday" (or "every second
+  wednesday", said back as every other), "every two weeks", "every 2nd week" and "each wednesday"
+  are offered first: one tap makes the series, the other holds just that day. "Every 1st monday"
+  or "every last friday" holds that day once, as "every month" does, and the title keeps its own
+  name.
 - Disconnecting a Google calendar removes each event MEW put there in one request: a sync that runs
   at the same moment leaves that calendar to the disconnect, which cleans it up and then forgets it.
 - A budget named for a kind of time counts every block of that kind. "At most 20h of work a week"
