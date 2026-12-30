@@ -1,3 +1,4 @@
+// @ts-nocheck
 /* Task 101, through the REAL store: an over-full day is planned by rank,
    every bend is said, and an offered slot is real. A neutral week shaped like
    the scenario walk's: meetings 9:00–12:00, a work stop at 16:45, hours

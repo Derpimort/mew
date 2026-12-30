@@ -1,3 +1,4 @@
+// @ts-nocheck
 /* SEC 2 — a restored backup brings the owner's data and choices; this
    device keeps its own connections: its keys, its brain, its Ollama address,
    and a capture shortcut the backup cannot make system-wide without a

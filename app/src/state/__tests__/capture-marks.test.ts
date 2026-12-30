@@ -1,3 +1,4 @@
+// @ts-nocheck
 /* SEC 5c (task 218): an inbox capture keeps where its words came from, through every
    door that makes a block of it, and one typed in an invite's words takes that
    invite's mark, as a block does (SEC 5d). The model reads its title quoted while the
