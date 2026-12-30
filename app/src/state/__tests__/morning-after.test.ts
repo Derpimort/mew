@@ -417,3 +417,147 @@ describe('the morning after: what MEW queued overnight is true at 08:30', () => 
     expect(nudges('fresh-start')).toHaveLength(1)
   })
 })
+
+describe('the same morning: a starter and the brief made in quiet hours are true at 08:30', () => {
+  /* "Inbox sweep" has rolled forward six times, and Thursday holds it at
+     15:00 beside a Q3 deck; MEW is opened at 07:00, inside quiet hours */
+  const rolls: MemoryEvent[] = Array.from({ length: 6 }, (_, i) => ({
+    id: `roll-${i}`,
+    ts: at('2026-06-0' + (i + 2), 9).getTime(),
+    kind: 'rolled',
+    dayKey: '2026-06-0' + (i + 2),
+    title: 'Inbox sweep',
+  }))
+  const sweep = block({
+    id: 'sweep',
+    title: 'Inbox sweep',
+    dayKey: THU,
+    startMin: 15 * 60,
+    endMin: 15 * 60 + 30,
+  })
+  const deck = block({
+    id: 'deck',
+    title: 'Q3 deck',
+    dayKey: THU,
+    startMin: 9 * 60,
+    endMin: 11 * 60,
+  })
+  async function thursdayAtSeven(settings = {}) {
+    vi.setSystemTime(at(THU, 7))
+    await freshStore(useMew, {
+      at: at(THU, 7),
+      pristine,
+      memory: rolls,
+      settings: { sustenance: 'off', ...settings },
+      blocks: [sweep, deck],
+    })
+  }
+  const starters = () => nudges('break-smaller')
+  const chips = (m: ChatMessage) => (m.actions ?? []).map((a) => a.label)
+
+  it('a starter offered at 7:00 for a block removed at 7:01 posts nothing at 8:30', async () => {
+    await thursdayAtSeven()
+    minutes(THU, 7, 0, 0)
+    expect(st().queuedNudges.map((m) => m.nudgeType)).toContain('break-smaller')
+    st().removeBlock('sweep')
+    tickAt(at(THU, 8, 30))
+    expect(starters()).toEqual([])
+  })
+
+  it('a starter offered at 7:00 for 8:00 offers a time still ahead when it posts at 8:30', async () => {
+    await thursdayAtSeven()
+    minutes(THU, 7, 0, 0)
+    const made = st().queuedNudges.find((m) => m.nudgeType === 'break-smaller')!
+    expect(chips(made)).toEqual(['Starter today 8:00', 'Leave it whole'])
+    tickAt(at(THU, 8, 30))
+    /* 8:45 runs into the Q3 deck at 9:00: the first free 25 minutes are at 11:00 */
+    expect(starters().map(chips)).toEqual([['Starter today 11:00', 'Leave it whole']])
+  })
+
+  it('the brief made at 7:35 counts the block added at 7:40 when it posts at 8:30', async () => {
+    await thursdayAtSeven({ briefMin: 7 * 60 + 30 })
+    minutes(THU, 7, 30, 35)
+    expect(st().queuedNudges.map((m) => m.nudgeType)).toContain('morning-brief')
+    useMew.setState((s) => ({
+      blocks: [
+        ...s.blocks,
+        block({ id: 'dentist', title: 'Dentist', dayKey: THU, startMin: 10 * 60, endMin: 11 * 60 }),
+      ],
+    }))
+    tickAt(at(THU, 8, 30))
+    const [brief] = nudges('morning-brief')
+    expect(brief.body).toContain('today: 3 blocks')
+    expect(brief.body).not.toContain('no overlaps')
+  })
+})
+
+describe('the starter’s tap places a starter for a block still open, at a time still ahead', () => {
+  const sweep = block({
+    id: 'sweep',
+    title: 'Inbox sweep',
+    dayKey: THU,
+    startMin: 15 * 60,
+    endMin: 15 * 60 + 30,
+  })
+  /** the starter card as posted, offering today at 8:00, and MEW at `h:m` */
+  async function cardThenAt(h: number, m: number, blocks: Block[] = [sweep]) {
+    vi.setSystemTime(at(THU, h, m))
+    await freshStore(useMew, {
+      at: at(THU, h, m),
+      pristine,
+      settings: { sustenance: 'off' },
+      blocks,
+    })
+    const card: ChatMessage = {
+      id: 'starter-card',
+      role: 'nudge',
+      body: '"inbox sweep" has rolled forward six times now. Want a 25-minute starter — just to crack it open?',
+      ts: at(THU, 7).getTime(),
+      nudgeType: 'break-smaller',
+      nudgeLabel: 'break it smaller',
+      actions: [
+        { id: 'starter', label: 'Starter today 8:00', kind: 'primary' },
+        { id: 'leave', label: 'Leave it whole', kind: 'secondary' },
+      ],
+      payload: { blockId: 'sweep', title: 'inbox sweep', dayKey: THU, startMin: 8 * 60 },
+    }
+    useMew.setState((s) => ({ chat: [...s.chat, card] }))
+    return card
+  }
+  const starterBlocks = () => st().blocks.filter((b) => b.title.startsWith('Starter:'))
+  const said = () =>
+    st()
+      .chat.filter((m) => m.role === 'mew')
+      .map((m) => m.body)
+
+  it('tapped at 8:30, "Starter today 8:00" has gone by: nothing is placed, and the next free time is offered', async () => {
+    const card = await cardThenAt(8, 30)
+    st().nudgeAction(card.id, 'starter')
+    expect(starterBlocks()).toEqual([])
+    expect(said().at(-1)).toBe(
+      'Today at 8:00 has gone by. The starter can take the next free time.'
+    )
+    const again = nudges('break-smaller').at(-1)!
+    expect(again.id).not.toBe(card.id)
+    expect((again.actions ?? []).map((a) => a.label)).toEqual([
+      'Starter today 8:45',
+      'Leave it whole',
+    ])
+    expect(again.payload).toMatchObject({ blockId: 'sweep', dayKey: THU, startMin: 8 * 60 + 45 })
+  })
+
+  it('tapped for a block removed since: it says so, and nothing is placed', async () => {
+    const card = await cardThenAt(7, 30, [])
+    st().nudgeAction(card.id, 'starter')
+    expect(starterBlocks()).toEqual([])
+    expect(said().at(-1)).toBe('"inbox sweep" has left the week, so everything stays as it is.')
+  })
+
+  it('tapped while 8:00 is still ahead and free: the starter lands at 8:00, as offered', async () => {
+    const card = await cardThenAt(7, 30)
+    st().nudgeAction(card.id, 'starter')
+    expect(starterBlocks().map((b) => [b.dayKey, b.startMin, b.endMin])).toEqual([
+      [THU, 8 * 60, 8 * 60 + 25],
+    ])
+  })
+})

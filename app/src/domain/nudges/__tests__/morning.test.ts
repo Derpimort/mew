@@ -7,7 +7,8 @@ import { describe, expect, it } from 'vitest'
 import { buildCtx, type EngineState, type TickInputs } from '../engine'
 import { NUDGES } from '../library'
 import { carrySlot, settleQueued } from '../morning'
-import type { Block, ChatMessage, NudgeId } from '../../types'
+import type { Block, ChatMessage, MemoryEvent, NudgeId } from '../../types'
+import { addDaysKey } from '../../time'
 import type { MemoryAggregates } from '../../memory'
 
 const THU = '2026-06-11'
@@ -257,5 +258,83 @@ describe('the kinder plan reads true on either side of the night', () => {
     const body = def.build(ctxAt([])).body
     expect(body).toContain('a kinder shape for the week ahead')
     expect(body).not.toContain('next week')
+  })
+})
+
+describe('an offer or a brief made earlier the same morning is true at 8:30', () => {
+  /* "Inbox sweep" has rolled forward six times, so a 7:00 tick in quiet
+     hours offered a starter; the flush is 8:30 */
+  const rolls: MemoryEvent[] = Array.from({ length: 6 }, (_, i) => ({
+    id: `roll-${i}`,
+    ts: at(9) - (i + 1) * 86_400_000,
+    kind: 'rolled',
+    dayKey: addDaysKey(THU, -(i + 1)),
+    title: 'Inbox sweep',
+  }))
+  const sweep = block({
+    id: 'sweep',
+    title: 'Inbox sweep',
+    startMin: 15 * 60,
+    endMin: 15 * 60 + 30,
+  })
+  /** the starter as the 7:00 tick queued it, offering today at `startMin` */
+  const starter = (startMin: number): ChatMessage => ({
+    ...queued(
+      'break-smaller',
+      [7, 0],
+      { blockId: 'sweep', title: 'inbox sweep', dayKey: THU, startMin },
+      '"inbox sweep" has rolled forward six times now. Want a 25-minute starter — just to crack it open?'
+    ),
+    actions: [
+      {
+        id: 'starter',
+        label: `Starter today ${Math.floor(startMin / 60)}:${String(startMin % 60).padStart(2, '0')}`,
+        kind: 'primary',
+      },
+      { id: 'leave', label: 'Leave it whole', kind: 'secondary' },
+    ],
+  })
+  const labels = (out: ChatMessage[]) => out.flatMap((m) => (m.actions ?? []).map((a) => a.label))
+
+  it('a starter for a block removed since, or done since, posts nothing', () => {
+    expect(settleQueued([starter(8 * 60)], ctxAt([], { events: rolls }))).toEqual([])
+    const done = { ...sweep, status: 'done' as const }
+    expect(settleQueued([starter(10 * 60)], ctxAt([done], { events: rolls }))).toEqual([])
+  })
+
+  it('a starter whose time has gone by takes the next free time', () => {
+    const out = settleQueued([starter(8 * 60)], ctxAt([sweep], { events: rolls }))
+    expect(labels(out)).toEqual(['Starter today 8:45', 'Leave it whole'])
+    expect(out[0].payload).toMatchObject({ blockId: 'sweep', dayKey: THU, startMin: 8 * 60 + 45 })
+  })
+
+  it('a starter whose time is still ahead and free keeps it; one taken since takes the next free time', () => {
+    const kept = settleQueued([starter(10 * 60)], ctxAt([sweep], { events: rolls }))
+    expect(labels(kept)).toEqual(['Starter today 10:00', 'Leave it whole'])
+    const call = block({ id: 'call', title: 'Client call', startMin: 9 * 60 + 50, endMin: 11 * 60 })
+    const moved = settleQueued([starter(10 * 60)], ctxAt([sweep, call], { events: rolls }))
+    expect(labels(moved)).toEqual(['Starter today 8:45', 'Leave it whole'])
+  })
+
+  it('a carry-over made the same evening, under quiet hours that end that evening, posts as made', () => {
+    /* quiet hours 19:00–21:00: made at 19:30 for tomorrow 9:00, flushed at 21:00 */
+    const letters = block({ id: 'letters', title: 'Letters', startMin: 17 * 60, endMin: 18 * 60 })
+    const carry = queued('close-loop', [19, 30], {
+      blockId: 'letters',
+      toDayKey: addDaysKey(THU, 1),
+      toStartMin: 9 * 60,
+    })
+    const out = settleQueued([carry], ctxAt([letters], { nowMs: at(21), nowMin: 21 * 60 }))
+    expect(out).toEqual([carry])
+  })
+
+  it('the brief made at 7:35 is built at 8:30, from the week as it is then', () => {
+    const brief = queued('morning-brief', [7, 35], {}, 'today: 1 block, 15:00–15:30')
+    const dentist = block({ id: 'dentist', title: 'Dentist', startMin: 10 * 60, endMin: 11 * 60 })
+    const ctx = ctxAt([sweep, dentist], { briefMin: 7 * 60 + 30 })
+    const out = settleQueued([brief], ctx)
+    expect(out.map((m) => m.body)).toEqual([ctx.morningBrief!.body])
+    expect(out[0].body).toContain('today: 2 blocks')
+    expect(out[0].ts).toBe(at(8, 30))
   })
 })

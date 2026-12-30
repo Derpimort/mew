@@ -128,9 +128,15 @@ import {
   recordFired,
   type EngineState,
 } from '../domain/nudges/engine'
-import { closeLoopOffer, NUDGES, slotDayWord, type NudgeInstance } from '../domain/nudges/library'
+import {
+  closeLoopOffer,
+  NUDGES,
+  slotDayWord,
+  starterChips,
+  type NudgeInstance,
+} from '../domain/nudges/library'
 import { coalesceNudges } from '../domain/nudges/queue'
-import { carrySlot, settleQueued } from '../domain/nudges/morning'
+import { carrySlot, settleQueued, starterSlot } from '../domain/nudges/morning'
 import { createDexieStorage, type StoragePort } from '../adapters/storage'
 import {
   brainRecordsOn,
@@ -12590,6 +12596,53 @@ export const useMew = create<MewState>((set, get) => {
           const title = String(payload.title ?? 'it')
           const toKey = payload.dayKey ? String(payload.dayKey) : todayKey
           const toStart = payload.startMin != null ? Number(payload.startMin) : null
+          /* the starter is for a block still open on the week, at a time still
+             ahead and free, read at the tap: the card may have waited since
+             it was made. A block gone or done says so; a time gone by or
+             taken offers the next free 25 minutes, as the carry-over does */
+          const target = s.blocks.find((b) => b.id === payload.blockId)
+          if (!target || target.status !== 'open') {
+            post([
+              mewMsg(
+                `"${title}" ${target ? 'is done' : 'has left the week'}, so everything stays as it is.`
+              ),
+            ])
+            accept()
+            break
+          }
+          const tapMin = minOfDay(now)
+          const slot =
+            toStart != null
+              ? starterSlot(s.blocks, todayKey, tapMin, { dayKey: toKey, startMin: toStart })
+              : null
+          if (toStart != null && (slot?.dayKey !== toKey || slot.startMin !== toStart)) {
+            const named = upFirst(`${slotDayWord(toKey, todayKey)} at ${fmtTime(toStart)}`)
+            const holder = week
+              .conflictsWith(s.blocks, toKey, toStart, toStart + 25)
+              .find((b) => !week.isAllDay(b))
+            const gone =
+              toKey < todayKey || (toKey === todayKey && toStart < tapMin)
+                ? `${named} has gone by.`
+                : `${named} holds ${holder ? holder.title.split('—')[0].trim() : 'something else'} now.`
+            const def = NUDGES.find((d) => d.id === 'break-smaller')!
+            post(
+              slot
+                ? [
+                    mewMsg(`${gone} The starter can take the next free time.`),
+                    nudgeMsg({
+                      type: 'break-smaller',
+                      label: def.label,
+                      body: msg.body,
+                      footnote: msg.footnote ?? '',
+                      ...starterChips({ blockId: target.id, title }, slot, todayKey),
+                      key: title,
+                    }),
+                  ]
+                : [mewMsg(`${gone} Today and tomorrow are full, so "${title}" stays whole.`)]
+            )
+            accept()
+            break
+          }
           if (toStart != null) {
             const placed = week.place(s.blocks, {
               title: `Starter: ${title}`,

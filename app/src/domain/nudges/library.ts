@@ -147,6 +147,34 @@ export function closeLoopOffer(
   }
 }
 
+/** The starter offer's chips and payload for its slot: the chip names the
+    slot's day and time; with no slot, "Leave it whole" alone. The offer, the
+    morning's settle and the chip's tap after a slot went by all make it. */
+export function starterChips(
+  s: { blockId: string; title: string },
+  slot: { dayKey: string; startMin: number } | null,
+  todayKey: string
+): Pick<NudgeInstance, 'actions' | 'payload'> {
+  const leave: NudgeAction = { id: 'leave', label: 'Leave it whole', kind: 'secondary' }
+  return {
+    actions: slot
+      ? [
+          {
+            id: 'starter',
+            label: `Starter ${slot.dayKey === todayKey ? 'today' : fmtDowLong(slot.dayKey)} ${fmtTime(slot.startMin)}`,
+            kind: 'primary',
+          },
+          leave,
+        ]
+      : [leave],
+    payload: {
+      blockId: s.blockId,
+      title: s.title,
+      ...(slot ? { dayKey: slot.dayKey, startMin: slot.startMin } : {}),
+    },
+  }
+}
+
 export const NUDGES: NudgeDef[] = [
   {
     id: 'right-size',
@@ -549,21 +577,7 @@ export const NUDGES: NudgeDef[] = [
       return {
         body: `"${s.title}" has rolled forward ${spell(s.rolls)} times now. Want a 25-minute starter — just to crack it open?`,
         footnote: `On stalled, unappealing work, near-term subgoals built mastery, confidence, and even liking for the task; distant goals did nothing. (Bandura & Schunk, 1981)`,
-        actions: s.proposal
-          ? [
-              {
-                id: 'starter',
-                label: `Starter ${s.proposal.dayKey === c.todayKey ? 'today' : fmtDowLong(s.proposal.dayKey)} ${fmtTime(s.proposal.startMin)}`,
-                kind: 'primary',
-              },
-              { id: 'leave', label: 'Leave it whole', kind: 'secondary' },
-            ]
-          : [{ id: 'leave', label: 'Leave it whole', kind: 'secondary' }],
-        payload: {
-          blockId: s.blockId,
-          title: s.title,
-          ...(s.proposal ? { dayKey: s.proposal.dayKey, startMin: s.proposal.startMin } : {}),
-        } as Record<string, string | number>,
+        ...starterChips(s, s.proposal, c.todayKey),
         key: s.title,
       }
     },

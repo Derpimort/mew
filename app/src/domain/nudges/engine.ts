@@ -30,6 +30,7 @@ import { addDaysKey, fromDayKey, weekKey, weekKeys } from '../time'
 import { buildWrapDebrief, composeEveningWrap, composeMorningBrief } from './brief'
 import { composeWeeklyRitual } from './weekly'
 import { NUDGES, type NudgeCtx, type NudgeInstance } from './library'
+import { starterSlot } from './morning'
 
 /* FiredKey (a NudgeId or a `rescue:` landing slot, #286) lives in types.ts
    beside NudgeFiredMap so the persisted map and the engine agree on one key
@@ -216,7 +217,6 @@ export function buildCtx(
   }
 ): NudgeCtx {
   const live: LiveNow = liveNow(t.blocks, t.todayKey, t.nowMin)
-  const tomorrow = addDaysKey(t.todayKey, 1)
   const events = t.events ?? []
   const insights = computeInsights(events, t.agg, new Date(t.nowMs))
   const dowMon0 = (fromDayKey(t.todayKey).getDay() + 6) % 7
@@ -244,15 +244,11 @@ export function buildCtx(
         b.title.split('—')[0].trim().toLowerCase() === roller.title
     )
     if (open) {
-      const todaySlot = findFreeSlot(t.blocks, t.todayKey, 25, Math.max(t.nowMin + 15, 8 * 60))
-      const slot = todaySlot ?? findFreeSlot(t.blocks, tomorrow, 25, 9 * 60)
       stalled = {
         title: roller.title,
         rolls: roller.rolls,
         blockId: open.id,
-        proposal: slot
-          ? { dayKey: todaySlot ? t.todayKey : tomorrow, startMin: slot.startMin }
-          : null,
+        proposal: starterSlot(t.blocks, t.todayKey, t.nowMin),
       }
     }
   }

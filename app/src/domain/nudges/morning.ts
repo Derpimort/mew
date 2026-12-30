@@ -4,11 +4,15 @@
    · a line about a day that has ended stays with that day: the brief, the
      wrap, the debrief, the Sunday shaping invite, a moment's nudge (drift, a
      heads-up …) and the day's proposal made on an earlier day;
-   · an offer is made again from the week as it is now: the carry-over
-     (close-loop) names today in today's words, keeps its slot while it is
-     still free and finds the next free span when it is taken; the right-size
-     and the starter offers are built afresh. One whose subject has gone (the
-     block done, the day no longer heavy) is let go;
+   · an offer made on an earlier day is made again from the week as it is
+     now: the carry-over (close-loop) names today in today's words, keeps its
+     slot while it is still ahead and free and finds the next free span when
+     it is not; the starter does the same with its 25 minutes, made last
+     night or earlier this morning; the right-size is built afresh. One whose
+     subject has gone (the block done or removed, the day no longer heavy)
+     is let go;
+   · the brief made earlier this morning is built when it posts, from the
+     week as it is then (one made on an earlier day stays with that day);
    · one offer of a kind per subject: the later one stands;
    · a moment's line (a heads-up, a start-by, a just-wrapped, a drift or guard
      check-in, a rest asked about) is true for its moment alone: made earlier
@@ -41,6 +45,13 @@ const DAY_BOUND: ReadonlySet<string> = new Set<NudgeId>([
   'fresh-start',
 ])
 
+/* made earlier the same day, made again at the flush: a starter (its block
+   and its time read again) and the brief (built from the week as it is) */
+const MADE_AGAIN_SAME_DAY: ReadonlySet<string> = new Set<NudgeId>([
+  'break-smaller',
+  'morning-brief',
+])
+
 /** The queue as it should post now, in the order it was made. */
 export function settleQueued(queued: ChatMessage[], ctx: NudgeCtx): ChatMessage[] {
   const made = queued.flatMap((m) => {
@@ -50,7 +61,7 @@ export function settleQueued(queued: ChatMessage[], ctx: NudgeCtx): ChatMessage[
       const now = stillNow(m, ctx)
       return now ? [now] : []
     }
-    if (!ended) return [m]
+    if (!ended && !MADE_AGAIN_SAME_DAY.has(m.nudgeType ?? '')) return [m]
     const again = remade(m, ctx)
     return again === undefined ? [m] : again ? [again] : []
   })
@@ -78,7 +89,7 @@ function subject(m: ChatMessage): string {
 const again = (
   m: ChatMessage,
   ctx: NudgeCtx,
-  built: Omit<NudgeInstance, 'type' | 'label'>
+  built: Pick<NudgeInstance, 'body' | 'actions' | 'payload'>
 ): ChatMessage => ({
   ...m,
   ts: ctx.nowMs,
@@ -142,10 +153,24 @@ function stillNow(m: ChatMessage, ctx: NudgeCtx): ChatMessage | null {
   }
 }
 
-/** An offer made on an earlier day, made again now: the new message, null
+/** An offer, or this morning's brief, made again now: the new message, null
     when its subject has gone, undefined for a kind that keeps its words. */
 function remade(m: ChatMessage, ctx: NudgeCtx): ChatMessage | null | undefined {
   const p = m.payload ?? {}
+  if (m.nudgeType === 'morning-brief') {
+    const def = NUDGES.find((d) => d.id === 'morning-brief')!
+    return ctx.morningBrief ? again(m, ctx, def.build(ctx)) : undefined
+  }
+  if (m.nudgeType === 'break-smaller') {
+    /* the block it was offered for, still open and still the one that stalls */
+    const s = ctx.stalled
+    if (!s || s.blockId !== p.blockId) return null
+    const offered =
+      p.startMin != null ? { dayKey: String(p.dayKey), startMin: Number(p.startMin) } : undefined
+    const slot = starterSlot(ctx.blocks, ctx.todayKey, ctx.nowMin, offered)
+    const def = NUDGES.find((d) => d.id === 'break-smaller')!
+    return again(m, ctx, def.build({ ...ctx, stalled: { ...s, proposal: slot } }))
+  }
   if (m.nudgeType === 'close-loop') {
     const b = ctx.blocks.find((x) => x.id === p.blockId)
     /* done, gone, or moved to a day still ahead: the loop has closed */
@@ -161,15 +186,11 @@ function remade(m: ChatMessage, ctx: NudgeCtx): ChatMessage | null | undefined {
     )
     return slot ? again(m, ctx, closeLoopOffer(b, slot, ctx.todayKey, ctx.pastDayEnd)) : null
   }
-  if (m.nudgeType === 'right-size' || m.nudgeType === 'break-smaller') {
-    const def = NUDGES.find((d) => d.id === m.nudgeType)!
+  if (m.nudgeType === 'right-size') {
+    const def = NUDGES.find((d) => d.id === 'right-size')!
     if (!def.trigger(ctx)) return null
     const built = def.build(ctx)
-    const same =
-      m.nudgeType === 'right-size'
-        ? built.payload.dayKey === p.dayKey
-        : built.payload.blockId === p.blockId
-    return same ? again(m, ctx, built) : null
+    return built.payload.dayKey === p.dayKey ? again(m, ctx, built) : null
   }
   return undefined
 }
@@ -204,4 +225,28 @@ export function carrySlot(
     if (slot) return { toDayKey: key, toStartMin: slot.startMin }
   }
   return null
+}
+
+/** A starter's 25 minutes: the slot it was offered while it is ahead and
+    still free; else the next free 25 minutes today from a quarter hour on
+    (8:00 at the earliest), else tomorrow from 9:00. The offer (engine.ts
+    buildCtx), the morning's settle and the chip's tap all read it, so a tap
+    on "Starter today 8:00" at 8:30 finds the next one. */
+export function starterSlot(
+  blocks: Block[],
+  todayKey: string,
+  nowMin: number,
+  offered?: { dayKey: string; startMin: number }
+): { dayKey: string; startMin: number } | null {
+  if (offered) {
+    const ahead =
+      offered.dayKey > todayKey || (offered.dayKey === todayKey && offered.startMin >= nowMin)
+    if (ahead && findFreeSlot(blocks, offered.dayKey, 25, offered.startMin, offered.startMin + 25))
+      return offered
+  }
+  const today = findFreeSlot(blocks, todayKey, 25, Math.max(nowMin + 15, 8 * 60))
+  if (today) return { dayKey: todayKey, startMin: today.startMin }
+  const tomorrow = addDaysKey(todayKey, 1)
+  const next = findFreeSlot(blocks, tomorrow, 25, 9 * 60)
+  return next ? { dayKey: tomorrow, startMin: next.startMin } : null
 }
