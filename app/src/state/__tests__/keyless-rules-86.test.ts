@@ -1,0 +1,360 @@
+/* Task 86: a rule the owner states in plain talk, keyless, becomes the rule
+   its documented form makes, never a to-do. The reference scenario's six
+   sentences (a to f) and their variants, through the real store. Each row
+   asserts the record equals the one the documented form writes (the owner's
+   own words aside, which the record keeps as `stated`), the receipt says
+   what was kept and how to take it back, the memory console lists it, and
+   "undo that" takes back exactly it. e is the documented weekly form, a
+   series of blocks. g: a sentence that reads as a standing rule and fits no
+   kind is kept in the owner's words, with "make it a to-do" one tap away.
+   h: the fallback line names what Settings offers. Neutral fixtures. */
+
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import type { Block, PrefPayload } from '../../domain/types'
+import type { Insights } from '../../domain/insights'
+import { consoleSummary, memoryConsole } from '../../domain/console'
+import { prefValueText } from '../../domain/planPrefs'
+import {
+  aiAdapterMock,
+  brainMock,
+  desktopMock,
+  freshStore,
+  notifyMock,
+  settle,
+  storageMock,
+} from './storeHarness'
+
+vi.mock('../../adapters/storage', () => storageMock())
+vi.mock('../../adapters/desktop', () => desktopMock())
+vi.mock('../../adapters/notify', () => notifyMock())
+vi.mock('../../adapters/brain/gbrainHttp', () => brainMock())
+vi.mock('../../adapters/model/aiAdapter', () => aiAdapterMock())
+
+import { activePrefsFrom, useMew } from '../store'
+
+const pristine = useMew.getState()
+const TUE = (h: number, m = 0) => new Date(2026, 5, 9, h, m) // Tuesday, June 9
+const TODAY = '2026-06-09'
+const FRIDAY = '2026-06-12'
+const TOMORROW = '2026-06-10'
+
+const boot = async () => {
+  vi.setSystemTime(TUE(9))
+  await freshStore(useMew, { at: TUE(9), memory: [], blocks: [], pristine })
+}
+const flush = () => settle((ms) => vi.advanceTimersByTime(ms))
+const say = async (t: string) => {
+  await useMew.getState().speak(t)
+  await flush()
+}
+const chat = () => useMew.getState().chat
+const mewSaid = () => chat().filter((m) => m.role === 'mew')
+const receipt = () => mewSaid().at(-1)!.body
+const captures = () => useMew.getState().captures.map((c) => c.title)
+const rulebook = () => activePrefsFrom(useMew.getState().memory, null)
+/** the rules a row taught, the seeded one aside */
+const taught = () => rulebook().filter((p) => p.match !== SEED_MATCH)
+const byKind = (a: PrefPayload, b: PrefPayload) => a.kind.localeCompare(b.kind)
+const blockRows = (blocks: readonly Block[]) =>
+  blocks
+    .map((b) =>
+      [b.title, b.dayKey, b.startMin, b.endMin, b.tag, b.protected, JSON.stringify(b.rrule)].join(
+        ' '
+      )
+    )
+    .sort()
+
+const NO_INSIGHTS: Insights = {
+  weekdayLoad: [],
+  heaviestDow: null,
+  bands: [],
+  bestBand: null,
+  worstBand: null,
+  chronicRollers: [],
+  latenessMin: null,
+  estimateFactor: null,
+  driftBand: null,
+  lines: [],
+}
+/** the memory console as the Settings card and "what do you know about me?" say it */
+const consoleLines = () => {
+  const s = useMew.getState()
+  return consoleSummary(
+    memoryConsole({ events: s.memory, prefs: rulebook(), insights: NO_INSIGHTS })
+  )
+}
+const toldMe = (p: PrefPayload) => `• you told me: ${p.match} → ${prefValueText(p)}`
+
+/* a rule already standing, so "undo that" is seen to take back exactly the new one */
+const SEED = 'remember that dinner is always at 18:45'
+const SEED_MATCH = 'dinner'
+
+/** what a documented form writes on a fresh store: its rules and its receipt */
+async function documented(...lines: string[]) {
+  await boot()
+  for (const line of lines) await say(line)
+  return { rules: rulebook().sort(byKind), receipt: receipt() }
+}
+
+/** one row: the plain sentence writes the documented form's records, with
+    the owner's words as `stated`; its receipt is the documented one with the
+    way back; the console lists each record; "undo that" takes back exactly them */
+async function sameRuleAs(
+  plain: string,
+  forms: string[],
+  stated: string,
+  undoTail = ' "undo that" takes it back.'
+) {
+  const doc = await documented(...forms)
+  expect(doc.rules.length, `the documented form "${forms.join('" + "')}" writes a rule`).toBe(
+    forms.length === 1 && forms[0].startsWith('priorities') ? 3 : forms.length
+  )
+  await boot()
+  await say(SEED)
+  await say(plain)
+  expect(captures(), 'nothing goes to the inbox').toEqual([])
+  const rules = taught().sort(byKind)
+  expect(rules, 'the same records, in the owner’s words').toEqual(
+    doc.rules.map((p) => ({ ...p, stated }))
+  )
+  expect(receipt()).toBe(`${doc.receipt}${undoTail}`)
+  const lines = consoleLines()
+  for (const p of rules) expect(lines).toContain(toldMe(p))
+  await say('undo that')
+  expect(rulebook().map((p) => p.match)).toEqual([SEED_MATCH])
+  expect(captures()).toEqual([])
+}
+
+beforeEach(() => {
+  vi.useFakeTimers()
+})
+afterEach(() => {
+  vi.useRealTimers()
+})
+
+describe('task 86 (a): a ranked list said as a fact', () => {
+  it('"fitness is my top priority, then paperwork, then work" sets 1 fitness, 2 paperwork, 3 work', async () => {
+    await sameRuleAs(
+      'fitness is my top priority, then paperwork, then work',
+      ['priorities: fitness, paperwork, work'],
+      'fitness is my top priority, then paperwork, then work',
+      ' "Undo that" puts them back as they were.'
+    )
+  })
+})
+
+describe('task 86 (b): a length and a window, said as a fact', () => {
+  it('"lunch is 45 minutes, any time between 11:00 and 13:30" is the flexible lunch rule', async () => {
+    await sameRuleAs(
+      'lunch is 45 minutes, any time between 11:00 and 13:30',
+      ['remember lunch between 11:00 and 13:30 for 45 min'],
+      'lunch is 45 minutes, any time between 11:00 and 13:30'
+    )
+  })
+
+  it('placed: "plan my day" puts lunch where the documented rule puts it, 45 min in the window', async () => {
+    const lunch = () =>
+      useMew
+        .getState()
+        .blocks.filter((b) => b.dayKey === TODAY && /^lunch$/i.test(b.title))
+        .map((b) => [b.startMin, b.endMin])
+    await documented('remember lunch between 11:00 and 13:30 for 45 min')
+    await say('plan my day')
+    const asDocumented = lunch()
+    expect(asDocumented).toHaveLength(1)
+    const [[start, end]] = asDocumented
+    expect(end - start).toBe(45)
+    expect(start).toBeGreaterThanOrEqual(11 * 60)
+    expect(start).toBeLessThanOrEqual(13 * 60 + 30)
+    await boot()
+    await say('lunch is 45 minutes, any time between 11:00 and 13:30')
+    await say('plan my day')
+    expect(lunch()).toEqual(asDocumented)
+  })
+})
+
+describe('task 86 (c): the work stop, said four ways', () => {
+  for (const [plain, stated] of [
+    ['I stop work at 16:45', 'I stop work at 16:45'],
+    ['no work after 16:45', 'no work after 16:45'],
+    ['work ends at 16:45', 'work ends at 16:45'],
+    ['remember that I stop work at 16:45', 'I stop work at 16:45'],
+  ] as const)
+    it(`"${plain}" is the work stop the planner reads`, async () => {
+      await sameRuleAs(plain, ['remember that work stop is always at 16:45'], stated)
+    })
+
+  it('"remember that I stop work at 16:45" says the rule once', async () => {
+    await boot()
+    await say('remember that I stop work at 16:45')
+    expect(receipt().match(/16:45/g)).toHaveLength(1)
+  })
+
+  it('placed: a work block at 17:00 on Friday says it lands after the 16:45 stop', async () => {
+    await boot()
+    await say('I stop work at 16:45')
+    await say('block report at 17:00 friday')
+    const placed = mewSaid().find((m) => /report/.test(m.body))
+    expect(placed?.body).toContain('after your 16:45 stop')
+    expect(
+      useMew.getState().blocks.filter((b) => b.dayKey === FRIDAY && /report/.test(b.title))
+    ).toHaveLength(1)
+  })
+})
+
+describe('task 86 (d): a weekly count with its length', () => {
+  it('"fitness 3 times a week, 40 min" is the budget and the length, one step, one line', async () => {
+    const S = 'fitness 3 times a week, 40 min'
+    const doc = await documented(
+      'about 3 sessions of fitness a week',
+      'remember that fitness takes 40 min'
+    )
+    expect(doc.rules.map((p) => p.kind)).toEqual(['budget', 'duration-default'])
+    await boot()
+    await say(SEED)
+    await say(S)
+    expect(captures()).toEqual([])
+    const rules = taught().sort(byKind)
+    expect(rules).toEqual(doc.rules.map((p) => ({ ...p, stated: S })))
+    expect(receipt()).toBe(
+      'Remembered — fitness about 3 sessions a week, 40 min a session. "undo that" takes both back.'
+    )
+    const lines = consoleLines()
+    for (const p of rules) expect(lines).toContain(toldMe(p))
+    /* one step: both records go together */
+    await say('undo that')
+    expect(rulebook().map((p) => p.match)).toEqual([SEED_MATCH])
+  })
+
+  it('placed: a fitness block with no length said takes the 40 min', async () => {
+    await boot()
+    await say('fitness 3 times a week, 40 min')
+    await say('block fitness tomorrow at 07:30')
+    const fitness = useMew
+      .getState()
+      .blocks.filter((b) => b.dayKey === TOMORROW && /fitness/i.test(b.title))
+      .map((b) => [b.startMin, b.endMin])
+    expect(fitness).toEqual([[450, 490]])
+  })
+})
+
+describe('task 86 (e): a weekly time is the weekly series (blocks, the documented weekly form)', () => {
+  for (const plain of ['team sync tuesdays 10:00', 'team sync every tuesday at 10:00'])
+    it(`"${plain}" makes the series "add team sync every tuesday at 10:00" makes`, async () => {
+      await boot()
+      await say('add team sync every tuesday at 10:00')
+      const asDocumented = blockRows(useMew.getState().blocks)
+      expect(asDocumented.length).toBeGreaterThan(1)
+      await boot()
+      await say(plain)
+      expect(captures(), 'it never goes to the inbox').toEqual([])
+      expect(blockRows(useMew.getState().blocks)).toEqual(asDocumented)
+      const said = mewSaid().find((m) => /team sync repeats/.test(m.body))!.body
+      expect(said).toContain(
+        'team sync repeats each Tuesday at 10:00 for 1h, the length a weekly block takes when none is said'
+      )
+      expect(said).toContain('"undo that" takes the series back.')
+      await say('undo that')
+      expect(useMew.getState().blocks).toEqual([])
+      expect(captures()).toEqual([])
+    })
+
+  it('said again, the series standing on that day and time makes nothing new, and says so', async () => {
+    await boot()
+    await say('team sync tuesdays 10:00')
+    const made = blockRows(useMew.getState().blocks)
+    await say('team sync every tuesday at 10:00')
+    expect(blockRows(useMew.getState().blocks)).toEqual(made)
+    expect(receipt()).toBe(
+      'team sync already repeats each Tuesday at 10:00, so the week stays as it is.'
+    )
+    expect(captures()).toEqual([])
+  })
+})
+
+describe('task 86 (f): an order said bare', () => {
+  it('"paperwork after partner time" is the ordering rule', async () => {
+    await sameRuleAs(
+      'paperwork after partner time',
+      ['remember that paperwork comes after partner time'],
+      'paperwork after partner time'
+    )
+  })
+})
+
+describe('task 86 (g): a standing rule that fits no kind is kept in the owner’s words', () => {
+  for (const S of [
+    'I always review the week on friday afternoons',
+    'each week I like to keep one evening open for partner time',
+  ])
+    it(`"${S}": kept once, one positive line, "make it a to-do" one tap away`, async () => {
+      await boot()
+      await say(S)
+      expect(captures(), 'the inbox is unchanged').toEqual([])
+      expect(
+        chat().some((m) => /When should it live/.test(m.body)),
+        'no when-where nudge'
+      ).toBe(false)
+      const kept = useMew.getState().memory.filter((e) => e.pref?.stated === S)
+      expect(kept, 'the memory holds the sentence once').toHaveLength(1)
+      expect(kept[0].pref!.kind).toBe('fact')
+      const line = mewSaid().at(-1)!
+      expect(line.body).toBe(`Kept in your words as a standing note: "${S}".`)
+      expect(line.choices?.map((c) => c.label)).toEqual(['make it a to-do'])
+      expect(consoleLines()).toContain(toldMe(kept[0].pref!))
+      /* the one tap makes the to-do, and the note goes */
+      await useMew.getState().pickChoice(line.id, line.choices![0].id)
+      await flush()
+      expect(captures()).toEqual([S])
+      expect(rulebook().filter((p) => p.stated === S)).toEqual([])
+    })
+})
+
+describe('task 86: "what are my rules" reads them all back', () => {
+  it('after the six sentences, the reply lists every rule they made, as the console does', async () => {
+    await boot()
+    for (const s of [
+      'fitness is my top priority, then paperwork, then work',
+      'lunch is 45 minutes, any time between 11:00 and 13:30',
+      'I stop work at 16:45',
+      'fitness 3 times a week, 40 min',
+      'team sync tuesdays 10:00',
+      'paperwork after partner time',
+    ])
+      await say(s)
+    const rules = rulebook()
+    expect(rules.map((p) => p.kind).sort()).toEqual(
+      [
+        'priority',
+        'priority',
+        'priority',
+        'flex',
+        'time-default',
+        'budget',
+        'duration-default',
+        'ordering',
+      ].sort()
+    )
+    await say('what are my rules')
+    const lines = receipt().split('\n')
+    for (const p of rules) expect(lines).toContain(toldMe(p))
+    /* the same summary the existing ask reads */
+    await say('what do you know about me?')
+    expect(receipt().split('\n')).toEqual(lines)
+  })
+})
+
+describe('task 86 (h): the fallback line names what Settings offers', () => {
+  const TAIL =
+    "(Connect a model in Settings, with your own key or, on the desktop, your Claude or ChatGPT plan, and I'll understand more.)"
+  it('a line the floor leaves says it', async () => {
+    await boot()
+    await say('the quarterly offsite needs a venue with good light and a quiet room')
+    expect(receipt().endsWith(TAIL)).toBe(true)
+  })
+  it('a question with a block in it says it too', async () => {
+    await boot()
+    await say('can you add gym at 6pm, then remind me to stretch')
+    expect(receipt().endsWith(TAIL)).toBe(true)
+  })
+})
