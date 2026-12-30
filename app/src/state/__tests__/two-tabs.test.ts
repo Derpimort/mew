@@ -14,7 +14,7 @@
 
 import 'fake-indexeddb/auto'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import type { Block, Settings } from '../../domain/types'
+import type { Block, ChatMessage, Settings } from '../../domain/types'
 import { DEFAULT_SETTINGS } from '../../domain/types'
 import { mealClassOf } from '../../domain/sustenance'
 import { aiAdapterMock, brainMock, desktopMock, notifyMock } from './storeHarness'
@@ -258,6 +258,8 @@ describe('two-tabs: one writer per profile', () => {
   })
 
   it('two-tabs: sustenance places meals once per day', async () => {
+    /* the meals come in the morning's one day proposal (PLANNER 6), placed
+       on a tap: both tabs pass the brief's time, and only one proposes */
     await profile({ sustenance: 'on' })
     const a = await openTab()
     const b = await openTab()
@@ -267,6 +269,16 @@ describe('two-tabs: one writer per profile', () => {
       b.getState().tick()
       await landed()
     }
+    const proposal = (m: ChatMessage) => m.choices?.some((c) => c.id === 'day-use') ?? false
+    const chat = (await stored()).chat
+    expect(chat.filter((m) => m.nudgeType === 'morning-brief')).toHaveLength(1)
+    expect(chat.filter(proposal)).toHaveLength(1)
+    /* a tap on it in each tab: the follower's lands nowhere */
+    const msg = chat.find(proposal)!
+    await a.getState().pickChoice(msg.id, 'day-use')
+    await waitFor(() => b.getState().chat.some((m) => m.id === msg.id))
+    await b.getState().pickChoice(msg.id, 'day-use')
+    await landed()
     const meals = (await stored()).blocks.filter(
       (x) => x.dayKey === DAY && mealClassOf(x.title) != null
     )
