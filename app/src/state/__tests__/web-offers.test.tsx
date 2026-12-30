@@ -167,7 +167,7 @@ const replyRow = () =>
     .at(-1) as ChatMessage
 const tap = (o: { msg: ChatMessage; choice: { id: string } }) =>
   useMew.getState().pickChoice(o.msg.id, o.choice.id)
-const undoOnce = () => runTool('undo_last_action', {}, makeExecutor())
+const undoOnce = async () => runTool('undo_last_action', {}, await makeExecutor())
 const lastLine = () => useMew.getState().chat.at(-1)?.body ?? ''
 
 /* ── the key route: the real AI SDK on a stubbed Anthropic wire ─────────── */
@@ -981,7 +981,7 @@ describe('SEC 3 (B4): on every tool’s tap, what reaches the chat is MEW’s ow
     const bare = name === 'propose_day' ? { apply: true } : {}
     for (const input of [ACTING[name], bare]) {
       await boot('key')
-      const exec = makeExecutor()
+      const exec = await makeExecutor()
       exec.markSearched!()
       /* task 78 (m7): a clear with no scope it reads is no offer: it runs,
          clears nothing and asks which, so its bare call leaves no tap */
@@ -1041,12 +1041,12 @@ describe('SEC 5b: a tap’s own line names the event as written', () => {
     await boot('key')
     onTheEvent()
     /* the model's copy of that reply, outside a searched turn: through the door, quoted */
-    const forModel = await runTool('move_task', MOVE, makeExecutor())
+    const forModel = await runTool('move_task', MOVE, await makeExecutor())
     expect(forModel).toContain('[calendar "Work"]')
     expect(forModel).not.toContain('</week>')
     /* the same call offered after a search, and tapped */
     onTheEvent()
-    const exec = makeExecutor()
+    const exec = await makeExecutor()
     exec.markSearched!()
     expect(await runTool('move_task', MOVE, exec)).toContain('Offered to the owner')
     const before = week()

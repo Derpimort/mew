@@ -229,7 +229,7 @@ describe('task 78 M2 — undo restores only the memory its step touched', () => 
     await runTool(
       'remember',
       { kind: 'budget', match: 'gaming', value: 'gaming', spec: GAMING.spec },
-      makeExecutor()
+      await makeExecutor()
     )
     await flush()
     expect(st().memory.some((e) => e.kind === 'preference')).toBe(true)
@@ -338,7 +338,7 @@ describe('task 78 M12 — un-completing a block takes back its own completion, o
 describe('task 78 m7 — clear_blocks with an unknown scope', () => {
   it('clear_blocks with an unknown scope clears nothing and asks which', async () => {
     await boot()
-    const out = await runTool('clear_blocks', { scope: 'everything' }, makeExecutor())
+    const out = await runTool('clear_blocks', { scope: 'everything' }, await makeExecutor())
     await flush()
     expect(byId('paper')).toBeDefined()
     expect(String(out)).toMatch(/today, tomorrow, the rest of this week or everything upcoming/)
@@ -354,7 +354,7 @@ describe('task 78 (5824 b) — a tap that changes nothing takes no undo step', (
     await runTool(
       'remember',
       { kind: 'budget', match: 'gaming', value: 'gaming', spec: GAMING.spec },
-      makeExecutor()
+      await makeExecutor()
     )
     await flush()
     const line = st().chat.findLast((m) => m.choices?.some((c) => c.id === 'life-back'))!
@@ -362,7 +362,7 @@ describe('task 78 (5824 b) — a tap that changes nothing takes no undo step', (
     expect(byId('gaming').tag).not.toBe('work')
     /* the owner tags it by hand: that tag is theirs, so the way back finds
        nothing to put back */
-    await runTool('edit_block', { query: 'gaming', tag: 'health' }, makeExecutor())
+    await runTool('edit_block', { query: 'gaming', tag: 'health' }, await makeExecutor())
     await flush()
     await say('move paperwork to 15:00')
     expect(byId('paper').startMin).toBe(h(15))
@@ -384,7 +384,7 @@ describe('task 78 (5824 a, c) — the life line and the undo', () => {
     await runTool(
       'remember',
       { kind: 'budget', match: 'gaming', value: 'gaming', spec: GAMING.spec },
-      makeExecutor()
+      await makeExecutor()
     )
     await flush()
     const line = lifeLines().at(-1)!
@@ -411,7 +411,11 @@ describe('task 78 (5824 a, c) — the life line and the undo', () => {
     st().tick()
     await flush()
     /* the next change: the rule's retags are not part of its step */
-    await runTool('edit_block', { query: 'paperwork', title: 'Paperwork draft' }, makeExecutor())
+    await runTool(
+      'edit_block',
+      { query: 'paperwork', title: 'Paperwork draft' },
+      await makeExecutor()
+    )
     await flush()
     expect(byId('gaming').tag).not.toBe('work')
     await say('undo that')
@@ -452,7 +456,11 @@ describe('task 78 m6 — an undo across the overnight fold', () => {
       endMin: h(11),
     })
     await boot([planning], [summary, raw], TUE(23, 55))
-    await runTool('edit_block', { query: 'planning', title: 'Planning review' }, makeExecutor())
+    await runTool(
+      'edit_block',
+      { query: 'planning', title: 'Planning review' },
+      await makeExecutor()
+    )
     await flush()
     vi.setSystemTime(new Date(2026, 5, 10, 0, 1))
     st().tick()
