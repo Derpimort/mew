@@ -230,6 +230,14 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   from work stays apart, and health, life and rest budgets read their kind the same way. A budget
   named for a thing ("paperwork", "gym") counts the blocks by that name, as before, and it is the
   one the planner weighs for them: a gym session meets your gym limit.
+- A MEW left open overnight opens the morning with lines that are true that morning. Yesterday's
+  brief, wrap and debrief stay with yesterday, a heads-up or check-in from earlier that morning posts
+  while its moment still holds, and Sunday's invite to shape the coming week gives way to Monday's
+  fresh start. The day's proposal and the brief are drawn when quiet hours end. An offer made in the
+  night or earlier that morning is made again from the week as it is at 8:30: the carry-over names
+  today and a time still free, its receipt keeps to the morning, a starter goes to a block still on
+  the week at a time still ahead, and a tap once that time has gone offers the next free one. One
+  offer of a kind speaks once.
 - When MEW moves a block to make room for a new one, the block lands where its own rules hold:
   lunch stays in its lunch window, deep work ends by your work stop, and a block with a usual time
   keeps that time, with the shared time named. The line that moved a block carries "put Lunch

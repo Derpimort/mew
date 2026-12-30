@@ -124,13 +124,21 @@ import { CAPTURE_NUDGE_NOTE, DRIFT_OFFER_NOTE } from '../adapters/model/modelNot
 import { keyless } from '../adapters/model/keylessChunk'
 import {
   buildCtx,
+  dayEndOf,
   evaluateEvent,
   evaluateTick,
   recordFired,
   type EngineState,
 } from '../domain/nudges/engine'
-import type { NudgeInstance } from '../domain/nudges/library'
+import {
+  closeLoopOffer,
+  NUDGES,
+  slotDayWord,
+  starterChips,
+  type NudgeInstance,
+} from '../domain/nudges/library'
 import { coalesceNudges } from '../domain/nudges/queue'
+import { carrySlot, settleQueued, starterSlot } from '../domain/nudges/morning'
 import {
   createDexieStorage,
   createSeatStore,
@@ -6374,6 +6382,11 @@ export const useMew = create<MewState>((set, get) => {
     /* once a day, forwards only within a bound (spentFor, task 82): a clock set
        back a day asks nothing, and a key a ?d= preview left ahead reads as unspent */
     if (spentFor(s.engine.lastFired['day-proposal']?.key, todayKey)) return
+    /* inside quiet hours the pass waits, key unburned: the first tick after
+       them builds the proposal from the morning as it is then, so its words
+       and its start chip are true when they post (a 7:30 brief time with
+       quiet until 8:30 used to post 7:30's shape at 8:30) */
+    if (inQuietHours(nowMin, s.settings.quietHours)) return
     /* the planner loads in its own chunk: the pass runs once it is in, and
        the key burns only then */
     if (!dayPlanner) {
@@ -6388,10 +6401,7 @@ export const useMew = create<MewState>((set, get) => {
     if (holdsTodayProposal(s.chat, todayKey)) return
     const pr = proposalFor(todayKey)
     if (!pr) return // the day already holds it all: checked, and quiet
-    const msg = dayProposalMsg(pr, todayKey)
-    if (inQuietHours(nowMin, s.settings.quietHours))
-      set((st) => ({ queuedNudges: [...st.queuedNudges, msg] }))
-    else post([msg])
+    post([dayProposalMsg(pr, todayKey)])
   }
 
   /* ── the learn-from-doing pass (#327, gbrain Pillar 1) ─────────────
@@ -6606,6 +6616,38 @@ export const useMew = create<MewState>((set, get) => {
     burnScaffoldKey(target, s.nowMs)
   }
 
+  /** The nudge engine's view of this moment: the week, the lived history
+      and the rituals' times, as the tick reads them. */
+  function nudgeCtxNow() {
+    const s = get()
+    const now = new Date(s.nowMs)
+    const todayKey = dayKey(now)
+    const lived = livedMemory(s)
+    return buildCtx(
+      {
+        nowMs: s.nowMs,
+        nowMin: minOfDay(now),
+        todayKey,
+        blocks: s.blocks,
+        agg: aggregates(lived, now),
+        events: lived,
+        captures: s.captures,
+        idleMin: (s.nowMs - s.lastActivityMs) / 60000,
+        interruptionsLastHour: interruptionsLastHour(s.memory, s.nowMs),
+        guardUntilMin: s.guardDayKey === todayKey ? s.guardUntilMin : null,
+        quietStartMin: s.settings.quietHours.startMin,
+        briefMin: s.settings.briefMin,
+        wrapMin: s.settings.wrapMin,
+        weeklyRitualMin: s.settings.weeklyRitualMin,
+        prefs: activePrefsFrom(s.memory, brainOn() ? brainPrefs : null),
+        brainLinks: brainOn() ? brainLinks?.pairs : undefined,
+        brainWeekLines: weekColor?.day === todayKey ? weekColor.lines : undefined,
+        personRecall,
+      },
+      s.engine
+    )
+  }
+
   function runTickEngine(opts?: { skipLearn?: boolean }) {
     /* task 103: the life pass, first, so the brief and every count below read
        the tags right; it waits while "undo that" could still act */
@@ -6625,35 +6667,10 @@ export const useMew = create<MewState>((set, get) => {
     const now = new Date(s.nowMs)
     const todayKey = dayKey(now)
     const nowMin = minOfDay(now)
-    const lived = livedMemory(s)
-    const agg = aggregates(lived, now)
-    const guardActive = s.guardDayKey === todayKey ? s.guardUntilMin : null
     primeBrainLinks(s, todayKey, nowMin, now)
     primeWeekColor(todayKey, now)
     primePersonRecall(s, todayKey, nowMin)
-    const ctx = buildCtx(
-      {
-        nowMs: s.nowMs,
-        nowMin,
-        todayKey,
-        blocks: s.blocks,
-        agg,
-        events: lived,
-        captures: s.captures,
-        idleMin: (s.nowMs - s.lastActivityMs) / 60000,
-        interruptionsLastHour: interruptionsLastHour(s.memory, s.nowMs),
-        guardUntilMin: guardActive,
-        quietStartMin: s.settings.quietHours.startMin,
-        briefMin: s.settings.briefMin,
-        wrapMin: s.settings.wrapMin,
-        weeklyRitualMin: s.settings.weeklyRitualMin,
-        prefs: activePrefsFrom(s.memory, brainOn() ? brainPrefs : null),
-        brainLinks: brainOn() ? brainLinks?.pairs : undefined,
-        brainWeekLines: weekColor?.day === todayKey ? weekColor.lines : undefined,
-        personRecall,
-      },
-      s.engine
-    )
+    const ctx = nudgeCtxNow()
     const fired = evaluateTick(ctx)
     for (const n of fired) {
       markFired(n, s.nowMs)
@@ -12055,12 +12072,32 @@ export const useMew = create<MewState>((set, get) => {
         clearReferent() // a new day: yesterday's "it" no longer means anything (#320)
       }
 
-      /* quiet hours over → flush the queue into chat (morning catch-up) */
+      /* quiet hours over → flush the queue into chat (morning catch-up), each
+         line checked against this morning first: what was about a day that
+         has ended stays with it, an offer is made again from the week as it
+         is now, and one of a kind speaks per subject */
       const s = get()
       const nowMin = minOfDay(new Date(nowMs))
       if (s.queuedNudges.length && !inQuietHours(nowMin, s.settings.quietHours)) {
-        post(s.queuedNudges)
+        const due = settleQueued(s.queuedNudges, nudgeCtxNow())
         set({ queuedNudges: [] })
+        /* this morning's brief, let go because its time has moved past now:
+           its key goes too, so the engine builds it at that time */
+        const briefLetGo =
+          s.queuedNudges.some((m) => m.nudgeType === 'morning-brief') &&
+          !due.some((m) => m.nudgeType === 'morning-brief') &&
+          s.engine.lastFired['morning-brief']?.key === todayKey
+        if (briefLetGo) {
+          set((st) => {
+            const { ['morning-brief']: _let, ...lastFired } = st.engine.lastFired
+            return {
+              engine: { ...st.engine, lastFired },
+              settings: { ...st.settings, nudgeLastFired: lastFired },
+            }
+          })
+          persistSettings(get().settings)
+        }
+        if (due.length) post(due)
       }
 
       /* background calendar sync every ~5 minutes when live calendars exist */
@@ -13256,6 +13293,51 @@ export const useMew = create<MewState>((set, get) => {
           const toKey = String(payload.toDayKey)
           const toStart = Number(payload.toStartMin)
           const target = s.blocks.find((b) => b.id === id)
+          /* the span the chip names, read at the tap: it may have gone by or
+             been taken since the offer was made. Then nothing moves, and the
+             carry-over is offered again at the next free time */
+          const tapMin = minOfDay(new Date(s.nowMs))
+          /* the owner's day end, as the engine reads it: today is searched until then */
+          const eod = dayEndOf(s.blocks, todayKey, s.settings.quietHours.startMin)
+          const slot =
+            target && target.status === 'open'
+              ? carrySlot(s.blocks, todayKey, tapMin, eod, target, toKey, toStart)
+              : null
+          if (
+            target &&
+            target.status === 'open' &&
+            (slot?.toDayKey !== toKey || slot.toStartMin !== toStart)
+          ) {
+            const named = upFirst(`${slotDayWord(toKey, todayKey)} at ${fmtTime(toStart)}`)
+            const dur = week.duration(target)
+            const holder = week
+              .conflictsWith(s.blocks, toKey, toStart, toStart + dur, target.id)
+              .find((b) => !week.isAllDay(b))
+            const gone =
+              toKey < todayKey || (toKey === todayKey && toStart < tapMin)
+                ? `${named} has gone by.`
+                : `${named} holds ${holder ? holder.title.split('—')[0].trim() : 'something else'} now.`
+            const title = target.title.split('—')[0].trim()
+            const def = NUDGES.find((d) => d.id === 'close-loop')!
+            post(
+              slot
+                ? [
+                    mewMsg(`${gone} ${title} can take the next free time.`),
+                    nudgeMsg({
+                      type: 'close-loop',
+                      label: def.label,
+                      ...closeLoopOffer(target, slot, todayKey, tapMin >= eod),
+                    }),
+                  ]
+                : [
+                    mewMsg(
+                      `${gone} ${tapMin < eod ? 'The rest of today and the next three days are' : 'The next three days are'} full, so ${title} stays open where it is.`
+                    ),
+                  ]
+            )
+            accept()
+            break
+          }
           if (target && target.status === 'open') {
             const { blocks } = week.roll(s.blocks, id, toKey, toStart)
             setBlocks(blocks)
@@ -13272,10 +13354,13 @@ export const useMew = create<MewState>((set, get) => {
               endMin: target.endMin,
               ts: evTs,
             })
-            const dayLabel = toKey === addDaysKey(todayKey, 1) ? 'tomorrow' : fmtDowLong(toKey)
+            /* the words of the moment of the tap: a tap the next morning holds
+               it today, and the day is ahead rather than done; "tonight" once
+               the owner's day has ended, as the offer reads it */
+            const tonight = toKey > todayKey && tapMin >= eod
             post([
               mewMsg(
-                `Held — ${target.title.split('—')[0].trim()} lives ${dayLabel} at ${fmtTime(toStart)}. Let it go for tonight.`
+                `Held — ${target.title.split('—')[0].trim()} lives ${slotDayWord(toKey, todayKey)} at ${fmtTime(toStart)}.${tonight ? ' Let it go for tonight.' : ''}`
               ),
             ])
           }
@@ -13444,6 +13529,59 @@ export const useMew = create<MewState>((set, get) => {
           const title = String(payload.title ?? 'it')
           const toKey = payload.dayKey ? String(payload.dayKey) : todayKey
           const toStart = payload.startMin != null ? Number(payload.startMin) : null
+          /* the starter is for a block still open on the week, at a time still
+             ahead and free, read at the tap: the card may have waited since
+             it was made. A rolled block lives on in its open copy
+             (rolledToId), so the starter is for that one. A block gone or
+             done says so; a time gone by or taken offers the next free 25
+             minutes, as the carry-over does */
+          let target = s.blocks.find((b) => b.id === payload.blockId)
+          for (let hop = 0; target?.status === 'rolled' && hop < s.blocks.length; hop++) {
+            const to = target.rolledToId
+            target = to ? s.blocks.find((b) => b.id === to) : undefined
+          }
+          if (!target || target.status !== 'open') {
+            post([
+              mewMsg(
+                `"${title}" ${target?.status === 'done' ? 'is done' : 'has left the week'}, so everything stays as it is.`
+              ),
+            ])
+            accept()
+            break
+          }
+          const tapMin = minOfDay(now)
+          const slot =
+            toStart != null
+              ? starterSlot(s.blocks, todayKey, tapMin, { dayKey: toKey, startMin: toStart })
+              : null
+          if (toStart != null && (slot?.dayKey !== toKey || slot.startMin !== toStart)) {
+            const named = upFirst(`${slotDayWord(toKey, todayKey)} at ${fmtTime(toStart)}`)
+            const holder = week
+              .conflictsWith(s.blocks, toKey, toStart, toStart + 25)
+              .find((b) => !week.isAllDay(b))
+            const gone =
+              toKey < todayKey || (toKey === todayKey && toStart < tapMin)
+                ? `${named} has gone by.`
+                : `${named} holds ${holder ? holder.title.split('—')[0].trim() : 'something else'} now.`
+            const def = NUDGES.find((d) => d.id === 'break-smaller')!
+            post(
+              slot
+                ? [
+                    mewMsg(`${gone} The starter can take the next free time.`),
+                    nudgeMsg({
+                      type: 'break-smaller',
+                      label: def.label,
+                      body: msg.body,
+                      footnote: msg.footnote ?? '',
+                      ...starterChips({ blockId: target.id, title }, slot, todayKey),
+                      key: title,
+                    }),
+                  ]
+                : [mewMsg(`${gone} Today and tomorrow are full, so "${title}" stays whole.`)]
+            )
+            accept()
+            break
+          }
           if (toStart != null) {
             const placed = week.place(s.blocks, {
               title: `Starter: ${title}`,
