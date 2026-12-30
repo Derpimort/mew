@@ -354,7 +354,17 @@ describe('the quick-action router (#305)', () => {
 
     expect(blocks().find((b) => b.id === 'focus-fri')!.status).toBe('open')
     expect(memory().filter((e) => e.kind === 'completed')).toHaveLength(before)
-    expect(chat().find((m) => m.id === 'kept-done')!.resolved).toBeTruthy()
+    /* review Y4: the card says what happened, and so does MEW, in place of a
+       tick on Done for a block that stays open */
+    expect(chat().find((m) => m.id === 'kept-done')!.resolved).toBe(
+      'Deep work starts Friday at 9:00'
+    )
+    expect(chat().at(-1)!.body).toBe(
+      'Deep work starts Friday at 9:00, so it stays open; its checkbox marks it done whenever you finish it.'
+    )
+    expect(chat().at(-1)!.body).not.toMatch(
+      /\b(never|not|no|without|nothing|neither|nor|cannot)\b|\w+n't/i
+    )
   })
 
   it('+15 shifts the block by 15 through week.move, duration preserved', async () => {

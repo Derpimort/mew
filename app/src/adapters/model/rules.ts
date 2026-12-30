@@ -149,7 +149,13 @@ export function runIntent(
       return quietIfChoices(exec.complete({ query: intent.query ?? '', at: intent.at }))
     case 'uncomplete':
       /* task 88: the done block named opens again, with its receipt */
-      return quietIfChoices(exec.uncomplete?.({ query: intent.query ?? '', at: intent.at }) ?? '')
+      return quietIfChoices(
+        exec.uncomplete?.({
+          query: intent.query ?? '',
+          at: intent.at,
+          fromDayOffset: intent.fromDayOffset, // finding B: a day of this week pins which
+        }) ?? ''
+      )
     case 'move':
       return quietIfChoices(
         exec.move({

@@ -49,7 +49,27 @@ vi.mock('../../adapters/brain/gbrainHttp', () => ({
   }),
 }))
 
+/* the brain's records (MEMORY S3), as a spy for the B1 row that turns them
+   on: the ids a removal sends; while it is on, nothing else leaves */
+const rec = vi.hoisted(() => ({ on: false, removed: [] as string[] }))
+vi.mock('../brainSync', async (importOriginal) => {
+  const real = await importOriginal<typeof import('../brainSync')>()
+  return {
+    ...real,
+    createBrainSync: (...a: Parameters<typeof real.createBrainSync>) => {
+      const sync = real.createBrainSync(...a)
+      const { remove, save, observe } = sync
+      return Object.assign(sync, {
+        remove: async (ids: string[]) => (rec.on ? void rec.removed.push(...ids) : remove(ids)),
+        save: async (evs: Parameters<typeof save>[0]) => (rec.on ? undefined : save(evs)),
+        observe: () => (rec.on ? undefined : observe()),
+      })
+    },
+  }
+})
+
 import { useMew } from '../store'
+import { parseCommand } from '../../domain/parse'
 
 const pristine = useMew.getState()
 /* the positive-voice ratchet's reading of a negation */
@@ -209,6 +229,140 @@ describe('(T6) complete then open again leaves no completion behind', () => {
   })
 })
 
+/* review round 1 (comment 8225316478) */
+describe('(B1) a done block renamed or moved since opens again on its own completion', () => {
+  const report = block({ id: 'report', title: 'Report', startMin: 8 * 60, endMin: 9 * 60 })
+  const titles = (rows: unknown[]) => rows.map((e) => (e as { title?: string }).title)
+  const bothDone = async () => {
+    await boot(false, [report])
+    st().toggleComplete('spec')
+    await tick()
+    vi.advanceTimersByTime(60_000)
+    st().toggleComplete('report')
+    await tick()
+  }
+
+  it('a renamed done block, opened again, leaves the other same-length completion on disk', async () => {
+    await bothDone()
+    await say('rename spec review to design review')
+    expect(of('spec').title).toMatch(/^design review$/i)
+    st().reopenBlock('spec')
+    expect(of('spec').status).toBe('open')
+    expect(of('report').status).toBe('done')
+    expect(titles(completions())).toEqual(['Report'])
+    expect(titles(onDisk())).toEqual(['Report'])
+  })
+
+  it("with the brain's records on, the reopen sends the renamed block's own row, and Report's stays", async () => {
+    await bothDone()
+    const own = completions().find((e) => e.title === 'Spec review')!.id
+    const reports = completions().find((e) => e.title === 'Report')!.id
+    useMew.setState((s) => ({ settings: { ...s.settings, brainRecords: true } }))
+    rec.on = true
+    rec.removed = []
+    try {
+      await say('rename spec review to design review')
+      st().reopenBlock('spec')
+      await tick()
+      expect(rec.removed).toEqual([own])
+      expect(rec.removed).not.toContain(reports)
+      expect(titles(completions())).toEqual(['Report'])
+    } finally {
+      rec.on = false
+      rec.removed = []
+    }
+  })
+
+  it('a done block dragged to 11:00, then removed from its card, takes its own completion', async () => {
+    await bothDone()
+    st().dragMove('spec', TODAY, 11 * 60)
+    await tick()
+    st().removeBlock('spec')
+    await tick()
+    expect(titles(completions())).toEqual(['Report'])
+    expect(titles(onDisk())).toEqual(['Report'])
+  })
+})
+
+describe("(T6) the brain's day page, round 1", () => {
+  const dayLines = (day: string) =>
+    spy.pages
+      .filter((p) => p.text.includes(`week/${day}:`))
+      .map((p) => p.text.split('\n').find((l) => l.startsWith(`week/${day}:`)))
+
+  it('a reopen while the brain is away reaches the day page when it hears again', async () => {
+    await boot(true)
+    st().toggleComplete('spec')
+    await tick()
+    /* the brain's gate shuts: a restore offer opens on this profile */
+    useMew.setState((s) => ({ settings: { ...s.settings, backupHold: 'offer' } }))
+    await tick()
+    st().reopenBlock('spec')
+    await tick()
+    expect(dayLines(TODAY)).toEqual([`week/${TODAY}: 9:40 completed — Spec review (60m, deep)`])
+    useMew.setState((s) => ({ settings: { ...s.settings, backupHold: undefined } }))
+    await tick()
+    expect(dayLines(TODAY)).toEqual([
+      `week/${TODAY}: 9:40 completed — Spec review (60m, deep)`,
+      `week/${TODAY}: 9:40 reopened — Spec review (60m, deep)`,
+    ])
+    /* sent once: the next time the brain comes back, it stays sent */
+    useMew.setState((s) => ({ settings: { ...s.settings, backupHold: 'offer' } }))
+    await tick()
+    useMew.setState((s) => ({ settings: { ...s.settings, backupHold: undefined } }))
+    await tick()
+    expect(dayLines(TODAY)).toHaveLength(2)
+  })
+
+  it("'undo that' after Open again puts 'completed' back on the day page", async () => {
+    await boot(true)
+    st().toggleComplete('spec')
+    await tick()
+    st().reopenBlock('spec')
+    await tick()
+    await say('undo that')
+    expect(of('spec').status).toBe('done')
+    expect(dayLines(TODAY)).toEqual([
+      `week/${TODAY}: 9:40 completed — Spec review (60m, deep)`,
+      `week/${TODAY}: 9:40 reopened — Spec review (60m, deep)`,
+      `week/${TODAY}: 9:40 completed — Spec review (60m, deep)`,
+    ])
+  })
+
+  it("Monday's block, checked and opened again on Wednesday, names Wednesday on Monday's page", async () => {
+    await boot(true)
+    st().toggleComplete('notes')
+    await tick()
+    st().reopenBlock('notes')
+    await tick()
+    expect(dayLines('2026-06-08')).toEqual([
+      'week/2026-06-08: 2026-06-10 9:40 completed — Notes tidy (30m)',
+      'week/2026-06-08: 2026-06-10 9:40 reopened — Notes tidy (30m)',
+    ])
+  })
+})
+
+describe('(Y5) undo names a status change as one', () => {
+  it('"undo that" after a checkbox says the block is open again', async () => {
+    await boot()
+    st().toggleComplete('spec')
+    await tick()
+    await say('undo that')
+    expect(of('spec').status).toBe('open')
+    expect(lastMew()).toBe('Undone — Spec review is open again, still at 9:00.')
+  })
+
+  it('"undo that" after Open again says the block is done again', async () => {
+    await boot()
+    st().toggleComplete('spec')
+    await tick()
+    st().reopenBlock('spec')
+    await say('undo that')
+    expect(of('spec').status).toBe('done')
+    expect(lastMew()).toBe('Undone — Spec review is done again, still at 9:00.')
+  })
+})
+
 describe('(1) a line that counts today counts today only', () => {
   it("a block of Monday's checked off from its card counts for Monday", async () => {
     await boot()
@@ -230,5 +384,167 @@ describe('(1) a line that counts today counts today only', () => {
     await say('done with inbox sweep')
     expect(of('sweep').status).toBe('done')
     expect(lastMew()).toBe("Marked Inbox sweep done — that's a mew for Friday.")
+  })
+})
+
+/* the browser walk's finding A, as ruled: the offers a Done makes (the next
+   block to pull in, a micro-break) settle once the block is open again, and
+   a tap on one, the toast's included, says whose it was and changes nothing */
+describe("(A) a Done's offers settle once its block is open again", () => {
+  const standup = block({ id: 'standup', title: 'Team standup', startMin: 660, endMin: 690 })
+  const offer = (type: string) =>
+    st().chat.findLast((m) => m.role === 'nudge' && m.nudgeType === type)!
+  const SAID =
+    'That offer was for when Spec review was done; Spec review is open again, so everything stays as it is.'
+
+  it('Open again settles the next-up offer, and its tap leaves Team standup where it is', async () => {
+    await boot(false, [standup])
+    st().toggleComplete('spec')
+    await tick()
+    const nu = offer('next-up')
+    expect(nu.actions?.map((a) => a.id)).toEqual(['pull', 'leave'])
+    expect(nu.resolved).toBeUndefined()
+
+    st().reopenBlock('spec')
+    await tick()
+    expect(offer('next-up').resolved).toBe('for when Spec review was done')
+    await st().nudgeAction(nu.id, 'pull') // the toast's route, after the chat settled it
+    await tick()
+    expect(lastMew()).toBe(SAID)
+    expect(lastMew()).not.toMatch(NEGATION)
+    expect(of('standup')).toMatchObject({ startMin: 660, endMin: 690, status: 'open' })
+    expect(of('spec').status).toBe('open')
+  })
+
+  it('"undo that" after the Done settles it the same way', async () => {
+    await boot(false, [standup])
+    st().toggleComplete('spec')
+    await tick()
+    const nu = offer('next-up')
+    await say('undo that')
+    expect(of('spec').status).toBe('open')
+    expect(offer('next-up').resolved).toBe('for when Spec review was done')
+    await st().nudgeAction(nu.id, 'pull')
+    await tick()
+    expect(lastMew()).toBe(SAID)
+    expect(of('standup')).toMatchObject({ startMin: 660, endMin: 690, status: 'open' })
+  })
+
+  it('a micro-break offered by the Done settles too, and its tap places no break', async () => {
+    /* an early start makes the stretch long enough for a break (100 minutes) */
+    const prep = block({ id: 'prep', title: 'Prep', startMin: 420, endMin: 450, status: 'done' })
+    await boot(false, [prep])
+    st().toggleComplete('spec')
+    await tick()
+    const mb = offer('micro-break')
+    expect(mb.actions?.map((a) => a.id)).toEqual(['take', 'keep'])
+    const count = st().blocks.length
+
+    st().reopenBlock('spec')
+    await tick()
+    expect(offer('micro-break').resolved).toBe('for when Spec review was done')
+    await st().nudgeAction(mb.id, 'take')
+    await tick()
+    expect(lastMew()).toBe(SAID)
+    expect(st().blocks).toHaveLength(count)
+  })
+
+  it('while the block stays done, the offer acts as before', async () => {
+    await boot(false, [standup])
+    st().toggleComplete('spec')
+    await tick()
+    await st().nudgeAction(offer('next-up').id, 'pull')
+    await tick()
+    expect(lastMew()).toMatch(/^Started — /)
+  })
+})
+
+/* the browser walk's finding B, as ruled: a typed reopen looks at this week's
+   done blocks, past days included, the most recent first; two that match ask
+   which, by day */
+describe('(B) a typed reopen reaches a done block on a past day of this week', () => {
+  const tuesday = block({
+    id: 'notes-tue',
+    title: 'Notes tidy',
+    dayKey: '2026-06-09',
+    startMin: 15 * 60,
+    endMin: 15 * 60 + 30,
+  })
+  const chooser = () => st().chat.findLast((m) => m.role === 'mew' && m.choices?.length)!
+
+  it.each([
+    ['reopen notes tidy', { query: 'notes tidy' }],
+    ['reopen notes tidy on monday', { query: 'notes tidy', fromDayOffset: -2 }],
+    ["reopen monday's notes tidy", { query: 'notes tidy', fromDayOffset: -2 }],
+    ['reopen notes tidy yesterday', { query: 'notes tidy', fromDayOffset: -1 }],
+    [
+      'not done with notes tidy on tuesday at 15:00',
+      { query: 'notes tidy', at: '15:00', fromDayOffset: -1 },
+    ],
+    ['reopen notes tidy on sunday', { query: 'notes tidy', fromDayOffset: 4 }],
+    ['reopen the friday demo', { query: 'friday demo' }],
+  ])('"%s" reads its day inside this week', (line, want) => {
+    expect(parseCommand(line, WED)).toEqual({ kind: 'uncomplete', ...want })
+  })
+
+  it("a done block of Monday's opens again by name", async () => {
+    await boot()
+    st().toggleComplete('notes')
+    await tick()
+    await say('reopen notes tidy')
+    expect(of('notes').status).toBe('open')
+    expect(lastMew()).toBe(
+      `Notes tidy (Monday 15:00) is open again, and its mew is off Monday's count; say "undo that" and it's done again.`
+    )
+  })
+
+  it('done on Monday and on Tuesday: MEW asks which, by day, the most recent first', async () => {
+    await boot(false, [tuesday])
+    st().toggleComplete('notes')
+    st().toggleComplete('notes-tue')
+    await tick()
+    await say('reopen notes tidy')
+    const msg = chooser()
+    expect(msg.body).toBe(
+      'two "notes tidy" blocks are done this week — Tuesday 15:00 or Monday 15:00? Which one?'
+    )
+    expect(msg.choices!.map((c) => [c.label, c.reply])).toEqual([
+      ['Tuesday 15:00', 'reopen notes tidy on Tuesday at 15:00'],
+      ['Monday 15:00', 'reopen notes tidy on Monday at 15:00'],
+    ])
+    expect([of('notes').status, of('notes-tue').status]).toEqual(['done', 'done'])
+
+    await st().pickChoice(msg.id, msg.choices![1].id)
+    await tick()
+    expect(of('notes').status).toBe('open')
+    expect(of('notes-tue').status).toBe('done')
+  })
+
+  it('two done today ask by time, as before', async () => {
+    await boot(false, [block({ id: 'spec-pm', startMin: 14 * 60, endMin: 15 * 60 })])
+    st().toggleComplete('spec')
+    st().toggleComplete('spec-pm')
+    await tick()
+    await say('reopen spec review')
+    const msg = chooser()
+    expect(msg.body).toBe('two "spec review" blocks — 9:00 or 14:00? Which one?')
+    expect(msg.choices!.map((c) => [c.label, c.reply])).toEqual([
+      ['the 9:00', 'reopen spec review at 9:00'],
+      ['the 14:00', 'reopen spec review at 14:00'],
+    ])
+    await st().pickChoice(msg.id, msg.choices![1].id)
+    await tick()
+    expect([of('spec').status, of('spec-pm').status]).toEqual(['done', 'open'])
+  })
+
+  it('a day in the line picks that day: "on monday" and "tuesday\'s"', async () => {
+    await boot(false, [tuesday])
+    st().toggleComplete('notes')
+    st().toggleComplete('notes-tue')
+    await tick()
+    await say('reopen notes tidy on monday')
+    expect([of('notes').status, of('notes-tue').status]).toEqual(['open', 'done'])
+    await say("reopen tuesday's notes tidy")
+    expect(of('notes-tue').status).toBe('open')
   })
 })

@@ -199,7 +199,12 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   model key. MEW says what opened, and "undo that" marks it done again. "undo that" right after a
   Done takes it back, also when MEW has posted a line since. A nudge offers Done for a block of
   today's that has started, and +15 for one still to come. Checking off a block of another day
-  counts for that day ("That's a mew for Monday"), and each day's count holds what stays done.
+  counts for that day ("That's a mew for Monday"), and each day's count holds what stays done. A
+  Done on a nudge for a block still to come says when the block starts and leaves it open. Your
+  brain's page for the block's day records a reopen under that day, and a reopen made while the
+  brain is away reaches it once it is back. A typed reopen reaches a block done earlier this week
+  too, and when two match, MEW asks which day. What a Done offers next (pulling in the next block, a
+  short break) settles once that block is open again.
 - Disconnecting a Google calendar removes each event MEW put there in one request: a sync that runs
   at the same moment leaves that calendar to the disconnect, which cleans it up and then forgets it.
 - A budget named for a kind of time counts every block of that kind. "At most 20h of work a week"

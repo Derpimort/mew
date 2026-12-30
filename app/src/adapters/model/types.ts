@@ -335,6 +335,9 @@ export interface CompleteArgs {
       match, so a shared title resolves to exactly one block. Omit it and a bare
       ambiguous name asks (offer_choices) rather than guessing. */
   at?: string
+  /** task 88 (finding B): a reopen's day, days from today inside this week,
+      past days included (so it may be negative); the keyless floor's only */
+  fromDayOffset?: number
 }
 
 /** Everything `findSlot` needs, by name (#165). */

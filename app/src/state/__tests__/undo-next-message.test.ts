@@ -442,7 +442,7 @@ describe('#130 — a held undo acts only while the week is what the change left'
 
     await say('undo that')
     await settle()
-    expect(lastMew()).toBe('Undone — put Email back as it was.')
+    expect(lastMew()).toBe('Undone — Email is open again, still at 8:30.')
     expect(blocks().find((b) => b.id === 'email')!.status).toBe('open')
     expect(mews()).toBe(0)
     expect(blocks().map((b) => b.title)).toContain('deck')
@@ -476,7 +476,7 @@ describe('#130 — a held undo acts only while the week is what the change left'
 
     await say('undo that')
     await settle()
-    expect(lastMew()).toBe('Undone — put Email back as it was.')
+    expect(lastMew()).toBe('Undone — Email is open again, still at 8:30.')
     expect(blocks().find((b) => b.id === 'deck')!.startMin).toBe(14 * 60)
     expect(blocks().find((b) => b.id === 'email')!.status).toBe('open')
   })

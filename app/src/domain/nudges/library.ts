@@ -373,7 +373,8 @@ export const NUDGES: NudgeDef[] = [
           { id: 'take', label: `Take ${take}`, kind: 'primary' },
           { id: 'keep', label: 'Keep going', kind: 'secondary' },
         ],
-        payload: { durMin: take },
+        /* doneId: the Done this offer answers (task 88 browser walk, finding A, as ruled) */
+        payload: { durMin: take, doneId: c.justCompleted!.id },
         key: c.todayKey,
       }
     },
@@ -394,7 +395,13 @@ export const NUDGES: NudgeDef[] = [
           { id: 'pull', label: 'Pull it in', kind: 'primary' },
           { id: 'leave', label: 'Leave the gap', kind: 'secondary' },
         ],
-        payload: { kind: n.kind, id: n.id, title: n.title, durMin: n.durMin },
+        payload: {
+          kind: n.kind,
+          id: n.id,
+          title: n.title,
+          durMin: n.durMin,
+          doneId: c.justCompleted!.id,
+        },
         key: n.id,
       }
     },

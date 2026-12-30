@@ -290,7 +290,7 @@ describe('#182 — the second "forget" is undoable, and takes back nothing else'
     await tick()
     /* the checkbox is the newest change, so undo reaches it and only it; it
        was #130's decline before task 88 gave the tap its own snapshot */
-    expect(lastMewBody()).toBe('Undone — put Deck polish back as it was.')
+    expect(lastMewBody()).toBe('Undone — Deck polish is open again, still at 15:00.')
     expect(deck().status).toBe('open')
     expect(deck().startMin).toBe(15 * 60)
   })

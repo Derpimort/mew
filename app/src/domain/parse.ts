@@ -147,6 +147,24 @@ function stripRemoveDayPhrases(text: string): string {
   )
 }
 
+/** task 88's browser walk, finding B, as ruled: the day a reopen names, read
+    inside this week (Monday to Sunday), past days included, so the offset may
+    be negative. The phrases are remove's (#62): today / tomorrow, "on
+    <weekday>", "<weekday>'s", plus yesterday. A weekday at the front of a
+    title ("the friday demo") stays the title's. */
+function reopenDayPin(text: string, now: Date): number | null {
+  const lower = text.toLowerCase()
+  if (/\btoday\b/.test(lower)) return 0
+  if (/\byesterday\b/.test(lower)) return -1
+  if (/\btomorrow\b/.test(lower)) return 1
+  const m =
+    lower.match(new RegExp(`\\bon\\s+${REMOVE_DOW}\\b`)) ??
+    lower.match(new RegExp(`(?<!\\bnext\\s+)\\b${REMOVE_DOW}['’]s\\b`))
+  const ahead = m ? weekdayOffset(m[1], now) : null
+  if (ahead == null) return null
+  return ((now.getDay() + 6) % 7) + ahead > 6 ? ahead - 7 : ahead
+}
+
 /** #72 peer review: "next <weekday>" names a day MEW never pins (this week's or
     the one after is the owner's call), so it may never WIDEN a remove — with it,
     "all"/"every" is dropped and the ask takes the day-chip path, exactly as
@@ -1694,9 +1712,21 @@ function parseCommandInner(text: string, now: Date): ScheduleIntent {
     lower.match(/^mark\s+(.+?)\s+(?:as\s+)?(?:not\s+done|undone|open)$/)
   if (undoneM) {
     const refQ = referentQuery(undoneM[1])
-    const { at, rest } = extractTargetAt(undoneM[1])
+    /* finding B: a day of this week pins which done block opens again */
+    const day = refQ ? null : reopenDayPin(undoneM[1], now)
+    const named =
+      day == null
+        ? undoneM[1]
+        : stripRemoveDayPhrases(undoneM[1]).replace(/\b(?:today|yesterday|tomorrow)\b/g, ' ')
+    const { at, rest } = extractTargetAt(named)
     const query = refQ ?? cleanTitle(rest)
-    if (query) return { kind: 'uncomplete', query, ...(!refQ && at ? { at } : {}) }
+    if (query)
+      return {
+        kind: 'uncomplete',
+        query,
+        ...(!refQ && at ? { at } : {}),
+        ...(day != null ? { fromDayOffset: day } : {}),
+      }
   }
 
   /* completions: "done with the deck", "finished the walk", "done with it",
