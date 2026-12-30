@@ -1384,7 +1384,7 @@ const checkGhostText = async (selector, where) => {
 
 await ghostPage.goto(clockUrl(base, '9:40'))
 await ghostPage.waitForSelector('.nx-stage')
-await ghostPage.evaluate(() => window.__mewConfigure?.({ hasSeenOnboarding: true }))
+await configure(ghostPage, { hasSeenOnboarding: true })
 await ghostPage.waitForSelector('.ob-scrim', { state: 'detached', timeout: 5000 }).catch(() => {})
 const useDay = ghostPage.locator(`${PROPOSAL_CHIPS} button`, { hasText: 'use this day' }).last()
 await useDay.waitFor({ timeout: 5000 })
@@ -1434,7 +1434,7 @@ await noGhosts()
 /* carbon and white, with the text a ghost carries read from pixels */
 const contrast = {}
 for (const theme of ['carbon', 'white']) {
-  await ghostPage.evaluate((t) => window.__mewConfigure?.({ themeMode: t }), theme)
+  await configure(ghostPage, { themeMode: theme })
   await hoverDay('.focus-dial-ghosts path[data-ghost="add"]')
   await ghostPage.waitForTimeout(400)
   await ghostPage.screenshot({ path: path.join(outDir, `focusview-ghosts-${theme}.png`) })
@@ -1446,7 +1446,7 @@ for (const theme of ['carbon', 'white']) {
   )
   await away()
 }
-await ghostPage.evaluate(() => window.__mewConfigure?.({ themeMode: 'carbon' }))
+await configure(ghostPage, { themeMode: 'carbon' })
 
 /* list and panel modes */
 await ghostPage.getByRole('button', { name: 'list', exact: true }).click()
@@ -1469,7 +1469,7 @@ const todayColumn = `.wk-grid [data-daykey="${SHOOT_DATE}"]`
 await ghostPage.getByRole('button', { name: 'Week', exact: true }).click()
 await ghostPage.waitForSelector(todayColumn)
 for (const theme of ['carbon', 'white']) {
-  await ghostPage.evaluate((t) => window.__mewConfigure?.({ themeMode: t }), theme)
+  await configure(ghostPage, { themeMode: theme })
   await hoverDay(`${todayColumn} .wk-preview-ghost[data-ghost="add"]`)
   assert(
     (await ghostCount(`${todayColumn} .wk-preview-ghost[data-ghost="add"]`)) === adds,
@@ -1483,7 +1483,7 @@ for (const theme of ['carbon', 'white']) {
   )
   await away()
 }
-await ghostPage.evaluate(() => window.__mewConfigure?.({ themeMode: 'carbon' }))
+await configure(ghostPage, { themeMode: 'carbon' })
 await ghostPage.getByRole('button', { name: 'Focus', exact: true }).click()
 await ghostPage.waitForSelector('.focus-view[data-mode="dial"]')
 
