@@ -9,8 +9,8 @@
 import { NAME_FORMS } from './blockNames'
 import { modelTitle, wordsFrom } from './outsideText'
 import { prefValueText, type RuleRead } from './planPrefs'
-import { quoted } from './quoted'
-import type { Block, ConnectedCalendar } from './types'
+import { inert, lookAlike, quoted } from './quoted'
+import type { Block, ConnectedCalendar, PrefPayload } from './types'
 
 /** Outside text, by its words in lower case, each with the form the model reads. */
 export type Outside = ReadonlyMap<string, string>
@@ -23,6 +23,20 @@ export const LEAK_RUN = 12
    "Gym", "Q3 review") */
 const PLAIN = /^[\p{L}\p{N} '’.,&/-]*$/u
 
+/* whether a name reads quoted by itself: three characters or more, and LEAK_RUN long or
+   not plain words */
+const standsOut = (name: string) =>
+  name.length > 2 && (name.length >= LEAK_RUN || !PLAIN.test(name))
+
+/* the names the owner's own blocks carry, in lower case (the owner wrote those words);
+   each distinct title once: a year holds thousands of blocks and a few hundred names */
+function ownNamesOf(blocks: readonly Block[]): Set<string> {
+  const titles = new Set(
+    blocks.filter((b) => wordsFrom(b) == null).map((b) => b.title.toLowerCase())
+  )
+  return new Set([...titles].flatMap((title) => NAME_FORMS.map((form) => form(title))))
+}
+
 /** The outside text a week holds. A calendar's event, and the owner's copy MEW took of
     one (its words are still the calendar's), count under each name MEW gives a block
     (blockNames.ts). Some names stay out, read as written:
@@ -31,24 +45,29 @@ const PLAIN = /^[\p{L}\p{N} '’.,&/-]*$/u
       and no mark, shorter than the run the guard counts, and quoting it would turn
       the same words in MEW's own sentences into the event's;
     - a name under three characters.
-    A brain line MEW holds reads as the brain's. */
+    A brain line MEW holds reads as the brain's. A standing rule's match that keeps
+    where its words came from (markOf, brainMarkOf) reads quoted the same way for as
+    long as the rule stands, after the event or the line is gone. */
 export function outsideOf(
   blocks: readonly Block[],
   calendars: readonly ConnectedCalendar[],
-  brainLines: readonly string[] = []
+  brainLines: readonly string[] = [],
+  rules: readonly PrefPayload[] = []
 ): Map<string, string> {
   const names = (title: string) => NAME_FORMS.map((form) => form(title))
-  /* each distinct title once: a year holds thousands of blocks and a few hundred names */
-  const ownTitles = new Set(
-    blocks.filter((b) => wordsFrom(b) == null).map((b) => b.title.toLowerCase())
-  )
-  const own = new Set([...ownTitles].flatMap(names))
+  const own = ownNamesOf(blocks)
   const seen = new Set<string>()
   const out = new Map<string, string>()
   const add = (text: string, read: string) => {
     const key = text.toLowerCase()
-    if (key.length > 2 && !own.has(key) && (key.length >= LEAK_RUN || !PLAIN.test(key)))
-      out.set(key, read)
+    if (standsOut(key) && !own.has(key)) out.set(key, read)
+  }
+  /* the rules first: an event still in the week names itself over a rule's copy */
+  for (const p of rules) {
+    if (p.takenFrom != null) {
+      const marked = { title: p.match, takenFrom: p.takenFrom }
+      for (const t of new Set(names(p.match))) add(t, modelTitle(marked, calendars, t))
+    } else if (p.fromBrain) add(p.match, quoted('brain', p.match))
   }
   for (const b of blocks) {
     const from = wordsFrom(b)
@@ -150,41 +169,67 @@ export function leaks(copy: string, outside: Outside): boolean {
   return false
 }
 
-/* whether a text repeats LEAK_RUN characters in a row of an outside title */
-function repeats(title: string, text: string): boolean {
-  const old = title.toLowerCase()
-  const low = text.toLowerCase()
+/* a text's words as a mark compares them: in lower case, and with angle brackets as
+   the look-alikes the model read them as */
+const compared = (text: string) => lookAlike(text.toLowerCase())
+
+/* whether a text repeats outside text: LEAK_RUN characters in a row of it, or, for a
+   name shorter than that which reads quoted all the same (not plain words), the whole
+   name */
+function repeats(source: string, text: string): boolean {
+  const old = compared(source)
+  const low = compared(text)
+  if (old.length < LEAK_RUN) return standsOut(old) && low.includes(old)
   for (let i = 0; i + LEAK_RUN <= old.length; i++)
     if (low.includes(old.slice(i, i + LEAK_RUN))) return true
   return false
 }
 
 /** A block's new title, and whether it keeps the mark of where its old words came
-    from: it does while it repeats LEAK_RUN characters in a row of them (the invite's
-    words written back are still the invite's), and words of its own drop it. */
+    from: it does while it repeats them (repeats: LEAK_RUN characters in a row, or a
+    short name that is not plain words, whole; the invite's words written back are
+    still the invite's), and words of its own drop it. */
 export function titled(b: Block, title: string): Pick<Block, 'title' | 'takenFrom'> {
   return { title, takenFrom: repeats(b.title, title) ? b.takenFrom : undefined }
 }
 
-/** The calendar whose event a text repeats LEAK_RUN characters in a row of, if any. A
-    standing rule keeps it as its mark, so its match reads quoted after the event goes. */
+/** The calendar whose event a text repeats (LEAK_RUN characters in a row of its title,
+    or a short title that is not plain words, whole), if any. A standing rule keeps it
+    as its mark, so its match reads quoted after the event goes. A short title one of
+    the owner's own blocks also carries reads as written in the week, and marks
+    nothing. */
 export function markOf(text: string, blocks: readonly Block[]): string | undefined {
+  let own: Set<string> | undefined
   for (const b of blocks) {
     const from = wordsFrom(b)
-    if (from != null && repeats(b.title, text)) return from
+    if (from == null || !repeats(b.title, text)) continue
+    if (b.title.length < LEAK_RUN && (own ??= ownNamesOf(blocks)).has(b.title.toLowerCase()))
+      continue
+    return from
   }
   return undefined
 }
 
+/** Whether a text repeats a line the brain gave the model (as markOf reads a title). A
+    standing rule keeps that as its mark, so its match reads quoted as the brain's
+    after the brain stops recalling the line. */
+export const brainMarkOf = (text: string, lines: readonly string[]): boolean =>
+  lines.some((line) => repeats(line, text))
+
 /** The rulebook as the model reads it (its rules, priorities and budgets): a marked
-    match as its calendar's quoted text, never a line of the rulebook, and the rest
-    through modelCopy. */
+    match as its source's quoted text (its calendar's, or the brain's), the rest through
+    modelCopy, and every name and value inert: no angle bracket or line break of a
+    rule's words, marked or not, opens or closes a tag or starts a line. */
 export const ruleRead = (calendars: readonly ConnectedCalendar[], outside: Outside): RuleRead => ({
   name: (p) =>
-    p.takenFrom == null
-      ? modelCopy(p.match, outside)
-      : modelTitle({ title: p.match, takenFrom: p.takenFrom }, calendars),
-  value: (p) => modelCopy(prefValueText(p), outside),
+    inert(
+      p.takenFrom != null
+        ? modelTitle({ title: p.match, takenFrom: p.takenFrom }, calendars)
+        : p.fromBrain
+          ? quoted('brain', p.match)
+          : modelCopy(p.match, outside)
+    ),
+  value: (p) => inert(modelCopy(prefValueText(p), outside)),
 })
 
 /** What a line is about, when it is about an outside thing: the forms the model reads

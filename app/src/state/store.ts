@@ -112,6 +112,7 @@ import { listReadout } from '../domain/listing'
 import { modelTitle, ownCopy, relink, wordsFrom } from '../domain/outsideText'
 import {
   aboutEvent,
+  brainMarkOf,
   carrying,
   markOf,
   modelCopy,
@@ -3314,26 +3315,57 @@ export const useMew = create<MewState>((set, get) => {
     if (msgs.some((m) => m.role === 'user')) seedMayGo()
     return storage.putChat(keepModelCopy(msgs)).catch(() => {})
   }
+  /* the brain lines MEW holds for a heads-up and the Monday review */
+  const heldBrain = () => [...Object.values(personRecall).flat(), ...(weekColor?.lines ?? [])]
   /* SEC 5b (task 163): the outside text the week holds now (outsideOf): each calendar
-     event's names, and the brain lines MEW holds for a heads-up and the Monday review.
-     Kept while the week, the calendars and those lines stay as they are, so a turn
-     that changes nothing reads it (and leaks' index of it) once. */
+     event's names, the brain lines MEW holds, and each standing rule's match that keeps
+     where its words came from. Kept while the week, the calendars, those lines and the
+     rulebook stay as they are, so a turn that changes nothing reads it (and leaks'
+     index of it) once. */
   let outsideKept: {
     blocks: Block[]
     calendars: ConnectedCalendar[]
     lines: string
+    memory: MemoryEvent[]
+    prefs: PrefPayload[] | null
     outside: Outside
   } | null = null
   const outsideNow = (): Outside => {
-    const { blocks, settings } = get()
-    const brain = [...Object.values(personRecall).flat(), ...(weekColor?.lines ?? [])]
+    const { blocks, settings, memory } = get()
+    const brain = heldBrain()
     const lines = brain.join('\n')
+    const prefs = brainOn() ? brainPrefs : null
     const kept = outsideKept
-    if (kept?.blocks === blocks && kept.calendars === settings.calendars && kept.lines === lines)
+    if (
+      kept?.blocks === blocks &&
+      kept.calendars === settings.calendars &&
+      kept.lines === lines &&
+      kept.memory === memory &&
+      kept.prefs === prefs
+    )
       return kept.outside
-    const outside = outsideOf(blocks, settings.calendars, brain)
-    outsideKept = { blocks, calendars: settings.calendars, lines, outside }
+    const marked = activePrefsFrom(memory, prefs).filter((p) => p.takenFrom != null || p.fromBrain)
+    const outside = outsideOf(blocks, settings.calendars, brain, marked)
+    outsideKept = { blocks, calendars: settings.calendars, lines, memory, prefs, outside }
     return outside
+  }
+  /* SEC 5b: the brain lines the model was handed (a turn's <brain-recall>, its
+     query_brain answers), so a rule it copies from one keeps the brain's mark. They
+     outlast the turn: the plan route's Claude Code keeps earlier turns' answers in its
+     context. The latest BRAIN_SHOWN of them, in memory only. */
+  const BRAIN_SHOWN = 200
+  let brainShown: string[] = []
+  const showBrain = (lines: readonly string[]) => {
+    if (!lines.length) return
+    brainShown = [...brainShown.filter((l) => !lines.includes(l)), ...lines].slice(-BRAIN_SHOWN)
+  }
+  /** SEC 5b: where a rule's match came from, when it repeats outside text: a
+      calendar's event in the week, else a brain line the model was handed or MEW
+      holds. */
+  const marksFor = (match: string): Pick<PrefPayload, 'takenFrom' | 'fromBrain'> => {
+    const from = markOf(match, get().blocks)
+    if (from != null) return { takenFrom: from }
+    return brainMarkOf(match, [...brainShown, ...heldBrain()]) ? { fromBrain: true } : {}
   }
   /* the calendar event a nudge is about, when its block is one; a heads-up carries
      the brain's lines besides */
@@ -9824,9 +9856,9 @@ export const useMew = create<MewState>((set, get) => {
   }
 
   function execRemember(said: PrefPayload): string {
-    /* SEC 5b: a match that repeats a calendar's title keeps where its words came from */
-    const from = markOf(said.match, get().blocks)
-    const pref = from == null ? said : { ...said, takenFrom: from }
+    /* SEC 5b: a match that repeats outside text keeps where its words came from */
+    const marks = marksFor(said.match)
+    const pref = marks.takenFrom == null && !marks.fromBrain ? said : { ...said, ...marks }
     /* the standing times before the change, for its receipt (task 100) */
     const before = standingNow()
     /* a priority at a rank is a move: the others shift around it in the same
@@ -10109,11 +10141,17 @@ export const useMew = create<MewState>((set, get) => {
   ): { sets: PrefPayload[]; gone: PrefPayload[] } {
     const live = rulebookNow()
     const { set, forget: gone } = priorityChanges(live, order, stated, tags, named)
-    /* SEC 5b: a priority keeps the mark of the invite its name repeats */
+    /* SEC 5b: a priority keeps the mark it had, or takes one from the outside text its
+       name repeats */
     const sets = set.map((p) => {
-      const from =
-        live.find((q) => prefKey(q) === prefKey(p))?.takenFrom ?? markOf(p.match, get().blocks)
-      return from == null ? p : { ...p, takenFrom: from }
+      const was = live.find((q) => prefKey(q) === prefKey(p))
+      const marks: Pick<PrefPayload, 'takenFrom' | 'fromBrain'> =
+        was?.takenFrom != null
+          ? { takenFrom: was.takenFrom }
+          : was?.fromBrain
+            ? { fromBrain: true }
+            : marksFor(p.match)
+      return marks.takenFrom == null && !marks.fromBrain ? p : { ...p, ...marks }
     })
     for (const p of gone) forgetPrefCore(p)
     keepPrefs(sets)
@@ -10278,7 +10316,10 @@ export const useMew = create<MewState>((set, get) => {
         new Promise<null>((resolve) => setTimeout(() => resolve(null), QUERY_BRAIN_RACE_MS)),
       ]).catch(() => null)
       if (got == null) brainAnswered = false
-      else recall = forModel ? got.map((l) => quoted('brain', l)) : got
+      else if (forModel) {
+        showBrain(got)
+        recall = got.map((l) => quoted('brain', l))
+      } else recall = got
     }
 
     if (slug && name && !range.future) {
@@ -12382,7 +12423,10 @@ export const useMew = create<MewState>((set, get) => {
             new Promise<null>((resolve) => setTimeout(() => resolve(null), TURN_RECALL_RACE_MS)),
           ]).catch(() => null)
           if (got == null) recallDegraded = true
-          else recallLines = got
+          else {
+            recallLines = got
+            showBrain(got)
+          }
         }
         /* SEC 5b: a rule whose match repeats a calendar's title reads it quoted (the
            rulebook is the model's alone; the floor never shows these lines) */
