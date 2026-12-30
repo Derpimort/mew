@@ -42,7 +42,8 @@
 /* PERF 15: the Week that could not load says so in the stage, at its foot,
    over the Focus that stays on screen and usable (its day list scrolls past
    the line); clear of the switch row and the Focus mode switch at the top,
-   which wrap on a narrow window */
+   which wrap on a narrow window. Task 69: a Week on a stage narrower than it
+   was laid out for says Focus fits, in the same place (weekRoom.ts) */
 .stage-reload {
   position: absolute;
   bottom: 20px;
@@ -2059,6 +2060,10 @@
 .ob-card {
   position: relative;
   width: min(420px, 100%);
+  /* task 69: the desktop window goes down to 360 px tall; a card taller than
+     the window scrolls inside itself, as the guided steps' card does */
+  max-height: calc(100vh - 48px);
+  overflow-y: auto;
   background: var(--glass);
   border: 1px solid var(--ice-bd);
   border-radius: 18px;

@@ -1243,6 +1243,76 @@ await configure(page, { hasSeenOnboarding: false })
 await page.waitForSelector('.ob-scrim', { state: 'visible' })
 await page.screenshot({ path: path.join(outDir, 'focusmode-onboarding-narrow.png') })
 
+/* Task 69: the desktop window goes down to 520x360, the Focus view's minimum
+   (tauri.conf.json, FOCUS_HOLDS). Each view at that size:
+   - the tour's card fits the window and scrolls inside itself, so its last tap
+     is in reach;
+   - the Week on a stage narrower than it was laid out for (648 px: 1100 less
+     the 452 px chat column) still draws, and one line at the stage's foot says
+     Focus fits, with the tap that opens it; with that room it shows none;
+   - Settings stacks its cards in one column and scrolls nothing sideways. */
+const WEEK_ROOM_LINE = 'The Week reads best in a wider window. Focus fits this one.'
+const weekRoom = page.locator('[data-week-room]')
+const onScreen = (locator) =>
+  locator.evaluate((element) => {
+    const box = element.getBoundingClientRect()
+    return box.top >= 0 && box.left >= 0 && box.bottom <= innerHeight && box.right <= innerWidth
+  })
+const sideways = () =>
+  page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)
+await page.setViewportSize({ width: 520, height: 360 })
+const tourCard = page.locator('.ob-card')
+assert(await onScreen(tourCard), 'the tour card fits the window at 520x360')
+const tourNext = page.locator('.ob-nav button').last()
+await tourNext.scrollIntoViewIfNeeded()
+assert(await onScreen(tourNext), "the tour's next tap is in reach at 520x360")
+await page.screenshot({ path: path.join(outDir, 'minimum-onboarding.png') })
+await configure(page, { hasSeenOnboarding: true })
+await page.waitForSelector('.ob-scrim', { state: 'detached' })
+
+const weekWithRoom = async (width, height, why) => {
+  await page.setViewportSize({ width, height })
+  await page.waitForTimeout(300)
+  assert((await weekRoom.count()) === 0, `the Week at ${width}x${height} (${why}) shows no line`)
+}
+await page.setViewportSize({ width: 1100, height: 740 })
+await page.getByRole('button', { name: 'Week', exact: true }).click()
+await page.waitForSelector('.nxb-dl')
+await weekWithRoom(1100, 740, '648 px of stage beside the chat')
+await weekWithRoom(800, 600, '800 px of stage, the chat folded')
+await page.setViewportSize({ width: 1000, height: 740 })
+await weekRoom
+  .waitFor({ state: 'visible' })
+  .catch(() => assert(false, 'the Week at 1000x740 (548 px of stage) says Focus fits'))
+await page.screenshot({ path: path.join(outDir, 'minimum-week-1000.png') })
+await page.setViewportSize({ width: 520, height: 360 })
+await weekRoom
+  .waitFor({ state: 'visible' })
+  .catch(() => assert(false, 'the Week at 520x360 says Focus fits'))
+assert(
+  (await weekRoom.locator('span').first().textContent()) === WEEK_ROOM_LINE,
+  'the line, word for word'
+)
+assert(await onScreen(weekRoom), 'the line is on screen at 520x360')
+await page.screenshot({ path: path.join(outDir, 'minimum-week.png') })
+await weekRoom.getByRole('button', { name: 'Focus view', exact: true }).click()
+await page
+  .waitForSelector('.focus-view[data-mode="panel"][data-minimised="true"]')
+  .catch(() => assert(false, "the line's tap opens Focus, the minimised strip"))
+assert((await weekRoom.count()) === 0, 'Focus shows no line')
+await page.screenshot({ path: path.join(outDir, 'minimum-focus.png') })
+await page.getByRole('button', { name: 'settings', exact: true }).click()
+await page.waitForSelector('.set-card', { state: 'visible' })
+assert(
+  await page
+    .locator('.set-grid')
+    .evaluate((grid) => getComputedStyle(grid).gridTemplateColumns.split(' ').length === 1),
+  'Settings at 520x360 stacks its cards in one column'
+)
+const settingsSideways = await sideways()
+assert(settingsSideways <= 0, `Settings at 520x360 scrolls ${settingsSideways} px sideways`)
+await page.screenshot({ path: path.join(outDir, 'minimum-settings.png') })
+
 await csp.assertNone('the whole focus proof')
 
 /* A cold load measures the stage before paint, so auto in a half-screen window
