@@ -114,6 +114,9 @@ export type PushOp =
   | { kind: 'update'; calId: string; blockId: string; eventId: string; body: PushEventBody }
   | { kind: 'delete'; calId: string; blockId: string; eventId: string }
 
+/** the ledger row's hash. slotOf and ledgerDay (below, and the disconnect in
+    calendarActions.ts) read its last three fields as day, start and end:
+    a change here keeps those three at the right */
 function hashOf(b: PushEventBody): string {
   return `${b.title}|${b.dayKey}|${b.startMin}|${b.endMin}`
 }
