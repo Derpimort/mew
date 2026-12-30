@@ -3852,13 +3852,25 @@ export const useMew = create<MewState>((set, get) => {
     return true
   }
 
-  /** Each block a drift moved, as it stood before it (task 105's way back). */
-  function noteDrifted(was: Map<string, Block>, before: readonly Block[], ids: string[]) {
+  /** Each block a drift moved, as it stood before it (task 105's way back),
+      and, when the act places several blocks, the one whose landing moved
+      it (`forId`: the way back pairs each move with what it cleared). */
+  function noteDrifted(
+    was: Map<string, Block>,
+    before: readonly Block[],
+    ids: string[],
+    forId?: string
+  ) {
     for (const id of ids) {
       const b = before.find((x) => x.id === id)
-      if (b && !was.has(id)) was.set(id, b)
+      if (!b || was.has(id)) continue
+      was.set(id, b)
+      if (forId) driftedFor.set(id, forId)
+      else driftedFor.delete(id)
     }
   }
+  /** noteDrifted's `forId`, per moved block, for its act's way back */
+  const driftedFor = new Map<string, string>()
 
   /* Task 105: every receipt that moved blocks to make room carries one chip
      that puts them back where they were (restore ghosts, one undo step). The
@@ -3899,7 +3911,13 @@ export const useMew = create<MewState>((set, get) => {
   ): { body: string; tail: string; chip: ChatChoice } | null {
     /* its words and ghosts are the planner chunk's (domain/mover.ts); a drift
        happened, so the mover, and with it the chunk, is in */
-    const offer = dayPlanner?.driftBackOffer(was.values(), get().blocks, placedIds, todayKey)
+    const offer = dayPlanner?.driftBackOffer(
+      was.values(),
+      get().blocks,
+      placedIds,
+      todayKey,
+      (id) => driftedFor.get(id)
+    )
     if (!offer) return null
     return {
       body: offer.body,
@@ -5133,7 +5151,7 @@ export const useMew = create<MewState>((set, get) => {
         if (d.stuckIds.length || d.keptIds.length)
           stuckDrifts.push({ placedId: landed.id, stuckIds: d.stuckIds, keptIds: d.keptIds })
         if (d.driftedIds.length) {
-          noteDrifted(driftWas, blocks, d.driftedIds)
+          noteDrifted(driftWas, blocks, d.driftedIds, landed.id)
           driftFor.push(landed.id)
         }
         blocks = d.blocks

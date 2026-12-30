@@ -366,17 +366,37 @@ export function clearingOf(
   }
 }
 
+/** Moves paired with what they cleared, each whole: "A to 9:00 for B, and
+    B to 13:00 for C". */
+function pairList(parts: readonly string[]): string {
+  return parts.length < 2
+    ? (parts[0] ?? '')
+    : `${parts.slice(0, -1).join(', ')}, and ${parts.at(-1)}`
+}
+
+/** Every name, in order: "report, review, team sync and gaming" (andList
+    shortens past three; what shares a block's time is named whole). */
+function everyOf(parts: readonly string[]): string {
+  return parts.length < 2
+    ? (parts[0] ?? '')
+    : `${parts.slice(0, -1).join(', ')} and ${parts.at(-1)}`
+}
+
 /** The way back after a receipt that moved blocks to make room: its line,
     its chip and the restore ghosts that draw it. `was` holds each moved
     block as it stood before the act; `blocks` is the week now. The new
     blocks stay where they were asked, so the line says what then shares
     their time; `tail` is that sentence alone, for a drag's receipt that
-    already names the moves. Null when nothing the act moved is still moved. */
+    already names the moves. `movedFor` names the new block whose landing
+    moved a block, when an act placed several (a braindump), so each move is
+    paired with what it cleared. Null when nothing the act moved is still
+    moved. */
 export function driftBackOffer(
   was: Iterable<Block>,
   blocks: readonly Block[],
   placedIds: readonly string[],
-  todayKey: string
+  todayKey: string,
+  movedFor: (id: string) => string | undefined = () => undefined
 ): { body: string; tail: string; label: string; reply: string; ghosts: GhostBlock[] } | null {
   const placed = placedIds
     .map((id) => blocks.find((b) => b.id === id))
@@ -391,10 +411,23 @@ export function driftBackOffer(
   if (!placed.length || !moved.length) return null
   const one = moved.length === 1
   const name = one ? baseOf(moved[0][1]) : 'them'
-  const moves = moved.map(([old, now]) => {
+  const moveTo = ([old, now]: readonly [Block, Block]) => {
     const day = now.dayKey === old.dayKey ? '' : `${dayLabel(now.dayKey, todayKey)} `
     return `${baseOf(now)} to ${day}${fmtTime(now.startMin)}`
-  })
+  }
+  /* each move with the new block it cleared, when the act placed several
+     (round 2, reviewer-mem m2): "Q3 deck v2 to Thursday 9:00 for report and
+     report to Thursday 13:00 for review", where one "to make room for
+     report and review" had report make room for itself */
+  const clearer = (id: string) => {
+    const by = movedFor(id)
+    return by == null ? undefined : blocks.find((b) => b.id === by)
+  }
+  const fors = moved.map(([old]) => clearer(old.id))
+  const paired = fors.every((b) => b != null) && new Set(fors.map((b) => b!.id)).size > 1
+  const movedLine = paired
+    ? `Moved ${pairList(moved.map((m, i) => `${moveTo(m)} for ${baseOf(fors[i]!)}`))}.`
+    : `Moved ${andList(moved.map(moveTo))} to make room for ${andList(placed.map(baseOf))}.`
   /* "keeps" names only the new blocks the tap leaves where they are; a new
      block the act also moved (a braindump whose own items collide) is named
      by where the tap returns it */
@@ -412,9 +445,47 @@ export function driftBackOffer(
       ? [`keeps ${andList(keeps.map((b) => `${baseOf(b)} at ${span(b)}`))} too`]
       : []),
   ].join(' and ')
-  const tail = `Putting ${name} back ${tapDoes}, and ${one ? 'the two share' : 'they share'} that time.`
+  /* what each block the tap returns then shares its time with, in the week
+     the tap leaves (round 2, m2): every block there, each pair named once */
+  const back = new Map(moved.map(([old]) => [old.id, old]))
+  const afterTap = blocks.map((b) => back.get(b.id) ?? b)
+  const said = new Set<string>()
+  const shares = moved.map(([old]) => {
+    said.add(old.id)
+    const others = conflictsWith(afterTap, old.dayKey, old.startMin, old.endMin, old.id, [])
+      .filter((o) => o.status === 'open' && !said.has(o.id))
+      .sort((a, b) => a.startMin - b.startMin || a.endMin - b.endMin)
+    return { old, others }
+  })
+  const keepIds = keeps.map((b) => b.id).sort()
+  /* the one shape the plain words fit: the tap returns none of the new
+     blocks, and each block it returns shares its time with exactly the ones
+     it keeps */
+  const plain =
+    !returns.length &&
+    shares.every(
+      ({ others }) =>
+        others.length === keepIds.length &&
+        others
+          .map((o) => o.id)
+          .sort()
+          .every((id, i) => id === keepIds[i])
+    )
+  const clauses = shares
+    .filter(({ others }) => others.length)
+    .map(({ old, others }) => {
+      const from = Math.max(old.startMin, Math.min(...others.map((o) => o.startMin)))
+      const to = Math.min(old.endMin, Math.max(...others.map((o) => o.endMin)))
+      return `${baseOf(old)} shares ${fmtTime(from)}–${fmtTime(to)} with ${everyOf(others.map(baseOf))}`
+    })
+  const sharing = plain
+    ? `, and ${one ? 'the two share' : 'they share'} that time.`
+    : clauses.length
+      ? `. Then ${clauses.length < 3 ? clauses.join(', and ') : `${clauses.slice(0, -1).join('; ')}; and ${clauses.at(-1)}`}.`
+      : '.'
+  const tail = `Putting ${name} back ${tapDoes}${sharing}`
   return {
-    body: `Moved ${andList(moves)} to make room for ${andList(placed.map(baseOf))}. ${tail}`,
+    body: `${movedLine} ${tail}`,
     tail,
     label: `put ${name} back`,
     reply: one ? `put the ${name} back` : 'put them back',

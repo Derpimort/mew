@@ -331,11 +331,18 @@ describe('task 105 — one tap puts the moved blocks back', () => {
     expect(at(byTitle('report'))).toEqual({ dayKey: THURSDAY, startMin: h(13), endMin: h(14) })
     const offer = chipMsg('drift-back')!
     /* "keeps" names only what the tap leaves where it is: report is named
-       by where the tap returns it, the morning it was asked for */
+       by where the tap returns it, the morning it was asked for. Round 2
+       (reviewer-mem m2): each move is paired with what it cleared, and the
+       line names everything each returned block then shares time with */
     expect(offer.body).toBe(
-      'Moved Q3 deck v2 to Thursday 9:00 and report to Thursday 13:00 to make room for report and review. Putting them back returns report to tomorrow 8:00–9:00 and keeps review at 8:30–9:00 too, and they share that time.'
+      'Moved Q3 deck v2 to Thursday 9:00 for report, and report to Thursday 13:00 for review. Putting them back returns report to tomorrow 8:00–9:00 and keeps review at 8:30–9:00 too. Then Q3 deck v2 shares 8:00–12:00 with report, review, team sync, partner time and gaming, and report shares 8:30–9:00 with review.'
     )
     expect(offer.body).not.toMatch(/keeps[^.]*report/)
+    /* no block makes room for itself */
+    expect(offer.body).not.toMatch(/make room for/)
+    expect(offer.body).not.toMatch(/report to [^,.]* for report/)
+    for (const title of ['team sync', 'partner time', 'gaming'])
+      expect(offer.body).toMatch(new RegExp(`Q3 deck v2 shares [^.]*${title}`))
 
     await pick(offer, 'drift-back')
     expect(at(byTitle('report'))).toEqual({ dayKey: TOMORROW, startMin: h(8), endMin: h(9) })
@@ -347,6 +354,16 @@ describe('task 105 — one tap puts the moved blocks back', () => {
       ['review', h(8, 30), h(9)],
     ] as const)
       expect(at(byTitle(title))).toEqual({ dayKey: TOMORROW, startMin: start, endMin: end })
+    /* the line was true of the week the tap left: the deck's morning holds
+       every block it named, and report's half hour holds review */
+    const deckMorning = useMew
+      .getState()
+      .blocks.filter(
+        (b) => b.dayKey === TOMORROW && b.id !== 'v2' && b.startMin < h(12) && b.endMin > h(8)
+      )
+      .map((b) => b.title)
+      .sort()
+    expect(deckMorning).toEqual(['gaming', 'partner time', 'report', 'review', 'team sync'])
 
     /* round 1, item 8: undoing the put-back names the blocks it returns */
     await say('undo that')
